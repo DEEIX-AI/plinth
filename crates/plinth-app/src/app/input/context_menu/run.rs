@@ -232,43 +232,12 @@ impl App {
                     self.set_option_as_meta(choice);
                 }
             }
-            target @ (MenuTarget::LightTheme | MenuTarget::DarkTheme) => {
-                let slot_dark = matches!(target, MenuTarget::DarkTheme);
-                if !self.theme_choice_enabled(slot_dark) {
-                    return;
-                }
-                match command {
-                    MenuCommand::ThemeFollowLight if slot_dark && self.can_follow_light() => {
-                        self.set_named_theme(
-                            true,
-                            crate::app::lifecycle::appearance::SAME_AS_LIGHT.to_owned(),
-                            true,
-                        );
-                    }
-                    MenuCommand::ThemeDefault => {
-                        let id = plinth_theme::themes(slot_dark)[0].canonical_id.to_owned();
-                        self.set_named_theme(slot_dark, id, true);
-                    }
-                    MenuCommand::NamedTheme {
-                        dark,
-                        custom,
-                        index,
-                    } => {
-                        if let Some((id, _)) = self.theme_option(dark, custom, index) {
-                            let adaptive = self.themes.select(Some(id), dark).meta.scheme
-                                == plinth_theme::Scheme::Auto;
-                            self.set_named_theme(dark, id.to_owned(), adaptive);
-                        }
-                    }
-                    _ => {}
-                }
-            }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ThemeExamples => {
-                if let MenuCommand::ThemeExample(index) = command {
-                    self.install_theme_example(index);
-                }
-            }
+            MenuTarget::CustomTheme(index) => match command {
+                MenuCommand::RevealTheme => self.reveal_custom_theme(index),
+                MenuCommand::RemoveTheme => self.remove_custom_theme(index),
+                _ => {}
+            },
             MenuTarget::BodyFont => match command {
                 MenuCommand::BodyFontDefault => self.settings_choose_font(Setting::BodyFont, None),
                 MenuCommand::BodyFont(i) => {

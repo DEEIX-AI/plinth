@@ -9,8 +9,6 @@ mod kinds;
 pub(crate) mod registry;
 
 pub use kinds::*;
-#[cfg(test)]
-pub use plinth_theme::{DARK, LIGHT};
 pub use plinth_theme::{DiffShade, readable};
 
 use std::borrow::Cow;

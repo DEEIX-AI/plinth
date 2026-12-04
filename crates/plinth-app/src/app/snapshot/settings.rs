@@ -299,14 +299,6 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
 
     // 主题：← → 在三个选项之间切换，到头后不再变化。
     app.settings_show_page(SettingsPage::Appearance);
-    for action in [
-        Setting::ThemeExamples,
-        Setting::InstallTheme,
-        Setting::ThemesDirectory,
-    ] {
-        assert_eq!(app.settings.selected, action);
-        app.settings_move(true);
-    }
     assert_eq!(app.settings.selected, Setting::Theme);
     app.set_theme_choice(ThemeChoice::Auto);
     app.settings_step(true);
@@ -318,11 +310,15 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     app.settings_step(true);
     assert_eq!(app.theme_choice, ThemeChoice::Dark);
 
-    // 浅色主题、深色主题为下拉菜单：← → 不改变选择。
-    app.settings_move(true);
-    assert_eq!(app.settings.selected, Setting::LightTheme);
-    app.settings_move(true);
-    assert_eq!(app.settings.selected, Setting::DarkTheme);
+    // 导入与打开目录按钮：顺次经过后到达「正文字体」。
+    for expected in [
+        Setting::InstallTheme,
+        Setting::ThemesDirectory,
+        Setting::BodyFont,
+    ] {
+        app.settings_move(true);
+        assert_eq!(app.settings.selected, expected);
+    }
 
     // 从源码字体移到字号：→ 加 1；到达上限后不再变化，对应一侧的按钮变淡。
     app.settings_open_result(Setting::EditorFont);
@@ -437,6 +433,8 @@ fn settings_pages_are_listed_on_the_left() {
             editing: None,
             scroll: 0.0,
             offset: (0.0, 0.0),
+            theme_auto: false,
+            theme_card_count: 3,
         };
         let layout = SettingsLayout::compute(app.layout.window, &view, &mut |_| 0.0);
         for row in &layout.rows {

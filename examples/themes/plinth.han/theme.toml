@@ -3,40 +3,38 @@ id = "plinth.han"
 name = "Han"
 version = "1.0.0"
 author = "Plinth"
-description = "暖白底配松绿强调色，面向中文长文阅读。"
+description = "暖白纸面配松绿强调色，适合中文长文阅读。"
 color_scheme = "light"
 
 [palette]
-frame = "#f0ede4"
-card = "#faf8f0"
-popup = "#fcfaf5"
-text = "#2c2a24"
-text_muted = "#605b50"
-accent = "#286454"
+frame = "#efece3"
+card = "#f8f5ee"
+popup = "#fcfbf7"
+text = "#292622"
+text_muted = "#5e584f"
+accent = "#285e50"
 
 [chrome]
-sidebar_bg = "#f5f1e7"
+sidebar_bg = "#f3efe6"
 
 [typography]
 body_font = ["PingFang SC", "Noto Sans CJK SC"]
-heading_font = ["Songti SC", "Noto Serif CJK SC"]
-emphasis_font = ["Kaiti SC", "Songti SC", "Noto Serif CJK SC"]
+heading_font = ["PingFang SC", "Noto Sans CJK SC"]
 font_size = 16
-line_height = 1.8
-paragraph_gap = 1.2
-content_width = 760
+line_height = 1.75
+paragraph_gap = 1.15
+content_width = 700
 
 [elements.headings]
 weight = 600
 line_height = 1.35
 
 [elements.h1]
-scale = 2.2
-rule = "double"
-rule_color = "$border"
+scale = 1.85
+rule = "none"
 
 [elements.h2]
-scale = 1.6
+scale = 1.45
 rule = "none"
 
 [elements.blockquote]
@@ -47,19 +45,15 @@ color = "$text_muted"
 indent = 24
 
 [elements.inline_code]
-color = "#a63735"
 radius = 4
 
 [elements.code_block]
-style = "outline"
-radius = 4
+style = "flat"
+radius = 6
 
 [elements.table]
 style = "horizontal"
-header_bg = "#f0ede4"
-
-[elements.em]
-style = "font"
+header_bg = "#efece3"
 
 [elements.link]
-underline = "always"
+underline = "hover"

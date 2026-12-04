@@ -64,11 +64,27 @@ impl App {
     /// 快速打开面板打开时不处理。
     pub(in crate::app) fn context_click(&mut self, x: f32, y: f32) {
         if self.settings.open
-            && let Some(SettingsPart::KeyRow(action)) = self.settings_part_at(x, y)
+            && let Some(part) = self.settings_part_at(x, y)
         {
-            self.cancel_key_edit();
-            self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
-            return;
+            match part {
+                SettingsPart::KeyRow(action) => {
+                    self.cancel_key_edit();
+                    self.open_context_menu(MenuTarget::Shortcut(action), (x, y));
+                    return;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                SettingsPart::ThemeCard(index) => {
+                    if let Some(custom_index) = self
+                        .theme_gallery_items()
+                        .get(index)
+                        .and_then(|item| item.custom_index)
+                    {
+                        self.open_context_menu(MenuTarget::CustomTheme(custom_index), (x, y));
+                    }
+                    return;
+                }
+                _ => {}
+            }
         }
         if self.settings.open || self.overlays.form_dialog.is_some() || self.overlays.picker.open {
             return;
@@ -240,19 +256,11 @@ impl App {
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
         let entries = match &target {
-            MenuTarget::LightTheme | MenuTarget::DarkTheme => {
-                let dark = matches!(target, MenuTarget::DarkTheme);
-                if !self.theme_choice_enabled(dark) {
-                    return;
-                }
-                theme_menu(self, dark)
-            }
             #[cfg(not(target_arch = "wasm32"))]
-            MenuTarget::ThemeExamples => crate::theme::install::EXAMPLES
-                .iter()
-                .enumerate()
-                .map(|(i, _)| MenuEntry::Item(MenuCommand::ThemeExample(i), true))
-                .collect(),
+            MenuTarget::CustomTheme(_) => vec![
+                MenuEntry::Item(MenuCommand::RevealTheme, true),
+                MenuEntry::Item(MenuCommand::RemoveTheme, true),
+            ],
             MenuTarget::BodyFont => body_font_menu(),
             MenuTarget::CodeFont => code_font_menu(self.config.editor_font.as_deref()),
             MenuTarget::LineHeight => line_height_menu(),
@@ -613,8 +621,6 @@ impl App {
         let right_aligned = matches!(
             target,
             MenuTarget::TabList
-                | MenuTarget::LightTheme
-                | MenuTarget::DarkTheme
                 | MenuTarget::BodyFont
                 | MenuTarget::CodeFont
                 | MenuTarget::LineHeight
@@ -633,8 +639,6 @@ impl App {
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = match target {
-            MenuTarget::LightTheme => Some(Setting::LightTheme),
-            MenuTarget::DarkTheme => Some(Setting::DarkTheme),
             MenuTarget::BodyFont => Some(Setting::BodyFont),
             MenuTarget::CodeFont => Some(Setting::CodeFont),
             MenuTarget::LineHeight => Some(Setting::LineHeight),
@@ -673,7 +677,6 @@ impl App {
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
         if workspace_menu
-            || matches!(control, Some(Setting::LightTheme | Setting::DarkTheme))
             || !cfg!(target_os = "macos")
             || self.window.handle.is_none()
         {
@@ -772,7 +775,7 @@ impl App {
                     tag: 0,
                     children: self.prepare_menu(items, context, numbered),
                 }),
-                MenuEntry::Heading(_) | MenuEntry::Separator => None,
+                MenuEntry::Separator => None,
             })
             .collect()
     }

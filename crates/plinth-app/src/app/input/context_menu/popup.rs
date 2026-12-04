@@ -150,12 +150,6 @@ pub(crate) struct PopupMenu {
     /// 第一级菜单的最小宽度（逻辑像素）；没有要求时为 0。
     pub min_width: f32,
     pub app_icon: Option<std::sync::Arc<plinth_preview::image::Pixels>>,
-    /// Cached document specimen for the hovered theme and its selected variant.
-    pub theme_specimen: Option<(
-        std::sync::Arc<plinth_theme::Theme>,
-        bool,
-        plinth_preview::image::Pixels,
-    )>,
     /// 目录菜单：当前文件的路径，展开目录时据此给它的各级上层目录打勾；其他菜单为 `None`。
     pub current: Option<PathBuf>,
     /// 键入的筛选文字；没有筛选时为空。
@@ -182,7 +176,6 @@ impl PopupMenu {
             right_aligned: flags.1,
             min_width: 0.0,
             app_icon: None,
-            theme_specimen: None,
             current: None,
             query: String::new(),
             all: None,
@@ -420,7 +413,6 @@ impl App {
                         rows: children,
                     });
                 }
-                MenuEntry::Heading(title) => rows.push(PopupRow::Heading(title.clone())),
                 MenuEntry::Separator => {
                     // 开头、结尾和连着的分隔线不画。
                     if rows.last().is_some_and(|r| *r != PopupRow::Separator) {
@@ -805,36 +797,6 @@ impl App {
                 let current =
                     (self.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);
                 plinth_config::OptionAsMeta::ALL.get(i) == Some(&current)
-            }
-            MenuCommand::ThemeFollowLight => self.dark_follows_light(),
-            MenuCommand::ThemeDefault => {
-                let dark = self
-                    .overlays
-                    .context_menu
-                    .as_ref()
-                    .is_some_and(|menu| matches!(menu.target, MenuTarget::DarkTheme));
-                !(dark && self.dark_follows_light())
-                    && self
-                        .themes
-                        .select(self.configured_theme(dark), dark)
-                        .meta
-                        .id
-                        == plinth_theme::themes(dark)[0].canonical_id
-            }
-            MenuCommand::NamedTheme {
-                dark,
-                custom,
-                index,
-            } => {
-                let theme = self.themes.select(self.configured_theme(dark), dark);
-                self.overlays
-                    .context_menu
-                    .as_ref()
-                    .is_some_and(|menu| matches!(menu.target, MenuTarget::DarkTheme) == dark)
-                    && !(dark && self.dark_follows_light())
-                    && self
-                        .theme_option(dark, custom, index)
-                        .is_some_and(|(id, _)| id == theme.meta.id)
             }
             MenuCommand::BodyFontDefault => self.config.markdown_body_font.is_none(),
             MenuCommand::BodyFont(i) => {

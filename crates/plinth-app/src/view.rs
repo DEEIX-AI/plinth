@@ -41,7 +41,6 @@ pub(crate) mod settings;
 mod status;
 mod suggest;
 mod terminal;
-mod theme_specimen;
 mod word_highlight;
 mod workspace;
 

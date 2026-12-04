@@ -5,6 +5,7 @@
 
 pub(crate) mod agent;
 mod keys;
+mod themes;
 
 use std::borrow::Cow;
 
@@ -315,6 +316,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         }
         caret = caret.or(draw_row(app, frame, row, body));
     }
+    themes::draw(app, frame, layout);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -513,10 +515,6 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                         .to_owned(),
                     false,
                 ),
-                Setting::LightTheme | Setting::DarkTheme => {
-                    let dark = row.setting == Setting::DarkTheme;
-                    (app.theme_name(dark), !app.theme_choice_enabled(dark))
-                }
                 Setting::BodyFont => {
                     let label = app
                         .config
@@ -591,17 +589,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 }
                 _ => (String::new(), false),
             };
-            let enabled = !matches!(row.setting, Setting::LightTheme | Setting::DarkTheme)
-                || app.theme_choice_enabled(row.setting == Setting::DarkTheme);
-            super::controls::popup_value(
-                app,
-                frame,
-                row.control,
-                &text,
-                dim,
-                enabled && hovered,
-                clip,
-            );
+            super::controls::popup_value(app, frame, row.control, &text, dim, hovered, clip);
             None
         }
         SettingControl::Switch => {
@@ -621,10 +609,9 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::Button => {
             match row.setting {
                 #[cfg(not(target_arch = "wasm32"))]
-                Setting::ThemesDirectory | Setting::ThemeExamples | Setting::InstallTheme => {
+                Setting::ThemesDirectory | Setting::InstallTheme => {
                     let label = match row.setting {
-                        Setting::ThemeExamples => t!("settings-theme-browse"),
-                        Setting::InstallTheme => t!("settings-theme-choose-file"),
+                        Setting::InstallTheme => t!("settings-install-theme"),
                         _ => t!("settings-themes-open"),
                     };
                     draw_action_button(

@@ -7,6 +7,7 @@ mod adopt;
 mod card;
 mod formatters;
 pub(super) mod shortcuts;
+pub(crate) mod themes;
 
 use std::ops::RangeInclusive;
 
@@ -82,6 +83,8 @@ pub struct SettingsState {
     pub motion: Option<(bool, super::animation::Clock)>,
     /// 「外观」分段换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
     pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
+    /// 「跟随系统」外观下当前正在画廊里预览与选配的槽位（`false` = 浅色，`true` = 深色）。
+    pub theme_slot_dark: bool,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
     pub switch_slide: Option<(Setting, super::animation::Clock)>,
     /// 出现、消失动画用的快照，动画开头画一次存下来，动画结束就释放。
@@ -177,6 +180,7 @@ impl App {
         self.settings.error = self.broken_font(SettingsPage::default());
         self.settings.keyboard = false;
         self.settings.hover = None;
+        self.settings.theme_slot_dark = self.palette.dark;
         #[cfg(all(target_os = "macos", not(test)))]
         {
             self.settings.default_markdown_status = crate::macos::default_markdown_status();
@@ -348,6 +352,8 @@ impl App {
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,
+            theme_auto: self.theme_choice == ThemeChoice::Auto,
+            theme_card_count: self.theme_gallery_items().len(),
         };
         if self.settings.standalone {
             // macOS draws the native buttons over the content. Keep their clearance
@@ -1324,62 +1330,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 应用主题。单模式主题立即切到对应外观，自适应主题使用当前外观模式。
-    pub(super) fn set_named_theme(&mut self, dark: bool, id: String, adaptive: bool) {
-        if dark {
-            self.config.dark_theme = Some(id);
-        } else {
-            self.config.light_theme = Some(id);
-        }
-        let choice = if adaptive {
-            self.theme_choice
-        } else if dark {
-            ThemeChoice::Dark
-        } else {
-            ThemeChoice::Light
-        };
-        if choice != self.theme_choice {
-            self.set_theme_choice(choice);
-        } else {
-            self.apply_theme(choice);
-            self.save_config();
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn install_theme_file(&mut self, path: &std::path::Path) {
-        self.finish_theme_install(
-            crate::theme::registry::ensure_directory()
-                .map_err(|e| e.to_string())
-                .and_then(|root| crate::theme::install::local(path, &root)),
-        );
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn install_theme_example(&mut self, index: usize) {
-        if let Some(example) = crate::theme::install::EXAMPLES.get(index) {
-            self.finish_theme_install(
-                crate::theme::registry::ensure_directory()
-                    .map_err(|e| e.to_string())
-                    .and_then(|root| crate::theme::install::example(example, &root)),
-            );
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn finish_theme_install(&mut self, result: Result<String, String>) {
-        match result {
-            Ok(id) => {
-                self.reload_themes();
-                self.notify(NoticeKind::Done, t!("settings-theme-installed", id = id));
-            }
-            Err(error) => self.notify(
-                NoticeKind::Error,
-                t!("settings-theme-install-failed", error = error),
-            ),
-        }
-    }
-
     /// 切换主题并记住选择。
     pub(super) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         if choice != self.theme_choice {
@@ -1389,6 +1339,11 @@ impl App {
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);
+        self.settings.theme_slot_dark = match choice {
+            ThemeChoice::Light => false,
+            ThemeChoice::Dark => true,
+            ThemeChoice::Auto => self.palette.dark,
+        };
         self.save_config();
         self.request_redraw();
     }

@@ -1,4 +1,4 @@
-//! 将本地主题包与随应用提供的主题示例安装到本机目录。
+//! 将本地主题包安装或移除出本机主题目录。
 
 #![allow(
     clippy::disallowed_methods,
@@ -9,28 +9,6 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-pub(crate) struct Example {
-    pub id: &'static str,
-    pub name: &'static str,
-    manifest: &'static str,
-    cover: &'static [u8],
-}
-
-pub(crate) const EXAMPLES: [Example; 2] = [
-    Example {
-        id: "plinth.han",
-        name: "Han",
-        manifest: include_str!("../../../../examples/themes/plinth.han/theme.toml"),
-        cover: include_bytes!("../../../../examples/themes/plinth.han/cover.webp"),
-    },
-    Example {
-        id: "plinth.ash",
-        name: "Ash",
-        manifest: include_str!("../../../../examples/themes/plinth.ash/theme.toml"),
-        cover: include_bytes!("../../../../examples/themes/plinth.ash/cover.webp"),
-    },
-];
 
 pub(crate) fn local(path: &Path, root: &Path) -> Result<String, String> {
     let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -51,12 +29,16 @@ pub(crate) fn local(path: &Path, root: &Path) -> Result<String, String> {
     Ok(id)
 }
 
-pub(crate) fn example(example: &Example, root: &Path) -> Result<String, String> {
-    install(root, example.id, |destination| {
-        fs::write(destination.join("theme.toml"), example.manifest)?;
-        fs::write(destination.join("cover.webp"), example.cover)
-    })?;
-    Ok(example.id.to_owned())
+pub(crate) fn remove(id: &str, root: &Path) -> Result<(), String> {
+    if !plinth_theme::valid_id(id) || !plinth_theme::installable_id(id) {
+        return Err(format!("Cannot remove built-in or invalid theme {id}."));
+    }
+    let target = root.join(id);
+    let metadata = fs::symlink_metadata(&target).map_err(|e| e.to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(format!("{id} is not a theme package directory."));
+    }
+    fs::remove_dir_all(&target).map_err(|e| e.to_string())
 }
 
 fn install(
@@ -134,13 +116,20 @@ fn copy_package(source: &Path, destination: &Path, remaining: &mut u64) -> std::
 
 #[cfg(test)]
 #[test]
-fn bundled_and_file_installations_validate_and_refuse_existing_ids() {
+fn local_install_and_remove_validate_and_refuse_existing_ids() {
     let root = std::env::temp_dir().join(format!("plinth-theme-install-{}", std::process::id()));
-    let source = root.join("source");
+    let _ = fs::remove_dir_all(&root);
+    let source = root.join("source/plinth.han");
     let target = root.join("target");
-    let id = example(&EXAMPLES[0], &source).unwrap();
-    let manifest = source.join(&id).join("theme.toml");
-    assert_eq!(local(&manifest, &target).unwrap(), id);
+    fs::create_dir_all(&source).unwrap();
+    let manifest = source.join("theme.toml");
+    fs::write(
+        &manifest,
+        include_str!("../../../../examples/themes/plinth.han/theme.toml"),
+    )
+    .unwrap();
+    let id = local(&manifest, &target).unwrap();
+    assert_eq!(id, "plinth.han");
     assert!(plinth_theme::load_dir(&target.join(&id)).1.passed());
     assert!(local(&manifest, &target).is_err());
     assert!(
@@ -148,5 +137,8 @@ fn bundled_and_file_installations_validate_and_refuse_existing_ids() {
             .unwrap()
             .all(|entry| entry.unwrap().file_name() == id.as_str())
     );
+    remove(&id, &target).unwrap();
+    assert!(!target.join(&id).exists());
+    assert!(remove("plinth.day", &target).is_err());
     fs::remove_dir_all(root).unwrap();
 }

@@ -86,7 +86,7 @@ mod tests {
     use super::widgets::{self, ButtonKind, ButtonSpec};
     use super::{HitMap, TextBasis, render};
     use crate::layout::{DialogLayout, DialogPart};
-    use crate::theme::{LIGHT, Palette};
+    use crate::theme::Palette;
 
     #[test]
     fn dialog_header_and_footer_align_with_dialog_layout() {
@@ -99,7 +99,7 @@ mod tests {
             cap_height: m.cap_height,
         };
         let layout = DialogLayout::question(Rect::new(0.0, 0.0, 600.0, 400.0), 0, 1);
-        let p = &Palette(LIGHT);
+        let p = Palette::for_dark(false);
         let mut header_hits = HitMap::new();
         let mut footer_hits = HitMap::new();
 

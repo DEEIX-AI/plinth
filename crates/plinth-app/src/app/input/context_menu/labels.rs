@@ -12,20 +12,6 @@ impl App {
             Some(MenuTarget::NotebookWorkspaces { .. })
         );
         match command {
-            #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ThemeExample(i) => MenuLabel::plain(
-                crate::theme::install::EXAMPLES
-                    .get(i)
-                    .map_or("", |example| example.name),
-            ),
-            MenuCommand::NamedTheme {
-                dark,
-                custom,
-                index,
-            } => MenuLabel::plain(
-                self.theme_option(dark, custom, index)
-                    .map_or("", |(_, name)| name),
-            ),
             MenuCommand::Reveal if workspace_menu && cfg!(target_os = "macos") => {
                 MenuLabel::plain(t!("workspace-show-in-finder"))
             }

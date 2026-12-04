@@ -828,7 +828,12 @@ impl App {
                     CursorIcon::Text
                 }
                 Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
-                Some(SettingsPart::Link(_) | SettingsPart::Result(_)) => CursorIcon::Pointer,
+                Some(
+                    SettingsPart::Link(_)
+                    | SettingsPart::Result(_)
+                    | SettingsPart::ThemeSlot(_)
+                    | SettingsPart::ThemeCard(_),
+                ) => CursorIcon::Pointer,
                 _ => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);

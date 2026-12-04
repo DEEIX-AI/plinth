@@ -198,19 +198,12 @@ pub enum MenuCommand {
     DefaultShellCustom,
     /// [`TextWidth::ALL`](plinth_config::TextWidth::ALL) 中的序号（从 0 起）。
     TextWidth(usize),
-    /// 设置外观页中浅色/深色主题菜单的「默认」。
-    ThemeDefault,
-    /// 深色外观沿用浅色主题。
-    ThemeFollowLight,
-    /// 安装一套随应用提供的示例主题。
+    /// 在系统文件管理器中打开自定义主题包目录。
     #[cfg(not(target_arch = "wasm32"))]
-    ThemeExample(usize),
-    /// 主题列表中的内置或自定义主题。
-    NamedTheme {
-        dark: bool,
-        custom: bool,
-        index: usize,
-    },
+    RevealTheme,
+    /// 从本机主题目录移除自定义主题包。
+    #[cfg(not(target_arch = "wasm32"))]
+    RemoveTheme,
     /// 设置外观页中「正文字体」菜单的「自动（跟随主题）」。
     BodyFontDefault,
     /// 设置外观页中「正文字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
@@ -455,11 +448,10 @@ impl MenuCommand {
                 .get(i)
                 .map_or("", |&choice| crate::layout::auto_save_label(choice)),
             MenuCommand::FontDefault => t!("settings-font-default"),
-            MenuCommand::ThemeDefault => t!("settings-theme-default"),
-            MenuCommand::ThemeFollowLight => t!("settings-theme-same-as-light"),
             #[cfg(not(target_arch = "wasm32"))]
-            MenuCommand::ThemeExample(_) => "",
-            MenuCommand::NamedTheme { .. } => "",
+            MenuCommand::RevealTheme => t!("settings-theme-reveal"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::RemoveTheme => t!("settings-theme-remove"),
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
             | MenuCommand::LineHeight(None)
@@ -659,13 +651,9 @@ pub enum MenuTarget {
     AutoSave,
     SettingsLanguage,
     OpenFolderMode,
-    /// 设置外观页中的「浅色主题」。
-    LightTheme,
-    /// 浏览可以安装的示例主题。
+    /// 外观设置中右键自定义主题卡片弹出的操作菜单（索引指向 `ThemeRegistry::custom`）。
     #[cfg(not(target_arch = "wasm32"))]
-    ThemeExamples,
-    /// 设置外观页中的「深色主题」。
-    DarkTheme,
+    CustomTheme(usize),
     /// 设置外观页中的「正文字体」。
     BodyFont,
     /// 设置外观页中的「代码字体」。
@@ -721,8 +709,6 @@ pub enum MenuTarget {
 /// 菜单中的一行：一条命令（带是否可用），分隔线，或悬停时展开的子菜单。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEntry {
-    /// 分组标题。
-    Heading(String),
     /// 一条命令，布尔值表示是否可用。
     Item(MenuCommand, bool),
     /// 按住 `⌥` 时代替前一项显示的命令（系统菜单的备选项），布尔值表示是否可用。
@@ -755,7 +741,7 @@ impl MenuEntry {
                             return Some(command);
                         }
                     }
-                    MenuEntry::Heading(_) | MenuEntry::Separator => {}
+                    MenuEntry::Separator => {}
                 }
             }
             None
@@ -770,7 +756,7 @@ impl MenuEntry {
                 *c == command && *enabled
             }
             MenuEntry::Submenu(_, items) => MenuEntry::offers(items, command),
-            MenuEntry::Heading(_) | MenuEntry::Separator => false,
+            MenuEntry::Separator => false,
         })
     }
 }

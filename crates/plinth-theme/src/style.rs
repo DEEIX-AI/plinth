@@ -308,11 +308,10 @@ impl Theme {
     /// 将既有内置配色放入主题模型。
     pub fn builtin(entry: &ThemeEntry) -> Self {
         let dark = entry.palette.dark;
-        let (style, fonts) = builtin_typography(entry.id);
         let variant = ThemeVariant {
             palette: *entry.palette,
             colors: DocColors::default(),
-            style,
+            style: TypesetStyle::BUILTIN,
         };
         let (light, night) = if dark {
             (None, Some(variant))
@@ -330,7 +329,7 @@ impl Theme {
             },
             light,
             dark: night,
-            fonts,
+            fonts: ThemeFonts::default(),
         }
     }
 
@@ -342,168 +341,4 @@ impl Theme {
             self.light.as_ref()
         }
     }
-}
-
-// Keep the default pair readable at the application's normal proportions. The other built-ins
-// carry their own typography so the appearance selection goes beyond the palette.
-fn builtin_typography(id: &str) -> (TypesetStyle, ThemeFonts) {
-    let names = |families: &[&str]| families.iter().map(|family| (*family).to_owned()).collect();
-    let serif = [
-        "Georgia",
-        "Songti SC",
-        "Noto Serif CJK SC",
-        "Liberation Serif",
-    ];
-    let humanist = ["Avenir Next", "Segoe UI", "Noto Sans CJK SC", "DejaVu Sans"];
-    let neutral = [
-        "Helvetica Neue",
-        "Segoe UI",
-        "Noto Sans CJK SC",
-        "Liberation Sans",
-    ];
-    let mono = ["Menlo", "Consolas", "DejaVu Sans Mono", "Liberation Mono"];
-    let code = [
-        "JetBrains Mono",
-        "Cascadia Mono",
-        "Menlo",
-        "DejaVu Sans Mono",
-    ];
-    let (body, heading, emphasis, mono, size, line, gap, width, rule) = match id {
-        "plinth-slate" => (
-            &neutral[..],
-            &humanist[..],
-            &humanist[..],
-            &code[..],
-            16.0,
-            1.55,
-            1.0,
-            740,
-            HeadingRule::None,
-        ),
-        "paper" => (
-            &[
-                "Palatino",
-                "Book Antiqua",
-                "Noto Serif CJK SC",
-                "Liberation Serif",
-            ][..],
-            &serif[..],
-            &serif[..],
-            &mono[..],
-            18.0,
-            1.8,
-            1.25,
-            680,
-            HeadingRule::Below,
-        ),
-        "plinth-paper" => (
-            &serif[..],
-            &serif[..],
-            &["Kaiti SC", "KaiTi", "Georgia", "Noto Serif CJK SC"][..],
-            &mono[..],
-            17.0,
-            1.75,
-            1.1,
-            690,
-            HeadingRule::Double,
-        ),
-        "ink" => (
-            &serif[..],
-            &neutral[..],
-            &serif[..],
-            &code[..],
-            16.0,
-            1.65,
-            1.15,
-            700,
-            HeadingRule::Below,
-        ),
-        "ember" => (
-            &humanist[..],
-            &serif[..],
-            &serif[..],
-            &mono[..],
-            17.0,
-            1.65,
-            1.1,
-            730,
-            HeadingRule::None,
-        ),
-        "midnight" => (
-            &neutral[..],
-            &neutral[..],
-            &humanist[..],
-            &code[..],
-            15.0,
-            1.5,
-            0.9,
-            760,
-            HeadingRule::Below,
-        ),
-        "dusk" => (
-            &serif[..],
-            &humanist[..],
-            &serif[..],
-            &mono[..],
-            16.0,
-            1.7,
-            1.25,
-            700,
-            HeadingRule::None,
-        ),
-        "sky" => (
-            &humanist[..],
-            &neutral[..],
-            &humanist[..],
-            &mono[..],
-            16.0,
-            1.55,
-            1.1,
-            740,
-            HeadingRule::Below,
-        ),
-        "vermilion" => (
-            &serif[..],
-            &["Songti SC", "Noto Serif CJK SC", "Georgia"][..],
-            &["Kaiti SC", "KaiTi", "Georgia", "Noto Serif CJK SC"][..],
-            &code[..],
-            17.0,
-            1.7,
-            1.15,
-            710,
-            HeadingRule::None,
-        ),
-        "mist" => (
-            &neutral[..],
-            &serif[..],
-            &serif[..],
-            &mono[..],
-            16.0,
-            1.65,
-            1.15,
-            720,
-            HeadingRule::None,
-        ),
-        _ => return (TypesetStyle::BUILTIN, ThemeFonts::default()),
-    };
-    let mut style = TypesetStyle {
-        font_size: Some(size),
-        line_height: line,
-        paragraph_gap: gap,
-        content_width: Some(width),
-        em_font: true,
-        ..TypesetStyle::BUILTIN
-    };
-    style.headings[0].rule = rule;
-    style.headings[1].rule = HeadingRule::None;
-    (
-        style,
-        ThemeFonts {
-            body: names(body),
-            heading: names(heading),
-            mono: names(mono),
-            emphasis: names(emphasis),
-            assets: Vec::new(),
-        },
-    )
 }

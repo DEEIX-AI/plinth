@@ -190,8 +190,7 @@ fn menu_commands(app: &App) -> Vec<(MenuCommand, bool)> {
                 crate::app::input::context_menu::MenuEntry::Submenu(_, items) => {
                     flatten(items, out)
                 }
-                crate::app::input::context_menu::MenuEntry::Heading(_)
-                | crate::app::input::context_menu::MenuEntry::Separator => {}
+                crate::app::input::context_menu::MenuEntry::Separator => {}
             }
         }
     }
@@ -309,6 +308,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 .unwrap();
             crate::layout::theme_segment(control, i)
         }
+        SettingsPart::ThemeSlot(dark) => layout.theme_gallery.slot_tabs.unwrap()[usize::from(dark)],
+        SettingsPart::ThemeCard(index) => layout.theme_gallery.cards[index],
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,

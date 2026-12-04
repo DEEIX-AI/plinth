@@ -402,9 +402,9 @@ const fn mix(fg: Rgba, bg: Rgba, t: f32) -> Rgba {
 /// 四档比例依次用于行、行内改动的字、边线和行号栏标记；深色主题叠得浓一些，否则在深色底上
 /// 看不出来。比例取自调参，按两种配色下改动可见程度相当校准。
 /// 深色主题下差异里删除的颜色：比编辑区底色亮、不带色相的灰。
-const DELETED_DARK: Rgba = palettes::hex(0x9DA1A8);
+const DELETED_DARK: Rgba = Rgba::hex(0x9DA1A8);
 /// 浅色主题下差异里删除的颜色：比编辑区底色暗、不带色相的灰。
-const DELETED_LIGHT: Rgba = palettes::hex(0x70737D);
+const DELETED_LIGHT: Rgba = Rgba::hex(0x70737D);
 
 const fn shade(mark: Rgba, card: Rgba, dark: bool) -> DiffShade {
     let t = if dark {

@@ -2,8 +2,6 @@
 
 use super::*;
 
-pub(crate) const SAME_AS_LIGHT: &str = "same-as-light";
-
 impl App {
     /// 返回界面缩放倍数（配置中的 `ui.zoom` 除以 100，未设置时为 1）。
     pub(crate) fn zoom(&self) -> f32 {
@@ -216,74 +214,12 @@ impl App {
 
     /// 返回为某个外观配置的主题 ID。
     pub(crate) fn configured_theme(&self, dark: bool) -> Option<&str> {
-        if dark && self.dark_follows_light() {
-            self.config.light_theme.as_deref()
-        } else if dark {
-            self.config
-                .dark_theme
-                .as_deref()
-                .filter(|id| *id != SAME_AS_LIGHT)
+        let id = if dark {
+            self.config.dark_theme.as_deref()
         } else {
             self.config.light_theme.as_deref()
-        }
-    }
-
-    /// 是否可让深色外观复用浅色外观所选主题的深色变体。
-    pub(crate) fn can_follow_light(&self) -> bool {
-        let theme = self
-            .themes
-            .select(self.config.light_theme.as_deref(), false);
-        theme.meta.scheme == plinth_theme::Scheme::Auto
-            || theme.meta.id == plinth_theme::LIGHT_THEMES[0].canonical_id
-    }
-
-    /// 深色外观是否沿用浅色主题。
-    pub(crate) fn dark_follows_light(&self) -> bool {
-        matches!(
-            self.config.dark_theme.as_deref(),
-            None | Some(SAME_AS_LIGHT)
-        ) && self.can_follow_light()
-    }
-
-    /// 固定外观时只有当前外观的主题选择器可操作。
-    pub(crate) fn theme_choice_enabled(&self, dark: bool) -> bool {
-        match self.theme_choice {
-            ThemeChoice::Auto => true,
-            ThemeChoice::Light => !dark,
-            ThemeChoice::Dark => dark,
-        }
-    }
-
-    /// 返回菜单索引对应的标识及名称。
-    pub(crate) fn theme_option(
-        &self,
-        dark: bool,
-        custom: bool,
-        index: usize,
-    ) -> Option<(&str, &str)> {
-        if custom {
-            self.themes
-                .options(dark)
-                .find(|(i, _)| *i == index)
-                .map(|(_, theme)| (theme.meta.id.as_str(), theme.meta.name.as_str()))
-        } else {
-            plinth_theme::themes(dark)
-                .get(index)
-                .map(|entry| (entry.canonical_id, entry.name))
-        }
-    }
-
-    /// 返回设置页中当前选择的主题名称。
-    pub(crate) fn theme_name(&self, dark: bool) -> String {
-        if dark && self.dark_follows_light() {
-            return plinth_i18n::t!("settings-theme-same-as-light").to_owned();
-        }
-        let theme = self.themes.select(self.configured_theme(dark), dark);
-        if theme.meta.id == plinth_theme::themes(dark)[0].canonical_id {
-            plinth_i18n::t!("settings-theme-default").to_owned()
-        } else {
-            theme.meta.name.clone()
-        }
+        };
+        id.filter(|id| *id != "same-as-light")
     }
 
     /// 选择对应外观的配色和排版数据。

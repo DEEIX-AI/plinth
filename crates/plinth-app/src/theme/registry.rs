@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock};
 
 use plinth_theme::Theme;
 
-static BUILTINS: LazyLock<[[Arc<Theme>; 6]; 2]> = LazyLock::new(|| {
+static BUILTINS: LazyLock<[[Arc<Theme>; 3]; 2]> = LazyLock::new(|| {
     [&plinth_theme::LIGHT_THEMES, &plinth_theme::DARK_THEMES]
         .map(|entries| std::array::from_fn(|i| Arc::new(Theme::builtin(&entries[i]))))
 });
@@ -41,16 +41,31 @@ impl ThemeRegistry {
         registry
     }
 
-    pub(crate) fn options(&self, dark: bool) -> impl Iterator<Item = (usize, &Theme)> {
+    pub(crate) fn builtins(dark: bool) -> &'static [Arc<Theme>; 3] {
+        &BUILTINS[usize::from(dark)]
+    }
+
+    pub(crate) fn custom_entries(&self, dark: bool) -> impl Iterator<Item = (usize, &Arc<Theme>)> {
         self.custom
             .iter()
             .enumerate()
             .filter_map(move |(i, (_, theme))| {
                 theme
-                    .as_deref()
+                    .as_ref()
                     .filter(|theme| theme.variant(dark).is_some())
                     .map(|theme| (i, theme))
             })
+    }
+
+    pub(crate) fn custom_by_index(&self, index: usize) -> Option<&Arc<Theme>> {
+        self.custom.get(index).and_then(|(_, theme)| theme.as_ref())
+    }
+
+    pub(crate) fn find_custom(&self, id: &str) -> Option<&Arc<Theme>> {
+        self.custom
+            .iter()
+            .find(|(key, _)| key == id)
+            .and_then(|(_, theme)| theme.as_ref())
     }
 
     pub(crate) fn select(&self, id: Option<&str>, dark: bool) -> Arc<Theme> {

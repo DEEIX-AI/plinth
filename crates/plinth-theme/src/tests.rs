@@ -38,7 +38,7 @@ fn terminal_colors_stand_out_from_the_card() {
 
 #[test]
 fn unreadable_colors_get_just_enough_contrast() {
-    let dark_bg = DARK.editor_bg;
+    let dark_bg = PLINTH_NIGHT.editor_bg;
     // 深蓝字在深色底上：调亮到刚好 3:1，色相不变（还是蓝的）。
     let navy = Rgba::hex(0x000080);
     let fixed = readable(navy, dark_bg, 3.0);
@@ -70,8 +70,10 @@ fn plinth_themes_are_comfortable_and_readable() {
     for (id, p) in [
         ("plinth-night", &PLINTH_NIGHT),
         ("plinth-slate", &PLINTH_SLATE),
+        ("plinth-ink", &PLINTH_INK),
         ("plinth-day", &PLINTH_DAY),
         ("plinth-paper", &PLINTH_PAPER),
+        ("plinth-mist", &PLINTH_MIST),
     ] {
         // 设置里选得到。
         assert!(themes(p.dark).iter().any(|t| t.id == id), "{id}");
@@ -105,6 +107,14 @@ fn plinth_themes_are_comfortable_and_readable() {
                 "{id} {i}"
             );
         }
+    }
+    for entry in LIGHT_THEMES
+        .iter()
+        .chain(&DARK_THEMES)
+        .filter(|entry| entry.id != "plinth-day")
+    {
+        let report = validate(&Theme::builtin(entry));
+        assert!(report.passed(), "{}: {:?}", entry.id, report.errors);
     }
 }
 
@@ -291,13 +301,17 @@ fn all_builtin_aliases_resolve_to_the_same_palette() {
 }
 
 #[test]
-fn builtin_presets_have_distinct_reading_typography() {
-    let paper = Theme::builtin(&LIGHT_THEMES[1]);
-    let sky = Theme::builtin(&LIGHT_THEMES[2]);
-    assert_ne!(paper.fonts.body, sky.fonts.body);
-    assert_ne!(paper.fonts.heading, sky.fonts.heading);
-    assert_ne!(
-        paper.light.unwrap().style.line_height,
-        sky.light.unwrap().style.line_height
-    );
+fn builtin_themes_keep_clean_default_typography_and_aliases() {
+    for entry in LIGHT_THEMES.iter().chain(&DARK_THEMES) {
+        let theme = Theme::builtin(entry);
+        assert_eq!(theme.fonts, ThemeFonts::default(), "{}", entry.id);
+        let variant = theme.variant(entry.palette.dark).unwrap();
+        assert_eq!(variant.style, TypesetStyle::BUILTIN, "{}", entry.id);
+    }
+    assert_eq!(theme_index(false, Some("plinth.plinth-paper")), 1);
+    assert_eq!(theme_index(false, Some("paper")), 1);
+    assert_eq!(theme_index(false, Some("vermilion")), 2);
+    assert_eq!(theme_index(true, Some("dusk")), 1);
+    assert_eq!(theme_index(true, Some("ink")), 2);
+    assert_eq!(theme_index(true, Some("unknown-theme")), 0);
 }

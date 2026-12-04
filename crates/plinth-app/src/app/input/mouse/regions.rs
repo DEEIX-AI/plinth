@@ -75,6 +75,14 @@ impl App {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.set_theme_choice(choice);
             }
+            Some(SettingsPart::ThemeSlot(dark)) => {
+                self.settings.selected = crate::layout::Setting::Theme;
+                self.set_theme_gallery_slot(dark);
+            }
+            Some(SettingsPart::ThemeCard(index)) => {
+                self.settings.selected = crate::layout::Setting::Theme;
+                self.select_theme_card(index);
+            }
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);

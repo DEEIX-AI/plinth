@@ -208,7 +208,7 @@ fn file_kinds_cover_each_ecosystem() {
 
 #[test]
 fn project_badges_take_the_initials_and_the_given_color() {
-    let light = Palette(plinth_theme::LIGHT);
+    let light = Palette(plinth_theme::PLINTH_DAY);
     let badge = light.project_badge("grok2api", 3);
     assert_eq!(badge.initials, "GR");
     assert_eq!((badge.background, badge.text), light.badges[3]);

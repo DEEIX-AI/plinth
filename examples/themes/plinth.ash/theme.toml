@@ -3,34 +3,35 @@ id = "plinth.ash"
 name = "Ash"
 version = "1.0.0"
 author = "Plinth"
-description = "灰蓝底色和低彩度暖橙强调色，适合跨日夜写作。"
+description = "中性石板灰阶与低饱和钴蓝强调色，适合跨日夜结构化写作。"
 color_scheme = "auto"
 
 [light.palette]
-frame = "#eaedf1"
-card = "#f7f8fa"
-text = "#24262a"
-text_muted = "#555c65"
-accent = "#8a451b"
+frame = "#e9ecf0"
+card = "#f6f7f9"
+text = "#21252c"
+text_muted = "#58606e"
+accent = "#3b5b94"
 
 [dark.palette]
-frame = "#171920"
-card = "#22252d"
-text = "#ececf2"
-text_muted = "#b7bbc6"
-accent = "#efb37d"
+frame = "#15181e"
+card = "#1d2129"
+text = "#e4e7ed"
+text_muted = "#a5adbc"
+accent = "#82a8e8"
 
 [typography]
 body_font = ["PingFang SC", "Noto Sans CJK SC"]
-heading_font = ["Songti SC", "Noto Serif CJK SC"]
-emphasis_font = ["Kaiti SC", "Noto Serif CJK SC"]
+heading_font = ["PingFang SC", "Noto Sans CJK SC"]
 line_height = 1.65
 content_width = 720
 
 [elements.h1]
-rule = "below"
+scale = 1.85
+rule = "none"
 
 [elements.h2]
+scale = 1.45
 rule = "none"
 
 [elements.blockquote]
@@ -46,11 +47,8 @@ underline = "hover"
 style = "striped"
 scale = 0.9
 
-[elements.em]
-style = "font"
-
 [light.elements.mark]
-bg = "#f9e5bd"
+bg = "#f4e3b8"
 
 [dark.elements.mark]
-bg = "#594235"
+bg = "#493c28"

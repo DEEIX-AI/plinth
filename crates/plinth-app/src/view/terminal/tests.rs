@@ -4,7 +4,7 @@ use super::*;
 
 #[test]
 fn bold_is_bright_only_when_asked() {
-    let p = &crate::theme::DARK;
+    let p = crate::theme::Palette::for_dark(true);
     let bold_red = Style {
         fg: TermColor::Indexed(1),
         attrs: Attrs(Attrs::BOLD),
@@ -30,7 +30,7 @@ fn bold_is_bright_only_when_asked() {
 #[test]
 fn contrast_protection_leaves_shape_characters_alone() {
     let colors = Colors {
-        p: &crate::theme::LIGHT,
+        p: crate::theme::Palette::for_dark(false),
         reverse: false,
         min: 3.0,
         bright: false,

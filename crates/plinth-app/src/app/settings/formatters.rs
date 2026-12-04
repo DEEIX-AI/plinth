@@ -54,11 +54,6 @@ impl App {
 
     /// 在 `setting` 所在行的下方弹出该设置项的菜单，或执行「连接 Agent」页中的复制/安装动作。
     pub(in crate::app) fn settings_open_menu(&mut self, setting: Setting) {
-        if matches!(setting, Setting::LightTheme | Setting::DarkTheme)
-            && !self.theme_choice_enabled(setting == Setting::DarkTheme)
-        {
-            return;
-        }
         let copy_and_mark = |app: &mut App, text: &str| {
             app.settings.selected = setting;
             app.set_clipboard(text.to_owned(), false);
@@ -80,14 +75,6 @@ impl App {
             Setting::InstallTheme => {
                 self.settings.selected = setting;
                 self.pick(Pick::InstallTheme);
-                return;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ThemeExamples => {
-                if let Some(row) = self.settings_layout().row(setting).copied() {
-                    self.settings.selected = setting;
-                    self.open_context_menu(MenuTarget::ThemeExamples, menu_below(row.control));
-                }
                 return;
             }
             Setting::AgentInstallSkill => {
@@ -159,8 +146,6 @@ impl App {
         let target = match setting {
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
-            Setting::LightTheme => MenuTarget::LightTheme,
-            Setting::DarkTheme => MenuTarget::DarkTheme,
             Setting::BodyFont => MenuTarget::BodyFont,
             Setting::CodeFont => MenuTarget::CodeFont,
             Setting::LineHeight => MenuTarget::LineHeight,

@@ -24,7 +24,6 @@ mod selection;
 pub(crate) mod table;
 mod toolbar;
 mod viewer;
-pub(in crate::view) use viewer::draw_items;
 
 use caret::draw_live_caret;
 use line_numbers::{draw_source_numbers, number_room};
