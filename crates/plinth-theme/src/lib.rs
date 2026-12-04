@@ -69,7 +69,7 @@ impl Rgba {
     }
 }
 
-/// 一套配色，深色（[`DARK`]）和浅色（[`LIGHT`]）各有一个实例。
+/// 一套配色。内置配色分为 [`DARK_THEMES`] 和 [`LIGHT_THEMES`]。
 ///
 /// 颜色字段按用途分组：底色、线条与阴影、文字、交互状态、编辑区、语法高亮。
 #[derive(Debug, Clone, Copy, PartialEq)]
