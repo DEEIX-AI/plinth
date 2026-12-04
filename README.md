@@ -71,14 +71,14 @@ Edit directly in a calm, single-view formatted canvas instead of juggling split 
 - **WikiLinks & Navigation**: Link across notes with `[[WikiLinks]]` or standard Markdown links, complete with path disambiguation and backlink indexing.
 - **Built for Bilingual Writing**: Smooth CJK IME input composition, automatic CJK-Latin spacing, punctuation squeeze, and formatting-preserving paste from web pages and rich-text tables.
 
-### Instant Search & 16 Handcrafted Themes
+### Instant Search & Built-in Themes
 
 <p align="center">
   <img src="./.github/assets/readme-search-dark.webp" width="100%" alt="Plinth dark mode with the Cmd+P quick search overlay matching Harmonic across Acoustics, Tuning, and Theory notes alongside a live preview pane." />
 </p>
 
 - **Full-Text Quick Search (`⌘P`)**: Filter across note titles and body content instantaneously with an inline live preview pane.
-- **16 Light & Dark Themes**: Switch effortlessly between curated light and dark palettes, English and Simplified Chinese UI, trackpad pinch-to-zoom, and touch gestures.
+- **Six built-in themes** give you three light palettes and three dark palettes. Plinth supports English and Simplified Chinese, trackpad pinch-to-zoom, and touch gestures.
 
 ### Built-In Reference Previews
 
