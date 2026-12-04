@@ -894,9 +894,8 @@ impl App {
         ) {
             self.relayout();
         }
-        // 关掉大纲时焦点在大纲上的，交给文件树。
-        if setting == Setting::Outline && !on && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
+        if setting == Setting::Outline && !on {
+            self.outline_disabled();
         }
         if setting == Setting::DiffInline {
             self.apply_diff_layout();

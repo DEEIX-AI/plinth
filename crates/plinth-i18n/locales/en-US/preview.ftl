@@ -62,6 +62,7 @@ preview-markdown-image-alt = Image
 preview-markdown-diagram-expand = Show All
 preview-markdown-diagram-collapse = Show Less
 preview-markdown-code-copied = Copied code
+preview-markdown-code-plain = Plain text
 preview-markdown-link-hint = { $key }-click the link, or click here to open
 preview-markdown-heading-not-found = This heading isn’t in the document
 preview-markdown-link-file-not-found = The linked file wasn’t found

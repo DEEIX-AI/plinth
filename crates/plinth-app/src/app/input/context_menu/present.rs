@@ -676,10 +676,7 @@ impl App {
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if workspace_menu
-            || !cfg!(target_os = "macos")
-            || self.window.handle.is_none()
-        {
+        if workspace_menu || !cfg!(target_os = "macos") || self.window.handle.is_none() {
             let mut rows = self.popup_rows(&entries, context, &mut 0);
             if workspace_menu {
                 rows.insert(

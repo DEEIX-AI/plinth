@@ -217,6 +217,8 @@ pub enum Block {
         text: String,
         /// 代码与原文的对照，原文位置相对所在顶层块的起点；HTML 的 `<pre>` 中没有对照。
         map: SourceMap,
+        /// 围栏代码块开围栏在原文中的起点（相对所在顶层块）；缩进或 HTML 代码块为 `None`。
+        fence: Option<usize>,
     },
     /// 引用；GFM 的 `> [!NOTE]` 这类提示块带上种类。
     Quote(Option<Alert>, Vec<Block>),

@@ -150,26 +150,35 @@ impl App {
                 )
                 .intersect(side);
             }
-            (false, SidebarView::Files) => {
-                let width = (side.w - 44.0).clamp(0.0, 212.0);
-                let x = side.x + (side.w - width) / 2.0;
-                let recent = (0..self.state.recent.len())
-                    .take(RECENT_LIMIT)
-                    .collect::<Vec<_>>();
-                let top = header.bottom();
-                let height = 64.0 + ROW * (recent.len() + 2) as f32;
-                let mut y = top + ((side.bottom() - top - height) * 0.46).max(0.0) + 56.0;
-                let clipped = |y| Rect::new(x, y, width, ROW).intersect(side);
-                let button_width = 133.0_f32.min(width);
-                nav.open_folder = Rect::new(x + (width - button_width) / 2.0, y, button_width, ROW)
-                    .intersect(side);
-                y += ROW + 14.0;
-                for i in recent {
-                    nav.recent.push((clipped(y), i));
-                    y += ROW;
+            (false, SidebarView::Files | SidebarView::Outline) => {
+                use crate::theme::BUTTON_GAP;
+                let toggle = self.layout.sidebar_button;
+                let x = header.right() - toggle.w;
+                if self.config.outline != Some(false) && x >= toggle.right() + BUTTON_GAP {
+                    nav.outline = Rect::new(x, toggle.y, toggle.w, toggle.h);
                 }
-                nav.more = clipped(y);
-                self.layout.tree.h = 0.0;
+                if self.panels.sidebar.view == SidebarView::Files {
+                    let width = (side.w - 44.0).clamp(0.0, 212.0);
+                    let x = side.x + (side.w - width) / 2.0;
+                    let recent = (0..self.state.recent.len())
+                        .take(RECENT_LIMIT)
+                        .collect::<Vec<_>>();
+                    let top = header.bottom();
+                    let height = 64.0 + ROW * (recent.len() + 2) as f32;
+                    let mut y = top + ((side.bottom() - top - height) * 0.46).max(0.0) + 56.0;
+                    let clipped = |y| Rect::new(x, y, width, ROW).intersect(side);
+                    let button_width = 133.0_f32.min(width);
+                    nav.open_folder =
+                        Rect::new(x + (width - button_width) / 2.0, y, button_width, ROW)
+                            .intersect(side);
+                    y += ROW + 14.0;
+                    for i in recent {
+                        nav.recent.push((clipped(y), i));
+                        y += ROW;
+                    }
+                    nav.more = clipped(y);
+                    self.layout.tree.h = 0.0;
+                }
             }
             _ => {}
         }

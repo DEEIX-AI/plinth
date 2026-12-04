@@ -28,12 +28,53 @@ fn lay_themed(
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,
 ) -> Vec<(Out, f32)> {
+    lay_with_options(markdown, width, letter_spacing, style, &HashMap::new())
+}
+
+fn lay_with_images(
+    markdown: &str,
+    width: f32,
+    images: &HashMap<PathBuf, ImageSlot>,
+) -> Vec<(Out, f32)> {
+    lay_with_options(
+        markdown,
+        width,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        images,
+    )
+}
+
+fn lay_with_options(
+    markdown: &str,
+    width: f32,
+    letter_spacing: f32,
+    style: &plinth_theme::TypesetStyle,
+    images: &HashMap<PathBuf, ImageSlot>,
+) -> Vec<(Out, f32)> {
     let parsed = plinth_preview::markdown::parse(markdown);
+    let mut laid = Vec::new();
+    draw_typeset(images, letter_spacing, style, |cx, env| {
+        for block in &parsed.blocks {
+            let mut out = Out::default();
+            let flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
+            laid.push((out, flow.height));
+        }
+    });
+    laid
+}
+
+fn draw_typeset(
+    images: &HashMap<PathBuf, ImageSlot>,
+    letter_spacing: f32,
+    style: &plinth_theme::TypesetStyle,
+    draw: impl FnOnce(&mut Cx<'_, '_>, Env),
+) {
     let mut renderer =
         Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
-    let (images, toggled) = (HashMap::new(), HashSet::new());
+    let toggled = HashSet::new();
     let mut memo = Memo::default();
-    let mut laid = Vec::new();
+    let image_path = |url: &str| Some(PathBuf::from(url));
     renderer.draw(|frame| {
         let accent = Color::hex(0x3574f0);
         let mut cx = Cx {
@@ -48,8 +89,8 @@ fn lay_themed(
             accent,
             colors: Colors::new(TEXT, Color::hex(0x808080), accent, false),
             dark: false,
-            images: &images,
-            image_path: &|_| None,
+            images,
+            image_path: &image_path,
             missing_image: None,
             wanted: Vec::new(),
             memo: &mut memo,
@@ -64,17 +105,14 @@ fn lay_themed(
             repeat: 0,
             toggles: HashMap::new(),
         };
-        let env = Env {
-            color: TEXT,
-            depth: 0,
-        };
-        for block in &parsed.blocks {
-            let mut out = Out::default();
-            let flow = cx.block(block, 0.0, 0.0, width, env, &mut out);
-            laid.push((out, flow.height));
-        }
+        draw(
+            &mut cx,
+            Env {
+                color: TEXT,
+                depth: 0,
+            },
+        );
     });
-    laid
 }
 
 /// 返回 `out` 中文字项的（基线，字号，颜色，文字）。
@@ -226,6 +264,16 @@ fn focused_empty_table_never_degrades_to_raw_source() {
             rect.w
         );
     }
+}
+
+#[test]
+fn wide_text_only_tables_keep_natural_columns_and_scroll() {
+    let cell = "alpha beta gamma delta epsilon zeta";
+    let markdown = format!("| A | B | C |\n|---|---|---|\n| {cell} | {cell} | {cell} |\n");
+    let laid = lay(&markdown, 340.0);
+    let out = &laid[0].0;
+    assert_eq!(out.scrolls.len(), 1);
+    assert_eq!(lines(out), 2, "the body cells should each fit on one line");
 }
 
 #[test]
@@ -684,4 +732,214 @@ fn themed_quotes_tables_and_code_use_variant_geometry() {
             table == TableStyle::Striped
         );
     }
+}
+
+fn ready_image(width: u32, height: u32) -> ImageSlot {
+    ImageSlot::Ready {
+        width,
+        height,
+        density: 1,
+        picture: None,
+        pixels: Vec::new(),
+        drawing: Vec::new(),
+    }
+}
+
+#[test]
+fn large_image_table_can_patch_an_edited_text_cell() {
+    let mut markdown =
+        "| Note | Image |\n|---|---|\n| A much wider note | ![icon](icon.png) |\n".to_owned();
+    markdown.push_str(&"| old | |\n".repeat(100));
+    let parsed = plinth_preview::markdown::parse(&markdown);
+    let block = &parsed.blocks[0];
+    let images = HashMap::from([(PathBuf::from("icon.png"), ready_image(32, 32))]);
+    let word_start = markdown.find("| old |").unwrap() + 2;
+    let original_len = markdown.len();
+    let original = Raw::new(
+        Arc::from(markdown.as_str()),
+        0..original_len,
+        original_len,
+        word_start + 2,
+        false,
+        None,
+    );
+    markdown.replace_range(word_start..word_start + 3, "new");
+    let reparsed = plinth_preview::markdown::parse(&markdown);
+    let changed_image = markdown.replacen("icon.png", "mark.png", 1);
+    let reparsed_image = plinth_preview::markdown::parse(&changed_image);
+    let edited = Raw::new(
+        markdown.into(),
+        0..original_len,
+        original_len,
+        word_start + 2,
+        false,
+        None,
+    );
+    draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            let mut laid = cx.layout_block(block, 340.0, env, Some(&original));
+            assert!(cx.patch_block(&mut laid, block, true, 340.0, env, Some(&edited)));
+            assert!(laid.text.contains("new"));
+            assert!(cx.patch_block(
+                &mut laid,
+                &reparsed.blocks[0],
+                false,
+                340.0,
+                env,
+                Some(&edited),
+            ));
+            let changed_image = Raw::new(
+                changed_image.into(),
+                0..original_len,
+                original_len,
+                word_start + 2,
+                false,
+                None,
+            );
+            assert!(!cx.patch_block(
+                &mut laid,
+                &reparsed_image.blocks[0],
+                false,
+                340.0,
+                env,
+                Some(&changed_image),
+            ));
+        },
+    );
+}
+
+#[test]
+fn large_images_in_two_column_table_scale_to_fit_without_scrolling() {
+    let mut images = HashMap::new();
+    images.insert(PathBuf::from("left.png"), ready_image(1920, 1080));
+    images.insert(PathBuf::from("right.png"), ready_image(1920, 1080));
+    let md = "| Left | Right |\n| :---: | :---: |\n| ![left](left.png) | ![right](right.png) |\n";
+    let laid = lay_with_images(md, 760.0, &images);
+    let out = &laid[0].0;
+    assert!(
+        out.scrolls.is_empty(),
+        "two-column image grid should fit without horizontal scroll"
+    );
+    let (rect, cols, rows) = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table {
+                rect, cols, rows, ..
+            } => Some((*rect, cols.clone(), rows.clone())),
+            _ => None,
+        })
+        .expect("table should emit Item::Table");
+    assert_eq!(cols.len(), 2);
+    assert!(
+        rect.w <= 760.0,
+        "table width {} exceeded viewport 760.0",
+        rect.w
+    );
+    assert!(
+        (cols[0] - cols[1]).abs() <= 1.0,
+        "equal images should balance columns: {cols:?}"
+    );
+
+    let imgs: Vec<Rect> = out
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Image { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(imgs.len(), 2);
+    for (col_idx, img) in imgs.iter().enumerate() {
+        assert!(
+            img.w < cols[col_idx],
+            "image width {} should fit inside column {}",
+            img.w,
+            cols[col_idx]
+        );
+        assert!(img.w > 200.0, "image width {} should not be crushed", img.w);
+        let ratio = img.w / img.h;
+        assert!(
+            (ratio - 16.0 / 9.0).abs() < 0.05,
+            "aspect ratio distorted: {ratio}"
+        );
+        assert!(
+            img.h < rows[1],
+            "row height {} must contain image height {}",
+            rows[1],
+            img.h
+        );
+    }
+    // Second image starts inside second column rather than overlapping the first.
+    assert!(
+        imgs[1].x >= cols[0],
+        "second image x={} overlaps col 0 width={}",
+        imgs[1].x,
+        cols[0]
+    );
+}
+
+#[test]
+fn small_icons_in_table_keep_natural_size() {
+    let mut images = HashMap::new();
+    images.insert(PathBuf::from("a.png"), ready_image(32, 32));
+    images.insert(PathBuf::from("b.png"), ready_image(32, 32));
+    let md = "| A | B |\n|---|---|\n| ![a](a.png) | ![b](b.png) |\n";
+    let laid = lay_with_images(md, 600.0, &images);
+    let out = &laid[0].0;
+    assert!(out.scrolls.is_empty());
+    let imgs: Vec<Rect> = out
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Image { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(imgs.len(), 2);
+    for img in imgs {
+        assert_eq!((img.w, img.h), (32.0, 32.0));
+    }
+}
+
+#[test]
+fn mixed_text_and_image_table_keeps_text_compact_and_scales_image() {
+    let mut images = HashMap::new();
+    images.insert(PathBuf::from("shot.png"), ready_image(1600, 900));
+    let md = "| Item | Preview |\n|---|---|\n| ID | ![shot](shot.png) |\n";
+    let laid = lay_with_images(md, 760.0, &images);
+    let out = &laid[0].0;
+    assert!(out.scrolls.is_empty());
+    let (rect, cols) = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, cols, .. } => Some((*rect, cols.clone())),
+            _ => None,
+        })
+        .expect("table should emit Item::Table");
+    assert!(rect.w <= 760.0);
+    assert!(
+        cols[0] < 120.0,
+        "short text column stayed compact: {}",
+        cols[0]
+    );
+    assert!(
+        cols[1] > 500.0,
+        "image column got remaining space: {}",
+        cols[1]
+    );
+    let img = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Image { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .expect("image should be emitted");
+    assert!(img.w < cols[1]);
+    assert!(img.w > 480.0);
 }

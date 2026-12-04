@@ -50,13 +50,13 @@ struct SuggestRow {
 /// 绘制补全列表（开着、有文件时），记下卡片和各行的位置。
 pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     let suggest = &app.preview.markdown.suggest;
-    let Some(caret) = app.ime.cursor else {
+    let Some(caret) = suggest.anchor.or(app.ime.cursor) else {
         return;
     };
     if suggest.at.is_none() || suggest.hits.is_empty() {
         return;
     }
-    // 文件显示文件名和所在目录，标题显示文字和级别（`H2`）。
+    // 文件显示文件名和所在目录，标题显示文字和级别（`H2`），语言显示名称与标识。
     let rows: Vec<(String, String)> = (suggest.hits.iter())
         .map(|hit| match hit {
             Hit::File(path, _) => match path.rsplit_once('/') {
@@ -68,9 +68,13 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
                 let key = command.action().and_then(crate::keymap::shortcut);
                 (command.label().to_owned(), key.unwrap_or_default())
             }
+            Hit::Language { id, name, .. } => (name.clone(), id.clone()),
         })
         .collect();
-    let commands = matches!(suggest.hits.first(), Some(Hit::Command(_)));
+    let commands = matches!(
+        suggest.hits.first(),
+        Some(Hit::Command(_) | Hit::Language { .. })
+    );
     let headings = matches!(suggest.hits.first(), Some(Hit::Heading(..)));
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let text_x = ROW_INSET + PAD + ICON + ICON_GAP;
@@ -96,7 +100,11 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         PopoverOptions {
             margin: MARGIN,
             gap: 4.0,
-            offset_x: -text_x,
+            offset_x: if suggest.anchor.is_some() {
+                0.0
+            } else {
+                -text_x
+            },
             prefer_larger_side: false,
             min_height: None,
         },
@@ -132,10 +140,10 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
             SuggestRow {
                 index: i,
                 name: shown_name,
-                icon_file: if headings {
-                    String::from("a.md")
-                } else {
-                    name.clone()
+                icon_file: match suggest_hit(app, i) {
+                    Some(Hit::Language { icon_ext, .. }) => icon_ext,
+                    _ if headings => String::from("a.md"),
+                    _ => name.clone(),
                 },
                 secondary,
                 hit: suggest_hit(app, i),

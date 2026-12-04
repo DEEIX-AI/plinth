@@ -341,6 +341,7 @@ impl Builder<'_> {
             lang,
             text: code.trim_end_matches('\n').to_owned(),
             map: SourceMap::default(),
+            fence: None,
         });
         Some(rest.get(close + "</pre>".len()..).unwrap_or_default())
     }

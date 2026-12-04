@@ -53,9 +53,7 @@ pub(crate) fn compute(
             let row = index / CARD_COLS;
             let card_x = x + col as f32 * (card_w + CARD_GAP);
             let card_y = *y + row as f32 * (CARD_H + CARD_GAP);
-            layout
-                .cards
-                .push(Rect::new(card_x, card_y, card_w, CARD_H));
+            layout.cards.push(Rect::new(card_x, card_y, card_w, CARD_H));
         }
         let rows = count.div_ceil(CARD_COLS);
         *y += rows as f32 * CARD_H + rows.saturating_sub(1) as f32 * CARD_GAP;

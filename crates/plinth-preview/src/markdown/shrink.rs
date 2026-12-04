@@ -11,7 +11,12 @@ pub(super) fn shrink(blocks: &mut Vec<Block>) {
     for block in blocks {
         match block {
             Block::Paragraph(inline) | Block::Heading(_, inline) => shrink_inline(inline),
-            Block::Code { lang, text, map } => {
+            Block::Code {
+                lang,
+                text,
+                map,
+                fence: _,
+            } => {
                 lang.shrink_to_fit();
                 text.shrink_to_fit();
                 map.shrink_to_fit();

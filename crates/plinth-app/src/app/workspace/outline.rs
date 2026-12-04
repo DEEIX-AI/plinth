@@ -284,7 +284,7 @@ impl App {
     /// 展开时列表高度取 [`OutlineState::height`]，并为文件树至少留下 `OUTLINE_MIN`；过渡途中按
     /// 时钟从起点的高度变到终点。
     pub(in crate::app) fn place_outline(&mut self) {
-        let notebook = self.notebook_sidebar();
+        let writing = self.writing_workspace();
         let l = &mut self.layout;
         l.outline = Rect::default();
         if self.panels.sidebar.view == SidebarView::Outline {
@@ -298,7 +298,7 @@ impl App {
             l.tree.h = 0.0;
             return;
         }
-        if notebook {
+        if writing {
             return;
         }
         let off = self.config.outline == Some(false);
@@ -328,7 +328,7 @@ impl App {
 
     /// 标题行上沿可以拖动调整高度的一条（逻辑像素，上下各 3）；大纲收起或不显示时为空。
     pub(crate) fn outline_divider(&self) -> Rect {
-        if self.notebook_sidebar() || !self.panels.outline.open || self.layout.outline.h <= 0.0 {
+        if self.writing_workspace() || !self.panels.outline.open || self.layout.outline.h <= 0.0 {
             return Rect::default();
         }
         let o = self.layout.outline;
@@ -357,9 +357,22 @@ impl App {
         self.request_redraw();
     }
 
-    /// 切到文件视图并展开大纲，焦点交给大纲（`⌘7`）；大纲在设置中关闭时只在状态栏说明。
+    pub(in crate::app) fn outline_disabled(&mut self) {
+        if self.panels.sidebar.view == SidebarView::Outline && !self.notebook_sidebar() {
+            self.set_sidebar_view(SidebarView::Files);
+        }
+        if self.focus == Focus::Outline {
+            self.focus = Focus::Tree;
+        }
+    }
+
+    /// 打开大纲并将焦点交给大纲（`⌘7`）。
     pub(in crate::app) fn show_outline(&mut self) {
-        if self.notebook_sidebar() {
+        if self.config.outline == Some(false) && !self.notebook_sidebar() {
+            self.flash(t!("workspace-outline-off"));
+            return;
+        }
+        if self.writing_workspace() {
             if self.panels.sidebar.view != SidebarView::Outline {
                 self.panels.outline.source = None;
                 self.panels.outline.revealed = None;
@@ -370,10 +383,6 @@ impl App {
             self.panels.outline.selected = None;
             self.sync_outline(Instant::now());
             self.request_redraw();
-            return;
-        }
-        if self.config.outline == Some(false) {
-            self.flash(t!("workspace-outline-off"));
             return;
         }
         self.set_sidebar_view(SidebarView::Files);

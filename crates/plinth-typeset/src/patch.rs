@@ -13,7 +13,7 @@ use plinth_render::Rect;
 
 use super::block::{
     CodeBoxPatch, CodeLineSpan, ListPatch, PatchIndex, TablePatch, fenced_body, first_block_source,
-    list_item_content_hash, table_row_content_hash,
+    list_item_content_hash, table_row_content_hash, table_row_images,
 };
 use super::{
     Cx, Env, Item, LIST_GAP, LaidBlock, Out, Para, Raw, RawKind, blanks, is_fence, rounded_frame,
@@ -562,6 +562,9 @@ impl Cx<'_, '_> {
         let parsed_delta = if same_parsed {
             0isize
         } else {
+            if table_row_images(&rows[lr]) != p.live_row_images {
+                return false;
+            }
             for (r, row) in rows.iter().enumerate() {
                 if r == lr {
                     continue;
@@ -600,7 +603,7 @@ impl Cx<'_, '_> {
         let (min, max) = self.apply_live_col_bounds(&p.col_bounds, cols, &live, p.pad_x, |r, c| {
             para(head && r == 0, c)
         });
-        let new_widths = crate::table::column_widths(&min, &max, width);
+        let new_widths = crate::table::column_widths(&min, &max, width, p.has_images);
         let new_total: f32 = new_widths.iter().sum::<f32>() + 1.0;
 
         // 判断列宽变化是否属于安全的单列宽度微调：仅编辑列 `lc` 宽度变化、表格未溢出、
@@ -608,6 +611,10 @@ impl Cx<'_, '_> {
         let col_dx = new_widths[lc] - p.widths[lc];
         let widths_changed = new_widths != p.widths;
         if widths_changed {
+            // 改变列宽会改变其他行的图片尺寸，不能只平移后面的列。
+            if p.has_images {
+                return false;
+            }
             let only_lc = new_widths
                 .iter()
                 .zip(&p.widths)

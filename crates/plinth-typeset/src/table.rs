@@ -48,9 +48,12 @@ impl Cx<'_, '_> {
         let live_delta = self.raw.as_ref().map_or(0isize, |raw| {
             raw.leaf.end as isize - raw.parsed_end as isize
         });
+        let has_images = rows.iter().flatten().any(|cell| !cell.images.is_empty());
         let (min, max, col_bounds) =
-            self.column_bounds_cached(rows, cols, &live, pad_x, |r, c| para(head && r == 0, c));
-        let widths = column_widths(&min, &max, width);
+            self.column_bounds_cached(rows, cols, &live, pad_x, has_images, |r, c| {
+                para(head && r == 0, c)
+            });
+        let widths = column_widths(&min, &max, width, has_images);
         let total: f32 = widths.iter().sum::<f32>() + 1.0;
         let record = record_patch
             && self.style.table == plinth_theme::TableStyle::Grid
@@ -181,7 +184,11 @@ impl Cx<'_, '_> {
                 pad_x,
                 pad_y,
                 live_cell: live.as_ref().map(|(r, c, ..)| (*r, *c)),
+                live_row_images: live
+                    .as_ref()
+                    .and_then(|(r, ..)| block::table_row_images(&rows[*r])),
                 live_delta,
+                has_images,
                 col_bounds,
                 row_entries,
                 lines_start,
@@ -356,29 +363,33 @@ impl Cx<'_, '_> {
     }
 
     /// 返回 `cols` 列各自最窄的宽度和不换行时的宽度（逻辑像素），以及大表格的列宽极值摘要。
-    pub(crate) fn column_bounds_cached(
+    fn column_bounds_cached(
         &mut self,
         rows: &[Vec<Inline>],
         cols: usize,
         live: &Option<CaretCell>,
         pad_x: f32,
+        has_images: bool,
         para: impl Fn(usize, usize) -> Para,
     ) -> (Vec<f32>, Vec<f32>, Option<Arc<memo::TableCols>>) {
         if rows.len() >= 32 {
-            let cache_key = memo::key(|h| {
-                (rows.as_ptr() as usize).hash(h);
-                rows.len().hash(h);
-                cols.hash(h);
-                pad_x.to_bits().hash(h);
-                para(0, 0).size.to_bits().hash(h);
-                para(0, 0).bold.hash(h);
-                // 混合首尾行内容，防止内存地址复用误命中不同表格。
-                rows.first().hash(h);
-                rows.last().hash(h);
+            // 图片载入后尺寸会变：保留本次排版的极值供单行修补，不跨次缓存。
+            let cache_key = (!has_images).then(|| {
+                memo::key(|h| {
+                    (rows.as_ptr() as usize).hash(h);
+                    rows.len().hash(h);
+                    cols.hash(h);
+                    pad_x.to_bits().hash(h);
+                    para(0, 0).size.to_bits().hash(h);
+                    para(0, 0).bold.hash(h);
+                    // 混合首尾行内容，防止内存地址复用误命中不同表格。
+                    rows.first().hash(h);
+                    rows.last().hash(h);
+                })
             });
-            let cached = match self.memo.get_table_cols(cache_key) {
-                Some(hit) => hit,
-                None => {
+            let cached = cache_key
+                .and_then(|key| self.memo.get_table_cols(key))
+                .unwrap_or_else(|| {
                     let mut min = vec![(0.0f32, usize::MAX, 0.0f32); cols];
                     let mut max = vec![(0.0f32, usize::MAX, 0.0f32); cols];
                     for (r, row) in rows.iter().enumerate() {
@@ -398,10 +409,11 @@ impl Cx<'_, '_> {
                         }
                     }
                     let built = Arc::new(memo::TableCols { min, max });
-                    self.memo.insert_table_cols(cache_key, Arc::clone(&built));
+                    if let Some(key) = cache_key {
+                        self.memo.insert_table_cols(key, Arc::clone(&built));
+                    }
                     built
-                }
-            };
+                });
             let (min, max) = self.apply_live_col_bounds(&cached, cols, live, pad_x, para);
             return (min, max, Some(cached));
         }
@@ -464,11 +476,14 @@ type CaretCell = (usize, usize, usize, Option<Inline>);
 
 /// 把宽度 `width` 分给各列，返回各列的宽度（逻辑像素）。
 ///
-/// `min`、`max` 是各列最窄的宽度和不换行时的宽度。放得下时各列取不换行的宽度；放不下时每列
-/// 最宽为 `width`，更长的内容在列内换行，表格超出的部分横向滚动，不把各列压窄到逐字换行。
-/// 按该规则排出的表格比 `width` 窄时按比例放宽各列。
-pub(crate) fn column_widths(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
-    let (sum_min, sum_max): (f32, f32) = (min.iter().sum(), max.iter().sum());
+/// `min`、`max` 是各列最窄的宽度和不换行时的宽度。含图表格优先缩到可用宽度，
+/// 其余情况保留自然列宽，放不下时横向滚动。
+pub(crate) fn column_widths(min: &[f32], max: &[f32], width: f32, has_images: bool) -> Vec<f32> {
+    if has_images && let Some(widths) = fit_image_table(min, max, width) {
+        return widths;
+    }
+    let sum_min: f32 = min.iter().sum();
+    let sum_max: f32 = max.iter().sum();
     // 向上取整：向下取整会少零点几像素，最后一个字放不下而换行。
     let capped: Vec<f32> = (min.iter().zip(max))
         .map(|(lo, hi)| hi.min(width.max(*lo)).ceil())
@@ -483,8 +498,40 @@ pub(crate) fn column_widths(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
         capped
     } else {
         let t = (width - sum_min) / (sum_max - sum_min);
-        (min.iter().zip(max))
+        min.iter()
+            .zip(max)
             .map(|(lo, hi)| (lo + (hi - lo) * t).floor())
             .collect()
     }
+}
+
+fn fit_image_table(min: &[f32], max: &[f32], width: f32) -> Option<Vec<f32>> {
+    // 为外框留 1 像素，剩余空间按各列的伸展余量分配。
+    let budget = (width - 1.0).max(0.0);
+    if max.iter().sum::<f32>() <= budget {
+        return Some(max.to_vec());
+    }
+    let min_ceil: f32 = min.iter().map(|lo| lo.ceil()).sum();
+    if min_ceil > budget {
+        return None;
+    }
+    let slack: f32 = min
+        .iter()
+        .zip(max)
+        .map(|(lo, hi)| (hi - lo.ceil()).max(0.0))
+        .sum();
+    if slack <= 0.0 {
+        return Some(min.iter().map(|lo| lo.ceil()).collect());
+    }
+    let fraction = (budget - min_ceil) / slack;
+    Some(
+        min.iter()
+            .zip(max)
+            .map(|(lo, hi)| {
+                let floor = lo.ceil();
+                let room = (hi - floor).max(0.0);
+                (floor + room * fraction).floor()
+            })
+            .collect(),
+    )
 }

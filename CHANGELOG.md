@@ -1,6 +1,7 @@
 ## 0.0.3 · 2026-12-04
 
 - Edit Markdown tables in place. Insert and remove rows and columns, sort by a column, and copy or clear a range of cells. Keyboard navigation reads rows on demand in large tables.
+- Resize images inside Markdown tables, choose a code block language from its badge or while typing the opening fence, and open the outline for a standalone Markdown file.
 - See table headers and column alignment in note cards and search previews. The library restores recently visited folders faster and keeps attachment labels stable as previews load.
 - Use the native macOS menu bar and the reorganized desktop settings. Markdown letter spacing is adjustable, and the macOS menu bar shows the active shortcuts.
 - Keep recent note edits in search results while the index updates. Desktop and CLI saves now share a workspace write lock, and the CLI reports the saved revision when its attribution metadata fails to save.

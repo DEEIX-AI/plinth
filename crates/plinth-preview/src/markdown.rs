@@ -86,8 +86,8 @@ struct Builder<'s> {
     styles: Vec<Style>,
     /// 正在收集替代文字的图片。
     image: Option<Image>,
-    /// 正在收集的代码块：语言和代码。
-    code: Option<(String, String)>,
+    /// 正在收集的代码块：语言、代码和开围栏在原文中的起点。
+    code: Option<(String, String, Option<usize>)>,
     /// 正在收集的 HTML 块。
     html: Option<String>,
     /// 当前 HTML 块中已读到的 `<img>` 个数。
@@ -185,7 +185,7 @@ impl Builder<'_> {
     fn text(&mut self, text: &str, flags: u16) {
         if let Some(image) = &mut self.image {
             image.alt.push_str(text);
-        } else if let Some((_, code)) = &mut self.code {
+        } else if let Some((_, code, _)) = &mut self.code {
             let at = code.len();
             code.push_str(text);
             locate(
@@ -601,20 +601,22 @@ impl Builder<'_> {
             }
             Tag::CodeBlock(kind) => {
                 self.finish_inline();
-                let lang = match kind {
-                    CodeBlockKind::Fenced(info) => info
-                        .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned(),
-                    CodeBlockKind::Indented => String::new(),
+                let (lang, fence) = match kind {
+                    CodeBlockKind::Fenced(info) => (
+                        info.split(|c: char| c.is_whitespace() || c == ',' || c == '{')
+                            .next()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        Some(self.start),
+                    ),
+                    CodeBlockKind::Indented => (String::new(), None),
                 };
-                self.code = Some((lang, String::new()));
+                self.code = Some((lang, String::new(), fence));
                 self.code_map = SourceMap::default();
             }
             Tag::MetadataBlock(_) => {
                 self.finish_inline();
-                self.code = Some(("yaml".to_owned(), String::new()));
+                self.code = Some(("yaml".to_owned(), String::new(), None));
                 self.code_map = SourceMap::default();
                 self.front = true;
             }
@@ -706,7 +708,7 @@ impl Builder<'_> {
                 }
             }
             TagEnd::CodeBlock | TagEnd::MetadataBlock(_) => {
-                if let Some((lang, mut text)) = self.code.take() {
+                if let Some((lang, mut text, fence)) = self.code.take() {
                     if text.ends_with('\n') {
                         text.pop();
                     }
@@ -722,6 +724,7 @@ impl Builder<'_> {
                             lang,
                             text,
                             map: std::mem::take(&mut self.code_map),
+                            fence,
                         },
                     };
                     self.push_block(block);
@@ -1017,7 +1020,12 @@ fn rebase(block: &mut Block, start: usize) {
     let blocks = |blocks: &mut Vec<Block>| blocks.iter_mut().for_each(|b| rebase(b, start));
     match block {
         Block::Paragraph(i) | Block::Heading(_, i) => inline(i),
-        Block::Code { map, .. } => map.rebase(start),
+        Block::Code { map, fence, .. } => {
+            map.rebase(start);
+            if let Some(f) = fence {
+                *f = f.saturating_sub(start);
+            }
+        }
         Block::Quote(_, b) | Block::Footnote(_, b) => blocks(b),
         Block::List(_, items) => items.iter_mut().for_each(|item| {
             item.task_source = item.task_source.saturating_sub(start);

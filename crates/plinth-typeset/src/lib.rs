@@ -346,10 +346,14 @@ impl Item {
             Item::Code {
                 rect: r,
                 text,
+                lang,
+                fence,
                 diagram,
             } => Item::Code {
                 rect: rect(r),
                 text: Arc::clone(text),
+                lang: Arc::clone(lang),
+                fence: *fence,
                 diagram: *diagram,
             },
             Item::Path {
@@ -547,7 +551,7 @@ pub enum Item {
         /// `[ ]` 在原文中的位置。
         source: u32,
     },
-    /// 代码块的范围和内容：鼠标悬停时右上角显示复制按钮。
+    /// 代码块的范围和内容：鼠标悬停时右上角显示语言徽标和复制按钮。
     ///
     /// `diagram` 为真时表示 mermaid 图的范围和源码，复制按钮左侧另显示全屏按钮。
     Code {
@@ -555,6 +559,10 @@ pub enum Item {
         rect: Rect,
         /// 代码或图的源码。
         text: Arc<str>,
+        /// 代码块声明的语言标识；未声明时为空。
+        lang: Arc<str>,
+        /// 围栏代码块开围栏在原文中的起点（相对顶层块）；非围栏或内嵌预览为 `None`。
+        fence: Option<u32>,
         /// 是否为 mermaid 图。
         diagram: bool,
     },
@@ -893,11 +901,19 @@ impl Cx<'_, '_> {
         let flow = match block {
             Block::Paragraph(inline) => self.flow(inline, x, y, width, para, &mut out.items),
             Block::Heading(level, inline) => self.heading(*level, inline, x, y, width, env, out),
-            Block::Code { lang, text, map } => {
+            Block::Code {
+                lang,
+                text,
+                map,
+                fence,
+            } => {
+                let fence = fence.and_then(|f| u32::try_from(f).ok());
                 let diagram = (lang == "mermaid")
-                    .then(|| self.diagram(text, x, y, width, env, &mut out.items))
+                    .then(|| self.diagram(text, fence, x, y, width, env, &mut out.items))
                     .flatten();
-                diagram.unwrap_or_else(|| self.code(lang, text, map, x, y, width, &mut out.items))
+                diagram.unwrap_or_else(|| {
+                    self.code(lang, text, map, fence, x, y, width, &mut out.items)
+                })
             }
             Block::Quote(alert, blocks) => self.quote(*alert, blocks, x, y, width, env, out),
             Block::List(start, items) => self.list(*start, items, x, y, width, env, out),

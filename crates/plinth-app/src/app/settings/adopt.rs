@@ -83,8 +83,8 @@ impl App {
         if minimap {
             self.relayout();
         }
-        if hide_outline && self.focus == Focus::Outline {
-            self.focus = Focus::Tree;
+        if hide_outline {
+            self.outline_disabled();
         }
         if stop_preview_tabs {
             self.preview_tab = None;

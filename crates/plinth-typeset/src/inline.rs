@@ -848,7 +848,12 @@ impl Cx<'_, '_> {
                 word = 0.0;
             }
             if !atom.space {
-                word += atom.width;
+                let min_width = match atom.kind {
+                    // Images scale down to fit available column width during `flow_at`.
+                    AtomKind::Image { .. } => atom.width.min(para.size * 4.0),
+                    _ => atom.width,
+                };
+                word += min_width;
             }
             longest_word = longest_word.max(word);
             line += atom.width;

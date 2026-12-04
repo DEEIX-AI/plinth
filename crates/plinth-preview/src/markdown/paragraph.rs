@@ -248,6 +248,95 @@ pub fn slash(before: &str) -> Option<usize> {
 /// `/` 之后已输入的命令名的最大长度（字符）：超过时不再视为命令。
 const SLASH_QUERY: usize = 24;
 
+/// 返回行内处于开围栏（```` ``` ```` 或 `~~~`）之后语言标识的字节范围（不含前导空白与后续属性）。
+///
+/// 非围栏行、缩进超过 3 个空格、反引号信息字符串中含反引号时返回 `None`。
+pub fn fence_language_span(line: &str) -> Option<std::ops::Range<usize>> {
+    let line = line.trim_end_matches(['\n', '\r']);
+    let rest = parse(line).rest;
+    let body = rest.trim_start_matches(' ');
+    if rest.len() - body.len() > 3 {
+        return None;
+    }
+    let mark = body.chars().next().filter(|&c| matches!(c, '`' | '~'))?;
+    let run = body.chars().take_while(|&c| c == mark).count();
+    if run < 3 {
+        return None;
+    }
+    let info = body[run..].trim_start();
+    if mark == '`' && info.contains('`') {
+        return None;
+    }
+    let start = line.len() - info.len();
+    let token_len = info
+        .find(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | '}'))
+        .unwrap_or(info.len());
+    Some(start..start + token_len)
+}
+
+/// 返回光标之前的一行文字 `before` 中紧跟在代码块开围栏（```` ``` ```` 或 `~~~`）后的位置（字节偏移）。
+///
+/// 语言标识之后已出现空白或属性标记、长度超过上限（24 个字符）时返回 `None`。
+pub fn code_fence_lang(before: &str) -> Option<usize> {
+    let span = fence_language_span(before)?;
+    let query = &before[span.start..];
+    if span.end != before.len() || query.chars().count() > SLASH_QUERY {
+        return None;
+    }
+    Some(span.start)
+}
+
+/// 根据当前行之前的各行判断当前围栏行是否为开围栏（而非闭合上方已打开的围栏）。
+pub fn is_opening_fence_line<'a>(above: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut fence: Option<(char, usize)> = None;
+    for line in above {
+        let line = line.trim_end_matches(['\n', '\r']);
+        let rest = parse(line).rest;
+        let body = rest.trim_start_matches(' ');
+        if rest.len() - body.len() > 3 {
+            continue;
+        }
+        let Some(mark) = body.chars().next().filter(|&c| matches!(c, '`' | '~')) else {
+            continue;
+        };
+        let run = body.chars().take_while(|&c| c == mark).count();
+        if run < 3 {
+            continue;
+        }
+        let info = body[run..].trim();
+        fence = match fence {
+            Some((m, n)) if m == mark && run >= n && info.is_empty() => None,
+            None if !(mark == '`' && info.contains('`')) => Some((mark, run)),
+            open => open,
+        };
+    }
+    fence.is_none()
+}
+
+/// 选中代码块语言时判定下一行状态：若 `next` 紧接着就是匹配的闭围栏（例如自动闭合生成的
+/// ```` ```\n``` ````），返回 `Some(续行前缀)` 以插入空代码行；否则返回 `None` 与下一行的引用前缀字符数。
+pub fn fence_language_accept(opening: &str, next: Option<&str>) -> (Option<String>, usize) {
+    let parsed = parse(opening);
+    let rest = parsed.rest.trim_start_matches(' ');
+    let fence_ch = rest.chars().next().unwrap_or('`');
+    let fence_len = rest.chars().take_while(|&c| c == fence_ch).count();
+    let next_is_closing = next.is_some_and(|line| {
+        let next_rest = parse(line).rest.trim_start_matches(' ').trim_end();
+        next_rest.len() >= fence_len && next_rest.chars().all(|c| c == fence_ch)
+    });
+    if next_is_closing {
+        let prefix = format!(
+            "{}{}",
+            parsed.quote,
+            super::enter::list_continuation(&parsed)
+        );
+        (Some(prefix), 0)
+    } else {
+        let quote_chars = next.map_or(0, |line| parse(line).quote.chars().count());
+        (None, quote_chars)
+    }
+}
+
 /// 返回文中的 ATX 标题（不含围栏代码块中的）：级别、文字和锚点。
 ///
 /// 文字和锚点取自只含这些标题的解析结果（见 [`super::Markdown::headings`]），与预览相同。

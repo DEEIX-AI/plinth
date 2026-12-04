@@ -906,7 +906,12 @@ fn heap_breakdown(md: &plinth_preview::markdown::Markdown) {
             s.block_count += 1;
             match b {
                 Block::Paragraph(i) | Block::Heading(_, i) => inline(i, s),
-                Block::Code { lang, text, map } => {
+                Block::Code {
+                    lang,
+                    text,
+                    map,
+                    fence: _,
+                } => {
                     s.code += lang.capacity() + text.capacity() + map.heap_bytes();
                 }
                 Block::Quote(_, b) | Block::Footnote(_, b) => blocks(b, s),

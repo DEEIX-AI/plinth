@@ -62,6 +62,7 @@ preview-markdown-image-alt = 图片
 preview-markdown-diagram-expand = 展开全部
 preview-markdown-diagram-collapse = 收起
 preview-markdown-code-copied = 已复制代码
+preview-markdown-code-plain = 纯文本
 preview-markdown-link-hint = 按住 { $key } 单击链接，或单击此卡片打开
 preview-markdown-heading-not-found = 未在文档中找到此标题
 preview-markdown-link-file-not-found = 未找到链接指向的文件

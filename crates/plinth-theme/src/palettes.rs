@@ -33,14 +33,29 @@ const fn entry(
 /// 可选的浅色主题，第一个是默认的：晴昼、宣纸、晨雾。
 pub static LIGHT_THEMES: [ThemeEntry; 3] = [
     entry("plinth-day", "plinth.day", "Plinth Day", &PLINTH_DAY),
-    entry("plinth-paper", "plinth.paper", "Plinth Paper", &PLINTH_PAPER),
+    entry(
+        "plinth-paper",
+        "plinth.paper",
+        "Plinth Paper",
+        &PLINTH_PAPER,
+    ),
     entry("plinth-mist", "plinth.mist", "Plinth Mist", &PLINTH_MIST),
 ];
 
 /// 可选的深色主题，第一个是默认的：夜航、远山、墨砚。
 pub static DARK_THEMES: [ThemeEntry; 3] = [
-    entry("plinth-night", "plinth.night", "Plinth Night", &PLINTH_NIGHT),
-    entry("plinth-slate", "plinth.slate", "Plinth Slate", &PLINTH_SLATE),
+    entry(
+        "plinth-night",
+        "plinth.night",
+        "Plinth Night",
+        &PLINTH_NIGHT,
+    ),
+    entry(
+        "plinth-slate",
+        "plinth.slate",
+        "Plinth Slate",
+        &PLINTH_SLATE,
+    ),
     entry("plinth-ink", "plinth.ink", "Plinth Ink", &PLINTH_INK),
 ];
 

@@ -325,9 +325,17 @@ impl Cx<'_, '_> {
         let first = out.items.len() as u32;
         let preview = match block {
             Block::Math(..) => self.preview(block, x, below, width, env, out),
-            Block::Code { lang, text, .. } if lang == "mermaid" => {
-                self.diagram(text, x, below, width, env, &mut out.items)
-            }
+            Block::Code {
+                lang, text, fence, ..
+            } if lang == "mermaid" => self.diagram(
+                text,
+                fence.and_then(|f| u32::try_from(f).ok()),
+                x,
+                below,
+                width,
+                env,
+                &mut out.items,
+            ),
             _ if html => self.preview(block, x, below, width, env, out),
             _ => None,
         };
@@ -522,7 +530,7 @@ impl Cx<'_, '_> {
             ascent: m.ascent,
             descent: m.descent,
         };
-        let language = plinth_syntax::find(lang);
+        let language = plinth_syntax::resolve_fence(lang);
         let markdown = plinth_syntax::find("markdown");
         let mut state = plinth_syntax::LineState::default();
         let bg_at = out.items.len();
@@ -625,6 +633,8 @@ impl Cx<'_, '_> {
             out.items.push(Item::Code {
                 rect,
                 text: body.into(),
+                lang: lang.into(),
+                fence: Some(u32::try_from(leaf.start).unwrap_or(0)),
                 diagram: false,
             });
         }

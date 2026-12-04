@@ -54,6 +54,9 @@ pub const TASK: &str = "\u{1}task:";
 /// 表格工具栏按钮链接的地址前缀，其后为操作名（见 `table_tools`）。
 pub const TABLE: &str = "\u{1}table:";
 
+/// 代码块语言徽标链接的地址前缀，其后为开围栏在原文中的字节偏移；点击时打开语言选择器。
+pub const CODE_LANG: &str = "\u{1}code-lang:";
+
 /// 预览上的一个位置：左边缘（相对内容左边）、所在那一行铺底色的上边缘（和滚动位置同一个
 /// 量法）和高度，均为逻辑像素；见 [`super::Laid::point_of`]。
 pub type Point = (f32, f32, f32);

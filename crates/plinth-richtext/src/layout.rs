@@ -26,8 +26,9 @@ pub use motion::{Before, Fading, Leaving, Moves};
 pub use plinth_typeset::{DETAILS, Memo};
 use query::Hit;
 pub use types::{
-    BASE_RATIO, COPY, EXPAND, Key, LAYOUT_BUDGET, Later, LayoutInput, MAX_WIDTH, NEAR_BLOCKS, Near,
-    PAD, PAD_NARROW, Point, SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH, interpolate, line_box,
+    BASE_RATIO, CODE_LANG, COPY, EXPAND, Key, LAYOUT_BUDGET, Later, LayoutInput, MAX_WIDTH,
+    NEAR_BLOCKS, Near, PAD, PAD_NARROW, Point, SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH, interpolate,
+    line_box,
 };
 use types::{CONTENT_SLACK, block_has_toggle, build_cx, build_live_raw, prepare_memo};
 pub use widgets::{LaidWidget, WIDGET_GAP};

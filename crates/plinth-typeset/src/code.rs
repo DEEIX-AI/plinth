@@ -9,6 +9,7 @@ impl Cx<'_, '_> {
         lang: &str,
         text: &str,
         map: &SourceMap,
+        fence: Option<u32>,
         x: f32,
         y: f32,
         width: f32,
@@ -25,7 +26,7 @@ impl Cx<'_, '_> {
             false => 0.0,
         };
         let room = (width - pad * 2.0 - gutter).max(size);
-        let language = plinth_syntax::find(lang);
+        let language = plinth_syntax::resolve_fence(lang);
         let mut state = plinth_syntax::LineState::default();
         let bg_at = out.len();
         let mut top = y + pad;
@@ -80,6 +81,8 @@ impl Cx<'_, '_> {
         out.push(Item::Code {
             rect,
             text: text.into(),
+            lang: lang.into(),
+            fence,
             diagram: false,
         });
         Flow {

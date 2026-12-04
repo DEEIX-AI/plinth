@@ -184,9 +184,11 @@ impl Cx<'_, '_> {
     /// 排一张 mermaid 图，左上角在 `(x, y)`、最宽 `width`（逻辑像素），水平居中。
     ///
     /// 认不出、不会画的图返回 `None`（按代码块显示）。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn diagram(
         &mut self,
         source: &str,
+        fence: Option<u32>,
         x: f32,
         y: f32,
         width: f32,
@@ -330,6 +332,8 @@ impl Cx<'_, '_> {
         out.push(Item::Code {
             rect: Rect::new(x, y, width.max(w), h),
             text: source.into(),
+            lang: "mermaid".into(),
+            fence,
             diagram: true,
         });
         self.end_paragraph();

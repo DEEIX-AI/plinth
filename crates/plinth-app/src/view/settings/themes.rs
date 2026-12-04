@@ -98,7 +98,12 @@ fn draw_card(
     );
 
     let sidebar_w = (preview.w * 0.25).clamp(22.0, 38.0);
-    let sidebar = Rect::new(preview.x + 6.0, preview.y + 6.0, sidebar_w, preview.h - 11.0);
+    let sidebar = Rect::new(
+        preview.x + 6.0,
+        preview.y + 6.0,
+        sidebar_w,
+        preview.h - 11.0,
+    );
     frame.rect_clipped(sidebar, tp.sidebar_bg, 3.0, clip);
     for i in 0..3 {
         let dot = Rect::new(sidebar.x + 4.5 + i as f32 * 4.5, sidebar.y + 4.5, 2.5, 2.5);
@@ -175,23 +180,13 @@ fn draw_card(
         clip,
     );
     frame.rect_clipped(
-        Rect::new(
-            quote.x + 5.0,
-            quote.y + 4.0,
-            (quote.w - 9.0).max(0.0),
-            2.0,
-        ),
+        Rect::new(quote.x + 5.0, quote.y + 4.0, (quote.w - 9.0).max(0.0), 2.0),
         tp.text_muted.alpha(0.75),
         1.0,
         clip,
     );
     frame.rect_clipped(
-        Rect::new(
-            paper.right() - 21.0,
-            paper.bottom() - 10.0,
-            14.0,
-            5.0,
-        ),
+        Rect::new(paper.right() - 21.0, paper.bottom() - 10.0, 14.0, 5.0),
         tp.accent_fill,
         2.5,
         clip,

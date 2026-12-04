@@ -117,3 +117,30 @@ fn slash_opens_the_command_list_at_a_word_start() {
     assert_eq!(slash("`a /"), None);
     assert_eq!(slash("/h 1"), None);
 }
+
+#[test]
+fn fence_lang_detection_handles_opening_and_closing_fences() {
+    assert_eq!(code_fence_lang("```"), Some(3));
+    assert_eq!(code_fence_lang("```rs"), Some(3));
+    assert_eq!(code_fence_lang("  ~~~py"), Some(5));
+    assert_eq!(code_fence_lang("> ```rust"), Some(5));
+    assert_eq!(code_fence_lang("- ```ts"), Some(5));
+    assert_eq!(code_fence_lang("    ```"), None);
+    assert_eq!(code_fence_lang("``"), None);
+    assert_eq!(code_fence_lang("``` py"), Some(4));
+    assert_eq!(code_fence_lang("```rust "), None);
+    assert_eq!(code_fence_lang("```rust`a"), None);
+    assert_eq!(fence_language_span("```rust {1,3}"), Some(3..7));
+    assert_eq!(fence_language_span("``` \trust {1,3}"), Some(5..9));
+    assert_eq!(fence_language_span("```"), Some(3..3));
+
+    assert!(is_opening_fence_line(["# Title", ""]));
+    assert!(!is_opening_fence_line(["```rust", "fn main() {}"]));
+    assert!(is_opening_fence_line([
+        "```rust",
+        "fn main() {}",
+        "```",
+        ""
+    ]));
+    assert!(is_opening_fence_line(["> ```rust", "> code", "> ```"]));
+}

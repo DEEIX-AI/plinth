@@ -631,6 +631,7 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
             lang: "yaml".into(),
             text,
             map: Default::default(),
+            fence: None,
         }]
     } else {
         vec![

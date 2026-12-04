@@ -469,8 +469,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         })
         .filter(|(a, b)| a < b);
     let focus = app.markdown_focus() && app.focus == crate::app::Focus::Editor;
-    let live_table = app.markdown_live();
-    let resizable = live_table;
+    let live = app.markdown_live();
+    let can_pick_code_lang = live
+        && app
+            .editor
+            .active()
+            .is_some_and(|d| d.readonly_reason().is_none());
+    let label_size = app.fonts.ui_small;
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -766,7 +771,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     } => {
                         let r = at(rect);
                         // 可编辑的预览中，原文可以改写的图片可调整大小。
-                        if spot.is_some() && resizable {
+                        if spot.is_some() && live {
                             let image = ImageAt {
                                 rect: r,
                                 block: i,
@@ -876,7 +881,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rows,
                         ..
                     } => {
-                        if live_table && let Some(range) = laid.block_range(i) {
+                        if live && let Some(range) = laid.block_range(i) {
                             let r = at(rect);
                             let visible = r.intersect(area);
                             if visible.w > 0.0 && visible.h > 0.0 {
@@ -896,23 +901,91 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     Item::Code {
                         rect,
                         text,
+                        lang,
+                        fence,
                         diagram,
                     } => {
                         let r = at(rect);
                         app.hits.markdown_codes.push(r);
-                        if r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1) {
-                            let button = copy_button(r);
+                        let hovered =
+                            r.contains(mouse.0, mouse.1) && area.contains(mouse.0, mouse.1);
+                        let button = copy_button(r);
+                        let leftmost = if *diagram {
+                            Rect {
+                                x: button.x - button.w - 4.0,
+                                ..button
+                            }
+                        } else {
+                            button
+                        };
+                        let label = if lang.is_empty() {
+                            t!("preview-markdown-code-plain")
+                        } else if lang.eq_ignore_ascii_case("mermaid") {
+                            "Mermaid"
+                        } else {
+                            plinth_syntax::resolve_fence(lang).map_or(lang.as_ref(), |l| l.name)
+                        };
+                        let can_pick = fence.is_some() && can_pick_code_lang;
+                        let lang_w = (frame.measure(FontKind::Ui, label_size, label) + 16.0).ceil();
+                        let active_block = live_caret.is_some_and(|c| {
+                            laid.block_range(i)
+                                .is_some_and(|br| br.start <= c && c <= br.end)
+                        });
+                        let lang_rect = if hovered {
+                            let x = leftmost.x - lang_w - 4.0;
+                            (x >= r.x + 6.0).then(|| Rect::new(x, button.y, lang_w, button.h))
+                        } else if !lang.is_empty() || (can_pick && active_block) {
+                            let x = r.right() - lang_w - 6.0;
+                            (x >= r.x + 6.0).then(|| Rect::new(x, button.y, lang_w, button.h))
+                        } else {
+                            None
+                        };
+                        if let Some(lang_rect) = lang_rect {
+                            let pill_hovered = can_pick && lang_rect.contains(mouse.0, mouse.1);
+                            if hovered || (lang.is_empty() && can_pick && active_block) {
+                                frame.rect_clipped(lang_rect, p.editor_bg, 6.0, area);
+                                let bg_alpha = if pill_hovered {
+                                    0.14
+                                } else if hovered {
+                                    0.08
+                                } else {
+                                    0.05
+                                };
+                                frame.rect_clipped(lang_rect, p.text.alpha(bg_alpha), 6.0, area);
+                            }
+                            let ink = if pill_hovered {
+                                p.text
+                            } else if hovered {
+                                p.text_muted
+                            } else {
+                                p.text_muted.alpha(p.text_muted.a * 0.8)
+                            };
+                            let ty = lang_rect.y + lang_rect.h * 0.5 + label_size * 0.35;
+                            frame.text(
+                                FontKind::Ui,
+                                label_size,
+                                lang_rect.x + 8.0,
+                                ty,
+                                label,
+                                ink,
+                                area,
+                            );
+                            if can_pick && let Some(fence) = fence {
+                                let abs_fence =
+                                    laid.block_range(i).map_or(0, |br| br.start) + *fence as usize;
+                                app.hits
+                                    .markdown_links
+                                    .push((lang_rect, format!("{CODE_LANG}{abs_fence}")));
+                            }
+                        }
+                        if hovered {
                             code_button(frame, p, button, area, icons::copy);
                             app.hits.markdown_links.push((button, COPY.to_owned()));
                             app.hits.markdown_copy = Some(text.clone());
                             // 图的复制按钮左侧另有全屏查看按钮。
                             if *diagram {
-                                let expand = Rect {
-                                    x: button.x - button.w - 4.0,
-                                    ..button
-                                };
-                                code_button(frame, p, expand, area, icons::expand);
-                                app.hits.markdown_links.push((expand, EXPAND.to_owned()));
+                                code_button(frame, p, leftmost, area, icons::expand);
+                                app.hits.markdown_links.push((leftmost, EXPAND.to_owned()));
                                 app.hits.markdown_expand = Some(text.clone());
                             }
                         }
@@ -1041,7 +1114,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     app.release_markdown_images(&images, &missing);
     draw_table_scrollbar(app, frame, chosen, area);
-    if live_table {
+    if live {
         draw_table_controls(app, frame, area, mouse);
     }
     if let Some(bar) = caret_bar {

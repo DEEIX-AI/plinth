@@ -655,7 +655,7 @@ pub fn hard_break(before: &str) -> Edit {
 }
 
 /// 缩进到列表项内容的起点；用于正文续行和围栏闭合。
-fn list_continuation(p: &Prefix<'_>) -> String {
+pub(super) fn list_continuation(p: &Prefix<'_>) -> String {
     p.marker.as_ref().map_or_else(String::new, |m| {
         format!("{}{}", p.indent, " ".repeat(m.width()))
     })

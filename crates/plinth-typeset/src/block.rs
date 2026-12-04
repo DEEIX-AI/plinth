@@ -412,7 +412,9 @@ pub(crate) struct TablePatch {
     pub(crate) pad_x: f32,
     pub(crate) pad_y: f32,
     pub(crate) live_cell: Option<(usize, usize)>,
+    pub(crate) live_row_images: Option<u64>,
     pub(crate) live_delta: isize,
+    pub(crate) has_images: bool,
     pub(crate) col_bounds: Arc<crate::memo::TableCols>,
     pub(crate) row_entries: Vec<TableRowEntry>,
     pub(crate) lines_start: u32,
@@ -594,7 +596,25 @@ pub(crate) fn table_row_content_hash(row: &[Inline]) -> u64 {
     for cell in row {
         hash_inline_content(cell, &mut h);
     }
+    if let Some(images) = table_row_images(row) {
+        h = memo::key(|key| (h, images).hash(key));
+    }
     h
+}
+
+/// 单行的图片内容与所在列独立于原文偏移，可用于判断列宽摘要是否还有效。
+pub(crate) fn table_row_images(row: &[Inline]) -> Option<u64> {
+    row.iter().any(|cell| !cell.images.is_empty()).then(|| {
+        memo::key(|key| {
+            for (col, cell) in row
+                .iter()
+                .enumerate()
+                .filter(|(_, cell)| !cell.images.is_empty())
+            {
+                (col, &cell.images).hash(key);
+            }
+        })
+    })
 }
 
 /// `line` 是否为代码块或公式的围栏（三个以上的反引号或波浪号，或 `$$`）。
