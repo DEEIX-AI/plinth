@@ -149,7 +149,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             (row.right() - path_x - 10.0).max(0.0),
         );
         ui_text(frame, app, x, row, &name, p.text, list);
-        ui_text_small(frame, app, path_x, row, &path, p.text_dim, list);
+        ui_text_small(frame, app, path_x, row, &path, p.text_muted, list);
     }
     if picker.hits.is_empty() {
         let row = Rect::new(list.x + 10.0, list.y, list.w - 20.0, 36.0);
@@ -221,7 +221,7 @@ fn draw_preview(
     if !note.folder.is_empty() {
         let row = Rect::new(x, y, width, 22.0);
         let folder = ellipsize(frame, &note.folder, app.fonts.ui_small, width);
-        ui_text_small(frame, app, x, row, &folder, p.text_dim, clip);
+        ui_text_small(frame, app, x, row, &folder, p.text_muted, clip);
         y += row.h;
     }
     let size = app.fonts.ui * 1.42;

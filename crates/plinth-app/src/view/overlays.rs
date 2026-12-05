@@ -541,7 +541,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 };
                 let at = (x + 8.0, row);
                 let size = app.fonts.ui_small;
-                marked_label(frame, app, size, at, &shown, &in_dir, p.text_dim, clip);
+                marked_label(frame, app, size, at, &shown, &in_dir, p.text_muted, clip);
             }
         }
     }
@@ -578,7 +578,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let mut right = row.right() - 14.0;
         if let Some(shortcut) = keymap::shortcut(action) {
             right -= frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut);
-            ui_text_small(frame, app, right, row, &shortcut, p.text_dim, clip);
+            ui_text_small(frame, app, right, row, &shortcut, p.text_muted, clip);
             right -= 16.0;
         }
         if i == 0 && app.overlays.picker.recent > 0 {
@@ -602,7 +602,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
                 Vec::new()
             };
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &english, &marked, p.text_dim, clip);
+            marked_label(frame, app, size, at, &english, &marked, p.text_muted, clip);
         }
     }
 }
@@ -817,7 +817,7 @@ fn draw_folder_rows(
                 Vec::new()
             };
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
-            marked_label(frame, app, size, at, &shown, &marks, p.text_dim, clip);
+            marked_label(frame, app, size, at, &shown, &marks, p.text_muted, clip);
         }
     }
     hits
