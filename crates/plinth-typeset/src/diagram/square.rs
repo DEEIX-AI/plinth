@@ -140,12 +140,23 @@ pub(super) fn square_routes(
     // 出发的线上。
     if ports == Ports::Shared {
         for (&(node, _), ends) in &sides {
-            let Some(&(out, ..)) = ends.iter().find(|end| !end.1) else {
+            let Some(&(out, _, outward)) = ends.iter().find(|end| !end.1) else {
                 continue;
             };
             let center = plan.centers[node].0;
+            let backwards = routes[out]
+                .is_some_and(|route| route.points[0].1 > route.points[route.points.len() - 1].1);
             for &(k, _, far) in ends.iter().filter(|end| end.1) {
                 let by = slack(node).min(across(node) / 2.0);
+                if backwards {
+                    let at = if outward < head[k] {
+                        head[k] - by
+                    } else {
+                        head[k] + by
+                    };
+                    tail[out] = at.clamp(center - slack(node), center + slack(node));
+                    break;
+                }
                 let at = if far < tail[out] {
                     tail[out] - by
                 } else {
