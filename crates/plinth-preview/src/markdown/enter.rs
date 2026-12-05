@@ -463,6 +463,83 @@ pub fn list_prefix(line: &str) -> Option<std::ops::Range<usize>> {
     Some(prefix.quote.len() + prefix.indent.len()..line.len() - prefix.rest.len())
 }
 
+/// Byte offset after the list marker and checkbox of a task line.
+pub fn task_body_start(line: &str) -> Option<usize> {
+    let prefix = parse(line);
+    prefix.marker.filter(|marker| marker.task)?;
+    Some(line.len() - prefix.rest.len())
+}
+
+/// Count the following lines through the last indented block of a nonempty task.
+pub fn task_continuation_lines<S: AsRef<str>>(line: &str, below: impl Iterator<Item = S>) -> usize {
+    let parent = parse(line);
+    let Some(marker) = parent
+        .marker
+        .as_ref()
+        .filter(|marker| marker.task && !parent.rest.trim().is_empty())
+    else {
+        return 0;
+    };
+    continuation_lines(line, &parent, marker, below)
+}
+
+/// Count the remaining lines of the parent before moving an empty item to its level.
+pub fn outdent_continuation_lines<S: AsRef<str>>(
+    line: &str,
+    replacement: &str,
+    after: &str,
+    below: impl Iterator<Item = S>,
+) -> usize {
+    let current = parse(line);
+    let target = parse(replacement);
+    let Some(marker) = target.marker.as_ref() else {
+        return 0;
+    };
+    if current.marker.is_none()
+        || !current.rest.trim().is_empty()
+        || !after.trim().is_empty()
+        || indent_columns(current.indent) <= indent_columns(target.indent)
+    {
+        return 0;
+    }
+    continuation_lines(replacement, &target, marker, below)
+}
+
+fn continuation_lines<S: AsRef<str>>(
+    line: &str,
+    parent: &Prefix<'_>,
+    marker: &Marker<'_>,
+    below: impl Iterator<Item = S>,
+) -> usize {
+    let marker_end =
+        parent.quote.len() + parent.indent.len() + marker.bullet.len() + marker.gap.len();
+    let required = indent_columns(&line[parent.quote.len()..marker_end]);
+    let quote_depth = depth(parent.quote);
+    let mut last = 0;
+    for (index, line) in below.enumerate() {
+        let line = line.as_ref();
+        let body = if quote_depth == 0 {
+            line
+        } else {
+            let quote = parse(line).quote;
+            let Some((end, _)) = quote.match_indices('>').nth(quote_depth - 1) else {
+                break;
+            };
+            let body = &line[end + 1..];
+            body.strip_prefix([' ', '\t']).unwrap_or(body)
+        };
+        if body.trim().is_empty() {
+            continue;
+        }
+        let indent = body.len() - body.trim_start_matches([' ', '\t']).len();
+        if indent_columns(&body[..indent]) < required {
+            break;
+        }
+        last = index + 1;
+    }
+    last
+}
+
 /// 返回 `line` 开头引用标记（`>`）的长度和其后缩进的长度（字节）。
 pub fn margins(line: &str) -> (usize, usize) {
     let p = parse(line);
@@ -522,6 +599,19 @@ pub fn task(before: &str, after: &str) -> Option<Edit> {
             Some((c, _)) => format!("{c} {mark}"),
             None => mark.to_owned(),
         },
+    })
+}
+
+/// Remove the whole marker of an empty task, retaining its quote prefix and indentation.
+pub fn backspace_empty_task(before: &str, after: &str) -> Option<Edit> {
+    let p = parse(before);
+    if !p.marker.is_some_and(|m| m.task) || !p.rest.trim().is_empty() || !after.trim().is_empty() {
+        return None;
+    }
+    Some(Edit {
+        before: before.len() - p.quote.len() - p.indent.len(),
+        after: after.len(),
+        text: String::new(),
     })
 }
 

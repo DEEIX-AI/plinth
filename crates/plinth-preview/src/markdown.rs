@@ -547,6 +547,13 @@ impl Builder<'_> {
                         .take_while(|&b| matches!(b, b' ' | b'\t'))
                         .count();
                     range.end += spaces;
+                    // 松散列表的段落范围可能包含任务记号，复选框由列表项单独绘制。
+                    if let Some(Container::Item(Some((_, marker)), _)) = self.stack.last()
+                        && range.contains(marker)
+                        && let Some(body) = self.source.get(marker + "[ ]".len()..range.end)
+                    {
+                        range.start = range.end - body.trim_start_matches([' ', '\t']).len();
+                    }
                 }
                 if !inline.is_blank() || !inline.images.is_empty() {
                     self.push_block(Block::Paragraph(inline));

@@ -108,6 +108,261 @@ fn enter_after_a_fence_closes_the_block() {
 }
 
 #[test]
+fn task_marker_stays_rendered_when_a_loose_list_item_is_focused() {
+    for (name, source) in [
+        ("plain", "- [ ] First\n\n- [x] **Following**\n  - Child\n"),
+        (
+            "quote",
+            "> - [ ] First\n>\n> - [x] **Following**\n>   - Child\n",
+        ),
+    ] {
+        let (mut app, dir) = live_doc(&format!("md-live-loose-tasks-{name}"), source);
+        app.start_live_editing();
+        for (text, after) in [
+            ("First", true),
+            ("Following", true),
+            ("[ ]", false),
+            ("[x]", false),
+        ] {
+            put_caret(&mut app, text, after);
+            assert_rendered_tasks(&app, 2);
+        }
+        assert_eq!(doc_text(&app), source);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn task_marker_stays_rendered_when_the_caret_leaves_a_list() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let enter = Key::Named(NamedKey::Enter);
+    for (name, source, expected) in [
+        (
+            "plain",
+            "- [ ] First\n- [ ] Following\n  - Child\n\nEnd\n",
+            "- [ ] First\n\n|\n- [ ] Following\n  - Child\n\nEnd\n",
+        ),
+        (
+            "quote",
+            "> - [ ] First\n> - [ ] Following\n>   - Child\n\nEnd\n",
+            "> - [ ] First\n>\n> |\n> - [ ] Following\n>   - Child\n\nEnd\n",
+        ),
+    ] {
+        let (mut app, dir) = live_doc(&format!("md-live-task-gap-{name}"), source);
+        put_caret(&mut app, "First", true);
+        app.start_live_editing();
+        assert!(app.markdown_key(&enter, false));
+        settle(&mut app);
+        assert_rendered_tasks(&app, 3);
+        assert!(app.markdown_key(&enter, false));
+        paint(&mut app);
+        assert_rendered_tasks(&app, 2);
+        settle(&mut app);
+        assert_rendered_tasks(&app, 2);
+        assert_eq!(with_caret(&app), expected, "{name}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+fn assert_rendered_tasks(app: &App, count: usize) {
+    use plinth_typeset::Item;
+
+    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let items = (0..layout.block_count())
+        .filter_map(|block| layout.block_at(block))
+        .flat_map(|block| block.items());
+    assert_eq!(
+        items
+            .filter(|item| matches!(item, Item::Check { .. }))
+            .count(),
+        count
+    );
+    let shown = layout.full_text();
+    assert!(
+        !shown.contains("[ ]") && !shown.contains("[x]"),
+        "{shown:?}"
+    );
+    assert!(
+        ["First", "Following", "Child"]
+            .into_iter()
+            .all(|text| shown.contains(text)),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn empty_nested_task_outdents_after_the_existing_siblings() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let enter = Key::Named(NamedKey::Enter);
+    for (name, ending) in [("lf", "\n"), ("crlf", "\r\n")] {
+        let source = "- [ ] Parent\n  - [ ] First\n  - Existing\n    - Grandchild\n- [ ] Next\n"
+            .replace('\n', ending);
+        let expected =
+            "- [ ] Parent\n  - [ ] First\n  - Existing\n    - Grandchild\n- [ ] |\n- [ ] Next\n"
+                .replace('\n', ending);
+        let (mut app, dir) = live_doc(&format!("md-task-outdent-{name}"), &source);
+        put_caret(&mut app, "First", true);
+        app.start_live_editing();
+        assert!(app.markdown_key(&enter, false));
+        let after_first_enter = with_caret(&app);
+        settle(&mut app);
+        assert!(app.markdown_key(&enter, false));
+        assert_eq!(with_caret(&app), expected);
+        app.run(Command::Undo);
+        assert_eq!(with_caret(&app), after_first_enter);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn task_exit_caret_uses_the_new_paragraph_origin() {
+    use winit::event::Ime;
+    use winit::keyboard::{Key, NamedKey};
+
+    for (name, source, expected) in [
+        (
+            "top",
+            "- [x] First\n  - Child\n- [ ] Following\n\nEnd\n",
+            "- [x] First\n  - Child\n\n|\n- [ ] Following\n\nEnd\n",
+        ),
+        (
+            "quoted",
+            "> > - [ ] First\n> > - [ ] Following\n> >   - Child\n\nEnd\n",
+            "> > - [ ] First\n> >\n> > |\n> > - [ ] Following\n> >   - Child\n\nEnd\n",
+        ),
+    ] {
+        let (mut app, dir) = live_doc(&format!("md-task-exit-origin-{name}"), source);
+        put_caret(&mut app, "First", true);
+        app.start_live_editing();
+        let enter = Key::Named(NamedKey::Enter);
+        assert!(app.markdown_key(&enter, false));
+        settle(&mut app);
+        assert!(app.markdown_key(&enter, false));
+        assert_eq!(with_caret(&app), expected);
+        for after_parse in [false, true] {
+            if after_parse {
+                settle(&mut app);
+            } else {
+                paint(&mut app);
+            }
+            let before = doc_text(&app);
+            let layout = app.preview.markdown.layout.as_ref().unwrap();
+            let caret = app.live_caret_source().unwrap();
+            let (x, y, h) = layout.caret_point(caret).unwrap();
+            let previous = if name == "top" { "Child" } else { "First" };
+            let (prior_x, prior_y, _) = layout.caret_point(before.find(previous).unwrap()).unwrap();
+            let (_, next_y, _) = layout
+                .caret_point(before.find("Following").unwrap())
+                .unwrap();
+            assert!(
+                prior_y < y && y < next_y,
+                "{name} {after_parse}: {prior_y} < {y} < {next_y}"
+            );
+            if name == "top" {
+                assert!(x.abs() < 1.0, "{name} {after_parse}: x={x}");
+            } else {
+                assert!(
+                    0.0 < x && x < prior_x,
+                    "{name} {after_parse}: x={x}, item={prior_x}"
+                );
+            }
+            let area_y = app.preview.markdown.area.y;
+            let scroll = app.preview.markdown.scroll();
+            let left = layout.column_bounds().0;
+            assert_eq!(
+                layout.source_at(area_y, scroll, left + x, area_y - scroll + y + h / 2.0),
+                Some(caret)
+            );
+        }
+        let blank = app.ime.cursor.expect("blank row caret");
+        app.on_ime(Ime::Preedit("ni".into(), Some((2, 2))));
+        paint(&mut app);
+        let composing = app.ime.cursor.expect("IME candidate position");
+        assert!((composing.y - blank.y).abs() < 0.5, "{name}");
+        assert!(composing.x > blank.x, "{name}");
+        assert_eq!(with_caret(&app), expected);
+        app.on_ime(Ime::Commit("你".into()));
+        assert_eq!(with_caret(&app), expected.replace('|', "你|"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn enter_after_a_task_with_children_places_the_next_task_after_its_sublist() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "- [ ] First\n  - See [[Target|reference]]\n- [ ] Following\n";
+    let (mut app, dir) = live_doc("md-live-task-with-child", source);
+    let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
+    let first = shown.find("First").unwrap();
+    let point = point_of(&app, shown[..first].chars().count() + 2);
+    super::click(&mut app, point);
+    let end = if cfg!(target_os = "macos") {
+        NamedKey::ArrowRight
+    } else {
+        NamedKey::End
+    };
+    assert!(app.markdown_key(&Key::Named(end), cfg!(target_os = "macos")));
+    assert_eq!(with_caret(&app), source.replacen("First", "First|", 1));
+    assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+    assert_eq!(
+        with_caret(&app),
+        "- [ ] First\n  - See [[Target|reference]]\n- [ ] |\n- [ ] Following\n"
+    );
+    for after_parse in [false, true] {
+        if after_parse {
+            settle(&mut app);
+        } else {
+            paint(&mut app);
+        }
+        let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
+        assert_eq!(shown.matches("reference").count(), 1, "{shown:?}");
+        assert!(!shown.contains("[[Target"), "{shown:?}");
+    }
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn backspace_after_enter_removes_an_empty_task_and_preserves_its_indent() {
+    use plinth_editor::Command;
+    use winit::keyboard::{Key, NamedKey};
+
+    for (name, before, after, indent) in [
+        ("top", "- [ ] First", "- [ ] Next\n", ""),
+        ("nested", "- Parent\n  - [ ] First", "  - [ ] Next\n", "  "),
+        ("tab", "- Parent\n\t- [ ] First", "\t- [ ] Next\n", "\t"),
+        ("quoted", "> - [ ] First", "> - [ ] Next\n", "> "),
+    ] {
+        let source = format!("{before}\n{after}");
+        let (mut app, dir) = live_doc(&format!("md-empty-task-backspace-{name}"), &source);
+        put_caret(&mut app, "First", true);
+        app.start_live_editing();
+
+        assert!(app.markdown_key(&Key::Named(NamedKey::Enter), false));
+        let new_task = format!("{before}\n{indent}- [ ] |\n{after}");
+        assert_eq!(with_caret(&app), new_task, "{name}");
+
+        assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
+        settle(&mut app);
+        assert_eq!(
+            with_caret(&app),
+            format!("{before}\n{indent}|\n{after}"),
+            "{name}"
+        );
+
+        app.run(Command::Undo);
+        assert_eq!(doc_text(&app), new_task.replace('|', ""), "{name}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn backspace_after_a_marker_removes_it() {
     use winit::keyboard::{Key, NamedKey};
     let backspace = Key::Named(NamedKey::Backspace);

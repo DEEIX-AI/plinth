@@ -112,7 +112,7 @@ impl Laid {
         let editable = input.editable;
         let input_checked = input.checked;
         let decorations = input.decorations;
-        let raw = build_live_raw(rope, preedit, live);
+        let raw = build_live_raw(rope, preedit, live, parsed.len);
         prepare_memo(input.memo, key);
         let space_width = frame
             .advance_faux(
@@ -482,7 +482,7 @@ impl Laid {
         let mut wanted = Vec::new();
         if needs_layout {
             let key = self.key;
-            let raw = build_live_raw(input.rope, input.preedit, live);
+            let raw = build_live_raw(input.rope, input.preedit, live, parsed.len);
             prepare_memo(input.memo, key);
             let (mut cx, properties) = build_cx(input, frame, key);
             let env = Env {
@@ -619,7 +619,7 @@ impl Laid {
 
         let key = self.key;
         let live_key = live.map(|l| l.key(input.preedit));
-        let raw = build_live_raw(input.rope, input.preedit, live);
+        let raw = build_live_raw(input.rope, input.preedit, live, parsed.len);
         prepare_memo(input.memo, key);
 
         let mut new_blocks: Vec<(usize, u64, LaidBlock)> = Vec::with_capacity(dirty.len());

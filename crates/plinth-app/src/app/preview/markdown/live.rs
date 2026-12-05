@@ -419,7 +419,12 @@ impl App {
         let opens_empty = plan.opens_empty_paragraph;
         let trailing = plan.trailing_len;
         if plan.explicit_transaction {
-            if !doc.fits_edit(plan.replace.start, plan.replace.end) {
+            if !doc.fits_edit(plan.replace.start, plan.replace.end)
+                || plan
+                    .remove_before
+                    .as_ref()
+                    .is_some_and(|range| !doc.fits_edit(range.start, range.end))
+            {
                 return true;
             }
             let transaction = plan.into_transaction(rope, doc.selection, doc.line_ending);

@@ -3,7 +3,7 @@
 use super::*;
 
 /// 要显示原文的叶子块（可编辑的预览中光标所在的块）。
-#[derive(Clone, Hash)]
+#[derive(Clone)]
 pub struct Raw {
     /// 所在顶层块现在的原文（从块的起点起，含解析之后的修改）。
     pub block: Arc<str>,
@@ -15,6 +15,8 @@ pub struct Raw {
     /// 后移，其后的块仍是旧的位置。判断块是否属于该叶子块时与这个终点比较，其后的块不会落入
     /// 叶子块而被跳过。
     pub parsed_end: usize,
+    /// Source shift for the parsed content following the live leaf.
+    pub(crate) source_delta: isize,
     /// 已经显示过：同一个叶子块里排出的其余块（HTML 块里的几段、表格的其余单元格）不再显示。
     pub done: bool,
     /// 光标在 `block` 中的位置：表格只把光标所在的单元格显示为原文。
@@ -23,6 +25,9 @@ pub struct Raw {
     pub kind: RawKind,
     /// 输入法正在组合的文字（仅限正文），排入光标所在的行，见 `reveal`。
     pub preedit: Option<Arc<str>>,
+    /// The quote container being laid out and the origin of the active blank quote row.
+    pub(crate) quote_depth: usize,
+    pub(crate) blank_quote_x: Option<f32>,
 }
 
 /// 显示原文的叶子块的种类。
@@ -50,17 +55,42 @@ impl Raw {
         prose: bool,
         preedit: Option<Arc<str>>,
     ) -> Raw {
+        let parsed_end = parsed_end.max(leaf.start);
         let mut raw = Raw {
             block,
-            parsed_end: parsed_end.max(leaf.start),
+            parsed_end,
+            source_delta: leaf.end as isize - parsed_end as isize,
             leaf,
             done: false,
             caret,
             kind: RawKind::Plain,
             preedit,
+            quote_depth: 0,
+            blank_quote_x: None,
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
+    }
+
+    /// Set the actual source shift when the live leaf also covers an adjacent blank row.
+    pub fn with_source_delta(mut self, delta: isize) -> Self {
+        self.source_delta = delta;
+        self
+    }
+
+    pub(super) fn active_quote_blank(&self) -> Option<(usize, usize, usize)> {
+        let start = self
+            .block
+            .get(..self.caret)?
+            .rfind('\n')
+            .map_or(0, |n| n + 1);
+        if start <= self.leaf.start {
+            return None;
+        }
+        let line = self.block.get(start..)?.split('\n').next()?;
+        let prefix = quote_blank_prefix(line)?;
+        let depth = line[..prefix].bytes().filter(|&b| b == b'>').count();
+        (self.caret >= start + prefix).then_some((start, prefix, depth))
     }
 
     /// 按叶子块原文的第一行识别其种类（仅用于非正文的块）。
@@ -84,6 +114,11 @@ impl Raw {
         }
         RawKind::Plain
     }
+}
+
+fn quote_blank_prefix(line: &str) -> Option<usize> {
+    let (quote, _) = plinth_preview::markdown::enter::margins(line);
+    (quote > 0 && line[quote..].trim().is_empty()).then_some(quote)
 }
 
 /// 可编辑的预览中光标所在的单元格：第几行（解析出的行，不含表头下面那一行）、第几列，和这一格
@@ -171,8 +206,21 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
         && !quote_body.trim().is_empty()
         && !alert;
     let caret = raw.caret.saturating_sub(start).min(text.len());
-    let content = content_end(text);
-    let blanks = blanks(raw);
+    let (content, blanks) = if let Some((row, _, _)) = raw.active_quote_blank() {
+        let mut rows = vec![row];
+        let mut first = row;
+        for previous in raw.block[start..row].rsplit_terminator('\n') {
+            if quote_blank_prefix(previous).is_none() {
+                break;
+            }
+            first -= previous.len() + 1;
+            rows.push(first);
+        }
+        rows.reverse();
+        (content_end(&raw.block[start..first]), rows)
+    } else {
+        (content_end(text), blanks(raw))
+    };
     let at = (caret <= content).then_some(caret);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
     let mut blocks = plinth_preview::markdown::reveal::reveal_blocks(

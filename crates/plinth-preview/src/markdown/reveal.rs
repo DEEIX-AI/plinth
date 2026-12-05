@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
 
-use super::{Block, Inline, Run, SourceMap, Style, options, parse};
+use super::{Block, Builder, Inline, Run, SourceMap, Style, options, parse};
 
 /// 编辑器核心 · 行内标记显隐：从当前段落或标题的原文 `text` 生成可编辑的排版块。
 /// 显露标记改变的是显示文本和位置映射，不是文件内容或撤销历史。
@@ -48,6 +48,53 @@ pub fn reveal_blocks(
     lines.reveal_blocks(text, caret, insert, leading_quote)
 }
 
+/// Render a focused table cell with inline syntax and preserve literal block prefixes.
+pub fn reveal_table_cell(text: &str, caret: usize, insert: Option<&str>) -> Inline {
+    // A leading word and space force a paragraph while keeping the cell's
+    // first character at an inline boundary. Exclude the prefix from every map.
+    const PREFIX: &str = "x ";
+    let wrapped = format!("{PREFIX}{text}");
+    let events = || {
+        super::source_events(&wrapped, options()).filter_map(|(event, range)| {
+            let event = match event {
+                Event::Text(value) if range.start < PREFIX.len() => {
+                    let body = value.get(PREFIX.len() - range.start..)?;
+                    if body.is_empty() {
+                        return None;
+                    }
+                    Event::Text(body.to_owned().into())
+                }
+                other => other,
+            };
+            Some((
+                event,
+                range.start.saturating_sub(PREFIX.len())..range.end.saturating_sub(PREFIX.len()),
+            ))
+        })
+    };
+    let mut builder = Builder {
+        source: text,
+        ..Builder::default()
+    };
+    for (event, range) in events() {
+        builder.step(event, range);
+    }
+    let [Block::Paragraph(inline)] = builder.root.as_slice() else {
+        return verbatim(text, insert.map(|text| (caret, text)), Some);
+    };
+    let lines = Lines::strip(text, false);
+    lines.reveal_slice(
+        text,
+        0..text.len(),
+        inline.source,
+        inline,
+        Some(caret),
+        insert.map(|text| (caret, text)),
+        false,
+        Some(elements(text, events())),
+    )
+}
+
 /// 在可编辑段落中补齐选区完整覆盖的隐藏标记，返回原文中的字节范围。
 pub fn include_hidden_paragraph_markers(
     text: &str,
@@ -60,11 +107,14 @@ pub fn include_hidden_paragraph_markers(
 /// 带标记的行内元素在 `plain` 中的字节范围。
 ///
 /// 包括强调、粗体、删除线、高亮、链接、图片、行内代码、公式、HTML 标签和脚注引用。
-fn elements(plain: &str) -> Vec<Range<usize>> {
+fn elements<'a>(
+    plain: &str,
+    events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
+) -> Vec<Range<usize>> {
     let mut elements = Vec::new();
     // 行内代码和公式里的 `==` 是文字，不高亮。
     let mut code = Vec::new();
-    for (event, range) in super::source_events(plain, options()) {
+    for (event, range) in events {
         match &event {
             Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
                 code.push(range.clone());
@@ -246,6 +296,7 @@ impl Lines {
                         caret,
                         insert,
                         leading_quote,
+                        None,
                     ))]
                 }
                 [Block::Heading(level, inline)] => {
@@ -260,6 +311,7 @@ impl Lines {
                             caret,
                             insert,
                             leading_quote,
+                            None,
                         ),
                     )]
                 }
@@ -291,6 +343,7 @@ impl Lines {
                         block_caret,
                         block_insert,
                         leading_quote && range.start == 0,
+                        None,
                     )));
                 }
                 Block::Heading(level, inline) => {
@@ -305,6 +358,7 @@ impl Lines {
                             block_caret,
                             block_insert,
                             leading_quote && range.start == 0,
+                            None,
                         ),
                     ));
                 }
@@ -372,6 +426,7 @@ impl Lines {
                             block_caret,
                             block_insert,
                             leading_quote,
+                            None,
                         )));
                         continue;
                     }
@@ -387,6 +442,7 @@ impl Lines {
                                 block_caret,
                                 block_insert,
                                 leading_quote,
+                                None,
                             ),
                         ));
                         continue;
@@ -414,13 +470,17 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<(usize, &str)>,
         leading_quote: bool,
+        cell_elements: Option<Vec<Range<usize>>>,
     ) -> Inline {
         let plain = &self.plain;
-        let ranges = caret.map_or_else(Vec::new, |_| {
-            elements(&plain[slice.clone()])
-                .into_iter()
-                .map(|r| slice.start + r.start..slice.start + r.end)
-                .collect()
+        let ranges = cell_elements.unwrap_or_else(|| {
+            caret.map_or_else(Vec::new, |_| {
+                let raw = &plain[slice.clone()];
+                elements(raw, super::source_events(raw, options()))
+                    .into_iter()
+                    .map(|r| slice.start + r.start..slice.start + r.end)
+                    .collect()
+            })
         });
         let elements = ElementIndex::new(&ranges);
         let mut out = Out {

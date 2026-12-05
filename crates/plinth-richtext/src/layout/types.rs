@@ -215,6 +215,7 @@ pub(super) fn build_live_raw(
     rope: Option<&ropey::Rope>,
     preedit: &str,
     live: Option<&LiveLeaf>,
+    parsed_len: usize,
 ) -> Option<(usize, Raw)> {
     let live = live?;
     let rope = rope?;
@@ -228,7 +229,8 @@ pub(super) fn build_live_raw(
     let parsed_end = live.parsed_end.saturating_sub(start);
     Some((
         live.block,
-        Raw::new(text, leaf, parsed_end, caret, live.prose, preedit),
+        Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
+            .with_source_delta(rope.len_bytes() as isize - parsed_len as isize),
     ))
 }
 

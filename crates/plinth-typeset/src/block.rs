@@ -214,7 +214,22 @@ impl Cx<'_, '_> {
             title_baseline = flow.first_baseline;
             top += flow.height + if blocks.is_empty() { 0.0 } else { base * 0.25 };
         }
+        let previous_blank_origin = self.raw.as_mut().map(|raw| {
+            let previous = raw.blank_quote_x;
+            raw.quote_depth += 1;
+            if raw
+                .active_quote_blank()
+                .is_some_and(|(_, _, depth)| depth == raw.quote_depth)
+            {
+                raw.blank_quote_x = Some(inner);
+            }
+            previous
+        });
         let flow = self.blocks(blocks, inner, top, room, env, out);
+        if let (Some(previous), Some(raw)) = (previous_blank_origin, self.raw.as_mut()) {
+            raw.quote_depth -= 1;
+            raw.blank_quote_x = previous;
+        }
         let height = top + flow.height + pad_y - y;
         if let Some(idx) = bg_index {
             out.items[idx] = Item::Fill {

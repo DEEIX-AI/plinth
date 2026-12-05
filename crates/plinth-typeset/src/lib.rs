@@ -889,7 +889,7 @@ impl Cx<'_, '_> {
             self.raw
                 .as_ref()
                 .filter(|r| r.done)
-                .map(|r| r.leaf.end as isize - r.parsed_end as isize)
+                .map(|r| r.source_delta)
                 .filter(|&d| d != 0)
         })
         .flatten();
@@ -1119,7 +1119,7 @@ impl Cx<'_, '_> {
                 .raw
                 .as_ref()
                 .filter(|r| r.done)
-                .map_or(0, |r| r.leaf.end as isize - r.parsed_end as isize);
+                .map_or(0, |r| r.source_delta);
             out.patch = Some(Box::new(block::PatchIndex::List(block::ListPatch {
                 start,
                 width,
@@ -1165,11 +1165,16 @@ impl Cx<'_, '_> {
                     .trim_end_matches('\r')
             })
             .unwrap_or("");
-        let chars: Vec<char> = line_text
+        let quote = self.raw.as_ref().and_then(|raw| {
+            let (row, prefix, _) = raw.active_quote_blank()?;
+            (row == source).then_some((prefix, raw.blank_quote_x.unwrap_or(x)))
+        });
+        let (prefix, x) = quote.unwrap_or((0, if line_text.is_empty() { 0.0 } else { x }));
+        let chars: Vec<char> = line_text[prefix..]
             .chars()
             .map(|c| if c == '\t' { ' ' } else { c })
             .collect();
-        let source = u32::try_from(source).unwrap_or(0);
+        let source = u32::try_from(source + prefix).unwrap_or(0);
         let baseline = |top: f32| top + (line_h - m.ascent - m.descent) / 2.0 + m.ascent;
         let base_top = y + gap;
         if chars.is_empty() {

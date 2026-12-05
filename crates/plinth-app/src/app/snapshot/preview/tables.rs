@@ -435,6 +435,21 @@ fn a_table_cell_in_verbatim_layout_displays_ime_preedit() {
 }
 
 #[test]
+fn leading_block_markers_in_a_table_cell_remain_literal_when_focused() {
+    let source = "| A | B |\n| --- | --- |\n| # Heading<br>- [ ] item \\| literal | **Bold** |\n";
+    let (mut app, dir) = live_doc("md-table-literal-block-markers", source);
+    for (text, shown) in [("literal", "# Heading"), ("Bold", "**Bold**")] {
+        put_caret(&mut app, text, true);
+        app.start_live_editing();
+        settle(&mut app);
+        let display = app.preview.markdown.full_text().unwrap();
+        assert!(display.contains(shown), "{display:?}");
+    }
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn clicking_any_empty_cell_in_3x3_table_targets_that_exact_cell() {
     use plinth_preview::markdown::cells;
 

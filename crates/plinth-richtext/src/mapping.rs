@@ -323,6 +323,12 @@ impl<'a> SourceBridge<'a> {
             .try_line_to_byte(line + 1)
             .map_or(len, |b| b.saturating_sub(1).max(caret))
             .min(len);
+        let row = self.rope.line(line);
+        let row_has_content = || {
+            let text = Cow::<str>::from(row);
+            let (quote, _) = markdown::enter::margins(&text);
+            !text[quote..].trim().is_empty()
+        };
         let block_of = |at: usize| {
             self.parsed
                 .ranges
@@ -340,15 +346,27 @@ impl<'a> SourceBridge<'a> {
                 )
             }
             // 光标在块的标记上（引用的 `>`、提示块的 `[!NOTE]`、列表的序号），尚未到达其第一个
-            // 叶子块：取该叶子块，从光标所在行显示原文。
+            // 叶子块：取该叶子块，从光标所在行显示原文。空行留给前一叶子块的空行布局。
             (_, Some(leaf))
                 if block_of(leaf.range.start)
-                    .is_some_and(|block| block_of(parsed_caret) == Some(block)) =>
+                    .is_some_and(|block| block_of(parsed_caret) == Some(block))
+                    && row_has_content() =>
             {
                 let start = leaf.range.start;
+                let raw_start = if leaf.prose
+                    && (line_start..=line_end).contains(&start)
+                    && markdown::enter::task_body_start(
+                        Cow::<str>::from(row).trim_end_matches(['\r', '\n']),
+                    )
+                    .is_some_and(|body| line_start + body <= start)
+                {
+                    start
+                } else {
+                    line_start.min(start)
+                };
                 (
                     leaf,
-                    line_start.min(start)..self.shift_parsed(leaf.range.end).max(start),
+                    raw_start..self.shift_parsed(leaf.range.end).max(start),
                     false,
                 )
             }
