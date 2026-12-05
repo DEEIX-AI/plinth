@@ -114,7 +114,7 @@ pub static PLINTH_SLATE: Palette = Palette::build(Tokens {
 
 /// 「Plinth 晴昼」：默认的浅色主题，略带灰的白底。
 ///
-/// 柔和炭灰正文（`#333333`）与低饱和钢蓝链接（`#4183C4`），搭配砖红关键字、蓝色函数、钢青类型、
+/// 柔和炭灰正文（`#333333`）与低饱和钢蓝链接（`#3975B1`），搭配砖红关键字、蓝色函数、钢青类型、
 /// 深绿字符串、靛紫数字、橄榄装饰器、梅红属性名；底色不用纯白，以降低屏幕亮度高时的眩光。
 pub static PLINTH_DAY: Palette = Palette::build(Tokens {
     dark: false,
@@ -124,7 +124,7 @@ pub static PLINTH_DAY: Palette = Palette::build(Tokens {
     text: hex(0x333333),
     text_muted: hex(0x737373),
     text_dim: hex(0xA0A4AC),
-    accent: hex(0x4183C4),
+    accent: hex(0x3975B1),
     accent_fill: hex(0x3673B2),
     selection: hex(0xCFE2F8),
     gutter: [hex(0xA8ADB7), hex(0x6E727A)],

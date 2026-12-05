@@ -108,11 +108,7 @@ fn plinth_themes_are_comfortable_and_readable() {
             );
         }
     }
-    for entry in LIGHT_THEMES
-        .iter()
-        .chain(&DARK_THEMES)
-        .filter(|entry| entry.id != "plinth-day")
-    {
+    for entry in LIGHT_THEMES.iter().chain(&DARK_THEMES) {
         let report = validate(&Theme::builtin(entry));
         assert!(report.passed(), "{}: {:?}", entry.id, report.errors);
     }
