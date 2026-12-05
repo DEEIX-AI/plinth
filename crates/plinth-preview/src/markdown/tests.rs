@@ -42,6 +42,30 @@ fn spans(inline: &Inline) -> Vec<(&str, u16)> {
 }
 
 #[test]
+fn currency_ranges_preserve_dollar_signs_in_preview_and_copy() {
+    for source in ["从 $5–$10 美元", "$100-$200", "价格 $5 到 $10 元"] {
+        let doc = parse(source);
+        let inline = paragraph(&doc.blocks[0]);
+        assert_eq!(inline.text, source);
+        assert!(
+            inline
+                .runs()
+                .all(|(_, style)| style.flags & Style::MATH == 0)
+        );
+        assert_eq!(super::clipboard::formatted(source).0, source);
+    }
+
+    let doc = parse("公式 $x^2$ 和代码 `$5-$10`");
+    let inline = paragraph(&doc.blocks[0]);
+    assert!(
+        inline
+            .runs()
+            .any(|(range, style)| &inline.text[range] == "x^2" && style.flags & Style::MATH != 0)
+    );
+    assert!(inline.text.contains("$5-$10"));
+}
+
+#[test]
 fn blocks_come_out_in_order() {
     let doc = parse("# 标题\n\n第一段\n第二行\n\n---\n\n```rust title\nfn main() {}\n```\n");
     assert_eq!(doc.blocks.len(), 4);

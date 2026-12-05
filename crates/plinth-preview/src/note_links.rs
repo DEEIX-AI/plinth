@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Options, Tag, TagEnd};
 
 /// Marks a Wiki target in the preview's string-only link address channel.
 /// Markdown input cannot supply a literal NUL to that channel.
@@ -90,31 +90,29 @@ pub(crate) fn events(
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
     let mut toc = false;
     let mut skip_link = false;
-    Parser::new_ext(text, options)
-        .into_offset_iter()
-        .filter_map(move |(event, range)| match event {
-            Event::Start(Tag::Paragraph) => {
-                toc = text[range.clone()].trim().eq_ignore_ascii_case("[[TOC]]");
-                Some((event, range))
-            }
-            Event::End(TagEnd::Paragraph) => {
-                toc = false;
-                Some((event, range))
-            }
-            Event::Start(Tag::Link {
-                link_type: LinkType::WikiLink { .. },
-                ..
-            }) if toc => {
-                skip_link = true;
-                Some((Event::Text(text[range.clone()].into()), range))
-            }
-            Event::End(TagEnd::Link) if skip_link => {
-                skip_link = false;
-                None
-            }
-            _ if skip_link => None,
-            _ => Some((event, range)),
-        })
+    crate::markdown::source_events(text, options).filter_map(move |(event, range)| match event {
+        Event::Start(Tag::Paragraph) => {
+            toc = text[range.clone()].trim().eq_ignore_ascii_case("[[TOC]]");
+            Some((event, range))
+        }
+        Event::End(TagEnd::Paragraph) => {
+            toc = false;
+            Some((event, range))
+        }
+        Event::Start(Tag::Link {
+            link_type: LinkType::WikiLink { .. },
+            ..
+        }) if toc => {
+            skip_link = true;
+            Some((Event::Text(text[range.clone()].into()), range))
+        }
+        Event::End(TagEnd::Link) if skip_link => {
+            skip_link = false;
+            None
+        }
+        _ if skip_link => None,
+        _ => Some((event, range)),
+    })
 }
 
 #[cfg(test)]

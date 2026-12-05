@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Tag};
 
 use super::{Block, Inline, Run, SourceMap, Style, options, parse};
 
@@ -64,7 +64,7 @@ fn elements(plain: &str) -> Vec<Range<usize>> {
     let mut elements = Vec::new();
     // 行内代码和公式里的 `==` 是文字，不高亮。
     let mut code = Vec::new();
-    for (event, range) in Parser::new_ext(plain, options()).into_offset_iter() {
+    for (event, range) in super::source_events(plain, options()) {
         match &event {
             Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
                 code.push(range.clone());

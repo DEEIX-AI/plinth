@@ -8,7 +8,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use pulldown_cmark::{Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Tag, TagEnd};
+use pulldown_cmark::{
+    Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 
 pub(crate) use crate::markdown_options as options;
 
@@ -37,6 +39,28 @@ pub fn parse(text: &str) -> Markdown {
         builder.step(event, range);
     }
     builder.finish(text)
+}
+
+/// Preserve currency symbols when a potential closing dollar sign precedes a digit.
+pub(crate) fn source_events(
+    text: &str,
+    options: Options,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    Parser::new_ext(text, options)
+        .into_offset_iter()
+        .map(move |(event, range)| {
+            let event = if matches!(event, Event::InlineMath(_))
+                && text
+                    .as_bytes()
+                    .get(range.end)
+                    .is_some_and(u8::is_ascii_digit)
+            {
+                Event::Text(text[range.clone()].into())
+            } else {
+                event
+            };
+            (event, range)
+        })
 }
 
 /// 正在收集行内文字的块。

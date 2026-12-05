@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{Event, Tag, TagEnd, html};
 
 /// Recover boundary markers when a whole formatted span was selected by its visible text.
 /// A partial selection does not pull in any unselected words.
@@ -18,7 +18,7 @@ pub fn include_hidden_markers(
 ) -> Range<usize> {
     let mut result = selection.clone();
     let mut stack: Vec<(Range<usize>, Option<Range<usize>>)> = Vec::new();
-    for (event, range) in Parser::new_ext(line, super::options()).into_offset_iter() {
+    for (event, range) in super::source_events(line, super::options()) {
         match event {
             Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. }) => {
                 stack.push((range, None));
@@ -57,7 +57,7 @@ fn extend_visible(stack: &mut [(Range<usize>, Option<Range<usize>>)], range: Ran
 /// Use source offsets only for events whose visible text maps byte-for-byte to the input.
 pub fn formatted_run(line: &str, selection: Range<usize>) -> Option<(String, String)> {
     let mut tags = Vec::new();
-    for (event, range) in Parser::new_ext(line, super::options()).into_offset_iter() {
+    for (event, range) in super::source_events(line, super::options()) {
         match event {
             Event::Start(
                 tag @ (Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. }),
@@ -107,34 +107,30 @@ pub fn formatted_range(source: &str, selection: Range<usize>) -> Option<(String,
     }
     let mut boundary = false;
     let mut exact = true;
-    let events = Parser::new_ext(source, super::options())
-        .into_offset_iter()
-        .filter_map(|(event, range)| {
-            let from = range.start.max(selection.start);
-            let to = range.end.min(selection.end);
-            if from >= to {
-                return None;
+    let events = super::source_events(source, super::options()).filter_map(|(event, range)| {
+        let from = range.start.max(selection.start);
+        let to = range.end.min(selection.end);
+        if from >= to {
+            return None;
+        }
+        if from == range.start && to == range.end {
+            return Some(event);
+        }
+        match event {
+            Event::Start(Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. }) => {
+                boundary = true;
+                Some(event)
             }
-            if from == range.start && to == range.end {
-                return Some(event);
+            Event::Text(text) if source.get(range) == Some(text.as_ref()) => {
+                Some(Event::Text(source.get(from..to)?.into()))
             }
-            match event {
-                Event::Start(
-                    Tag::Strong | Tag::Emphasis | Tag::Strikethrough | Tag::Link { .. },
-                ) => {
-                    boundary = true;
-                    Some(event)
-                }
-                Event::Text(text) if source.get(range) == Some(text.as_ref()) => {
-                    Some(Event::Text(source.get(from..to)?.into()))
-                }
-                Event::Text(_) | Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
-                    exact = false;
-                    None
-                }
-                _ => Some(event),
+            Event::Text(_) | Event::Code(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {
+                exact = false;
+                None
             }
-        });
+            _ => Some(event),
+        }
+    });
     let output = copy_events(events);
     (boundary && exact && !output.0.is_empty()).then_some(output)
 }
@@ -142,7 +138,7 @@ pub fn formatted_range(source: &str, selection: Range<usize>) -> Option<(String,
 /// Clipboard fallback text plus HTML for targets that support formatting.
 /// Source HTML never becomes active clipboard HTML; only safe parser events are emitted.
 pub fn formatted(markdown: &str) -> (String, String) {
-    copy_events(Parser::new_ext(markdown, super::options()))
+    copy_events(super::source_events(markdown, super::options()).map(|(event, _)| event))
 }
 
 fn copy_events<'a>(events: impl Iterator<Item = Event<'a>>) -> (String, String) {
