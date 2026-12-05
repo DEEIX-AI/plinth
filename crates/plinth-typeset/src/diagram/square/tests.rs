@@ -71,6 +71,25 @@ fn a_node_directly_below_another_is_reached_by_a_straight_line() {
 }
 
 #[test]
+fn reciprocal_edges_use_distinct_straight_lanes() {
+    let lines = lines("flowchart TB\n a --> b\n b --> a\n", Ports::Shared);
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().all(|line| line.len() == 2), "{lines:?}");
+    assert!((lines[0][0].0 - lines[1][0].0).abs() > 4.0, "{lines:?}");
+}
+
+#[test]
+fn feedback_edge_keeps_the_forward_chain_straight() {
+    let lines = lines(
+        "flowchart LR\n a --> b\n b --> c\n c --> a\n",
+        Ports::Shared,
+    );
+    assert_eq!(lines.len(), 3);
+    assert!(lines[..2].iter().all(|line| line.len() == 2), "{lines:?}");
+    assert_eq!(lines[0][0].1, lines[1][0].1, "{lines:?}");
+}
+
+#[test]
 fn spread_ports_give_each_edge_its_own_place_on_a_side() {
     let lines = lines(
         "flowchart TB\n a --> b\n a --> c\n a --> d\n",

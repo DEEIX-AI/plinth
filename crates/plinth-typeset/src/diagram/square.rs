@@ -154,6 +154,33 @@ pub(super) fn square_routes(
                 head[k] = at.clamp(center - slack(node), center + slack(node));
             }
         }
+        // Opposite edges between adjacent ranks need the same lane at both of their ends.
+        let mut parallel: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+            Default::default();
+        for (k, edge) in flow.edges.iter().enumerate() {
+            if routes[k].is_some_and(|route| route.points.len() == 3) {
+                let pair = (edge.from.min(edge.to), edge.from.max(edge.to));
+                parallel.entry(pair).or_default().push(k);
+            }
+        }
+        for ((a, b), edges) in parallel {
+            if !edges.iter().any(|&k| flow.edges[k].from == a)
+                || !edges.iter().any(|&k| flow.edges[k].from == b)
+            {
+                continue;
+            }
+            let center = (plan.centers[a].0 + plan.centers[b].0) / 2.0;
+            for (i, &k) in edges.iter().enumerate() {
+                let fraction = (i as f32 + 0.5) / edges.len() as f32 * 2.0 - 1.0;
+                let port = |node: usize| {
+                    let x = plan.centers[node].0;
+                    let reach = slack(node);
+                    center.clamp(x - reach / 2.0, x + reach / 2.0) + fraction * reach / 2.0
+                };
+                tail[k] = port(flow.edges[k].from);
+                head[k] = port(flow.edges[k].to);
+            }
+        }
     }
     // 一条横线段：所在的连线和段、两端的列、所在的空隙（上面一层的序号）、可用的纵向范围，
     // 以及分到的轨道。

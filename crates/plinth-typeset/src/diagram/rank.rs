@@ -672,6 +672,38 @@ pub(crate) fn layout(
         }
     }
 
+    // A single forward track can stay straight with its feedback edges routed alongside it.
+    if groups == 0 && reversed.iter().any(|&edge| edge) {
+        let mut feedback = vec![false; vs.len()];
+        for chain in chains.iter().filter(|chain| reversed[chain.edge]) {
+            for &v in &chain.points[1..chain.points.len() - 1] {
+                feedback[v] = true;
+            }
+        }
+        if layers
+            .iter()
+            .all(|layer| layer.iter().filter(|&&v| !feedback[v]).count() <= 1)
+        {
+            let track_width = vs
+                .iter()
+                .enumerate()
+                .filter(|(v, _)| !feedback[*v])
+                .map(|(_, vertex)| vertex.cross)
+                .fold(0.0f32, f32::max);
+            for layer in &layers {
+                let mut right = track_width / 2.0;
+                for &v in layer {
+                    if feedback[v] {
+                        x[v] = right + s * 0.8 + vs[v].cross / 2.0;
+                        right = x[v] + vs[v].cross / 2.0;
+                    } else {
+                        x[v] = 0.0;
+                    }
+                }
+            }
+        }
+    }
+
     // 6. 竖坐标：每层按最高的项，层之间留相同的间距，子图开始、结束的地方再加上框的边距。
     let thick: Vec<f32> = layers
         .iter()
