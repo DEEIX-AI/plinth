@@ -1127,7 +1127,7 @@ impl CardBrush<'_> {
         let pad = (rect.w * 0.09).min(16.0);
         let size = 15.0;
         let tools = if rect.w > 160.0 { 72.0 } else { 0.0 };
-        let title = ellipsize(frame, title, size, (rect.w - 2.0 * pad - tools).max(0.0));
+        let title = truncate_end(frame, title, size, (rect.w - 2.0 * pad - tools).max(0.0));
         let label = info.map_or_else(
             || t!("workspace-library-folder").into(),
             |i| t!("workspace-library-count", count = i.count),
