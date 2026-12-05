@@ -1,3 +1,13 @@
+## 0.0.4 · 2026-12-05
+
+- Redesigned theme settings. Choose separate light and dark themes, preview a randomly generated theme, and save it as a custom theme. Plinth includes six built-in themes, three light and three dark.
+- Refined Markdown task lists. Empty items exit one level at a time, existing child items keep their parent, and the caret and input method follow the new blank line, including inside quotes.
+- Improved Markdown table and code-block editing. Pasting multiline text keeps it in one cell, focused cells retain literal heading and task markers, and line commands stay inside code fences. Currency amounts retain their dollar signs.
+- Fixed Mermaid flowcharts with arrows in both directions. Improved text and link contrast, kept the beginning of long folder names visible, and restored Command-P for Quick Open in the macOS IDEA keymap.
+- Updated the app icon and the website address.
+
+[Release downloads and installation notes](https://github.com/Loosand/plinth/releases/tag/v0.0.4)
+
 ## 0.0.3 · 2026-12-04
 
 - Edit Markdown tables in place. Insert and remove rows and columns, sort by a column, and copy or clear a range of cells. Keyboard navigation reads rows on demand in large tables.
