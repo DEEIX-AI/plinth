@@ -254,6 +254,26 @@ fn pasting_spreadsheet_cells_leaves_a_prose_row_and_preserves_crlf() {
 }
 
 #[test]
+fn plain_text_paste_preserves_table_rows_and_columns() {
+    let source = "| Name | Size |\r\n| --- | --- |\r\n| Report | 1.2K |\r\n| Log | 3.4K |\r\n";
+    let (mut app, dir) = live_doc("md-table-text-paste", source);
+    put_caret(&mut app, "1.2K", true);
+    app.clipboard.copied = Some("第一行\r\n第二行 | x \\| y\r第三行".into());
+    app.paste();
+    let expected = source.replace("1.2K", "1.2K第一行<br>第二行 \\| x \\| y<br>第三行");
+    assert_eq!(doc_text(&app), expected);
+    let parsed = plinth_preview::markdown::parse(&expected);
+    let [plinth_preview::markdown::Block::Table(_, rows, _)] = &parsed.blocks[..] else {
+        panic!("expected a single table");
+    };
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1][1].text, "1.2K第一行\n第二行 | x | y\n第三行");
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), source);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn pasting_pipes_or_code_does_not_add_a_table_separator() {
     let (mut app, dir) = live_doc("md-paste-pipe-prose", "");
     app.clipboard.copied_html = Some("<p>| <strong>普通</strong> |</p>".into());

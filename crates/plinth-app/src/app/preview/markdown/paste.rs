@@ -12,6 +12,17 @@ impl App {
     pub(in crate::app) fn markdown_paste(&self, content: &str) -> Option<String> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
+        if self.markdown_shown_area().is_some()
+            && !doc.has_cursors()
+            && let Some(text) = plinth_richtext::plan_table_paste(
+                rope,
+                self.live_leaf().as_ref(),
+                doc.selection,
+                content,
+            )
+        {
+            return Some(text);
+        }
         let spot = self.prose_spot()?;
         clipboard::plan_paste_text(rope, doc.selection, &spot, content, self.markdown_live())
     }

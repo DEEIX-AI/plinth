@@ -581,9 +581,59 @@ pub fn plan_table_line_break(
     leaf: Option<&LiveLeaf>,
     selection: Selection,
 ) -> Option<EditPlan> {
+    table_edit_context(rope, leaf, selection)?;
+    let from = selection.from();
+    Some(EditPlan {
+        replace: selection.range(),
+        insert: "<br>".to_owned(),
+        selection: Selection::point(from + 4),
+        paste: false,
+        slide: false,
+    })
+}
+
+/// Encode ordinary text pasted into a single table cell without changing its row or columns.
+pub fn plan_table_paste(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+    content: &str,
+) -> Option<String> {
+    let (line, from, to) = table_edit_context(rope, leaf, selection)?;
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    let mut encoded = String::with_capacity(content.len());
+    let mut escaped = line[..from]
+        .bytes()
+        .rev()
+        .take_while(|&b| b == b'\\')
+        .count()
+        % 2
+        != 0;
+    for ch in content.chars() {
+        match ch {
+            '\n' => encoded.push_str("<br>"),
+            '|' if !escaped => encoded.push_str("\\|"),
+            _ => encoded.push(ch),
+        }
+        escaped = ch == '\\' && !escaped;
+    }
+    if encoded.ends_with('\\') && line[to..].starts_with('|') {
+        // Keep a pasted backslash from escaping the existing cell separator.
+        encoded.push(' ');
+    }
+    Some(encoded)
+}
+
+fn table_edit_context(
+    rope: &Rope,
+    leaf: Option<&LiveLeaf>,
+    selection: Selection,
+) -> Option<(String, usize, usize)> {
     let leaf = leaf.filter(|l| l.table)?;
-    let chars = rope.len_chars();
-    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let (from, to) = (selection.from(), selection.to());
+    if to > rope.len_chars() {
+        return None;
+    }
     let line = rope.char_to_line(from);
     if rope.char_to_line(to) != line {
         return None;
@@ -602,13 +652,7 @@ pub fn plan_table_line_break(
     cells::cells(&text)
         .into_iter()
         .find(|c| c.segment.start <= a && b <= c.segment.end)?;
-    Some(EditPlan {
-        replace: from..to,
-        insert: "<br>".to_owned(),
-        selection: Selection::point(from + 4),
-        paste: false,
-        slide: false,
-    })
+    Some((text, a, b))
 }
 
 /// 规划正文中的回车（另起一段、列表续项、空项退层、⇧↩ 硬换行、有序列表顺延重编号）。

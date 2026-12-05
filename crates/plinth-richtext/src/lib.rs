@@ -20,7 +20,7 @@ pub mod session;
 pub use clipboard::{CopyPayload, PasteSpot};
 pub use commands::{
     BackspaceAction, DeleteAction, EditPlan, EnterPlan, LiveKey, LiveKeyAction, LiveKeyModifiers,
-    TableStepPlan, WritingCommand, plan_table_line_break,
+    TableStepPlan, WritingCommand, plan_table_line_break, plan_table_paste,
 };
 pub use decorations::{
     Decoration, DecorationId, DecorationKind, DecorationLayer, DecorationSet, MarkStyle,
