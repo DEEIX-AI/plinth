@@ -63,6 +63,41 @@ pub(crate) fn source_events(
         })
 }
 
+/// Source extent, info string, and code content of one fenced block.
+pub struct CodeFence<'a> {
+    /// The range includes both fence lines when the closing fence is present.
+    pub source: Range<usize>,
+    /// The parser's language and attributes from the opening line.
+    pub info: pulldown_cmark::CowStr<'a>,
+    /// The source range covering the code lines, without the fence lines.
+    pub content: Option<Range<usize>>,
+}
+
+/// Find fenced code using the same block syntax as the preview.
+pub fn code_fences(text: &str) -> impl Iterator<Item = CodeFence<'_>> + '_ {
+    let mut fence: Option<CodeFence<'_>> = None;
+    Parser::new_ext(text, options())
+        .into_offset_iter()
+        .filter_map(move |(event, range)| match event {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                fence = Some(CodeFence {
+                    source: range,
+                    info,
+                    content: None,
+                });
+                None
+            }
+            Event::Text(_) => {
+                if let Some(fence) = &mut fence {
+                    fence.content.get_or_insert(range.clone()).end = range.end;
+                }
+                None
+            }
+            Event::End(TagEnd::CodeBlock) => fence.take(),
+            _ => None,
+        })
+}
+
 /// 正在收集行内文字的块。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leaf {

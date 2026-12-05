@@ -22,6 +22,44 @@ fn type_str(doc: &mut Document, s: &str) {
 }
 
 #[test]
+fn markdown_line_commands_preserve_code_fence_boundaries() {
+    let source = "Before.\r\n\r\n```rust\r\nlet a = 1;\r\nlet b = 2;\r\n```\r\n\r\nAfter.\r\n";
+    let mut d = doc("test.md", source, 0);
+    d.selection = Selection::point(d.text().line_start(3));
+    d.execute(Command::ToggleComment, 10, 4);
+    assert_eq!(text(&d), source.replace("let a", "// let a"));
+    d.execute(Command::ToggleComment, 10, 4);
+    assert_eq!(text(&d), source);
+
+    d.selection = Selection::point(d.text().line_start(4));
+    d.execute(Command::JoinLines, 10, 4);
+    assert_eq!(text(&d), source);
+    d.selection = Selection::point(d.text().line_start(3));
+    d.execute(Command::JoinLines, 10, 4);
+    assert_eq!(
+        text(&d),
+        source.replace("let a = 1;\r\nlet b", "let a = 1; let b")
+    );
+
+    d.execute(Command::Undo, 10, 4);
+    d.selection = Selection::new(d.text().line_start(1), d.text().line_start(4));
+    d.execute(Command::JoinLines, 10, 4);
+    d.execute(Command::ToggleComment, 10, 4);
+    assert_eq!(text(&d), source);
+}
+
+#[test]
+fn markdown_line_commands_keep_unknown_and_quoted_fences_safe() {
+    for source in ["~~~unknown\na\n~~~\n", "> ```rust\n> fn f() {}\n> ```\n"] {
+        let mut d = doc("test.md", source, 0);
+        d.selection = Selection::point(d.text().line_start(1));
+        d.execute(Command::ToggleComment, 10, 4);
+        d.execute(Command::JoinLines, 10, 4);
+        assert_eq!(text(&d), source);
+    }
+}
+
+#[test]
 fn indentation_follows_the_file_not_the_language() {
     let dir = crate::test_util::scratch("indent");
 

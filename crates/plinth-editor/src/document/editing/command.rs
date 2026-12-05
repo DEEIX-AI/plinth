@@ -357,7 +357,7 @@ impl Document {
         sel: Selection,
     ) -> Option<Transaction> {
         let text = &self.text;
-        let language = self.highlighter.language();
+        let language = self.command_language(command, sel)?;
         let line_ending = self.line_ending.as_str();
         let options = EditOptions {
             tab_width,
@@ -405,6 +405,56 @@ impl Document {
             Command::JoinLines => transform::join_lines(text, sel),
             Command::TrimTrailingWhitespace => transform::trim_trailing_whitespace(text, sel),
             _ => None,
+        }
+    }
+
+    /// Keep line commands inside a code fence or in surrounding Markdown prose.
+    fn command_language(
+        &self,
+        command: &Command,
+        selection: Selection,
+    ) -> Option<&'static Language> {
+        let language = self.highlighter.language();
+        if self.preview_kind() != Some(crate::PreviewKind::Markdown)
+            || !matches!(command, Command::ToggleComment | Command::JoinLines)
+        {
+            return Some(language);
+        }
+
+        let text = &self.text;
+        let (first, mut last) = edit::selected_lines(text, selection);
+        if first == last && matches!(command, Command::JoinLines) {
+            last += 1;
+        }
+        if last >= text.line_count() {
+            return None;
+        }
+        let end = if last + 1 < text.line_count() {
+            text.line_start(last + 1)
+        } else {
+            text.end_pos()
+        };
+        // The structural parse needs the opening context, but no lines past the edit.
+        let source = text.text_range(0, end, EDIT_LIMIT)?;
+        let first_start = text.byte_len(0, text.line_start(first)) as usize;
+        let last_start = text.byte_len(0, text.line_start(last)) as usize;
+        let Some(fence) = plinth_preview::markdown::code_fences(&source)
+            .find(|fence| fence.source.start < source.len() && first_start < fence.source.end)
+        else {
+            return Some(language);
+        };
+        let content = fence.content?;
+        let first_code_line = source[..content.start].rfind('\n').map_or(0, |at| at + 1);
+        if first_start < first_code_line
+            || last_start >= content.end
+            || source[first_start..].trim_start().starts_with('>')
+        {
+            return None;
+        }
+        if matches!(command, Command::ToggleComment) {
+            plinth_syntax::resolve_fence(&fence.info)
+        } else {
+            Some(language)
         }
     }
 }
