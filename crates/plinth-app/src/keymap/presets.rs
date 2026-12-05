@@ -303,7 +303,7 @@ pub(super) const IDEA: &[PresetRow] = &[
     row(
         QuickOpen,
         Global,
-        &["shift+cmd+o", "shift shift"],
+        &["cmd+p", "shift+cmd+o", "shift shift"],
         &["ctrl+shift+n", "shift shift"],
     ),
     row(GoToSymbol, Global, &["cmd+f12"], &["ctrl+f12"]),

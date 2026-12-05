@@ -719,7 +719,7 @@ fn idea_key_labels_per_system() {
     };
     assert_eq!(label(Os::Mac, Action::ShowCommands), ["⇧⌘A"]);
     assert_eq!(label(Os::Windows, Action::ShowCommands), ["Ctrl+Shift+A"]);
-    assert_eq!(label(Os::Mac, Action::QuickOpen), ["⇧⌘O", "⇧⇧"]);
+    assert_eq!(label(Os::Mac, Action::QuickOpen), ["⌘P", "⇧⌘O", "⇧⇧"]);
     assert_eq!(
         label(Os::Windows, Action::QuickOpen),
         ["Ctrl+Shift+N", "Shift Shift"]
@@ -747,6 +747,10 @@ fn idea_key_labels_per_system() {
         _ => None,
     };
     let b = KeyCode::Char('b');
+    assert_eq!(
+        first(Mods::META, KeyCode::Char('p'), Context::Markdown),
+        Some(Action::QuickOpen)
+    );
     assert_eq!(
         first(Mods::META, b, Context::Editor),
         Some(Action::GoToDefinition)
