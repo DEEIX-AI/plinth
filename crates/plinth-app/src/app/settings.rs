@@ -738,9 +738,13 @@ impl App {
             (rect, agent.max_scroll())
         } else if layout.page == SettingsPage::Extensions && !layout.searching {
             let ext = self.extensions_layout(layout.body);
-            let Some(&(rect, _)) = ext.parts.iter().find(|(_, part)| {
-                matches!(*part, SettingsPart::Action(s) if s == setting)
-            }) else { return };
+            let Some(&(rect, _)) = ext
+                .parts
+                .iter()
+                .find(|(_, part)| matches!(*part, SettingsPart::Action(s) if s == setting))
+            else {
+                return;
+            };
             (rect, ext.max_scroll())
         } else {
             let Some(row) = layout.row(setting) else {
@@ -786,7 +790,10 @@ impl App {
                 return (layout.body, self.agent_layout(layout.body).max_scroll());
             }
             if layout.page == SettingsPage::Extensions && !layout.searching {
-                return (layout.body, self.extensions_layout(layout.body).max_scroll());
+                return (
+                    layout.body,
+                    self.extensions_layout(layout.body).max_scroll(),
+                );
             }
             (layout.body, layout.max_scroll())
         }

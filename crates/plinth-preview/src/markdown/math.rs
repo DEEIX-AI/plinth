@@ -6,9 +6,9 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(not(test))]
 use std::sync::{Arc, RwLock};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 mod table;
 
@@ -276,9 +276,8 @@ pub fn parse(tex: &str) -> Node {
         guard.as_ref().map(|macros| expand_macros(tex, macros))
     };
     #[cfg(test)]
-    let expanded = ACTIVE_MACROS.with_borrow(|slot| {
-        slot.as_ref().map(|macros| expand_macros(tex, macros))
-    });
+    let expanded =
+        ACTIVE_MACROS.with_borrow(|slot| slot.as_ref().map(|macros| expand_macros(tex, macros)));
     parse_raw(expanded.as_deref().unwrap_or(tex))
 }
 

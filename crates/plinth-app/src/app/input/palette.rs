@@ -217,12 +217,7 @@ impl App {
 
     /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
     pub(in crate::app) fn palette_accept(&mut self) {
-        let Some(&hit) = self
-            .overlays
-            .picker
-            .hits
-            .get(self.overlays.picker.selected)
-        else {
+        let Some(&hit) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
             return;
         };
         if let Some(&action) = palette().get(hit) {

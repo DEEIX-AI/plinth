@@ -209,7 +209,9 @@ fn format_with_overlay(overlay: &ExternalOverlay, id: &str, args: Option<&Fluent
         .and_then(|message| message.value())
     {
         let mut errors = Vec::new();
-        let text = overlay.bundle.format_pattern(pattern, Some(&all), &mut errors);
+        let text = overlay
+            .bundle
+            .format_pattern(pattern, Some(&all), &mut errors);
         return text.into_owned();
     }
     lookup(Locale::SOURCE, id, args)

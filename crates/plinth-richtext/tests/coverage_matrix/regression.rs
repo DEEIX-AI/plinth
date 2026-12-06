@@ -722,7 +722,7 @@ fn m7_4_cross_list_quote_and_table_selection_paste_keeps_valid_table() {
 
 #[test]
 fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hits_intra_list_blanks()
-{
+ {
     let doc = "- item one\n\n\n- item two\n";
     let rope = Rope::from_str(doc);
     let mut session = plinth_richtext::DocumentSession::default();
@@ -786,8 +786,17 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
             properties: None,
             decorations: None,
         };
-        let (built, _) =
-            plinth_richtext::Laid::build(input, frame, parsed, key, 1, None, Vec::new(), None, None);
+        let (built, _) = plinth_richtext::Laid::build(
+            input,
+            frame,
+            parsed,
+            key,
+            1,
+            None,
+            Vec::new(),
+            None,
+            None,
+        );
         laid = Some(built);
     });
     let laid = laid.unwrap();

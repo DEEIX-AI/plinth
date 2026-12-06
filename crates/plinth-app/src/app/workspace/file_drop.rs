@@ -180,8 +180,9 @@ impl App {
         self.clear_markdown_trigger();
         self.end_file_hover();
         let is_dir = plinth_backend::fs::is_dir(path);
-        let is_image =
-            !is_dir && plinth_backend::fs::is_file(path) && plinth_editor::paste::is_markdown_image(path);
+        let is_image = !is_dir
+            && plinth_backend::fs::is_file(path)
+            && plinth_editor::paste::is_markdown_image(path);
         let into = match self.path_drop_zone(x, y, self.writing_workspace() && is_dir, is_image) {
             DropZone::NotebookSwitch => {
                 self.switch_folder(path);

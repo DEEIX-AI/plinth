@@ -928,7 +928,8 @@ impl Builder<'_> {
                             prev_meta.range.start,
                             cur_meta.range.start,
                         )
-                        .min(u16::MAX as usize) as u16,
+                        .min(u16::MAX as usize)
+                            as u16,
                         _ => 0,
                     };
                     items.push(Item {
@@ -1207,9 +1208,7 @@ fn collect_list_blank_gaps(
                 }
             }
         }
-        Block::Quote(_, blocks)
-        | Block::Footnote(_, blocks)
-        | Block::Details { blocks, .. } => {
+        Block::Quote(_, blocks) | Block::Footnote(_, blocks) | Block::Details { blocks, .. } => {
             for child in blocks {
                 collect_list_blank_gaps(child, block_start, block_idx, out);
             }

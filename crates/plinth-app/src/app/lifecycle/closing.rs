@@ -205,9 +205,7 @@ impl App {
         if self.closing.prompt.is_some() {
             return;
         }
-        if self.writing_workspace()
-            && self.effective_auto_save() != plinth_config::AutoSave::Off
-        {
+        if self.writing_workspace() && self.effective_auto_save() != plinth_config::AutoSave::Off {
             let named: Vec<_> = self
                 .editor
                 .documents

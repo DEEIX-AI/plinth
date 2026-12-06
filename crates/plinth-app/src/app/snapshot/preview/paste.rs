@@ -306,13 +306,13 @@ fn markdown_source_clipboard_preserves_plain_markup_and_replaces_nul() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-
 #[test]
 fn pasting_copied_list_after_blank_or_continuation_line_stays_level_one() {
     // 1. After an indented blank continuation line inside a list item, pasting a level-1 list stays level-1.
     let source = "- 第一项\n\n  ";
     let (mut app, dir) = live_doc("md-paste-list-cont", source);
-    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(source.chars().count());
+    app.editor.active_mut().unwrap().selection =
+        plinth_core::Selection::point(source.chars().count());
     settle(&mut app);
     app.clipboard.copied = Some("- 粘贴项一\n- 粘贴项二".into());
     app.paste();
@@ -326,7 +326,8 @@ fn pasting_copied_list_after_blank_or_continuation_line_stays_level_one() {
     // 2. HTML list pasted onto a blank line after a list item also stays level-1.
     let source = "- 第一项\n  ";
     let (mut app, dir) = live_doc("md-paste-list-html", source);
-    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(source.chars().count());
+    app.editor.active_mut().unwrap().selection =
+        plinth_core::Selection::point(source.chars().count());
     settle(&mut app);
     app.clipboard.copied = Some("- 网页项".into());
     app.clipboard.copied_html = Some("<ul><li>网页项</li><li>第二项</li></ul>".into());

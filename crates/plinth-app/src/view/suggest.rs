@@ -79,12 +79,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
         .collect();
     let commands = matches!(
         suggest.hits.first(),
-        Some(
-            Hit::Command(_)
-                | Hit::Snippet { .. }
-                | Hit::Language { .. }
-                | Hit::Callout(_)
-        )
+        Some(Hit::Command(_) | Hit::Snippet { .. } | Hit::Language { .. } | Hit::Callout(_))
     );
     let headings = matches!(
         suggest.hits.first(),

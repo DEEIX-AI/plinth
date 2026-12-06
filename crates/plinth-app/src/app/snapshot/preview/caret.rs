@@ -1131,7 +1131,9 @@ fn focus_mode_dims_all_blocks_on_blank_line_and_virtual_tail() {
 
     // Measure darkest text channel inside FirstBlockText while focused on block 0.
     let laid = app.preview.markdown.session.layout.as_ref().unwrap();
-    let (fx, fy, fh) = laid.caret_point(source.find("FirstBlockText").unwrap()).unwrap();
+    let (fx, fy, fh) = laid
+        .caret_point(source.find("FirstBlockText").unwrap())
+        .unwrap();
     let ox = laid.column_bounds().0 + fx;
     let oy = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll())
         + laid.content_y(fy);

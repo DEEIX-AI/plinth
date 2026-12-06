@@ -369,11 +369,7 @@ fn dedent_common_indent(text: &str) -> String {
         .lines()
         .map(|l| l.trim_end_matches('\r'))
         .filter(|l| !l.trim().is_empty())
-        .map(|l| {
-            l.bytes()
-                .take_while(|&b| b == b' ' || b == b'\t')
-                .count()
-        })
+        .map(|l| l.bytes().take_while(|&b| b == b' ' || b == b'\t').count())
         .min()
         .unwrap_or(0);
     if min_indent == 0 {
@@ -398,11 +394,7 @@ fn dedent_common_indent(text: &str) -> String {
 
 /// Normalize pasting a Markdown list onto a blank/continuation line or empty list item so it stays
 /// at level-1 (preserving internal sub-item nesting).
-pub fn plan_paste_list(
-    selection: Selection,
-    spot: &PasteSpot,
-    content: &str,
-) -> Option<PastePlan> {
+pub fn plan_paste_list(selection: Selection, spot: &PasteSpot, content: &str) -> Option<PastePlan> {
     if !selection.is_empty() || !spot.after.trim().is_empty() || !is_markdown_list_block(content) {
         return None;
     }
@@ -972,12 +964,8 @@ mod tests {
             after: String::new(),
             blank_above: true,
         };
-        let plan = plan_paste_list(
-            Selection::point(10),
-            &spot_col0,
-            "  - a\n    - sub\n  - b",
-        )
-        .expect("should dedent common indent");
+        let plan = plan_paste_list(Selection::point(10), &spot_col0, "  - a\n    - sub\n  - b")
+            .expect("should dedent common indent");
         assert_eq!(plan.replace_before, 0);
         assert_eq!(plan.text, "- a\n  - sub\n- b");
     }

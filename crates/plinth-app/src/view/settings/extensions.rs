@@ -102,13 +102,8 @@ fn draw_overview(
         let hovered = app.settings.hover == Some(btn.part);
         let bg = if hovered { p.hover } else { p.editor_bg };
         frame.rect_clipped(btn.rect, bg, RADIUS_ROW, clip);
-        let border = icons::rounded_outline(
-            btn.rect.x,
-            btn.rect.y,
-            btn.rect.w,
-            btn.rect.h,
-            RADIUS_ROW,
-        );
+        let border =
+            icons::rounded_outline(btn.rect.x, btn.rect.y, btn.rect.w, btn.rect.h, RADIUS_ROW);
         frame.stroke(&border, 1.0, p.border, clip);
         let w = frame.measure(FontKind::Ui, app.fonts.ui_small, btn.label);
         let x = btn.rect.x + (btn.rect.w - w) / 2.0;
@@ -198,7 +193,9 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Re
         card.rect.w - CARD_PAD_X * 2.0,
         18.0,
     );
-    ui_text_small(frame, app, meta_row.x, meta_row, &card.meta, p.text_dim, clip);
+    ui_text_small(
+        frame, app, meta_row.x, meta_row, &card.meta, p.text_dim, clip,
+    );
 
     let desc_color = if card.status_is_error {
         p.error

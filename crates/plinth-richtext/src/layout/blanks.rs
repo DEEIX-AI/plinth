@@ -78,11 +78,7 @@ pub(super) struct BlankGaps {
 
 impl BlankGaps {
     /// 使用解析得到的空行偏移表与空格宽度构造空的空行槽集合。
-    pub(super) fn new(
-        offsets: Arc<[usize]>,
-        in_offsets: Arc<[usize]>,
-        space_width: f32,
-    ) -> Self {
+    pub(super) fn new(offsets: Arc<[usize]>, in_offsets: Arc<[usize]>, space_width: f32) -> Self {
         Self {
             gaps: Vec::new(),
             offsets,

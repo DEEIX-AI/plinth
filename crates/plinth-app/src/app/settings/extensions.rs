@@ -90,11 +90,14 @@ impl App {
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn open_extensions_dir(&mut self) {
         let Some(dir) = self.extensions.effective_dir() else {
-            self.flash(t!("settings-link-open-failed", error = "missing config directory"));
+            self.flash(t!(
+                "settings-link-open-failed",
+                error = "missing config directory"
+            ));
             return;
         };
-        let result = std::fs::create_dir_all(&dir)
-            .and_then(|()| crate::system::open_with_default_app(&dir));
+        let result =
+            std::fs::create_dir_all(&dir).and_then(|()| crate::system::open_with_default_app(&dir));
         if let Err(error) = result {
             self.flash(t!("settings-link-open-failed", error = error.to_string()));
         }
@@ -135,9 +138,7 @@ impl App {
     }
 
     /// 解析当前激活的扩展键位覆盖层（若开启且有效）。
-    pub(in crate::app) fn active_extension_keymap_layer(
-        &self,
-    ) -> Option<(Preset, Custom, String)> {
+    pub(in crate::app) fn active_extension_keymap_layer(&self) -> Option<(Preset, Custom, String)> {
         if !self.extensions_enabled() {
             return None;
         }

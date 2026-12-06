@@ -341,10 +341,10 @@ impl App {
                     .collect();
                 if self.extensions_enabled() && !self.extensions.localizations.is_empty() {
                     entries.push(MenuEntry::Separator);
-                    entries.extend(
-                        (0..self.extensions.localizations.len())
-                            .map(|i| MenuEntry::Item(MenuCommand::SettingsExternalLocale(i), true)),
-                    );
+                    entries
+                        .extend((0..self.extensions.localizations.len()).map(|i| {
+                            MenuEntry::Item(MenuCommand::SettingsExternalLocale(i), true)
+                        }));
                 }
                 entries
             }

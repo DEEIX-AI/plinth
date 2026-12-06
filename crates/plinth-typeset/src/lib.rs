@@ -916,8 +916,13 @@ impl Cx<'_, '_> {
                 out.anchors.push((format!("fn-{label}"), y));
                 let flow = self.blocks(blocks, x + indent, y, width - indent, env, out);
                 let marker = format!("{label}.");
-                out.items
-                    .push(self.marker(&marker, x + indent, y, flow.marker_baseline(), env.color));
+                out.items.push(self.marker(
+                    &marker,
+                    x + indent,
+                    y,
+                    flow.marker_baseline(),
+                    env.color,
+                ));
                 flow
             }
             Block::Details {
@@ -1015,7 +1020,8 @@ impl Cx<'_, '_> {
                 if item.blank_lines_before > 0 {
                     let blank_row_h =
                         blank_row_height_with(base, self.line_height, self.paragraph_gap);
-                    let blank_h = (f32::from(item.blank_lines_before) * blank_row_h).max(list_gap_px);
+                    let blank_h =
+                        (f32::from(item.blank_lines_before) * blank_row_h).max(list_gap_px);
                     out.list_blanks.push((top, blank_h));
                     top += blank_h;
                 } else {

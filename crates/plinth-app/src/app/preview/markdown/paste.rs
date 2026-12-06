@@ -9,7 +9,10 @@ pub(super) type Spot = PasteSpot;
 
 impl App {
     /// 返回 Markdown 中粘贴 `content` 的替换计划；按普通方式粘贴时为 `None`。
-    pub(in crate::app) fn markdown_paste_plan(&self, content: &str) -> Option<clipboard::PastePlan> {
+    pub(in crate::app) fn markdown_paste_plan(
+        &self,
+        content: &str,
+    ) -> Option<clipboard::PastePlan> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
         if self.markdown_shown_area().is_some()
@@ -30,11 +33,12 @@ impl App {
         if let Some(plan) = clipboard::plan_paste_list(doc.selection, &spot, content) {
             return Some(plan);
         }
-        clipboard::plan_paste_text(rope, doc.selection, &spot, content, self.markdown_live())
-            .map(|text| clipboard::PastePlan {
+        clipboard::plan_paste_text(rope, doc.selection, &spot, content, self.markdown_live()).map(
+            |text| clipboard::PastePlan {
                 replace_before: 0,
                 text,
-            })
+            },
+        )
     }
 
     /// 原样 Markdown 粘贴文本 `content` 时，若目标在空白续行/列表记号上且内容是顶层列表，

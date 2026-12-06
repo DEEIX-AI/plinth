@@ -1,4 +1,4 @@
-//! 排版结果的无状态几何查询算法：表格命中、点击定位、区间选区矩形投影、光标项定位与行号采集。
+//! 排版结果的几何查询：表格命中、点击定位、区间选区矩形投影、光标项定位与行号采集。
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -8,6 +8,7 @@ use plinth_typeset::{Item, LaidBlock};
 
 use super::blanks::BlankGaps;
 use super::types::{Point, is_markup, line_box};
+use super::{CachedCaret, Laid};
 
 /// 鼠标落在的显示字符和原文字节位置。空行没有显示文字，但可以定位到原文。
 pub(super) struct Hit {
@@ -315,4 +316,191 @@ pub(super) fn source_lines_in_view(
             prefix.chars().all(is_markup).then_some((line, y))
         })
         .collect()
+}
+
+impl Laid {
+    /// 查找原文字节所属的显示块。脚注的显示顺序与原文不同。
+    pub fn block_at_source(&self, source: usize) -> Option<usize> {
+        self.ranges
+            .iter()
+            .rposition(|range| range.contains(&source))
+            .or_else(|| self.ranges.iter().rposition(|range| range.end == source))
+    }
+
+    /// Position and hit height of an explicit blank row.
+    pub fn blank_point(&self, source: usize) -> Option<Point> {
+        self.blanks.point(source, self.key.base, self.pad)
+    }
+
+    /// 若第 `block` 块与下一块之间存在可编辑空行槽，返回该空行槽的上边缘（相对内容顶部）。
+    pub fn gap_top_after(&self, block: usize) -> Option<f32> {
+        self.blanks.top_after(block)
+    }
+
+    /// 返回与原文选区 `from..to` 相交的空行高亮矩形（相对内容左上角，逻辑像素）。
+    pub fn blank_selection_rects(&self, from: usize, to: usize) -> Vec<Rect> {
+        self.blanks
+            .selection_rects(from, to, self.key.base, self.key.width)
+    }
+
+    /// 将任意原文区间 `range` 投影为内容坐标系下的高亮矩形列表（覆盖单行、多行折行、
+    /// 跨内联样式与空行空格，供统一装饰层绘制批注、搜索匹配与 AI 修订高亮）。
+    pub fn mark_rects(&self, range: std::ops::Range<usize>) -> Vec<Rect> {
+        if range.is_empty() {
+            return Vec::new();
+        }
+        let mut rects = self.blank_selection_rects(range.start, range.end);
+        append_mark_rects(
+            &self.blocks,
+            &self.tops,
+            &self.ranges,
+            range,
+            &|block, item| self.shift(block, item),
+            &mut rects,
+        );
+        rects
+    }
+
+    /// 返回行内虚拟挂件（如 AI 幽灵补全）在原文偏移 `at` 处的锚点 `(x, y, h)`（相对预览顶部）。
+    pub fn inline_widget_point(&self, at: usize) -> Option<Point> {
+        self.caret_point(at)
+    }
+
+    /// Whether a byte begins an actual glyph in the visible source mapping.
+    pub(crate) fn shows_source(&self, source: usize) -> bool {
+        let Some(block) = self
+            .ranges
+            .iter()
+            .rposition(|range| range.contains(&source))
+        else {
+            return false;
+        };
+        let source = source - self.ranges[block].start;
+        self.spans(block..block + 1).any(|(.., span, _, text)| {
+            span.char_at_source(text, source).is_some_and(|at| {
+                at < span.advances.len() && span.source_of(text, at) == Some(source)
+            })
+        })
+    }
+
+    /// An arrow's normal line-height step may cross a shorter blank row. Stop on its
+    /// centre first instead of moving directly to the next text row.
+    pub(crate) fn limit_blank_step(&self, from: f32, target: f32) -> f32 {
+        self.blanks.limit_step(from, target, self.pad)
+    }
+
+    /// 原文第 `source` 个字节按这一帧的光标归属显示的位置。
+    pub fn caret_point(&self, source: usize) -> Option<Point> {
+        self.caret_point_with_affinity(source, self.drawn_upstream == Some(source))
+    }
+
+    /// 按指定的折行归属定位。`upstream` 为真时，优先取上一显示行末尾。
+    pub fn caret_point_with_affinity(&self, source: usize, upstream: bool) -> Option<Point> {
+        if let Some(cached) = self.caret.get()
+            && cached.source == source
+            && cached.upstream == upstream
+        {
+            return cached.point;
+        }
+        let point = self.point_of_with_affinity(source, upstream);
+        self.caret.set(Some(CachedCaret {
+            source,
+            upstream,
+            point,
+        }));
+        point
+    }
+
+    fn point_of_with_affinity(&self, source: usize, upstream: bool) -> Option<Point> {
+        if let Some(point) = self.blank_point(source) {
+            return Some(point);
+        }
+        let block = self.block_at_source(source)?;
+        let source = source - self.ranges[block].start;
+        // 超大块通过原位修补索引先查局部项窗口（O(log N)），未命中时再回退全块扫描。
+        if let Some(win) = self.blocks[block].1.source_item_window(source)
+            && let Some(point) = self.point_in_items(block, win, source, upstream)
+        {
+            return Some(point);
+        }
+        let len = self.blocks[block].1.items().len();
+        self.point_in_items(block, 0..len, source, upstream)
+    }
+
+    fn point_in_items(
+        &self,
+        block: usize,
+        items_range: std::ops::Range<usize>,
+        source: usize,
+        upstream: bool,
+    ) -> Option<Point> {
+        point_in_items(
+            &self.blocks[block].1,
+            self.tops[block],
+            self.pad,
+            block,
+            items_range,
+            source,
+            upstream,
+            &|b, item| self.shift(b, item),
+        )
+    }
+
+    /// 可编辑的预览左侧写行号的各显示行：原文行号（从 0 起）和显示行的基线（相对内容顶部）。
+    pub fn source_lines(
+        &self,
+        rope: &ropey::Rope,
+        view: std::ops::Range<f32>,
+    ) -> Vec<(usize, f32)> {
+        source_lines_in_view(
+            &self.blocks,
+            &self.tops,
+            &self.ranges,
+            rope,
+            view,
+            &|block, item| self.shift(block, item),
+        )
+    }
+
+    /// 原文第 `source` 个字节在预览上的位置。
+    pub fn point_of(&self, source: usize) -> Option<Point> {
+        self.point_of_with_affinity(source, self.drawn_upstream == Some(source))
+    }
+
+    /// 原文第 `byte` 个字节所在行或块的上边缘（含留白），用于定位跳转。
+    pub fn source_top(&self, byte: usize) -> Option<f32> {
+        self.caret_point(byte).map(|(_, top, _)| top).or_else(|| {
+            let i = self
+                .ranges
+                .partition_point(|range| range.start <= byte)
+                .checked_sub(1)?;
+            Some(self.tops[i] + self.pad)
+        })
+    }
+
+    /// 返回原文位置 `source` 处文字的字体、模拟粗斜体和字号。
+    pub fn font_at(
+        &self,
+        source: usize,
+    ) -> Option<(plinth_render::FontKind, plinth_render::Faux, f32)> {
+        let block = self.block_at_source(source)?;
+        let source = source - self.ranges[block].start;
+        self.blocks[block].1.font_at_source(source)
+    }
+
+    /// 整份文字里第 `offset` 个字符所在那一行的上边缘（和滚动位置同一个量法）。
+    pub fn offset_top(&self, offset: usize) -> Option<f32> {
+        let i = self
+            .starts
+            .partition_point(|&s| s <= offset)
+            .saturating_sub(1);
+        let (_, block) = self.blocks.get(i)?;
+        if block.is_shed() {
+            let part = (offset - self.starts[i]) as f32 / block.chars.max(1) as f32;
+            return Some(self.pad + self.tops[i] + block.height * part.min(1.0));
+        }
+        self.spans(i..i + 1)
+            .find(|(_, start, _, _, _, span, _, _)| offset < start + span.advances.len())
+            .map(|(top, _, _, baseline, size, ..)| self.pad + line_box(top + baseline, size).0)
+    }
 }

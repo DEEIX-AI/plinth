@@ -721,7 +721,10 @@ fn double_and_triple_click_in_list_item_does_not_bleed_into_preceding_blank_row(
     let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
     let bg = image.pixels[bg_y * image.width as usize + bg_x];
     let sel_pixel = image.pixels[sel_probe_y * image.width as usize + sel_probe_x];
-    assert_ne!(sel_pixel, bg, "word selection should visibly highlight text");
+    assert_ne!(
+        sel_pixel, bg,
+        "word selection should visibly highlight text"
+    );
     let pixel = image.pixels[gap_probe_y * image.width as usize + bg_x];
     assert_eq!(
         pixel, bg,

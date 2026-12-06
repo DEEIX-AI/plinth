@@ -96,9 +96,13 @@ impl App {
 
     /// 当前是否处于文末虚拟新增空行态（尚未写入原文与撤销栈）。
     pub(crate) fn virtual_tail_active(&self) -> bool {
-        self.editor
-            .active()
-            .is_some_and(|doc| self.preview.markdown.session.live.is_virtual_tail(doc.id, doc.revision))
+        self.editor.active().is_some_and(|doc| {
+            self.preview
+                .markdown
+                .session
+                .live
+                .is_virtual_tail(doc.id, doc.revision)
+        })
     }
 
     /// 退出文末虚拟新增空行态（不修改原文，不影响脏标记）。
@@ -127,9 +131,7 @@ impl App {
         if !is_blank(line) {
             return false;
         }
-        line + 1 < rope.len_lines()
-            || (line > 0 && is_blank(line - 1))
-            || rope.len_chars() == 0
+        line + 1 < rope.len_lines() || (line > 0 && is_blank(line - 1)) || rope.len_chars() == 0
     }
 
     /// 计算文末虚拟空行的光标绘制与滚动位置 `(x, y, h)`（相对预览内容顶部，含上留白）。

@@ -321,7 +321,7 @@ impl App {
                 return;
             }
             self.preview.markdown.table_selection = None;
-        self.preview.markdown.session.live.clear_virtual_tail();
+            self.preview.markdown.session.live.clear_virtual_tail();
             let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
                 return;
             };

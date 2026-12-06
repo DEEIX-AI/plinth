@@ -1250,9 +1250,7 @@ fn list_markers_align_near_top_when_item_starts_with_tall_image() {
         .items
         .iter()
         .find_map(|item| match item {
-            Item::Text {
-                text, baseline, ..
-            } if text.as_ref() == "1." => Some(*baseline),
+            Item::Text { text, baseline, .. } if text.as_ref() == "1." => Some(*baseline),
             _ => None,
         })
         .expect("ordered marker should exist");

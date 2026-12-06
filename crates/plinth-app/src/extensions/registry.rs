@@ -6,12 +6,14 @@
 )]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use plinth_ext::{
-    ExtensionsState, LoadedExtension, Manifest, RiskLevel, TargetOs, Tier,
-};
+use plinth_ext::{ExtensionsState, Tier};
+#[cfg(not(target_arch = "wasm32"))]
+use plinth_ext::{LoadedExtension, Manifest, TargetOs};
 use plinth_theme::Theme;
 
 /// 扩展目录中扫描出的一条扩展条目（含有效 L0/L1 与损坏诊断）。
@@ -23,7 +25,6 @@ pub(crate) struct ExtensionEntry {
     pub(crate) author: String,
     pub(crate) description: String,
     pub(crate) tier: Tier,
-    pub(crate) risk: RiskLevel,
     pub(crate) enabled: bool,
     pub(crate) platform_supported: bool,
     pub(crate) errors: Vec<String>,
@@ -40,7 +41,6 @@ impl ExtensionEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedLocalizationEntry {
     pub(crate) key: String,
-    pub(crate) extension_id: String,
     pub(crate) locale: String,
     pub(crate) name: String,
     pub(crate) sources: Vec<(String, String)>,
@@ -69,8 +69,6 @@ pub(crate) struct LoadedSnippetEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedKeymapEntry {
     pub(crate) key: String,
-    pub(crate) extension_id: String,
-    pub(crate) id: String,
     pub(crate) title: String,
     pub(crate) base: Option<String>,
     pub(crate) shortcuts: BTreeMap<String, Vec<String>>,
@@ -87,31 +85,13 @@ pub(crate) struct ExtensionRegistry {
     pub(crate) snippets: Vec<LoadedSnippetEntry>,
     pub(crate) keymaps: Vec<LoadedKeymapEntry>,
     pub(crate) tex_macros: BTreeMap<String, String>,
-    /// 测试用的独立目录覆写，避免读写用户本机配置目录。
-    override_dir: Option<PathBuf>,
-    override_state_path: Option<PathBuf>,
     #[cfg(not(target_arch = "wasm32"))]
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
 impl ExtensionRegistry {
-    /// 设置测试专用的扩展目录与状态文件路径。
-    #[cfg(test)]
-    pub(crate) fn set_paths_for_test(&mut self, dir: PathBuf, state_path: PathBuf) {
-        self.override_dir = Some(dir);
-        self.override_state_path = Some(state_path);
-    }
-
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
-        self.override_dir
-            .clone()
-            .or_else(plinth_config::files::extensions_dir)
-    }
-
-    fn effective_state_path(&self) -> Option<PathBuf> {
-        self.override_state_path
-            .clone()
-            .or_else(plinth_config::files::extensions_state_path)
+        plinth_config::files::extensions_dir()
     }
 
     /// 停用并清空已汇入的所有活跃扩展资源（当 Beta 开关关闭或禁用时调用）。
@@ -149,7 +129,7 @@ impl ExtensionRegistry {
     /// 从磁盘读取 `extensions-state.json`。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn load_state(&mut self) {
-        let Some(path) = self.effective_state_path() else {
+        let Some(path) = plinth_config::files::extensions_state_path() else {
             self.state = ExtensionsState::default();
             return;
         };
@@ -166,7 +146,7 @@ impl ExtensionRegistry {
 
     /// 原子保存 `extensions-state.json`。
     pub(crate) fn save_state(&self) {
-        let Some(path) = self.effective_state_path() else {
+        let Some(path) = plinth_config::files::extensions_state_path() else {
             return;
         };
         if let Ok(json) = self.state.to_json_pretty() {
@@ -245,7 +225,6 @@ impl ExtensionRegistry {
                     author,
                     description,
                     tier: Tier::L0,
-                    risk: RiskLevel::Low,
                     enabled: false,
                     platform_supported: true,
                     errors: if diag.errors.is_empty() {
@@ -279,7 +258,6 @@ impl ExtensionRegistry {
                         author: summary.manifest.author,
                         description: summary.manifest.description,
                         tier: summary.tier,
-                        risk: summary.risk,
                         enabled: false,
                         platform_supported,
                         errors: load_diag.errors,
@@ -295,7 +273,6 @@ impl ExtensionRegistry {
                     author: summary.manifest.author,
                     description: summary.manifest.description,
                     tier: summary.tier,
-                    risk: summary.risk,
                     enabled: theme_errors.is_empty(),
                     platform_supported,
                     errors: theme_errors,
@@ -309,7 +286,6 @@ impl ExtensionRegistry {
                     author: summary.manifest.author,
                     description: summary.manifest.description,
                     tier: summary.tier,
-                    risk: summary.risk,
                     enabled,
                     platform_supported,
                     errors: Vec::new(),
@@ -340,7 +316,6 @@ impl ExtensionRegistry {
             let key = format!("{ext_id}:{}", loc.locale);
             self.localizations.push(LoadedLocalizationEntry {
                 key,
-                extension_id: ext_id.clone(),
                 locale: loc.locale,
                 name: loc.name,
                 sources: loc.sources,
@@ -370,8 +345,6 @@ impl ExtensionRegistry {
             let key = format!("{ext_id}:{}", km.id);
             self.keymaps.push(LoadedKeymapEntry {
                 key,
-                extension_id: ext_id.clone(),
-                id: km.id,
                 title: km.title,
                 base: km.file.base,
                 shortcuts: km.file.shortcuts,
@@ -417,10 +390,7 @@ fn try_read_raw_header(dir: &Path) -> Option<Manifest> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn watch(
-    root: PathBuf,
-    proxy: crate::plinth::WindowProxy,
-) -> Option<notify::RecommendedWatcher> {
+fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
     use notify::{Event, RecursiveMode, Watcher};
     use std::{sync::mpsc, time::Duration};
 

@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 
 use crate::manifest::{
-    KeymapFile, Manifest, RunnerKind, SCHEMA_VERSION, SnippetsFile, Tier,
+    KeymapFile, Manifest, RunnerKind, RunnerSpec, SCHEMA_VERSION, SnippetsFile, Tier,
 };
 use crate::permissions::{RiskLevel, permissions_hash, risk_level, validate_permissions};
 
@@ -246,37 +246,33 @@ fn validate_contributes_static(manifest: &Manifest, diag: &mut Diagnostics) {
         .as_ref()
         .is_some_and(|p| !p.network.is_empty());
 
-    let validate_runner = |field: &str,
-                           runner: &crate::manifest::RunnerSpec,
-                           diag: &mut Diagnostics| {
-        match runner.kind {
-            RunnerKind::Command => match runner.program.as_deref() {
-                Some(prog) if prog.contains('/') => {
-                    if let Err(err) = relative_path(prog) {
-                        diag.errors.push(format!("{field}.runner.program: {err}"));
-                    } else if !prog.starts_with("scripts/") {
-                        diag.errors.push(format!(
-                            "{field}.runner.program: relative scripts must live under `scripts/`"
-                        ));
-                    }
-                }
-                Some(prog) if !prog.is_empty() => {
-                    if !process_allow.iter().any(|allowed| allowed == prog) {
-                        diag.errors.push(format!(
-                            "{field}.runner.program: `{prog}` must be listed in permissions.process"
-                        ));
-                    }
-                }
-                _ => diag
-                    .errors
-                    .push(format!("{field}.runner.program: required for command runner")),
-            },
-            RunnerKind::Kroki => {
-                if !has_network {
+    let validate_runner = |field, runner: &RunnerSpec, diag: &mut Diagnostics| match runner.kind {
+        RunnerKind::Command => match runner.program.as_deref() {
+            Some(prog) if prog.contains('/') => {
+                if let Err(err) = relative_path(prog) {
+                    diag.errors.push(format!("{field}.runner.program: {err}"));
+                } else if !prog.starts_with("scripts/") {
                     diag.errors.push(format!(
-                        "{field}.runner: kroki runner requires permissions.network"
+                        "{field}.runner.program: relative scripts must live under `scripts/`"
                     ));
                 }
+            }
+            Some(prog) if !prog.is_empty() => {
+                if !process_allow.iter().any(|allowed| allowed == prog) {
+                    diag.errors.push(format!(
+                        "{field}.runner.program: `{prog}` must be listed in permissions.process"
+                    ));
+                }
+            }
+            _ => diag.errors.push(format!(
+                "{field}.runner.program: required for command runner"
+            )),
+        },
+        RunnerKind::Kroki => {
+            if !has_network {
+                diag.errors.push(format!(
+                    "{field}.runner: kroki runner requires permissions.network"
+                ));
             }
         }
     };
@@ -475,7 +471,8 @@ pub fn load_dir(dir: &Path) -> (Option<LoadedExtension>, Diagnostics) {
 
     for rel_script in runner_script_paths(&manifest) {
         if let Err(err) = resolve_safe_file(dir, rel_script) {
-            diag.errors.push(format!("runner script `{rel_script}`: {err}"));
+            diag.errors
+                .push(format!("runner script `{rel_script}`: {err}"));
         }
     }
 
@@ -524,8 +521,10 @@ fn read_and_validate_manifest_header(
     diag: &mut Diagnostics,
 ) -> Option<(Manifest, bool)> {
     let Ok(meta) = fs::symlink_metadata(dir) else {
-        diag.errors
-            .push(format!("{}: cannot inspect extension directory", dir.display()));
+        diag.errors.push(format!(
+            "{}: cannot inspect extension directory",
+            dir.display()
+        ));
         return None;
     };
     if !meta.is_dir() || meta.file_type().is_symlink() {
@@ -538,7 +537,8 @@ fn read_and_validate_manifest_header(
 
     let manifest_path = dir.join("plinth-extension.toml");
     let Ok(manifest_meta) = fs::symlink_metadata(&manifest_path) else {
-        diag.errors.push("plinth-extension.toml: file is missing".to_owned());
+        diag.errors
+            .push("plinth-extension.toml: file is missing".to_owned());
         return None;
     };
     if !manifest_meta.is_file() || manifest_meta.file_type().is_symlink() {
@@ -569,8 +569,8 @@ fn read_and_validate_manifest_header(
     diag.warnings.extend(static_diag.warnings);
 
     let scripts_dir = dir.join("scripts");
-    let has_scripts = fs::symlink_metadata(&scripts_dir)
-        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
+    let has_scripts =
+        fs::symlink_metadata(&scripts_dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink());
     Some((manifest, has_scripts))
 }
 
@@ -592,8 +592,10 @@ fn check_package_tree(root: &Path, diag: &mut Diagnostics) -> bool {
             };
             let target = entry.path();
             let Ok(info) = fs::symlink_metadata(&target) else {
-                diag.errors
-                    .push(format!("{}: cannot inspect file metadata", target.display()));
+                diag.errors.push(format!(
+                    "{}: cannot inspect file metadata",
+                    target.display()
+                ));
                 return false;
             };
             if info.file_type().is_symlink() {
@@ -613,8 +615,10 @@ fn check_package_tree(root: &Path, diag: &mut Diagnostics) -> bool {
                     return false;
                 }
             } else {
-                diag.errors
-                    .push(format!("{}: special files are prohibited", target.display()));
+                diag.errors.push(format!(
+                    "{}: special files are prohibited",
+                    target.display()
+                ));
                 return false;
             }
         }
@@ -630,8 +634,7 @@ fn ensure_no_symlink_components(root: &Path, rel: &Path) -> Result<PathBuf, Stri
             return Err("invalid path component".to_owned());
         };
         cur.push(part);
-        let meta = fs::symlink_metadata(&cur)
-            .map_err(|e| format!("{}: {e}", cur.display()))?;
+        let meta = fs::symlink_metadata(&cur).map_err(|e| format!("{}: {e}", cur.display()))?;
         if meta.file_type().is_symlink() {
             return Err(format!("{}: symbolic links are prohibited", cur.display()));
         }

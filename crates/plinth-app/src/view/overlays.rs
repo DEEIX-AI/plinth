@@ -571,7 +571,11 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let hit = app.overlays.picker.hits[i];
         let Some(&action) = crate::app::palette().get(hit) else {
-            let Some(tpl) = app.extensions.templates.get(hit.saturating_sub(builtin_len)) else {
+            let Some(tpl) = app
+                .extensions
+                .templates
+                .get(hit.saturating_sub(builtin_len))
+            else {
                 continue;
             };
             let row = parts.row(i, scroll);
@@ -579,7 +583,16 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             draw_pick_row(app, frame, row, i, clip);
             let marked = app.palette_matched(&tpl.title);
             let at = (row.x + PICKER_TEXT_X, row);
-            let x = marked_label(frame, app, app.fonts.ui, at, &tpl.title, &marked, p.text, clip);
+            let x = marked_label(
+                frame,
+                app,
+                app.fonts.ui,
+                at,
+                &tpl.title,
+                &marked,
+                p.text,
+                clip,
+            );
             let sub = t!("palette-template-label", id = tpl.extension_id.as_str());
             let room = (row.right() - 14.0 - x - 8.0).max(0.0);
             if room > 20.0 {

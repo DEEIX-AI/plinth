@@ -155,15 +155,15 @@ fn tex_macros_expand_safely_and_respect_word_boundaries() {
         ("loop".to_owned(), "\\loop\\loop".to_owned()),
     ]);
 
-    assert_eq!(expand_macros("\\RR^2 + \\R", &macros), "\\mathbb{R}^2 + \\R");
+    assert_eq!(
+        expand_macros("\\RR^2 + \\R", &macros),
+        "\\mathbb{R}^2 + \\R"
+    );
     assert_eq!(
         expand_macros("x \\in \\RR \\\\ y = \\argmin_z", &macros),
         "x \\in \\mathbb{R} \\\\ y = \\operatorname*{arg\\,min}_z"
     );
-    assert_eq!(
-        parse_with_macros("\\RR", &macros),
-        parse("\\mathbb{R}")
-    );
+    assert_eq!(parse_with_macros("\\RR", &macros), parse("\\mathbb{R}"));
 
     // 循环宏在步数/体积上限处安全停止，不触发无限循环。
     let looped = expand_macros("\\loop", &macros);

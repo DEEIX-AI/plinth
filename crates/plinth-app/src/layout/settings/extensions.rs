@@ -127,7 +127,10 @@ pub(crate) fn compute(
             open_w,
             ACTION_BTN_H,
         );
-        parts.push((open_rect, SettingsPart::Action(Setting::ExtensionsDirectory)));
+        parts.push((
+            open_rect,
+            SettingsPart::Action(Setting::ExtensionsDirectory),
+        ));
         buttons.push(ExtActionButton {
             rect: open_rect,
             label: open_label,
@@ -139,12 +142,11 @@ pub(crate) fn compute(
 
     let desc_top = y + CARD_PAD_Y + 28.0;
     let desc_text = t!("settings-extensions-beta-notice");
-    let desc_lines: Vec<String> = wrap_text(desc_text, inner_w, |s| {
-        measure(FontKind::Ui, small_size, s)
-    })
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let desc_lines: Vec<String> =
+        wrap_text(desc_text, inner_w, |s| measure(FontKind::Ui, small_size, s))
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
     let desc_h = (desc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
     let ov_h = (desc_top + desc_h - y) + CARD_PAD_Y;
     let overview = ExtOverviewCard {
@@ -163,14 +165,13 @@ pub(crate) fn compute(
 
     if app.extensions.entries.is_empty() {
         let edesc_top = y + CARD_PAD_Y + 26.0;
-        let edesc_lines: Vec<String> = wrap_text(
-            t!("settings-extensions-empty-desc"),
-            inner_w,
-            |s| measure(FontKind::Ui, small_size, s),
-        )
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+        let edesc_lines: Vec<String> =
+            wrap_text(t!("settings-extensions-empty-desc"), inner_w, |s| {
+                measure(FontKind::Ui, small_size, s)
+            })
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         let edesc_h = (edesc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
         let eh = (edesc_top + edesc_h - y) + CARD_PAD_Y;
         empty_card = Some((Rect::new(x, y, card_w, eh), edesc_lines, edesc_top));
@@ -189,7 +190,8 @@ pub(crate) fn compute(
             let title_w = measure(FontKind::Ui, ui_size, &title);
             let tier_w = measure(FontKind::Ui, small_size, tier_text) + 12.0;
             let tier_rect = Rect::new(
-                (x + CARD_PAD_X + title_w + 8.0).min(x + card_w - CARD_PAD_X - SETTINGS_SWITCH_W - tier_w - 10.0),
+                (x + CARD_PAD_X + title_w + 8.0)
+                    .min(x + card_w - CARD_PAD_X - SETTINGS_SWITCH_W - tier_w - 10.0),
                 y + CARD_PAD_Y + 1.0,
                 tier_w,
                 PILL_H,
@@ -235,7 +237,9 @@ pub(crate) fn compute(
                 entry.description.clone()
             };
             let mut idesc_lines = Vec::new();
-            for line in wrap_text(&body_text, inner_w, |s| measure(FontKind::Ui, small_size, s)) {
+            for line in wrap_text(&body_text, inner_w, |s| {
+                measure(FontKind::Ui, small_size, s)
+            }) {
                 idesc_lines.push(line.to_owned());
             }
             if let Some(note) = status_note {

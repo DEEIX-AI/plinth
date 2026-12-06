@@ -121,18 +121,18 @@ impl BlankRows {
             && local_len == b1 - b0
             && b1 < main
             && {
-            let old_span_start = self.before(b0).start;
-            let old_span_end = self.before(b1).end;
-            let mut new_local_count = 0usize;
-            for i in 0..local_len {
-                new_local_count += local.before(i).len();
-            }
-            let after_slice = &local.offsets[local.after.clone()];
-            if after_slice.len() >= 3 {
-                new_local_count += after_slice.len() - 1;
-            }
-            old_span_end - old_span_start == new_local_count
-        };
+                let old_span_start = self.before(b0).start;
+                let old_span_end = self.before(b1).end;
+                let mut new_local_count = 0usize;
+                for i in 0..local_len {
+                    new_local_count += local.before(i).len();
+                }
+                let after_slice = &local.offsets[local.after.clone()];
+                if after_slice.len() >= 3 {
+                    new_local_count += after_slice.len() - 1;
+                }
+                old_span_end - old_span_start == new_local_count
+            };
         if can_patch {
             let old_span_start = self.before(b0).start;
             let old_span_end = self.before(b1).end;
@@ -220,7 +220,11 @@ impl BlankRows {
         }
         for gap in &local.in_block {
             let s = in_offsets.len();
-            in_offsets.extend(local.in_offsets[gap.offsets.clone()].iter().map(|&o| o + old_start));
+            in_offsets.extend(
+                local.in_offsets[gap.offsets.clone()]
+                    .iter()
+                    .map(|&o| o + old_start),
+            );
             in_block.push(BlockBlankGap {
                 block: b0 + gap.block,
                 offsets: s..in_offsets.len(),
@@ -230,7 +234,11 @@ impl BlankRows {
             let block_delta = local_len as isize - (b1 - b0) as isize;
             for gap in self.in_block.iter().filter(|g| g.block >= b1) {
                 let s = in_offsets.len();
-                in_offsets.extend(self.in_offsets[gap.offsets.clone()].iter().map(|&o| shift_byte(o)));
+                in_offsets.extend(
+                    self.in_offsets[gap.offsets.clone()]
+                        .iter()
+                        .map(|&o| shift_byte(o)),
+                );
                 in_block.push(BlockBlankGap {
                     block: gap.block.saturating_add_signed(block_delta),
                     offsets: s..in_offsets.len(),
@@ -452,7 +460,11 @@ pub(super) fn locate(
 }
 
 /// Count blank lines strictly between the end of content in `prev_start..next_start` and `next_start`.
-pub(super) fn count_blank_lines_between(source: &str, prev_start: usize, next_start: usize) -> usize {
+pub(super) fn count_blank_lines_between(
+    source: &str,
+    prev_start: usize,
+    next_start: usize,
+) -> usize {
     let bytes = source.as_bytes();
     if prev_start >= next_start || next_start > bytes.len() {
         return 0;

@@ -332,13 +332,14 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::SyncFolderOpen(i) => layout.sync_folders.rows[i].row,
         SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
-        SettingsPart::ExtensionToggle(_) => app
-            .extensions_layout(layout.body)
-            .parts
-            .iter()
-            .find(|(_, p)| *p == part)
-            .unwrap()
-            .0,
+        SettingsPart::ExtensionToggle(_) => {
+            app.extensions_layout(layout.body)
+                .parts
+                .iter()
+                .find(|(_, p)| *p == part)
+                .unwrap()
+                .0
+        }
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,

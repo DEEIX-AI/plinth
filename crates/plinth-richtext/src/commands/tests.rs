@@ -341,7 +341,12 @@ fn backspace_after_typing_and_deleting_empty_paragraph_removes_both_newlines() {
         ("eof-no-trailing", "第一段\n\n", 2, "第一段"),
         ("eof-with-trailing", "第一段\n\n\n", 2, "第一段\n"),
         ("eof-extra-blanks", "第一段\n\n\n\n", 2, "第一段\n\n"),
-        ("between-extra-blanks", "第一段\n\n\n\n\n第二段\n", 2, "第一段\n\n\n第二段\n"),
+        (
+            "between-extra-blanks",
+            "第一段\n\n\n\n\n第二段\n",
+            2,
+            "第一段\n\n\n第二段\n",
+        ),
     ] {
         let rope = Rope::from_str(doc);
         let parsed = markdown::parse(doc);

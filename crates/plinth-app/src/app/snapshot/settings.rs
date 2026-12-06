@@ -1154,17 +1154,12 @@ fn experimental_agent_switch_controls_agent_page_and_search() {
     paint(&mut app);
     let body = app.settings_layout().body;
     let renderer = app.frame.renderer.as_ref().unwrap();
-    let agent_layout = crate::layout::settings::agent::compute(&app, body, &mut |font, size, text| {
-        renderer.measure(font, size, text)
-    });
+    let agent_layout =
+        crate::layout::settings::agent::compute(&app, body, &mut |font, size, text| {
+            renderer.measure(font, size, text)
+        });
     assert_eq!(agent_layout.banner.badge.0, "Beta");
-    assert!(
-        agent_layout
-            .banner
-            .desc_lines
-            .join("")
-            .contains("Beta")
-    );
+    assert!(agent_layout.banner.desc_lines.join("").contains("Beta"));
 
     app.settings_toggle(Setting::ExperimentalAgent);
     assert!(!app.agent_enabled());
