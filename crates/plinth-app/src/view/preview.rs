@@ -23,10 +23,12 @@ pub(in crate::view::preview) fn draw_floating_bar(
     rect: Rect,
     clip: Rect,
 ) {
-    let covered = frame.covered(rect, RADIUS_POPUP);
-    frame.shadow(rect, RADIUS_POPUP, 12.0, 4.0, p.shadow, Some(covered));
-    frame.rect_clipped(rect, p.popup_bg, RADIUS_POPUP, clip);
-    frame.rect_clipped(rect, p.popup_border, RADIUS_POPUP, clip);
-    let inner = rect.inset(1.0, 1.0);
-    frame.rect_clipped(inner, p.popup_bg, RADIUS_POPUP - 1.0, clip);
+    frame.within(clip, |frame| {
+        let covered = frame.covered(rect, RADIUS_POPUP);
+        frame.shadow(rect, RADIUS_POPUP, 12.0, 4.0, p.shadow, Some(covered));
+        frame.rect_clipped(rect, p.popup_bg, RADIUS_POPUP, clip);
+        frame.rect_clipped(rect, p.popup_border, RADIUS_POPUP, clip);
+        let inner = rect.inset(1.0, 1.0);
+        frame.rect_clipped(inner, p.popup_bg, RADIUS_POPUP - 1.0, clip);
+    });
 }

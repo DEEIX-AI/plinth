@@ -51,6 +51,20 @@ pub fn pasteboard_source() -> Option<String> {
     unsafe { source_on(general()?) }
 }
 
+/// 读取 VS Code 与衍生编辑器的剪贴板文本模式元数据。
+#[cfg(not(test))]
+pub fn pasteboard_editor_data() -> Option<String> {
+    let kind = ns_string("vscode-editor-data")?;
+    // SAFETY: the shared pasteboard remains valid for the process lifetime.
+    let board = unsafe { general()? };
+    // SAFETY: the shared pasteboard is live and the type string is retained for this call.
+    // Copy the returned NSData before the current autorelease pool is drained.
+    unsafe {
+        let data: *mut AnyObject = msg_send![board, dataForType: &*kind];
+        String::from_utf8(data_bytes(data.as_ref()?)).ok()
+    }
+}
+
 /// 返回系统剪贴板（`NSPasteboard` 的 `generalPasteboard`）。
 ///
 /// # Safety

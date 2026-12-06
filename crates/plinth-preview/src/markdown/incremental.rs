@@ -369,6 +369,200 @@ pub fn reparse_local_in_place(
     )
 }
 
+pub(super) fn plain_list_content(raw: &str) -> Option<usize> {
+    let first = raw.trim_end_matches(['\r', '\n']);
+    // Only single-line text can be proved independent of the other items without reading them.
+    let (indent, _, content_at) = super::blocks::parse_list_marker_line(first)?;
+    let text = first.get(content_at..)?;
+    (indent == 0
+        && !text.is_empty()
+        && text == text.trim()
+        && text.chars().all(|ch| {
+            ch == ' '
+                || ch.is_alphanumeric()
+                || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control())
+        }))
+    .then_some(content_at)
+}
+
+fn shift_item(item: &mut super::Item, delta: isize) {
+    if let Some(meta) = &mut item.meta {
+        meta.range = shift_range(&meta.range, delta);
+    }
+    if item.task.is_some() {
+        item.task_source = shift_byte(item.task_source, delta);
+    }
+    for block in &mut item.blocks {
+        shift_block(block, delta);
+    }
+}
+
+fn shift_block(block: &mut Block, delta: isize) {
+    let inline = |inline: &mut super::Inline| {
+        inline.source = shift_byte(inline.source, delta);
+    };
+    match block {
+        Block::Paragraph(text) | Block::Heading(_, text) => inline(text),
+        Block::Code { map, fence, .. } => {
+            map.shift_source(delta);
+            if let Some(fence) = fence {
+                *fence = shift_byte(*fence, delta);
+            }
+        }
+        Block::Quote(_, children) | Block::Footnote(_, children) => {
+            for child in children {
+                shift_block(child, delta);
+            }
+        }
+        Block::List(_, items) => {
+            for item in items {
+                shift_item(item, delta);
+            }
+        }
+        Block::Table(_, rows, _) => rows.iter_mut().flatten().for_each(inline),
+        Block::Details {
+            summary, blocks, ..
+        } => {
+            inline(summary);
+            for child in blocks {
+                shift_block(child, delta);
+            }
+        }
+        Block::Math(_, at) | Block::Rule(Some(at)) => *at = shift_byte(*at, delta),
+        Block::Rule(None) => {}
+    }
+}
+
+/// 尝试增量更新一个独立的顶层列表项。遇到结构编辑时保留原解析结果，交给外层重解析。
+pub fn reparse_list_items_local(
+    doc: &mut Markdown,
+    old_edit: Range<usize>,
+    new_edit: Range<usize>,
+    new_len: usize,
+    slice: impl Fn(Range<usize>) -> String,
+    max_window_bytes: usize,
+) -> bool {
+    fn plan(
+        doc: &Markdown,
+        old: &Range<usize>,
+        new: &Range<usize>,
+        new_len: usize,
+        slice: impl Fn(Range<usize>) -> String,
+        max_window_bytes: usize,
+    ) -> Option<(usize, usize, super::Item, LeafRange, usize, isize)> {
+        let delta = new.end as isize - old.end as isize;
+        if old.start != new.start
+            || old.start > old.end
+            || new.start > new.end
+            || old.end > doc.len
+            || new.end > new_len
+            || doc.len.checked_add_signed(delta)? != new_len
+            || doc.has_toc
+            || doc.has_link_defs
+        {
+            return None;
+        }
+        let ranges = &doc.ranges[..doc.blank_rows.before_len()];
+        let block_index = ranges.partition_point(|r| r.end <= old.start);
+        let base = ranges.get(block_index)?.start;
+        if old.start <= base || old.end >= ranges[block_index].end {
+            return None;
+        }
+        let Block::List(_, items) = &doc.blocks[block_index] else {
+            return None;
+        };
+        if items.len() < 3 || items.iter().any(|item| item.meta.is_none()) {
+            return None;
+        }
+        let rel = old.start - base;
+        let index = items
+            .partition_point(|item| item.meta.as_ref().is_some_and(|meta| meta.range.end < rel));
+        // Boundary items may also carry information about adjacent blocks or the list start.
+        if index == 0 || index + 1 >= items.len() {
+            return None;
+        }
+        let meta = items[index].meta.as_ref()?;
+        let start = base + meta.range.start;
+        let leaf_index = doc.leaves.partition_point(|leaf| leaf.range.end <= start);
+        let previous = doc.leaves.get(leaf_index)?;
+        let end = base + meta.range.end;
+        let read_end = end.max(previous.range.end);
+        let new_end = end.checked_add_signed(delta)?;
+        if !meta.plain_line
+            || old.end > end
+            || meta.range.len().max(new_end.checked_sub(start)?) > max_window_bytes
+        {
+            return None;
+        }
+        let raw = slice(start..read_end.checked_add_signed(delta)?);
+        let content_at = plain_list_content(&raw)?;
+        let text_end = start + raw.trim_end_matches(['\r', '\n']).len();
+        if new.start < start + content_at
+            || new.end > text_end
+            || old.end > text_end.checked_add_signed(-delta)?
+        {
+            return None;
+        }
+        let local = parse(&raw);
+        let [Block::List(_, items)] = local.blocks.as_slice() else {
+            return None;
+        };
+        let [item] = items.as_slice() else {
+            return None;
+        };
+        let [leaf] = local.leaves.as_slice() else {
+            return None;
+        };
+        let mut item = item.clone();
+        let shift = (start - base) as isize;
+        shift_item(&mut item, shift);
+        if new_end - start != raw.trim_end_matches(['\r', '\n']).len()
+            || item.meta.as_ref()?.range != (meta.range.start..shift_byte(meta.range.end, delta))
+        {
+            return None;
+        }
+        if previous.range.start != start + leaf.range.start
+            || previous.range.end > read_end
+            || shift_byte(previous.range.end, delta) != start + leaf.range.end
+        {
+            return None;
+        }
+        let leaf = LeafRange {
+            range: start + leaf.range.start..start + leaf.range.end,
+            prose: leaf.prose,
+            table: leaf.table,
+        };
+        Some((block_index, index, item, leaf, leaf_index, delta))
+    }
+    let Some((block_index, index, item, leaf, leaf_index, delta)) =
+        plan(doc, &old_edit, &new_edit, new_len, slice, max_window_bytes)
+    else {
+        return false;
+    };
+    let block = &mut doc.blocks[block_index];
+    let Block::List(_, items) = block else {
+        return false;
+    };
+    items[index] = item;
+    if delta != 0 {
+        for item in &mut items[index + 1..] {
+            shift_item(item, delta);
+        }
+        doc.ranges[block_index].end = shift_byte(doc.ranges[block_index].end, delta);
+        for range in &mut doc.ranges[block_index + 1..] {
+            *range = shift_range(range, delta);
+        }
+        for leaf in &mut doc.leaves[leaf_index + 1..] {
+            leaf.range = shift_range(&leaf.range, delta);
+        }
+        doc.blank_rows.shift_after(old_edit.end, delta);
+    }
+    doc.leaves[leaf_index] = leaf;
+    doc.hashes[block_index] = super::block_hash(block, None);
+    doc.len = new_len;
+    true
+}
+
 /// 在旧、新窗口均不超过 `max_window_bytes` 时尝试就地局部重解析。
 /// 窗口超限时在读取切片前返回 `false`，文档保持原样。
 pub fn reparse_local_bounded(
@@ -380,6 +574,16 @@ pub fn reparse_local_bounded(
     slice: impl Fn(Range<usize>) -> String,
     max_window_bytes: usize,
 ) -> bool {
+    if reparse_list_items_local(
+        doc,
+        old_edit.clone(),
+        new_edit.clone(),
+        new_len,
+        &slice,
+        max_window_bytes,
+    ) {
+        return true;
+    }
     let Some(plan) = plan_local(
         doc,
         old_edit,
@@ -524,6 +728,111 @@ pub fn reparse_local(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_list_item_fast_path_matches_full_parse_under_a_small_window() {
+        let mut source = String::from("intro\r\n\r\n");
+        for item in 0..550 {
+            use std::fmt::Write;
+            write!(source, "{}. 第{item}条记录 🦀\r\n", item + 7).unwrap();
+        }
+        source.push_str("\r\nend\r\n\r\n");
+        let mut doc = parse(&source);
+        let mut seed = 10u32;
+        for sample in 0..48 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let item = 1 + seed as usize % 548;
+            let prefix = format!("{}. 第{item}", item + 7);
+            let start = source.find(&prefix).unwrap() + prefix.len();
+            let insert = if sample % 2 == 0 { "新" } else { "abc" };
+            source.insert_str(start, insert);
+            assert!(reparse_list_items_local(
+                &mut doc,
+                start..start,
+                start..start + insert.len(),
+                source.len(),
+                |range| {
+                    assert!(range.len() < 64);
+                    source[range].to_owned()
+                },
+                64,
+            ));
+            assert_eq!(doc, parse(&source), "item {item}, sample {sample}");
+        }
+    }
+
+    #[test]
+    fn list_item_updates_preserve_nested_code_table_and_task_offsets() {
+        use std::fmt::Write;
+        let mut source = String::new();
+        for index in 0..550 {
+            writeln!(source, "- 第{index}条记录").unwrap();
+            match index % 5 {
+                1 => source.push_str("  - [x] child\n    - grandchild\n"),
+                2 => source.push_str("  ```text\n  literal\n  ```\n"),
+                3 => source.push_str("  | a | b |\n  | - | - |\n  | c | d |\n"),
+                _ => {}
+            }
+        }
+        let mut doc = parse(&source);
+        let mut seed = 1234u32;
+        for sample in 0..20 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let target = 5 + (seed as usize % 108) * 5;
+            let prefix = format!("- 第{target}");
+            let start = source.find(&prefix).unwrap() + prefix.len();
+            let insert = if sample % 2 == 0 { "新" } else { "abc" };
+            source.insert_str(start, insert);
+            assert!(reparse_list_items_local(
+                &mut doc,
+                start..start,
+                start..start + insert.len(),
+                source.len(),
+                |range| source[range].to_owned(),
+                64,
+            ));
+            assert_eq!(doc, parse(&source), "sample {sample}, item {target}");
+        }
+        let start = source.find("literal").unwrap();
+        source.insert(start, 'x');
+        assert!(!reparse_list_items_local(
+            &mut doc,
+            start..start,
+            start..start + 1,
+            source.len(),
+            |range| source[range].to_owned(),
+            64,
+        ));
+        let updated = reparse_local(
+            &doc,
+            start..start,
+            start..start + 1,
+            source.len(),
+            |byte| source[..byte].bytes().filter(|&b| b == b'\n').count(),
+            |range| source[range].to_owned(),
+        );
+        if let Some(updated) = updated {
+            assert_eq!(updated, parse(&source));
+        }
+    }
+
+    #[test]
+    fn item_fast_path_rejects_structure_and_scope_changes() {
+        let old = "- first\n- second\n- third\n";
+        let mut doc = parse(old);
+        let start = old.find("second").unwrap() + 3;
+        let mut new = old.to_owned();
+        new.insert(start, '\n');
+        assert!(!reparse_list_items_local(
+            &mut doc,
+            start..start,
+            start..start + 1,
+            new.len(),
+            |range| new[range].to_owned(),
+            64,
+        ));
+        assert_eq!(doc, parse(old));
+    }
 
     #[test]
     fn oversized_list_window_is_rejected_before_reading_the_source() {

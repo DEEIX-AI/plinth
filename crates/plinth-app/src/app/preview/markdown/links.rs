@@ -77,7 +77,7 @@ impl App {
             // 收起的一节中的块没有排版，同时按解析结果中的标题查找。
             Some(anchor) => {
                 let key = percent_decode(anchor).to_lowercase();
-                let parsed = self.preview.markdown.parsed.as_ref();
+                let parsed = self.preview.markdown.session.parsed.as_ref();
                 let titled = parsed.is_some_and(|p| p.heading_keys().contains(&Some(key)));
                 (self.preview.markdown.anchor_box(anchor).is_none() && !titled)
                     .then_some(Broken::Heading)
@@ -117,23 +117,13 @@ impl App {
     /// 第 `index` 个链接是否为预览自身的控件（代码块的复制按钮、图的全屏按钮、折叠块的标题、
     /// 勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
-        use crate::app::preview::markdown::laid::{
-            CALLOUT, CODE_LANG, COPY, DETAILS, EXPAND, TABLE, TASK,
-        };
-        self.hits.markdown_links.get(index).is_some_and(|(_, url)| {
-            [
-                CALLOUT,
-                CODE_LANG,
-                COPY,
-                DETAILS,
-                EXPAND,
-                TABLE,
-                TASK,
-                plinth_preview::markdown::properties::PROPERTY,
-            ]
-            .iter()
-            .any(|prefix| url.starts_with(prefix))
-        })
+        use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, TABLE, TASK};
+        self.hits.markdown_controls.contains_key(&index)
+            || self.hits.markdown_links.get(index).is_some_and(|(_, url)| {
+                [COPY, DETAILS, EXPAND, TABLE, TASK]
+                    .iter()
+                    .any(|prefix| url.starts_with(prefix))
+            })
     }
 
     /// 第 `index` 个链接是否为页内锚点或脚注跳转（`#...`）：在实时预览中可直接单击跳转。
@@ -149,15 +139,27 @@ impl App {
         let Some((rect, url)) = self.hits.markdown_links.get(index).cloned() else {
             return;
         };
-        if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::CODE_LANG) {
-            if let Ok(at) = at.parse() {
-                self.open_code_language_picker(at, rect);
-            }
-            return;
-        }
-        if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::CALLOUT) {
-            if let Ok(at) = at.parse() {
-                self.open_callout_picker(at, rect);
+        if let Some(handle) = self.hits.markdown_controls.get(&index).cloned() {
+            use plinth_richtext::{SessionEffect, SessionInput, overlay::ControlHandle};
+            if let Some(SessionEffect::DispatchControl(control)) = self
+                .preview
+                .markdown
+                .session
+                .dispatch(SessionInput::Control(handle))
+            {
+                match control {
+                    ControlHandle::Property(control) => self.press_property_control(control, rect),
+                    ControlHandle::CodeLanguageBadge(fence) => {
+                        self.open_code_language_picker(fence.start.0, rect)
+                    }
+                    ControlHandle::CalloutKindBadge(block) => {
+                        self.open_callout_picker(block.start.0, rect)
+                    }
+                    ControlHandle::Table { block, action } => {
+                        self.press_table_control(block, action, rect)
+                    }
+                    ControlHandle::BlockGutter(_) => {}
+                }
             }
             return;
         }
@@ -173,149 +175,8 @@ impl App {
             self.flash(t!("preview-markdown-code-copied"));
             return;
         }
-        if let Some(property) = url.strip_prefix(plinth_preview::markdown::properties::PROPERTY) {
-            use super::properties::popup::PropertyInput;
-            match property {
-                "add" => self.open_property_menu(None, self.pointer.mouse),
-                "collapse" => self.toggle_property_panel(),
-                "fields" => self.show_property_source(false, rect),
-                "cancel" => self.cancel_property_source(),
-                "source" => self.show_property_source(true, rect),
-                "raw" => self.open_property_source(rect),
-                _ => {
-                    let (action, index) = property.split_once(':').unwrap_or(("", property));
-                    if action == "item" {
-                        if let Some((row, item)) = index.split_once(':')
-                            && let (Ok(row), Ok(item)) = (row.parse(), item.parse())
-                        {
-                            self.remove_property_item(row, item);
-                        }
-                    } else if matches!(
-                        action,
-                        "nbool" | "nval" | "nkey" | "ntype" | "naddk" | "naddi" | "ndel"
-                    ) {
-                        match action {
-                            "nbool" => self.toggle_nested_property_bool(index),
-                            "nval" => self.open_nested_property_input(
-                                index,
-                                rect,
-                                PropertyInput::NestedValue,
-                            ),
-                            "nkey" => self.open_nested_property_input(
-                                index,
-                                rect,
-                                PropertyInput::NestedKey,
-                            ),
-                            "ntype" => self.open_nested_property_menu(index, self.pointer.mouse),
-                            "naddk" => self.open_nested_property_input(
-                                index,
-                                rect,
-                                PropertyInput::NestedAddKey,
-                            ),
-                            "naddi" => self.press_nested_add_item(index, rect),
-                            "ndel" => self.remove_nested_property(index),
-                            _ => {}
-                        }
-                    } else if let Ok(index) = index.parse() {
-                        match action {
-                            "type" => self.open_property_menu(Some(index), self.pointer.mouse),
-                            "name" => self.open_property_value(index, rect, PropertyInput::Name),
-                            "list" => {
-                                self.open_property_value(index, rect, PropertyInput::ListItem)
-                            }
-                            "delete" => self.remove_note_property(index),
-                            _ => self.open_property_value(index, rect, PropertyInput::Value),
-                        }
-                    }
-                }
-            }
-            return;
-        }
         if let Some(op) = url.strip_prefix(crate::app::preview::markdown::laid::TABLE) {
-            if let Some(rest) = op.strip_prefix("insert-col:") {
-                if let Some((block, at)) = rest.split_once(':')
-                    && let (Ok(block), Ok(at)) = (block.parse::<usize>(), at.parse::<usize>())
-                    && let Some(hit) = self
-                        .hits
-                        .markdown_tables
-                        .iter()
-                        .find(|t| t.block == block)
-                        .cloned()
-                {
-                    self.run_table_handle_op(hit.range, 0, 0, &format!("insert-col:{at}"));
-                }
-            } else if let Some(rest) = op.strip_prefix("insert-row:") {
-                if let Some((block, at)) = rest.split_once(':')
-                    && let (Ok(block), Ok(at)) = (block.parse::<usize>(), at.parse::<usize>())
-                    && let Some(hit) = self
-                        .hits
-                        .markdown_tables
-                        .iter()
-                        .find(|t| t.block == block)
-                        .cloned()
-                {
-                    self.run_table_handle_op(hit.range, 0, 0, &format!("insert-row:{at}"));
-                }
-            } else if let Some(rest) = op.strip_prefix("menu-col:") {
-                if let Some((block, col)) = rest.split_once(':')
-                    && let (Ok(block), Ok(col)) = (block.parse::<usize>(), col.parse::<usize>())
-                    && let Some(hit) = self
-                        .hits
-                        .markdown_tables
-                        .iter()
-                        .find(|t| t.block == block)
-                        .cloned()
-                {
-                    let target = crate::app::input::context_menu::MenuTarget::TableHandle {
-                        block,
-                        range: hit.range,
-                        kind: crate::app::input::context_menu::TableMenuKind::Column {
-                            col,
-                            cols: hit.cols.len(),
-                            align: hit.aligns.get(col).copied().unwrap_or_default(),
-                        },
-                    };
-                    self.open_context_menu(target, (rect.x, rect.bottom() + 6.0));
-                }
-            } else if let Some(rest) = op.strip_prefix("menu-row:") {
-                if let Some((block, row)) = rest.split_once(':')
-                    && let (Ok(block), Ok(row)) = (block.parse::<usize>(), row.parse::<usize>())
-                    && let Some(hit) = self
-                        .hits
-                        .markdown_tables
-                        .iter()
-                        .find(|t| t.block == block)
-                        .cloned()
-                {
-                    let target = crate::app::input::context_menu::MenuTarget::TableHandle {
-                        block,
-                        range: hit.range,
-                        kind: crate::app::input::context_menu::TableMenuKind::Row {
-                            row,
-                            rows: hit.rows.len(),
-                        },
-                    };
-                    self.open_context_menu(target, (rect.right() + 6.0, rect.y));
-                }
-            } else if let Some(block) = op.strip_prefix("menu-table:") {
-                if let Ok(block) = block.parse::<usize>()
-                    && let Some(hit) = self
-                        .hits
-                        .markdown_tables
-                        .iter()
-                        .find(|t| t.block == block)
-                        .cloned()
-                {
-                    let target = crate::app::input::context_menu::MenuTarget::TableHandle {
-                        block,
-                        range: hit.range,
-                        kind: crate::app::input::context_menu::TableMenuKind::Table,
-                    };
-                    self.open_context_menu(target, (rect.x, rect.bottom() + 4.0));
-                }
-            } else {
-                self.live_table_tool(op);
-            }
+            self.live_table_tool(op);
             return;
         }
         if let Some(at) = url.strip_prefix(crate::app::preview::markdown::laid::TASK) {
@@ -452,6 +313,7 @@ impl App {
             .map(|(source, d)| (d.id, source, d.revision));
         self.preview
             .markdown
+            .session
             .live
             .sync_after_programmatic_edit(editing, true, current);
         self.request_redraw();

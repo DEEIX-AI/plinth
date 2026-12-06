@@ -84,7 +84,13 @@ impl App {
 
     /// 返回剪贴板中的文本；没有时返回 `None`。
     pub(in crate::app) fn clipboard_text(&mut self) -> Option<String> {
-        self.clipboard.text()
+        self.clipboard.text().map(|text| {
+            if text.contains('\0') {
+                text.replace('\0', "�")
+            } else {
+                text
+            }
+        })
     }
 
     /// 打开 `kind` 的输入条，输入框为 `field`，焦点移到输入条上；文件树中正在进行的名称输入先结束。

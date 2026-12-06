@@ -29,7 +29,7 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
     let chars = rope.len_chars();
     let byte = |pos: usize| rope.char_to_byte(pos.min(chars));
     let (from, to) = (byte(selection.from()), byte(selection.to()));
-    let Some(laid) = app.preview.markdown.layout.as_ref() else {
+    let Some(laid) = app.preview.markdown.session.layout.as_ref() else {
         return;
     };
     let (Some(start), Some(end)) = (laid.caret_point(from), laid.caret_point(to)) else {

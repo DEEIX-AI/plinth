@@ -72,6 +72,8 @@ pub(crate) struct Clipboard {
     /// 测试中代替系统剪贴板来源应用 Bundle ID（`org.nspasteboard.source`）。
     #[cfg(test)]
     pub copied_source: Option<String>,
+    #[cfg(test)]
+    pub copied_editor_data: Option<String>,
     /// 测试中代替系统剪贴板的图片（PNG）。
     #[cfg(test)]
     pub copied_image: Option<Vec<u8>>,
@@ -115,6 +117,19 @@ impl Clipboard {
         }
     }
 
+    /// 是否携带编辑器写入的 Markdown 源文本标记。
+    pub(in crate::app) fn has_markdown_source(&self) -> bool {
+        #[cfg(test)]
+        let data = self.copied_editor_data.clone();
+        #[cfg(all(not(test), target_os = "macos"))]
+        let data = crate::macos::pasteboard_editor_data();
+        #[cfg(all(not(test), not(target_os = "macos")))]
+        let data: Option<String> = None;
+        data.and_then(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
+            .and_then(|value| value.get("mode")?.as_str().map(str::to_owned))
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("markdown"))
+    }
+
     /// 返回剪贴板自带的来源应用标识（如 macOS 上的 `org.nspasteboard.source`）；不存在时返回 `None`。
     pub(in crate::app) fn source_bundle(&self) -> Option<String> {
         #[cfg(test)]
@@ -145,6 +160,7 @@ impl Clipboard {
             self.copied = Some(text);
             self.copied_html = None;
             self.copied_source = None;
+            self.copied_editor_data = None;
             self.copied_files.clear();
             self.copied_image = None;
             true

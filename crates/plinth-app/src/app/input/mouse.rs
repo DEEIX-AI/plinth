@@ -131,7 +131,7 @@ impl App {
         if was_divider {
             self.request_redraw();
         }
-        if was_scrollbar || was_tab {
+        if was_scrollbar || was_tab || finish_block_drag || finish_marquee {
             self.refresh_pointer_hover();
         }
         self.update_cursor_icon();

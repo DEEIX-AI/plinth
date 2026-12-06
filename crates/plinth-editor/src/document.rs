@@ -552,6 +552,8 @@ pub struct Document {
     disk_mtime: Option<Stamp>,
     /// 最近一次读写时磁盘文件的大小（字节，含 BOM），用于判断文件是否只在末尾追加了内容。
     disk_len: u64,
+    /// 最近一次读取或保存时本机持有的磁盘基线正文（用于无损三方自动合并）。
+    disk_base: Option<String>,
     /// 磁盘文件已被其他程序修改，而文档也有未保存的修改：任何一边的内容都不能被静默覆盖。
     ///
     /// 保存或重新加载后清除。
@@ -643,6 +645,7 @@ impl Document {
             text,
             disk_mtime: None,
             disk_len: 0,
+            disk_base: None,
             conflict: false,
             pending: false,
             pending_as_text: false,

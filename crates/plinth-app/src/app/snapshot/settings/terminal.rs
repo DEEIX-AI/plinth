@@ -239,10 +239,13 @@ fn the_terminal_page_is_listed_only_when_the_module_is_on() {
     app.adopt_config(config);
     assert!(!listed(&app));
     assert_eq!(app.settings_layout().page, SettingsPage::General);
-    // 关闭终端后，快捷键的上一项是文件与工作区的末项。
+    // 关闭终端后，快捷键的上一项是「导入与导出」的末项。
     app.settings_show_page(SettingsPage::Keys);
     app.settings_move(false);
-    assert_eq!(app.settings.selected.page(), Some(SettingsPage::Workspace));
+    assert_eq!(
+        app.settings.selected.page(),
+        Some(SettingsPage::ImportExport)
+    );
 
     // 从命令面板重新开启后立即列出。
     assert!(app.run_action(crate::keymap::Action::EnableTerminal));

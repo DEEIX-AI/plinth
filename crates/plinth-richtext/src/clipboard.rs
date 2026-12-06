@@ -15,7 +15,7 @@ use plinth_preview::markdown::{
 };
 use ropey::Rope;
 
-use crate::mapping::{in_fence, is_image_url, is_url, leaf_at_or_before};
+use crate::mapping::{in_fence, is_image_url, is_url, leaf_at_or_before, line_text};
 
 /// 生成富文本 HTML 剪贴板载荷的原文大小上限（字节）。
 const HTML_BUDGET: usize = 512 * 1024;
@@ -366,8 +366,8 @@ pub fn plan_paste_html(
     Some(spot.block(&converted.text, end_in_prose))
 }
 
-/// 跨行替换/删除选区时，修复两端未被完全覆盖的简单强调标记（`*` / `**` / `~~` / `==`），
-/// 避免留下残缺语法。
+/// 跨行（或插入含换行的内容）替换/删除选区时，修复两端未被完全覆盖的简单强调标记
+/// （`*` / `**` / `~~`），避免留下残缺语法。
 pub fn plan_repair_emphasis(
     rope: &Rope,
     selection: Selection,
@@ -375,9 +375,78 @@ pub fn plan_repair_emphasis(
     replace: &str,
     prose_at: impl Fn(usize) -> Option<bool>,
 ) -> Option<Transaction> {
+    let (a, b, inserted, caret) = compute_emphasis_repair(rope, range, replace, prose_at)?;
+    let start_char = rope.byte_to_char(a);
+    Some(Transaction::new(
+        vec![Change {
+            start: start_char,
+            removed: rope.byte_slice(a..b).to_string(),
+            inserted,
+        }],
+        selection,
+        Selection::point(start_char + caret),
+        EditKind::Other,
+    ))
+}
+
+/// 规划跨结构选区替换/删除事务：
+/// - 必要时配平两端未完全覆盖的强调标记（`*` / `**` / `~~`）；
+/// - 涉及有序列表增删或跨块合并时，单步原子重编后继同层有序列表编号。
+pub fn plan_selection_replace(
+    rope: &Rope,
+    selection: Selection,
+    range: Range<usize>,
+    replace: &str,
+    prose_at: impl Fn(usize) -> Option<bool>,
+) -> Option<Transaction> {
+    let repaired = compute_emphasis_repair(rope, range.clone(), replace, prose_at);
+    let did_repair = repaired.is_some();
+    let (a_byte, mut b_byte, mut inserted, caret_chars) = repaired.unwrap_or_else(|| {
+        let a = rope.char_to_byte(range.start);
+        let b = rope.char_to_byte(range.end);
+        (a, b, replace.to_owned(), replace.chars().count())
+    });
+
+    let renumbers = selection_renumber_changes(rope, a_byte, b_byte, &inserted);
+    let did_renumber = !renumbers.is_empty();
+    if !did_repair && !did_renumber {
+        return None;
+    }
+    if did_renumber {
+        let mut end_byte = b_byte;
+        for (from, to, number) in renumbers {
+            if from < end_byte {
+                continue;
+            }
+            inserted.push_str(&rope.byte_slice(end_byte..from).to_string());
+            inserted.push_str(&number.to_string());
+            end_byte = to;
+        }
+        b_byte = end_byte;
+    }
+
+    let start_char = rope.byte_to_char(a_byte);
+    Some(Transaction::new(
+        vec![Change {
+            start: start_char,
+            removed: rope.byte_slice(a_byte..b_byte).to_string(),
+            inserted,
+        }],
+        selection,
+        Selection::point(start_char + caret_chars),
+        EditKind::Other,
+    ))
+}
+
+fn compute_emphasis_repair(
+    rope: &Rope,
+    range: Range<usize>,
+    replace: &str,
+    prose_at: impl Fn(usize) -> Option<bool>,
+) -> Option<(usize, usize, String, usize)> {
     let (first, last) = (rope.char_to_line(range.start), rope.char_to_line(range.end));
-    if first == last
-        || replace.contains(['\n', '\r'])
+    let multiline = replace.contains(['\n', '\r']);
+    if (first == last && !multiline)
         || rope
             .line(first)
             .len_bytes()
@@ -398,8 +467,9 @@ pub fn plan_repair_emphasis(
     if start.is_none() && end.is_none() {
         return None;
     }
-    if let (Some((_, l)), Some((_, r))) = (&start, &end)
-        && (l == r || replace.is_empty())
+    if !multiline
+        && let (Some((_, l)), Some((_, r))) = (&start, &end)
+        && l == r
     {
         return None;
     }
@@ -428,17 +498,155 @@ pub fn plan_repair_emphasis(
             inserted.push_str(mark);
         }
     }
-    let start_char = rope.byte_to_char(a);
-    Some(Transaction::new(
-        vec![Change {
-            start: start_char,
-            removed: rope.byte_slice(a..b).to_string(),
-            inserted,
-        }],
-        selection,
-        Selection::point(start_char + caret),
-        EditKind::Other,
-    ))
+    Some((a, b, inserted, caret))
+}
+
+fn quote_depth(quote: &str) -> usize {
+    quote.bytes().filter(|&b| b == b'>').count()
+}
+
+fn line_quote_indent(line: &str) -> (usize, usize) {
+    let (quote_len, indent_cols) = enter::margin_columns(line);
+    (quote_depth(&line[..quote_len]), indent_cols)
+}
+
+fn is_ordered_line(line: &str) -> bool {
+    enter::list_prefix(line).is_some_and(|prefix| {
+        line.as_bytes()
+            .get(prefix.start)
+            .is_some_and(u8::is_ascii_digit)
+    })
+}
+
+fn first_ordered_target(lines: &[String]) -> Option<(usize, usize)> {
+    let first = lines.iter().find(|l| !l.trim().is_empty())?;
+    is_ordered_line(first).then(|| line_quote_indent(first))
+}
+
+fn ordered_line_anchor(
+    rope: &Rope,
+    first_line: usize,
+    last_line: usize,
+    b_byte: usize,
+    below: &[String],
+) -> Vec<(usize, Range<usize>, u64)> {
+    let Some((target_depth, target_cols)) = first_ordered_target(below) else {
+        return Vec::new();
+    };
+    let top = first_line.saturating_sub(200);
+    for line in (top..first_line).rev() {
+        let raw = line_text(rope, line);
+        if raw.trim().is_empty() {
+            continue;
+        }
+        let (depth, cols) = line_quote_indent(&raw);
+        if depth != target_depth {
+            break;
+        }
+        if enter::list_prefix(&raw).is_some() {
+            if cols < target_cols {
+                break;
+            }
+            if cols == target_cols {
+                if is_ordered_line(&raw) {
+                    return enter::renumber(&raw, below.iter().map(String::as_str));
+                }
+                break;
+            }
+        } else if cols <= target_cols {
+            break;
+        }
+    }
+
+    let removed_end = if b_byte == rope.line_to_byte(last_line) {
+        last_line
+    } else {
+        (last_line + 1).min(rope.len_lines())
+    };
+    for line in first_line..removed_end {
+        let raw = line_text(rope, line);
+        if is_ordered_line(&raw) && line_quote_indent(&raw) == (target_depth, target_cols) {
+            return enter::renumber_after_removal(&raw, below.iter().map(String::as_str));
+        }
+    }
+    Vec::new()
+}
+
+fn selection_renumber_changes(
+    rope: &Rope,
+    a_byte: usize,
+    b_byte: usize,
+    inserted: &str,
+) -> Vec<(usize, usize, u64)> {
+    const MAX_BELOW: usize = 500;
+    let first_line = rope.byte_to_line(a_byte);
+    let last_line = rope.byte_to_line(b_byte);
+    let first_raw = line_text(rope, first_line);
+    if first_line == last_line && !inserted.contains(['\n', '\r']) && !is_ordered_line(&first_raw) {
+        return Vec::new();
+    }
+
+    let prefix = rope
+        .byte_slice(rope.line_to_byte(first_line)..a_byte)
+        .to_string();
+    let last_start = rope.line_to_byte(last_line);
+    let last_raw = line_text(rope, last_line);
+    let suffix = &last_raw[(b_byte - last_start).min(last_raw.len())..];
+    let suffix_standalone =
+        prefix.is_empty() && (inserted.is_empty() || inserted.ends_with(['\n', '\r']));
+
+    let mut below: Vec<String> = Vec::new();
+    if suffix_standalone {
+        below.push(suffix.to_owned());
+    }
+    let tail_start = last_line + 1;
+    let tail_end = (tail_start + MAX_BELOW).min(rope.len_lines());
+    for line in tail_start..tail_end {
+        below.push(line_text(rope, line));
+    }
+
+    let raw_changes = if suffix_standalone {
+        let edited_anchor = (!inserted.is_empty())
+            .then(|| inserted.lines().rfind(|l| !l.trim().is_empty()))
+            .flatten();
+        if let Some(anchor) = edited_anchor {
+            if is_ordered_line(anchor) {
+                enter::renumber(anchor, below.iter().map(String::as_str))
+            } else {
+                Vec::new()
+            }
+        } else {
+            ordered_line_anchor(rope, first_line, last_line, b_byte, &below)
+        }
+    } else {
+        let merged = format!("{prefix}{inserted}{suffix}");
+        let anchor = merged.lines().rfind(|l| !l.trim().is_empty());
+        if let Some(anchor) = anchor {
+            if is_ordered_line(anchor) {
+                enter::renumber(anchor, below.iter().map(String::as_str))
+            } else {
+                Vec::new()
+            }
+        } else {
+            ordered_line_anchor(rope, first_line, last_line, b_byte, &below)
+        }
+    };
+
+    raw_changes
+        .into_iter()
+        .map(|(i, span, number)| {
+            let line_base = if suffix_standalone {
+                if i == 0 {
+                    b_byte
+                } else {
+                    rope.line_to_byte(last_line + i)
+                }
+            } else {
+                rope.line_to_byte(last_line + 1 + i)
+            };
+            (line_base + span.start, line_base + span.end, number)
+        })
+        .collect()
 }
 
 #[cfg(test)]

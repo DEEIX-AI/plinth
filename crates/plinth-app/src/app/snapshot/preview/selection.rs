@@ -21,6 +21,7 @@ fn cross_block_drag_keeps_the_same_layout_and_endpoints_on_release() {
         let tops = app
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -33,11 +34,17 @@ fn cross_block_drag_keeps_the_same_layout_and_endpoints_on_release() {
         let selection = app.editor.active().unwrap().selection;
         assert!(!selection.is_empty());
         assert_eq!(selection.anchor > selection.head, reverse);
-        assert_eq!(app.preview.markdown.layout.as_ref().unwrap().tops(), tops);
+        assert_eq!(
+            app.preview.markdown.session.layout.as_ref().unwrap().tops(),
+            tops
+        );
         app.on_mouse_up(MouseButton::Left);
         settle(&mut app);
         assert_eq!(app.editor.active().unwrap().selection, selection);
-        assert_eq!(app.preview.markdown.layout.as_ref().unwrap().tops(), tops);
+        assert_eq!(
+            app.preview.markdown.session.layout.as_ref().unwrap().tops(),
+            tops
+        );
         assert_eq!(app.preview.markdown.full_text().unwrap(), shown);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -47,7 +54,7 @@ fn cross_block_drag_keeps_the_same_layout_and_endpoints_on_release() {
 fn a_selection_crossing_a_paragraph_paints_to_the_margin_only_on_the_first_row() {
     let source = "前文 **编号** 文字\n\n最后一段";
     let (mut app, dir) = live_doc("md-select-row-bands", source);
-    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
     let screen_y = |needle| {
         let (_, y, h) = layout.caret_point(source.find(needle).unwrap()).unwrap();
         app.preview.markdown.area.y + y + h / 2.0 - app.preview.markdown.scroll()
@@ -79,7 +86,7 @@ fn a_selection_crossing_paragraphs_paints_each_seam_without_a_gap() {
     let (mut app, dir) = live_doc("md-select-paragraph-seams", source);
     app.select(0, source.len());
     settle(&mut app);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert_eq!(laid.tops().len(), 3);
     let origin_y = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll());
     let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
@@ -144,7 +151,7 @@ fn ordered_list_uses_its_display_numbers_in_selection_and_at_the_caret() {
     use plinth_typeset::Item;
     let (mut app, dir) = live_doc("md-order-kept", "3) 第一项\n9) 第二项\n");
     let displays_numbers = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let numbers: Vec<_> = laid
             .block_at(0)
             .unwrap()
@@ -597,10 +604,26 @@ fn dragging_across_blocks_keeps_the_layout_still() {
     app.on_mouse_down(MouseButton::Left);
     paint(&mut app);
     // 按住鼠标拖动期间排版不变（尚未开始编辑，全部按排版显示），鼠标下方的内容不移位。
-    assert!(!app.preview.markdown.layout.as_ref().unwrap().has_live());
+    assert!(
+        !app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .has_live()
+    );
     app.on_mouse_move(x2, y2 + 1.0);
     paint(&mut app);
-    assert!(!app.preview.markdown.layout.as_ref().unwrap().has_live());
+    assert!(
+        !app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .has_live()
+    );
     assert_eq!(app.preview.markdown.full_text().unwrap(), shown);
     app.on_mouse_up(MouseButton::Left);
     paint(&mut app);
@@ -625,7 +648,7 @@ fn backward_drag_over_multiline_emphasis_deletes_hidden_markers_and_restores_sel
     let source = "前 **甲\r\n乙** 后";
     let (mut app, dir) = live_doc("md-drag-multiline-bold", source);
     let preview = &app.preview.markdown;
-    let laid = preview.layout.as_ref().unwrap();
+    let laid = preview.session.layout.as_ref().unwrap();
     // Pick a point in each target glyph on the appropriate side of its midpoint.
     let glyph_edge = |needle, fraction| {
         let (top, _, x, baseline, size, span, _, text) = laid

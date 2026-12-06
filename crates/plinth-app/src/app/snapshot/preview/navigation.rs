@@ -109,6 +109,7 @@ fn the_preview_scrollbar_can_be_dragged() {
         let left = app
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -240,7 +241,7 @@ fn preview_and_source_point_at_each_other() {
 
         // 反向：光标所在的字在预览上落在点中的那一行。
         let source = app.markdown_caret_source().unwrap();
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let (_, top, _) = laid.point_of(source).expect(target);
         let line = app.preview.markdown.offset_top(at).expect(target);
         assert_eq!(top, line, "{target}");
@@ -319,7 +320,7 @@ fn home_and_end_follow_the_wrapped_rows() {
     let start = doc_text(&app).find(&para).unwrap();
     put_caret(&mut app, "折行的段落折", false);
     let caret = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let (x, y, _) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
         (x, y)
     };
@@ -367,7 +368,7 @@ fn clicking_toc_or_anchor_links_jumps_directly_in_live_preview() {
     settle(&mut app);
     assert!(app.preview.markdown.scroll() > 50.0);
     assert!(matches!(
-        &app.preview.markdown.parsed.as_ref().unwrap().blocks[0],
+        &app.preview.markdown.session.parsed.as_ref().unwrap().blocks[0],
         plinth_preview::markdown::Block::List(..)
     ));
 

@@ -162,7 +162,10 @@ fn build_item(root: &Path, path: &Path, file_name: &str) -> FlatNoteItem {
     let (stem, ext) = split_stem_ext(file_name);
     let (excerpt, modified_secs) = match plinth_backend::fs::open(path, EXCERPT_BYTES) {
         Ok(opened) => {
-            let text = String::from_utf8_lossy(&opened.head);
+            let text = plinth_editor::encoding::decode_prefix(
+                &opened.head,
+                opened.metadata.len > opened.head.len() as u64,
+            );
             let modified = opened
                 .metadata
                 .modified
@@ -249,7 +252,7 @@ fn clean_preview_line(line: &str) -> Option<String> {
     }
     let collapsed = s
         .replace('`', "")
-        .split_whitespace()
+        .split_ascii_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
     (!collapsed.is_empty()).then_some(collapsed)

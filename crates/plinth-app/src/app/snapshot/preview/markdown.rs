@@ -441,7 +441,7 @@ fn markdown_images_render_one_size_at_a_time() {
 fn the_preview_centers_prose_without_a_main_area_toc() {
     let (app, dir) = readme("md-no-toc", false, PreviewMode::Preview);
     let area = app.preview.markdown.area;
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let (left, right) = laid.column_bounds();
     let margin_left = left - area.x;
     let margin_right = area.right() - right;
@@ -510,7 +510,7 @@ fn block_markers_take_effect_after_a_space() {
             assert!(!shown(&app).contains(marker), "{marker}：{}", shown(&app));
             assert!((caret_screen_y(&app) - y).abs() < 4.0, "{marker}");
         } else {
-            let parsed = app.preview.markdown.parsed.clone().unwrap();
+            let parsed = app.preview.markdown.session.parsed.clone().unwrap();
             let heading = |b: &plinth_preview::markdown::Block| {
                 matches!(b, plinth_preview::markdown::Block::Heading(1, _))
             };
@@ -637,7 +637,7 @@ fn leaving_code_accepts_a_closer_at_least_as_long_as_its_fence() {
         settle(&mut app);
         assert_eq!(doc_text(&app), expected);
         use plinth_preview::markdown::Block;
-        let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+        let parsed = app.preview.markdown.session.parsed.as_ref().unwrap();
         assert!(matches!(parsed.blocks.last(), Some(Block::Paragraph(_))));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -908,7 +908,7 @@ fn epidemic_modeling_renders_consistently_across_themes_and_cache_cycles() {
                 fresh.preview.markdown.height
             );
             // 退出实时编辑光标显示后对比文首像素，确认与编辑前一致。
-            fresh.preview.markdown.live.leave_mode();
+            fresh.preview.markdown.session.live.leave_mode();
             let after_top = render_viewport(&mut fresh, 0.0);
             assert_frames_equal(&after_top, &before_top, "编辑并撤销后文首像素");
         }
@@ -982,11 +982,11 @@ fn block_widget_with_actions_renders_via_cpui_and_collects_hits() {
     let (mut app, dir) = live_doc("md-cpui-widget", &md);
     let anchor = md.find("第一段").unwrap();
     let id = DecorationId(501);
-    app.preview.markdown.decorations.upsert(
+    app.preview.markdown.session.decorations.upsert(
         Decoration::block_widget(
             id,
             DecorationLayer::AiPreview,
-            anchor,
+            plinth_richtext::ByteOffset(anchor),
             "ai-rev-1",
             52.0,
             true,

@@ -8,6 +8,9 @@ use std::ops::Range;
 
 use super::{Block, Markdown};
 
+mod guard;
+pub use guard::{GuardOptions, close_fence_before_paragraph, guard_splice};
+
 /// List marker syntax carried by a list item unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListMarker {
@@ -135,26 +138,32 @@ pub fn extract_units_markdown(source: &str, ranges: &[Range<usize>]) -> String {
     if norm.is_empty() {
         return String::new();
     }
+    let eol = if source
+        .find('\n')
+        .is_some_and(|byte| source[..byte].ends_with('\r'))
+    {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut out = String::new();
     for (idx, r) in norm.iter().enumerate() {
         let end = r.end.min(source.len());
         let start = r.start.min(end);
-        let chunk = source[start..end].replace("\r\n", "\n");
+        let chunk = &source[start..end];
         if idx > 0 {
             let prev_end = norm[idx - 1].end.min(start);
             let between = &source[prev_end..start];
-            let sep = if is_list_line(first_line(&chunk))
+            let tight = is_list_line(first_line(chunk))
                 && is_list_line(last_line(&source[norm[idx - 1].start..prev_end]))
                 && !between.contains("\n\n")
-                && !between.contains("\r\n\r\n")
-            {
-                "\n"
-            } else {
-                "\n\n"
-            };
-            out.push_str(sep);
+                && !between.contains("\r\n\r\n");
+            out.push_str(eol);
+            if !tight {
+                out.push_str(eol);
+            }
         }
-        out.push_str(&chunk);
+        out.push_str(chunk);
     }
     out
 }
@@ -186,78 +195,49 @@ pub fn plan_move_units(
         .as_ref()
         .map_or(0, |(e, _)| (*e).min(source.len()));
     let prefix = &source[..front_end];
-    let body_raw = &source[front_end..];
-    let body_lf = body_raw.replace("\r\n", "\n");
-
-    let to_body_lf = |abs: usize| -> usize {
-        let clamped = abs.clamp(front_end, source.len());
-        let cr = source[front_end..clamped].matches("\r\n").count();
-        clamped - front_end - cr
-    };
-
-    type NormLf = (Range<usize>, Option<(usize, ListMarker)>);
-    let norm_lf: Vec<NormLf> = norm
-        .iter()
-        .map(|r| {
-            let unit_kind = units.iter().find(|u| u.range == *r).map(|u| u.kind);
-            let list_info = match unit_kind {
-                Some(BlockUnitKind::ListItem { indent, marker }) => Some((indent, marker)),
-                _ => None,
-            };
-            (to_body_lf(r.start)..to_body_lf(r.end), list_info)
-        })
-        .collect();
-
-    let insert_lf = to_body_lf(target.insert_at);
-    let mut adapted_parts: Vec<String> = Vec::with_capacity(norm_lf.len());
-    for (r, list_info) in &norm_lf {
-        let raw_chunk = &body_lf[r.start..r.end];
-        adapted_parts.push(adapt_unit_text(raw_chunk, *list_info, target.list_context));
-    }
-    let sep = if target.list_context.is_some() {
-        "\n"
-    } else {
-        "\n\n"
-    };
-    let adapted_chunk = adapted_parts.join(sep);
-
-    let cut_ranges: Vec<Range<usize>> = norm_lf.iter().map(|(r, _)| r.clone()).collect();
-    let (after_removal, removed_spans) = remove_spans_from_body(&body_lf, &cut_ranges);
-    let adjusted_ins = adjust_offset(insert_lf, &removed_spans).min(after_removal.len());
-
-    let had_trailing_nl = body_lf.ends_with('\n');
-    let (mut next_body, caret_in_body) = splice_chunk_into_body(
-        &after_removal,
-        adjusted_ins,
-        &adapted_chunk,
-        target.list_context.is_some(),
-        had_trailing_nl,
-    );
-
-    renumber_ordered_lists(&mut next_body, &[caret_in_body]);
-    let next_body = if crlf {
-        next_body.replace('\n', "\r\n")
-    } else {
-        next_body
-    };
-    let mut rebuilt = String::with_capacity(prefix.len() + next_body.len());
-    rebuilt.push_str(prefix);
-    rebuilt.push_str(&next_body);
-    if rebuilt == source {
+    let body = &source[front_end..];
+    let opts = GuardOptions::new(front_end != 0, crlf);
+    let cuts = body_ranges(source, front_end, &norm)?;
+    let insert_at = target.insert_at.checked_sub(front_end)?;
+    if !body.is_char_boundary(insert_at) {
         return None;
     }
-
-    let caret_abs = if crlf {
-        front_end
-            + caret_in_body
-            + next_body[..caret_to_crlf(&next_body, caret_in_body)]
-                .matches("\r\n")
-                .count()
-    } else {
-        front_end + caret_in_body
-    };
-    let (diff_range, replacement) = minimal_diff(source, &rebuilt);
-    Some((diff_range, replacement, caret_abs.min(rebuilt.len())))
+    let parts = cuts.iter().zip(&norm).map(|(range, absolute)| {
+        let list = units
+            .iter()
+            .find(|u| u.range == *absolute)
+            .and_then(|unit| match unit.kind {
+                BlockUnitKind::ListItem { indent, marker } => Some((indent, marker)),
+                BlockUnitKind::TopBlock => None,
+            });
+        adapt_unit_text(&body[range.clone()], list, target.list_context, opts.eol)
+    });
+    let in_list = target.list_context.is_some();
+    let separator = opts.eol.repeat(if in_list { 1 } else { 2 });
+    let chunk = parts.collect::<Vec<_>>().join(&separator);
+    let (remaining, insert_at, seams) = remove_spans_from_body(body, &cuts, insert_at, opts);
+    let (mut next, caret) = splice_chunk_into_body(
+        &remaining,
+        insert_at,
+        &chunk,
+        in_list,
+        body.ends_with('\n'),
+        opts,
+    );
+    let inserted_len = next.len().saturating_sub(remaining.len());
+    let targets = seams
+        .into_iter()
+        .map(|seam| {
+            if seam > insert_at {
+                seam + inserted_len
+            } else {
+                seam
+            }
+        })
+        .chain(in_list.then_some(caret))
+        .collect::<Vec<_>>();
+    let caret = renumber_ordered_lists(&mut next, &targets, caret);
+    finish_plan(source, prefix, next, caret)
 }
 
 /// Plan an atomic single-edit byte replacement deleting `ranges` cleanly.
@@ -269,67 +249,42 @@ pub fn plan_delete_units(
     ranges: &[Range<usize>],
     crlf: bool,
 ) -> Option<(Range<usize>, String, usize)> {
-    let norm = normalize_ranges(ranges);
-    if norm.is_empty() {
-        return None;
-    }
-    let front_end = parsed
-        .properties
-        .as_ref()
-        .map_or(0, |(e, _)| (*e).min(source.len()));
-    let prefix = &source[..front_end];
-    let body_raw = &source[front_end..];
-    let body_lf = body_raw.replace("\r\n", "\n");
-    let to_body_lf = |abs: usize| -> usize {
-        let clamped = abs.clamp(front_end, source.len());
-        let cr = source[front_end..clamped].matches("\r\n").count();
-        clamped - front_end - cr
-    };
-
-    let cut_ranges: Vec<Range<usize>> = norm
-        .iter()
-        .map(|r| to_body_lf(r.start)..to_body_lf(r.end))
-        .collect();
-    let first_cut = cut_ranges[0].start;
-    let (mut next_body, removed_spans) = remove_spans_from_body(&body_lf, &cut_ranges);
-    let caret_in_body = adjust_offset(first_cut, &removed_spans).min(next_body.len());
-    renumber_ordered_lists(&mut next_body, &[caret_in_body]);
-    let next_body = if crlf {
-        next_body.replace('\n', "\r\n")
-    } else {
-        next_body
-    };
-    let mut rebuilt = String::with_capacity(prefix.len() + next_body.len());
-    rebuilt.push_str(prefix);
-    rebuilt.push_str(&next_body);
-    if rebuilt == source {
-        return None;
-    }
-    let caret_abs = if crlf {
-        let c = caret_in_body.min(next_body.len());
-        front_end + caret_to_crlf(&next_body, c)
-    } else {
-        front_end + caret_in_body
-    };
-    let (diff_range, replacement) = minimal_diff(source, &rebuilt);
-    Some((diff_range, replacement, caret_abs.min(rebuilt.len())))
+    let front_end = parsed.properties.as_ref().map_or(0, |(end, _)| *end);
+    let cuts = body_ranges(source, front_end, &normalize_ranges(ranges))?;
+    let (mut next, caret, seams) = remove_spans_from_body(
+        &source[front_end..],
+        &cuts,
+        cuts.first()?.start,
+        GuardOptions::new(front_end != 0, crlf),
+    );
+    let caret = renumber_ordered_lists(&mut next, &seams, caret);
+    finish_plan(source, &source[..front_end], next, caret)
 }
 
-fn caret_to_crlf(crlf_text: &str, lf_offset: usize) -> usize {
-    let mut lf_seen = 0usize;
-    let mut i = 0usize;
-    let bytes = crlf_text.as_bytes();
-    while i < bytes.len() && lf_seen < lf_offset {
-        if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
-            i += 2;
-            lf_seen += 1;
-        } else {
-            let ch_len = crlf_text[i..].chars().next().map_or(1, char::len_utf8);
-            i += ch_len;
-            lf_seen += ch_len;
-        }
-    }
-    i
+fn body_ranges(source: &str, start: usize, ranges: &[Range<usize>]) -> Option<Vec<Range<usize>>> {
+    ranges
+        .iter()
+        .map(|range| {
+            source.get(range.clone())?;
+            Some(range.start.checked_sub(start)?..range.end - start)
+        })
+        .collect()
+}
+
+fn finish_plan(
+    source: &str,
+    prefix: &str,
+    body: String,
+    caret: usize,
+) -> Option<(Range<usize>, String, usize)> {
+    let caret = prefix.len() + caret.min(body.len());
+    let mut rebuilt = String::with_capacity(prefix.len() + body.len());
+    rebuilt.push_str(prefix);
+    rebuilt.push_str(&body);
+    (source != rebuilt).then(|| {
+        let (range, replacement) = minimal_diff(source, &rebuilt);
+        (range, replacement, caret)
+    })
 }
 
 fn floor_char(source: &str, mut at: usize) -> usize {
@@ -459,7 +414,7 @@ fn indent_cols(prefix: &str) -> usize {
     cols
 }
 
-fn parse_list_marker_line(line: &str) -> Option<(usize, ListMarker, usize)> {
+pub(super) fn parse_list_marker_line(line: &str) -> Option<(usize, ListMarker, usize)> {
     let indent_bytes = line.len() - line.trim_start_matches([' ', '\t']).len();
     let indent = indent_cols(&line[..indent_bytes]);
     let rest = &line[indent_bytes..];
@@ -518,59 +473,78 @@ fn adapt_unit_text(
     chunk: &str,
     src_list: Option<(usize, ListMarker)>,
     dst_list: Option<(usize, ListMarker)>,
+    eol: &str,
 ) -> String {
-    let shift_line = |line: &str, delta: isize| -> String {
-        if line.trim().is_empty() {
-            return String::new();
+    let (prefix, first, delta) = match (src_list, dst_list) {
+        (Some((_, src_marker)), Some((dst_indent, dst_marker))) => {
+            let first = first_line(chunk).trim_end_matches('\r');
+            let content =
+                parse_list_marker_line(first).map_or(first, |(_, _, start)| &first[start..]);
+            let marker = format_adapted_marker(src_marker, dst_marker);
+            let source_marker_cols = indent_cols(&first[..first.len() - content.len()]);
+            // A checkbox is part of the paragraph, not the CommonMark container indent.
+            let source_cols = source_marker_cols
+                - if matches!(src_marker, ListMarker::Task { .. }) {
+                    4
+                } else {
+                    0
+                };
+            let dest_cols = dst_indent
+                + format_new_marker(dst_marker)
+                    .split_once(' ')
+                    .map_or(marker.len(), |(m, _)| m.len() + 1);
+            (
+                format!("{}{marker}{content}", " ".repeat(dst_indent)),
+                first,
+                dest_cols as isize - source_cols as isize,
+            )
         }
-        let ws = line.len() - line.trim_start_matches([' ', '\t']).len();
-        let cols = indent_cols(&line[..ws]);
-        let new_cols = (cols as isize + delta).max(0) as usize;
-        format!("{}{}", " ".repeat(new_cols), &line[ws..])
+        (Some((indent, _)), None) if indent > 0 => {
+            let first = first_line(chunk).trim_end_matches('\r');
+            (
+                shift_indent(first, -(indent as isize)),
+                first,
+                -(indent as isize),
+            )
+        }
+        (None, Some((indent, marker))) if !is_non_list_block_syntax(chunk) => {
+            let first = first_line(chunk).trim_end_matches('\r');
+            let marker = format_new_marker(marker);
+            let column = marker.find(' ').map_or(marker.len(), |at| at + 1);
+            (
+                format!("{}{marker}{first}", " ".repeat(indent)),
+                first,
+                (indent + column) as isize,
+            )
+        }
+        _ => return chunk.to_owned(),
     };
-
-    match (src_list, dst_list) {
-        (Some((src_indent, src_marker)), Some((dst_indent, dst_marker))) => {
-            let delta = dst_indent as isize - src_indent as isize;
-            let mut lines = chunk.split('\n');
-            let first = lines.next().unwrap_or("");
-            let content = parse_list_marker_line(first)
-                .map_or(first.trim_start_matches([' ', '\t']), |(_, _, c_start)| {
-                    &first[c_start..]
-                });
-            let prefix = format_adapted_marker(src_marker, dst_marker);
-            let mut out = format!("{}{}{}", " ".repeat(dst_indent), prefix, content);
-            for line in lines {
-                out.push('\n');
-                out.push_str(&shift_line(line, delta));
-            }
-            out
+    let mut result = prefix;
+    let mut tail = &chunk[first.len()..];
+    while !tail.is_empty() {
+        if let Some(rest) = tail.strip_prefix("\r\n") {
+            result.push_str("\r\n");
+            tail = rest;
+        } else if let Some(rest) = tail.strip_prefix('\n') {
+            result.push('\n');
+            tail = rest;
+        } else {
+            result.push_str(eol);
         }
-        (Some((src_indent, _)), None) => {
-            let delta = -(src_indent as isize);
-            chunk
-                .split('\n')
-                .map(|l| shift_line(l, delta))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        (None, Some((dst_indent, dst_marker))) => {
-            let prefix = format_new_marker(dst_marker);
-            let cont_indent = " ".repeat(dst_indent + 2);
-            let mut lines = chunk.split('\n');
-            let first = lines.next().unwrap_or("");
-            let mut out = format!("{}{}{}", " ".repeat(dst_indent), prefix, first);
-            for line in lines {
-                out.push('\n');
-                if !line.trim().is_empty() {
-                    out.push_str(&cont_indent);
-                    out.push_str(line);
-                }
-            }
-            out
-        }
-        (None, None) => chunk.to_owned(),
+        let line = first_line(tail).trim_end_matches('\r');
+        result.push_str(&shift_indent(line, delta));
+        tail = &tail[line.len()..];
     }
+    result
+}
+
+fn shift_indent(line: &str, delta: isize) -> String {
+    if delta == 0 || line.trim().is_empty() {
+        return line.to_owned();
+    }
+    let rest = line.trim_start_matches([' ', '\t']);
+    let cols = indent_cols(&line[..line.len() - rest.len()]);
+    format!("{}{rest}", " ".repeat(cols.saturating_add_signed(delta)))
 }
 
 fn format_new_marker(dst: ListMarker) -> String {
@@ -598,60 +572,157 @@ fn format_adapted_marker(src: ListMarker, dst: ListMarker) -> String {
     }
 }
 
-fn remove_spans_from_body(body: &str, spans: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
-    let mut cut_spans: Vec<Range<usize>> = Vec::with_capacity(spans.len());
-    for r in spans {
-        let mut start = r.start.min(body.len());
-        let mut end = r.end.min(body.len());
-        if body.as_bytes().get(end) == Some(&b'\n') {
-            end += 1;
-        }
-        let before_double_nl = start == 0 || body[..start].ends_with("\n\n");
-        if body[end..].starts_with('\n') && before_double_nl {
-            end += 1;
-        } else if end == body.len() && body[..start].ends_with("\n\n") {
-            start -= 1;
-        } else if start > 0 && end == body.len() && body.as_bytes()[start - 1] == b'\n' {
-            // For items at EOF without a trailing `\n`, drop the preceding newline separator.
-            start -= 1;
-        }
-        if let Some(prev) = cut_spans.last_mut()
-            && start <= prev.end
-        {
-            prev.end = prev.end.max(end);
-        } else {
-            cut_spans.push(start..end);
-        }
+fn first_eol(text: &str) -> usize {
+    if text.starts_with("\r\n") {
+        2
+    } else {
+        usize::from(text.starts_with('\n'))
     }
-
-    let mut out = String::with_capacity(body.len());
-    let mut cursor = 0usize;
-    for cut in &cut_spans {
-        if cursor < cut.start {
-            out.push_str(&body[cursor..cut.start]);
-        }
-        cursor = cut.end;
-    }
-    if cursor < body.len() {
-        out.push_str(&body[cursor..]);
-    }
-    // Collapse accidental triple newlines created by removing adjacent blocks.
-    while out.contains("\n\n\n") {
-        out = out.replace("\n\n\n", "\n\n");
-    }
-    (out, cut_spans)
 }
 
-fn adjust_offset(pos: usize, cuts: &[Range<usize>]) -> usize {
-    let mut delta = 0usize;
-    for cut in cuts {
-        if pos <= cut.start {
-            break;
-        }
-        let overlap_end = pos.min(cut.end);
-        delta += overlap_end - cut.start;
+fn last_eol(text: &str) -> usize {
+    if text.ends_with("\r\n") {
+        2
+    } else {
+        usize::from(text.ends_with('\n'))
     }
-    pos.saturating_sub(delta)
+}
+
+fn line_endings(text: &str) -> usize {
+    text.bytes().filter(|&byte| byte == b'\n').count()
+}
+
+fn remove_spans_from_body(
+    body: &str,
+    spans: &[Range<usize>],
+    position: usize,
+    opts: GuardOptions,
+) -> (String, usize, Vec<usize>) {
+    let mut out = String::with_capacity(body.len());
+    let mut edits = Vec::new();
+    let mut seams = Vec::new();
+    let mut cursor = 0;
+    let mut spans = spans.iter().peekable();
+    while let Some(range) = spans.next() {
+        let mut start = range.start.max(cursor);
+        let mut end = range.end + first_eol(&body[range.end..]);
+        let is_list = |range: &Range<usize>| is_list_line(first_line(&body[range.clone()]));
+        let mut removed_list_item = is_list(range);
+        let mut removed_other_block = !removed_list_item;
+        while let Some(next) = spans
+            .peek()
+            .filter(|next| body[end..next.start.max(end)].trim().is_empty())
+        {
+            removed_list_item |= is_list(next);
+            removed_other_block |= !is_list(next);
+            end = next.end + first_eol(&body[next.end..]);
+            spans.next();
+        }
+        let left = &body[cursor..start];
+        if end == body.len() {
+            let ending = last_eol(left);
+            let double = ending > 0 && last_eol(&left[..left.len() - ending]) > 0;
+            if double || !body.ends_with('\n') {
+                start -= ending;
+            }
+        }
+        out.push_str(&body[cursor..start]);
+        let trailing = out.len() - out.trim_end_matches(['\r', '\n']).len();
+        let existing = line_endings(&out[out.len() - trailing..]);
+        let retain = if out.is_empty() {
+            0
+        } else {
+            2usize.saturating_sub(existing)
+        };
+        let mut gap = 0;
+        while gap < retain {
+            let len = first_eol(&body[end..]);
+            if len == 0 {
+                break;
+            }
+            end += len;
+            gap += 1;
+        }
+        // The retained separators stay in the replacement, so offset mapping accounts for
+        // the full contiguous change even when the cut removes several adjacent units.
+        let retained_start = end;
+        while first_eol(&body[end..]) > 0 {
+            end += first_eol(&body[end..]);
+        }
+        let retained = if gap == 0 {
+            ""
+        } else {
+            let mut at = retained_start;
+            for _ in 0..gap {
+                at -= last_eol(&body[..at]);
+            }
+            &body[at..retained_start]
+        };
+        let seam = out.len();
+        out.push_str(retained);
+        let opts = GuardOptions {
+            keep_separate_lists: opts.keep_separate_lists && removed_other_block,
+            ..opts
+        };
+        let fixes = guard::guard_after_delete(&out, &body[end..], opts);
+        // A structural fix belongs to the seam, after any original separation.
+        if let Some(fix) = fixes {
+            out.push_str(&fix.prefix_fix);
+            if let Some((len, replacement)) = fix.after_prefix_replace {
+                end += len;
+                out.push_str(&replacement);
+            }
+        }
+        edits.push((start..end, out.len() - seam));
+        if removed_list_item {
+            seams.push(seam);
+        }
+        cursor = end;
+    }
+    out.push_str(&body[cursor..]);
+    let mut mapped = position;
+    for (cut, inserted) in edits.into_iter().rev() {
+        if position > cut.start {
+            mapped -= position.min(cut.end) - cut.start;
+            if position >= cut.end {
+                mapped += inserted;
+            }
+        }
+    }
+    (out, mapped, seams)
+}
+
+fn is_non_list_block_syntax(chunk: &str) -> bool {
+    let first = first_line(chunk).trim_start();
+    if first.is_empty() {
+        return false;
+    }
+    let bytes = first.as_bytes();
+    if bytes[0] == b'#'
+        && first
+            .trim_start_matches('#')
+            .as_bytes()
+            .first()
+            .is_some_and(|b| matches!(b, b' ' | b'\t'))
+    {
+        return true;
+    }
+    if first.starts_with("```")
+        || first.starts_with("~~~")
+        || first.starts_with('|')
+        || first.starts_with("$$")
+    {
+        return true;
+    }
+    let no_ws: String = first.chars().filter(|c| !c.is_whitespace()).collect();
+    if no_ws.len() >= 3
+        && let Some(ch) = no_ws.chars().next()
+        && matches!(ch, '-' | '*' | '_')
+        && no_ws.chars().all(|c| c == ch)
+    {
+        return true;
+    }
+    false
 }
 
 fn splice_chunk_into_body(
@@ -660,66 +731,32 @@ fn splice_chunk_into_body(
     chunk: &str,
     in_list: bool,
     had_trailing_nl: bool,
+    opts: GuardOptions,
 ) -> (String, usize) {
-    let ins = ins.min(body.len());
     let before = &body[..ins];
     let after = &body[ins..];
-    let trimmed_chunk = chunk.trim_end_matches('\n');
-    if trimmed_chunk.is_empty() {
-        return (body.to_owned(), ins);
-    }
-
-    let (lead, after_rest, trail) = if in_list {
-        let lead = if before.is_empty() || before.ends_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        let trail = if after.is_empty() {
-            if had_trailing_nl { "\n" } else { "" }
-        } else if after.starts_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        (lead, after, trail)
-    } else {
-        let only_leading_nl = before.chars().all(|c| c == '\n');
-        let lead =
-            if before.is_empty() || (only_leading_nl && before == "\n") || before.ends_with("\n\n")
-            {
-                ""
-            } else if before.ends_with('\n') {
-                "\n"
-            } else {
-                "\n\n"
-            };
-        let stripped_after = after.trim_start_matches('\n');
-        let trail = if stripped_after.is_empty() {
-            if had_trailing_nl || !after.is_empty() {
-                "\n"
-            } else {
-                ""
-            }
-        } else {
-            "\n\n"
-        };
-        (lead, stripped_after, trail)
+    let opts = GuardOptions {
+        keep_separate_lists: !in_list,
+        ..opts
     };
-
-    let mut out = String::with_capacity(
-        before.len() + lead.len() + trimmed_chunk.len() + trail.len() + after_rest.len(),
-    );
+    let guarded = guard_splice(before, chunk, after, opts);
+    let mut out = String::with_capacity(body.len() + chunk.len());
     out.push_str(before);
-    out.push_str(lead);
+    out.push_str(&guarded.prefix_fix);
     let caret = out.len();
-    out.push_str(trimmed_chunk);
-    out.push_str(trail);
-    out.push_str(after_rest);
+    out.push_str(&guarded.body);
+    if let Some((len, replacement)) = guarded.after_prefix_replace {
+        out.push_str(&replacement);
+        out.push_str(&after[len..]);
+    } else if after.is_empty() && had_trailing_nl {
+        out.push_str(opts.eol);
+    } else {
+        out.push_str(after);
+    }
     (out, caret)
 }
 
-fn renumber_ordered_lists(body: &mut String, targets: &[usize]) {
+fn renumber_ordered_lists(body: &mut String, targets: &[usize], mut caret: usize) -> usize {
     let line_ranges: Vec<(Range<usize>, &str)> = {
         let mut pos = 0usize;
         body.split_inclusive('\n')
@@ -845,8 +882,12 @@ fn renumber_ordered_lists(body: &mut String, targets: &[usize]) {
         }
     }
     for (span, rep) in edits.into_iter().rev() {
+        if span.end <= caret {
+            caret = caret + rep.len() - span.len();
+        }
         body.replace_range(span, &rep);
     }
+    caret
 }
 
 fn minimal_diff(old: &str, new: &str) -> (Range<usize>, String) {
@@ -887,6 +928,58 @@ mod tests {
         let mut out = source.to_owned();
         out.replace_range(range, rep);
         out
+    }
+
+    #[test]
+    fn move_keeps_unrelated_mixed_line_endings_and_code_blank_rows() {
+        let code = "```text\r\na\n\r\n\r\n\r\nb\r\n```";
+        let doc = format!("first\r\n\r\n{code}\r\n\r\nlast\r\n");
+        let parsed = parse(&doc);
+        let units = scan_units(&doc, &parsed);
+        let target = DropTarget {
+            insert_at: 0,
+            list_context: None,
+        };
+        let (range, replacement, _) =
+            plan_move_units(&doc, &parsed, &[units[2].range.clone()], &target, true).unwrap();
+        assert_eq!(
+            apply_plan(&doc, range, &replacement),
+            format!("last\r\n\r\nfirst\r\n\r\n{code}\r\n")
+        );
+    }
+
+    #[test]
+    fn deleting_a_separator_preserves_independent_ordered_list_starts() {
+        let doc = "5. first\n\nseparator\n\n8. second\n";
+        let parsed = parse(doc);
+        let units = scan_units(doc, &parsed);
+        let (range, replacement, _) =
+            plan_delete_units(doc, &parsed, std::slice::from_ref(&units[1].range), false).unwrap();
+        let next = apply_plan(doc, range, &replacement);
+        let starts: Vec<_> = parse(&next)
+            .blocks
+            .iter()
+            .filter_map(|block| {
+                if let Block::List(start, _) = block {
+                    *start
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(starts, [5, 8]);
+    }
+
+    #[test]
+    fn deleting_the_first_paragraph_disambiguates_a_leading_rule() {
+        let doc = "first\n\n---\n\nbody\n\n---\n";
+        let parsed = parse(doc);
+        let unit = &scan_units(doc, &parsed)[0];
+        let (range, replacement, _) =
+            plan_delete_units(doc, &parsed, std::slice::from_ref(&unit.range), false).unwrap();
+        let next = apply_plan(doc, range, &replacement);
+        assert_eq!(next, "----\n\nbody\n\n---\n");
+        assert!(parse(&next).properties.is_none());
     }
 
     #[test]

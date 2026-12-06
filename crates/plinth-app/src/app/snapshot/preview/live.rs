@@ -168,7 +168,7 @@ fn task_marker_stays_rendered_when_the_caret_leaves_a_list() {
 fn assert_rendered_tasks(app: &App, count: usize) {
     use plinth_typeset::Item;
 
-    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
     let items = (0..layout.block_count())
         .filter_map(|block| layout.block_at(block))
         .flat_map(|block| block.items());
@@ -249,7 +249,7 @@ fn task_exit_caret_uses_the_new_paragraph_origin() {
                 paint(&mut app);
             }
             let before = doc_text(&app);
-            let layout = app.preview.markdown.layout.as_ref().unwrap();
+            let layout = app.preview.markdown.session.layout.as_ref().unwrap();
             let caret = app.live_caret_source().unwrap();
             let (x, y, h) = layout.caret_point(caret).unwrap();
             let (prior_x, prior_y, _) = layout.caret_point(before.find("First").unwrap()).unwrap();
@@ -295,7 +295,14 @@ fn enter_after_a_task_with_children_inserts_directly_below_the_task() {
 
     let source = "- [ ] First\n  - See [[Target|reference]]\n- [ ] Following\n";
     let (mut app, dir) = live_doc("md-live-task-with-child", source);
-    let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
+    let shown = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .full_text();
     let first = shown.find("First").unwrap();
     let point = point_of(&app, shown[..first].chars().count() + 2);
     super::click(&mut app, point);
@@ -317,7 +324,14 @@ fn enter_after_a_task_with_children_inserts_directly_below_the_task() {
         } else {
             paint(&mut app);
         }
-        let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
+        let shown = app
+            .preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .full_text();
         assert_eq!(shown.matches("reference").count(), 1, "{shown:?}");
         assert!(!shown.contains("[[Target"), "{shown:?}");
     }
@@ -341,7 +355,14 @@ fn enter_on_task_before_indented_table_inserts_before_table() {
         "- [ ] Task\n- [ ] |\n  | A | B |\n  | --- | --- |\n  | 1 | 2 |\n"
     );
     settle(&mut app);
-    let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
+    let shown = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .full_text();
     assert!(shown.contains('A') && shown.contains('1'), "{shown:?}");
     app.run(Command::Undo);
     assert_eq!(doc_text(&app), source);
@@ -761,7 +782,7 @@ fn task_items_can_be_typed() {
         assert_eq!(with_caret(&app), "前文\n\n- [ ] |\n\n后文\n", "{typed:?}");
         app.run(plinth_editor::Command::Insert("任务".into()));
         settle(&mut app);
-        let parsed = app.preview.markdown.parsed.clone().unwrap();
+        let parsed = app.preview.markdown.session.parsed.clone().unwrap();
         let task = parsed.blocks.iter().find_map(|b| match b {
             plinth_preview::markdown::Block::List(_, items) => items[0].task,
             _ => None,
@@ -1125,15 +1146,27 @@ fn select_all_in_live_markdown_selects_block_then_body_excluding_frontmatter() {
 fn double_click_on_revealed_bold_keeps_word_selection_instead_of_markers() {
     let source = "prefix **important** suffix\n";
     let (mut app, dir) = live_doc("md-live-dblclick-bold", source);
-    let shown = app.preview.markdown.layout.as_ref().unwrap().full_text();
-    let word_char = shown[..shown.find("important").unwrap()].chars().count();
-    let point = point_of(&app, word_char);
+    let shown = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .full_text();
+    let word = "important";
+    let word_start = source.find(word).unwrap();
+    let word_char = shown[..shown.find(word).unwrap()].chars().count();
+    // 取词内第一个插入点，避开隐藏标记与正文交界处的原文偏移歧义。
+    let (x, y) = point_of(&app, word_char + 1);
 
     // 第一次点击显露 `**`，会引发水平位移并重绘，使原坐标落到新显露的 `**` 上。
-    super::click(&mut app, point);
+    super::click(&mut app, (x, y));
+    assert_eq!(app.live_caret_source(), Some(word_start + 1));
     paint(&mut app);
+    assert!(app.preview.markdown.source_at(x, y).unwrap() < word_start);
     // 原地双击（第二次点击）不应因为横向显露偏移而改成选中 `*`。
-    super::click(&mut app, point);
+    super::click(&mut app, (x, y));
 
     let doc = app.editor.active().unwrap();
     let selected = doc
@@ -1142,7 +1175,7 @@ fn double_click_on_revealed_bold_keeps_word_selection_instead_of_markers() {
         .unwrap()
         .slice(doc.selection.range())
         .to_string();
-    assert_eq!(selected, "important");
+    assert_eq!(selected, word);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1165,7 +1198,7 @@ fn m6_1_live_hit_test_click_and_navigation_never_split_zwj_emoji() {
 
     // 扫描整行横向屏幕坐标：每次 source_at 命中换算为字符偏移后必须严格落在字素簇边界。
     let (click_pt, family_end) = {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let area = app.preview.markdown.area;
         let scroll = app.preview.markdown.scroll();
         let (left, right) = laid.column_bounds();

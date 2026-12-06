@@ -12,8 +12,10 @@ pub(super) fn draw_source_numbers(app: &App, frame: &mut Frame<'_>, area: Rect) 
     if !app.markdown_line_numbers_on() || !app.markdown_live() {
         return;
     }
-    let (Some(laid), Some(doc)) = (app.preview.markdown.layout.as_ref(), app.editor.active())
-    else {
+    let (Some(laid), Some(doc)) = (
+        app.preview.markdown.session.layout.as_ref(),
+        app.editor.active(),
+    ) else {
         return;
     };
     let Some(rope) = doc.text().rope() else {

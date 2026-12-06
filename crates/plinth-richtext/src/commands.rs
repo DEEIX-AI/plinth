@@ -16,10 +16,12 @@ use ropey::Rope;
 
 use crate::mapping::LiveLeaf;
 
+mod convert;
 mod fenced;
 mod stage3;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
+pub use convert::*;
 pub use fenced::*;
 pub use stage3::*;
 pub use writing::*;
@@ -51,6 +53,8 @@ pub enum LiveKey {
     Delete,
     /// Tab 键。
     Tab,
+    /// 取消当前操作。
+    Escape,
     /// 空格键。
     Space,
     /// 普通字符键。
@@ -179,7 +183,7 @@ pub fn route_live_key(
             down: true,
             page: true,
         }),
-        LiveKey::Space | LiveKey::Char(_) => None,
+        LiveKey::Escape | LiveKey::Space | LiveKey::Char(_) => None,
     }
 }
 
@@ -414,6 +418,12 @@ pub fn plan_open_paragraph_below_body(
     let chars = rope.len_chars();
     if selection != Selection::point(chars) {
         return None;
+    }
+    if crate::mapping::in_fence(rope.lines())
+        && let Some(ending) =
+            plinth_preview::markdown::blocks::close_fence_before_paragraph(&rope.to_string(), "\n")
+    {
+        return Some((chars, ending));
     }
     let last = rope.len_lines().checked_sub(1)?;
     let blank = |line| rope.line(line).chars().all(char::is_whitespace);

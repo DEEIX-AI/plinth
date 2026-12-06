@@ -53,7 +53,12 @@ impl App {
                         || self.focus == Focus::Editor
                             && (writable_text || self.editable_diff_active())
                 }
-                Save | SaveAs | CloseTab => doc.is_some(),
+                ImportAuto | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder => {
+                    !cfg!(target_arch = "wasm32")
+                }
+                SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
+                Save | SaveAs | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
+                | ExportDocx | MarkdownCopyRich | CloseTab => doc.is_some(),
                 ReopenClosed => !self.history.closed.is_empty(),
                 CloseFolder => self.editor.root().is_some(),
                 RevealActiveFile | CopyActivePath | CopyRelativePath | CopyReference => {

@@ -7,7 +7,10 @@ mod adopt;
 mod card;
 mod formatters;
 pub(super) mod shortcuts;
+mod store;
 pub(crate) mod themes;
+
+pub(crate) use store::Store;
 
 use std::ops::RangeInclusive;
 
@@ -16,7 +19,7 @@ use plinth_i18n::t;
 use super::input::context_menu::{MenuTarget, menu_below};
 use super::*;
 use crate::keymap::{self, Os, Stroke};
-use crate::layout::{KeyRows, KeysLayout, SettingsView};
+use crate::layout::{KeyRows, KeysLayout, SettingsMeasure, SettingsView};
 
 #[cfg(target_os = "macos")]
 pub use crate::macos::DefaultMarkdownStatus;
@@ -126,7 +129,7 @@ fn font_error(value: &Option<String>) -> Option<String> {
 pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
 
 /// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
-fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
+pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
     let next = if up { value + 1.0 } else { value - 1.0 };
     next.clamp(*range.start(), *range.end())
 }
@@ -248,7 +251,7 @@ impl App {
         let layout = self.settings_layout();
         if layout.page == SettingsPage::Keys
             && !layout.searching
-            && let Some(part) = self.keys_part_at(layout.body, x, y)
+            && let Some(part) = self.keys_part_at(&layout, x, y)
         {
             return Some(part);
         }
@@ -323,21 +326,21 @@ impl App {
 
     /// 返回设置浮层当前帧的几何布局，绘制、悬停和点击共用同一份。
     ///
-    /// 说明文字用渲染器量宽度后折行；绘制期间渲染器不在 `App` 中，绘制时改用
+    /// 说明文字和下拉触发器用渲染器量宽度；绘制期间渲染器不在 `App` 中，绘制时改用
     /// [`Self::settings_layout_with`]，以同一份字形缓存量出相同的结果。
     pub(crate) fn settings_layout(&self) -> SettingsLayout {
-        let size = self.fonts.ui_small;
         let renderer = self.frame.renderer.as_ref();
-        self.settings_layout_with(&mut |text: &str| {
+        self.settings_layout_with(&mut |size, text| {
             renderer.map_or(0.0, |r| r.measure(FontKind::Ui, size, text))
         })
     }
 
-    /// 同 [`Self::settings_layout`]，说明文字（界面小字号）的宽度由 `measure` 给出。
+    /// 同 [`Self::settings_layout`]，文字的宽度由 `measure` 给出。
     pub(crate) fn settings_layout_with(
         &self,
-        measure: &mut dyn FnMut(&str) -> f32,
+        measure: &mut dyn FnMut(f32, &str) -> f32,
     ) -> SettingsLayout {
+        let sync_folders = self.sync_folder_items();
         let view = SettingsView {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
@@ -353,6 +356,14 @@ impl App {
             scroll: self.settings.scroll,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
+            sync_folders: &sync_folders,
+        };
+        let mut measure = |item: SettingsMeasure<'_>| match item {
+            SettingsMeasure::SmallText(text) => measure(self.fonts.ui_small, text),
+            SettingsMeasure::UiText(text) => measure(self.fonts.ui, text),
+            SettingsMeasure::Popup(setting) => {
+                measure(self.fonts.ui, &self.settings_popup_label(setting))
+            }
         };
         if self.settings.standalone {
             // macOS draws the native buttons over the content. Keep their clearance
@@ -362,9 +373,9 @@ impl App {
             } else {
                 0.0
             };
-            SettingsLayout::compute_window(self.layout.window, chrome, &view, measure)
+            SettingsLayout::compute_window(self.layout.window, chrome, &view, &mut measure)
         } else {
-            SettingsLayout::compute(self.layout.window, &view, measure)
+            SettingsLayout::compute(self.layout.window, &view, &mut measure)
         }
     }
 
@@ -373,7 +384,107 @@ impl App {
         !self.settings.search.text().trim().is_empty()
     }
 
-    /// 各可选模块是否开启，决定设置中列出哪些页。
+    /// 顶部主题操作区和快捷键页的其余动作之外，「文件与同步」常用文件夹列表的数据与动作。
+    pub(crate) fn sync_folder_items(&self) -> Vec<crate::layout::SyncFolderItem> {
+        let mut items = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let active_root = self.editor.root();
+        for path in self
+            .state
+            .pinned_folders
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(active_root)
+            .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
+        {
+            if !seen.insert(path.to_path_buf()) {
+                continue;
+            }
+            let provider = crate::system::detect_sync_provider(path);
+            items.push(crate::layout::SyncFolderItem {
+                path: path.to_path_buf(),
+                name: plinth_editor::display_name(path).into_owned(),
+                display_path: crate::system::abbreviate_home(path),
+                provider_label: provider.label(),
+                system_managed: provider.is_system_managed(),
+                pinned: self.state.is_folder_pinned(path),
+                active: active_root.is_some_and(|root| root == path),
+            });
+        }
+        items
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn add_icloud_sync_folder(&mut self) {
+        let Some(path) = crate::system::default_icloud_folder() else {
+            self.notify(NoticeKind::Warning, t!("settings-sync-icloud-unavailable"));
+            return;
+        };
+        if let Err(error) = plinth_backend::fs::create_dir_all(&path) {
+            self.notify(
+                NoticeKind::Error,
+                t!("settings-sync-icloud-failed", error = error.to_string()),
+            );
+            return;
+        }
+        self.add_sync_folder(&path);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn add_sync_folder(&mut self, path: &Path) {
+        let canonical = plinth_config::files::canonicalize(path);
+        let path = canonical.as_deref().unwrap_or(path);
+        self.update_state(|state| state.remember_sync_folder(path));
+        let name = plinth_editor::display_name(path);
+        let provider = crate::system::detect_sync_provider(path).label();
+        self.flash(t!(
+            "settings-sync-folder-added",
+            name = name.as_ref(),
+            provider = provider
+        ));
+        if self.editor.root().is_none() && !self.settings.standalone {
+            self.switch_folder(path);
+        }
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn open_sync_folder(&mut self, index: usize) {
+        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+            return;
+        };
+        if self.settings.standalone {
+            self.link
+                .shared
+                .request(crate::plinth::Request::SettingsOpenFile(item.path));
+        } else {
+            self.close_settings();
+            self.switch_folder(&item.path);
+        }
+    }
+
+    pub(in crate::app) fn toggle_pin_sync_folder(&mut self, index: usize) {
+        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+            return;
+        };
+        let path = item.path;
+        self.update_state(|state| {
+            state.toggle_pinned_folder(&path);
+        });
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn remove_sync_folder(&mut self, index: usize) {
+        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+            return;
+        };
+        let path = item.path;
+        let name = item.name;
+        self.update_state(|state| state.remove_sync_folder(&path));
+        self.flash(t!("settings-sync-folder-removed", name = name.as_str()));
+        self.request_redraw();
+    }
+
+    /// 导出 PDF 默认纸张尺寸、Markdown Front Matter 等设置页弹出菜单。
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
@@ -468,16 +579,21 @@ impl App {
 
     /// 返回快捷键页当前帧的几何布局，内容按搜索框中的文字筛选。
     pub(crate) fn keys_layout(&self) -> KeysLayout {
+        self.keys_layout_for(&self.settings_layout())
+    }
+
+    /// 使用已计算的设置布局，绘制和命中沿用同一个键位方案触发器。
+    pub(crate) fn keys_layout_for(&self, layout: &SettingsLayout) -> KeysLayout {
         let open = self.settings.key_edit.as_ref().map(|edit| edit.action);
         let (closing, t) = match self.settings.key_slide {
             Some((closing, clock)) => (closing, clock.progress()),
             None => (None, 1.0),
         };
-        self.keys_layout_with(KeyRows { open, closing, t })
+        self.keys_layout_with(layout, KeyRows { open, closing, t })
     }
 
     /// 返回快捷键页各行高度按 `rows` 计算时的几何布局。
-    pub(crate) fn keys_layout_with(&self, rows: KeyRows) -> KeysLayout {
+    fn keys_layout_with(&self, layout: &SettingsLayout, rows: KeyRows) -> KeysLayout {
         let query = self.settings.keys_query.text();
         let recorded = self.settings.keys_recorded;
         let terminal_on = self.terminal_enabled();
@@ -490,15 +606,16 @@ impl App {
             };
             module_ok && keymap::row_matches(row, query, Os::CURRENT, recorded)
         };
-        let body = self.settings_layout().body;
+        let body = layout.body;
+        let header = layout.keys_header;
         let scroll = self.settings.scroll;
-        let layout = KeysLayout::compute(body, keymap::current_rows(), keep, rows, scroll);
+        let layout = KeysLayout::compute(body, header, keymap::current_rows(), keep, rows, scroll);
         // 收起一行后列表变短，滚动量超出范围时内容贴住底部。
         let max = layout.max_scroll();
         if scroll <= max {
             return layout;
         }
-        KeysLayout::compute(body, keymap::current_rows(), keep, rows, max)
+        KeysLayout::compute(body, header, keymap::current_rows(), keep, rows, max)
     }
 
     /// 录制按键时处理一次按键 `stroke`：写入搜索框。
@@ -781,6 +898,9 @@ impl App {
             Setting::TerminalShellIntegration => {
                 self.config.terminal_shell_integration != Some(false)
             }
+            Setting::ImportLocalizeImages => self.config.import_localize_images != Some(false),
+            Setting::ImportOpenAfter => self.config.import_open_after != Some(false),
+            Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets != Some(false),
             _ => false,
         }
     }
@@ -883,6 +1003,9 @@ impl App {
                 self.config.terminal_application_priority = Some(on)
             }
             Setting::TerminalShellIntegration => self.config.terminal_shell_integration = Some(on),
+            Setting::ImportLocalizeImages => self.config.import_localize_images = Some(on),
+            Setting::ImportOpenAfter => self.config.import_open_after = Some(on),
+            Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
             _ => return,
         }
         // 由命令切换（如 ⌥Z 自动换行）时只在设置可见时播放开关动画。
@@ -896,7 +1019,11 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap | Setting::LineNumbers | Setting::Outline | Setting::StatusBar
+            Setting::Minimap
+                | Setting::LineNumbers
+                | Setting::Outline
+                | Setting::StatusBar
+                | Setting::TerminalModule
         ) {
             self.relayout();
         }
@@ -968,6 +1095,8 @@ impl App {
             Setting::TerminalShell => self.config.terminal_shell.clone(),
             Setting::ImageFolder => self.config.markdown_image_folder.clone(),
             Setting::ImageName => self.config.markdown_image_name.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ExportPandocPath => self.config.export_pandoc_path.clone(),
             _ => self.font_setting(setting).clone(),
         };
         let mut field = TextField::default();
@@ -1103,6 +1232,16 @@ impl App {
                 } else {
                     self.config.markdown_image_name = value;
                 }
+                self.settings.editing = None;
+                self.settings.editing_original = None;
+                self.settings.error = None;
+                self.focus = Focus::Settings;
+                self.save_config();
+                self.request_redraw();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ExportPandocPath => {
+                self.config.export_pandoc_path = value;
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
@@ -1251,165 +1390,4 @@ impl App {
         self.set_zoom(next);
         self.flash(t!("settings-zoom", zoom = next.to_string()));
     }
-
-    /// 把界面缩放设为 `zoom`（百分比）并写回配置；100% 时从配置中去掉该项。
-    pub(in crate::app) fn set_zoom(&mut self, zoom: u16) {
-        self.config.ui_zoom = (zoom != 100).then_some(zoom);
-        self.apply_zoom();
-        self.save_config();
-    }
-
-    /// 返回数值设置当前的显示值，以及是否已到范围的下限、上限（到限的一侧按钮变淡）。
-    pub(crate) fn setting_value(&self, setting: Setting) -> (String, bool, bool) {
-        if setting == Setting::UiZoom {
-            let zoom = self.config.ui_zoom.unwrap_or(100);
-            return (
-                format!("{zoom}%"),
-                zoom <= ZOOM_STEPS[0],
-                zoom >= ZOOM_STEPS[ZOOM_STEPS.len() - 1],
-            );
-        }
-        let (value, range) = match setting {
-            Setting::MarkdownFontSize => (
-                self.config
-                    .markdown_font_size
-                    .unwrap_or(Config::MARKDOWN_FONT_SIZE),
-                Config::MARKDOWN_FONT_SIZE_RANGE,
-            ),
-            Setting::EditorSize => (
-                self.config.editor_size.unwrap_or(CODE_FONT),
-                Config::EDITOR_SIZE_RANGE,
-            ),
-            Setting::TerminalSize => (
-                ViewFonts::of(&self.config).terminal,
-                Config::EDITOR_SIZE_RANGE,
-            ),
-            Setting::TabWidth => (
-                self.config.tab_width.unwrap_or(self.editor.tab_width) as f32,
-                Config::TAB_WIDTH_RANGE,
-            ),
-            _ => return (String::new(), true, true),
-        };
-
-        (
-            format!("{value:.0}"),
-            value <= *range.start(),
-            value >= *range.end(),
-        )
-    }
-
-    /// 对字号、Tab 宽度这类数值设置加一（`up` 为 `true`）或减一，并写回配置。
-    pub(super) fn settings_adjust(&mut self, setting: Setting, up: bool) {
-        match setting {
-            Setting::UiZoom => return self.step_zoom(Some(up)),
-            Setting::MarkdownFontSize => {
-                let current = self
-                    .config
-                    .markdown_font_size
-                    .unwrap_or(Config::MARKDOWN_FONT_SIZE);
-                self.config.markdown_font_size =
-                    Some(step(current, up, Config::MARKDOWN_FONT_SIZE_RANGE));
-            }
-            Setting::EditorSize => {
-                let current = self.config.editor_size.unwrap_or(CODE_FONT);
-                self.config.editor_size = Some(step(current, up, Config::EDITOR_SIZE_RANGE));
-                self.apply_fonts().ok();
-            }
-            // 只改字号，无需重新加载字体。
-            Setting::TerminalSize => {
-                let current = ViewFonts::of(&self.config).terminal;
-                self.config.terminal_size = Some(step(current, up, Config::EDITOR_SIZE_RANGE));
-                self.apply_font_sizes();
-            }
-            Setting::TabWidth => {
-                let current = self.config.tab_width.unwrap_or(self.editor.tab_width);
-                let next = step(current as f32, up, Config::TAB_WIDTH_RANGE) as usize;
-                self.config.tab_width = Some(next);
-                self.editor.tab_width = next;
-                self.ensure_caret_visible();
-            }
-            _ => return,
-        }
-
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 切换主题并记住选择。
-    pub(super) fn set_theme_choice(&mut self, choice: ThemeChoice) {
-        self.clear_theme_preview();
-        if choice != self.theme_choice {
-            self.settings.mode_slide = self
-                .clock(super::animation::VIEW_SLIDE)
-                .map(|clock| (self.theme_choice, clock));
-        }
-        self.config.theme = Some(choice);
-        self.apply_theme(choice);
-        self.save_config();
-        self.request_redraw();
-    }
-
-    /// 把配置中修改过的项写回配置文件，再改用文件中的配置，使程序运行期间手动修改的项生效。
-    ///
-    /// 写入失败时提示原因，不影响继续使用，下次写回时再写入这些项。原文件无法解析或含有注释时，
-    /// 先把原文件另存为一个副本再写入（写出的文件不保留注释），并提示副本的位置。版本号
-    /// （`config_rev`）加一，应用层据此把新配置发给其他窗口。
-    pub(super) fn save_config(&mut self) {
-        self.store.config_rev += 1;
-        self.write_config();
-    }
-
-    /// 把配置写入配置文件。
-    fn write_config(&mut self) {
-        let Some(path) = &self.store.config_path else {
-            return;
-        };
-
-        match self.config.save_to(path, &self.store.saved_config) {
-            Ok(saved) => {
-                if let Some(backup) = saved.backup {
-                    let path = backup.path.display().to_string();
-                    self.notify(
-                        NoticeKind::Warning,
-                        if backup.comments {
-                            t!("settings-config-comments-backed-up", path = path)
-                        } else {
-                            t!("settings-config-backed-up", path = path)
-                        },
-                    );
-                }
-                self.store.saved_config = saved.config.clone();
-                if saved.config != self.config {
-                    self.adopt_config(saved.config);
-                }
-            }
-            Err(e) => self.notify(
-                NoticeKind::Error,
-                t!("settings-config-write-failed", error = e.to_string()),
-            ),
-        }
-    }
-
-    /// 设置 Markdown 预览正文的最大宽度，并写回配置。
-    pub(in crate::app) fn set_text_width(&mut self, width: plinth_config::TextWidth) {
-        self.config.markdown_content_width = None;
-        self.config.markdown_text_width = Some(width);
-        self.save_config();
-        self.request_redraw();
-    }
-}
-
-/// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
-pub(crate) struct Store {
-    /// 配置文件当前的内容，即上次读入或写出时的配置。
-    ///
-    /// 写回时只写入 `config` 中与本字段不同的项，
-    /// 因此运行期间在配置文件中手动修改的其他项保持不变。
-    pub(crate) saved_config: Config,
-    /// 配置写回的文件；`None` 时只修改内存中的配置（测试使用，避免改动用户的配置）。
-    pub config_path: Option<PathBuf>,
-    /// 状态写回的文件；`None` 时只记录在内存中（测试和性能测量使用，避免改动用户的历史）。
-    pub state_path: Option<PathBuf>,
-    /// 配置的版本号：本窗口每写入一次配置文件加 1，应用层据此把新配置发给其他窗口。
-    pub(crate) config_rev: u64,
 }

@@ -1,6 +1,7 @@
 //! 预览中比正文宽的表格：两侧的渐隐、横向滚动条，以及可编辑预览中表格边缘的悬停增删与菜单控件。
 
 use plinth_render::{FontKind, rounded_outline};
+use plinth_richtext::overlay::{ControlHandle, TableControl};
 
 use super::*;
 use crate::app::preview::markdown::TableHover;
@@ -117,7 +118,9 @@ fn draw_tooltip(
     } else {
         Color::hex(0x242529).alpha(0.94)
     };
-    frame.shadow(pill, 6.0, 6.0, 2.0, p.shadow, None);
+    frame.within(area, |frame| {
+        frame.shadow(pill, 6.0, 6.0, 2.0, p.shadow, None);
+    });
     frame.rect_clipped(pill, bg, 6.0, area);
     let baseline = pill.y + pill.h / 2.0 + size * 0.34;
     frame.text(
@@ -142,10 +145,6 @@ fn draw_dots(frame: &mut Frame<'_>, rect: Rect, color: Color, vertical: bool, ar
         };
         frame.rect_clipped(dot, color, 1.1, area);
     }
-}
-
-fn push_control(links: &mut Vec<(Rect, String)>, rect: Rect, url: String) {
-    links.insert(0, (rect, url));
 }
 
 /// 绘制当前悬停或弹出菜单关联表格的边缘 `+` 插入线、行列菜单胶囊及左上角表菜单按钮。
@@ -350,10 +349,12 @@ pub(super) fn draw_table_controls(
         true,
         area,
     );
-    push_control(
-        &mut app.hits.markdown_links,
+    app.hits.push_control(
         corner,
-        format!("{TABLE}menu-table:{block_idx}"),
+        ControlHandle::Table {
+            block: block_idx,
+            action: TableControl::Menu,
+        },
     );
 
     if let Some((_, TableMenuKind::Column { col, .. })) = active_menu
@@ -362,10 +363,12 @@ pub(super) fn draw_table_controls(
         let pill = col_pill_rect((x0 + x1) / 2.0, hit.rect.y, area);
         frame.rect_clipped(pill, p.accent, pill.h / 2.0, area);
         draw_dots(frame, pill, p.text_on_accent, false, area);
-        push_control(
-            &mut app.hits.markdown_links,
+        app.hits.push_control(
             pill,
-            format!("{TABLE}menu-col:{block_idx}:{col}"),
+            ControlHandle::Table {
+                block: block_idx,
+                action: TableControl::Column(col),
+            },
         );
         return;
     }
@@ -376,10 +379,12 @@ pub(super) fn draw_table_controls(
         let pill = row_pill_rect(hit.visible.x, (y0 + y1) / 2.0, area);
         frame.rect_clipped(pill, p.accent, pill.w / 2.0, area);
         draw_dots(frame, pill, p.text_on_accent, true, area);
-        push_control(
-            &mut app.hits.markdown_links,
+        app.hits.push_control(
             pill,
-            format!("{TABLE}menu-row:{block_idx}:{row}"),
+            ControlHandle::Table {
+                block: block_idx,
+                action: TableControl::Row(row),
+            },
         );
         return;
     }
@@ -404,10 +409,12 @@ pub(super) fn draw_table_controls(
                     t!("preview-table-insert-column"),
                     area,
                 );
-                push_control(
-                    &mut app.hits.markdown_links,
+                app.hits.push_control(
                     plus,
-                    format!("{TABLE}insert-col:{block_idx}:{at}"),
+                    ControlHandle::Table {
+                        block: block_idx,
+                        action: TableControl::InsertColumn(at),
+                    },
                 );
             }
         }
@@ -430,10 +437,12 @@ pub(super) fn draw_table_controls(
                     t!("preview-table-insert-row"),
                     area,
                 );
-                push_control(
-                    &mut app.hits.markdown_links,
+                app.hits.push_control(
                     plus,
-                    format!("{TABLE}insert-row:{block_idx}:{at}"),
+                    ControlHandle::Table {
+                        block: block_idx,
+                        action: TableControl::InsertRow(at),
+                    },
                 );
             }
         }
@@ -460,10 +469,12 @@ pub(super) fn draw_table_controls(
                     false,
                     area,
                 );
-                push_control(
-                    &mut app.hits.markdown_links,
+                app.hits.push_control(
                     pill,
-                    format!("{TABLE}menu-col:{block_idx}:{col}"),
+                    ControlHandle::Table {
+                        block: block_idx,
+                        action: TableControl::Column(col),
+                    },
                 );
             }
         }
@@ -490,10 +501,12 @@ pub(super) fn draw_table_controls(
                     true,
                     area,
                 );
-                push_control(
-                    &mut app.hits.markdown_links,
+                app.hits.push_control(
                     pill,
-                    format!("{TABLE}menu-row:{block_idx}:{row}"),
+                    ControlHandle::Table {
+                        block: block_idx,
+                        action: TableControl::Row(row),
+                    },
                 );
             }
         }

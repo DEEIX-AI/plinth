@@ -6,18 +6,21 @@
 
 pub mod attribution;
 mod config;
+pub mod export_presets;
 pub mod files;
 mod font;
 mod json;
 mod state;
+pub mod sync;
 mod version;
 pub mod workspace;
 
 pub use attribution::AttributionDocument;
 pub use config::{
-    AutoSave, Backup, Config, FolderDrop, OptionAsMeta, RenderWhitespace, Saved, TextWidth,
-    ThemeChoice, config_path,
+    AutoSave, Backup, Config, FolderDrop, FrontMatterExport, OptionAsMeta, PdfPageSize,
+    RenderWhitespace, Saved, SyncConflictPolicy, TextWidth, ThemeChoice, config_path,
 };
+pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
 pub use json::Json;
 pub use state::{

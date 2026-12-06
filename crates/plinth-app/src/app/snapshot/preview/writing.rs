@@ -386,6 +386,7 @@ fn hovering_links_and_footnotes_shows_where_they_go() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .parsed
             .as_ref()
             .unwrap()
@@ -460,7 +461,7 @@ fn clicking_back_and_forth_does_not_drift() {
     let mut seen = Vec::new();
     for k in 0..8 {
         // 每次都点那一块现在所在的位置，和来回点击时一样。
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let block = if k % 2 == 0 { 1 } else { 5 };
         let h = laid.block_at(block).unwrap().height;
         let y = area.y - app.preview.markdown.scroll()
@@ -488,6 +489,7 @@ fn tall_diagrams_shrink_then_fold_until_expanded() {
     let height = |app: &App| {
         app.preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -542,7 +544,7 @@ fn an_image_loading_above_keeps_the_view_still() {
     set_height(&mut app, 1);
     settle(&mut app);
     let top_of = |app: &App, i: usize| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         laid.tops()[i] - app.preview.markdown.scroll()
     };
     app.preview
@@ -712,6 +714,7 @@ fn headings_remain_visible_and_navigable() {
     let left = app
         .preview
         .markdown
+        .session
         .layout
         .as_ref()
         .unwrap()
@@ -756,6 +759,7 @@ fn identical_tall_diagrams_expand_separately() {
     let height = |app: &App, i: usize| {
         app.preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -1041,7 +1045,7 @@ fn focus_keeps_a_reordered_footnote_at_normal_contrast() {
 
     let contrast = |app: &App, needle: &str| {
         let preview = &app.preview.markdown;
-        let laid = preview.layout.as_ref().unwrap();
+        let laid = preview.session.layout.as_ref().unwrap();
         let (top, _, x, baseline, size, span, _, _) = laid
             .spans(0..laid.block_count())
             .find(|&(.., text)| text.starts_with(needle))
@@ -1347,7 +1351,7 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
     // 4. 触发替换图片：仅改写 HTML <img> 的 src，完整保留 alt 与 width，支持一步撤销。
     let doc = app.editor.active().unwrap();
     let (id, rev) = (doc.id, doc.revision);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let second_now = app.hits.markdown_images[1];
     let (s_start, s_end, _) = laid
         .image_source_at(second_now.block, second_now.item)
@@ -1394,6 +1398,80 @@ fn markdown_image_hover_actions_and_lightbox_preview() {
         vec![ImageAction::Preview]
     );
     assert!(split_overlay.delete.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn lightbox_zoomed_shadow_does_not_bleed_into_sidebar() {
+    let dir = sample_folder("md-lightbox-sidebar-clip");
+    let wide_png = plinth_editor::paste::encode_png(1200, 300, &[220; 1200 * 300 * 4]).unwrap();
+    std::fs::write(dir.join("wide.png"), wide_png).unwrap();
+
+    let md_path = dir.join("WIDE.md");
+    std::fs::write(&md_path, "# 标题\n\n![宽图](wide.png)\n").unwrap();
+
+    let mut app = app_with(&md_path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let first = app.hits.markdown_images[0];
+    let center = (
+        first.rect.x + first.rect.w / 2.0,
+        first.rect.y + first.rect.h / 2.0,
+    );
+    let sidebar_right = app.layout.sidebar.right();
+    assert!(sidebar_right > 40.0, "应当打开左侧边栏: {sidebar_right}");
+    app.on_mouse_move(center.0, center.1);
+    paint(&mut app);
+
+    let before_sidebar: Vec<u32> = {
+        let img = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let w = img.width as usize;
+        let x_end = (sidebar_right * SCALE).floor() as usize;
+        let y0 = (app.layout.editor.y * SCALE).ceil() as usize;
+        let y1 = (app.layout.editor.bottom() * SCALE).floor() as usize;
+        (y0..y1)
+            .flat_map(|y| img.pixels[y * w..y * w + x_end].iter().copied())
+            .collect()
+    };
+
+    super::click(&mut app, center);
+    paint(&mut app);
+    app.zoom_diagram(2.5, None);
+    paint(&mut app);
+
+    let view = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("应当保持在图片灯箱");
+    let shown_rect = match &view.content {
+        crate::app::preview::markdown::ViewerContent::Image(img) => img.shown_rect,
+        crate::app::preview::markdown::ViewerContent::Mermaid { .. } => panic!("预期图片灯箱"),
+    };
+    assert!(
+        shown_rect.x < app.layout.editor.x - 20.0,
+        "放大后图片应向左越出编辑区边界以便验证阴影裁剪: shown_rect={shown_rect:?}, editor={:?}",
+        app.layout.editor
+    );
+
+    let after_sidebar: Vec<u32> = {
+        let img = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let w = img.width as usize;
+        let x_end = (sidebar_right * SCALE).floor() as usize;
+        let y0 = (app.layout.editor.y * SCALE).ceil() as usize;
+        let y1 = (app.layout.editor.bottom() * SCALE).floor() as usize;
+        (y0..y1)
+            .flat_map(|y| img.pixels[y * w..y * w + x_end].iter().copied())
+            .collect()
+    };
+    assert_eq!(
+        before_sidebar, after_sidebar,
+        "放大后的灯箱阴影不得穿透到左侧边栏像素区域"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

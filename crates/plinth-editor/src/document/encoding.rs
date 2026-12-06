@@ -443,6 +443,37 @@ pub fn decode_unknown(bytes: &[u8]) -> (String, Encoding) {
     (decoded.text.into_owned(), decoded.encoding)
 }
 
+/// 按正文编码读取缩略图或搜索读取的文件前缀，保留最后一个完整字符。
+pub fn decode_prefix(mut bytes: &[u8], truncated: bool) -> Cow<'_, str> {
+    if truncated {
+        let utf16 = if bytes.starts_with(&UTF16LE_BOM) {
+            Some(Encoding::Utf16Le)
+        } else if bytes.starts_with(&UTF16BE_BOM) {
+            Some(Encoding::Utf16Be)
+        } else {
+            utf16_unmarked(&bytes[..bytes.len() & !1])
+        };
+        if let Some(endian) = utf16 {
+            bytes = &bytes[..bytes.len() & !1];
+            if let [.., a, b] = bytes {
+                let unit = if endian == Encoding::Utf16Le {
+                    u16::from_le_bytes([*a, *b])
+                } else {
+                    u16::from_be_bytes([*a, *b])
+                };
+                if (0xd800..=0xdbff).contains(&unit) {
+                    bytes = &bytes[..bytes.len() - 2];
+                }
+            }
+        } else if let Err(error) = std::str::from_utf8(bytes)
+            && error.error_len().is_none()
+        {
+            bytes = &bytes[..error.valid_up_to()];
+        }
+    }
+    decode(bytes).text
+}
+
 /// 按已知的编码 `encoding` 把字节解码成文字，无法解码的字节换成 U+FFFD。
 pub fn decode_known(bytes: &[u8], encoding: Encoding) -> String {
     decode_as(bytes, encoding).0

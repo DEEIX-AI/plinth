@@ -61,6 +61,16 @@ impl BlankRows {
         &self.offsets
     }
 
+    pub(super) fn shift_after(&mut self, after: usize, delta: isize) {
+        if delta == 0 {
+            return;
+        }
+        let first = self.offsets.partition_point(|&offset| offset < after);
+        for at in &mut Arc::make_mut(&mut self.offsets)[first..] {
+            *at = at.saturating_add_signed(delta);
+        }
+    }
+
     /// 局部增量重解析后，把 `[b0, b1)` 范围内的空行表替换为 `local` 的空行表，并平移后续偏移。
     #[allow(clippy::too_many_arguments)]
     pub(super) fn splice_local(
@@ -317,6 +327,13 @@ impl SourceMap {
     /// 回收对照表多余的堆容量。
     pub(super) fn shrink_to_fit(&mut self) {
         self.0.shrink_to_fit();
+    }
+
+    pub(super) fn shift_source(&mut self, by: isize) {
+        for anchor in &mut self.0 {
+            anchor.source =
+                offset((anchor.source as usize).saturating_add_signed(by)).unwrap_or(u32::MAX);
+        }
     }
 
     /// 记录的各段原文位置都减去 `by`，改为相对于原文第 `by` 个字节。

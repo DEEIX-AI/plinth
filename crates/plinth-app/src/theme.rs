@@ -406,8 +406,12 @@ pub const SETTINGS_LINK_W: f32 = 120.0;
 pub const SETTINGS_LINK_H: f32 = 30.0;
 /// 控件的高度。
 pub const SETTINGS_CONTROL_H: f32 = 28.0;
-/// 点击后弹出菜单的选择控件的宽度；留出放下「自动（跟随主题）」和右侧箭头的空间。
-pub const SETTINGS_CHOICE_W: f32 = 172.0;
+/// 下拉菜单触发器文字左侧的内边距。
+pub const SETTINGS_POPUP_INSET: f32 = 10.0;
+/// 下拉菜单触发器为箭头和文字到箭头的间距预留的宽度。
+pub const SETTINGS_POPUP_ARROW_W: f32 = 16.0;
+/// 设置行右侧的文本输入框和链接控件的宽度。
+pub const SETTINGS_FIELD_W: f32 = 172.0;
 /// 设置行右侧紧凑数字输入框（「编辑器字体大小」）的宽度。
 pub const SETTINGS_NUMBER_W: f32 = 68.0;
 /// 设置行右侧按钮（「检查更新」）的宽度。
@@ -445,8 +449,6 @@ pub const KEYS_SEARCH_W: f32 = 240.0;
 pub const KEYS_RECORD: f32 = SETTINGS_CONTROL_H - 6.0;
 /// 「快捷键」页列表一行的高度（逻辑像素）。
 pub const KEYS_ROW: f32 = 34.0;
-/// 「快捷键」页「键位方案」下拉值的宽度（逻辑像素），放得下界面字号的「IntelliJ IDEA」和箭头。
-pub const KEYS_KEYMAP_W: f32 = 170.0;
 /// 「快捷键」页修改快捷键时录入框的最小宽度（逻辑像素），与设置页中字体输入框相同。
 pub const KEYS_FIELD_W: f32 = 160.0;
 /// 「快捷键」页修改快捷键时录入框和键帽的高度（逻辑像素）。

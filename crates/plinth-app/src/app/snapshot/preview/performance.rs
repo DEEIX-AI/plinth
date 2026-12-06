@@ -175,13 +175,13 @@ fn measure_markdown_memory() {
     settle(&mut app);
     report(&app, "只看预览", base);
     if std::env::var_os("PLINTH_MD_BREAKDOWN").is_some() {
-        let laid = app.preview.markdown.layout.take();
+        let laid = app.preview.markdown.session.layout.take();
         drop(laid);
         report(&app, "去掉排版结果", base);
         app.preview.markdown.memo = Default::default();
         report(&app, "去掉排版缓存", base);
-        heap_breakdown(app.preview.markdown.parsed.as_ref().unwrap());
-        app.preview.markdown.parsed = None;
+        heap_breakdown(app.preview.markdown.session.parsed.as_ref().unwrap());
+        app.preview.markdown.session.parsed = None;
         report(&app, "去掉解析结果", base);
         return;
     }
@@ -285,7 +285,7 @@ fn invariant_16_typography_preserves_caret_hit_and_selection_geometry() {
     settle(&mut app);
 
     let mut violations = Vec::new();
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let area = app.preview.markdown.area;
     let scroll = app.preview.markdown.scroll();
     let (left, _) = laid.column_bounds();
@@ -422,10 +422,11 @@ fn invariant_17_long_document_and_huge_block_scaling_stays_bounded() {
         let near_active = app
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .is_some_and(|l| l.near().is_some());
-        let shed_count = app.preview.markdown.layout.as_ref().map_or(0, |l| {
+        let shed_count = app.preview.markdown.session.layout.as_ref().map_or(0, |l| {
             l.iter_blocks().filter(|(_, _, b)| b.is_shed()).count()
         });
         std::fs::remove_dir_all(dir).unwrap();
@@ -614,7 +615,7 @@ fn invariant_18_showcase_document_format_coverage_and_stability() {
     }
     app.scroll_markdown_to(0.0);
     paint(&mut app);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(
         !laid.anchor_positions().is_empty(),
         "样稿排版应生成标题锚点表"

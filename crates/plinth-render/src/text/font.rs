@@ -158,6 +158,8 @@ pub(crate) struct Fonts {
     ascii_bold: [[Option<(u8, u16, bool)>; 128]; FontKind::COUNT],
     /// 平台后备字体的槽位范围。
     fallbacks: Range<u8>,
+    /// 从系统按字符补齐的后备槽位，排在配置与平台默认字体之后。
+    system_fallbacks: Vec<u8>,
     /// 彩色 emoji 字体所在的后备槽位；默认按 emoji 显示的字符先在这里找。
     emoji: u8,
     /// 等宽字体、界面字体、正文字体和终端字体的列表中写在主字体之后的字体所在的槽位范围，依次尝试。
@@ -303,6 +305,7 @@ impl Fonts {
             ascii: [[None; 128]; FontKind::COUNT],
             ascii_bold: [[None; 128]; FontKind::COUNT],
             fallbacks,
+            system_fallbacks: Vec::new(),
             emoji,
             emphasis_slots: listed[5].clone(),
             weighted: FastMap::default(),
@@ -561,8 +564,48 @@ impl Fonts {
             }
         }
 
+        if result.1 == 0
+            && !c.is_control()
+            && let Some(found) = self.system_fallback(c)
+        {
+            result = found;
+        }
+
         self.resolved.insert((kind, c), result);
         result
+    }
+
+    fn system_fallback(&mut self, c: char) -> Option<(u8, u16)> {
+        for &slot in &self.system_fallbacks {
+            if let Some(face) = self.face(slot) {
+                let id = face.font().charmap().map(c);
+                if id != 0 {
+                    return Some((slot, id));
+                }
+            }
+        }
+        let slot = u8::try_from(self.slots.len()).ok()?;
+        #[cfg(target_os = "macos")]
+        let candidates = super::font_path::fallback_for(c).into_iter();
+        #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+        let candidates = fontconfig_sorted(&format!("sans-serif:charset={:x}", c as u32))
+            .into_iter()
+            .take(8);
+        #[cfg(any(windows, target_arch = "wasm32"))]
+        let candidates = std::iter::empty::<FontFile>();
+        for file in candidates {
+            let Some(face) = Face::open_at(&file, self.shift) else {
+                continue;
+            };
+            let id = face.font().charmap().map(c);
+            if id != 0 {
+                self.slots.push(Slot::Ready(face, Some(file)));
+                self.bold_of.push(BoldSlot::Pending);
+                self.system_fallbacks.push(slot);
+                return Some((slot, id));
+            }
+        }
+        None
     }
 
     /// 返回粗体字符 `c` 对应的（槽位，字形 id，是否需要模拟加粗）。
@@ -1040,6 +1083,13 @@ impl Candidates {
                     system(&["msyh.ttc", "simsun.ttc"]),
                     system(&["seguisym.ttf"]),
                     system(&["seguiemj.ttf"]),
+                    system(&["tahoma.ttf"]),
+                    system(&["nirmala.ttf"]),
+                    system(&["leelawui.ttf"]),
+                    system(&["khmerui.ttf"]),
+                    system(&["mmrtext.ttf"]),
+                    system(&["ebrima.ttf"]),
+                    system(&["malgun.ttf"]),
                 ]
                 .into_iter()
                 .map(Choices::files)

@@ -20,6 +20,10 @@ pub(super) fn search_disk(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Option<(Vec<LineMatch>, bool)> {
+    // 仅在线的云盘占位文件跳过内容读取，防止全库搜索触发云盘客户端批量回源下载。
+    if plinth_backend::fs::symlink_metadata(path).is_ok_and(|meta| meta.cloud_placeholder) {
+        return None;
+    }
     // 经后端打开：远端主机上的文件由连接读取，小文件连同文件信息一次往返取回。
     let mut opened = plinth_backend::fs::open(path, 0).ok()?;
     let size = opened.metadata.len;

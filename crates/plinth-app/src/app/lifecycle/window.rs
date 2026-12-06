@@ -369,8 +369,17 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
+        let single_doc = self.writing_workspace()
+            && self.editor.documents.len() <= 1
+            && !self.editor.panes.is_split();
+        if !single_doc {
+            self.place_terminal_button();
+        }
         self.place_panes();
         self.place_editor_parts();
+        if single_doc {
+            self.place_single_doc_terminal_button();
+        }
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_property_picker();
@@ -400,6 +409,46 @@ impl App {
         self.place_browser_button();
         self.place_split();
         self.place_minimap();
+    }
+
+    /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
+    fn place_terminal_button(&mut self) {
+        let enabled = self.terminal_enabled();
+        let share = self.motion.module_fx.terminal.share(enabled);
+        let l = &mut self.layout;
+        l.terminal_button = Rect::default();
+        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 {
+            return;
+        }
+        let (tabs, w) = (l.tabs, BUTTON * share);
+        l.terminal_button = Rect::new(
+            tabs.right() - w,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            w,
+            BUTTON,
+        );
+        l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
+    }
+
+    /// 单文档写作模式下，把终端面板开关按钮放在顶栏右端「+」新建按钮左侧。
+    fn place_single_doc_terminal_button(&mut self) {
+        let enabled = self.terminal_enabled();
+        let share = self.motion.module_fx.terminal.share(enabled);
+        let l = &mut self.layout;
+        l.terminal_button = Rect::default();
+        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 + BUTTON_GAP + 8.0 {
+            return;
+        }
+        let tabs = l.tabs;
+        let new_tab_x = tabs.right() - BUTTON;
+        let slot = (BUTTON + BUTTON_GAP) * share;
+        let w = BUTTON * share;
+        l.terminal_button = Rect::new(
+            new_tab_x - slot,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            w,
+            BUTTON,
+        );
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏
@@ -853,12 +902,21 @@ impl App {
 
                 self.request_redraw();
             }
-            Next::Key { step } => {
+            Next::Key { step, list_item } => {
+                if list_item
+                    && step == 0
+                    && let Some(doc) = self.editor.active_mut()
+                    && let Some(rope) = doc.text().rope()
+                {
+                    let middle = rope.len_lines() / 2;
+                    let at = plinth_richtext::line_end(rope, middle);
+                    doc.selection = plinth_core::Selection::point(at);
+                }
                 let started = Instant::now();
                 if self.markdown_live() {
                     self.start_live_editing();
                 }
-                if step % 40 == 39 {
+                if !list_item && step % 40 == 39 {
                     self.run(Command::Newline);
                 } else {
                     self.run(Command::Insert("x".into()));

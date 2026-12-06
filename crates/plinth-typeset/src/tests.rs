@@ -13,6 +13,62 @@ fn lay(markdown: &str, width: f32) -> Vec<(Out, f32)> {
     lay_with_spacing(markdown, width, 0.0)
 }
 
+#[test]
+fn mixed_direction_spans_keep_logical_text_and_use_visual_coordinates() {
+    let text = "עברית 09:30 (AB-204) פתוח";
+    let out = lay(text, 500.0);
+    let spans: Vec<_> = out[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text {
+                x,
+                text,
+                span: Some(span),
+                ..
+            } => Some((*x, text, span)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        spans
+            .iter()
+            .map(|(_, text, _)| text.as_ref())
+            .collect::<String>(),
+        text
+    );
+    let (first_x, _, first) = spans[0];
+    let (latin_x, _, latin) = spans
+        .iter()
+        .find(|(_, text, _)| text.contains("AB-204"))
+        .unwrap();
+    assert!(first.rtl && !latin.rtl);
+    assert!(first.x_at(0) > first.x_at(first.advances.len()));
+    assert!(latin.x_at(0) < latin.x_at(latin.advances.len()));
+    assert!(*latin_x < first_x);
+}
+
+#[test]
+fn narrow_lines_keep_nonbreaking_spaces_and_combining_sequences_together() {
+    let out = lay("9 h 30 é!", 15.0);
+    let text: Vec<_> = out[0]
+        .0
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Text {
+                text,
+                span: Some(_),
+                ..
+            } => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert!(text.first().is_some_and(|text| text.starts_with("9 h 3")));
+    assert!(text.iter().any(|text| text.contains("é")));
+}
+
 fn lay_with_spacing(markdown: &str, width: f32, letter_spacing: f32) -> Vec<(Out, f32)> {
     lay_themed(
         markdown,
@@ -1086,7 +1142,7 @@ fn mixed_text_and_image_table_keeps_text_compact_and_scales_image() {
 
 #[test]
 fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
-    use plinth_preview::markdown::properties::{self, ADD, FIELDS, Header, SOURCE};
+    use plinth_preview::markdown::properties::{self, Header, control::PropertyControl};
 
     let md = "---\ntitle: Acme\ntoc:\n  levels: [2, 3]\n  numbered: false\npackage:\n  name: acme-md\n  license: MIT\n  exports:\n    targets: [browser, node]\nlinks:\n  - label: GitHub\n    url: https://example.com/gh\n---\n\nBody\n";
     let Header::Valid { fields, .. } = properties::header(md) else {
@@ -1117,7 +1173,7 @@ fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
         .collect();
     for expected in [
         "title", "Acme", "toc", "levels", "numbered", "package", "name", "acme-md", "license",
-        "MIT", "exports", "targets", "browser", "node", "links", "[1]", "GitHub",
+        "MIT", "exports", "targets", "browser", "node", "links", "label", "url", "1", "GitHub",
     ] {
         assert!(
             rendered_texts.iter().any(|t| t.contains(expected)),
@@ -1131,11 +1187,17 @@ fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
         "nested YAML must render cleanly without unsupported fallback: {rendered_texts:?}"
     );
     let source_link = out.items.iter().find_map(|item| match item {
-        Item::Link { rect, url, .. } if url.as_ref() == SOURCE => Some(*rect),
+        Item::Control {
+            rect,
+            handle: PropertyControl::Source,
+        } => Some(*rect),
         _ => None,
     });
     let add_link = out.items.iter().find_map(|item| match item {
-        Item::Link { rect, url, .. } if url.as_ref() == ADD => Some(*rect),
+        Item::Control {
+            rect,
+            handle: PropertyControl::Add,
+        } => Some(*rect),
         _ => None,
     });
     let (source_rect, add_rect) = (
@@ -1149,6 +1211,9 @@ fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
 
     assert!(src_out.items.iter().any(|item| matches!(
         item,
-        Item::Link { url, .. } if url.as_ref() == FIELDS
+        Item::Control {
+            handle: PropertyControl::Fields,
+            ..
+        }
     )));
 }

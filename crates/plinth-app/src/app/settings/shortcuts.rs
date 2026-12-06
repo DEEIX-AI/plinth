@@ -25,9 +25,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回「快捷键」页顶部和列表中窗口坐标 (`x`, `y`) 处的部件；`body` 是设置标题下方的区域。
-    pub(super) fn keys_part_at(&self, body: Rect, x: f32, y: f32) -> Option<SettingsPart> {
-        let header = KeysLayout::header(body);
+    /// 返回「快捷键」页顶部和列表中窗口坐标 (`x`, `y`) 处的部件。
+    pub(super) fn keys_part_at(
+        &self,
+        layout: &SettingsLayout,
+        x: f32,
+        y: f32,
+    ) -> Option<SettingsPart> {
+        let header = layout.keys_header;
         if header.record.contains(x, y) {
             return Some(SettingsPart::Record);
         }
@@ -37,7 +42,7 @@ impl App {
         if header.value.contains(x, y) {
             return Some(SettingsPart::Keymap);
         }
-        let keys = self.keys_layout();
+        let keys = self.keys_layout_for(layout);
         if !keys.list.contains(x, y) {
             return None;
         }
@@ -90,7 +95,7 @@ impl App {
     /// 在「键位方案」的值下方弹出菜单：各方案和恢复全部默认。
     pub(in crate::app) fn open_keymap_menu(&mut self) {
         self.cancel_key_edit();
-        let header = KeysLayout::header(self.settings_layout().body);
+        let header = self.settings_layout().keys_header;
         let at = menu_below(header.value);
         self.open_context_menu(MenuTarget::Keymap, at);
     }
@@ -155,11 +160,15 @@ impl App {
     /// 滚动「快捷键」页的列表，使命令 `action` 展开后的一行整个可见。
     fn reveal_key_row(&mut self, action: Action) {
         let open = Some(action);
-        let keys = self.keys_layout_with(KeyRows {
-            open,
-            closing: None,
-            t: 1.0,
-        });
+        let layout = self.settings_layout();
+        let keys = self.keys_layout_with(
+            &layout,
+            KeyRows {
+                open,
+                closing: None,
+                t: 1.0,
+            },
+        );
         let Some((row, _)) = keys.rows().find(|(_, row)| row.action == action) else {
             return;
         };

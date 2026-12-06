@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::layout::{MENU_PICKER_BAR, MENU_PICKER_PAD, PickerParts};
+use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
 use plinth_render::Rect;
 
 pub(crate) const CHOICE_ROW: f32 = 29.0;
@@ -45,7 +46,7 @@ pub(crate) struct PropertyPopup {
     pub(super) edit: PropertyEdit,
     pub(crate) anchor: Rect,
     pub(crate) input: PropertyInput,
-    pub(super) target: String,
+    pub(super) target: PropertyControl,
     pub(crate) name: String,
     pub(crate) original: String,
     pub(crate) options: Vec<String>,
@@ -82,18 +83,13 @@ impl PropertyPopup {
             + CALENDAR_FOOTER
     }
 
-    pub(crate) fn row(&self) -> Option<&str> {
-        let target = self.target.strip_prefix(properties::PROPERTY)?;
-        match self.input {
-            PropertyInput::Value => Some(target),
-            PropertyInput::Name => target.strip_prefix("name:"),
-            PropertyInput::ListItem => target.strip_prefix("list:"),
-            PropertyInput::Source
-            | PropertyInput::NestedValue
-            | PropertyInput::NestedKey
-            | PropertyInput::NestedAddItem
-            | PropertyInput::NestedAddKey
-            | PropertyInput::NestedAddTop(_) => None,
+    pub(crate) fn row(&self) -> Option<usize> {
+        match self.target {
+            PropertyControl::Row(
+                index,
+                RowAction::Value | RowAction::Name | RowAction::AddItem,
+            ) => Some(index),
+            _ => None,
         }
     }
 
@@ -144,7 +140,7 @@ impl App {
             },
             anchor,
             input: PropertyInput::Source,
-            target: properties::RAW.into(),
+            target: PropertyControl::Raw,
             name: String::new(),
             original,
             options: Vec::new(),
@@ -229,13 +225,13 @@ impl App {
             .or_else(|| properties::datetime_parts(&field.input).map(|(d, _)| d))
             .unwrap_or_else(today);
         let (target, original) = match input {
-            PropertyInput::Value => (format!("{}{index}", properties::PROPERTY), field.input),
+            PropertyInput::Value => (PropertyControl::Row(index, RowAction::Value), field.input),
             PropertyInput::Name => (
-                format!("{}name:{index}", properties::PROPERTY),
+                PropertyControl::Row(index, RowAction::Name),
                 field.name.clone(),
             ),
             PropertyInput::ListItem => (
-                format!("{}list:{index}", properties::PROPERTY),
+                PropertyControl::Row(index, RowAction::AddItem),
                 String::new(),
             ),
             PropertyInput::Source
@@ -298,29 +294,23 @@ impl App {
     }
 
     pub(crate) fn follow_property_picker(&mut self) {
+        let Some(popup) = &self.overlays.picker.property else {
+            return;
+        };
+        let mut anchor = self
+            .property_control_rect(&popup.target)
+            .unwrap_or_default();
+        if let PropertyControl::Row(index, RowAction::AddItem) = popup.target
+            && anchor.w > 0.0
+            && let Some(cell) =
+                self.property_control_rect(&PropertyControl::Row(index, RowAction::Value))
+        {
+            anchor.w = (cell.right() - anchor.x).max(0.0);
+        }
         let Some(popup) = &mut self.overlays.picker.property else {
             return;
         };
-        popup.anchor = self
-            .hits
-            .markdown_links
-            .iter()
-            .find(|(_, url)| url == &popup.target)
-            .map_or_else(Rect::default, |(rect, _)| *rect);
-        if popup.input == PropertyInput::ListItem
-            && popup.anchor.w > 0.0
-            && let Some(index) = popup
-                .target
-                .strip_prefix(properties::PROPERTY)
-                .and_then(|target| target.strip_prefix("list:"))
-            && let Some((cell, _)) = self
-                .hits
-                .markdown_links
-                .iter()
-                .find(|(_, url)| url.strip_prefix(properties::PROPERTY) == Some(index))
-        {
-            popup.anchor.w = (cell.right() - popup.anchor.x).max(0.0);
-        }
+        popup.anchor = anchor;
         if popup.calendar() {
             popup.anchor.w = popup.anchor.w.min(self.fonts.ui * 8.4);
         }

@@ -595,8 +595,10 @@ fn diff<T: PartialEq>(a: &[T], b: &[T]) -> Option<Vec<Hunk>> {
     Some(hunks)
 }
 
+mod merge3;
 mod staging;
 
+pub use merge3::{Merge3Result, merge3};
 pub use staging::{StageLine, stage, staged_picks, unstage};
 
 #[cfg(test)]

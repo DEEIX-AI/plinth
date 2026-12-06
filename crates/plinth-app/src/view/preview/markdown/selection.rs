@@ -78,8 +78,8 @@ pub(super) fn draw(
         let a = span.chars_before(text, from.saturating_sub(range.start));
         let b = span.chars_before(text, to.saturating_sub(range.start));
         if a < b {
-            let left = body.x + x + span.advances[..a].iter().sum::<f32>();
-            let right = left + span.advances[a..b].iter().sum::<f32>();
+            let (left, right) = span.visual_range(a, b);
+            let (left, right) = (body.x + x + left, body.x + x + right);
             row.selected = Some(
                 row.selected
                     .map_or((left, right), |(l, r)| (l.min(left), r.max(right))),

@@ -193,7 +193,7 @@ fn an_outline_jump_during_reparse_stays_put_for_the_next_drag() {
     let start = text.find("中英文 mixed 900").unwrap();
     let end = start + text[start..].find("条目").unwrap() + "条".len();
     let md = &app.preview.markdown;
-    let laid = md.layout.as_ref().unwrap();
+    let laid = md.session.layout.as_ref().unwrap();
     let point = |byte| {
         let (x, y, h) = laid.caret_point(byte).unwrap();
         (

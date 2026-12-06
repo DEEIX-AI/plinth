@@ -1,0 +1,298 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::config::SyncConflictPolicy;
+
+use super::credentials::{CredentialStore, SyncCredentials};
+use super::e2ee::{
+    chacha20_poly1305_open, chacha20_poly1305_seal, decrypt_blob, derive_master_key, encrypt_blob,
+    hex_encode, hmac_sha256, pbkdf2_hmac_sha256_vec, sha256_hex, sigv4_headers,
+};
+use super::engine::{LocalDirStore, sync_workspace};
+use super::profiles::{FolderSyncProfile, SyncChannelKind, SyncProfiles};
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn temp_dir(name: &str) -> PathBuf {
+    let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "plinth-sync-test-{name}-{}-{seq}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn sha256_hmac_pbkdf2_and_chacha20_poly1305_match_official_test_vectors() {
+    // NIST SHA-256("abc")
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    // RFC 4231 Test Case 2
+    assert_eq!(
+        hex_encode(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")),
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+    );
+
+    // RFC 6070-style / PBKDF2-HMAC-SHA256 vector ("password", "salt", c=2, dkLen=32)
+    assert_eq!(
+        hex_encode(&pbkdf2_hmac_sha256_vec(b"password", b"salt", 2, 32)),
+        "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+    );
+
+    // RFC 8439 Section 2.8.2 AEAD test vector
+    let key: [u8; 32] = [
+        0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e,
+        0x8f, 0x90, 0x91, 0x92, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d,
+        0x9e, 0x9f,
+    ];
+    let nonce: [u8; 12] = [
+        0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47,
+    ];
+    let aad: [u8; 12] = [
+        0x50, 0x51, 0x52, 0x53, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
+    ];
+    let pt = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+    let (ct, tag) = chacha20_poly1305_seal(&key, &nonce, &aad, pt);
+    assert_eq!(hex_encode(&tag), "1ae10b594f09e26a7e902ecbd0600691");
+    assert_eq!(
+        chacha20_poly1305_open(&key, &nonce, &aad, &ct, &tag).unwrap(),
+        pt
+    );
+
+    // 篡改任意密文或标签均应拒绝解密。
+    let mut tampered = encrypt_blob(&key, b"Secret Markdown");
+    let last = tampered.len() - 1;
+    tampered[last] ^= 0xff;
+    assert!(decrypt_blob(&key, &tampered).is_err());
+
+    // SigV4 签名头结构检查。
+    let headers = sigv4_headers(
+        "PUT",
+        "/bucket/objects/abc.enc",
+        "",
+        "s3.example.com",
+        "auto",
+        "s3",
+        "AKIAEXAMPLE",
+        "SECRETKEY",
+        b"cipher",
+        "20261206T100000Z",
+    );
+    assert!(
+        headers
+            .iter()
+            .any(|(k, v)| k == "Authorization" && v.contains("Signature="))
+    );
+}
+
+#[test]
+fn two_device_e2ee_sync_keeps_remote_opaque_merges_cleanly_and_protects_conflicts() {
+    let dir = temp_dir("two-device");
+    let dev_a = dir.join("device-a");
+    let dev_b = dir.join("device-b");
+    let state_a = dir.join("state-a");
+    let state_b = dir.join("state-b");
+    let remote_dir = dir.join("remote");
+
+    std::fs::create_dir_all(dev_a.join(".plinth/cache")).unwrap();
+    std::fs::create_dir_all(&dev_b).unwrap();
+    std::fs::write(dev_a.join("TopSecretNote.md"), "Line 1\nLine 2\nLine 3\n").unwrap();
+    std::fs::write(dev_a.join(".plinth/cache/index.bin"), b"CACHE_NOISE").unwrap();
+    std::fs::write(dev_a.join(".DS_Store"), b"finder-junk").unwrap();
+
+    let key = derive_master_key("correct horse battery staple", b"plinth-vault");
+    let store = LocalDirStore::new(remote_dir.clone());
+
+    // 设备 A 首次上传。
+    let s1 = sync_workspace(
+        &dev_a,
+        &state_a,
+        &store,
+        Some(&key),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(s1.uploaded, 1);
+
+    // 验证远端目录看不到任何明文内容和明文文件名，且未上传 .plinth/cache 与 .DS_Store。
+    let mut remote_bytes_dump = Vec::new();
+    fn visit(d: &std::path::Path, acc: &mut Vec<u8>) {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            acc.extend_from_slice(p.to_string_lossy().as_bytes());
+            if p.is_dir() {
+                visit(&p, acc);
+            } else {
+                acc.extend_from_slice(&std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    visit(&remote_dir, &mut remote_bytes_dump);
+    let dump_str = String::from_utf8_lossy(&remote_bytes_dump);
+    assert!(!dump_str.contains("TopSecretNote"));
+    assert!(!dump_str.contains("Line 1"));
+    assert!(!dump_str.contains("CACHE_NOISE"));
+    assert!(!dump_str.contains("finder-junk"));
+
+    // 设备 B 同步拉取解密。
+    let s2 = sync_workspace(
+        &dev_b,
+        &state_b,
+        &store,
+        Some(&key),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(s2.downloaded, 1);
+    assert_eq!(
+        std::fs::read_to_string(dev_b.join("TopSecretNote.md")).unwrap(),
+        "Line 1\nLine 2\nLine 3\n"
+    );
+
+    // 双端同时修改不同段落 -> 先同步 A，再同步 B 自动三方合并。
+    std::fs::write(
+        dev_a.join("TopSecretNote.md"),
+        "Line 1 (from A)\nLine 2\nLine 3\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dev_b.join("TopSecretNote.md"),
+        "Line 1\nLine 2\nLine 3 (from B)\n",
+    )
+    .unwrap();
+    sync_workspace(
+        &dev_a,
+        &state_a,
+        &store,
+        Some(&key),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    let s_merge = sync_workspace(
+        &dev_b,
+        &state_b,
+        &store,
+        Some(&key),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(s_merge.merged, 1);
+    assert_eq!(s_merge.conflicts, 0);
+    assert_eq!(
+        std::fs::read_to_string(dev_b.join("TopSecretNote.md")).unwrap(),
+        "Line 1 (from A)\nLine 2\nLine 3 (from B)\n"
+    );
+
+    // 同步回 A，两边内容完全一致。
+    let s_back = sync_workspace(
+        &dev_a,
+        &state_a,
+        &store,
+        Some(&key),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(s_back.downloaded, 1);
+    assert_eq!(
+        std::fs::read_to_string(dev_a.join("TopSecretNote.md")).unwrap(),
+        "Line 1 (from A)\nLine 2\nLine 3 (from B)\n"
+    );
+
+    // 交叉冲突同一行 -> 生成 .sync-conflict-* 副本，绝不丢失任何一边。
+    std::fs::write(
+        dev_a.join("TopSecretNote.md"),
+        "A conflict\nLine 2\nLine 3 (from B)\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dev_b.join("TopSecretNote.md"),
+        "B conflict\nLine 2\nLine 3 (from B)\n",
+    )
+    .unwrap();
+    sync_workspace(
+        &dev_a,
+        &state_a,
+        &store,
+        Some(&key),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    let s_conflict = sync_workspace(
+        &dev_b,
+        &state_b,
+        &store,
+        Some(&key),
+        SyncConflictPolicy::AutoMerge,
+    )
+    .unwrap();
+    assert_eq!(s_conflict.conflicts, 1);
+    let has_conflict_copy = std::fs::read_dir(&dev_b)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .any(|e| e.file_name().to_string_lossy().contains(".sync-conflict-"));
+    assert!(has_conflict_copy);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn credentials_redacted_debug_permissions_and_profiles_round_trip() {
+    let dir = temp_dir("creds");
+    let cred_path = dir.join("credentials.json");
+    let prof_path = dir.join("sync-profiles.json");
+    let folder = dir.join("vault");
+    std::fs::create_dir_all(&folder).unwrap();
+
+    let mut store = CredentialStore::default();
+    let cred = SyncCredentials {
+        token: Some("ghp_super_secret".to_owned()),
+        username: Some("alice".to_owned()),
+        password: Some("pw123".to_owned()),
+        access_key: Some("AKIA123".to_owned()),
+        secret_key: Some("SECRET456".to_owned()),
+        e2ee_passphrase: Some("master-pass".to_owned()),
+    };
+    let dbg = format!("{cred:?}");
+    assert!(!dbg.contains("ghp_super_secret"));
+    assert!(!dbg.contains("SECRET456"));
+    assert!(!dbg.contains("master-pass"));
+    assert!(dbg.contains("[REDACTED]"));
+
+    store.set(&folder, cred.clone());
+    store.save_to(&cred_path).unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&cred_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let loaded_creds = CredentialStore::load_from(&cred_path);
+    assert_eq!(loaded_creds.get(&folder), Some(&cred));
+
+    let mut profiles = SyncProfiles::default();
+    profiles.upsert(FolderSyncProfile {
+        folder: folder.clone(),
+        channel: SyncChannelKind::S3,
+        enabled: true,
+        remote_url: "https://r2.example.com".to_owned(),
+        bucket_or_repo: "notes".to_owned(),
+        prefix_or_branch: "vault/".to_owned(),
+        region: "auto".to_owned(),
+        e2ee_enabled: true,
+        last_synced_unix: Some(1_700_000_000),
+    });
+    profiles.save_to(&prof_path).unwrap();
+    let parsed = SyncProfiles::parse(&std::fs::read_to_string(&prof_path).unwrap());
+    assert_eq!(
+        parsed.for_folder(&folder).unwrap().channel,
+        SyncChannelKind::S3
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

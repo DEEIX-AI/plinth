@@ -4,6 +4,16 @@
 use super::*;
 
 #[test]
+fn a_bounded_prefix_ends_at_the_last_complete_character() {
+    assert_eq!(decode_prefix(&"café".as_bytes()[..4], true), "caf");
+    for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {
+        let bytes = encode("日本語😀", encoding).unwrap();
+        assert_eq!(decode_prefix(&bytes[..bytes.len() - 1], true), "日本語");
+        assert_eq!(decode_prefix(&bytes, false), "日本語😀");
+    }
+}
+
+#[test]
 fn utf8_and_boms_are_recognized() {
     assert_eq!(decode(b"abc").encoding, Encoding::Utf8);
     assert!(matches!(decode(b"abc").text, Cow::Borrowed(_)));

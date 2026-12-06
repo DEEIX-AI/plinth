@@ -1,4 +1,5 @@
 use super::*;
+use plinth_richtext::ByteOffset;
 
 // ---------------------------------------------------------------------------
 // M-1: 块级结构编辑矩阵（Enter / Shift+Enter / List Shift / Backspace / Delete / Key Routing / WritingCommand）
@@ -692,20 +693,29 @@ fn m2_operation_range_and_repair_emphasis_keep_syntax_balanced() {
 
 #[test]
 fn m3_change_map_assoc_before_after_and_sequence_composition() {
-    let map = ChangeMap::single(5, 3, 6); // 5..8 替换为 6 字节（净增 +3）
-    assert_eq!(map.map_pos(2, Assoc::Before), 2);
-    assert_eq!(map.map_pos(2, Assoc::After), 2);
-    assert_eq!(map.map_pos(5, Assoc::Before), 5);
-    assert_eq!(map.map_pos(6, Assoc::Before), 5);
-    assert_eq!(map.map_pos(6, Assoc::After), 11);
-    assert_eq!(map.map_pos(10, Assoc::Before), 13);
+    let map = ChangeMap::single(ByteOffset(5), 3, 6); // 5..8 替换为 6 字节（净增 +3）
+    assert_eq!(map.map_pos(ByteOffset(2), Assoc::Before), ByteOffset(2));
+    assert_eq!(map.map_pos(ByteOffset(2), Assoc::After), ByteOffset(2));
+    assert_eq!(map.map_pos(ByteOffset(5), Assoc::Before), ByteOffset(5));
+    assert_eq!(map.map_pos(ByteOffset(6), Assoc::Before), ByteOffset(5));
+    assert_eq!(map.map_pos(ByteOffset(6), Assoc::After), ByteOffset(11));
+    assert_eq!(map.map_pos(ByteOffset(10), Assoc::Before), ByteOffset(13));
 
-    assert_eq!(map.map_range(1..4), 1..4);
-    assert_eq!(map.map_range(9..12), 12..15);
-    assert_eq!(map.map_range(4..10), 4..13);
+    assert_eq!(
+        map.map_range(ByteOffset(1)..ByteOffset(4)),
+        ByteOffset(1)..ByteOffset(4)
+    );
+    assert_eq!(
+        map.map_range(ByteOffset(9)..ByteOffset(12)),
+        ByteOffset(12)..ByteOffset(15)
+    );
+    assert_eq!(
+        map.map_range(ByteOffset(4)..ByteOffset(10)),
+        ByteOffset(4)..ByteOffset(13)
+    );
 
     // 顺序多步 Change 序列组合
-    let seq = ChangeMap::from_char_changes(&[
+    let seq = plinth_richtext::CharChangeMap::from_char_changes(&[
         Change {
             start: 2,
             removed: String::new(),
@@ -717,9 +727,18 @@ fn m3_change_map_assoc_before_after_and_sequence_composition() {
             inserted: String::new(),
         },
     ]);
-    assert_eq!(seq.map_pos(0, Assoc::After), 0);
-    assert_eq!(seq.map_pos(2, Assoc::After), 5);
-    assert_eq!(seq.map_pos(10, Assoc::After), 11);
+    assert_eq!(
+        seq.map_pos(plinth_richtext::CharOffset(0), Assoc::After),
+        plinth_richtext::CharOffset(0)
+    );
+    assert_eq!(
+        seq.map_pos(plinth_richtext::CharOffset(2), Assoc::After),
+        plinth_richtext::CharOffset(5)
+    );
+    assert_eq!(
+        seq.map_pos(plinth_richtext::CharOffset(10), Assoc::After),
+        plinth_richtext::CharOffset(11)
+    );
 }
 
 #[test]
@@ -746,13 +765,13 @@ fn m3_decoration_set_layers_widgets_and_edit_tracking() {
     set.upsert(Decoration::mark(
         DecorationId(1),
         DecorationLayer::Search,
-        2..6,
+        plinth_richtext::ByteOffset::range(2..6),
         MarkStyle::Background(Color::hex(0xffff00)),
     ));
     set.upsert(Decoration::inline_widget(
         DecorationId(2),
         DecorationLayer::AiPreview,
-        10,
+        plinth_richtext::ByteOffset(10),
         "补全预览",
         WidgetStyle {
             color: Color::hex(0x787878),
@@ -764,7 +783,7 @@ fn m3_decoration_set_layers_widgets_and_edit_tracking() {
         Decoration::block_widget(
             DecorationId(3),
             DecorationLayer::Annotation,
-            20,
+            plinth_richtext::ByteOffset(20),
             "note-1",
             40.0,
             true,
@@ -778,10 +797,19 @@ fn m3_decoration_set_layers_widgets_and_edit_tracking() {
     assert_ne!(fp1, 0);
 
     // 在起点 0 插入 4 字节，所有区间/挂件整体右移 4
-    set.map(&ChangeMap::single(0, 0, 4));
-    assert_eq!(set.get(DecorationId(1)).unwrap().range, 6..10);
-    assert_eq!(set.get(DecorationId(2)).unwrap().range, 14..14);
-    assert_eq!(set.get(DecorationId(3)).unwrap().range, 24..24);
+    set.map(&ChangeMap::single(ByteOffset(0), 0, 4));
+    assert_eq!(
+        set.get(DecorationId(1)).unwrap().range,
+        plinth_richtext::ByteOffset::range(6..10)
+    );
+    assert_eq!(
+        set.get(DecorationId(2)).unwrap().range,
+        plinth_richtext::ByteOffset::range(14..14)
+    );
+    assert_eq!(
+        set.get(DecorationId(3)).unwrap().range,
+        plinth_richtext::ByteOffset::range(24..24)
+    );
     assert_ne!(set.block_widget_fingerprint(), fp1);
 
     set.clear_layer(DecorationLayer::Annotation);

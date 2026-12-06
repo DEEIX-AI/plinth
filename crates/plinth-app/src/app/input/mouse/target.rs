@@ -116,6 +116,9 @@ impl App {
         if self.browser_page().is_some() {
             client.push(l.browser);
         }
+        if self.terminal_enabled() {
+            client.push(l.terminal_button);
+        }
         client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
         client
     }
@@ -249,6 +252,7 @@ impl App {
             Target::TabList => Hover::TabList,
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
+            Target::TerminalButton => Hover::TerminalButton,
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -430,6 +434,10 @@ impl App {
         // 切换到非网页文件后，按钮收起的动画过程中不响应点击。
         if l.browser.contains(x, y) && self.browser_page().is_some() {
             return Target::Browser;
+        }
+        // 关闭终端模块后，按钮收起的动画过程中不响应点击。
+        if l.terminal_button.contains(x, y) && self.terminal_enabled() {
+            return Target::TerminalButton;
         }
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
@@ -854,7 +862,10 @@ impl App {
                     | SettingsPart::Result(_)
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
-                    | SettingsPart::ThemeMixReset,
+                    | SettingsPart::ThemeMixReset
+                    | SettingsPart::SyncFolderOpen(_)
+                    | SettingsPart::SyncFolderPin(_)
+                    | SettingsPart::SyncFolderRemove(_),
                 ) => CursorIcon::Pointer,
                 _ => CursorIcon::Default,
             };
@@ -1161,6 +1172,8 @@ pub(super) enum Target {
     Preview(plinth_editor::PreviewMode),
     /// 标签栏右端「在浏览器中打开」。
     Browser,
+    /// 顶栏右端的终端面板开关按钮。
+    TerminalButton,
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。

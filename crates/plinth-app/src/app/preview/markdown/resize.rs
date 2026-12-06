@@ -299,7 +299,7 @@ impl App {
         self.preview.markdown.image_hover = None;
         self.preview.markdown.selection = None;
         self.preview.markdown.blocks.clear_selection();
-        self.preview.markdown.live.clear_navigation();
+        self.preview.markdown.session.live.clear_navigation();
         if let Some(doc) = self.editor.active_mut() {
             doc.goal_cell = None;
             doc.record_cursors();
@@ -308,6 +308,7 @@ impl App {
         }
         self.preview
             .markdown
+            .session
             .live
             .record_click(doc_id, byte_pos, false, char_pos, doc_rev);
         self.start_live_editing();
@@ -467,7 +468,7 @@ impl App {
     /// 开始拖动 `image` 的把手。
     pub(crate) fn start_image_resize(&mut self, image: ImageAt, x: f32) {
         let width = image.rect.w;
-        let centered = (self.preview.markdown.layout.as_ref()).is_some_and(|l| {
+        let centered = (self.preview.markdown.session.layout.as_ref()).is_some_and(|l| {
             let (left, right) = l.column_bounds();
             let column = (left + right) / 2.0;
             (image.rect.x + image.rect.w / 2.0 - column).abs() < 1.0 && width < l.key.width
@@ -487,6 +488,7 @@ impl App {
         let column = self
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .map_or(f32::INFINITY, |l| l.key.width);
@@ -558,7 +560,12 @@ impl App {
             _ => a,
         };
         let old = doc.selection;
-        let editing = self.preview.markdown.live.caret_shown_for(Some(doc.id));
+        let editing = self
+            .preview
+            .markdown
+            .session
+            .live
+            .caret_shown_for(Some(doc.id));
         doc.collapse_selections();
         doc.selection = plinth_core::Selection::new(a, b);
         self.preview.markdown.slide = true;
@@ -577,6 +584,7 @@ impl App {
             .map(|(source, doc)| (doc.id, source, doc.revision));
         self.preview
             .markdown
+            .session
             .live
             .sync_after_programmatic_edit(editing, false, current);
         true
@@ -588,9 +596,10 @@ impl App {
         let md = &self.preview.markdown;
         let revision = self.editor.active()?.revision;
         let laid = md
+            .session
             .layout
             .as_ref()
-            .filter(|l| md.parsed.is_some() && l.source == md.parse_serial)?;
+            .filter(|l| md.session.parsed.is_some() && l.source == md.parse_serial)?;
         if md.checked != Some(revision) {
             return None;
         }

@@ -60,8 +60,13 @@ fn list_item_with_nested_child_adapts_marker_and_renumbers_ordered() {
     let next = apply(doc, range, &rep);
     assert_eq!(
         next,
-        "- second\n\n1. first\n  - nested\n2. alpha\n3. beta\n"
+        "- second\n\n1. first\n   - nested\n2. alpha\n3. beta\n"
     );
+    let reparsed = markdown::parse(&next);
+    let nested = scan_units(&next, &reparsed)
+        .into_iter()
+        .find(|unit| next[unit.range.clone()].contains("- nested") && unit.list_depth == 1);
+    assert!(nested.is_some(), "目标有序项必须包含原子项");
 }
 
 #[test]
@@ -91,7 +96,7 @@ fn task_preserves_check_across_list_markers_and_child_promotes_to_top() {
             crlf_doc,
             &[crlf_units[0].range.clone(), crlf_units[1].range.clone()]
         ),
-        "First\n\nSecond"
+        "First\r\n\r\nSecond"
     );
     let (dr, drep, _) = plan_delete_units(
         crlf_doc,
@@ -101,4 +106,35 @@ fn task_preserves_check_across_list_markers_and_child_promotes_to_top() {
     )
     .unwrap();
     assert_eq!(apply(crlf_doc, dr, &drep), "Third\r\n");
+}
+
+#[test]
+fn triple_newline_collapse_keeps_move_offsets_exact_and_guards_heading_syntax() {
+    let doc = "# First\n\nMiddle\n\n\nTarget line\n";
+    let parsed = markdown::parse(doc);
+    let units = scan_units(doc, &parsed);
+    assert_eq!(units.len(), 3);
+
+    // Move `Middle` below `Target line`: collapsing `\n\n\n` must NOT shift `adjust_offset`.
+    let target = DropTarget {
+        insert_at: units[2].range.end,
+        list_context: None,
+    };
+    let (range, rep, _) =
+        plan_move_units(doc, &parsed, &[units[1].range.clone()], &target, false).unwrap();
+    let moved = apply(doc, range, &rep);
+    assert_eq!(moved, "# First\n\nTarget line\n\nMiddle\n");
+
+    // Defensive guard: TopBlock heading passed with `list_context: Some(...)` stays heading.
+    let doc2 = "## Title\n\n- bullet\n";
+    let parsed2 = markdown::parse(doc2);
+    let units2 = scan_units(doc2, &parsed2);
+    let target2 = DropTarget {
+        insert_at: units2[1].range.end,
+        list_context: Some((0, ListMarker::Bullet('-'))),
+    };
+    let (r2, rep2, _) =
+        plan_move_units(doc2, &parsed2, &[units2[0].range.clone()], &target2, false).unwrap();
+    let moved2 = apply(doc2, r2, &rep2);
+    assert!(!moved2.contains("- ## Title"), "{moved2:?}");
 }

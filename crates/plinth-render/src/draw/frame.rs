@@ -3,7 +3,9 @@
 //! [`Frame`] 持有本帧的画布与各个缓存，把逻辑像素坐标换算成物理像素后交给 [`Canvas`] 绘制。
 
 use super::*;
+use crate::text::complex::{Cluster, needs_bidi, needs_shaping};
 use plinth_emoji as sequence;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// 一帧的绘制上下文：画布、字形缓存、覆盖率表和裁剪区域。
 ///
@@ -547,6 +549,13 @@ impl Frame<'_> {
         clip: Rect,
     ) -> f32 {
         let mut pen = x;
+        if text.chars().any(|c| needs_shaping(c) || needs_bidi(c)) {
+            for cluster in self.glyphs.visual_clusters(kind, faux, size, text) {
+                self.paint_cluster(kind, faux, size, (pen, baseline), &cluster, color, clip);
+                pen += cluster.width;
+            }
+            return pen;
+        }
 
         for unit in sequence::units(text) {
             // 超出裁剪框右边的部分只累加宽度，不光栅化。
@@ -588,6 +597,19 @@ impl Frame<'_> {
         color: Color,
         clip: Rect,
     ) -> f32 {
+        if text.chars().any(needs_shaping) {
+            return self.directional_text(
+                kind,
+                faux,
+                size,
+                (x, baseline),
+                text,
+                advances,
+                false,
+                color,
+                clip,
+            );
+        }
         let mut pen = x;
         let mut char_idx = 0usize;
 
@@ -634,6 +656,99 @@ impl Frame<'_> {
         }
 
         pen
+    }
+
+    /// 按源字符顺序返回整形后的前进宽度，用于折行和选区。
+    pub fn shaped_advances(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        text: &str,
+        rtl: bool,
+    ) -> Vec<f32> {
+        let mut starts = Vec::new();
+        let mut count = 0;
+        for grapheme in text.graphemes(true) {
+            starts.push(count);
+            count += grapheme.chars().count();
+        }
+        let mut widths = vec![0.0; count];
+        for cluster in self
+            .glyphs
+            .directional_clusters(kind, faux, size, text, rtl)
+        {
+            let a = starts.partition_point(|i| *i < cluster.chars.start);
+            let b = starts.partition_point(|i| *i < cluster.chars.end);
+            if a == b {
+                // 部分字体分开返回组合符的字形，宽度归给前面的字素。
+                if let Some(i) = a.checked_sub(1).and_then(|i| starts.get(i)) {
+                    widths[*i] += cluster.width;
+                }
+            } else {
+                let advance = cluster.width / (b - a) as f32;
+                for &i in &starts[a..b] {
+                    widths[i] += advance;
+                }
+            }
+        }
+        widths
+    }
+
+    /// 画一个由段落确定方向的文字段，使用排版阶段为同一源字符区间计算的宽度。
+    #[allow(clippy::too_many_arguments)]
+    pub fn directional_text(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        (x, baseline): (f32, f32),
+        text: &str,
+        advances: &[f32],
+        rtl: bool,
+        color: Color,
+        clip: Rect,
+    ) -> f32 {
+        let mut clusters = self
+            .glyphs
+            .directional_clusters(kind, faux, size, text, rtl);
+        if rtl {
+            clusters.reverse();
+        }
+        let mut pen = x;
+        for cluster in clusters {
+            let width = advances
+                .get(cluster.chars.clone())
+                .map_or(cluster.width, |w| w.iter().sum());
+            self.paint_cluster(kind, faux, size, (pen, baseline), &cluster, color, clip);
+            pen += width;
+        }
+        pen
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_cluster(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        (x, baseline): (f32, f32),
+        cluster: &Cluster,
+        color: Color,
+        clip: Rect,
+    ) {
+        for glyph in &cluster.glyphs {
+            self.draw_glyph(
+                kind,
+                faux,
+                size,
+                (x + glyph.x, baseline - glyph.y),
+                glyph.character,
+                glyph.resolved,
+                color,
+                clip,
+            );
+        }
     }
 
     /// 在笔位置 `(x, baseline)` 绘制 emoji 序列 `unit`，返回它的前进宽度（逻辑像素）。

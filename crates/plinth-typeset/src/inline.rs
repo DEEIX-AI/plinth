@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use plinth_preview::markdown::{Align, IMAGE_MARK, Inline, Length, Style};
 use plinth_render::{Color, Faux, FontKind, Rect, Stroke};
+use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::math::MathBox;
@@ -49,6 +50,8 @@ struct Atom {
     run: usize,
     /// 这一个前面能不能换行。
     brk: bool,
+    /// 字素与不可断空格相连的字符，紧急折行也不拆开。
+    attached: bool,
     /// 是否空格：折行时行首的空格去掉，行尾的空格不算进底色和链接范围。
     space: bool,
     /// 在原文中的位置（字节偏移，相对顶层块）；由原文生成的文字为 `None`。
@@ -221,7 +224,12 @@ impl Cx<'_, '_> {
     }
 
     /// 把行内文字拆成一个个字，量好宽度、标好哪里能换行。
-    fn atoms(&mut self, inline: &Inline, para: Para, room: f32) -> (Vec<Atom>, Vec<RunStyle>) {
+    fn atoms(
+        &mut self,
+        inline: &Inline,
+        para: Para,
+        room: f32,
+    ) -> (Vec<Atom>, Vec<RunStyle>, Option<Directions>) {
         let mut atoms: Vec<Atom> = Vec::with_capacity(inline.text.len());
         let mut runs = Vec::new();
         let mut images = inline.images.iter();
@@ -244,6 +252,7 @@ impl Cx<'_, '_> {
                     lead_shift: 0.0,
                     run,
                     brk: true,
+                    attached: false,
                     space: false,
                     source: source_of(inline, range.start),
                 });
@@ -259,6 +268,7 @@ impl Cx<'_, '_> {
                     lead_shift: 0.0,
                     run,
                     brk: true,
+                    attached: false,
                     space: false,
                     source: None,
                 });
@@ -279,6 +289,7 @@ impl Cx<'_, '_> {
                             lead_shift: 0.0,
                             run,
                             brk: true,
+                            attached: false,
                             space: false,
                             source,
                         }),
@@ -310,6 +321,7 @@ impl Cx<'_, '_> {
                         lead_shift: 0.0,
                         run,
                         brk: true,
+                        attached: false,
                         space: false,
                         source,
                     });
@@ -325,6 +337,7 @@ impl Cx<'_, '_> {
                     lead_shift: 0.0,
                     run,
                     brk: false,
+                    attached: false,
                     space: false,
                     source: None,
                 });
@@ -342,11 +355,102 @@ impl Cx<'_, '_> {
                 atoms[i].brk = true;
             }
         }
+        let directions = self.apply_unicode_layout(&mut atoms, &runs);
         self.apply_typography(&mut atoms, &runs);
         if self.letter_spacing != 0.0 {
             apply_letter_spacing(&mut atoms, &runs, self.letter_spacing);
         }
-        (atoms, runs)
+        (atoms, runs, directions)
+    }
+
+    fn apply_unicode_layout(
+        &mut self,
+        atoms: &mut [Atom],
+        runs: &[RunStyle],
+    ) -> Option<Directions> {
+        let special = atoms.iter().any(|atom| match atom.kind {
+            AtomKind::Char(c) => {
+                plinth_render::needs_shaping(c)
+                    || plinth_render::needs_bidi(c)
+                    || plinth_render::has_complex_line_breaks(c)
+                    || matches!(c, '\u{00a0}' | '\u{202f}' | '\u{2060}')
+            }
+            _ => false,
+        });
+        if !special {
+            return None;
+        }
+
+        let text: String = atoms
+            .iter()
+            .map(|atom| match atom.kind {
+                AtomKind::Char(c) => c,
+                AtomKind::Newline => '\n',
+                _ => '\u{fffc}',
+            })
+            .collect();
+        let directions = Directions::new(&text);
+        let mut offset = 0;
+        for grapheme in text.graphemes(true) {
+            let end = offset + grapheme.chars().count();
+            for atom in &mut atoms[offset + 1..end] {
+                atom.attached = true;
+                atom.brk = false;
+            }
+            offset = end;
+        }
+        let characters: Vec<char> = text.chars().collect();
+        for (i, allowed) in plinth_render::line_breaks(&text).enumerate().skip(1) {
+            let (before, after) = (characters[i - 1], characters[i]);
+            if matches!(before, '\u{00a0}' | '\u{202f}' | '\u{2060}')
+                || matches!(after, '\u{00a0}' | '\u{202f}' | '\u{2060}')
+            {
+                atoms[i].brk = false;
+                atoms[i].attached = true;
+            } else if allowed
+                && !atoms[i].attached
+                && (plinth_render::has_complex_line_breaks(before)
+                    || plinth_render::has_complex_line_breaks(after))
+            {
+                atoms[i].brk = !no_break_before(after) && !no_break_after(before);
+            }
+        }
+        let mut i = 0;
+        while i < atoms.len() {
+            if !matches!(atoms[i].kind, AtomKind::Char(_)) {
+                i += 1;
+                continue;
+            }
+            let run = atoms[i].run;
+            let level = directions.as_ref().map(|d| d.levels[i]);
+            let end = i + atoms[i..]
+                .iter()
+                .enumerate()
+                .take_while(|(n, atom)| {
+                    matches!(atom.kind, AtomKind::Char(_))
+                        && atom.run == run
+                        && directions.as_ref().map(|d| d.levels[i + n]) == level
+                })
+                .count();
+            let rtl = level.is_some_and(|level| level.is_rtl());
+            if rtl
+                || characters[i..end]
+                    .iter()
+                    .copied()
+                    .any(plinth_render::needs_shaping)
+            {
+                let st = runs[run];
+                let text: String = characters[i..end].iter().collect();
+                let widths = self
+                    .frame
+                    .shaped_advances(st.font, st.faux, st.size, &text, rtl);
+                for (atom, width) in atoms[i..end].iter_mut().zip(widths) {
+                    atom.width = width;
+                }
+            }
+            i = end;
+        }
+        directions
     }
 
     /// 排版微调：中西文/数字混排自动视觉留白、连续全角标点挤压、拉丁字偶字距调整。
@@ -462,6 +566,7 @@ impl Cx<'_, '_> {
             }
             for atom in &mut atoms[start + 1..] {
                 atom.brk = false;
+                atom.attached = true;
             }
             atoms.push(Atom {
                 kind: AtomKind::Char(c),
@@ -470,6 +575,7 @@ impl Cx<'_, '_> {
                 lead_shift: 0.0,
                 run,
                 brk: false,
+                attached: true,
                 space: false,
                 source,
             });
@@ -487,6 +593,7 @@ impl Cx<'_, '_> {
             lead_shift: 0.0,
             run,
             brk,
+            attached: false,
             space: is_space(c),
             source,
         });
@@ -504,7 +611,7 @@ impl Cx<'_, '_> {
         para: Para,
         out: &mut Vec<Item>,
     ) -> Flow {
-        let (mut atoms, runs) = self.atoms(inline, para, width);
+        let (mut atoms, runs, directions) = self.atoms(inline, para, width);
         let lines = break_lines(&atoms, width);
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
         // 光标所在的空段落按原文重新生成，没有对照，取段落的起点。
@@ -593,21 +700,40 @@ impl Cx<'_, '_> {
                 Align::None => inline.align,
                 align => align,
             };
+            let paragraph_rtl = directions.as_ref().is_some_and(|d| d.is_rtl(line.start));
             let mut pen = x + match align {
                 Align::Center => ((width - used) / 2.0).max(0.0),
                 Align::Right => (width - used).max(0.0),
+                Align::None if paragraph_rtl => (width - used).max(0.0),
                 Align::None | Align::Left => 0.0,
             };
-            self.emit_line(
-                atoms,
-                &runs,
-                &mut pen,
-                baseline,
-                (top, height),
-                inline,
-                para.keep_spaces,
-                out,
-            );
+            if let Some(directions) = &directions {
+                for mut piece in directions.line_pieces(line.start, atoms, pen) {
+                    self.emit_line(
+                        &atoms[piece.range],
+                        &runs,
+                        &mut piece.pen,
+                        baseline,
+                        (top, height),
+                        inline,
+                        para.keep_spaces,
+                        piece.rtl,
+                        out,
+                    );
+                }
+            } else {
+                self.emit_line(
+                    atoms,
+                    &runs,
+                    &mut pen,
+                    baseline,
+                    (top, height),
+                    inline,
+                    para.keep_spaces,
+                    false,
+                    out,
+                );
+            }
             if let Some(source) = anchor {
                 out.push(Item::Text {
                     x: pen,
@@ -621,6 +747,7 @@ impl Cx<'_, '_> {
                         start: self.chars,
                         advances: Arc::from([]),
                         lead_shift: 0.0,
+                        rtl: false,
                         source: Some(source),
                         jumps: None,
                     }),
@@ -646,6 +773,7 @@ impl Cx<'_, '_> {
         (top, height): (f32, f32),
         inline: &Inline,
         keep_spaces: bool,
+        rtl: bool,
         out: &mut Vec<Item>,
     ) {
         let mut i = 0;
@@ -659,6 +787,9 @@ impl Cx<'_, '_> {
             let mut j = i;
             while j < atoms.len() && atoms[j].run == run {
                 let atom = &atoms[j];
+                if rtl {
+                    *pen -= atom.width;
+                }
                 match &atom.kind {
                     AtomKind::Char(c) => {
                         if !text.text.is_empty() && text.source.is_some() != atom.source.is_some() {
@@ -669,11 +800,15 @@ impl Cx<'_, '_> {
                             text.start = self.chars;
                             text.lead_shift = atom.lead_shift;
                             text.source = atom.source;
+                            text.rtl = rtl;
                         } else if let (Some(at), Some(source)) = (text.source, atom.source)
                             && source != text.next
                         {
                             let k = text.advances.len() as u32;
                             text.jumps.push((k, source.saturating_sub(at)));
+                        }
+                        if rtl {
+                            text.x = *pen;
                         }
                         text.next = atom.source.map_or(text.next, |s| s + c.len_utf8() as u32);
                         text.text.push(*c);
@@ -728,7 +863,9 @@ impl Cx<'_, '_> {
                         flush_text(out, &mut text, at, st, keep_spaces);
                     }
                 }
-                *pen += atom.width;
+                if !rtl {
+                    *pen += atom.width;
+                }
                 j += 1;
             }
             flush_text(out, &mut text, at, st, keep_spaces);
@@ -739,7 +876,11 @@ impl Cx<'_, '_> {
                 .take_while(|a| a.space)
                 .map(|a| a.width)
                 .sum();
-            let end = *pen - trailing;
+            let (start, end) = if rtl {
+                (*pen + trailing, start)
+            } else {
+                (start, *pen - trailing)
+            };
             if st.flags & Style::CODE != 0 && end > start {
                 let m = self.frame.metrics(st.font, st.size);
                 let pad = st.size * 0.2;
@@ -839,7 +980,7 @@ impl Cx<'_, '_> {
     /// 返回一段行内文字的测量结果：最长的不能断开的一段有多宽、整段不换行有多宽（逻辑像素），
     /// 表格按它分列宽。
     pub(crate) fn measure_raw(&mut self, inline: &Inline, para: Para) -> (f32, f32) {
-        let (atoms, _) = self.atoms(inline, para, f32::INFINITY);
+        let (atoms, _, _) = self.atoms(inline, para, f32::INFINITY);
         let (mut longest_word, mut word, mut line, mut longest_line) = (0f32, 0f32, 0f32, 0f32);
         for atom in &atoms {
             if matches!(atom.kind, AtomKind::Newline) {
@@ -863,6 +1004,98 @@ impl Cx<'_, '_> {
             line += atom.width;
         }
         (longest_word, longest_line.max(line))
+    }
+}
+
+/// 段落的逻辑方向与每个字符的嵌入层级，按行转换成视觉排版。
+struct Directions {
+    levels: Vec<Level>,
+    paragraphs: Vec<(usize, Level)>,
+}
+
+struct LinePiece {
+    range: std::ops::Range<usize>,
+    rtl: bool,
+    pen: f32,
+}
+
+impl Directions {
+    fn new(text: &str) -> Option<Self> {
+        if !text.chars().any(plinth_render::needs_bidi) {
+            return None;
+        }
+        let bidi = BidiInfo::new(text, None);
+        let mut paragraphs = bidi
+            .paragraphs
+            .iter()
+            .map(|p| (p.range.start, p.level))
+            .peekable();
+        let mut bases = Vec::new();
+        let mut levels = Vec::new();
+        for (i, (byte, _)) in text.char_indices().enumerate() {
+            if let Some((start, level)) = paragraphs.peek().copied()
+                && start == byte
+            {
+                bases.push((i, level));
+                paragraphs.next();
+            }
+            levels.push(bidi.levels[byte]);
+        }
+        Some(Self {
+            levels,
+            paragraphs: bases,
+        })
+    }
+
+    fn base(&self, offset: usize) -> Level {
+        self.paragraphs
+            .iter()
+            .rev()
+            .find(|(from, _)| *from <= offset)
+            .map_or(Level::ltr(), |(_, level)| *level)
+    }
+
+    fn is_rtl(&self, offset: usize) -> bool {
+        self.base(offset).is_rtl()
+    }
+
+    fn line_pieces(&self, start: usize, atoms: &[Atom], x: f32) -> Vec<LinePiece> {
+        let mut pieces = Vec::new();
+        let mut levels = Vec::new();
+        let mut widths = Vec::new();
+        let trailing = atoms.iter().rposition(|a| !a.space).map_or(0, |p| p + 1);
+        let base = self.base(start);
+        let level_at = |i: usize| {
+            if i < trailing {
+                self.levels[start + i]
+            } else {
+                base
+            }
+        };
+        let mut i = 0;
+        while i < atoms.len() {
+            let level = level_at(i);
+            let run = atoms[i].run;
+            let mut j = i + 1;
+            while j < atoms.len() && atoms[j].run == run && level_at(j) == level {
+                j += 1;
+            }
+            pieces.push(LinePiece {
+                range: i..j,
+                rtl: level.is_rtl(),
+                pen: 0.0,
+            });
+            levels.push(level);
+            widths.push(atoms[i..j].iter().map(|a| a.width).sum::<f32>());
+            i = j;
+        }
+        let mut pen = x;
+        for index in BidiInfo::reorder_visual(&levels) {
+            let width = widths[index];
+            pieces[index].pen = if pieces[index].rtl { pen + width } else { pen };
+            pen += width;
+        }
+        pieces
     }
 }
 
@@ -925,6 +1158,7 @@ fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline
         lead_shift: 0.0,
         run,
         brk: false,
+        attached: false,
         space: false,
         source: None,
     });
@@ -939,6 +1173,7 @@ struct Pending {
     x: f32,
     /// 首字左移量（行首全角开括号挤压）。
     lead_shift: f32,
+    rtl: bool,
     /// 第一个字符在原文中的位置、原文不连续之处（见 [`Span`]）。
     source: Option<u32>,
     jumps: Vec<(u32, u32)>,
@@ -973,6 +1208,7 @@ fn flush_text(
             start: pending.start,
             advances: pending.advances.into(),
             lead_shift: pending.lead_shift,
+            rtl: pending.rtl,
             source: pending.source,
             jumps: (!pending.jumps.is_empty()).then(|| pending.jumps.into()),
         }),
@@ -1006,16 +1242,21 @@ fn break_lines(atoms: &[Atom], width: f32) -> Vec<std::ops::Range<usize>> {
         }
         // 保留 0.01 逻辑像素的余量：测得的宽度加上边距再减去（表格的列宽）会产生浮点误差，
         // 恰好放得下的最后一个字符不应折到下一行；行末折行处不计入因后一原子附加的 `trailing_gap`。
-        if x + (atom.width - atom.trailing_gap) > width + 0.01 && i > start && !atom.space {
+        if x + (atom.width - atom.trailing_gap) > width + 0.01
+            && i > start
+            && !atom.space
+            && !atom.attached
+        {
             // 没有可断处、只能在字与字之间强制断行时，若下一行将以不能出现在行首的标点开头，
             // 断点向前移一个字，使该标点与前一个字一起换行。
             let forced = |mut at: usize| {
                 while at > start + 1
-                    && matches!(atoms[at].kind, AtomKind::Char(c) if no_break_before(c))
+                    && (atoms[at].attached
+                        || matches!(atoms[at].kind, AtomKind::Char(c) if no_break_before(c)))
                 {
                     at -= 1;
                 }
-                at
+                if atoms[at].attached { i } else { at }
             };
             let at = last_break
                 .filter(|&b| b > start)
@@ -1106,8 +1347,12 @@ fn is_cjk_open(c: char) -> bool {
 /// 空格之后、中日韩文字前后可以换行；`c` 不能出现在行首时不换行；`p` 不能出现在行尾时，除非
 /// `p` 是空格，否则不换行。
 fn can_break(p: char, c: char) -> bool {
+    let is_hangul = |c: char| matches!(c as u32, 0x1100..=0x11FF | 0x3130..=0x318F | 0xA960..=0xA97F | 0xAC00..=0xD7FF);
     (is_space(p) || is_cjk(p) || is_cjk(c))
+        && !(is_hangul(p) && is_hangul(c))
         && !no_break_before(c)
+        && !matches!(p, '\u{00a0}' | '\u{202f}' | '\u{2060}')
+        && !matches!(c, '\u{00a0}' | '\u{202f}' | '\u{2060}')
         && (is_space(p) || !no_break_after(p))
 }
 
@@ -1115,7 +1360,7 @@ fn can_break(p: char, c: char) -> bool {
 ///
 /// 包括中点 `·`、`・`：用空格隔开的中点作为分隔符时，留在前一个词所在行的末尾。
 fn no_break_before(c: char) -> bool {
-    "，。．、；：？！）〕］｝」』】》〉〗〙〟…‥—”’»›,.;:?!)]}%·・".contains(c)
+    "，。．、；：？！）〕］｝」』】》〉〗〙〟…‥—”’»›,.;:?!)]}%·・ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶー".contains(c)
 }
 
 /// 标点 `c` 是否不能出现在行尾。
@@ -1145,6 +1390,7 @@ mod tests {
                 lead_shift: 0.0,
                 run: 0,
                 brk: prev.is_some_and(|p| can_break(p, c)),
+                attached: false,
                 space: is_space(c),
                 source: None,
             });
@@ -1160,6 +1406,12 @@ mod tests {
             .into_iter()
             .map(|r| chars[r].iter().collect::<String>().trim().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn japanese_small_kana_and_korean_word_boundaries() {
+        assert_eq!(lines("図書きょう", 3.0), ["図書", "きょう"]);
+        assert_eq!(lines("도서관 안내문", 5.0), ["도서관", "안내문"]);
     }
 
     #[test]

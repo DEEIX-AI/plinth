@@ -151,7 +151,7 @@ impl App {
     pub(crate) fn open_image_view(&mut self, image: super::resize::ImageAt) {
         let (Some(doc), Some(laid)) = (
             self.editor.active().map(|d| d.id),
-            self.preview.markdown.layout.as_ref(),
+            self.preview.markdown.session.layout.as_ref(),
         ) else {
             return;
         };

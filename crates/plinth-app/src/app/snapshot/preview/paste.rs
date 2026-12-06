@@ -37,7 +37,10 @@ fn pasting_urls_and_spreadsheet_cells_rewrites_them() {
     // 切换回源代码：预览已释放解析结果，按围栏判断代码块。
     app.set_preview_mode(PreviewMode::Source);
     settle(&mut app);
-    assert!(app.preview.markdown.parsed.is_none() && app.preview.markdown.layout.is_none());
+    assert!(
+        app.preview.markdown.session.parsed.is_none()
+            && app.preview.markdown.session.layout.is_none()
+    );
     select(&mut app, "块");
     assert!(app.markdown_paste("https://a.dev").is_none());
     select(&mut app, "文档");
@@ -132,6 +135,7 @@ fn pasting_a_web_table_preserves_cells_even_when_text_is_absent_or_tabular() {
         assert!(
             app.preview
                 .markdown
+                .session
                 .parsed
                 .as_ref()
                 .unwrap()
@@ -168,7 +172,7 @@ fn pasting_a_web_table_at_the_end_leaves_the_caret_in_a_new_paragraph() {
     app.open_path(&dir.join("LIVE.md"));
     settle(&mut app);
     assert!(app.markdown_live());
-    let parsed = app.preview.markdown.parsed.as_ref().unwrap();
+    let parsed = app.preview.markdown.session.parsed.as_ref().unwrap();
     assert!(matches!(
         parsed.blocks.as_slice(),
         [Block::Table(..), Block::Paragraph(_)]
@@ -224,7 +228,7 @@ fn pasting_a_web_table_places_ime_preedit_below_its_last_cell() {
     app.wait_for_saves();
     app.on_ime(Ime::Preedit("nihao".into(), Some((5, 5))));
     paint(&mut app);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let caret = app.ime.cursor.expect("IME candidate position");
     let table_bottom = app.preview.markdown.area.y
         + (laid.body_bottom() - laid.height)
@@ -288,5 +292,16 @@ fn pasting_pipes_or_code_does_not_add_a_table_separator() {
         Some("<table><tr><td>名</td><td>量</td></tr><tr><td>茶</td><td>3</td></tr></table>".into());
     app.paste();
     assert_eq!(doc_text(&app), "```\n标记名\t量\n茶\t3\n```\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn markdown_source_clipboard_preserves_plain_markup_and_replaces_nul() {
+    let (mut app, dir) = live_doc("clipboard-markdown-source-mark", "");
+    app.clipboard.copied = Some("**原文**\0\n".into());
+    app.clipboard.copied_html = Some("<p>Highlighted HTML</p>".into());
+    app.clipboard.copied_editor_data = Some(r#"{"mode":"markdown"}"#.into());
+    app.paste();
+    assert_eq!(doc_text(&app), "**原文**�\n");
     std::fs::remove_dir_all(dir).unwrap();
 }

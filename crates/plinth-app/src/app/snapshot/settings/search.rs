@@ -124,12 +124,12 @@ fn keyboard_and_clicks_move_in_and_out_of_search() {
 fn search_matches_sections_and_opens_the_selected_row() {
     let mut app = blank_app(false);
     app.open_settings();
-    search(&mut app, "文件与工作区 图片命名");
+    search(&mut app, "文件与同步 图片命名");
     assert_eq!(
         listed(&app),
         (
             vec![Setting::ImageName],
-            vec!["文件与工作区 › 图片与附件".to_owned()]
+            vec!["文件与同步 › 图片与附件".to_owned()]
         )
     );
     click_part(&mut app, SettingsPart::Result(Setting::ImageName));

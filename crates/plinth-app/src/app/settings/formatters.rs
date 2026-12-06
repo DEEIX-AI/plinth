@@ -1,5 +1,7 @@
 //! 设置页弹出菜单的分发与项目上下文同步。
 
+use std::borrow::Cow;
+
 use super::*;
 
 impl App {
@@ -50,6 +52,90 @@ impl App {
             self.close_settings();
             self.open_path(&path);
         }
+    }
+
+    /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
+    pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
+        use crate::layout::{
+            auto_save_label, content_width_label, drop_folder_label, front_matter_export_label,
+            language_label, letter_spacing_label, line_height_label, open_folder_label,
+            option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
+            sync_conflict_policy_label, whitespace_label,
+        };
+
+        let label = match setting {
+            Setting::LightTheme => return Cow::Owned(self.theme_dropdown_label(false)),
+            Setting::DarkTheme => return Cow::Owned(self.theme_dropdown_label(true)),
+            Setting::Language => language_label(self.config.language.unwrap_or_default()),
+            Setting::OpenFolder => open_folder_label(self.config.open_folder_in_new_window),
+            Setting::BodyFont | Setting::CodeFont => {
+                let configured = if setting == Setting::BodyFont {
+                    &self.config.markdown_body_font
+                } else {
+                    &self.config.editor_font
+                };
+                plinth_config::font_list(configured.as_deref())
+                    .first()
+                    .copied()
+                    .unwrap_or_else(|| t!("settings-follow-theme"))
+            }
+            Setting::LineHeight => {
+                return Cow::Owned(line_height_label(self.config.markdown_line_height));
+            }
+            Setting::LetterSpacing => {
+                return Cow::Owned(letter_spacing_label(self.config.markdown_letter_spacing));
+            }
+            Setting::ContentWidth => {
+                return Cow::Owned(content_width_label(self.config.markdown_content_width));
+            }
+            Setting::ParagraphSpacing => {
+                return Cow::Owned(paragraph_spacing_label(
+                    self.config.markdown_paragraph_spacing,
+                ));
+            }
+            Setting::RenderWhitespace => {
+                whitespace_label(self.config.render_whitespace.unwrap_or_default())
+            }
+            Setting::AutoSave => auto_save_label(self.config.auto_save.unwrap_or_default()),
+            Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
+            Setting::ExportPreset => {
+                let idx = self
+                    .export_presets
+                    .presets
+                    .iter()
+                    .position(|p| p.id == self.export_presets.active_id)
+                    .unwrap_or(0);
+                return self.export_preset_label(idx);
+            }
+            Setting::ExportPdfPageSize => {
+                pdf_page_size_label(self.config.export_pdf_page_size.unwrap_or_default())
+            }
+            Setting::ExportMarkdownFrontMatter => front_matter_export_label(
+                self.config.export_markdown_front_matter.unwrap_or_default(),
+            ),
+            Setting::SyncConflictPolicy => {
+                sync_conflict_policy_label(self.config.sync_conflict_policy.unwrap_or_default())
+            }
+            Setting::TerminalPosition if self.terminal_right() => {
+                t!("settings-terminal-position-right")
+            }
+            Setting::TerminalPosition => t!("settings-terminal-position-bottom"),
+            Setting::TerminalTabPosition if self.config.terminal_vertical_tabs == Some(true) => {
+                t!("settings-terminal-tab-position-right")
+            }
+            Setting::TerminalTabPosition => t!("settings-terminal-tab-position-top"),
+            Setting::TerminalOptionAsMeta => option_as_meta_label(
+                self.config
+                    .option_as_meta
+                    .unwrap_or(plinth_config::OptionAsMeta::Left),
+            ),
+            Setting::TerminalShell => match self.configured_shell() {
+                Some(shell) => return Cow::Owned(shell.name),
+                None => t!("settings-terminal-shell-default"),
+            },
+            _ => "",
+        };
+        Cow::Borrowed(label)
     }
 
     /// 在 `setting` 所在行的下方弹出该设置项的菜单，或执行「连接 Agent」页中的复制/安装动作。
@@ -115,6 +201,36 @@ impl App {
                 return;
             }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncAddICloudFolder => {
+                self.settings.selected = setting;
+                self.add_icloud_sync_folder();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncAddFolder => {
+                self.settings.selected = setting;
+                self.pick(Pick::AddSyncFolder);
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncNow => {
+                self.settings.selected = setting;
+                self.sync_active_workspace();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncProfilesFile => {
+                self.settings.selected = setting;
+                self.open_sync_profiles_file();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ExportPresetsFile => {
+                self.settings.selected = setting;
+                self.open_export_presets_file();
+                return;
+            }
             Setting::DefaultMarkdownApp => {
                 self.settings.selected = setting;
                 #[cfg(all(target_os = "macos", not(test)))]
@@ -167,6 +283,10 @@ impl App {
             Setting::RenderWhitespace => MenuTarget::Whitespace,
             Setting::DropFolder => MenuTarget::DropFolder,
             Setting::AutoSave => MenuTarget::AutoSave,
+            Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
+            Setting::ExportPreset => MenuTarget::ExportPreset,
+            Setting::ExportPdfPageSize => MenuTarget::ExportPdfPageSize,
+            Setting::ExportMarkdownFrontMatter => MenuTarget::ExportMarkdownFrontMatter,
             Setting::TerminalPosition => MenuTarget::TerminalPosition,
             Setting::TerminalTabPosition => MenuTarget::TerminalTabPosition,
             Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,

@@ -110,12 +110,14 @@ pub(super) fn draw_image_resize(
 
 /// 绘制带阴影、1px 边框与半透实底的圆角胶囊或按钮基底。
 fn draw_capsule(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, clip: Rect) {
-    let covered = frame.covered(rect, radius);
-    frame.shadow(rect, radius, 10.0, 3.0, p.shadow, Some(covered));
-    frame.rect_clipped(rect, p.popup_bg, radius, clip);
-    frame.rect_clipped(rect, p.popup_border, radius, clip);
-    let inner = rect.inset(1.0, 1.0);
-    frame.rect_clipped(inner, p.popup_bg, (radius - 1.0).max(0.0), clip);
+    frame.within(clip, |frame| {
+        let covered = frame.covered(rect, radius);
+        frame.shadow(rect, radius, 10.0, 3.0, p.shadow, Some(covered));
+        frame.rect_clipped(rect, p.popup_bg, radius, clip);
+        frame.rect_clipped(rect, p.popup_border, radius, clip);
+        let inner = rect.inset(1.0, 1.0);
+        frame.rect_clipped(inner, p.popup_bg, (radius - 1.0).max(0.0), clip);
+    });
 }
 
 /// 绘制图片外 1 逻辑像素宽、颜色为 `color` 的外框。

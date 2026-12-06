@@ -112,8 +112,39 @@ pub struct Metadata {
     pub modified: Option<Stamp>,
     /// 是否只读：Unix 上所有写权限位均未设置，Windows 上设置了只读属性。
     pub readonly: bool,
+    /// 是否为云盘仅在线占位文件（macOS `SF_DATALESS` 或 Windows Cloud Files 占位属性）。
+    pub cloud_placeholder: bool,
     /// Unix 系统上的属性；文件位于 Windows 时为 `None`。
     pub unix: Option<Unix>,
+}
+
+/// 返回本机文件元数据是否标记为云盘仅在线占位文件；读取这类文件的内容会触发云盘回源下载。
+#[cfg(not(target_arch = "wasm32"))]
+#[must_use]
+pub fn is_cloud_placeholder(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const SF_DATALESS: u32 = 0x4000_0000;
+        metadata.st_flags() & SF_DATALESS != 0
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+        const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x0004_0000;
+        const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+        metadata.file_attributes()
+            & (FILE_ATTRIBUTE_OFFLINE
+                | FILE_ATTRIBUTE_RECALL_ON_OPEN
+                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+            != 0
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = metadata;
+        false
+    }
 }
 
 impl Metadata {
@@ -155,6 +186,7 @@ impl From<&std::fs::Metadata> for Metadata {
             len: metadata.len(),
             modified: metadata.modified().ok().map(Stamp::from),
             readonly: metadata.permissions().readonly(),
+            cloud_placeholder: is_cloud_placeholder(metadata),
             unix,
         }
     }

@@ -8,8 +8,10 @@ pub(crate) mod animation;
 pub(crate) mod dialog;
 pub(crate) mod diff;
 pub(crate) mod editor;
+pub(crate) mod export;
 mod fields;
 pub(crate) mod hits;
+pub(crate) mod import;
 mod input;
 mod lifecycle;
 pub(crate) mod perf_hud;
@@ -20,6 +22,7 @@ mod settings;
 #[cfg(test)]
 mod snapshot;
 mod status;
+pub(crate) mod sync;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
 #[cfg(target_arch = "wasm32")]
@@ -392,6 +395,8 @@ pub enum Hover {
     Preview(plinth_editor::PreviewMode),
     /// 标签栏右端「在浏览器中打开」。
     Browser,
+    /// 顶栏右端的终端面板开关按钮。
+    TerminalButton,
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -490,6 +495,7 @@ impl Hover {
                 | Hover::NewTab
                 | Hover::Preview(_)
                 | Hover::Browser
+                | Hover::TerminalButton
                 | Hover::ViewTab(_)
                 | Hover::NotebookNav(
                     workspace::notebook::SidebarTarget::Search
@@ -704,6 +710,10 @@ pub struct App {
     pub(crate) terminal: terminal::TerminalPanel,
     /// 当前生效的配置。
     pub config: Config,
+    /// Export preset registry (`export-presets.json`).
+    pub(crate) export_presets: plinth_config::ExportPresets,
+    /// Per-folder remote sync profile registry (`sync-profiles.json`).
+    pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。

@@ -17,8 +17,8 @@ pub(crate) use crate::markdown_options as options;
 mod types;
 use types::backlink;
 pub use types::{
-    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafRange, Length, Markdown, Run, Style,
-    is_markdown,
+    Alert, Align, Block, IMAGE_MARK, Image, Inline, Item, LeafRange, Length, ListItemMeta,
+    Markdown, Run, Style, is_markdown,
 };
 
 /// 容器块的最大嵌套层数（层）：引用、列表和列表项、脚注、`<details>` 各算一层。
@@ -552,6 +552,7 @@ impl Builder<'_> {
             }
             self.leaf = None;
             let item = Item {
+                meta: None,
                 task: None,
                 task_source: 0,
                 blocks: vec![Block::Paragraph(empty_inline)],
@@ -903,10 +904,22 @@ impl Builder<'_> {
                 self.finish_inline();
                 self.bare_task();
                 let bare = self.empty_item();
-                if let Some(Container::Item(_, task, blocks)) = self.stack.pop()
+                if let Some(Container::Item(item_start, task, blocks)) = self.stack.pop()
                     && let Some(Container::List(_, items)) = self.stack.last_mut()
                 {
+                    let range = item_start..self.end;
+                    let meta = self.source.get(range.clone()).map(|raw| {
+                        let raw = raw.trim_end_matches(['\r', '\n']);
+                        let mut hash = DefaultHasher::new();
+                        raw.hash(&mut hash);
+                        ListItemMeta {
+                            range: range.start..range.start + raw.len(),
+                            hash: hash.finish(),
+                            plain_line: incremental::plain_list_content(raw).is_some(),
+                        }
+                    });
                     items.push(Item {
+                        meta,
                         task: task.map(|(checked, _)| checked),
                         task_source: task.map_or(0, |(_, at)| at),
                         blocks,
@@ -1027,12 +1040,7 @@ impl Builder<'_> {
             .root
             .iter()
             .zip(&self.ranges)
-            .map(|(block, range)| {
-                let mut hasher = DefaultHasher::new();
-                block.hash(&mut hasher);
-                source.get(range.clone()).hash(&mut hasher);
-                hasher.finish()
-            })
+            .map(|(block, range)| block_hash(block, source.get(range.clone())))
             .collect();
         // 按起点排好，去掉落在前一个里面的（HTML 块里写的 Markdown 段落）。
         self.leaves
@@ -1145,6 +1153,7 @@ fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
             blocks.push(Block::List(None, contents_items(&headings[i + 1..end])));
         }
         items.push(Item {
+            meta: None,
             task: None,
             task_source: 0,
             blocks,
@@ -1153,6 +1162,17 @@ fn contents_items(headings: &[(u8, String)]) -> Vec<Item> {
         i = end;
     }
     items
+}
+
+fn block_hash(block: &Block, source: Option<&str>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    block.hash(&mut hasher);
+    // A sourced list already hashes each item's raw source through metadata.
+    if !matches!(block, Block::List(_, items) if !items.is_empty() && items.iter().all(|item| item.meta.is_some()))
+    {
+        source.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 /// 把 `block` 里记下的原文位置改为相对于原文第 `start` 个字节（所在顶层块的起点）；
@@ -1178,6 +1198,10 @@ fn rebase(block: &mut Block, start: usize) {
         Block::Quote(_, b) | Block::Footnote(_, b) => blocks(b),
         Block::List(_, items) => items.iter_mut().for_each(|item| {
             item.task_source = item.task_source.saturating_sub(start);
+            if let Some(meta) = &mut item.meta {
+                meta.range.start = meta.range.start.saturating_sub(start);
+                meta.range.end = meta.range.end.saturating_sub(start);
+            }
             blocks(&mut item.blocks);
         }),
         Block::Table(_, rows, _) => rows.iter_mut().flatten().for_each(inline),

@@ -95,14 +95,15 @@ pub(super) fn hit_content(
             if slot.as_ref().is_some_and(|(d, _)| *d <= (dy, dx)) {
                 continue;
             }
-            let mut pen = ix;
+            let x_in_span = if span.rtl { ix + width - x } else { x - ix };
+            let mut pen = 0.0;
             let mut at = span.advances.len();
             let mut ci = 0usize;
             for (_, grapheme) in plinth_core::movement::grapheme_indices(text) {
                 let count = grapheme.chars().count();
                 let end = (ci + count).min(span.advances.len());
                 let w: f32 = span.advances[ci..end].iter().sum();
-                if x < pen + w / 2.0 {
+                if x_in_span < pen + w / 2.0 {
                     at = ci;
                     break;
                 }
@@ -186,8 +187,9 @@ pub(super) fn append_mark_rects(
                 continue;
             }
             let ix = *ix_raw - shift(block_idx, k).0;
-            let x = ix + span.advances[..a].iter().sum::<f32>();
-            let w = span.advances[a..b].iter().sum::<f32>();
+            let (left, right) = span.visual_range(a, b);
+            let x = ix + left;
+            let w = right - left;
             if w <= 0.0 {
                 continue;
             }
@@ -239,7 +241,7 @@ pub(super) fn point_in_items(
             .max_by_key(|(.., span, _)| span.source)
         && span.char_at_source(text, source) == Some(span.advances.len())
     {
-        let x = x + span.advances.iter().sum::<f32>();
+        let x = x + span.x_at(span.advances.len());
         let (y, h) = line_box(top + baseline, size);
         return Some((x, pad + y, h));
     }
@@ -249,16 +251,16 @@ pub(super) fn point_in_items(
         .max_by_key(|(.., span, _)| span.source)
     {
         let k = span.char_at_source(text, source)?;
-        let x = x + span.advances[..k].iter().sum::<f32>();
+        let x = x + span.x_at(k);
         let (y, h) = line_box(top + baseline, size);
         return Some((x, pad + y, h));
     }
     if start == 0 && end == laid.items().len() {
-        let (top, x, baseline, size, _, _) = spans_iter
+        let (top, x, baseline, size, span, _) = spans_iter
             .filter(|(.., span, _)| span.source.is_some())
             .min_by_key(|(.., span, _)| span.source)?;
         let (y, h) = line_box(top + baseline, size);
-        return Some((x, pad + y, h));
+        return Some((x + span.x_at(0), pad + y, h));
     }
     None
 }

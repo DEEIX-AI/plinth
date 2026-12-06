@@ -194,6 +194,7 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
     let long_md = dir.join("long.md");
     let huge_txt = dir.join("huge.txt");
     let huge_rs = dir.join("huge.rs");
+    let long_list = dir.join("long-list.md");
     let frame_cases = [
         (
             large.as_path(),
@@ -233,6 +234,14 @@ pub fn bench(options: BenchOptions) -> Result<bool, String> {
             Some("预览中键入到出帧 p50（long.md）"),
             "预览中键入到出帧 p95（long.md）",
             "live_typing_long_md_p95_ms",
+            BUDGET_LIVE_TYPING_P95_MS,
+        ),
+        (
+            long_list.as_path(),
+            "live-list-typing",
+            None,
+            "预览中键入到出帧 p95（long-list.md）",
+            "live_typing_long_list_p95_ms",
             BUDGET_LIVE_TYPING_P95_MS,
         ),
         (

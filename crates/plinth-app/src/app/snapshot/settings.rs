@@ -295,7 +295,10 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(app.focus, Focus::KeySearch);
     app.settings_move(false);
     assert_eq!(app.focus, Focus::Settings);
-    assert_eq!(app.settings.selected, Setting::WorkspaceConfig);
+    #[cfg(not(target_arch = "wasm32"))]
+    assert_eq!(app.settings.selected, Setting::ExportPandocPath);
+    #[cfg(target_arch = "wasm32")]
+    assert_eq!(app.settings.selected, Setting::ExportMarkdownFrontMatter);
 
     // 主题：← → 在三个选项之间切换，到头后不再变化。
     app.settings_show_page(SettingsPage::Appearance);
@@ -386,6 +389,43 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
 }
 
 #[test]
+fn settings_menu_trigger_fits_the_current_value() {
+    use crate::theme::{SETTINGS_GLYPH_PAD, SETTINGS_POPUP_ARROW_W, SETTINGS_POPUP_INSET};
+
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    let setting = Setting::BodyFont;
+    let part = SettingsPart::Action(setting);
+    let control = |app: &App| app.settings_layout().row(setting).unwrap().control;
+
+    let automatic = control(&app);
+    app.config.markdown_body_font = Some("Menlo".to_owned());
+    paint(&mut app);
+    let shorter = control(&app);
+    let w = app
+        .frame
+        .renderer
+        .as_ref()
+        .unwrap()
+        .measure(FontKind::Ui, app.fonts.ui, "Menlo");
+    assert_eq!(
+        shorter.w,
+        (w + SETTINGS_POPUP_INSET + SETTINGS_POPUP_ARROW_W + SETTINGS_GLYPH_PAD).ceil()
+    );
+    assert!(shorter.x > automatic.x);
+    assert_eq!(shorter.right(), automatic.right());
+    let y = shorter.y + shorter.h / 2.0;
+    assert_eq!(app.settings_part_at(automatic.x + 1.0, y), None);
+    assert_eq!(app.settings_part_at(shorter.x + 1.0, y), Some(part));
+    click_part(&mut app, part);
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|menu| &menu.target),
+        Some(MenuTarget::BodyFont)
+    ));
+}
+
+#[test]
 fn settings_pages_are_listed_on_the_left() {
     let dir = search_folder("settings-pages");
     let mut app = app_with(&dir, false);
@@ -403,6 +443,7 @@ fn settings_pages_are_listed_on_the_left() {
             SettingsPage::Appearance,
             SettingsPage::Editor,
             SettingsPage::Workspace,
+            SettingsPage::ImportExport,
             SettingsPage::Keys,
         ]
     );
@@ -436,6 +477,7 @@ fn settings_pages_are_listed_on_the_left() {
             scroll: 0.0,
             offset: (0.0, 0.0),
             theme_mixer_active: false,
+            sync_folders: &[],
         };
         let layout = SettingsLayout::compute(app.layout.window, &view, &mut |_| 0.0);
         for row in &layout.rows {
@@ -1161,4 +1203,129 @@ fn experimental_agent_switch_controls_agent_page_and_search() {
     assert!(!app.agent_enabled());
     assert!(!has_agent_page(&app));
     assert_eq!(app.settings_layout().page, SettingsPage::General);
+}
+
+#[test]
+fn import_and_export_settings_persist_changes() {
+    let dir = search_folder("settings-import-export");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::ImportExport);
+    paint(&mut app);
+
+    assert!(app.switch_on(Setting::ImportLocalizeImages));
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ImportLocalizeImages),
+    );
+    assert_eq!(app.config.import_localize_images, Some(false));
+    assert!(!app.switch_on(Setting::ImportLocalizeImages));
+
+    assert!(app.switch_on(Setting::ExportHtmlInlineAssets));
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ExportHtmlInlineAssets),
+    );
+    assert_eq!(app.config.export_html_inline_assets, Some(false));
+
+    click_part(&mut app, SettingsPart::Action(Setting::ExportPdfPageSize));
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::ExportPdfPageSize)
+    ));
+    app.run_menu_command(crate::app::input::context_menu::MenuCommand::ExportPdfPageSize(1));
+    assert_eq!(
+        app.config.export_pdf_page_size,
+        Some(plinth_config::PdfPageSize::Letter)
+    );
+
+    click_part(
+        &mut app,
+        SettingsPart::Action(Setting::ExportMarkdownFrontMatter),
+    );
+    app.run_menu_command(
+        crate::app::input::context_menu::MenuCommand::ExportMarkdownFrontMatter(1),
+    );
+    assert_eq!(
+        app.config.export_markdown_front_matter,
+        Some(plinth_config::FrontMatterExport::Strip)
+    );
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.settings.scroll = app.settings_scroll_area().1;
+        paint(&mut app);
+        click_part(&mut app, SettingsPart::Field(Setting::ExportPandocPath));
+        app.edit_field(|field| field.insert("/usr/local/bin/pandoc"));
+        app.settings_commit_field();
+        assert_eq!(
+            app.config.export_pandoc_path.as_deref(),
+            Some("/usr/local/bin/pandoc")
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn files_and_sync_folder_list_supports_pin_open_and_remove() {
+    let root = search_folder("settings-sync-folders");
+    let first = root.join("VaultOne");
+    let second = root.join("OneDrive - Contoso/Garden");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    let first = plinth_config::files::canonicalize(&first).unwrap();
+    let second = plinth_config::files::canonicalize(&second).unwrap();
+
+    let mut app = app_with(&first, false);
+    app.add_sync_folder(&first);
+    app.add_sync_folder(&second);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Workspace);
+    let layout = app.settings_layout();
+    let row_y = layout.sync_folders.rows.first().map_or(0.0, |r| r.pin.y);
+    app.settings.scroll = (row_y - layout.body.y - 40.0).clamp(0.0, layout.max_scroll());
+    paint(&mut app);
+
+    let items = app.sync_folder_items();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].path, second);
+    assert!(items[0].system_managed);
+    assert!(items[0].pinned);
+    assert_eq!(items[1].path, first);
+    assert!(!items[1].system_managed);
+    assert!(items[1].active);
+
+    // 取消置顶第一项，顺序保持或状态更新后再移除不会删除磁盘文件。
+    click_part(&mut app, SettingsPart::SyncFolderPin(0));
+    assert!(!app.state.is_folder_pinned(&second));
+
+    // 点击第二项切换当前打开的目录。
+    let open_index = app
+        .sync_folder_items()
+        .iter()
+        .position(|item| item.path == second)
+        .unwrap();
+    click_part(&mut app, SettingsPart::SyncFolderOpen(open_index));
+    assert!(!app.settings.open);
+    assert_eq!(app.editor.root(), Some(second.as_path()));
+
+    // 重新打开设置移除目录：列表删除但磁盘目录仍保留。
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Workspace);
+    let layout = app.settings_layout();
+    let row_y = layout.sync_folders.rows.first().map_or(0.0, |r| r.pin.y);
+    app.settings.scroll = (row_y - layout.body.y - 40.0).clamp(0.0, layout.max_scroll());
+    paint(&mut app);
+    let remove_index = app
+        .sync_folder_items()
+        .iter()
+        .position(|item| item.path == first)
+        .unwrap();
+    click_part(&mut app, SettingsPart::SyncFolderRemove(remove_index));
+    assert!(!app.state.pinned_folders.contains(&first));
+    assert!(!app.state.notebook_workspaces.contains(&first));
+    assert!(first.is_dir());
+
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -69,19 +69,25 @@ impl MarkdownPreview {
 
     /// 窗口横坐标 `x` 是否落在预览的内容一栏内。
     pub(crate) fn in_content(&self, x: f32) -> bool {
-        self.layout.as_ref().is_none_or(|laid| laid.in_content(x))
+        self.session
+            .layout
+            .as_ref()
+            .is_none_or(|laid| laid.in_content(x))
     }
 
     /// 预览上窗口坐标 `(x, y)` 处是整份文字里的第几个字符。
     pub(crate) fn offset_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.layout
+        self.session
+            .layout
             .as_ref()?
             .offset_at(self.area.y, self.scroll(), x, y)
+            .map(|offset| offset.0)
     }
 
     /// 预览上窗口坐标 `(x, y)` 处的字在原文中的字节偏移。
     pub(crate) fn source_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.layout
+        self.session
+            .layout
             .as_ref()?
             .source_at(self.area.y, self.scroll(), x, y)
     }
@@ -90,6 +96,7 @@ impl MarkdownPreview {
     pub(crate) fn scroll_table(&mut self, x: f32, y: f32, dx: f32) -> bool {
         let (area_y, scroll) = (self.area.y, self.scroll());
         let Some(key) = self
+            .session
             .layout
             .as_mut()
             .and_then(|laid| laid.scroll_table(area_y, scroll, x, y, dx))
@@ -102,24 +109,24 @@ impl MarkdownPreview {
 
     /// 整份文字里第 `offset` 个字符所在那一行的上边缘。
     pub(crate) fn offset_top(&self, offset: usize) -> Option<f32> {
-        self.layout.as_ref()?.offset_top(offset)
+        self.session.layout.as_ref()?.offset_top(offset)
     }
 
     /// 整份排版文字（各块文字拼起来）。
     pub(crate) fn full_text(&self) -> Option<String> {
-        self.layout.as_ref().map(laid::Laid::full_text)
+        self.session.layout.as_ref().map(laid::Laid::full_text)
     }
 
     /// 锚点 `anchor`（标题、脚注、脚注引用）的上边缘和高度。
     pub(crate) fn anchor_box(&self, anchor: &str) -> Option<(f32, f32)> {
         let anchor = percent_decode(anchor).to_lowercase();
-        self.layout.as_ref()?.anchor_box(&anchor)
+        self.session.layout.as_ref()?.anchor_box(&anchor)
     }
 
     /// 锚点 `anchor` 在内容里的高度。
     pub(crate) fn anchor_top(&self, anchor: &str) -> Option<f32> {
         let anchor = percent_decode(anchor).to_lowercase();
-        self.layout.as_ref()?.anchor_top(&anchor)
+        self.session.layout.as_ref()?.anchor_top(&anchor)
     }
 }
 
@@ -138,7 +145,8 @@ impl App {
 
     /// 可横向滚动的表格 `key`（见 [`TableBar::key`]）当前的横向滚动位置（逻辑像素）。
     pub(crate) fn markdown_table_scroll(&self, key: (usize, usize)) -> f32 {
-        (self.preview.markdown.layout.as_ref()).map_or(0.0, |laid| laid.hscroll_of(key.0, key.1))
+        (self.preview.markdown.session.layout.as_ref())
+            .map_or(0.0, |laid| laid.hscroll_of(key.0, key.1))
     }
 
     /// 拖动表格的水平滚动条：按鼠标横坐标 `x` 和按下时在滑块上的位置 `grab` 设置滚动位置。
@@ -152,7 +160,7 @@ impl App {
         };
         let max = bar.content - bar.track.w;
         let to = crate::layout::scroll_for_thumb(bar.track.x, bar.track.w, thumb.w, x, grab, max);
-        if let Some(laid) = self.preview.markdown.layout.as_mut() {
+        if let Some(laid) = self.preview.markdown.session.layout.as_mut() {
             laid.set_hscroll(bar.key, to.clamp(0.0, max));
         }
         self.preview.markdown.last_table = Some(bar.key);
@@ -203,7 +211,7 @@ impl App {
         let max = self.max_scroll_line();
         let y = self.preview.markdown.scroll();
         let (Some(laid), Some(doc)) = (
-            self.preview.markdown.layout.as_ref(),
+            self.preview.markdown.session.layout.as_ref(),
             self.editor.active_mut(),
         ) else {
             return;
@@ -227,8 +235,10 @@ impl App {
     ///
     /// 排版完成之后、绘制之前调用。
     pub(crate) fn align_markdown_once(&mut self) {
-        let (Some(laid), Some(doc)) = (self.preview.markdown.layout.as_ref(), self.editor.active())
-        else {
+        let (Some(laid), Some(doc)) = (
+            self.preview.markdown.session.layout.as_ref(),
+            self.editor.active(),
+        ) else {
             return;
         };
         if self.preview.markdown.align != Some(doc.id) {
@@ -243,8 +253,10 @@ impl App {
     ///
     /// 绘制预览之前调用。
     pub(crate) fn sync_markdown_scroll(&mut self) {
-        let (Some(laid), Some(doc)) = (self.preview.markdown.layout.as_ref(), self.editor.active())
-        else {
+        let (Some(laid), Some(doc)) = (
+            self.preview.markdown.session.layout.as_ref(),
+            self.editor.active(),
+        ) else {
             return;
         };
         let now = (doc.id, doc.scroll_line, laid.height());

@@ -23,7 +23,7 @@ pub(super) fn draw_inline_math_preview(
     {
         return;
     }
-    let Some(laid) = app.preview.markdown.layout.as_ref() else {
+    let Some(laid) = app.preview.markdown.session.layout.as_ref() else {
         return;
     };
     let Some(doc) = app.editor.active() else {
@@ -73,7 +73,9 @@ pub(super) fn draw_inline_math_preview(
             min_height: None,
         },
     );
-    frame.shadow(placed, 6.0, 8.0, 2.0, p.shadow, None);
+    frame.within(area, |frame| {
+        frame.shadow(placed, 6.0, 8.0, 2.0, p.shadow, None);
+    });
     frame.rect_clipped(placed, p.popup_bg, 6.0, area);
     frame.stroke(
         &rounded_outline(placed.x, placed.y, placed.w, placed.h, 6.0),

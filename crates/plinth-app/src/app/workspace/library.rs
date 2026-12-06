@@ -9,6 +9,7 @@ use std::sync::{Arc, mpsc};
 use plinth_editor::{DirEntry, EntryKind, Reading, list_dir};
 use plinth_i18n::t;
 use plinth_preview::markdown::{self, Align, Block, IMAGE_MARK, is_markdown};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::*;
 use crate::app::scroll::ScrollTarget;
@@ -1185,7 +1186,28 @@ fn read_page(root: &Path, path: &Path) -> Option<Vec<PreviewLine>> {
             .take(PREVIEW_BYTES)
             .read_to_end(&mut bytes)
             .ok()?;
-        Some(preview_lines(&String::from_utf8_lossy(&bytes)))
+        let text =
+            plinth_editor::encoding::decode_prefix(&bytes, metadata.len() > bytes.len() as u64);
+        Some(preview_lines(&text))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn library_preview_reads_multilingual_utf16() {
+    let text = "# 日本語 한국어\n\nالعربية";
+    for (bom, encode) in [
+        ([0xff, 0xfe], u16::to_le_bytes as fn(u16) -> [u8; 2]),
+        ([0xfe, 0xff], u16::to_be_bytes as fn(u16) -> [u8; 2]),
+    ] {
+        let bytes: Vec<_> = bom
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(encode))
+            .collect();
+        assert_eq!(
+            preview_lines(&plinth_editor::encoding::decode_prefix(&bytes, false)),
+            preview_lines(text)
+        );
     }
 }
 
@@ -1211,13 +1233,13 @@ pub(crate) fn preview_lines(text: &str) -> Vec<PreviewLine> {
 }
 
 fn preview_text(text: &str) -> String {
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut chars = text.chars().filter(|&c| c != IMAGE_MARK && !c.is_control());
-    let mut preview: String = chars.by_ref().take(LINE_CHARS).collect();
-    if chars.next().is_some() {
-        preview.push('…');
+    let mut text = text.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+    text.retain(|c| c != IMAGE_MARK && !c.is_control());
+    if let Some((end, _)) = text.grapheme_indices(true).nth(LINE_CHARS) {
+        text.truncate(end);
+        text.push('…');
     }
-    preview
+    text
 }
 
 fn collect_lines(

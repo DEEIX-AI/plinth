@@ -36,6 +36,8 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 # 行号会和编译器、git、grep 报的对不上（C 和 Python 源码里常见分页符 FF）。
 ropey = { version = "1.6", default-features = false, features = ["simd", "cr_lines"] }
 unicode-segmentation = "1"
+unicode-bidi = "0.3"
+unicode-normalization = "0.1"
 unicode-width = "0.2"
 winit = "0.30"
 swash = "0.2"

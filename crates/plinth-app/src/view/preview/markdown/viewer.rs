@@ -74,34 +74,37 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
     };
     view.area = area;
 
-    match &view.content {
-        ViewerContent::Mermaid { .. } => {
-            frame.rect(area, p.editor_bg);
-            view = lay_out_mermaid(app, frame, view, base, area);
-            if let ViewerContent::Mermaid {
-                laid: Some(laid), ..
-            } = &view.content
-            {
-                let (w, h) = laid.size;
-                let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
-                let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
-                draw_items(frame, &laid.items, (left, top), area);
+    let view = frame.within(area, |frame| {
+        match &view.content {
+            ViewerContent::Mermaid { .. } => {
+                frame.rect(area, p.editor_bg);
+                view = lay_out_mermaid(app, frame, view, base, area);
+                if let ViewerContent::Mermaid {
+                    laid: Some(laid), ..
+                } = &view.content
+                {
+                    let (w, h) = laid.size;
+                    let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
+                    let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
+                    draw_items(frame, &laid.items, (left, top), area);
+                }
+                draw_toolbar(app, frame, p, &mut view, area);
             }
-            draw_toolbar(app, frame, p, &mut view, area);
+            ViewerContent::Image(_) => {
+                let scrim = Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: if p.dark { 0.82 } else { 0.72 },
+                };
+                frame.rect(area, scrim);
+                draw_image_content(frame, p, &mut view, area);
+                draw_toolbar(app, frame, p, &mut view, area);
+                draw_image_footer(app, frame, p, &mut view, area);
+            }
         }
-        ViewerContent::Image(_) => {
-            let scrim = Color {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: if p.dark { 0.82 } else { 0.72 },
-            };
-            frame.rect(area, scrim);
-            draw_image_content(frame, p, &mut view, area);
-            draw_toolbar(app, frame, p, &mut view, area);
-            draw_image_footer(app, frame, p, &mut view, area);
-        }
-    }
+        view
+    });
 
     app.preview.markdown.diagram = Some(view);
 }

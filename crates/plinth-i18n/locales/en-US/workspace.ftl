@@ -120,6 +120,8 @@ properties-item-placeholder = Add an item
 properties-remove-item = Remove item
 properties-delete-field = Delete property
 properties-view-source = YAML source
+properties-tab-fields = Fields
+properties-tab-yaml = YAML
 properties-empty-value = Empty
 properties-invalid-yaml = Enter valid YAML properties before leaving the editor.
 properties-cannot-edit = This change cannot be safely applied to the existing YAML.
@@ -501,3 +503,7 @@ workspace-notebook-time-minutes = { $count }m ago
 workspace-notebook-time-hours = { $count }h ago
 workspace-notebook-time-yesterday = Yesterday
 workspace-notebook-time-days = { $count } days ago
+
+properties-copy-yaml = Copy as YAML code block
+properties-paste-yaml = Paste YAML code block
+properties-conversion-resets = Requires resetting the value

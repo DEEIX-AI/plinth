@@ -1,3 +1,13 @@
+## 0.0.5 · 2026-12-06
+
+- Move, select, and convert Markdown blocks from the gutter. Moves preserve line endings and untouched code blocks. Edit YAML properties with nested lists and objects, and transfer fields through YAML code blocks.
+- Write in long lists with faster live previews. Edit tables with row and column handles, use WikiLink and slash suggestions, preview math as you type, and open images in a lightbox.
+- Manage cloud folders in Files & Sync. Plinth skips online-only files while indexing and can merge non-overlapping file edits. Configure Git, GitHub, S3-compatible storage, or WebDAV as optional sync backends.
+- Import Notion and Feishu exports, Word documents, and Markdown through the desktop app or CLI. Export PDF, HTML, images, or Markdown bundles, and save settings as reusable export presets.
+- Improved shaping and bidirectional layout for multilingual text in the editor and previews.
+
+[Release downloads and installation notes](https://github.com/Loosand/plinth/releases/tag/v0.0.5)
+
 ## 0.0.4 · 2026-12-05
 
 - Redesigned theme settings. Choose separate light and dark themes, preview a randomly generated theme, and save it as a custom theme. Plinth includes six built-in themes, three light and three dark.

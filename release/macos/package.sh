@@ -60,6 +60,12 @@ case "$phase" in
     mv "$bundle/plinth.app" "$app"
     if [[ "$mode" == apple ]]; then
       import_certificate
+      # Optional Developer ID Provisioning Profile + iCloud Ubiquity Container entitlements
+      local -a app_entitlement_args=()
+      if [[ -n "${APPLE_PROVISIONING_PROFILE:-}" ]]; then
+        printf '%s' "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$app/Contents/embedded.provisionprofile"
+        app_entitlement_args=(--entitlements "$root/release/macos/plinth-icloud.entitlements")
+      fi
       # Sign Mach-O leaves before their containing XPCs, frameworks and app.
       while IFS= read -r -d '' binary; do
         if file -b "$binary" | grep -q Mach-O; then
@@ -69,7 +75,7 @@ case "$phase" in
       while IFS= read -r -d '' nested; do
         codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$nested"
       done < <(find "$app/Contents" -depth -type d \( -name '*.xpc' -o -name '*.app' -o -name '*.framework' \) -print0)
-      codesign --force --options runtime --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$app"
+      codesign --force --options runtime "${app_entitlement_args[@]}" --sign "$APPLE_SIGNING_IDENTITY" --keychain "$keychain" --timestamp "$app"
       ditto -c -k --keepParent "$app" "$workdir/app.zip"
       xcrun notarytool submit "$workdir/app.zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
       xcrun stapler staple "$app"

@@ -254,6 +254,19 @@ impl App {
                     self.pick(Pick::SaveAs(id));
                 }
             }
+            ImportAuto => self.start_import(crate::app::import::ImportFormat::Auto),
+            ImportNotion => self.start_import(crate::app::import::ImportFormat::Notion),
+            ImportFeishu => self.start_import(crate::app::import::ImportFormat::Feishu),
+            ImportDocx => self.start_import(crate::app::import::ImportFormat::Docx),
+            ImportMarkdownFolder => {
+                self.start_import(crate::app::import::ImportFormat::MarkdownFolder);
+            }
+            ExportPdf => self.start_export(crate::app::export::ExportFormat::Pdf),
+            ExportHtml => self.start_export(crate::app::export::ExportFormat::Html),
+            ExportImage => self.start_export(crate::app::export::ExportFormat::Png),
+            ExportMarkdown => self.start_export(crate::app::export::ExportFormat::Markdown),
+            ExportDocx => self.start_export(crate::app::export::ExportFormat::Docx),
+            SyncWorkspace => self.sync_active_workspace(),
             CloseTab => {
                 if let Some(index) = self.editor.active {
                     self.close_tab(index);
@@ -376,6 +389,7 @@ impl App {
             MarkdownCopy => {
                 self.copy_note_selection(true);
             }
+            MarkdownCopyRich => self.copy_as_rich_text(),
             ToggleAttribution => self.toggle_attribution_display(),
             PasteAsAi => self.paste_as_ai(),
             PasteEditsFromAi => self.paste_edits_from_ai(),

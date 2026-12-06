@@ -434,7 +434,7 @@ impl App {
     /// 露出的都算读到，末尾的几项滚不到上沿。
     fn book_reached(&self, anchors: &[Option<String>]) -> Option<usize> {
         let md = &self.preview.markdown;
-        let laid = md.layout.as_ref()?;
+        let laid = md.session.layout.as_ref()?;
         let key = (
             laid.source,
             laid.key,

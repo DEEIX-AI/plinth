@@ -68,7 +68,7 @@ pub(super) fn set_caret_byte(app: &mut App, byte: usize) {
 }
 
 pub(super) fn caret_xyh(app: &App) -> Option<(f32, f32, f32)> {
-    let laid = app.preview.markdown.layout.as_ref()?;
+    let laid = app.preview.markdown.session.layout.as_ref()?;
     laid.caret_point(app.live_caret_source()?)
 }
 
@@ -78,10 +78,17 @@ fn invariant_1_hit_caret_roundtrip_across_all_blocks() {
     let (app, dir) = live_doc("inv-1-roundtrip", FULL_DOC);
     // 跳过第 0 块（YAML 属性面板），逐块检查正文所有可定位文本段的命中精度。
     let mut violations = Vec::new();
-    let block_count = app.preview.markdown.layout.as_ref().unwrap().block_count();
+    let block_count = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .block_count();
 
     for block_idx in 1..block_count {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let Some(range) = laid.block_range(block_idx) else {
             continue;
         };
@@ -108,7 +115,7 @@ fn invariant_1_hit_caret_roundtrip_across_all_blocks() {
         // 每块均匀抽样最多 12 个字符位置，覆盖行首、行中、行尾和样式边界。
         let step = (samples.len() / 12).max(1);
         for &(src, glyph_x, mid_y, glyph_w, ch) in samples.iter().step_by(step) {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let Some((cx, cy, ch_h)) = laid.caret_point(src) else {
                 violations.push(format!(
                     "block {block_idx} src={src}('{ch}'): caret_point 返回 None"
@@ -273,7 +280,7 @@ fn invariant_3_focus_blur_and_yaml_pixel_stability() {
     // 切换到 YAML 源码视图，测量失焦态第一行（title: ...）的实际绘制宽度。
     click_link(&mut app, SOURCE);
     let unfocused_width = {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let block = laid.block_at(0).expect("properties block");
         block
             .items()
@@ -415,7 +422,7 @@ fn invariant_5_caret_geometry_and_clearance_unity() {
         }
 
         // 检查与相邻块无碰撞。
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let origin_y = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll());
         if laid.block_count() >= 2 && target_byte < doc.len() {
             let p0_bottom = origin_y + laid.tops()[0] + laid.block_at(0).unwrap().height;
@@ -457,7 +464,7 @@ fn invariant_6_selection_coverage_including_spaces_and_cross_block() {
         set_caret_byte(&mut app, blank_start);
         settle(&mut app);
         let (left, area_y, scroll, caret_y, caret_h, end_x) = {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let (_, y, h) = laid.caret_point(blank_start).unwrap();
             let (ex, _, _) = laid.caret_point(blank_start + 4).unwrap();
             (
@@ -488,6 +495,7 @@ fn invariant_6_selection_coverage_including_spaces_and_cross_block() {
         let rects = app
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -506,7 +514,7 @@ fn invariant_6_selection_coverage_including_spaces_and_cross_block() {
         settle(&mut app);
         let start_byte = "文本".len();
         let (left, area_y, scroll, sx, ex, cy, ch) = {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let (sx, cy, ch) = laid.caret_point(start_byte).unwrap();
             let (ex, _, _) = laid.caret_point(start_byte + 4).unwrap();
             (
@@ -551,7 +559,7 @@ fn invariant_6_selection_coverage_including_spaces_and_cross_block() {
         settle(&mut app);
         let start_byte = "前".len();
         let (left, area_y, scroll, sx, ex, cy, ch) = {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let (sx, cy, ch) = laid.caret_point(start_byte).unwrap();
             let (ex, _, _) = laid.caret_point(start_byte + 4).unwrap();
             (

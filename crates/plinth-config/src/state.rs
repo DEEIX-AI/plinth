@@ -55,6 +55,8 @@ pub struct State {
     pub note_property_schema: BTreeMap<String, Json>,
     /// Independently switchable local folders, most recently opened first.
     pub notebook_workspaces: Vec<PathBuf>,
+    /// 用户在「常用文件夹与同步」中置顶的目录，按置顶顺序排列，不重复。
+    pub pinned_folders: Vec<PathBuf>,
     /// 每个目录上次的现场，最近的在前，每个目录一条，最多 [`MAX_SESSIONS`] 条。
     pub sessions: Vec<Session>,
     /// 上次退出时开着的目录；退出时没有打开目录则为 `None`，下次启动显示开始页。
@@ -498,12 +500,17 @@ impl State {
         let mut seen = std::collections::HashSet::new();
         notebook_workspaces.retain(|p| p.is_absolute() && seen.insert(p.clone()));
 
+        let mut pinned_folders = paths(root.get("pinnedFolders"));
+        let mut seen_pinned = std::collections::HashSet::new();
+        pinned_folders.retain(|p| p.is_absolute() && seen_pinned.insert(p.clone()));
+
         let mut state = State {
             recent,
             recent_files,
             recent_note_edits,
             note_favorites,
             notebook_workspaces,
+            pinned_folders,
             home_tab_order: root
                 .get("homeTabOrder")
                 .and_then(Json::as_array)
@@ -643,6 +650,36 @@ impl State {
         self.notebook_workspaces.insert(0, root.to_owned());
     }
 
+    /// 返回目录 `path` 当前是否已置顶在常用文件夹列表顶部。
+    pub fn is_folder_pinned(&self, path: &Path) -> bool {
+        self.pinned_folders.iter().any(|p| p == path)
+    }
+
+    /// 切换目录 `path` 的置顶状态，返回切换后是否处于置顶状态。
+    pub fn toggle_pinned_folder(&mut self, path: &Path) -> bool {
+        if self.is_folder_pinned(path) {
+            self.pinned_folders.retain(|p| p != path);
+            false
+        } else {
+            self.pinned_folders.insert(0, path.to_path_buf());
+            true
+        }
+    }
+
+    /// 记录并置顶一个常用同步文件夹；不会重复加入。
+    pub fn remember_sync_folder(&mut self, path: &Path) {
+        self.pinned_folders.retain(|p| p != path);
+        self.pinned_folders.insert(0, path.to_path_buf());
+        self.notebook_workspaces.retain(|p| p != path);
+        self.notebook_workspaces.insert(0, path.to_path_buf());
+    }
+
+    /// 从常用文件夹列表与独立工作区列表中移除 `path`；不会删除磁盘上的任何文件。
+    pub fn remove_sync_folder(&mut self, path: &Path) {
+        self.pinned_folders.retain(|p| p != path);
+        self.notebook_workspaces.retain(|p| p != path);
+    }
+
     /// 记录一个目录的现场并移到最前面。
     ///
     /// 同目录的旧记录被替换，超出 [`MAX_SESSIONS`] 的从末尾移除。
@@ -697,6 +734,12 @@ impl State {
             fields.push((
                 "notebookWorkspaces",
                 Json::Array(self.notebook_workspaces.iter().map(path).collect()),
+            ));
+        }
+        if !self.pinned_folders.is_empty() {
+            fields.push((
+                "pinnedFolders",
+                Json::Array(self.pinned_folders.iter().map(path).collect()),
             ));
         }
         if !self.note_property_schema.is_empty() {

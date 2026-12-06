@@ -11,11 +11,15 @@ mod about;
 pub(crate) mod agent;
 mod controls;
 mod keys;
+mod meta;
+pub(crate) mod sync;
 pub(crate) mod themes;
 
 pub use about::*;
 pub use controls::*;
 pub use keys::*;
+pub use meta::*;
+pub use sync::{SyncFolderItem, SyncFoldersLayout};
 
 /// 设置的一个分类，对应左侧分类栏中的一项和右侧的一页。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -25,6 +29,8 @@ pub enum SettingsPage {
     Appearance,
     Editor,
     Workspace,
+    /// 导入与导出：导入默认策略、导出默认规则与外部工具。
+    ImportExport,
     /// 连接 Agent：Skill 安装、CLI 工具与 AI 内容归属配置。
     Agent,
     /// 终端：默认 shell、面板位置、字体、字号和终端行为。
@@ -42,11 +48,12 @@ pub struct Modules {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 7] = [
+    pub const ALL: [SettingsPage; 8] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
         SettingsPage::Workspace,
+        SettingsPage::ImportExport,
         SettingsPage::Keys,
         SettingsPage::Terminal,
         SettingsPage::Agent,
@@ -71,6 +78,7 @@ impl SettingsPage {
             SettingsPage::Keys => t!("settings-page-keys"),
             SettingsPage::General => t!("settings-page-general"),
             SettingsPage::Workspace => t!("settings-page-workspace"),
+            SettingsPage::ImportExport => t!("settings-page-import-export"),
         }
     }
 
@@ -187,37 +195,79 @@ impl SettingsPage {
                 ),
                 group(t!("settings-section-diff"), vec![Setting::DiffInline]),
             ],
-            SettingsPage::Workspace => vec![
-                group(
-                    t!("settings-section-save-restore"),
-                    vec![
-                        Setting::AutoSave,
-                        Setting::HotExit,
-                        Setting::ConfirmClose,
-                        Setting::RestoreFolder,
-                    ],
-                ),
-                group(
-                    t!("settings-section-folders-tabs"),
-                    vec![
-                        Setting::OpenFolder,
-                        Setting::DropFolder,
-                        Setting::PreviewOnClick,
-                    ],
-                ),
-                group(
-                    t!("settings-section-tree-outline"),
-                    vec![Setting::CompactFolders, Setting::Outline],
-                ),
-                group(
-                    t!("settings-section-attachments"),
-                    vec![Setting::ImageFolder, Setting::ImageName],
-                ),
-                group(
+            SettingsPage::Workspace => {
+                let mut sections = vec![
+                    group(
+                        t!("settings-section-save-restore"),
+                        vec![
+                            Setting::AutoSave,
+                            Setting::HotExit,
+                            Setting::ConfirmClose,
+                            Setting::RestoreFolder,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-folders-tabs"),
+                        vec![
+                            Setting::OpenFolder,
+                            Setting::DropFolder,
+                            Setting::PreviewOnClick,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-tree-outline"),
+                        vec![Setting::CompactFolders, Setting::Outline],
+                    ),
+                    group(
+                        t!("settings-section-attachments"),
+                        vec![Setting::ImageFolder, Setting::ImageName],
+                    ),
+                ];
+                {
+                    let mut sync_items = Vec::new();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        if macos || cfg!(windows) {
+                            sync_items.push(Setting::SyncAddICloudFolder);
+                        }
+                        sync_items.push(Setting::SyncAddFolder);
+                        sync_items.push(Setting::SyncNow);
+                        sync_items.push(Setting::SyncProfilesFile);
+                    }
+                    sync_items.push(Setting::SyncConflictPolicy);
+                    sections.push(group(t!("settings-section-sync-folders"), sync_items));
+                }
+                sections.push(group(
                     t!("settings-section-workspace-config"),
                     vec![Setting::WorkspaceConfig],
-                ),
-            ],
+                ));
+                sections
+            }
+            SettingsPage::ImportExport => {
+                let mut sections = vec![
+                    group(
+                        t!("settings-section-import-defaults"),
+                        vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
+                    ),
+                    group(t!("settings-section-export-defaults"), {
+                        let mut items = vec![Setting::ExportPreset];
+                        #[cfg(not(target_arch = "wasm32"))]
+                        items.push(Setting::ExportPresetsFile);
+                        items.extend([
+                            Setting::ExportPdfPageSize,
+                            Setting::ExportHtmlInlineAssets,
+                            Setting::ExportMarkdownFrontMatter,
+                        ]);
+                        items
+                    }),
+                ];
+                #[cfg(not(target_arch = "wasm32"))]
+                sections.push(group(
+                    t!("settings-section-external-tools"),
+                    vec![Setting::ExportPandocPath],
+                ));
+                sections
+            }
             SettingsPage::Agent => vec![
                 Section {
                     title: Some(t!("settings-section-agent-skill")),
@@ -371,7 +421,39 @@ pub enum Setting {
     OpenFolder,
     ImageFolder,
     ImageName,
+    /// 一键创建或打开 iCloud 云盘中的 Plinth 常用目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncAddICloudFolder,
+    /// 通过系统面板将本机或云盘文件夹加入常用列表。
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncAddFolder,
+    /// 立即同步当前工作区（执行 Git 提交/推送或 E2EE 对象存储同步）。
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncNow,
+    /// 打开用于配置 Git/S3/WebDAV/GitHub E2EE 同步通道的配置文件。
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncProfilesFile,
+    /// 磁盘与云端产生差异时的默认冲突处理策略。
+    SyncConflictPolicy,
     WorkspaceConfig,
+    /// 导入时自动将外链图片本地化。
+    ImportLocalizeImages,
+    /// 导入完成后自动打开目标目录。
+    ImportOpenAfter,
+    /// 当前启用的导出预设方案。
+    ExportPreset,
+    /// 打开或编辑导出预设配置文件（`export-presets.json`）。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportPresetsFile,
+    /// 默认导出 PDF 纸张尺寸。
+    ExportPdfPageSize,
+    /// 导出 HTML 时内联样式与图片。
+    ExportHtmlInlineAssets,
+    /// 导出标准 Markdown 时对 YAML Front Matter 的处理。
+    ExportMarkdownFrontMatter,
+    /// 外部 Pandoc 可执行文件路径。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportPandocPath,
     /// 外观（自动、浅色、深色）。
     Theme,
     /// 浅色外观使用的主题。
@@ -560,239 +642,6 @@ impl Setting {
         });
         PAGES.get(&self).copied()
     }
-
-    /// 返回设置项左侧显示的名称。
-    pub fn label(self) -> &'static str {
-        match self {
-            Setting::Language => t!("settings-language"),
-            Setting::RestoreWindow => t!("settings-restore-window"),
-            Setting::RemoteImages => t!("settings-remote-images"),
-            Setting::UiZoom => t!("settings-ui-zoom"),
-            Setting::StatusBar => t!("settings-status-bar"),
-            Setting::SelectionToolbar => t!("settings-selection-toolbar"),
-            Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
-            Setting::OpenFolder => t!("settings-open-folder"),
-            Setting::ImageFolder => t!("settings-image-folder"),
-            Setting::ImageName => t!("settings-image-name"),
-            Setting::WorkspaceConfig => t!("settings-workspace-config"),
-            Setting::Theme => t!("settings-theme"),
-            Setting::LightTheme => t!("settings-light-theme"),
-            Setting::DarkTheme => t!("settings-dark-theme"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ThemesDirectory => t!("settings-themes-directory"),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::InstallTheme => t!("settings-install-theme"),
-            Setting::BodyFont => t!("settings-body-font"),
-            Setting::CodeFont => t!("settings-code-font"),
-            Setting::CustomFontSize => t!("settings-custom-font-size"),
-            Setting::MarkdownFontSize => t!("settings-markdown-font-size"),
-            Setting::LineHeight => t!("settings-line-height"),
-            Setting::LetterSpacing => t!("settings-letter-spacing"),
-            Setting::ContentWidth => t!("settings-content-width"),
-            Setting::ParagraphSpacing => t!("settings-paragraph-spacing"),
-            Setting::EditorFont => t!("settings-editor-font"),
-            Setting::EditorSize => t!("settings-editor-size"),
-            Setting::TabWidth => t!("settings-tab-width"),
-            Setting::AutoSave => t!("settings-auto-save"),
-            Setting::HotExit => t!("settings-hot-exit"),
-            Setting::ConfirmClose => t!("settings-confirm-close"),
-            Setting::RestoreFolder => t!("settings-restore-folder"),
-            Setting::DropFolder => t!("settings-drop-folder"),
-            Setting::StickyScroll => t!("settings-sticky-scroll"),
-            Setting::WordWrap => t!("settings-word-wrap"),
-            Setting::WholeLines => t!("settings-whole-lines"),
-            Setting::Minimap => t!("settings-minimap"),
-            Setting::LineNumbers => t!("settings-line-numbers"),
-            Setting::DiffInline => t!("settings-diff-inline"),
-            Setting::PerformanceHud => t!("settings-perf-hud"),
-            Setting::ExperimentalAgent => t!("settings-experimental-agent"),
-            Setting::AttributionEnabled => t!("settings-attribution-enabled"),
-            Setting::AttributionShowHighlights => t!("settings-attribution-highlights"),
-            Setting::AgentInstallSkill => t!("settings-agent-install-skill"),
-            Setting::AgentSetupPrompt => t!("settings-agent-setup-prompt"),
-            Setting::AgentInstallGuide => t!("settings-agent-install-guide"),
-            Setting::AgentInstallCli => t!("settings-agent-install-cli"),
-            Setting::AgentCliExamples => t!("settings-agent-cli-examples"),
-            Setting::AgentHookCommand => t!("settings-agent-hook-cmd"),
-            Setting::RenderWhitespace => t!("settings-render-whitespace"),
-            Setting::Outline => t!("settings-outline"),
-            Setting::CompactFolders => t!("settings-compact-folders"),
-            Setting::PreviewOnClick => t!("settings-preview-on-click"),
-            Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
-            Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
-            Setting::MarkdownFocus => t!("settings-markdown-focus"),
-            Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
-            Setting::CheckUpdates => t!("settings-check-updates"),
-            Setting::Version => t!("settings-version"),
-            Setting::Website => t!("settings-website"),
-            Setting::Repository => "GitHub",
-            Setting::License => t!("settings-license"),
-            Setting::Updates => t!("settings-updates"),
-            Setting::ReleaseNotes => t!("settings-release-notes"),
-            Setting::TerminalShell => t!("settings-terminal-shell"),
-            Setting::TerminalPosition => t!("settings-terminal-position"),
-            Setting::TerminalTabPosition => t!("settings-terminal-tab-position"),
-            Setting::TerminalFont => t!("settings-terminal-font"),
-            Setting::TerminalSize => t!("settings-terminal-size"),
-            Setting::TerminalCopyOnSelect => t!("settings-terminal-copy-on-select"),
-            Setting::TerminalConfirmClose => t!("settings-terminal-confirm-close"),
-            Setting::TerminalPrompt => t!("settings-terminal-prompt"),
-            Setting::TerminalShellIntegration => t!("settings-terminal-shell-integration"),
-            Setting::TerminalApplicationPriority => t!("settings-terminal-application-priority"),
-            Setting::TerminalOptionAsMeta => t!("settings-terminal-option-as-meta"),
-            Setting::SystemProxy => t!("settings-system-proxy"),
-            Setting::TerminalModule => t!("settings-enable-terminal-module"),
-            Setting::KeySearch => t!("settings-key-search"),
-        }
-    }
-
-    /// 返回名称下方的说明文字；没有说明时返回 `None`。
-    pub fn description(self) -> Option<&'static str> {
-        match self {
-            Setting::Language if cfg!(target_os = "macos") => {
-                Some(t!("settings-language-menu-desc"))
-            }
-            Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
-            Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
-            Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
-            Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
-            Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
-            Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
-            Setting::ImageName => Some(t!("settings-image-name-desc")),
-            Setting::WorkspaceConfig => Some(t!("settings-workspace-config-path")),
-            Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
-            Setting::ContentWidth => Some(t!("settings-content-width-desc")),
-            Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
-            Setting::AutoSave => Some(t!("settings-auto-save-desc")),
-            Setting::HotExit => Some(t!("settings-hot-exit-desc")),
-            Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
-            Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
-            Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
-            Setting::StickyScroll => Some(t!("settings-sticky-scroll-desc")),
-            Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
-            Setting::WholeLines => Some(t!("settings-whole-lines-desc")),
-            Setting::Outline => Some(t!("settings-outline-desc")),
-            Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
-            Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
-            Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
-            Setting::Minimap => Some(t!("settings-minimap-desc")),
-            Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
-            Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
-            Setting::PerformanceHud => Some(t!("settings-perf-hud-desc")),
-            Setting::ExperimentalAgent => Some(t!("settings-experimental-agent-desc")),
-            Setting::AttributionEnabled => Some(t!("settings-attribution-enabled-desc")),
-            Setting::AttributionShowHighlights => Some(t!("settings-attribution-highlights-desc")),
-            Setting::AgentInstallSkill => Some(t!("settings-agent-install-skill-desc")),
-            Setting::AgentSetupPrompt => Some(t!("settings-agent-setup-prompt-desc")),
-            Setting::AgentInstallCli => Some(t!("settings-agent-install-cli-desc")),
-            Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
-            Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
-            Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
-            Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
-            // 绘制时换成当前的更新状态（`UpdateState`）。
-            Setting::Updates => Some(t!("settings-updates-off")),
-            Setting::SystemProxy => Some(t!("settings-system-proxy-desc")),
-            Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
-            Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),
-            Setting::TerminalConfirmClose => Some(t!("settings-terminal-confirm-close-desc")),
-            Setting::TerminalPrompt => Some(t!("settings-terminal-prompt-desc")),
-            Setting::TerminalShellIntegration => {
-                Some(t!("settings-terminal-shell-integration-desc"))
-            }
-            Setting::TerminalOptionAsMeta => Some(t!("settings-terminal-option-as-meta-desc")),
-            Setting::TerminalApplicationPriority => {
-                Some(t!("settings-terminal-application-priority-desc"))
-            }
-            _ => None,
-        }
-    }
-
-    /// 是否属于主题管理操作条。
-    pub(crate) fn is_theme_action(self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        return matches!(self, Setting::InstallTheme | Setting::ThemesDirectory);
-        #[cfg(target_arch = "wasm32")]
-        false
-    }
-
-    /// 返回设置项右侧的控件种类。
-    pub fn control(self) -> SettingControl {
-        match self {
-            Setting::EditorFont | Setting::TerminalFont => SettingControl::Font,
-            Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
-                SettingControl::Stepper
-            }
-            Setting::MarkdownFontSize => SettingControl::Number,
-            Setting::ImageFolder | Setting::ImageName => SettingControl::Text,
-            Setting::Theme => SettingControl::Themes,
-            Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
-            Setting::CustomFontSize
-            | Setting::RestoreWindow
-            | Setting::RemoteImages
-            | Setting::StatusBar
-            | Setting::SelectionToolbar
-            | Setting::MarkdownShortcuts
-            | Setting::HotExit
-            | Setting::ConfirmClose
-            | Setting::RestoreFolder
-            | Setting::CompactFolders
-            | Setting::PreviewOnClick
-            | Setting::StickyScroll
-            | Setting::WordWrap
-            | Setting::WholeLines
-            | Setting::Minimap
-            | Setting::Outline
-            | Setting::LineNumbers
-            | Setting::DiffInline
-            | Setting::PerformanceHud
-            | Setting::ExperimentalAgent
-            | Setting::AttributionEnabled
-            | Setting::AttributionShowHighlights
-            | Setting::MarkdownLineNumbers
-            | Setting::MarkdownFocus
-            | Setting::MarkdownTypewriter
-            | Setting::CheckUpdates
-            | Setting::SystemProxy
-            | Setting::TerminalModule
-            | Setting::TerminalCopyOnSelect
-            | Setting::TerminalConfirmClose
-            | Setting::TerminalPrompt
-            | Setting::TerminalShellIntegration
-            | Setting::TerminalApplicationPriority => SettingControl::Switch,
-            Setting::TerminalShell => SettingControl::Command,
-            Setting::BodyFont
-            | Setting::CodeFont
-            | Setting::LineHeight
-            | Setting::LetterSpacing
-            | Setting::ContentWidth
-            | Setting::ParagraphSpacing
-            | Setting::RenderWhitespace
-            | Setting::TerminalPosition
-            | Setting::TerminalTabPosition
-            | Setting::TerminalOptionAsMeta
-            | Setting::DropFolder
-            | Setting::Language
-            | Setting::OpenFolder
-            | Setting::AutoSave => SettingControl::Choice,
-            Setting::KeySearch => SettingControl::Search,
-            Setting::Version => SettingControl::CopyValue,
-            Setting::ReleaseNotes
-            | Setting::Website
-            | Setting::Repository
-            | Setting::License
-            | Setting::AgentInstallGuide => SettingControl::Link,
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ThemesDirectory | Setting::InstallTheme => SettingControl::Button,
-            Setting::Updates
-            | Setting::DefaultMarkdownApp
-            | Setting::WorkspaceConfig
-            | Setting::AgentInstallSkill
-            | Setting::AgentSetupPrompt
-            | Setting::AgentInstallCli
-            | Setting::AgentCliExamples
-            | Setting::AgentHookCommand => SettingControl::Button,
-        }
-    }
 }
 
 /// 设置项右边的控件种类。
@@ -824,60 +673,6 @@ pub enum SettingControl {
     Link,
     /// 右侧的按钮（「检查更新」）。
     Button,
-}
-
-/// 返回「Markdown 预览正文宽度」中选项 `choice` 的名字。
-pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
-    use plinth_config::TextWidth::{Full, Standard, Wide};
-    match choice {
-        Standard => t!("settings-text-width-standard"),
-        Wide => t!("settings-text-width-wide"),
-        Full => t!("settings-text-width-full"),
-    }
-}
-
-/// 返回「自动保存」设置中选项 `choice` 的名字。
-pub fn auto_save_label(choice: plinth_config::AutoSave) -> &'static str {
-    use plinth_config::AutoSave::{AfterDelay, Off, OnFocusChange};
-
-    match choice {
-        Off => t!("settings-auto-save-off"),
-        OnFocusChange => t!("settings-auto-save-focus"),
-        AfterDelay => t!("settings-auto-save-delay"),
-    }
-}
-
-/// 返回「拖入目录」设置中选项 `choice` 的名字。
-pub fn drop_folder_label(choice: plinth_config::FolderDrop) -> &'static str {
-    use plinth_config::FolderDrop::{Add, Ask, Open};
-
-    match choice {
-        Ask => t!("settings-drop-folder-ask"),
-        Add => t!("settings-drop-folder-add"),
-        Open => t!("settings-drop-folder-open"),
-    }
-}
-
-/// 返回「空白符」设置中选项 `choice` 的名字。
-pub fn whitespace_label(choice: plinth_config::RenderWhitespace) -> &'static str {
-    use plinth_config::RenderWhitespace::{All, None, Selection, Trailing};
-    match choice {
-        None => t!("settings-render-whitespace-none"),
-        Selection => t!("settings-render-whitespace-selection"),
-        Trailing => t!("settings-render-whitespace-trailing"),
-        All => t!("settings-render-whitespace-all"),
-    }
-}
-
-/// 返回「Meta 键」设置中选项 `choice` 的名字。
-pub fn option_as_meta_label(choice: plinth_config::OptionAsMeta) -> &'static str {
-    use plinth_config::OptionAsMeta::{Both, Left, None, Right};
-    match choice {
-        Left => t!("settings-terminal-option-as-meta-left"),
-        Right => t!("settings-terminal-option-as-meta-right"),
-        Both => t!("settings-terminal-option-as-meta-both"),
-        None => t!("settings-terminal-option-as-meta-none"),
-    }
 }
 
 /// 返回一段界面文字的函数；文字随当前界面语言变化，常量表中以此代替字符串。
@@ -961,6 +756,12 @@ pub enum SettingsPart {
     ThemeMixSave,
     /// 顶部主题操作条：还原到已选主题。
     ThemeMixReset,
+    /// 「文件与同步」常用文件夹：点击行直接打开该目录。
+    SyncFolderOpen(usize),
+    /// 「文件与同步」常用文件夹：切换置顶状态。
+    SyncFolderPin(usize),
+    /// 「文件与同步」常用文件夹：从常用列表移除（不删文件）。
+    SyncFolderRemove(usize),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -987,6 +788,8 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
     pub theme_mixer_active: bool,
+    /// 「文件与同步」页要展示的常用文件夹列表。
+    pub sync_folders: &'a [SyncFolderItem],
 }
 
 /// Search page names, section names, labels and descriptions in display order.
@@ -1051,6 +854,8 @@ pub struct SettingsLayout {
     pub close: Rect,
     /// 标题下方可以滚动的区域。
     pub body: Rect,
+    /// 「快捷键」页顶部的固定控件。
+    pub keys_header: KeysHeader,
     /// 每组的底色区域。
     pub groups: Vec<Rect>,
     /// 组上方的标题：标题所在行的位置和标题文字。
@@ -1061,6 +866,8 @@ pub struct SettingsLayout {
     pub rows: Vec<SettingRow>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
+    /// 「文件与同步」页常用文件夹列表卡片的布局。
+    pub sync_folders: SyncFoldersLayout,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -1078,15 +885,21 @@ pub struct SettingRow {
     pub control: Rect,
 }
 
+/// 要测量的设置页文字，包括当前选中的下拉值。
+pub(crate) enum SettingsMeasure<'a> {
+    SmallText(&'a str),
+    UiText(&'a str),
+    Popup(Setting),
+}
+
 impl SettingsLayout {
     /// 计算设置浮层的几何。
     ///
-    /// `window` 是窗口矩形，`view` 是当前的界面状态，`measure` 返回一段说明文字的宽度（逻辑
-    /// 像素），说明放不下一行时折行，该行随之加高。
+    /// `window` 是窗口矩形，`view` 是当前的界面状态，`measure` 返回文字的宽度（逻辑像素）。
     pub fn compute(
         window: Rect,
         view: &SettingsView<'_>,
-        measure: &mut dyn FnMut(&str) -> f32,
+        measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
     ) -> Self {
         Self::compute_at(settings_card(window, view.offset), view, measure, None)
     }
@@ -1096,7 +909,7 @@ impl SettingsLayout {
         window: Rect,
         chrome: f32,
         view: &SettingsView<'_>,
-        measure: &mut dyn FnMut(&str) -> f32,
+        measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
     ) -> Self {
         Self::compute_at(window, view, measure, Some(chrome))
     }
@@ -1104,7 +917,7 @@ impl SettingsLayout {
     fn compute_at(
         card: Rect,
         view: &SettingsView<'_>,
-        measure: &mut dyn FnMut(&str) -> f32,
+        measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
         chrome: Option<f32>,
     ) -> Self {
         let &SettingsView {
@@ -1116,8 +929,9 @@ impl SettingsLayout {
             modules,
             editing,
             scroll,
+            offset: _,
             theme_mixer_active,
-            ..
+            sync_folders: sync_items,
         } = view;
         let searching = !query.trim().is_empty();
 
@@ -1173,6 +987,13 @@ impl SettingsLayout {
             right.w,
             (right.bottom() - header.bottom()).max(0.0),
         );
+        let keys_header = if page == SettingsPage::Keys {
+            let value_w = measure(SettingsMeasure::UiText(keymap::current_preset().title()));
+            let label_w = measure(SettingsMeasure::UiText(t!("settings-keys-keymap")));
+            KeysLayout::header(body, value_w, label_w)
+        } else {
+            KeysLayout::header(body, 0.0, 0.0)
+        };
 
         let (x, group_w) = (
             body.x + SETTINGS_PAD,
@@ -1184,6 +1005,8 @@ impl SettingsLayout {
         let mut separators = Vec::new();
         let mut rows = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut sync_folders = SyncFoldersLayout::default();
 
         let sections = if searching {
             search_sections(query, custom_font_size, modules)
@@ -1217,6 +1040,8 @@ impl SettingsLayout {
                 .into_iter()
                 .partition(|setting| !searching && setting.is_theme_action());
             let has_theme_bar = !searching && items.contains(&Setting::Theme);
+            #[cfg(not(target_arch = "wasm32"))]
+            let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
             let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
                 .into_iter()
                 .partition(|s| s.control() != SettingControl::Action);
@@ -1228,9 +1053,17 @@ impl SettingsLayout {
                     group_w,
                     theme_mixer_active,
                     !cfg!(target_arch = "wasm32"),
-                    measure,
+                    &mut |text| measure(SettingsMeasure::SmallText(text)),
                 );
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if has_sync_folders {
+                sync_folders = sync::compute(x, &mut y, group_w, sync_items, &mut |text| {
+                    measure(SettingsMeasure::SmallText(text))
+                });
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = sync_items;
 
             let top = y;
             for (n, setting) in in_group.into_iter().enumerate() {
@@ -1239,15 +1072,18 @@ impl SettingsLayout {
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
                 }
                 let editing = editing == Some(setting);
-                let h = row_height(setting, Rect::new(x, y, group_w, 0.0), editing, measure);
-                let row = Rect::new(x, y, group_w, h);
-                let control = control_rect(setting, row, editing);
+                let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
+                let mut control = control_rect(setting, row, editing, measure);
+                row.h = row_height(setting, row, control, &mut |text| {
+                    measure(SettingsMeasure::SmallText(text))
+                });
+                control.y += (row.h - SETTINGS_ROW) / 2.0;
                 rows.push(SettingRow {
                     setting,
                     row,
                     control,
                 });
-                y += h;
+                y += row.h;
             }
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
@@ -1293,11 +1129,13 @@ impl SettingsLayout {
             header,
             close,
             body,
+            keys_header,
             groups,
             headings,
             separators,
             rows,
             theme_bar,
+            sync_folders,
             content_h: y + scroll - body.y + SETTINGS_BOTTOM,
         }
     }
@@ -1344,6 +1182,17 @@ impl SettingsLayout {
         if bar.reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::ThemeMixReset);
         }
+        for (i, row) in self.sync_folders.rows.iter().enumerate() {
+            if row.pin.contains(x, y) {
+                return Some(SettingsPart::SyncFolderPin(i));
+            }
+            if row.remove.contains(x, y) {
+                return Some(SettingsPart::SyncFolderRemove(i));
+            }
+            if row.row.contains(x, y) {
+                return Some(SettingsPart::SyncFolderOpen(i));
+            }
+        }
 
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
         if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
@@ -1389,16 +1238,16 @@ impl SettingsLayout {
 ///
 /// 有说明的行按说明折成的行数加高（见 [`description_lines`]）。
 ///
-/// `row` 给出该行的横向位置和宽度，`editing` 为该行是否正在输入，`measure` 量说明文字的宽度。
+/// `measure` 量说明文字的宽度。
 fn row_height(
     setting: Setting,
     row: Rect,
-    editing: bool,
+    control: Rect,
     measure: &mut dyn FnMut(&str) -> f32,
 ) -> f32 {
     match setting.description() {
         Some(text) => {
-            let room = description_room(row, control_rect(setting, row, editing));
+            let room = description_room(row, control);
             let lines = description_lines(setting, text, room, measure).len();
             SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
         }

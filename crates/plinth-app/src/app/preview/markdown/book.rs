@@ -56,7 +56,12 @@ impl App {
     /// 正在预览一本书时，保持对齐到滚动位置 `y` 处的内容，直到用户滚动；返回是否在预览书。
     pub(in crate::app) fn hold_book_at(&mut self, y: f32) -> bool {
         let md = &mut self.preview.markdown;
-        let Some(place) = md.layout.as_ref().and_then(|laid| place_at(laid, y)) else {
+        let Some(place) = md
+            .session
+            .layout
+            .as_ref()
+            .and_then(|laid| place_at(laid, y))
+        else {
             return false;
         };
         if md.book.path.is_none() {
@@ -69,7 +74,7 @@ impl App {
     /// 排版完成后按待对齐的位置滚动（见 [`BookPlaces::hold`]）。绘制预览时调用。
     pub(crate) fn hold_book_place(&mut self) {
         let md = &mut self.preview.markdown;
-        let (Some(laid), Some((place, set))) = (md.layout.as_ref(), md.book.hold) else {
+        let (Some(laid), Some((place, set))) = (md.session.layout.as_ref(), md.book.hold) else {
             return;
         };
         if set.is_some_and(|y| y != md.scroll()) {
@@ -126,7 +131,7 @@ impl crate::app::preview::markdown::MarkdownPreview {
         if let Some((place, _)) = self.book.hold {
             return Some(place);
         }
-        place_at(self.layout.as_ref()?, self.scroll())
+        place_at(self.session.layout.as_ref()?, self.scroll())
     }
 
     /// 离开正在预览的书（切换文档、不再显示预览）：记下阅读位置。

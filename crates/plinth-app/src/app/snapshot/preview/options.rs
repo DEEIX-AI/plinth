@@ -25,7 +25,14 @@ fn notes(name: &str, mode: PreviewMode) -> (App, PathBuf) {
 
 /// 正文宽度：最宽的一块（标题下的横线与正文同宽）。
 fn text_width(app: &App) -> f32 {
-    app.preview.markdown.layout.as_ref().unwrap().key.width
+    app.preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .key
+        .width
 }
 
 /// 正文宽度默认为「标准」，不超过 [`MAX_WIDTH`]；在预览右键菜单的「正文宽度」中改为「较宽」
@@ -52,6 +59,7 @@ fn the_text_width_has_three_levels() {
         let left = app
             .preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -83,7 +91,7 @@ fn shoot_writing_page() {
         paint(&mut app);
         app.set_preview_mode(PreviewMode::Preview);
         settle(&mut app);
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let area = app.preview.markdown.area;
         assert!(
             laid.key.width <= MAX_WIDTH
@@ -103,14 +111,23 @@ fn the_editable_preview_numbers_source_lines() {
     assert!(app.markdown_live());
     assert!(!app.markdown_line_numbers_on());
     let lines = || {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let rope = app.editor.active().unwrap().text().rope().unwrap();
         let found = laid.source_lines(rope, 0.0..laid.height);
         found.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
     };
     assert_eq!(lines(), [0, 2, 4, 8, 9, 10, 13, 15]);
     // 可编辑的预览在左侧编行号，代码块里不再另编。
-    assert!(!app.preview.markdown.layout.as_ref().unwrap().key.numbers);
+    assert!(
+        !app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .key
+            .numbers
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -121,7 +138,16 @@ fn the_editable_preview_numbers_source_lines() {
 fn code_blocks_are_numbered_in_the_read_only_preview() {
     let (mut app, dir) = notes("md-code-numbers", PreviewMode::Split);
     assert!(!app.markdown_live());
-    let key = |app: &App| app.preview.markdown.layout.as_ref().unwrap().key.numbers;
+    let key = |app: &App| {
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .key
+            .numbers
+    };
     assert!(!key(&app));
     assert!(!app.menu_checked(MenuCommand::MarkdownLineNumbers));
     app.settings_toggle(Setting::MarkdownLineNumbers);
@@ -231,7 +257,7 @@ fn a_long_document_is_laid_out_over_several_frames_after_its_width_changes() {
     app.set_text_width(plinth_config::TextWidth::Full);
     settle(&mut app);
     let laid = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         (laid.key.width, laid.height, laid.stale_count())
     };
     let (wide, wide_height, waiting) = laid(&app);
@@ -241,7 +267,7 @@ fn a_long_document_is_laid_out_over_several_frames_after_its_width_changes() {
     app.preview.markdown.scroll_to(wide_height / 2.0);
     paint(&mut app);
     let top = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         laid.place_at(laid.content_y(app.preview.markdown.scroll()))
             .unwrap()
     };
@@ -259,11 +285,11 @@ fn a_long_document_is_laid_out_over_several_frames_after_its_width_changes() {
     assert_eq!(top(&app).0, held);
     let area = app.preview.markdown.area;
     let shown = {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let y = laid.content_y(app.preview.markdown.scroll());
         laid.blocks_in(y, y + area.h)
     };
-    let laid_now = app.preview.markdown.layout.as_ref().unwrap();
+    let laid_now = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(shown.clone().all(|i| !laid_now.is_stale(i)), "{shown:?}");
 
     // 给足时间：下一帧排完，顶边所在的块仍是那一块。
@@ -306,7 +332,7 @@ fn a_long_document_keeps_layout_only_near_the_viewport() {
     settle(&mut app);
     // （释放了要画的项的块数，视口内是否都排好了，总高度）
     let state = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let y = laid.content_y(app.preview.markdown.scroll());
         let seen = laid.blocks_in(y, y + app.preview.markdown.area.h);
         let shed = laid.iter_blocks().filter(|(_, _, b)| b.is_shed()).count();
@@ -315,7 +341,7 @@ fn a_long_document_keeps_layout_only_near_the_viewport() {
     };
     let (shed, drawn, height, seen) = state(&app);
     assert!(shed > 1000 && drawn && seen.start == 0, "{shed} {seen:?}");
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(
         laid.block_at(1400).unwrap().is_shed() && laid.block_at(1400).unwrap().links_to("#p1400")
     );
@@ -330,6 +356,7 @@ fn a_long_document_keeps_layout_only_near_the_viewport() {
     assert!(
         app.preview
             .markdown
+            .session
             .layout
             .as_ref()
             .unwrap()
@@ -349,14 +376,14 @@ fn a_long_document_keeps_layout_only_near_the_viewport() {
     let (_, drawn, now, seen) = state(&app);
     assert!(drawn && seen.contains(&1450), "{seen:?}");
     assert_eq!(now, height);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(!laid.block_at(1450).unwrap().is_shed());
 
     // 改变宽度后分帧重排，排完后离视口远的块仍然释放。
     app.set_text_width(plinth_config::TextWidth::Full);
     settle(&mut app);
     let (shed, drawn, _, seen) = state(&app);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(
         shed > 1000 && drawn,
         "{shed} {seen:?}; retained: {:?}; pending: {}",
@@ -372,7 +399,7 @@ fn a_long_document_keeps_layout_only_near_the_viewport() {
     settle(&mut app);
     let (_, drawn, _, seen) = state(&app);
     assert!(drawn && seen.end >= 1499, "{seen:?}");
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(!laid.block_at(1499).unwrap().is_shed() && laid.block_at(0).unwrap().is_shed());
     app.run(plinth_editor::Command::DocStart { extend: false });
     settle(&mut app);

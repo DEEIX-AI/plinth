@@ -1316,3 +1316,118 @@ fn the_panel_position_survives_a_restart() {
     assert_eq!(config.terminal_right, Some(false));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
+    let dir = sample_folder("terminal-top-bar-button");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.terminal_enabled = Some(false);
+    paint(&mut app);
+
+    assert!(!app.status_bar_shown());
+    assert_eq!(app.layout.terminal_button, Rect::default());
+
+    app.settings_toggle(crate::layout::Setting::TerminalModule);
+    paint(&mut app);
+    let button = app.layout.terminal_button;
+    assert!(button.w > 0.0);
+    assert!(app.layout.top_bar.contains(button.x + 1.0, button.y + 1.0));
+    assert!(button.right() <= app.tabs.new_tab.x);
+
+    let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    app.on_mouse_move(center.0, center.1);
+    assert_eq!(app.pointer.hover, crate::app::Hover::TerminalButton);
+    assert!(app.pointer.hover.has_tooltip());
+
+    app.attach_idle_helper();
+    click(&mut app, center);
+    paint(&mut app);
+    assert!(app.terminal.open);
+
+    click(&mut app, center);
+    paint(&mut app);
+    assert!(!app.terminal.open);
+
+    // 单文档 Markdown 模式下按从左到右依次为：专注模式 -> 终端 -> 新建(+)。
+    let mut md_app = app_with(&note, false);
+    md_app.panels.sidebar.legacy_chrome = false;
+    md_app.config.terminal_enabled = Some(true);
+    paint(&mut md_app);
+    assert!(md_app.markdown_writing());
+    assert!(md_app.hits.focus_mode.w > 0.0);
+    assert!(md_app.layout.terminal_button.w > 0.0);
+    assert!(md_app.tabs.new_tab.w > 0.0);
+    assert!(md_app.hits.focus_mode.right() <= md_app.layout.terminal_button.x);
+    assert!(md_app.layout.terminal_button.right() <= md_app.tabs.new_tab.x);
+
+    md_app.settings_toggle(crate::layout::Setting::TerminalModule);
+    paint(&mut md_app);
+    assert_eq!(md_app.layout.terminal_button, Rect::default());
+    assert!(md_app.hits.focus_mode.right() <= md_app.tabs.new_tab.x);
+    assert_eq!(
+        md_app.tabs.new_tab.x - md_app.hits.focus_mode.right(),
+        crate::theme::BUTTON_GAP
+    );
+
+    app.settings_toggle(crate::layout::Setting::TerminalModule);
+    paint(&mut app);
+    assert_eq!(app.layout.terminal_button, Rect::default());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn top_bar_terminal_button_ignores_input_while_fading_out() {
+    use crate::app::animation::{Clock, EXIT_FADE, MODULE_FADE};
+
+    let dir = sample_folder("terminal-top-bar-fade");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.terminal_enabled = Some(true);
+    paint(&mut app);
+    let full_w = app.layout.terminal_button.w;
+    assert!(full_w > 0.0);
+
+    app.settings_toggle(crate::layout::Setting::TerminalModule);
+    let fx = &mut app.motion.module_fx.terminal;
+    fx.track(true, None);
+    fx.track(
+        false,
+        Some(Clock::frozen(EXIT_FADE + MODULE_FADE / 3, MODULE_FADE)),
+    );
+    app.relayout();
+    paint(&mut app);
+
+    let button = app.layout.terminal_button;
+    assert!(button.w > 0.0 && button.w < full_w);
+    let at = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+    app.on_mouse_move(at.0, at.1);
+    assert_ne!(app.pointer.hover, crate::app::Hover::TerminalButton);
+    click(&mut app, at);
+    assert!(!app.terminal.open);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn top_bar_terminal_button_respects_right_dock_and_maximize() {
+    let dir = sample_folder("terminal-top-bar-dock");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.panels.sidebar.legacy_chrome = false;
+    show_terminal(&mut app, "$ ");
+    app.config.terminal_right = Some(true);
+    paint(&mut app);
+
+    let button = app.layout.terminal_button;
+    assert!(button.w > 0.0);
+    assert!(button.right() <= app.layout.top_bar.right());
+    assert!(button.right() <= app.layout.terminal.x);
+
+    app.terminal.maximized = true;
+    app.terminal.grow = None;
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.terminal_button.w, 0.0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

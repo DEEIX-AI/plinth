@@ -124,7 +124,7 @@ impl App {
             .markdown
             .doc
             .filter(|&id| id == doc.id)
-            .and(self.preview.markdown.parsed.as_deref());
+            .and(self.preview.markdown.session.parsed.as_deref());
         let Some(segments) = plinth_richtext::commands::inline_format_segments(
             rope,
             selection,

@@ -1221,6 +1221,8 @@ plinth-cli — Plinth 本地 Markdown 工作区与 AI 归属命令行工具
   theme check DIR                     校验主题清单、对比度与字体文件
   theme init DIR --id ID --name NAME [--scheme light|dark|auto]
   theme list                          列出内置和已安装的主题
+  import <SOURCE> --to <DEST> [--format auto|notion|feishu|docx|markdown|html|epub] [--localize-images]
+                                      批量迁移文档到新目录并生成 import-report.md
   guide                               输出面向外部 Agent 的使用指南 (SKILL.md)
 
 退出码:

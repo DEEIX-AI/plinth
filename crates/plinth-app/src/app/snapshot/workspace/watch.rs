@@ -262,7 +262,7 @@ fn conflicts_wait_for_the_user_to_pick_a_side() {
     // 当前标签显示冲突卡片；另一个标签只在提示条中列出。
     paint(&mut app);
     let (card, buttons) = app.hits.conflict_card.clone().unwrap();
-    assert_eq!(buttons.len(), 3);
+    assert_eq!(buttons.len(), 4);
     assert!(buttons.iter().all(|(b, _)| card.contains(b.x, b.y)));
     assert!(card.right() <= app.layout.editor.right());
     let notice = app.notice.text.clone().unwrap_or_default();
@@ -499,6 +499,53 @@ fn large_files_save_in_the_background_and_skip_their_own_write() {
     app.apply_changes(changes(&dir, &["big.log"]));
     assert!(app.active_conflict().is_none());
     app.disk.saves.running.remove(&id);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn conflict_keep_both_saves_unsaved_copy_and_reloads_disk() {
+    let dir = sample_folder("watch-keep-both");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let note = dir.join("note.md");
+    std::fs::write(&note, "initial\n").unwrap();
+    let mut app = app_with(&note, false);
+
+    app.run(Command::Insert("mine ".into()));
+    std::fs::write(&note, "theirs\n").unwrap();
+    touch_later(&note);
+    app.apply_changes(changes(&dir, &["note.md"]));
+    assert_eq!(app.active_conflict().as_deref(), Some("note.md"));
+
+    paint(&mut app);
+    let (_, buttons) = app.hits.conflict_card.clone().unwrap();
+    let keep_both = buttons
+        .iter()
+        .find(|(_, a)| *a == ConflictAction::KeepBoth)
+        .unwrap()
+        .0;
+    app.on_mouse_move(keep_both.x + 4.0, keep_both.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "theirs\n");
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+
+    let copies: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("note.conflict-") && n.ends_with(".md"))
+        })
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(&copies[0]).unwrap(),
+        "mine initial\n"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

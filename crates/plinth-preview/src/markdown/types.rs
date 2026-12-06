@@ -242,9 +242,28 @@ pub enum Block {
     },
 }
 
+/// 真实列表项的原文范围和源文本指纹。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ListItemMeta {
+    /// 相对顶层块起点的原文字节范围。
+    pub range: Range<usize>,
+    /// 项原文的哈希，包含列表标记和内部换行。
+    pub hash: u64,
+    pub(super) plain_line: bool,
+}
+
+impl ListItemMeta {
+    /// 此项只有一行普通文本，其原文哈希足以标识排版内容。
+    pub fn is_plain_line(&self) -> bool {
+        self.plain_line
+    }
+}
+
 /// 列表里的一项。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Item {
+    /// 原文的列表项范围，自动生成的项没有此范围。
+    pub meta: Option<ListItemMeta>,
     /// 任务列表的勾选状态；不是任务时为 `None`。
     pub task: Option<bool>,
     /// 勾选框 `[ ]` 在原文中的位置（字节偏移，相对顶层块的开头）。

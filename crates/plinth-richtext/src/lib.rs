@@ -11,10 +11,12 @@
 
 pub mod clipboard;
 pub mod commands;
+pub mod coords;
 pub mod decorations;
 pub mod input_rules;
 pub mod layout;
 pub mod mapping;
+pub mod overlay;
 pub mod session;
 
 pub use clipboard::{CopyPayload, PasteSpot};
@@ -22,6 +24,7 @@ pub use commands::{
     BackspaceAction, DeleteAction, EditPlan, EnterPlan, LiveKey, LiveKeyAction, LiveKeyModifiers,
     TableStepPlan, WritingCommand, plan_select_all, plan_table_line_break, plan_table_paste,
 };
+pub use coords::{ByteOffset, ByteRange, CharOffset, CharRange, VisualOffset};
 pub use decorations::{
     Decoration, DecorationId, DecorationKind, DecorationLayer, DecorationSet, MarkStyle,
     WidgetAction, WidgetStyle,
@@ -33,11 +36,11 @@ pub use layout::{
     PAD_NARROW, Point, SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH, WIDGET_GAP, interpolate, line_box,
 };
 pub use mapping::{
-    Assoc, ChangeMap, ChangeSeq, Fenced, LiveKey as LayoutLiveKey, LiveLeaf, SourceBridge,
-    fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before, line_end, line_text,
-    paragraph_lines,
+    Assoc, ByteChangeMap, ChangeMap, ChangeSeq, CharChangeMap, Fenced, LiveKey as LayoutLiveKey,
+    LiveLeaf, SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before,
+    line_end, line_text, paragraph_lines,
 };
 pub use session::{
-    LiveState, ScrollFollow, follow_caret_scroll, row_affinity, vertical_move_target,
-    visible_position,
+    DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
+    row_affinity, vertical_move_target, visible_position,
 };

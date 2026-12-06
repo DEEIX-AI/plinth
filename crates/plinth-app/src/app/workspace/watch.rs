@@ -10,7 +10,8 @@ use std::sync::mpsc;
 use web_time::{Duration, Instant};
 
 use plinth_editor::{
-    Changes, DirListing, DiskChange, DiskRead, DiskSync, DiskTaken, EncodingRead, Watcher,
+    AutoMergeOutcome, Changes, DirListing, DiskChange, DiskRead, DiskSync, DiskTaken, EncodingRead,
+    Watcher,
 };
 
 use super::*;
@@ -327,6 +328,8 @@ impl App {
         let mut taken = Vec::new();
         let mut attr_reload_ids = Vec::new();
         let active = self.editor.active().map(|d| d.id);
+        let auto_merge_conflict = self.config.sync_conflict_policy.unwrap_or_default()
+            == plinth_config::SyncConflictPolicy::AutoMerge;
 
         while let Ok((id, ticket, back)) = self.disk.rereads.results.1.try_recv() {
             let tickets = match back {
@@ -347,9 +350,17 @@ impl App {
                             report.reloaded.push(doc.name().into_owned());
                         }
                         DiskSync::Done(DiskChange::Conflict) => {
-                            report.marked = true;
-                            if active != Some(id) {
-                                report.conflicts.push(doc.name().into_owned());
+                            if auto_merge_conflict
+                                && matches!(doc.try_auto_merge_disk(), Ok(AutoMergeOutcome::Merged))
+                            {
+                                report.changed = true;
+                                report.auto_merged.push(doc.name().into_owned());
+                                attr_reload_ids.push(id);
+                            } else {
+                                report.marked = true;
+                                if active != Some(id) {
+                                    report.conflicts.push(doc.name().into_owned());
+                                }
                             }
                         }
                         DiskSync::Done(_) => {}
@@ -434,6 +445,14 @@ impl App {
                 NoticeKind::Warning,
                 plinth_i18n::t!("workspace-disk-conflicts", names = names),
             );
+        } else if !report.auto_merged.is_empty() {
+            let names = report
+                .auto_merged
+                .join(plinth_i18n::t!("workspace-list-separator"));
+            self.flash(plinth_i18n::t!(
+                "editor-disk-conflict-auto-merged",
+                names = names
+            ));
         } else if !report.reloaded.is_empty() {
             let names = report
                 .reloaded
@@ -448,6 +467,8 @@ impl App {
 struct DiskReport {
     /// 重新加载了的文档名。
     reloaded: Vec<String>,
+    /// 非重叠修改已自动三方合并的文档名。
+    auto_merged: Vec<String>,
     /// 标记为冲突的非当前文档名。
     conflicts: Vec<String>,
     /// 有文档标记为冲突（包括当前文档）。

@@ -75,13 +75,14 @@ fn repeated_enter_moves_the_visible_caret_down_one_row_at_a_time() {
         let y = |app: &App| {
             app.preview
                 .markdown
+                .session
                 .layout
                 .as_ref()
                 .unwrap()
                 .caret_point(app.live_caret_source().unwrap())
                 .map_or(
                     {
-                        let l = app.preview.markdown.layout.as_ref().unwrap();
+                        let l = app.preview.markdown.session.layout.as_ref().unwrap();
                         l.body_bottom() - l.height
                     },
                     |(_, y, _)| y,
@@ -114,7 +115,7 @@ fn repeated_enter_moves_the_visible_caret_down_one_row_at_a_time() {
 fn intentional_blank_rows_stay_visible_after_leaving_the_gap_and_reopening() {
     use winit::keyboard::{Key, NamedKey};
     let (mut app, dir) = live_doc("md-keep-blank-rows", "第一段\n\n第二段\n");
-    let second = |app: &App| app.preview.markdown.layout.as_ref().unwrap().tops()[1];
+    let second = |app: &App| app.preview.markdown.session.layout.as_ref().unwrap().tops()[1];
     let original = second(&app);
     put_caret(&mut app, "第一段", true);
     for _ in 0..3 {
@@ -167,7 +168,7 @@ fn block_separators_are_spacing_in_the_editable_preview() {
         let second_start = source.find(second).unwrap();
         let blank = first_end + eol.len();
         let (x, y) = {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let gap_top = laid.tops()[0] + laid.block_at(0).unwrap().height;
             let gap_bottom = laid.tops()[1];
             (
@@ -233,7 +234,7 @@ fn heading_separators_are_spacing_not_focusable_lines() {
         let next_start = source.find(next_text).unwrap();
         let (mut app, dir) = live_doc(&format!("md-heading-separator-{name}"), source);
         let (x, y) = {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let top = laid.tops()[0] + laid.block_at(0).unwrap().height;
             (
                 laid.column_bounds().0 + 10.0,
@@ -287,7 +288,7 @@ fn a_click_below_the_body_opens_one_empty_paragraph() {
     ] {
         let (mut app, dir) = live_doc(&format!("md-click-below-{name}"), source);
         let below = |app: &App| {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             (
                 laid.column_bounds().0 + 10.0,
                 app.preview.markdown.area.y + laid.height() - app.preview.markdown.scroll() + 20.0,
@@ -317,7 +318,7 @@ fn a_blank_paragraph_at_the_end_has_a_body_height_caret() {
     put_caret(&mut app, "最后一段。", true);
     let body_caret = app.ime.cursor.unwrap();
     let area = app.preview.markdown.area;
-    let layout = app.preview.markdown.layout.as_ref().unwrap();
+    let layout = app.preview.markdown.session.layout.as_ref().unwrap();
     let x = layout.column_bounds().0 + 10.0;
     let y = area.y + layout.height() - app.preview.markdown.scroll() + 20.0;
     super::click(&mut app, (x, y));
@@ -336,7 +337,7 @@ fn a_separator_after_properties_places_the_caret_in_the_body() {
     let (mut app, dir) = live_doc("md-property-separator", source);
     let body = source.find("##").unwrap();
     let (x, y) = {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let gap_top = laid.tops()[0] + laid.block_at(0).unwrap().height;
         let gap_bottom = laid.tops()[1];
         assert!(gap_bottom > gap_top);
@@ -364,7 +365,7 @@ fn click_and_vertical_arrows_reach_each_blank_row() {
         let source = format!("甲{}乙", eol.repeat(4));
         let (mut app, dir) = live_doc(&format!("md-click-blank-{name}"), &source);
         let gap = |app: &App| {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             (
                 laid.tops()[0] + laid.block_at(0).unwrap().height,
                 laid.tops()[1],
@@ -374,7 +375,7 @@ fn click_and_vertical_arrows_reach_each_blank_row() {
         let first = "甲".len();
         for row in 0..3 {
             put_caret(&mut app, "乙", false);
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let x = laid.column_bounds().0 + 45.0;
             let y = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll())
                 + top
@@ -383,7 +384,7 @@ fn click_and_vertical_arrows_reach_each_blank_row() {
             settle(&mut app);
             let expected = first + eol.len() * (row + 1);
             assert_eq!(app.live_caret_source(), Some(expected), "{name} row {row}");
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             assert!(laid.caret_point(expected).is_some());
             assert!((gap(&app).1 - bottom).abs() < 1.0, "body jumped");
         }
@@ -427,7 +428,7 @@ fn blank_rows_at_document_edges_and_after_properties_are_clickable() {
         let (mut app, dir) = live_doc(&format!("md-blank-{name}"), &source);
         let mut previous_y = 0.0;
         for offset in offsets {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let (_, top, h) = laid
                 .caret_point(offset)
                 .expect("each blank row has a caret box");
@@ -479,7 +480,7 @@ fn end_stays_on_the_same_visual_line_after_looking_up_both_sides_of_a_wrap() {
     paint(&mut app);
     let at = app.live_caret_source().unwrap();
     assert!((1..source.len()).contains(&at));
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let above = laid.caret_point_with_affinity(at, true).unwrap();
     let below = laid.caret_point_with_affinity(at, false).unwrap();
     assert!(above.1 < below.1);
@@ -572,7 +573,7 @@ fn clicking_a_rule_puts_the_caret_on_it() {
         put_caret(&mut app, "前文", true);
         let area = app.preview.markdown.area;
         let middle = |app: &App, s: &str| {
-            let laid = app.preview.markdown.layout.as_ref().unwrap();
+            let laid = app.preview.markdown.session.layout.as_ref().unwrap();
             let at = doc_text(app).find(s).unwrap();
             let (_, y, h) = laid.caret_point(at).unwrap();
             area.y + y - app.preview.markdown.scroll() + h / 2.0
@@ -595,7 +596,7 @@ fn clicking_a_rule_puts_the_caret_on_it() {
 fn source_lookup_finds_footnotes_in_display_order() {
     let source = "ref[^a]\n\n[^a]: note\n\nnext\n\nlast\n";
     let (app, dir) = live_doc("md-focus-footnote-source", source);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let footnote = laid.block_at_source(source.find("note").unwrap());
     assert_eq!(footnote, Some(laid.block_count() - 1));
     assert_eq!(laid.block_at_source(source.find("next").unwrap()), Some(1));
@@ -669,7 +670,7 @@ fn vertical_arrows_follow_wrapped_rows_in_one_source_line() {
     app.start_live_editing();
     paint(&mut app);
     let second_row = {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let mut spans = laid.spans(0..1);
         let (_, _, _, first_baseline, ..) = spans.next().expect("first display row");
         let (_, _, _, _, _, span, _, _) = spans
@@ -724,7 +725,7 @@ fn document_end_scrolls_an_offscreen_last_paragraph_into_view() {
     put_caret(&mut app, "前文", false);
     let top = app.preview.markdown.scroll();
     let (last_top, viewport_height) = {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         (
             laid.tops().last().unwrap() + (laid.body_bottom() - laid.height),
             app.preview.markdown.area.h,
@@ -750,7 +751,7 @@ fn typing_trailing_spaces_advances_visible_caret() {
     );
     put_caret(&mut app, "你好，打了很多空格", true);
     let caret_x = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         laid.caret_point(app.live_caret_source().unwrap())
             .unwrap()
             .0
@@ -784,7 +785,7 @@ fn typing_trailing_spaces_advances_visible_caret() {
 fn blank_row_caret_has_clearance_from_neighboring_paragraphs() {
     let source = "适用读者：正文\n\n\n**摘要** 第二段\n";
     let (app, dir) = live_doc("md-blank-clearance", source);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let gap_top = laid.tops()[0] + laid.block_at(0).unwrap().height;
     let gap_bottom = laid.tops()[1];
     let second_blank = source.find("\n\n\n").unwrap() + 2;
@@ -820,7 +821,7 @@ fn typing_spaces_on_blank_line_advances_caret_without_jump_or_overlap() {
     settle(&mut app);
 
     let caret_x = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         laid.caret_point(app.live_caret_source().unwrap())
             .unwrap()
             .0
@@ -848,7 +849,7 @@ fn typing_spaces_on_blank_line_advances_caret_without_jump_or_overlap() {
         );
         // 绘制出的光标矩形不得侵入邻接段落。
         let ime = app.ime.cursor.expect("空行光标已绘制");
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let origin_y = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll());
         let p0_bottom = origin_y + laid.tops()[0] + laid.block_at(0).unwrap().height;
         let p1_top = origin_y + laid.tops()[1];
@@ -867,7 +868,7 @@ fn typing_spaces_on_blank_line_advances_caret_without_jump_or_overlap() {
 
     // 在含 4 个空格的空行上点击行首和空格末尾，分别落回第 0 列和第 4 列。
     let (left, area_y, scroll, caret_y, caret_h) = {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let (_, y, h) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
         (
             laid.column_bounds().0,
@@ -881,16 +882,19 @@ fn typing_spaces_on_blank_line_advances_caret_without_jump_or_overlap() {
     let hit_start = app
         .preview
         .markdown
+        .session
         .layout
         .as_ref()
         .unwrap()
         .source_at(area_y, scroll, left, click_y);
-    let hit_end = app.preview.markdown.layout.as_ref().unwrap().source_at(
-        area_y,
-        scroll,
-        left + prev_x,
-        click_y,
-    );
+    let hit_end = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .unwrap()
+        .source_at(area_y, scroll, left + prev_x, click_y);
     assert_eq!(hit_start, Some(blank_byte));
     assert_eq!(hit_end, Some(blank_byte + 4));
 
@@ -917,7 +921,7 @@ fn epidemic_modeling_multiline_spaces_and_click_roundtrip() {
     settle(&mut app);
 
     let caret_x = |app: &App| {
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         laid.caret_point(app.live_caret_source().unwrap())
             .unwrap()
             .0
@@ -945,7 +949,7 @@ fn epidemic_modeling_multiline_spaces_and_click_roundtrip() {
         put_caret(&mut app, needle, false);
         settle(&mut app);
         let src = app.live_caret_source().unwrap();
-        let laid = app.preview.markdown.layout.as_ref().unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let (x, y, h) = laid.caret_point(src).expect("caret point");
         let left = laid.column_bounds().0;
         let area_y = app.preview.markdown.area.y;
@@ -993,7 +997,7 @@ fn blank_row_caret_matches_body_caret_height_and_selects_spaces() {
     // 在空行输入 4 个空格后，选中这些空格必须生成非空选区矩形，且宽度随选中空格数线性增长。
     app.run(plinth_editor::Command::Insert("    ".into()));
     settle(&mut app);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let two = laid.blank_selection_rects(blank_byte, blank_byte + 2);
     let four = laid.blank_selection_rects(blank_byte, blank_byte + 4);
     assert_eq!(two.len(), 1, "选中 2 个空行空格应生成 1 个选区矩形");

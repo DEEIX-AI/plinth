@@ -1,10 +1,11 @@
 //! In-place editing, boolean toggling, collection appending, layout switching, and menus for nested YAML nodes.
 
 use plinth_i18n::t;
+use plinth_preview::markdown::properties::control::{NestedAction, PropertyControl};
 use plinth_preview::markdown::properties::path::{
-    PathStep, ValueKind, add_key_patch, append_item_patch, convert_path_type_patch, decode_path,
-    encode_path, insert_sibling_patch, move_path_patch, node_at_path, remove_path_patch,
-    rename_key_patch, set_scalar_patch, toggle_bool_patch, toggle_collection_flow_patch,
+    PathStep, ValueKind, add_key_patch, append_item_patch, convert_path_type_patch,
+    insert_sibling_patch, move_path_patch, node_at_path, remove_path_patch, rename_key_patch,
+    set_scalar_patch, toggle_bool_patch, toggle_collection_flow_patch,
 };
 use plinth_preview::markdown::properties::{self, Kind, YamlNode};
 use plinth_render::Rect;
@@ -30,16 +31,13 @@ impl App {
         self.invalidate_property_panel();
     }
 
-    pub(in crate::app) fn toggle_nested_property_bool(&mut self, path_raw: &str) {
+    pub(in crate::app) fn toggle_nested_property_bool(&mut self, path: &[PathStep]) {
         if !self.note_properties_available() {
             return;
         }
-        let Some(path) = decode_path(path_raw) else {
-            return;
-        };
         let Some((span, replacement)) = self
             .property_prefix()
-            .and_then(|prefix| toggle_bool_patch(&prefix, &path))
+            .and_then(|prefix| toggle_bool_patch(&prefix, path))
         else {
             self.flash(t!("properties-cannot-edit"));
             return;
@@ -51,18 +49,15 @@ impl App {
 
     pub(in crate::app) fn append_nested_property_item(
         &mut self,
-        path_raw: &str,
+        path: &[PathStep],
         input: Option<&str>,
     ) -> bool {
         if !self.note_properties_available() {
             return false;
         }
-        let Some(path) = decode_path(path_raw) else {
-            return false;
-        };
         let Some((span, replacement)) = self
             .property_prefix()
-            .and_then(|prefix| append_item_patch(&prefix, &path, input))
+            .and_then(|prefix| append_item_patch(&prefix, path, input))
         else {
             self.flash(t!("properties-cannot-edit"));
             return false;
@@ -74,13 +69,10 @@ impl App {
         true
     }
 
-    pub(in crate::app) fn press_nested_add_item(&mut self, path_raw: &str, anchor: Rect) {
-        let Some(path) = decode_path(path_raw) else {
-            return;
-        };
+    pub(in crate::app) fn press_nested_add_item(&mut self, path: &[PathStep], anchor: Rect) {
         let is_template_list = self
             .property_prefix()
-            .and_then(|p| node_at_path(&p, &path))
+            .and_then(|p| node_at_path(&p, path))
             .is_some_and(|n| {
                 matches!(
                     n,
@@ -91,22 +83,19 @@ impl App {
                 )
             });
         if is_template_list {
-            let _ = self.append_nested_property_item(path_raw, None);
+            let _ = self.append_nested_property_item(path, None);
         } else {
-            self.open_nested_property_input(path_raw, anchor, PropertyInput::NestedAddItem);
+            self.open_nested_property_input(path, anchor, PropertyInput::NestedAddItem);
         }
     }
 
-    pub(in crate::app) fn remove_nested_property(&mut self, path_raw: &str) {
+    pub(in crate::app) fn remove_nested_property(&mut self, path: &[PathStep]) {
         if !self.note_properties_available() {
             return;
         }
-        let Some(path) = decode_path(path_raw) else {
-            return;
-        };
         let Some((span, replacement)) = self
             .property_prefix()
-            .and_then(|prefix| remove_path_patch(&prefix, &path))
+            .and_then(|prefix| remove_path_patch(&prefix, path))
         else {
             self.flash(t!("properties-cannot-edit"));
             return;
@@ -118,7 +107,7 @@ impl App {
 
     pub(in crate::app) fn open_nested_property_input(
         &mut self,
-        path_raw: &str,
+        path: &[PathStep],
         anchor: Rect,
         input: PropertyInput,
     ) {
@@ -128,12 +117,9 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(path) = decode_path(path_raw) else {
-            return;
-        };
         let node = self
             .property_prefix()
-            .and_then(|prefix| node_at_path(&prefix, &path));
+            .and_then(|prefix| node_at_path(&prefix, path));
 
         let (original, target) = match input {
             PropertyInput::NestedValue => {
@@ -144,23 +130,29 @@ impl App {
                     Some(YamlNode::Bool(b)) => b.to_string(),
                     _ => return,
                 };
-                (text, format!("{}{path_raw}", properties::NESTED_VAL))
+                (
+                    text,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Value),
+                )
             }
             PropertyInput::NestedKey => {
                 let Some(PathStep::Key(k)) = path.last() else {
                     return;
                 };
-                (k.clone(), format!("{}{path_raw}", properties::NESTED_KEY))
+                (
+                    k.clone(),
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Key),
+                )
             }
             PropertyInput::NestedAddItem => (
                 String::new(),
-                format!("{}{path_raw}", properties::NESTED_ADD_ITEM),
+                PropertyControl::Nested(path.to_vec(), NestedAction::AddItem),
             ),
             PropertyInput::NestedAddKey => (
                 String::new(),
-                format!("{}{path_raw}", properties::NESTED_ADD_KEY),
+                PropertyControl::Nested(path.to_vec(), NestedAction::AddKey),
             ),
-            PropertyInput::NestedAddTop(_) => (String::new(), properties::ADD.into()),
+            PropertyInput::NestedAddTop(_) => (String::new(), PropertyControl::Add),
             _ => return,
         };
         let (name, month) = (
@@ -187,7 +179,7 @@ impl App {
             rows: Vec::new(),
             month: (month.0, month.1),
             source_error: None,
-            nested_path: path,
+            nested_path: path.to_vec(),
         });
     }
 
@@ -232,27 +224,24 @@ impl App {
         self.apply_property_patch(span, replacement)
     }
 
-    pub(in crate::app) fn open_nested_property_menu(&mut self, path_raw: &str, at: (f32, f32)) {
+    pub(in crate::app) fn open_nested_property_menu(&mut self, path: &[PathStep], at: (f32, f32)) {
         if !self.note_properties_available() {
             return;
         }
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let Some(path) = decode_path(path_raw) else {
-            return;
-        };
         let Some(prefix) = self.property_prefix() else {
             return;
         };
-        let Some(node) = node_at_path(&prefix, &path) else {
+        let Some(node) = node_at_path(&prefix, path) else {
             return;
         };
         let (can_toggle_flow, flow_active) = match &node {
             YamlNode::Seq { flow, .. } | YamlNode::Map { flow, .. } => (true, *flow),
             _ => (false, false),
         };
-        let sibling_pos = sibling_position(&prefix, &path);
+        let sibling_pos = sibling_position(&prefix, path);
         self.open_context_menu(
             MenuTarget::NoteProperty(PropertyMenu {
                 doc: doc.id,
@@ -261,7 +250,7 @@ impl App {
                 options: Vec::new(),
                 chosen: Vec::new(),
                 block_list: !flow_active,
-                nested_path: path,
+                nested_path: path.to_vec(),
                 value_kind: Some(ValueKind::from_node(&node)),
                 can_toggle_flow,
                 flow_active,
@@ -301,6 +290,7 @@ impl App {
         }
         if !menu.nested_path.is_empty() {
             entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Item(MenuCommand::PropertyExportYaml, true));
             entries.push(MenuEntry::Item(MenuCommand::PropertyNestedDelete, true));
         }
         entries
@@ -373,7 +363,7 @@ impl App {
             options: Vec::new(),
             chosen: Vec::new(),
             block_list: !flow_active,
-            nested_path: path,
+            nested_path: path.to_vec(),
             value_kind: Some(ValueKind::from_node(&node)),
             can_toggle_flow,
             flow_active,
@@ -406,8 +396,4 @@ fn sibling_position(prefix: &str, path: &[PathStep]) -> Option<(usize, usize)> {
         }
         _ => None,
     }
-}
-
-pub(super) fn encode_root_path() -> String {
-    encode_path(&[])
 }

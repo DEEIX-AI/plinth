@@ -31,6 +31,20 @@ pub(super) fn draw_plain(
                 span,
             } => {
                 if let Some(span) = span {
+                    if span.rtl {
+                        frame.directional_text(
+                            *font,
+                            *faux,
+                            *size,
+                            (left + x, top + baseline),
+                            text,
+                            &span.advances,
+                            true,
+                            *color,
+                            clip,
+                        );
+                        continue;
+                    }
                     frame.text_faux_advances(
                         *font,
                         *faux,
@@ -159,6 +173,53 @@ pub(super) fn draw_dimmed_text_slices(
     }
 }
 
+/// 连写和组合字需要整段整形，因此先确定弱化区间，再裁剪同一排版结果。
+pub(super) fn draw_dimmed_directional(
+    frame: &mut Frame<'_>,
+    (font, faux, size): (FontKind, plinth_render::Faux, f32),
+    (x, baseline): (f32, f32),
+    text: &str,
+    span: &plinth_typeset::Span,
+    (color, dimmed): (Color, &[(usize, usize, f32)]),
+    clip: Rect,
+) {
+    let end = span.advances.len();
+    let mut bounds = vec![0, end];
+    bounds.extend(
+        dimmed
+            .iter()
+            .flat_map(|&(a, b, _)| [a.min(end), b.min(end)]),
+    );
+    bounds.sort_unstable();
+    bounds.dedup();
+    for pair in bounds.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let alpha = dimmed
+            .iter()
+            .filter(|&&(from, to, _)| a >= from && a < to)
+            .fold(1.0_f32, |f, &(_, _, opacity)| f.min(opacity));
+        let (left, right) = span.visual_range(a, b);
+        let left = if left == 0.0 { clip.x } else { x + left };
+        let right = if (right - span.x_at(if span.rtl { 0 } else { end })).abs() < 0.001 {
+            clip.right()
+        } else {
+            x + right
+        };
+        let strip = Rect::new(left, clip.y, (right - left).max(0.0), clip.h).intersect(clip);
+        frame.directional_text(
+            font,
+            faux,
+            size,
+            (x, baseline),
+            text,
+            &span.advances,
+            span.rtl,
+            color.alpha(color.a * alpha),
+            strip,
+        );
+    }
+}
+
 /// 绘制落在块间/文末空行槽位中的区间装饰。
 pub(super) fn draw_decoration_gaps(
     frame: &mut Frame<'_>,
@@ -170,7 +231,7 @@ pub(super) fn draw_decoration_gaps(
 ) {
     use plinth_richtext::MarkStyle;
     for (range, style) in decorations.marks() {
-        for rect in laid.blank_selection_rects(range.start, range.end) {
+        for rect in laid.blank_selection_rects(range.start.0, range.end.0) {
             let r = Rect::new(left + rect.x, origin_y + rect.y, rect.w, rect.h);
             if r.bottom() <= clip.y || r.y >= clip.bottom() {
                 continue;
@@ -213,7 +274,7 @@ pub(super) fn draw_decoration_widgets(
         clip,
     } = *ctx;
     for (at, text, style) in decorations.inline_widgets() {
-        if let Some((x, y, h)) = laid.inline_widget_point(at) {
+        if let Some((x, y, h)) = laid.inline_widget_point(at.0) {
             let sy = origin_y + laid.content_y(y);
             if sy + h <= clip.y || sy >= clip.bottom() {
                 continue;
@@ -353,7 +414,7 @@ fn build_widget_card<'a>(
 pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let color = app.palette.error.alpha(0.7);
     let mut covered: Vec<Rect> = Vec::new();
-    if let Some(laid) = app.preview.markdown.layout.as_ref() {
+    if let Some(laid) = app.preview.markdown.session.layout.as_ref() {
         let (left, _) = laid.column_bounds();
         let max = (app.preview.markdown.height - area.h).max(0.0);
         let scroll = app.preview.markdown.scroll().min(max);
@@ -361,10 +422,11 @@ pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect
         for dec in app
             .preview
             .markdown
+            .session
             .decorations
             .in_layer(plinth_richtext::DecorationLayer::Diagnostic)
         {
-            for rect in laid.mark_rects(dec.range.clone()) {
+            for rect in laid.mark_rects(plinth_richtext::ByteOffset::raw_range(&dec.range)) {
                 covered.push(Rect::new(left + rect.x, origin_y + rect.y, rect.w, rect.h));
             }
         }
@@ -373,7 +435,7 @@ pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect
     let links = std::mem::take(&mut app.hits.markdown_links);
     for (rect, url) in &links {
         // 预览控件的地址以 `\u{1}` 开头，不检查。
-        if url.starts_with('\u{1}') || app.check_markdown_link(url).is_none() {
+        if url.is_empty() || url.starts_with('\u{1}') || app.check_markdown_link(url).is_none() {
             continue;
         }
         if covered.iter().any(|c| {

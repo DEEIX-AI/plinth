@@ -122,7 +122,7 @@ fn after_caret(app: &App, len: usize) -> String {
 
 /// 返回光标在屏幕上的纵坐标（窗口坐标）。
 fn caret_screen_y(app: &App) -> f32 {
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let (_, y, _) = laid.caret_point(app.live_caret_source().unwrap()).unwrap();
     app.preview.markdown.area.y + y - app.preview.markdown.scroll()
 }

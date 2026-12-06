@@ -147,6 +147,7 @@ impl App {
         let doc = self.editor.active()?;
         let md = &self.preview.markdown;
         let parsed = md
+            .session
             .parsed
             .as_ref()
             .filter(|_| md.doc == Some(doc.id) && md.checked == Some(doc.revision))?;
@@ -511,9 +512,11 @@ impl App {
                 if let Some(menu) = self.complex_top_menu(&field.name, index) {
                     return self.nested_property_menu(&menu);
                 }
-                let kinds = Kind::ALL
-                    .map(|kind| MenuEntry::Item(MenuCommand::PropertyType(kind), true))
-                    .to_vec();
+                let kinds =
+                    properties::convertible_targets(&field.value, self.property_kind(&field))
+                        .into_iter()
+                        .map(|option| MenuEntry::Item(MenuCommand::PropertyType(option.kind), true))
+                        .collect();
                 let mut menu = vec![MenuEntry::Item(MenuCommand::EditProperty, field.editable)];
                 if field.editable {
                     menu.push(MenuEntry::Submenu(t!("properties-type").into(), kinds));
@@ -528,6 +531,7 @@ impl App {
                         menu.push(MenuEntry::Item(MenuCommand::PropertyToggleListStyle, true));
                     }
                 }
+                menu.push(MenuEntry::Item(MenuCommand::PropertyExportYaml, true));
                 menu.push(MenuEntry::Separator);
                 menu.push(MenuEntry::Item(MenuCommand::PropertyMoveUp, index > 0));
                 menu.push(MenuEntry::Item(
@@ -539,28 +543,81 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn start_add_property_kind(&mut self, kind: properties::path::ValueKind) {
-        let anchor = self
-            .hits
+    pub(super) fn press_property_control(
+        &mut self,
+        control: plinth_richtext::overlay::PropertyControl,
+        rect: plinth_render::Rect,
+    ) {
+        use plinth_preview::markdown::properties::control::{
+            NestedAction, PropertyControl, RowAction,
+        };
+        use popup::PropertyInput;
+        match control {
+            PropertyControl::Add => self.open_property_menu(None, self.pointer.mouse),
+            PropertyControl::Toggle => self.toggle_property_panel(),
+            PropertyControl::Fields => self.show_property_source(false, rect),
+            PropertyControl::Source => self.show_property_source(true, rect),
+            PropertyControl::Cancel => self.cancel_property_source(),
+            PropertyControl::Raw => self.open_property_source(rect),
+            PropertyControl::Row(index, action) => match action {
+                RowAction::Type => self.open_property_menu(Some(index), self.pointer.mouse),
+                RowAction::Name => self.open_property_value(index, rect, PropertyInput::Name),
+                RowAction::AddItem => {
+                    self.open_property_value(index, rect, PropertyInput::ListItem)
+                }
+                RowAction::Value => self.open_property_value(index, rect, PropertyInput::Value),
+                RowAction::Delete => self.remove_note_property(index),
+                RowAction::RemoveItem(item) => self.remove_property_item(index, item),
+                RowAction::Highlight => {}
+            },
+            PropertyControl::Nested(path, action) => match action {
+                NestedAction::Value => {
+                    self.open_nested_property_input(&path, rect, PropertyInput::NestedValue)
+                }
+                NestedAction::Key => {
+                    self.open_nested_property_input(&path, rect, PropertyInput::NestedKey)
+                }
+                NestedAction::Bool => self.toggle_nested_property_bool(&path),
+                NestedAction::Type => self.open_nested_property_menu(&path, self.pointer.mouse),
+                NestedAction::AddKey => {
+                    self.open_nested_property_input(&path, rect, PropertyInput::NestedAddKey)
+                }
+                NestedAction::AddItem => self.press_nested_add_item(&path, rect),
+                NestedAction::Delete => self.remove_nested_property(&path),
+            },
+        }
+    }
+
+    pub(super) fn property_control_rect(
+        &self,
+        handle: &plinth_richtext::overlay::PropertyControl,
+    ) -> Option<plinth_render::Rect> {
+        self.hits
             .markdown_links
             .iter()
-            .find(|(_, url)| url == properties::ADD)
-            .map_or_else(
-                || {
-                    plinth_render::Rect::new(
-                        self.pointer.mouse.0,
-                        self.pointer.mouse.1,
-                        120.0,
-                        24.0,
-                    )
-                },
-                |(r, _)| *r,
-            );
-        let root = nested::encode_root_path();
-        self.open_nested_property_input(&root, anchor, popup::PropertyInput::NestedAddTop(kind));
+            .enumerate()
+            .find_map(|(index, (rect, _))| {
+                (self.hits.property_control(index) == Some(handle)).then_some(*rect)
+            })
+    }
+
+    pub(in crate::app) fn start_add_property_kind(&mut self, kind: properties::path::ValueKind) {
+        let anchor = self
+            .property_control_rect(&plinth_richtext::overlay::PropertyControl::Add)
+            .unwrap_or_else(|| {
+                plinth_render::Rect::new(self.pointer.mouse.0, self.pointer.mouse.1, 120.0, 24.0)
+            });
+        self.open_nested_property_input(&[], anchor, popup::PropertyInput::NestedAddTop(kind));
     }
 
     pub(in crate::app) fn select_property_menu(&mut self, menu: PropertyMenu, cmd: MenuCommand) {
+        if matches!(
+            cmd,
+            MenuCommand::PropertyExportYaml | MenuCommand::PropertyImportYaml
+        ) {
+            self.transfer_property_yaml(&menu, cmd == MenuCommand::PropertyExportYaml);
+            return;
+        }
         if !menu.nested_path.is_empty() {
             self.run_nested_property_menu(menu, cmd);
             return;
@@ -680,7 +737,6 @@ impl App {
         let kind = match cmd {
             MenuCommand::PropertyType(kind) => {
                 if let Some(ref f) = field {
-                    let from = self.property_kind(f);
                     let options = if kind.is_choice() {
                         option_text(&self.property_options(&f.name))
                     } else {
@@ -692,7 +748,7 @@ impl App {
                         field: Some(f.name.clone()),
                         kind,
                     };
-                    match properties::convert_value(from, kind, &f.input) {
+                    match properties::convert_node(&f.value, kind) {
                         properties::Conversion::Lossless(val) => {
                             if !self.apply_property(&edit, &f.name, &val, &options) {
                                 self.flash(t!("properties-cannot-edit"));
@@ -863,6 +919,145 @@ impl App {
                 fields.remove(name);
             }
         });
+    }
+
+    pub(in crate::app) fn paste_property_yaml(&mut self) {
+        if let Some(doc) = self.editor.active() {
+            self.transfer_property_yaml(
+                &PropertyMenu {
+                    doc: doc.id,
+                    revision: doc.revision,
+                    index: None,
+                    options: Vec::new(),
+                    chosen: Vec::new(),
+                    block_list: false,
+                    nested_path: Vec::new(),
+                    value_kind: None,
+                    can_toggle_flow: false,
+                    flow_active: false,
+                    sibling_pos: None,
+                },
+                false,
+            );
+        }
+    }
+
+    fn transfer_property_yaml(&mut self, menu: &PropertyMenu, export: bool) {
+        let Some(doc) = self
+            .editor
+            .active()
+            .filter(|doc| doc.id == menu.doc && doc.revision == menu.revision)
+        else {
+            return;
+        };
+        let eol = doc.line_ending.as_str();
+        if export {
+            let path = if menu.nested_path.is_empty() {
+                let Some(field) = menu.index.and_then(|index| self.property_field(index)) else {
+                    return;
+                };
+                vec![properties::path::PathStep::Key(field.name)]
+            } else {
+                menu.nested_path.clone()
+            };
+            if let Some(text) = self
+                .property_prefix()
+                .and_then(|source| properties::export_property_to_yaml_fence(&source, &path, eol))
+            {
+                self.set_clipboard(text, false);
+                self.flash(t!("editor-selection-copied"));
+            }
+            return;
+        }
+        let Some(text) = self.clipboard_text() else {
+            return;
+        };
+        let source = self.property_prefix().unwrap_or_default();
+        let mut fences = plinth_preview::markdown::code_fences(text.trim());
+        let plan = fences
+            .next()
+            .filter(|fence| {
+                let full = text.trim();
+                let mut lines = full.lines();
+                let first = lines.next().unwrap_or_default();
+                let marker = first.chars().next().unwrap_or_default();
+                let width = first.chars().take_while(|&ch| ch == marker).count();
+                let last = lines.last().unwrap_or_default().trim_end();
+                fence.info.eq_ignore_ascii_case("yaml")
+                    && fence.source == (0..full.len())
+                    && width >= 3
+                    && last.len() >= width
+                    && last.chars().all(|ch| ch == marker)
+            })
+            .and_then(|fence| {
+                properties::import_yaml_fence_to_header(&source, &text.trim()[fence.content?], eol)
+            });
+        if !plan.is_some_and(|plan| self.apply_native_property_import(plan)) {
+            self.flash(t!("properties-invalid-value"));
+        }
+    }
+
+    fn apply_native_property_import(&mut self, plan: properties::HeaderImportPlan) -> bool {
+        use plinth_core::{Change, EditKind, Selection, Transaction};
+        use plinth_richtext::{ByteOffset, SourceBridge};
+        let Some(doc) = self
+            .editor
+            .active_mut()
+            .filter(|doc| doc.readonly_reason().is_none())
+        else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let start = SourceBridge::to_char(rope, ByteOffset(plan.replace.start)).0;
+        let end = SourceBridge::to_char(rope, ByteOffset(plan.replace.end)).0;
+        if !doc.fits_edit(start, end) {
+            return false;
+        }
+        let inserted = plan.insert.chars().count();
+        let map = |pos| {
+            if pos >= end {
+                pos + inserted - (end - start)
+            } else if pos >= start {
+                start + inserted
+            } else {
+                pos
+            }
+        };
+        let before = doc.selection;
+        let after = Selection::new(map(before.anchor), map(before.head));
+        let change = Change {
+            start,
+            removed: rope.slice(start..end).to_string(),
+            inserted: plan.insert,
+        };
+        doc.collapse_selections();
+        doc.apply(Transaction::new(
+            vec![change],
+            before,
+            after,
+            EditKind::Other,
+        ));
+        self.invalidate_property_panel();
+        self.relayout();
+        self.request_redraw();
+        true
+    }
+
+    pub(in crate::app) fn property_conversion_loses_value(
+        &self,
+        menu: &PropertyMenu,
+        target: Kind,
+    ) -> bool {
+        menu.index
+            .and_then(|index| self.property_field(index))
+            .is_some_and(|field| {
+                matches!(
+                    properties::convert_node(&field.value, target),
+                    properties::Conversion::Reset(_)
+                )
+            })
     }
 
     fn apply_property_patch(&mut self, span: std::ops::Range<usize>, replacement: String) -> bool {

@@ -150,6 +150,8 @@ impl App {
     }
 
     pub(in crate::app) fn start_property_picker(&mut self, popup: PropertyPopup) {
+        self.activate_markdown_control(plinth_richtext::overlay::ControlOverlay::Picker, false);
+        self.overlays.context_menu = None;
         self.start_picker(None, Some(popup));
     }
 

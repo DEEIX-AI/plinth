@@ -87,6 +87,9 @@ impl App {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.reset_theme_mix();
             }
+            Some(SettingsPart::SyncFolderOpen(i)) => self.open_sync_folder(i),
+            Some(SettingsPart::SyncFolderPin(i)) => self.toggle_pin_sync_folder(i),
+            Some(SettingsPart::SyncFolderRemove(i)) => self.remove_sync_folder(i),
             Some(SettingsPart::Switch(setting)) => {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);

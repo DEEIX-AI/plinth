@@ -9,7 +9,7 @@
 
 use plinth_preview::markdown::Alert;
 use plinth_preview::markdown::paragraph::{Target, WikiTarget};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 
 use super::*;
 
@@ -55,11 +55,20 @@ pub(crate) enum Kind {
     CodeLanguage,
 }
 
+use plinth_richtext::{
+    CharOffset, LiveKey,
+    overlay::{
+        ActiveOverlay, ControlOverlay, ControlSession, OverlayEpoch, OverlayKeyMask, TriggerId,
+        route_overlay_key,
+    },
+};
+
 /// 补全地址的状态。
 #[derive(Default)]
 pub(crate) struct Suggest {
     /// 正在补全的内容：文档、开头的位置（字符偏移）和补全的对象。
     pub(crate) at: Option<(DocumentId, usize, Kind)>,
+    pub(crate) token: Option<(OverlayEpoch, TriggerId)>,
     /// 由点击代码块语言徽标打开时固定的锚点矩形（窗口坐标）。
     pub(crate) anchor: Option<plinth_render::Rect>,
     /// 列出的各项，最多 [`SUGGEST_ROWS`] 个。
@@ -81,17 +90,120 @@ pub(crate) struct Suggest {
 }
 
 impl App {
+    pub(in crate::app) fn clear_markdown_trigger(&mut self) {
+        let md = &mut self.preview.markdown;
+        let suggest = &mut md.suggest;
+        if let Some((doc, start, _)) = suggest.at.take() {
+            suggest.dismissed = Some((doc, start));
+        }
+        suggest.seen = self.editor.active().map(|doc| (doc.id, doc.revision));
+        suggest.anchor = None;
+        suggest.token = None;
+        self.hits.suggest_card = None;
+        self.hits.suggest_token = None;
+        if matches!(md.session.overlays.active, ActiveOverlay::Trigger(_)) {
+            md.session
+                .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+        }
+    }
+
+    pub(in crate::app) fn activate_markdown_control(
+        &mut self,
+        kind: ControlOverlay,
+        keep_block_selection: bool,
+    ) {
+        self.clear_markdown_trigger();
+        let Some(doc) = self.editor.active().map(|doc| doc.id) else {
+            return;
+        };
+        let md = &mut self.preview.markdown;
+        md.table_selection = None;
+        if !keep_block_selection {
+            md.blocks.clear_selection();
+        }
+        md.session
+            .overlays
+            .activate(ActiveOverlay::Control(ControlSession { doc, kind }));
+    }
+
+    fn clear_inactive_markdown_control(&mut self) {
+        let state = &mut self.preview.markdown.session.overlays;
+        let ActiveOverlay::Control(control) = &state.active else {
+            return;
+        };
+        let open = match control.kind {
+            ControlOverlay::Menu => self.overlays.context_menu.is_some(),
+            ControlOverlay::Picker => self.overlays.picker.open,
+        };
+        if !open {
+            state.activate(ActiveOverlay::None);
+        }
+    }
+
     /// 每帧绘制之前调用：光标在链接地址里输入时列出文件，离开地址时收起。
     pub(in crate::app) fn track_suggest(&mut self) {
-        let now = self.editor.active().map(|d| (d.id, d.revision));
+        self.clear_inactive_markdown_control();
+        if matches!(
+            self.preview.markdown.session.overlays.active,
+            ActiveOverlay::Control(_)
+        ) {
+            return;
+        }
+        let selection_overlay = if let Some(selection) = self.active_table_selection() {
+            Some(ActiveOverlay::TableSelection(selection.doc))
+        } else {
+            self.active_block_selection()
+                .map(|selection| ActiveOverlay::BlockSelection(selection.doc))
+        };
+        if let Some(overlay) = selection_overlay {
+            self.clear_markdown_trigger();
+            self.preview.markdown.session.overlays.activate(overlay);
+            return;
+        }
+        if matches!(
+            self.preview.markdown.session.overlays.active,
+            ActiveOverlay::TableSelection(_) | ActiveOverlay::BlockSelection(_)
+        ) {
+            self.preview
+                .markdown
+                .session
+                .overlays
+                .activate(ActiveOverlay::None);
+        }
+        let now = self
+            .editor
+            .active()
+            .filter(|doc| doc.readonly_reason().is_none())
+            .map(|d| (d.id, d.revision));
+        if now.is_none()
+            || self
+                .preview
+                .markdown
+                .suggest
+                .at
+                .is_some_and(|(id, _, _)| now.is_none_or(|(current, _)| current != id))
+        {
+            self.clear_markdown_trigger();
+        }
+        if self.focus != Focus::Editor {
+            return;
+        }
         let suggest = &mut self.preview.markdown.suggest;
         // 列表关着、文档也没改：不必读光标前的文字。
         if suggest.at.is_none() && suggest.dismissed.is_none() && suggest.seen == now {
             return;
         }
+        if self
+            .editor
+            .active()
+            .is_some_and(|doc| doc.readonly_reason().is_some())
+        {
+            return;
+        }
         let Some((id, revision, start, kind, query)) = self.suggest_context() else {
+            self.clear_markdown_trigger();
             let suggest = &mut self.preview.markdown.suggest;
-            (suggest.at, suggest.anchor, suggest.dismissed, suggest.seen) = (None, None, None, now);
+            (suggest.dismissed, suggest.seen) = (None, now);
             return;
         };
         let suggest = &mut self.preview.markdown.suggest;
@@ -105,8 +217,7 @@ impl App {
         }
         let same = suggest.at == Some((id, start, kind));
         if !same && !typed {
-            suggest.at = None;
-            suggest.anchor = None;
+            self.clear_markdown_trigger();
             return;
         }
         if !same {
@@ -119,6 +230,8 @@ impl App {
                 self.ensure_note_links();
             }
         }
+        let md = &mut self.preview.markdown;
+        md.suggest.token = Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
         let basis = (query, self.overlays.picker.index.len());
         let old = self.preview.markdown.suggest.basis.as_ref();
         if old == Some(&basis) {
@@ -350,10 +463,7 @@ impl App {
             return;
         };
         if self.preview.markdown.suggest.at == Some((doc_id, start_char, Kind::Callout)) {
-            let suggest = &mut self.preview.markdown.suggest;
-            suggest.at = None;
-            suggest.anchor = None;
-            self.hits.suggest_card = None;
+            self.clear_markdown_trigger();
             self.request_redraw();
             return;
         }
@@ -373,6 +483,11 @@ impl App {
         let picker_len = self.overlays.picker.index.len();
         let suggest = &mut self.preview.markdown.suggest;
         suggest.at = Some((doc_id, start_char, Kind::Callout));
+        suggest.token = Some(self.preview.markdown.session.overlays.trigger(
+            doc_id,
+            revision,
+            CharOffset(start_char),
+        ));
         suggest.anchor = Some(button_rect);
         suggest.dismissed = None;
         suggest.seen = Some((doc_id, revision));
@@ -408,10 +523,7 @@ impl App {
             return;
         };
         if self.preview.markdown.suggest.at == Some((doc_id, start_char, Kind::CodeLanguage)) {
-            let suggest = &mut self.preview.markdown.suggest;
-            suggest.at = None;
-            suggest.anchor = None;
-            self.hits.suggest_card = None;
+            self.clear_markdown_trigger();
             self.request_redraw();
             return;
         }
@@ -443,6 +555,11 @@ impl App {
         let picker_len = self.overlays.picker.index.len();
         let suggest = &mut self.preview.markdown.suggest;
         suggest.at = Some((doc_id, start_char, Kind::CodeLanguage));
+        suggest.token = Some(self.preview.markdown.session.overlays.trigger(
+            doc_id,
+            revision,
+            CharOffset(start_char),
+        ));
         suggest.anchor = Some(button_rect);
         suggest.dismissed = None;
         suggest.seen = Some((doc_id, revision));
@@ -475,7 +592,12 @@ impl App {
             return Vec::new();
         };
         let md = &self.preview.markdown;
-        let headings = match md.parsed.as_ref().filter(|_| md.doc == Some(doc.id)) {
+        let headings = match md
+            .session
+            .parsed
+            .as_ref()
+            .filter(|_| md.doc == Some(doc.id))
+        {
             Some(parsed) => parsed.headings(),
             None => {
                 let Some(rope) = doc.text().rope() else {
@@ -564,22 +686,31 @@ impl App {
         let modified = m.shift_key() || m.control_key() || m.alt_key() || m.super_key();
         let shown = self.hits.suggest_card.is_some();
         let composing = !self.preedit_at(Focus::Editor).is_empty();
-        if self.focus != Focus::Editor || !shown || modified || composing {
+        let Some(key) = super::live::to_live_key(key) else {
+            return false;
+        };
+        if self.focus != Focus::Editor
+            || !shown
+            || !route_overlay_key(OverlayKeyMask::SUGGESTIONS, key, modified, composing)
+        {
             return false;
         }
         let suggest = &mut self.preview.markdown.suggest;
-        let Some((id, start, _)) = suggest.at else {
+        if suggest.at.is_none() {
             return false;
-        };
+        }
         let n = suggest.hits.len();
         if n == 0 {
             return false;
         }
         match key {
-            Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
-                let down = matches!(key, Key::Named(NamedKey::ArrowDown));
-                let step = if down { 1 } else { n - 1 };
-                suggest.selected = (suggest.selected + step) % n;
+            LiveKey::ArrowDown | LiveKey::ArrowUp | LiveKey::PageDown | LiveKey::PageUp => {
+                suggest.selected = match key {
+                    LiveKey::ArrowDown => (suggest.selected + 1) % n,
+                    LiveKey::ArrowUp => (suggest.selected + n - 1) % n,
+                    LiveKey::PageDown => (suggest.selected + SUGGEST_VISIBLE).min(n - 1),
+                    _ => suggest.selected.saturating_sub(SUGGEST_VISIBLE),
+                };
                 // 选中项移出可见范围时滚动列表。
                 let (selected, shown) = (suggest.selected, SUGGEST_VISIBLE.min(n));
                 suggest.first = suggest
@@ -587,13 +718,11 @@ impl App {
                     .min(selected)
                     .max((selected + 1).saturating_sub(shown));
             }
-            Key::Named(NamedKey::Enter | NamedKey::Tab) => {
+            LiveKey::Enter | LiveKey::Tab => {
                 let selected = suggest.selected;
                 self.accept_suggest(selected);
             }
-            Key::Named(NamedKey::Escape) => {
-                (suggest.at, suggest.anchor, suggest.dismissed) = (None, None, Some((id, start)));
-            }
+            LiveKey::Escape => self.clear_markdown_trigger(),
             _ => return false,
         }
         // 关掉以后到下一次绘制之前，画过的列表不再接管按键。
@@ -643,13 +772,27 @@ impl App {
         let (Some((id, start, kind)), Some(hit)) = (suggest.at, suggest.hits.get(i)) else {
             return;
         };
-        let hit = hit.clone();
-        suggest.at = None;
-        let from_badge = suggest.anchor.take().is_some();
-        self.hits.suggest_card = None;
-        if self.editor.active().is_none_or(|d| d.id != id) {
+        let Some(token) = suggest.token else {
+            return;
+        };
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        if !self
+            .preview
+            .markdown
+            .session
+            .overlays
+            .matches_trigger(token, doc.id, doc.revision)
+            || self.hits.suggest_token.is_some_and(|drawn| drawn != token)
+            || doc.readonly_reason().is_some()
+        {
             return;
         }
+        doc.history.seal();
+        let hit = hit.clone();
+        let from_badge = suggest.anchor.is_some();
+        self.clear_markdown_trigger();
         // 命令从 `/` 起替换。
         if let Hit::Command(command) = hit {
             self.run_slash(command, start.saturating_sub(1));

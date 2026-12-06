@@ -1,59 +1,19 @@
-//! Recursive interactive tree & concentric monochrome capsule layout for YAML front matter.
+//! Recursive interactive tree & soft borderless chip layout for nested YAML front matter.
 
 use super::{
-    Control, NodeIcon, PropertyStrings, control_icon, link, node_icon_stroke,
-    property_switch_circle,
+    Control, PropIcon, PropertyStrings, control_icon, draw_pastel_chip, draw_prop_icon,
+    draw_soft_pill, draw_toggle_switch, link,
 };
-use crate::{Cx, FontKind, Item, Out, Rect, rounded_frame};
-use plinth_preview::markdown::properties::path::{PathStep, encode_path};
-use plinth_preview::markdown::properties::{
-    NESTED_ADD_ITEM, NESTED_ADD_KEY, NESTED_BOOL, NESTED_DEL, NESTED_KEY, NESTED_TYPE, NESTED_VAL,
-    PROPERTY, YamlNode,
-};
+use super::{NestedAction, PropertyControl, RowAction};
+use crate::{Cx, FontKind, Item, Out, Rect};
+use plinth_preview::markdown::properties::YamlNode;
+use plinth_preview::markdown::properties::path::PathStep;
 
-/// Vertical indent per nesting level (logical pixels).
-pub(super) const TREE_INDENT: f32 = 20.0;
-
-/// Draw a depth-stepped monochrome capsule matching the container depth tonal ramp.
-pub(super) fn draw_capsule_fill(
-    cx: &Cx<'_, '_>,
-    rect: Rect,
-    depth: usize,
-    radius: f32,
-    items: &mut Vec<Item>,
-) {
-    let tint = if cx.dark {
-        match depth {
-            0 | 1 => 0.068,
-            2 => 0.040,
-            3 => 0.020,
-            _ => 0.0,
-        }
-    } else {
-        match depth {
-            0 | 1 => 0.054,
-            2 => 0.030,
-            3 => 0.012,
-            _ => 0.0,
-        }
-    };
-    if tint > 0.0 {
-        items.push(Item::Fill {
-            rect,
-            color: cx.colors.text.alpha(tint),
-            radius,
-        });
-    }
-    let border_alpha = if cx.dark { 0.16 } else { 0.11 };
-    items.push(Item::path(
-        rounded_frame(rect, radius),
-        1.0,
-        cx.colors.text.alpha(border_alpha),
-    ));
-}
+/// Horizontal indent per nested sub-panel level (logical pixels).
+pub(super) const TREE_INDENT: f32 = 18.0;
 
 fn flow_value_height(node: &YamlNode, size: f32) -> f32 {
-    let leaf_h = (size + 8.5).round().max(22.0);
+    let leaf_h = (size + 8.0).round().max(22.0);
     match node {
         YamlNode::Seq {
             items, flow: true, ..
@@ -61,7 +21,7 @@ fn flow_value_height(node: &YamlNode, size: f32) -> f32 {
         YamlNode::Map {
             entries,
             flow: true,
-        } if entries.iter().any(|(_, v)| v.is_flow()) => leaf_h + 12.0,
+        } if entries.iter().any(|(_, v)| v.is_flow()) => leaf_h + 10.0,
         YamlNode::Map { flow: true, .. } => leaf_h + 6.0,
         _ => leaf_h,
     }
@@ -73,13 +33,30 @@ fn push_step(path: &[PathStep], step: PathStep) -> Vec<PathStep> {
     next
 }
 
+fn prop_icon_for_yaml(node: &YamlNode) -> PropIcon {
+    match node {
+        YamlNode::Null => PropIcon::Null,
+        YamlNode::Bool(_) => PropIcon::Bool,
+        YamlNode::Number(_) => PropIcon::Number,
+        YamlNode::Text(t) => {
+            if t.starts_with("http://") || t.starts_with("https://") {
+                PropIcon::Url
+            } else {
+                PropIcon::Text
+            }
+        }
+        YamlNode::Seq { .. } => PropIcon::List,
+        YamlNode::Map { .. } => PropIcon::Map,
+    }
+}
+
 impl Cx<'_, '_> {
     fn measure_scalar_value(&mut self, node: &YamlNode, empty_label: &str, size: f32) -> f32 {
         let s = size * 0.94;
         match node {
             YamlNode::Null => self.frame.measure(FontKind::Ui, s, empty_label),
-            YamlNode::Bool(_) => 18.0,
-            YamlNode::Number(n) => self.frame.measure(FontKind::Mono, s * 0.94, n),
+            YamlNode::Bool(_) => 26.0,
+            YamlNode::Number(n) => self.frame.measure(FontKind::Mono, s * 0.92, n),
             YamlNode::Text(t) => {
                 if t.is_empty() {
                     self.frame.measure(FontKind::Ui, s, empty_label)
@@ -91,113 +68,136 @@ impl Cx<'_, '_> {
         }
     }
 
-    fn measure_scalar_pill(&mut self, node: &YamlNode, empty_label: &str, size: f32) -> f32 {
+    fn measure_scalar_chip(&mut self, node: &YamlNode, empty_label: &str, size: f32) -> f32 {
         let text_w = self.measure_scalar_value(node, empty_label, size);
         match node {
-            YamlNode::Bool(_) => 26.0,
-            YamlNode::Number(_) | YamlNode::Text(_) => (18.0 + text_w + 6.0 + 12.0).max(36.0),
-            YamlNode::Null => (6.0 + text_w + 6.0 + 12.0).max(36.0),
-            YamlNode::Seq { .. } | YamlNode::Map { .. } => 28.0,
+            YamlNode::Bool(_) => 34.0,
+            YamlNode::Number(_) | YamlNode::Text(_) | YamlNode::Null => {
+                (text_w + 26.0).ceil().max(36.0)
+            }
+            YamlNode::Seq { .. } | YamlNode::Map { .. } => 32.0,
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_scalar_pill(
+    fn draw_scalar_chip(
         &mut self,
         node: &YamlNode,
         path: &[PathStep],
         rect: Rect,
-        depth: usize,
         size: f32,
         empty_label: &str,
+        pastel_text: bool,
         items: &mut Vec<Item>,
     ) {
-        draw_capsule_fill(self, rect, depth, rect.h * 0.5, items);
-        let enc = encode_path(path);
         let s = size * 0.94;
         let cy = rect.y + rect.h * 0.5;
-        let muted = self.colors.muted.alpha(0.75);
-
-        let remove_w = if rect.w >= 34.0 { 12.0 } else { 0.0 };
+        let remove_w = if rect.w >= 32.0 { 11.0 } else { 0.0 };
         let body_rect = Rect {
             w: (rect.w - remove_w).max(0.0),
             ..rect
         };
+        let soft_fill = self
+            .colors
+            .text
+            .alpha(if self.dark { 0.075 } else { 0.052 });
 
         match node {
             YamlNode::Bool(b) => {
-                link(rect, format!("{NESTED_BOOL}{enc}"), items);
-                property_switch_circle(
-                    self.accent,
-                    self.colors.border,
-                    self.dark,
-                    (rect.x + rect.w * 0.5, cy),
-                    *b,
-                    s,
+                draw_soft_pill(rect, 6.0, soft_fill, items);
+                link(
+                    rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Bool),
                     items,
                 );
+                draw_toggle_switch(self, (rect.x + 4.0, cy), *b, false, s, items);
                 return;
             }
             YamlNode::Null => {
+                draw_soft_pill(rect, 6.0, soft_fill, items);
                 self.property_text_inset(
                     empty_label,
                     body_rect,
-                    4.0,
+                    6.0,
                     s,
                     self.colors.muted.alpha(0.45),
                     items,
                 );
-                link(body_rect, format!("{NESTED_VAL}{enc}"), items);
-            }
-            YamlNode::Number(n) => {
-                let icon_rect = Rect::new(rect.x + 2.0, rect.y, 16.0, rect.h);
-                node_icon_stroke(
-                    NodeIcon::Number,
-                    (rect.x + 11.0, cy),
-                    s * 0.70,
-                    muted,
+                link(
+                    body_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Value),
                     items,
                 );
-                link(icon_rect, format!("{NESTED_TYPE}{enc}"), items);
-                let val_rect = Rect::new(
-                    rect.x + 18.0,
-                    rect.y,
-                    (rect.w - 18.0 - remove_w).max(0.0),
-                    rect.h,
+            }
+            YamlNode::Number(n) => {
+                draw_soft_pill(rect, 6.0, soft_fill, items);
+                self.property_mono_inset(n, body_rect, 6.0, s * 0.92, self.colors.text, items);
+                link(
+                    body_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Value),
+                    items,
                 );
-                self.property_mono_inset(n, val_rect, 2.0, s * 0.94, self.colors.text, items);
-                link(val_rect, format!("{NESTED_VAL}{enc}"), items);
             }
             YamlNode::Text(t) => {
-                let icon_rect = Rect::new(rect.x + 2.0, rect.y, 16.0, rect.h);
-                node_icon_stroke(NodeIcon::Text, (rect.x + 11.0, cy), s * 0.70, muted, items);
-                link(icon_rect, format!("{NESTED_TYPE}{enc}"), items);
                 let (txt, color) = if t.is_empty() {
+                    draw_soft_pill(rect, 6.0, soft_fill, items);
                     (empty_label, self.colors.muted.alpha(0.45))
+                } else if pastel_text {
+                    let fg = draw_pastel_chip(self, t, rect, 6.0, items);
+                    (t.as_str(), fg)
                 } else {
+                    draw_soft_pill(rect, 6.0, soft_fill, items);
                     (t.as_str(), self.colors.text)
                 };
-                let val_rect = Rect::new(
-                    rect.x + 18.0,
-                    rect.y,
-                    (rect.w - 18.0 - remove_w).max(0.0),
-                    rect.h,
+                self.property_text_inset(txt, body_rect, 7.0, s, color, items);
+                link(
+                    body_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Value),
+                    items,
                 );
-                self.property_text_inset(txt, val_rect, 2.0, s, color, items);
-                link(val_rect, format!("{NESTED_VAL}{enc}"), items);
             }
-            YamlNode::Seq { .. } => {
-                node_icon_stroke(NodeIcon::List, (rect.x + 11.0, cy), s * 0.70, muted, items);
-                link(rect, format!("{NESTED_TYPE}{enc}"), items);
+            YamlNode::Seq { items: seq, .. } => {
+                draw_soft_pill(rect, 6.0, soft_fill, items);
+                self.property_text_inset(
+                    &format!("[{}]", seq.len()),
+                    rect,
+                    6.0,
+                    s * 0.90,
+                    self.colors.muted,
+                    items,
+                );
+                link(
+                    rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Type),
+                    items,
+                );
+                return;
             }
-            YamlNode::Map { .. } => {
-                node_icon_stroke(NodeIcon::Map, (rect.x + 11.0, cy), s * 0.70, muted, items);
-                link(rect, format!("{NESTED_TYPE}{enc}"), items);
+            YamlNode::Map { entries, .. } => {
+                draw_soft_pill(rect, 6.0, soft_fill, items);
+                self.property_text_inset(
+                    &format!("{{{}}}", entries.len()),
+                    rect,
+                    6.0,
+                    s * 0.90,
+                    self.colors.muted,
+                    items,
+                );
+                link(
+                    rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Type),
+                    items,
+                );
+                return;
             }
         }
         if remove_w > 0.0 {
             let del = Rect::new(rect.right() - remove_w, rect.y, remove_w, rect.h);
-            link(del, format!("{NESTED_DEL}{enc}"), items);
+            link(
+                del,
+                PropertyControl::Nested(path.to_vec(), NestedAction::Delete),
+                items,
+            );
         }
     }
 
@@ -208,14 +208,13 @@ impl Cx<'_, '_> {
         seq_path: &[PathStep],
         cell: Rect,
         row_h: f32,
-        depth: usize,
         size: f32,
         strings: &PropertyStrings<'_>,
         items: &mut Vec<Item>,
     ) -> f32 {
-        let gap = 4.0;
-        let chip_h = (size + 8.5).round().max(22.0);
-        let inset = 2.0;
+        let gap = 5.0;
+        let chip_h = (size + 8.0).round().max(21.0);
+        let inset = 6.0;
         let max_w = (cell.w - inset * 2.0).max(24.0);
         let mut x = cell.x + inset;
         let mut y = cell.y + (row_h - chip_h) * 0.5;
@@ -224,14 +223,14 @@ impl Cx<'_, '_> {
         for (i, node) in items_list.iter().enumerate() {
             let child_path = push_step(seq_path, PathStep::Index(i));
             let w = self
-                .measure_scalar_pill(node, strings.empty, size)
+                .measure_scalar_chip(node, strings.empty, size)
                 .min(max_w);
             if x > cell.x + inset && x + w > right {
                 x = cell.x + inset;
                 y += row_h;
             }
             let chip = Rect::new(x, y, w, chip_h);
-            self.draw_scalar_pill(node, &child_path, chip, depth, size, strings.empty, items);
+            self.draw_scalar_chip(node, &child_path, chip, size, strings.empty, true, items);
             x += w + gap;
         }
 
@@ -239,13 +238,24 @@ impl Cx<'_, '_> {
             x = cell.x + inset;
             y += row_h;
         }
-        let add = Rect::new(x, y, chip_h.min((right - x).max(18.0)), chip_h);
+        let add_w = chip_h.min((right - x).max(18.0));
+        let add = Rect::new(x, y, add_w, chip_h);
+        if add.w >= 14.0 {
+            draw_soft_pill(
+                add,
+                6.0,
+                self.colors
+                    .text
+                    .alpha(if self.dark { 0.055 } else { 0.042 }),
+                items,
+            );
+        }
         link(
             add,
-            format!("{NESTED_ADD_ITEM}{}", encode_path(seq_path)),
+            PropertyControl::Nested(seq_path.to_vec(), NestedAction::AddItem),
             items,
         );
-        control_icon(add, Control::Add, self.colors.muted.alpha(0.68), items);
+        control_icon(add, Control::Add, self.colors.muted.alpha(0.74), items);
         y - cell.y + chip_h + (row_h - chip_h) * 0.5
     }
 
@@ -258,27 +268,22 @@ impl Cx<'_, '_> {
     ) -> f32 {
         let s = size * 0.92;
         let key_w = self.frame.measure(FontKind::Ui, s, key);
-        let icon_and_pad = 30.0;
-        let divider_gap = 10.0;
+        let prefix_w = 18.0 + key_w + 10.0; // subtle icon + key + comfortable gap
         match val {
-            YamlNode::Bool(_) => 18.0 + key_w + divider_gap + 22.0,
+            YamlNode::Bool(_) => prefix_w + 34.0,
             YamlNode::Null | YamlNode::Number(_) | YamlNode::Text(_) => {
-                icon_and_pad
-                    + key_w
-                    + divider_gap
-                    + self.measure_scalar_value(val, empty_label, size)
-                    + 8.0
+                prefix_w + self.measure_scalar_value(val, empty_label, size) + 16.0
             }
             YamlNode::Seq {
                 items, flow: true, ..
             } => {
                 let inner: f32 = items
                     .iter()
-                    .map(|n| self.measure_scalar_pill(n, empty_label, size * 0.90))
+                    .map(|n| self.measure_scalar_chip(n, empty_label, size * 0.88))
                     .sum::<f32>()
                     + 4.0 * items.len().saturating_sub(1) as f32
                     + 22.0;
-                icon_and_pad + key_w + divider_gap + inner + 8.0
+                prefix_w + inner + 4.0
             }
             YamlNode::Map {
                 entries,
@@ -288,11 +293,11 @@ impl Cx<'_, '_> {
                     .iter()
                     .map(|(ek, ev)| self.measure_flow_kv_width(ek, ev, empty_label, size * 0.92))
                     .sum::<f32>()
-                    + 4.0 * entries.len().saturating_sub(1) as f32
-                    + 22.0;
-                icon_and_pad + key_w + divider_gap + inner + 8.0
+                    + 5.0 * entries.len().saturating_sub(1) as f32
+                    + 24.0;
+                prefix_w + inner + 6.0
             }
-            _ => 48.0 + key_w,
+            _ => prefix_w + 24.0,
         }
     }
 
@@ -303,26 +308,24 @@ impl Cx<'_, '_> {
         map_path: &[PathStep],
         cell: Rect,
         row_h: f32,
-        depth: usize,
         size: f32,
         strings: &PropertyStrings<'_>,
         items: &mut Vec<Item>,
     ) -> f32 {
-        let gap = 4.0;
-        let inset = 2.0;
+        let gap = 5.0;
+        let inset = 6.0;
         let max_w = (cell.w - inset * 2.0).max(32.0);
         let mut x = cell.x + inset;
         let mut y = cell.y;
         let right = cell.right() - inset;
-        let s = size * 0.92;
-        let icon_c = self.colors.muted.alpha(0.75);
-        let divider_c = self.colors.text.alpha(if self.dark { 0.16 } else { 0.13 });
+        let key_s = size;
+        let val_s = size;
+        let pill_bg = self.colors.text.alpha(if self.dark { 0.06 } else { 0.044 });
         let line_h = row_h.max(26.0);
-        let mut cur_line_h = (size + 8.5).round().max(22.0);
+        let mut cur_line_h = (size + 8.0).round().max(22.0);
 
         for (k, v) in entries {
             let entry_path = push_step(map_path, PathStep::Key(k.clone()));
-            let enc = encode_path(&entry_path);
             let w = self
                 .measure_flow_kv_width(k, v, strings.empty, size)
                 .min(max_w);
@@ -334,81 +337,74 @@ impl Cx<'_, '_> {
             } else {
                 cur_line_h = cur_line_h.max(pill_h);
             }
-            let radius = if v.is_flow() {
-                (pill_h * 0.5).min(14.0)
-            } else {
-                pill_h * 0.5
-            };
             let pill = Rect::new(x, y + (line_h - pill_h).max(0.0) * 0.5, w, pill_h);
-            draw_capsule_fill(self, pill, depth, radius, items);
-
             let cy = pill.y + pill.h * 0.5;
-            let mut cur_x = pill.x + 4.0;
-            if let Some(icon) = node_icon_for(v) {
-                let icon_r = Rect::new(cur_x, pill.y, 16.0, pill.h);
-                node_icon_stroke(icon, (cur_x + 8.0, cy), s * 0.70, icon_c, items);
-                link(icon_r, format!("{NESTED_TYPE}{enc}"), items);
-                cur_x += 16.0;
-            } else {
-                let icon_r = Rect::new(cur_x, pill.y, 14.0, pill.h);
-                node_icon_stroke(
-                    NodeIcon::Checkbox,
-                    (cur_x + 7.0, cy),
-                    s * 0.68,
-                    icon_c,
-                    items,
-                );
-                link(icon_r, format!("{NESTED_TYPE}{enc}"), items);
-                cur_x += 14.0;
-            }
+
+            // Soft borderless pill surface.
+            draw_soft_pill(pill, 6.0, pill_bg, items);
+
+            let icon_r = Rect::new(pill.x + 2.0, pill.y, 16.0, pill.h);
+            draw_prop_icon(
+                self,
+                prop_icon_for_yaml(v),
+                (pill.x + 11.0, cy),
+                size * 0.72,
+                items,
+            );
+            link(
+                icon_r,
+                PropertyControl::Nested(entry_path.clone(), NestedAction::Type),
+                items,
+            );
 
             let kw = self
                 .frame
-                .measure(FontKind::Ui, s, k)
-                .min((pill.right() - cur_x - 24.0).max(0.0));
-            let k_rect = Rect::new(cur_x, pill.y, kw + 6.0, pill.h);
-            self.property_text_inset(k, k_rect, 2.0, s, self.colors.muted, items);
-            link(k_rect, format!("{NESTED_KEY}{enc}"), items);
-            cur_x += kw + 6.0;
+                .measure(FontKind::Ui, key_s, k)
+                .min((pill.w - 30.0).max(0.0));
+            let k_rect = Rect::new(icon_r.right(), pill.y, kw + 8.0, pill.h);
+            self.property_text_inset(k, k_rect, 2.0, key_s, self.colors.muted, items);
+            link(
+                k_rect,
+                PropertyControl::Nested(entry_path.clone(), NestedAction::Key),
+                items,
+            );
 
-            items.push(Item::Fill {
-                rect: Rect::new(cur_x, cy - 5.5, 1.0, 11.0),
-                color: divider_c,
-                radius: 0.0,
-            });
-            cur_x += 5.0;
-
+            let cur_x = k_rect.right() + 2.0;
             let val_avail = (pill.right() - cur_x - 3.0).max(0.0);
             match v {
                 YamlNode::Bool(b) => {
-                    let b_rect = Rect::new(cur_x, pill.y, val_avail.max(18.0), pill.h);
-                    property_switch_circle(
-                        self.accent,
-                        self.colors.border,
-                        self.dark,
-                        (cur_x + 8.0, cy),
-                        *b,
-                        s,
+                    let b_rect = Rect::new(cur_x, pill.y, val_avail.max(26.0), pill.h);
+                    draw_toggle_switch(self, (cur_x + 2.0, cy), *b, false, val_s, items);
+                    link(
+                        b_rect,
+                        PropertyControl::Nested(entry_path.clone(), NestedAction::Bool),
                         items,
                     );
-                    link(b_rect, format!("{NESTED_BOOL}{enc}"), items);
                 }
                 YamlNode::Null => {
                     let vr = Rect::new(cur_x, pill.y, val_avail, pill.h);
                     self.property_text_inset(
                         strings.empty,
                         vr,
-                        2.0,
-                        s,
+                        6.0,
+                        val_s,
                         self.colors.muted.alpha(0.45),
                         items,
                     );
-                    link(vr, format!("{NESTED_VAL}{enc}"), items);
+                    link(
+                        vr,
+                        PropertyControl::Nested(entry_path.clone(), NestedAction::Value),
+                        items,
+                    );
                 }
                 YamlNode::Number(n) => {
                     let vr = Rect::new(cur_x, pill.y, val_avail, pill.h);
-                    self.property_mono_inset(n, vr, 2.0, s * 0.94, self.colors.text, items);
-                    link(vr, format!("{NESTED_VAL}{enc}"), items);
+                    self.property_mono_inset(n, vr, 6.0, val_s * 0.92, self.colors.text, items);
+                    link(
+                        vr,
+                        PropertyControl::Nested(entry_path.clone(), NestedAction::Value),
+                        items,
+                    );
                 }
                 YamlNode::Text(t) => {
                     let vr = Rect::new(cur_x, pill.y, val_avail, pill.h);
@@ -417,67 +413,152 @@ impl Cx<'_, '_> {
                     } else {
                         (t.as_str(), self.colors.text)
                     };
-                    self.property_text_inset(txt, vr, 2.0, s, color, items);
-                    link(vr, format!("{NESTED_VAL}{enc}"), items);
+                    self.property_text_inset(txt, vr, 6.0, val_s, color, items);
+                    link(
+                        vr,
+                        PropertyControl::Nested(entry_path.clone(), NestedAction::Value),
+                        items,
+                    );
                 }
                 YamlNode::Seq {
                     items: seq,
                     flow: true,
                 } => {
-                    let inner_h = (size * 0.90 + 7.5).round().max(19.0);
+                    let inner_h = (size * 0.88 + 6.5).round().max(18.0);
+                    let mut sx = cur_x + 1.0;
                     for (si, sub) in seq.iter().enumerate() {
                         let sub_path = push_step(&entry_path, PathStep::Index(si));
-                        let avail = (pill.right() - cur_x - 22.0).max(0.0);
+                        let avail = (pill.right() - sx - 20.0).max(0.0);
                         if avail < 16.0 {
                             break;
                         }
                         let sw = self
-                            .measure_scalar_pill(sub, strings.empty, size * 0.90)
+                            .measure_scalar_chip(sub, strings.empty, size * 0.88)
                             .min(avail);
                         let sub_rect =
-                            Rect::new(cur_x, pill.y + (pill.h - inner_h) * 0.5, sw, inner_h);
-                        self.draw_scalar_pill(
+                            Rect::new(sx, pill.y + (pill.h - inner_h) * 0.5, sw, inner_h);
+                        self.draw_scalar_chip(
                             sub,
                             &sub_path,
                             sub_rect,
-                            depth + 1,
-                            size * 0.90,
+                            size * 0.88,
                             strings.empty,
+                            false,
                             items,
                         );
-                        cur_x += sw + 3.0;
+                        sx += sw + 4.0;
                     }
                     let add_r = Rect::new(
-                        cur_x,
+                        sx,
                         pill.y + (pill.h - inner_h) * 0.5,
-                        (pill.right() - cur_x - 2.0).clamp(14.0, 18.0),
+                        (pill.right() - sx - 2.0).clamp(14.0, 18.0),
                         inner_h,
                     );
-                    link(add_r, format!("{NESTED_ADD_ITEM}{enc}"), items);
-                    control_icon(add_r, Control::Add, self.colors.muted.alpha(0.68), items);
+                    link(
+                        add_r,
+                        PropertyControl::Nested(entry_path.clone(), NestedAction::AddItem),
+                        items,
+                    );
+                    control_icon(add_r, Control::Add, self.colors.muted.alpha(0.72), items);
                 }
                 _ => {}
             }
             x += w + gap;
         }
 
-        let btn_h = (size + 8.5).round().max(22.0);
+        let btn_h = (size + 8.0).round().max(21.0);
         if x > cell.x + inset && x + btn_h > right {
             x = cell.x + inset;
             y += cur_line_h.max(line_h) + 2.0;
             cur_line_h = btn_h;
         }
-        let add = Rect::new(x, y + (line_h - btn_h).max(0.0) * 0.5, 18.0, btn_h);
-        link(
+        let add = Rect::new(x, y + (line_h - btn_h).max(0.0) * 0.5, btn_h, btn_h);
+        draw_soft_pill(
             add,
-            format!("{NESTED_ADD_KEY}{}", encode_path(map_path)),
+            6.0,
+            self.colors
+                .text
+                .alpha(if self.dark { 0.055 } else { 0.042 }),
             items,
         );
-        control_icon(add, Control::Add, self.colors.muted.alpha(0.68), items);
+        link(
+            add,
+            PropertyControl::Nested(map_path.to_vec(), NestedAction::AddKey),
+            items,
+        );
+        control_icon(add, Control::Add, self.colors.muted.alpha(0.74), items);
         (y - cell.y + cur_line_h.max(line_h)).max(row_h)
     }
 
-    /// Render a non-editable or structured [`YamlNode`] property row starting at `(area.x, y)`,
+    #[allow(clippy::too_many_arguments)]
+    fn draw_block_subpanel<F>(
+        &mut self,
+        sub_x: f32,
+        sub_y: f32,
+        sub_w: f32,
+        footer_label: &str,
+        footer_control: PropertyControl,
+        size: f32,
+        out: &mut Out,
+        render_rows: F,
+    ) -> f32
+    where
+        F: FnOnce(&mut Self, Rect, &mut Out) -> f32,
+    {
+        let start = out.items.len();
+        let pad_x = 12.0;
+        let pad_y = 6.0;
+        let inner = Rect::new(
+            sub_x + pad_x,
+            sub_y + pad_y,
+            (sub_w - pad_x * 2.0).max(40.0),
+            0.0,
+        );
+        let rows_h = render_rows(self, inner, out);
+
+        let footer_h = (size * 1.85).round().max(24.0);
+        let footer = Rect::new(
+            sub_x + pad_x,
+            sub_y + pad_y + rows_h + if rows_h > 0.0 { 4.0 } else { 0.0 },
+            (sub_w - pad_x * 2.0).max(40.0),
+            footer_h,
+        );
+        self.draw_footer_add_button(
+            footer_label,
+            footer_control,
+            footer,
+            size * 0.94,
+            &mut out.items,
+        );
+        let total_h = (footer.bottom() - sub_y + 4.0).max(footer_h + 8.0);
+        let box_rect = Rect::new(sub_x, sub_y, sub_w, total_h);
+
+        out.items.insert(
+            start,
+            Item::Fill {
+                rect: box_rect,
+                color: self
+                    .colors
+                    .text
+                    .alpha(if self.dark { 0.032 } else { 0.024 }),
+                radius: 8.0,
+            },
+        );
+        // Gentle 2px vertical guide bar inside left inset.
+        out.items.push(Item::Fill {
+            rect: Rect::new(
+                box_rect.x + 2.0,
+                box_rect.y + 8.0,
+                2.0,
+                (total_h - 16.0).max(0.0),
+            ),
+            color: self.colors.text.alpha(if self.dark { 0.14 } else { 0.10 }),
+            radius: 1.0,
+        });
+        total_h
+    }
+
+    /// Render a structured [`YamlNode`] property row starting at `(area.x, y)`,
     /// returning its consumed total vertical height (including nested children and footers).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn draw_yaml_node_row(
@@ -486,7 +567,6 @@ impl Cx<'_, '_> {
         node: &YamlNode,
         path: &[PathStep],
         top_index: Option<usize>,
-        depth: usize,
         area: Rect,
         y: f32,
         row_h: f32,
@@ -495,52 +575,57 @@ impl Cx<'_, '_> {
         strings: &PropertyStrings<'_>,
         out: &mut Out,
     ) -> f32 {
-        let indent = depth as f32 * TREE_INDENT;
-        let x = area.x + indent;
-        let val_x = (area.x + label_w).max(x + 90.0);
-        let icon_w = (size * 1.9).min((val_x - x).max(0.0));
-        let name_w = (val_x - x - icon_w).max(0.0);
-        let delete_w = row_h;
-        let cell_w = (area.right() - delete_w - val_x).max(0.0);
-
+        let x = area.x;
+        let effective_label_w = label_w.max(88.0);
+        let icon_w = (size * 1.85).min(effective_label_w);
+        let name_w = (effective_label_w - icon_w).max(20.0);
         let icon_rect = Rect::new(x, y, icon_w, row_h);
         let name_rect = Rect::new(icon_rect.right(), y, name_w, row_h);
-        let cell_rect = Rect::new(val_x, y, cell_w, row_h);
+        let delete_w = row_h.min(24.0);
+        let cell_x = name_rect.right();
+        let cell_w = (area.right() - delete_w - cell_x).max(0.0);
+        let cell_rect = Rect::new(cell_x, y, cell_w, row_h);
 
-        let enc = encode_path(path);
         let start = out.items.len();
         if let Some(i) = top_index {
-            link(name_rect, format!("{PROPERTY}name:{i}"), &mut out.items);
-            link(icon_rect, format!("{PROPERTY}type:{i}"), &mut out.items);
+            link(
+                name_rect,
+                PropertyControl::Row(i, RowAction::Name),
+                &mut out.items,
+            );
+            link(
+                icon_rect,
+                PropertyControl::Row(i, RowAction::Type),
+                &mut out.items,
+            );
         } else {
             if matches!(path.last(), Some(PathStep::Key(_))) {
-                link(name_rect, format!("{NESTED_KEY}{enc}"), &mut out.items);
+                link(
+                    name_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Key),
+                    &mut out.items,
+                );
             }
-            link(icon_rect, format!("{NESTED_TYPE}{enc}"), &mut out.items);
+            link(
+                icon_rect,
+                PropertyControl::Nested(path.to_vec(), NestedAction::Type),
+                &mut out.items,
+            );
         }
 
-        let icon = match node {
-            YamlNode::Map { .. } => NodeIcon::Map,
-            YamlNode::Seq { .. } => NodeIcon::List,
-            YamlNode::Bool(_) => NodeIcon::Checkbox,
-            YamlNode::Number(_) => NodeIcon::Number,
-            YamlNode::Null | YamlNode::Text(_) => NodeIcon::Text,
-        };
-        node_icon_stroke(
-            icon,
+        draw_prop_icon(
+            self,
+            prop_icon_for_yaml(node),
             (x + icon_rect.w * 0.45, y + row_h * 0.5),
-            size * 0.84,
-            self.colors.muted.alpha(0.75),
+            size * 0.82,
             &mut out.items,
         );
         self.property_text(key, name_rect, size, self.colors.muted, &mut out.items);
 
         let mut consumed = row_h;
         let mut children_h = 0.0;
-        let rule_color = self
-            .colors
-            .border
-            .alpha(if self.dark { 0.42 } else { 0.50 });
+        let sub_x = area.x + TREE_INDENT;
+        let sub_w = (area.w - TREE_INDENT).max(80.0);
 
         match node {
             YamlNode::Map {
@@ -552,7 +637,6 @@ impl Cx<'_, '_> {
                     path,
                     cell_rect,
                     row_h,
-                    depth + 1,
                     size,
                     strings,
                     &mut out.items,
@@ -562,114 +646,113 @@ impl Cx<'_, '_> {
                 entries,
                 flow: false,
             } => {
-                let mut child_y = y + row_h + 2.0;
-                for (ck, cv) in entries {
-                    let child_path = push_step(path, PathStep::Key(ck.clone()));
-                    let h = self.draw_yaml_node_row(
-                        ck,
-                        cv,
-                        &child_path,
-                        None,
-                        depth + 1,
-                        area,
-                        child_y,
-                        row_h,
-                        label_w,
-                        size,
-                        strings,
-                        out,
-                    );
-                    child_y += h + 2.0;
-                }
-                let footer_h = (size * 1.85).round().max(24.0);
-                let footer = Rect::new(
-                    area.x + indent + TREE_INDENT,
-                    child_y,
-                    area.w - indent - TREE_INDENT,
-                    footer_h,
-                );
-                self.draw_footer_add_button(
-                    strings.add_prop,
-                    &format!("{NESTED_ADD_KEY}{enc}"),
-                    footer,
-                    size * 0.94,
+                self.draw_count_hint(
+                    &format!("{} 项", entries.len()),
+                    cell_rect,
+                    size,
                     &mut out.items,
                 );
-                child_y += footer_h + 2.0;
-                children_h = (child_y - (y + row_h) - 2.0).max(0.0);
-                out.items.push(Item::Fill {
-                    rect: Rect::new(
-                        area.x + indent + 9.0,
-                        y + row_h + 1.0,
-                        1.5,
-                        (children_h - 4.0).max(0.0),
-                    ),
-                    color: rule_color,
-                    radius: 0.75,
-                });
+                let sub_y = y + row_h + 2.0;
+                children_h = self.draw_block_subpanel(
+                    sub_x,
+                    sub_y,
+                    sub_w,
+                    strings.add_prop,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::AddKey),
+                    size,
+                    out,
+                    |cx, sub_area, out| {
+                        let inner_label_w = (sub_area.w * 0.25).clamp(88.0, size * 10.0);
+                        let mut cy = sub_area.y;
+                        for (ck, cv) in entries {
+                            let child_path = push_step(path, PathStep::Key(ck.clone()));
+                            let h = cx.draw_yaml_node_row(
+                                ck,
+                                cv,
+                                &child_path,
+                                None,
+                                sub_area,
+                                cy,
+                                row_h,
+                                inner_label_w,
+                                size,
+                                strings,
+                                out,
+                            );
+                            cy += h + 3.0;
+                        }
+                        (cy - sub_area.y - 3.0).max(0.0)
+                    },
+                );
             }
-            YamlNode::Seq {
-                items: seq,
-                flow: true,
-            } if seq.iter().all(YamlNode::is_scalar) => {
-                consumed = self.draw_flow_seq(
-                    seq,
-                    path,
+            YamlNode::Seq { items: seq, .. }
+                if super::table::detect_object_table(seq).is_some() =>
+            {
+                let columns = super::table::detect_object_table(seq).unwrap_or_default();
+                self.draw_count_hint(
+                    &format!("{} 项", seq.len()),
                     cell_rect,
-                    row_h,
-                    depth + 1,
+                    size,
+                    &mut out.items,
+                );
+                let table_area = Rect::new(sub_x, y + row_h + 2.0, sub_w, 0.0);
+                children_h = self.draw_object_table(
+                    seq,
+                    &columns,
+                    path,
+                    table_area,
                     size,
                     strings,
                     &mut out.items,
                 );
             }
+            YamlNode::Seq {
+                items: seq,
+                flow: true,
+            } if seq.iter().all(YamlNode::is_scalar) => {
+                consumed =
+                    self.draw_flow_seq(seq, path, cell_rect, row_h, size, strings, &mut out.items);
+            }
             YamlNode::Seq { items: seq, .. } => {
-                let mut child_y = y + row_h + 2.0;
-                for (idx, item) in seq.iter().enumerate() {
-                    let child_path = push_step(path, PathStep::Index(idx));
-                    let label = format!("[{}]", idx + 1);
-                    let h = self.draw_yaml_node_row(
-                        &label,
-                        item,
-                        &child_path,
-                        None,
-                        depth + 1,
-                        area,
-                        child_y,
-                        row_h,
-                        label_w,
-                        size,
-                        strings,
-                        out,
-                    );
-                    child_y += h + 2.0;
-                }
-                let footer_h = (size * 1.85).round().max(24.0);
-                let footer = Rect::new(
-                    area.x + indent + TREE_INDENT,
-                    child_y,
-                    area.w - indent - TREE_INDENT,
-                    footer_h,
-                );
-                self.draw_footer_add_button(
-                    strings.add_item,
-                    &format!("{NESTED_ADD_ITEM}{enc}"),
-                    footer,
-                    size * 0.94,
+                self.draw_count_hint(
+                    &format!("{} 项", seq.len()),
+                    cell_rect,
+                    size,
                     &mut out.items,
                 );
-                child_y += footer_h + 2.0;
-                children_h = (child_y - (y + row_h) - 2.0).max(0.0);
-                out.items.push(Item::Fill {
-                    rect: Rect::new(
-                        area.x + indent + 9.0,
-                        y + row_h + 1.0,
-                        1.5,
-                        (children_h - 4.0).max(0.0),
-                    ),
-                    color: rule_color,
-                    radius: 0.75,
-                });
+                let sub_y = y + row_h + 2.0;
+                children_h = self.draw_block_subpanel(
+                    sub_x,
+                    sub_y,
+                    sub_w,
+                    strings.add_item,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::AddItem),
+                    size,
+                    out,
+                    |cx, sub_area, out| {
+                        let inner_label_w = (sub_area.w * 0.20).clamp(58.0, size * 5.6);
+                        let mut cy = sub_area.y;
+                        for (idx, item) in seq.iter().enumerate() {
+                            let child_path = push_step(path, PathStep::Index(idx));
+                            let label = format!("[{}]", idx + 1);
+                            let h = cx.draw_yaml_node_row(
+                                &label,
+                                item,
+                                &child_path,
+                                None,
+                                sub_area,
+                                cy,
+                                row_h,
+                                inner_label_w,
+                                size,
+                                strings,
+                                out,
+                            );
+                            cy += h + 3.0;
+                        }
+                        (cy - sub_area.y - 3.0).max(0.0)
+                    },
+                );
             }
             YamlNode::Null => {
                 self.property_text(
@@ -679,54 +762,82 @@ impl Cx<'_, '_> {
                     self.colors.muted.alpha(0.45),
                     &mut out.items,
                 );
-                link(cell_rect, format!("{NESTED_VAL}{enc}"), &mut out.items);
+                link(
+                    cell_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Value),
+                    &mut out.items,
+                );
             }
             YamlNode::Bool(b) => {
-                property_switch_circle(
-                    self.accent,
-                    self.colors.border,
-                    self.dark,
-                    (cell_rect.x + 11.0, cell_rect.y + row_h * 0.5),
+                draw_toggle_switch(
+                    self,
+                    (cell_rect.x + 6.0, cell_rect.y + row_h * 0.5),
                     *b,
+                    true,
                     size,
                     &mut out.items,
                 );
-                link(cell_rect, format!("{NESTED_BOOL}{enc}"), &mut out.items);
+                link(
+                    cell_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Bool),
+                    &mut out.items,
+                );
             }
             YamlNode::Number(v) => {
                 let single = v.replace(['\r', '\n'], " ");
                 self.property_mono_inset(
                     &single,
                     cell_rect,
-                    4.0,
-                    size * 0.94,
+                    6.0,
+                    size * 0.92,
                     self.colors.text,
                     &mut out.items,
                 );
-                link(cell_rect, format!("{NESTED_VAL}{enc}"), &mut out.items);
+                link(
+                    cell_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Value),
+                    &mut out.items,
+                );
             }
             YamlNode::Text(v) => {
                 let single = v.replace(['\r', '\n'], " ");
+                let is_url = single.starts_with("http://") || single.starts_with("https://");
                 let (txt, color) = if single.is_empty() {
                     (strings.empty, self.colors.muted.alpha(0.45))
+                } else if is_url {
+                    (single.as_str(), self.accent)
                 } else {
                     (single.as_str(), self.colors.text)
                 };
                 self.property_text(txt, cell_rect, size, color, &mut out.items);
-                link(cell_rect, format!("{NESTED_VAL}{enc}"), &mut out.items);
+                link(
+                    cell_rect,
+                    PropertyControl::Nested(path.to_vec(), NestedAction::Value),
+                    &mut out.items,
+                );
             }
         }
 
         if let Some(i) = top_index {
-            let delete = Rect::new(area.right() - row_h, y, row_h, row_h);
-            link(delete, format!("{PROPERTY}delete:{i}"), &mut out.items);
+            let delete = Rect::new(area.right() - delete_w, y, delete_w, row_h);
+            link(
+                delete,
+                PropertyControl::Row(i, RowAction::Delete),
+                &mut out.items,
+            );
             out.items.insert(
                 start,
-                Item::Link {
-                    rect: Rect::new(x, y, area.w - indent, consumed),
-                    url: format!("{PROPERTY}row:{i}").into(),
-                    underline: None,
+                Item::Control {
+                    rect: Rect::new(x, y, area.w, consumed),
+                    handle: PropertyControl::Row(i, RowAction::Highlight),
                 },
+            );
+        } else if matches!(path.last(), Some(PathStep::Key(_) | PathStep::Index(_))) {
+            let delete = Rect::new(area.right() - delete_w, y, delete_w, row_h);
+            link(
+                delete,
+                PropertyControl::Nested(path.to_vec(), NestedAction::Delete),
+                &mut out.items,
             );
         }
 
@@ -737,10 +848,34 @@ impl Cx<'_, '_> {
         }
     }
 
+    fn draw_count_hint(&mut self, text: &str, cell_rect: Rect, size: f32, items: &mut Vec<Item>) {
+        let s = size * 0.84;
+        let w = (self.frame.measure(FontKind::Ui, s, text) + 14.0).ceil();
+        if cell_rect.w < w + 8.0 {
+            return;
+        }
+        let pill_h = 18.0;
+        let pill = Rect::new(
+            cell_rect.x + 6.0,
+            cell_rect.y + (cell_rect.h - pill_h) * 0.5,
+            w,
+            pill_h,
+        );
+        draw_soft_pill(
+            pill,
+            5.0,
+            self.colors
+                .text
+                .alpha(if self.dark { 0.055 } else { 0.042 }),
+            items,
+        );
+        self.property_text_inset(text, pill, 6.0, s, self.colors.muted.alpha(0.74), items);
+    }
+
     pub(super) fn draw_footer_add_button(
         &mut self,
         label: &str,
-        url: &str,
+        handle: PropertyControl,
         rect: Rect,
         size: f32,
         items: &mut Vec<Item>,
@@ -749,7 +884,7 @@ impl Cx<'_, '_> {
         let text_w = self.frame.measure(FontKind::Ui, size, label) + 12.0;
         let btn_w = (icon_w + text_w).min(rect.w);
         let btn = Rect::new(rect.x, rect.y, btn_w, rect.h);
-        link(btn, url, items);
+        link(btn, handle, items);
         control_icon(
             Rect {
                 w: btn.w.min(icon_w),
@@ -773,15 +908,5 @@ impl Cx<'_, '_> {
                 items,
             );
         }
-    }
-}
-
-fn node_icon_for(node: &YamlNode) -> Option<NodeIcon> {
-    match node {
-        YamlNode::Null | YamlNode::Bool(_) => None,
-        YamlNode::Number(_) => Some(NodeIcon::Number),
-        YamlNode::Text(_) => Some(NodeIcon::Text),
-        YamlNode::Seq { .. } => Some(NodeIcon::List),
-        YamlNode::Map { .. } => Some(NodeIcon::Map),
     }
 }

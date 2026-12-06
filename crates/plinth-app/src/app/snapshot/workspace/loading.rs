@@ -201,7 +201,7 @@ fn switching_small_markdown_notes_renders_properties_on_first_frame_without_blan
     paint(&mut app);
     let first_idx = app.editor.active.unwrap();
     let first_id = app.editor.active().unwrap().id;
-    assert!(app.preview.markdown.parsed.is_some());
+    assert!(app.preview.markdown.session.parsed.is_some());
 
     // 异步读取第二篇普通笔记：读盘期间按住上一帧；读完后立即在首帧同步完成解析，不留空白帧。
     let load = open_unloaded(&mut app, &second);
@@ -210,13 +210,13 @@ fn switching_small_markdown_notes_renders_properties_on_first_frame_without_blan
 
     deliver(&mut app, load);
     assert_eq!(app.preview.markdown.doc, Some(second_id));
-    assert!(app.preview.markdown.parsed.is_some());
+    assert!(app.preview.markdown.session.parsed.is_some());
     assert!(!app.preview.markdown.is_busy());
     assert!(app.holding_frame(Instant::now()).is_none());
 
     // 不等待任何后台任务，直接绘制首帧即包含属性卡片与正文排版。
     paint(&mut app);
-    assert!(app.preview.markdown.layout.is_some());
+    assert!(app.preview.markdown.session.layout.is_some());
     assert!(app.preview.markdown.height > 0.0);
     assert!(
         app.hits
@@ -229,7 +229,7 @@ fn switching_small_markdown_notes_renders_properties_on_first_frame_without_blan
     // 在已加载的多标签之间切换（含分栏预览）同样首帧同步就绪，不闪白。
     app.activate_tab(first_idx);
     assert_eq!(app.preview.markdown.doc, Some(first_id));
-    assert!(app.preview.markdown.parsed.is_some());
+    assert!(app.preview.markdown.session.parsed.is_some());
     assert!(!app.preview.markdown.is_busy());
     assert!(app.holding_frame(Instant::now()).is_none());
 
@@ -237,7 +237,7 @@ fn switching_small_markdown_notes_renders_properties_on_first_frame_without_blan
     app.editor.documents[second_idx].set_preview_mode(PreviewMode::Split);
     app.activate_tab(second_idx);
     assert_eq!(app.preview.markdown.doc, Some(second_id));
-    assert!(app.preview.markdown.parsed.is_some());
+    assert!(app.preview.markdown.session.parsed.is_some());
     assert!(!app.preview.markdown.is_busy());
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -275,7 +275,7 @@ fn large_markdown_holds_previous_frame_across_first_async_parse() {
 
     deliver(&mut app, load);
     assert_eq!(app.preview.markdown.doc, Some(big_id));
-    assert!(app.preview.markdown.parsed.is_none());
+    assert!(app.preview.markdown.session.parsed.is_none());
     assert_eq!(app.preview.markdown.first_parse_since, Some((big_id, t0)));
     assert!(app.holding_frame(t0 + Duration::from_millis(50)).is_some());
     assert!(app.holding_frame(t0 + Duration::from_millis(120)).is_none());
@@ -287,23 +287,23 @@ fn large_markdown_holds_previous_frame_across_first_async_parse() {
 
     // 首次解析完成后立即释放留帧状态。
     app.wait_for_markdown();
-    assert!(app.preview.markdown.parsed.is_some());
+    assert!(app.preview.markdown.session.parsed.is_some());
     assert!(app.preview.markdown.first_parse_since.is_none());
     assert!(app.holding_frame(t0 + Duration::from_millis(50)).is_none());
 
     // 切走再切回已加载的大文档标签，同样触发后台解析留帧并在完成后释放。
     let big_idx = tab_of(&app, &big).unwrap();
     app.activate_tab(first_idx);
-    assert!(app.preview.markdown.parsed.is_some());
+    assert!(app.preview.markdown.session.parsed.is_some());
     assert!(app.holding_frame(Instant::now()).is_none());
 
     app.activate_tab(big_idx);
     assert_eq!(app.preview.markdown.doc, Some(big_id));
-    assert!(app.preview.markdown.parsed.is_none());
+    assert!(app.preview.markdown.session.parsed.is_none());
     assert!(app.preview.markdown.first_parse_since.is_some());
     assert!(app.holding_frame(Instant::now()).is_some());
     app.wait_for_markdown();
-    assert!(app.preview.markdown.parsed.is_some());
+    assert!(app.preview.markdown.session.parsed.is_some());
     assert!(app.holding_frame(Instant::now()).is_none());
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -68,6 +68,8 @@ pub struct Hits {
     /// 右下角性能悬浮监控卡片的区域，绘制时记录。
     pub(crate) perf_hud: Option<Rect>,
     /// 上一帧绘制的链接（区域和地址），点击时据此查找。
+    pub(crate) markdown_controls:
+        std::collections::HashMap<usize, plinth_richtext::overlay::ControlHandle>,
     pub(crate) markdown_links: Vec<(plinth_render::Rect, String)>,
     /// 上一帧在可编辑的预览中绘制的、原文可以改写的图片。
     pub(crate) markdown_images: Vec<crate::app::preview::markdown::resize::ImageAt>,
@@ -102,6 +104,10 @@ pub struct Hits {
     /// 上一帧绘制的格式工具栏中各按钮的位置。
     pub(crate) selection_tools: Vec<(Rect, crate::app::preview::markdown::toolbar::Tool)>,
     /// 上一帧绘制的链接地址补全列表的卡片；没有画出列表时为 `None`。
+    pub(crate) suggest_token: Option<(
+        plinth_richtext::overlay::OverlayEpoch,
+        plinth_richtext::overlay::TriggerId,
+    )>,
     pub(crate) suggest_card: Option<Rect>,
     /// 上一帧绘制的链接地址补全列表的各行：位置和行号。
     pub(crate) suggest: Vec<(Rect, usize)>,
@@ -121,6 +127,34 @@ pub struct Hits {
 }
 
 impl Hits {
+    pub(crate) fn push_control(
+        &mut self,
+        rect: Rect,
+        handle: plinth_richtext::overlay::ControlHandle,
+    ) {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        #[cfg(test)]
+        let label = legacy_control_label(&handle);
+        #[cfg(not(test))]
+        let label = String::new();
+        self.markdown_controls
+            .insert(self.markdown_links.len(), handle);
+        self.markdown_links.push((rect, label));
+    }
+
+    pub(crate) fn property_control(
+        &self,
+        index: usize,
+    ) -> Option<&plinth_richtext::overlay::PropertyControl> {
+        use plinth_richtext::overlay::ControlHandle;
+        match self.markdown_controls.get(&index)? {
+            ControlHandle::Property(property) => Some(property),
+            _ => None,
+        }
+    }
+
     /// 清空全部记录，保留各列表已分配的内存；每帧开始绘制前调用。
     ///
     /// 字段在此逐个列出：新增字段而未在此处理时无法通过编译。
@@ -151,6 +185,7 @@ impl Hits {
             notice_button,
             perf_hud,
             markdown_links,
+            markdown_controls,
             markdown_images,
             markdown_pictures,
             markdown_codes,
@@ -161,6 +196,7 @@ impl Hits {
             markdown_table_bar,
             markdown_tables,
             suggest_card,
+            suggest_token,
             suggest,
             selection_card,
             selection_tools,
@@ -173,6 +209,7 @@ impl Hits {
         start.clear();
         library.clear();
         *suggest_card = None;
+        *suggest_token = None;
         *selection_card = None;
         selection_tools.clear();
         suggest.clear();
@@ -199,6 +236,7 @@ impl Hits {
         *notice_button = None;
         *perf_hud = None;
         markdown_links.clear();
+        markdown_controls.clear();
         markdown_images.clear();
         markdown_pictures.clear();
         markdown_codes.clear();
@@ -213,5 +251,66 @@ impl Hits {
         install_links.clear();
         keys_parts.clear();
         agent_parts.clear();
+    }
+}
+
+#[cfg(test)]
+fn legacy_control_label(handle: &plinth_richtext::overlay::ControlHandle) -> String {
+    use crate::app::preview::markdown::laid::{CALLOUT, CODE_LANG, TABLE};
+    use plinth_richtext::overlay::{ControlHandle, TableControl};
+    match handle {
+        ControlHandle::Property(property) => legacy_property_label(property),
+        ControlHandle::CodeLanguageBadge(fence) => format!("{CODE_LANG}{}", fence.start.0),
+        ControlHandle::CalloutKindBadge(block) => format!("{CALLOUT}{}", block.start.0),
+        ControlHandle::Table { block, action } => match action {
+            TableControl::Menu => format!("{TABLE}menu-table:{block}"),
+            TableControl::Column(index) => format!("{TABLE}menu-col:{block}:{index}"),
+            TableControl::Row(index) => format!("{TABLE}menu-row:{block}:{index}"),
+            TableControl::InsertColumn(at) => format!("{TABLE}insert-col:{block}:{at}"),
+            TableControl::InsertRow(at) => format!("{TABLE}insert-row:{block}:{at}"),
+        },
+        ControlHandle::BlockGutter(_) => String::new(),
+    }
+}
+
+#[cfg(test)]
+fn legacy_property_label(handle: &plinth_richtext::overlay::PropertyControl) -> String {
+    use plinth_preview::markdown::properties::{
+        self,
+        control::{NestedAction, PropertyControl, RowAction},
+    };
+    match handle {
+        PropertyControl::Add => properties::ADD.into(),
+        PropertyControl::Toggle => properties::COLLAPSE.into(),
+        PropertyControl::Source => properties::SOURCE.into(),
+        PropertyControl::Fields => properties::FIELDS.into(),
+        PropertyControl::Raw => properties::RAW.into(),
+        PropertyControl::Cancel => properties::CANCEL.into(),
+        PropertyControl::Row(index, action) => {
+            let action = match action {
+                RowAction::Highlight => "row:",
+                RowAction::Name => "name:",
+                RowAction::Type => "type:",
+                RowAction::Value => "",
+                RowAction::Delete => "delete:",
+                RowAction::AddItem => "list:",
+                RowAction::RemoveItem(item) => {
+                    return format!("{}item:{index}:{item}", properties::PROPERTY);
+                }
+            };
+            format!("{}{action}{index}", properties::PROPERTY)
+        }
+        PropertyControl::Nested(path, action) => {
+            let prefix = match action {
+                NestedAction::Bool => properties::NESTED_BOOL,
+                NestedAction::Key => properties::NESTED_KEY,
+                NestedAction::Type => properties::NESTED_TYPE,
+                NestedAction::Value => properties::NESTED_VAL,
+                NestedAction::Delete => properties::NESTED_DEL,
+                NestedAction::AddKey => properties::NESTED_ADD_KEY,
+                NestedAction::AddItem => properties::NESTED_ADD_ITEM,
+            };
+            format!("{prefix}{}", properties::path::encode_path(path))
+        }
     }
 }

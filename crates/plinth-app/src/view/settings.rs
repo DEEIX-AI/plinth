@@ -5,6 +5,7 @@
 
 pub(crate) mod agent;
 mod keys;
+mod sync;
 mod themes;
 
 use std::borrow::Cow;
@@ -22,10 +23,9 @@ use crate::layout::{
 use plinth_config::ThemeChoice;
 use plinth_i18n::t;
 
-/// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，说明文字改用 `frame` 量宽度。
+/// 返回设置浮层的布局：绘制期间渲染器不在 `App` 中，文字改用 `frame` 量宽度。
 fn layout(app: &App, frame: &mut Frame<'_>) -> SettingsLayout {
-    let size = app.fonts.ui_small;
-    app.settings_layout_with(&mut |text: &str| frame.measure(FontKind::Ui, size, text))
+    app.settings_layout_with(&mut |size, text| frame.measure(FontKind::Ui, size, text))
 }
 
 /// 绘制设置浮层：遮罩、卡片、分类栏、标题和当前页的内容。
@@ -140,7 +140,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     // 滚动内容被限制在标题下方的区域内：滚到上方的行不会压在标题上，滚到下方的行不会绘制到
     // 卡片之外。「快捷键」页的搜索框在标题行中，由该页自行裁剪。
     let caret = if layout.page == SettingsPage::Keys && !layout.searching {
-        keys::draw(app, frame, layout.body)
+        keys::draw(app, frame, layout)
     } else if layout.page == SettingsPage::Agent && !layout.searching {
         frame.within(layout.body, |frame| agent::draw(app, frame, layout.body))
     } else {
@@ -231,6 +231,7 @@ fn draw_nav_row(
         SettingsPage::Keys => icons::keyboard(frame, icon, p.text_muted, layout.nav),
         SettingsPage::General => icons::gear(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Workspace => icons::folder_small(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::ImportExport => icons::import_export(frame, icon, p.text_muted, layout.nav),
     }
     let color = if current { p.text } else { p.text_muted };
     let title = truncate_end(frame, page.title(), app.fonts.ui, (full.w - 38.0).max(0.0));
@@ -317,6 +318,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         caret = caret.or(draw_row(app, frame, row, body));
     }
     themes::draw(app, frame, layout);
+    sync::draw(app, frame, layout);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -494,109 +496,13 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::Font | SettingControl::Text => draw_field(app, frame, row, clip),
         SettingControl::Number => draw_number_field(app, frame, row, clip),
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
-        SettingControl::Command => {
-            let text = match app.configured_shell() {
-                Some(shell) => shell.name,
-                None => t!("settings-terminal-shell-default").to_owned(),
-            };
-            let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
-            super::controls::popup_value(app, frame, row.control, &text, false, hovered, clip);
-            None
-        }
-        SettingControl::Choice => {
-            let (text, dim) = match row.setting {
-                Setting::LightTheme => (
-                    app.theme_dropdown_label(false),
-                    app.theme_choice == ThemeChoice::Dark,
-                ),
-                Setting::DarkTheme => (
-                    app.theme_dropdown_label(true),
-                    app.theme_choice == ThemeChoice::Light,
-                ),
-                Setting::Language => (
-                    crate::layout::language_label(app.config.language.unwrap_or_default())
-                        .to_owned(),
-                    false,
-                ),
-                Setting::OpenFolder => (
-                    crate::layout::open_folder_label(app.config.open_folder_in_new_window)
-                        .to_owned(),
-                    false,
-                ),
-                Setting::BodyFont => {
-                    let label = app
-                        .config
-                        .markdown_body_font
-                        .as_deref()
-                        .and_then(|s| plinth_config::font_list(Some(s)).first().copied())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t!("settings-follow-theme").to_owned());
-                    (label, false)
-                }
-                Setting::CodeFont => {
-                    let label = app
-                        .config
-                        .editor_font
-                        .as_deref()
-                        .and_then(|s| plinth_config::font_list(Some(s)).first().copied())
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| t!("settings-follow-theme").to_owned());
-                    (label, false)
-                }
-                Setting::LineHeight => (
-                    crate::layout::line_height_label(app.config.markdown_line_height),
-                    false,
-                ),
-                Setting::LetterSpacing => (
-                    crate::layout::letter_spacing_label(app.config.markdown_letter_spacing),
-                    false,
-                ),
-                Setting::ContentWidth => (
-                    crate::layout::content_width_label(app.config.markdown_content_width),
-                    false,
-                ),
-                Setting::ParagraphSpacing => (
-                    crate::layout::paragraph_spacing_label(app.config.markdown_paragraph_spacing),
-                    false,
-                ),
-                Setting::RenderWhitespace => {
-                    let choice = app.config.render_whitespace.unwrap_or_default();
-                    (crate::layout::whitespace_label(choice).to_owned(), false)
-                }
-                Setting::AutoSave => {
-                    let choice = app.config.auto_save.unwrap_or_default();
-                    (crate::layout::auto_save_label(choice).to_owned(), false)
-                }
-                Setting::DropFolder => {
-                    let choice = app.config.drop_folder.unwrap_or_default();
-                    (crate::layout::drop_folder_label(choice).to_owned(), false)
-                }
-                Setting::TerminalPosition => {
-                    let text = if app.terminal_right() {
-                        t!("settings-terminal-position-right")
-                    } else {
-                        t!("settings-terminal-position-bottom")
-                    };
-                    (text.to_owned(), false)
-                }
-                Setting::TerminalTabPosition => {
-                    let text = if app.config.terminal_vertical_tabs == Some(true) {
-                        t!("settings-terminal-tab-position-right")
-                    } else {
-                        t!("settings-terminal-tab-position-top")
-                    };
-                    (text.to_owned(), false)
-                }
-                Setting::TerminalOptionAsMeta => {
-                    let choice =
-                        (app.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);
-                    (
-                        crate::layout::option_as_meta_label(choice).to_owned(),
-                        false,
-                    )
-                }
-                _ => (String::new(), false),
-            };
+        SettingControl::Command | SettingControl::Choice => {
+            let text = app.settings_popup_label(row.setting);
+            let dim = matches!(
+                (row.setting, app.theme_choice),
+                (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
+            );
+            let hovered = hovered || app.settings.hover == Some(SettingsPart::Field(row.setting));
             super::controls::popup_value(
                 app,
                 frame,
@@ -694,6 +600,29 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                         label,
                         ButtonRole::Normal,
                         enabled,
+                        hovered,
+                    );
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                Setting::SyncAddICloudFolder
+                | Setting::SyncAddFolder
+                | Setting::SyncNow
+                | Setting::SyncProfilesFile
+                | Setting::ExportPresetsFile => {
+                    let label = match row.setting {
+                        Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud-btn"),
+                        Setting::SyncNow => t!("settings-sync-now-btn"),
+                        Setting::SyncProfilesFile => t!("settings-sync-profiles-file-btn"),
+                        Setting::ExportPresetsFile => t!("settings-export-presets-file-btn"),
+                        _ => t!("settings-sync-add-folder-btn"),
+                    };
+                    draw_action_button(
+                        app,
+                        frame,
+                        row.control,
+                        label,
+                        ButtonRole::Normal,
+                        true,
                         hovered,
                     );
                 }
@@ -824,6 +753,11 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::ImageFolder => (app.config.markdown_image_folder.clone(), "."),
         Setting::ImageName => (app.config.markdown_image_name.clone(), "image"),
+        #[cfg(not(target_arch = "wasm32"))]
+        Setting::ExportPandocPath => (
+            app.config.export_pandoc_path.clone(),
+            t!("settings-export-pandoc-placeholder"),
+        ),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
     // 字体输入框的文字不进入右端的下拉按钮。

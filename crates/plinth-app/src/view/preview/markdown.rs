@@ -6,8 +6,9 @@
 //! 变了才整份重排。换行时不在「，。」这类标点前面、「（“」这类标点后面断。
 
 use plinth_i18n::t;
-use plinth_preview::markdown::properties::{PROPERTY, RAW};
+use plinth_preview::markdown::properties::control::{NestedAction, PropertyControl, RowAction};
 use plinth_render::{Color, FontKind, Frame, Rect, Stroke};
+use plinth_richtext::{ByteOffset, overlay::ControlHandle};
 
 use crate::app::preview::markdown::TableBar;
 use crate::app::preview::markdown::properties::popup::PropertyInput;
@@ -41,7 +42,7 @@ use crate::layout::drawn_scroll;
 
 use decorations::{
     WidgetDrawCtx, draw_broken_links, draw_decoration_gaps, draw_decoration_widgets,
-    draw_dimmed_text_slices, draw_mark_overlay, draw_plain,
+    draw_dimmed_directional, draw_dimmed_text_slices, draw_mark_overlay, draw_plain,
 };
 /// 在 `area`（窗口坐标，逻辑像素）里画当前文档的 Markdown 预览，分栏时是右半边，只看预览时
 /// 是整个编辑区。
@@ -63,7 +64,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.parse_markdown_inline();
     app.sync_markdown_decorations();
     // 第一次解析还没回来：先留空。
-    let Some(parsed) = app.preview.markdown.parsed.clone() else {
+    let Some(parsed) = app.preview.markdown.session.parsed.clone() else {
         return;
     };
     let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
@@ -91,7 +92,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
     };
     let source = app.preview.markdown.parse_serial;
-    let live = app.live_layout_leaf();
+    let block_selected = app.active_block_selection().is_some();
+    let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let blank = live.as_ref().is_some_and(|l| l.blank);
     let toggled = app.preview.markdown.toggled_now.take();
@@ -110,10 +112,10 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         ) - pad;
         let around = |block: usize| block.saturating_sub(NEAR_BLOCKS)..block + NEAR_BLOCKS + 1;
         let chosen = app.preview.markdown.selection;
-        let picked = (app.preview.markdown.layout.as_ref().zip(chosen))
+        let picked = (app.preview.markdown.session.layout.as_ref().zip(chosen))
             .map(|(laid, (a, b))| laid.block_range_for_selection(a, b));
         let caret = live.as_ref().map(|live| around(live.block));
-        let head = (app.markdown_live() && app.live_caret_shown())
+        let head = (app.markdown_live() && app.live_caret_shown() && !block_selected)
             .then(|| app.live_caret_source())
             .flatten()
             .filter(|&source| live.as_ref().is_none_or(|live| live.at != source))
@@ -124,140 +126,49 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             blocks: caret.into_iter().chain(head).chain(picked).collect(),
         }
     };
-    let widgets_hash = app.preview.markdown.decorations.block_widget_fingerprint();
-    let mut laid = crate::frame_log::time_layout(|| match app.preview.markdown.layout.take() {
-        Some(laid)
-            if laid.matches_frame(key, source, live_key.as_ref(), widgets_hash, &near, area.h)
-                && loaded.is_empty()
-                && toggled.is_none()
-                && !property_changed =>
-        {
-            laid
-        }
-        Some(mut laid)
-            if laid.can_resume(key, source, live_key.as_ref(), widgets_hash)
-                && !laid.pending()
-                && loaded.is_empty()
-                && toggled.is_none()
-                && !property_changed =>
-        {
-            // 纯滚动或跳转跨出 `Near` 缓冲：就地释放离屏块、重排新进入视口的块，不重建整篇排版。
-            let doc_path = app.editor.active().and_then(|d| d.path.clone());
-            let remote_images = app.config.markdown_remote_images != Some(false);
-            let editable = app.markdown_live();
-            let checked = app
-                .editor
-                .active()
-                .is_some_and(|d| app.preview.markdown.is_checked(d.revision));
-            let properties = parsed
-                .properties
-                .as_ref()
-                .filter(|_| app.note_properties_available())
-                .map(|(_, fields)| app.property_panel(fields));
-            let preedit = app.preedit_at(Focus::Editor).to_owned();
-            let image_path = |url: &str| {
-                crate::app::preview::markdown::image_path(doc_path.as_deref(), url, remote_images)
-            };
-            let token = |kind| p.token(kind);
-            let input = LayoutInput {
-                rope: app.editor.active().and_then(|d| d.text().rope()),
-                preedit: &preedit,
-                surface: p.editor_bg,
-                accent: p.accent,
-                colors,
-                style: &style,
-                dark: p.dark,
-                token: &token,
-                images: app.preview.markdown.images.as_typeset_map(),
-                image_path: &image_path,
-                memo: &mut app.preview.markdown.memo,
-                toggled: &app.preview.markdown.toggled,
-                editable,
-                checked,
-                properties,
-                decorations: Some(&app.preview.markdown.decorations),
-            };
-            let wanted_images = laid.refresh_near(input, frame, &parsed, live.as_ref(), near);
-            for (path, url) in wanted_images {
-                app.request_markdown_image(&path, &url);
+    let widgets_hash = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .block_widget_fingerprint();
+    let mut laid =
+        crate::frame_log::time_layout(|| match app.preview.markdown.session.layout.take() {
+            Some(laid)
+                if laid.matches_frame(
+                    key,
+                    source,
+                    live_key.as_ref(),
+                    widgets_hash,
+                    &near,
+                    area.h,
+                ) && loaded.is_empty()
+                    && toggled.is_none()
+                    && !property_changed =>
+            {
+                laid
             }
-            laid
-        }
-        old => {
-            // 继续上一帧未完成的排版，或视口移到了保留的范围之外：排版条件和文字都未变，选区、
-            // 查找结果和光标位置保留。
-            let resumed = old.as_ref().is_some_and(|l| {
-                l.can_resume(key, source, live_key.as_ref(), widgets_hash)
+            Some(mut laid)
+                if laid.can_resume(key, source, live_key.as_ref(), widgets_hash)
+                    && !laid.pending()
                     && loaded.is_empty()
                     && toggled.is_none()
-            });
-            // 文字变了：选区、查找用的文字作废。只是重排（宽度、图片变了）时选区留着。
-            if old.as_ref().is_none_or(|l| l.source != source) {
-                app.preview.markdown.selection = None;
-            }
-            let current_rev = app.editor.active().map(|d| d.revision);
-            let mut slide = false;
-            if !resumed {
-                app.preview.markdown.find_doc = None;
-                still = app
-                    .markdown_live()
-                    .then(|| app.live_caret_source())
-                    .flatten()
-                    .and_then(|caret| {
-                        app.old_markdown_caret(old.as_ref(), source, live_key.as_ref(), caret)
-                    });
-                slide = std::mem::take(&mut app.preview.markdown.slide);
-                let scroll = app.preview.markdown.scroll();
-                let motion = app.preview.markdown.motion.as_ref();
-                // 纯文字输入（已有编辑态且版本号确实变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
-                let typing = old
+                    && !property_changed =>
+            {
+                // 纯滚动或跳转跨出 `Near` 缓冲：就地释放离屏块、重排新进入视口的块，不重建整篇排版。
+                let doc_path = app.editor.active().and_then(|d| d.path.clone());
+                let remote_images = app.config.markdown_remote_images != Some(false);
+                let editable = app.markdown_live();
+                let checked = app
+                    .editor
+                    .active()
+                    .is_some_and(|d| app.preview.markdown.is_checked(d.revision));
+                let properties = parsed
+                    .properties
                     .as_ref()
-                    .and_then(Laid::live_revision)
-                    .is_some_and(|rev| Some(rev) != current_rev);
-                if typing && !slide {
-                    app.preview.markdown.motion = None;
-                } else {
-                    before = old
-                        .as_ref()
-                        .filter(|l| l.key == key && app.markdown_live())
-                        .map(|l| {
-                            (
-                                l.snapshot_before(
-                                    scroll,
-                                    |i| motion.map_or(0.0, |m| m.offset(i)),
-                                    current_rev,
-                                ),
-                                slide,
-                            )
-                        });
-                }
-            }
-            // 单块常规实时输入快路径：条件、挂件与块数未变且无需过渡动画时，就地重排改动的块。
-            let doc_path = app.editor.active().and_then(|d| d.path.clone());
-            let remote_images = app.config.markdown_remote_images != Some(false);
-            let editable = app.markdown_live();
-            let checked = app
-                .editor
-                .active()
-                .is_some_and(|d| app.preview.markdown.is_checked(d.revision));
-            let properties = parsed
-                .properties
-                .as_ref()
-                .filter(|_| app.note_properties_available())
-                .map(|(_, fields)| app.property_panel(fields));
-            let preedit = app.preedit_at(Focus::Editor).to_owned();
-            let mut old = old;
-            let patched = if before.is_none()
-                && !slide
-                && !resumed
-                && loaded.is_empty()
-                && toggled.is_none()
-                && !property_changed
-                && properties.is_none()
-                && old.as_ref().is_some_and(|l| {
-                    l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
-                }) {
-                let mut candidate = old.take().unwrap();
+                    .filter(|_| app.note_properties_available())
+                    .map(|(_, fields)| app.property_panel(fields));
+                let preedit = app.preedit_at(Focus::Editor).to_owned();
                 let image_path = |url: &str| {
                     crate::app::preview::markdown::image_path(
                         doc_path.as_deref(),
@@ -281,69 +192,90 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     toggled: &app.preview.markdown.toggled,
                     editable,
                     checked,
-                    properties: None,
-                    decorations: Some(&app.preview.markdown.decorations),
+                    properties,
+                    decorations: Some(&app.preview.markdown.session.decorations),
                 };
-                match candidate.patch_edited(
-                    input,
-                    frame,
-                    &parsed,
-                    source,
-                    live.as_ref(),
-                    near.clone(),
-                ) {
-                    Some(wanted_images) => {
-                        for (path, url) in wanted_images {
-                            app.request_markdown_image(&path, &url);
-                        }
-                        Some(candidate)
-                    }
-                    None => {
-                        old = Some(candidate);
-                        None
+                let wanted_images = laid.refresh_near(input, frame, &parsed, live.as_ref(), near);
+                for (path, url) in wanted_images {
+                    app.request_markdown_image(&path, &url);
+                }
+                laid
+            }
+            old => {
+                // 继续上一帧未完成的排版，或视口移到了保留的范围之外：排版条件和文字都未变，选区、
+                // 查找结果和光标位置保留。
+                let resumed = old.as_ref().is_some_and(|l| {
+                    l.can_resume(key, source, live_key.as_ref(), widgets_hash)
+                        && loaded.is_empty()
+                        && toggled.is_none()
+                });
+                // 文字变了：选区、查找用的文字作废。只是重排（宽度、图片变了）时选区留着。
+                if old.as_ref().is_none_or(|l| l.source != source) {
+                    app.preview.markdown.selection = None;
+                }
+                let current_rev = app.editor.active().map(|d| d.revision);
+                let mut slide = false;
+                if !resumed {
+                    app.preview.markdown.find_doc = None;
+                    still = app
+                        .markdown_live()
+                        .then(|| app.live_caret_source())
+                        .flatten()
+                        .and_then(|caret| {
+                            app.old_markdown_caret(old.as_ref(), source, live_key.as_ref(), caret)
+                        });
+                    slide = std::mem::take(&mut app.preview.markdown.slide);
+                    let scroll = app.preview.markdown.scroll();
+                    let motion = app.preview.markdown.motion.as_ref();
+                    // 纯文字输入（已有编辑态且版本号确实变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
+                    let typing = old
+                        .as_ref()
+                        .and_then(Laid::live_revision)
+                        .is_some_and(|rev| Some(rev) != current_rev);
+                    if typing && !slide {
+                        app.preview.markdown.motion = None;
+                    } else {
+                        before = old
+                            .as_ref()
+                            .filter(|l| l.key == key && app.markdown_live())
+                            .map(|l| {
+                                (
+                                    l.snapshot_before(
+                                        scroll,
+                                        |i| motion.map_or(0.0, |m| m.offset(i)),
+                                        current_rev,
+                                    ),
+                                    slide,
+                                )
+                            });
                     }
                 }
-            } else {
-                None
-            };
-            if let Some(laid) = patched {
-                laid
-            } else {
-                // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
-                let same = (old.as_ref())
-                    .filter(|l| l.source == source && l.block_count() == parsed.blocks.len());
-                let width_changed = same.is_some_and(|l| l.key.width != key.width);
-                let top = drawn_scroll(
-                    app.preview
-                        .markdown
-                        .scroll()
-                        .min(app.preview.markdown.max_scroll()),
-                );
-                let held = same.and_then(|l| l.place_at(l.content_y(top)));
-                let mut window =
-                    same.map(|l| l.blocks_in(l.content_y(top) - area.h, top + area.h * 2.0));
-                let mut kept = same.map(Laid::clone_blocks);
-                let was_pending = same.is_some_and(Laid::pending);
-                // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要
-                // 重排；其余块沿用上次的结果。
-                let mut reuse = old.as_ref().filter(|l| l.key == key).map(|l| {
-                    l.fresh()
-                        .into_iter()
-                        .filter(|(_, block)| {
-                            !block.uses_any(&loaded)
-                                && toggled.as_deref().is_none_or(|url| !block.links_to(url))
-                        })
-                        .collect()
-                });
-                let deadline = app.preview.markdown.catch_up_deadline();
-                // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
-                let mut laid = loop {
-                    let later = (kept.as_deref().zip(window.clone())).map(|(old, window)| Later {
-                        old,
-                        window,
-                        deadline,
-                    });
-                    let fresh = reuse.take().unwrap_or_default();
+                // 单块常规实时输入快路径：条件、挂件与块数未变且无需过渡动画时，就地重排改动的块。
+                let doc_path = app.editor.active().and_then(|d| d.path.clone());
+                let remote_images = app.config.markdown_remote_images != Some(false);
+                let editable = app.markdown_live();
+                let checked = app
+                    .editor
+                    .active()
+                    .is_some_and(|d| app.preview.markdown.is_checked(d.revision));
+                let properties = parsed
+                    .properties
+                    .as_ref()
+                    .filter(|_| app.note_properties_available())
+                    .map(|(_, fields)| app.property_panel(fields));
+                let preedit = app.preedit_at(Focus::Editor).to_owned();
+                let mut old = old;
+                let patched = if before.is_none()
+                    && !slide
+                    && !resumed
+                    && loaded.is_empty()
+                    && toggled.is_none()
+                    && !property_changed
+                    && properties.is_none()
+                    && old.as_ref().is_some_and(|l| {
+                        l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
+                    }) {
+                    let mut candidate = old.take().unwrap();
                     let image_path = |url: &str| {
                         crate::app::preview::markdown::image_path(
                             doc_path.as_deref(),
@@ -367,48 +299,136 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         toggled: &app.preview.markdown.toggled,
                         editable,
                         checked,
-                        properties: properties.clone(),
-                        decorations: Some(&app.preview.markdown.decorations),
+                        properties: None,
+                        decorations: Some(&app.preview.markdown.session.decorations),
                     };
-                    let (laid, wanted_images) = Laid::build(
+                    match candidate.patch_edited(
                         input,
                         frame,
                         &parsed,
-                        key,
                         source,
                         live.as_ref(),
-                        fresh,
-                        later,
-                        Some(near.clone()),
-                    );
-                    for (path, url) in wanted_images {
-                        app.request_markdown_image(&path, &url);
+                        near.clone(),
+                    ) {
+                        Some(wanted_images) => {
+                            for (path, url) in wanted_images {
+                                app.request_markdown_image(&path, &url);
+                            }
+                            Some(candidate)
+                        }
+                        None => {
+                            old = Some(candidate);
+                            None
+                        }
                     }
-                    let y = held.map_or(top - pad, |(i, off)| {
-                        laid.top(i) + off.min(laid.room_below(i))
-                    });
-                    let seen = laid.blocks_in(y, y + area.h);
-                    if window.as_ref() == Some(&seen) || !laid.has_stale_in(seen.clone()) {
-                        break laid;
-                    }
-                    (reuse, window) = (Some(laid.fresh()), Some(seen));
-                    kept = Some(laid.into_blocks());
+                } else {
+                    None
                 };
-                // 分帧排版和图片加载完成后，视口顶边所在块的屏幕位置不变。
-                let anchored = width_changed || was_pending || laid.pending() || !loaded.is_empty();
-                if let Some((i, off)) = held.filter(|_| anchored) {
-                    let y = laid.top(i) + off.min(laid.room_below(i)) + pad;
-                    app.preview.markdown.set_scroll(y);
-                    still = None;
+                if let Some(laid) = patched {
+                    laid
+                } else {
+                    // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
+                    let same = (old.as_ref())
+                        .filter(|l| l.source == source && l.block_count() == parsed.blocks.len());
+                    let width_changed = same.is_some_and(|l| l.key.width != key.width);
+                    let top = drawn_scroll(
+                        app.preview
+                            .markdown
+                            .scroll()
+                            .min(app.preview.markdown.max_scroll()),
+                    );
+                    let held = same.and_then(|l| l.place_at(l.content_y(top)));
+                    let mut window =
+                        same.map(|l| l.blocks_in(l.content_y(top) - area.h, top + area.h * 2.0));
+                    let mut kept = same.map(Laid::clone_blocks);
+                    let was_pending = same.is_some_and(Laid::pending);
+                    // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要
+                    // 重排；其余块沿用上次的结果。
+                    let mut reuse = old.as_ref().filter(|l| l.key == key).map(|l| {
+                        l.fresh()
+                            .into_iter()
+                            .filter(|(_, block)| {
+                                !block.uses_any(&loaded)
+                                    && toggled.as_deref().is_none_or(|url| !block.links_to(url))
+                            })
+                            .collect()
+                    });
+                    let deadline = app.preview.markdown.catch_up_deadline();
+                    // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
+                    let mut laid = loop {
+                        let later =
+                            (kept.as_deref().zip(window.clone())).map(|(old, window)| Later {
+                                old,
+                                window,
+                                deadline,
+                            });
+                        let fresh = reuse.take().unwrap_or_default();
+                        let image_path = |url: &str| {
+                            crate::app::preview::markdown::image_path(
+                                doc_path.as_deref(),
+                                url,
+                                remote_images,
+                            )
+                        };
+                        let token = |kind| p.token(kind);
+                        let input = LayoutInput {
+                            rope: app.editor.active().and_then(|d| d.text().rope()),
+                            preedit: &preedit,
+                            surface: p.editor_bg,
+                            accent: p.accent,
+                            colors,
+                            style: &style,
+                            dark: p.dark,
+                            token: &token,
+                            images: app.preview.markdown.images.as_typeset_map(),
+                            image_path: &image_path,
+                            memo: &mut app.preview.markdown.memo,
+                            toggled: &app.preview.markdown.toggled,
+                            editable,
+                            checked,
+                            properties: properties.clone(),
+                            decorations: Some(&app.preview.markdown.session.decorations),
+                        };
+                        let (laid, wanted_images) = Laid::build(
+                            input,
+                            frame,
+                            &parsed,
+                            key,
+                            source,
+                            live.as_ref(),
+                            fresh,
+                            later,
+                            Some(near.clone()),
+                        );
+                        for (path, url) in wanted_images {
+                            app.request_markdown_image(&path, &url);
+                        }
+                        let y = held.map_or(top - pad, |(i, off)| {
+                            laid.top(i) + off.min(laid.room_below(i))
+                        });
+                        let seen = laid.blocks_in(y, y + area.h);
+                        if window.as_ref() == Some(&seen) || !laid.has_stale_in(seen.clone()) {
+                            break laid;
+                        }
+                        (reuse, window) = (Some(laid.fresh()), Some(seen));
+                        kept = Some(laid.into_blocks());
+                    };
+                    // 分帧排版和图片加载完成后，视口顶边所在块的屏幕位置不变。
+                    let anchored =
+                        width_changed || was_pending || laid.pending() || !loaded.is_empty();
+                    if let Some((i, off)) = held.filter(|_| anchored) {
+                        let y = laid.top(i) + off.min(laid.room_below(i)) + pad;
+                        app.preview.markdown.set_scroll(y);
+                        still = None;
+                    }
+                    app.preview.markdown.finish_catch_up(laid.pending());
+                    // 释放了要画的项的块不再使用排版缓存，缓存只保留其余的块用到的条目。
+                    laid.sweep_memo(&mut app.preview.markdown.memo);
+                    laid.restore_hscroll_from(old.as_ref());
+                    laid
                 }
-                app.preview.markdown.finish_catch_up(laid.pending());
-                // 释放了要画的项的块不再使用排版缓存，缓存只保留其余的块用到的条目。
-                laid.sweep_memo(&mut app.preview.markdown.memo);
-                laid.restore_hscroll_from(old.as_ref());
-                laid
             }
-        }
-    });
+        });
     crate::frame_log::time_layout(|| laid.place(left, pad, app.live_upstream()));
     app.preview.markdown.height = laid.height + pad * 2.0;
     // 可编辑的预览与编辑区相同：内容高于一屏时，最后一行下方可以滚出一段空白。
@@ -416,7 +436,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         app.preview.markdown.height += area.h * crate::layout::OVERSCROLL;
     }
     app.keep_markdown_caret_still(still, &laid);
-    app.preview.markdown.layout = Some(laid);
+    app.preview.markdown.session.mount_view(laid);
     app.follow_live_caret();
     // 分栏时右边跟着左边滚；刚换成只看预览时对齐一次。
     let split = area != app.layout.editor;
@@ -428,7 +448,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     app.scroll_to_pending_anchor();
     app.hold_book_place();
     // `layout` 刚在上面放进去，取出时一定存在。
-    let mut laid = app.preview.markdown.layout.take().expect("刚放进去");
+    let mut laid = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .take()
+        .expect("刚放进去");
 
     let max = (app.preview.markdown.height - area.h).max(0.0);
     let scroll = app.preview.markdown.scroll().min(max);
@@ -453,11 +479,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     // 可编辑的预览：文字光标和选区（原文位置），画在预览上。在预览上点过、移过光标或者打过
     // 字之后才显示光标；刚打开、只是阅读时不显示，光标停在文首也不会落在居中的图片旁边。
     let editing = app.live_caret_shown();
-    let live_caret = app
-        .markdown_live()
+    let live_caret = (app.markdown_live() && !block_selected && editing)
         .then(|| app.live_caret_source())
-        .flatten()
-        .filter(|_| editing);
+        .flatten();
     if let Some(source) = live_caret {
         laid.follow_caret(source);
     }
@@ -510,8 +534,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     if let Some(range) = live_selection.filter(|_| motion.as_ref().is_none_or(|m| !m.moving())) {
         selection::draw_gaps(frame, &laid, left, origin_y, area, range, p.selection);
     }
-    if !md.decorations.is_empty() && motion.as_ref().is_none_or(|m| !m.moving()) {
-        draw_decoration_gaps(frame, &laid, &md.decorations, left, origin_y, area);
+    if !md.session.decorations.is_empty() && motion.as_ref().is_none_or(|m| !m.moving()) {
+        draw_decoration_gaps(frame, &laid, &md.session.decorations, left, origin_y, area);
     }
     for (i, block_top, block) in laid.iter_blocks().skip(first) {
         let opacity = match focused {
@@ -560,7 +584,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         }
         // The inline YAML editor paints directly on the panel, replacing the preview text.
         let yaml_editor = (i == 0 && editing_yaml)
-            .then(|| block.link_box(RAW))
+            .then(|| block.property_control_box(&PropertyControl::Raw))
             .flatten();
         frame.with_fade(p.editor_bg, opacity, |frame| {
             let items = block.items();
@@ -595,14 +619,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             let hovered_property = (i == 0 && property_hover)
                 .then(|| {
                     shown.iter().find_map(|&index| {
-                        let Item::Link { rect, url, .. } = &items[index as usize] else {
+                        let Item::Control {
+                            rect,
+                            handle: PropertyControl::Row(index, RowAction::Highlight),
+                        } = &items[index as usize]
+                        else {
                             return None;
                         };
-                        let index = url.strip_prefix(PROPERTY)?.strip_prefix("row:")?;
                         fixed(rect)
                             .intersect(area)
                             .contains(mouse.0, mouse.1)
-                            .then_some(index)
+                            .then_some(*index)
                     })
                 })
                 .flatten();
@@ -650,8 +677,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                     return None;
                                 }
                                 let (a, b) = (a - from, b - from);
-                                let x0: f32 = span.advances[..a].iter().sum();
-                                let x1: f32 = x0 + span.advances[a..b].iter().sum::<f32>();
+                                let (x0, x1) = span.visual_range(a, b);
                                 let (y0, h) = line_box(top + baseline, *size);
                                 Some(Rect::new(left + x + x0, y0, x1 - x0, h))
                             };
@@ -675,17 +701,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             }
                             let start = laid.block_range(i).map_or(0, |r| r.start);
                             let local = |s: usize| span.chars_before(text, s.saturating_sub(start));
-                            if !md.decorations.is_empty()
+                            if !md.session.decorations.is_empty()
                                 && let Some(first) = span.source_of(text, 0)
                                 && let Some(last) = span.source_of(text, span.advances.len())
                             {
                                 let (s0, s1) = (start + first, start + last);
-                                for dec in md.decorations.in_range(s0..s1.max(s0 + 1)) {
+                                for dec in md.session.decorations.in_range(
+                                    plinth_richtext::ByteOffset::range(s0..s1.max(s0 + 1)),
+                                ) {
                                     if let plinth_richtext::DecorationKind::Mark { style } =
                                         dec.kind
                                     {
-                                        let l0 = local(dec.range.start).min(span.advances.len());
-                                        let l1 = local(dec.range.end).min(span.advances.len());
+                                        let l0 = local(dec.range.start.0).min(span.advances.len());
+                                        let l1 = local(dec.range.end.0).min(span.advances.len());
                                         let (a, b) = (from + l0, from + l1);
                                         match style {
                                             plinth_richtext::MarkStyle::Background(bg) => {
@@ -718,7 +746,31 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             *color
                         };
                         if let Some(span) = span {
-                            if dimmed_ranges.is_empty() {
+                            if span.rtl || text.chars().any(plinth_render::needs_shaping) {
+                                if dimmed_ranges.is_empty() {
+                                    frame.directional_text(
+                                        *font,
+                                        *faux,
+                                        *size,
+                                        (left + x, top + baseline),
+                                        text,
+                                        &span.advances,
+                                        span.rtl,
+                                        draw_color,
+                                        area,
+                                    );
+                                } else {
+                                    draw_dimmed_directional(
+                                        frame,
+                                        (*font, *faux, *size),
+                                        (left + x, top + baseline),
+                                        text,
+                                        span,
+                                        (draw_color, &dimmed_ranges),
+                                        area,
+                                    );
+                                }
+                            } else if dimmed_ranges.is_empty() {
                                 frame.text_faux_advances(
                                     *font,
                                     *faux,
@@ -794,6 +846,66 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.hits.markdown_pictures.push((r, path.clone()));
                         }
                     }
+                    Item::Control { rect, handle } => {
+                        let r = at(rect).intersect(area);
+                        if r.w <= 0.0 || r.h <= 0.0 {
+                            continue;
+                        }
+                        let hovered = property_hover && r.contains(mouse.0, mouse.1);
+                        match handle {
+                            PropertyControl::Row(index, RowAction::Highlight) => {
+                                if active_property == Some(*index) {
+                                    frame.rect_clipped(r, p.selected_unfocused, 6.0, area);
+                                } else if hovered_property == Some(*index) {
+                                    frame.rect_clipped(r, p.hover, 6.0, area);
+                                }
+                                continue;
+                            }
+                            PropertyControl::Row(index, RowAction::Delete) => {
+                                if hovered_property == Some(*index)
+                                    || active_property == Some(*index)
+                                {
+                                    if hovered {
+                                        frame.rect_clipped(
+                                            r.inset(2.0, 3.0),
+                                            p.error.alpha(0.12),
+                                            5.0,
+                                            area,
+                                        );
+                                    }
+                                    draw_property_delete(
+                                        frame,
+                                        r,
+                                        if hovered { p.error } else { p.text_muted },
+                                        area,
+                                    );
+                                }
+                            }
+                            PropertyControl::Row(_, RowAction::RemoveItem(_))
+                            | PropertyControl::Nested(_, NestedAction::Delete)
+                                if hovered =>
+                            {
+                                let (rx, ry) = (r.x + r.w * 0.48, r.y + r.h * 0.5);
+                                let d = 2.6;
+                                frame.rect_clipped(r.inset(1.5, 2.5), p.hover, 4.0, area);
+                                frame.stroke(
+                                    &[
+                                        Stroke::Line(rx - d, ry - d, rx + d, ry + d),
+                                        Stroke::Line(rx + d, ry - d, rx - d, ry + d),
+                                    ],
+                                    1.1,
+                                    p.text_muted,
+                                    area,
+                                );
+                            }
+                            _ if hovered && property_button(handle) => {
+                                frame.rect_clipped(r.inset(1.0, 1.0), p.hover, 6.0, area)
+                            }
+                            _ => {}
+                        }
+                        app.hits
+                            .push_control(r, ControlHandle::Property(handle.clone()));
+                    }
                     Item::Link {
                         rect,
                         url,
@@ -814,58 +926,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 }
                                 let start = laid.block_range(i).map_or(0, |br| br.start);
                                 let abs = start.saturating_add(rel);
-                                app.hits.markdown_links.push((r, format!("{CALLOUT}{abs}")));
+                                app.hits.push_control(
+                                    r,
+                                    ControlHandle::CalloutKindBadge(ByteOffset::range(abs..abs)),
+                                );
                                 continue;
-                            }
-                            if let Some(action) = url.strip_prefix(PROPERTY) {
-                                if let Some(index) = action.strip_prefix("row:") {
-                                    if active_property == Some(index) {
-                                        frame.rect_clipped(r, p.selected_unfocused, 6.0, area);
-                                    } else if hovered_property == Some(index) {
-                                        frame.rect_clipped(r, p.hover, 6.0, area);
-                                    }
-                                    continue;
-                                }
-                                let hovered = property_hover && r.contains(mouse.0, mouse.1);
-                                if let Some(index) = action.strip_prefix("delete:") {
-                                    if hovered_property == Some(index)
-                                        || active_property == Some(index)
-                                    {
-                                        if hovered {
-                                            frame.rect_clipped(
-                                                r.inset(3.0, 3.0),
-                                                p.error.alpha(0.12),
-                                                5.0,
-                                                area,
-                                            );
-                                        }
-                                        draw_property_delete(
-                                            frame,
-                                            r,
-                                            if hovered { p.error } else { p.text_muted },
-                                            area,
-                                        );
-                                    }
-                                } else if hovered && property_button(action) {
-                                    frame.rect_clipped(r.inset(1.0, 1.0), p.hover, 5.0, area);
-                                }
-                                if (action.starts_with("item:") || action.starts_with("ndel:"))
-                                    && property_hover
-                                    && r.contains(mouse.0, mouse.1)
-                                {
-                                    let (rx, ry) = (r.x + r.w * 0.48, r.y + r.h * 0.5);
-                                    let d = 2.6;
-                                    frame.rect_clipped(r.inset(1.5, 2.5), p.hover, 4.0, area);
-                                    frame.stroke(
-                                        &[
-                                            Stroke::Line(rx - d, ry - d, rx + d, ry + d),
-                                            Stroke::Line(rx + d, ry - d, rx - d, ry + d),
-                                        ],
-                                        1.1,
-                                        p.text_muted,
-                                        area,
-                                    );
-                                }
                             }
                             app.hits.markdown_links.push((r, url.to_string()));
                         }
@@ -962,7 +1027,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         let lang_rect = if hovered {
                             let x = leftmost.x - lang_w - 4.0;
                             (x >= r.x + 6.0).then(|| Rect::new(x, button.y, lang_w, button.h))
-                        } else if !lang.is_empty() || (can_pick && active_block) {
+                        } else if (!*diagram && !lang.is_empty()) || (can_pick && active_block) {
                             let x = r.right() - lang_w - 6.0;
                             (x >= r.x + 6.0).then(|| Rect::new(x, button.y, lang_w, button.h))
                         } else {
@@ -1001,9 +1066,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             if can_pick && let Some(fence) = fence {
                                 let abs_fence =
                                     laid.block_range(i).map_or(0, |br| br.start) + *fence as usize;
-                                app.hits
-                                    .markdown_links
-                                    .push((lang_rect, format!("{CODE_LANG}{abs_fence}")));
+                                app.hits.push_control(
+                                    lang_rect,
+                                    ControlHandle::CodeLanguageBadge(ByteOffset::range(
+                                        abs_fence..abs_fence,
+                                    )),
+                                );
                             }
                         }
                         if hovered {
@@ -1025,7 +1093,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             bars.push((i, s, fixed(&scroller.rect), laid.hscroll_of(i, s)));
         }
     }
-    if (!md.decorations.is_empty() || laid.has_widgets())
+    if (!md.session.decorations.is_empty() || laid.has_widgets())
         && motion.as_ref().is_none_or(|m| !m.moving())
     {
         let ctx = WidgetDrawCtx {
@@ -1040,7 +1108,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         draw_decoration_widgets(
             frame,
             &laid,
-            &md.decorations,
+            &md.session.decorations,
             &ctx,
             &mut app.hits.markdown_widget_actions,
         );
@@ -1093,10 +1161,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         caret.map(|(_, y, h)| Rect::new(left - pad / 2.0 - 1.0, area.y - scroll + y, 2.0, h));
     // 光标的绘制位置：找不到时（空文档、光标在第一块之前）位于内容左上角。
     // 滑动过程中随所在的块移动。
-    let live_point = live_caret.map(|source| {
-        let (x, y, h) = laid
-            .caret_point(source)
-            .unwrap_or((0.0, pad, line_box(0.0, key.base).1));
+    let live_point = live_caret.and_then(|source| {
+        let point = laid.caret_point(source);
+        if point.is_none()
+            && parsed
+                .properties
+                .as_ref()
+                .is_some_and(|&(end, _)| source < end)
+        {
+            return None;
+        }
+        let (x, y, h) = point.unwrap_or((0.0, pad, line_box(0.0, key.base).1));
         let gap_row = laid.blank_point(source).is_some();
         // 空行的命中高度由段距决定：槽位高于正文光标时按正文字号居中，窄槽位保留安全高度避免撞进邻接段落。
         let (y, h) = if gap_row {
@@ -1131,15 +1206,16 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         } else {
             laid.font_at(source)
         };
-        (point, (!inline).then_some(font))
+        Some((point, (!inline).then_some(font)))
     });
-    md.layout = Some(laid);
+    md.session.mount_view(laid);
     md.motion = motion;
     // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
     // 也不占用输入法候选窗的位置。
     if let Some(((x, y, h), font)) = live_point.filter(|_| {
         app.focus == Focus::Editor
             && app.active_table_selection().is_none()
+            && app.active_block_selection().is_none()
             && (live_selection.is_none() || !app.preedit_at(Focus::Editor).is_empty())
     }) {
         let (x, y) = (left + x, area.y - scroll + y);
@@ -1200,13 +1276,23 @@ fn draw_property_delete(frame: &mut Frame<'_>, rect: Rect, color: Color, clip: R
     );
 }
 
-fn property_button(action: &str) -> bool {
-    matches!(action, "add" | "collapse" | "fields" | "source" | "cancel")
-        || [
-            "type:", "item:", "list:", "ntype:", "nbool:", "naddk:", "naddi:", "ndel:",
-        ]
-        .iter()
-        .any(|prefix| action.starts_with(prefix))
+fn property_button(handle: &PropertyControl) -> bool {
+    matches!(
+        handle,
+        PropertyControl::Add
+            | PropertyControl::Toggle
+            | PropertyControl::Fields
+            | PropertyControl::Source
+            | PropertyControl::Cancel
+            | PropertyControl::Row(_, RowAction::Type | RowAction::AddItem)
+            | PropertyControl::Nested(
+                _,
+                NestedAction::Type
+                    | NestedAction::Bool
+                    | NestedAction::AddKey
+                    | NestedAction::AddItem
+            )
+    )
 }
 
 /// 表格被裁掉的一侧渐隐的宽度（逻辑像素），与标签栏两端的渐隐（`TAB_FADE`）相同。
@@ -1272,8 +1358,8 @@ fn draw_heading_badges(
         return;
     }
     let (Some(parsed), Some(laid)) = (
-        app.preview.markdown.parsed.as_ref(),
-        app.preview.markdown.layout.as_ref(),
+        app.preview.markdown.session.parsed.as_ref(),
+        app.preview.markdown.session.layout.as_ref(),
     ) else {
         return;
     };

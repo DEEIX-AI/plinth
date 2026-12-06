@@ -78,6 +78,7 @@ fn sample() -> State {
         home_tab_order: vec!["favorites".into(), "recent".into(), "documents".into()],
         note_property_schema: BTreeMap::from([("/b".into(), Json::Object(BTreeMap::new()))]),
         notebook_workspaces: Vec::new(),
+        pinned_folders: vec![std::env::temp_dir().join("项目")],
         sessions: vec![
             Session {
                 folder: PathBuf::from("/a/项目"),
@@ -497,4 +498,29 @@ fn commit_messages_keep_the_newest_without_repeats() {
         state.commit_messages.iter().filter(|m| *m == "m10").count(),
         1
     );
+}
+
+#[test]
+fn pinned_folders_round_trip_toggle_and_remove_cleanly() {
+    let dir = std::env::temp_dir().join("plinth-pinned-folders");
+    let first = dir.join("notes");
+    let second = dir.join("garden");
+
+    let mut state = State::default();
+    state.remember_sync_folder(&first);
+    state.remember_sync_folder(&second);
+    assert_eq!(state.pinned_folders, [second.clone(), first.clone()]);
+    assert!(state.is_folder_pinned(&first));
+
+    assert!(!state.toggle_pinned_folder(&first));
+    assert!(!state.is_folder_pinned(&first));
+    assert!(state.toggle_pinned_folder(&first));
+    assert_eq!(state.pinned_folders, [first.clone(), second.clone()]);
+
+    let restored = State::parse(&state.to_json());
+    assert_eq!(restored.pinned_folders, state.pinned_folders);
+
+    state.remove_sync_folder(&first);
+    assert!(!state.pinned_folders.contains(&first));
+    assert!(!state.notebook_workspaces.contains(&first));
 }

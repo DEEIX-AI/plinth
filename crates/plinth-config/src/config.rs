@@ -220,6 +220,20 @@ pub struct Config {
     pub attribution_show_highlights: Option<bool>,
     /// 是否启用实验性功能（连接 Agent 与 AI 内容归属），默认为否。
     pub experimental_agent: Option<bool>,
+    /// 导入时是否自动将外链图片下载至工作区附件目录，默认为是。
+    pub import_localize_images: Option<bool>,
+    /// 导入完成后是否自动打开新目录，默认为是。
+    pub import_open_after: Option<bool>,
+    /// 导出 PDF 的默认纸张尺寸，默认为 A4。
+    pub export_pdf_page_size: Option<PdfPageSize>,
+    /// 导出 HTML 时是否默认内联样式与图片资源，默认为是。
+    pub export_html_inline_assets: Option<bool>,
+    /// 导出标准 Markdown 时如何处理 YAML Front Matter，默认保留。
+    pub export_markdown_front_matter: Option<FrontMatterExport>,
+    /// 外部 Pandoc 可执行文件路径（为空时由系统按 PATH 探测）。
+    pub export_pandoc_path: Option<String>,
+    /// 外部或云端同步发生并发修改时的默认冲突处理策略，默认自动合并非冲突段落。
+    pub sync_conflict_policy: Option<SyncConflictPolicy>,
 }
 
 impl Config {
@@ -457,6 +471,9 @@ impl Config {
         ("keyboard", Self::KEYBOARD),
         ("format", Self::FORMAT),
         ("attribution", Self::ATTRIBUTION),
+        ("import", Self::IMPORT),
+        ("export", Self::EXPORT),
+        ("sync", Self::SYNC),
         ("experimental", Self::EXPERIMENTAL),
     ];
 
@@ -963,6 +980,75 @@ impl Config {
         bool_field!("enabled", attribution_enabled),
         bool_field!("showHighlights", attribution_show_highlights),
     ];
+
+    /// `import` 一节：导入默认策略。
+    const IMPORT: &[Field<Self>] = &[
+        bool_field!("localizeImages", import_localize_images),
+        bool_field!("openAfter", import_open_after),
+    ];
+
+    /// `export` 一节：导出默认规则与外部工具。
+    const EXPORT: &[Field<Self>] = &[
+        Field {
+            key: "pdfPageSize",
+            read: |config, value, name, problems| {
+                config.export_pdf_page_size = match value.as_str() {
+                    Some("a4") => Some(PdfPageSize::A4),
+                    Some("letter") => Some(PdfPageSize::Letter),
+                    Some("a5") => Some(PdfPageSize::A5),
+                    _ => {
+                        problems.push(t!("config-pdf-page-size-invalid", name = name));
+                        None
+                    }
+                }
+            },
+            write: |config| {
+                config
+                    .export_pdf_page_size
+                    .map(|size| Json::String(size.name().to_owned()))
+            },
+        },
+        bool_field!("htmlInlineAssets", export_html_inline_assets),
+        Field {
+            key: "markdownFrontMatter",
+            read: |config, value, name, problems| {
+                config.export_markdown_front_matter = match value.as_str() {
+                    Some("keep") => Some(FrontMatterExport::Keep),
+                    Some("strip") => Some(FrontMatterExport::Strip),
+                    _ => {
+                        problems.push(t!("config-front-matter-export-invalid", name = name));
+                        None
+                    }
+                }
+            },
+            write: |config| {
+                config
+                    .export_markdown_front_matter
+                    .map(|mode| Json::String(mode.name().to_owned()))
+            },
+        },
+        string_field!("pandocPath", export_pandoc_path),
+    ];
+
+    /// `sync` 一节：外部冲突处理偏好。
+    const SYNC: &[Field<Self>] = &[Field {
+        key: "conflictPolicy",
+        read: |config, value, name, problems| {
+            config.sync_conflict_policy = match value.as_str() {
+                Some("auto-merge") => Some(SyncConflictPolicy::AutoMerge),
+                Some("always-ask") => Some(SyncConflictPolicy::AlwaysAsk),
+                _ => {
+                    problems.push(t!("config-sync-conflict-policy-invalid", name = name));
+                    None
+                }
+            }
+        },
+        write: |config| {
+            config
+                .sync_conflict_policy
+                .map(|policy| Json::String(policy.name().to_owned()))
+        },
+    }];
 
     /// `experimental` 一节，存放尚未稳定的实验性功能开关。
     const EXPERIMENTAL: &[Field<Self>] = &[bool_field!("agent", experimental_agent)];

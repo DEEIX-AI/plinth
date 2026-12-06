@@ -5,6 +5,8 @@
 pub mod fs;
 pub mod local;
 mod meta;
+#[cfg(not(target_arch = "wasm32"))]
+pub use meta::is_cloud_placeholder;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod vfs;

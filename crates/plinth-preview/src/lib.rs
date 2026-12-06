@@ -12,7 +12,9 @@
 mod convert;
 pub mod docx;
 pub mod epub;
+pub mod export;
 pub mod image;
+pub mod import;
 pub mod json;
 pub mod markdown;
 pub mod note_links;

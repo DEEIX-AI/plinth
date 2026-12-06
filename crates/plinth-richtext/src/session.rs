@@ -9,14 +9,14 @@ use plinth_core::Selection;
 use plinth_preview::markdown::Markdown;
 use ropey::Rope;
 
-use crate::layout::Laid;
 use crate::mapping::{SourceBridge, line_end};
+use crate::{ByteOffset, CharOffset, CharRange, layout::Laid};
 
 /// 文档快照与光标偏移的联合键：用于追踪光标跟随位置与单光标排版锚点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DocCursor<D> {
     document: D,
-    source: usize,
+    source: ByteOffset,
     revision: u64,
 }
 
@@ -24,11 +24,11 @@ struct DocCursor<D> {
 #[derive(Debug, Default, Clone, Copy)]
 struct NavMemory {
     /// ↑↓ 移动的目标横坐标（相对内容左边）与对应字符位置。
-    goal: Option<(f32, usize)>,
+    goal: Option<(f32, CharOffset)>,
     /// 折行处光标位于上一显示行末尾的归属标记 `(char_pos, revision)`。
-    upstream_line_end: Option<(usize, u64)>,
+    upstream_line_end: Option<(CharOffset, u64)>,
     /// 最近一次单击落点（原文字节偏移），用于抑制单击当帧的滚动锚定。
-    pending_click_anchor: Option<usize>,
+    pending_click_anchor: Option<ByteOffset>,
 }
 
 impl NavMemory {
@@ -48,8 +48,8 @@ enum EditTransient<D> {
     EmptyParagraph {
         document: D,
         revision: u64,
-        inserted: Range<usize>,
-        caret: usize,
+        inserted: CharRange,
+        caret: CharOffset,
     },
     /// 表格工具刚修改的文档版本：后台排版接手时保持页面滚动位置。
     TableEdit { document: D, revision: u64 },
@@ -70,6 +70,8 @@ pub struct LiveState<D> {
     followed: Option<DocCursor<D>>,
     /// 最近一次用于单光标排版的位置，拖选和键盘扩选时继续使用。
     layout_caret: Option<DocCursor<D>>,
+    gesture_reveal_lock: Option<(D, u64, Option<ByteOffset>)>,
+    gesture_selection: Option<(D, u64, Selection, CharRange)>,
     /// 导航与点击瞬态记忆。
     nav: NavMemory,
     /// 互斥的编辑瞬态（空段收回 / 表格工具版本标记）。
@@ -82,6 +84,8 @@ impl<D> Default for LiveState<D> {
             editing: None,
             followed: None,
             layout_caret: None,
+            gesture_reveal_lock: None,
+            gesture_selection: None,
             nav: NavMemory::default(),
             transient: EditTransient::None,
         }
@@ -92,6 +96,8 @@ impl<D: Copy + Eq> LiveState<D> {
     /// 切换文档时清除仅对当前文档有效的全部瞬态（跨文档零残留）。
     pub fn reset_doc(&mut self) {
         self.layout_caret = None;
+        self.gesture_reveal_lock = None;
+        self.gesture_selection = None;
         self.nav.clear();
         self.transient = EditTransient::None;
     }
@@ -101,6 +107,8 @@ impl<D: Copy + Eq> LiveState<D> {
         self.editing = None;
         self.followed = None;
         self.layout_caret = None;
+        self.gesture_reveal_lock = None;
+        self.gesture_selection = None;
         self.nav.clear();
         self.transient = EditTransient::None;
     }
@@ -122,7 +130,7 @@ impl<D: Copy + Eq> LiveState<D> {
 
     /// 记录水平/拖动移动后的折行行尾归属。
     pub fn set_line_end(&mut self, upstream: bool, pos: usize, revision: u64) {
-        self.nav.upstream_line_end = upstream.then_some((pos, revision));
+        self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
     }
 
     /// 完成行首/行尾跳转：写入折行归属、清空目标列与空段瞬态并进入编辑态。
@@ -133,7 +141,7 @@ impl<D: Copy + Eq> LiveState<D> {
         pos: usize,
         revision: u64,
     ) {
-        self.nav.upstream_line_end = wrapped.then_some((pos, revision));
+        self.nav.upstream_line_end = wrapped.then_some((CharOffset(pos), revision));
         self.nav.goal = None;
         self.nav.pending_click_anchor = None;
         if matches!(self.transient, EditTransient::EmptyParagraph { .. }) {
@@ -151,8 +159,8 @@ impl<D: Copy + Eq> LiveState<D> {
         revision: u64,
         goal: f32,
     ) {
-        self.nav.upstream_line_end = upstream.then_some((pos, revision));
-        self.nav.goal = Some((goal, pos));
+        self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
+        self.nav.goal = Some((goal, CharOffset(pos)));
         self.nav.pending_click_anchor = None;
         if matches!(self.transient, EditTransient::EmptyParagraph { .. }) {
             self.transient = EditTransient::None;
@@ -169,9 +177,9 @@ impl<D: Copy + Eq> LiveState<D> {
         pos: usize,
         revision: u64,
     ) {
-        self.nav.upstream_line_end = upstream.then_some((pos, revision));
+        self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
         self.nav.goal = None;
-        self.nav.pending_click_anchor = Some(source);
+        self.nav.pending_click_anchor = Some(ByteOffset(source));
         self.transient = EditTransient::None;
         self.editing = Some(doc);
     }
@@ -185,16 +193,63 @@ impl<D: Copy + Eq> LiveState<D> {
     pub fn set_layout_caret(&mut self, id: D, revision: u64, at: usize) {
         self.layout_caret = Some(DocCursor {
             document: id,
-            source: at,
+            source: ByteOffset(at),
             revision,
         });
     }
 
     /// 若单光标排版锚点仍属于当前文档与版本，返回其原文字节偏移。
     pub fn layout_caret_for(&self, id: D, revision: u64) -> Option<usize> {
+        if let Some((doc, rev, at)) = self.gesture_reveal_lock
+            && doc == id
+            && rev == revision
+        {
+            return at.map(|offset| offset.0);
+        }
         self.layout_caret
             .filter(|c| c.document == id && c.revision == revision)
-            .map(|c| c.source)
+            .map(|c| c.source.0)
+    }
+
+    /// 冻结指针按下时的显隐锚点，含未展开任何标记的情况。
+    pub fn begin_reveal_gesture(&mut self, doc: D, revision: u64) {
+        self.gesture_reveal_lock = None;
+        self.gesture_selection = None;
+        let at = self.layout_caret_for(doc, revision).map(ByteOffset);
+        self.gesture_reveal_lock = Some((doc, revision, at));
+    }
+
+    /// 指针抬起或手势中断后释放显隐快照。
+    pub fn end_reveal_gesture(&mut self) {
+        self.gesture_reveal_lock = None;
+    }
+
+    /// 保存按下时显隐快照计算出的操作范围，保留屏幕上的拖选端点。
+    pub fn remember_gesture_selection(
+        &mut self,
+        doc: D,
+        revision: u64,
+        visual: Selection,
+        source: Range<usize>,
+    ) {
+        self.gesture_selection = Some((
+            doc,
+            revision,
+            visual,
+            CharOffset(source.start)..CharOffset(source.end),
+        ));
+    }
+
+    /// 仅在原手势选区和文档版本仍匹配时使用规范化的操作范围。
+    pub fn gesture_selection_for(
+        &self,
+        doc: D,
+        revision: u64,
+        visual: Selection,
+    ) -> Option<Range<usize>> {
+        let (id, rev, selection, range) = self.gesture_selection.as_ref()?;
+        (*id == doc && *rev == revision && *selection == visual)
+            .then_some(range.start.0..range.end.0)
     }
 
     /// 记录表格工具修改的文档版本（与空段收回瞬态互斥）。
@@ -214,7 +269,7 @@ impl<D: Copy + Eq> LiveState<D> {
         doc: Option<(D, u64)>,
     ) -> bool {
         let clicked = self.nav.pending_click_anchor.take();
-        if clicked == Some(caret) && !keyed {
+        if clicked == Some(ByteOffset(caret)) && !keyed {
             return false;
         }
         if !source_changed {
@@ -232,20 +287,20 @@ impl<D: Copy + Eq> LiveState<D> {
             && self.followed
                 == Some(DocCursor {
                     document: id,
-                    source: caret,
+                    source: ByteOffset(caret),
                     revision,
                 })
     }
 
     /// 判断当前光标位置是否命中上一显示行末尾归属。
     pub fn is_upstream(&self, head: usize, revision: u64) -> bool {
-        self.nav.upstream_line_end == Some((head, revision))
+        self.nav.upstream_line_end == Some((CharOffset(head), revision))
     }
 
     /// 计算本次竖直移动应沿用的目标横坐标。
     pub fn goal_x_for(&self, head: usize, fallback_x: f32) -> f32 {
         match self.nav.goal {
-            Some((goal, at)) if at == head => goal,
+            Some((goal, at)) if at.0 == head => goal,
             _ => fallback_x,
         }
     }
@@ -268,7 +323,7 @@ impl<D: Copy + Eq> LiveState<D> {
     pub fn sync_editing(&mut self, id: D, source: usize, revision: u64) -> bool {
         let now = DocCursor {
             document: id,
-            source,
+            source: ByteOffset(source),
             revision,
         };
         if self.followed.is_some_and(|f| f.document == id && f != now) {
@@ -285,7 +340,7 @@ impl<D: Copy + Eq> LiveState<D> {
         };
         let now = DocCursor {
             document,
-            source,
+            source: ByteOffset(source),
             revision,
         };
         let moved = self
@@ -309,7 +364,7 @@ impl<D: Copy + Eq> LiveState<D> {
             if let Some((document, source, revision)) = current {
                 self.followed = Some(DocCursor {
                     document,
-                    source,
+                    source: ByteOffset(source),
                     revision,
                 });
             } else if clear_editing {
@@ -329,8 +384,8 @@ impl<D: Copy + Eq> LiveState<D> {
         self.transient = EditTransient::EmptyParagraph {
             document,
             revision,
-            inserted,
-            caret,
+            inserted: CharOffset(inserted.start)..CharOffset(inserted.end),
+            caret: CharOffset(caret),
         };
     }
 
@@ -360,12 +415,12 @@ impl<D: Copy + Eq> LiveState<D> {
         };
         if id != *document
             || revision != *rev
-            || selection != Selection::point(*caret)
+            || selection != Selection::point(caret.0)
             || has_cursors
         {
             return None;
         }
-        Some((inserted.start, inserted.end, *caret))
+        Some((inserted.start.0, inserted.end.0, caret.0))
     }
 
     /// 收回空段后清除记录、重置目标列并维持编辑态。
@@ -725,5 +780,207 @@ mod tests {
             follow_caret_scroll(390.0, 20.0, 0.0, 400.0, false, false),
             Some(ScrollFollow::Jump(10.0))
         );
+    }
+}
+
+/// 无窗口的富文本文档会话。解析与装饰可在卸载视图期间保留。
+pub struct DocumentSession<D> {
+    /// 当前绑定的宿主文档。
+    pub doc_id: Option<D>,
+    /// 正文交互和导航记忆。
+    pub live: LiveState<D>,
+    /// 文档装饰与位置迁移。
+    pub decorations: crate::DecorationSet,
+    /// 当前交互的浮层所有权。
+    pub overlays: crate::overlay::OverlayState<D>,
+    /// 最近完成的解析快照。首次异步解析完成前为空。
+    pub parsed: Option<std::sync::Arc<Markdown>>,
+    /// 已挂载的排版视图。
+    pub layout: Option<Laid>,
+}
+
+/// 宿主可重放的会话输入。
+pub enum SessionInput<'a> {
+    /// 对最新原文进行一次结算，变更范围表示整个用户操作。
+    Settle {
+        /// 原文的最新状态。
+        rope: &'a Rope,
+        /// 前后 UTF-8 替换范围，缺少可靠映射时可省略。
+        edit: Option<(crate::ByteRange, crate::ByteRange)>,
+    },
+    /// 编辑器正文触发的会话取消。
+    DismissOverlay,
+    /// 附带结构化句柄的视图点击。
+    Control(crate::overlay::ControlHandle),
+    /// 富文本的无副作用按键路由。
+    Key {
+        /// 平台无关按键。
+        key: crate::LiveKey,
+        /// 修饰键。
+        modifiers: crate::LiveKeyModifiers,
+        /// 光标是否位于表格内。
+        in_table: bool,
+    },
+}
+
+/// 会话交给宿主的编辑或界面指令。
+pub enum SessionEffect {
+    /// 安装可由宿主应用到原文的有序编辑方案。
+    ApplyPlans(Vec<crate::EditPlan>),
+    /// 将光标移入视口。
+    EnsureCaretVisible(ScrollFollow),
+    /// 处理正文命令的路由结果。
+    LiveKey(crate::LiveKeyAction),
+    /// 打开或执行结构化控件。
+    DispatchControl(crate::overlay::ControlHandle),
+    /// 导航到文档中的链接目标。
+    NavigateLink {
+        /// Markdown 链接目标。
+        target: String,
+    },
+}
+
+impl<D> Default for DocumentSession<D> {
+    fn default() -> Self {
+        Self {
+            doc_id: None,
+            live: LiveState::default(),
+            decorations: crate::DecorationSet::new(),
+            overlays: crate::overlay::OverlayState::default(),
+            parsed: None,
+            layout: None,
+        }
+    }
+}
+
+impl<D: Copy + Eq> DocumentSession<D> {
+    /// 切换文档，清除上一文档的解析和交互数据。
+    pub fn reset(&mut self, doc_id: Option<D>) {
+        self.doc_id = doc_id;
+        self.live.reset_doc();
+        self.decorations.clear();
+        self.overlays.activate(crate::overlay::ActiveOverlay::None);
+        self.parsed = None;
+        self.unmount_view();
+    }
+
+    /// 挂载宿主已排版的视图。
+    pub fn mount_view(&mut self, layout: Laid) {
+        self.layout = Some(layout);
+    }
+
+    /// 释放排版视图，同时保留文档解析和交互状态。
+    pub fn unmount_view(&mut self) -> Option<Laid> {
+        self.layout.take()
+    }
+
+    /// 处理一次宿主输入并返回待执行的效果。
+    pub fn dispatch(&mut self, input: SessionInput<'_>) -> Option<SessionEffect> {
+        match input {
+            SessionInput::DismissOverlay => {
+                self.overlays.activate(crate::overlay::ActiveOverlay::None);
+                None
+            }
+            SessionInput::Control(handle) => Some(SessionEffect::DispatchControl(handle)),
+            SessionInput::Key {
+                key,
+                modifiers,
+                in_table,
+            } => crate::commands::route_live_key(key, modifiers, in_table)
+                .map(SessionEffect::LiveKey),
+            SessionInput::Settle { rope, edit } => {
+                let mut parsed = false;
+                if let Some((old, new)) = edit {
+                    let old = crate::ByteOffset::raw_range(&old);
+                    let new = crate::ByteOffset::raw_range(&new);
+                    parsed = self.reparse(rope, old.clone(), new.clone(), usize::MAX, true);
+                    self.decorations.map(&crate::ByteChangeMap::single(
+                        crate::ByteOffset(old.start),
+                        old.len(),
+                        new.len(),
+                    ));
+                }
+                if !parsed {
+                    self.parsed = Some(std::sync::Arc::new(plinth_preview::markdown::parse(
+                        &rope.to_string(),
+                    )));
+                }
+                None
+            }
+        }
+    }
+
+    /// 尝试在宿主提供的同步时间预算内推进解析快照。
+    pub fn reparse(
+        &mut self,
+        rope: &Rope,
+        old_edit: Range<usize>,
+        new_edit: Range<usize>,
+        max_window_bytes: usize,
+        allow_shared_clone: bool,
+    ) -> bool {
+        let Some(snapshot) = &mut self.parsed else {
+            return false;
+        };
+        let parsed = if allow_shared_clone {
+            std::sync::Arc::make_mut(snapshot)
+        } else if let Some(parsed) = std::sync::Arc::get_mut(snapshot) {
+            parsed
+        } else {
+            return false;
+        };
+        let bytes = rope.len_bytes();
+        plinth_preview::markdown::reparse_local_bounded(
+            parsed,
+            old_edit,
+            new_edit,
+            bytes,
+            |at| rope.byte_to_line(at.min(bytes)),
+            |range| rope.byte_slice(range).to_string(),
+            max_window_bytes,
+        )
+    }
+}
+
+#[cfg(test)]
+mod document_session_tests {
+    use super::*;
+    use crate::{ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle};
+
+    #[test]
+    fn detached_session_settles_a_batch_and_migrates_decorations_once() {
+        let old = "intro\n\n中文 🦀\n";
+        let new = "expanded intro\n\n中文 🦀\n";
+        let mut session = DocumentSession::default();
+        session.reset(Some(7));
+        session.dispatch(SessionInput::Settle {
+            rope: &Rope::from_str(old),
+            edit: None,
+        });
+        let mark = DecorationId(1);
+        let start = old.find("中文").unwrap();
+        session.decorations.upsert(Decoration::mark(
+            mark,
+            DecorationLayer::Diagnostic,
+            ByteOffset::range(start..old.len() - 1),
+            MarkStyle::Dimmed(0.5),
+        ));
+        session.dispatch(SessionInput::Settle {
+            rope: &Rope::from_str(new),
+            edit: Some((
+                ByteOffset::range(0..0),
+                ByteOffset::range(0.."expanded ".len()),
+            )),
+        });
+        assert_eq!(
+            session.parsed.as_deref(),
+            Some(&plinth_preview::markdown::parse(new))
+        );
+        assert_eq!(
+            session.decorations.get(mark).unwrap().range,
+            ByteOffset::range(new.find("中文").unwrap()..new.len() - 1)
+        );
+        assert!(session.unmount_view().is_none());
+        assert_eq!(session.doc_id, Some(7));
     }
 }

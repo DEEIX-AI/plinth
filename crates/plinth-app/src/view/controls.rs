@@ -17,20 +17,24 @@ pub(in crate::view) fn popup_value(
     hovered: bool,
     clip: Rect,
 ) {
+    if rect.w == 0.0 {
+        return;
+    }
     let p = &app.palette;
     if hovered {
         frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
     }
-    let area = Rect::new(
-        rect.x + 10.0,
-        rect.y,
-        (rect.w - 10.0 - SETTINGS_GLYPH_PAD).max(0.0),
-        rect.h,
-    );
-    let arrows = (area.right() - 3.0, rect.y + rect.h / 2.0);
+    let right = rect.right() - SETTINGS_GLYPH_PAD;
+    let arrows = (right - 3.0, rect.y + rect.h / 2.0);
     icons::up_down(frame, arrows, p.text_dim, clip);
 
-    let room = Rect::new(area.x, area.y, (area.w - 16.0).max(0.0), area.h);
+    let x = rect.x + SETTINGS_POPUP_INSET;
+    let room = Rect::new(
+        x,
+        rect.y,
+        (right - SETTINGS_POPUP_ARROW_W - x).max(0.0),
+        rect.h,
+    );
     let text = ellipsize(frame, text, app.fonts.ui, room.w);
     let w = frame.measure(FontKind::Ui, app.fonts.ui, &text);
     let color = if dim { p.text_dim } else { p.text_muted };

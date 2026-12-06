@@ -24,7 +24,7 @@ fn docx_files_open_as_a_reading_view() {
         app.preview.markdown.images.get(&logo),
         Some(crate::app::preview::markdown::ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
     ));
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(laid.chars() > 0);
 
     let area = app.preview.markdown.area;

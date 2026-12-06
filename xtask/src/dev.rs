@@ -30,7 +30,12 @@ const LAYERS: &[(&str, &[&str])] = &[
     ("plinth", &["plinth-app"]),
     (
         "plinth-cli",
-        &["plinth-config", "plinth-core", "plinth-theme"],
+        &[
+            "plinth-config",
+            "plinth-core",
+            "plinth-preview",
+            "plinth-theme",
+        ],
     ),
     ("plinth-theme", &[]),
     (

@@ -47,6 +47,8 @@ enum Mode {
     Typing,
     /// 首帧呈现后切换到只显示预览（可编辑的 Markdown 预览），之后与 [`Mode::Typing`] 相同。
     LiveTyping,
+    /// 在长列表中间连续键入，保持列表结构。
+    LiveListTyping,
     /// 首帧呈现后切换到可编辑的 Markdown 预览，之后每 10 帧按一次 ↓ 或 ↑，统计每一帧的耗时。
     LiveMoves,
     /// 首帧呈现后切换到只显示预览（Markdown、SVG），之后与 [`Mode::Scroll`] 相同。
@@ -77,6 +79,8 @@ pub enum Next {
     Key {
         /// 已采集的帧数。
         step: usize,
+        /// 是否保持同一列表项。
+        list_item: bool,
     },
     /// 移动光标的测量：调用方按已采集的帧数 `step` 决定是否按方向键，并请求下一帧。
     Move {
@@ -153,6 +157,7 @@ impl Bench {
             Ok("scroll") => Mode::Scroll,
             Ok("typing") => Mode::Typing,
             Ok("live-typing") => Mode::LiveTyping,
+            Ok("live-list-typing") => Mode::LiveListTyping,
             Ok("live-moves") => Mode::LiveMoves,
             Ok("preview") => Mode::Preview,
             Ok("wheel") => Mode::Wheel,
@@ -229,7 +234,9 @@ impl Bench {
                         frames: Vec::new(),
                     });
                 }
-                Mode::Preview | Mode::LiveTyping | Mode::LiveMoves => return Next::Preview,
+                Mode::Preview | Mode::LiveTyping | Mode::LiveListTyping | Mode::LiveMoves => {
+                    return Next::Preview;
+                }
                 Mode::Terminal(command) => {
                     self.command = Some(command.clone());
                     return Next::Terminal;
@@ -239,7 +246,10 @@ impl Bench {
         }
 
         let terminal = matches!(self.mode, Mode::Terminal(_));
-        let keys = matches!(self.mode, Mode::Typing | Mode::LiveTyping);
+        let keys = matches!(
+            self.mode,
+            Mode::Typing | Mode::LiveTyping | Mode::LiveListTyping
+        );
         let moves = self.mode == Mode::LiveMoves;
         let timed = terminal || keys || moves || matches!(self.mode, Mode::Scroll | Mode::Preview);
         // 终端测量只统计命令写入终端之后的帧。
@@ -248,7 +258,10 @@ impl Bench {
         }
 
         // 切换到预览之后的第一帧排版整篇，不计入按键的耗时。
-        let first = if matches!(self.mode, Mode::LiveTyping | Mode::LiveMoves) {
+        let first = if matches!(
+            self.mode,
+            Mode::LiveTyping | Mode::LiveListTyping | Mode::LiveMoves
+        ) {
             3
         } else {
             2
@@ -268,6 +281,7 @@ impl Bench {
             } else if keys {
                 Next::Key {
                     step: self.frame_times.len(),
+                    list_item: self.mode == Mode::LiveListTyping,
                 }
             } else {
                 Next::Scroll

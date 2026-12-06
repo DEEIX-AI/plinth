@@ -100,3 +100,16 @@ fn services_menu_titles_are_written_for_each_language() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn info_plist_declares_icloud_ubiquitous_container() {
+    let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
+    for want in [
+        "<key>NSUbiquitousContainers</key>",
+        "<key>iCloud.io.github.loosand.plinth</key>",
+        "<key>NSUbiquitousContainerIsDocumentScopePublic</key>",
+        "<string>Any</string>",
+    ] {
+        assert!(plist.contains(want), "{want}\n{plist}");
+    }
+}

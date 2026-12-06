@@ -233,6 +233,7 @@ fn snapshot_english() {
         SettingsPage::Appearance,
         SettingsPage::Editor,
         SettingsPage::Workspace,
+        SettingsPage::ImportExport,
         SettingsPage::Terminal,
         SettingsPage::Keys,
     ] {

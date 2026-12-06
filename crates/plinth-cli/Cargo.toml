@@ -18,6 +18,7 @@ serde_json.workspace = true
 ignore.workspace = true
 plinth-config.workspace = true
 plinth-core.workspace = true
+plinth-preview.workspace = true
 
 [lints]
 workspace = true

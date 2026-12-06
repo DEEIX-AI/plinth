@@ -1262,8 +1262,16 @@ impl Laid {
     }
 
     /// 预览上窗口坐标 `(x, y)`（逻辑像素）处是整份文字里的第几个字符。
-    pub fn offset_at(&self, area_y: f32, scroll: f32, x: f32, y: f32) -> Option<usize> {
-        self.hit(area_y, scroll, x, y)?.offset
+    pub fn offset_at(
+        &self,
+        area_y: f32,
+        scroll: f32,
+        x: f32,
+        y: f32,
+    ) -> Option<crate::VisualOffset> {
+        self.hit(area_y, scroll, x, y)?
+            .offset
+            .map(crate::VisualOffset)
     }
 
     /// 预览上窗口坐标 `(x, y)` 处的字在原文中的位置（字节偏移）。

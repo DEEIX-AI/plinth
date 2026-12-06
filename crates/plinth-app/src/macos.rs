@@ -50,9 +50,13 @@ pub use drag::dragging_out;
 pub(crate) use files::application_path;
 pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
-pub(crate) use icloud::{icloud_file_status, is_dataless, is_icloud_item};
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use icloud::ubiquity_documents_dir;
+pub(crate) use icloud::{icloud_file_status, is_icloud_item};
 pub use mouse::{capture_left_click_count, take_left_click_count};
 // 测试中由 `App` 上的字段代替剪贴板，不使用这两个函数。
+#[cfg(not(test))]
+pub use pasteboard::pasteboard_editor_data;
 #[cfg_attr(test, allow(unused_imports))]
 pub use pasteboard::{pasteboard_has_image, pasteboard_png, pasteboard_source};
 pub use recent_documents::sync_recent_documents;

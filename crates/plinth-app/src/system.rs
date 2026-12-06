@@ -73,18 +73,149 @@ pub(crate) fn typora_app() -> Option<PathBuf> {
     None
 }
 
+/// 目录当前所属的同步提供方（本地路径或系统云盘客户端托管）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SyncProvider {
+    ICloud,
+    OneDrive,
+    Dropbox,
+    GoogleDrive,
+    Local,
+}
+
+impl SyncProvider {
+    /// 是否由操作系统的云盘客户端托管；为真时禁止叠加内置后台同步。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn is_system_managed(self) -> bool {
+        !matches!(self, Self::Local)
+    }
+
+    /// 在设置页「常用文件夹与同步」列表显示的来源标签。
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::ICloud => plinth_i18n::t!("settings-sync-provider-icloud"),
+            Self::OneDrive => plinth_i18n::t!("settings-sync-provider-onedrive"),
+            Self::Dropbox => plinth_i18n::t!("settings-sync-provider-dropbox"),
+            Self::GoogleDrive => plinth_i18n::t!("settings-sync-provider-google-drive"),
+            Self::Local => plinth_i18n::t!("settings-sync-provider-local"),
+        }
+    }
+}
+
 /// macOS stores iCloud Drive and app containers under the user's Library/Mobile Documents.
 pub(crate) fn is_icloud_folder(path: &Path) -> bool {
-    cfg!(target_os = "macos")
+    if cfg!(target_os = "macos")
         && path
             .ancestors()
             .any(|dir| dir.ends_with("Library/Mobile Documents"))
+    {
+        return true;
+    }
+    if cfg!(windows) {
+        return path.components().any(|comp| {
+            let text = comp.as_os_str().to_string_lossy();
+            text.eq_ignore_ascii_case("iCloudDrive") || text.eq_ignore_ascii_case("iCloud Drive")
+        });
+    }
+    false
+}
+
+/// 根据本地路径推断目录是否处于常见系统云盘客户端托管之下。
+pub(crate) fn detect_sync_provider(path: &Path) -> SyncProvider {
+    if is_icloud_folder(path) {
+        return SyncProvider::ICloud;
+    }
+    for comp in path.components() {
+        let seg = comp.as_os_str().to_string_lossy();
+        let lower = seg.to_ascii_lowercase();
+        if lower == "onedrive" || lower.starts_with("onedrive - ") || lower.starts_with("onedrive-")
+        {
+            return SyncProvider::OneDrive;
+        }
+        if lower == "dropbox" || lower.starts_with("dropbox-") || lower.starts_with("dropbox (") {
+            return SyncProvider::Dropbox;
+        }
+        if lower == "google drive"
+            || lower == "googledrive"
+            || lower.starts_with("googledrive-")
+            || lower.starts_with("google drive - ")
+        {
+            return SyncProvider::GoogleDrive;
+        }
+    }
+    SyncProvider::Local
+}
+
+/// 返回本机已登录且可访问的标准 iCloud 云盘根目录。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn icloud_drive_root() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        // 未来具备自有 Apple Developer 账号并随包提供匹配的 Provisioning Profile 时，
+        // 可在此优先探测专属 iCloud Ubiquity Container（`iCloud.<bundle-id>/Documents`），
+        // 不可用时自动回退至标准 iCloud 云盘目录。
+        let home = std::env::var_os("HOME")?;
+        let root = PathBuf::from(home).join("Library/Mobile Documents/com~apple~CloudDocs");
+        root.is_dir().then_some(root)
+    }
+    #[cfg(windows)]
+    {
+        let home = std::env::var_os("USERPROFILE")?;
+        let root = PathBuf::from(home).join("iCloudDrive");
+        root.is_dir().then_some(root)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        None
+    }
+}
+
+/// 本机 iCloud 快捷目录来源类型（已签名专属图标容器 或 无签名回退标准云盘）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
+pub(crate) enum IcloudFolderKind {
+    /// Apple Developer ID + iCloud Entitlements 专属图标容器 (`iCloud.<bundle-id>/Documents`)。
+    #[cfg(target_os = "macos")]
+    UbiquityContainer,
+    /// 无签名 / ad-hoc 构建下的标准 iCloud 云盘 `Plinth` 目录。
+    StandardDrive,
+}
+
+/// 优先探测 macOS 专属 iCloud Ubiquity Container；未签名或无容器权限时平滑回退至标准 iCloud Drive `Plinth`。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn resolve_icloud_folder() -> Option<(PathBuf, IcloudFolderKind)> {
+    #[cfg(all(target_os = "macos", not(test)))]
+    if let Some(container_docs) = crate::macos::ubiquity_documents_dir() {
+        return Some((container_docs, IcloudFolderKind::UbiquityContainer));
+    }
+    icloud_drive_root().map(|root| (root.join("Plinth"), IcloudFolderKind::StandardDrive))
+}
+
+/// 返回本机一键创建或接入的标准 iCloud `Plinth` 工作区路径（专属容器可用时自动升级）。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn default_icloud_folder() -> Option<PathBuf> {
+    resolve_icloud_folder().map(|(path, _)| path)
+}
+
+/// 将用户主目录前缀缩写为 `~`，便于在设置列表展示简洁路径。
+pub(crate) fn abbreviate_home(path: &Path) -> String {
+    #[cfg(unix)]
+    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        let home = PathBuf::from(home);
+        if let Ok(rel) = path.strip_prefix(&home) {
+            if rel.as_os_str().is_empty() {
+                return "~".to_owned();
+            }
+            return format!("~/{}", rel.display());
+        }
+    }
+    path.display().to_string()
 }
 
 pub(crate) fn is_dataless(metadata: &std::fs::Metadata) -> bool {
-    #[cfg(target_os = "macos")]
-    return crate::macos::is_dataless(metadata);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_arch = "wasm32"))]
+    return plinth_backend::is_cloud_placeholder(metadata);
+    #[cfg(target_arch = "wasm32")]
     {
         let _ = metadata;
         false

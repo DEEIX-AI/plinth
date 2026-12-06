@@ -67,49 +67,38 @@ pub enum Assoc {
     After,
 }
 
+use crate::coords::{ByteOffset, CharOffset, CoordUnit};
+
+/// 原文 UTF-8 字节变更。
+pub type ByteChangeMap = ChangeMap<ByteOffset>;
+
+/// 原文 Unicode 标量变更。
+pub type CharChangeMap = ChangeMap<CharOffset>;
+
 /// 一组已应用的原子编辑（按原文本偏移升序且互不重叠），用于把旧位置精确映射到新文本。
 ///
 /// 借鉴 `CodeMirror` 6 的 `ChangeDesc` 思想，支持按顺序组合多步变更；坐标单位由调用方统一
 /// （UTF-8 字节偏移或字符偏移均可，只要构图与查询口径一致）。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ChangeMap {
+pub struct ChangeMap<U: CoordUnit = ByteOffset> {
     /// 各处编辑按原文本起点升序排列：`(old_start, old_len, new_len)`。
-    edits: Vec<(usize, usize, usize)>,
+    edits: Vec<(U, usize, usize)>,
 }
 
-impl ChangeMap {
+impl<U: CoordUnit> ChangeMap<U> {
     /// 空映射：所有位置保持不变。
     pub fn empty() -> Self {
         Self::default()
     }
 
     /// 构造单处替换的映射：原文本 `start..start + old_len` 替换为长度为 `new_len` 的文本。
-    pub fn single(start: usize, old_len: usize, new_len: usize) -> Self {
+    pub fn single(start: U, old_len: usize, new_len: usize) -> Self {
         if old_len == 0 && new_len == 0 {
             return Self::empty();
         }
         Self {
             edits: vec![(start, old_len, new_len)],
         }
-    }
-
-    /// 从一组顺序应用的 `plinth_core::Change`（字符偏移）构造映射。
-    ///
-    /// 每个 [`Change`] 均基于前一条应用后的文本坐标（与 `Transaction::apply` 一致），
-    /// 返回可按顺序映射单个位置或区间的映射表。
-    pub fn from_char_changes(changes: &[Change]) -> ChangeSeq {
-        let steps = changes
-            .iter()
-            .filter(|c| !c.removed.is_empty() || !c.inserted.is_empty())
-            .map(|c| {
-                Self::single(
-                    c.start,
-                    c.removed.chars().count(),
-                    c.inserted.chars().count(),
-                )
-            })
-            .collect();
-        ChangeSeq { steps }
     }
 
     /// 是否不包含任何有效变更。
@@ -126,9 +115,11 @@ impl ChangeMap {
     }
 
     /// 将旧文本中的位置 `pos` 映射到新文本。
-    pub fn map_pos(&self, pos: usize, assoc: Assoc) -> usize {
+    pub fn map_pos(&self, pos: U, assoc: Assoc) -> U {
+        let pos = pos.offset();
         let mut delta: isize = 0;
         for &(start, old_len, new_len) in &self.edits {
+            let start = start.offset();
             let end = start + old_len;
             if pos < start {
                 break;
@@ -155,48 +146,69 @@ impl ChangeMap {
                     Assoc::After => start as isize + delta + new_len as isize,
                 }
             };
-            return mapped.max(0) as usize;
+            return U::from_offset(mapped.max(0) as usize);
         }
-        (pos as isize + delta).max(0) as usize
+        U::from_offset((pos as isize + delta).max(0) as usize)
     }
 
     /// 将旧文本中的左闭右开区间 `range` 映射到新文本。
     ///
     /// 起点使用 [`Assoc::After`]、终点使用 [`Assoc::Before`]，避免在区间外部紧贴边界处输入时
     /// 意外把新文字吸进旧区间（适合装饰层、批注锚点等）。
-    pub fn map_range(&self, range: Range<usize>) -> Range<usize> {
+    pub fn map_range(&self, range: Range<U>) -> Range<U> {
         let start = self.map_pos(range.start, Assoc::After);
         let end = self.map_pos(range.end, Assoc::Before);
         start..end.max(start)
     }
 
     /// 将旧文本中的块范围 `range` 映射到新文本，允许在块边界继续输入时向外扩展。
-    pub fn map_block_range(&self, range: Range<usize>) -> Range<usize> {
+    pub fn map_block_range(&self, range: Range<U>) -> Range<U> {
         let start = self.map_pos(range.start, Assoc::Before);
         let end = self.map_pos(range.end, Assoc::After);
         start..end.max(start)
     }
 }
 
-/// 按时间顺序排列的多步 [`ChangeMap`] 序列，用于在多次增量编辑后依次映射旧位置。
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct ChangeSeq {
-    steps: Vec<ChangeMap>,
+impl ChangeMap<CharOffset> {
+    /// 从一组顺序应用的 `plinth_core::Change`（字符偏移）构造映射。
+    ///
+    /// 每个 [`Change`] 均基于前一条应用后的文本坐标（与 `Transaction::apply` 一致），
+    /// 返回可按顺序映射单个位置或区间的映射表。
+    pub fn from_char_changes(changes: &[Change]) -> ChangeSeq<CharOffset> {
+        let steps = changes
+            .iter()
+            .filter(|c| !c.removed.is_empty() || !c.inserted.is_empty())
+            .map(|c| {
+                Self::single(
+                    CharOffset(c.start),
+                    c.removed.chars().count(),
+                    c.inserted.chars().count(),
+                )
+            })
+            .collect();
+        ChangeSeq { steps }
+    }
 }
 
-impl ChangeSeq {
+/// 按时间顺序排列的多步 [`ChangeMap`] 序列，用于在多次增量编辑后依次映射旧位置。
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ChangeSeq<U: CoordUnit = ByteOffset> {
+    steps: Vec<ChangeMap<U>>,
+}
+
+impl<U: CoordUnit> ChangeSeq<U> {
     /// 是否为空序列。
     pub fn is_empty(&self) -> bool {
         self.steps.is_empty()
     }
 
     /// 返回按先后排列的全部变更步骤。
-    pub fn steps(&self) -> &[ChangeMap] {
+    pub fn steps(&self) -> &[ChangeMap<U>] {
         &self.steps
     }
 
     /// 追加一步变更映射。
-    pub fn push(&mut self, map: ChangeMap) {
+    pub fn push(&mut self, map: ChangeMap<U>) {
         if !map.is_empty() {
             self.steps.push(map);
         }
@@ -208,7 +220,7 @@ impl ChangeSeq {
     }
 
     /// 依次经过全部步骤映射位置 `pos`。
-    pub fn map_pos(&self, mut pos: usize, assoc: Assoc) -> usize {
+    pub fn map_pos(&self, mut pos: U, assoc: Assoc) -> U {
         for step in &self.steps {
             pos = step.map_pos(pos, assoc);
         }
@@ -216,7 +228,7 @@ impl ChangeSeq {
     }
 
     /// 依次经过全部步骤映射区间 `range`（内收缩边界语义）。
-    pub fn map_range(&self, mut range: Range<usize>) -> Range<usize> {
+    pub fn map_range(&self, mut range: Range<U>) -> Range<U> {
         for step in &self.steps {
             range = step.map_range(range);
         }
@@ -224,7 +236,7 @@ impl ChangeSeq {
     }
 
     /// 依次经过全部步骤映射块区间 `range`（外扩展边界语义）。
-    pub fn map_block_range(&self, mut range: Range<usize>) -> Range<usize> {
+    pub fn map_block_range(&self, mut range: Range<U>) -> Range<U> {
         for step in &self.steps {
             range = step.map_block_range(range);
         }
@@ -277,18 +289,28 @@ impl<'a> SourceBridge<'a> {
     }
 
     /// 将字符偏移安全转换为 UTF-8 字节偏移（超出文档长度时钳制到末尾）。
-    pub fn char_to_byte(&self, char_idx: usize) -> usize {
-        self.rope.char_to_byte(char_idx.min(self.rope.len_chars()))
+    pub fn char_to_byte(&self, char_idx: CharOffset) -> ByteOffset {
+        Self::to_byte(self.rope, char_idx)
+    }
+
+    /// 将字符偏移转换为字节偏移，不需要解析快照。
+    pub fn to_byte(rope: &Rope, offset: CharOffset) -> ByteOffset {
+        ByteOffset(rope.char_to_byte(offset.0.min(rope.len_chars())))
     }
 
     /// 将 UTF-8 字节偏移安全转换为字符偏移（超出文档长度时钳制到末尾）。
-    pub fn byte_to_char(&self, byte_idx: usize) -> usize {
-        self.rope.byte_to_char(byte_idx.min(self.rope.len_bytes()))
+    pub fn byte_to_char(&self, byte_idx: ByteOffset) -> CharOffset {
+        Self::to_char(self.rope, byte_idx)
+    }
+
+    /// 将字节偏移转换为字符偏移，不需要解析快照。
+    pub fn to_char(rope: &Rope, offset: ByteOffset) -> CharOffset {
+        CharOffset(rope.byte_to_char(offset.0.min(rope.len_bytes())))
     }
 
     /// 将任意字节偏移钳制并对齐到合法 UTF-8 字符边界。
     pub fn snap_byte(&self, byte_idx: usize) -> usize {
-        self.char_to_byte(self.byte_to_char(byte_idx))
+        self.char_to_byte(self.byte_to_char(ByteOffset(byte_idx))).0
     }
 
     /// 当输入领先于后台解析时，将上一版解析结果中的字节位置按当前文档长度差平移。
@@ -447,7 +469,7 @@ impl<'a> SourceBridge<'a> {
         } else {
             0
         };
-        self.byte_to_char(start + hidden) - self.rope.line_to_char(line)
+        self.byte_to_char(ByteOffset(start + hidden)).0 - self.rope.line_to_char(line)
     }
 
     /// 返回 `caret` 所在的围栏代码块或 `$$` 公式各行的位置；不在围栏块中时为 `None`。
@@ -486,8 +508,8 @@ impl<'a> SourceBridge<'a> {
             end -= 1;
         }
         Some(Selection::new(
-            self.byte_to_char(leaf.range.start),
-            self.byte_to_char(end),
+            self.byte_to_char(ByteOffset(leaf.range.start)).0,
+            self.byte_to_char(ByteOffset(end)).0,
         ))
     }
 }
@@ -657,27 +679,39 @@ mod tests {
     #[test]
     fn change_map_tracks_insert_delete_and_replace_positions() {
         // 在偏移 5 处插入 3 个单位。
-        let ins = ChangeMap::single(5, 0, 3);
-        assert_eq!(ins.map_pos(4, Assoc::Before), 4);
-        assert_eq!(ins.map_pos(5, Assoc::Before), 5);
-        assert_eq!(ins.map_pos(5, Assoc::After), 8);
-        assert_eq!(ins.map_pos(6, Assoc::Before), 9);
+        let ins = ChangeMap::single(ByteOffset(5), 0, 3);
+        assert_eq!(ins.map_pos(ByteOffset(4), Assoc::Before), ByteOffset(4));
+        assert_eq!(ins.map_pos(ByteOffset(5), Assoc::Before), ByteOffset(5));
+        assert_eq!(ins.map_pos(ByteOffset(5), Assoc::After), ByteOffset(8));
+        assert_eq!(ins.map_pos(ByteOffset(6), Assoc::Before), ByteOffset(9));
 
         // 紧贴装饰区间的两侧输入不会把新字吸进装饰区间。
-        assert_eq!(ins.map_range(5..10), 8..13);
-        assert_eq!(ins.map_range(0..5), 0..5);
+        assert_eq!(
+            ins.map_range(ByteOffset(5)..ByteOffset(10)),
+            ByteOffset(8)..ByteOffset(13)
+        );
+        assert_eq!(
+            ins.map_range(ByteOffset(0)..ByteOffset(5)),
+            ByteOffset(0)..ByteOffset(5)
+        );
         // 块范围允许在边界向外扩展。
-        assert_eq!(ins.map_block_range(5..10), 5..13);
-        assert_eq!(ins.map_block_range(0..5), 0..8);
+        assert_eq!(
+            ins.map_block_range(ByteOffset(5)..ByteOffset(10)),
+            ByteOffset(5)..ByteOffset(13)
+        );
+        assert_eq!(
+            ins.map_block_range(ByteOffset(0)..ByteOffset(5)),
+            ByteOffset(0)..ByteOffset(8)
+        );
 
         // 删除区间 4..8 替换为 2 个单位（4..6）。
-        let rep = ChangeMap::single(4, 4, 2);
-        assert_eq!(rep.map_pos(3, Assoc::After), 3);
-        assert_eq!(rep.map_pos(4, Assoc::After), 4);
-        assert_eq!(rep.map_pos(6, Assoc::Before), 4);
-        assert_eq!(rep.map_pos(6, Assoc::After), 6);
-        assert_eq!(rep.map_pos(8, Assoc::Before), 6);
-        assert_eq!(rep.map_pos(10, Assoc::Before), 8);
+        let rep = ChangeMap::single(ByteOffset(4), 4, 2);
+        assert_eq!(rep.map_pos(ByteOffset(3), Assoc::After), ByteOffset(3));
+        assert_eq!(rep.map_pos(ByteOffset(4), Assoc::After), ByteOffset(4));
+        assert_eq!(rep.map_pos(ByteOffset(6), Assoc::Before), ByteOffset(4));
+        assert_eq!(rep.map_pos(ByteOffset(6), Assoc::After), ByteOffset(6));
+        assert_eq!(rep.map_pos(ByteOffset(8), Assoc::Before), ByteOffset(6));
+        assert_eq!(rep.map_pos(ByteOffset(10), Assoc::Before), ByteOffset(8));
         assert_eq!(rep.len_delta(), -2);
     }
 
@@ -685,13 +719,16 @@ mod tests {
     fn change_seq_composes_multiple_edits_in_order() {
         let mut seq = ChangeSeq::default();
         // 先在 2 处插入 4 个字符，再在 10 处删除 3 个字符。
-        seq.push(ChangeMap::single(2, 0, 4));
-        seq.push(ChangeMap::single(10, 3, 0));
+        seq.push(ChangeMap::single(ByteOffset(2), 0, 4));
+        seq.push(ChangeMap::single(ByteOffset(10), 3, 0));
 
         // 原位置 12 -> +4 = 16 -> -3 = 13。
-        assert_eq!(seq.map_pos(12, Assoc::Before), 13);
+        assert_eq!(seq.map_pos(ByteOffset(12), Assoc::Before), ByteOffset(13));
         // 原区间 6..9 -> 10..13 -> 全部落入删除区间 -> 10..10。
-        assert_eq!(seq.map_range(6..9), 10..10);
+        assert_eq!(
+            seq.map_range(ByteOffset(6)..ByteOffset(9)),
+            ByteOffset(10)..ByteOffset(10)
+        );
     }
 
     #[test]
@@ -702,17 +739,17 @@ mod tests {
         let src = SourceBridge::new(&rope, &parsed, 1, Some(1));
 
         // 「你」占 3 字节，「好」占 3 字节，「🚀」占 4 字节。
-        assert_eq!(src.char_to_byte(0), 0);
-        assert_eq!(src.char_to_byte(1), 3);
-        assert_eq!(src.char_to_byte(2), 6);
-        assert_eq!(src.char_to_byte(3), 10);
-        assert_eq!(src.char_to_byte(999), text.len());
+        assert_eq!(src.char_to_byte(CharOffset(0)), ByteOffset(0));
+        assert_eq!(src.char_to_byte(CharOffset(1)), ByteOffset(3));
+        assert_eq!(src.char_to_byte(CharOffset(2)), ByteOffset(6));
+        assert_eq!(src.char_to_byte(CharOffset(3)), ByteOffset(10));
+        assert_eq!(src.char_to_byte(CharOffset(999)), ByteOffset(text.len()));
 
         // 落在多字节字符中间的字节偏移会自动对齐到合法字符边界，不会 panic。
         assert_eq!(src.snap_byte(1), 0);
         assert_eq!(src.snap_byte(7), 6);
         assert_eq!(src.snap_byte(999), text.len());
-        assert_eq!(src.byte_to_char(10), 3);
+        assert_eq!(src.byte_to_char(ByteOffset(10)), CharOffset(3));
     }
 
     #[test]

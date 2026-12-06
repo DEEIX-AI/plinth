@@ -24,13 +24,14 @@ pub fn samples() -> std::io::Result<()> {
     let dir = samples_dir();
     std::fs::create_dir_all(&dir)?;
 
-    let jobs: [(&str, Writer); 7] = [
+    let jobs: [(&str, Writer); 8] = [
         ("medium.rs", |p| write_source(p, 24_000)),
         ("large.rs", |p| write_source(p, 100_000)),
         ("huge.txt", |p| write_huge(p, 100)),
         ("huge.rs", |p| write_source(p, 4_000_000)),
         ("minified.js", |p| write_minified(p, 5)),
         ("long.md", |p| write_markdown(p, 600)),
+        ("long-list.md", write_long_list),
         ("extreme.md", write_extreme_markdown),
     ];
 
@@ -245,6 +246,17 @@ fn write_extreme_markdown(path: &Path) -> std::io::Result<()> {
 }
 
 /// 写一个 `megabytes` MB 的纯文本文件，用于测量大文件的内存占用。
+fn write_long_list(path: &Path) -> std::io::Result<()> {
+    let mut file = BufWriter::new(File::create(path)?);
+    for item in 1..=600 {
+        writeln!(
+            file,
+            "{item}. 第{item}条记录 includes an editable outline item"
+        )?;
+    }
+    file.flush()
+}
+
 fn write_huge(path: &Path, megabytes: usize) -> std::io::Result<()> {
     let mut out = BufWriter::with_capacity(1 << 20, File::create(path)?);
     let line = "0123456789 abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 这是一行用来填充的文本，用于测试大文件的读取和内存占用。\n";

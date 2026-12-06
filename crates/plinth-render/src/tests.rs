@@ -5,6 +5,51 @@ use std::path::PathBuf;
 
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn multilingual_text_shapes_with_system_fallbacks() {
+    let mut renderer = Renderer::offscreen(40.0, 40.0, 1.0, Color::hex(0), None, None).unwrap();
+    renderer.draw(|frame| {
+        let mut glyphs = |text: &str| {
+            frame
+                .glyphs
+                .visual_clusters(FontKind::Body, Faux::default(), 16.0, text)
+                .into_iter()
+                .flat_map(|cluster| cluster.glyphs)
+                .map(|glyph| (glyph.resolved.slot, glyph.resolved.glyph))
+                .collect::<Vec<_>>()
+        };
+        for sample in [
+            "العربية 09:30",
+            "עִבְרִית",
+            "पुस्तकालय",
+            "গ্রন্থাগার",
+            "ห้องสมุด",
+            "បណ្ណាល័យ",
+            "မြန်မာ",
+            "አማርኛ",
+        ] {
+            let selected = glyphs(sample);
+            assert!(!selected.is_empty(), "{sample}");
+            assert!(
+                selected.iter().all(|&(_, id)| id != 0),
+                "{sample}: {selected:?}"
+            );
+        }
+        assert_eq!(glyphs("한글"), glyphs("한글"));
+        let isolated = glyphs("ب");
+        assert_ne!(glyphs("بب"), isolated.repeat(2));
+        let thai_base = frame.measure(FontKind::Body, 16.0, "ห");
+        let thai_with_mark = frame.measure(FontKind::Body, 16.0, "ห้");
+        assert!((thai_base - thai_with_mark).abs() < 0.1);
+        let breaks: Vec<_> = line_breaks("ห้องสมุดเปิด").collect();
+        assert!(
+            breaks[8],
+            "Thai permits a line break between ห้องสมุด and เปิด"
+        );
+    });
+}
+
 /// 用字体 `font` 的 `kind` 字形画字符 `c`，返回字形上半部分与下半部分墨迹的平均横坐标
 /// （物理像素）。
 #[cfg(target_os = "macos")]

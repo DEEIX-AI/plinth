@@ -13,6 +13,7 @@ plinth-backend.workspace = true
 plinth-core.workspace = true
 plinth-syntax.workspace = true
 plinth-i18n.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true

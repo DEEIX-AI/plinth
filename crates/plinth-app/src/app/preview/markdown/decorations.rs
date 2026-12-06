@@ -20,15 +20,15 @@ impl App {
         // 1. 先按增量字节变更推进已有的持久装饰（批注、AI 原位预览、块级挂件等）。
         if let Some(prev_rev) = self.preview.markdown.decorations_revision
             && prev_rev != doc_rev
-            && !self.preview.markdown.decorations.is_empty()
+            && !self.preview.markdown.session.decorations.is_empty()
             && let Some((old_range, new_range)) = doc.byte_edit_since(prev_rev)
         {
             let change = plinth_richtext::ChangeMap::single(
-                old_range.start,
+                plinth_richtext::ByteOffset(old_range.start),
                 old_range.len(),
                 new_range.len(),
             );
-            self.preview.markdown.decorations.map(&change);
+            self.preview.markdown.session.decorations.map(&change);
         }
         self.preview.markdown.decorations_revision = Some(doc_rev);
 
@@ -62,7 +62,7 @@ impl App {
                             built.push(plinth_richtext::Decoration::mark(
                                 plinth_richtext::DecorationId(SEARCH_DECO_BASE + idx as u64),
                                 plinth_richtext::DecorationLayer::Search,
-                                start..end,
+                                plinth_richtext::ByteOffset::range(start..end),
                                 plinth_richtext::MarkStyle::Background(color),
                             ));
                         }
@@ -70,6 +70,7 @@ impl App {
                 }
                 self.preview
                     .markdown
+                    .session
                     .decorations
                     .replace_layer(plinth_richtext::DecorationLayer::Search, built);
                 self.preview.markdown.search_deco_key = key;
@@ -77,13 +78,15 @@ impl App {
         } else if self.preview.markdown.search_deco_key.take().is_some() {
             self.preview
                 .markdown
+                .session
                 .decorations
                 .clear_layer(plinth_richtext::DecorationLayer::Search);
         }
 
         // 3. 同步断链诊断层（`DecorationLayer::Diagnostic`）：仅在解析结果追上当前版本时重算，
         // 异步重解析期间保留上一步 `ChangeMap` 映射后的锚点。
-        if self.preview.markdown.checked == Some(doc_rev) && self.preview.markdown.parsed.is_some()
+        if self.preview.markdown.checked == Some(doc_rev)
+            && self.preview.markdown.session.parsed.is_some()
         {
             let diag_key = Some((
                 doc_id,
@@ -92,7 +95,7 @@ impl App {
                 self.palette.error.r.to_bits(),
             ));
             if self.preview.markdown.diag_deco_key != diag_key
-                && let Some(parsed) = self.preview.markdown.parsed.clone()
+                && let Some(parsed) = self.preview.markdown.session.parsed.clone()
             {
                 let color = self.palette.error.alpha(0.7);
                 let mut built = Vec::new();
@@ -103,12 +106,13 @@ impl App {
                     built.push(plinth_richtext::Decoration::mark(
                         plinth_richtext::DecorationId(DIAG_DECO_BASE + idx as u64),
                         plinth_richtext::DecorationLayer::Diagnostic,
-                        range,
+                        plinth_richtext::ByteOffset::range(range),
                         plinth_richtext::MarkStyle::DashedUnderline(color),
                     ));
                 }
                 self.preview
                     .markdown
+                    .session
                     .decorations
                     .replace_layer(plinth_richtext::DecorationLayer::Diagnostic, built);
                 self.preview.markdown.diag_deco_key = diag_key;
@@ -153,7 +157,7 @@ impl App {
                             built.push(plinth_richtext::Decoration::mark(
                                 plinth_richtext::DecorationId(ATTR_DECO_BASE + idx as u64),
                                 plinth_richtext::DecorationLayer::AiPreview,
-                                start..end,
+                                plinth_richtext::ByteOffset::range(start..end),
                                 plinth_richtext::MarkStyle::Dimmed(factor),
                             ));
                         }
@@ -161,6 +165,7 @@ impl App {
                 }
                 self.preview
                     .markdown
+                    .session
                     .decorations
                     .replace_layer(plinth_richtext::DecorationLayer::AiPreview, built);
                 self.preview.markdown.attribution_deco_key = attr_key;
@@ -168,6 +173,7 @@ impl App {
         } else if self.preview.markdown.attribution_deco_key.take().is_some() {
             self.preview
                 .markdown
+                .session
                 .decorations
                 .clear_layer(plinth_richtext::DecorationLayer::AiPreview);
         }

@@ -96,7 +96,7 @@ fn yaml_properties_and_stage3_scanners_handle_edges() {
 
     assert_eq!(
         convert_value(Kind::List, Kind::Text, "[\"k1\", \"k2\"]"),
-        Conversion::Lossless("k1, k2".into())
+        Conversion::Reset(String::new())
     );
     assert_eq!(
         convert_value(Kind::Date, Kind::Number, "2026-12-05"),

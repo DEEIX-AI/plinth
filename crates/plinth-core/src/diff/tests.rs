@@ -346,3 +346,38 @@ fn pick_changes_keeps_kept_lines_apart_at_the_end_of_the_file() {
         "a\nb\n"
     );
 }
+
+#[test]
+fn merge3_handles_disjoint_identical_and_conflicting_edits() {
+    let base = "p1\np2\np3\np4\np5\n";
+    let ours = "p1-ours\np2\np3\np4\np5\n";
+    let theirs = "p1\np2\np3\np4\np5-theirs\n";
+    assert_eq!(
+        merge3(base, ours, theirs),
+        Merge3Result::Clean("p1-ours\np2\np3\np4\np5-theirs\n".to_owned())
+    );
+
+    // 两侧做出完全相同的修改应无冲突合并。
+    let same = "p1-same\np2\np3\np4\np5\n";
+    assert_eq!(
+        merge3(base, same, same),
+        Merge3Result::Clean(same.to_owned())
+    );
+
+    // 交叉修改同一段落时产生 1 处冲突，不丢任何一方内容。
+    let conflict_theirs = "p1-theirs\np2\np3\np4\np5\n";
+    match merge3(base, ours, conflict_theirs) {
+        Merge3Result::Conflict { merged, conflicts } => {
+            assert_eq!(conflicts, 1);
+            assert!(merged.contains("<<<<<<< ours\np1-ours\n=======\np1-theirs\n>>>>>>> theirs"));
+            assert!(merged.ends_with("p2\np3\np4\np5\n"));
+        }
+        Merge3Result::Clean(text) => panic!("expected conflict, got clean: {text}"),
+    }
+
+    // 分别在首尾插入不冲突。
+    assert_eq!(
+        merge3("mid\n", "top\nmid\n", "mid\nbottom\n"),
+        Merge3Result::Clean("top\nmid\nbottom\n".to_owned())
+    );
+}

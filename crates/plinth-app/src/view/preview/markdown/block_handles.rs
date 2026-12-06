@@ -33,8 +33,8 @@ pub(super) fn sync_and_draw(
 
     let (Some(doc), Some(parsed), Some(laid)) = (
         app.editor.active(),
-        app.preview.markdown.parsed.as_ref(),
-        app.preview.markdown.layout.as_ref(),
+        app.preview.markdown.session.parsed.as_ref(),
+        app.preview.markdown.session.layout.as_ref(),
     ) else {
         app.preview.markdown.blocks.hits.clear();
         app.preview.markdown.blocks.body_x = None;
@@ -250,12 +250,20 @@ fn draw_overlays(app: &App, frame: &mut Frame<'_>, area: Rect, body_left: f32, b
     let state = &app.preview.markdown.blocks;
     let sel = app.active_block_selection();
 
-    // 1. 临时块选区底色与左侧强调竖线。
+    let dragging_now = state.drag.as_ref().is_some_and(|d| d.dragging);
+
+    // 1. 临时块选区底色与左侧强调竖线（拖拽进行中时隐藏静态蓝条以免与幽灵占位重叠）。
     if let Some(sel) = &sel {
         let tint = p.accent.alpha(if p.dark { 0.14 } else { 0.08 });
         let bar_color = p.accent.alpha(0.75);
         for hit in &state.hits {
-            if sel.contains(&hit.unit.range) {
+            if sel.contains(&hit.unit.range)
+                && !(dragging_now
+                    && state
+                        .drag
+                        .as_ref()
+                        .is_some_and(|d| d.ranges.contains(&hit.unit.range)))
+            {
                 let r = hit.rect.inset(-4.0, -2.0);
                 frame.rect_clipped(r, tint, 5.0, area);
                 frame.rect_clipped(
@@ -268,14 +276,22 @@ fn draw_overlays(app: &App, frame: &mut Frame<'_>, area: Rect, body_left: f32, b
         }
     }
 
-    // 2. 正在拖拽块时的半透明被拖提示与目标落点线。
+    // 2. 正在拖拽块时的柔和源位占位框与目标落点线（放回原位时仅显示源位占位，不显示落点线）。
     if let Some(drag) = &state.drag
         && drag.dragging
     {
-        let drag_tint = p.text.alpha(if p.dark { 0.07 } else { 0.045 });
+        let drag_tint = p.text.alpha(if p.dark { 0.055 } else { 0.04 });
+        let ghost_border = p.text_muted.alpha(0.28);
         for hit in &state.hits {
             if drag.ranges.contains(&hit.unit.range) {
-                frame.rect_clipped(hit.rect.inset(-3.0, -1.0), drag_tint, 5.0, area);
+                let r = hit.rect.inset(-4.0, -1.0);
+                frame.rect_clipped(r, drag_tint, 6.0, area);
+                frame.stroke(
+                    &plinth_render::rounded_outline(r.x, r.y, r.w, r.h, 6.0),
+                    1.0,
+                    ghost_border,
+                    area,
+                );
             }
         }
         if let Some(slot) = &drag.drop {

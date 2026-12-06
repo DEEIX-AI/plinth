@@ -55,6 +55,14 @@ impl App {
                 config_rev: 0,
             },
             config,
+            #[cfg(any(test, target_arch = "wasm32"))]
+            export_presets: plinth_config::ExportPresets::defaults(),
+            #[cfg(not(any(test, target_arch = "wasm32")))]
+            export_presets: plinth_config::ExportPresets::load(),
+            #[cfg(any(test, target_arch = "wasm32"))]
+            sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
+            #[cfg(not(any(test, target_arch = "wasm32")))]
+            sync_profiles: plinth_config::sync::SyncProfiles::load(),
             theme_choice,
             state: State::default(),
             backup: backup::BackupState::default(),

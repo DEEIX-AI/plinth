@@ -335,6 +335,13 @@ fn round_trips_through_json() {
         attribution_enabled: Some(true),
         attribution_show_highlights: Some(false),
         experimental_agent: Some(true),
+        import_localize_images: Some(false),
+        import_open_after: Some(false),
+        export_pdf_page_size: Some(PdfPageSize::A5),
+        export_html_inline_assets: Some(false),
+        export_markdown_front_matter: Some(FrontMatterExport::Strip),
+        export_pandoc_path: Some("/usr/local/bin/pandoc".to_string()),
+        sync_conflict_policy: Some(SyncConflictPolicy::AlwaysAsk),
     };
 
     let (parsed, problems) = Config::parse(&config.to_json());
@@ -589,5 +596,49 @@ fn experimental_agent_defaults_to_none_and_is_rejected_in_project_config() {
 
     let (project, problems) = Config::parse_project(r#"{"experimental": {"agent": true}}"#);
     assert_eq!(project.experimental_agent, None);
+    assert!(!problems.is_empty());
+}
+
+#[test]
+fn import_and_export_settings_round_trip_and_reject_invalid_values() {
+    let raw = r#"{
+        "import": {
+            "localizeImages": false,
+            "openAfter": true
+        },
+        "export": {
+            "pdfPageSize": "letter",
+            "htmlInlineAssets": false,
+            "markdownFrontMatter": "strip",
+            "pandocPath": "/opt/homebrew/bin/pandoc"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.import_localize_images, Some(false));
+    assert_eq!(parsed.import_open_after, Some(true));
+    assert_eq!(parsed.export_pdf_page_size, Some(PdfPageSize::Letter));
+    assert_eq!(parsed.export_html_inline_assets, Some(false));
+    assert_eq!(
+        parsed.export_markdown_front_matter,
+        Some(FrontMatterExport::Strip)
+    );
+    assert_eq!(
+        parsed.export_pandoc_path.as_deref(),
+        Some("/opt/homebrew/bin/pandoc")
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) =
+        Config::parse(r#"{"export": {"pdfPageSize": "tabloid", "markdownFrontMatter": "drop"}}"#);
+    assert_eq!(invalid.export_pdf_page_size, None);
+    assert_eq!(invalid.export_markdown_front_matter, None);
+    assert_eq!(problems.len(), 2);
+
+    let (project, problems) = Config::parse_project(r#"{"export": {"pdfPageSize": "a4"}}"#);
+    assert_eq!(project.export_pdf_page_size, None);
     assert!(!problems.is_empty());
 }

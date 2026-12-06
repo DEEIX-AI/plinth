@@ -1,20 +1,32 @@
-//! 按逻辑宽度对界面文字折行（词边界优先，超长词按字符拆开）。
+//! 按逻辑宽度对界面文字折行，过宽的词也只在字素边界处拆开。
+
+use unicode_segmentation::UnicodeSegmentation;
 
 /// 把一段文字按宽度 `width`（逻辑像素）折成几行，返回各行的文字切片。
 ///
-/// 中英文均按字/词折行：连续 ASCII 可见字符视为一个词，优先在词边界换行；
-/// 当单个词宽度超过 `width` 时按字符拆开。`measure` 返回任意切片的逻辑像素宽度。
+/// 复杂文字和双向文字使用 Unicode 断行机会。`measure` 返回切片的逻辑像素宽度。
 pub fn wrap_text(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -> Vec<&str> {
     let mut lines = Vec::new();
     let (mut start, mut end, mut w) = (0, 0, 0.0);
-    let mut pieces = text.char_indices().peekable();
-    while let Some((from, c)) = pieces.next() {
-        let mut to = from + c.len_utf8();
-        if c.is_ascii_graphic() {
-            while let Some(&(i, next)) = pieces.peek().filter(|(_, n)| n.is_ascii_graphic()) {
-                to = i + next.len_utf8();
-                pieces.next();
+    let unicode = !text.is_ascii();
+    let breaks = unicode.then(|| plinth_render::line_breaks(text).collect::<Vec<_>>());
+    let ascii_word = |unit: &str| unit.as_bytes().iter().all(u8::is_ascii_graphic);
+    let mut chars = 0;
+    let mut pieces = text.grapheme_indices(true).peekable();
+    while let Some((from, first)) = pieces.next() {
+        let mut to = from + first.len();
+        chars += first.chars().count();
+        while let Some(&(i, next)) = pieces.peek() {
+            let allowed = breaks.as_ref().map_or_else(
+                || !ascii_word(first) || !ascii_word(next),
+                |breaks| breaks[chars],
+            );
+            if allowed {
+                break;
             }
+            to = i + next.len();
+            chars += next.chars().count();
+            pieces.next();
         }
         let piece = &text[from..to];
         let piece_w = measure(piece);
@@ -27,25 +39,42 @@ pub fn wrap_text(text: &str, width: f32, mut measure: impl FnMut(&str) -> f32) -
             (start, end) = (to - rest.len(), to);
             w = if rest.is_empty() { 0.0 } else { piece_w };
         }
-        // 一个词本身比一行长：按字拆，每行放下尽量多的字。
-        while w > width && text[start..end].chars().nth(1).is_some() {
+        // 一个词本身比一行长时，只在完整字素之间紧急折行。
+        while w > width && text[start..end].graphemes(true).nth(1).is_some() {
             let (mut head, mut head_w) = (start, 0.0);
-            for (i, c) in text[start..end].char_indices() {
-                let c_w = measure(c.encode_utf8(&mut [0; 4]));
-                if head_w + c_w > width {
+            for (i, unit) in text[start..end].grapheme_indices(true) {
+                let next = start + i + unit.len();
+                let candidate = measure(&text[start..next]);
+                if candidate > width {
                     break;
                 }
-                head = start + i + c.len_utf8();
-                head_w += c_w;
+                head = next;
+                head_w = candidate;
             }
             if head == start {
                 break;
             }
             lines.push(&text[start..head]);
             start = head;
-            w -= head_w;
+            w = if unicode {
+                measure(&text[start..end])
+            } else {
+                w - head_w
+            };
         }
     }
     lines.push(&text[start..end]);
     lines
+}
+
+#[cfg(test)]
+#[test]
+fn narrow_preview_lines_keep_bengali_and_hangul_graphemes_intact() {
+    let text = "বাংলা한é";
+    let lines = wrap_text(text, 1.0, |line| line.graphemes(true).count() as f32);
+    assert_eq!(lines, text.graphemes(true).collect::<Vec<_>>());
+    let lines = wrap_text("中文。下一行", 2.0, |line| {
+        line.chars().count() as f32
+    });
+    assert_eq!(lines, ["中", "文。", "下一", "行"]);
 }

@@ -8,7 +8,7 @@ use plinth_richtext::{
 use super::*;
 
 /// 将 `winit` 按键转换为内核平台无关按键表示。
-fn to_live_key(key: &Key) -> Option<LiveKey> {
+pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
     match key {
         Key::Named(NamedKey::ArrowLeft) => Some(LiveKey::ArrowLeft),
         Key::Named(NamedKey::ArrowRight) => Some(LiveKey::ArrowRight),
@@ -22,6 +22,7 @@ fn to_live_key(key: &Key) -> Option<LiveKey> {
         Key::Named(NamedKey::Backspace) => Some(LiveKey::Backspace),
         Key::Named(NamedKey::Delete) => Some(LiveKey::Delete),
         Key::Named(NamedKey::Tab) => Some(LiveKey::Tab),
+        Key::Named(NamedKey::Escape) => Some(LiveKey::Escape),
         Key::Named(NamedKey::Space) => Some(LiveKey::Space),
         Key::Character(s) => {
             let mut chars = s.chars();
@@ -183,7 +184,16 @@ impl App {
             macos: cfg!(target_os = "macos"),
         };
         let in_table = self.live_leaf().is_some_and(|l| l.table);
-        let Some(action) = commands::route_live_key(live_key, mods, in_table) else {
+        let Some(plinth_richtext::SessionEffect::LiveKey(action)) = self
+            .preview
+            .markdown
+            .session
+            .dispatch(plinth_richtext::SessionInput::Key {
+                key: live_key,
+                modifiers: mods,
+                in_table,
+            })
+        else {
             return false;
         };
         use plinth_preview::markdown::cells::Step;
@@ -517,6 +527,7 @@ impl App {
             let new_end = self
                 .preview
                 .markdown
+                .session
                 .parsed
                 .as_ref()
                 .and_then(|p| {
@@ -788,7 +799,7 @@ impl App {
             .filter(|_| self.preview.markdown.doc == Some(doc.id));
         let Some(action) = commands::plan_backspace(
             rope,
-            self.preview.markdown.parsed.as_deref(),
+            self.preview.markdown.session.parsed.as_deref(),
             leaf.as_ref(),
             doc.selection.head,
             doc.revision,
@@ -835,12 +846,13 @@ impl App {
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
-        let Some((start, end, caret)) = self.preview.markdown.live.matching_empty_paragraph(
-            doc.id,
-            doc.revision,
-            doc.selection,
-            doc.has_cursors(),
-        ) else {
+        let Some((start, end, caret)) = self
+            .preview
+            .markdown
+            .session
+            .live
+            .matching_empty_paragraph(doc.id, doc.revision, doc.selection, doc.has_cursors())
+        else {
             return false;
         };
         let Some(removed) = doc.text_range(start, end) else {
@@ -860,6 +872,7 @@ impl App {
         let doc_id = doc.id;
         self.preview
             .markdown
+            .session
             .live
             .finish_empty_paragraph_backspace(Some(doc_id));
         self.relayout();
@@ -891,7 +904,7 @@ impl App {
             .filter(|_| self.preview.markdown.doc == Some(doc.id));
         let Some(action) = commands::plan_delete(
             rope,
-            self.preview.markdown.parsed.as_deref(),
+            self.preview.markdown.session.parsed.as_deref(),
             leaf.as_ref(),
             doc.selection.head,
             doc.revision,
@@ -1116,7 +1129,7 @@ impl App {
             .markdown
             .doc
             .filter(|&id| id == doc.id)
-            .and(self.preview.markdown.parsed.as_deref());
+            .and(self.preview.markdown.session.parsed.as_deref());
         commands::inline_format_available_in(rope, doc.selection, parsed, leaf.as_ref())
     }
 
@@ -1142,7 +1155,7 @@ impl App {
             .markdown
             .doc
             .filter(|&id| id == doc.id)
-            .and(self.preview.markdown.parsed.as_deref());
+            .and(self.preview.markdown.session.parsed.as_deref());
         let Some(plan) =
             commands::plan_inline_format_in(rope, doc.selection, parsed, leaf.as_ref(), mark, crlf)
         else {

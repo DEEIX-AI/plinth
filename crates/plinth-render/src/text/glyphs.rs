@@ -68,7 +68,7 @@ pub(crate) struct GlyphCache {
     /// （槽位，左字形，右字形）→ 字距调整（以 1 em 为单位，与字号无关）。
     kerning: FastMap<(u8, u16, u16), f32>,
     /// swash 的整形上下文，复用以避免重复分配。
-    shaper: ShapeContext,
+    pub(super) shaper: ShapeContext,
     /// emoji 序列 → 整形结果，分新旧两代；序列无法由 emoji 字体合成时为 `None`。
     ///
     /// 新一代达到 [`SEQUENCE_ENTRIES`] 项时换代并释放旧一代；
@@ -232,6 +232,14 @@ impl GlyphCache {
 
     /// 返回一段文字的宽度（逻辑像素）；emoji 序列按合成后的宽度计。
     pub(crate) fn measure(&mut self, kind: FontKind, faux: Faux, size: f32, text: &str) -> f32 {
+        use super::complex::{needs_bidi, needs_shaping};
+        if text.chars().any(|c| needs_shaping(c) || needs_bidi(c)) {
+            return self
+                .visual_clusters(kind, faux, size, text)
+                .iter()
+                .map(|c| c.width)
+                .sum();
+        }
         let mut width = 0.0;
         for unit in sequence::units(text) {
             width += match unit {

@@ -9,6 +9,28 @@ use std::os::macos::fs::MetadataExt;
 // sys/stat.h. File Provider placeholders on current macOS may only set this flag.
 const SF_DATALESS: u32 = 0x4000_0000;
 
+/// 应用自有 Apple Developer 签名时启用的专属 iCloud Ubiquity Container 标识符。
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) const ICLOUD_CONTAINER_ID: &str = "iCloud.io.github.loosand.plinth";
+
+/// 若当前构建带有有效 iCloud Entitlements 与 Provisioning Profile，返回专属容器 `Documents/` 目录；
+/// 未签名 / ad-hoc 构建返回 `None`，由调用方回退至标准 iCloud Drive。
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn ubiquity_documents_dir() -> Option<PathBuf> {
+    autoreleasepool(|_| {
+        let id = super::files::ns_string(ICLOUD_CONTAINER_ID)?;
+        // SAFETY: `NSFileManager.defaultManager` and `URLForUbiquityContainerIdentifier:` are public
+        // Foundation APIs returning an autoreleased `NSURL` (or nil when unentitled). `url_path`
+        // copies bytes before the autorelease pool drains.
+        unsafe {
+            let manager: *mut AnyObject = msg_send![class!(NSFileManager), defaultManager];
+            let url: *mut AnyObject =
+                msg_send![manager.as_ref()?, URLForUbiquityContainerIdentifier: &*id];
+            super::files::url_path(url.as_ref()?).map(|root| root.join("Documents"))
+        }
+    })
+}
+
 #[link(name = "Foundation", kind = "framework")]
 unsafe extern "C" {
     static NSURLIsUbiquitousItemKey: &'static AnyObject;

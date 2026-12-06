@@ -72,6 +72,7 @@ fn metadata_of(entry: &Entry) -> Metadata {
             len: 0,
             modified: Some(*modified),
             readonly: false,
+            cloud_placeholder: false,
             unix: None,
         },
         Entry::File { data, modified } => Metadata {
@@ -79,6 +80,7 @@ fn metadata_of(entry: &Entry) -> Metadata {
             len: data.len() as u64,
             modified: Some(*modified),
             readonly: false,
+            cloud_placeholder: false,
             unix: None,
         },
     }

@@ -78,7 +78,7 @@ impl<'a> WidgetBuckets<'a> {
                     if block_count == 0 {
                         orphan.push(dec);
                     } else {
-                        let source = dec.range.start;
+                        let source = dec.range.start.0;
                         let block_idx = block_index_for_source(ranges, source, ordered);
                         if *is_after {
                             after.entry(block_idx).or_default().push(dec);
@@ -144,7 +144,7 @@ impl<'a> WidgetBuckets<'a> {
                 key: Arc::clone(key),
                 label: Arc::clone(label),
                 actions: actions.clone(),
-                source: dec.range.start,
+                source: dec.range.start.0,
                 block,
                 after: *after,
                 rect: Rect::new(0.0, top, width, h),
@@ -267,7 +267,7 @@ mod tests {
             decorations.upsert(Decoration::block_widget(
                 DecorationId(id),
                 DecorationLayer::Annotation,
-                source,
+                crate::ByteOffset(source),
                 "note",
                 16.0,
                 after,
@@ -311,7 +311,7 @@ mod tests {
                 Decoration::block_widget(
                     DecorationId(i as u64 + 1),
                     DecorationLayer::Annotation,
-                    b * 20 + 5,
+                    crate::ByteOffset(b * 20 + 5),
                     format!("note-{i}"),
                     40.0,
                     true,

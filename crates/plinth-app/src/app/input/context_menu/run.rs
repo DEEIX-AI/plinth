@@ -107,6 +107,7 @@ impl App {
                     }
                 }
                 MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
+                MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
                 MenuCommand::CopyMarkdown => {
                     self.copy_note_selection(true);
                 }
@@ -126,6 +127,15 @@ impl App {
                 MenuCommand::ToggleAttribution => self.toggle_attribution_display(),
                 _ => {}
             },
+            MenuTarget::BlockHandle {
+                doc,
+                revision,
+                unit,
+            } => {
+                if let MenuCommand::BlockConvert(target) = command {
+                    self.convert_live_block(doc, revision, &unit, target);
+                }
+            }
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::TableHandle { range, kind, .. } => {
                 if let MenuCommand::Table(op) = command {
@@ -204,6 +214,38 @@ impl App {
                     && let Some(&choice) = plinth_config::AutoSave::ALL.get(i)
                 {
                     self.set_auto_save(choice);
+                }
+            }
+            MenuTarget::SyncConflictPolicy => {
+                if let MenuCommand::SyncConflictPolicy(i) = command
+                    && let Some(&choice) = plinth_config::SyncConflictPolicy::ALL.get(i)
+                {
+                    self.config.sync_conflict_policy = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::ExportPreset => {
+                if let MenuCommand::ExportPreset(i) = command {
+                    self.select_export_preset(i);
+                }
+            }
+            MenuTarget::ExportPdfPageSize => {
+                if let MenuCommand::ExportPdfPageSize(i) = command
+                    && let Some(&choice) = plinth_config::PdfPageSize::ALL.get(i)
+                {
+                    self.config.export_pdf_page_size = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::ExportMarkdownFrontMatter => {
+                if let MenuCommand::ExportMarkdownFrontMatter(i) = command
+                    && let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(i)
+                {
+                    self.config.export_markdown_front_matter = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
                 }
             }
             MenuTarget::DefaultShell => match command {

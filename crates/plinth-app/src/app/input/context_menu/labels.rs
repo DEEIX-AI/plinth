@@ -26,6 +26,16 @@ impl App {
             {
                 MenuLabel::plain(self.tree_copy_path_label())
             }
+            MenuCommand::PropertyType(target) => {
+                let mut label = MenuLabel::plain(target.label());
+                if let Some(MenuTarget::NoteProperty(menu)) =
+                    self.overlays.context_menu.as_ref().map(|menu| &menu.target)
+                    && self.property_conversion_loses_value(menu, target)
+                {
+                    label.subtitle = Some(t!("properties-conversion-resets").into());
+                }
+                label
+            }
             MenuCommand::PropertyOption(i) => {
                 let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
                     Some(MenuTarget::NoteProperty(menu)) => {
@@ -95,6 +105,10 @@ impl App {
                     .map(|t| t.meta.name.as_str())
                     .unwrap_or_default();
                 MenuLabel::plain(title)
+            }
+            MenuCommand::ExportPreset(index) => {
+                let title = self.export_preset_label(index);
+                MenuLabel::plain(title.as_ref())
             }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),

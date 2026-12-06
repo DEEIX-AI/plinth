@@ -165,6 +165,8 @@ impl App {
             MenuTarget::TerminalTab(id)
         } else if let Some(block) = self.terminal_context_target(x, y) {
             MenuTarget::Terminal(block)
+        } else if self.property_context_menu_at(x, y) {
+            return;
         } else if self.markdown_context_target(x, y) {
             MenuTarget::Markdown
         } else if let Some(id) = self.editor_context_target(x, y) {
@@ -248,10 +250,43 @@ impl App {
         Some(self.terminal_block_under(x, y))
     }
 
+    /// 右键点在 YAML 属性行或嵌套节点上时直接打开属性类型/操作菜单。
+    fn property_context_menu_at(&mut self, x: f32, y: f32) -> bool {
+        use plinth_richtext::overlay::PropertyControl;
+        if !self.note_properties_available() || !self.preview.markdown.area.contains(x, y) {
+            return false;
+        }
+        let target =
+            self.hits
+                .markdown_links
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(index, (rect, _))| {
+                    if rect.contains(x, y) {
+                        self.hits.property_control(index).cloned()
+                    } else {
+                        None
+                    }
+                });
+        match target {
+            Some(PropertyControl::Row(index, _)) => self.open_property_menu(Some(index), (x, y)),
+            Some(PropertyControl::Nested(path, _)) => self.open_nested_property_menu(&path, (x, y)),
+            _ => return false,
+        }
+        true
+    }
+
     /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        let markdown_control = matches!(
+            target,
+            MenuTarget::BlockHandle { .. }
+                | MenuTarget::NoteProperty(_)
+                | MenuTarget::TableHandle { .. }
+        );
         let entries = match &target {
             #[cfg(not(target_arch = "wasm32"))]
             MenuTarget::CustomTheme(_) => vec![
@@ -306,6 +341,19 @@ impl App {
                 .collect(),
             MenuTarget::AutoSave => (0..plinth_config::AutoSave::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::AutoSave(i), true))
+                .collect(),
+            MenuTarget::SyncConflictPolicy => (0..plinth_config::SyncConflictPolicy::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::SyncConflictPolicy(i), true))
+                .collect(),
+            MenuTarget::ExportPreset => (0..self.export_presets.presets.len())
+                .map(|i| MenuEntry::Item(MenuCommand::ExportPreset(i), true))
+                .collect(),
+            MenuTarget::ExportPdfPageSize => (0..plinth_config::PdfPageSize::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::ExportPdfPageSize(i), true))
+                .collect(),
+            MenuTarget::ExportMarkdownFrontMatter => (0..plinth_config::FrontMatterExport::ALL
+                .len())
+                .map(|i| MenuEntry::Item(MenuCommand::ExportMarkdownFrontMatter(i), true))
                 .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
             MenuTarget::TerminalPosition => terminal_position_menu(),
@@ -392,6 +440,7 @@ impl App {
                 }
                 menu
             }
+            MenuTarget::BlockHandle { unit, .. } => self.block_conversion_menu(unit),
             MenuTarget::NoteProperty(menu) => {
                 if !menu.nested_path.is_empty() {
                     self.nested_property_menu(menu)
@@ -443,6 +492,7 @@ impl App {
                         t!("properties-add").into(),
                         self.property_menu(None),
                     ));
+                    menu.push(MenuEntry::Item(MenuCommand::PropertyImportYaml, editable));
                 }
                 // 右键点击图片时提供「在新标签中打开图片」和「图片大小」，两项同在一组。
                 let (picture, image) = (
@@ -687,6 +737,19 @@ impl App {
                 .unwrap_or(0.0)
         };
 
+        if entries.is_empty() {
+            return;
+        }
+        if markdown_control {
+            self.activate_markdown_control(
+                plinth_richtext::overlay::ControlOverlay::Menu,
+                matches!(
+                    target,
+                    MenuTarget::BlockHandle { .. } | MenuTarget::TableHandle { .. }
+                ),
+            );
+        }
+
         // 菜单项是否打勾、显示什么取决于目标，因此先记录目标，再准备菜单项。
         self.overlays.context_menu = Some(ContextMenu {
             target,
@@ -698,7 +761,14 @@ impl App {
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if workspace_menu || !cfg!(target_os = "macos") || self.window.handle.is_none() {
+        if workspace_menu
+            || matches!(
+                self.overlays.context_menu.as_ref().map(|menu| &menu.target),
+                Some(MenuTarget::BlockHandle { .. })
+            )
+            || !cfg!(target_os = "macos")
+            || self.window.handle.is_none()
+        {
             let mut rows = self.popup_rows(&entries, context, &mut 0);
             if workspace_menu {
                 rows.insert(

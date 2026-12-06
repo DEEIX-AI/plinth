@@ -189,6 +189,13 @@ pub enum MenuCommand {
     /// 设置中「自动保存」菜单的一项，参数为
     /// [`AutoSave::ALL`](plinth_config::AutoSave::ALL) 中的序号（从 0 起）。
     AutoSave(usize),
+    /// 设置中「同步冲突策略」菜单的一项，参数为
+    /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
+    SyncConflictPolicy(usize),
+    /// Active export preset index into `App::export_presets.presets`.
+    ExportPreset(usize),
+    ExportPdfPageSize(usize),
+    ExportMarkdownFrontMatter(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
     OpenFolderMode(Option<bool>),
     /// 设置中「默认 Shell」菜单的一项：`None` 为系统默认，`Some(i)` 为检测到的第 `i` 个 shell
@@ -307,6 +314,9 @@ pub enum MenuCommand {
     PastePlain,
     CopyMarkdown,
     EditProperty,
+    BlockConvert(plinth_richtext::commands::BlockConversion),
+    PropertyExportYaml,
+    PropertyImportYaml,
     PropertyType(plinth_preview::markdown::properties::Kind),
     PropertyAddKind(plinth_preview::markdown::properties::path::ValueKind),
     PropertyNestedType(plinth_preview::markdown::properties::path::ValueKind),
@@ -462,12 +472,27 @@ impl MenuCommand {
             MenuCommand::AutoSave(i) => plinth_config::AutoSave::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::auto_save_label(choice)),
+            MenuCommand::SyncConflictPolicy(i) => plinth_config::SyncConflictPolicy::ALL
+                .get(i)
+                .map_or("", |&choice| {
+                    crate::layout::sync_conflict_policy_label(choice)
+                }),
+            MenuCommand::ExportPdfPageSize(i) => plinth_config::PdfPageSize::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::pdf_page_size_label(choice)),
+            MenuCommand::ExportMarkdownFrontMatter(i) => plinth_config::FrontMatterExport::ALL
+                .get(i)
+                .map_or("", |&choice| {
+                    crate::layout::front_matter_export_label(choice)
+                }),
             MenuCommand::FontDefault => t!("settings-font-default"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RemoveTheme => t!("settings-theme-remove"),
-            MenuCommand::ThemeBuiltin(_) | MenuCommand::ThemeCustom(_) => "",
+            MenuCommand::ThemeBuiltin(_)
+            | MenuCommand::ThemeCustom(_)
+            | MenuCommand::ExportPreset(_) => "",
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
             | MenuCommand::LineHeight(None)
@@ -493,7 +518,26 @@ impl MenuCommand {
             MenuCommand::ClearSelectionAttribution => t!("menu-mark-as-human"),
             MenuCommand::ToggleAttribution => t!("menu-toggle-attribution"),
             MenuCommand::EditProperty => t!("properties-edit"),
+            MenuCommand::BlockConvert(kind) => {
+                use plinth_richtext::commands::BlockConversion::*;
+                match kind {
+                    Paragraph => t!("preview-convert-paragraph"),
+                    Heading(1) => t!("preview-slash-heading-1"),
+                    Heading(2) => t!("preview-slash-heading-2"),
+                    Heading(3) => t!("preview-slash-heading-3"),
+                    Heading(4) => t!("preview-convert-heading-4"),
+                    Heading(5) => t!("preview-convert-heading-5"),
+                    Heading(_) => t!("preview-convert-heading-6"),
+                    Bullet => t!("preview-slash-bullet"),
+                    Ordered => t!("preview-slash-ordered"),
+                    Task => t!("preview-slash-task"),
+                    Quote => t!("preview-slash-quote"),
+                    Callout => t!("preview-slash-callout"),
+                }
+            }
             MenuCommand::PropertyType(kind) => kind.label(),
+            MenuCommand::PropertyExportYaml => t!("properties-copy-yaml"),
+            MenuCommand::PropertyImportYaml => t!("properties-paste-yaml"),
             MenuCommand::PropertyAddKind(kind) => kind.label(),
             MenuCommand::PropertyNestedType(kind) => kind.label(),
             MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
@@ -658,6 +702,12 @@ pub enum MenuTarget {
     Editor(DocumentId),
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区）。
     Markdown,
+    /// 实时块手柄转换菜单，绑定打开时的文档版本。
+    BlockHandle {
+        doc: DocumentId,
+        revision: u64,
+        unit: plinth_preview::markdown::blocks::BlockUnit,
+    },
     /// 实时表格边缘控件弹出的菜单。
     TableHandle {
         block: usize,
@@ -674,8 +724,16 @@ pub enum MenuTarget {
     Whitespace,
     /// 设置的编辑器页中的「拖入目录」。
     DropFolder,
-    /// 设置的编辑器页中的「自动保存」。
+    /// 设置的「文件与同步」页中的「自动保存」。
     AutoSave,
+    /// 设置的「文件与同步」页中的「同步冲突策略」。
+    SyncConflictPolicy,
+    /// Active export preset dropdown in Import & Export settings.
+    ExportPreset,
+    /// 设置的「导入与导出」页中的「默认 PDF 纸张尺寸」。
+    ExportPdfPageSize,
+    /// 设置的「导入与导出」页中的「导出 Markdown YAML 属性」。
+    ExportMarkdownFrontMatter,
     SettingsLanguage,
     OpenFolderMode,
     /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。

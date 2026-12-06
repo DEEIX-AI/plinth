@@ -12,7 +12,7 @@ impl App {
     pub(super) fn live_source(&self) -> Option<SourceBridge<'_>> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;
-        let parsed = self.preview.markdown.parsed.as_ref()?;
+        let parsed = self.preview.markdown.session.parsed.as_ref()?;
         let checked = self
             .preview
             .markdown
@@ -57,9 +57,9 @@ impl App {
     ) -> Option<Selection> {
         let preview = &self.preview.markdown;
         let checked = preview.checked.filter(|_| preview.doc == Some(doc.id))?;
-        let parsed = preview.parsed.as_ref()?;
+        let parsed = preview.session.parsed.as_ref()?;
         // 命中位置来自上一帧，新解析可能还没画出来。
-        if preview.layout.as_ref()?.source != preview.parse_serial {
+        if preview.session.layout.as_ref()?.source != preview.parse_serial {
             return None;
         }
         let bridge = SourceBridge::new(rope, parsed, doc.revision, Some(checked));

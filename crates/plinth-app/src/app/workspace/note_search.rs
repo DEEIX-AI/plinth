@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::*;
 use crate::layout::PickerParts;
@@ -96,11 +97,16 @@ fn index_notes(root: &Path) -> NoteIndex {
                 .into_owned();
             let limit = budget.min(PER_NOTE);
             let bytes = read_start(&entry.path, limit + 1);
-            out.limited |= bytes.len() as u64 > limit;
+            let truncated = bytes.len() as u64 > limit;
+            out.limited |= truncated;
             let valid = &bytes[..bytes.len().min(limit as usize)];
             budget -= valid.len() as u64;
-            let text = String::from_utf8_lossy(valid);
-            let preview: String = text.chars().take(3000).collect();
+            let text = plinth_editor::encoding::decode_prefix(valid, truncated);
+            let end = text
+                .grapheme_indices(true)
+                .nth(3000)
+                .map_or(text.len(), |(end, _)| end);
+            let preview = text[..end].to_owned();
             out.notes.push(SearchNote {
                 title_key: title.to_lowercase(),
                 title,

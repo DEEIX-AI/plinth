@@ -12,6 +12,17 @@ mod append;
 mod save_job;
 pub use save_job::{HandedSave, SaveJob, Saved};
 
+/// 自动三方合并磁盘改动的尝试结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoMergeOutcome {
+    /// 非重叠修改已自动合并并保留撤销记录。
+    Merged,
+    /// 存在交叉冲突，保留冲突状态等待人工处理。
+    Conflict,
+    /// 当前文档缺少基线、处于只读/大文件/特殊视图，无法自动合并。
+    Unavailable,
+}
+
 /// [`Document::check_disk`] 的结果。
 #[derive(Debug)]
 pub enum DiskSync {
@@ -219,6 +230,12 @@ impl Document {
         let written = self.write_content(&target)?;
         self.history.mark_saved();
         (self.disk_mtime, self.disk_len) = (written.modified, written.len);
+        self.disk_base = match &self.text {
+            Content::Rope(rope) if !matches!(self.encoding, Encoding::Lossy | Encoding::Binary) => {
+                Some(rope.to_string())
+            }
+            _ => None,
+        };
         self.conflict = false;
         Ok(())
     }
@@ -446,9 +463,69 @@ impl Document {
         self.line_ending = loaded.line_ending;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
+        self.disk_base = match &self.text {
+            Content::Rope(rope) if !matches!(self.encoding, Encoding::Lossy | Encoding::Binary) => {
+                Some(rope.to_string())
+            }
+            _ => None,
+        };
         self.history.mark_saved();
         self.conflict = false;
         Ok(Some(true))
+    }
+
+    /// 当磁盘与本地存在并发修改时，基于最近一次本机基线尝试三方无损自动合并。
+    ///
+    /// 若双方改动落在不同段落或改动内容完全一致，合并结果作为一次可撤销编辑合入当前缓冲区
+    /// 并保持未保存修改；若存在同一段落交叉修改，保留冲突标记返回 [`AutoMergeOutcome::Conflict`]。
+    ///
+    /// # Errors
+    ///
+    /// 读取磁盘版本失败、文件变成二进制或超过大文件阈值时返回 [`OpenError`]。
+    pub fn try_auto_merge_disk(&mut self) -> Result<AutoMergeOutcome, OpenError> {
+        let Some(base) = self.disk_base.clone() else {
+            return Ok(AutoMergeOutcome::Unavailable);
+        };
+        if !self.text_editable() {
+            return Ok(AutoMergeOutcome::Unavailable);
+        }
+        let Some(mine) = self.text.rope().map(Rope::to_string) else {
+            return Ok(AutoMergeOutcome::Unavailable);
+        };
+        let disk = self.disk_text()?;
+        let meta = self
+            .path
+            .as_deref()
+            .and_then(|p| plinth_backend::fs::metadata(p).ok());
+
+        match diff::merge3(&base, &mine, &disk) {
+            diff::Merge3Result::Clean(merged) => {
+                let changes = if mine == merged {
+                    Vec::new()
+                } else {
+                    diff::line_changes(&mine, &merged)
+                };
+                if !changes.is_empty() {
+                    let before = self.selection;
+                    let mapped = diff::map_positions(&changes, &[before.anchor, before.head]);
+                    let after = Selection {
+                        anchor: mapped[0],
+                        head: mapped[1],
+                    };
+                    let readonly = std::mem::replace(&mut self.readonly, false);
+                    self.apply_unlocked(Transaction::new(changes, before, after, EditKind::Other));
+                    self.readonly = readonly;
+                    self.selection = after.clamped(self.text.end_pos());
+                }
+                if let Some(meta) = meta {
+                    (self.disk_mtime, self.disk_len) = (meta.modified, meta.len);
+                }
+                self.disk_base = Some(disk);
+                self.conflict = false;
+                Ok(AutoMergeOutcome::Merged)
+            }
+            diff::Merge3Result::Conflict { .. } => Ok(AutoMergeOutcome::Conflict),
+        }
     }
 
     /// 解决冲突：保留未保存的修改，下次保存时覆盖磁盘上的内容（之后自动保存也仍然进行）。
@@ -856,6 +933,10 @@ impl Document {
         self.line_ending = loaded.line_ending;
         self.disk_mtime = loaded.mtime;
         self.disk_len = loaded.len;
+        self.disk_base = match &self.text {
+            Content::Rope(rope) if !self.readonly => Some(rope.to_string()),
+            _ => None,
+        };
         self.conflict = false;
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。

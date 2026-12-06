@@ -1,4 +1,5 @@
 use super::*;
+use plinth_richtext::ByteOffset;
 
 // ---------------------------------------------------------------------------
 // R1 扩充矩阵（把 plinth-richtext 总单测拉升至 150+，逐格覆盖 M-1 ~ M-6）
@@ -491,22 +492,31 @@ fn m2_x_repair_emphasis_returns_none_on_single_line_or_same_delimiter() {
 #[test]
 fn m3_x_change_map_empty_and_boundary_deletions() {
     let empty = ChangeMap::empty();
-    assert_eq!(empty.map_pos(42, Assoc::Before), 42);
-    assert_eq!(empty.map_pos(42, Assoc::After), 42);
-    assert_eq!(empty.map_range(3..9), 3..9);
+    assert_eq!(empty.map_pos(ByteOffset(42), Assoc::Before), ByteOffset(42));
+    assert_eq!(empty.map_pos(ByteOffset(42), Assoc::After), ByteOffset(42));
+    assert_eq!(
+        empty.map_range(ByteOffset(3)..ByteOffset(9)),
+        ByteOffset(3)..ByteOffset(9)
+    );
 
-    let del = ChangeMap::single(4, 5, 0); // 删除 4..9
-    assert_eq!(del.map_pos(4, Assoc::Before), 4);
-    assert_eq!(del.map_pos(7, Assoc::After), 4);
-    assert_eq!(del.map_pos(9, Assoc::After), 4);
-    assert_eq!(del.map_pos(12, Assoc::Before), 7);
-    assert_eq!(del.map_range(4..9), 4..4);
-    assert_eq!(del.map_range(2..12), 2..7);
+    let del = ChangeMap::single(ByteOffset(4), 5, 0); // 删除 4..9
+    assert_eq!(del.map_pos(ByteOffset(4), Assoc::Before), ByteOffset(4));
+    assert_eq!(del.map_pos(ByteOffset(7), Assoc::After), ByteOffset(4));
+    assert_eq!(del.map_pos(ByteOffset(9), Assoc::After), ByteOffset(4));
+    assert_eq!(del.map_pos(ByteOffset(12), Assoc::Before), ByteOffset(7));
+    assert_eq!(
+        del.map_range(ByteOffset(4)..ByteOffset(9)),
+        ByteOffset(4)..ByteOffset(4)
+    );
+    assert_eq!(
+        del.map_range(ByteOffset(2)..ByteOffset(12)),
+        ByteOffset(2)..ByteOffset(7)
+    );
 }
 
 #[test]
 fn m3_x_change_seq_invert_like_roundtrip_on_multiple_edits() {
-    let seq = ChangeMap::from_char_changes(&[
+    let seq = plinth_richtext::CharChangeMap::from_char_changes(&[
         Change {
             start: 0,
             removed: String::new(),
@@ -523,9 +533,18 @@ fn m3_x_change_seq_invert_like_roundtrip_on_multiple_edits() {
             inserted: "YZ".to_owned(),
         },
     ]);
-    assert_eq!(seq.map_pos(0, Assoc::Before), 0);
-    assert_eq!(seq.map_pos(0, Assoc::After), 4);
-    assert_eq!(seq.map_range(0..3), 4..9);
+    assert_eq!(
+        seq.map_pos(plinth_richtext::CharOffset(0), Assoc::Before),
+        plinth_richtext::CharOffset(0)
+    );
+    assert_eq!(
+        seq.map_pos(plinth_richtext::CharOffset(0), Assoc::After),
+        plinth_richtext::CharOffset(4)
+    );
+    assert_eq!(
+        seq.map_range(plinth_richtext::CharOffset(0)..plinth_richtext::CharOffset(3)),
+        plinth_richtext::CharOffset(4)..plinth_richtext::CharOffset(9)
+    );
 }
 
 #[test]
@@ -570,26 +589,29 @@ fn m3_x_decoration_set_upsert_replace_remove_and_collapse() {
     set.upsert(Decoration::mark(
         id,
         DecorationLayer::Diagnostic,
-        5..10,
+        plinth_richtext::ByteOffset::range(5..10),
         MarkStyle::DashedUnderline(Color::hex(0xff0000)),
     ));
     set.upsert(Decoration::mark(
         id,
         DecorationLayer::Diagnostic,
-        6..12,
+        plinth_richtext::ByteOffset::range(6..12),
         MarkStyle::SolidUnderline(Color::hex(0x00ff00)),
     ));
     assert_eq!(set.len(), 1);
-    assert_eq!(set.get(id).unwrap().range, 6..12);
+    assert_eq!(
+        set.get(id).unwrap().range,
+        plinth_richtext::ByteOffset::range(6..12)
+    );
 
     // 整段 6..12 被删空后，Mark 自动被移除
-    set.map(&ChangeMap::single(4, 10, 0));
+    set.map(&ChangeMap::single(ByteOffset(4), 10, 0));
     assert!(set.is_empty());
 
     set.upsert(Decoration::mark(
         DecorationId(10),
         DecorationLayer::Annotation,
-        1..3,
+        plinth_richtext::ByteOffset::range(1..3),
         MarkStyle::Strikethrough(Color::hex(0x888888)),
     ));
     set.replace_layer(
@@ -597,7 +619,7 @@ fn m3_x_decoration_set_upsert_replace_remove_and_collapse() {
         vec![Decoration::mark(
             DecorationId(11),
             DecorationLayer::Annotation,
-            2..4,
+            plinth_richtext::ByteOffset::range(2..4),
             MarkStyle::Background(Color::hex(0x112233)),
         )],
     );
@@ -612,7 +634,7 @@ fn m3_x_decoration_set_block_widgets_preserve_order_and_layer_clear() {
     set.upsert(Decoration::block_widget(
         DecorationId(2),
         DecorationLayer::AiPreview,
-        30,
+        plinth_richtext::ByteOffset(30),
         "k2",
         24.0,
         true,
@@ -620,7 +642,7 @@ fn m3_x_decoration_set_block_widgets_preserve_order_and_layer_clear() {
     set.upsert(Decoration::block_widget(
         DecorationId(1),
         DecorationLayer::Search,
-        10,
+        plinth_richtext::ByteOffset(10),
         "k1",
         20.0,
         false,

@@ -303,7 +303,7 @@ fn each_pane_keeps_its_own_markdown_preview() {
     // 左边画的是 a.md 的预览，右边（前台）是 b.md 的，各自解析好了。
     let shown = |app: &App| {
         let md = &app.preview.markdown;
-        (md.doc, md.parsed.is_some(), md.area.w > 0.0)
+        (md.doc, md.session.parsed.is_some(), md.area.w > 0.0)
     };
     assert_eq!(shown(&app), (Some(b), true, true));
     assert_eq!(app.with_pane(left, |app| shown(app)), (Some(a), true, true));

@@ -368,19 +368,19 @@ fn search_floats_inside_editor() {
 }
 
 #[test]
-fn keys_header_matches_the_full_keys_layout() {
-    // 悬停只算搜索框和「录制按键」，位置必须与整页布局一致，与列表内容和滚动无关。
+fn keys_layout_keeps_the_header_fixed_while_scrolling() {
     let body = Rect::new(200.0, 60.0, 640.0, 500.0);
+    let header = KeysLayout::header(body, 90.0, 60.0);
     let keys = KeysLayout::compute(
         body,
+        header,
         keymap::current_rows(),
         |_| true,
         KeyRows::default(),
         120.0,
     );
     assert!(!keys.rows.is_empty());
-    let header = keys.header;
-    assert_eq!(KeysLayout::header(body), header);
+    assert_eq!(keys.header, header);
     assert!(header.search.contains(header.record.x, header.record.y));
     // 搜索框在标题行中，键位方案一行在标题下方，它的值靠右，在这一行之内。
     assert!(header.search.bottom() <= body.y && header.keymap.y >= body.y);

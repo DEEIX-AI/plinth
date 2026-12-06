@@ -35,31 +35,90 @@ pub(super) fn segmented_width() -> f32 {
     w + (n - 1.0) * SEGMENT_SPACING + 4.0
 }
 
+/// 下拉触发器随当前值伸缩，并为该行的名称留出空间。
+pub(super) fn popup_rect(row: Rect, value_w: f32, label_w: f32) -> Rect {
+    let pad = SETTINGS_GLYPH_PAD;
+    let right = row.right() - SETTINGS_INSET + pad;
+    let max_w = (right - row.x - SETTINGS_INSET - 16.0 - label_w.max(64.0)).max(0.0);
+    let w = (value_w + SETTINGS_POPUP_INSET + SETTINGS_POPUP_ARROW_W + pad)
+        .ceil()
+        .min(max_w);
+    Rect::new(
+        right - w,
+        row.y + (row.h - SETTINGS_CONTROL_H) / 2.0,
+        w,
+        SETTINGS_CONTROL_H,
+    )
+}
+
 /// 返回一行中控件的位置：靠右、垂直居中。
-pub(super) fn control_rect(setting: Setting, row: Rect, editing: bool) -> Rect {
-    let (w, h) = match setting.control() {
+pub(super) fn control_rect(
+    setting: Setting,
+    row: Rect,
+    editing: bool,
+    measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+) -> Rect {
+    let control = setting.control();
+    let (w, h) = match (control, editing) {
         // 整行都可点击。
-        SettingControl::Action | SettingControl::Search => return row,
-        SettingControl::Font | SettingControl::Text => (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H),
-        SettingControl::Command
-        | SettingControl::Choice
-        | SettingControl::Link
-        | SettingControl::CopyValue => (SETTINGS_CHOICE_W, SETTINGS_CONTROL_H),
-        SettingControl::Number => (SETTINGS_NUMBER_W, SETTINGS_CONTROL_H),
-        SettingControl::Button => (SETTINGS_BUTTON_W, SETTINGS_CONTROL_H),
-        SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
-        SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
-        SettingControl::Themes => (segmented_width(), SETTINGS_CONTROL_H),
+        (SettingControl::Action | SettingControl::Search, _) => return row,
+        (SettingControl::Choice, _) | (SettingControl::Command, false) => {
+            let value_w = measure(SettingsMeasure::Popup(setting));
+            let label_w = measure(SettingsMeasure::UiText(setting.label()));
+            return popup_rect(row, value_w, label_w);
+        }
+        (
+            SettingControl::Font
+            | SettingControl::Text
+            | SettingControl::Command
+            | SettingControl::Link
+            | SettingControl::CopyValue,
+            _,
+        ) => (SETTINGS_FIELD_W, SETTINGS_CONTROL_H),
+        (SettingControl::Number, _) => (SETTINGS_NUMBER_W, SETTINGS_CONTROL_H),
+        (SettingControl::Button, _) => {
+            #[cfg(not(target_arch = "wasm32"))]
+            let min_w = match setting {
+                Setting::SyncAddICloudFolder => (measure(SettingsMeasure::UiText(
+                    plinth_i18n::t!("settings-sync-add-icloud-btn"),
+                )) + 24.0)
+                    .ceil(),
+                Setting::SyncAddFolder => (measure(SettingsMeasure::UiText(plinth_i18n::t!(
+                    "settings-sync-add-folder-btn"
+                ))) + 24.0)
+                    .ceil(),
+                Setting::SyncNow => (measure(SettingsMeasure::UiText(plinth_i18n::t!(
+                    "settings-sync-now-btn"
+                ))) + 24.0)
+                    .ceil(),
+                Setting::SyncProfilesFile => (measure(SettingsMeasure::UiText(plinth_i18n::t!(
+                    "settings-sync-profiles-file-btn"
+                ))) + 24.0)
+                    .ceil(),
+                Setting::ExportPresetsFile => (measure(SettingsMeasure::UiText(plinth_i18n::t!(
+                    "settings-export-presets-file-btn"
+                ))) + 24.0)
+                    .ceil(),
+                _ => SETTINGS_BUTTON_W,
+            };
+            #[cfg(target_arch = "wasm32")]
+            let min_w = SETTINGS_BUTTON_W;
+            (min_w.max(SETTINGS_BUTTON_W), SETTINGS_CONTROL_H)
+        }
+        (SettingControl::Switch, _) => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
+        (SettingControl::Stepper, _) => {
+            (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H)
+        }
+        (SettingControl::Themes, _) => (segmented_width(), SETTINGS_CONTROL_H),
     };
     // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
     let w = w.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));
     // 可见内容的右缘对齐组内分隔线的右端：文字、图标类控件的底色向外多出内边距。
-    let pad = match setting.control() {
-        SettingControl::Choice
-        | SettingControl::Link
-        | SettingControl::CopyValue
-        | SettingControl::Stepper => SETTINGS_GLYPH_PAD,
-        SettingControl::Font | SettingControl::Command if !editing => SETTINGS_GLYPH_PAD,
+    let pad = match control {
+        SettingControl::Link | SettingControl::CopyValue | SettingControl::Stepper => {
+            SETTINGS_GLYPH_PAD
+        }
+        SettingControl::Font if !editing => SETTINGS_GLYPH_PAD,
         _ => 0.0,
     };
     Rect::new(

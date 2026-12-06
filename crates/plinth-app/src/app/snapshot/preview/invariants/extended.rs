@@ -176,6 +176,7 @@ fn invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse() {
         let inc = app
             .preview
             .markdown
+            .session
             .parsed
             .as_ref()
             .unwrap()
@@ -212,19 +213,24 @@ fn invariant_13_decoration_layer_anchors_and_tracks_edits() {
     let target_range = target_start..target_start + target.len();
     let ghost_at = doc.find("的含义").unwrap() + "的含义".len();
 
-    app.preview.markdown.decorations.upsert(Decoration::mark(
-        DecorationId(1),
-        DecorationLayer::Annotation,
-        target_range,
-        MarkStyle::Background(plinth_render::Color::hex(0xfff2a8).alpha(0.5)),
-    ));
     app.preview
         .markdown
+        .session
+        .decorations
+        .upsert(Decoration::mark(
+            DecorationId(1),
+            DecorationLayer::Annotation,
+            plinth_richtext::ByteOffset::range(target_range),
+            MarkStyle::Background(plinth_render::Color::hex(0xfff2a8).alpha(0.5)),
+        ));
+    app.preview
+        .markdown
+        .session
         .decorations
         .upsert(Decoration::inline_widget(
             DecorationId(2),
             DecorationLayer::AiPreview,
-            ghost_at,
+            plinth_richtext::ByteOffset(ghost_at),
             "（建议补充数学推导）",
             WidgetStyle {
                 color: plinth_render::Color::hex(0x7c8696),
@@ -252,34 +258,37 @@ fn invariant_13_decoration_layer_anchors_and_tracks_edits() {
     let dec_mark = app
         .preview
         .markdown
+        .session
         .decorations
         .get(DecorationId(1))
         .expect("应存在批注装饰");
     let dec_ghost = app
         .preview
         .markdown
+        .session
         .decorations
         .get(DecorationId(2))
         .expect("应存在行内挂件装饰");
-    assert_eq!(app.preview.markdown.decorations.len(), 2);
+    assert_eq!(app.preview.markdown.session.decorations.len(), 2);
     assert_eq!(
-        dec_mark.range, expected_range,
+        dec_mark.range,
+        plinth_richtext::ByteOffset::range(expected_range),
         "批注锚点未随上方编辑精确平移"
     );
     assert_eq!(
         dec_ghost.range,
-        expected_ghost..expected_ghost,
+        plinth_richtext::ByteOffset::range(expected_ghost..expected_ghost),
         "AI 预览挂件锚点未随上方编辑精确平移"
     );
 
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
-    let rects = laid.mark_rects(dec_mark.range.clone());
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let rects = laid.mark_rects(plinth_richtext::ByteOffset::raw_range(&dec_mark.range));
     assert!(
         !rects.is_empty() && rects[0].w > 20.0,
         "装饰投影矩形无效: {rects:?}"
     );
     assert!(
-        laid.inline_widget_point(dec_ghost.range.start).is_some(),
+        laid.inline_widget_point(dec_ghost.range.start.0).is_some(),
         "行内挂件锚点坐标缺失"
     );
 
@@ -296,18 +305,23 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     let (mut app, dir) = live_doc("inv-14-search-diag", doc);
     // 放一条用户批注，验证 Search / Diagnostic 刷新不会误删其他层。
     let note_start = doc.find("第一段").unwrap();
-    app.preview.markdown.decorations.upsert(Decoration::mark(
-        DecorationId(1),
-        DecorationLayer::Annotation,
-        note_start..note_start + "第一段".len(),
-        MarkStyle::Background(plinth_render::Color::hex(0xfff2a8).alpha(0.5)),
-    ));
+    app.preview
+        .markdown
+        .session
+        .decorations
+        .upsert(Decoration::mark(
+            DecorationId(1),
+            DecorationLayer::Annotation,
+            plinth_richtext::ByteOffset::range(note_start..note_start + "第一段".len()),
+            MarkStyle::Background(plinth_render::Color::hex(0xfff2a8).alpha(0.5)),
+        ));
     paint(&mut app);
 
     // 14a. 断链 `[坏链接](missing.md)` 自动进入 Diagnostic 层，`short.rs` 有效不进入。
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::Diagnostic),
         1,
@@ -316,6 +330,7 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     let diag = app
         .preview
         .markdown
+        .session
         .decorations
         .in_layer(DecorationLayer::Diagnostic)
         .next()
@@ -323,7 +338,7 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     let expected_bad = doc.find("坏链接").unwrap();
     assert_eq!(
         diag.range,
-        expected_bad..expected_bad + "坏链接".len(),
+        plinth_richtext::ByteOffset::range(expected_bad..expected_bad + "坏链接".len()),
         "断链诊断装饰锚点应精确覆盖链接文字"
     );
 
@@ -336,6 +351,7 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::Search),
         3,
@@ -344,6 +360,7 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::Annotation),
         1,
@@ -356,6 +373,7 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::Search),
         0,
@@ -369,6 +387,7 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::Diagnostic),
         0,
@@ -377,6 +396,7 @@ fn invariant_14_search_and_broken_links_route_through_decorations() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::Annotation),
         1,
@@ -396,18 +416,18 @@ fn invariant_15_block_widget_reserves_layout_slot_and_preserves_geometry() {
     let (mut app, dir) = live_doc("inv-15-block-widget", doc);
     paint(&mut app);
 
-    let baseline_height = app.preview.markdown.layout.as_ref().unwrap().height;
-    let baseline_top1 = app.preview.markdown.layout.as_ref().unwrap().top(1);
-    let baseline_top2 = app.preview.markdown.layout.as_ref().unwrap().top(2);
+    let baseline_height = app.preview.markdown.session.layout.as_ref().unwrap().height;
+    let baseline_top1 = app.preview.markdown.session.layout.as_ref().unwrap().top(1);
+    let baseline_top2 = app.preview.markdown.session.layout.as_ref().unwrap().top(2);
 
     // 在第二段下方挂载一个高 64px 的 AI 修订建议虚拟卡片。
     let p2_at = doc.find("第二段").unwrap();
     let card_h = 64.0;
-    app.preview.markdown.decorations.upsert(
+    app.preview.markdown.session.decorations.upsert(
         Decoration::block_widget(
             DecorationId(101),
             DecorationLayer::AiPreview,
-            p2_at,
+            plinth_richtext::ByteOffset(p2_at),
             "ai-suggest-1",
             card_h,
             true,
@@ -419,7 +439,7 @@ fn invariant_15_block_widget_reserves_layout_slot_and_preserves_geometry() {
     // 原文与撤销栈完全未被触碰。
     assert_eq!(doc_text(&app), doc, "挂载块级虚拟挂件不得改写原文");
 
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert_eq!(laid.widget_count(), 1);
     let w = laid.widget_by_id(DecorationId(101)).unwrap();
     assert_eq!(w.block, Some(1));
@@ -472,7 +492,7 @@ fn invariant_15_block_widget_reserves_layout_slot_and_preserves_geometry() {
     app.run(plinth_editor::Command::Insert("新增前缀 ".into()));
     paint(&mut app);
     let now = doc_text(&app);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert_eq!(laid.widget_count(), 1);
     let w_after = laid.widget_by_id(DecorationId(101)).unwrap();
     assert_eq!(w_after.source, now.find("第二段").unwrap());
@@ -481,11 +501,12 @@ fn invariant_15_block_widget_reserves_layout_slot_and_preserves_geometry() {
     // 移除卡片并撤销编辑后，整篇排版几何完全恢复到初始基线。
     app.preview
         .markdown
+        .session
         .decorations
         .clear_layer(DecorationLayer::AiPreview);
     app.run(plinth_editor::Command::Undo);
     paint(&mut app);
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert!(!laid.has_widgets());
     assert!((laid.height - baseline_height).abs() < 0.5);
     assert!((laid.top(2) - baseline_top2).abs() < 0.5);
@@ -820,7 +841,7 @@ fn invariant_16_extended_multiscenario_fuzz() {
             if app.ime.preedit.is_empty()
                 && let Some(rev) = app.editor.active().map(|d| d.revision)
                 && app.preview.markdown.is_checked(rev)
-                && let Some(parsed) = app.preview.markdown.parsed.as_deref()
+                && let Some(parsed) = app.preview.markdown.session.parsed.as_deref()
             {
                 let full = plinth_preview::markdown::parse(&text);
                 if parsed != &full {

@@ -114,6 +114,8 @@ properties-item-placeholder = 添加一项
 properties-remove-item = 移除列表项
 properties-delete-field = 删除属性
 properties-view-source = YAML 源码
+properties-tab-fields = 视图
+properties-tab-yaml = YAML
 properties-empty-value = 空
 properties-invalid-yaml = 请修正 YAML 属性后再退出编辑。
 properties-cannot-edit = 无法安全地修改这段 YAML，原文未更改。
@@ -411,3 +413,7 @@ workspace-notebook-time-minutes = { $count } 分钟前
 workspace-notebook-time-hours = { $count } 小时前
 workspace-notebook-time-yesterday = 昨天
 workspace-notebook-time-days = { $count } 天前
+
+properties-copy-yaml = 复制为 YAML 代码块
+properties-paste-yaml = 粘贴 YAML 代码块
+properties-conversion-resets = 需要重置值

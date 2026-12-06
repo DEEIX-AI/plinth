@@ -98,7 +98,7 @@ fn key_and_source_patches_preserve_delimiters_and_unrelated_fields() {
 fn converts_moves_and_switches_list_styles_safely() {
     assert_eq!(
         convert_value(Kind::List, Kind::Text, "[\"a\", \"b\"]"),
-        Conversion::Lossless("a, b".into())
+        Conversion::Reset(String::new())
     );
     assert_eq!(
         convert_value(Kind::Text, Kind::List, "tag1"),
@@ -106,7 +106,7 @@ fn converts_moves_and_switches_list_styles_safely() {
     );
     assert_eq!(
         convert_value(Kind::List, Kind::Select, "[\"a\", \"b\"]"),
-        Conversion::Reset("a".into())
+        Conversion::Reset(String::new())
     );
     assert_eq!(
         convert_value(Kind::Text, Kind::Number, "not a number"),
@@ -491,4 +491,65 @@ fn insert_sibling_and_datetime_wikilink_inference() {
         ),
         Some(YamlNode::Text(String::new()))
     );
+}
+
+#[test]
+fn yaml_transfer_updates_only_changed_fields_and_creates_crlf_header() {
+    let source = "---\r\nname: 'before' # keep\r\nunrelated: [ A, B ]\n---\r\n\r\n正文 🦀";
+    let path = [path::PathStep::Key("name".into())];
+    let fence = export_property_to_yaml_fence(source, &path, "\r\n").unwrap();
+    assert!(fence.starts_with("\x60\x60\x60yaml\r\n"));
+    assert!(fence.contains("name: before\r\n"));
+    let plan =
+        import_yaml_fence_to_header(source, "name: after\nadded: {key: [1, null]}\n", "\r\n")
+            .unwrap();
+    let mut result = source.to_owned();
+    result.replace_range(plan.replace, &plan.insert);
+    assert_eq!(
+        result,
+        "---\r\nname: after # keep\r\nunrelated: [ A, B ]\nadded: {key: [1, null]}\r\n---\r\n\r\n正文 🦀"
+    );
+
+    let untouched = "正文 🦀";
+    let patch = import_yaml_fence_to_header(untouched, "key: ok", "\r\n").unwrap();
+    assert_eq!(patch.replace, 0..0);
+    assert_eq!(patch.insert, "---\r\nkey: ok\r\n---\r\n\r\n");
+    assert!(import_yaml_fence_to_header(untouched, "[wrong, root]", "\r\n").is_none());
+}
+
+#[test]
+fn conversion_probe_and_nested_flow_settlement_preserve_semantics() {
+    let probe = |value: &YamlNode, current, target| {
+        convertible_targets(value, current)
+            .into_iter()
+            .find(|option| option.kind == target)
+            .unwrap()
+    };
+    assert!(probe(&YamlNode::Text("[[Note]]".into()), Kind::Text, Kind::Link).lossless);
+    assert!(
+        !probe(
+            &YamlNode::Text("[[Note]] trailing".into()),
+            Kind::Text,
+            Kind::Link
+        )
+        .lossless
+    );
+    let list = YamlNode::seq(
+        vec![YamlNode::Text("a".into()), YamlNode::Text("b".into())],
+        true,
+    );
+    assert!(!probe(&list, Kind::List, Kind::Text).lossless);
+    let source = "---\nroot: {values: [null, hello]}\nlast: 'untouched' # comment\n---\n";
+    let path = [
+        path::PathStep::Key("root".into()),
+        path::PathStep::Key("values".into()),
+    ];
+    let (span, text) = path::toggle_collection_flow_patch(source, &path).unwrap();
+    let mut expanded = source.to_owned();
+    expanded.replace_range(span, &text);
+    assert!(expanded.contains("root:\n  values:\n    - null\n    - hello\n"));
+    assert!(expanded.contains("last: 'untouched' # comment\n"));
+    let (span, text) = path::toggle_collection_flow_patch(&expanded, &path[..1]).unwrap();
+    expanded.replace_range(span, &text);
+    assert!(expanded.contains("root: {values: [null, hello]}"));
 }

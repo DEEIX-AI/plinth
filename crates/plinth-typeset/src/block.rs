@@ -700,6 +700,11 @@ fn hash_inline_content(inline: &Inline, h: &mut u64) {
 
 /// 计算单条列表项与原文偏移无关的内容哈希（仅针对常见段落/标题项，嵌套复杂块返回 `None`）。
 pub(crate) fn list_item_content_hash(item: &ListItem) -> Option<u64> {
+    if let Some(meta) = &item.meta
+        && meta.is_plain_line()
+    {
+        return Some(meta.hash);
+    }
     let mut h = 14_695_981_039_346_656_037u64;
     h ^= u64::from(item.bare);
     h = h.wrapping_mul(1_099_511_628_211);
@@ -1016,6 +1021,17 @@ impl LaidBlock {
                 _ => None,
             })
             .collect()
+    }
+
+    /// 返回指定属性控件在块内的上边缘和高度。
+    pub fn property_control_box(
+        &self,
+        wanted: &plinth_preview::markdown::properties::control::PropertyControl,
+    ) -> Option<(f32, f32)> {
+        self.items.iter().find_map(|item| match item {
+            Item::Control { rect, handle } if handle == wanted => Some((rect.y, rect.h)),
+            _ => None,
+        })
     }
 
     /// 返回块里第一个指向 `url` 的链接的上边缘和高度（块里的坐标，逻辑像素）。

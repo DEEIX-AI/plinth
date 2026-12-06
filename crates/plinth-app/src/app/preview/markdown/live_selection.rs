@@ -47,7 +47,7 @@ impl App {
     /// 选择期间沿用起选时的语法显示位置。输入法组字仍跟随实际光标。
     pub(crate) fn live_layout_leaf(&mut self) -> Option<super::LiveLeaf> {
         if !self.live_editing() {
-            self.preview.markdown.live.clear_layout_caret();
+            self.preview.markdown.session.live.clear_layout_caret();
             return None;
         }
         let doc = self.editor.active()?;
@@ -61,7 +61,10 @@ impl App {
                     .as_ref()
                     .is_some_and(|drag| drag.matches_doc(doc.id, doc.revision)));
         if selecting && !composing {
-            let at = preview.live.layout_caret_for(doc.id, doc.revision)?;
+            let at = preview
+                .session
+                .live
+                .layout_caret_for(doc.id, doc.revision)?;
             return self.live_leaf_at(at);
         }
         let leaf = self.live_leaf_at(caret);
@@ -69,10 +72,11 @@ impl App {
             if leaf.is_some() {
                 self.preview
                     .markdown
+                    .session
                     .live
                     .set_layout_caret(doc.id, doc.revision, caret);
             } else {
-                self.preview.markdown.live.clear_layout_caret();
+                self.preview.markdown.session.live.clear_layout_caret();
             }
         }
         leaf
@@ -93,7 +97,7 @@ impl App {
         self.ime.preedit.clear();
         self.preview.markdown.selection = None;
         self.preview.markdown.blocks.clear_selection();
-        self.preview.markdown.live.clear_navigation();
+        self.preview.markdown.session.live.clear_navigation();
         self.request_redraw();
 
         let count = if let Some(count) = native_click_count {
@@ -152,10 +156,16 @@ impl App {
         self.preview.markdown.table_selection = None;
         let tail = count == 1
             && self.pointer.modifiers.is_empty()
-            && self.preview.markdown.layout.as_ref().is_some_and(|layout| {
-                let preview = &self.preview.markdown;
-                y >= preview.area.y + layout.body_bottom() - preview.scroll()
-            });
+            && self
+                .preview
+                .markdown
+                .session
+                .layout
+                .as_ref()
+                .is_some_and(|layout| {
+                    let preview = &self.preview.markdown;
+                    y >= preview.area.y + layout.body_bottom() - preview.scroll()
+                });
         let mut source = if tail {
             self.editor
                 .active()
@@ -243,7 +253,12 @@ impl App {
             target.selection
         };
 
-        self.preview.markdown.live.record_click(
+        self.preview
+            .markdown
+            .session
+            .live
+            .begin_reveal_gesture(doc.id, doc.revision);
+        self.preview.markdown.session.live.record_click(
             doc.id,
             source,
             upstream,
@@ -346,6 +361,7 @@ impl App {
         };
         self.preview
             .markdown
+            .session
             .live
             .set_line_end(upstream, target.position, doc.revision);
         doc.selection = drag.extend_to(target);
@@ -353,19 +369,28 @@ impl App {
     }
 
     pub(in crate::app) fn finish_markdown_drag(&mut self) {
-        let Some(drag) = self.preview.markdown.live_drag.take() else {
-            return;
-        };
-        let Some(doc) = self
-            .editor
-            .active()
-            .filter(|doc| doc.id == drag.document && doc.revision == drag.revision)
-        else {
-            return;
-        };
-        if drag.tail_click.is_some() && doc.selection.is_empty() {
-            self.open_paragraph_below_body();
+        let drag = self.preview.markdown.live_drag.take();
+        if let Some(drag) = drag
+            && let Some(doc) = self
+                .editor
+                .active()
+                .filter(|doc| doc.id == drag.document && doc.revision == drag.revision)
+        {
+            let old = doc.selection;
+            let (id, revision) = (doc.id, doc.revision);
+            if drag.tail_click.is_some() && old.is_empty() {
+                self.open_paragraph_below_body();
+            } else if drag.table_anchor.is_none()
+                && let Some(range) = self.markdown_operation_range()
+            {
+                self.preview
+                    .markdown
+                    .session
+                    .live
+                    .remember_gesture_selection(id, revision, old, range);
+            }
         }
+        self.preview.markdown.session.live.end_reveal_gesture();
         self.request_redraw();
     }
 
@@ -378,12 +403,20 @@ impl App {
         }
         let rope = doc.text().rope()?;
         let preview = &self.preview.markdown;
+        if let Some(range) =
+            preview
+                .session
+                .live
+                .gesture_selection_for(doc.id, doc.revision, selection)
+        {
+            return Some(range);
+        }
         let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
-        let revealed_at = preview.live.layout_caret_for(doc.id, doc.revision);
+        let revealed_at = preview.session.live.layout_caret_for(doc.id, doc.revision);
         Some(plinth_richtext::clipboard::operation_range(
             rope,
             selection,
-            preview.parsed.as_deref(),
+            preview.session.parsed.as_deref(),
             fresh,
             revealed_at,
         ))

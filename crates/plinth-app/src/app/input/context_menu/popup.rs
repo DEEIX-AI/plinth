@@ -508,11 +508,22 @@ impl App {
         }
     }
 
+    fn block_conversion_popup(&self) -> bool {
+        matches!(
+            self.overlays.context_menu.as_ref().map(|menu| &menu.target),
+            Some(MenuTarget::BlockHandle { .. })
+        )
+    }
+
     /// 鼠标移到 `(x, y)`；窗口内的菜单打开时返回 `true`，此时只有菜单响应悬停。
     pub(in crate::app) fn popup_mouse_move(&mut self, x: f32, y: f32) -> bool {
+        let block_conversion = self.block_conversion_popup();
         let Some(popup) = self.popup_mut() else {
             return false;
         };
+        if block_conversion && popup.hit(x, y).is_none() {
+            return false;
+        }
         let before_len = popup.levels.len();
         let before_hover: Vec<(Option<usize>, Option<usize>)> =
             popup.levels.iter().map(|l| (l.parent, l.hover)).collect();
@@ -547,11 +558,18 @@ impl App {
     /// 交给下面；右键点在菜单外面时先关掉菜单，再把事件交给下面，在新的位置弹出那里的菜单。
     pub(in crate::app) fn popup_mouse_down(&mut self, button: MouseButton) -> bool {
         let (x, y) = self.pointer.mouse;
+        let block_conversion = self.block_conversion_popup();
+        let shift = self.pointer.modifiers.shift_key();
         let Some(popup) = self.popup_mut() else {
             return false;
         };
-        if button == MouseButton::Right && popup.hit(x, y).is_none() {
+        if ((button == MouseButton::Right || block_conversion) && popup.hit(x, y).is_none())
+            || (block_conversion && button == MouseButton::Left && shift)
+        {
             self.dismiss_popup();
+            if block_conversion {
+                self.update_block_hover(x, y);
+            }
             return false;
         }
         let outcome = match popup.hit(x, y) {
@@ -625,6 +643,16 @@ impl App {
     pub(in crate::app) fn popup_logical_key(&mut self, key: &Key) -> bool {
         let mods = self.pointer.modifiers;
         let shortcut = mods.control_key() || mods.super_key();
+        if self.block_conversion_popup()
+            && (shortcut
+                || !matches!(
+                    key,
+                    Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::Enter)
+                ))
+        {
+            self.dismiss_popup();
+            return false;
+        }
         let Some(popup) = self.popup_mut() else {
             return false;
         };
@@ -789,6 +817,23 @@ impl App {
             MenuCommand::AutoSave(i) => {
                 plinth_config::AutoSave::ALL.get(i)
                     == Some(&self.config.auto_save.unwrap_or_default())
+            }
+            MenuCommand::SyncConflictPolicy(i) => {
+                plinth_config::SyncConflictPolicy::ALL.get(i)
+                    == Some(&self.config.sync_conflict_policy.unwrap_or_default())
+            }
+            MenuCommand::ExportPreset(i) => self
+                .export_presets
+                .presets
+                .get(i)
+                .is_some_and(|p| p.id == self.export_presets.active_id),
+            MenuCommand::ExportPdfPageSize(i) => {
+                plinth_config::PdfPageSize::ALL.get(i)
+                    == Some(&self.config.export_pdf_page_size.unwrap_or_default())
+            }
+            MenuCommand::ExportMarkdownFrontMatter(i) => {
+                plinth_config::FrontMatterExport::ALL.get(i)
+                    == Some(&self.config.export_markdown_front_matter.unwrap_or_default())
             }
             MenuCommand::DefaultShell(i) => {
                 let configured = self.configured_shell().map(|shell| shell.command);

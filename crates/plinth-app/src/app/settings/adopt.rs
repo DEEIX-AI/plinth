@@ -53,8 +53,8 @@ impl App {
             crate::set_locale(new.language.unwrap_or_default().resolve());
         }
         let title_bar = old.ui_native_title_bar != new.ui_native_title_bar;
-        let stop_terminal =
-            old.terminal_enabled != new.terminal_enabled && new.terminal_enabled == Some(false);
+        let terminal_module = old.terminal_enabled != new.terminal_enabled;
+        let stop_terminal = terminal_module && new.terminal_enabled == Some(false);
         let attribution_enabled_changed = old.attribution_enabled != new.attribution_enabled;
         let experimental_agent_changed = old.experimental_agent != new.experimental_agent;
 
@@ -80,7 +80,7 @@ impl App {
         if wrap {
             self.word_wrap_changed();
         }
-        if minimap {
+        if minimap || terminal_module {
             self.relayout();
         }
         if hide_outline {

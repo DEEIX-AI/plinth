@@ -282,7 +282,7 @@ fn nested_yaml_properties_render_structured_labels_and_open_source_on_click() {
     let (mut app, dir) = live_doc("stage3-nested-yaml", source);
     settle(&mut app);
 
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     let texts: Vec<&str> = laid
         .block_at(0)
         .unwrap()
@@ -343,6 +343,7 @@ fn math_blocks_and_inline_math_preview_update_synchronously() {
     let block_text = app
         .preview
         .markdown
+        .session
         .layout
         .as_ref()
         .unwrap()
@@ -554,6 +555,156 @@ fn nested_yaml_properties_support_full_interactive_editing_and_source_cancel() {
             .contains(&app.editor.active().unwrap().id)
     );
     assert_eq!(doc_text(&app), before_source);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn property_ledger_pairs_short_scalars_aligns_object_table_and_handles_right_click() {
+    use plinth_preview::markdown::properties::path::{PathStep, encode_path, node_at_path};
+    use plinth_preview::markdown::properties::{
+        COLLAPSE, FIELDS, NESTED_ADD_ITEM, NESTED_DEL, NESTED_VAL, PROPERTY, SOURCE,
+    };
+
+    let source = "\
+---
+title: Plinth
+draft: false
+version: 2
+tags: [rust, markdown]
+links:
+  - label: GitHub
+    url: https://example.com/repo
+  - label: Docs
+    url: https://example.com/docs
+---
+
+正文
+";
+    let (mut app, dir) = live_doc("stage3-yaml-ledger", source);
+    settle(&mut app);
+
+    let find_rect = |app: &App, target: &str| {
+        app.hits
+            .markdown_links
+            .iter()
+            .find(|(_, url)| url == target)
+            .unwrap_or_else(|| panic!("missing link {target:?}"))
+            .0
+    };
+
+    // 1. Short adjacent scalars (`title`, `draft`) pair on the same visual row (`y` equal, right > left),
+    //    while odd scalar `version` and list `tags` stay on subsequent rows.
+    let title_key = find_rect(&app, &format!("{PROPERTY}name:0"));
+    let draft_key = find_rect(&app, &format!("{PROPERTY}name:1"));
+    let version_key = find_rect(&app, &format!("{PROPERTY}name:2"));
+    let tags_key = find_rect(&app, &format!("{PROPERTY}name:3"));
+    assert_eq!(title_key.y, draft_key.y);
+    assert!(draft_key.x > title_key.right());
+    assert!(version_key.y > title_key.bottom() - 2.0);
+    assert!(tags_key.y > version_key.bottom() - 2.0);
+
+    // 2. Homogeneous object-array `links` aligns columns across rows and supports delete/add.
+    let l0_label = find_rect(
+        &app,
+        &format!(
+            "{NESTED_VAL}{}",
+            encode_path(&[
+                PathStep::Key("links".into()),
+                PathStep::Index(0),
+                PathStep::Key("label".into()),
+            ])
+        ),
+    );
+    let l1_label = find_rect(
+        &app,
+        &format!(
+            "{NESTED_VAL}{}",
+            encode_path(&[
+                PathStep::Key("links".into()),
+                PathStep::Index(1),
+                PathStep::Key("label".into()),
+            ])
+        ),
+    );
+    let l0_url = find_rect(
+        &app,
+        &format!(
+            "{NESTED_VAL}{}",
+            encode_path(&[
+                PathStep::Key("links".into()),
+                PathStep::Index(0),
+                PathStep::Key("url".into()),
+            ])
+        ),
+    );
+    let l1_url = find_rect(
+        &app,
+        &format!(
+            "{NESTED_VAL}{}",
+            encode_path(&[
+                PathStep::Key("links".into()),
+                PathStep::Index(1),
+                PathStep::Key("url".into()),
+            ])
+        ),
+    );
+    assert_eq!(l0_label.x, l1_label.x);
+    assert_eq!(l0_url.x, l1_url.x);
+    assert!(l1_label.y > l0_label.y);
+    assert!(app.hits.markdown_links.iter().any(|(_, u)| u
+        == &format!(
+            "{NESTED_ADD_ITEM}{}",
+            encode_path(&[PathStep::Key("links".into())])
+        )));
+
+    let del0 = app
+        .hits
+        .markdown_links
+        .iter()
+        .position(|(_, u)| {
+            u == &format!(
+                "{NESTED_DEL}{}",
+                encode_path(&[PathStep::Key("links".into()), PathStep::Index(0)])
+            )
+        })
+        .unwrap();
+    app.open_markdown_link(del0);
+    settle(&mut app);
+    assert_eq!(
+        node_at_path(
+            &doc_text(&app),
+            &[
+                PathStep::Key("links".into()),
+                PathStep::Index(0),
+                PathStep::Key("label".into()),
+            ],
+        ),
+        Some(plinth_preview::markdown::properties::YamlNode::Text(
+            "Docs".into()
+        ))
+    );
+
+    // 3. Right-click directly on a property key opens NoteProperty context menu.
+    let key_rect = find_rect(&app, &format!("{PROPERTY}name:0"));
+    app.context_click(key_rect.x + key_rect.w * 0.5, key_rect.y + key_rect.h * 0.5);
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::NoteProperty(menu)) if menu.index == Some(0)
+    ));
+    app.overlays.context_menu = None;
+
+    // 4. Segmented control & collapsed strip: fields mode exposes SOURCE only; collapsed hides both.
+    assert!(app.hits.markdown_links.iter().any(|(_, u)| u == SOURCE));
+    assert!(!app.hits.markdown_links.iter().any(|(_, u)| u == FIELDS));
+    let collapse = find_rect(&app, COLLAPSE);
+    super::click(
+        &mut app,
+        (collapse.x + collapse.w * 0.5, collapse.y + collapse.h * 0.5),
+    );
+    settle(&mut app);
+    assert!(!app.hits.markdown_links.iter().any(|(_, u)| u == SOURCE));
+    assert!(!app.hits.markdown_links.iter().any(|(_, u)| u == FIELDS));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

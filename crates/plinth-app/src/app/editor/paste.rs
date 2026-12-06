@@ -22,6 +22,7 @@ impl App {
     ///
     /// 焦点在输入框时插入文本；在编辑区时粘贴文件、文本或图片，在文件树中粘贴文件或图片。
     pub(in crate::app) fn paste(&mut self) {
+        self.clear_markdown_trigger();
         match self.focus {
             focus if focus.is_field() => {
                 if let Some(content) = self.clipboard_text() {
@@ -34,6 +35,7 @@ impl App {
             _ => {}
         }
 
+        self.clear_markdown_trigger();
         self.request_redraw();
     }
 
@@ -125,8 +127,11 @@ impl App {
             return;
         }
         let text = self.clipboard_text();
+        let raw_markdown = text.as_ref().is_some_and(|text| !text.is_empty())
+            && self.clipboard.has_markdown_source();
         if let Some(sel) = table_sel {
-            if let Some(tsv) = text.as_deref().filter(|t| !t.is_empty())
+            if !raw_markdown
+                && let Some(tsv) = text.as_deref().filter(|t| !t.is_empty())
                 && self.paste_into_table_selection(sel.clone(), tsv)
             {
                 return;
@@ -136,8 +141,10 @@ impl App {
         // Preserve link-over-selection, then prefer real HTML structure over plain-text TSV.
         let url_paste = text
             .as_deref()
+            .filter(|_| !raw_markdown)
             .and_then(|text| self.markdown_url_paste(text));
-        if url_paste.is_none()
+        if !raw_markdown
+            && url_paste.is_none()
             && self.markdown_live()
             && let Some(tsv) = text.as_deref().filter(|t| t.contains('\t'))
             && self.paste_tsv_at_table_caret(tsv)
@@ -145,6 +152,9 @@ impl App {
             return;
         }
         let markdown = url_paste.or_else(|| {
+            if raw_markdown {
+                return None;
+            }
             self.markdown_html_paste(text.as_deref().is_some_and(|text| !text.is_empty()))
         });
         let doc_before = self.editor.active().map(|d| (d.id, d.selection.from()));
@@ -164,7 +174,11 @@ impl App {
                 );
             }
         } else if let Some(text) = text.filter(|text| !text.is_empty()) {
-            self.paste_text(text.clone());
+            if raw_markdown {
+                self.run(Command::Paste(text.clone()));
+            } else {
+                self.paste_text(text.clone());
+            }
             if let Some((doc_id, before_start)) = doc_before {
                 let (source_bundle, html) = hint_meta.unwrap_or((None, None));
                 self.note_normal_paste(

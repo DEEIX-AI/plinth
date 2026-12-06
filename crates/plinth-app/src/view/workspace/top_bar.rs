@@ -73,25 +73,29 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
     let Some(doc) = app.editor.active().filter(|_| !app.library_shown()) else {
         return;
     };
-    let focus_button =
-        if app.markdown_writing() && new_tab.w > 0.0 && bar.w >= BUTTON * 2.0 + BUTTON_GAP + 12.0 {
-            let rect = Rect::new(new_tab.x - BUTTON_GAP - BUTTON, button_y, BUTTON, BUTTON);
-            let hovered = app.pointer.hover == Hover::FocusMode;
-            let active = app.markdown_focus();
-            draw_button(frame, p, rect, bar, hovered, active);
-            let color = if active {
-                p.accent
-            } else if hovered {
-                p.text
-            } else {
-                p.text_muted
-            };
-            icons::focus_mode(frame, center(rect), color, bar);
-            app.hits.focus_mode = rect.intersect(bar);
-            rect
+    let terminal_left = (app.layout.terminal_button.w > 0.0
+        && app.layout.terminal_button.right() <= new_tab.x)
+        .then_some(app.layout.terminal_button.x);
+    let right_anchor = terminal_left.unwrap_or(new_tab.x);
+    let focus_x = right_anchor - BUTTON_GAP - BUTTON;
+    let focus_button = if app.markdown_writing() && new_tab.w > 0.0 && focus_x >= bar.x + 12.0 {
+        let rect = Rect::new(focus_x, button_y, BUTTON, BUTTON);
+        let hovered = app.pointer.hover == Hover::FocusMode;
+        let active = app.markdown_focus();
+        draw_button(frame, p, rect, bar, hovered, active);
+        let color = if active {
+            p.accent
+        } else if hovered {
+            p.text
         } else {
-            Rect::default()
+            p.text_muted
         };
+        icons::focus_mode(frame, center(rect), color, bar);
+        app.hits.focus_mode = rect.intersect(bar);
+        rect
+    } else {
+        Rect::default()
+    };
     let raw_name = doc
         .path
         .as_deref()
@@ -121,6 +125,8 @@ fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
     let pad_right = 9.0;
     let right_limit = if focus_button.w > 0.0 {
         focus_button.x - 10.0
+    } else if let Some(tx) = terminal_left {
+        tx - 10.0
     } else if new_tab.w > 0.0 {
         new_tab.x - 10.0
     } else {
@@ -575,6 +581,38 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         );
     }
     app.hits.tabs = hits;
+}
+
+/// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
+/// 开关模块时随按钮宽度淡入淡出；面板收着且后台有命令结束时右上角显示圆点。
+pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
+    let button = app.layout.terminal_button;
+    if button.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let enabled = app.terminal_enabled();
+    let opacity = app.motion.module_fx.terminal.opacity(enabled);
+    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
+    let open = app.terminal.open;
+    let hovered = enabled && app.pointer.hover == Hover::TerminalButton;
+    let pressed = enabled && open;
+    frame.with_opacity(opacity * dim, |frame| {
+        draw_button(frame, p, button, app.layout.top_bar, hovered, pressed);
+        let color = if open || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let clip = button.intersect(app.layout.top_bar);
+        icons::terminal(frame, center(button), color, clip);
+        let unseen = app.terminal.tabs.iter().filter_map(|t| t.unseen);
+        if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
+            let dot = if failed { p.error } else { p.accent };
+            let at = Rect::new(button.right() - 7.0, button.y + 3.0, 5.0, 5.0);
+            frame.rect_clipped(at, dot, 2.5, clip);
+        }
+    });
 }
 
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入

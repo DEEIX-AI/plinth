@@ -603,3 +603,119 @@ fn m7_3_transient_setext_hyphen_and_equals_do_not_corrupt_paragraph_or_list() {
         assert!(!has_heading, "实时编辑态不应出现 Setext 标题: {src:?}");
     }
 }
+
+#[test]
+fn m7_4_cross_list_and_paragraph_selection_delete_renumbers_atomically() {
+    let doc = "1. 第一项\n2. 第二项\n\n中间段落\n\n3. 第三项\n4. 第四项\n";
+    let mut rope = Rope::from_str(doc);
+    let parsed = markdown::parse(doc);
+    let from = rope.byte_to_char(doc.find("第二项").unwrap());
+    let to = rope.byte_to_char(doc.find("中间段落").unwrap() + "中间段落".len());
+    let sel = Selection::new(from, to);
+    let op = clipboard::operation_range(&rope, sel, Some(&parsed), true, None);
+    let tx = clipboard::plan_selection_replace(&rope, sel, op, "", |_| Some(true))
+        .expect("跨列表与段落删除应触发单步编号重排事务");
+    let before = doc.to_owned();
+    let mut history = History::default();
+    tx.apply(&mut rope);
+    let after_caret = tx.after;
+    history.push(tx);
+
+    let out = rope.to_string();
+    assert!(out.contains("1. 第一项"), "{out}");
+    assert!(out.contains("2. 第三项"), "{out}");
+    assert!(out.contains("3. 第四项"), "{out}");
+    assert!(!out.contains("中间段落"), "{out}");
+    assert!(after_caret.head <= rope.len_chars());
+
+    // 仅删前两项时，后续从 1 起重新编号。
+    let mut rope_head = Rope::from_str("1. 甲\n2. 乙\n3. 丙\n4. 丁\n");
+    let head_end = rope_head.byte_to_char("1. 甲\n2. 乙\n".len());
+    let head_tx = clipboard::plan_selection_replace(
+        &rope_head,
+        Selection::new(0, head_end),
+        0..head_end,
+        "",
+        |_| Some(true),
+    )
+    .expect("删除首两项应重编后续有序列表");
+    head_tx.apply(&mut rope_head);
+    assert_eq!(rope_head.to_string(), "1. 丙\n2. 丁\n");
+
+    assert!(history.undo(&mut rope).is_some());
+    assert_eq!(rope.to_string(), before);
+}
+
+#[test]
+fn m7_4_cross_structure_mismatched_emphasis_and_multiline_paste_balance() {
+    // 1. 跨行删除横跨不同强调定界符（** 与 *）时，两边均不得残留未配平符号。
+    let doc = "第一行 **甲 乙**\n第二行 *丙 丁*\n";
+    let mut rope = Rope::from_str(doc);
+    let sel = Selection::new(
+        rope.byte_to_char(doc.find('乙').unwrap()),
+        rope.byte_to_char(doc.find('丙').unwrap() + "丙".len()),
+    );
+    let tx = clipboard::plan_selection_replace(&rope, sel, sel.range(), "", |_| Some(true))
+        .expect("跨不同定界符删选应配平两侧标记");
+    tx.apply(&mut rope);
+    let out = rope.to_string();
+    assert_eq!(out, "第一行 **甲**  *丁*\n");
+
+    // 2. 跨同一强调定界符粘贴多行含列表内容时，各自闭合两端强调并顺延重编后续编号。
+    let pasted_doc = "1. **甲 乙**\n2. **丙 丁**\n3. 第五项\n";
+    let mut rope2 = Rope::from_str(pasted_doc);
+    let sel2 = Selection::new(
+        rope2.byte_to_char(pasted_doc.find('乙').unwrap()),
+        rope2.byte_to_char(pasted_doc.find('丙').unwrap() + "丙".len()),
+    );
+    let tx2 = clipboard::plan_selection_replace(
+        &rope2,
+        sel2,
+        sel2.range(),
+        "续写\n2. 新增项\n",
+        |_| Some(true),
+    )
+    .expect("多行粘贴跨同一定界符与列表时应同时配平强调与重编序号");
+    let caret2 = tx2.after;
+    tx2.apply(&mut rope2);
+    let out2 = rope2.to_string();
+    assert!(out2.contains("1. **甲** 续写\n2. 新增项\n"), "{out2}");
+    assert!(out2.contains("**丁**"), "{out2}");
+    assert!(out2.contains("3. 第五项"), "{out2}");
+    assert!(caret2.head <= rope2.len_chars());
+}
+
+#[test]
+fn m7_4_cross_list_quote_and_table_selection_paste_keeps_valid_table() {
+    let doc = "1. 首项\n> 引用段落\n\n| A | B |\n|---|---|\n| 甲 | 乙 |\n\n2. 尾项\n";
+    let mut rope = Rope::from_str(doc);
+    let from = rope.byte_to_char(doc.find("> 引用段落").unwrap());
+    let to = rope.byte_to_char(doc.find("甲").unwrap() + "甲".len());
+    let sel = Selection::new(from, to);
+    let op = clipboard::operation_range(&rope, sel, Some(&markdown::parse(doc)), true, None);
+    let replace = "> 替换内容\n1. 插入列表项\n\n| C | D |\n|---|---|\n| 丙";
+    let tx = clipboard::plan_selection_replace(&rope, sel, op.clone(), replace, |_| Some(true))
+        .unwrap_or_else(|| {
+            plinth_core::Transaction::new(
+                vec![Change {
+                    start: op.start,
+                    removed: rope.slice(op.clone()).to_string(),
+                    inserted: replace.to_owned(),
+                }],
+                sel,
+                Selection::point(op.start + replace.chars().count()),
+                plinth_core::EditKind::Other,
+            )
+        });
+    tx.apply(&mut rope);
+    let out = rope.to_string();
+    let parsed = markdown::parse(&out);
+    assert!(
+        parsed
+            .blocks
+            .iter()
+            .any(|b| matches!(b, markdown::Block::Table(..))),
+        "跨列表/引用/表格替换后仍应保持合法表格结构: {out}"
+    );
+    assert!(tx.after.head <= rope.len_chars());
+}

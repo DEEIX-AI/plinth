@@ -47,40 +47,43 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     if !choices {
         let source = input == PropertyInput::Source;
-        let base_size = app.markdown_base_size() * 0.84;
+        let base_size = app.markdown_base_size() * 0.83;
         let (inline_font, inline_size) = match input {
-            PropertyInput::Value if kind == Kind::Number => (FontKind::Mono, base_size * 0.94),
-            PropertyInput::NestedValue
-            | PropertyInput::NestedKey
-            | PropertyInput::NestedAddKey
-            | PropertyInput::NestedAddItem => (FontKind::Ui, base_size * 0.94),
-            PropertyInput::NestedAddTop(_) => (FontKind::Ui, base_size),
+            PropertyInput::Value if matches!(kind, Kind::Number | Kind::Date) => {
+                (FontKind::Mono, base_size * 0.92)
+            }
+            PropertyInput::NestedAddTop(_) => (FontKind::Ui, app.markdown_base_size() * 0.84),
             _ => (FontKind::Ui, base_size),
         };
         let field = if source {
             if source_error.is_some() {
                 let p = &app.palette;
                 frame.stroke(
-                    &rounded_outline(anchor.x, anchor.y, anchor.w, anchor.h, 5.0),
+                    &rounded_outline(anchor.x, anchor.y, anchor.w, anchor.h, 8.0),
                     1.2,
                     p.error.alpha(0.85),
                     anchor.inset(-2.0, -2.0),
                 );
             }
-            anchor.inset(10.0, 5.0)
+            anchor.inset(10.0, 6.0)
         } else {
             let p = &app.palette;
-            let shell = anchor.inset(0.0, 2.0);
+            let shell = Rect::new(
+                anchor.x - 1.0,
+                anchor.y + 1.0,
+                anchor.w + 2.0,
+                (anchor.h - 2.0).max(1.0),
+            );
             let clip = shell.inset(-2.0, -2.0).intersect(app.layout.editor);
-            frame.rect_clipped(shell, p.editor_bg, 5.0, clip);
+            frame.rect_clipped(shell, p.editor_bg, 6.0, clip);
             let stroke = shell.inset(0.6, 0.6);
             frame.stroke(
-                &rounded_outline(stroke.x, stroke.y, stroke.w, stroke.h, 4.4),
+                &rounded_outline(stroke.x, stroke.y, stroke.w, stroke.h, 5.4),
                 1.2,
                 p.accent.alpha(0.65),
                 clip,
             );
-            Rect::new(shell.x + 4.0, shell.y, (shell.w - 8.0).max(1.0), shell.h)
+            Rect::new(anchor.x + 6.0, shell.y, (anchor.w - 12.0).max(1.0), shell.h)
         };
         let mut text = std::mem::take(&mut app.overlays.picker.input);
         let focused = app.focus == Focus::Picker;

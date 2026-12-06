@@ -230,6 +230,7 @@ fn toggle_attribution_and_preview_decorations_sync_cleanly() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::AiPreview),
         1
@@ -241,6 +242,7 @@ fn toggle_attribution_and_preview_decorations_sync_cleanly() {
     assert_eq!(
         app.preview
             .markdown
+            .session
             .decorations
             .layer_len(DecorationLayer::AiPreview),
         0

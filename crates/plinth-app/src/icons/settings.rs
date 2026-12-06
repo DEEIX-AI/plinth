@@ -191,3 +191,20 @@ pub(super) fn gear_shape((cx, cy): (f32, f32), (root, tip, hub): (f32, f32, f32)
         None => Stroke::Circle(cx, cy, hub),
     })
 }
+
+/// 绘制「导入与导出」图标，约 13×11：上下两条反向水平传输箭头。
+///
+/// 用于设置的分类栏。
+pub fn import_export(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        // 上箭头向右（导出）
+        Stroke::Line(cx - 5.5, cy - 2.5, cx + 5.5, cy - 2.5),
+        Stroke::Line(cx + 2.5, cy - 5.0, cx + 5.5, cy - 2.5),
+        Stroke::Line(cx + 2.5, cy, cx + 5.5, cy - 2.5),
+        // 下箭头向左（导入）
+        Stroke::Line(cx - 5.5, cy + 2.5, cx + 5.5, cy + 2.5),
+        Stroke::Line(cx - 2.5, cy, cx - 5.5, cy + 2.5),
+        Stroke::Line(cx - 2.5, cy + 5.0, cx - 5.5, cy + 2.5),
+    ];
+    frame.stroke(&strokes, RING_STROKE, color, clip);
+}

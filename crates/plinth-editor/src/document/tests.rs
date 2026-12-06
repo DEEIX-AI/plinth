@@ -413,6 +413,66 @@ fn conflicts_can_take_the_disk_version_or_keep_mine() {
 }
 
 #[test]
+fn three_way_auto_merge_merges_disjoint_edits_and_preserves_undo() {
+    let dir = scratch("auto-merge");
+    let path = dir.join("note.md");
+    fs::write(&path, "first\nmiddle\nlast\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+
+    // 本地修改第 1 行。
+    doc.apply(plinth_core::edit::replace_selection(
+        doc.text.rope().unwrap(),
+        Selection::point(0),
+        "LOCAL ",
+        plinth_core::EditKind::Other,
+    ));
+    // 磁盘并发修改最后 1 行。
+    fs::write(&path, "first\nmiddle\nlast REMOTE\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(SystemTime::now() + std::time::Duration::from_secs(5))
+        .unwrap();
+
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Merged
+    );
+    assert!(!doc.in_conflict());
+    assert!(doc.is_dirty());
+    assert_eq!(
+        doc.text_range(0, usize::MAX).unwrap(),
+        "LOCAL first\nmiddle\nlast REMOTE\n"
+    );
+
+    // ⌘Z 可以退回自动合并前的本地缓冲内容。
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(
+        doc.text_range(0, usize::MAX).unwrap(),
+        "LOCAL first\nmiddle\nlast\n"
+    );
+
+    // 交叉修改同一行时保留冲突状态。
+    fs::write(&path, "CONFLICT first\nmiddle\nlast REMOTE\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(SystemTime::now() + std::time::Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Conflict
+    );
+    assert!(doc.in_conflict());
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn tidying_keeps_every_cursor_and_its_line() {
     let dir = scratch("tidy-cursors");
     fs::write(

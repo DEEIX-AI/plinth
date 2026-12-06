@@ -194,6 +194,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.hits.suggest = hits.into_entries();
     app.hits.suggest_card = Some(card);
+    app.hits.suggest_token = app.preview.markdown.suggest.token;
 }
 
 /// 用 [`crate::ui`] 声明式节点构建补全列表卡片及其可见行。

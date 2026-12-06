@@ -118,6 +118,11 @@ impl<'a> Archive<'a> {
         Some(self.extract(entry))
     }
 
+    /// 列出包中所有条目路径（按中央目录顺序）。
+    pub(crate) fn entry_names(&self) -> Vec<&str> {
+        self.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
     /// 解压 `entry` 的数据；`entry` 必须来自本包的中央目录。
     fn extract(&self, entry: &Entry) -> Result<Vec<u8>, Error> {
         let bytes = self.bytes;

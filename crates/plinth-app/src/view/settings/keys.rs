@@ -15,11 +15,13 @@ use crate::app::Focus;
 use crate::keymap::{Action, Binding, Keys, Os, When};
 use crate::layout::{KeysHeader, KeysLayout, SettingsPart, settings_thumb};
 
-/// 绘制「快捷键」页，`body` 是标题下方的区域；返回搜索框内光标的矩形（供输入法候选框定位）。
-pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<Rect> {
-    let keys = app.keys_layout();
+/// 绘制「快捷键」页，返回搜索框内光标的矩形（供输入法候选框定位）。
+pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
+    let keys = app.keys_layout_for(layout);
     let caret = draw_search(app, frame, &keys);
-    frame.within(body, |frame| draw_keymap_row(app, frame, &keys.header));
+    frame.within(layout.body, |frame| {
+        draw_keymap_row(app, frame, &keys.header)
+    });
     let page = SettingsPage::Keys as u64;
     let shown = (keys.max_scroll() > 0.0).then_some(keys.list);
     let look = app.scrollbar_look(ScrollArea::Settings, page, app.settings.scroll, shown);

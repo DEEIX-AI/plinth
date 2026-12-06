@@ -474,6 +474,10 @@ fn format_key(k: &str) -> String {
 }
 
 /// Serialize `value` cleanly respecting flow vs block presentation at `indent`.
+pub(super) fn import_entry(name: &str, value: &Value) -> (String, String) {
+    (format_key(name), serialize_value(value, 2, true, None))
+}
+
 fn serialize_value(
     value: &Value,
     indent: usize,
@@ -680,6 +684,9 @@ where
         }
     }
 
+    if next_top == *expected.get(top_key.as_str())? && next_tree == *top_tree {
+        return Some((body.start..body.start, String::new()));
+    }
     expected.insert(Value::String(top_key.clone()), next_top.clone());
     let top_flow = match &next_tree {
         YamlNode::Map { flow, .. } | YamlNode::Seq { flow, .. } => *flow,
@@ -819,8 +826,10 @@ pub fn set_scalar_patch(
     }
     mutate_value(source, path, |val, tree| {
         let next = parse_scalar_input(input, force_string);
-        *val = next.clone();
-        *tree = YamlNode::from_yaml(&next);
+        if next != *val {
+            *tree = YamlNode::from_yaml(&next);
+            *val = next;
+        }
         true
     })
 }
@@ -1109,19 +1118,48 @@ pub fn toggle_collection_flow_patch(
     source: &str,
     path: &[PathStep],
 ) -> Option<(Range<usize>, String)> {
-    mutate_value(source, path, |val, tree| match (val, tree) {
-        (Value::Sequence(_), t @ YamlNode::Seq { .. }) => {
-            let next_flow = !t.is_flow();
-            set_flow_recursive(t, next_flow);
-            true
+    let node = node_at_path(source, path)?;
+    let next_flow = !node.is_flow();
+    if node.is_scalar() {
+        return None;
+    }
+    if !next_flow
+        && (matches!(&node, YamlNode::Seq { items, .. } if items.is_empty())
+            || matches!(&node, YamlNode::Map { entries, .. } if entries.is_empty()))
+    {
+        return None;
+    }
+    let [top @ PathStep::Key(_), tail @ ..] = path else {
+        return None;
+    };
+    mutate_value(source, std::slice::from_ref(top), |value, tree| {
+        if !next_flow && unfold_ancestors(tree, tail).is_none() {
+            return false;
         }
-        (Value::Mapping(_), t @ YamlNode::Map { .. }) => {
-            let next_flow = !t.is_flow();
-            set_flow_recursive(t, next_flow);
-            true
-        }
-        _ => false,
+        let Some((_, target)) = descend_mut(value, tree, tail) else {
+            return false;
+        };
+        set_flow_recursive(target, next_flow);
+        true
     })
+}
+
+fn unfold_ancestors(tree: &mut YamlNode, path: &[PathStep]) -> Option<()> {
+    let Some((step, tail)) = path.split_first() else {
+        return Some(());
+    };
+    let child = match (tree, step) {
+        (YamlNode::Map { entries, flow }, PathStep::Key(key)) => {
+            *flow = false;
+            &mut entries.iter_mut().find(|(name, _)| name == key)?.1
+        }
+        (YamlNode::Seq { items, flow }, PathStep::Index(index)) => {
+            *flow = false;
+            items.get_mut(*index)?
+        }
+        _ => return None,
+    };
+    unfold_ancestors(child, tail)
 }
 
 /// Move a sibling key or sequence element at `path` by `delta` (`-1` up/prev, `+1` down/next).

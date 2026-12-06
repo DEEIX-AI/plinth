@@ -121,6 +121,78 @@ pub enum ThemeChoice {
     Light,
 }
 
+/// 导出 PDF 的默认纸张尺寸。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PdfPageSize {
+    /// ISO A4（210×297 mm）。
+    #[default]
+    A4,
+    /// 美标 Letter（8.5×11 in）。
+    Letter,
+    /// ISO A5（148×210 mm）。
+    A5,
+}
+
+impl PdfPageSize {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 3] = [Self::A4, Self::Letter, Self::A5];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::A4 => "a4",
+            Self::Letter => "letter",
+            Self::A5 => "a5",
+        }
+    }
+}
+
+/// 导出洁净 Markdown 时对 YAML Front Matter 的处理方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrontMatterExport {
+    /// 保留文档顶部的 YAML Front Matter。
+    #[default]
+    Keep,
+    /// 导出时剥离 YAML Front Matter。
+    Strip,
+}
+
+impl FrontMatterExport {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::Keep, Self::Strip];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Keep => "keep",
+            Self::Strip => "strip",
+        }
+    }
+}
+
+/// 同步或外部磁盘冲突时的默认处理策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SyncConflictPolicy {
+    /// 非重叠修改基于最近基线自动三方合并，仅交叉修改同一段落时弹出冲突提示。
+    #[default]
+    AutoMerge,
+    /// 一旦出现双端同时修改，总是弹窗/冲突条提示确认。
+    AlwaysAsk,
+}
+
+impl SyncConflictPolicy {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::AutoMerge, Self::AlwaysAsk];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AutoMerge => "auto-merge",
+            Self::AlwaysAsk => "always-ask",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

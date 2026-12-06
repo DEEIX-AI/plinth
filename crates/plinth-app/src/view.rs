@@ -58,7 +58,7 @@ use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
 };
-use workspace::top_bar::{draw_top_bar, draw_window_controls};
+use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
 
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
 ///
@@ -213,6 +213,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.track_library_motion();
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
+    draw_terminal_button(app, frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();
@@ -235,7 +236,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     workspace::panel::draw_result_overflow_closing(app, frame);
     workspace::panel::draw_result_overflow(app, frame);
 
-    if layout.search.h > 0.0 {
+    if layout.search.h > 0.0 && app.preview.markdown.diagram.is_none() {
         draw_search(app, frame);
     }
 
@@ -541,6 +542,17 @@ fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 ),
             ),
             Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
+            Hover::TerminalButton => {
+                let label = if app.terminal.open {
+                    t!("terminal-hide-panel")
+                } else {
+                    t!("terminal-show-panel")
+                };
+                (
+                    app.layout.terminal_button,
+                    crate::layout::with_key(label, Some(Action::ToggleTerminalPanel)),
+                )
+            }
             Hover::Preview(mode) => {
                 use plinth_editor::PreviewMode::*;
                 let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
@@ -589,8 +601,14 @@ fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                     return;
                 }
                 link_target = source.map(|source| (source, url));
-                let note = (url.strip_prefix("#fn-"))
-                    .and_then(|n| app.preview.markdown.parsed.as_ref()?.footnote_text(n));
+                let note = (url.strip_prefix("#fn-")).and_then(|n| {
+                    app.preview
+                        .markdown
+                        .session
+                        .parsed
+                        .as_ref()?
+                        .footnote_text(n)
+                });
                 let text = match note {
                     Some(note) => note,
                     None if url.starts_with("#fnref-") => return,
@@ -615,30 +633,36 @@ fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
             }
             Hover::MarkdownLink(i) => {
-                use plinth_preview::markdown::properties::{ADD, CANCEL, FIELDS, PROPERTY, SOURCE};
-                let Some((rect, url)) = app.hits.markdown_links.get(i) else {
+                use plinth_preview::markdown::properties::control::{
+                    NestedAction, PropertyControl, RowAction,
+                };
+                let (Some((rect, _)), Some(control)) =
+                    (app.hits.markdown_links.get(i), app.hits.property_control(i))
+                else {
                     return;
                 };
                 let (x, y) = app.mouse();
                 if !rect.contains(x, y) {
                     return;
                 }
-                let label = match url.as_str() {
-                    ADD => t!("properties-add"),
-                    FIELDS => t!("properties-source-done"),
-                    CANCEL => t!("properties-source-cancel"),
-                    SOURCE => t!("properties-view-source"),
-                    url => match url
-                        .strip_prefix(PROPERTY)
-                        .and_then(|target| target.split_once(':'))
-                    {
-                        Some(("type" | "ntype", _)) => t!("properties-type"),
-                        Some(("list" | "naddi", _)) => t!("properties-add-item"),
-                        Some(("naddk", _)) => t!("properties-add"),
-                        Some(("item" | "ndel", _)) => t!("properties-remove-item"),
-                        Some(("delete", _)) => t!("properties-delete-field"),
-                        _ => return,
-                    },
+                let label = match control {
+                    PropertyControl::Add => t!("properties-add"),
+                    PropertyControl::Fields => t!("properties-source-done"),
+                    PropertyControl::Cancel => t!("properties-source-cancel"),
+                    PropertyControl::Source => t!("properties-view-source"),
+                    PropertyControl::Row(_, RowAction::Type)
+                    | PropertyControl::Nested(_, NestedAction::Type) => t!("properties-type"),
+                    PropertyControl::Row(_, RowAction::AddItem)
+                    | PropertyControl::Nested(_, NestedAction::AddItem) => {
+                        t!("properties-add-item")
+                    }
+                    PropertyControl::Nested(_, NestedAction::AddKey) => t!("properties-add"),
+                    PropertyControl::Row(_, RowAction::RemoveItem(_))
+                    | PropertyControl::Nested(_, NestedAction::Delete) => {
+                        t!("properties-remove-item")
+                    }
+                    PropertyControl::Row(_, RowAction::Delete) => t!("properties-delete-field"),
+                    _ => return,
                 };
                 (*rect, label.to_owned())
             }

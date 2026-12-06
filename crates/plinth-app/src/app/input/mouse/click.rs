@@ -222,7 +222,8 @@ impl App {
             self.preview.markdown.focused = false;
             self.preview.markdown.selection = None;
         }
-        let table_control_link = matches!(target, Target::MarkdownLink(i) if self.hits.markdown_links.get(i).is_some_and(|(_, u)| u.starts_with(crate::app::preview::markdown::laid::TABLE)));
+        let table_control_link = matches!(target, Target::MarkdownLink(i)
+            if matches!(self.hits.markdown_controls.get(&i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
         if !matches!(target, Target::MarkdownText(_))
             && !table_control_link
             && self.preview.markdown.table_selection.take().is_some()
@@ -282,6 +283,7 @@ impl App {
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
+            Target::TerminalButton => self.click_terminal_button(),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
                 self.open_markdown_link(link);

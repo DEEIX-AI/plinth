@@ -438,7 +438,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         app.wait_for_markdown();
         paint(&mut app);
     }
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert_eq!(laid.key.base, 36.0);
     assert_eq!(laid.key.line_height, 1.7);
     assert_eq!(laid.key.paragraph_gap, 1.25);

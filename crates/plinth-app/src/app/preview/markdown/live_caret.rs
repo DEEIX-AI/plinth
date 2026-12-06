@@ -11,7 +11,7 @@ impl App {
     /// 结束一次可编辑 Markdown 的编辑操作：清除竖直目标列并保持实时编辑态。
     pub(in crate::app) fn finish_live_edit(&mut self) {
         let doc = self.editor.active().map(|d| d.id);
-        self.preview.markdown.live.finish_edit(doc, false);
+        self.preview.markdown.session.live.finish_edit(doc, false);
     }
 
     /// 重排之前光标所在的那一行的高度（相对内容顶部，不含留白），重排后据此保持它在屏幕上不动。
@@ -24,7 +24,7 @@ impl App {
     ) -> Option<(usize, f32)> {
         let source_changed = old.is_some_and(|laid| laid.source != source);
         let doc = self.editor.active().map(|d| (d.id, d.revision));
-        let allow = self.preview.markdown.live.allow_caret_anchor(
+        let allow = self.preview.markdown.session.live.allow_caret_anchor(
             caret,
             self.scroll.keyed,
             source_changed,
@@ -83,12 +83,14 @@ impl App {
         {
             let caret = doc.selection.head;
             let end = caret + trailing * doc.line_ending.as_str().len();
-            self.preview
-                .markdown
-                .live
-                .remember_empty(doc.id, doc.revision, start..end, caret);
+            self.preview.markdown.session.live.remember_empty(
+                doc.id,
+                doc.revision,
+                start..end,
+                caret,
+            );
         } else {
-            self.preview.markdown.live.clear_empty();
+            self.preview.markdown.session.live.clear_empty();
         }
     }
 
@@ -144,6 +146,7 @@ impl App {
             if record_table && Some(doc.revision) != previous_revision {
                 self.preview
                     .markdown
+                    .session
                     .live
                     .record_table_edit(doc.id, doc.revision);
             }
@@ -172,7 +175,7 @@ impl App {
         };
         self.apply_edit_plan(plan, false);
         let doc = self.editor.active().map(|d| d.id);
-        self.preview.markdown.live.finish_edit(doc, true);
+        self.preview.markdown.session.live.finish_edit(doc, true);
         self.reset_blink();
         self.request_redraw();
         true
@@ -180,7 +183,7 @@ impl App {
 
     /// ←→ 略过不显示的块标记和块间分隔行。普通文字和可编辑的空行交给编辑区处理。
     pub(super) fn live_horizontal(&mut self, right: bool) -> bool {
-        self.preview.markdown.live.set_line_end(false, 0, 0);
+        self.preview.markdown.session.live.set_line_end(false, 0, 0);
         let extend = self.pointer.modifiers.shift_key();
         let Some(doc) = self.editor.active() else {
             return false;
@@ -223,8 +226,8 @@ impl App {
         let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
         visible_position(
             rope,
-            preview.parsed.as_deref(),
-            preview.layout.as_ref(),
+            preview.session.parsed.as_deref(),
+            preview.session.layout.as_ref(),
             fresh,
             pos,
             forward,
@@ -265,7 +268,7 @@ impl App {
         let Some(source) = self.live_caret_source() else {
             return false;
         };
-        let Some(laid) = self.preview.markdown.layout.as_ref() else {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return false;
         };
         let Some((_, y, h)) =
@@ -298,10 +301,12 @@ impl App {
         doc.collapse_selections();
         let doc_id = doc.id;
         doc.selection = doc.selection.moved_to(pos, extend);
-        self.preview
-            .markdown
-            .live
-            .finish_line_end_move(Some(doc_id), wrapped, pos, revision);
+        self.preview.markdown.session.live.finish_line_end_move(
+            Some(doc_id),
+            wrapped,
+            pos,
+            revision,
+        );
         self.reset_blink();
         self.request_redraw();
         true
@@ -309,7 +314,7 @@ impl App {
 
     /// 原文位置 `source` 位于折行处时，判断窗口纵坐标 `y` 是否更接近上一显示行。
     pub(super) fn live_row_affinity(&self, source: usize, y: f32) -> bool {
-        let Some(laid) = self.preview.markdown.layout.as_ref() else {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return false;
         };
         let content_y = y - (self.preview.markdown.area.y - self.preview.markdown.scroll());
@@ -321,6 +326,7 @@ impl App {
         let doc = self.editor.active()?;
         self.preview
             .markdown
+            .session
             .live
             .is_upstream(doc.selection.head, doc.revision)
             .then(|| self.live_caret_source())
@@ -334,7 +340,7 @@ impl App {
         let Some(source) = self.live_caret_source() else {
             return;
         };
-        let Some(laid) = self.preview.markdown.layout.as_ref() else {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return;
         };
         let Some((x, y, h)) =
@@ -343,7 +349,7 @@ impl App {
             return;
         };
         let head = self.editor.active().map_or(0, |d| d.selection.head);
-        let goal = self.preview.markdown.live.goal_x_for(head, x);
+        let goal = self.preview.markdown.session.live.goal_x_for(head, x);
         let moved = vertical_move_target(
             laid,
             self.preview.markdown.area.y,
@@ -380,7 +386,7 @@ impl App {
         doc.selection = doc.selection.moved_to(pos, extend);
         let (doc_id, revision) = (doc.id, doc.revision);
         let upstream = moved.is_some_and(|(_, upstream)| upstream);
-        self.preview.markdown.live.finish_vertical_move(
+        self.preview.markdown.session.live.finish_vertical_move(
             Some(doc_id),
             upstream,
             pos,
@@ -402,6 +408,7 @@ impl App {
         };
         self.preview
             .markdown
+            .session
             .live
             .sync_editing(doc.id, source, doc.revision)
     }
@@ -409,19 +416,19 @@ impl App {
     /// 可编辑的预览中是否显示文字光标。
     pub(crate) fn live_caret_shown(&self) -> bool {
         let doc = self.editor.active().map(|d| d.id);
-        self.preview.markdown.live.caret_shown_for(doc)
+        self.preview.markdown.session.live.caret_shown_for(doc)
     }
 
     /// 在可编辑的预览中开始编辑（点击、移动光标、组字）：光标所在的块显示原文。
     pub(in crate::app) fn start_live_editing(&mut self) {
         let doc = self.editor.active().map(|d| d.id);
-        self.preview.markdown.live.begin_editing(doc);
+        self.preview.markdown.session.live.begin_editing(doc);
     }
 
     /// 结束一次会重置折行归属的编辑操作：清除导航记忆并保持实时编辑态。
     pub(super) fn finish_live_edit_reset_line(&mut self) {
         let doc = self.editor.active().map(|d| d.id);
-        self.preview.markdown.live.finish_edit(doc, true);
+        self.preview.markdown.session.live.finish_edit(doc, true);
     }
 
     /// 可编辑的预览中光标位置改变（输入、点击、移动、查找）后，滚动使光标可见并与边缘保留
@@ -434,7 +441,7 @@ impl App {
         let current = source
             .zip(self.editor.active())
             .map(|(source, doc)| (doc.id, source, doc.revision));
-        if !self.preview.markdown.live.advance_followed(current) {
+        if !self.preview.markdown.session.live.advance_followed(current) {
             return;
         }
         let (Some(source), Some(doc)) = (source, self.editor.active()) else {
@@ -445,7 +452,7 @@ impl App {
         if doc.selection.from() == 0 && doc.selection.to() >= chars && chars > 0 {
             return;
         }
-        let Some(laid) = self.preview.markdown.layout.as_ref() else {
+        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return;
         };
         let Some((_, y, h)) = laid.caret_point(source) else {

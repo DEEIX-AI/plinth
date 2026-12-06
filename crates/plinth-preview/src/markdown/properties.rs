@@ -46,6 +46,7 @@ pub const NESTED_ADD_ITEM: &str = "\u{1}property:naddi:";
 /// Delete a key or sequence item at an encoded nested [`path::PathStep`] chain.
 pub const NESTED_DEL: &str = "\u{1}property:ndel:";
 
+pub mod control;
 pub mod path;
 
 /// Presentation and validation of a note property, independent of its YAML value.
@@ -73,12 +74,13 @@ pub enum Kind {
 
 impl Kind {
     /// Built-in types, in menu order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Text,
         Self::Number,
         Self::Checkbox,
         Self::Date,
         Self::Url,
+        Self::Link,
         Self::List,
         Self::Select,
         Self::MultiSelect,
@@ -936,9 +938,8 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
         },
     );
     summary.links.extend(fields.iter().map(|f| f.name.clone()));
-    let link = |text: &str, target: String| {
+    let label = |text: &str| {
         let mut inline = Inline::default();
-        inline.links.push(target);
         inline.push(text, Style::default());
         inline
     };
@@ -950,7 +951,11 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
             name.push(&f.name, Style::default());
             // The layout recognizes PANEL and consumes these as metadata, not hyperlinks.
             let kind_token = if f.editable {
-                f.kind.id()
+                if matches!(f.value, YamlNode::Null) && f.kind == Kind::Text {
+                    "null"
+                } else {
+                    f.kind.id()
+                }
             } else {
                 match &f.value {
                     YamlNode::Map { .. } => KIND_MAP,
@@ -985,7 +990,7 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
             let display = display.as_deref().unwrap_or(&f.display);
             let mut value = Inline::default();
             if f.editable {
-                value.links.push(format!("{PROPERTY}{i}"));
+                value.links.push(i.to_string());
                 if f.kind.is_choice()
                     && let Some((_, labels)) = input_value(f.kind, &f.input)
                 {
@@ -997,16 +1002,19 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
                 }
             } else {
                 value.links.push(format!("{YAML_NODE}{}", f.value.encode()));
-                value.links.push(format!("{PROPERTY}complex:{i}"));
+                value.links.push(i.to_string());
             }
             value.push(display, Style::default());
             vec![name, value]
         })
         .collect::<Vec<_>>();
     let blocks = if let Some(text) = source {
-        let mut toggle = link(t!("properties-source-done"), FIELDS.into());
+        let mut toggle = label(t!("properties-source-done"));
+        toggle.links.push(String::new());
         toggle.links.push(t!("properties-source-cancel").into());
         toggle.links.push(t!("properties-empty-value").into());
+        toggle.links.push(t!("properties-tab-fields").into());
+        toggle.links.push(t!("properties-tab-yaml").into());
         vec![
             Block::Code {
                 lang: "yaml".into(),
@@ -1017,13 +1025,16 @@ pub fn panel(fields: &[Field], source: Option<String>, open: bool) -> Block {
             Block::Paragraph(toggle),
         ]
     } else {
-        let mut toggle = link(t!("properties-view-source"), SOURCE.into());
+        let mut toggle = label(t!("properties-view-source"));
+        toggle.links.push(String::new());
         toggle.links.push(t!("properties-empty-value").into());
         toggle.links.push(t!("properties-add").into());
         toggle.links.push(t!("properties-add-item").into());
+        toggle.links.push(t!("properties-tab-fields").into());
+        toggle.links.push(t!("properties-tab-yaml").into());
         vec![
             Block::Table(vec![super::Align::None; 2], rows, false),
-            Block::Paragraph(link(t!("properties-add"), ADD.into())),
+            Block::Paragraph(label(t!("properties-add"))),
             Block::Paragraph(toggle),
         ]
     };
@@ -1079,70 +1090,222 @@ pub enum Conversion {
     Reset(String),
 }
 
-/// 将属性行当前输入值 `input` 从 `from` 转换到目标类型 `to`。
+/// 属性类型菜单中的一项，包含转换前的无损性评估。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConversionOption {
+    /// 目标类型。
+    pub kind: Kind,
+    /// 当前值可直接转换。
+    pub lossless: bool,
+    /// 无损转换后的编辑值。
+    pub preview: Option<String>,
+}
+
+/// 根据属性的实际 YAML 节点评估其他类型。
+pub fn convertible_targets(node: &YamlNode, current: Kind) -> Vec<ConversionOption> {
+    Kind::ALL
+        .into_iter()
+        .filter(|&kind| kind != current)
+        .map(|kind| {
+            let preview = match convert_node(node, kind) {
+                Conversion::Lossless(value) => Some(value),
+                Conversion::Reset(_) => None,
+            };
+            ConversionOption {
+                kind,
+                lossless: preview.is_some(),
+                preview,
+            }
+        })
+        .collect()
+}
+
+fn scalar_input(node: &YamlNode) -> Option<String> {
+    Some(match node {
+        YamlNode::Null => String::new(),
+        YamlNode::Bool(value) => value.to_string(),
+        YamlNode::Number(value) | YamlNode::Text(value) => value.clone(),
+        _ => return None,
+    })
+}
+
+/// 根据原始属性节点计算新类型的输入值。
+pub fn convert_node(node: &YamlNode, to: Kind) -> Conversion {
+    let reset = || {
+        Conversion::Reset(if to == Kind::Checkbox {
+            "false".into()
+        } else {
+            String::new()
+        })
+    };
+    let multi = matches!(to, Kind::List | Kind::MultiSelect);
+    if let YamlNode::Seq { items, .. } = node {
+        return match items.as_slice() {
+            items if multi => items
+                .iter()
+                .map(scalar_input)
+                .collect::<Option<Vec<_>>>()
+                .map(|items| Conversion::Lossless(list_input(&items)))
+                .unwrap_or_else(reset),
+            [only] if matches!(to, Kind::Text | Kind::Select) => convert_node(only, to),
+            _ => reset(),
+        };
+    }
+    let Some(input) = scalar_input(node) else {
+        return reset();
+    };
+    let value = if multi && !matches!(node, YamlNode::Null) {
+        list_input(&[input])
+    } else {
+        input
+    };
+    let preserves_spaces = multi || !matches!(node, YamlNode::Text(input) if input.trim() != input);
+    let valid_link =
+        to != Kind::Link || matches!(node, YamlNode::Null) || wikilink_target(&value).is_some();
+    if preserves_spaces && valid_link && input_value(to, &value).is_some() {
+        Conversion::Lossless(value)
+    } else {
+        reset()
+    }
+}
+
+/// 将属性行当前输入值从源类型转换到目标类型。
 pub fn convert_value(from: Kind, to: Kind, input: &str) -> Conversion {
-    let trimmed = input.trim();
-    if trimmed.is_empty() || from == to {
+    if from == to || input.is_empty() {
         return Conversion::Lossless(input.to_owned());
     }
-    let from_multi = matches!(from, Kind::List | Kind::MultiSelect);
-    match to {
-        Kind::Text | Kind::Link => {
-            if from_multi && let Some(items) = list_items(trimmed) {
-                Conversion::Lossless(items.join(", "))
-            } else {
-                Conversion::Lossless(trimmed.to_owned())
+    let node = if matches!(from, Kind::List | Kind::MultiSelect) {
+        list_items(input)
+            .map(|items| YamlNode::seq(items.into_iter().map(YamlNode::Text).collect(), true))
+            .unwrap_or(YamlNode::Map {
+                entries: Vec::new(),
+                flow: true,
+            })
+    } else {
+        YamlNode::Text(input.to_owned())
+    };
+    convert_node(&node, to)
+}
+
+/// Frontmatter 的单次原文补丁。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderImportPlan {
+    /// 原文 UTF-8 字节范围。
+    pub replace: Range<usize>,
+    /// 以文档行尾写出的替换文本。
+    pub insert: String,
+}
+
+/// 将选中的属性导出为含键的 YAML 代码围栏。
+pub fn export_property_to_yaml_fence(
+    source: &str,
+    path: &[path::PathStep],
+    eol: &str,
+) -> Option<String> {
+    use path::PathStep;
+    let map = mapping(&source[source_range(source)?])?;
+    let [PathStep::Key(key), tail @ ..] = path else {
+        return None;
+    };
+    let mut name = key.as_str();
+    let mut value = map.get(key.as_str())?;
+    for step in tail {
+        match step {
+            PathStep::Key(key) => {
+                name = key;
+                value = value.as_mapping()?.get(key.as_str())?;
             }
-        }
-        Kind::Select => {
-            if from_multi && let Some(items) = list_items(trimmed) {
-                match items.as_slice() {
-                    [] => Conversion::Lossless(String::new()),
-                    [only] => Conversion::Lossless(only.clone()),
-                    [first, ..] => Conversion::Reset(first.clone()),
-                }
-            } else {
-                Conversion::Lossless(trimmed.to_owned())
-            }
-        }
-        Kind::List | Kind::MultiSelect => {
-            if from_multi {
-                Conversion::Lossless(trimmed.to_owned())
-            } else {
-                Conversion::Lossless(list_input(&[trimmed.to_owned()]))
-            }
-        }
-        Kind::Number => {
-            if input_value(Kind::Number, trimmed).is_some() {
-                Conversion::Lossless(trimmed.to_owned())
-            } else {
-                Conversion::Reset(String::new())
-            }
-        }
-        Kind::Checkbox => {
-            if trimmed.eq_ignore_ascii_case("true") {
-                Conversion::Lossless("true".into())
-            } else if trimmed.eq_ignore_ascii_case("false") {
-                Conversion::Lossless("false".into())
-            } else {
-                Conversion::Reset("false".into())
-            }
-        }
-        Kind::Date => {
-            if date_parts(trimmed).is_some() || datetime_parts(trimmed).is_some() {
-                Conversion::Lossless(trimmed.to_owned())
-            } else {
-                Conversion::Reset(String::new())
-            }
-        }
-        Kind::Url => {
-            if input_value(Kind::Url, trimmed).is_some() {
-                Conversion::Lossless(trimmed.to_owned())
-            } else {
-                Conversion::Reset(String::new())
-            }
+            PathStep::Index(index) => value = value.as_sequence()?.get(*index)?,
         }
     }
+    let mut export = Mapping::new();
+    let value = if matches!(tail.last(), Some(PathStep::Index(_))) {
+        Value::Sequence(vec![value.clone()])
+    } else {
+        value.clone()
+    };
+    export.insert(Value::String(name.into()), value);
+    let yaml = serde_yaml::to_string(&export).ok()?.replace('\n', eol);
+    let backtick = b'\x60';
+    let longest = yaml
+        .lines()
+        .map(|line| {
+            line.trim_start()
+                .bytes()
+                .take_while(|&b| b == backtick)
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    let fence = char::from(backtick).to_string().repeat(3.max(longest + 1));
+    Some(format!("{fence}yaml{eol}{yaml}{fence}"))
+}
+
+/// 按键合并 YAML 映射。已有键只替换值，新增键插在关闭分隔符之前。
+pub fn import_yaml_fence_to_header(
+    source: &str,
+    fence_body: &str,
+    eol: &str,
+) -> Option<HeaderImportPlan> {
+    if fence_body.len() > LIMIT {
+        return None;
+    }
+    validate_source(fence_body).ok()?;
+    let incoming = mapping(fence_body)?;
+    if incoming.is_empty() {
+        return None;
+    }
+    let Some((body, _)) = bounds(source).ok()? else {
+        let start = usize::from(source.as_bytes().starts_with(&[0xef, 0xbb, 0xbf])) * 3;
+        let yaml = fence_body
+            .trim_end_matches(['\r', '\n'])
+            .replace("\r\n", "\n")
+            .replace('\n', eol);
+        let insert = format!("---{eol}{yaml}{eol}---{eol}{eol}");
+        if !matches!(header(&insert), Header::Valid { .. }) {
+            return None;
+        }
+        return Some(HeaderImportPlan {
+            replace: start..start,
+            insert,
+        });
+    };
+    let raw = &source[body.clone()];
+    let mut expected = mapping(raw)?;
+    let mut edits = Vec::new();
+    let mut additions = String::new();
+    for (key, value) in incoming {
+        let name = key.as_str()?;
+        if expected.get(&key) == Some(&value) {
+            continue;
+        }
+        let (key_source, value_source) = path::import_entry(name, &value);
+        if let Some(old) = expected.get(&key) {
+            let span = path::top_field_span(raw, name, old)?.value;
+            edits.push((span, format!(" {value_source}")));
+        } else {
+            additions.push_str(&format!("{key_source}: {value_source}{eol}"));
+        }
+        expected.insert(key, value);
+    }
+    if !additions.is_empty() {
+        edits.push((raw.len()..raw.len(), additions));
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    let start = edits.first()?.0.start;
+    let end = edits.last()?.0.end;
+    let mut candidate = raw.to_owned();
+    for (span, replacement) in edits.into_iter().rev() {
+        candidate.replace_range(span, &replacement);
+    }
+    if body.start + candidate.len() + eol.len() + 3 > LIMIT || mapping(&candidate)? != expected {
+        return None;
+    }
+    let inserted_end = candidate.len() - (raw.len() - end);
+    Some(HeaderImportPlan {
+        replace: body.start + start..body.start + end,
+        insert: candidate[start..inserted_end].into(),
+    })
 }
 
 /// 校验 YAML 源码编辑草稿并返回可读错误信息（供面板源码模式保留草稿并提示）。

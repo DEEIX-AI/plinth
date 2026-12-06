@@ -250,31 +250,76 @@ pub(crate) struct TableHandleDrag {
 }
 
 impl App {
+    pub(super) fn press_table_control(
+        &mut self,
+        block: usize,
+        action: plinth_richtext::overlay::TableControl,
+        rect: Rect,
+    ) {
+        use crate::app::input::context_menu::{MenuTarget, TableMenuKind};
+        use plinth_richtext::overlay::TableControl;
+        let Some(hit) = self
+            .hits
+            .markdown_tables
+            .iter()
+            .find(|hit| hit.block == block)
+            .cloned()
+        else {
+            return;
+        };
+        let (kind, position) = match action {
+            TableControl::InsertColumn(at) => {
+                self.run_table_handle_op(hit.range, 0, 0, &format!("insert-col:{at}"));
+                return;
+            }
+            TableControl::InsertRow(at) => {
+                self.run_table_handle_op(hit.range, 0, 0, &format!("insert-row:{at}"));
+                return;
+            }
+            TableControl::Menu => (TableMenuKind::Table, (rect.x, rect.bottom() + 4.0)),
+            TableControl::Column(col) => (
+                TableMenuKind::Column {
+                    col,
+                    cols: hit.cols.len(),
+                    align: hit.aligns.get(col).copied().unwrap_or_default(),
+                },
+                (rect.x, rect.bottom() + 6.0),
+            ),
+            TableControl::Row(row) => (
+                TableMenuKind::Row {
+                    row,
+                    rows: hit.rows.len(),
+                },
+                (rect.right() + 6.0, rect.y),
+            ),
+        };
+        self.open_context_menu(
+            MenuTarget::TableHandle {
+                block,
+                range: hit.range,
+                kind,
+            },
+            position,
+        );
+    }
+
     /// 若点中了可拖拽的表格行手柄（数据行 `row >= 1`）或列手柄，进入 `Drag::TableHandle` 准备状态。
     pub(in crate::app) fn start_table_handle_drag(
         &mut self,
         link_index: usize,
         start: (f32, f32),
     ) -> bool {
-        let Some((_, url)) = self.hits.markdown_links.get(link_index) else {
+        use plinth_richtext::overlay::{ControlHandle, TableControl};
+        let Some(ControlHandle::Table { block, action }) =
+            self.hits.markdown_controls.get(&link_index)
+        else {
             return false;
         };
-        let Some(op) = url.strip_prefix(crate::app::preview::markdown::laid::TABLE) else {
-            return false;
-        };
-        let (is_row, block, from) = if let Some(rest) = op.strip_prefix("menu-col:")
-            && let Some((b, c)) = rest.split_once(':')
-            && let (Ok(block), Ok(col)) = (b.parse::<usize>(), c.parse::<usize>())
-        {
-            (false, block, col)
-        } else if let Some(rest) = op.strip_prefix("menu-row:")
-            && let Some((b, r)) = rest.split_once(':')
-            && let (Ok(block), Ok(row)) = (b.parse::<usize>(), r.parse::<usize>())
-            && row >= 1
-        {
-            (true, block, row)
-        } else {
-            return false;
+        let block = *block;
+        let (is_row, from) = match *action {
+            TableControl::Column(col) => (false, col),
+            TableControl::Row(row) if row >= 1 => (true, row),
+            _ => return false,
         };
         let Some(hit) = self
             .hits

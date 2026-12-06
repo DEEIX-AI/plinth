@@ -379,6 +379,7 @@ fn adding_properties_to_a_note_without_yaml_does_not_change_the_body() {
     assert!(
         app.preview
             .markdown
+            .session
             .parsed
             .as_ref()
             .unwrap()
@@ -461,11 +462,61 @@ fn datetime_preserves_time_and_wikilink_navigates_on_cmd_click() {
     app.pointer.modifiers = command_modifiers();
     super::click(&mut app, center(link_rect));
     app.pointer.modifiers = Default::default();
-    let expected = std::fs::canonicalize(&target).unwrap_or_else(|_| target.clone());
+    let expected = plinth_config::files::canonicalize(&target).unwrap();
     assert_eq!(
         app.editor.active().and_then(|d| d.path.as_deref()),
         Some(expected.as_path())
     );
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn yaml_fence_paste_into_a_note_without_properties_is_atomic() {
+    let original = "正文 🦀\r\n";
+    let (mut app, dir) = live_doc("property-fence-paste", original);
+    app.clipboard.copied = Some("\x60\x60\x60yaml\nname: new\n\x60\x60\x60".into());
+    app.paste_property_yaml();
+    assert_eq!(doc_text(&app), "---\r\nname: new\r\n---\r\n\r\n正文 🦀\r\n");
+    app.run(plinth_editor::Command::Undo);
+    assert_eq!(doc_text(&app), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opening_property_picker_releases_slash_overlay_during_preedit() {
+    use crate::app::preview::markdown::properties::popup::PropertyInput;
+    use plinth_richtext::overlay::{ActiveOverlay, ControlOverlay};
+    use winit::keyboard::{Key, NamedKey};
+    let (mut app, dir) = live_doc("property-replaces-slash", "---\nname: 原文\n---\n\n");
+    app.run(plinth_editor::Command::DocEnd { extend: false });
+    app.start_live_editing();
+    app.track_suggest();
+    app.run(plinth_editor::Command::Insert("/".into()));
+    app.track_suggest();
+    paint(&mut app);
+    assert!(app.hits.suggest_card.is_some());
+    app.on_ime(winit::event::Ime::Preedit("zhong".into(), Some((5, 5))));
+    for key in [NamedKey::Space, NamedKey::Enter, NamedKey::Escape] {
+        assert!(!app.suggest_key(&Key::Named(key)));
+    }
+    assert!(app.preview.markdown.suggest.at.is_some());
+    app.on_ime(winit::event::Ime::Preedit(String::new(), None));
+    use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
+    let index = app
+        .hits
+        .markdown_controls
+        .keys()
+        .copied()
+        .find(|&index| {
+            app.hits.property_control(index) == Some(&PropertyControl::Row(0, RowAction::Value))
+        })
+        .unwrap();
+    let rect = app.hits.markdown_links[index].0;
+    app.open_property_value(0, rect, PropertyInput::Value);
+    assert!(app.preview.markdown.suggest.at.is_none());
+    assert!(
+        matches!(app.preview.markdown.session.overlays.active, ActiveOverlay::Control(control) if control.kind == ControlOverlay::Picker)
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }

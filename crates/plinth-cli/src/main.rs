@@ -2,6 +2,7 @@
 
 mod commands;
 mod identity;
+mod import;
 mod outline;
 mod theme;
 
@@ -16,6 +17,8 @@ fn main() -> ExitCode {
 
     let result = if let Some(rest) = theme::arguments(&args) {
         theme::run(&rest, wants_json)
+    } else if let Some(rest) = import::arguments(&args) {
+        import::run(&rest, wants_json)
     } else {
         commands::run(&args).map(|output| (output, commands::ExitCode::Ok))
     };

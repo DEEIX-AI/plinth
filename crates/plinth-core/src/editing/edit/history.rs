@@ -49,6 +49,41 @@ pub(super) const MERGE_WINDOW: Duration = Duration::from_millis(1000);
 /// 该值为经验值：64 MB 足以撤回普通文件上很长一段时间的编辑。
 const MAX_UNDO_BYTES: usize = 64 << 20;
 
+// A later change wholly inside the earlier replacement can be composed without
+// needing the rest of the source or changing coordinates of other edits.
+fn append_group_change(changes: &mut Vec<Change>, next: Change) {
+    let Some(prev) = changes.last_mut() else {
+        changes.push(next);
+        return;
+    };
+    let inside = next.start.checked_sub(prev.start).and_then(|start| {
+        if next.removed.is_empty()
+            && (!prev.removed.is_empty() || start != prev.inserted.chars().count())
+        {
+            return None;
+        }
+        let byte_start = if start == 0 {
+            0
+        } else {
+            prev.inserted
+                .char_indices()
+                .map(|(at, _)| at)
+                .chain(std::iter::once(prev.inserted.len()))
+                .nth(start)?
+        };
+        let byte_end = byte_start.checked_add(next.removed.len())?;
+        (prev.inserted.get(byte_start..byte_end)? == next.removed).then_some(byte_start..byte_end)
+    });
+    if let Some(range) = inside {
+        prev.inserted.replace_range(range, &next.inserted);
+        if prev.removed == prev.inserted {
+            changes.pop();
+        }
+    } else {
+        changes.push(next);
+    }
+}
+
 impl History {
     /// 返回当前内容对应的版本号；撤到底时为 `base_version`（打开时的原始内容为 0）。
     pub fn version(&self) -> u64 {
@@ -129,6 +164,12 @@ impl History {
     /// 同时清空重做栈并分配新的版本号；符合合并条件的键入并入栈顶事务，分组期间的事务并入
     /// 该分组的撤销单元（[`History::begin_group`]），撤销栈超过上限时丢弃最早的事务。
     pub fn push(&mut self, mut transaction: Transaction) {
+        transaction
+            .changes
+            .retain(|change| change.removed != change.inserted);
+        if transaction.changes.is_empty() {
+            return;
+        }
         self.redo.clear();
         self.next_version += 1;
         transaction.version = self.next_version;
@@ -142,28 +183,38 @@ impl History {
                 can_merge(last, &transaction)
             })
         {
-            // 紧邻的插入直接追加到上一处修改的 `inserted` 末尾：逐字符各记一处修改，会使每个
-            // 字符多占一个 `Change` 和一次堆分配，撤销栈随键入量线性增大。
-            // 多光标的修改各在一处，只能整组追加。分组期间不经 `can_merge`，在此判断是否紧邻。
-            let single = transaction.extra_after.is_empty();
-            let added = match (last.changes.last_mut(), transaction.changes.as_slice()) {
-                (Some(prev), [next]) if single && (!grouping || extends(prev, next)) => {
-                    let before = heap(&prev.inserted);
-                    prev.inserted.push_str(&next.inserted);
-                    heap(&prev.inserted) - before
+            if grouping {
+                self.undo_bytes -= last.bytes;
+                for change in transaction.changes {
+                    append_group_change(&mut last.changes, change);
                 }
-                _ => {
-                    let added = changes_size(&transaction.changes);
-                    last.changes.extend(transaction.changes);
-                    added
-                }
-            };
-            last.bytes += added;
+                last.bytes = changes_size(&last.changes);
+                self.undo_bytes += last.bytes;
+            } else if transaction.extra_after.is_empty()
+                && let (Some(prev), [next]) =
+                    (last.changes.last_mut(), transaction.changes.as_slice())
+            {
+                // 相邻键入共享字符串，避免每个字符增加一条撤销记录。
+                let before = heap(&prev.inserted);
+                prev.inserted.push_str(&next.inserted);
+                let added = heap(&prev.inserted) - before;
+                last.bytes += added;
+                self.undo_bytes += added;
+            } else {
+                let added = changes_size(&transaction.changes);
+                last.changes.extend(transaction.changes);
+                last.bytes += added;
+                self.undo_bytes += added;
+            }
             last.after = transaction.after;
             last.extra_after = transaction.extra_after;
             last.time = transaction.time;
             last.version = transaction.version;
-            self.undo_bytes += added;
+            if last.changes.is_empty() {
+                self.undo.pop();
+                self.grouped = false;
+                self.sealed = true;
+            }
         } else {
             transaction.bytes = changes_size(&transaction.changes);
             self.undo_bytes += transaction.bytes;
@@ -264,13 +315,7 @@ pub struct Restored {
     pub first: usize,
 }
 
-/// 是否可以把 `next` 插入的文本追加到 `prev.inserted` 末尾：`next` 是纯插入，且紧接在 `prev`
-/// 插入的文本之后。
-fn extends(prev: &Change, next: &Change) -> bool {
-    next.removed.is_empty() && next.start == prev.start + prev.inserted.chars().count()
-}
-
-/// 是否可以把 `next` 并入 `last`：两者都是键入，间隔不超过 [`MERGE_WINDOW`]，且插入位置首尾相接。
+/// 相邻键入满足时间与选区约束时共享一个撤销单元。
 fn can_merge(last: &Transaction, next: &Transaction) -> bool {
     if last.kind != EditKind::Typing || next.kind != EditKind::Typing {
         return false;
@@ -300,4 +345,87 @@ fn can_merge(last: &Transaction, next: &Transaction) -> bool {
         && prev.removed.is_empty()
         && change.start == prev.start + prev.inserted.chars().count()
         && !change.inserted.contains(char::is_whitespace)
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn grouped_insert_then_delete_leaves_no_undo_or_dirty_version() {
+        let mut history = History::default();
+        let change = |removed: &str, inserted: &str| {
+            Transaction::new(
+                vec![Change {
+                    start: 1,
+                    removed: removed.into(),
+                    inserted: inserted.into(),
+                }],
+                Selection::point(1),
+                Selection::point(1),
+                EditKind::Other,
+            )
+        };
+        history.begin_group();
+        history.push(change("", "中🦀"));
+        history.push(change("中🦀", ""));
+        history.end_group();
+        assert!(!history.has_changes());
+        assert!(!history.is_dirty());
+    }
+
+    #[test]
+    fn cancelling_group_still_seals_preceding_typing_transaction() {
+        let mut history = History::default();
+        let now = std::time::Instant::now();
+        history.push(Transaction {
+            changes: vec![Change {
+                start: 0,
+                removed: String::new(),
+                inserted: "a".into(),
+            }],
+            before: Selection::point(0),
+            after: Selection::point(1),
+            extra_before: Vec::new(),
+            extra_after: Vec::new(),
+            kind: EditKind::Typing,
+            time: now,
+            version: 0,
+            bytes: 0,
+        });
+        let cancel = |removed: &str, inserted: &str| {
+            Transaction::new(
+                vec![Change {
+                    start: 1,
+                    removed: removed.into(),
+                    inserted: inserted.into(),
+                }],
+                Selection::point(1),
+                Selection::point(1),
+                EditKind::Other,
+            )
+        };
+        history.begin_group();
+        history.push(cancel("", "tmp"));
+        history.push(cancel("tmp", ""));
+        history.end_group();
+        history.push(Transaction {
+            changes: vec![Change {
+                start: 1,
+                removed: String::new(),
+                inserted: "b".into(),
+            }],
+            before: Selection::point(1),
+            after: Selection::point(2),
+            extra_before: Vec::new(),
+            extra_after: Vec::new(),
+            kind: EditKind::Typing,
+            time: now,
+            version: 0,
+            bytes: 0,
+        });
+        assert_eq!(history.undo.len(), 2);
+        assert_eq!(history.undo[0].changes[0].inserted, "a");
+        assert_eq!(history.undo[1].changes[0].inserted, "b");
+    }
 }

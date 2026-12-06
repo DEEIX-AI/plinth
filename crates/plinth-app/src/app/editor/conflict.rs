@@ -20,14 +20,17 @@ pub enum ConflictAction {
     TakeDisk,
     /// 保留未保存的修改，保存时覆盖磁盘上的内容。
     KeepMine,
+    /// 将未保存的修改另存为冲突副本，再把当前标签换成磁盘上的版本。
+    KeepBoth,
 }
 
 impl ConflictAction {
     /// 冲突卡片上从左到右的按钮。
-    pub const ALL: [ConflictAction; 3] = [
+    pub const ALL: [ConflictAction; 4] = [
         ConflictAction::Compare,
         ConflictAction::TakeDisk,
         ConflictAction::KeepMine,
+        ConflictAction::KeepBoth,
     ];
 
     /// 按钮上的文字。
@@ -36,6 +39,7 @@ impl ConflictAction {
             ConflictAction::Compare => t!("editor-disk-conflict-compare"),
             ConflictAction::TakeDisk => t!("editor-disk-conflict-take-disk"),
             ConflictAction::KeepMine => t!("editor-disk-conflict-keep-mine"),
+            ConflictAction::KeepBoth => t!("editor-disk-conflict-keep-both"),
         }
     }
 }
@@ -74,9 +78,39 @@ impl App {
                     self.flash(t!("editor-disk-conflict-kept-mine"));
                 }
             }
+            ConflictAction::KeepBoth => self.keep_both_conflict(id),
         }
         self.set_hover(Hover::None);
         self.request_redraw();
+    }
+
+    /// 把未保存的内容另存为同目录下的时间戳冲突副本，再重新载入磁盘上的版本。
+    fn keep_both_conflict(&mut self, id: DocumentId) {
+        let Some(doc) = self.editor.document(id) else {
+            return;
+        };
+        let Some(path) = doc.path.clone() else {
+            return;
+        };
+        let mine = doc.text_range(0, usize::MAX).unwrap_or_default();
+        let copy_path = conflict_copy_path(&path, crate::system::local_time());
+        if let Err(error) = plinth_backend::fs::write(&copy_path, mine.as_bytes()) {
+            let error = error.to_string();
+            self.notify(
+                NoticeKind::Error,
+                t!("editor-disk-conflict-keep-both-failed", error = error),
+            );
+            return;
+        }
+        let copy_name = plinth_editor::display_name(&copy_path);
+        self.take_disk_version(id);
+        if self.library_shown() {
+            self.refresh_library();
+        }
+        self.flash(t!(
+            "editor-disk-conflict-kept-both",
+            name = copy_name.as_ref()
+        ));
     }
 
     /// 打开（或刷新）一个并排差异的标签：左边是磁盘上的版本，右边是未保存的内容。
@@ -245,5 +279,37 @@ impl App {
             OverwriteChoice::Cancel => {}
         }
         self.request_redraw();
+    }
+}
+
+/// 生成同目录下的非破坏性冲突副本路径：`<stem>.conflict-YYYYMMDD-HHMMSS.<ext>`；重名时追加序号。
+fn conflict_copy_path(path: &Path, (y, mo, d, h, m, s): (i32, i32, i32, i32, i32, i32)) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("conflict");
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty());
+    let stamp = format!("{y:04}{mo:02}{d:02}-{h:02}{m:02}{s:02}");
+    let mut n = 1usize;
+    loop {
+        let suffix = if n == 1 {
+            format!("{stem}.conflict-{stamp}")
+        } else {
+            format!("{stem}.conflict-{stamp}-{n}")
+        };
+        let filename = match ext {
+            Some(ext) => format!("{suffix}.{ext}"),
+            None => suffix,
+        };
+        let candidate = parent.join(filename);
+        if !plinth_backend::fs::exists(&candidate) {
+            return candidate;
+        }
+        n += 1;
     }
 }

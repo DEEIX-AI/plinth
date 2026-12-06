@@ -57,7 +57,7 @@ impl App {
         };
         let range = self.markdown_operation_range()?;
         let doc = self.editor.active()?;
-        if let Some(repair) = self.repair_markdown_emphasis(doc, range.clone(), replace) {
+        if let Some(repair) = self.plan_markdown_selection_replace(doc, range.clone(), replace) {
             return Some(repair);
         }
         (range != doc.selection.range())
@@ -65,15 +65,15 @@ impl App {
             .flatten()
     }
 
-    /// 跨行替换选区时修复两端未被选中的简单强调标记。
-    fn repair_markdown_emphasis(
+    /// 跨结构或跨行替换选区时配平两端强调标记，并重编后继同层有序列表编号。
+    fn plan_markdown_selection_replace(
         &self,
         doc: &plinth_editor::Document,
         range: std::ops::Range<usize>,
         replace: &str,
     ) -> Option<plinth_core::Transaction> {
         let rope = doc.text().rope()?;
-        let tx = clipboard::plan_repair_emphasis(rope, doc.selection, range, replace, |byte| {
+        let tx = clipboard::plan_selection_replace(rope, doc.selection, range, replace, |byte| {
             self.live_prose_at(byte)
         })?;
         let change = tx.changes.first()?;
@@ -100,7 +100,7 @@ impl App {
         let Some(payload) = clipboard::plan_copy(
             rope,
             sel,
-            self.preview.markdown.parsed.as_deref(),
+            self.preview.markdown.session.parsed.as_deref(),
             fresh,
             operation,
             markdown,
@@ -147,7 +147,7 @@ impl App {
         clipboard::prose_spot(
             rope,
             doc.selection,
-            self.preview.markdown.parsed.as_deref(),
+            self.preview.markdown.session.parsed.as_deref(),
             fresh,
         )
     }

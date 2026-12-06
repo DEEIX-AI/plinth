@@ -5,7 +5,7 @@
 //! 不写入 Markdown 原文，也不污染撤销栈；文档持续编辑时通过 [`ChangeMap`] / [`ChangeSeq`]
 //! 自动维持与原文位置的稳定锚定。
 
-use std::ops::Range;
+use crate::coords::{ByteOffset, ByteRange};
 use std::sync::Arc;
 
 use plinth_render::Color;
@@ -115,7 +115,7 @@ pub struct Decoration {
     /// 所属语义层。
     pub layer: DecorationLayer,
     /// 关联的原文 UTF-8 字节范围（行内/块级挂件可为空范围 `at..at`）。
-    pub range: Range<usize>,
+    pub range: ByteRange,
     /// 装饰形态与样式。
     pub kind: DecorationKind,
     /// 点锚点遇到同位置插入时的附着方向。
@@ -127,7 +127,7 @@ impl Decoration {
     pub fn mark(
         id: DecorationId,
         layer: DecorationLayer,
-        range: Range<usize>,
+        range: ByteRange,
         style: MarkStyle,
     ) -> Self {
         Self {
@@ -143,7 +143,7 @@ impl Decoration {
     pub fn inline_widget(
         id: DecorationId,
         layer: DecorationLayer,
-        at: usize,
+        at: ByteOffset,
         text: impl Into<Arc<str>>,
         style: WidgetStyle,
     ) -> Self {
@@ -163,7 +163,7 @@ impl Decoration {
     pub fn block_widget(
         id: DecorationId,
         layer: DecorationLayer,
-        at: usize,
+        at: ByteOffset,
         key: impl Into<Arc<str>>,
         height: f32,
         after: bool,
@@ -290,7 +290,7 @@ impl DecorationSet {
     }
 
     /// 枚举全部区间标记装饰（`DecorationKind::Mark`）及其原文范围与样式。
-    pub fn marks(&self) -> impl Iterator<Item = (&Range<usize>, MarkStyle)> {
+    pub fn marks(&self) -> impl Iterator<Item = (&ByteRange, MarkStyle)> {
         self.items.iter().filter_map(|d| match d.kind {
             DecorationKind::Mark { style } => Some((&d.range, style)),
             _ => None,
@@ -298,7 +298,7 @@ impl DecorationSet {
     }
 
     /// 枚举全部行内虚拟挂件（`DecorationKind::InlineWidget`）的锚点、文字与样式。
-    pub fn inline_widgets(&self) -> impl Iterator<Item = (usize, &str, WidgetStyle)> {
+    pub fn inline_widgets(&self) -> impl Iterator<Item = (ByteOffset, &str, WidgetStyle)> {
         self.items.iter().filter_map(|d| match &d.kind {
             DecorationKind::InlineWidget { text, style } => Some((d.range.start, &**text, *style)),
             _ => None,
@@ -321,7 +321,11 @@ impl DecorationSet {
         if decoration.is_block_widget() {
             self.block_widget_count += 1;
         }
-        let span = decoration.range.len();
+        let span = decoration
+            .range
+            .end
+            .0
+            .saturating_sub(decoration.range.start.0);
         self.max_span = self.max_span.max(span);
         let key = (decoration.range.start, decoration.range.end, decoration.id);
         let idx = self
@@ -405,8 +409,8 @@ impl DecorationSet {
     }
 
     /// 枚举与字节区间 `query` 相交（含点挂件落入 `query.start..=query.end`）的全部装饰。
-    pub fn in_range(&self, query: Range<usize>) -> impl Iterator<Item = &Decoration> {
-        let floor = query.start.saturating_sub(self.max_span);
+    pub fn in_range(&self, query: ByteRange) -> impl Iterator<Item = &Decoration> {
+        let floor = ByteOffset(query.start.0.saturating_sub(self.max_span));
         let start = self.items.partition_point(|d| d.range.start < floor);
         let end = self.items.partition_point(|d| d.range.start <= query.end);
         self.items[start..end].iter().filter(move |d| {
@@ -425,7 +429,12 @@ impl DecorationSet {
     }
 
     fn recompute_meta(&mut self) {
-        self.max_span = self.items.iter().map(|d| d.range.len()).max().unwrap_or(0);
+        self.max_span = self
+            .items
+            .iter()
+            .map(|d| d.range.end.0.saturating_sub(d.range.start.0))
+            .max()
+            .unwrap_or(0);
         self.block_widget_count = self.items.iter().filter(|d| d.is_block_widget()).count();
     }
 }
@@ -447,13 +456,13 @@ mod tests {
         set.upsert(Decoration::mark(
             DecorationId(1),
             DecorationLayer::Annotation,
-            10..20,
+            crate::ByteOffset::range(10..20),
             bg,
         ));
         set.upsert(Decoration::inline_widget(
             DecorationId(2),
             DecorationLayer::AiPreview,
-            25,
+            crate::ByteOffset(25),
             " suggested text",
             ghost,
         ));
@@ -462,7 +471,7 @@ mod tests {
             Decoration::block_widget(
                 DecorationId(3),
                 DecorationLayer::AiPreview,
-                30,
+                crate::ByteOffset(30),
                 "ai-card-1",
                 48.0,
                 true,
@@ -473,33 +482,57 @@ mod tests {
         assert_ne!(fp_initial, 0);
 
         // 在装饰之前插入 5 字节：全部向右平移 5 字节。
-        set.map(&ChangeMap::single(0, 0, 5));
-        assert_eq!(set.get(DecorationId(1)).unwrap().range, 15..25);
-        assert_eq!(set.get(DecorationId(2)).unwrap().range, 30..30);
-        assert_eq!(set.get(DecorationId(3)).unwrap().range, 35..35);
+        set.map(&ChangeMap::single(ByteOffset(0), 0, 5));
+        assert_eq!(
+            set.get(DecorationId(1)).unwrap().range,
+            ByteOffset::range(15..25)
+        );
+        assert_eq!(
+            set.get(DecorationId(2)).unwrap().range,
+            ByteOffset::range(30..30)
+        );
+        assert_eq!(
+            set.get(DecorationId(3)).unwrap().range,
+            ByteOffset::range(35..35)
+        );
         assert_ne!(set.block_widget_fingerprint(), fp_initial);
 
         // 在第一条批注内部插入 3 字节：批注区间自动扩张。
-        set.map(&ChangeMap::single(18, 0, 3));
-        assert_eq!(set.get(DecorationId(1)).unwrap().range, 15..28);
-        assert_eq!(set.get(DecorationId(2)).unwrap().range, 33..33);
+        set.map(&ChangeMap::single(ByteOffset(18), 0, 3));
+        assert_eq!(
+            set.get(DecorationId(1)).unwrap().range,
+            ByteOffset::range(15..28)
+        );
+        assert_eq!(
+            set.get(DecorationId(2)).unwrap().range,
+            ByteOffset::range(33..33)
+        );
 
         // 完整删除第一条批注覆盖的文本：该批注自动清理，点挂件向左平移。
-        set.map(&ChangeMap::single(14, 15, 0));
+        set.map(&ChangeMap::single(ByteOffset(14), 15, 0));
         assert_eq!(set.len(), 2);
         assert!(set.get(DecorationId(1)).is_none());
-        assert_eq!(set.get(DecorationId(2)).unwrap().range, 18..18);
-        assert_eq!(set.get(DecorationId(3)).unwrap().range, 23..23);
+        assert_eq!(
+            set.get(DecorationId(2)).unwrap().range,
+            ByteOffset::range(18..18)
+        );
+        assert_eq!(
+            set.get(DecorationId(3)).unwrap().range,
+            ByteOffset::range(23..23)
+        );
 
         // 按区间查询命中正确子集。
-        let hit: Vec<_> = set.in_range(15..20).map(|d| d.id).collect();
+        let hit: Vec<_> = set
+            .in_range(ByteOffset::range(15..20))
+            .map(|d| d.id)
+            .collect();
         assert_eq!(hit, vec![DecorationId(2)]);
 
         // 按层清空只清该层。
         set.upsert(Decoration::mark(
             DecorationId(4),
             DecorationLayer::Diagnostic,
-            2..6,
+            crate::ByteOffset::range(2..6),
             MarkStyle::DashedUnderline(Color::hex(0xff3333)),
         ));
         set.clear_layer(DecorationLayer::AiPreview);

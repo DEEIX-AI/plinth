@@ -529,7 +529,7 @@ fn notebook_links_resolve_targets_without_a_backlinks_footer() {
 
     // 不再在正文末尾渲染「引用此笔记」区域。
     let preview = &app.preview.markdown;
-    let layout = preview.layout.as_ref().unwrap();
+    let layout = preview.session.layout.as_ref().unwrap();
     assert_eq!(preview.height, layout.height());
 
     let index = app.note_links.index.as_ref().unwrap();

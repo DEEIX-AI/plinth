@@ -46,6 +46,11 @@ pub(super) fn macos_families() -> Vec<String> {
     macos::families()
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn fallback_for(c: char) -> Option<FontFile> {
+    macos::fallback_for(c)
+}
+
 /// 字族中匹配到的字体，以及实际取到的变体。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FaceMatch {
@@ -189,13 +194,35 @@ fn walk(dir: &std::path::Path, out: &mut Vec<(String, PathBuf)>, depth: usize) {
 // 本模块的 `unsafe` 仅用于调用 CoreText，不扩散到其他模块。
 #[allow(unsafe_code)]
 mod macos {
-    use objc2_core_foundation::{CFArray, CFRetained, CFString, CFURL};
+    use objc2_core_foundation::{CFArray, CFRange, CFRetained, CFString, CFURL};
     use objc2_core_text::{
         CTFont, CTFontDescriptor, CTFontManagerCopyAvailableFontFamilyNames, CTFontSymbolicTraits,
         kCTFontNameAttribute, kCTFontURLAttribute,
     };
 
     use super::{FaceMatch, FontFile};
+
+    pub(super) fn fallback_for(c: char) -> Option<FontFile> {
+        let base = CFString::from_str("Helvetica");
+        let mut utf8 = [0; 4];
+        let text = CFString::from_str(c.encode_utf8(&mut utf8));
+        let range = CFRange {
+            location: 0,
+            length: c.len_utf16() as isize,
+        };
+        // SAFETY: The font name and UTF-16 range are valid for the retained string.
+        let descriptor = unsafe {
+            CTFont::with_name(&base, 13.0, std::ptr::null())
+                .for_string(&text, range)
+                .font_descriptor()
+        };
+        font_file(&descriptor).filter(|file| {
+            !file
+                .path
+                .file_stem()
+                .is_some_and(|name| name.eq_ignore_ascii_case("LastResort"))
+        })
+    }
 
     /// 在字族存在的前提下，按粗体、斜体请求变体；字族不存在时返回 `None`。
     ///

@@ -145,6 +145,7 @@ impl App {
     ///
     /// 可以加为附加目录的目录先按设置询问或添加（见 [`App::drop_folder`]）。
     pub(in crate::app) fn drop_file_at(&mut self, path: &Path, x: f32, y: f32) {
+        self.clear_markdown_trigger();
         self.end_file_hover();
         let into = match self.path_drop_zone(
             x,

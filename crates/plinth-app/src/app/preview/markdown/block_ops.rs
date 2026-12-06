@@ -2,11 +2,15 @@
 
 use std::ops::Range;
 
-use plinth_core::Selection;
+use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_editor::DocumentId;
-use plinth_preview::markdown::blocks::{self, BlockUnit, BlockUnitKind, DropTarget};
+use plinth_preview::markdown::blocks::{self, BlockUnit, BlockUnitKind, DropTarget, ListMarker};
 use plinth_render::Rect;
-use plinth_richtext::EditPlan;
+use plinth_richtext::{
+    EditPlan,
+    commands::{BlockConversion, plan_block_convert},
+};
 
 use crate::app::{App, Drag, Focus};
 
@@ -124,16 +128,22 @@ impl App {
         let state = &self.preview.markdown.blocks;
         let sel = self.active_block_selection();
         let hovered = state.hover_unit.as_ref();
-        // 从窄/深层项向顶层匹配，便于精准命中嵌套列表子项手柄。
+        // 选择垂直中心最接近鼠标的可见手柄，避免纵向滑动时粘滞到上一项的扩展热区。
         state
             .hits
             .iter()
             .enumerate()
-            .rev()
-            .find(|(_, hit)| {
+            .filter(|(_, hit)| {
                 let visible = hovered == Some(&hit.unit.range)
                     || sel.as_ref().is_some_and(|s| s.contains(&hit.unit.range));
                 visible && hit.handle.inset(-2.0, -2.0).contains(x, y)
+            })
+            .min_by(|(_, a), (_, b)| {
+                let da = (a.handle.y + a.handle.h * 0.5 - y).abs();
+                let db = (b.handle.y + b.handle.h * 0.5 - y).abs();
+                da.total_cmp(&db)
+                    .then_with(|| b.unit.list_depth.cmp(&a.unit.list_depth))
+                    .then_with(|| a.rect.h.total_cmp(&b.rect.h))
             })
             .map(|(i, _)| i)
     }
@@ -142,7 +152,11 @@ impl App {
     pub(crate) fn update_block_hover(&mut self, x: f32, y: f32) {
         if !self.markdown_live()
             || !self.preview.markdown.area.contains(x, y)
-            || self.overlays.context_menu.is_some()
+            || self
+                .overlays
+                .context_menu
+                .as_ref()
+                .is_some_and(|menu| !matches!(menu.target, MenuTarget::BlockHandle { .. }))
             || self.overlays.picker.open
             || self.hits.suggest_card.is_some_and(|c| c.contains(x, y))
         {
@@ -154,25 +168,35 @@ impl App {
             }
             return;
         }
-        let next_handle = self.block_handle_at(x, y);
-        let next_unit = if let Some(idx) = next_handle {
-            self.preview
-                .markdown
-                .blocks
-                .hits
-                .get(idx)
-                .map(|h| h.unit.range.clone())
+        // 在手柄列上下滑动时，直接按最近手柄中心切换，避免被前一块的 handle 热区卡住。
+        let direct_handle = self
+            .preview
+            .markdown
+            .blocks
+            .hits
+            .iter()
+            .filter(|h| h.handle.inset(-2.0, -2.0).contains(x, y))
+            .min_by(|a, b| {
+                let da = (a.handle.y + a.handle.h * 0.5 - y).abs();
+                let db = (b.handle.y + b.handle.h * 0.5 - y).abs();
+                da.total_cmp(&db)
+                    .then_with(|| b.unit.list_depth.cmp(&a.unit.list_depth))
+                    .then_with(|| a.rect.h.total_cmp(&b.rect.h))
+            });
+        let (next_unit, on_handle) = if let Some(hit) = direct_handle {
+            (Some(hit.unit.range.clone()), true)
         } else {
-            self.preview
+            let body_unit = self
+                .preview
                 .markdown
                 .blocks
                 .hits
                 .iter()
                 .filter(|h| y >= h.rect.y - 2.0 && y <= h.rect.bottom() + 2.0)
                 .min_by(|a, b| a.rect.h.total_cmp(&b.rect.h))
-                .map(|h| h.unit.range.clone())
+                .map(|h| h.unit.range.clone());
+            (body_unit, false)
         };
-        let on_handle = next_handle.is_some();
         let state = &mut self.preview.markdown.blocks;
         if state.hover_unit != next_unit || state.hover_on_handle != on_handle {
             state.hover_unit = next_unit;
@@ -204,6 +228,10 @@ impl App {
         } else {
             vec![hit.unit.range.clone()]
         };
+        self.clear_markdown_trigger();
+        self.preview.markdown.session.overlays.activate(
+            plinth_richtext::overlay::ActiveOverlay::BlockSelection(doc_id),
+        );
         self.focus = Focus::Editor;
         self.preview.markdown.table_selection = None;
         self.preview.markdown.selection = None;
@@ -232,13 +260,39 @@ impl App {
             drag.dragging = true;
         }
         if drag.dragging {
-            drag.drop = self.compute_drop_slot(&drag, y);
+            drag.drop = self.compute_drop_slot(&drag, x, y);
         }
         self.preview.markdown.blocks.drag = Some(drag);
         self.request_redraw();
     }
 
-    fn compute_drop_slot(&self, drag: &BlockDrag, y: f32) -> Option<DropSlot> {
+    /// 取消进行中的块手柄拖拽或空白边距框选（不修改文档内容）。
+    pub(in crate::app) fn cancel_block_drag(&mut self) -> bool {
+        let active = matches!(self.pointer.drag, Drag::BlockHandle | Drag::MarginMarquee)
+            || self.preview.markdown.blocks.drag.is_some()
+            || self.preview.markdown.blocks.marquee.is_some();
+        if !active {
+            return false;
+        }
+        self.preview.markdown.blocks.drag = None;
+        self.preview.markdown.blocks.marquee = None;
+        self.pointer.drag = Drag::None;
+        self.refresh_pointer_hover();
+        self.update_cursor_icon();
+        self.request_redraw();
+        true
+    }
+
+    fn compute_drop_slot(&self, drag: &BlockDrag, x: f32, y: f32) -> Option<DropSlot> {
+        if !self
+            .preview
+            .markdown
+            .area
+            .inset(-24.0, -24.0)
+            .contains(x, y)
+        {
+            return None;
+        }
         let doc = self.editor.active()?;
         if doc.id != drag.doc || doc.revision != drag.revision {
             return None;
@@ -251,37 +305,96 @@ impl App {
         }
 
         let norm = blocks::normalize_ranges(&drag.ranges);
-        let single_src_kind = if norm.len() == 1 {
-            Some(drag.clicked_unit.kind)
+        if norm.is_empty() {
+            return None;
+        }
+
+        let mut all_list_items = true;
+        let mut common_list: Option<(usize, ListMarker)> = None;
+        let mut mixed_list = false;
+        for r in &norm {
+            match hits
+                .iter()
+                .find(|h| h.unit.range == *r)
+                .map(|h| h.unit.kind)
+            {
+                Some(BlockUnitKind::ListItem { indent, marker }) => {
+                    if let Some((ci, cm)) = common_list {
+                        if ci != indent || !same_marker_group(cm, marker) {
+                            mixed_list = true;
+                        }
+                    } else {
+                        common_list = Some((indent, marker));
+                    }
+                }
+                _ => {
+                    all_list_items = false;
+                    break;
+                }
+            }
+        }
+        if norm.len() == 1
+            && let BlockUnitKind::ListItem { indent, marker } = drag.clicked_unit.kind
+        {
+            all_list_items = true;
+            common_list = Some((indent, marker));
+            mixed_list = false;
+        }
+        let src_list_info = if all_list_items && !mixed_list {
+            common_list
         } else {
             None
         };
 
-        let mut best: Option<(f32, DropSlot)> = None;
-        let mut consider = |dist: f32, target: DropTarget, line_y: f32, indent_depth: usize| {
-            let ins = target.insert_at;
-            if norm.iter().any(|r| ins > r.start && ins < r.end) {
-                return;
-            }
-            if norm.len() == 1 {
-                let r = &norm[0];
-                let between = if ins <= r.start {
-                    source.get(ins..r.start)
-                } else {
-                    source.get(r.end..ins)
-                };
-                let same_kind = match (single_src_kind, target.list_context) {
-                    (Some(BlockUnitKind::ListItem { indent, .. }), Some((di, _))) => indent == di,
-                    (Some(BlockUnitKind::TopBlock), None) => true,
-                    _ => false,
-                };
-                if same_kind && between.is_some_and(|s| s.trim().is_empty()) {
-                    return;
+        let contiguous = norm.windows(2).all(|w| {
+            source
+                .get(w[0].end..w[1].start)
+                .is_some_and(|s| s.trim().is_empty())
+        });
+
+        // 光标直接悬停在正在拖拽的连续原块区域内部时，直接视作“放回原位”（不显示落点线）。
+        if contiguous {
+            let mut src_top = f32::INFINITY;
+            let mut src_bottom = f32::NEG_INFINITY;
+            for hit in hits {
+                if norm
+                    .iter()
+                    .any(|r| hit.unit.range.start >= r.start && hit.unit.range.end <= r.end)
+                {
+                    src_top = src_top.min(hit.rect.y);
+                    src_bottom = src_bottom.max(hit.rect.bottom());
                 }
             }
-            if best.as_ref().is_none_or(|(d, _)| dist < *d) {
+            if src_top <= src_bottom && y >= src_top && y <= src_bottom {
+                return None;
+            }
+        }
+
+        // 所有候选边界（含原位/自身内部 no-op）统一参与最近距离竞争，选中 no-op 则取消落点线。
+        let mut best: Option<(f32, bool, DropSlot)> = None;
+        let mut consider = |dist: f32, target: DropTarget, line_y: f32, indent_depth: usize| {
+            let noop = is_noop_target(
+                &source,
+                &norm,
+                contiguous,
+                all_list_items,
+                src_list_info,
+                &target,
+            );
+            let better = match &best {
+                None => true,
+                Some((best_dist, best_noop, _)) => {
+                    if (dist - *best_dist).abs() <= 1.0 {
+                        noop && !*best_noop
+                    } else {
+                        dist < *best_dist
+                    }
+                }
+            };
+            if better {
                 best = Some((
                     dist,
+                    noop,
                     DropSlot {
                         target,
                         line_y,
@@ -292,11 +405,19 @@ impl App {
         };
 
         for hit in hits {
-            let (list_ctx, depth) = match hit.unit.kind {
-                BlockUnitKind::ListItem { indent, marker } => {
-                    (Some((indent, marker)), hit.unit.list_depth)
+            // 拖拽顶层块（或混合多块）时，绝不落入列表上下文或嵌套子列表，以免标题等变成 `- ## 标题`。
+            if !all_list_items && hit.unit.list_depth > 0 {
+                continue;
+            }
+            let (list_ctx, depth) = if all_list_items {
+                match hit.unit.kind {
+                    BlockUnitKind::ListItem { indent, marker } => {
+                        (Some((indent, marker)), hit.unit.list_depth)
+                    }
+                    BlockUnitKind::TopBlock => (None, 0),
                 }
-                BlockUnitKind::TopBlock => (None, 0),
+            } else {
+                (None, 0)
             };
             consider(
                 (y - hit.rect.y).abs(),
@@ -317,7 +438,7 @@ impl App {
                 depth,
             );
         }
-        best.map(|(_, slot)| slot)
+        best.and_then(|(_, noop, slot)| (!noop).then_some(slot))
     }
 
     /// 松开鼠标完成块手柄操作：短按选中（含 Shift 范围扩展），拖动则提交原子重排。
@@ -335,7 +456,7 @@ impl App {
 
         // 短按（未超出拖拽阈值）：切换或 Shift 扩展临时块选区。
         let shift = self.pointer.modifiers.shift_key();
-        let clicked = drag.clicked_unit.range;
+        let clicked = drag.clicked_unit.range.clone();
         let next = if shift
             && let Some(prev) = self.active_block_selection()
             && prev.doc == drag.doc
@@ -380,7 +501,114 @@ impl App {
             doc.selection = Selection::point(pos);
         }
         self.preview.markdown.blocks.selection = Some(next);
+        if !shift {
+            self.open_context_menu(
+                MenuTarget::BlockHandle {
+                    doc: drag.doc,
+                    revision: drag.revision,
+                    unit: drag.clicked_unit,
+                },
+                (drag.start.0 + 14.0, drag.start.1),
+            );
+        }
         self.request_redraw();
+    }
+
+    pub(in crate::app) fn block_conversion_menu(&self, unit: &BlockUnit) -> Vec<MenuEntry> {
+        let Some(doc) = self.editor.active() else {
+            return Vec::new();
+        };
+        let Some(rope) = doc.text().rope() else {
+            return Vec::new();
+        };
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let Some(block) = self
+            .preview
+            .markdown
+            .session
+            .parsed
+            .as_ref()
+            .and_then(|parsed| parsed.blocks.get(unit.block_index))
+        else {
+            return Vec::new();
+        };
+        BlockConversion::ALL
+            .into_iter()
+            .filter(|&target| plan_block_convert(rope, unit, block, target, crlf).is_some())
+            .map(|target| MenuEntry::Item(MenuCommand::BlockConvert(target), true))
+            .collect()
+    }
+
+    pub(in crate::app) fn convert_live_block(
+        &mut self,
+        id: DocumentId,
+        revision: u64,
+        unit: &BlockUnit,
+        target: BlockConversion,
+    ) {
+        if !self.markdown_live() {
+            return;
+        }
+        let Some(doc) = self
+            .editor
+            .active()
+            .filter(|doc| doc.id == id && doc.revision == revision)
+        else {
+            return;
+        };
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let Some(block) = self
+            .preview
+            .markdown
+            .session
+            .parsed
+            .as_ref()
+            .and_then(|parsed| parsed.blocks.get(unit.block_index))
+        else {
+            return;
+        };
+        if let Some(plan) = plan_block_convert(rope, unit, block, target, crlf) {
+            self.apply_native_block_plan(plan);
+        }
+    }
+
+    fn apply_native_block_plan(&mut self, plan: EditPlan) -> bool {
+        let Some(doc) = self.editor.active_mut().filter(|doc| {
+            doc.readonly_reason().is_none() && doc.fits_edit(plan.replace.start, plan.replace.end)
+        }) else {
+            return false;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let change = Change {
+            start: plan.replace.start,
+            removed: rope.slice(plan.replace).to_string(),
+            inserted: plan.insert,
+        };
+        if change.removed == change.inserted {
+            return false;
+        }
+        doc.collapse_selections();
+        doc.goal_cell = None;
+        doc.apply(Transaction::new(
+            vec![change],
+            doc.selection,
+            plan.selection,
+            EditKind::Other,
+        ));
+        self.preview.markdown.blocks.clear();
+        self.preview.markdown.slide |= plan.slide;
+        self.focus = Focus::Editor;
+        self.relayout();
+        self.finish_live_edit();
+        self.ensure_caret_visible();
+        self.reset_blink();
+        self.request_redraw();
+        true
     }
 
     /// 在内容区外侧空白边距单击或按下时清理旧选区，并尝试启动多块框选。
@@ -504,6 +732,7 @@ impl App {
         let Some(parsed) = self
             .preview
             .markdown
+            .session
             .parsed
             .as_ref()
             .filter(|_| self.preview.markdown.doc == Some(doc.id))
@@ -519,14 +748,7 @@ impl App {
             return false;
         };
         let plan = build_byte_diff_plan(rope, &diff_bytes, &replacement, caret_abs, true);
-        self.preview.markdown.blocks.clear();
-        self.focus = Focus::Editor;
-        let applied = self.apply_edit_plan(plan, false);
-        if applied {
-            self.finish_live_edit();
-            self.reset_blink();
-        }
-        applied
+        self.apply_native_block_plan(plan)
     }
 
     /// 原子删除当前临时块选区中的所有块。
@@ -544,6 +766,7 @@ impl App {
         let Some(parsed) = self
             .preview
             .markdown
+            .session
             .parsed
             .as_ref()
             .filter(|_| self.preview.markdown.doc == Some(doc.id))
@@ -559,14 +782,7 @@ impl App {
             return false;
         };
         let plan = build_byte_diff_plan(rope, &diff_bytes, &replacement, caret_abs, false);
-        self.preview.markdown.blocks.clear();
-        self.focus = Focus::Editor;
-        let applied = self.apply_edit_plan(plan, false);
-        if applied {
-            self.finish_live_edit();
-            self.reset_blink();
-        }
-        applied
+        self.apply_native_block_plan(plan)
     }
 
     /// 复制或剪切当前块级选区的原始 Markdown。
@@ -618,9 +834,74 @@ fn build_byte_diff_plan(
     };
     EditPlan {
         replace: char_start..char_end,
-        insert: replacement_native.replace("\r\n", "\n"),
+        insert: replacement_native.to_owned(),
         selection: Selection::point(caret_char),
         paste: true,
         slide,
+    }
+}
+
+fn same_marker_group(a: ListMarker, b: ListMarker) -> bool {
+    match (a, b) {
+        (
+            ListMarker::Bullet(ca) | ListMarker::Task { bullet: ca, .. },
+            ListMarker::Bullet(cb) | ListMarker::Task { bullet: cb, .. },
+        ) => ca == cb,
+        (ListMarker::Ordered(da), ListMarker::Ordered(db)) => da == db,
+        _ => false,
+    }
+}
+
+fn is_noop_target(
+    source: &str,
+    norm: &[Range<usize>],
+    contiguous: bool,
+    all_list_items: bool,
+    src_list_info: Option<(usize, ListMarker)>,
+    target: &DropTarget,
+) -> bool {
+    let ins = target.insert_at;
+    if norm.iter().any(|r| ins > r.start && ins < r.end) {
+        return true;
+    }
+    if !contiguous {
+        return false;
+    }
+    let Some(first) = norm.first() else {
+        return false;
+    };
+    let Some(last) = norm.last() else {
+        return false;
+    };
+
+    let same_list = || -> bool {
+        match (src_list_info, target.list_context) {
+            (Some((si, sm)), Some((di, dm))) => si == di && same_marker_group(sm, dm),
+            _ => false,
+        }
+    };
+
+    if ins >= first.start && ins <= last.end {
+        if all_list_items {
+            return same_list();
+        }
+        return target.list_context.is_none();
+    }
+
+    let between = if ins < first.start {
+        source.get(ins..first.start)
+    } else {
+        source.get(last.end..ins)
+    };
+    let Some(gap) = between else {
+        return false;
+    };
+    if !gap.trim().is_empty() {
+        return false;
+    }
+    if all_list_items {
+        !gap.contains("\n\n") && !gap.contains("\r\n\r\n") && same_list()
+    } else {
+        target.list_context.is_none()
     }
 }

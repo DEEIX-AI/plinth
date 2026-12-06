@@ -33,6 +33,28 @@ pub enum Action {
     OpenRecent,
     Save,
     SaveAs,
+    /// Import notes from a file, archive, or folder with automatic source detection.
+    ImportAuto,
+    /// Import a Notion Markdown & CSV export folder or archive.
+    ImportNotion,
+    /// Import a Feishu / Lark Markdown or DOCX export package.
+    ImportFeishu,
+    /// Import a Word / Feishu / WPS `.docx` document with images.
+    ImportDocx,
+    /// Import a Markdown or Obsidian folder non-destructively.
+    ImportMarkdownFolder,
+    /// Export the active document as PDF.
+    ExportPdf,
+    /// Export the active document as HTML.
+    ExportHtml,
+    /// Export the active document as a PNG image.
+    ExportImage,
+    /// Export the active document as standard Markdown bundle.
+    ExportMarkdown,
+    /// Export the active document as DOCX via Pandoc.
+    ExportDocx,
+    /// Synchronize the active workspace with its configured Git/BYOS remote.
+    SyncWorkspace,
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,
@@ -114,6 +136,8 @@ pub enum Action {
     MarkdownPastePlain,
     /// 把选区复制为 Markdown。
     MarkdownCopy,
+    /// Copy selection or note as formatted rich text (HTML).
+    MarkdownCopyRich,
     /// 切换或开启 AI 内容归属高亮显示。
     ToggleAttribution,
     /// 将剪贴板内容粘贴并标为 AI 生成。
@@ -346,6 +370,17 @@ impl Action {
             OpenRecent => t!("cmd-open-recent"),
             Save => t!("cmd-save"),
             SaveAs => t!("cmd-save-as"),
+            ImportAuto => t!("cmd-import-auto"),
+            ImportNotion => t!("cmd-import-notion"),
+            ImportFeishu => t!("cmd-import-feishu"),
+            ImportDocx => t!("cmd-import-docx"),
+            ImportMarkdownFolder => t!("cmd-import-markdown-folder"),
+            ExportPdf => t!("cmd-export-pdf"),
+            ExportHtml => t!("cmd-export-html"),
+            ExportImage => t!("cmd-export-image"),
+            ExportMarkdown => t!("cmd-export-markdown"),
+            ExportDocx => t!("cmd-export-docx"),
+            SyncWorkspace => t!("cmd-sync-workspace"),
             CloseTab => t!("cmd-close-tab"),
             CloseOtherTabs => t!("cmd-close-other-tabs"),
             CloseAllTabs => t!("cmd-close-all-tabs"),
@@ -408,6 +443,7 @@ impl Action {
             MarkdownTypewriterMode => t!("cmd-markdown-typewriter-mode"),
             MarkdownPastePlain => t!("cmd-markdown-paste-plain"),
             MarkdownCopy => t!("cmd-markdown-copy"),
+            MarkdownCopyRich => t!("cmd-markdown-copy-rich"),
             ToggleAttribution => t!("cmd-toggle-attribution"),
             PasteAsAi => t!("cmd-paste-as-ai"),
             PasteEditsFromAi => t!("cmd-paste-edits-from-ai"),
@@ -595,7 +631,9 @@ impl Action {
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
-            NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | CloseTab
+            NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | ImportAuto
+            | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf
+            | ExportHtml | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
             | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab
             | CloseFolder | CloseWindow | CopyPath | CopyRelativePath | RevealInFinder
             | CopyActivePath | CopyKeyPath | RevealActiveFile | OpenInTerminal | Quit => {
@@ -633,6 +671,7 @@ impl Action {
             | MarkdownTypewriterMode
             | MarkdownPastePlain
             | MarkdownCopy
+            | MarkdownCopyRich
             | ToggleAttribution
             | PasteAsAi
             | PasteEditsFromAi
@@ -877,6 +916,7 @@ impl Action {
             | MarkdownTypewriterMode
             | MarkdownPastePlain
             | MarkdownCopy
+            | MarkdownCopyRich
             | ToggleAttribution
             | PasteAsAi
             | PasteEditsFromAi
@@ -1029,6 +1069,17 @@ pub const ACTIONS: &[Action] = {
         OpenRecent,
         Save,
         SaveAs,
+        ImportAuto,
+        ImportNotion,
+        ImportFeishu,
+        ImportDocx,
+        ImportMarkdownFolder,
+        ExportPdf,
+        ExportHtml,
+        ExportImage,
+        ExportMarkdown,
+        ExportDocx,
+        SyncWorkspace,
         CloseTab,
         CloseOtherTabs,
         CloseAllTabs,
@@ -1085,6 +1136,7 @@ pub const ACTIONS: &[Action] = {
         MarkdownTypewriterMode,
         MarkdownPastePlain,
         MarkdownCopy,
+        MarkdownCopyRich,
         ToggleAttribution,
         PasteAsAi,
         PasteEditsFromAi,

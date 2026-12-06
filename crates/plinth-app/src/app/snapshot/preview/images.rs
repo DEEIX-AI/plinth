@@ -108,7 +108,16 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
         app.preview.markdown.images.get(&cached),
         Some(ImageSlot::Ready { pixels, .. }) if !pixels.is_empty()
     ));
-    assert_eq!(app.preview.markdown.layout.as_ref().unwrap().chars(), 0);
+    assert_eq!(
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .chars(),
+        0
+    );
 
     // 关闭联网：显示替代文字。
     let mut config = app.config.clone();
@@ -117,7 +126,7 @@ fn remote_images_come_from_the_cache_and_can_be_turned_off() {
     assert_eq!(app.config.markdown_remote_images, Some(false));
     settle(&mut app);
     assert!(app.preview.markdown.images.is_empty());
-    let laid = app.preview.markdown.layout.as_ref().unwrap();
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
     assert_eq!(laid.text(0, laid.chars()), "徽章\n");
 
     let _ = std::fs::remove_file(&cached);
