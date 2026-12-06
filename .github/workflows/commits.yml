@@ -19,50 +19,13 @@ jobs:
   commits:
     name: Commit messages
     runs-on: ubuntu-24.04
-    env:
-      # In the C locale, [[:graph:]] and [[:print:]] match printable ASCII only.
-      LC_ALL: C
-      PATTERN: '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test): [[:graph:]][[:print:]]*$'
-      # Subjects that Git and GitHub write themselves: reverts and autosquash commits.
-      EXEMPT: '^(Revert "|fixup! |squash! |amend! )'
-      HINT: >-
-        Use "type: subject" in printable ASCII, for example "fix: keep the cursor column after
-        undo". Types: build, chore, ci, docs, feat, fix, perf, refactor, revert, style, test.
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      # Pull requests into `main` are merged with a merge commit, so their title may also start
-      # with "Merge".
-      - name: Title
+      - name: Check title and commit subjects
         env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          if [[ "${TITLE}" =~ ${PATTERN} || "${TITLE}" =~ ${EXEMPT} ]] \
-            || [[ "${GITHUB_BASE_REF}" == main && "${TITLE}" == Merge\ * ]]; then
-            exit 0
-          fi
-          echo "::error title=Invalid pull request title::${TITLE}"
-          echo "${HINT}"
-          exit 1
-
-      # Merge commits are skipped whatever their subject.
-      - name: Commits
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          status=0
-          while IFS= read -r line; do
-            sha="${line%% *}"
-            subject="${line#* }"
-            if [[ ! "${subject}" =~ ${PATTERN} && ! "${subject}" =~ ${EXEMPT} ]]; then
-              echo "::error title=Invalid commit subject::${sha:0:12} ${subject}"
-              status=1
-            fi
-          done < <(git log --no-merges --format='%H %s' "${BASE}..${HEAD}")
-          if ((status != 0)); then
-            echo "${HINT} Reword the commits with \`git rebase -i\`, then force-push."
-          fi
-          exit "${status}"
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bash scripts/check-commits.sh "$BASE_SHA" "$HEAD_SHA" "$PR_TITLE"

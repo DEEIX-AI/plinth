@@ -9,6 +9,99 @@ to `publish.mjs`).
 Commit an unused version in `VERSION` and add the matching entry to both bundled changelogs before
 running Release Tag. To retry a failed build, rerun the Release workflow on the existing tag.
 
+## Normal release runbook
+
+### Prepare the release pull request
+
+1. Land feature and fix pull requests in `dev` after their macOS, Linux, and Windows checks.
+   Prepare the release against the current `main` and review its full diff. If the branches have
+   diverged, reconcile their changes before choosing the release source. Preserve both histories
+   until the candidate contains every change intended for this release.
+2. Set `VERSION` to an unused version and add matching entries at the top of `CHANGELOG.md` and
+   `CHANGELOG.zh-CN.md`. If the WASM source digest changed, run `bash scripts/build-web.sh` with
+   the `wasm-bindgen` version in `Cargo.lock` and include the whole generated bundle and manifest.
+3. Run the fast checks on the candidate before pushing it. Use the actual PR title and run the
+   subject check against the branch that the PR targets.
+
+   ```bash
+   git fetch origin main dev
+   GITHUB_BASE_REF=main bash scripts/check-commits.sh origin/main HEAD 'chore: prepare vX.Y.Z'
+   git diff --check origin/main...HEAD
+   cargo fmt --all --check
+   cargo metadata --locked --no-deps --format-version 1 >/dev/null
+   node release/common/check-release.mjs
+   python3 scripts/wasm-assets.py check
+   git ls-remote --tags origin "refs/tags/v$(node release/common/version.mjs)"
+   ```
+
+   The tag lookup must succeed and return no matches before preparing a new release.
+
+4. Wait for both `CI` and `Commit messages` on the reviewed PR head, then promote it to `main`
+   with a merge commit. If the branch also triggered CI on push, select the PR run with
+   `gh run list --workflow ci.yml --event pull_request --commit <candidate-sha>`.
+
+### Tag and watch the release
+
+Copy the merged PR number and approved version into the commands below. Select the `push` CI run
+whose `headSha` is the merge commit. The workflow also gates tag creation on that exact commit.
+
+```bash
+release_pr='<merged PR number>'
+release_version='<approved X.Y.Z>'
+release_sha=$(gh pr view "$release_pr" --json state,mergeCommit \
+  --jq 'select(.state == "MERGED") | .mergeCommit.oid')
+gh run list --workflow ci.yml --event push --branch main --commit "$release_sha" \
+  --json databaseId,headSha,status,conclusion,url
+```
+
+Use the CI run ID from the output. The checks below stop the dispatch if `main` has moved or its
+`VERSION` differs from the approved version.
+
+```bash
+ci_run='<CI run ID>'
+ci_sha=$(gh run view "$ci_run" --json event,headBranch,headSha \
+  --jq 'select(.event == "push" and .headBranch == "main") | .headSha')
+source_version=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+  "repos/{owner}/{repo}/contents/VERSION?ref=$release_sha")
+test -n "$release_sha" && test "$release_sha" = "$ci_sha" &&
+  test -n "$release_version" && test "$release_version" = "$source_version" &&
+  gh run watch "$ci_run" --exit-status &&
+  test "$release_sha" = "$(gh api 'repos/{owner}/{repo}/branches/main' --jq .commit.sha)" &&
+  gh workflow run release-tag.yml --ref main
+```
+
+The tag job starts the run on `v<version>`. Wait for that run's `Publish release` job. The two
+macOS architectures, Linux x64, and Windows x64 build independently.
+
+```bash
+tag="v$release_version"
+gh run list --workflow release.yml --branch "$tag" --commit "$release_sha" \
+  --json databaseId,headSha,status,conclusion,url
+release_run='<Release run ID>'
+gh run watch "$release_run" --exit-status
+gh release view "$tag" --json tagName,isDraft,isPrerelease,publishedAt,assets,url
+```
+
+### Verify the published release
+
+Check the release URL, `publishedAt`, channel, and asset list after the workflow succeeds. A
+normal stable release has nine packages, four appcasts, and `SHA256SUMS`. Confirm that
+`gh api 'repos/{owner}/{repo}/releases/latest' --jq .tag_name` returns the new tag if it is the
+highest stable version. Record the platform signing status on the release page from the packaging
+logs.
+
+### Recover a failed release
+
+| Failure | Recovery |
+| --- | --- |
+| Candidate CI fails on source or test behavior | Fix the candidate and verify the new head. Inspect all failed platforms before pushing the correction. |
+| A runner, download, or upload fails transiently | Run `gh run rerun <run-id> --failed`, then `gh run watch <run-id> --exit-status`. This reuses successful jobs and reruns dependent jobs. |
+| The tag exists but no packaging run started | Verify that `gh api "repos/{owner}/{repo}/commits/refs%2Ftags%2F$tag" --jq .sha` returns the approved merge commit. Run `gh workflow run release.yml --ref main -f "release_tag=$tag"`. |
+| Packaging reveals a source fix after a tag was created | Review a new candidate with a fresh version and tag. Keep the original tag attached to its original source. |
+| The release is already public but a follow-on step failed | Check the published assets and the channel result before retrying. The publisher refuses to replace an already published release. |
+
+[GitHub Actions job retry behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
 ## Versioning and channels
 
 Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with a single `VERSION` file at the
@@ -40,14 +133,6 @@ repository root:
     publishes, `publish.mjs` syncs its signed appcasts to the rolling `beta` prerelease tag. When a
     stable release succeeds and is the newest published version overall, `publish.mjs` also syncs
     the stable appcasts to `beta` so beta users graduate smoothly onto the stable release.
-- **Pre-release checklist**:
-  1. Update `VERSION`.
-  2. Add `## <version> · <YYYY-MM-DD>` entries to both [CHANGELOG.md](../CHANGELOG.md) and
-     [CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN.md).
-  3. Run `node release/common/check-release.mjs` locally to validate version format, MSI mapping,
-     channel resolution, and changelog headings.
-  4. For a normal release, merge the release PR from `dev` into `main`. After **CI** passes on
-     the exact release commit, run **Release Tag** on `main` or the relevant `release/*` branch.
 
 ## Layout
 
