@@ -232,12 +232,13 @@ jobs:
           Remove-Item target/debug/conpty.dll, target/debug/OpenConsole.exe
 
   wasm-assets:
-    name: Website WASM assets
+    name: Release metadata and website WASM assets
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - run: node release/common/check-release.mjs
       - run: python3 scripts/wasm-assets.py check
 
   result:
