@@ -13,18 +13,28 @@ on:
         description: "Existing tag to dispatch; leave empty to build the selected ref"
         type: string
         default: ""
+      expected_version:
+        description: "New VERSION to publish from main; leave empty for an artifact-only run"
+        type: string
+        default: ""
+      expected_sha:
+        description: "Approved main merge commit for a new release"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.release_tag || github.ref_name }}
+  group: release-${{ inputs.release_tag || (inputs.expected_version && format('v{0}', inputs.expected_version)) || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   dispatch:
     name: Dispatch release on its tag
-    if: inputs.release_tag != '' && github.ref_type != 'tag'
+    if: >-
+      inputs.release_tag != '' && inputs.expected_version == '' &&
+      inputs.expected_sha == '' && github.ref_type != 'tag'
     runs-on: ubuntu-24.04
     permissions:
       actions: write
@@ -40,10 +50,14 @@ jobs:
 
   prepare:
     name: Prepare shared inputs
-    if: inputs.release_tag == '' || github.ref_type == 'tag'
+    if: >-
+      inputs.release_tag == '' || inputs.expected_version != '' ||
+      inputs.expected_sha != '' || github.ref_type == 'tag'
     uses: ./.github/workflows/release-prepare.yml
     with:
       release-tag: ${{ inputs.release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+      expected-version: ${{ inputs.expected_version || '' }}
+      expected-sha: ${{ inputs.expected_sha || '' }}
 
   macos:
     name: macOS
@@ -80,6 +94,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,18 +102,35 @@ jobs:
       - name: Verify publication source
         env:
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.create-tag != 'true' && needs.prepare.outputs.release-tag || '' }}
         run: node release/common/source.mjs
       - uses: actions/setup-node@v7
         with:
           node-version: "26.12.1"
           package-manager-cache: false
+      # The push CI run and the jobs that build the packages start independently.
+      # Only creating the tag and publishing require both sets of checks.
+      - name: Wait for CI on the approved main commit
+        if: needs.prepare.outputs.create-tag == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+        run: node release/common/main-release.mjs
       - name: Download verified release assets
         uses: actions/download-artifact@v8
         with:
           pattern: release-assets-*
           path: release-assets
           merge-multiple: true
+      - name: Validate assets and create the version tag
+        if: needs.prepare.outputs.create-tag == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release-tag }}
+          SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+        run: |
+          node release/common/publish.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --dir release-assets --dry-run
+          bash release/common/main-release-tag.sh create "$RELEASE_TAG" "$SOURCE_SHA"
       # One writer creates a draft, uploads all verified assets and SHA256SUMS, and then publishes
       # the release once every target has succeeded.
       - name: Upload release assets

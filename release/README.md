@@ -1,13 +1,12 @@
 # Releasing plinth
 
-After **CI** succeeds for the exact `main` (or `release/*`) commit, run **Release Tag** on that
-branch to verify release metadata, create the annotated tag `v<version>`, and start the Release
-workflow on that tag. Release builds all native targets, verifies every artifact, and publishes the
-GitHub Release automatically once every target succeeds (or leaves a draft when `--draft` is passed
-to `publish.mjs`).
+Dispatch **Release** on `main` after merging the release PR. Give the workflow the approved
+version and the merge commit SHA. CI and native package builds run in parallel. Once CI passes
+for that exact commit and all package jobs succeed, the workflow creates the annotated version
+tag and publishes the GitHub Release.
 
-Commit an unused version in `VERSION` and add the matching entry to both bundled changelogs before
-running Release Tag. To retry a failed build, rerun the Release workflow on the existing tag.
+For maintenance branches, run **Release Tag** after CI succeeds for the exact `release/*`
+commit. It creates the tag and starts Release on that tag.
 
 ## Normal release runbook
 
@@ -40,45 +39,29 @@ running Release Tag. To retry a failed build, rerun the Release workflow on the 
    with a merge commit. If the branch also triggered CI on push, select the PR run with
    `gh run list --workflow ci.yml --event pull_request --commit <candidate-sha>`.
 
-### Tag and watch the release
+### Start and watch the release
 
-Copy the merged PR number and approved version into the commands below. Select the `push` CI run
-whose `headSha` is the merge commit. The workflow also gates tag creation on that exact commit.
+Use the merged PR number and approved version. Start the workflow as soon as the PR merges.
+The workflow validates the commit and version before building and checks CI before creating a tag.
 
 ```bash
 release_pr='<merged PR number>'
 release_version='<approved X.Y.Z>'
 release_sha=$(gh pr view "$release_pr" --json state,mergeCommit \
   --jq 'select(.state == "MERGED") | .mergeCommit.oid')
-gh run list --workflow ci.yml --event push --branch main --commit "$release_sha" \
-  --json databaseId,headSha,status,conclusion,url
+test -n "$release_sha" &&
+  gh workflow run release.yml --ref main \
+    -f "expected_version=$release_version" -f "expected_sha=$release_sha"
 ```
 
-Use the CI run ID from the output. The checks below stop the dispatch if `main` has moved or its
-`VERSION` differs from the approved version.
+Use the run ID in the dispatch response. The `Publish release` job verifies CI for that source
+SHA and waits if CI is still running. The two macOS architectures, Linux x64, and Windows x64
+build independently.
 
 ```bash
-ci_run='<CI run ID>'
-ci_sha=$(gh run view "$ci_run" --json event,headBranch,headSha \
-  --jq 'select(.event == "push" and .headBranch == "main") | .headSha')
-source_version=$(gh api -H 'Accept: application/vnd.github.raw+json' \
-  "repos/{owner}/{repo}/contents/VERSION?ref=$release_sha")
-test -n "$release_sha" && test "$release_sha" = "$ci_sha" &&
-  test -n "$release_version" && test "$release_version" = "$source_version" &&
-  gh run watch "$ci_run" --exit-status &&
-  test "$release_sha" = "$(gh api 'repos/{owner}/{repo}/branches/main' --jq .commit.sha)" &&
-  gh workflow run release-tag.yml --ref main
-```
-
-The tag job starts the run on `v<version>`. Wait for that run's `Publish release` job. The two
-macOS architectures, Linux x64, and Windows x64 build independently.
-
-```bash
-tag="v$release_version"
-gh run list --workflow release.yml --branch "$tag" --commit "$release_sha" \
-  --json databaseId,headSha,status,conclusion,url
 release_run='<Release run ID>'
 gh run watch "$release_run" --exit-status
+tag="v$release_version"
 gh release view "$tag" --json tagName,isDraft,isPrerelease,publishedAt,assets,url
 ```
 
@@ -95,6 +78,7 @@ logs.
 | Failure | Recovery |
 | --- | --- |
 | Candidate CI fails on source or test behavior | Fix the candidate and verify the new head. Inspect all failed platforms before pushing the correction. |
+| `main` CI fails after dispatch | Resolve the CI failure on the approved SHA and rerun the failed release jobs. A source change requires a new merge commit and a new dispatch. |
 | A runner, download, or upload fails transiently | Run `gh run rerun <run-id> --failed`, then `gh run watch <run-id> --exit-status`. This reuses successful jobs and reruns dependent jobs. |
 | The tag exists but no packaging run started | Verify that `gh api "repos/{owner}/{repo}/commits/refs%2Ftags%2F$tag" --jq .sha` returns the approved merge commit. Run `gh workflow run release.yml --ref main -f "release_tag=$tag"`. |
 | Packaging reveals a source fix after a tag was created | Review a new candidate with a fresh version and tag. Keep the original tag attached to its original source. |
@@ -118,8 +102,8 @@ repository root:
   (`major.minor.patch.N`).
 - **Branching & hotfixes**:
   - Prepare normal releases on `dev`. Review a pull request from `dev` to `main` and use a merge
-    commit to bring the release into `main`. Run **Release Tag** after CI passes on that exact
-    `main` commit.
+    commit to bring the release into `main`. Dispatch **Release** with that exact merge commit
+    and the approved version.
   - For an urgent patch to an older stable line, branch `release/vX.Y.x` from the target stable
     tag. Apply the fix, update `VERSION` and the changelogs, then run **Release Tag** on that
     branch. Bring the fix back to `main` and `dev` as needed.
@@ -162,10 +146,10 @@ version. The Release workflow rejects a `Cargo.lock` that does not match `Cargo.
 does not equal `v<version>`, a checkout that differs from the workflow's immutable commit, or a
 tag that moved after the build began.
 
-The Release workflow can also be dispatched manually. With `release_tag` set, a branch-context request
-dispatches a new run on that existing tag. With no tag selected, a branch run builds downloadable
-Actions artifacts and does not create a Release. An existing version tag is not recreated;
-rerun the Release workflow on that tag to retry a failed build.
+With `release_tag` set, a branch-context dispatch starts a new run on that existing tag. An
+artifact-only run leaves all inputs empty and builds downloadable Actions artifacts for its ref.
+For a retry of a parallel `main` release, rerun the failed jobs of the existing run. The
+publication job accepts an existing tag during retry if it resolves to the approved commit.
 
 ## Signing configuration
 

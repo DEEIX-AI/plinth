@@ -6,11 +6,19 @@ on:
       release-tag:
         type: string
         default: ""
+      expected-sha:
+        type: string
+        default: ""
+      expected-version:
+        type: string
+        default: ""
     outputs:
       source-sha:
         value: ${{ jobs.resolve.outputs.source-sha }}
       release-tag:
         value: ${{ jobs.resolve.outputs.release-tag }}
+      create-tag:
+        value: ${{ jobs.resolve.outputs.create-tag }}
 
 permissions:
   contents: read
@@ -22,6 +30,7 @@ jobs:
     outputs:
       source-sha: ${{ steps.source.outputs.sha }}
       release-tag: ${{ steps.source.outputs.release-tag }}
+      create-tag: ${{ steps.source.outputs.create-tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,18 +39,34 @@ jobs:
         id: source
         env:
           RELEASE_TAG: ${{ inputs.release-tag }}
+          EXPECTED_SHA: ${{ inputs.expected-sha }}
+          EXPECTED_VERSION: ${{ inputs.expected-version }}
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
+          import { checkRelease } from './release/common/check-release.mjs';
+          import { mainReleaseTag } from './release/common/main-release.mjs';
           import { currentReleaseSource } from './release/common/source.mjs';
           import { workspaceVersion } from './release/common/version.mjs';
           const { sha, releaseTag: tag } = currentReleaseSource();
           const version = workspaceVersion();
+          const newTag = mainReleaseTag({
+            ref: process.env.GITHUB_REF, event: process.env.GITHUB_EVENT_NAME,
+            sha, version, expectedSha: process.env.EXPECTED_SHA,
+            expectedVersion: process.env.EXPECTED_VERSION, existingTag: tag,
+          });
+          if (newTag) checkRelease();
           if (tag && tag !== `v${version}`) throw new Error(`Tag ${tag} does not match the VERSION file ${version}`);
           const channel = version.includes('-') ? 'beta' : 'stable';
-          appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${tag}\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `sha=${sha}\nrelease-tag=${newTag || tag}\ncreate-tag=${Boolean(newTag)}\n`);
           appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Source: ${sha}\n\nVersion: ${version} (${channel})\n`);
           JS
+      - name: Check that the new version is unused
+        if: steps.source.outputs.create-tag == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.source.outputs.release-tag }}
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: bash release/common/main-release-tag.sh check "$RELEASE_TAG" "$SOURCE_SHA"
       # Builds use --locked, so a Cargo.lock that does not match Cargo.toml fails here first.
       - name: Check Cargo.lock
         run: cargo metadata --locked --format-version 1 > /dev/null
