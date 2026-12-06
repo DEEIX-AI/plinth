@@ -25,7 +25,17 @@ if (( $# == 3 )); then
     fi
 fi
 
-commits=$(git log --no-merges --format='%H %s' "$base..$head")
+range=("$base..$head")
+# v0.0.5 shipped a snapshot containing this dev tip without merging its history.
+# The first same-repository dev promotion can connect that already released
+# history. Every subject added after the pinned tip still needs to pass.
+legacy_dev=17b57ddd46803398640b79aa795e2e6463ef4ae9
+if [[ "${GITHUB_BASE_REF:-}" == main && "${PLINTH_DEV_PROMOTION:-}" == true ]] \
+    && git merge-base --is-ancestor "$legacy_dev" "$head" 2>/dev/null; then
+    range+=("^$legacy_dev")
+fi
+
+commits=$(git log --no-merges --format='%H %s' "${range[@]}")
 status=0
 while IFS= read -r line; do
     [[ -n "$line" ]] || continue

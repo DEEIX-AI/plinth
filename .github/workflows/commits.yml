@@ -28,4 +28,5 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PLINTH_DEV_PROMOTION: ${{ github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: bash scripts/check-commits.sh "$BASE_SHA" "$HEAD_SHA" "$PR_TITLE"

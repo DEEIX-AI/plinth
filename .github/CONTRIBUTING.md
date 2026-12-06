@@ -122,6 +122,10 @@ they match. Some subjects that Git and GitHub write themselves are exempt:
 - reverts written by `git revert` or the GitHub Revert button (`Revert "feat: ..."`)
 - autosquash commits (`fixup! ...`, `squash! ...`, `amend! ...`);
 
+The first `dev` to `main` promotion after v0.0.5 includes history from the old `dev` tip
+`17b57ddd`. The check treats that exact history as already released only for same-repository
+promotions. The pull request title and every new commit subject still need to pass.
+
 To fix a commit subject, reword it with `git commit --amend` or `git rebase -i`, then force-push
 your branch.
 
