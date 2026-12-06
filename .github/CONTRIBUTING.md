@@ -96,11 +96,12 @@ include the results in the pull request.
 
 ## Commit Messages
 
-Write every commit subject, and every pull request title, in the form `type: subject`:
+Write commit subjects and pull request titles as `type: subject` or `type(scope): subject`.
 
 - `type` is one of `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`,
-  `style`, or `test`, in lowercase, followed by a colon and one space. There is no scope in
-  parentheses.
+  `style`, or `test`, in lowercase.
+- An optional scope names one or more areas. Use lowercase letters, digits, and hyphens, with
+  commas between areas. Follow the type and optional scope with a colon and one space.
 - `subject` describes the change in the imperative mood, in printable ASCII: English letters,
   digits, spaces, and ASCII punctuation such as `,` `.` `;` `(` `)` `"`. Non-ASCII characters,
   such as CJK text, full-width punctuation, or emoji, are rejected.
@@ -109,6 +110,7 @@ Write every commit subject, and every pull request title, in the form `type: sub
 Examples:
 
 - `feat: add a minimap to the editor`
+- `fix(markdown): preserve blank lines in lists`
 - `fix: keep the cursor column after undo`
 - `perf: reuse glyph caches across frames, halving redraw time`
 - `docs: explain the release workflow`
@@ -121,10 +123,6 @@ they match. Some subjects that Git and GitHub write themselves are exempt:
 - merge commits, for example after merging `dev` into your task branch to resolve conflicts
 - reverts written by `git revert` or the GitHub Revert button (`Revert "feat: ..."`)
 - autosquash commits (`fixup! ...`, `squash! ...`, `amend! ...`);
-
-The first `dev` to `main` promotion after v0.0.5 includes history from the old `dev` tip
-`17b57ddd`. The check treats that exact history as already released only for same-repository
-promotions. The pull request title and every new commit subject still need to pass.
 
 To fix a commit subject, reword it with `git commit --amend` or `git rebase -i`, then force-push
 your branch.

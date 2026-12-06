@@ -8,9 +8,11 @@ fi
 
 # The character classes below match printable ASCII in the C locale.
 export LC_ALL=C
-pattern='^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test): [[:graph:]][[:print:]]*$'
+types='build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+scope='[a-z0-9]+(-[a-z0-9]+)*'
+pattern="^($types)(\\($scope(,$scope)*\\))?: [[:graph:]][[:print:]]*$"
 exempt='^(Revert "|fixup! |squash! |amend! )'
-hint='Use "type: subject" in printable ASCII. See Commit Messages in .github/CONTRIBUTING.md.'
+hint='Use "type: subject" or "type(scope): subject" in printable ASCII. See .github/CONTRIBUTING.md.'
 
 base=$(git rev-parse --verify --end-of-options "$1^{commit}")
 head=$(git rev-parse --verify --end-of-options "$2^{commit}")
@@ -25,17 +27,7 @@ if (( $# == 3 )); then
     fi
 fi
 
-range=("$base..$head")
-# v0.0.5 shipped a snapshot containing this dev tip without merging its history.
-# The first same-repository dev promotion can connect that already released
-# history. Every subject added after the pinned tip still needs to pass.
-legacy_dev=17b57ddd46803398640b79aa795e2e6463ef4ae9
-if [[ "${GITHUB_BASE_REF:-}" == main && "${PLINTH_DEV_PROMOTION:-}" == true ]] \
-    && git merge-base --is-ancestor "$legacy_dev" "$head" 2>/dev/null; then
-    range+=("^$legacy_dev")
-fi
-
-commits=$(git log --no-merges --format='%H %s' "${range[@]}")
+commits=$(git log --no-merges --format='%H %s' "$base..$head")
 status=0
 while IFS= read -r line; do
     [[ -n "$line" ]] || continue

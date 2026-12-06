@@ -1,6 +1,6 @@
 # Pull request rules that need no build:
-# - "Commit messages": the title and the subject of every commit use `type: subject` in printable
-#   ASCII. The rules are in "Commit Messages" in CONTRIBUTING.md.
+# - "Commit messages": pull request titles and commit subjects use Conventional Commits with an
+#   optional scope. The rules are in "Commit Messages" in CONTRIBUTING.md.
 
 name: Commits
 
@@ -28,5 +28,4 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
-          PLINTH_DEV_PROMOTION: ${{ github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository }}
         run: bash scripts/check-commits.sh "$BASE_SHA" "$HEAD_SHA" "$PR_TITLE"
