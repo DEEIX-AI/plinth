@@ -6,8 +6,42 @@ import test from "node:test";
 
 import { checkRelease } from "./check-release.mjs";
 import { channelBase, channelOf, msiVersion } from "./config.mjs";
+import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
 import { shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver } from "./version.mjs";
+
+test("main publication requires the approved version, commit and dispatch context", () => {
+  const sha = "a".repeat(40);
+  const candidate = {
+    ref: "refs/heads/main", event: "workflow_dispatch", sha,
+    version: "0.0.6", expectedVersion: "0.0.6", expectedSha: sha, existingTag: "",
+  };
+  assert.equal(mainReleaseTag(candidate), "v0.0.6");
+  assert.equal(mainReleaseTag({ ...candidate, expectedVersion: "", expectedSha: "" }), "");
+  for (const mismatch of [
+    { ref: "refs/heads/dev" }, { ref: "refs/tags/v0.0.6" }, { event: "push" },
+    { existingTag: "v0.0.5" }, { expectedSha: "" }, { expectedSha: "b".repeat(40) },
+    { expectedVersion: "" }, { expectedVersion: "0.0.7" },
+  ]) {
+    assert.throws(() => mainReleaseTag({ ...candidate, ...mismatch }), JSON.stringify(mismatch));
+  }
+});
+
+test("main release selects the latest trusted CI run for the exact source commit", () => {
+  const sha = "a".repeat(40);
+  const success = { head_branch: "main", head_sha: sha, event: "push", status: "completed", conclusion: "success" };
+  const unrelated = [
+    { ...success, head_branch: "dev" },
+    { ...success, head_sha: "b".repeat(40) },
+    { ...success, event: "pull_request" },
+  ];
+  const failed = { ...success, conclusion: "failure" };
+  const pending = { ...success, event: "workflow_dispatch", status: "in_progress", conclusion: null };
+  assert.equal(mainCIRun(unrelated, sha), undefined);
+  assert.equal(mainCIRun([...unrelated, pending, success], sha), pending);
+  assert.equal(mainCIRun([...unrelated, failed, success], sha), failed);
+  assert.equal(mainCIRun([...unrelated, success], sha), success);
+});
 
 test("parseSemver parses stable, prerelease, and build metadata", () => {
   assert.deepEqual(parseSemver("0.0.2"), {
