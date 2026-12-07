@@ -200,7 +200,11 @@ Each release also has four signed appcasts for the in-app updater: `appcast-maco
 AppImage, and the NSIS and MSI installers, each with its EdDSA signature; the deb, the rpm and the
 portable zip are downloads only. Installs that cannot update themselves (deb, rpm, the Arch
 package, the portable zip) still read their platform's appcast and only notify: the update button
-opens the downloads page, or suggests `pacman -Syu` for the Arch package. `SHA256SUMS` covers the assets assembled before publication.
+opens the downloads page, or suggests `pacman -Syu` for the Arch package or `scoop update plinth` for Scoop. `SHA256SUMS` covers the assets assembled before publication.
+
+### Windows package managers
+
+- **Scoop** (`plinth`): the bucket manifest lives at `bucket/plinth.json` so users can install via `scoop bucket add plinth https://github.com/DEEIX-AI/plinth` and `scoop install plinth/plinth` (and the same manifest format is ready for `ScoopInstaller/Extras` once eligible). It depends on these release names staying unchanged: the tag `v<version>`, `Plinth-<version>-windows-x64-portable.zip`, `SHA256SUMS`, and `plinth.exe`, `bin\plinth.cmd`, and the `data` folder inside the zip. Scoop persists `data` across versions. After publishing a stable release, update `bucket/plinth.json` with `node release/windows/scoop.mjs --version <version> --checksums <path/to/SHA256SUMS>`. A Scoop install detects Scoop's install record (`scoop-install.json`, or legacy `install.json` + `manifest.json`) beside `plinth.exe` via `Delivery::Scoop` and tells the user to run `scoop update plinth` instead of self-updating.
 
 ### Stable updates
 

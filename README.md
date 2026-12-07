@@ -124,7 +124,7 @@ Primary development and desktop verification currently target macOS.
 Choose an installer from the [latest release](https://github.com/DEEIX-AI/plinth/releases/latest).
 
 - **macOS** — Choose the DMG for Apple silicon or Intel and drag Plinth to Applications.
-- **Windows** — Choose the x64 setup executable for a per-user installation. The release also offers MSI and portable ZIP packages.
+- **Windows** — Choose the x64 setup executable for a per-user installation. The release also offers MSI, portable ZIP, and Scoop (`scoop bucket add plinth https://github.com/DEEIX-AI/plinth && scoop install plinth/plinth`; update with `scoop update plinth`).
 - **Linux** — Choose the x86_64 AppImage or use the deb, RPM, or standalone Arch package for your distribution. The deb requires glibc 2.39 or later.
 
 See the release notes for the signing status of the current downloads. Open Plinth, choose **Open Folder**, then open an existing `.md` file or create a note. Save it and reopen it from the same folder. You can also copy or open [./docs/public/example](./docs/public/example) (*Sound & Acoustics Lab*) to explore long-form acoustics, audio hardware history, music theory, Rust DSP, SVG diagrams, JSON rig routing, and 31-band CSV room-sweep previews.
