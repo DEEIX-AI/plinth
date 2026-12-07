@@ -1,8 +1,11 @@
 # Pull request rules that need no build:
 # - "Commit messages": pull request titles and commit subjects use Conventional Commits with an
 #   optional scope. The rules are in "Commit Messages" in CONTRIBUTING.md.
+# - "Source branch": a pull request into `main` comes from `dev` of this repository.
+# - "Release version": a pull request into `main` carries an unreleased VERSION and matching
+#   bilingual changelog entries.
 
-name: Commits
+name: Pull request checks
 
 on:
   pull_request:
@@ -29,3 +32,47 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: bash scripts/check-commits.sh "$BASE_SHA" "$HEAD_SHA" "$PR_TITLE"
+
+  # `main` holds released code: only `dev` of this repository promotes into it.
+  source:
+    name: Source branch
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Only dev merges into main
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [[ "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" || "${HEAD_REF}" != dev ]]; then
+            echo "::error::Only ${GITHUB_REPOSITORY}:dev can be merged into main." \
+              "Open the pull request against dev instead."
+            exit 1
+          fi
+
+  # Every promotion into `main` prepares a new release version and matching changelogs.
+  version:
+    name: Release version
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Check release metadata and changelogs
+        run: node release/common/check-release.mjs
+      - name: Version is not released yet
+        run: |
+          set -euo pipefail
+          version="$(node release/common/version.mjs)"
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v${version}" >/dev/null || status=$?
+          if (( status == 0 )); then
+            echo "::error::v${version} is already released. Raise the version in VERSION" \
+              "and update the changelogs on dev before merging into main."
+            exit 1
+          elif (( status != 2 )); then
+            echo "::error::Failed to verify whether v${version} exists on origin (exit ${status})."
+            exit "${status}"
+          fi
+          echo "Merging releases v${version}." | tee -a "$GITHUB_STEP_SUMMARY"

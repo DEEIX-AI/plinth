@@ -15,11 +15,11 @@
 
 <p align="center">
   <a href="https://plinthwrite.vercel.app">Website</a> ·
-  <a href="https://github.com/Loosand/plinth/releases/latest">Releases</a>
+  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">Releases</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Loosand/plinth/releases/latest"><img src="./.github/assets/download-en.svg" alt="Download Plinth" width="208" /></a>
+  <a href="https://github.com/DEEIX-AI/plinth/releases/latest"><img src="./.github/assets/download-en.svg" alt="Download Plinth" width="208" /></a>
 </p>
 
 <p align="center">
@@ -96,7 +96,7 @@ Keep source materials next to your drafts without context-switching to external 
 For workflows that pair local `.md` libraries with external coding agents (Claude Code, Codex, Cursor):
 
 - **Headless CLI (`plinth-cli`)**: List, outline, read, and safely update workspace notes (`--expect-rev` optimistic locking, local write lock, `--dry-run`, `--json`), installable via **Settings › Agent Connector** or [docs/AGENT_INSTALL.md](./docs/AGENT_INSTALL.md).
-- **Agent Skill (`skills/plinth/`)**: Install with `npx skills add Loosand/plinth` so compatible agents follow the workspace contract.
+- **Agent Skill (`skills/plinth/`)**: Install with `npx skills add DEEIX-AI/plinth` so compatible agents follow the workspace contract.
 - **Experimental AI Attribution (`.plinth/attribution/`)**: Optional sidecars and hooks track AI-contributed spans without adding annotations to `.md` files.
 
 ---
@@ -121,7 +121,7 @@ Primary development and desktop verification currently target macOS.
 
 ### Install and open a folder
 
-Choose an installer from the [latest release](https://github.com/Loosand/plinth/releases/latest).
+Choose an installer from the [latest release](https://github.com/DEEIX-AI/plinth/releases/latest).
 
 - **macOS** — Choose the DMG for Apple silicon or Intel and drag Plinth to Applications.
 - **Windows** — Choose the x64 setup executable for a per-user installation. The release also offers MSI and portable ZIP packages.

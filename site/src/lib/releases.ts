@@ -37,9 +37,9 @@ export interface ChangelogEntry {
   releaseUrl: string;
 }
 
-const GITHUB_RELEASE_API = "https://api.github.com/repos/Loosand/plinth/releases/latest";
-const GITHUB_RELEASES_TAG_BASE = "https://github.com/Loosand/plinth/releases/tag";
-const GITHUB_DOWNLOAD_BASE = "https://github.com/Loosand/plinth/releases/download";
+const GITHUB_RELEASE_API = "https://api.github.com/repos/DEEIX-AI/plinth/releases/latest";
+const GITHUB_RELEASES_TAG_BASE = "https://github.com/DEEIX-AI/plinth/releases/tag";
+const GITHUB_DOWNLOAD_BASE = "https://github.com/DEEIX-AI/plinth/releases/download";
 const FALLBACK_VERSION = "0.0.1";
 const FALLBACK_PUBLISHED_AT = "2026-12-02T00:00:00Z";
 

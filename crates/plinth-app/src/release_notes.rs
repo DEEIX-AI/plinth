@@ -11,7 +11,7 @@ use plinth_i18n::Locale;
 mod tests;
 
 /// GitHub 上的完整发行记录与安装包。
-pub(crate) const RELEASES: &str = "https://github.com/Loosand/plinth/releases";
+pub(crate) const RELEASES: &str = "https://github.com/DEEIX-AI/plinth/releases";
 
 /// 更新日志的长度上限（字节），1 MiB。
 ///

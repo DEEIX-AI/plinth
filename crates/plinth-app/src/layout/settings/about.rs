@@ -13,7 +13,7 @@ pub const LINK_ICON_W: f32 = 6.0 + 9.0;
 /// 以及没有打开目录时的窗口标题中。命令行命令仍是小写的 `plinth`。
 pub const PRODUCT_NAME: &str = "Plinth";
 
-/// 返回「关于」页中链接的显示名（如「github.com/Loosand/plinth」）；不是链接时返回 `None`。
+/// 返回「关于」页中链接的显示名（如「github.com/DEEIX-AI/plinth」）；不是链接时返回 `None`。
 ///
 /// 官网、仓库和许可证取自 `Cargo.toml` 的 `homepage`、`repository` 和 `license`；更新日志在
 /// 应用内打开，显示「查看」。

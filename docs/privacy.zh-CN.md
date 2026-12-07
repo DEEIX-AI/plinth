@@ -14,6 +14,6 @@ Plinth 直接打开现有目录，笔记以普通 Markdown 文件保存在磁盘
 
 ## 怎样安全地反馈
 
-在 [GitHub Issues](https://github.com/Loosand/plinth/issues/new/choose) 填写「设置 → 关于」中的版本、系统、安装包类型和复现步骤。优先用合成样本复现。公开截图或日志片段前，先移除用户名、文件路径、主机名、凭据、文档正文和含隐私的终端输出。崩溃日志保存在本机，可能包含原始错误消息。
+在 [GitHub Issues](https://github.com/DEEIX-AI/plinth/issues/new/choose) 填写「设置 → 关于」中的版本、系统、安装包类型和复现步骤。优先用合成样本复现。公开截图或日志片段前，先移除用户名、文件路径、主机名、凭据、文档正文和含隐私的终端输出。崩溃日志保存在本机，可能包含原始错误消息。
 
 安全漏洞请按照[私下报告说明](../.github/SECURITY.md)提交。

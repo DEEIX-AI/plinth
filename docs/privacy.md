@@ -18,7 +18,7 @@ the `data` folder beside the executable.
 
 ## Reporting a problem
 
-Use [GitHub Issues](https://github.com/Loosand/plinth/issues/new/choose) for public feedback. Include the
+Use [GitHub Issues](https://github.com/DEEIX-AI/plinth/issues/new/choose) for public feedback. Include the
 Plinth version from Settings → About, operating system, installer type and steps that reproduce the
 problem. Use a small synthetic example when possible. Before attaching screenshots or excerpts,
 remove usernames, paths, hostnames, credentials, document contents and terminal output that reveals

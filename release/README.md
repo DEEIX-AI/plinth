@@ -109,11 +109,11 @@ repository root:
     branch. Bring the fix back to `main` and `dev` as needed.
 - **Update channels**:
   - **Stable builds** (`X.Y.Z`) read signed appcasts from
-    `https://github.com/Loosand/plinth/releases/latest/download/appcast-*.xml`. Publishing a newer
+    `https://github.com/DEEIX-AI/plinth/releases/latest/download/appcast-*.xml`. Publishing a newer
     stable release marks it as GitHub `latest` (older hotfixes do not steal `latest` from a newer
     minor/major release).
   - **Beta builds** (`X.Y.Z-beta.N`, `alpha`, `rc`) read signed appcasts from
-    `https://github.com/Loosand/plinth/releases/download/beta/appcast-*.xml`. When a beta release
+    `https://github.com/DEEIX-AI/plinth/releases/download/beta/appcast-*.xml`. When a beta release
     publishes, `publish.mjs` syncs its signed appcasts to the rolling `beta` prerelease tag. When a
     stable release succeeds and is the newest published version overall, `publish.mjs` also syncs
     the stable appcasts to `beta` so beta users graduate smoothly onto the stable release.
@@ -204,10 +204,10 @@ opens the downloads page, or suggests `pacman -Syu` for the Arch package. `SHA25
 
 ### Stable updates
 
-Stable builds read signed appcasts from `https://github.com/Loosand/plinth/releases/latest/download`.
+Stable builds read signed appcasts from `https://github.com/DEEIX-AI/plinth/releases/latest/download`.
 When publishing a stable release, set it as the latest release to make its appcasts available to
 installed clients. Each appcast points to the installer under
-`https://github.com/Loosand/plinth/releases/download/v<version>/<file name>`.
+`https://github.com/DEEIX-AI/plinth/releases/download/v<version>/<file name>`.
 
 The app bundles [English](../CHANGELOG.md) and [Simplified Chinese](../CHANGELOG.zh-CN.md)
 release notes. Add a `## <version> · <date>` heading and an entry in each language before tagging.

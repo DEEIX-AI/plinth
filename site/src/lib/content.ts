@@ -1,7 +1,7 @@
 export type Locale = "zh-CN" | "en";
 
-export const REPO_URL = "https://github.com/Loosand/plinth";
-export const RELEASES_URL = "https://github.com/Loosand/plinth/releases/latest";
+export const REPO_URL = "https://github.com/DEEIX-AI/plinth";
+export const RELEASES_URL = "https://github.com/DEEIX-AI/plinth/releases/latest";
 export const WINC_URLS: Record<Locale, string> = {
   "zh-CN": "https://winc.si/zh-cn/",
   en: "https://winc.si/",
@@ -350,11 +350,11 @@ export const SITE_CONTENT: Record<Locale, SiteContent> = {
         agentSkillTitle: "安装 Skill",
         agentSkillBadge: "推荐",
         agentSkillDesc: "把这行粘贴给你的 Agent，它会自动装好 Plinth Skill 并学会用 CLI 读写笔记。",
-        agentSkillCmd: "npx skills add Loosand/plinth",
+        agentSkillCmd: "npx skills add DEEIX-AI/plinth",
         agentPromptTitle: "让 Agent 自己配置",
         agentPromptDesc: "或者把下面这句话复制发给 Claude Code / Codex / Cursor。",
         agentPromptText:
-          "Install the Plinth skill and CLI by following https://github.com/Loosand/plinth/blob/main/docs/AGENT_INSTALL.md",
+          "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md",
         agentCliTitle: "CLI (plinth-cli)",
         agentCliDesc: "Skill 配套的命令行工具：支持 ls、read、write（乐观锁）与工作区归属同步。",
         agentCliInstallLabel: "安装命令行工具",
@@ -979,11 +979,11 @@ export const SITE_CONTENT: Record<Locale, SiteContent> = {
         agentSkillTitle: "Install the skill",
         agentSkillBadge: "Recommended",
         agentSkillDesc: "Paste this line to your agent. It installs itself and learns how to use Plinth.",
-        agentSkillCmd: "npx skills add Loosand/plinth",
+        agentSkillCmd: "npx skills add DEEIX-AI/plinth",
         agentPromptTitle: "Let your agent set it up",
         agentPromptDesc: "Or copy this instruction to Claude Code, Codex, or Cursor.",
         agentPromptText:
-          "Install the Plinth skill and CLI by following https://github.com/Loosand/plinth/blob/main/docs/AGENT_INSTALL.md",
+          "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md",
         agentCliTitle: "CLI (plinth-cli)",
         agentCliDesc: "The command the skill uses: list, read, write with optimistic locking, and sync attribution.",
         agentCliInstallLabel: "Install Command",

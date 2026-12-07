@@ -6,7 +6,7 @@
 - Import Notion and Feishu exports, Word documents, and Markdown through the desktop app or CLI. Export PDF, HTML, images, or Markdown bundles, and save settings as reusable export presets.
 - Improved shaping and bidirectional layout for multilingual text in the editor and previews.
 
-[Release downloads and installation notes](https://github.com/Loosand/plinth/releases/tag/v0.0.5)
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.5)
 
 ## 0.0.4 · 2026-12-05
 
@@ -16,7 +16,7 @@
 - Fixed Mermaid flowcharts with arrows in both directions. Improved text and link contrast, kept the beginning of long folder names visible, and restored Command-P for Quick Open in the macOS IDEA keymap.
 - Updated the app icon and the website address.
 
-[Release downloads and installation notes](https://github.com/Loosand/plinth/releases/tag/v0.0.4)
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.4)
 
 ## 0.0.3 · 2026-12-04
 
@@ -28,7 +28,7 @@
 - Enable the Agent Connector through Experimental Features. The Telegram connector has been removed.
 - Explore the updated Sound & Acoustics Lab demo on the website. English is at the site root, Simplified Chinese is at `/zh`, and the demo renders at the display's pixel ratio.
 
-[Release downloads and installation notes](https://github.com/Loosand/plinth/releases/tag/v0.0.3)
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.3)
 
 ## 0.0.2 · 2026-12-03
 
@@ -38,7 +38,7 @@
 - Added macOS CALayer hardware caret overlay, performance HUD, default `.md` file association, hover workspace footer, flat list/outline toggles, and a Settings entry in the sidebar workspace menu.
 - Removed legacy Git GUI, SSH/WSL, Vim, and hex editor modules to keep the workspace focused on local-first Markdown writing.
 
-[Release downloads and installation notes](https://github.com/Loosand/plinth/releases/tag/v0.0.2)
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.2)
 
 ## 0.0.1 · 2026-12-02
 
@@ -48,4 +48,4 @@ Plinth’s first public release is a local-first Markdown workspace for macOS, L
 - Write with live formatting, YAML properties, WikiLinks, math, and diagrams.
 - Search note titles and contents, and preview reference files alongside your notes.
 
-[Release downloads and installation notes](https://github.com/Loosand/plinth/releases/tag/v0.0.1)
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.1)

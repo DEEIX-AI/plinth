@@ -82,11 +82,11 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   assert.equal(channelOf("0.1.0-beta.3"), "beta");
   assert.equal(
     channelBase("0.1.0"),
-    "https://github.com/Loosand/plinth/releases/latest/download",
+    "https://github.com/DEEIX-AI/plinth/releases/latest/download",
   );
   assert.equal(
     channelBase("0.1.0-beta.3"),
-    "https://github.com/Loosand/plinth/releases/download/beta",
+    "https://github.com/DEEIX-AI/plinth/releases/download/beta",
   );
   assert.equal(msiVersion("0.1.0"), "0.1.0");
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");

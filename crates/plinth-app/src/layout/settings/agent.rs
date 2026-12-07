@@ -23,8 +23,8 @@ const PILL_H: f32 = 20.0;
 const ACTION_BTN_H: f32 = 26.0;
 pub(crate) const TOGGLE_ROW_H: f32 = 40.0;
 
-const SKILL_COMMAND: &str = "npx skills add Loosand/plinth";
-const AGENT_PROMPT: &str = "Install the Plinth skill and CLI by following https://github.com/Loosand/plinth/blob/main/docs/AGENT_INSTALL.md";
+const SKILL_COMMAND: &str = "npx skills add DEEIX-AI/plinth";
+const AGENT_PROMPT: &str = "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md";
 const CLI_EXAMPLES: [&str; 4] = [
     "plinth-cli ls",
     "plinth-cli outline notes/draft.md",

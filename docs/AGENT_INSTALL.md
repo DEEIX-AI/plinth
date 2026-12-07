@@ -43,19 +43,19 @@ The universal skill lives in `skills/plinth/` (`SKILL.md`). Install it with the 
 ### Claude Code
 
 ```sh
-npx skills add Loosand/plinth -g -a claude-code -y
+npx skills add DEEIX-AI/plinth -g -a claude-code -y
 ```
 
 ### Codex
 
 ```sh
-npx skills add Loosand/plinth -g -a codex -y
+npx skills add DEEIX-AI/plinth -g -a codex -y
 ```
 
 ### Other Agents
 
 ```sh
-npx skills add Loosand/plinth -g -y
+npx skills add DEEIX-AI/plinth -g -y
 ```
 
 Without Node.js, copy `skills/plinth/` directly into your agent's skills folder (e.g., `~/.claude/skills/plinth/` or `~/.agents/skills/plinth/`).

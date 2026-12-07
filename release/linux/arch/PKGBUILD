@@ -3,7 +3,7 @@ pkgver=${PLINTH_ARCH_VERSION:?PLINTH_ARCH_VERSION is required}
 pkgrel=1
 pkgdesc='A local-first Markdown writing app'
 arch=('x86_64')
-url='https://github.com/Loosand/plinth'
+url='https://github.com/DEEIX-AI/plinth'
 license=('Apache-2.0')
 depends=('glibc>=2.39' 'libgcc' 'fontconfig' 'ttf-dejavu' 'libxkbcommon'
          'libxkbcommon-x11' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'wayland')

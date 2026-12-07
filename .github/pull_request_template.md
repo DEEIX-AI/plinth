@@ -1,5 +1,5 @@
-<!-- Open pull requests against `main`. Use a `type: subject` title, for example
-     `fix: keep the cursor column after undo`. -->
+<!-- Open pull requests against `dev`. Use a `type: subject` or `type(scope): subject` title
+     in printable ASCII, for example `fix: keep the cursor column after undo`. -->
 
 ## Summary
 

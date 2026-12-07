@@ -177,13 +177,13 @@ impl App {
                 return;
             }
             Setting::AgentInstallSkill => {
-                copy_and_mark(self, "npx skills add Loosand/plinth");
+                copy_and_mark(self, "npx skills add DEEIX-AI/plinth");
                 return;
             }
             Setting::AgentSetupPrompt => {
                 copy_and_mark(
                     self,
-                    "Install the Plinth skill and CLI by following https://github.com/Loosand/plinth/blob/main/docs/AGENT_INSTALL.md",
+                    "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md",
                 );
                 return;
             }
