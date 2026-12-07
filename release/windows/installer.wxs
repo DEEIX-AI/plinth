@@ -156,7 +156,7 @@
             <?endforeach?>
           </Component>
           <!-- Optional, off by default: lists the ProgIDs under non-Markdown types. A handler listed
-               there makes Windows ask which program to use. Install with ADDLOCAL=Main,FileTypes. -->
+               there makes Windows ask which program to use. Install with ADDLOCAL=Main,MarkdownAssociation,FileTypes. -->
           <Component Id="FileTypeListing" Guid="*" Win64="yes">
             <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="File Types" Type="integer" Value="1" KeyPath="yes"/>
             <!-- The shell reads only the value names; the data is a placeholder, as above. -->

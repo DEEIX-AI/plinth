@@ -62,7 +62,7 @@ foreach ($kind in @('nsis', 'msi')) {
         if ((Get-ItemProperty -LiteralPath "$classes\Applications\plinth.exe").FriendlyAppName -cne 'Plinth') { throw "${kind}: the application is not named Plinth" }
         $appPaths = if ($kind -eq 'nsis') { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe' } else { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe' }
         if ((Get-ItemProperty -LiteralPath $appPaths).'(default)' -ne "$directory\plinth.exe") { throw "${kind}: wrong App Paths executable" }
-        if ((Get-ItemProperty -LiteralPath $appPaths).Path -ne $directory) { throw "${kind}: wrong App Paths directory" }
+        if ((Get-ItemProperty -LiteralPath $appPaths).Path.TrimEnd('\') -ne $directory) { throw "${kind}: wrong App Paths directory" }
         # Explorer context menu: supported types open the file, folders and their empty space open
         # the folder. The label follows the installer's language.
         foreach ($verb in @(@('SystemFileAssociations\.json', '%1'), @('SystemFileAssociations\.md', '%1'), @('SystemFileAssociations\.markdown', '%1'), @('Directory', '%V'), @('Directory\Background', '%V'))) {

@@ -378,6 +378,7 @@ Function .onInit
   !insertmacro UnselectSection ${SEC_MARKDOWN}
   markdown_done:
   ClearErrors
+  StrCpy $0 ""
   ReadRegDWORD $0 HKCU "Software\Plinth\plinth" "FileTypes"
   ClearErrors
   ${GetOptions} $1 "/FILETYPES=" $2
