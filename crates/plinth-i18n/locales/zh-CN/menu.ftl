@@ -116,6 +116,7 @@ menu-table-align = 对齐方式
 menu-table-align-left = 左对齐
 menu-table-align-center = 居中
 menu-table-align-right = 右对齐
+menu-table-reset-widths = 重置列宽
 
 ## Git 菜单项
 

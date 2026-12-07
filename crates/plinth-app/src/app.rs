@@ -413,6 +413,8 @@ pub enum Hover {
     ImageAction(crate::app::preview::markdown::resize::ImageAction),
     /// Markdown 预览中的图片主体（点击可打开全屏灯箱预览）。
     MarkdownImage,
+    /// 悬停在 Markdown 表格列的右边界分隔线上（块序号，列序号）。
+    TableColResize(usize, usize),
     /// 可编辑的 Markdown 预览中左侧块级手柄。
     BlockHandle,
     /// PDF 预览右下角工具栏上的按钮。
@@ -579,6 +581,8 @@ enum Drag {
     },
     /// 拖动预览中图片的把手调整大小（`App::drag_image_resize`）。
     ImageResize,
+    /// 拖动 Markdown 表格列分隔线调整列宽（`App::drag_table_col_resize`）。
+    TableColResize,
     /// 在表格中拖选单元格（`App::drag_table`）。
     TableCells,
     /// 拖动表格行或列手柄调整顺序（`App::drag_table_handle`）。

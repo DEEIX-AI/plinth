@@ -79,6 +79,20 @@ pub struct Laid {
     near: Option<Near>,
     /// 本次排版在块间预留出的块级虚拟挂件槽位集合。
     widgets: WidgetSlots,
+    /// 本次排版使用的自定义表格列宽版本号。
+    table_widths_rev: u64,
+}
+
+fn block_table_hash(hash: u64, widths: Option<&[f32]>) -> u64 {
+    let Some(widths) = widths else {
+        return hash;
+    };
+    plinth_typeset::memo_key(|h| {
+        std::hash::Hash::hash(&hash, h);
+        for &w in widths {
+            std::hash::Hash::hash(&w.to_bits(), h);
+        }
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +126,8 @@ impl Laid {
         let editable = input.editable;
         let input_checked = input.checked;
         let decorations = input.decorations;
+        let table_widths = input.table_widths;
+        let table_widths_rev = input.table_widths_rev;
         let raw = build_live_raw(rope, preedit, live, parsed.len);
         prepare_memo(input.memo, key);
         let space_width = frame
@@ -208,13 +224,14 @@ impl Laid {
         let mut repeats: HashMap<u64, u32> = HashMap::new();
         let live_key_for_hash = live.map(|l| l.key(preedit));
         for (i, (block, &hash)) in parsed.blocks.iter().zip(&parsed.hashes).enumerate() {
+            let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
             let (block, hash) = if let (0, Some(panel)) = (i, &properties) {
                 (
                     panel,
                     plinth_typeset::memo_key(|h| std::hash::Hash::hash(&(hash, panel), h)),
                 )
             } else {
-                (block, hash)
+                (block, block_table_hash(hash, custom_widths))
             };
             let repeat = if block_has_toggle(block) {
                 *repeats.entry(hash).and_modify(|n| *n += 1).or_insert(0)
@@ -295,7 +312,10 @@ impl Laid {
                 if near.is_some() && fresh.is_multiple_of(SHED_BLOCKS) {
                     cx.memo.keep_only(std::iter::empty());
                 }
-                Arc::new(cx.layout_block(block, key.width, env, raw.map(|(_, r)| r)))
+                cx.table_widths = custom_widths;
+                let laid = Arc::new(cx.layout_block(block, key.width, env, raw.map(|(_, r)| r)));
+                cx.table_widths = None;
+                laid
             });
             // 不在需要保留的范围内的块释放要画的项；显示原文的块（光标所在）总是保留。
             let far = near
@@ -382,6 +402,7 @@ impl Laid {
             stale,
             near,
             widgets: WidgetSlots::new(widgets, widget_buckets.hash()),
+            table_widths_rev,
         };
         (laid, wanted)
     }
@@ -414,12 +435,14 @@ impl Laid {
     }
 
     /// 当前帧条件、源码、光标状态、块级挂件指纹与保留范围是否全部命中缓存。
+    #[allow(clippy::too_many_arguments)]
     pub fn matches_frame(
         &self,
         key: Key,
         source: usize,
         live: Option<&LiveKey>,
         widgets_hash: u64,
+        table_widths_rev: u64,
         near: &Near,
         view_h: f32,
     ) -> bool {
@@ -427,6 +450,7 @@ impl Laid {
             && self.source == source
             && self.live.as_ref() == live
             && self.widgets.fingerprint() == widgets_hash
+            && self.table_widths_rev == table_widths_rev
             && !self.pending()
             && self
                 .near
@@ -434,18 +458,20 @@ impl Laid {
                 .is_none_or(|kept| kept.covers(near, view_h))
     }
 
-    /// 是否只是续排上一帧未完的块或更新保留范围（条件、源码、光标、挂件均未变）。
+    /// 是否只是续排上一帧未完的块或更新保留范围（条件、源码、光标、挂件、自定义列宽均未变）。
     pub fn can_resume(
         &self,
         key: Key,
         source: usize,
         live: Option<&LiveKey>,
         widgets_hash: u64,
+        table_widths_rev: u64,
     ) -> bool {
         self.key == key
             && self.source == source
             && self.live.as_ref() == live
             && self.widgets.fingerprint() == widgets_hash
+            && self.table_widths_rev == table_widths_rev
     }
 
     /// 收集 `near` 覆盖到的所有顶层块索引区间（按 `tops` 二分，O(log N)）。
@@ -510,6 +536,7 @@ impl Laid {
         if needs_layout {
             let key = self.key;
             let raw = build_live_raw(input.rope, input.preedit, live, parsed.len);
+            let table_widths = input.table_widths;
             prepare_memo(input.memo, key);
             let (mut cx, properties) = build_cx(input, frame, key);
             let env = Env {
@@ -538,7 +565,9 @@ impl Laid {
                         .as_ref()
                         .filter(|r| r.0 == i && !(i == 0 && properties.is_some()))
                         .map(|(_, r)| r);
+                    cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
                     let laid = cx.layout_block(block, key.width, env, raw_i);
+                    cx.table_widths = None;
                     self.blocks[i].1 = Arc::new(laid);
                 }
             }
@@ -640,7 +669,12 @@ impl Laid {
             dirty.push(b);
         }
         for i in 0..n {
-            if self.blocks[i].0 != parsed.hashes[i] && !dirty.contains(&i) {
+            let custom_widths = input
+                .table_widths
+                .and_then(|m| m.get(&i))
+                .map(Vec::as_slice);
+            let expected_hash = block_table_hash(parsed.hashes[i], custom_widths);
+            if self.blocks[i].0 != expected_hash && !dirty.contains(&i) {
                 dirty.push(i);
                 if dirty.len() > 4 {
                     return None;
@@ -696,6 +730,7 @@ impl Laid {
                 line_numbers: key.numbers,
                 tall: key.tall,
                 repeat: 0,
+                table_widths: None,
                 toggles: HashMap::new(),
             };
             let env = Env {
@@ -709,6 +744,11 @@ impl Laid {
                 let i = dirty[0];
                 let block = &parsed.blocks[i];
                 let base_hash = parsed.hashes[i];
+                let custom_widths = input
+                    .table_widths
+                    .and_then(|m| m.get(&i))
+                    .map(Vec::as_slice);
+                let effective_hash = block_table_hash(base_hash, custom_widths);
                 let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
                 if raw_i.is_some()
                     && let Some(laid_mut) = Arc::get_mut(&mut self.blocks[i].1)
@@ -717,13 +757,17 @@ impl Laid {
                     let old_chars = laid_mut.chars;
                     cx.repeat = 0;
                     cx.toggles.clear();
-                    if cx.patch_block(laid_mut, block, same_parsed, key.width, env, raw_i) {
+                    cx.table_widths = custom_widths;
+                    let patched =
+                        cx.patch_block(laid_mut, block, same_parsed, key.width, env, raw_i);
+                    cx.table_widths = None;
+                    if patched {
                         let hash = match &live_key {
                             Some(lk) => plinth_typeset::memo_key(|h| {
                                 use std::hash::Hash;
-                                (base_hash, lk).hash(h);
+                                (effective_hash, lk).hash(h);
                             }),
-                            None => base_hash,
+                            None => effective_hash,
                         };
                         let dy = laid_mut.height - old_h;
                         let dc = laid_mut.chars as isize - old_chars as isize;
@@ -736,17 +780,24 @@ impl Laid {
                 for &i in &dirty {
                     let block = &parsed.blocks[i];
                     let base_hash = parsed.hashes[i];
+                    let custom_widths = input
+                        .table_widths
+                        .and_then(|m| m.get(&i))
+                        .map(Vec::as_slice);
+                    let effective_hash = block_table_hash(base_hash, custom_widths);
                     let raw_i = raw.as_ref().filter(|r| r.0 == i).map(|(_, r)| r);
                     let hash = match (raw_i, &live_key) {
                         (Some(_), Some(lk)) => plinth_typeset::memo_key(|h| {
                             use std::hash::Hash;
-                            (base_hash, lk).hash(h);
+                            (effective_hash, lk).hash(h);
                         }),
-                        _ => base_hash,
+                        _ => effective_hash,
                     };
                     cx.repeat = 0;
                     cx.toggles.clear();
+                    cx.table_widths = custom_widths;
                     let laid = cx.layout_block(block, key.width, env, raw_i);
+                    cx.table_widths = None;
                     // 若编辑产生额外空行高度（如段尾按回车），交给完整 `Laid::build` 精确处理块间距。
                     if laid.editing_blank_height() > 0.0 {
                         return None;
@@ -829,6 +880,7 @@ impl Laid {
         );
         self.source = source;
         self.live = live_key;
+        self.table_widths_rev = input.table_widths_rev;
         self.caret.set(None);
 
         // 清理缓存（大文档只保留活跃块对应缓存，避免长期键入导致缓存增长）。

@@ -215,6 +215,7 @@ impl App {
         let keeps_preview = matches!(
             target,
             Target::MarkdownText(_)
+                | Target::TableColResize(..)
                 | Target::TreeDisclosure(_)
                 | Target::Scrollbar(Scrollbar::Markdown | Scrollbar::MarkdownTable, _)
         );
@@ -290,6 +291,19 @@ impl App {
                     start: (x, y),
                     click_count: native_click_count,
                 };
+            }
+            Target::TableColResize(block, col) => {
+                let count = if let Some(count) = native_click_count {
+                    self.pointer.last_click = None;
+                    count
+                } else {
+                    self.click_count(x, y)
+                };
+                if count >= 2 {
+                    self.reset_table_col_widths(block);
+                } else if self.start_table_col_resize(block, col, x) {
+                    self.pointer.drag = Drag::TableColResize;
+                }
             }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
             Target::ImageAction(image, action) => self.run_image_action(image, action),

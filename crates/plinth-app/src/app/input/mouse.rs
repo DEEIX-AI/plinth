@@ -92,6 +92,7 @@ impl App {
             self.finish_image_resize();
         }
         let finish_table_drag = matches!(self.pointer.drag, Drag::TableHandle);
+        let finish_col_resize = matches!(self.pointer.drag, Drag::TableColResize);
         let finish_block_drag = matches!(self.pointer.drag, Drag::BlockHandle);
         let finish_marquee = matches!(self.pointer.drag, Drag::MarginMarquee);
         let mut pending_link = None;
@@ -115,6 +116,9 @@ impl App {
         if button == MouseButton::Left && finish_table_drag {
             self.finish_table_handle_drag();
         }
+        if button == MouseButton::Left && finish_col_resize {
+            self.finish_table_col_resize();
+        }
         if button == MouseButton::Left && finish_block_drag {
             self.finish_block_handle_drag();
         }
@@ -131,7 +135,7 @@ impl App {
         if was_divider {
             self.request_redraw();
         }
-        if was_scrollbar || was_tab || finish_block_drag || finish_marquee {
+        if was_scrollbar || was_tab || finish_block_drag || finish_marquee || finish_col_resize {
             self.refresh_pointer_hover();
         }
         self.update_cursor_icon();

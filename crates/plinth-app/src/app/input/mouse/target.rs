@@ -182,6 +182,7 @@ impl App {
                 | Target::OutlineDivider
                 | Target::SplitDivider
                 | Target::PaneDivider(_)
+                | Target::TableColResize(..)
         )
     }
 
@@ -259,6 +260,7 @@ impl App {
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
             Target::ImageAction(_, action) => Hover::ImageAction(action),
             Target::MarkdownImage(_) => Hover::MarkdownImage,
+            Target::TableColResize(block, col) => Hover::TableColResize(block, col),
             Target::ImageHandle => Hover::ImageHandle,
             Target::BlockHandle(_) => Hover::BlockHandle,
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture => Hover::None,
@@ -546,6 +548,15 @@ impl App {
         // 图片的把手优先于图片上的链接。
         if self.image_handle_at(x, y).is_some() {
             return Target::ImageHandle;
+        }
+        // 表格边缘按钮与 `+` 插入热区优先于表格列分隔线拖拽。
+        if let Some(link) = self.markdown_link_at(x, y)
+            && self.markdown_link_is_control(link)
+        {
+            return Target::MarkdownLink(link);
+        }
+        if let Some((block, col)) = self.table_col_resize_at(x, y) {
+            return Target::TableColResize(block, col);
         }
         // 可编辑的预览中单击文字用于放置光标，便于编辑链接文本；按住 `⌘`（其他平台为 `Ctrl`）
         // 点击才打开外部或文件链接。预览控件和页内 `#锚点` 链接（含 `[TOC]` 目录项）直接单击生效。
@@ -898,8 +909,11 @@ impl App {
 
         let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
             resize_cursor(direction)
-        } else if matches!(self.pointer.drag, Drag::ImageResize)
-            || self.pointer.hover == Hover::ImageHandle
+        } else if matches!(self.pointer.drag, Drag::ImageResize | Drag::TableColResize)
+            || matches!(
+                self.pointer.hover,
+                Hover::ImageHandle | Hover::TableColResize(..)
+            )
         {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
@@ -1181,6 +1195,8 @@ pub(super) enum Target {
     MarkdownText(Option<usize>),
     /// 可编辑的预览中图片的把手。
     ImageHandle,
+    /// Markdown 表格列的右边界分隔线（块序号，列序号）。
+    TableColResize(usize, usize),
     /// Markdown 预览中悬停图片的操作按钮。
     ImageAction(
         crate::app::preview::markdown::resize::ImageAt,

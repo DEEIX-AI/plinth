@@ -164,6 +164,10 @@ pub struct LayoutInput<'a> {
     pub properties: Option<plinth_preview::markdown::Block>,
     /// 可选非侵入式装饰层（仅读取其中的块级虚拟挂件，在排版流中为其预留纵向槽位）。
     pub decorations: Option<&'a DecorationSet>,
+    /// 当前文档各表格块自定义的列宽覆盖（按顶层块序号索引）。
+    pub table_widths: Option<&'a std::collections::HashMap<usize, Vec<f32>>>,
+    /// `table_widths` 的单调版本号，用于在复用排版缓存时检测列宽变更。
+    pub table_widths_rev: u64,
 }
 
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。
@@ -291,6 +295,7 @@ pub(super) fn build_cx<'a, 'f>(
         line_numbers: key.numbers,
         tall: key.tall,
         repeat: 0,
+        table_widths: None,
         toggles: HashMap::new(),
     };
     (cx, properties)

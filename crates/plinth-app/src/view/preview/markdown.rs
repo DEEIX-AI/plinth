@@ -30,7 +30,9 @@ mod viewer;
 
 use caret::draw_live_caret;
 use line_numbers::{draw_source_numbers, number_room};
-use table::{draw_table_controls, draw_table_fades, draw_table_scrollbar};
+use table::{
+    draw_table_col_resize_guide, draw_table_controls, draw_table_fades, draw_table_scrollbar,
+};
 
 const TOC_FLASH_RADIUS: f32 = 3.0;
 
@@ -126,6 +128,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             blocks: caret.into_iter().chain(head).chain(picked).collect(),
         }
     };
+    let active_doc_id = app.editor.active().map(|d| d.id);
+    let table_widths_rev = app.preview.markdown.table_widths_rev;
     let widgets_hash = app
         .preview
         .markdown
@@ -140,6 +144,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     source,
                     live_key.as_ref(),
                     widgets_hash,
+                    table_widths_rev,
                     &near,
                     area.h,
                 ) && loaded.is_empty()
@@ -149,8 +154,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 laid
             }
             Some(mut laid)
-                if laid.can_resume(key, source, live_key.as_ref(), widgets_hash)
-                    && !laid.pending()
+                if laid.can_resume(
+                    key,
+                    source,
+                    live_key.as_ref(),
+                    widgets_hash,
+                    table_widths_rev,
+                ) && !laid.pending()
                     && loaded.is_empty()
                     && toggled.is_none()
                     && !property_changed =>
@@ -194,6 +204,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     checked,
                     properties,
                     decorations: Some(&app.preview.markdown.session.decorations),
+                    table_widths: active_doc_id
+                        .and_then(|id| app.preview.markdown.table_col_widths.get(&id)),
+                    table_widths_rev,
                 };
                 let wanted_images = laid.refresh_near(input, frame, &parsed, live.as_ref(), near);
                 for (path, url) in wanted_images {
@@ -205,8 +218,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 // 继续上一帧未完成的排版，或视口移到了保留的范围之外：排版条件和文字都未变，选区、
                 // 查找结果和光标位置保留。
                 let resumed = old.as_ref().is_some_and(|l| {
-                    l.can_resume(key, source, live_key.as_ref(), widgets_hash)
-                        && loaded.is_empty()
+                    l.can_resume(
+                        key,
+                        source,
+                        live_key.as_ref(),
+                        widgets_hash,
+                        table_widths_rev,
+                    ) && loaded.is_empty()
                         && toggled.is_none()
                 });
                 // 文字变了：选区、查找用的文字作废。只是重排（宽度、图片变了）时选区留着。
@@ -232,7 +250,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         .as_ref()
                         .and_then(Laid::live_revision)
                         .is_some_and(|rev| Some(rev) != current_rev);
-                    if typing && !slide {
+                    if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
                         app.preview.markdown.motion = None;
                     } else {
                         before = old
@@ -301,6 +319,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         checked,
                         properties: None,
                         decorations: Some(&app.preview.markdown.session.decorations),
+                        table_widths: active_doc_id
+                            .and_then(|id| app.preview.markdown.table_col_widths.get(&id)),
+                        table_widths_rev,
                     };
                     match candidate.patch_edited(
                         input,
@@ -388,6 +409,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             checked,
                             properties: properties.clone(),
                             decorations: Some(&app.preview.markdown.session.decorations),
+                            table_widths: active_doc_id
+                                .and_then(|id| app.preview.markdown.table_col_widths.get(&id)),
+                            table_widths_rev,
                         };
                         let (laid, wanted_images) = Laid::build(
                             input,
@@ -988,20 +1012,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rows,
                         ..
                     } => {
-                        if live && let Some(range) = laid.block_range(i) {
-                            let r = at(rect);
-                            let visible = r.intersect(area);
-                            if visible.w > 0.0 && visible.h > 0.0 {
-                                app.hits.markdown_tables.push(crate::app::hits::TableHit {
-                                    block: i,
-                                    range: range.clone(),
-                                    rect: r,
-                                    visible,
-                                    cols: cols.clone(),
-                                    rows: rows.clone(),
-                                    aligns: aligns.clone(),
-                                });
-                            }
+                        let r = at(rect);
+                        let visible = r.intersect(area);
+                        if visible.w > 0.0 && visible.h > 0.0 {
+                            let range = laid.block_range(i).cloned().unwrap_or(0..0);
+                            app.hits.markdown_tables.push(crate::app::hits::TableHit {
+                                block: i,
+                                range,
+                                rect: r,
+                                visible,
+                                cols: cols.clone(),
+                                rows: rows.clone(),
+                                aligns: aligns.clone(),
+                            });
                         }
                     }
                     Item::Spot { .. } => {}
@@ -1250,6 +1273,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     app.release_markdown_images(&images, &missing);
     draw_table_scrollbar(app, frame, chosen, area);
+    draw_table_col_resize_guide(app, frame, area);
     if live {
         draw_table_controls(app, frame, area, mouse);
     }

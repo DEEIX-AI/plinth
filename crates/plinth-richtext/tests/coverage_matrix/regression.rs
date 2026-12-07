@@ -785,6 +785,8 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
             checked: true,
             properties: None,
             decorations: None,
+            table_widths: None,
+            table_widths_rev: 0,
         };
         let (built, _) = plinth_richtext::Laid::build(
             input,

@@ -276,6 +276,12 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_image: Option<resize::ImageAt>,
     /// 正在拖动把手的图片。
     pub(crate) resizing: Option<resize::Resizing>,
+    /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
+    pub(crate) table_col_widths: HashMap<DocumentId, HashMap<usize, Vec<f32>>>,
+    /// `table_col_widths` 的单调版本号，用于在重排与缓存复用时识别列宽变化。
+    pub(crate) table_widths_rev: u64,
+    /// 正在进行的表格列宽拖拽状态。
+    pub(crate) table_col_resize: Option<table::TableColResize>,
     /// 非侵入式视图装饰层（搜索高亮、断链诊断、批注、AI 原位预览等），随编辑自动同步锚点。
     /// `decorations` 最近一次同步对应的文档版本号。
     decorations_revision: Option<u64>,
@@ -399,6 +405,9 @@ impl Default for MarkdownPreview {
             menu_picture: None,
             menu_image: None,
             resizing: None,
+            table_col_widths: HashMap::new(),
+            table_widths_rev: 0,
+            table_col_resize: None,
             decorations_revision: None,
             search_deco_key: None,
             diag_deco_key: None,
@@ -414,6 +423,9 @@ impl MarkdownPreview {
         self.scrolls.remove(&id);
         self.property_collapsed.remove(&id);
         self.property_source.remove(&id);
+        if self.table_col_widths.remove(&id).is_some() {
+            self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
+        }
     }
 
     /// 和 `other` 交换各本书的阅读位置。
@@ -534,6 +546,7 @@ impl MarkdownPreview {
         self.image_hover = None;
         self.table_hover = None;
         self.table_selection = None;
+        self.table_col_resize = None;
         self.blocks.clear();
         self.last_live_click = None;
         self.find_doc = None;

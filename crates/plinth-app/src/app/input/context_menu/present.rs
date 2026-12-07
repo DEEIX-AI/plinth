@@ -555,7 +555,9 @@ impl App {
                 ]);
                 menu
             }
-            MenuTarget::TableHandle { kind, .. } => table_handle_menu(*kind),
+            MenuTarget::TableHandle { block, kind, .. } => {
+                table_handle_menu(*kind, self.table_has_custom_widths(*block))
+            }
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
@@ -1036,12 +1038,13 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
     ]
 }
 
-fn table_handle_menu(kind: TableMenuKind) -> Vec<MenuEntry> {
+fn table_handle_menu(kind: TableMenuKind, has_custom_widths: bool) -> Vec<MenuEntry> {
     let item = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled);
     match kind {
         TableMenuKind::Table => vec![
             item("copy-table", true),
             item("select-table", true),
+            item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
             item("delete", true),
         ],
@@ -1066,6 +1069,7 @@ fn table_handle_menu(kind: TableMenuKind) -> Vec<MenuEntry> {
                     item("right", true),
                 ],
             ),
+            item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
             item("delete-column", cols > 1),
         ],

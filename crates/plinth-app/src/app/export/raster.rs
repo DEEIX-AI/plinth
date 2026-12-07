@@ -275,6 +275,8 @@ fn layout_offscreen(
             checked: false,
             properties: None,
             decorations: None,
+            table_widths: None,
+            table_widths_rev: 0,
         };
         let (_, need) = Laid::build(
             input,
@@ -340,6 +342,8 @@ fn layout_offscreen(
             checked: false,
             properties: None,
             decorations: None,
+            table_widths: None,
+            table_widths_rev: 0,
         };
         let (laid, _) = Laid::build(
             input,

@@ -599,6 +599,9 @@ impl Cx<'_, '_> {
         let live = self.caret_cell();
         let base = (self.base * self.style.table_scale).round();
         let cols = p.widths.len();
+        if self.table_widths.is_some_and(|w| w.len() == cols) {
+            return false;
+        }
         let para = |header: bool, col: usize| Para {
             font: plinth_render::FontKind::Body,
             weight: None,
@@ -613,7 +616,7 @@ impl Cx<'_, '_> {
         let (min, max) = self.apply_live_col_bounds(&p.col_bounds, cols, &live, p.pad_x, |r, c| {
             para(head && r == 0, c)
         });
-        let new_widths = crate::table::column_widths(&min, &max, width, p.has_images);
+        let new_widths = crate::table::column_widths(&min, &max, width, p.has_images, None);
         let new_total: f32 = new_widths.iter().sum::<f32>() + 1.0;
 
         // 判断列宽变化是否属于安全的单列宽度微调：仅编辑列 `lc` 宽度变化、表格未溢出、

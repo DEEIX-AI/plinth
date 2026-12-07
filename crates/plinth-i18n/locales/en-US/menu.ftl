@@ -116,6 +116,7 @@ menu-table-align = Format
 menu-table-align-left = Align left
 menu-table-align-center = Align center
 menu-table-align-right = Align right
+menu-table-reset-widths = Reset column widths
 
 ## Git menu items
 

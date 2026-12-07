@@ -137,14 +137,20 @@ impl App {
                 }
             }
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
-            MenuTarget::TableHandle { range, kind, .. } => {
+            MenuTarget::TableHandle {
+                block, range, kind, ..
+            } => {
                 if let MenuCommand::Table(op) = command {
-                    let (row, col) = match kind {
-                        TableMenuKind::Table => (0, 0),
-                        TableMenuKind::Row { row, .. } => (row, 0),
-                        TableMenuKind::Column { col, .. } => (0, col),
-                    };
-                    self.run_table_handle_op(range, row, col, op);
+                    if op == "reset-widths" {
+                        self.reset_table_col_widths(block);
+                    } else {
+                        let (row, col) = match kind {
+                            TableMenuKind::Table => (0, 0),
+                            TableMenuKind::Row { row, .. } => (row, 0),
+                            TableMenuKind::Column { col, .. } => (0, col),
+                        };
+                        self.run_table_handle_op(range, row, col, op);
+                    }
                 }
             }
             MenuTarget::Terminal(block) => self.run_terminal_command(command, block),

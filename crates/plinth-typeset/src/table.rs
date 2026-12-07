@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// 表格单列允许调整到的最小宽度（逻辑像素）。
+pub const MIN_TABLE_COL_WIDTH: f32 = 48.0;
+
 impl Cx<'_, '_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn table(
@@ -46,13 +49,15 @@ impl Cx<'_, '_> {
         // 避免刚输入的多字节字符（如中文）与下一列未平移的旧起点撞车导致光标跳列。
         let live_delta = self.raw.as_ref().map_or(0, |raw| raw.source_delta);
         let has_images = rows.iter().flatten().any(|cell| !cell.images.is_empty());
+        let custom = self.table_widths.filter(|w| w.len() == cols);
         let (min, max, col_bounds) =
             self.column_bounds_cached(rows, cols, &live, pad_x, has_images, |r, c| {
                 para(head && r == 0, c)
             });
-        let widths = column_widths(&min, &max, width, has_images);
+        let widths = column_widths(&min, &max, width, has_images, custom);
         let total: f32 = widths.iter().sum::<f32>() + 1.0;
         let record = record_patch
+            && custom.is_none()
             && self.style.table == plinth_theme::TableStyle::Grid
             && rows.len() >= block::HUGE_TABLE_ROWS
             && out.items.is_empty()
@@ -481,62 +486,115 @@ type CaretCell = (usize, usize, usize, Option<Inline>);
 
 /// 把宽度 `width` 分给各列，返回各列的宽度（逻辑像素）。
 ///
-/// `min`、`max` 是各列最窄的宽度和不换行时的宽度。含图表格优先缩到可用宽度，
-/// 其余情况保留自然列宽，放不下时横向滚动。
-pub(crate) fn column_widths(min: &[f32], max: &[f32], width: f32, has_images: bool) -> Vec<f32> {
+/// 当提供与列数匹配的自定义列宽 `overrides` 时，按各列自定义宽度（不低于
+/// [`MIN_TABLE_COL_WIDTH`]）排版，超宽时横向滚动；否则默认占满可用宽度 `width`，
+/// 仅在各列最小不可折行宽度之和或含图表格最小宽度仍超过 `width` 时横向滚动。
+pub(crate) fn column_widths(
+    min: &[f32],
+    max: &[f32],
+    width: f32,
+    has_images: bool,
+    overrides: Option<&[f32]>,
+) -> Vec<f32> {
+    if min.is_empty() {
+        return Vec::new();
+    }
+    if let Some(custom) = overrides.filter(|w| w.len() == min.len()) {
+        return custom
+            .iter()
+            .map(|&w| {
+                if w.is_finite() {
+                    w.max(MIN_TABLE_COL_WIDTH).round()
+                } else {
+                    MIN_TABLE_COL_WIDTH
+                }
+            })
+            .collect();
+    }
     if has_images && let Some(widths) = fit_image_table(min, max, width) {
         return widths;
     }
-    let sum_min: f32 = min.iter().sum();
-    let sum_max: f32 = max.iter().sum();
-    // 向上取整：向下取整会少零点几像素，最后一个字放不下而换行。
-    let capped: Vec<f32> = (min.iter().zip(max))
-        .map(|(lo, hi)| hi.min(width.max(*lo)).ceil())
+    let min_ceil: Vec<f32> = min.iter().map(|lo| lo.ceil()).collect();
+    let max_ceil: Vec<f32> = min_ceil
+        .iter()
+        .zip(max)
+        .map(|(lo, hi)| hi.ceil().max(*lo))
         .collect();
-    let target = (width - 1.0).max(0.0);
-    if sum_max <= target && !max.is_empty() {
-        let extra = (target - sum_max) / max.len() as f32;
-        max.iter().map(|w| (w + extra).floor()).collect()
-    } else if sum_max <= width {
-        max.to_vec()
-    } else if capped.iter().sum::<f32>() > width || sum_min >= width {
-        capped
+    let sum_min: f32 = min_ceil.iter().sum();
+    let sum_max: f32 = max_ceil.iter().sum();
+    let target = (width - 1.0).max(0.0).floor();
+    if sum_min >= target {
+        return min_ceil
+            .iter()
+            .zip(&max_ceil)
+            .map(|(&lo, &hi)| hi.min(width.max(lo)))
+            .collect();
+    }
+    let mut widths = if sum_max <= target {
+        max_ceil
     } else {
-        let t = (width - sum_min) / (sum_max - sum_min);
-        min.iter()
-            .zip(max)
-            .map(|(lo, hi)| (lo + (hi - lo) * t).floor())
+        let slack = (sum_max - sum_min).max(1.0);
+        let t = ((target - sum_min) / slack).clamp(0.0, 1.0);
+        min_ceil
+            .iter()
+            .zip(&max_ceil)
+            .map(|(lo, hi)| (lo + (hi - lo) * t).floor().max(*lo))
             .collect()
+    };
+    distribute_remainder(&mut widths, target);
+    widths
+}
+
+fn distribute_remainder(widths: &mut [f32], target: f32) {
+    if widths.is_empty() {
+        return;
+    }
+    let current: f32 = widths.iter().sum();
+    let rem = (target.floor() - current).round() as i32;
+    if rem <= 0 {
+        return;
+    }
+    let n = widths.len();
+    let base = rem / n as i32;
+    let extra = (rem % n as i32) as usize;
+    for (i, w) in widths.iter_mut().enumerate() {
+        *w += (base + i32::from(i < extra)) as f32;
     }
 }
 
 fn fit_image_table(min: &[f32], max: &[f32], width: f32) -> Option<Vec<f32>> {
-    // 为外框留 1 像素，剩余空间按各列的伸展余量分配。
-    let budget = (width - 1.0).max(0.0);
-    if max.iter().sum::<f32>() <= budget {
-        return Some(max.to_vec());
-    }
-    let min_ceil: f32 = min.iter().map(|lo| lo.ceil()).sum();
-    if min_ceil > budget {
+    // 为外框留 1 像素，剩余空间按各列的伸展余量分配，并尽量铺满可用宽度。
+    let budget = (width - 1.0).max(0.0).floor();
+    let min_ceil: Vec<f32> = min.iter().map(|lo| lo.ceil()).collect();
+    let sum_min: f32 = min_ceil.iter().sum();
+    if sum_min > budget {
         return None;
     }
-    let slack: f32 = min
+    let max_ceil: Vec<f32> = min_ceil
         .iter()
         .zip(max)
-        .map(|(lo, hi)| (hi - lo.ceil()).max(0.0))
-        .sum();
-    if slack <= 0.0 {
-        return Some(min.iter().map(|lo| lo.ceil()).collect());
+        .map(|(lo, hi)| hi.ceil().max(*lo))
+        .collect();
+    if max_ceil.iter().sum::<f32>() <= budget {
+        let mut widths = max_ceil;
+        distribute_remainder(&mut widths, budget);
+        return Some(widths);
     }
-    let fraction = (budget - min_ceil) / slack;
-    Some(
-        min.iter()
-            .zip(max)
-            .map(|(lo, hi)| {
-                let floor = lo.ceil();
-                let room = (hi - floor).max(0.0);
-                (floor + room * fraction).floor()
-            })
-            .collect(),
-    )
+    let slack: f32 = min_ceil
+        .iter()
+        .zip(&max_ceil)
+        .map(|(lo, hi)| (hi - lo).max(0.0))
+        .sum();
+    let mut widths = if slack <= 0.0 {
+        min_ceil
+    } else {
+        let fraction = ((budget - sum_min) / slack).clamp(0.0, 1.0);
+        min_ceil
+            .iter()
+            .zip(&max_ceil)
+            .map(|(lo, hi)| (lo + (hi - lo) * fraction).floor().max(*lo))
+            .collect()
+    };
+    distribute_remainder(&mut widths, budget);
+    Some(widths)
 }

@@ -159,6 +159,7 @@ fn draw_typeset(
             line_numbers: false,
             tall: f32::INFINITY,
             repeat: 0,
+            table_widths: None,
             toggles: HashMap::new(),
         };
         draw(
@@ -297,6 +298,7 @@ fn focused_empty_table_never_degrades_to_raw_source() {
                 line_numbers: false,
                 tall: f32::INFINITY,
                 repeat: 0,
+                table_widths: None,
                 toggles: HashMap::new(),
             };
             let env = Env {
@@ -325,13 +327,48 @@ fn focused_empty_table_never_degrades_to_raw_source() {
 }
 
 #[test]
-fn wide_text_only_tables_keep_natural_columns_and_scroll() {
+fn wide_text_only_tables_fill_width_by_default_and_scroll_with_custom_widths() {
     let cell = "alpha beta gamma delta epsilon zeta";
     let markdown = format!("| A | B | C |\n|---|---|---|\n| {cell} | {cell} | {cell} |\n");
     let laid = lay(&markdown, 340.0);
     let out = &laid[0].0;
-    assert_eq!(out.scrolls.len(), 1);
-    assert_eq!(lines(out), 2, "the body cells should each fit on one line");
+    assert!(
+        out.scrolls.is_empty(),
+        "default table should wrap to full content width without horizontal scroll"
+    );
+    let (rect, col_count) = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, cols, .. } => Some((*rect, cols.len())),
+            _ => None,
+        })
+        .expect("expected a table item");
+    assert!(
+        (rect.w - 340.0).abs() <= 1.0,
+        "expected default table to span full width 340.0, got {}",
+        rect.w
+    );
+    assert_eq!(col_count, 3);
+
+    let parsed = plinth_preview::markdown::parse(&markdown);
+    const CUSTOM: [f32; 3] = [360.0, 360.0, 360.0];
+    let mut custom_out = Out::default();
+    draw_typeset(
+        &HashMap::new(),
+        0.0,
+        &plinth_theme::TypesetStyle::default(),
+        |cx, env| {
+            cx.table_widths = Some(&CUSTOM);
+            cx.block(&parsed.blocks[0], 0.0, 0.0, 340.0, env, &mut custom_out);
+        },
+    );
+    assert_eq!(custom_out.scrolls.len(), 1);
+    assert_eq!(
+        lines(&custom_out),
+        2,
+        "widened cells should each fit on one line"
+    );
 }
 
 #[test]
@@ -1087,6 +1124,19 @@ fn small_icons_in_table_keep_natural_size() {
     let laid = lay_with_images(md, 600.0, &images);
     let out = &laid[0].0;
     assert!(out.scrolls.is_empty());
+    let rect = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .expect("expected a table item");
+    assert!(
+        (rect.w - 600.0).abs() <= 1.0,
+        "expected table to expand to full width 600.0, got {}",
+        rect.w
+    );
     let imgs: Vec<Rect> = out
         .items
         .iter()

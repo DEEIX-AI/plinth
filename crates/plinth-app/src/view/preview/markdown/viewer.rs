@@ -379,6 +379,7 @@ fn lay_diagram(
         line_numbers: false,
         tall: f32::INFINITY,
         repeat: 0,
+        table_widths: None,
         toggles: HashMap::new(),
     };
     let env = Env {

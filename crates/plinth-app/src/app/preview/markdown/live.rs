@@ -33,6 +33,19 @@ pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
     }
 }
 
+fn is_table_col_mutation(op: &str) -> bool {
+    matches!(
+        op,
+        "column"
+            | "column-left"
+            | "delete-column"
+            | "cut-column"
+            | "move-col-left"
+            | "move-col-right"
+    ) || op.starts_with("insert-col:")
+        || op.starts_with("move-col-to:")
+}
+
 impl App {
     /// 实时 Markdown 模式下的两段式全选：首次选中当前块（段落、单元格或代码块正文），
     /// 再次触发或无局部选区时选中整篇正文（跳过隐藏的属性头）。
@@ -289,6 +302,9 @@ impl App {
         let Some(live) = self.live_leaf().filter(|l| l.table) else {
             return false;
         };
+        if op == "reset-widths" {
+            return self.reset_table_col_widths(live.block);
+        }
         let Some(caret) = self.live_caret_source() else {
             return false;
         };
@@ -300,6 +316,11 @@ impl App {
         };
         self.apply_edit_plan(plan, true);
         self.finish_live_edit();
+        if op == "delete" {
+            self.clear_or_shift_table_widths_on_delete(live.block);
+        } else if is_table_col_mutation(op) {
+            self.reset_table_col_widths(live.block);
+        }
         true
     }
 
@@ -340,6 +361,15 @@ impl App {
         let range = range.start.min(end)..end;
         if range.start >= range.end {
             return false;
+        }
+        let table_block = self
+            .hits
+            .markdown_tables
+            .iter()
+            .find(|t| t.range.start == range.start)
+            .map(|t| t.block);
+        if op == "reset-widths" {
+            return table_block.is_some_and(|block| self.reset_table_col_widths(block));
         }
         let text = rope.byte_slice(range.clone()).to_string();
         match op {
@@ -386,6 +416,9 @@ impl App {
                     self.focus = Focus::Editor;
                     self.apply_edit_plan(plan, true);
                     self.finish_live_edit();
+                    if let Some(block) = table_block {
+                        self.reset_table_col_widths(block);
+                    }
                     self.reset_blink();
                     self.set_clipboard(col_text, false);
                     self.flash(t!("preview-table-column-cut"));
@@ -438,6 +471,13 @@ impl App {
         self.focus = Focus::Editor;
         self.apply_edit_plan(plan, true);
         self.finish_live_edit();
+        if let Some(block) = table_block {
+            if op == "delete" {
+                self.clear_or_shift_table_widths_on_delete(block);
+            } else if is_table_col_mutation(op) {
+                self.reset_table_col_widths(block);
+            }
+        }
         self.reset_blink();
         true
     }
@@ -447,7 +487,8 @@ impl App {
         &self,
     ) -> Option<Vec<crate::app::input::context_menu::MenuEntry>> {
         use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-        self.live_leaf().filter(|l| l.table)?;
+        let live = self.live_leaf().filter(|l| l.table)?;
+        let has_custom = self.table_has_custom_widths(live.block);
         let item = |op| MenuEntry::Item(MenuCommand::Table(op), true);
         Some(vec![
             item("row-above"),
@@ -466,6 +507,8 @@ impl App {
             item("left"),
             item("center"),
             item("right"),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::Table("reset-widths"), has_custom),
             MenuEntry::Separator,
             item("delete-row"),
             item("delete-column"),

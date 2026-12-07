@@ -460,6 +460,7 @@ impl MenuCommand {
                 "left" => t!("menu-table-align-left"),
                 "center" => t!("menu-table-align-center"),
                 "right" => t!("menu-table-align-right"),
+                "reset-widths" => t!("menu-table-reset-widths"),
                 "delete" => t!("preview-table-delete"),
                 _ => "",
             },
