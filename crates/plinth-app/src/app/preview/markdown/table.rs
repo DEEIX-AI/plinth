@@ -4,12 +4,66 @@ use plinth_render::Rect;
 
 use crate::app::hits::TableHit;
 
-use super::{App, TableHover, TableSelection};
+use super::{App, DocumentId};
 
 const INTERIOR_BAND: f32 = 6.0;
 const BOUNDARY_SNAP: f32 = 7.0;
 const PLUS_RADIUS: f32 = 9.0;
 const COL_RESIZE_SNAP: f32 = 5.0;
+
+/// 鼠标在可编辑 Markdown 表格边缘或角落控件上的悬停状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableHover {
+    InsertCol { block: usize, at: usize },
+    InsertRow { block: usize, at: usize },
+    ColHandle { block: usize, col: usize },
+    RowHandle { block: usize, row: usize },
+    TableCorner { block: usize, over_button: bool },
+}
+
+/// 实时表格的矩形多单元格选区（从锚点格到焦点格，行号均按视觉行计）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TableSelection {
+    pub(crate) doc: DocumentId,
+    pub(crate) revision: u64,
+    pub(crate) block: usize,
+    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) anchor: (usize, usize),
+    pub(crate) focus: (usize, usize),
+}
+
+impl TableSelection {
+    pub(crate) fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        let (r0, r1) = (
+            self.anchor.0.min(self.focus.0),
+            self.anchor.0.max(self.focus.0),
+        );
+        r0..=r1
+    }
+
+    pub(crate) fn cols(&self) -> std::ops::RangeInclusive<usize> {
+        let (c0, c1) = (
+            self.anchor.1.min(self.focus.1),
+            self.anchor.1.max(self.focus.1),
+        );
+        c0..=c1
+    }
+
+    pub(crate) fn matches(&self, doc: DocumentId, revision: u64) -> bool {
+        self.doc == doc && self.revision == revision
+    }
+}
+
+/// 可横向滚动的表格的滚动条，见 [`super::MarkdownPreview::table_bar`]。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct TableBar {
+    /// 表格：（顶层块序号，块中表格的序号）。
+    pub key: (usize, usize),
+    /// 滚动条的轨道（窗口坐标）：表格的显示区域，滑块位于其底部。
+    pub track: plinth_render::Rect,
+    /// 表格的总宽度（逻辑像素）。
+    pub content: f32,
+}
 
 /// 正在进行的表格列宽拖拽状态。
 #[derive(Clone, Debug)]
