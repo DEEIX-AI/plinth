@@ -88,6 +88,28 @@ impl BlankRows {
             .map(|g| g.offsets.clone())
     }
 
+    /// Whether `source` falls inside a visible intra-block blank gap (such as between list items).
+    pub fn contains_in_block(&self, source: usize) -> bool {
+        let idx = self.in_block.partition_point(|g| {
+            g.offsets
+                .end
+                .checked_sub(1)
+                .and_then(|end| self.in_offsets.get(end))
+                .is_some_and(|&end| end <= source)
+        });
+        self.in_block.get(idx).is_some_and(|g| {
+            g.offsets.len() >= 2
+                && self
+                    .in_offsets
+                    .get(g.offsets.start)
+                    .is_some_and(|&start| start <= source)
+                && self
+                    .in_offsets
+                    .get(g.offsets.end - 1)
+                    .is_some_and(|&end| source < end)
+        })
+    }
+
     pub(super) fn shift_after(&mut self, after: usize, delta: isize) {
         if delta == 0 {
             return;

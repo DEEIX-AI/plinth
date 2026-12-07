@@ -369,3 +369,137 @@ fn backspace_after_typing_and_deleting_empty_paragraph_removes_both_newlines() {
         assert_eq!(next, Some(rope.byte_to_char("第一段".len())), "{name}");
     }
 }
+
+#[test]
+fn backspace_and_delete_remove_visible_blank_lines_inside_lists() {
+    let apply_bs = |doc: &str, line_idx: usize, parsed: Option<&Markdown>, checked: Option<u64>| {
+        let rope = Rope::from_str(doc);
+        let caret = rope.line_to_char(line_idx);
+        let leaf = parsed.and_then(|md| {
+            SourceBridge::new(&rope, md, 1, checked).leaf_at(rope.char_to_byte(caret))
+        });
+        let BackspaceAction::Replace {
+            range,
+            insert,
+            caret: next,
+        } = plan_backspace(&rope, parsed, leaf.as_ref(), caret, 1, checked)
+            .expect("expected Replace on intra-list blank line")
+        else {
+            panic!("expected Replace");
+        };
+        let mut out = doc.to_owned();
+        let b0 = rope.char_to_byte(range.start);
+        let b1 = rope.char_to_byte(range.end);
+        out.replace_range(b0..b1, &insert);
+        (out, next)
+    };
+
+    for (name, doc, line_idx, expected, expected_caret_line) in [
+        (
+            "unordered-single-lf",
+            "- 第一项\n\n- 第二项\n",
+            1,
+            "- 第一项\n- 第二项\n",
+            0,
+        ),
+        (
+            "unordered-single-crlf",
+            "- 第一项\r\n\r\n- 第二项\r\n",
+            1,
+            "- 第一项\r\n- 第二项\r\n",
+            0,
+        ),
+        (
+            "ordered-single",
+            "1. 第一项\n\n2. 第二项\n",
+            1,
+            "1. 第一项\n2. 第二项\n",
+            0,
+        ),
+        (
+            "nested-single",
+            "- 父项\n  - 子项1\n\n  - 子项2\n",
+            2,
+            "- 父项\n  - 子项1\n  - 子项2\n",
+            1,
+        ),
+        (
+            "sublist-before-sibling",
+            "- 父项\n  - 子项\n\n- 下一项\n",
+            2,
+            "- 父项\n  - 子项\n- 下一项\n",
+            1,
+        ),
+    ] {
+        let parsed = markdown::parse(doc);
+        let (actual, next) = apply_bs(doc, line_idx, Some(&parsed), Some(1));
+        assert_eq!(actual, expected, "{name}");
+        let expected_caret = line_end(&Rope::from_str(doc), expected_caret_line);
+        assert_eq!(next, Some(expected_caret), "{name}");
+    }
+
+    // Two blank lines between list items: backspace on the 2nd removes 1 and stays on the 1st;
+    // pressing backspace again removes the remaining visible blank line.
+    let two_blanks = "- 第一项\n\n\n- 第二项\n";
+    let parsed_two = markdown::parse(two_blanks);
+    let (after_first, next_first) = apply_bs(two_blanks, 2, Some(&parsed_two), Some(1));
+    assert_eq!(after_first, "- 第一项\n\n- 第二项\n");
+    assert_eq!(next_first, Some(line_end(&Rope::from_str(two_blanks), 1)));
+
+    let parsed_one = markdown::parse(&after_first);
+    let (after_second, next_second) = apply_bs(&after_first, 1, Some(&parsed_one), Some(1));
+    assert_eq!(after_second, "- 第一项\n- 第二项\n");
+    assert_eq!(
+        next_second,
+        Some(line_end(&Rope::from_str(&after_first), 0))
+    );
+
+    // Fallback when parsed snapshot is absent or stale still deletes intra-list blank lines.
+    let stale_doc = "- 第一项\n\n- 第二项\n";
+    let (stale_actual, _) = apply_bs(stale_doc, 1, None, None);
+    assert_eq!(stale_actual, "- 第一项\n- 第二项\n");
+
+    // A collapsed blank separator between a paragraph and a list stays protected (MoveCaret).
+    let para_then_list = "普通段落\n\n- 第一项\n";
+    let para_rope = Rope::from_str(para_then_list);
+    let para_parsed = markdown::parse(para_then_list);
+    let para_blank = para_rope.line_to_char(1);
+    let para_leaf = SourceBridge::new(&para_rope, &para_parsed, 1, Some(1))
+        .leaf_at(para_rope.char_to_byte(para_blank));
+    assert_eq!(
+        plan_backspace(
+            &para_rope,
+            Some(&para_parsed),
+            para_leaf.as_ref(),
+            para_blank,
+            1,
+            Some(1),
+        ),
+        Some(BackspaceAction::MoveCaret(line_end(&para_rope, 0)))
+    );
+
+    // Forward Delete at the end of a list item removes only the visible blank line below it.
+    let del_doc = "- 第一项\n\n- 第二项\n";
+    let del_rope = Rope::from_str(del_doc);
+    let del_parsed = markdown::parse(del_doc);
+    let head = line_end(&del_rope, 0);
+    let del_leaf =
+        SourceBridge::new(&del_rope, &del_parsed, 1, Some(1)).leaf_at(del_rope.char_to_byte(head));
+    let DeleteAction::Delete(range) = plan_delete(
+        &del_rope,
+        Some(&del_parsed),
+        del_leaf.as_ref(),
+        head,
+        1,
+        Some(1),
+    )
+    .expect("expected forward Delete to remove intra-list blank line") else {
+        panic!("expected Delete");
+    };
+    let mut after_del = del_doc.to_owned();
+    after_del.replace_range(
+        del_rope.char_to_byte(range.start)..del_rope.char_to_byte(range.end),
+        "",
+    );
+    assert_eq!(after_del, "- 第一项\n- 第二项\n");
+}

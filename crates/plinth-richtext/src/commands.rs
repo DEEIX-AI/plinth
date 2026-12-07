@@ -1164,6 +1164,15 @@ pub fn plan_backspace(
     }
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
     if before.is_empty() && blank(line) {
+        if is_intra_list_blank(rope, parsed, revision, checked, caret, line) {
+            let delete_from = line_end(rope, line - 1);
+            let delete_to = line_end(rope, line);
+            return (delete_from < delete_to).then_some(BackspaceAction::Replace {
+                range: delete_from..delete_to,
+                insert: String::new(),
+                caret: Some(delete_from),
+            });
+        }
         if blank(line - 1) {
             let prev_is_content = line >= 2 && !blank(line - 2);
             // Only the empty paragraph separator remains (followed by blank lines or EOF):
@@ -1246,6 +1255,53 @@ pub fn plan_backspace(
     })
 }
 
+fn is_intra_list_blank(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    revision: u64,
+    checked: Option<u64>,
+    caret_byte: usize,
+    line: usize,
+) -> bool {
+    if let Some(md) = parsed.filter(|_| checked == Some(revision)) {
+        return md.blank_rows.contains_in_block(caret_byte);
+    }
+    is_list_blank_fallback(rope, line)
+}
+
+fn is_list_blank_fallback(rope: &Rope, line: usize) -> bool {
+    if line == 0 || line + 1 >= rope.len_lines() {
+        return false;
+    }
+    let Some(next_line) =
+        (line + 1..rope.len_lines()).find(|&l| !rope.line(l).chars().all(char::is_whitespace))
+    else {
+        return false;
+    };
+    let next_text = line_text(rope, next_line);
+    if enter::list_prefix(&next_text).is_none() {
+        return false;
+    }
+    let (next_quote, _) = enter::margins(&next_text);
+    for l in (line.saturating_sub(64)..line).rev() {
+        let text = line_text(rope, l);
+        if text.trim().is_empty() {
+            continue;
+        }
+        let (quote, indent) = enter::margins(&text);
+        if quote != next_quote {
+            return false;
+        }
+        if enter::list_prefix(&text).is_some() {
+            return true;
+        }
+        if indent == 0 {
+            return false;
+        }
+    }
+    false
+}
+
 /// 规划正文末尾的向前删除键（Delete）：跨空行合并下一正文块，或移到下一非正文块开头。
 pub fn plan_delete(
     rope: &Rope,
@@ -1266,6 +1322,11 @@ pub fn plan_delete(
     let blank = |l: usize| rope.line(l).chars().all(char::is_whitespace);
     if head != line_end(rope, line) || line + 1 >= rope.len_lines() || !blank(line + 1) {
         return None;
+    }
+    let next_byte = rope.line_to_byte(line + 1);
+    if is_intra_list_blank(rope, parsed, revision, checked, next_byte, line + 1) {
+        let delete_to = line_end(rope, line + 1);
+        return (head < delete_to).then_some(DeleteAction::Delete(head..delete_to));
     }
     let below = (line + 1..rope.len_lines()).find(|&l| !blank(l))?;
     let bridge = parsed.map(|md| SourceBridge::new(rope, md, revision, checked));
