@@ -17,7 +17,7 @@ mod lifecycle;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod scroll;
-mod settings;
+pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot;
 mod status;
@@ -128,6 +128,16 @@ pub enum UserEvent {
     /// 用户扩展目录有变化。
     #[cfg(not(target_arch = "wasm32"))]
     ExtensionFilesChanged,
+    /// 打字音效包从远端市场下载并安装完成。
+    SoundPackDownloaded {
+        id: String,
+        result: Result<String, String>,
+    },
+    /// 打字音效包试听资源已缓存并准备好。
+    SoundPreviewReady {
+        id: String,
+        result: Result<PathBuf, String>,
+    },
     /// 打开或另存为面板已关闭；取消时路径为 `None`。
     Picked(Pick, Option<PathBuf>),
     /// 全局搜索产生了新结果，或已搜索完成。

@@ -6,6 +6,7 @@
 pub(crate) mod agent;
 mod extensions;
 mod keys;
+mod sound;
 mod sync;
 mod themes;
 
@@ -148,6 +149,8 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         frame.within(layout.body, |frame| {
             extensions::draw(app, frame, layout.body)
         })
+    } else if layout.page == SettingsPage::Sound && !layout.searching {
+        frame.within(layout.body, |frame| sound::draw(app, frame, layout.body))
     } else {
         frame.within(layout.body, |frame| draw_body(app, frame, layout))
     };
@@ -252,6 +255,7 @@ fn draw_nav_row(
     match page {
         SettingsPage::Appearance => icons::appearance(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Editor => icons::code(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Sound => icons::sound(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Agent => icons::brackets(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Extensions => icons::code(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text_muted, layout.nav),
@@ -718,6 +722,22 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                         frame,
                         row.control,
                         t!("settings-copy"),
+                        ButtonRole::Normal,
+                        true,
+                        hovered,
+                    );
+                }
+                Setting::TypingSoundImport | Setting::TypingSoundDirectory => {
+                    let label = if row.setting == Setting::TypingSoundImport {
+                        t!("settings-sound-import-btn")
+                    } else {
+                        t!("settings-sound-open-dir-btn")
+                    };
+                    draw_action_button(
+                        app,
+                        frame,
+                        row.control,
+                        label,
                         ButtonRole::Normal,
                         true,
                         hovered,

@@ -322,6 +322,13 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                     .find(|(_, p)| *p == part)
                     .unwrap()
                     .0
+            } else if layout.page == SettingsPage::Sound && !layout.searching {
+                app.sound_layout(layout.body)
+                    .parts
+                    .iter()
+                    .find(|(_, p)| *p == part)
+                    .unwrap()
+                    .0
             } else {
                 layout.row(s).unwrap().control
             }
@@ -341,6 +348,13 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                     .find(|(_, p)| *p == part)
                     .unwrap()
                     .0
+            } else if layout.page == SettingsPage::Sound && !layout.searching {
+                app.sound_layout(layout.body)
+                    .parts
+                    .iter()
+                    .find(|(_, p)| *p == part)
+                    .unwrap()
+                    .0
             } else {
                 app.settings_value_area(&layout, s).unwrap()
             }
@@ -348,8 +362,30 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::FontMenu(s) => {
             crate::layout::font_menu_button(layout.row(s).unwrap().control)
         }
-        SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
-        SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
+        SettingsPart::Decrease(s) => {
+            if layout.page == SettingsPage::Sound && !layout.searching {
+                app.sound_layout(layout.body)
+                    .parts
+                    .iter()
+                    .find(|(_, p)| *p == part)
+                    .unwrap()
+                    .0
+            } else {
+                StepperParts::new(layout.row(s).unwrap().control).minus
+            }
+        }
+        SettingsPart::Increase(s) => {
+            if layout.page == SettingsPage::Sound && !layout.searching {
+                app.sound_layout(layout.body)
+                    .parts
+                    .iter()
+                    .find(|(_, p)| *p == part)
+                    .unwrap()
+                    .0
+            } else {
+                StepperParts::new(layout.row(s).unwrap().control).plus
+            }
+        }
         SettingsPart::Theme(choice) => {
             let control = layout.row(Setting::Theme).unwrap().control;
             let i = THEME_CHOICES
@@ -366,6 +402,18 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
         SettingsPart::ExtensionToggle(_) => {
             app.extensions_layout(layout.body)
+                .parts
+                .iter()
+                .find(|(_, p)| *p == part)
+                .unwrap()
+                .0
+        }
+        SettingsPart::SoundCategory(_)
+        | SettingsPart::SoundVolumeLevel(_)
+        | SettingsPart::SoundPreview(_)
+        | SettingsPart::SoundPrimary(_)
+        | SettingsPart::SoundRemove(_) => {
+            app.sound_layout(layout.body)
                 .parts
                 .iter()
                 .find(|(_, p)| *p == part)

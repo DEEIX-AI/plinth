@@ -240,6 +240,12 @@ pub struct Config {
     pub export_pandoc_path: Option<String>,
     /// 外部或云端同步发生并发修改时的默认冲突处理策略，默认自动合并非冲突段落。
     pub sync_conflict_policy: Option<SyncConflictPolicy>,
+    /// 是否在打字时播放键盘音效，默认为否。
+    pub typing_sound: Option<bool>,
+    /// 打字音效音量（百分比，`10..=100`），默认 70。
+    pub typing_sound_volume: Option<u8>,
+    /// 当前选用的打字音效包标识（`"holy-panda"`、已下载包 ID 或本地目录路径）。
+    pub typing_sound_pack: Option<String>,
 }
 
 impl Config {
@@ -284,6 +290,10 @@ impl Config {
     pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
     /// Markdown 正文字间距的合法范围（em）。
     pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.25;
+    /// 打字音效默认音量（百分比）。
+    pub const TYPING_SOUND_VOLUME_DEFAULT: u8 = 70;
+    /// 打字音效音量的合法范围（百分比）。
+    pub const TYPING_SOUND_VOLUME_RANGE: std::ops::RangeInclusive<f32> = 10.0..=100.0;
 
     /// 读取用户级配置，返回配置和读取过程中发现的问题（可能有多条）。
     ///
@@ -730,6 +740,29 @@ impl Config {
         bool_field!("lineNumbers", line_numbers),
         bool_field!("statusBar", status_bar),
         bool_field!("restoreWindow", restore_window),
+        bool_field!("typingSound", typing_sound),
+        Field {
+            // 旧原型键：兼容历史配置文件，静默忽略并在写回时省略。
+            key: "typingSoundStyle",
+            read: |_, _, _, _| {},
+            write: |_| None,
+        },
+        Field {
+            key: "typingSoundVolume",
+            read: |config, value, name, problems| {
+                let label = t!("config-label-typing-sound-volume");
+                config.typing_sound_volume = read_number(
+                    value,
+                    name,
+                    Config::TYPING_SOUND_VOLUME_RANGE,
+                    label,
+                    problems,
+                )
+                .map(|v| v.round() as u8);
+            },
+            write: |config| config.typing_sound_volume.map(|v| number(f32::from(v))),
+        },
+        string_field!("typingSoundPack", typing_sound_pack),
     ];
 
     /// `ui` 一节。

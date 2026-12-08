@@ -345,6 +345,9 @@ fn round_trips_through_json() {
         export_markdown_front_matter: Some(FrontMatterExport::Strip),
         export_pandoc_path: Some("/usr/local/bin/pandoc".to_string()),
         sync_conflict_policy: Some(SyncConflictPolicy::AlwaysAsk),
+        typing_sound: Some(true),
+        typing_sound_volume: Some(85),
+        typing_sound_pack: Some("eg-oreo".to_string()),
     };
 
     let (parsed, problems) = Config::parse(&config.to_json());
@@ -697,4 +700,29 @@ fn project_markdown_image_folder_round_trips_and_preserves_other_keys() {
     assert_eq!(cleared.markdown_image_folder, None);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn typing_sound_options_round_trip_and_validate() {
+    let raw = r#"{
+        "editor": {
+            "typingSound": true,
+            "typingSoundStyle": "eg-oreo",
+            "typingSoundVolume": 65,
+            "typingSoundPack": "eg-oreo"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.typing_sound, Some(true));
+    assert_eq!(parsed.typing_sound_volume, Some(65));
+    assert_eq!(parsed.typing_sound_pack.as_deref(), Some("eg-oreo"));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) = Config::parse(r#"{"editor": {"typingSoundVolume": 5}}"#);
+    assert_eq!(invalid.typing_sound_volume, None);
+    assert_eq!(problems.len(), 1);
 }

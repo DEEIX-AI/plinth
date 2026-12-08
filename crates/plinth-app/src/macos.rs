@@ -24,6 +24,7 @@ mod pasteboard;
 mod recent_documents;
 mod settings_preview;
 mod text_input;
+mod typing_sound;
 mod updates;
 mod window;
 mod window_menu;
@@ -61,6 +62,7 @@ pub use pasteboard::{pasteboard_editor_data, set_pasteboard_png};
 pub use pasteboard::{pasteboard_has_image, pasteboard_png, pasteboard_source};
 pub use recent_documents::sync_recent_documents;
 pub use text_input::{capture_inserted_text, with_inserted_text};
+pub use typing_sound::capture_typing_sound_keys;
 pub use updates::{check as check_for_updates, start as start_updates};
 pub use window::hide_titlebar_separator;
 pub use window::{

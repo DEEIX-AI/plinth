@@ -8,6 +8,7 @@ mod card;
 pub(crate) mod extensions;
 mod formatters;
 pub(super) mod shortcuts;
+pub(crate) mod sound;
 mod store;
 pub(crate) mod themes;
 
@@ -82,6 +83,8 @@ pub struct SettingsState {
     pub agent_content_h: f32,
     /// 「扩展 (Beta)」页最近一次绘制时的内容总高度（逻辑像素）。
     pub extensions_content_h: f32,
+    /// 「打字音效」市场页的分类、下载与试听状态。
+    pub(crate) sound: sound::SoundSettingsState,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%
     /// 放大到原大；消失时整张淡出、略微缩小。
     ///
@@ -196,6 +199,7 @@ impl App {
         std::thread::spawn(plinth_render::installed_fonts);
         #[cfg(target_arch = "wasm32")]
         let _ = plinth_render::installed_fonts();
+        self.refresh_sound_packs();
         self.detect_terminal_shells();
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
@@ -229,6 +233,7 @@ impl App {
         self.settings.error = None;
         self.settings.hover = None;
         self.settings.copied = None;
+        self.settings.sound.playing_preview = None;
         self.ime.field_preedit.clear();
 
         self.set_recording(false);
@@ -266,6 +271,9 @@ impl App {
             && layout.body.contains(x, y)
         {
             return self.extensions_layout(layout.body).part_at(x, y);
+        }
+        if layout.page == SettingsPage::Sound && !layout.searching && layout.body.contains(x, y) {
+            return self.sound_layout(layout.body).part_at(x, y);
         }
         match layout.part_at(x, y)? {
             // 版本号和链接只有文字那一块可点，与悬停底色一致。
@@ -670,6 +678,7 @@ impl App {
         if self.window.handle.is_some() {
             crate::macos::suspend_menu_shortcuts(on);
         }
+        self.sync_typing_sound_config();
     }
 
     /// 开始或停止录制按键；开始时清空搜索框。
@@ -746,6 +755,11 @@ impl App {
                 return;
             };
             (rect, ext.max_scroll())
+        } else if layout.page == SettingsPage::Sound && !layout.searching {
+            let Some(target) = self.sound_scroll_target(layout.body, setting) else {
+                return;
+            };
+            target
         } else {
             let Some(row) = layout.row(setting) else {
                 return;
@@ -794,6 +808,9 @@ impl App {
                     layout.body,
                     self.extensions_layout(layout.body).max_scroll(),
                 );
+            }
+            if layout.page == SettingsPage::Sound && !layout.searching {
+                return (layout.body, self.sound_layout(layout.body).max_scroll());
             }
             (layout.body, layout.max_scroll())
         }
@@ -944,6 +961,7 @@ impl App {
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
+            Setting::TypingSound => self.config.typing_sound == Some(true),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::SystemProxy => self.config.system_proxy != Some(false),
             Setting::TerminalModule => self.terminal_enabled(),
@@ -1051,6 +1069,7 @@ impl App {
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
+            Setting::TypingSound => self.set_typing_sound_enabled(on),
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
             Setting::SystemProxy => {
                 self.config.system_proxy = Some(on);

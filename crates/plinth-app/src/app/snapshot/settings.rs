@@ -442,6 +442,7 @@ fn settings_pages_are_listed_on_the_left() {
             SettingsPage::General,
             SettingsPage::Appearance,
             SettingsPage::Editor,
+            SettingsPage::Sound,
             SettingsPage::Workspace,
             SettingsPage::ImportExport,
             SettingsPage::Keys,
@@ -1290,4 +1291,53 @@ fn files_and_sync_folder_list_supports_pin_open_and_remove() {
     assert!(first.is_dir());
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn sound_page_controls_and_category_filtering() {
+    let dir = search_folder("settings-sound-page");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Sound);
+    paint(&mut app);
+
+    let layout = app.settings_layout();
+    assert_eq!(layout.page, SettingsPage::Sound);
+
+    // 总开关与交互式音量分段条生效并写回配置。
+    assert!(!app.switch_on(Setting::TypingSound));
+    click_part(&mut app, SettingsPart::Switch(Setting::TypingSound));
+    assert!(app.switch_on(Setting::TypingSound));
+    assert_eq!(app.config.typing_sound, Some(true));
+
+    click_part(&mut app, SettingsPart::SoundVolumeLevel(40));
+    assert_eq!(app.config.typing_sound_volume, Some(40));
+
+    // 分类筛选：默认全部展示内置 Holy Panda + 8 个市场包；切到「已安装」只含本地可用包，切到「线性轴」只含线性轴包。
+    assert_eq!(app.sound_cards().len(), 9);
+    click_part(&mut app, SettingsPart::SoundCategory(1));
+    paint(&mut app);
+    let installed_cards = app.sound_cards();
+    assert!(!installed_cards.is_empty());
+    assert!(installed_cards.iter().all(|c| c.installed));
+
+    click_part(&mut app, SettingsPart::SoundCategory(2));
+    paint(&mut app);
+    assert_eq!(app.sound_cards().len(), 2);
+
+    click_part(&mut app, SettingsPart::SoundCategory(0));
+    paint(&mut app);
+    assert_eq!(app.sound_cards().len(), 9);
+
+    // 搜索关键词命中「打字音效」分组设置项且绘制不崩溃。
+    app.settings
+        .search
+        .set_text(plinth_i18n::t!("settings-section-typing-sound"));
+    paint(&mut app);
+    let results: Vec<Setting> = (app.settings_layout().rows.iter())
+        .map(|row| row.setting)
+        .collect();
+    assert!(results.contains(&Setting::TypingSound));
+    assert!(results.contains(&Setting::TypingSoundVolume));
+    assert!(results.contains(&Setting::TypingSoundWeb));
 }

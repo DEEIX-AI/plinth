@@ -257,6 +257,7 @@ impl App {
         for id in ids {
             app.load_document_attribution(id);
         }
+        app.sync_typing_sound_config();
         app
     }
 

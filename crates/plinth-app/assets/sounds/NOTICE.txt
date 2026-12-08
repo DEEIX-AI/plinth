@@ -1,0 +1,11 @@
+Keyboard sounds bundled in `crates/plinth-app/assets/sounds/`:
+
+- `holy-pandas/`
+  - Source: https://github.com/hainguyents13/mechvibes-electron (originally from https://github.com/tplai/kbsim)
+  - Author: Thomas Lai
+  - License: MIT License (see `holy-pandas/LICENSE`)
+
+Additional switch sound packs in the Typing Sound marketplace are downloaded on
+demand from https://github.com/hainguyents13/mechvibes (`soundpacks/keyboard/`,
+Creative Commons Attribution 4.0 International — "Keyboard sounds from Mechvibes
+(https://mechvibes.com)").

@@ -48,3 +48,4 @@ config-label-content-width = content width
 config-label-paragraph-spacing = paragraph spacing
 
 config-label-letter-spacing = letter spacing
+config-label-typing-sound-volume = typing sound volume

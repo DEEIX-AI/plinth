@@ -130,6 +130,7 @@ impl App {
             self.sync_title_bar();
         }
         self.refresh_project_attribution();
+        self.sync_typing_sound_config();
         if !self.agent_enabled() {
             self.attribution.last_paste = None;
         }

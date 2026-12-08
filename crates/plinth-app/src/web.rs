@@ -65,10 +65,6 @@ fn revoke_best_effort() -> bool {
 
 /// 联网请求失败的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(
-    target_os = "macos",
-    allow(dead_code, reason = "Sparkle 在 macOS 上显示自己的错误信息")
-)]
 pub enum Failure {
     /// 连不上代理服务器。
     Proxy,
@@ -90,7 +86,7 @@ pub enum Failure {
 
 impl Failure {
     /// 按 `curl` 的退出码 `code` 和错误输出 `stderr` 归类；`proxied` 是请求是否经过代理。
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_curl(code: Option<i32>, stderr: &str, proxied: bool) -> Failure {
         let proxy = stderr.to_ascii_lowercase().contains("proxy");
         match code {
@@ -107,7 +103,7 @@ impl Failure {
     }
 
     /// 按 `wget` 的退出码 `code` 归类。
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(all(not(target_arch = "wasm32"), any(test, not(target_os = "macos"))))]
     fn from_wget(code: Option<i32>, stderr: &str) -> Failure {
         match code {
             _ if stderr.contains("407") => Failure::ProxyAuth,
@@ -119,7 +115,7 @@ impl Failure {
     }
 
     /// 没有归类的失败：错误输出的第一行，没有输出时为退出码。
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn other(stderr: &str, code: Option<i32>) -> Failure {
         let line = stderr.lines().map(str::trim).find(|line| !line.is_empty());
         let code = code.map_or_else(|| "?".to_owned(), |code| code.to_string());
@@ -142,7 +138,7 @@ impl Failure {
 }
 
 /// 去掉 `text` 中网址里的用户名和密码（`scheme://用户:密码@主机` 中的 `用户:密码@`）。
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn redact(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -169,8 +165,9 @@ pub(crate) fn redact(text: &str) -> String {
 /// # Errors
 ///
 /// 请求失败或超过上限时返回失败的原因。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
+    #[cfg(not(target_os = "macos"))]
     use std::io::{self, Read};
     use std::process::Stdio;
     let timeout = timeout.to_string();
@@ -203,6 +200,7 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         .stdin(Stdio::null())
         .output();
     match output {
+        #[cfg(not(target_os = "macos"))]
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             let mut child = wget()
                 .args([
@@ -272,15 +270,16 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
 
 /// 下载命令（`wget` 为真时是 `wget`，否则是 `curl`）失败的原因；`proxied` 见
 /// [`Failure::from_curl`]。
-#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn failure(output: &std::process::Output, wget: bool, proxied: bool) -> Failure {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let code = output.status.code();
+    #[cfg(any(test, not(target_os = "macos")))]
     if wget {
-        Failure::from_wget(code, &stderr)
-    } else {
-        Failure::from_curl(code, &stderr, proxied)
+        return Failure::from_wget(code, &stderr);
     }
+    let _ = wget;
+    Failure::from_curl(code, &stderr, proxied)
 }
 
 #[cfg(test)]

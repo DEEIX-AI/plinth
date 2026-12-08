@@ -208,3 +208,32 @@ pub fn import_export(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, 
     ];
     frame.stroke(&strokes, RING_STROKE, color, clip);
 }
+
+/// 绘制「打字音效」图标，约 12×10：左侧扬声器轮廓与右侧两道声波弧。
+///
+/// 用于设置的分类栏。
+pub fn sound(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        // 扬声器箱体与锥形盆
+        Stroke::Line(cx - 5.5, cy - 1.8, cx - 2.6, cy - 1.8),
+        Stroke::Line(cx - 2.6, cy - 1.8, cx + 0.6, cy - 4.4),
+        Stroke::Line(cx + 0.6, cy - 4.4, cx + 0.6, cy + 4.4),
+        Stroke::Line(cx + 0.6, cy + 4.4, cx - 2.6, cy + 1.8),
+        Stroke::Line(cx - 2.6, cy + 1.8, cx - 5.5, cy + 1.8),
+        Stroke::Line(cx - 5.5, cy + 1.8, cx - 5.5, cy - 1.8),
+        // 右侧两道声波弧
+        Stroke::Arc(cx + 0.6, cy, 2.8, -0.75, 0.75),
+        Stroke::Arc(cx + 0.6, cy, 5.2, -0.82, 0.82),
+    ];
+    frame.stroke(&strokes, RING_STROKE, color, clip);
+}
+
+/// 绘制实心/闭合线条风格播放三角，约 6×8，用于「打字音效」试听按钮。
+pub fn play_triangle(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let strokes = [
+        Stroke::Line(cx - 2.2, cy - 3.6, cx + 3.2, cy),
+        Stroke::Line(cx + 3.2, cy, cx - 2.2, cy + 3.6),
+        Stroke::Line(cx - 2.2, cy + 3.6, cx - 2.2, cy - 3.6),
+    ];
+    frame.stroke(&strokes, RING_STROKE, color, clip);
+}

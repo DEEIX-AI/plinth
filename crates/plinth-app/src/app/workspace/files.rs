@@ -48,6 +48,9 @@ pub enum Pick {
     /// 安装主题清单所在的本机主题包。
     #[cfg(not(target_arch = "wasm32"))]
     InstallTheme,
+    /// 导入 `.zip` 或目录形式的本地 Mechvibes 音效包。
+    #[cfg(not(target_arch = "wasm32"))]
+    ImportSoundPack,
     /// 把文档另存为，参数为要保存的文档。
     SaveAs(DocumentId),
     /// Export a document to the given target format and save path.
@@ -1325,7 +1328,11 @@ impl App {
         let continuation = match kind {
             Pick::SaveAs(_) => self.closing.continuation.take(),
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme | Pick::AddSyncFolder | Pick::Export(..) | Pick::Import(..) => None,
+            Pick::InstallTheme
+            | Pick::ImportSoundPack
+            | Pick::AddSyncFolder
+            | Pick::Export(..)
+            | Pick::Import(..) => None,
             Pick::Open
             | Pick::OpenFolder
             | Pick::AddFolder
@@ -1351,6 +1358,8 @@ impl App {
             Pick::OpenFolder => self.open_path(&path),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::InstallTheme => self.install_theme_file(&path),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::ImportSoundPack => self.import_sound_pack_file(&path),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::AddSyncFolder => self.add_sync_folder(&path),
             Pick::AddFolder => self.add_folder(&path),

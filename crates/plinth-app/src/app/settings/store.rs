@@ -27,6 +27,13 @@ impl App {
                 zoom >= ZOOM_STEPS[ZOOM_STEPS.len() - 1],
             );
         }
+        if setting == Setting::TypingSoundVolume {
+            let vol = self
+                .config
+                .typing_sound_volume
+                .unwrap_or(Config::TYPING_SOUND_VOLUME_DEFAULT);
+            return (format!("{vol}%"), vol <= 10, vol >= 100);
+        }
         let (value, range) = match setting {
             Setting::MarkdownFontSize => (
                 self.config
@@ -85,6 +92,22 @@ impl App {
                 self.config.tab_width = Some(next);
                 self.editor.tab_width = next;
                 self.ensure_caret_visible();
+            }
+            Setting::TypingSoundVolume => {
+                let current = self
+                    .config
+                    .typing_sound_volume
+                    .unwrap_or(Config::TYPING_SOUND_VOLUME_DEFAULT);
+                let next = if up {
+                    current.saturating_add(10).min(100)
+                } else {
+                    current.saturating_sub(10).max(10)
+                };
+                self.config.typing_sound_volume = Some(next);
+                self.sync_typing_sound_config();
+                if self.config.typing_sound == Some(true) {
+                    self.preview_typing_sound();
+                }
             }
             _ => return,
         }

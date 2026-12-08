@@ -37,14 +37,14 @@ struct Entry {
 }
 
 /// 打开的 zip 压缩包。
-pub(crate) struct Archive<'a> {
+pub struct Archive<'a> {
     bytes: &'a [u8],
     entries: Vec<Entry>,
 }
 
 /// 读 zip 时的错误。
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Error {
+pub enum Error {
     /// 不是 zip 压缩包，或者结构损坏。
     Invalid,
     /// zip64、加密的包，或者不支持的压缩方法。
@@ -58,7 +58,7 @@ impl<'a> Archive<'a> {
     ///
     /// 找不到中央目录或结构损坏时返回 [`Error::Invalid`]；zip64 或加密的包返回
     /// [`Error::Unsupported`]。
-    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+    pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
         let end = find_end(bytes).ok_or(Error::Invalid)?;
         let count = usize::from(u16_at(bytes, end + 10).ok_or(Error::Invalid)?);
         let start = u32_at(bytes, end + 16).ok_or(Error::Invalid)?;
@@ -119,21 +119,17 @@ impl<'a> Archive<'a> {
     }
 
     /// 包中条目总数。
-    pub(crate) fn entry_count(&self) -> usize {
+    pub fn entry_count(&self) -> usize {
         self.entries.len()
     }
 
     /// 返回第 `index` 个条目的路径。
-    pub(crate) fn entry_name(&self, index: usize) -> Option<&str> {
+    pub fn entry_name(&self, index: usize) -> Option<&str> {
         self.entries.get(index).map(|e| e.name.as_str())
     }
 
     /// 按中央目录序号 `index` 解压条目，并限制解压上限不超过 `max_bytes`。
-    pub(crate) fn read_at_limit(
-        &self,
-        index: usize,
-        max_bytes: usize,
-    ) -> Option<Result<Vec<u8>, Error>> {
+    pub fn read_at_limit(&self, index: usize, max_bytes: usize) -> Option<Result<Vec<u8>, Error>> {
         let entry = self.entries.get(index)?;
         Some(self.extract(entry, max_bytes.min(MAX_ENTRY)))
     }

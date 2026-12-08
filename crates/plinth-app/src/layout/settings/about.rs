@@ -25,6 +25,7 @@ pub fn about_value(setting: Setting) -> Option<String> {
         Setting::Website => env!("CARGO_PKG_HOMEPAGE"),
         Setting::Repository => env!("CARGO_PKG_REPOSITORY"),
         Setting::License => env!("CARGO_PKG_LICENSE"),
+        Setting::TypingSoundWeb => return Some("mechvibes.com".to_owned()),
         _ => return None,
     };
     let text = text.trim_start_matches("https://");
@@ -39,6 +40,7 @@ pub fn about_link(setting: Setting) -> Option<String> {
         Setting::Repository => repository.to_owned(),
         Setting::License => format!("{repository}/blob/HEAD/LICENSE"),
         Setting::AgentInstallGuide => format!("{repository}/blob/HEAD/docs/AGENT_INSTALL.md"),
+        Setting::TypingSoundWeb => crate::audio::marketplace::MECHVIBES_HUB_URL.to_owned(),
         _ => return None,
     })
 }

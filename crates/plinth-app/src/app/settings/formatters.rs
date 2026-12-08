@@ -224,6 +224,18 @@ impl App {
                 self.reload_extensions();
                 return;
             }
+            Setting::TypingSoundImport => {
+                self.settings.selected = setting;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.pick(Pick::ImportSoundPack);
+                return;
+            }
+            Setting::TypingSoundDirectory => {
+                self.settings.selected = setting;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.open_sounds_dir();
+                return;
+            }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => {

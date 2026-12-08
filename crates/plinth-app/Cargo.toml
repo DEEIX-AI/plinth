@@ -37,6 +37,7 @@ web-time.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard.workspace = true
 notify.workspace = true
+kira = { version = "0.12", default-features = false, features = ["cpal", "symphonia", "ogg", "vorbis", "wav", "pcm", "mp3", "flac"] }
 
 # 全局分配器（large_alloc.rs，仅 macOS）的 mmap、munmap，测量（bench.rs）的 getrusage。
 [target.'cfg(unix)'.dependencies]

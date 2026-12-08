@@ -892,7 +892,12 @@ impl App {
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
-                    | SettingsPart::ExtensionToggle(_),
+                    | SettingsPart::ExtensionToggle(_)
+                    | SettingsPart::SoundCategory(_)
+                    | SettingsPart::SoundVolumeLevel(_)
+                    | SettingsPart::SoundPreview(_)
+                    | SettingsPart::SoundPrimary(_)
+                    | SettingsPart::SoundRemove(_),
                 ) => CursorIcon::Pointer,
                 _ => CursorIcon::Default,
             };

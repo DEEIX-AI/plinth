@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod app;
+mod audio;
 mod bench;
 mod cli;
 mod crash;

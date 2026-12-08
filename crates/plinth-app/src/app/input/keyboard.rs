@@ -70,6 +70,7 @@ impl App {
         base: &str,
         raw_terminal: Option<&KeyEvent>,
     ) {
+        self.play_typing_sound(event);
         self.track_tap_key(event.state, &event.logical_key, event.repeat);
         if event.state != ElementState::Pressed {
             return;
@@ -1046,6 +1047,40 @@ impl App {
     /// 组字中的文本（`Preedit`）暂存起来用于显示；提交的文本（`Commit`）插入焦点所在的
     /// 编辑区或输入框。文档里只有 `Commit` 进入编辑命令和撤销历史；组字不是文件内容。
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
+        #[cfg(not(target_os = "macos"))]
+        if self.config.typing_sound == Some(true) && !self.settings.recording {
+            let prev = if self.focus.is_field() {
+                self.ime.field_preedit.as_str()
+            } else {
+                self.ime.preedit.as_str()
+            };
+            match &ime {
+                Ime::Preedit(text, _) if text.as_str() != prev => {
+                    let physical = if text.len() < prev.len() {
+                        PhysicalKey::Code(winit::keyboard::KeyCode::Backspace)
+                    } else {
+                        crate::audio::keycode_from_char(text.chars().last().unwrap_or('a'))
+                    };
+                    crate::audio::play_key(
+                        self.typing_sound_options(),
+                        ElementState::Pressed,
+                        physical,
+                        &Key::Character("a".into()),
+                        false,
+                    );
+                }
+                Ime::Commit(text) if !prev.is_empty() && !text.is_empty() => {
+                    crate::audio::play_key(
+                        self.typing_sound_options(),
+                        ElementState::Pressed,
+                        PhysicalKey::Code(winit::keyboard::KeyCode::Space),
+                        &Key::Named(NamedKey::Space),
+                        false,
+                    );
+                }
+                _ => {}
+            }
+        }
         match ime {
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, range) => {
@@ -1143,6 +1178,57 @@ impl App {
                 LogicalSize::new(f64::from(area.w) * zoom, f64::from(area.h) * zoom),
             );
         }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn typing_sound_options(&self) -> crate::audio::TypingSoundOptions<'_> {
+        crate::audio::TypingSoundOptions {
+            volume: self
+                .config
+                .typing_sound_volume
+                .unwrap_or(plinth_config::Config::TYPING_SOUND_VOLUME_DEFAULT),
+            pack_dir: self.config.typing_sound_pack.as_deref(),
+        }
+    }
+
+    pub(in crate::app) fn sync_typing_sound_config(&self) {
+        crate::audio::sync_config(crate::audio::TypingSoundRuntimeConfig {
+            enabled: self.config.typing_sound == Some(true),
+            recording: self.settings.recording,
+            volume: self
+                .config
+                .typing_sound_volume
+                .unwrap_or(plinth_config::Config::TYPING_SOUND_VOLUME_DEFAULT),
+            pack_dir: self.config.typing_sound_pack.clone(),
+        });
+    }
+
+    pub(in crate::app) fn play_typing_sound(&self, event: &KeyPress) {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = event;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.config.typing_sound != Some(true) || self.settings.recording {
+                return;
+            }
+            crate::audio::play_key(
+                self.typing_sound_options(),
+                event.state,
+                event.physical_key,
+                &event.logical_key,
+                event.repeat,
+            );
+        }
+    }
+
+    pub(in crate::app) fn preview_typing_sound(&self) {
+        let vol = self
+            .config
+            .typing_sound_volume
+            .unwrap_or(plinth_config::Config::TYPING_SOUND_VOLUME_DEFAULT);
+        crate::audio::play_cadence_preview(self.config.typing_sound_pack.as_deref(), vol);
     }
 }
 

@@ -89,6 +89,11 @@ impl Setting {
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
+            Setting::TypingSound => t!("settings-typing-sound"),
+            Setting::TypingSoundVolume => t!("settings-typing-sound-volume"),
+            Setting::TypingSoundImport => t!("settings-typing-sound-import"),
+            Setting::TypingSoundDirectory => t!("settings-typing-sound-directory"),
+            Setting::TypingSoundWeb => t!("settings-typing-sound-web"),
             Setting::CheckUpdates => t!("settings-check-updates"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
@@ -168,6 +173,10 @@ impl Setting {
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
+            Setting::TypingSound => Some(t!("settings-typing-sound-desc")),
+            Setting::TypingSoundImport => Some(t!("settings-typing-sound-import-desc")),
+            Setting::TypingSoundDirectory => Some(t!("settings-typing-sound-directory-desc")),
+            Setting::TypingSoundWeb => Some(t!("settings-typing-sound-web-desc")),
             Setting::ExperimentalAgent => Some(t!("settings-experimental-agent-desc")),
             Setting::ExperimentalExtensions => Some(t!("settings-experimental-extensions-desc")),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
@@ -211,9 +220,11 @@ impl Setting {
     pub fn control(self) -> SettingControl {
         match self {
             Setting::EditorFont | Setting::TerminalFont => SettingControl::Font,
-            Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
-                SettingControl::Stepper
-            }
+            Setting::EditorSize
+            | Setting::TerminalSize
+            | Setting::TabWidth
+            | Setting::UiZoom
+            | Setting::TypingSoundVolume => SettingControl::Stepper,
             Setting::MarkdownFontSize => SettingControl::Number,
             Setting::WorkspaceImageFolder | Setting::ImageFolder | Setting::ImageName => {
                 SettingControl::Text
@@ -249,6 +260,7 @@ impl Setting {
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownFocus
             | Setting::MarkdownTypewriter
+            | Setting::TypingSound
             | Setting::CheckUpdates
             | Setting::SystemProxy
             | Setting::TerminalModule
@@ -284,7 +296,8 @@ impl Setting {
             | Setting::Website
             | Setting::Repository
             | Setting::License
-            | Setting::AgentInstallGuide => SettingControl::Link,
+            | Setting::AgentInstallGuide
+            | Setting::TypingSoundWeb => SettingControl::Link,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory
             | Setting::InstallTheme
@@ -302,7 +315,9 @@ impl Setting {
             | Setting::AgentCliExamples
             | Setting::AgentHookCommand
             | Setting::ExtensionsDirectory
-            | Setting::ExtensionsReload => SettingControl::Button,
+            | Setting::ExtensionsReload
+            | Setting::TypingSoundImport
+            | Setting::TypingSoundDirectory => SettingControl::Button,
         }
     }
 }

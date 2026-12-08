@@ -130,6 +130,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             crate::macos::capture_inserted_text(&window);
             crate::macos::capture_left_click_count(&window);
+            crate::macos::capture_typing_sound_keys(&window);
         }
 
         // 窗口初始即为最大化时无法测量还原后的大小，先使用记录的大小。
@@ -380,6 +381,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
 
                 if focused {
+                    self.sync_typing_sound_config();
                     self.check_disk();
                     self.reset_blink();
                     self.terminal_window_focused();
@@ -503,6 +505,8 @@ impl App {
             UserEvent::ThemeFilesChanged => self.reload_themes(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ExtensionFilesChanged => self.reload_extensions(),
+            UserEvent::SoundPackDownloaded { id, result } => self.finish_sound_download(id, result),
+            UserEvent::SoundPreviewReady { id, result } => self.finish_sound_preview(id, result),
             #[cfg(target_os = "macos")]
             UserEvent::CloudRows => self.finished(UserEvent::CloudRows),
             done @ (UserEvent::Reread
@@ -644,11 +648,26 @@ impl App {
             self.settings.copied = None;
             self.request_redraw();
         }
+        if self
+            .settings
+            .sound
+            .playing_preview
+            .as_ref()
+            .is_some_and(|(_, until)| now >= *until)
+        {
+            self.settings.sound.playing_preview = None;
+            self.request_redraw();
+        }
 
         let mut wake = [
             self.status.until,
             self.notice.until,
             self.settings.copied.map(|(_, until)| until),
+            self.settings
+                .sound
+                .playing_preview
+                .as_ref()
+                .map(|(_, until)| *until),
             self.hint_tick(now),
             self.touch_tick(now),
         ]

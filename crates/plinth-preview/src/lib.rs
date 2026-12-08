@@ -24,6 +24,6 @@ mod raster;
 pub mod svg;
 pub mod table;
 pub mod xml;
-mod zip;
+pub mod zip;
 
 pub(crate) use plinth_markdown::options as markdown_options;

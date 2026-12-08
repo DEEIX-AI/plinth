@@ -57,7 +57,9 @@ impl App {
                 (String::new(), dir)
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme | Pick::AddSyncFolder | Pick::Import(_) => (String::new(), None),
+            Pick::InstallTheme | Pick::ImportSoundPack | Pick::AddSyncFolder | Pick::Import(_) => {
+                (String::new(), None)
+            }
             Pick::Open | Pick::OpenFolder | Pick::AddFolder => (String::new(), None),
         };
 
@@ -82,6 +84,12 @@ impl App {
                     directories: true,
                     dir: None,
                     extensions: Some(&["toml"]),
+                },
+                Pick::ImportSoundPack => Panel::Open {
+                    files: true,
+                    directories: true,
+                    dir: None,
+                    extensions: Some(&["zip"]),
                 },
                 Pick::OpenFolder | Pick::AddFolder | Pick::AddSyncFolder => Panel::Open {
                     files: false,
@@ -172,6 +180,13 @@ impl App {
                     },
                     t!("settings-install-theme"),
                 ),
+                Pick::ImportSoundPack => (
+                    Choose::Open {
+                        directory: false,
+                        dir: None,
+                    },
+                    t!("settings-typing-sound-import"),
+                ),
                 Pick::AttachFile(_) => {
                     let choose = Choose::Open {
                         directory: false,
@@ -237,6 +252,7 @@ impl App {
                 Pick::Open => t!("cmd-open-file"),
                 Pick::OpenFolder => t!("cmd-open-folder"),
                 Pick::InstallTheme => t!("settings-install-theme"),
+                Pick::ImportSoundPack => t!("settings-typing-sound-import"),
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::AddSyncFolder => t!("settings-sync-add-folder-btn"),
                 Pick::Import(..) => t!("menu-import-group"),
@@ -253,6 +269,9 @@ impl App {
             }
             if matches!(kind, Pick::InstallTheme) {
                 dialog = dialog.add_filter("TOML", &["toml"]);
+            }
+            if matches!(kind, Pick::ImportSoundPack) {
+                dialog = dialog.add_filter("ZIP", &["zip"]);
             }
             if let Pick::Export(format, _) = kind {
                 dialog = dialog.add_filter(
@@ -287,6 +306,7 @@ impl App {
                 let path = match &kind {
                     Pick::Open
                     | Pick::InstallTheme
+                    | Pick::ImportSoundPack
                     | Pick::InsertImage(_)
                     | Pick::ReplaceImage(..)
                     | Pick::AttachFile(_) => dialog.pick_file(),

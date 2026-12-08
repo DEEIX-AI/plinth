@@ -115,6 +115,8 @@ pub struct Hits {
     pub(crate) agent_parts: Vec<(Rect, crate::layout::SettingsPart)>,
     /// 当前帧「扩展 (Beta)」卡片页中绘制出的按钮与开关；悬停和点击用这里的。
     pub(crate) extensions_parts: Vec<(Rect, crate::layout::SettingsPart)>,
+    /// 当前帧「打字音效」市场页中绘制出的控件区域；悬停和点击用这里的。
+    pub(crate) sound_parts: Vec<(Rect, crate::layout::SettingsPart)>,
 }
 
 impl Hits {
@@ -196,6 +198,7 @@ impl Hits {
             keys_parts,
             agent_parts,
             extensions_parts,
+            sound_parts,
         } = self;
         start.clear();
         library.clear();
@@ -242,6 +245,7 @@ impl Hits {
         keys_parts.clear();
         agent_parts.clear();
         extensions_parts.clear();
+        sound_parts.clear();
     }
 }
 

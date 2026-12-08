@@ -13,6 +13,7 @@ mod controls;
 pub(crate) mod extensions;
 mod keys;
 mod meta;
+pub(crate) mod sound;
 pub(crate) mod sync;
 pub(crate) mod themes;
 
@@ -29,6 +30,8 @@ pub enum SettingsPage {
     General,
     Appearance,
     Editor,
+    /// 「打字音效」分类页：内嵌精简开关、音量、本地导入及 Mechvibes 在线市场。
+    Sound,
     Workspace,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
@@ -52,10 +55,11 @@ pub struct Modules {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 9] = [
+    pub const ALL: [SettingsPage; 10] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
+        SettingsPage::Sound,
         SettingsPage::Workspace,
         SettingsPage::ImportExport,
         SettingsPage::Keys,
@@ -79,6 +83,7 @@ impl SettingsPage {
         match self {
             SettingsPage::Appearance => t!("settings-page-appearance"),
             SettingsPage::Editor => t!("settings-page-editor"),
+            SettingsPage::Sound => t!("settings-page-sound"),
             SettingsPage::Agent => t!("settings-page-agent"),
             SettingsPage::Extensions => t!("settings-page-extensions"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
@@ -199,6 +204,16 @@ impl SettingsPage {
                 ),
                 group(t!("settings-section-diff"), vec![Setting::DiffInline]),
             ],
+            SettingsPage::Sound => vec![group(
+                t!("settings-section-typing-sound"),
+                vec![
+                    Setting::TypingSound,
+                    Setting::TypingSoundVolume,
+                    Setting::TypingSoundImport,
+                    Setting::TypingSoundDirectory,
+                    Setting::TypingSoundWeb,
+                ],
+            )],
             SettingsPage::Workspace => {
                 let mut sections = vec![
                     group(
@@ -542,6 +557,16 @@ pub enum Setting {
     MarkdownFocus,
     /// 编辑 Markdown 时光标所在的行停在中间（`markdown.typewriterMode`）。
     MarkdownTypewriter,
+    /// 打字时播放机械键盘 / 打字机音效（`editor.typingSound`）。
+    TypingSound,
+    /// 打字音效音量（`editor.typingSoundVolume`）。
+    TypingSoundVolume,
+    /// 从本地 `.zip` 或文件夹导入自定义 Mechvibes 音效包。
+    TypingSoundImport,
+    /// 打开存放本地与已下载音效包的目录。
+    TypingSoundDirectory,
+    /// 在浏览器中打开 Mechvibes 社区主页浏览更多音效包。
+    TypingSoundWeb,
     /// 定时检查更新。
     CheckUpdates,
     /// 联网的命令跟随系统的代理设置（`network.systemProxy`）。
@@ -786,6 +811,16 @@ pub enum SettingsPart {
     SyncFolderRemove(usize),
     /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
     ExtensionToggle(usize),
+    /// 「打字音效」页：按轴体分类筛选（`0..SoundCategory::ALL.len()`）。
+    SoundCategory(usize),
+    /// 「打字音效」页：点击分段音量滑条直接将音量设为 `10..=100` 档位之一。
+    SoundVolumeLevel(u8),
+    /// 「打字音效」页：试听第 `usize` 张音效包卡片。
+    SoundPreview(usize),
+    /// 「打字音效」页：启用、安装下载或取消选择第 `usize` 张音效包卡片。
+    SoundPrimary(usize),
+    /// 「打字音效」页：移除第 `usize` 张卡片对应的本地音效包。
+    SoundRemove(usize),
 }
 
 /// 计算设置浮层布局所需的界面状态。
