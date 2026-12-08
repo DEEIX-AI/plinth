@@ -25,6 +25,8 @@ pub enum TabSurface<'a> {
     MarkdownPreview,
     /// JSON 结构图只读预览。
     JsonPreview,
+    /// Standalone Mermaid diagram preview.
+    MermaidPreview,
     /// 并排或单栏差异视图。
     Diff,
     /// 正在后台读取中的占位标签。
@@ -65,11 +67,12 @@ impl Document {
         {
             return TabSurface::MarkdownPreview;
         }
-        if self.preview_kind() == Some(PreviewKind::Json)
-            && self.preview_mode() == PreviewMode::Preview
-            && !self.pending
-        {
-            return TabSurface::JsonPreview;
+        if self.diagram_preview && !self.pending {
+            match self.preview_kind() {
+                Some(PreviewKind::Json) => return TabSurface::JsonPreview,
+                Some(PreviewKind::Mermaid) => return TabSurface::MermaidPreview,
+                _ => {}
+            }
         }
         if self.diff.is_some() {
             return TabSurface::Diff;
@@ -99,7 +102,7 @@ impl Document {
             && self.picture.is_none()
             && (self.table.is_none() || self.split)
             && !self.rendered
-            && !self.json_preview
+            && !self.diagram_preview
             && self.diff.is_none()
             && self.reading.is_none()
     }
@@ -134,7 +137,7 @@ impl Document {
     pub(super) fn previewing(&self) -> bool {
         self.picture.is_some()
             || self.rendered
-            || self.json_preview
+            || self.diagram_preview
             || (self.table.is_some() && !self.split)
     }
 
@@ -174,7 +177,7 @@ impl Document {
         if self.previewing() {
             self.picture = None;
             self.rendered = false;
-            self.json_preview = false;
+            self.diagram_preview = false;
             self.readonly = self.readonly_before_preview;
         }
         // 表格在只看预览和分栏时都有，换显示方式时一律重新读。
@@ -192,7 +195,7 @@ impl Document {
                 PreviewKind::Svg => self.picture = Some(PictureState::Loading),
                 PreviewKind::Markdown => self.rendered = true,
                 PreviewKind::Table => self.table = Some(TableView::loading(self.revision)),
-                PreviewKind::Json => self.json_preview = true,
+                PreviewKind::Json | PreviewKind::Mermaid => self.diagram_preview = true,
             }
         }
         true

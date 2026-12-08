@@ -8,6 +8,7 @@ pub(super) mod alert;
 pub(crate) mod appearance;
 pub(super) mod backup;
 pub(super) mod closing;
+pub(super) mod corners;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
 mod install;

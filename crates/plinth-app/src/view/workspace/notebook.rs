@@ -109,19 +109,16 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
     let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
 
-    let dy = (1.0 - opacity) * 4.0;
-    let shifted = |r: Rect| Rect::new(r.x, r.y + dy, r.w, r.h);
-
+    frame.rect_clipped(footer, p.sidebar_bg, 0.0, clip);
     frame.with_opacity(opacity, |frame| {
-        frame.rect_clipped(shifted(footer), p.sidebar_bg, 0.0, clip);
         frame.rect_clipped(
-            Rect::new(footer.x, footer.y + dy, footer.w, 1.0),
+            Rect::new(footer.x, footer.y, footer.w, 1.0),
             p.separator,
             0.0,
             clip,
         );
 
-        let title = shifted(nav.folder_menu);
+        let title = nav.folder_menu;
         if title.w > 0.0 {
             draw_button(
                 frame,
@@ -150,7 +147,7 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             }
         }
 
-        let mode = shifted(nav.view_mode);
+        let mode = nav.view_mode;
         if mode.w > 0.0 {
             let hovered = hot(SidebarTarget::ViewModeToggle);
             draw_button(frame, p, mode, clip, hovered, false);

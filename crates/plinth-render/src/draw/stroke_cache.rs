@@ -70,8 +70,9 @@ impl StrokeCache {
         scale: f32,
     ) -> Option<(IRect, &[u8])> {
         let area = stroke_area(shapes, width, scale)?;
-        let (w, h) = (area.width(), (area.y1 - area.y0) as usize);
-        if w * h > STROKE_CACHE_MAX_PIXELS {
+        let w = area.width();
+        let h = (i64::from(area.y1) - i64::from(area.y0)).max(0) as usize;
+        if w == 0 || h == 0 || w.saturating_mul(h) > STROKE_CACHE_MAX_PIXELS {
             return None;
         }
 

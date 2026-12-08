@@ -39,6 +39,7 @@ pub(crate) struct Loads {
     pub(in crate::app) results: (mpsc::Sender<LoadBack>, mpsc::Receiver<LoadBack>),
     /// 各标签读好之后要执行的动作。
     pub(in crate::app) then: Vec<(DocumentId, Then)>,
+    pub(in crate::app) text_scrolls: HashMap<DocumentId, (f64, f32)>,
     /// 当前标签开始读取的时刻：到 [`HOLD`] 之前不绘制新的一帧。
     pub(in crate::app) since: Option<(DocumentId, Instant)>,
     /// 是否因正在读取而跳过了一帧：读取完成或到达 [`HOLD`] 时重绘。
@@ -81,6 +82,7 @@ impl Default for Loads {
             tickets: Tickets::default(),
             results: mpsc::channel(),
             then: Vec::new(),
+            text_scrolls: HashMap::new(),
             since: None,
             held: false,
             progress: HashMap::new(),
@@ -90,6 +92,18 @@ impl Default for Loads {
 }
 
 impl App {
+    /// Restore the session position after load and layout have finished.
+    pub(crate) fn restore_text_scroll(&mut self) {
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        if let Some((line, x)) = self.disk.loads.text_scrolls.remove(&doc.id) {
+            crate::app::scroll::set_scroll_line(doc, line);
+            doc.scroll_x = x;
+            self.clamp_scroll();
+        }
+    }
+
     /// 当前标签尚未读取、也没有正在进行的读取时，交给后台读取。
     pub(in crate::app) fn load_active_in_background(&mut self) {
         if let Some(index) = self.editor.active {
@@ -197,7 +211,11 @@ impl App {
         else {
             return;
         };
-        for (_, then) in extract(&mut self.disk.loads.then, |(i, _)| *i == id) {
+        let callbacks = extract(&mut self.disk.loads.then, |(i, _)| *i == id);
+        if !callbacks.is_empty() {
+            self.disk.loads.text_scrolls.remove(&id);
+        }
+        for (_, then) in callbacks {
             then(self);
         }
     }

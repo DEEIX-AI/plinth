@@ -367,7 +367,7 @@ impl App {
 
     /// 处理查找内容的变化：重新搜索，并选中光标处或其后的第一个结果。
     pub(in crate::app) fn search_changed(&mut self) {
-        if let Some((_, selection)) = self.update_diff_find() {
+        if let Some((_, selection)) = self.update_diff_find(plinth_editor::SearchPass::Input) {
             self.jump_to_match(selection.from(), false);
             self.request_redraw();
             return;
@@ -380,7 +380,9 @@ impl App {
             if self.markdown_find_doc().is_some()
                 && let Some(doc) = &self.preview.markdown.find_doc
             {
-                self.bars.search.update(doc);
+                self.bars
+                    .search
+                    .update_for(doc, plinth_editor::SearchPass::Input);
             }
             let from = self.preview.markdown.selection.map_or(0, |(a, b)| a.min(b));
             self.jump_to_match(from, false);
@@ -390,7 +392,9 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        self.bars.search.update(doc);
+        self.bars
+            .search
+            .update_for(doc, plinth_editor::SearchPass::Input);
         self.jump_to_match(doc.selection.from(), false);
         self.request_redraw();
     }
@@ -490,7 +494,7 @@ impl App {
         if !self.bars.search.has_query() {
             return;
         }
-        if let Some((_, selection)) = self.update_diff_find() {
+        if let Some((_, selection)) = self.update_diff_find(plinth_editor::SearchPass::Normal) {
             let pos = if backwards {
                 selection.from()
             } else {

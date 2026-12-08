@@ -1,24 +1,28 @@
 # Build checks: rustfmt, and clippy (warnings fail), the tests, and the documentation build
-# (warnings fail) on macOS, Linux, and Windows, for pull requests into `main` or `release/*` and
-# for every push to those branches. Pull requests that change only documentation or repository
-# templates skip the builds.
+# (warnings fail). Pull requests into `dev` default to a fast Linux path (format, Linux/Windows
+# clippy, docs, and Linux tests on affected crates) and skip heavy builds while Draft. Pull
+# requests that change platform-specific paths, build manifests, or carry the `ci: full` label
+# run the full macOS, Linux, and Windows test matrix.
 #
-# Clippy with the documentation build, and the tests, run as separate jobs on Linux and Windows,
-# while macOS runs Clippy and the tests in one job so each CI run needs only a single macOS runner.
+# Pushes to `dev`, `main`, and `release/*` always run the full three-platform workspace suite and
+# save dependency caches (`release.yml` waits on the push CI status for the approved `main` merge
+# commit). Pull requests into `main` are skipped because `dev` pushes already verified that code.
 #
-# Caches: a pull request can read caches saved by its own branch or by `main`, but not by other pull
-# requests. Pushes to `main` save the dependency cache and pull requests only restore it, so they
-# recompile little more than the workspace crates. Each job keeps its own cache: Clippy and the
-# documentation build need only the metadata of the dependencies, the tests need them compiled.
+# Caches: a pull request can read caches saved by its own branch or by `dev`/`main`, but not by
+# other pull requests. Pushes to `dev` and `main` save the dependency cache and pull requests only
+# restore it, so they recompile little more than the workspace crates.
 #
 # "CI" collects the results. It is the check to require in the branch rules, because skipped jobs
-# do not report the names that a rule expects.
+# do not report the names that a rule expects. Label changes other than `ci: full` use a separate
+# concurrency group and job name (`CI (label change)`) so they do not cancel running checks or
+# overwrite the real "CI" status.
 
 name: CI
 
 on:
   pull_request:
-    branches: [dev, main, "release/*"]
+    branches: [dev, "release/*"]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   push:
     branches: [dev, main, "release/*"]
   workflow_dispatch:
@@ -26,9 +30,12 @@ on:
 permissions:
   contents: read
 
-# A new commit on the same pull request or branch cancels the checks still running.
+# A new commit on the same pull request or branch cancels the checks still running. Unrelated label
+# events take an isolated concurrency group so they never cancel active CI runs.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: >-
+    ci-${{ github.ref }}${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled')
+    && github.event.label.name != 'ci: full' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
@@ -40,14 +47,21 @@ env:
 jobs:
   changes:
     name: Changes
+    if: >-
+      (github.event.action != 'labeled' && github.event.action != 'unlabeled')
+      || github.event.label.name == 'ci: full'
     runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      platform: ${{ steps.diff.outputs.platform }}
+      test_args: ${{ steps.diff.outputs.test_args }}
+      test_matrix: ${{ steps.diff.outputs.test_matrix }}
     steps:
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          filter: blob:none
 
       # Markdown fixtures and embedded text are build inputs. Pushes and manual runs always build.
       - name: Changed files
@@ -55,11 +69,29 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+          HAS_FULL_LABEL: >-
+            ${{ contains(github.event.pull_request.labels.*.name, 'ci: full') }}
         run: |
+          FULL_MATRIX='[{"name":"macOS","os":"macos-15"},{"name":"Linux","os":"ubuntu-24.04"},{"name":"Windows","os":"windows-2022"}]'
+          FAST_MATRIX='[{"name":"Linux","os":"ubuntu-24.04"}]'
+
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "platform=true" >> "$GITHUB_OUTPUT"
+            echo "test_args=--workspace" >> "$GITHUB_OUTPUT"
+            echo "test_matrix=${FULL_MATRIX}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          if [[ "${IS_DRAFT}" == "true" ]]; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+            echo "platform=false" >> "$GITHUB_OUTPUT"
+            echo "test_args=--workspace" >> "$GITHUB_OUTPUT"
+            echo "test_matrix=${FAST_MATRIX}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           code="$(git diff --name-only "${BASE}...${HEAD}" -- . \
             ':!*.md' ':!LICENSE' ':!NOTICE' ':!.github/ISSUE_TEMPLATE/' \
             ':!.github/workflows/commits.yml')"
@@ -68,23 +100,34 @@ jobs:
               crates/ testdata/ docs/public/example/ docs/public/example-zh/ \
               CHANGELOG.md CHANGELOG.zh-CN.md skills/plinth/SKILL.md)"
           fi
-          echo "code=$([[ -n "${code}" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          has_code=$([[ -n "${code}" ]] && echo true || echo false)
+          echo "code=${has_code}" >> "$GITHUB_OUTPUT"
 
-  # Formatting is the same on every platform, so it is checked once, on Linux.
-  format:
-    name: Format
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
+          platform_files="$(git diff --name-only "${BASE}...${HEAD}" -- \
+            crates/plinth-app/src/macos/ \
+            crates/plinth-app/src/windows/ \
+            crates/plinth-pty/ \
+            crates/plinth/ \
+            release/ \
+            Cargo.toml \
+            Cargo.lock \
+            rust-toolchain.toml \
+            .cargo/ \
+            .github/workflows/ci.yml)"
+          if [[ "${HAS_FULL_LABEL}" == "true" || -n "${platform_files}" ]]; then
+            echo "platform=true" >> "$GITHUB_OUTPUT"
+            echo "test_matrix=${FULL_MATRIX}" >> "$GITHUB_OUTPUT"
+          else
+            echo "platform=false" >> "$GITHUB_OUTPUT"
+            echo "test_matrix=${FAST_MATRIX}" >> "$GITHUB_OUTPUT"
+          fi
 
-      # Installs the version and components named in rust-toolchain.toml.
-      - name: Install Rust
-        run: rustup toolchain install
-
-      - name: rustfmt
-        run: cargo fmt --all --check
+          if [[ "${has_code}" == "true" ]]; then
+            test_args="$(python3 scripts/affected-crates.py --base "${BASE}" --head "${HEAD}")"
+          else
+            test_args="--workspace"
+          fi
+          echo "test_args=${test_args}" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint (${{ matrix.name }})
@@ -108,12 +151,22 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      - name: Release metadata
+        if: runner.os == 'Linux'
+        run: node release/common/check-release.mjs
+
       # Installs the version and components named in rust-toolchain.toml.
       - name: Install Rust
         run: rustup toolchain install
 
+      # Formatting is the same on every platform, so it is checked once, on Linux.
+      - name: rustfmt
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
       - uses: Swatinem/rust-cache@v2
         with:
+          key: lint-v2
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
 
@@ -126,6 +179,12 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+      - name: Check WASM target
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo check -p plinth-web --target wasm32-unknown-unknown --locked
+
   test:
     name: test (${{ matrix.name }})
     needs: changes
@@ -135,13 +194,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: macOS
-            os: macos-15
-          - name: Linux
-            os: ubuntu-24.04
-          - name: Windows
-            os: windows-2022
+        include: ${{ fromJSON(needs.changes.outputs.test_matrix) }}
     steps:
       # On Windows, Git converts line endings to CRLF by default, which changes the language
       # bundles, shell scripts, and test samples; the tests compare LF.
@@ -191,7 +244,7 @@ jobs:
         run: |
           if [[ "${RESTORED}" == true ]] \
             && sudo cp ~/linux-packages/*.deb /var/cache/apt/archives/ \
-            && sudo apt-get install -y --no-install-recommends --no-download ${PACKAGES}; then
+            && sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -o Dpkg::Options::="--force-unsafe-io" --no-install-recommends --no-download ${PACKAGES}; then
             exit 0
           fi
           sudo apt-get clean
@@ -200,7 +253,7 @@ jobs:
           rm -rf ~/linux-packages
           mkdir -p ~/linux-packages
           cp /var/cache/apt/archives/*.deb ~/linux-packages/
-          sudo apt-get install -y --no-install-recommends ${PACKAGES}
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -o Dpkg::Options::="--force-unsafe-io" --no-install-recommends ${PACKAGES}
 
       - name: Configure Linux linker
         if: runner.os == 'Linux'
@@ -214,10 +267,34 @@ jobs:
         uses: taiki-e/install-action@nextest
 
       - name: Test
-        run: cargo nextest run --workspace --locked --no-fail-fast
+        if: runner.os != 'Windows'
+        env:
+          TEST_ARGS: ${{ needs.changes.outputs.test_args }}
+        run: cargo nextest run ${TEST_ARGS} --locked --no-fail-fast
+
+      - name: Test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TEST_ARGS: ${{ needs.changes.outputs.test_args }}
+        run: |
+          $argsList = $env:TEST_ARGS.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+          cargo nextest run @argsList --locked --no-fail-fast
 
       - name: Doc tests
-        run: cargo test --workspace --locked --doc
+        if: runner.os != 'Windows'
+        env:
+          TEST_ARGS: ${{ needs.changes.outputs.test_args }}
+        run: cargo test ${TEST_ARGS} --locked --doc
+
+      - name: Doc tests
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TEST_ARGS: ${{ needs.changes.outputs.test_args }}
+        run: |
+          $argsList = $env:TEST_ARGS.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+          cargo test @argsList --locked --doc
 
       # The step above runs on the system's ConPTY; this one repeats the end-to-end tests on the
       # version the installers ship. The files are removed so the build cache never holds them.
@@ -231,20 +308,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item target/debug/conpty.dll, target/debug/OpenConsole.exe
 
-  wasm-assets:
-    name: Release metadata and website WASM assets
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - run: node release/common/check-release.mjs
-      - run: python3 scripts/wasm-assets.py check
-
   result:
-    name: CI
-    if: always()
-    needs: [changes, format, lint, test, wasm-assets]
+    name: >-
+      ${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled')
+      && github.event.label.name != 'ci: full' && 'CI (label change)' || 'CI' }}
+    if: >-
+      always()
+      && ((github.event.action != 'labeled' && github.event.action != 'unlabeled')
+          || github.event.label.name == 'ci: full')
+    needs: [changes, lint, test]
     runs-on: ubuntu-24.04
     steps:
       - name: All checks passed

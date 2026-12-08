@@ -774,7 +774,6 @@ impl App {
 
         ws.reveal(path);
         let selected = ws.selected;
-        let depth = selected.map(|index| ws.rows()[index].depth);
 
         // 侧栏显示搜索、大纲或平铺列表时文件树不在屏幕上，只展开、选中，切回文件树后再滚动。
         if self.panels.sidebar.view != SidebarView::Files || self.sidebar_flat_list() {
@@ -784,25 +783,6 @@ impl App {
         if let Some(index) = selected {
             self.scroll_tree_to(index, true);
         }
-
-        // 被展开的行可能在很深的层级，横向也滚动到能看到它的位置。
-        if let Some(depth) = depth {
-            self.reveal_tree_column(depth);
-        }
-    }
-
-    /// 横向滚动到能看见第 `depth` 级缩进，右边至少留出 40 逻辑像素（经验值）显示名字。
-    fn reveal_tree_column(&mut self, depth: usize) {
-        let tree = self.layout.tree;
-        let indent = (depth + self.tree_depth_offset()) as f32 * TREE_INDENT;
-
-        if indent < self.panels.tree.scroll_x {
-            self.panels.tree.scroll_x = indent;
-        } else if indent + TREE_ROW > self.panels.tree.scroll_x + tree.w - 40.0 {
-            self.panels.tree.scroll_x = indent + TREE_ROW - tree.w + 40.0;
-        }
-
-        self.panels.tree.scroll_x = self.panels.tree.scroll_x.max(0.0);
     }
 
     /// 在文件树中插入一行用于输入名字，`folder` 为 `true` 时新建目录，否则新建文件。
@@ -1098,14 +1078,12 @@ impl App {
         }
     }
 
-    /// 返回横向最大滚动位置（逻辑像素）：最宽的一行超出文件树宽度的部分。
-    ///
-    /// 滑块按同一个宽度计算，因此滑块拖到头时正好滚到头。
+    /// 文件树禁止横向滚动，最大横向滚动量恒为 0。
     pub(in crate::app) fn tree_max_scroll_x(&self) -> f32 {
-        (self.panels.tree.content_w - self.layout.tree.w).max(0.0)
+        0.0
     }
 
-    /// 内容变化之后把横向滚动位置限制回有效范围；目录展开、收起和刷新后调用。
+    /// 把文件树的横向滚动位置固定在 0。
     pub(crate) fn clamp_tree_scroll_x(&mut self) {
         self.panels.tree.scroll_x = self
             .panels

@@ -20,6 +20,9 @@ const BUFFER: usize = 1 << 20;
 /// 替换已有文件之前的回调，参数依次为目标文件和写好的临时文件。
 pub type BeforeReplace<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
+/// A destination check that runs immediately before publishing an atomic save.
+pub type BeforePublish<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
+
 /// 保存文件的选项。
 #[derive(Clone, Copy, Default)]
 pub struct SaveOptions<'a> {
@@ -32,6 +35,8 @@ pub struct SaveOptions<'a> {
     pub prefer_in_place: bool,
     /// 替换已有文件之前调用，用于把目标文件的属性复制到临时文件；返回错误时放弃保存。
     pub before_replace: Option<BeforeReplace<'a>>,
+    /// Validate the destination just before publishing an atomic save, including a new file.
+    pub before_publish: Option<BeforePublish<'a>>,
 }
 
 /// 保存文件失败的原因。
@@ -86,7 +91,10 @@ pub(crate) fn save_local(
     options: &SaveOptions<'_>,
     write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
 ) -> Result<Metadata, SaveError> {
-    let dir = path.parent().unwrap_or(Path::new("."));
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let name = path
         .file_name()
         .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
@@ -145,6 +153,9 @@ pub(crate) fn save_local(
         // 其他程序不会在此期间修改它；改名不改变文件信息。
         drop(file);
         let written = Metadata::from(&std::fs::metadata(&tmp)?);
+        if let Some(before_publish) = options.before_publish {
+            before_publish(path)?;
+        }
         replace_file(&tmp, path)?;
         sync_dir(dir);
         Ok(written)

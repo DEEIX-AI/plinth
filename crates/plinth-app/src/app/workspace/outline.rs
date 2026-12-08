@@ -285,15 +285,21 @@ impl App {
     /// 时钟从起点的高度变到终点。
     pub(in crate::app) fn place_outline(&mut self) {
         let writing = self.writing_workspace();
+        let notebook = self.notebook_sidebar();
         let l = &mut self.layout;
         l.outline = Rect::default();
         if self.panels.sidebar.view == SidebarView::Outline {
             let tree = l.tree;
+            let bottom = if notebook {
+                (tree.bottom() - crate::app::workspace::notebook::FOOTER).max(l.sidebar_header.y)
+            } else {
+                tree.bottom()
+            };
             l.outline = Rect::new(
                 tree.x,
                 l.sidebar_header.y,
                 tree.w,
-                (tree.bottom() - l.sidebar_header.y).max(0.0),
+                (bottom - l.sidebar_header.y).max(0.0),
             );
             l.tree.h = 0.0;
             return;

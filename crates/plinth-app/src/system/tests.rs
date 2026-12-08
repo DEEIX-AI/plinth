@@ -61,8 +61,8 @@ fn sync_provider_detection_distinguishes_cloud_clients_from_local_folders() {
         assert!(SyncProvider::ICloud.is_system_managed());
     }
 
-    if let Some(home) = std::env::var_os("HOME") {
-        let joined = PathBuf::from(&home).join("Notes/wiki");
+    if let Some(home) = home_dir() {
+        let joined = home.join("Notes/wiki");
         assert_eq!(abbreviate_home(&joined), "~/Notes/wiki");
     }
 }

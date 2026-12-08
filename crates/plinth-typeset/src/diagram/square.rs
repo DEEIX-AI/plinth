@@ -2,7 +2,7 @@
 //!
 //! 坐标在布局的方向里计算（见 [`Plan`]），最后按图的方向换成屏幕坐标。
 
-use plinth_preview::markdown::mermaid::{Dir, Flow, Shape};
+use plinth_markdown::mermaid::{Dir, Flow, Shape};
 
 use super::Point;
 use super::rank::{Plan, Route};

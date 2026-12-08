@@ -389,6 +389,41 @@ impl Laid {
         self.blanks.limit_step(from, target, self.pad)
     }
 
+    /// Position of a character boundary within the IME string placed in this block.
+    pub fn preedit_point(&self, source: usize, offset: usize) -> Option<Point> {
+        let block = self.block_at_source(source)?;
+        let (_, laid) = self.blocks.get(block)?;
+        if !laid.has_preedit() {
+            return None;
+        }
+        let mut offset = offset;
+        let mut last = None;
+        for (i, item) in laid.items().iter().enumerate() {
+            let Item::Text {
+                x,
+                baseline,
+                size,
+                span: Some(span),
+                ..
+            } = item
+            else {
+                continue;
+            };
+            if !span.preedit {
+                continue;
+            }
+            let (y, h) = line_box(self.tops[block] + baseline, *size);
+            let x = x - self.shift(block, i).0;
+            let len = span.advances.len();
+            if offset < len {
+                return Some((x + span.x_at(offset), self.pad + y, h));
+            }
+            offset -= len;
+            last = Some((x + span.x_at(len), self.pad + y, h));
+        }
+        last
+    }
+
     /// 原文第 `source` 个字节按这一帧的光标归属显示的位置。
     pub fn caret_point(&self, source: usize) -> Option<Point> {
         self.caret_point_with_affinity(source, self.drawn_upstream == Some(source))

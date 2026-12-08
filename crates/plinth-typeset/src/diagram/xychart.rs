@@ -1,6 +1,6 @@
 //! XY 图表（`xychart-beta`）：支持竖向/横向柱状图、折线图、多序列分组与自动刻度。
 
-use plinth_preview::markdown::mermaid::{XyAxis, XyChart, XySeriesKind};
+use plinth_markdown::mermaid::{XyAxis, XyChart, XySeriesKind};
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};

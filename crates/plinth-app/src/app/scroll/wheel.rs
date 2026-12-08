@@ -170,7 +170,14 @@ impl App {
         let (dx, dy) = match delta {
             MouseScrollDelta::LineDelta(x, y) => {
                 let (step_x, step_y) = self.wheel_step();
-                (x * step_x, y * step_y)
+                let faster = cfg!(windows)
+                    && self.pointer.modifiers.alt_key()
+                    && !self
+                        .layout
+                        .terminal
+                        .contains(self.pointer.mouse.0, self.pointer.mouse.1);
+                let gain = if faster { 3.0 } else { 1.0 };
+                (x * step_x * gain, y * step_y * gain)
             }
             MouseScrollDelta::PixelDelta(p) => (p.x as f32 / scale, p.y as f32 / scale),
         };
@@ -270,9 +277,7 @@ impl App {
     /// 返回本格鼠标滚轮滚动的过渡时长（见 [`wheel_glide_length`]），并记录本格的时刻；不使用
     /// 过渡时返回 `None`，直接滚动。
     ///
-    /// 只有 macOS 上存在显示链接、并且开着平滑滚动（`editor.smoothScrolling`）时使用过渡。
-    /// Windows 上每格立即滚动；其他系统上按计时器绘制，帧与屏幕刷新不同步，过渡只增加绘制量
-    /// 而不会更平滑。
+    /// macOS uses the display link. Windows schedules frames through the window loop.
     fn next_wheel_glide(&mut self) -> Option<Duration> {
         let now = Instant::now();
         let interval = self
@@ -284,7 +289,7 @@ impl App {
         #[cfg(target_os = "macos")]
         let follows_refresh = self.frame.display_link.is_some();
         #[cfg(not(target_os = "macos"))]
-        let follows_refresh = false;
+        let follows_refresh = cfg!(windows);
         (follows_refresh && self.smooth_scrolling()).then(|| wheel_glide_length(interval))
     }
 

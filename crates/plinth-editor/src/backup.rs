@@ -362,6 +362,7 @@ impl Snapshot {
                 // 只保证内容先于改名落盘（`plinth_config::files::sync_file`），不等磁盘清空写缓存：
                 // 备份在编辑的间隙反复写，断电时最多丢失最近这一次。
                 plinth_config::files::sync_file(&file)?;
+                drop(file);
                 plinth_config::files::replace_file(&tmp, &self.file)?;
                 crate::document::sync_dir(dir);
                 Ok(())

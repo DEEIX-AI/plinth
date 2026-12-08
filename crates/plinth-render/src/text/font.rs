@@ -138,6 +138,12 @@ fn is_cjk_script(c: char) -> bool {
 /// 缓存项随出现过的字符数增长，满了就整体清空。该值是经验值。
 const RESOLVED_ENTRIES: usize = 1 << 16;
 
+/// 把 `(kind, c)` 打包成单个 `u64` 缓存键，减少热路径哈希与比较开销。
+#[inline(always)]
+fn resolved_key(kind: FontKind, c: char) -> u64 {
+    ((kind as u64) << 32) | u64::from(c as u32)
+}
+
 /// 全部字体槽位及字符解析缓存。
 pub(crate) struct Fonts {
     /// 字体槽位，顺序见模块文档。
@@ -146,10 +152,10 @@ pub(crate) struct Fonts {
     bold_of: Vec<BoldSlot>,
     /// 各字体的字重偏移（见 [`Face::open_at`]）。
     shift: i16,
-    /// 字符解析结果缓存：（字体种类，字符）→（槽位，字形 id）。
-    resolved: FastMap<(FontKind, char), (u8, u16)>,
-    /// 粗体字符解析结果缓存：（字体种类，字符）→（槽位，字形 id，是否需要模拟加粗）。
-    resolved_bold: FastMap<(FontKind, char), (u8, u16, bool)>,
+    /// 字符解析结果缓存：打包后的 `(字体种类, 字符)` →（槽位，字形 id）。
+    resolved: FastMap<u64, (u8, u16)>,
+    /// 粗体字符解析结果缓存：打包后的 `(字体种类, 字符)` →（槽位，字形 id，是否需要模拟加粗）。
+    resolved_bold: FastMap<u64, (u8, u16, bool)>,
     /// ASCII 的快速路径：`[字体种类][码点]` →（槽位，字形 id），字体里没有该字符时为 `None`。
     ///
     /// 用于避免每个字符都查哈希表。
@@ -449,12 +455,17 @@ impl Fonts {
     /// 依次尝试 `kind` 对应的主字体、另一种主字体和各后备字体，必要时才映射文件。所有字体都没有
     /// 该字符时返回（主槽位，0），即该字体的 `.notdef` 字形。
     pub(crate) fn resolve(&mut self, kind: FontKind, c: char) -> (u8, u16) {
-        self.prepare(kind);
-        let kind = self.effective(kind);
-        if kind.italic() {
-            self.load_italic(kind);
-        }
-        let primary = self.primary(kind);
+        let kind = match kind {
+            FontKind::Mono | FontKind::Ui => kind,
+            _ => {
+                self.prepare(kind);
+                let kind = self.effective(kind);
+                if kind.italic() {
+                    self.load_italic(kind);
+                }
+                kind
+            }
+        };
 
         if (c as u32) < 128
             && let Some(hit) = self.ascii[kind as usize][c as usize]
@@ -462,9 +473,12 @@ impl Fonts {
             return hit;
         }
 
-        if let Some(&hit) = self.resolved.get(&(kind, c)) {
+        let key = resolved_key(kind, c);
+        if let Some(&hit) = self.resolved.get(&key) {
             return hit;
         }
+
+        let primary = self.primary(kind);
 
         // 先找主字体及其列表中的字体，再找其他主字体及其列表（斜体没有的字符用正体，终端字体
         // 没有的用等宽字体，正文没有的用界面字体），最后是后备字体。斜体、终端字体不作为其他字体的后备。
@@ -571,7 +585,7 @@ impl Fonts {
             result = found;
         }
 
-        self.resolved.insert((kind, c), result);
+        self.resolved.insert(key, result);
         result
     }
 
@@ -619,7 +633,8 @@ impl Fonts {
         {
             return hit;
         }
-        if let Some(&hit) = self.resolved_bold.get(&(kind, c)) {
+        let key = resolved_key(kind, c);
+        if let Some(&hit) = self.resolved_bold.get(&key) {
             return hit;
         }
         let (slot, glyph) = self.resolve(kind, c);
@@ -640,7 +655,7 @@ impl Fonts {
             if self.resolved_bold.len() >= RESOLVED_ENTRIES {
                 self.resolved_bold = FastMap::default();
             }
-            self.resolved_bold.insert((kind, c), result);
+            self.resolved_bold.insert(key, result);
         }
         result
     }

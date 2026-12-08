@@ -19,6 +19,32 @@ fn owns_focus(app: &App, which: Action) -> bool {
     }
 }
 
+fn dialog_focus_app(path: &Path) -> App {
+    let palette = Palette::for_dark(false);
+    let mut app = App::new(
+        Editor::default(),
+        None,
+        Bench::from_env(),
+        Config::default(),
+    );
+    app.select_theme(false);
+    app.panels.sidebar.legacy_chrome = true;
+    app.frame.renderer = Some(Renderer::offscreen_with_glyphs(
+        SIZE.0,
+        SIZE.1,
+        1.0,
+        palette.frame_bg,
+        shared_default_glyphs(),
+    ));
+    app.measure_fonts();
+    app.relayout();
+    if let Some(parent) = path.parent() {
+        app.open_path(parent);
+    }
+    app.open_path(path);
+    app
+}
+
 /// 浮层开着时依次按下键位表中的每个快捷键：快捷键把焦点移到其他位置（⌘F、⇧⌘F、⌃G、⌃Tab、
 /// ⌘B 等）时，浮层随之关闭，不留下 Esc 无法关闭、回车也无法回到的浮层。
 #[test]
@@ -35,7 +61,7 @@ fn a_dialog_closes_when_a_shortcut_takes_its_focus() {
             if b.second.is_some() || matches!(b.action, Action::Quit | Action::CloseWindow) {
                 continue;
             }
-            let mut app = app_with(&dir.join("short.rs"), false);
+            let mut app = dialog_focus_app(&dir.join("short.rs"));
             app.run_action(which);
             assert!(opened(&app, which), "{which:?}");
             app.on_shortcut(b.first);

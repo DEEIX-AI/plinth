@@ -536,7 +536,7 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     if app.pointer.hover == Hover::TerminalHeader(HeaderHit::Hide) {
         frame.rect_clipped(hide, p.hover, RADIUS_ROW, header);
     }
-    let toward = if app.terminal_right() {
+    let toward = if app.terminal_drawn_right() {
         icons::Direction::Right
     } else {
         icons::Direction::Down

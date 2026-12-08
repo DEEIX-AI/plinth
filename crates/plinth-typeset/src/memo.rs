@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use plinth_preview::markdown::Inline;
+use plinth_markdown::Inline;
 
 use super::{Cx, Flow, Item, Para};
 

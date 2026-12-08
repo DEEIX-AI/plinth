@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 const ROW: f32 = 30.0;
 pub(crate) const FOOTER: f32 = 36.0;
+pub(crate) const FOOTER_IDLE_OPACITY: f32 = 0.55;
 const RECENT_LIMIT: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +76,8 @@ impl App {
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_hide_dot_entries(notebook && !self.panels.sidebar.show_hidden_files);
             ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
+            ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
+            ws.set_excludes(&self.config.files_exclude);
         }
         self.panels.sidebar.navigation = Navigation::default();
         if !self.writing_workspace() {
@@ -110,21 +113,6 @@ impl App {
                 nav.tree_menu = tool(toggle.w);
                 nav.outline = tool(toggle.w + step);
                 nav.search = tool(toggle.w + step * 2.0);
-                if self.panels.sidebar.view == SidebarView::Files {
-                    let top = TOP_BAR_END + 4.0;
-                    let tree_top = if !flat_list {
-                        nav.root_row = Rect::new(side.x, top, side.w, row_h).intersect(side);
-                        top + row_h
-                    } else {
-                        top
-                    };
-                    self.layout.tree = Rect::new(
-                        side.x,
-                        tree_top,
-                        side.w,
-                        (side.bottom() - tree_top).max(0.0),
-                    );
-                }
                 let footer = Rect::new(
                     side.x,
                     (side.bottom() - FOOTER).max(side.y),
@@ -149,6 +137,17 @@ impl App {
                     BUTTON,
                 )
                 .intersect(side);
+                if self.panels.sidebar.view == SidebarView::Files {
+                    let top = TOP_BAR_END + 4.0;
+                    let tree_top = if !flat_list {
+                        nav.root_row = Rect::new(side.x, top, side.w, row_h).intersect(side);
+                        top + row_h
+                    } else {
+                        top
+                    };
+                    self.layout.tree =
+                        Rect::new(side.x, tree_top, side.w, (footer.y - tree_top).max(0.0));
+                }
             }
             (false, SidebarView::Files | SidebarView::Outline) => {
                 use crate::theme::BUTTON_GAP;
@@ -197,7 +196,7 @@ impl App {
     }
 
     pub(crate) fn notebook_folder_heading(&self) -> Option<Rect> {
-        if !(self.sidebar_footer_wanted() || self.sidebar_footer_opacity() > 0.05) {
+        if !self.sidebar_footer_present() {
             return None;
         }
         let rect = self.panels.sidebar.navigation.folder_menu;
@@ -238,28 +237,40 @@ impl App {
             && self.panels.sidebar.file_mode == super::SidebarFileMode::FlatList
     }
 
-    pub(crate) fn sidebar_footer_wanted(&self) -> bool {
+    pub(crate) fn sidebar_footer_present(&self) -> bool {
         self.notebook_sidebar()
             && matches!(
                 self.panels.sidebar.view,
                 SidebarView::Files | SidebarView::Outline
             )
             && self.panels.sidebar.visible
+    }
+
+    pub(crate) fn sidebar_footer_wanted(&self) -> bool {
+        self.sidebar_footer_present()
             && (self.notebook_menu_open(SidebarTarget::FolderMenu) || self.panels.sidebar.hovered)
     }
 
     pub(crate) fn sidebar_footer_opacity(&self) -> f32 {
+        if !self.sidebar_footer_present() {
+            return 0.0;
+        }
         if let Some((from, to, clock)) = self.panels.sidebar.footer_fade {
             return clock.between(from, to);
         }
         if self.sidebar_footer_wanted() {
             1.0
         } else {
-            0.0
+            FOOTER_IDLE_OPACITY
         }
     }
 
     pub(in crate::app) fn sync_sidebar_footer(&mut self) {
+        if !self.sidebar_footer_present() {
+            self.panels.sidebar.footer_shown = false;
+            self.panels.sidebar.footer_fade = None;
+            return;
+        }
         let wanted = self.sidebar_footer_wanted();
         if wanted == self.panels.sidebar.footer_shown {
             return;
@@ -270,11 +281,11 @@ impl App {
                 if self.panels.sidebar.footer_shown {
                     1.0
                 } else {
-                    0.0
+                    FOOTER_IDLE_OPACITY
                 }
             }
         };
-        let target = if wanted { 1.0 } else { 0.0 };
+        let target = if wanted { 1.0 } else { FOOTER_IDLE_OPACITY };
         let duration = if wanted {
             crate::app::animation::FOOTER_FADE_IN
         } else {
@@ -340,9 +351,7 @@ impl App {
         {
             return None;
         }
-        if (self.sidebar_footer_wanted() || self.sidebar_footer_opacity() > 0.05)
-            && self.panels.sidebar.navigation.footer.contains(x, y)
-        {
+        if self.sidebar_footer_present() && self.panels.sidebar.navigation.footer.contains(x, y) {
             return None;
         }
         let index = self.tree_row_at(y)?;
@@ -370,7 +379,7 @@ impl App {
 
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {
         let nav = &self.panels.sidebar.navigation;
-        if self.sidebar_footer_wanted() || self.sidebar_footer_opacity() > 0.05 {
+        if self.sidebar_footer_present() {
             if nav.view_mode.contains(x, y) {
                 return Some(SidebarTarget::ViewModeToggle);
             }

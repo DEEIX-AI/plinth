@@ -1125,3 +1125,109 @@ fn confirm_close_asks_before_quitting_or_closing_the_window() {
     assert!(app.alert_key(&Key::Named(NamedKey::Enter), false));
     assert!(app.closing.quit_requested);
 }
+
+#[test]
+fn restoring_a_session_keeps_source_scroll_and_explicit_file_encoding() {
+    let dir = search_folder("session-scroll-and-encoding");
+    let path = dir.join("log.txt");
+    std::fs::write(&path, "line of ASCII text\n".repeat(200)).unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_path(&path);
+    paint(&mut app);
+    let encoding = plinth_editor::Encoding::from_key("GBK").unwrap();
+    let doc = app.editor.active_mut().unwrap();
+    doc.keep_chosen(Some(encoding));
+    doc.scroll_line = 70.0;
+    assert_eq!(doc.selection.head, 0);
+    app.save_session();
+
+    let mut restored = blank_app(false);
+    restored.state = app.state;
+    restored.open_folder_now(&dir);
+    paint(&mut restored);
+    let doc = restored.editor.active().unwrap();
+    assert_eq!(doc.selection.head, 0);
+    assert_eq!(doc.scroll_line, 70.0);
+    assert_eq!(doc.reads_with(), Some(encoding));
+    assert_eq!(doc.encoding, encoding);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn switching_projects_recovers_unsaved_text_and_drafts() {
+    let a = search_folder("switch-unsaved-a");
+    let b = search_folder("switch-unsaved-b");
+    let root = backup_root("switch-unsaved");
+    let mut app = app_with(&a, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.backup.root = Some(root.clone());
+    app.open_path(&a.join("src/main.rs"));
+    app.run(Command::Insert("// Unsaved change\n".into()));
+    app.new_file();
+    app.run(Command::Insert("unsaved draft".into()));
+    app.open_path(&b);
+    assert!(app.closing.prompt.is_none());
+    assert_eq!(
+        app.editor.root(),
+        Some(plinth_editor::canonical_path(&b).as_path())
+    );
+    app.open_path(&a);
+    assert_eq!(
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "unsaved draft"
+    );
+    assert!(
+        app.editor
+            .documents
+            .iter()
+            .any(|doc| doc.name() == "main.rs" && doc.is_dirty())
+    );
+    assert!(
+        !std::fs::read_to_string(a.join("src/main.rs"))
+            .unwrap()
+            .contains("Unsaved change")
+    );
+    drop(app);
+    for dir in [a, b, root] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn save_all_resumes_after_the_active_background_save_releases_the_workspace_lock() {
+    let dir = search_folder("save-all-waits-for-lock");
+    let mut app = app_with(&dir, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    let paths = [dir.join("one.txt"), dir.join("two.txt")];
+    for path in &paths {
+        std::fs::write(path, "original").unwrap();
+        app.open_path(path);
+        app.run(Command::Insert("changed ".into()));
+    }
+    let root = app.editor.root().unwrap().to_path_buf();
+    let lock = plinth_config::WorkspaceLayout::new(&root)
+        .try_acquire_lock()
+        .unwrap()
+        .unwrap();
+    let saving = plinth_editor::DocumentId(u64::MAX);
+    app.disk.saves.running.insert(saving);
+    app.save_all();
+    assert!(app.disk.save_all.is_some());
+    for path in &paths {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+    }
+    drop(lock);
+    app.disk.saves.running.remove(&saving);
+    app.poll_saves();
+    assert!(app.disk.save_all.is_none());
+    for path in &paths {
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "changed original");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

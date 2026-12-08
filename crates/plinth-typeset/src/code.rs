@@ -186,6 +186,7 @@ impl Cx<'_, '_> {
                     size,
                     color: run.4.unwrap_or(text_color),
                     span: Some(Span {
+                        preedit: false,
                         start: run.2,
                         advances: std::mem::take(&mut run.1).into(),
                         lead_shift: 0.0,
@@ -239,6 +240,7 @@ impl Cx<'_, '_> {
                 size,
                 color: text_color,
                 span: Some(Span {
+                    preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
                     lead_shift: 0.0,

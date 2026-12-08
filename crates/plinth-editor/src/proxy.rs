@@ -201,13 +201,17 @@ static CACHED: Mutex<Option<(Instant, SystemProxy)>> = Mutex::new(None);
 
 /// 系统的代理设置，[`PROXY_FRESH`] 之内复用上次读到的。
 fn cached_proxy() -> SystemProxy {
-    let mut cached = CACHED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((at, proxy)) = cached.as_ref()
-        && at.elapsed() < PROXY_FRESH
     {
-        return proxy.clone();
+        let cached = CACHED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, proxy)) = cached.as_ref()
+            && at.elapsed() < PROXY_FRESH
+        {
+            return proxy.clone();
+        }
     }
+    // 释放全局锁再调用外部命令，避免系统命令阻塞期间卡住其他并发线程。
     let proxy = system_proxy().unwrap_or_default();
+    let mut cached = CACHED.lock().unwrap_or_else(PoisonError::into_inner);
     *cached = Some((Instant::now(), proxy.clone()));
     proxy
 }

@@ -119,6 +119,9 @@ impl App {
         if self.terminal_enabled() {
             client.push(l.terminal_button);
         }
+        if l.settings_button.w > 0.0 {
+            client.push(l.settings_button);
+        }
         client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
         client
     }
@@ -182,6 +185,7 @@ impl App {
                 | Target::OutlineDivider
                 | Target::SplitDivider
                 | Target::PaneDivider(_)
+                | Target::TableColResize(..)
         )
     }
 
@@ -253,12 +257,14 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::TerminalButton => Hover::TerminalButton,
+            Target::SettingsButton => Hover::SettingsButton,
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
             Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
             Target::ImageAction(_, action) => Hover::ImageAction(action),
             Target::MarkdownImage(_) => Hover::MarkdownImage,
+            Target::TableColResize(block, col) => Hover::TableColResize(block, col),
             Target::ImageHandle => Hover::ImageHandle,
             Target::BlockHandle(_) => Hover::BlockHandle,
             Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture => Hover::None,
@@ -350,6 +356,18 @@ impl App {
         }
         // 快速打开面板位于编辑区和侧栏之上。
         if self.overlays.picker.open && (l.picker.contains(x, y) || self.property_input_at(x, y)) {
+            if let Some((list, content)) = self.picker_scrollbar()
+                && list.contains(x, y)
+                && x >= list.right() - SCROLLBAR_HIT
+                && let Some(thumb) = scrollbar_thumb(list, self.overlays.picker.scroll, content)
+            {
+                let grab = if (thumb.y..thumb.bottom()).contains(&y) {
+                    y - thumb.y
+                } else {
+                    thumb.h / 2.0
+                };
+                return Target::Scrollbar(Scrollbar::Picker, grab);
+            }
             return Target::Picker;
         }
         if self.hits.tree_more.is_some_and(|more| more.contains(x, y)) {
@@ -434,6 +452,9 @@ impl App {
         // 关闭终端模块后，按钮收起的动画过程中不响应点击。
         if l.terminal_button.contains(x, y) && self.terminal_enabled() {
             return Target::TerminalButton;
+        }
+        if l.settings_button.contains(x, y) {
+            return Target::SettingsButton;
         }
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
@@ -547,6 +568,15 @@ impl App {
         if self.image_handle_at(x, y).is_some() {
             return Target::ImageHandle;
         }
+        // 表格边缘按钮与 `+` 插入热区优先于表格列分隔线拖拽。
+        if let Some(link) = self.markdown_link_at(x, y)
+            && self.markdown_link_is_control(link)
+        {
+            return Target::MarkdownLink(link);
+        }
+        if let Some((block, col)) = self.table_col_resize_at(x, y) {
+            return Target::TableColResize(block, col);
+        }
         // 可编辑的预览中单击文字用于放置光标，便于编辑链接文本；按住 `⌘`（其他平台为 `Ctrl`）
         // 点击才打开外部或文件链接。预览控件和页内 `#锚点` 链接（含 `[TOC]` 目录项）直接单击生效。
         if let Some(link) = self.markdown_link_at(x, y)
@@ -646,12 +676,6 @@ impl App {
                 && let Some(thumb) = scrollbar_thumb(tree, self.panels.tree.scroll, content)
             {
                 return Some((Scrollbar::Tree, grab(y, thumb.y, thumb.h)));
-            }
-            if y >= tree.bottom() - SCROLLBAR_HIT
-                && let Some(thumb) =
-                    hscrollbar_thumb(tree, self.panels.tree.scroll_x, self.panels.tree.content_w)
-            {
-                return Some((Scrollbar::TreeHorizontal, grab(x, thumb.x, thumb.w)));
             }
             return None;
         }
@@ -898,8 +922,11 @@ impl App {
 
         let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
             resize_cursor(direction)
-        } else if matches!(self.pointer.drag, Drag::ImageResize)
-            || self.pointer.hover == Hover::ImageHandle
+        } else if matches!(self.pointer.drag, Drag::ImageResize | Drag::TableColResize)
+            || matches!(
+                self.pointer.hover,
+                Hover::ImageHandle | Hover::TableColResize(..)
+            )
         {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
@@ -923,7 +950,7 @@ impl App {
             || self.pointer.hover == Hover::TerminalDivider
         {
             // 面板位于下方时上下拖动，位于右侧时左右拖动。
-            if self.terminal_right() {
+            if self.terminal_drawn_right() {
                 CursorIcon::ColResize
             } else {
                 CursorIcon::RowResize
@@ -1170,6 +1197,8 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
+    /// 顶栏右端的设置入口按钮。
+    SettingsButton,
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。
@@ -1181,6 +1210,8 @@ pub(super) enum Target {
     MarkdownText(Option<usize>),
     /// 可编辑的预览中图片的把手。
     ImageHandle,
+    /// Markdown 表格列的右边界分隔线（块序号，列序号）。
+    TableColResize(usize, usize),
     /// Markdown 预览中悬停图片的操作按钮。
     ImageAction(
         crate::app::preview::markdown::resize::ImageAt,

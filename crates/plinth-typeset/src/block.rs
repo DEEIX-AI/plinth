@@ -195,7 +195,7 @@ impl Cx<'_, '_> {
             let title = alert.title();
             let inline = Inline {
                 text: title.to_owned(),
-                runs: vec![plinth_preview::markdown::Run {
+                runs: vec![plinth_markdown::Run {
                     end: title.len(),
                     style: Style::default(),
                 }],
@@ -343,7 +343,7 @@ impl Cx<'_, '_> {
         if summary
             .links
             .first()
-            .is_some_and(|url| url == plinth_preview::markdown::properties::PANEL)
+            .is_some_and(|url| url == plinth_markdown::properties::PANEL)
         {
             return self.property_panel(
                 open,
@@ -1045,7 +1045,7 @@ impl LaidBlock {
     /// 返回指定属性控件在块内的上边缘和高度。
     pub fn property_control_box(
         &self,
-        wanted: &plinth_preview::markdown::properties::control::PropertyControl,
+        wanted: &plinth_markdown::properties::control::PropertyControl,
     ) -> Option<(f32, f32)> {
         self.items.iter().find_map(|item| match item {
             Item::Control { rect, handle } if handle == wanted => Some((rect.y, rect.h)),

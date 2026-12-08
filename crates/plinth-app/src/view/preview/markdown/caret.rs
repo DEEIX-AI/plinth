@@ -18,6 +18,9 @@ pub(super) fn draw_live_caret(
     let preedit = app.preedit_at(Focus::Editor);
     let Some(font) = font.filter(|_| !preedit.is_empty()) else {
         if !preedit.is_empty() {
+            if app.blink.visible {
+                frame.rect_clipped(Rect::new(x, y + 1.0, 2.0, h - 2.0), p.caret, 1.0, clip);
+            }
             return Rect::new(x, y, 2.0, h);
         }
         let bar = Rect::new(x.round() - 1.0, y + 1.0, 2.0, h - 2.0);
@@ -47,7 +50,17 @@ pub(super) fn draw_live_caret(
         0.0,
         clip,
     );
-    Rect::new(x + width, y, 2.0, h)
+    let prefix = app.ime.prefix(preedit);
+    let caret_x = x + frame.measure_faux(font, faux, size, prefix);
+    if prefix.len() < preedit.len() && app.blink.visible {
+        frame.rect_clipped(
+            Rect::new(caret_x, y + 1.0, 2.0, h - 2.0),
+            p.caret,
+            1.0,
+            clip,
+        );
+    }
+    Rect::new(caret_x, y, 2.0, h)
 }
 
 /// 在可编辑预览当前聚焦的空行上绘制 `Type [/] for commands...` 占位提示。

@@ -8,8 +8,8 @@ edition = "2024"
 rust-version = "1.89"
 publish = false
 license = "Apache-2.0"
-repository = "https://github.com/Loosand/plinth"
-homepage = "https://github.com/Loosand/plinth"
+repository = "https://github.com/DEEIX-AI/plinth"
+homepage = "https://github.com/DEEIX-AI/plinth"
 
 [workspace.dependencies]
 plinth-config = { path = "crates/plinth-config" }
@@ -21,6 +21,7 @@ plinth-editor = { path = "crates/plinth-editor" }
 plinth-preview = { path = "crates/plinth-preview" }
 plinth-pty = { path = "crates/plinth-pty" }
 plinth-i18n = { path = "crates/plinth-i18n" }
+plinth-markdown = { path = "crates/plinth-markdown" }
 plinth-version = { path = "crates/plinth-version" }
 plinth-backend = { path = "crates/plinth-backend" }
 plinth-app = { path = "crates/plinth-app" }

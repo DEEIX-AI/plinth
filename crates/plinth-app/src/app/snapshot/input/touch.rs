@@ -173,6 +173,15 @@ fn caption_controls_cover_top_bar_targets() {
     app.relayout();
     paint(&mut app);
     verify(&app);
+
+    // 写作模式下包含顶栏常驻设置按钮在内的所有控件也必须纳入客户区。
+    let mut writing = document();
+    writing.panels.sidebar.legacy_chrome = false;
+    writing.window.controls = true;
+    writing.config.terminal_enabled = Some(true);
+    writing.relayout();
+    paint(&mut writing);
+    verify(&writing);
 }
 
 #[test]

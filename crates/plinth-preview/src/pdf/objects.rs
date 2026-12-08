@@ -4,8 +4,9 @@
 //! 交叉引用表损坏（偏移不对、缺失）时退回逐字节查找 `n g obj`，大多数修改过、拼接过的文件仍能
 //! 读出目录。读不出来时各个查找返回 `None`，从不 panic。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use miniz_oxide::inflate::{decompress_to_vec_with_limit, decompress_to_vec_zlib_with_limit};
 
@@ -78,12 +79,17 @@ pub(super) struct File<'a> {
     xref: HashMap<u32, Entry>,
     /// 尾部字典（或交叉引用流的字典）：其中有 `/Root`、`/Encrypt`。
     trailer: Obj,
-    /// 解开过的对象流：对象号到（解码后的数据，各对象的起点）。
+    /// 解开过的对象流：对象号到（解码后的数据，各对象的起点）；用 `Rc` 避免每次查询深拷贝。
     streams: RefCell<HashMap<u32, Option<Packed>>>,
+    /// 正在递归解析的间接对象深度，防止 `/Length` 等间接引用形成环导致栈溢出。
+    resolve_depth: Cell<usize>,
 }
 
+/// 间接对象解析的最大递归深度。
+const OBJECT_DEPTH_LIMIT: usize = 16;
+
 /// 解开的对象流：解码后的数据和各对象的起点。
-type Packed = (Vec<u8>, Vec<usize>);
+type Packed = Rc<(Vec<u8>, Vec<usize>)>;
 
 impl<'a> File<'a> {
     /// 读入 PDF 文件 `bytes` 的交叉引用表；文件不像 PDF 时返回 `None`。
@@ -94,6 +100,7 @@ impl<'a> File<'a> {
             xref: HashMap::new(),
             trailer: Obj::Null,
             streams: RefCell::default(),
+            resolve_depth: Cell::new(0),
         };
         // 交叉引用表读不出来、或者读出来却找不到根对象时，逐字节查找各个对象重建。
         let read = file.read_xref().is_some();
@@ -176,13 +183,19 @@ impl<'a> File<'a> {
         let [a, b, c] = widths[..] else {
             return None;
         };
+        if a > 8 || b > 8 || c > 8 {
+            return None;
+        }
+        let row = a.checked_add(b)?.checked_add(c)?;
+        if row == 0 {
+            return None;
+        }
         let size = stream.get(b"Size").and_then(Obj::int).unwrap_or(0);
         let index: Vec<i64> = match stream.get(b"Index") {
             Some(Obj::Array(index)) => index.iter().filter_map(Obj::int).collect(),
             _ => vec![0, size],
         };
-        let row = a + b + c;
-        let mut rows = data.chunks_exact(row.max(1));
+        let mut rows = data.chunks_exact(row);
         for &[first, count] in index.as_chunks::<2>().0 {
             let (first, count) = (u32::try_from(first).ok()?, u32::try_from(count).ok()?);
             for n in first..first.saturating_add(count) {
@@ -233,7 +246,7 @@ impl<'a> File<'a> {
             }
         }
         for stm in objstms {
-            let count = self.packed(stm).map_or(0, |(_, starts)| starts.len());
+            let count = self.packed(stm).map_or(0, |p| p.1.len());
             let numbers = self.packed_numbers(stm);
             for (i, n) in numbers.into_iter().enumerate().take(count) {
                 self.xref.entry(n).or_insert(Entry::Packed(stm, i));
@@ -258,18 +271,25 @@ impl<'a> File<'a> {
 
     /// 对象号为 `n` 的间接对象。
     pub(super) fn object(&self, n: u32) -> Option<Obj> {
-        match *self.xref.get(&n)? {
+        let depth = self.resolve_depth.get();
+        if depth >= OBJECT_DEPTH_LIMIT {
+            return None;
+        }
+        self.resolve_depth.set(depth + 1);
+        let result = (|| match *self.xref.get(&n)? {
             Entry::At(at) => self.object_at(at),
             Entry::Packed(stm, i) => {
-                let (data, starts) = self.packed(stm)?;
-                let start = *starts.get(i)?;
-                Lexer::new(&data, start).object(0)
+                let packed = self.packed(stm)?;
+                let start = *packed.1.get(i)?;
+                Lexer::new(&packed.0, start).object(0)
             }
-        }
+        })();
+        self.resolve_depth.set(depth);
+        result
     }
 
     /// 解开对象流 `stm`：解码后的数据和其中各对象的起点（已加上 `/First`）。
-    fn packed(&self, stm: u32) -> Option<(Vec<u8>, Vec<usize>)> {
+    fn packed(&self, stm: u32) -> Option<Packed> {
         if let Some(cached) = self.streams.borrow().get(&stm) {
             return cached.clone();
         }
@@ -288,7 +308,7 @@ impl<'a> File<'a> {
                 let offset = usize::try_from(lexer.object(0)?.int()?).ok()?;
                 starts.push(first.checked_add(offset)?);
             }
-            Some((data, starts))
+            Some(Rc::new((data, starts)))
         };
         let result = read();
         self.streams.borrow_mut().insert(stm, result.clone());
@@ -409,11 +429,9 @@ impl<'a> File<'a> {
                     param(b"Colors", 1)?,
                     param(b"BitsPerComponent", 8)?,
                 );
-                unpredict(
-                    &data,
-                    columns.checked_mul(colors)?.checked_mul(bits)?.div_ceil(8),
-                    (colors * bits).div_ceil(8),
-                )
+                let row = columns.checked_mul(colors)?.checked_mul(bits)?.div_ceil(8);
+                let bpp = colors.checked_mul(bits)?.div_ceil(8);
+                unpredict(&data, row, bpp)
             }
             _ => None,
         }
@@ -423,7 +441,7 @@ impl<'a> File<'a> {
 /// 去掉 PNG 预测：每行开头一个字节说明本行的预测方式，`row` 是每行的字节数，`bpp` 是一个像素
 /// 的字节数（至少 1）。
 fn unpredict(data: &[u8], row: usize, bpp: usize) -> Option<Vec<u8>> {
-    if row == 0 {
+    if row == 0 || row > INFLATE_LIMIT || row > data.len() {
         return None;
     }
     let bpp = bpp.max(1);
@@ -431,6 +449,9 @@ fn unpredict(data: &[u8], row: usize, bpp: usize) -> Option<Vec<u8>> {
     let mut previous = vec![0u8; row];
     for line in data.chunks(row + 1) {
         let (&kind, bytes) = line.split_first()?;
+        if out.len().saturating_add(row) > INFLATE_LIMIT {
+            return None;
+        }
         let mut current = bytes.to_vec();
         current.resize(row, 0);
         for i in 0..row {

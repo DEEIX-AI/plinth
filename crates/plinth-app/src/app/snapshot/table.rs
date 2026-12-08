@@ -631,3 +631,43 @@ fn large_csv_files_open_as_whole_tables() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn overflowing_workbook_tabs_scroll_to_the_last_sheet() {
+    let dir = search_folder("many-workbook-tabs");
+    let path = dir.join("wide.xlsx");
+    let namespace = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let package = "http://schemas.openxmlformats.org/package/2006/relationships";
+    let sheets = (1..=20)
+        .map(|i| format!(r#"<sheet name="Monthly report {i}" sheetId="{i}" r:id="rId1"/>"#))
+        .collect::<String>();
+    std::fs::write(
+        &path,
+        stored_zip(&[
+            ("_rels/.rels", format!(r#"<Relationships xmlns="{package}"><Relationship Id="r" Type="{relation}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#)),
+            ("xl/workbook.xml", format!(r#"<workbook xmlns="{namespace}" xmlns:r="{relation}"><sheets>{sheets}</sheets></workbook>"#)),
+            ("xl/_rels/workbook.xml.rels", format!(r#"<Relationships xmlns="{package}"><Relationship Id="rId1" Type="{relation}/worksheet" Target="worksheets/a.xml"/></Relationships>"#)),
+            ("xl/worksheets/a.xml", format!(r#"<worksheet xmlns="{namespace}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#)),
+        ]),
+    ).unwrap();
+    let mut app = app_with(&path, false);
+    app.wait_for_tables();
+    assert_eq!(shown_table(&app).sheets.len(), 20);
+    let tabs = &app.preview.table_layout;
+    let strip = tabs.tab_strip;
+    assert!(tabs.tab_scroll_max > 0.0);
+    app.pointer.mouse = (strip.x + 20.0, strip.y + strip.h / 2.0);
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        -100_000.0, 0.0,
+    )));
+    paint(&mut app);
+    let tab = *app.preview.table_layout.sheets.last().unwrap();
+    assert!(tab.w > 1.0 && tab.right() <= strip.right());
+    click(&mut app, (tab.x + tab.w / 2.0, tab.y + tab.h / 2.0));
+    assert_eq!(
+        app.editor.active().unwrap().table.as_ref().unwrap().sheet,
+        19
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

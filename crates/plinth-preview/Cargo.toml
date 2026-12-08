@@ -10,8 +10,6 @@ homepage.workspace = true
 
 [dependencies]
 memchr.workspace = true
-html5ever = "0.27"
-markup5ever_rcdom = "0.3"
 png.workspace = true
 zune-jpeg.workspace = true
 gif.workspace = true
@@ -22,10 +20,10 @@ miniz_oxide = { version = "0.8", default-features = false, features = ["with-all
 pulldown-cmark = { workspace = true, features = ["html"] }
 serde = "1"
 serde_json = { version = "1", features = ["raw_value"] }
-serde_yaml = "0.9"
 zeno.workspace = true
 plinth-backend.workspace = true
 plinth-i18n.workspace = true
+plinth-markdown.workspace = true
 
 # macOS：要缩小的 JPEG 交给 ImageIO 按目标大小解码（见 src/image/imageio.rs），PDF 由 CoreGraphics
 # 渲染（见 src/pdf/mac.rs）。和 plinth-render 用的是同一版本的绑定，不多出新的 crate。

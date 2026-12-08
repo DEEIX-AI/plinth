@@ -1,6 +1,6 @@
 //! 桑基图（`sankey-beta`）：按有向无环图分层、重心排序减少交叉，并用三次贝塞尔梯形条带绘制流向。
 
-use plinth_preview::markdown::mermaid::Sankey;
+use plinth_markdown::mermaid::Sankey;
 use plinth_render::{Color, Rect, Stroke};
 
 use super::super::{Cx, Item};
@@ -152,7 +152,7 @@ impl Cx<'_, '_> {
     }
 }
 
-fn assign_layers(n: usize, links: &[plinth_preview::markdown::mermaid::SankeyLink]) -> Vec<usize> {
+fn assign_layers(n: usize, links: &[plinth_markdown::mermaid::SankeyLink]) -> Vec<usize> {
     let mut layer = vec![0usize; n];
     let mut has_out = vec![false; n];
     let mut has_in = vec![false; n];
@@ -186,7 +186,7 @@ fn assign_layers(n: usize, links: &[plinth_preview::markdown::mermaid::SankeyLin
 
 fn barycenter_sort(
     cols: &mut [Vec<usize>],
-    links: &[plinth_preview::markdown::mermaid::SankeyLink],
+    links: &[plinth_markdown::mermaid::SankeyLink],
     layers: &[usize],
 ) {
     let n = layers.len();

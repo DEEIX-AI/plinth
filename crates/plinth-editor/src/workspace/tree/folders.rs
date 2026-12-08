@@ -142,6 +142,7 @@ impl Workspace {
                 },
                 kind: EntryKind::Dir,
                 symlink: false,
+                metadata: Default::default(),
             }
         });
         Some(rows.collect())

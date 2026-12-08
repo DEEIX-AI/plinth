@@ -1,9 +1,9 @@
 //! Layout for the soft-surface Plinth front matter card in the writing view.
 
 use super::*;
-use plinth_preview::markdown::properties::control::{NestedAction, PropertyControl, RowAction};
-use plinth_preview::markdown::properties::path::PathStep;
-use plinth_preview::markdown::properties::{KIND_MAP, KIND_SEQ, Kind, YAML_NODE, YamlNode};
+use plinth_markdown::properties::control::{NestedAction, PropertyControl, RowAction};
+use plinth_markdown::properties::path::PathStep;
+use plinth_markdown::properties::{KIND_MAP, KIND_SEQ, Kind, YAML_NODE, YamlNode};
 
 mod summary;
 mod table;

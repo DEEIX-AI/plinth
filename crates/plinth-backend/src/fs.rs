@@ -13,7 +13,7 @@ pub use change::{
 };
 pub use dir::{Entry, ReadDir, read_dir};
 pub use open::{Handle, Opened, open};
-pub use save::{BeforeReplace, SaveError, SaveOptions, save};
+pub use save::{BeforePublish, BeforeReplace, SaveError, SaveOptions, save};
 
 use std::io;
 use std::path::{Path, PathBuf};

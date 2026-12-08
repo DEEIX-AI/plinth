@@ -149,7 +149,7 @@ pub(crate) struct PdfPreview {
     /// 向渲染线程发请求；丢弃时线程结束，文档随之关闭。
     requests: Option<mpsc::Sender<Request>>,
     /// 当前需要的（页号，位图宽度）：渲染线程开始渲染前检查，不在其中的请求跳过。
-    wanted: Arc<Mutex<HashSet<(usize, u32)>>>,
+    wanted: Arc<Mutex<HashMap<(usize, u32), usize>>>,
     /// 已发给渲染线程、尚未送回的（页号，位图宽度）。
     requested: HashSet<(usize, u32)>,
     sender: mpsc::Sender<Done>,
@@ -445,15 +445,18 @@ impl App {
                             }
                         }
                         pending.extend(queue.try_iter());
-                        // 正文的页先于缩略图渲染。
-                        let next = pending.iter().position(|r| !r.thumb).unwrap_or(0);
-                        let Some(request) = pending.remove(next) else {
+                        // Use the latest viewport priorities, including for already queued pages.
+                        let best = wanted.lock().ok().and_then(|wanted| {
+                            pending.retain(|r| wanted.contains_key(&(r.page, r.width)));
+                            pending
+                                .iter()
+                                .enumerate()
+                                .min_by_key(|(_, r)| wanted.get(&(r.page, r.width)).copied())
+                                .map(|(index, _)| index)
+                        });
+                        let Some(request) = best.and_then(|index| pending.remove(index)) else {
                             continue;
                         };
-                        let key = (request.page, request.width);
-                        if !wanted.lock().is_ok_and(|w| w.contains(&key)) {
-                            continue;
-                        }
                         let pixels = document
                             .render(request.page, request.width, request.height)
                             .map(Arc::new);
@@ -593,7 +596,10 @@ impl App {
         pdf.requested.retain(|key| keys.contains(key));
         pdf.failed.retain(|key, _| keys.contains(key));
         if let Ok(mut wanted) = pdf.wanted.lock() {
-            wanted.clone_from(&keys);
+            wanted.clear();
+            for (rank, dimensions) in pages.iter().chain(thumbs).enumerate() {
+                wanted.entry(key(dimensions)).or_insert(rank);
+            }
         }
         let Some(requests) = pdf.requests.as_ref() else {
             return;

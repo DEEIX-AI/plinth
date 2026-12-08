@@ -17,8 +17,9 @@ commit. It creates the tag and starts Release on that tag.
    diverged, reconcile their changes before choosing the release source. Preserve both histories
    until the candidate contains every change intended for this release.
 2. Set `VERSION` to an unused version and add matching entries at the top of `CHANGELOG.md` and
-   `CHANGELOG.zh-CN.md`. If the WASM source digest changed, run `bash scripts/build-web.sh` with
-   the `wasm-bindgen` version in `Cargo.lock` and include the whole generated bundle and manifest.
+   `CHANGELOG.zh-CN.md`. When updating the browser playground in `Loosand/plinth-site`, run
+   `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` with the `wasm-bindgen` version in
+   `Cargo.lock` and publish the bundle in `plinth-site`.
 3. Run the fast checks on the candidate before pushing it. Use the actual PR title and run the
    subject check against the branch that the PR targets.
 
@@ -29,7 +30,6 @@ commit. It creates the tag and starts Release on that tag.
    cargo fmt --all --check
    cargo metadata --locked --no-deps --format-version 1 >/dev/null
    node release/common/check-release.mjs
-   python3 scripts/wasm-assets.py check
    git ls-remote --tags origin "refs/tags/v$(node release/common/version.mjs)"
    ```
 
@@ -109,11 +109,11 @@ repository root:
     branch. Bring the fix back to `main` and `dev` as needed.
 - **Update channels**:
   - **Stable builds** (`X.Y.Z`) read signed appcasts from
-    `https://github.com/Loosand/plinth/releases/latest/download/appcast-*.xml`. Publishing a newer
+    `https://github.com/DEEIX-AI/plinth/releases/latest/download/appcast-*.xml`. Publishing a newer
     stable release marks it as GitHub `latest` (older hotfixes do not steal `latest` from a newer
     minor/major release).
   - **Beta builds** (`X.Y.Z-beta.N`, `alpha`, `rc`) read signed appcasts from
-    `https://github.com/Loosand/plinth/releases/download/beta/appcast-*.xml`. When a beta release
+    `https://github.com/DEEIX-AI/plinth/releases/download/beta/appcast-*.xml`. When a beta release
     publishes, `publish.mjs` syncs its signed appcasts to the rolling `beta` prerelease tag. When a
     stable release succeeds and is the newest published version overall, `publish.mjs` also syncs
     the stable appcasts to `beta` so beta users graduate smoothly onto the stable release.
@@ -200,14 +200,18 @@ Each release also has four signed appcasts for the in-app updater: `appcast-maco
 AppImage, and the NSIS and MSI installers, each with its EdDSA signature; the deb, the rpm and the
 portable zip are downloads only. Installs that cannot update themselves (deb, rpm, the Arch
 package, the portable zip) still read their platform's appcast and only notify: the update button
-opens the downloads page, or suggests `pacman -Syu` for the Arch package. `SHA256SUMS` covers the assets assembled before publication.
+opens the downloads page, or suggests `pacman -Syu` for the Arch package or `scoop update plinth` for Scoop. `SHA256SUMS` covers the assets assembled before publication.
+
+### Windows package managers
+
+- **Scoop** (`plinth`): the bucket manifest lives at `bucket/plinth.json` so users can install via `scoop bucket add plinth https://github.com/DEEIX-AI/plinth` and `scoop install plinth/plinth` (and the same manifest format is ready for `ScoopInstaller/Extras` once eligible). It depends on these release names staying unchanged: the tag `v<version>`, `Plinth-<version>-windows-x64-portable.zip`, `SHA256SUMS`, and `plinth.exe`, `bin\plinth.cmd`, and the `data` folder inside the zip. Scoop persists `data` across versions. After publishing a stable release, update `bucket/plinth.json` with `node release/windows/scoop.mjs --version <version> --checksums <path/to/SHA256SUMS>`. A Scoop install detects Scoop's install record (`scoop-install.json`, or legacy `install.json` + `manifest.json`) beside `plinth.exe` via `Delivery::Scoop` and tells the user to run `scoop update plinth` instead of self-updating.
 
 ### Stable updates
 
-Stable builds read signed appcasts from `https://github.com/Loosand/plinth/releases/latest/download`.
+Stable builds read signed appcasts from `https://github.com/DEEIX-AI/plinth/releases/latest/download`.
 When publishing a stable release, set it as the latest release to make its appcasts available to
 installed clients. Each appcast points to the installer under
-`https://github.com/Loosand/plinth/releases/download/v<version>/<file name>`.
+`https://github.com/DEEIX-AI/plinth/releases/download/v<version>/<file name>`.
 
 The app bundles [English](../CHANGELOG.md) and [Simplified Chinese](../CHANGELOG.zh-CN.md)
 release notes. Add a `## <version> · <date>` heading and an entry in each language before tagging.

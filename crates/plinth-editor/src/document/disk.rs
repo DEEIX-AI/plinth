@@ -9,6 +9,8 @@ use plinth_i18n::t;
 use super::progress::{Counted, ReadProgress};
 
 mod append;
+#[cfg(not(target_arch = "wasm32"))]
+mod legacy_large;
 mod save_job;
 pub use save_job::{HandedSave, SaveJob, Saved};
 
@@ -254,8 +256,6 @@ impl Document {
 
     /// 把文档的内容按当前的编码写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。
     fn write_content(&self, target: &Path) -> io::Result<Metadata> {
-        let bom = self.encoding == Encoding::Utf8Bom;
-
         let written = match &self.text {
             Content::Rope(rope) => write_rope(target, rope, self.encoding)?,
             Content::Large(large) => {
@@ -266,7 +266,7 @@ impl Document {
                 }
 
                 // 片段引用原文件的字节范围，原地写入会在读取这些片段之前截断原文件。
-                write_atomic(target, bom, false, |out| large.write_to(out))?
+                write_large(target, large, self.encoding, SaveDestination::read(target)?)?
                 // 继续引用被替换掉的原文件（打开着的句柄仍指向原来的内容），与新文件内容相同：
                 // 重新打开要按文件大小重建行索引，同步保存在界面线程上执行（另存为、关闭前保存），
                 // 不在这里做。原文件占的磁盘空间在文档关闭或重新载入时释放。
@@ -686,7 +686,7 @@ impl Document {
         let Some(path) = &self.path else {
             return Err(t!("editor-file-no-path").to_owned());
         };
-        if self.is_large() {
+        if self.is_large() && !large_encoding(encoding) {
             return Err(t!("editor-large-utf8-only").to_owned());
         }
         Ok(EncodingReread {
@@ -730,8 +730,7 @@ impl Document {
     /// 文档只读或该编码不支持写入时不能。大文件按片段原样写出原文件的字节，
     /// 只能用 UTF-8（带或不带 BOM）。
     pub fn can_save_with(&self, encoding: Encoding) -> bool {
-        let utf8 = matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom);
-        !self.readonly && encoding.writable() && (utf8 || !self.is_large())
+        !self.readonly && encoding.writable() && (large_encoding(encoding) || !self.is_large())
     }
 
     /// 文件在磁盘上被重命名或移动（例如在文件树中重命名）后更新路径。
@@ -784,12 +783,12 @@ impl Document {
     }
 
     /// 尚未读取的文档读取时用的编码：用户选的（见 `Document::chosen`），没有选时为 `None`。
-    pub(crate) fn reads_with(&self) -> Option<Encoding> {
+    pub fn reads_with(&self) -> Option<Encoding> {
         self.chosen
     }
 
-    /// 读好以后按 `encoding` 解码时记下它，之后从磁盘重新读取仍按它解码。
-    pub(crate) fn keep_chosen(&mut self, encoding: Option<Encoding>) {
+    /// 记下用户明确选择的编码，供会话恢复和后续的磁盘读取使用。
+    pub fn keep_chosen(&mut self, encoding: Option<Encoding>) {
         self.chosen = encoding.or(self.chosen);
     }
 
@@ -915,10 +914,13 @@ impl Document {
         let overlong = matches!(&loaded.text, Content::Large(large) if large.has_overlong_lines());
         self.readonly = matches!(loaded.encoding, Encoding::Lossy | Encoding::Binary) || overlong;
         if matches!(&loaded.text, Content::Large(_))
-            && PreviewKind::of(self.highlighter.language()) == Some(PreviewKind::Json)
+            && matches!(
+                PreviewKind::of(self.highlighter.language()),
+                Some(PreviewKind::Json | PreviewKind::Mermaid)
+            )
         {
             // 重载成分段读取的大文件后，不再提供 JSON 结构图。
-            self.json_preview = false;
+            self.diagram_preview = false;
             self.split = false;
         }
         // 只读预览继续保持只读；排版后的 Markdown 与新读入的文本一样可编辑。
@@ -956,6 +958,32 @@ impl Document {
 fn load_as(path: &Path, encoding: Encoding) -> Result<Loaded, OpenError> {
     let mut opened = plinth_backend::fs::open(path, 0)?;
     let mtime = opened.metadata.modified;
+    if opened.metadata.len > OPEN_LIMIT {
+        return Err(OpenError::TooLarge(opened.metadata.len));
+    }
+    if opened.metadata.len > LARGE_FILE {
+        if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+            let size = opened.metadata.len;
+            let large = LargeText::open(opened.into_handle())?;
+            let encoding = if large.is_utf8() {
+                encoding
+            } else {
+                Encoding::Lossy
+            };
+            return Ok(loaded_large(large, encoding, mtime, size));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(codec) = legacy_large::supported(encoding) {
+            let size = opened.metadata.len;
+            let (large, damaged) = legacy_large::decode(opened, codec, None)?;
+            return Ok(loaded_large(
+                large,
+                if damaged { Encoding::Lossy } else { encoding },
+                mtime,
+                size,
+            ));
+        }
+    }
     // 文档打开时不超过 `LARGE_FILE`，之后文件可能变大：超过时按大文件的规则只支持 UTF-8，
     // 不把整个文件读进内存再解码。读的过程中还在变大的，读到上限为止再判断。
     let mut bytes = Vec::new();
@@ -987,7 +1015,6 @@ fn load_chosen(
     encoding: Encoding,
 ) -> Result<Loaded, OpenError> {
     match chosen {
-        Some(Encoding::Utf8) => load_with(path, true, Encoding::Utf8, None),
         Some(chosen) => load_as(path, chosen),
         None => load_with(path, allow_binary, encoding, None),
     }
@@ -1036,18 +1063,21 @@ fn load_with(
             (true, true) => Encoding::Utf8Bom,
             (true, false) => Encoding::Utf8,
         };
-        let line_ending = if large.is_crlf() {
-            LineEnding::CrLf
-        } else {
-            LineEnding::Lf
-        };
-        return Ok(Loaded {
-            text: Content::Large(Box::new(large)),
-            encoding,
-            line_ending,
-            mtime,
-            len: size,
-        });
+        #[cfg(not(target_arch = "wasm32"))]
+        if encoding == Encoding::Lossy {
+            let mut raw = plinth_backend::fs::open(path, 0)?;
+            if raw.metadata.len == size && raw.metadata.modified == mtime {
+                let codec = legacy_large::supported(prefer)
+                    .or_else(|| legacy_large::detect(&mut raw).ok().flatten());
+                if let Some(codec) = codec {
+                    let (decoded, damaged) = legacy_large::decode(raw, codec, None)?;
+                    if !damaged {
+                        return Ok(loaded_large(decoded, Encoding::Legacy(codec), mtime, size));
+                    }
+                }
+            }
+        }
+        return Ok(loaded_large(large, encoding, mtime, size));
     }
 
     // 合法的 UTF-8 边读边建 rope，内存中不会同时存在整个文件的另一份副本；BOM 的处理与
@@ -1129,10 +1159,17 @@ pub(super) fn write_atomic(
     let options = SaveOptions {
         bom,
         in_memory,
-        prefer_in_place: false,
-        before_replace: None,
+        ..SaveOptions::default()
     };
-    match plinth_backend::fs::save(path, &options, write) {
+    save_with_options(path, &options, write)
+}
+
+fn save_with_options(
+    path: &Path,
+    options: &SaveOptions<'_>,
+    write: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+) -> io::Result<Metadata> {
+    match plinth_backend::fs::save(path, options, write) {
         Ok(written) => Ok(written),
         Err(SaveError::ReadOnly) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -1142,6 +1179,74 @@ pub(super) fn write_atomic(
         Err(SaveError::TemporaryFile) => Err(io::Error::other(t!("editor-temp-file-failed"))),
         Err(SaveError::Io(error)) => Err(error),
     }
+}
+
+fn large_encoding(encoding: Encoding) -> bool {
+    if matches!(encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    return legacy_large::supported(encoding).is_some();
+    #[cfg(target_arch = "wasm32")]
+    return false;
+}
+
+fn loaded_large(large: LargeText, encoding: Encoding, mtime: Option<Stamp>, len: u64) -> Loaded {
+    let line_ending = if large.is_crlf() {
+        LineEnding::CrLf
+    } else {
+        LineEnding::Lf
+    };
+    Loaded {
+        text: Content::Large(Box::new(large)),
+        encoding,
+        line_ending,
+        mtime,
+        len,
+    }
+}
+
+/// Snapshot the real destination. A transcoded large buffer points to a scratch file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SaveDestination(Option<Metadata>);
+
+impl SaveDestination {
+    fn read(path: &Path) -> io::Result<Self> {
+        match plinth_backend::fs::metadata(path) {
+            Ok(metadata) => Ok(Self(Some(metadata))),
+            Err(error) if plinth_backend::fs::is_absent(&error) => Ok(Self(None)),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn check(self, path: &Path) -> io::Result<()> {
+        if Self::read(path)? != self {
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
+        Ok(())
+    }
+}
+
+fn write_large(
+    target: &Path,
+    large: &LargeText,
+    encoding: Encoding,
+    destination: SaveDestination,
+) -> io::Result<Metadata> {
+    destination.check(target)?;
+    let validate = |path: &Path| destination.check(path);
+    let options = SaveOptions {
+        bom: encoding == Encoding::Utf8Bom,
+        before_publish: Some(&validate),
+        ..SaveOptions::default()
+    };
+    save_with_options(target, &options, |out| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(codec) = legacy_large::supported(encoding) {
+            return large.write_chunks(|chunk| legacy_large::encode(out, codec, chunk));
+        }
+        large.write_to(out)
+    })
 }
 
 /// 把 `rope` 按编码 `encoding` 写到 `target`，先写临时文件再改名替换，返回写入后的文件信息。

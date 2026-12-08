@@ -77,7 +77,7 @@ pub(crate) struct PaneUi {
     /// 拆分前的整个编辑区；没有拆分时为 `None`。
     pub card: Option<Rect>,
     /// 整张编辑区卡片（含顶栏那一行）。
-    area: Rect,
+    pub(crate) area: Rect,
     /// 拖动标签时松开会放到的位置，以及标出它的区域。
     pub drop: Option<(TabDrop, Rect)>,
     /// 鼠标所在的前台以外的窗格：`App::pointer` 的悬停按这个窗格判断。

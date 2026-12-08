@@ -13,7 +13,7 @@ use plinth_i18n::t;
 use plinth_render::{Color, Faux, FontKind, Frame, Rect};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::app::animation::{Card, LinkTooltip, dialog_curve, reveal};
+use crate::app::animation::{Card, dialog_curve, reveal};
 use crate::app::workspace::tab_names::{tab_folder, tab_icon_name};
 use crate::app::{
     App, DropZone, Hover, MenuButton, Parent, ScrollArea, ThumbLook, WORD_HIGHLIGHT_COUNT,
@@ -40,8 +40,13 @@ pub(crate) mod settings;
 mod status;
 mod suggest;
 mod terminal;
+mod tooltip;
 mod word_highlight;
 mod workspace;
+
+use tooltip::draw_tooltip;
+#[cfg(test)]
+use tooltip::tip_lines;
 
 pub(crate) use word_highlight::is_word_char;
 use word_highlight::{line_occurrences, marked_occurrences};
@@ -57,7 +62,9 @@ use workspace::sidebar::{
     draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
     tree_overflow,
 };
-use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
+use workspace::top_bar::{
+    draw_settings_button, draw_terminal_button, draw_top_bar, draw_window_controls,
+};
 
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
 ///
@@ -213,6 +220,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
     draw_terminal_button(app, frame);
+    draw_settings_button(app, frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();
@@ -349,29 +357,76 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 /// `editor` 为假时不修整编辑区：终端面板正盖在它上面，它的圆角已在面板之前修整过。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     let l = &app.layout;
-    let p = &app.palette;
 
     if l.sidebar.right() > 0.0 {
-        frame.round_corners(l.sidebar, RADIUS_ISLAND, p.frame_bg);
+        round_island(app, frame, l.sidebar);
     }
     if editor {
         round_editor_corners(app, frame);
     }
     if l.terminal.h > 0.0 {
-        frame.round_corners(l.terminal, RADIUS_ISLAND, p.frame_bg);
+        round_island(app, frame, l.terminal);
     }
 }
 
 /// 修整编辑区卡片（顶栏那一行连同下面的编辑区）的四角，见 [`draw_island_corners`]。
 fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
     let l = &app.layout;
-    let editor = Rect::new(
-        l.top_bar.x,
-        l.top_bar.y,
-        l.top_bar.w,
-        l.editor.bottom() - l.top_bar.y,
-    );
-    frame.round_corners(editor, RADIUS_ISLAND, app.palette.frame_bg);
+    let editor = if app.panes.card.is_some() {
+        app.panes.area
+    } else {
+        Rect::new(
+            l.top_bar.x,
+            l.top_bar.y,
+            l.top_bar.w,
+            l.editor.bottom() - l.top_bar.y,
+        )
+    };
+    round_island(app, frame, editor);
+}
+
+/// 按 [`App::island_corners`] 给出的四角半径修整卡片 `rect` 的圆角；四个角半径不全相同时分
+/// 四个象限分别裁切，避免圆角较大的外角把相邻内角一并裁大。
+fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
+    let [tl, tr, br, bl] = app.island_corners(rect);
+    let bg = app.palette.frame_bg;
+    if tl == tr && tr == br && br == bl {
+        frame.round_corners(rect, tl, bg);
+        return;
+    }
+    let hw = rect.w * 0.5;
+    let hh = rect.h * 0.5;
+    let quads = [
+        (tl, Rect::new(rect.x, rect.y, hw, hh)),
+        (tr, Rect::new(rect.x + hw, rect.y, rect.w - hw, hh)),
+        (
+            br,
+            Rect::new(rect.x + hw, rect.y + hh, rect.w - hw, rect.h - hh),
+        ),
+        (bl, Rect::new(rect.x, rect.y + hh, hw, rect.h - hh)),
+    ];
+    for (r, quad) in quads {
+        if r > 0.5 {
+            frame.within(quad, |frame| frame.round_corners(rect, r, bg));
+        }
+    }
+}
+
+/// 为客户端自绘标题栏的 Linux 窗口裁出透明外圆角并绘制 1 px 外描边。
+///
+/// 须在整帧主体与所有浮层（含设置快照/动画）绘制完成之后最后执行，确保外缘和圆角不受
+/// 遮盖，也不会被缓存进主区快照。
+pub(crate) fn draw_window_frame(app: &App, frame: &mut Frame<'_>) {
+    let Some((radius, transparent_corners)) = app.window_frame_chrome() else {
+        return;
+    };
+    let border = if app.palette.dark {
+        Color::hex(0xffffff).alpha(if app.window.focused { 0.12 } else { 0.08 })
+    } else {
+        Color::hex(0x000000).alpha(if app.window.focused { 0.14 } else { 0.09 })
+    };
+    let zoom = app.zoom();
+    frame.window_frame(radius / zoom, 1.0 / zoom, border, transparent_corners);
 }
 
 /// 拖动文件经过窗口时，为松手后接收该文件的终端面板或编辑区（含标签栏）绘制放置目标底色。
@@ -477,340 +532,6 @@ fn draw_drag_card(app: &App, frame: &mut Frame<'_>, name: Cow<'_, str>) -> (Rect
 
 /// 绘制按钮的悬停提示。
 ///
-/// 鼠标在按钮上停留满 `TOOLTIP_DELAY`（500 毫秒）才显示，避免鼠标扫过时闪现。提示位于按钮
-/// 下方并水平居中；下方放不下时（状态栏上的按钮）改在上方；概览标尺上的提示位于标尺左侧。
-fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
-    let previous_link = app.overlays.tooltip.link.take();
-    // 鼠标刚离开的提示在原处淡出。
-    if let Some((button, label, beside, clock)) = &app.overlays.tooltip.leaving {
-        draw_tip(app, frame, (*button, label, *beside), clock.fade_out());
-    }
-    // 停留时间不足时直接返回，不拼接提示文字，也不查找命中框。
-    let rested = app
-        .overlays
-        .tooltip
-        .since
-        .is_some_and(|since| since.elapsed() >= TOOLTIP_DELAY);
-    if !rested {
-        return;
-    }
-    let mut link_target = None;
-    let (button, label): (Rect, String) = match workspace::panel::tooltip(app) {
-        Some(tip) => tip,
-        None => match app.pointer.hover {
-            Hover::Search(button) => (
-                SearchParts::new(app.layout.search).rect(button),
-                button.label(),
-            ),
-            Hover::TreeTool(tool) => match app.hits.tree_tools.iter().find(|(_, t)| *t == tool) {
-                Some(&(button, _)) => (button, tool.label().to_owned()),
-                None => return,
-            },
-            Hover::TreeMore => match app.hits.tree_more {
-                Some(button) => (button, t!("workspace-tip-more-actions").to_owned()),
-                None => return,
-            },
-            Hover::CloudBadge(_) => {
-                let (x, y) = app.mouse();
-                let Some(&(badge, status)) =
-                    app.hits.cloud_badges.iter().find(|(r, _)| r.contains(x, y))
-                else {
-                    return;
-                };
-                (badge, status.label().to_owned())
-            }
-            Hover::SidebarButton => (
-                app.layout.sidebar_button,
-                crate::layout::with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar)),
-            ),
-            Hover::WorkspaceHistory(forward) => (
-                app.hits.workspace_history[usize::from(forward)],
-                if forward {
-                    t!("cmd-go-forward")
-                } else {
-                    t!("cmd-go-back")
-                }
-                .to_owned(),
-            ),
-            Hover::FocusMode => (
-                app.hits.focus_mode,
-                crate::layout::with_key(
-                    t!("cmd-markdown-focus-mode"),
-                    Some(Action::MarkdownFocusMode),
-                ),
-            ),
-            Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
-            Hover::TerminalButton => {
-                let label = if app.terminal.open {
-                    t!("terminal-hide-panel")
-                } else {
-                    t!("terminal-show-panel")
-                };
-                (
-                    app.layout.terminal_button,
-                    crate::layout::with_key(label, Some(Action::ToggleTerminalPanel)),
-                )
-            }
-            Hover::Preview(mode) => {
-                use plinth_editor::PreviewMode::*;
-                let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
-                // 「预览」对应 ⇧⌘V（在源代码与预览之间切换）。
-                match mode {
-                    Source => (source, t!("preview-mode-source").to_owned()),
-                    Split => (split, t!("preview-mode-split").to_owned()),
-                    Preview => (
-                        preview,
-                        crate::layout::with_key(
-                            t!("preview-mode-preview"),
-                            Some(Action::TogglePreview),
-                        ),
-                    ),
-                }
-            }
-            // 格式工具栏的按钮：名字和快捷键。
-            Hover::SelectionTool(tool) => {
-                let Some(&(rect, _)) = app.hits.selection_tools.iter().find(|(_, t)| *t == tool)
-                else {
-                    return;
-                };
-                (
-                    rect,
-                    crate::layout::with_key(tool.label(), Some(tool.action())),
-                )
-            }
-            // Markdown 预览中的链接：提示地址，脚注的编号提示脚注的内容；可编辑的预览中另起一行
-            // 说明怎样打开。
-            Hover::MarkdownLink(i) | Hover::MarkdownLinkText(i)
-                if !app.markdown_link_is_control(i) =>
-            {
-                let Some((rect, url)) = app.hits.markdown_links.get(i) else {
-                    return;
-                };
-                let source = app.editor.active().map(|doc| (doc.id, doc.revision));
-                let (x, y) = app.mouse();
-                if !rect.contains(x, y)
-                    && !previous_link.is_some_and(|tip| {
-                        Some(tip.source) == source
-                            && tip.anchor == *rect
-                            && tip.target == *url
-                            && tip.contains(x, y)
-                    })
-                {
-                    return;
-                }
-                link_target = source.map(|source| (source, url));
-                let note = (url.strip_prefix("#fn-")).and_then(|n| {
-                    app.preview
-                        .markdown
-                        .session
-                        .parsed
-                        .as_ref()?
-                        .footnote_text(n)
-                });
-                let text = match note {
-                    Some(note) => note,
-                    None if url.starts_with("#fnref-") => return,
-                    None => url.clone(),
-                };
-                // 无法打开的链接另起一行显示原因。
-                let text = match app.preview.markdown.links.get(url) {
-                    Some(broken) => format!("{text}\n{}", broken.reason()),
-                    None => text,
-                };
-                let key = if cfg!(target_os = "macos") {
-                    "⌘"
-                } else {
-                    "Ctrl"
-                };
-                match app.pointer.hover {
-                    Hover::MarkdownLinkText(_) => {
-                        let hint = t!("preview-markdown-link-hint", key = key);
-                        (*rect, format!("{text}\n{hint}"))
-                    }
-                    _ => (*rect, text),
-                }
-            }
-            Hover::MarkdownLink(i) => {
-                use plinth_preview::markdown::properties::control::{
-                    NestedAction, PropertyControl, RowAction,
-                };
-                let (Some((rect, _)), Some(control)) =
-                    (app.hits.markdown_links.get(i), app.hits.property_control(i))
-                else {
-                    return;
-                };
-                let (x, y) = app.mouse();
-                if !rect.contains(x, y) {
-                    return;
-                }
-                let label = match control {
-                    PropertyControl::Add => t!("properties-add"),
-                    PropertyControl::Fields => t!("properties-source-done"),
-                    PropertyControl::Cancel => t!("properties-source-cancel"),
-                    PropertyControl::Source => t!("properties-view-source"),
-                    PropertyControl::Row(_, RowAction::Type)
-                    | PropertyControl::Nested(_, NestedAction::Type) => t!("properties-type"),
-                    PropertyControl::Row(_, RowAction::AddItem)
-                    | PropertyControl::Nested(_, NestedAction::AddItem) => {
-                        t!("properties-add-item")
-                    }
-                    PropertyControl::Nested(_, NestedAction::AddKey) => t!("properties-add"),
-                    PropertyControl::Row(_, RowAction::RemoveItem(_))
-                    | PropertyControl::Nested(_, NestedAction::Delete) => {
-                        t!("properties-remove-item")
-                    }
-                    PropertyControl::Row(_, RowAction::Delete) => t!("properties-delete-field"),
-                    _ => return,
-                };
-                (*rect, label.to_owned())
-            }
-            Hover::ImageAction(action) => {
-                let Some(hovered) = app.preview.markdown.image_hover else {
-                    return;
-                };
-                let Some(image) = app.hits.markdown_images.iter().find(|i| i.rect == hovered)
-                else {
-                    return;
-                };
-                let Some(overlay) = image.overlay_layout(app.preview.markdown.area) else {
-                    return;
-                };
-                let rect = if action == crate::app::preview::markdown::resize::ImageAction::Delete {
-                    let Some(del) = overlay.delete else {
-                        return;
-                    };
-                    del
-                } else {
-                    let Some((rect, _)) = overlay.pill_buttons.iter().find(|(_, a)| *a == action)
-                    else {
-                        return;
-                    };
-                    *rect
-                };
-                (rect, action.label().to_owned())
-            }
-            _ => return,
-        },
-    };
-    let tip = (button, label.as_str(), false);
-    let opacity = app.tooltip_opacity();
-    let card = draw_tip(app, frame, tip, opacity);
-    if let Some((source, target)) = link_target.filter(|_| opacity > 0.0) {
-        *app.overlays.tooltip.link.borrow_mut() = Some(LinkTooltip {
-            card,
-            anchor: button,
-            source,
-            pane: app.editor.panes.focused,
-            target: target.clone(),
-        });
-    }
-    *app.overlays.tooltip.last.borrow_mut() = Some((button, label, false));
-}
-
-/// 画一条提示：对着 `button`，文字 `label`；`beside` 时放在按钮左侧（概览标尺紧靠窗口右边缘），
-/// 否则放在按钮下方。整条按 `opacity` 变淡，用于淡入淡出。
-fn draw_tip(app: &App, frame: &mut Frame<'_>, tip: (Rect, &str, bool), opacity: f32) -> Rect {
-    let (button, label, beside) = tip;
-    frame.with_opacity(opacity, |frame| {
-        draw_tip_card(app, frame, button, label, beside)
-    })
-}
-
-fn draw_tip_card(
-    app: &App,
-    frame: &mut Frame<'_>,
-    button: Rect,
-    label: &str,
-    beside: bool,
-) -> Rect {
-    let p = &app.palette;
-    // 提示分「名称   快捷键」两栏，快捷键以淡色显示在右侧，两栏间距至少 16 逻辑像素。含 `\n` 时
-    // 第一段为正文，其余各段为淡色说明（如标签的文件名和所在目录）。
-    let (name, key) = match label.split_once(crate::layout::TIP_KEY) {
-        Some((name, key)) => (name, Some(key)),
-        None => (label, None),
-    };
-    let size = app.fonts.ui_small;
-    let key_w = key.map_or(0.0, |k| 16.0 + frame.measure(FontKind::Ui, size, k));
-    // 提示宽度不超过 `TOOLTIP_MAX_WIDTH`，也不超出窗口（左右各留 4 逻辑像素边距）；
-    // 文字区再减去左右各 10 逻辑像素的内边距。
-    let max_width = TOOLTIP_MAX_WIDTH.min(app.layout.window.w - 8.0);
-    let room = max_width - 20.0;
-    let lines = tip_lines(name, room, key_w, |piece| {
-        frame.measure(FontKind::Ui, size, piece)
-    });
-    let name_w = lines
-        .iter()
-        .map(|(line, _)| frame.measure(FontKind::Ui, size, line))
-        .fold(0.0, f32::max);
-    let width = (name_w + key_w + 20.0).min(max_width);
-    // 单行高 26 逻辑像素，每多一行增加 18。
-    const LINE: f32 = 18.0;
-    let height = 8.0 + LINE * lines.len() as f32;
-    let rect = if beside {
-        // 概览标尺紧靠窗口右边缘：提示放在标尺左侧、与鼠标同高，不遮挡鼠标所指的标记。
-        Rect::new(
-            button.x - 8.0 - width,
-            button.y + button.h / 2.0 - height / 2.0,
-            width,
-            height,
-        )
-    } else {
-        let below = button.bottom() + 6.0;
-        let y = if below + height > app.layout.window.bottom() {
-            button.y - 6.0 - height
-        } else {
-            below
-        };
-        Rect::new(
-            (button.x + (button.w - width) / 2.0)
-                .clamp(4.0, (app.layout.window.right() - width - 4.0).max(4.0)),
-            y,
-            width,
-            height,
-        )
-    };
-    draw_card(frame, p, rect, RADIUS_ROW, p.popup_bg);
-    for (i, &(line, body)) in lines.iter().enumerate() {
-        let row = Rect::new(rect.x, rect.y + 4.0 + LINE * i as f32, rect.w, LINE);
-        let color = if body { p.text } else { p.text_dim };
-        ui_text_small(frame, app, rect.x + 10.0, row, line, color, rect);
-    }
-    if let Some(key) = key {
-        let w = frame.measure(FontKind::Ui, size, key);
-        let row = Rect::new(rect.x, rect.y + 4.0, rect.w, LINE);
-        ui_text_small(
-            frame,
-            app,
-            rect.right() - 10.0 - w,
-            row,
-            key,
-            p.text_dim,
-            rect,
-        );
-    }
-    rect
-}
-
-/// 把提示正文 `name` 按宽度 `room`（逻辑像素）折行，返回各行及其是否属于正文段。
-///
-/// `name` 以 `\n` 分段，第一段为正文，其余为说明；正文折出的各行都属于正文段。快捷键只占
-/// 第一行，因此第一段的宽度再减去 `key_w`。`measure` 返回一段文字的宽度（逻辑像素）。
-fn tip_lines(
-    name: &str,
-    room: f32,
-    key_w: f32,
-    mut measure: impl FnMut(&str) -> f32,
-) -> Vec<(&str, bool)> {
-    let mut lines = Vec::new();
-    for (i, part) in name.split('\n').enumerate() {
-        let width = (room - if i == 0 { key_w } else { 0.0 }).max(1.0);
-        let wrapped = crate::layout::wrap_text(part, width, &mut measure);
-        lines.extend(wrapped.into_iter().map(|line| (line, i == 0)));
-    }
-    lines
-}
-
 /// 返回文本在 `rect` 内垂直居中时的基线 y 坐标（逻辑像素，取整）。
 fn baseline_in(rect: Rect, ascent: f32, descent: f32) -> f32 {
     (rect.y + (rect.h - (ascent + descent)) / 2.0 + ascent).round()

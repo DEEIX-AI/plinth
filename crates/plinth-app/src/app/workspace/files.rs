@@ -3,6 +3,7 @@
 //! 系统文件面板由 [`Pick`] 描述用途，[`App::pick`] 弹出，选择结果经事件循环回到
 //! [`App::on_picked`]。保存有界面线程与后台两条路径，后台保存见 `background_save.rs`。
 
+use std::collections::VecDeque;
 use std::io;
 
 use web_time::{Duration, Instant};
@@ -27,6 +28,14 @@ pub(crate) struct AutoSaveWatch {
     due: Option<(Vec<(DocumentId, u64)>, Instant)>,
     /// 上次保存时的文档和版本号。
     tried: Vec<(DocumentId, u64)>,
+}
+
+/// A batch keeps the workspace's saves in sequence until background writes release the lock.
+#[derive(Default)]
+pub(in crate::app) struct SaveBatch {
+    files: VecDeque<DocumentId>,
+    waiting_for: Option<DocumentId>,
+    conflicts: usize,
 }
 
 /// 系统文件对话框的用途。
@@ -596,7 +605,7 @@ impl App {
             Some(path) => self.folder_of(path),
             None => match self.editor.root() {
                 Some(root) => root.to_path_buf(),
-                None => std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from),
+                None => system::home_dir().unwrap_or_else(|| PathBuf::from("/")),
             },
         };
         if self.open_in_builtin_terminal(&dir) {
@@ -906,6 +915,82 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn save_all(&mut self) {
+        if self.disk.save_all.is_some()
+            || !self.disk.save_all_drafts.is_empty()
+            || self.closing.continuation.is_some()
+        {
+            return;
+        }
+        let mut batch = SaveBatch::default();
+        for doc in self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| doc.is_dirty() && doc.unwritable_reason().is_none())
+        {
+            if doc.path.is_some() {
+                batch.files.push_back(doc.id);
+            } else if self.window.handle.is_some() {
+                self.disk.save_all_drafts.push_back(doc.id);
+            }
+        }
+        self.disk.save_all = Some(batch);
+        self.advance_save_all();
+    }
+
+    pub(in crate::app) fn advance_save_all(&mut self) {
+        // Tests and some hosts complete a save inline. Taking the batch keeps its position through
+        // callbacks that could otherwise reenter this loop.
+        let Some(mut batch) = self.disk.save_all.take() else {
+            return;
+        };
+        loop {
+            if !self.disk.saves.running.is_empty()
+                || self.overlays.alert.is_some()
+                || batch.waiting_for.is_some_and(|id| self.is_formatting(id))
+            {
+                self.disk.save_all = Some(batch);
+                return;
+            }
+            let Some(id) = batch.files.pop_front() else {
+                break;
+            };
+            let Some(doc) = self.editor.document_mut(id).filter(|doc| {
+                doc.path.is_some() && doc.is_dirty() && doc.unwritable_reason().is_none()
+            }) else {
+                continue;
+            };
+            if doc.check_overwrite() {
+                batch.conflicts += 1;
+            } else {
+                batch.waiting_for = Some(id);
+                self.save_by_id(id);
+            }
+        }
+        if batch.conflicts > 0 {
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-save-all-conflicts", count = batch.conflicts),
+            );
+        }
+        self.pick_next_draft();
+    }
+
+    fn pick_next_draft(&mut self) {
+        while let Some(&id) = self.disk.save_all_drafts.front() {
+            if self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.path.is_none() && doc.is_dirty())
+            {
+                self.pick(Pick::SaveAs(id));
+                return;
+            }
+            self.disk.save_all_drafts.pop_front();
+        }
+    }
+
     /// 保存有路径的文档 `id`：开启了「保存时格式化」时先格式化再保存。
     ///
     /// 不检查磁盘冲突，调用方已确认可以覆盖。
@@ -930,6 +1015,9 @@ impl App {
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
     /// 修改的文档在最后一次修改 [`AUTO_SAVE_DELAY`] 之后保存。返回下一次需要调用的时刻。
     pub(in crate::app) fn auto_save_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.frame.bench.silent() {
+            return None;
+        }
         // 查找条和跳转条在编辑区之内，不算离开。
         let left = self.auto_save_watch.focus == Some(Focus::Editor)
             && !matches!(
@@ -1246,7 +1334,14 @@ impl App {
             | Pick::AttachFile(_) => None,
         };
 
-        let Some(path) = path else { return };
+        let batch_draft =
+            matches!(kind, Pick::SaveAs(id) if self.disk.save_all_drafts.front() == Some(&id));
+        let Some(path) = path else {
+            if batch_draft {
+                self.disk.save_all_drafts.clear();
+            }
+            return;
+        };
 
         match kind {
             Pick::Open => {
@@ -1279,10 +1374,17 @@ impl App {
                 self.replace_picked_image(id, expected_rev, start, end, &path);
             }
             Pick::SaveAs(id) => {
-                if self.save_document(id, Some(path))
-                    && let Some(prompt) = continuation
-                {
+                let saved = self.save_document(id, Some(path));
+                if saved && let Some(prompt) = continuation {
                     self.save_then_close(prompt);
+                }
+                if batch_draft {
+                    if saved {
+                        self.disk.save_all_drafts.pop_front();
+                        self.pick_next_draft();
+                    } else {
+                        self.disk.save_all_drafts.clear();
+                    }
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]

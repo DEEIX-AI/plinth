@@ -196,6 +196,11 @@ enum Open {
     Array(usize),
 }
 
+/// JSON 键名捕获长度上限（字符），防止超大字符串值或畸形键在检查点中被反复克隆导致 OOM。
+const MAX_JSON_KEY_CHARS: usize = 256;
+/// JSON 嵌套栈深度上限，防止极深括号序列在检查点克隆时呈二次方耗尽内存。
+const MAX_JSON_DEPTH: usize = 256;
+
 /// JSON 扫描读到的位置在什么里面。
 #[derive(Clone, Default)]
 enum Mode {
@@ -203,8 +208,8 @@ enum Mode {
     Normal,
     /// 刚读到一个 `/`，看下一个字符是不是注释。
     Slash,
-    /// 字符串里：读到的内容，和上一个字符是不是转义用的 `\`。
-    Str(String, bool),
+    /// 字符串里：是否正在收集对象键（非键位置不分配字符）、已收集的键名、上一个字符是否是转义 `\`。
+    Str(bool, String, bool),
     /// `//` 注释里。
     Line,
     /// 块注释里：上一个字符是不是 `*`。
@@ -215,27 +220,38 @@ enum Mode {
 #[derive(Clone, Default)]
 struct Json {
     stack: Vec<Open>,
+    /// 超出 [`MAX_JSON_DEPTH`] 后的溢出深度计数，避免丢弃栈外括号配对。
+    overflow_depth: usize,
     mode: Mode,
 }
 
 impl Json {
     fn feed(&mut self, c: char) {
         match &mut self.mode {
-            Mode::Str(s, escaped @ true) => {
-                s.push(match c {
-                    'n' => '\n',
-                    't' => '\t',
-                    other => other,
-                });
+            Mode::Str(capture, s, escaped @ true) => {
+                if *capture && s.len() < MAX_JSON_KEY_CHARS {
+                    s.push(match c {
+                        'n' => '\n',
+                        't' => '\t',
+                        other => other,
+                    });
+                }
                 *escaped = false;
             }
-            Mode::Str(_, escaped) if c == '\\' => *escaped = true,
-            Mode::Str(s, _) if c == '"' => {
+            Mode::Str(_, _, escaped) if c == '\\' => *escaped = true,
+            Mode::Str(capture, s, _) if c == '"' => {
+                let capture = *capture;
                 let s = std::mem::take(s);
                 self.mode = Mode::Normal;
-                self.key(s);
+                if capture {
+                    self.key(s);
+                }
             }
-            Mode::Str(s, _) => s.push(c),
+            Mode::Str(capture, s, _) => {
+                if *capture && s.len() < MAX_JSON_KEY_CHARS {
+                    s.push(c);
+                }
+            }
             Mode::Line => {
                 if c == '\n' {
                     self.mode = Mode::Normal;
@@ -262,7 +278,8 @@ impl Json {
 
     /// 读完一个字符串：对象内、冒号之前的字符串是键。
     fn key(&mut self, s: String) {
-        if let Some(Open::Object(key, colon)) = self.stack.last_mut()
+        if self.overflow_depth == 0
+            && let Some(Open::Object(key, colon)) = self.stack.last_mut()
             && !*colon
         {
             *key = Some(s);
@@ -271,19 +288,41 @@ impl Json {
 
     fn normal(&mut self, c: char) {
         match c {
-            '"' => self.mode = Mode::Str(String::new(), false),
+            '"' => {
+                let capture = self.overflow_depth == 0
+                    && matches!(self.stack.last(), Some(Open::Object(_, false)));
+                self.mode = Mode::Str(capture, String::new(), false);
+            }
             '/' => self.mode = Mode::Slash,
-            '{' => self.stack.push(Open::Object(None, false)),
-            '[' => self.stack.push(Open::Array(0)),
+            '{' => {
+                if self.stack.len() < MAX_JSON_DEPTH {
+                    self.stack.push(Open::Object(None, false));
+                } else {
+                    self.overflow_depth += 1;
+                }
+            }
+            '[' => {
+                if self.stack.len() < MAX_JSON_DEPTH {
+                    self.stack.push(Open::Array(0));
+                } else {
+                    self.overflow_depth += 1;
+                }
+            }
             '}' | ']' => {
-                self.stack.pop();
+                if self.overflow_depth > 0 {
+                    self.overflow_depth -= 1;
+                } else {
+                    self.stack.pop();
+                }
             }
             ':' => {
-                if let Some(Open::Object(_, colon)) = self.stack.last_mut() {
+                if self.overflow_depth == 0
+                    && let Some(Open::Object(_, colon)) = self.stack.last_mut()
+                {
                     *colon = true;
                 }
             }
-            ',' => match self.stack.last_mut() {
+            ',' if self.overflow_depth == 0 => match self.stack.last_mut() {
                 Some(Open::Object(key, colon)) => {
                     *key = None;
                     *colon = false;
@@ -300,7 +339,7 @@ impl Json {
     /// 光标位于尚未写完的键内时，该键同样计入路径。
     fn path(&self) -> Vec<Segment> {
         let typing = match &self.mode {
-            Mode::Str(s, _) => Some(s),
+            Mode::Str(true, s, _) => Some(s),
             _ => None,
         };
         let last = self.stack.len().saturating_sub(1);

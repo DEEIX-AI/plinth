@@ -314,6 +314,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, index: usize, 
 
     app.preview.table_layout.edges = edges;
     app.preview.table_layout.sheets.clear();
+    app.preview.table_layout.tab_strip = Rect::default();
     if let Some(bar) = bar {
         draw_bar(app, frame, bar, &table, sheet_index);
     }
@@ -528,18 +529,37 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, table: &Table, curr
         right -= 16.0;
     }
 
-    let mut x = bar.x + 8.0;
-    let mut tabs = Vec::new();
-    for (index, sheet) in table.sheets.iter().enumerate() {
-        let name = if sheet.name.is_empty() {
-            t!("preview-table-sheet", number = index + 1)
-        } else {
-            sheet.name.clone()
-        };
-        let name = fit(frame, &name, size, 200.0, false).into_owned();
-        let w = frame.measure(FontKind::Ui, size, &name) + 2.0 * 10.0;
+    let clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0.0), bar.h);
+    let labels: Vec<(String, f32)> = table
+        .sheets
+        .iter()
+        .enumerate()
+        .map(|(index, sheet)| {
+            let name = if sheet.name.is_empty() {
+                t!("preview-table-sheet", number = index + 1)
+            } else {
+                sheet.name.clone()
+            };
+            let name = fit(frame, &name, size, 200.0, false).into_owned();
+            let w = frame.measure(FontKind::Ui, size, &name) + 2.0 * 10.0;
+            (name, w)
+        })
+        .collect();
+    let content = 12.0 + labels.iter().map(|(_, w)| w + 4.0).sum::<f32>();
+    let max = (content - clip.w).max(0.0);
+    let Some(view) = app
+        .editor
+        .active_mut()
+        .and_then(|doc| doc.table.as_deref_mut())
+    else {
+        return;
+    };
+    view.tab_scroll = view.tab_scroll.clamp(0.0, max);
+    let scroll = view.tab_scroll;
+    let mut x = bar.x + 8.0 - scroll;
+    let mut tabs = Vec::with_capacity(labels.len());
+    for (index, (name, w)) in labels.into_iter().enumerate() {
         let tab = Rect::new(x, bar.y + 6.0, w, bar.h - 12.0);
-        let clip = Rect::new(bar.x, bar.y, (right - bar.x).max(0.0), bar.h);
         let selected = index == current;
         if selected {
             frame.rect_corners(tab, p.selected, [RADIUS_ROW; 4], clip);
@@ -555,10 +575,22 @@ fn draw_bar(app: &mut App, frame: &mut Frame<'_>, bar: Rect, table: &Table, curr
             color,
             clip,
         );
-        tabs.push(tab);
+        tabs.push(tab.intersect(clip));
         x += w + 4.0;
     }
+    if max > 0.0 && clip.w > 0.0 {
+        let thumb = clip.w * (clip.w / content);
+        let x = clip.x + (clip.w - thumb) * (scroll / max);
+        frame.rect_clipped(
+            Rect::new(x, clip.bottom() - 2.0, thumb, 2.0),
+            p.text_dim,
+            1.0,
+            clip,
+        );
+    }
     app.preview.table_layout.sheets = tabs;
+    app.preview.table_layout.tab_strip = clip;
+    app.preview.table_layout.tab_scroll_max = max;
 }
 
 /// 返回各列的宽度（逻辑像素），按前 [`MEASURED_ROWS`] 行中最宽的文字确定。

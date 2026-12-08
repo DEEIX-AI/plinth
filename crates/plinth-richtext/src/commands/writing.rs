@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use plinth_core::Selection;
-use plinth_preview::markdown::{
+use plinth_markdown::{
     Markdown, cells, enter, format,
     paragraph::{self, Kind as ParagraphKind},
 };

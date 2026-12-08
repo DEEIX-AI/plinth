@@ -993,3 +993,39 @@ fn foreign_objects_draw_their_text_in_the_box_the_styles_give() {
     ));
     assert_eq!(empty.missing.len(), 1);
 }
+
+#[test]
+fn svg_image_rejects_file_urls_absolute_paths_and_parent_traversal() {
+    let dir = std::env::temp_dir().join(format!("plinth-svg-escape-{}", std::process::id()));
+    let inner = dir.join("inner");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&inner).unwrap();
+
+    // 在父目录放一张真实 1x1 PNG；子目录里的 SVG 绝不能通过 ../ 或 file:// 或绝对路径读到它。
+    let png = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8,
+        0xcf, 0xc0, 0xf0, 0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let secret = dir.join("secret.png");
+    std::fs::write(&secret, png).unwrap();
+
+    let abs = secret.to_string_lossy().replace('\\', "/");
+    for href in [
+        "../secret.png".to_owned(),
+        format!("file://{abs}"),
+        format!("file:///{abs}"),
+        abs,
+        r"\\127.0.0.1\share\secret.png".to_owned(),
+    ] {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="{href}" width="10" height="10"/></svg>"#
+        );
+        let drawing = Drawing::parse(&svg, Some(&inner), None).unwrap();
+        assert!(!drawing.missing.is_empty(), "should reject href={href}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

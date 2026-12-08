@@ -939,7 +939,7 @@ fn m4_fence_enter_rule_distinguishes_closed_vs_open() {
 
 #[test]
 fn m5_table_step_navigation_and_append_row() {
-    use plinth_preview::markdown::cells::Step;
+    use plinth_markdown::cells::Step;
     let md = "| 列一 | 列二 |\n| --- | --- |\n| 值1 | 值2 |\n";
     let rope = Rope::from_str(md);
     let parsed = markdown::parse(md);
@@ -968,7 +968,7 @@ fn m5_table_step_navigation_and_append_row() {
 
 #[test]
 fn m5_table_step_handles_escaped_pipes_and_loose_pipes() {
-    use plinth_preview::markdown::cells::Step;
+    use plinth_markdown::cells::Step;
     let md = "A \\| B | C\n--- | ---\n1 | 2\n";
     let rope = Rope::from_str(md);
     let parsed = markdown::parse(md);

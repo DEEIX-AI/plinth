@@ -149,23 +149,58 @@ pub fn is_valid_https_origin(origin: &str) -> bool {
         return false;
     };
     if authority.is_empty()
-        || authority.contains(['/', '?', '#', '*', '@', '\\', ' '])
+        || authority.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || authority.contains(['/', '?', '#', '*', '@', '\\', '%'])
         || authority.starts_with('.')
         || authority.ends_with('.')
     {
         return false;
     }
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) if !authority.starts_with('[') || h.ends_with(']') => (h, Some(p)),
-        _ => (authority, None),
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((ipv6, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        if ipv6.parse::<std::net::Ipv6Addr>().is_err() {
+            return false;
+        }
+        let port = if tail.is_empty() {
+            None
+        } else if let Some(p) = tail.strip_prefix(':') {
+            Some(p)
+        } else {
+            return false;
+        };
+        (ipv6, port)
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        if host.is_empty()
+            || host.contains(':')
+            || host.split('.').any(|label| {
+                label.is_empty()
+                    || label.starts_with('-')
+                    || label.ends_with('-')
+                    || !label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return false;
+        }
+        (host, port)
     };
     if host.is_empty() {
         return false;
     }
-    if let Some(port) = port
-        && (port.is_empty() || !port.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return false;
+    if let Some(port) = port {
+        let Ok(num) = port.parse::<u16>() else {
+            return false;
+        };
+        if num == 0 || (port.len() > 1 && port.starts_with('0')) {
+            return false;
+        }
     }
     true
 }

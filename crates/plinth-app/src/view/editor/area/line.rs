@@ -203,6 +203,11 @@ impl Screen<'_> {
 
     /// 对文本范围 `start..end` 在屏幕上占据的每一块调用 `f(y, x0, x1)`；跨段时每段一块。
     fn spans(&self, row: &Row<'_>, start: usize, end: usize, f: &mut dyn FnMut(f32, f32, f32)) {
+        if start == end {
+            let (part, x) = self.place(row, start);
+            f(row.y + part as f32 * self.lh, x, x);
+            return;
+        }
         if row.breaks.rows() == 1 {
             f(row.y, self.place(row, start).1, self.place(row, end).1);
             return;
@@ -261,7 +266,7 @@ impl Screen<'_> {
 
             // 只取可见列内的结果；可见段延伸到行尾时取到行尾，包括截断后未显示的部分。
             let to = if shown.end == row.chars.len() {
-                line_end
+                line_end.max(line_start + row.chars.len() + 1)
             } else {
                 line_start + shown.end
             };

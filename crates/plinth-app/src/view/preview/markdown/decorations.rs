@@ -453,3 +453,41 @@ pub(super) fn draw_broken_links(app: &mut App, frame: &mut Frame<'_>, area: Rect
     }
     app.hits.markdown_links = links;
 }
+
+/// Paint zero-width find results with source coordinates, including results on blank lines.
+pub(super) fn draw_empty_search_matches(
+    frame: &mut Frame<'_>,
+    laid: &Laid,
+    (search, rope): (&plinth_editor::Search, &ropey::Rope),
+    (left, top): (f32, f32),
+    area: Rect,
+    (matched, current): (Color, Color),
+) {
+    let first = laid.first_visible_block(top, area.y);
+    let Some(start) = laid.block_range(first) else {
+        return;
+    };
+    let end = laid
+        .iter_blocks()
+        .skip(first)
+        .take_while(|&(_, y, _)| top + y <= area.bottom())
+        .last()
+        .and_then(|(i, _, _)| laid.block_range(i))
+        .map_or(start.end, |r| r.end);
+    let start = rope.byte_to_char(start.start.min(rope.len_bytes()));
+    let end = rope.byte_to_char(end.min(rope.len_bytes()));
+    let selected = search.current_match();
+    for &(a, b) in search.matches_in(start, end.saturating_add(1)) {
+        if a == b
+            && a <= rope.len_chars()
+            && let Some((x, y, h)) = laid.caret_point(rope.char_to_byte(a))
+        {
+            let color = if selected == Some((a, b)) {
+                current
+            } else {
+                matched
+            };
+            frame.rect_clipped(Rect::new(left + x, top + y, 2.0, h), color, 1.0, area);
+        }
+    }
+}

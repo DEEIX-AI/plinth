@@ -170,13 +170,17 @@ impl App {
     /// 结束拖动但不放到其他窗格（切到其他应用时收不到松开）。
     pub(in crate::app) fn cancel_tab_drag(&mut self) {
         self.panes.drop = None;
-        self.release_tab();
+        self.finish_tab_drag(false);
     }
 
     /// 处理鼠标松开：拖动中的标签从松开处滑回它在标签栏中的位置。
     ///
     /// 没有形成拖动（仍是单击）时不移动；按在多选的标签上时只选它。
     pub(in crate::app) fn release_tab(&mut self) {
+        self.finish_tab_drag(true);
+    }
+
+    fn finish_tab_drag(&mut self, drop_allowed: bool) {
         let Some(drag) = self.tabs.drag.take() else {
             return;
         };
@@ -193,8 +197,21 @@ impl App {
             let docs = self.dragged_block(drag);
             let copy = self.pointer.modifiers.alt_key();
             self.panes.drop = None;
-            if let Some((drop, _)) = self.tab_drop_at(&docs, self.pointer.mouse, copy) {
-                self.drop_tabs(&docs, drag.id, drop, copy);
+            if drop_allowed {
+                let (x, y) = self.pointer.mouse;
+                if docs.len() == 1
+                    && self
+                        .editor
+                        .document(drag.id)
+                        .is_some_and(|doc| doc.path.is_none() && doc.holds_file_text())
+                    && self.panels.sidebar.view == super::SidebarView::Files
+                    && !self.sidebar_flat_list()
+                    && let Some(dir) = self.tree_dir_at(x, y)
+                {
+                    self.pick_in_directory(crate::app::Pick::SaveAs(drag.id), Some(dir));
+                } else if let Some((drop, _)) = self.tab_drop_at(&docs, self.pointer.mouse, copy) {
+                    self.drop_tabs(&docs, drag.id, drop, copy);
+                }
             }
             self.request_redraw();
             return;

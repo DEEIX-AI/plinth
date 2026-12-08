@@ -3,16 +3,20 @@
 use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
-use plinth_config::files::{canonicalize, write_atomic_bytes};
 use plinth_config::{AttributionDocument, Json, WORKSPACE_DIR, WorkspaceLayout, WorkspaceLock};
 use plinth_core::attribution::{AttributionMap, AttributionSpan, ContributorKind};
 use plinth_core::diff::line_hunks;
 
+use crate::disk::preserve_document_format;
 use crate::identity::{ExplicitIdentity, HookPayload, resolve_identity};
 use crate::outline::extract_headings;
+use crate::workspace_fs::{
+    read_optional_regular_utf8, read_regular_utf8, resolve_workspace_dir, resolve_workspace_file,
+    write_confined_bytes,
+};
 
 /// 内置 Agent 使用指南（唯一来源为仓库根目录 `skills/plinth/SKILL.md`）。
 pub const GUIDE: &str = include_str!("../../../skills/plinth/SKILL.md");
@@ -126,6 +130,13 @@ pub fn run(args: &[String]) -> Result<String> {
             "-v" | "--version" => {
                 return Ok(format!("plinth-cli {}\n", env!("CARGO_PKG_VERSION")));
             }
+            flag if takes_subcommand_value(flag) => {
+                rest.push(arg.clone());
+                if let Some(val) = args.get(i + 1) {
+                    i += 1;
+                    rest.push(val.clone());
+                }
+            }
             _ => rest.push(arg.clone()),
         }
         i += 1;
@@ -202,16 +213,7 @@ fn cmd_ls(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     }
     let layout = WorkspaceLayout::new(&opts.workspace);
     let base = match args.first() {
-        Some(sub) => {
-            let norm = layout
-                .normalize_relative(Path::new(sub))
-                .ok_or_else(|| CliError::usage(format!("非法的子目录路径：{sub}")))?;
-            let path = join_normalized(layout.root(), &norm);
-            if !path.is_dir() {
-                return Err(CliError::not_found(format!("目录不存在：{norm}")));
-            }
-            path
-        }
+        Some(sub) => resolve_workspace_dir(&layout, sub)?.1,
         None => layout.root().to_path_buf(),
     };
 
@@ -236,7 +238,7 @@ fn cmd_ls(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         let Some(norm) = layout.normalize_relative(path) else {
             continue;
         };
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Ok(text) = read_regular_utf8(path, &norm) else {
             continue;
         };
         let rev = AttributionMap::fingerprint(&text);
@@ -441,14 +443,11 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     let new_text = load_input_text(text_arg, use_stdin, from_path)?;
 
     let layout = WorkspaceLayout::new(&opts.workspace);
-    let (norm, disk_path) = resolve_workspace_file(&layout, &file)?;
+    let _ = resolve_workspace_file(&layout, &file)?;
 
     let _lock = acquire_workspace_lock(&layout)?;
-    let old_text = match std::fs::read_to_string(&disk_path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(CliError::io(e)),
-    };
+    let (norm, disk_path) = resolve_workspace_file(&layout, &file)?;
+    let old_text = read_optional_regular_utf8(&disk_path, &norm)?;
     let old_rev = old_text.as_deref().map(AttributionMap::fingerprint);
     if let Some(expected) = expect_rev.as_deref()
         && old_rev.as_deref() != Some(expected)
@@ -460,8 +459,9 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
     }
 
     let old_str = old_text.as_deref().unwrap_or("");
-    let hunks = line_hunks(old_str, &new_text);
-    let new_rev = AttributionMap::fingerprint(&new_text);
+    let final_text = preserve_document_format(old_text.as_deref(), &new_text);
+    let hunks = line_hunks(old_str, &final_text);
+    let new_rev = AttributionMap::fingerprint(&final_text);
 
     if dry_run {
         if opts.json {
@@ -490,7 +490,7 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         ));
     }
 
-    write_atomic_bytes(&disk_path, new_text.as_bytes()).map_err(CliError::io)?;
+    write_confined_bytes(&layout, &file, &disk_path, &norm, final_text.as_bytes())?;
 
     let identity = explicit_source
         .unwrap_or(Some(ContributorKind::Ai))
@@ -513,7 +513,7 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         let mut map = existing.unwrap_or_default();
         map.record_external_diff(
             old_str,
-            &new_text,
+            &final_text,
             identity.contributor,
             identity.conversation_id,
             Some(now_utc_iso8601()),
@@ -521,12 +521,12 @@ fn cmd_write(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         Some(map)
     } else {
         existing.map(|mut map| {
-            map.remap_from_baseline(old_str, &new_text);
+            map.remap_from_baseline(old_str, &final_text);
             map
         })
     };
     let tracked_spans = if let Some(map) = updated {
-        AttributionDocument::save_for_file(&layout, &norm, &new_text, &map).map_err(|error| {
+        AttributionDocument::save_for_file(&layout, &norm, &final_text, &map).map_err(|error| {
             let mut failure = CliError::io(error);
             failure.message = format!(
                 "文件 {norm} 已写入（rev:{new_rev}），但归属记录保存失败：{}",
@@ -896,19 +896,24 @@ fn cmd_attr_hook(opts: &GlobalOpts, args: &[String]) -> Result<String> {
         return Ok(String::new());
     };
     let layout = WorkspaceLayout::new(&opts.workspace);
-    let Some(norm) = layout.normalize_relative(Path::new(raw_file)) else {
+    let Ok((norm, disk_path)) = resolve_workspace_file(&layout, raw_file) else {
         // 工作区外部文件直接安静跳过，绝不报错打断 Agent。
         return Ok(String::new());
     };
-    let disk_path = join_normalized(layout.root(), &norm);
     if !is_markdown_path(&disk_path) {
         return Ok(String::new());
     }
 
-    let _lock = acquire_workspace_lock(&layout)?;
+    let _lock = match acquire_workspace_lock_with_timeout(&layout, hook_lock_timeout()) {
+        Ok(lock) => lock,
+        Err(_) => return Ok(String::new()),
+    };
     match phase {
         HookPhase::Pre => {
-            let text = std::fs::read_to_string(&disk_path).unwrap_or_default();
+            let Ok(text) = read_optional_regular_utf8(&disk_path, &norm) else {
+                return Ok(String::new());
+            };
+            let text = text.unwrap_or_default();
             AttributionDocument::save_baseline(&layout, &norm, &text).map_err(CliError::io)?;
             if opts.json {
                 let out = Json::object([
@@ -921,7 +926,7 @@ fn cmd_attr_hook(opts: &GlobalOpts, args: &[String]) -> Result<String> {
             }
         }
         HookPhase::Post => {
-            let Ok(current_text) = std::fs::read_to_string(&disk_path) else {
+            let Ok(Some(current_text)) = read_optional_regular_utf8(&disk_path, &norm) else {
                 return Ok(String::new());
             };
             let baseline = AttributionDocument::load_baseline(&layout, &norm).unwrap_or_default();
@@ -965,37 +970,70 @@ enum HookPhase {
     Post,
 }
 
+fn takes_subcommand_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--lines"
+            | "--chars"
+            | "--text"
+            | "--from"
+            | "--expect-rev"
+            | "--source"
+            | "--agent"
+            | "--model"
+            | "--vendor"
+            | "--conversation"
+            | "--before"
+            | "--harness"
+            | "--event"
+    )
+}
+
+const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
+const HOOK_LOCK_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn configured_lock_timeout(default: Duration) -> Duration {
+    std::env::var("PLINTH_LOCK_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(default)
+}
+
+fn hook_lock_timeout() -> Duration {
+    configured_lock_timeout(HOOK_LOCK_TIMEOUT)
+}
+
 fn acquire_workspace_lock(layout: &WorkspaceLayout) -> Result<WorkspaceLock> {
-    layout.acquire_lock().map_err(CliError::io)
+    acquire_workspace_lock_with_timeout(layout, configured_lock_timeout(DEFAULT_LOCK_TIMEOUT))
 }
 
-fn resolve_workspace_file(layout: &WorkspaceLayout, raw: &str) -> Result<(String, PathBuf)> {
-    let input = Path::new(raw);
-    let candidate = if input.is_absolute() {
-        canonicalize(input).unwrap_or_else(|_| input.to_path_buf())
-    } else {
-        input.to_path_buf()
-    };
-    let norm = layout
-        .normalize_relative(&candidate)
-        .ok_or_else(|| CliError::usage(format!("路径不在工作区内或不受支持：{raw}")))?;
-    let disk_path = join_normalized(layout.root(), &norm);
-    Ok((norm, disk_path))
-}
-
-fn join_normalized(root: &Path, norm: &str) -> PathBuf {
-    norm.split('/')
-        .fold(root.to_path_buf(), |acc, seg| acc.join(seg))
+fn acquire_workspace_lock_with_timeout(
+    layout: &WorkspaceLayout,
+    timeout: Duration,
+) -> Result<WorkspaceLock> {
+    let deadline = Instant::now() + timeout;
+    let mut delay = Duration::from_millis(5);
+    loop {
+        match layout.try_acquire_lock().map_err(CliError::io)? {
+            Some(lock) => return Ok(lock),
+            None => {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(CliError::io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "timed out waiting for workspace lock",
+                    )));
+                }
+                std::thread::sleep(delay.min(deadline - now));
+                delay = (delay * 2).min(Duration::from_millis(50));
+            }
+        }
+    }
 }
 
 fn read_existing_utf8(path: &Path, norm: &str) -> Result<String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(text),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Err(CliError::not_found(format!("文件不存在：{norm}")))
-        }
-        Err(err) => Err(CliError::io(err)),
-    }
+    read_regular_utf8(path, norm)
 }
 
 fn load_input_text(

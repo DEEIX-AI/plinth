@@ -278,12 +278,32 @@ pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
         return Ok(());
     }
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
-    if !guard.entries.contains_key(&from) {
+    let Some(src_is_dir) = guard
+        .entries
+        .get(&from)
+        .map(|entry| matches!(entry, Entry::Dir { .. }))
+    else {
         return Err(io::Error::from(io::ErrorKind::NotFound));
+    };
+    if src_is_dir && to.starts_with(&from) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
     }
     let to_parent = to.parent().unwrap_or(Path::new("/"));
     if !matches!(guard.entries.get(to_parent), Some(Entry::Dir { .. })) {
         return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    if let Some(dst_entry) = guard.entries.get(&to) {
+        let dst_is_dir = matches!(dst_entry, Entry::Dir { .. });
+        if src_is_dir != dst_is_dir {
+            return Err(io::Error::from(if dst_is_dir {
+                io::ErrorKind::IsADirectory
+            } else {
+                io::ErrorKind::NotADirectory
+            }));
+        }
+        if dst_is_dir && guard.entries.keys().any(|k| *k != to && k.starts_with(&to)) {
+            return Err(io::Error::from(io::ErrorKind::DirectoryNotEmpty));
+        }
     }
     let prefix = from.clone();
     let moved: Vec<(PathBuf, Entry)> = guard
@@ -329,6 +349,9 @@ pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
 
 pub(crate) fn remove_all(path: &Path) -> io::Result<()> {
     let path = normalize_path(path);
+    if path == Path::new("/") {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
     if !guard.entries.contains_key(&path) {
         return Err(io::Error::from(io::ErrorKind::NotFound));
@@ -381,9 +404,20 @@ pub(crate) fn save(
         buf.extend_from_slice(&UTF8_BOM);
     }
     write_fn(&mut buf)?;
+    if let Some(before_publish) = options.before_publish {
+        before_publish(path)?;
+    }
     let path = normalize_path(path);
     let now = now_stamp();
     let mut guard = store().lock().unwrap_or_else(|e| e.into_inner());
+    if matches!(guard.entries.get(&path), Some(Entry::Dir { .. })) {
+        return Err(SaveError::Io(io::Error::from(io::ErrorKind::IsADirectory)));
+    }
+    for ancestor in path.ancestors().skip(1) {
+        if matches!(guard.entries.get(ancestor), Some(Entry::File { .. })) {
+            return Err(SaveError::Io(io::Error::from(io::ErrorKind::NotADirectory)));
+        }
+    }
     ensure_ancestors(&mut guard.entries, &path, now);
     let entry = Entry::File {
         data: Arc::new(buf),

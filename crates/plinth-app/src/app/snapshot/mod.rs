@@ -101,6 +101,23 @@ fn app_with(path: &Path, dark: bool) -> App {
     app
 }
 
+/// 复用当前测试线程的默认字体和字形缓存，避免每个离屏用例重复解析系统字体。
+pub(super) fn shared_default_glyphs() -> plinth_render::SharedGlyphs {
+    std::thread_local! {
+        static DEFAULT_GLYPHS: std::cell::RefCell<Option<plinth_render::SharedGlyphs>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    DEFAULT_GLYPHS.with(|slot| {
+        slot.borrow_mut()
+            .get_or_insert_with(|| {
+                Renderer::offscreen(1.0, 1.0, 1.0, Palette::for_dark(false).frame_bg, None, None)
+                    .unwrap()
+                    .shared_glyphs()
+            })
+            .clone()
+    })
+}
+
 /// 创建刚启动时的离屏界面：没有打开的目录，没有标签，没有历史记录。
 fn blank_app(dark: bool) -> App {
     let palette = Palette::for_dark(dark);
@@ -114,8 +131,13 @@ fn blank_app(dark: bool) -> App {
     // The inherited snapshots still cover the underlying Plinth tools. New notebook tests opt into Minc's chrome.
     app.panels.sidebar.legacy_chrome = true;
 
-    let renderer =
-        Renderer::offscreen(SIZE.0, SIZE.1, SCALE, palette.frame_bg, None, None).unwrap();
+    let renderer = Renderer::offscreen_with_glyphs(
+        SIZE.0,
+        SIZE.1,
+        SCALE,
+        palette.frame_bg,
+        shared_default_glyphs(),
+    );
     app.frame.renderer = Some(renderer);
     app.measure_fonts();
     app.relayout();
@@ -152,6 +174,16 @@ pub(super) fn paint(app: &mut App) {
     app.pointer.hover = app.hover_at(app.pointer.mouse.0, app.pointer.mouse.1);
     app.declare_base(&mut renderer);
     renderer.draw(|frame| view::draw(app, frame));
+    app.frame.renderer = Some(renderer);
+}
+
+/// 绘制单帧（不重绘悬停态），用于只测布局与状态而不对比悬停像素的用例。
+pub(super) fn paint_once(app: &mut App) {
+    app.relayout();
+    let mut renderer = app.frame.renderer.take().unwrap();
+    app.declare_base(&mut renderer);
+    renderer.draw(|frame| view::draw(app, frame));
+    app.pointer.hover = app.hover_at(app.pointer.mouse.0, app.pointer.mouse.1);
     app.frame.renderer = Some(renderer);
 }
 

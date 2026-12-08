@@ -43,7 +43,7 @@ pub struct Frame<'a> {
     pub(crate) hardware_carets: Option<&'a mut Vec<CaretOverlay>>,
 }
 
-impl Frame<'_> {
+impl<'a> Frame<'a> {
     /// 返回本帧画布的范围（逻辑像素），原点在左上角。
     ///
     /// 窗口绘制时即整个窗口。
@@ -236,7 +236,7 @@ impl Frame<'_> {
         self.canvas.rgba(area, rgba, opacity, clip);
     }
 
-    /// 把一张非预乘的 RGBA 图像缩放到 `rect`（逻辑像素）绘制，取最近的像素，不做插值。
+    /// 把一张非预乘的 RGBA 图像缩放到 `rect`（逻辑像素）绘制。缩小时按透明度插值，放大时取最近的像素。
     ///
     /// 用于暂时显示尺寸不符的图像（例如缩放过渡期间）。超出 `clip` 的部分不绘制；`rgba` 不足
     /// `width * height * 4` 字节时不绘制。
@@ -377,6 +377,28 @@ impl Frame<'_> {
         let clip = self.limit.to_pixels_outer(self.scale);
         self.canvas
             .round_corners(area, radius * self.scale, color.argb(), clip);
+    }
+
+    /// 为整帧应用窗口外框效果：按 `radius`（逻辑像素）裁出透明圆角（`transparent_corners`
+    /// 为真时），并沿窗口四边内侧绘制宽 `border_width`（逻辑像素，非零时至少 1 物理像素）的描边。
+    pub fn window_frame(
+        &mut self,
+        radius: f32,
+        border_width: f32,
+        border: Color,
+        transparent_corners: bool,
+    ) {
+        let border_px = if border_width > 0.0 {
+            (border_width * self.scale).max(1.0)
+        } else {
+            0.0
+        };
+        self.canvas.window_frame(
+            radius * self.scale,
+            border_px,
+            border.argb(),
+            transparent_corners,
+        );
     }
 
     /// 用宽 `width`（逻辑像素）的笔绘制一组线段、圆周和圆弧，用于绘制图标。
@@ -841,6 +863,30 @@ impl Frame<'_> {
         true
     }
 
+    /// 创建一行等宽网格文字的批量绘制上下文，把裁剪框、基线、物理字号与颜色换算提到逐字符循环外。
+    pub fn cell_painter<'f>(
+        &'f mut self,
+        size: f32,
+        baseline: f32,
+        cell: f32,
+        clip: Rect,
+    ) -> CellPainter<'f, 'a> {
+        let s = self.scale;
+        let size_px = size * s;
+        CellPainter {
+            clip_px: clip.intersect(self.limit).to_pixels_outer(s),
+            baseline_px: (baseline * s).round() as i32,
+            size,
+            size_px,
+            size_q: (size_px * 4.0) as u32,
+            baseline,
+            cell,
+            clip,
+            last_color: None,
+            frame: self,
+        }
+    }
+
     /// 在等宽网格上用等宽字体 `kind`（编辑区或终端的正体、斜体）绘制字符 `c`。
     ///
     /// 该字符占 `cells` 个格子（每格宽 `cell`，逻辑像素）。
@@ -858,19 +904,8 @@ impl Frame<'_> {
         color: Color,
         clip: Rect,
     ) {
-        let resolved = self.glyphs.lookup(kind, size, c);
-        let offset = ((cell * cells as f32 - resolved.advance) / 2.0).max(0.0);
-        let faux = Faux::default();
-        self.draw_glyph(
-            kind,
-            faux,
-            size,
-            (x + offset, baseline),
-            c,
-            resolved,
-            color,
-            clip,
-        );
+        let mut painter = self.cell_painter(size, baseline, cell, clip);
+        painter.draw_char(kind, x, cells, c, color);
     }
 
     /// 返回一段文字的宽度（逻辑像素）。
@@ -987,6 +1022,113 @@ impl Frame<'_> {
         } else {
             self.canvas.coverage(area, &glyph.data, color.argb(), clip);
         }
+    }
+}
+
+/// 单行等宽网格文字的批量绘制上下文（由 [`Frame::cell_painter`] 创建）。
+///
+/// 复用本行共享的物理像素裁剪框、基线纵坐标、物理字号与最近一次的颜色打包值，
+/// 避免逐字符重复进行浮点缩放、裁剪相交与颜色转换。
+pub struct CellPainter<'f, 'a> {
+    frame: &'f mut Frame<'a>,
+    size: f32,
+    size_px: f32,
+    size_q: u32,
+    baseline: f32,
+    baseline_px: i32,
+    cell: f32,
+    clip: Rect,
+    clip_px: IRect,
+    last_color: Option<(Color, u32)>,
+}
+
+impl CellPainter<'_, '_> {
+    #[inline]
+    fn color_argb(&mut self, color: Color) -> u32 {
+        if let Some((last, argb)) = self.last_color
+            && last == color
+        {
+            return argb;
+        }
+        let argb = self.frame.faded(color).argb();
+        self.last_color = Some((color, argb));
+        argb
+    }
+
+    /// 在等宽网格上绘制单个字符 `c`（占 `cells` 格）。
+    #[inline]
+    pub fn draw_char(&mut self, kind: FontKind, x: f32, cells: usize, c: char, color: Color) {
+        if c.is_whitespace() || c.is_control() {
+            return;
+        }
+        let argb = self.color_argb(color);
+        let alpha = argb >> 24;
+        if alpha == 0 {
+            return;
+        }
+
+        let info = self.frame.glyphs.lookup_cell(kind, self.size, c);
+        let draw_x = x + ((self.cell * cells as f32 - info.advance) / 2.0).max(0.0);
+        let s = self.frame.scale;
+        let (snapped, subpixel) = if full_width(c) || info.emoji {
+            ((draw_x * s).round() as i32, 0u8)
+        } else {
+            let quarters = (draw_x * s * 4.0).round();
+            let snapped = (quarters / 4.0).floor();
+            (snapped as i32, (quarters - snapped * 4.0) as u8)
+        };
+
+        let key = GlyphKey {
+            slot: info.slot,
+            glyph: info.glyph,
+            size: self.size_q,
+            subpixel,
+            oblique: info.oblique,
+            bold: false,
+            dark: self.frame.dark,
+        };
+        let Some(glyph) = self.frame.glyphs.get(key, self.size_px, self.frame.gamma) else {
+            return;
+        };
+
+        let area = IRect::new(
+            snapped + glyph.left as i32,
+            self.baseline_px - glyph.top as i32,
+            glyph.width as i32,
+            glyph.height as i32,
+        );
+        if glyph.color {
+            self.frame
+                .canvas
+                .rgba(area, &glyph.data, alpha, self.clip_px);
+        } else {
+            self.frame
+                .canvas
+                .coverage(area, &glyph.data, argb, self.clip_px);
+        }
+    }
+
+    /// 在等宽网格上绘制 emoji 序列 `unit`（占 `cells` 格）；返回是否已合成绘制。
+    #[inline]
+    pub fn draw_sequence(
+        &mut self,
+        kind: FontKind,
+        x: f32,
+        cells: usize,
+        unit: &str,
+        color: Color,
+    ) -> bool {
+        self.frame.cell_sequence(
+            kind,
+            self.size,
+            x,
+            self.baseline,
+            self.cell,
+            cells,
+            unit,
+            color,
+            self.clip,
+        )
     }
 }
 

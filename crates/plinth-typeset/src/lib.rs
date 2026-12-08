@@ -6,36 +6,47 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plinth_preview::image::{Picture, Pixels};
-use plinth_preview::markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, Style};
+use plinth_markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, Style};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
-/// 一张图片的状态。
-pub enum ImageSlot {
+/// 排版阶段所需的单张图片加载状态与尺寸元数据，不携带像素或解码对象。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageStatus {
     /// 正在后台读取。
     Loading,
-    /// 已读取；`pixels` 是按显示大小绘制的像素，最近绘制的在前（同一张图可能以多种大小出现，
-    /// 例如并排的截图和表格中的缩略图）；`drawing` 是正在后台绘制的大小。
+    /// 已读取，具备原图像素尺寸和每逻辑像素对应的像素数（例如 `@2x` 图为 `2`）。
     Ready {
         /// 原图的宽度（像素）。
         width: u32,
         /// 原图的高度（像素）。
         height: u32,
-        /// 每个逻辑像素对应的像素数（见 `plinth_preview::image::density`）。
+        /// 每个逻辑像素对应的像素数（至少为 `1`）。
         density: u32,
-        /// 解码后的图片；不再需要绘制时释放，为 `None`，需要绘制时重新读取。
-        picture: Option<Arc<Picture>>,
-        /// 按显示大小绘制的像素。
-        pixels: Vec<Arc<Pixels>>,
-        /// 正在后台绘制的大小（物理像素）。
-        drawing: Vec<(u32, u32)>,
     },
     /// 无法读取（文件不存在或格式不支持）：显示替代文字。
     Failed,
+}
+
+/// 向排版器提供图片加载状态与尺寸的只读查询接口。
+pub trait ImageMetrics {
+    /// 查询规范化本地路径 `path` 对应的图片状态；尚未请求加载时返回 `None`。
+    fn image_status(&self, path: &Path) -> Option<ImageStatus>;
+}
+
+impl ImageMetrics for () {
+    fn image_status(&self, _path: &Path) -> Option<ImageStatus> {
+        None
+    }
+}
+
+impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
+    fn image_status(&self, path: &Path) -> Option<ImageStatus> {
+        self.get(path).copied()
+    }
 }
 
 mod block;
@@ -58,6 +69,7 @@ pub use memo::Memo;
 pub use memo::key as memo_key;
 use raw::{LiveCell, RawState, blanks};
 pub use raw::{Raw, RawKind};
+pub use table::MIN_TABLE_COL_WIDTH;
 
 /// Stable foreground and background for a select label in either theme.
 pub fn property_chip_colors(label: &str, dark: bool) -> (Color, Color) {
@@ -287,6 +299,7 @@ impl Item {
                     advances: Arc::clone(&s.advances),
                     lead_shift: s.lead_shift,
                     rtl: s.rtl,
+                    preedit: s.preedit,
                     source: s.source,
                     jumps: s.jumps.clone(),
                 }),
@@ -411,6 +424,8 @@ pub struct Span {
     pub lead_shift: f32,
     /// 双向段落里的 RTL 段，其文本仍按源码顺序存储。
     pub rtl: bool,
+    /// Whether this span belongs to the current IME composition.
+    pub preedit: bool,
     /// 第一个字在原文中的位置（字节偏移，相对所在顶层块的起点）；由原文生成的文字（提示块的
     /// 标题、图里的字）为 `None`。
     pub source: Option<u32>,
@@ -566,7 +581,7 @@ pub struct Cx<'a, 'f> {
     /// 是否深色主题。
     pub dark: bool,
     /// 已读好的图片，按路径查。
-    pub images: &'a HashMap<PathBuf, ImageSlot>,
+    pub images: &'a dyn ImageMetrics,
     /// 返回图片地址对应的本地文件；不显示该图片时返回 `None`。
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     /// Explicit fallback to show when an expected offline image file cannot be rendered.
@@ -591,6 +606,10 @@ pub struct Cx<'a, 'f> {
     pub line_numbers: bool,
     /// mermaid 图的高度上限（逻辑像素），不限时为无穷大。
     pub tall: f32,
+    /// Whether wide elements can scroll independently in this view.
+    pub horizontal_scroll: bool,
+    /// 当前表格块自定义的各列宽度覆盖值（逻辑像素），未覆盖或列数不匹配时为 `None`。
+    pub table_widths: Option<&'a [f32]>,
     /// 当前顶层块是文中第几个内容相同的块（从 0 起），见 `Cx::toggle_id`。
     pub repeat: u32,
     /// 当前顶层块中各开合标识出现的次数，见 `Cx::toggle_id`。
@@ -872,7 +891,7 @@ impl Cx<'_, '_> {
             } => {
                 let fence = fence.and_then(|f| u32::try_from(f).ok());
                 let diagram = (lang == "mermaid")
-                    .then(|| self.diagram(text, fence, x, y, width, env, &mut out.items))
+                    .then(|| self.diagram(text, fence, x, y, width, env, out))
                     .flatten();
                 diagram.unwrap_or_else(|| {
                     self.code(lang, text, map, fence, x, y, width, &mut out.items)
@@ -912,7 +931,7 @@ impl Cx<'_, '_> {
                     ..env
                 };
                 let indent = base * 2.0;
-                // 正文里的编号链到这里（见 `plinth_preview::markdown` 的脚注引用）。
+                // 正文里的编号链到这里（见 `plinth_markdown` 的脚注引用）。
                 out.anchors.push((format!("fn-{label}"), y));
                 let flow = self.blocks(blocks, x + indent, y, width - indent, env, out);
                 let marker = format!("{label}.");
@@ -1180,6 +1199,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    preedit: false,
                     start: self.chars,
                     advances: Arc::new([]),
                     lead_shift: 0.0,
@@ -1214,6 +1234,7 @@ impl Cx<'_, '_> {
                     size,
                     color: self.colors.text,
                     span: Some(Span {
+                        preedit: false,
                         start: run_start,
                         advances: std::mem::take(&mut run_adv).into(),
                         lead_shift: 0.0,
@@ -1248,6 +1269,7 @@ impl Cx<'_, '_> {
                 size,
                 color: self.colors.text,
                 span: Some(Span {
+                    preedit: false,
                     start: run_start,
                     advances: run_adv.into(),
                     lead_shift: 0.0,
@@ -1421,7 +1443,7 @@ impl Cx<'_, '_> {
     }
 }
 
-pub(crate) use plinth_preview::markdown::slug;
+pub(crate) use plinth_markdown::slug;
 
 #[cfg(test)]
 mod tests;

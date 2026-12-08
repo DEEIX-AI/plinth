@@ -1,6 +1,6 @@
 //! 富文本浮层的所有权与按键委托。
 
-pub use plinth_preview::markdown::properties::control::PropertyControl;
+pub use plinth_markdown::properties::control::PropertyControl;
 
 use crate::{ByteRange, CharOffset, LiveKey};
 

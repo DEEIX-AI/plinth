@@ -16,8 +16,8 @@ pub mod export;
 pub mod image;
 pub mod import;
 pub mod json;
-pub mod markdown;
-pub mod note_links;
+pub use plinth_markdown as markdown;
+pub use plinth_markdown::note_links;
 mod ooxml;
 pub mod pdf;
 mod raster;
@@ -26,16 +26,4 @@ pub mod table;
 pub mod xml;
 mod zip;
 
-use pulldown_cmark::Options;
-
-/// 解析时启用的扩展：GFM 的表格、删除线、任务列表、提示块，以及脚注、文首的 YAML 和公式。
-pub(crate) fn markdown_options() -> Options {
-    Options::ENABLE_TABLES
-        | Options::ENABLE_FOOTNOTES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_GFM
-        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-        | Options::ENABLE_MATH
-        | Options::ENABLE_WIKILINKS
-}
+pub(crate) use plinth_markdown::options as markdown_options;

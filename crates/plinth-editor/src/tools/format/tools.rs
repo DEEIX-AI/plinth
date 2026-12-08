@@ -276,9 +276,15 @@ const RANGE_ARGS: &[(&str, &[&str])] = &[
 
 /// 返回程序 `name` 只格式化一部分时要追加的参数；不支持时返回 `None`。
 pub(super) fn range_args(name: &str) -> Option<&'static [&'static str]> {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower
+        .strip_suffix(".exe")
+        .or_else(|| lower.strip_suffix(".cmd"))
+        .or_else(|| lower.strip_suffix(".bat"))
+        .unwrap_or(&lower);
     RANGE_ARGS
         .iter()
-        .find(|(program, _)| *program == name)
+        .find(|(program, _)| *program == stem)
         .map(|(_, args)| *args)
 }
 

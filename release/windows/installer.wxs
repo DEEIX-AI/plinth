@@ -6,7 +6,7 @@
      list the same as ForEachFileType in installer.nsi. The types are grouped by the document
      icon they show (release/windows/icons); FileTypes is all of them.
      Registry keys ignore case; upper case gives the "JSON File" name the shell shows for a type. -->
-<?define MarkdownTypes = MD?>
+<?define MarkdownTypes = MARKDOWN;MD?>
 <?define JsonTypes = JSON;JSON5;JSONC?>
 <?define ConfigTypes = CFG;CONF;ENV;INI;TOML;YAML;YML?>
 <?define MarkupTypes = ASTRO;HTM;HTML;SVELTE;VUE;XML?>
@@ -22,6 +22,7 @@
 <?define CTypes = C;CC;CPP;CXX;H;HH;HPP?>
 <?define CodeTypes = CLJ;CS;DART;ERL;EX;EXS;FS;GQL;GRADLE;GRAPHQL;HS;JAVA;KT;KTS;LUA;M;MM;PHP;PL;PROTO;R;RB;SCALA;SQL;SWIFT;TF;ZIG?>
 <?define IconNames = markdown;json;config;markup;style;script;table;text;javascript;typescript;python;rust;go;c;code;file?>
+<?define OtherFileList = $(var.JsonTypes);$(var.ConfigTypes);$(var.MarkupTypes);$(var.StyleTypes);$(var.ScriptTypes);$(var.TableTypes);$(var.TextTypes);$(var.JavascriptTypes);$(var.TypescriptTypes);$(var.PythonTypes);$(var.RustTypes);$(var.GoTypes);$(var.CTypes);$(var.CodeTypes)?>
 <?define FileTypes = $(var.MarkdownTypes);$(var.JsonTypes);$(var.ConfigTypes);$(var.MarkupTypes);$(var.StyleTypes);$(var.ScriptTypes);$(var.TableTypes);$(var.TextTypes);$(var.JavascriptTypes);$(var.TypescriptTypes);$(var.PythonTypes);$(var.RustTypes);$(var.GoTypes);$(var.CTypes);$(var.CodeTypes)?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <!-- UUIDv5(DNS, io.github.loosand.plinth); keep this product family stable across releases. -->
@@ -70,86 +71,96 @@
                  instead and shows its icon. -->
             <?foreach Type in $(var.MarkdownTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_markdown]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_markdown],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.JsonTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_json]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_json],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.ConfigTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_config]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_config],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.MarkupTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_markup]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_markup],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.StyleTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_style]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_style],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.ScriptTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_script]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_script],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.TableTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_table]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_table],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.TextTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_text]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_text],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.JavascriptTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_javascript]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_javascript],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.TypescriptTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_typescript]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_typescript],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.PythonTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_python]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_python],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.RustTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_rust]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_rust],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.GoTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_go]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_go],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.CTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_c]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_c],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
             <?foreach Type in $(var.CodeTypes)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)" Value="$(var.Type) File" Type="string"/>
-            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_code]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\DefaultIcon" Value="[#Icon_code],0" Type="string"/>
             <RegistryValue Root="HKLM" Key="Software\Classes\plinth.$(var.Type)\shell\open\command" Value="&quot;[#PlinthExe]&quot; &quot;%1&quot;" Type="string"/>
             <?endforeach?>
+            <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe" Value="[#PlinthExe]" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe" Name="Path" Value="[INSTALLFOLDER]" Type="string"/>
           </Component>
-          <!-- Optional, off by default: lists the ProgIDs under the types. A handler listed there
-               makes Windows ask which program to use. Install with ADDLOCAL=Main,FileTypes. -->
+          <!-- On by default: sets Plinth as the default handler for .md and .markdown. -->
+          <Component Id="MarkdownAssociation" Guid="*" Win64="yes">
+            <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="Markdown Association" Type="integer" Value="1" KeyPath="yes"/>
+            <?foreach Type in $(var.MarkdownTypes)?>
+            <RegistryValue Root="HKLM" Key="Software\Classes\.$(var.Type)" Value="plinth.$(var.Type)" Type="string"/>
+            <RegistryValue Root="HKLM" Key="Software\Classes\.$(var.Type)\OpenWithProgids" Name="plinth.$(var.Type)" Value="plinth" Type="string"/>
+            <?endforeach?>
+          </Component>
+          <!-- Optional, off by default: lists the ProgIDs under non-Markdown types. A handler listed
+               there makes Windows ask which program to use. Install with ADDLOCAL=Main,MarkdownAssociation,FileTypes. -->
           <Component Id="FileTypeListing" Guid="*" Win64="yes">
             <RegistryValue Root="HKLM" Key="Software\Plinth\plinth\MSI" Name="File Types" Type="integer" Value="1" KeyPath="yes"/>
             <!-- The shell reads only the value names; the data is a placeholder, as above. -->
-            <?foreach Type in $(var.FileTypes)?>
+            <?foreach Type in $(var.OtherFileList)?>
             <RegistryValue Root="HKLM" Key="Software\Classes\.$(var.Type)\OpenWithProgids" Name="plinth.$(var.Type)" Value="plinth" Type="string"/>
             <?endforeach?>
           </Component>
@@ -218,7 +229,10 @@
       <ComponentRef Id="License"/><ComponentRef Id="Notice"/><ComponentRef Id="StartMenu"/>
       <ComponentRef Id="Icon_markdown"/><ComponentRef Id="Icon_json"/><ComponentRef Id="Icon_config"/><ComponentRef Id="Icon_markup"/><ComponentRef Id="Icon_style"/><ComponentRef Id="Icon_script"/><ComponentRef Id="Icon_table"/><ComponentRef Id="Icon_text"/><ComponentRef Id="Icon_javascript"/><ComponentRef Id="Icon_typescript"/><ComponentRef Id="Icon_python"/><ComponentRef Id="Icon_rust"/><ComponentRef Id="Icon_go"/><ComponentRef Id="Icon_c"/><ComponentRef Id="Icon_code"/><ComponentRef Id="Icon_file"/>
     </Feature>
-    <Feature Id="FileTypes" Title="Associate file types" Level="1000">
+    <Feature Id="MarkdownAssociation" Title="Associate Markdown files (.md, .markdown)" Level="1">
+      <ComponentRef Id="MarkdownAssociation"/>
+    </Feature>
+    <Feature Id="FileTypes" Title="Associate other file types" Level="1000">
       <ComponentRef Id="FileTypeListing"/>
     </Feature>
   </Product>

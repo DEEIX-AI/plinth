@@ -61,7 +61,7 @@ pub enum Item {
         /// 块内位置。
         rect: Rect,
         /// 本地控件句柄。
-        handle: plinth_preview::markdown::properties::control::PropertyControl,
+        handle: plinth_markdown::properties::control::PropertyControl,
     },
     /// 链接能点的范围与可选的悬停下划线。
     Link {

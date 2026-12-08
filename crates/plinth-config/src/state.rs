@@ -186,6 +186,10 @@ pub struct Session {
     pub readonly: Vec<PathBuf>,
     /// 窗口是否把全部标签设为只读。
     pub readonly_all: bool,
+    /// 已打开文件手动选择的编码名称，未指定时自动检测。
+    pub encodings: Vec<(PathBuf, String)>,
+    /// Source editor scroll positions, in display rows and horizontal logical pixels.
+    pub text_scrolls: Vec<(PathBuf, (f64, f32))>,
     /// 侧栏是否收起；没有记录过的目录为 `false`，打开时显示文件树。
     pub sidebar_hidden: bool,
     /// 开着这个目录的窗口关闭时的大小和位置；没有记录时用 [`State::window`]。
@@ -426,8 +430,34 @@ impl State {
             .filter_map(Json::as_str)
             .map(PathBuf::from)
             .collect();
+            let encodings = s
+                .get("encodings")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, value)| {
+                    let encoding = value.as_str().filter(|encoding| !encoding.is_empty())?;
+                    Some((PathBuf::from(path), encoding.to_owned()))
+                })
+                .collect();
+            let text_scrolls = s
+                .get("textScrolls")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(path, value)| {
+                    let [line, x] = value.as_array()? else {
+                        return None;
+                    };
+                    let (line, x) = (line.as_number()?, x.as_number()? as f32);
+                    (line.is_finite() && line >= 0.0 && x.is_finite() && x >= 0.0)
+                        .then(|| (PathBuf::from(path), (line, x)))
+                })
+                .collect();
             Some(Session {
                 folder,
+                encodings,
+                text_scrolls,
                 tabs,
                 active,
                 bookmarks,
@@ -589,7 +619,8 @@ impl State {
         state.panel_width = root
             .get("panelWidth")
             .and_then(Json::as_number)
-            .map(|width| width as f32);
+            .map(|width| width as f32)
+            .filter(|width| width.is_finite() && *width > 0.0);
         state.window = root
             .get("window")
             .and_then(Json::as_object)
@@ -893,6 +924,24 @@ impl State {
             }
             if session.readonly_all {
                 items.push(("readOnlyAll", Json::Bool(true)));
+            }
+            if !session.text_scrolls.is_empty() {
+                let positions = session.text_scrolls.iter().map(|(path, (line, x))| {
+                    (
+                        path.to_string_lossy().into_owned(),
+                        Json::Array(vec![Json::Number(*line), Json::Number(f64::from(*x))]),
+                    )
+                });
+                items.push(("textScrolls", Json::Object(positions.collect())));
+            }
+            if !session.encodings.is_empty() {
+                let encodings = session.encodings.iter().map(|(path, name)| {
+                    (
+                        path.to_string_lossy().into_owned(),
+                        Json::String(name.clone()),
+                    )
+                });
+                items.push(("encodings", Json::Object(encodings.collect())));
             }
             if !session.readonly.is_empty() {
                 let files = session.readonly.iter().map(&path);
@@ -1296,7 +1345,11 @@ fn preview_modes(json: Option<&Json>) -> BTreeMap<String, String> {
 }
 
 fn window_frame(json: &std::collections::BTreeMap<String, Json>) -> Option<WindowFrame> {
-    let number = |key: &str| json.get(key).and_then(Json::as_number);
+    let number = |key: &str| {
+        json.get(key)
+            .and_then(Json::as_number)
+            .filter(|n| n.is_finite())
+    };
     let (width, height, scale) = (number("width")?, number("height")?, number("scale")?);
     (width > 0.0 && height > 0.0 && scale > 0.0).then_some(WindowFrame {
         position: number("x").zip(number("y")),

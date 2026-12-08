@@ -273,7 +273,8 @@ impl Plan {
         let Some(name) = args.first() else {
             return Err(FormatError::Failed(t!("format-command-empty").to_owned()));
         };
-        let program = if name.contains('/') {
+        let has_sep = name.contains('/') || (cfg!(windows) && name.contains('\\'));
+        let program = if has_sep || Path::new(name).is_absolute() {
             let path = PathBuf::from(name);
             if path.is_absolute() {
                 Program::Path(path)
@@ -320,7 +321,7 @@ impl Plan {
     /// 都没安装时返回 [`FormatError::NoTool`]。
     fn settle(
         &self,
-        installed: impl Fn(&str) -> Option<bool>,
+        mut installed: impl FnMut(&str) -> Option<bool>,
     ) -> Option<Result<Plan, FormatError>> {
         if self.guesses.is_empty() {
             return Some(Ok(self.clone()));
@@ -633,11 +634,17 @@ impl Formatter {
     /// # Panics
     /// `Plan::settle` 在回调始终返回 `Some` 时必定返回 `Some`，因此这里的 `expect` 不会触发。
     pub fn resolve(&self, plan: &Plan) -> Result<Plan, FormatError> {
+        self.resolve_with_program(plan).map(|(plan, _)| plan)
+    }
+
+    fn resolve_with_program(&self, plan: &Plan) -> Result<(Plan, Option<PathBuf>), FormatError> {
+        let mut path = None;
         let found = |name: &str| {
-            let program = Program::Search(name.to_owned());
-            Some(self.locate(&program).is_some())
+            path = self.locate(&Program::Search(name.to_owned()));
+            Some(path.is_some())
         };
-        plan.settle(found).expect("每个程序都问到了")
+        let plan = plan.settle(found).expect("每个程序都问到了")?;
+        Ok((plan, path))
     }
 
     /// 与 [`Formatter::resolve`] 相同，但不等待：还不知道装了哪个时返回 `None`（设置页使用）。
@@ -689,28 +696,30 @@ impl Formatter {
     ///
     /// 找不到程序、工具出错退出、超时、取消，或输出无法使用时返回 [`FormatError`]。
     pub fn run(&self, job: Job, cancel: &Cancel) -> Result<Formatted, FormatError> {
-        let plan = &self.resolve(&job.plan)?;
+        let (plan, located) = self.resolve_with_program(&job.plan)?;
         let tool = plan.tool().into_owned();
         let (file, dir) = plan.target_paths();
         let args = plan.expanded_args(file)?;
-        let program = self.locate(&plan.program).ok_or_else(|| {
-            let message = match &plan.auto {
-                Some((preset, Some(reason))) => {
-                    let (preset, reason, tool) = (*preset, reason.as_str(), tool.as_str());
-                    t!(
-                        "format-preset-tool-not-found",
-                        preset = preset,
-                        reason = reason,
-                        tool = tool
-                    )
+        let program = located
+            .or_else(|| self.locate(&plan.program))
+            .ok_or_else(|| {
+                let message = match &plan.auto {
+                    Some((preset, Some(reason))) => {
+                        let (preset, reason, tool) = (*preset, reason.as_str(), tool.as_str());
+                        t!(
+                            "format-preset-tool-not-found",
+                            preset = preset,
+                            reason = reason,
+                            tool = tool
+                        )
+                    }
+                    _ => t!("format-tool-not-found", tool = tool.as_str()),
+                };
+                match &plan.program {
+                    Program::Search(name) => FormatError::missing(message, name),
+                    _ => FormatError::missing(message, ""),
                 }
-                _ => t!("format-tool-not-found", tool = tool.as_str()),
-            };
-            match &plan.program {
-                Program::Search(name) => FormatError::missing(message, name),
-                _ => FormatError::missing(message, ""),
-            }
-        })?;
+            })?;
         // 工作目录取文件所在的目录（工具从这里向上查找配置）；该目录已被删除时取向上第一个
         // 仍存在的目录。
         let cwd = dir

@@ -204,6 +204,8 @@ impl App {
                 rereads: Default::default(),
                 saves: Default::default(),
                 loads: Default::default(),
+                save_all: None,
+                save_all_drafts: Default::default(),
             },
             history: crate::app::workspace::History {
                 files: recent_files,

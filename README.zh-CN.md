@@ -15,11 +15,11 @@
 
 <p align="center">
   <a href="https://plinthwrite.vercel.app/zh">产品官网</a> ·
-  <a href="https://github.com/Loosand/plinth/releases/latest">全部版本下载</a>
+  <a href="https://github.com/DEEIX-AI/plinth/releases/latest">全部版本下载</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Loosand/plinth/releases/latest"><img src="./.github/assets/download-zh.svg" alt="下载 Plinth" width="208" /></a>
+  <a href="https://github.com/DEEIX-AI/plinth/releases/latest"><img src="./.github/assets/download-zh.svg" alt="下载 Plinth" width="208" /></a>
 </p>
 
 <p align="center">
@@ -96,7 +96,7 @@
 如果需要让外部编程 Agent（Claude Code、Codex、Cursor）配合本地 `.md` 目录协同工作：
 
 - **无 GUI 命令行工具（`plinth-cli`）**：支持 `ls`、`outline`、`read`、`write`（`--expect-rev` 乐观锁、本机写锁、`--dry-run` 差分与 `--json` 输出），可在 **设置 › 连接 Agent** 安装，或参考 [docs/AGENT_INSTALL.md](./docs/AGENT_INSTALL.md)。
-- **通用 Skill（`skills/plinth/`）**：运行 `npx skills add Loosand/plinth` 即可让 Agent 掌握工作区规范与 CLI 用法。
+- **通用 Skill（`skills/plinth/`）**：运行 `npx skills add DEEIX-AI/plinth` 即可让 Agent 掌握工作区规范与 CLI 用法。
 - **实验性 AI 内容归属（`.plinth/attribution/`）**：通过可选的工作区 sidecar 与 Hooks 记录外部 AI 改动区间，保持 `.md` 正文零污染。
 
 ---
@@ -121,10 +121,10 @@
 
 ### 安装并打开目录
 
-从[最新发行页](https://github.com/Loosand/plinth/releases/latest)选择安装包。
+从[最新发行页](https://github.com/DEEIX-AI/plinth/releases/latest)选择安装包。
 
 - **macOS** — 按 Apple 芯片或 Intel 选择 DMG，将 Plinth 拖入「应用程序」。
-- **Windows** — x64 用户推荐运行 setup 安装程序。发行页也提供 MSI 和便携 ZIP。
+- **Windows** — x64 用户推荐运行 setup 安装程序。发行页也提供 MSI、便携 ZIP，以及 Scoop 安装（`scoop bucket add plinth https://github.com/DEEIX-AI/plinth && scoop install plinth/plinth`，升级运行 `scoop update plinth`）。
 - **Linux** — 可选 x86_64 AppImage，或按发行版选择 deb、RPM、Arch 独立安装包。deb 要求 glibc 2.39 或更新版本。
 
 当前安装包的签名状态见发行说明。启动 Plinth 后选「打开目录」，打开现有 `.md` 或新建笔记。保存后可直接从原目录再次打开。也可以直接打开或复制[中文示例工作区（声音与声学工作台）](./docs/public/example-zh)到任意本地目录，试用声学长文、录音设备史、乐理分析、Rust DSP 代码、SVG 波谱图、JSON 路由图与 31 段房间实测 CSV 表格。

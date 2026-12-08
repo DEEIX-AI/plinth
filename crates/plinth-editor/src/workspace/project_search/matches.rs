@@ -29,7 +29,7 @@ pub(super) fn joined_matches(
     if limit == 0 {
         return out;
     }
-    matcher.scan_joined(text, starts, |m| {
+    matcher.scan_joined(text, starts, false, |m| {
         let line_end = memchr::memchr(b'\n', &text.as_bytes()[m.line_byte..])
             .map_or(text.len(), |at| m.line_byte + at);
         let line = &text[m.line_byte..line_end];
@@ -87,6 +87,7 @@ pub(super) fn file_result(
     }
 
     Some(FileResult {
+        open_document: None,
         path: path.to_path_buf(),
         relative: crate::workspace::tree::labelled_path(root, extra, path),
         matches,
@@ -105,6 +106,7 @@ pub(super) fn name_result(
         .is_break()
         && plinth_backend::fs::is_file(path))
     .then(|| FileResult {
+        open_document: None,
         path: path.to_path_buf(),
         relative: crate::workspace::tree::labelled_path(root, extra, path),
         matches: Vec::new(),

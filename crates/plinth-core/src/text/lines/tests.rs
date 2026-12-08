@@ -192,6 +192,33 @@ fn cells_handle_tabs_and_wide_chars() {
 }
 
 #[test]
+fn fast_wide_cjk_matches_unicode_width_and_never_joins_emoji() {
+    use unicode_width::UnicodeWidthChar;
+
+    for code in 0x3000u32..=0xFF65 {
+        let Some(c) = char::from_u32(code) else {
+            continue;
+        };
+        if is_fast_wide_cjk(c) {
+            assert_eq!(c.width(), Some(2), "U+{code:04X}");
+            assert_eq!(char_cells(c, 0, 4), 2, "U+{code:04X}");
+            assert!(
+                !plinth_emoji::joined((Some('😀'), Some(plinth_emoji::ZWJ)), c),
+                "U+{code:04X}"
+            );
+            let mut behind = Behind::after(Some('😀'), Some(plinth_emoji::ZWJ));
+            assert_eq!(behind.cells(c, 0, 4), 2, "U+{code:04X}");
+        }
+    }
+    // 组合音调标记（0 宽）与波浪破折号（可参与表情序列）不走快速路径。
+    for code in 0x302Au32..=0x3030 {
+        let c = char::from_u32(code).unwrap();
+        assert!(!is_fast_wide_cjk(c), "U+{code:04X}");
+        assert_eq!(char_cells(c, 0, 4), c.width().unwrap_or(0), "U+{code:04X}");
+    }
+}
+
+#[test]
 fn prefix_and_indent() {
     let text = Rope::from_str("\t  # x");
     let line = line_slice(&text, 0);

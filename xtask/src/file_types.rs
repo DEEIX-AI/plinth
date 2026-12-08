@@ -75,8 +75,42 @@ fn both_windows_installers_register_the_same_types() {
     sorted.sort();
     sorted.dedup();
     assert_eq!(types, sorted, "列表要按字母排序、不重复");
-    for common in ["JSON", "MD", "PY", "RS", "TS", "TXT", "YAML"] {
+    for common in ["JSON", "MARKDOWN", "MD", "PY", "RS", "TS", "TXT", "YAML"] {
         assert!(types.iter().any(|t| t == common), "缺少 {common}");
+    }
+}
+
+#[test]
+fn markdown_association_matches_across_windows_installers() {
+    let md_entries = nsis_entries("ForEachMarkdownType");
+    let expected = vec![
+        ("MARKDOWN".to_owned(), "markdown".to_owned()),
+        ("MD".to_owned(), "markdown".to_owned()),
+    ];
+    assert_eq!(md_entries, expected);
+
+    let source = release_file("windows/installer.wxs");
+    let (_, md_rest) = source.split_once("<?define MarkdownTypes = ").unwrap();
+    let (md_all, _) = md_rest.split_once("?>").unwrap();
+    let wix_md: Vec<(String, String)> = md_all
+        .split(';')
+        .map(|kind| (kind.to_owned(), "markdown".to_owned()))
+        .collect();
+    assert_eq!(md_entries, wix_md);
+
+    let (_, other_rest) = source.split_once("<?define OtherFileList = ").unwrap();
+    let (other_all, _) = other_rest.split_once("?>").unwrap();
+    assert!(
+        !other_all.contains("$(var.MarkdownTypes)"),
+        "OtherFileList 不应包含 MarkdownTypes"
+    );
+    let types = nsis_entries("ForEachFileType");
+    for (_, icon) in &types {
+        if icon == "markdown" {
+            continue;
+        }
+        let group = format!("$(var.{}{}Types)", icon[..1].to_uppercase(), &icon[1..]);
+        assert!(other_all.contains(&group), "OtherFileList 缺少 {group}");
     }
 }
 

@@ -3,9 +3,7 @@
 //!
 //! 坐标和尺寸都是逻辑像素，`s` 是排版用的字号。
 
-use plinth_preview::markdown::mermaid::{
-    Card, Class, Edge, End, Er, Flow, Head, Line, Node, Shape,
-};
+use plinth_markdown::mermaid::{Card, Class, Edge, End, Er, Flow, Head, Line, Node, Shape};
 use plinth_render::{Rect, Stroke};
 
 use super::super::math::polyline;

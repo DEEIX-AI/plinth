@@ -1,5 +1,9 @@
 //! 提示条：编辑区右上角的提示、状态栏的临时消息，以及提示条上的按钮。
 
+use std::collections::VecDeque;
+use std::fmt::Write as _;
+use std::panic::Location;
+
 use plinth_i18n::t;
 
 use super::*;
@@ -44,6 +48,55 @@ pub struct NoticeGhost {
     pub label: Option<&'static str>,
     /// 淡出的动画时钟。
     pub clock: Clock,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoticeSource {
+    Workspace,
+    Editor,
+    Preview,
+    Terminal,
+    Settings,
+    App,
+}
+
+impl NoticeSource {
+    fn caller(file: &str) -> Self {
+        for (module, source) in [
+            ("workspace", Self::Workspace),
+            ("editor", Self::Editor),
+            ("preview", Self::Preview),
+            ("terminal", Self::Terminal),
+            ("settings", Self::Settings),
+        ] {
+            if let Some(rest) = file.split("/app/").last()
+                && rest
+                    .strip_prefix(module)
+                    .is_some_and(|rest| rest.starts_with('/') || rest == ".rs")
+            {
+                return source;
+            }
+        }
+        Self::App
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Workspace => t!("workspace-notice-source-workspace"),
+            Self::Editor => t!("workspace-notice-source-editor"),
+            Self::Preview => t!("workspace-notice-source-preview"),
+            Self::Terminal => t!("workspace-notice-source-terminal"),
+            Self::Settings => t!("workspace-notice-source-settings"),
+            Self::App => "Plinth",
+        }
+    }
+}
+
+struct NoticeRecord {
+    source: NoticeSource,
+    kind: NoticeKind,
+    message: String,
+    count: usize,
 }
 
 impl NoticeAction {
@@ -117,8 +170,11 @@ impl App {
     ///
     /// 已有提示正在显示时（哪怕文案相同），先快速收起再重新滑出入场，让连续操作（如连按两次复制）
     /// 有清晰的重新触发反馈。
+    #[track_caller]
     pub(in crate::app) fn notify(&mut self, kind: NoticeKind, message: impl Into<String>) {
         let message = message.into();
+        let source = NoticeSource::caller(Location::caller().file());
+        self.notice.record(source, kind, &message);
         let replacing = self.notice.text.is_some() || self.notice.leaving.is_some();
         self.notice.entering = self.clock(if replacing { NOTICE_REENTER } else { POPUP_IN });
         self.notice.reentering = replacing;
@@ -147,6 +203,7 @@ impl App {
     }
 
     /// 显示带一个按钮的提示（例如「查看输出」），显示时间为 [`NOTICE_ACTION_DURATION`]。
+    #[track_caller]
     pub(in crate::app) fn notify_with(
         &mut self,
         kind: NoticeKind,
@@ -160,6 +217,7 @@ impl App {
 
     /// 显示带一个按钮的提示并一直保留：用于正在进行、不知道何时结束的事情，结束时由调用方
     /// 用 [`App::dismiss_notice`] 收起。被别的提示替换后不再恢复。
+    #[track_caller]
     pub(in crate::app) fn notify_pinned(
         &mut self,
         message: impl Into<String>,
@@ -167,6 +225,42 @@ impl App {
     ) {
         self.notify_with(NoticeKind::Info, message, action);
         self.notice.until = None;
+    }
+
+    pub(crate) fn open_notice_history(&mut self) {
+        if self.notice.history.is_empty() {
+            self.flash(t!("workspace-notice-history-empty"));
+            return;
+        }
+        let mut text = String::new();
+        let mut sources = Vec::new();
+        for entry in &self.notice.history {
+            if !sources.contains(&entry.source) {
+                sources.push(entry.source);
+            }
+        }
+        for source in sources {
+            let _ = writeln!(text, "{}\n", source.label());
+            for entry in self
+                .notice
+                .history
+                .iter()
+                .filter(|entry| entry.source == source)
+            {
+                let count = if entry.count > 1 {
+                    format!(" ×{}", entry.count)
+                } else {
+                    String::new()
+                };
+                let _ = writeln!(text, "• {}{count}", entry.message);
+            }
+            text.push('\n');
+        }
+        self.notice.unread = 0;
+        self.editor.show_output(t!("cmd-notice-history"), &text);
+        self.focus = Focus::Editor;
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 收起当前的提示。
@@ -212,6 +306,8 @@ impl App {
 /// 右上角提示条的状态：文字、按钮、显示期限以及出现和消失的过渡。
 #[derive(Default)]
 pub struct Notice {
+    history: VecDeque<NoticeRecord>,
+    pub(crate) unread: usize,
     /// 编辑区右上角需要用户注意的提示。
     pub(crate) text: Option<String>,
     /// 提示的种类。
@@ -225,4 +321,22 @@ pub struct Notice {
     pub(crate) reentering: bool,
     /// 到期后正在淡出的提示条：消息、按钮文字和消失的动画。
     pub(crate) leaving: Option<NoticeGhost>,
+}
+
+impl Notice {
+    fn record(&mut self, source: NoticeSource, kind: NoticeKind, message: &str) {
+        const CAP: usize = 64;
+        let existing = self.history.iter().position(|entry| {
+            entry.source == source && entry.kind == kind && entry.message == message
+        });
+        let entry = existing.and_then(|index| self.history.remove(index));
+        self.history.push_front(NoticeRecord {
+            source,
+            kind,
+            message: message.to_owned(),
+            count: entry.map_or(1, |entry| entry.count.saturating_add(1)),
+        });
+        self.history.truncate(CAP);
+        self.unread = self.unread.saturating_add(1);
+    }
 }

@@ -719,7 +719,11 @@ impl App {
     /// 格式化工具菜单中当前使用的那一项打勾。
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
         if let MenuCommand::NotebookNameOrder(reverse) = command {
-            return self.panels.sidebar.reverse_name_order == reverse;
+            return !self.panels.sidebar.sort_by_modified
+                && self.panels.sidebar.reverse_name_order == reverse;
+        }
+        if command == MenuCommand::TreeModifiedOrder {
+            return self.panels.sidebar.sort_by_modified;
         }
         if command == MenuCommand::NotebookShowHidden {
             return self.panels.sidebar.show_hidden_files;

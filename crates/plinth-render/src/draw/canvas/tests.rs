@@ -839,3 +839,60 @@ fn checkers_alternate_cell_by_cell() {
     assert_eq!(row(2), [b, a, a, b, b, 0]);
     assert_eq!(row(3), [b, a, a, b, b, 0]);
 }
+
+#[test]
+fn window_frame_rounds_corners_premultiplied_and_draws_single_border() {
+    for scale in [1.0f32, 2.0] {
+        let w = (80.0 * scale) as usize;
+        let h = (60.0 * scale) as usize;
+        let bg = 0xfff0_f0f0u32;
+        let border = 0x8000_0000u32;
+        let mut px = vec![bg; w * h];
+        let mut c = canvas(&mut px, w, h);
+        c.window_frame(12.0 * scale, scale, border, true);
+
+        // 四个最外角像素完全透明。
+        for &(x, y) in &[(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+            assert_eq!(px[y * w + x], 0, "scale {scale} corner ({x}, {y})");
+        }
+
+        // 沿顶边进入圆角时，alpha 单调平滑递增到完全不透明。
+        let alphas: Vec<u32> = (0..(12 * scale as usize)).map(|x| px[x] >> 24).collect();
+        assert!(
+            alphas.windows(2).all(|w| w[0] <= w[1]),
+            "scale {scale} non-monotonic corner alphas: {alphas:?}"
+        );
+        assert_eq!(alphas[0], 0);
+        assert!(*alphas.last().unwrap() > 0);
+
+        // 所有半透明/不透明像素都满足预乘不变式（r <= a, g <= a, b <= a）。
+        for &p in &px {
+            let a = (p >> 24) & 0xff;
+            assert!(((p >> 16) & 0xff) <= a, "{p:08x}");
+            assert!(((p >> 8) & 0xff) <= a, "{p:08x}");
+            assert!((p & 0xff) <= a, "{p:08x}");
+        }
+
+        // 四条直边中点处有清晰的描边（且无重复混合），内部远离边框保持原底色。
+        let top_mid = px[w / 2];
+        let bot_mid = px[(h - 1) * w + w / 2];
+        let left_mid = px[(h / 2) * w];
+        let right_mid = px[(h / 2) * w + (w - 1)];
+        let want_edge = blend(bg, border, 255);
+        assert_eq!(top_mid, want_edge);
+        assert_eq!(bot_mid, want_edge);
+        assert_eq!(left_mid, want_edge);
+        assert_eq!(right_mid, want_edge);
+        assert_eq!(px[(h / 2) * w + w / 2], bg);
+
+        // 非透明矩形模式（如 X11 退化路径）：保留所有像素为不透明并画出四角对齐的矩形描边。
+        let mut opaque_px = vec![bg; w * h];
+        let mut c2 = canvas(&mut opaque_px, w, h);
+        c2.window_frame(12.0 * scale, scale, border, false);
+        assert!(opaque_px.iter().all(|&p| (p >> 24) == 0xff));
+        assert_eq!(opaque_px[0], want_edge);
+        assert_eq!(opaque_px[w - 1], want_edge);
+        assert_eq!(opaque_px[(h - 1) * w], want_edge);
+        assert_eq!(opaque_px[h * w - 1], want_edge);
+    }
+}

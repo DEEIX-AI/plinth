@@ -296,3 +296,15 @@ cmd-group-edit = 编辑
 cmd-group-find = 查找
 cmd-group-tree = 文件树
 cmd-group-view = 视图
+
+cmd-save-all = 保存全部
+cmd-reload-all = 从磁盘重新加载所有文件
+cmd-always-on-top = 切换窗口置顶
+
+cmd-recent-files = 工作区最近打开的文件
+
+cmd-markdown-toggle-task = Markdown 切换所选任务框
+cmd-markdown-preserve-line-breaks = Markdown 切换普通换行显示
+
+cmd-notice-history = 通知历史
+cmd-move-tab-to-window = 将标签移到新窗口

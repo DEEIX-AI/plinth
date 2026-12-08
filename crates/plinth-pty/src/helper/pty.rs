@@ -535,8 +535,46 @@ static CHILD_PIPE: AtomicI32 = AtomicI32::new(-1);
 extern "C" fn on_child(_: libc::c_int) {
     let fd = CHILD_PIPE.load(Ordering::Relaxed);
     if fd >= 0 {
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "ios"
+        ))]
+        // SAFETY: `__error` 返回当前线程 `errno` 的有效非空指针，异步信号安全。
+        let errno_ptr = unsafe { libc::__error() };
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        // SAFETY: `__errno_location` 返回当前线程 `errno` 的有效非空指针，异步信号安全。
+        let errno_ptr = unsafe { libc::__errno_location() };
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        // SAFETY: `errno_ptr` 指向当前线程的 `errno`，信号处理器返回前恢复以避免污染主线程系统调用错误码。
+        let saved = unsafe { *errno_ptr };
+
         // SAFETY: write 是异步信号安全的；管道是非阻塞的，满了就丢弃；读的一边只关心是否有数据。
         unsafe { libc::write(fd, [0u8].as_ptr().cast(), 1) };
+
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "android"
+        ))]
+        // SAFETY: 恢复主线程被信号中断前的 `errno`。
+        unsafe {
+            *errno_ptr = saved;
+        }
     }
 }
 

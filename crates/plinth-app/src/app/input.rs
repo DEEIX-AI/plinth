@@ -73,11 +73,27 @@ pub struct ImeState {
     pub preedit: String,
     /// 输入框中输入法正在组字的文字。
     pub field_preedit: String,
+    /// 组字串中光标的 UTF-8 字节位置。
+    pub(in crate::app) preedit_cursor: Option<usize>,
     /// 输入法候选框应出现的位置。
     pub(crate) cursor: Option<plinth_render::Rect>,
     pub(in crate::app) last_area: Option<plinth_render::Rect>,
     /// 上一次告知窗口的输入法是否启用；尚未告知时为 `None`。
     pub(in crate::app) allowed: Option<bool>,
+}
+
+impl ImeState {
+    /// 组字光标前的文字，偏移钳制到 UTF-8 边界。
+    pub(crate) fn prefix<'a>(&self, preedit: &'a str) -> &'a str {
+        let mut cursor = self
+            .preedit_cursor
+            .unwrap_or(preedit.len())
+            .min(preedit.len());
+        while !preedit.is_char_boundary(cursor) {
+            cursor -= 1;
+        }
+        &preedit[..cursor]
+    }
 }
 
 /// 在顶栏或窗口边缘落指时交由系统执行的窗口操作。
@@ -212,6 +228,7 @@ impl App {
 
         match action {
             ShowCommands => self.toggle_palette(),
+            RecentFiles => self.open_recent_files(),
             QuickOpen => {
                 if self.overlays.picker.open
                     && !self.picker_lists_commands()
@@ -244,11 +261,26 @@ impl App {
 
             NewFile => self.new_file(),
             NewWindow => self.new_window(None),
+            MoveTabToWindow => self.move_active_to_new_window(),
             OpenFile => self.pick(Pick::Open),
             OpenFolder => self.pick(Pick::OpenFolder),
             AddFolder => self.ask_add_folder(),
             OpenRecent => self.open_recent_folders(),
             Save => self.save_active(),
+            SaveAll => self.save_all(),
+            ReloadAll => self.reload_all(),
+            NoticeHistory => self.open_notice_history(),
+            AlwaysOnTop => {
+                let Some(window) = self.window.handle.as_ref() else {
+                    return false;
+                };
+                self.window.always_on_top = !self.window.always_on_top;
+                window.set_window_level(if self.window.always_on_top {
+                    winit::window::WindowLevel::AlwaysOnTop
+                } else {
+                    winit::window::WindowLevel::Normal
+                });
+            }
             SaveAs => {
                 if let Some(id) = self.editor.active().map(|d| d.id) {
                     self.pick(Pick::SaveAs(id));
@@ -379,6 +411,14 @@ impl App {
             MarkdownQuote => self.markdown_paragraph(Kind::Quote),
             MarkdownOrderedList => self.markdown_paragraph(Kind::Ordered),
             MarkdownBulletList => self.markdown_paragraph(Kind::Bullet),
+            MarkdownToggleTask => self.toggle_selected_markdown_tasks(),
+            MarkdownPreserveLineBreaks => {
+                let on = self.config.markdown_preserve_line_breaks != Some(true);
+                self.config.markdown_preserve_line_breaks = Some(on);
+                self.save_config();
+                self.advance_markdown();
+                self.request_redraw();
+            }
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),
             MarkdownTable => self.markdown_table(),
@@ -635,6 +675,16 @@ impl App {
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
         match action {
+            Action::MoveTabToWindow
+                if cfg!(target_arch = "wasm32")
+                    || self.link.key.is_none()
+                    || self
+                        .editor
+                        .active()
+                        .is_none_or(|doc| doc.is_pending() || self.saving(doc.id)) =>
+            {
+                return false;
+            }
             Action::AddFolder if self.writing_workspace() => return false,
             Action::TogglePreview if !self.preview_switch_available() => return false,
             Action::MarkdownSourceMode | Action::ToggleAttribution

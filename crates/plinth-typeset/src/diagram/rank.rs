@@ -6,7 +6,7 @@
 //! 各插一个「边框点」，框外的点排不进来；边框点按子图对齐成一条竖线，框就不会盖住别的节点。
 //! 层与层之间按子图开始、结束的地方多留出框的边距和标题。
 
-use plinth_preview::markdown::mermaid::{Dir, Flow};
+use plinth_markdown::mermaid::{Dir, Flow};
 
 use super::Label;
 

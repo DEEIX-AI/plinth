@@ -466,7 +466,7 @@ fn m7_1_list_multilevel_enter_tab_backspace_renumber_and_undo_roundtrip() {
 #[test]
 fn m7_2_table_quick_create_code_pipe_boundary_guard_br_and_undo_roundtrip() {
     use plinth_core::{EditKind, Transaction};
-    use plinth_preview::markdown::cells::Step;
+    use plinth_markdown::cells::Step;
 
     // 1. 输入 "| 列1 | 列2 |" 后按回车快捷建表，并支持两段式 Undo
     let src = "| 列1 | 列2 |";
@@ -760,6 +760,7 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
         images: 0,
         numbers: false,
         tall: 400.0,
+        horizontal_scroll: true,
     };
     let mut laid = None;
     renderer.draw(|frame| {
@@ -785,6 +786,8 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
             checked: true,
             properties: None,
             decorations: None,
+            table_widths: None,
+            table_widths_rev: 0,
         };
         let (built, _) = plinth_richtext::Laid::build(
             input,

@@ -429,6 +429,16 @@ pub fn tidy(
     fallback: LineEnding,
     keep: &[Range<usize>],
 ) -> String {
+    tidy_with_hard_breaks(text, config, fallback, keep, false)
+}
+
+pub(super) fn tidy_with_hard_breaks(
+    text: &str,
+    config: &FileConfig,
+    fallback: LineEnding,
+    keep: &[Range<usize>],
+    markdown: bool,
+) -> String {
     let trim = config.trim_trailing_whitespace == Some(true);
     // 行号与范围都从小到大排列：游标一路往后移动即可，不必每行检查全部范围。
     let mut keep = keep.iter().peekable();
@@ -448,12 +458,16 @@ pub fn tidy(
         };
         while keep.next_if(|r| r.end <= line).is_some() {}
         let kept = keep.peek().is_some_and(|r| r.contains(&line));
-        let content = if trim && !kept {
-            content.trim_end_matches([' ', '\t'])
+        if trim && !kept {
+            let trimmed = content.trim_end_matches([' ', '\t']);
+            out.push_str(trimmed);
+            // Markdown uses two trailing spaces before a newline as an explicit line break.
+            if markdown && !trimmed.is_empty() && !ending.is_empty() && content.ends_with("  ") {
+                out.push_str("  ");
+            }
         } else {
-            content
-        };
-        out.push_str(content);
+            out.push_str(content);
+        }
         let ending = match eol {
             Some(eol) if !ending.is_empty() => eol.as_str(),
             _ => ending,

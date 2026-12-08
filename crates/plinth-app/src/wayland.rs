@@ -64,6 +64,11 @@ impl Dispatch<XdgActivationV1, ()> for State {
     }
 }
 
+/// `window` 是否是 Wayland 窗口。
+pub fn is_wayland(window: &Window) -> bool {
+    (window.display_handle()).is_ok_and(|h| matches!(h.as_raw(), RawDisplayHandle::Wayland(_)))
+}
+
 /// 凭激活令牌 `token` 请合成器把 `window` 切到前台，返回请求是否已发出。
 ///
 /// `window` 不是 Wayland 窗口、合成器不支持 xdg-activation 或连接出错时返回 `false`。合成器

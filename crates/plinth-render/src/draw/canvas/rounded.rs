@@ -73,6 +73,130 @@ impl Canvas<'_> {
         }
     }
 
+    /// 为整块画布应用窗口外框效果：按 `radius` 裁出预乘透明圆角（`transparent_corners` 为真时），
+    /// 并沿窗口外缘内侧绘制宽 `border_width`、颜色为 `border_color` 的描边。
+    ///
+    /// 外边缘分成互不重叠的四个角区和四条直边带，避免交界处像素被重复混合。
+    pub fn window_frame(
+        &mut self,
+        radius: f32,
+        border_width: f32,
+        border_color: u32,
+        transparent_corners: bool,
+    ) {
+        let area = IRect::new(0, 0, self.width as i32, self.height as i32);
+        if area.is_empty() {
+            return;
+        }
+        let limit = ((area.x1 - area.x0).min(area.y1 - area.y0) as f32 / 2.0).max(0.0);
+        let r = if transparent_corners {
+            radius.clamp(0.0, limit)
+        } else {
+            0.0
+        };
+        let w = border_width.max(0.0);
+        let has_border = w > 0.0 && (border_color >> 24) != 0;
+        if r <= 0.5 && !has_border {
+            return;
+        }
+
+        let corner_n = ((r + w).ceil() as i32 + 1)
+            .min(area.x1 / 2)
+            .min(area.y1 / 2);
+        let band = (w + 0.5).ceil() as i32;
+        let band = band.min(corner_n);
+
+        // 四个角区彼此完全不相交，也与下方四条直边带完全不相交。
+        let corners = [
+            IRect::new(0, 0, corner_n, corner_n),
+            IRect::new(area.x1 - corner_n, 0, corner_n, corner_n),
+            IRect::new(area.x1 - corner_n, area.y1 - corner_n, corner_n, corner_n),
+            IRect::new(0, area.y1 - corner_n, corner_n, corner_n),
+        ];
+        for corner in corners {
+            for y in corner.y0..corner.y1 {
+                let py = y as f32 + 0.5;
+                for (i, p) in self.span(y, corner.x0, corner.x1).iter_mut().enumerate() {
+                    let px = (corner.x0 + i as i32) as f32 + 0.5;
+                    let d = rounded_distance(area, r, px, py);
+                    let outer_cov = if r > 0.5 {
+                        (0.5 - d).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    if outer_cov <= 0.0 {
+                        *p = 0;
+                        continue;
+                    }
+                    if has_border {
+                        let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                        if border_cov > 0 {
+                            *p = blend(*p, border_color, border_cov);
+                        }
+                    }
+                    if r > 0.5 {
+                        let alpha = (outer_cov * 255.0 + 0.5) as u32;
+                        if alpha == 0 {
+                            *p = 0;
+                        } else if alpha < 255 {
+                            *p = premultiply(*p, alpha);
+                        }
+                    }
+                }
+            }
+        }
+
+        if !has_border {
+            return;
+        }
+
+        let inner_x0 = corner_n;
+        let inner_x1 = area.x1 - corner_n;
+        if inner_x0 < inner_x1 && band > 0 {
+            for y in 0..band {
+                let d = -(y as f32 + 0.5);
+                let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                if border_cov > 0 {
+                    for p in self.span(y, inner_x0, inner_x1) {
+                        *p = blend(*p, border_color, border_cov);
+                    }
+                }
+            }
+            for y in (area.y1 - band)..area.y1 {
+                let d = (y as f32 + 0.5) - area.y1 as f32;
+                let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                if border_cov > 0 {
+                    for p in self.span(y, inner_x0, inner_x1) {
+                        *p = blend(*p, border_color, border_cov);
+                    }
+                }
+            }
+        }
+
+        let inner_y0 = corner_n;
+        let inner_y1 = area.y1 - corner_n;
+        if inner_y0 < inner_y1 && band > 0 {
+            for y in inner_y0..inner_y1 {
+                for x in 0..band {
+                    let d = -(x as f32 + 0.5);
+                    let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                    if border_cov > 0 {
+                        let p = &mut self.px[y as usize * self.stride + x as usize];
+                        *p = blend(*p, border_color, border_cov);
+                    }
+                }
+                for x in (area.x1 - band)..area.x1 {
+                    let d = (x as f32 + 0.5) - area.x1 as f32;
+                    let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                    if border_cov > 0 {
+                        let p = &mut self.px[y as usize * self.stride + x as usize];
+                        *p = blend(*p, border_color, border_cov);
+                    }
+                }
+            }
+        }
+    }
+
     /// 把圆角矩形 `area` 四个角圆弧外侧的像素填充为 `color`，圆弧上的像素按覆盖比例混合。
     ///
     /// 半径超过短边的一半时按一半计。区域内的内容先按直角矩形绘制，再由本方法修整为圆角，
@@ -125,6 +249,7 @@ impl Canvas<'_> {
         clip: IRect,
         covered: Option<Covered>,
     ) {
+        let blur = blur.max(f32::EPSILON);
         let spread = blur.ceil() as i32;
         let outer = IRect {
             x0: area.x0 - spread,
@@ -178,4 +303,13 @@ impl Canvas<'_> {
             }
         }
     }
+}
+
+/// 按覆盖率 `alpha`（0–255）把不透明像素 `pixel`（`0xffRRGGBB`）转为预乘透明度像素。
+#[inline(always)]
+fn premultiply(pixel: u32, alpha: u32) -> u32 {
+    let r = div255(((pixel >> 16) & 0xff) * alpha);
+    let g = div255(((pixel >> 8) & 0xff) * alpha);
+    let b = div255((pixel & 0xff) * alpha);
+    (alpha << 24) | (r << 16) | (g << 8) | b
 }

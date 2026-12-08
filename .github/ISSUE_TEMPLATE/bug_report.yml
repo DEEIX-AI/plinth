@@ -74,6 +74,7 @@ body:
         - Windows installer (NSIS)
         - Windows installer (MSI)
         - Windows portable ZIP
+        - Windows Scoop
         - Built from source
     validations:
       required: false

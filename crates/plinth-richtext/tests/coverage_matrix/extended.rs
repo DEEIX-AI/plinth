@@ -801,7 +801,7 @@ fn m4_x_fence_enter_rule_inside_blockquote_or_list_preserves_prefix() {
 
 #[test]
 fn m5_x_table_step_previous_and_down_navigation() {
-    use plinth_preview::markdown::cells::Step;
+    use plinth_markdown::cells::Step;
     let md = "| H1 | H2 |\n| --- | --- |\n| A | B |\n| C | D |\n";
     let rope = Rope::from_str(md);
     let parsed = markdown::parse(md);
@@ -827,7 +827,7 @@ fn m5_x_table_step_previous_and_down_navigation() {
 
 #[test]
 fn m5_x_table_step_crlf_appends_row_without_stray_lf() {
-    use plinth_preview::markdown::cells::Step;
+    use plinth_markdown::cells::Step;
     let md = "| A | B |\r\n| --- | --- |\r\n| 1 | 2 |\r\n";
     let rope = Rope::from_str(md);
     let parsed = markdown::parse(md);

@@ -89,33 +89,37 @@ pub(super) fn readable(bytes: &[u8]) -> Option<String> {
         let text = std::str::from_utf8(bytes).ok()?;
         text.strip_prefix('\u{feff}').unwrap_or(text).to_owned()
     };
-    if !text.contains('&') {
-        return Some(text);
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text.as_str();
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i + 1..];
-        let name_len = rest
-            .find(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|&n| n > 0 && rest[n..].starts_with(';'));
-        let Some(n) = name_len else {
-            out.push_str(if rest.starts_with('#') { "&" } else { "&amp;" });
-            continue;
-        };
-        let name = &rest[..n];
-        match name {
-            "amp" | "lt" | "gt" | "quot" | "apos" => out.push_str(&format!("&{name};")),
-            _ => match named_entity(name) {
-                Some(c) => out.push_str(&format!("&#{};", u32::from(c))),
-                None => out.push_str(&format!("&amp;{name};")),
-            },
+    let text = if !text.contains('&') {
+        text
+    } else {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(i) = rest.find('&') {
+            out.push_str(&rest[..i]);
+            rest = &rest[i + 1..];
+            let name_len = rest
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|&n| n > 0 && rest[n..].starts_with(';'));
+            let Some(n) = name_len else {
+                out.push_str(if rest.starts_with('#') { "&" } else { "&amp;" });
+                continue;
+            };
+            let name = &rest[..n];
+            match name {
+                "amp" | "lt" | "gt" | "quot" | "apos" => out.push_str(&format!("&{name};")),
+                _ => match named_entity(name) {
+                    Some(c) => out.push_str(&format!("&#{};", u32::from(c))),
+                    None => out.push_str(&format!("&amp;{name};")),
+                },
+            }
+            rest = &rest[n + 1..];
         }
-        rest = &rest[n + 1..];
-    }
-    out.push_str(rest);
-    Some(out)
+        out.push_str(rest);
+        out
+    };
+    crate::svg::dtd::expand(&text)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
 }
 
 /// 链接和目录指向的位置与锚点。

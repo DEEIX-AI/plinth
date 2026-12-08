@@ -545,6 +545,18 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
             }
         }
     }
+    if let Some((track, content)) = app.picker_scrollbar() {
+        let scroll = app.overlays.picker.scroll;
+        super::draw_scrollbar(
+            app,
+            frame,
+            crate::app::ScrollArea::Picker,
+            0,
+            track,
+            scroll,
+            content,
+        );
+    }
 }
 
 /// 绘制命令面板的结果列表：命令名，其后是淡色的英文名，右侧是快捷键；最近执行过的命令

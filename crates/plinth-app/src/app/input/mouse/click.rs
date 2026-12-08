@@ -215,6 +215,7 @@ impl App {
         let keeps_preview = matches!(
             target,
             Target::MarkdownText(_)
+                | Target::TableColResize(..)
                 | Target::TreeDisclosure(_)
                 | Target::Scrollbar(Scrollbar::Markdown | Scrollbar::MarkdownTable, _)
         );
@@ -240,6 +241,9 @@ impl App {
             Target::Conflict(action) => self.resolve_conflict(action),
             Target::Picker => {
                 self.click_picker(x, y);
+            }
+            Target::Scrollbar(Scrollbar::Picker, grab) => {
+                self.grab_scrollbar(Scrollbar::Picker, grab)
             }
             _ if self.overlays.picker.open => self.close_picker(),
             Target::Scrollbar(bar @ (Scrollbar::Panel | Scrollbar::Outline), grab) => {
@@ -280,6 +284,7 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::TerminalButton => self.click_terminal_button(),
+            Target::SettingsButton => self.open_settings(),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
                 self.open_markdown_link(link);
@@ -290,6 +295,19 @@ impl App {
                     start: (x, y),
                     click_count: native_click_count,
                 };
+            }
+            Target::TableColResize(block, col) => {
+                let count = if let Some(count) = native_click_count {
+                    self.pointer.last_click = None;
+                    count
+                } else {
+                    self.click_count(x, y)
+                };
+                if count >= 2 {
+                    self.reset_table_col_widths(block);
+                } else if self.start_table_col_resize(block, col, x) {
+                    self.pointer.drag = Drag::TableColResize;
+                }
             }
             Target::MarkdownText(_) => self.click_markdown(x, y, native_click_count),
             Target::ImageAction(image, action) => self.run_image_action(image, action),
@@ -440,7 +458,7 @@ impl App {
                 // 最大化、还原途中按下时停在终点，从当前大小开始拖。
                 self.terminal.grow = None;
                 let l = self.layout.terminal;
-                let (start, size) = if self.terminal_right() {
+                let (start, size) = if self.terminal_drawn_right() {
                     (x, l.w)
                 } else {
                     (y, l.h)

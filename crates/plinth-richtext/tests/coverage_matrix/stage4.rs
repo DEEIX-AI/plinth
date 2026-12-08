@@ -1,8 +1,8 @@
 //! Stage 4 覆盖矩阵测试：纯文本结构块与列表项扫描、原子拖拽重排、跨列表样式适配、
 //! 子树保持、有序编号重编、多块删除与剪贴板提取（LF 与 CRLF）。
 
-use plinth_preview::markdown::{
-    self,
+use plinth_markdown::{
+    self as markdown,
     blocks::{
         BlockUnitKind, DropTarget, ListMarker, extract_units_markdown, normalize_ranges,
         plan_delete_units, plan_move_units, scan_units,

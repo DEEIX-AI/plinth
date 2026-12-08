@@ -25,6 +25,8 @@ const LOOK_BACK: usize = 512;
 pub(crate) enum Hit {
     /// 文件：在文件表中的路径（相对打开的目录，见 `IndexedFile`）和绝对路径。
     File(String, PathBuf),
+    /// 相对路径中下一级目录及尚未完成的地址。
+    Directory { name: String, insert: String },
     /// 本文的标题：级别、文字和锚点。
     Heading(u8, String, String),
     /// 写作命令。
@@ -603,6 +605,16 @@ impl App {
     /// 返回打开的目录中匹配 `query` 的文件，不含当前文档；`image` 为真时只返回图片。
     fn file_hits(&mut self, query: &str, image: bool) -> Vec<Hit> {
         let own = self.editor.active().and_then(|d| d.path.clone());
+        if query.starts_with("./") || query.starts_with("../") {
+            let Some(base) = own
+                .as_deref()
+                .and_then(Path::parent)
+                .or_else(|| self.editor.root())
+            else {
+                return Vec::new();
+            };
+            return relative_hits(base, own.as_deref(), query, image);
+        }
         let index = &mut self.overlays.picker.index;
         (index.search(query).into_iter())
             .filter_map(|i| Some((index.file(i)?.path.to_owned(), index.absolute(i)?)))
@@ -688,7 +700,8 @@ impl App {
                         None => {
                             let at = plinth_preview::markdown::paragraph::slash(&before)?;
                             self.prose_spot()?;
-                            (at + 1, Kind::Command)
+                            let len = before[at..].chars().next()?.len_utf8();
+                            (at + len, Kind::Command)
                         }
                     },
                 },
@@ -822,6 +835,16 @@ impl App {
         doc.history.seal();
         let hit = hit.clone();
         let from_badge = suggest.anchor.is_some();
+        if let Hit::Directory { insert, .. } = hit {
+            doc.selection = plinth_core::Selection::new(start, doc.selection.head);
+            self.run_source_edit(plinth_editor::Command::Paste(insert));
+            if self.markdown_live() {
+                self.finish_live_edit();
+            }
+            self.track_suggest();
+            self.request_redraw();
+            return;
+        }
         self.clear_markdown_trigger();
         // 命令从 `/` 起替换。
         if let Hit::Command(command) = hit {
@@ -894,6 +917,7 @@ impl App {
             Hit::File(_, file) => plinth_editor::paste::link_target(dir, root.as_deref(), file),
             Hit::Heading(_, _, slug) => format!("#{slug}"),
             Hit::Command(_)
+            | Hit::Directory { .. }
             | Hit::Snippet { .. }
             | Hit::Language { .. }
             | Hit::WikiNote { .. }
@@ -1109,4 +1133,63 @@ impl App {
         }
         self.request_redraw();
     }
+}
+
+/// List one level of an explicitly relative link path.
+fn relative_hits(base: &Path, own: Option<&Path>, query: &str, image: bool) -> Vec<Hit> {
+    let Some((prefix, name)) = query.rsplit_once('/') else {
+        return Vec::new();
+    };
+    let needle = super::percent_decode(name).to_lowercase();
+    let dir = base.join(super::percent_decode(prefix));
+    let Ok(entries) = plinth_backend::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut hits = Vec::new();
+    for entry in entries.flatten() {
+        let Some(name) = entry.name.to_str() else {
+            continue;
+        };
+        if !name.to_lowercase().starts_with(&needle)
+            || (name.starts_with('.') && !needle.starts_with('.'))
+        {
+            continue;
+        }
+        let abs = entry.path();
+        let directory =
+            entry.kind.is_dir() || entry.kind.is_symlink() && plinth_backend::fs::is_dir(&abs);
+        if directory {
+            use std::fmt::Write as _;
+            let mut insert = format!("{prefix}/");
+            for c in name.chars() {
+                if c.is_whitespace() || matches!(c, '%' | '#' | '?' | '(' | ')' | '<' | '>' | '\\')
+                {
+                    let mut buf = [0; 4];
+                    for b in c.encode_utf8(&mut buf).bytes() {
+                        let _ = write!(insert, "%{b:02X}");
+                    }
+                } else {
+                    insert.push(c);
+                }
+            }
+            insert.push('/');
+            hits.push((
+                true,
+                name.to_owned(),
+                Hit::Directory {
+                    name: name.to_owned(),
+                    insert,
+                },
+            ));
+        } else if Some(abs.as_path()) != own && (!image || plinth_preview::image::is_image(&abs)) {
+            hits.push((false, name.to_owned(), Hit::File(name.to_owned(), abs)));
+        }
+    }
+    hits.sort_unstable_by(|(a, name_a, _), (b, name_b, _)| {
+        b.cmp(a).then_with(|| name_a.cmp(name_b))
+    });
+    hits.into_iter()
+        .take(SUGGEST_ROWS)
+        .map(|(_, _, hit)| hit)
+        .collect()
 }

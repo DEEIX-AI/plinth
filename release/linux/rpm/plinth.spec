@@ -5,7 +5,7 @@ Version:        %{plinth_version}
 Release:        1
 Summary:        A local-first Markdown writing app
 License:        Apache-2.0
-URL:            https://github.com/Loosand/plinth
+URL:            https://github.com/DEEIX-AI/plinth
 ExclusiveArch:  x86_64
 
 # Libraries linked at build time (glibc and its symbol versions, libgcc) are found by rpmbuild. The
@@ -25,7 +25,7 @@ Recommends:     (dejavu-sans-fonts or dejavu-fonts)
 
 # Ship the release binaries as built: no stripping and no debug package.
 %global debug_package %{nil}
-# There is no %changelog to take a build date from; the release notes live on github.com/Loosand/plinth.
+# There is no %changelog to take a build date from; the release notes live on github.com/DEEIX-AI/plinth.
 %global source_date_epoch_from_changelog 0
 %global __os_install_post %{nil}
 %global _build_id_links none

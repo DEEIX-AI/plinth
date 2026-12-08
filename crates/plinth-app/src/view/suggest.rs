@@ -63,6 +63,7 @@ pub(super) fn draw_suggest(app: &mut App, frame: &mut Frame<'_>) {
                 Some((dir, name)) => (name.to_owned(), dir.to_owned()),
                 None => (path.clone(), String::new()),
             },
+            Hit::Directory { name, .. } => (format!("{name}/"), String::new()),
             Hit::Heading(level, text, _) => (text.clone(), format!("H{level}")),
             Hit::Command(command) => {
                 let key = command.action().and_then(crate::keymap::shortcut);

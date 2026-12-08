@@ -680,3 +680,12 @@ fn blend_snapshot_transformed_anchors_pivot_and_respects_clip() {
     assert_eq!(at(55, 18), 0x224488);
     assert_eq!(at(24, 2), 0x224488);
 }
+
+#[test]
+fn downscaled_pixels_interpolate_without_bleeding_hidden_color() {
+    let rgba = [255, 0, 0, 255, 0, 255, 0, 0];
+    let mut renderer = Renderer::offscreen(1.0, 1.0, 1.0, Color::hex(0), None, None).unwrap();
+    let rect = Rect::new(0.0, 0.0, 1.0, 1.0);
+    renderer.draw(|frame| frame.pixels_scaled(rect, 2, 1, &rgba, rect));
+    assert_eq!(renderer.image().unwrap().pixels[0] & 0xff_ffff, 0x80_00_00);
+}

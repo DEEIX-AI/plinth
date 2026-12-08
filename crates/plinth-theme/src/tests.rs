@@ -255,7 +255,7 @@ fn checks_font_paths_and_package_size() {
     fs::write(&manifest, source("fonts/regular.ttf")).unwrap();
     assert!(!load_dir(&dir).1.passed(), "missing font");
     let absolute = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../site/public/wasm/fonts/Inter-Regular.ttf");
+        .join("../../testdata/fonts/Inter-Regular.ttf");
     fs::copy(&absolute, &font).unwrap();
     let (theme, report) = load_dir(&dir);
     assert_eq!(theme.unwrap().fonts.assets.len(), 1);

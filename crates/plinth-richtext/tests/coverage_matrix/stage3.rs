@@ -1,7 +1,7 @@
 //! Stage 3 覆盖矩阵测试：Callout 退格还原、表格移动/TSV 粘贴/空末行回车退表、
 //! YAML 属性类型转换/顺序调整/列表格式切换/源码校验、以及双链与行内公式识别。
 
-use plinth_preview::markdown::{self, Alert, cells, math, paragraph, properties};
+use plinth_markdown::{self as markdown, Alert, cells, math, paragraph, properties};
 use plinth_richtext::{commands, mapping::SourceBridge};
 use ropey::Rope;
 

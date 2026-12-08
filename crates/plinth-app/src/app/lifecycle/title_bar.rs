@@ -55,6 +55,7 @@ impl App {
         if let Some(window) = &self.window.handle {
             window.set_decorations(!self.window.controls);
         }
+        self.sync_window_corners();
     }
 
     /// 在顶栏右端放置窗口按钮，标签栏让出这一块；终端面板在右边时它的标签栏也让出。
@@ -104,6 +105,19 @@ impl App {
             return None;
         }
         let w = self.layout.window;
+        let corner_radius = self.window.corner_radii[0];
+        if corner_radius > 0.5 {
+            let corner = RESIZE_EDGE.max((corner_radius * 0.65 / self.zoom()).min(8.0));
+            let (left, right) = (x < corner, x >= w.right() - corner);
+            let (top, bottom) = (y < corner, y >= w.bottom() - corner);
+            match (top, bottom, left, right) {
+                (true, _, true, _) => return Some(ResizeDirection::NorthWest),
+                (true, _, _, true) => return Some(ResizeDirection::NorthEast),
+                (_, true, true, _) => return Some(ResizeDirection::SouthWest),
+                (_, true, _, true) => return Some(ResizeDirection::SouthEast),
+                _ => {}
+            }
+        }
         let (left, right) = (x < RESIZE_EDGE, x >= w.right() - RESIZE_EDGE);
         let (top, bottom) = (y < RESIZE_EDGE, y >= w.bottom() - RESIZE_EDGE);
         Some(match (top, bottom, left, right) {

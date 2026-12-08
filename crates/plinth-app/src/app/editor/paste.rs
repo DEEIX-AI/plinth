@@ -155,10 +155,15 @@ impl App {
             }
             let _ = self.clear_table_selection(sel);
         }
-        // Preserve link-over-selection, then prefer real HTML structure over plain-text TSV.
+        let prefer_plain = !self.markdown_live()
+            && self.editor.active().is_some_and(|doc| {
+                doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+            })
+            && text.as_deref().is_some_and(|text| !text.is_empty());
+        // In the editable preview, preserve link-over-selection and the structure of HTML.
         let url_paste = text
             .as_deref()
-            .filter(|_| !raw_markdown)
+            .filter(|_| !raw_markdown && !prefer_plain)
             .and_then(|text| self.markdown_url_paste(text));
         if !raw_markdown
             && url_paste.is_none()
@@ -174,7 +179,7 @@ impl App {
                 text,
             })
             .or_else(|| {
-                if raw_markdown {
+                if raw_markdown || prefer_plain {
                     return None;
                 }
                 self.markdown_html_paste_plan(text.as_deref().is_some_and(|text| !text.is_empty()))
@@ -223,6 +228,8 @@ impl App {
                 } else {
                     self.run(Command::Paste(text.clone()));
                 }
+            } else if prefer_plain {
+                self.run(Command::Paste(text.clone()));
             } else {
                 self.paste_text(text.clone());
             }

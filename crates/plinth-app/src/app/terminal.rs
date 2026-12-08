@@ -146,6 +146,8 @@ pub(crate) struct TerminalPanel {
     pub height: f32,
     /// 面板在编辑区右边时的宽度（逻辑像素）；0 表示还没拖过，用默认值。
     pub width: f32,
+    /// 当前帧实际按右侧停靠排布（受窗口宽度限制回退到底部时为假）。
+    pub(crate) drawn_right: bool,
     /// 出现、收起、换位置的动画。
     pub motion: Option<PanelMotion>,
     /// 最大化（⌘⇧↩）：面板铺满编辑区一栏，编辑区不占地方。随现场保存。
@@ -681,6 +683,21 @@ impl App {
         self.config.terminal_right == Some(true)
     }
 
+    /// 终端面板当前实际停靠在右侧（受窗口宽度限制回退到底部时为假）。
+    pub(crate) fn terminal_drawn_right(&self) -> bool {
+        self.terminal.drawn_right
+    }
+
+    /// 当前编辑区列宽是否放得下右侧停靠的终端面板。
+    pub(crate) fn terminal_right_fits(&self) -> bool {
+        let width = if self.layout.column.w > 0.0 {
+            self.layout.column.w
+        } else {
+            self.layout.editor.w
+        };
+        width - EDITOR_MIN_WIDTH - crate::theme::ISLAND_GAP >= MIN_WIDTH
+    }
+
     fn panel_clock(&mut self, duration: Duration) -> Option<Clock> {
         #[cfg(test)]
         if let Some(at) = self.terminal.frozen {
@@ -791,14 +808,25 @@ impl App {
     /// 开着时先在原来的位置收起，
     /// 再从新位置出来。
     pub(super) fn toggle_terminal_position(&mut self) {
-        self.config.terminal_right = Some(!self.terminal_right());
+        let next_right = !self.terminal_right();
+        let was_drawn_right = self.terminal_drawn_right();
+        self.config.terminal_right = Some(next_right);
         self.save_config();
+        let fits_right = self.terminal_right_fits();
+        let will_draw_right = next_right && fits_right;
         if self.terminal.open {
-            self.terminal.motion = self.panel_clock(MOVE_ANIMATION).map(|clock| PanelMotion {
-                from: 1.0,
-                moved: true,
-                clock,
-            });
+            if was_drawn_right != will_draw_right {
+                self.terminal.motion = self.panel_clock(MOVE_ANIMATION).map(|clock| PanelMotion {
+                    from: 1.0,
+                    moved: true,
+                    clock,
+                });
+            } else {
+                self.terminal.motion = None;
+                if next_right && !fits_right {
+                    self.flash(t!("terminal-dock-right-narrow"));
+                }
+            }
         }
         self.relayout();
         self.request_redraw();
@@ -1208,7 +1236,7 @@ impl App {
         let Some(tab) = self.terminal.tab().filter(|t| t.pane_count() > 1) else {
             return card;
         };
-        let cards = split::pane_cards(card, tab.pane_count(), self.terminal_right());
+        let cards = split::pane_cards(card, tab.pane_count(), self.terminal_drawn_right());
         cards.get(tab.pane_at()).copied().unwrap_or(card)
     }
 

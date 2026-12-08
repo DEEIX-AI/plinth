@@ -34,10 +34,12 @@ pub enum StatusKey {
     PictureFormat,
     /// PDF 的当前页和总页数。
     PdfPage,
-    /// Markdown 文档的字数，有选区时另有选中部分的字数。
-    Words,
+    /// 工作区库或无文档时的摘要信息。
+    WorkspaceInfo,
     /// 保存 / 编辑状态。
     SaveState,
+    /// Markdown 文档的字数，有选区时另有选中部分的字数。
+    Words,
     /// 光标位置、选中的字符数或多光标的选区个数。
     Position,
     /// 行尾。
@@ -347,6 +349,17 @@ impl App {
             return true;
         }
         self.clock(STATUS_SLIDE).is_some()
+    }
+}
+
+#[cfg(test)]
+impl StatusMotion {
+    /// 返回状态栏最近一帧中记录的全部项与文案，按从左到右顺序排列。
+    pub(crate) fn entries(&self) -> Vec<(StatusKey, &str)> {
+        self.rows
+            .iter()
+            .map(|row| (row.key, row.text.as_str()))
+            .collect()
     }
 }
 

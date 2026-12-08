@@ -39,6 +39,7 @@ pub(super) fn draw_glyph_run(
     // emoji 序列随首字符整体绘制；`joined` 之前的字符已经绘制。
     let mut joined = range.start;
     let mut behind = text::Behind::before(chars, range.start);
+    let mut painter = frame.cell_painter(app.fonts.code, baseline, cell, clip);
     for col in range {
         let c = chars[col];
         let width = behind.cells(c, cells, tab_width);
@@ -54,7 +55,6 @@ pub(super) fn draw_glyph_run(
             .get(token)
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
-        let font = (token_font(kind), app.fonts.code, cell);
         let factor = dim_factor_at(dimmed, col);
         let base_color = p.token(kind);
         let color = if factor < 1.0 {
@@ -62,7 +62,15 @@ pub(super) fn draw_glyph_run(
         } else {
             base_color
         };
-        joined = col + draw_grid_char(frame, font, (x, baseline), (chars, col), color, clip);
+        joined = col
+            + draw_painted_grid_char(
+                &mut painter,
+                token_font(kind),
+                x,
+                width.max(1),
+                (chars, col),
+                color,
+            );
     }
     cells
 }
@@ -203,6 +211,7 @@ pub(super) fn draw_glyphs_dimmed(
     // emoji 序列随首字符整体绘制；`joined` 之前的字符已经绘制。
     let mut joined = 0;
     let mut behind = text::Behind::default();
+    let mut painter = frame.cell_painter(app.fonts.code, baseline, cell, clip);
 
     for (col, &c) in chars.iter().enumerate() {
         let width = behind.cells(c, cells, tab_width);
@@ -229,7 +238,6 @@ pub(super) fn draw_glyphs_dimmed(
             .get(token)
             .filter(|t| t.start <= col)
             .map_or(TokenKind::Text, |t| t.kind);
-        let font = (token_font(kind), app.fonts.code, cell);
         let factor = dim_factor_at(dimmed, col);
         let base_color = p.token(kind);
         let color = if factor < 1.0 {
@@ -237,7 +245,15 @@ pub(super) fn draw_glyphs_dimmed(
         } else {
             base_color
         };
-        joined = col + draw_grid_char(frame, font, (x, baseline), (chars, col), color, clip);
+        joined = col
+            + draw_painted_grid_char(
+                &mut painter,
+                token_font(kind),
+                x,
+                width.max(1),
+                (chars, col),
+                color,
+            );
     }
     cells
 }
@@ -265,6 +281,7 @@ pub(super) fn draw_columns(
     let p = &app.palette;
     let cell = app.metrics.cell;
     let mut joined = 0;
+    let mut painter = frame.cell_painter(app.fonts.code, baseline, cell, clip);
     for (col, &c) in chars.iter().enumerate() {
         let (start, end) = (positions[col], positions[col + 1]);
         let x = origin_x + start as f32 * cell;
@@ -283,8 +300,9 @@ pub(super) fn draw_columns(
             p.token(COLORS[field % COLORS.len()])
         };
         // 按字符自身的宽度绘制，不计入为对齐而留出的空白。
-        let font = (FontKind::Mono, app.fonts.code, cell);
-        joined = col + draw_grid_char(frame, font, (x, baseline), (chars, col), color, clip);
+        let cells = text::char_cells(c, 0, 1).max(1);
+        joined = col
+            + draw_painted_grid_char(&mut painter, FontKind::Mono, x, cells, (chars, col), color);
     }
     positions.last().copied().unwrap_or(0)
 }
@@ -324,6 +342,32 @@ impl App {
         cache.entries.push((key, tokens.clone(), next));
         next
     }
+}
+
+/// 复用单行 [`plinth_render::CellPainter`] 与调用方已算好的单字列宽 `cells` 绘制 `chars[col]`，
+/// 避免非 ASCII 字符重复查询 Unicode 宽度表与裁剪/基线换算。
+#[inline]
+fn draw_painted_grid_char(
+    painter: &mut plinth_render::CellPainter<'_, '_>,
+    font: FontKind,
+    x: f32,
+    cells: usize,
+    (chars, col): (&[char], usize),
+    color: Color,
+) -> usize {
+    let c = chars[col];
+    let next = chars.get(col + 1).copied();
+    if !next.is_some_and(|next| plinth_emoji::may_join(c, next)) {
+        painter.draw_char(font, x, cells, c, color);
+        return 1;
+    }
+    let len = plinth_emoji::sequence_len(chars[col..].iter().copied());
+    let span = text::sequence_cells(chars[col..col + len].iter().copied(), 0, 1).max(1);
+    let unit: String = chars[col..col + len].iter().collect();
+    if len == 1 || !painter.draw_sequence(font, x, span, &unit, color) {
+        painter.draw_char(font, x, span, c, color);
+    }
+    len
 }
 
 /// 在等宽网格上绘制 `chars[col]`，返回已处理的字符数：该字符及其后属于同一 emoji 序列的字符。

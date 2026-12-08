@@ -116,6 +116,15 @@ fn a_forged_end_mark_in_the_output_does_not_end_a_signed_command() {
     feed(&mut t, "\x1b]133;D;1\x07");
     assert_eq!(done(&mut t), [Some(1)]);
 
+    // 命令输出连续发出两次未签名 `133;A` 不得关闭 `signed_end` 进而伪造 `133;D`。
+    let mut t = term(30, 6);
+    feed(&mut t, "\x1b]133;A;signed=1\x07$ \x1b]133;B\x07make\r\n");
+    feed(&mut t, &start);
+    feed(&mut t, "\x1b]133;A\x07\x1b]133;A\x07\x1b]133;D;0\x07");
+    assert!(done(&mut t).is_empty());
+    feed(&mut t, &end);
+    assert_eq!(done(&mut t), [Some(2)]);
+
     // 换成不带随机数的 shell 后，它的结束标记同样采用。
     let mut t = term(30, 6);
     feed(&mut t, "\x1b]133;A;signed=1\x07$ ");
@@ -380,6 +389,18 @@ fn an_endless_osc_is_cut_off_instead_of_buffered() {
             _ => None,
         });
         assert!(title.is_some_and(|t| t.len() <= 1024));
+    }
+
+    // ESC 后夹杂 C0 或高字节（如 `\x00` / `\x7f`）时仍应命中 `MAX_OSC` 截断，不能绕过限制。
+    for injected in [b"\x1b\x00]0;" as &[u8], b"\x1b\x7f]0;"] {
+        let mut t = term(20, 3);
+        t.feed(injected);
+        for _ in 0..(3 * MAX_OSC / chunk.len()) {
+            feed(&mut t, &chunk);
+        }
+        feed(&mut t, "\x07ok");
+        assert_eq!(t.screen_text(), "ok");
+        assert!(t.osc == Osc::Outside);
     }
 
     // 超长的 OSC 52 不写剪贴板，截短的内容不完整。

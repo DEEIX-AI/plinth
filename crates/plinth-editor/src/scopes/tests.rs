@@ -127,43 +127,50 @@ fn a_header_sticks_as_soon_as_it_reaches_the_top() {
 
 /// 复用上一次的结果与每次从头计算的结果相同：在真实文件中依次向下滚动、向上滚动，
 /// 以及按固定步长跳转。
-#[test]
-fn reusing_earlier_results_changes_nothing() {
-    let files = [
-        (
-            "a.rs",
-            include_str!("../../../plinth-app/src/view/editor.rs"),
-        ),
-        ("a.md", include_str!("sections.md")),
-        ("a.py", PYTHON),
-    ];
-    for (file, text) in files {
-        // 对照的结果每一步都从文件开头算起，耗时随行数平方增长，因此只取前 300 行。
-        let end = text
-            .match_indices('\n')
-            .nth(300)
-            .map_or(text.len(), |(i, _)| i + 1);
-        let rope = Rope::from_str(&text[..end]);
-        let lang = language(file);
-        let lines = rope.len_lines();
-        let mut tops: Vec<usize> = (0..lines).collect();
-        tops.extend((0..lines).rev());
-        tops.extend((0..lines / 4).map(|i| i * 7919 % lines));
-        let mut memo = Vec::new();
-        for (i, &top) in tops.iter().enumerate() {
-            // 每三次中有一次，屏幕行之间夹着折叠隐藏的行。
-            let rows: Vec<usize> = if i % 3 == 0 {
-                vec![top, top + 1, top + 9, top + 10, top + 11, top + 12]
-            } else {
-                (top..top + 6).collect()
-            };
-            let partial = i % 2 == 0;
-            let mut quoted = |_| false;
-            let reused = sticky(&rope, lang, &rows, partial, 5, 4, &mut quoted, &mut memo);
-            let fresh = pin(&rope, lang, &rows, partial, |_| false);
-            assert_eq!(reused, fresh, "{file} 第 {top} 行");
-        }
+fn assert_reusing_earlier_results(file: &str, text: &str) {
+    // 对照的结果每一步都从文件开头算起，耗时随行数平方增长，因此只取前 300 行。
+    let end = text
+        .match_indices('\n')
+        .nth(300)
+        .map_or(text.len(), |(i, _)| i + 1);
+    let rope = Rope::from_str(&text[..end]);
+    let lang = language(file);
+    let lines = rope.len_lines();
+    let mut tops: Vec<usize> = (0..lines).collect();
+    tops.extend((0..lines).rev());
+    tops.extend((0..lines / 4).map(|i| i * 7919 % lines));
+    let mut memo = Vec::new();
+    for (i, &top) in tops.iter().enumerate() {
+        // 每三次中有一次，屏幕行之间夹着折叠隐藏的行。
+        let rows: Vec<usize> = if i % 3 == 0 {
+            vec![top, top + 1, top + 9, top + 10, top + 11, top + 12]
+        } else {
+            (top..top + 6).collect()
+        };
+        let partial = i % 2 == 0;
+        let mut quoted = |_| false;
+        let reused = sticky(&rope, lang, &rows, partial, 5, 4, &mut quoted, &mut memo);
+        let fresh = pin(&rope, lang, &rows, partial, |_| false);
+        assert_eq!(reused, fresh, "{file} 第 {top} 行");
     }
+}
+
+#[test]
+fn reusing_earlier_results_changes_nothing_rust() {
+    assert_reusing_earlier_results(
+        "a.rs",
+        include_str!("../../../plinth-app/src/view/editor.rs"),
+    );
+}
+
+#[test]
+fn reusing_earlier_results_changes_nothing_markdown() {
+    assert_reusing_earlier_results("a.md", include_str!("sections.md"));
+}
+
+#[test]
+fn reusing_earlier_results_changes_nothing_python() {
+    assert_reusing_earlier_results("a.py", PYTHON);
 }
 
 #[test]

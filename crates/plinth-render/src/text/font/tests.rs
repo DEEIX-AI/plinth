@@ -622,7 +622,7 @@ fn body_uses_its_own_font_or_falls_back_to_ui() {
 fn theme_font_slots_load_local_files_and_fall_back() {
     let family = "Example emphasis".to_owned();
     let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../site/public/wasm/fonts/Inter-Regular.ttf");
+        .join("../../testdata/fonts/Inter-Regular.ttf");
     let theme = plinth_theme::ThemeFonts {
         assets: vec![plinth_theme::FontAsset {
             family: family.clone(),

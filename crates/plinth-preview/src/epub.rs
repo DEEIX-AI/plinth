@@ -113,14 +113,16 @@ impl Package {
     /// 按 `META-INF/container.xml` 找到包文档并读出清单与书脊；找不到或损坏时返回 `None`。
     fn read(archive: &Archive<'_>) -> Option<Package> {
         let container = archive.read("META-INF/container.xml")?.ok()?;
-        let container = parse(&container)?;
+        let container_text = prepare_xml(&container)?;
+        let container = parse_text(&container_text)?;
         let opf = container
             .descendants()
             .find(|n| n.has_tag_name_local("rootfile"))?
             .attribute("full-path")?;
         let opf = resolve("", &percent_decode(opf));
         let bytes = archive.read(&opf)?.ok()?;
-        let doc = parse(&bytes)?;
+        let opf_text = prepare_xml(&bytes)?;
+        let doc = parse_text(&opf_text)?;
         let dir = parent(&opf);
         let manifest: HashMap<String, (String, String, String)> = doc
             .descendants()
@@ -161,7 +163,10 @@ fn protected(archive: &Archive<'_>) -> bool {
     let Some(Ok(bytes)) = archive.read("META-INF/encryption.xml") else {
         return false;
     };
-    let Some(doc) = parse(&bytes) else {
+    let Some(text) = prepare_xml(&bytes) else {
+        return true;
+    };
+    let Some(doc) = parse_text(&text) else {
         return true;
     };
     doc.descendants()
@@ -203,7 +208,8 @@ fn contents(archive: &Archive<'_>, package: &Package) -> Contents {
     if out.is_empty()
         && let Some(path) = &package.ncx
         && let Some(Ok(bytes)) = archive.read(path)
-        && let Some(doc) = parse(&bytes)
+        && let Some(text) = prepare_xml(&bytes)
+        && let Some(doc) = parse_text(&text)
         && let Some(map) = doc.descendants().find(|n| n.has_tag_name_local("navMap"))
     {
         nav_points(map, path, 0, &mut out);
@@ -317,16 +323,19 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// 把 UTF-8 的 XML 文件 `bytes` 解析成文档；不是 UTF-8 或 XML 损坏时返回 `None`。
-fn parse(bytes: &[u8]) -> Option<Document<'_>> {
+/// 把 UTF-8 的 XML 字节解码并有界展开/剥离 DOCTYPE 内部子集，便于以 `allow_dtd: false` 安全解析。
+fn prepare_xml(bytes: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?;
-    parse_text(text.strip_prefix('\u{feff}').unwrap_or(text))
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    crate::svg::dtd::expand(text)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
 }
 
-/// 把 `text` 解析成 XML 文档；允许文档类型声明（XHTML 常带 DTD），实体的展开由解析器限制。
+/// 把 `text` 解析成 XML 文档；禁用 `roxmltree` 内置 DTD 实体展开以防 Billion Laughs / 嵌套放大。
 fn parse_text(text: &str) -> Option<Document<'_>> {
     let options = ParsingOptions {
-        allow_dtd: true,
+        allow_dtd: false,
         ..ParsingOptions::default()
     };
     Document::parse_with_options(text, options).ok()

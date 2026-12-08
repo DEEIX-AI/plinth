@@ -1,7 +1,8 @@
 //! 状态栏绘制。
 //!
-//! 左侧是当前文档的路径和临时消息；右侧依次是光标位置、行尾、编码、缩进和语言。行尾、编码、
-//! 缩进可点击，点击后弹出菜单修改；语言可点击，点击后列出所有语言。
+//! 左侧是当前文档的路径和临时消息；右侧在写作模式下针对 Markdown 笔记显示字数（悬停展示
+//! 字数、行数与预计阅读时间，点击复制统计），无文档或浏览笔记本库时显示工作区摘要；非 Markdown
+//! 文档附带光标位置、编码和语言。
 
 use plinth_core::Lines;
 use plinth_i18n::t;
@@ -24,6 +25,7 @@ const CRUMB_PAD: f32 = 5.0;
 
 /// 文档组的项，按从左到右的顺序。
 const DOCUMENT: &[StatusKey] = &[
+    StatusKey::WorkspaceInfo,
     StatusKey::SaveState,
     StatusKey::Words,
     StatusKey::Position,
@@ -297,6 +299,9 @@ fn found_text(version: &str) -> String {
             Some(Delivery::Pacman) => {
                 return t!("settings-updates-found-pacman", version = version);
             }
+            Some(Delivery::Scoop) => {
+                return t!("settings-updates-found-scoop", version = version);
+            }
             _ => {}
         }
     }
@@ -356,6 +361,173 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
     Some(tip)
 }
 
+/// 格式化字数（有选区时包含选中字数）。
+fn word_count_label(total: usize, selected: usize) -> String {
+    match selected {
+        0 => t!("workspace-status-words", count = total),
+        n => t!(
+            "workspace-status-words-selected",
+            selected = n,
+            count = total
+        ),
+    }
+}
+
+/// 格式化光标位置或选中字符信息。
+fn format_position(doc: &plinth_editor::Document) -> String {
+    let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
+    let selected = doc.selection.to() - doc.selection.from();
+    let extra = doc.extra_selections();
+    if extra.is_empty() {
+        match selected {
+            0 => format!("{}:{}", line + 1, col + 1),
+            n => t!(
+                "workspace-status-position-selected",
+                position = format!("{}:{}", line + 1, col + 1),
+                count = n
+            ),
+        }
+    } else {
+        // 多光标：显示选区个数和一共选中的字符数。
+        let count = extra.len() + 1;
+        match selected + doc.extra_selected_chars() {
+            0 => t!("workspace-status-selections", count = count),
+            n => t!(
+                "workspace-status-selections-chars",
+                count = count,
+                chars = n
+            ),
+        }
+    }
+}
+
+/// 返回文档当前的保存 / 编辑状态文案。
+fn document_save_state(app: &App, doc: &plinth_editor::Document) -> Option<String> {
+    if app.saving(doc.id) {
+        Some(t!("workspace-status-saving").to_owned())
+    } else if doc.is_dirty() {
+        let label = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+            t!("workspace-status-unsaved")
+        } else {
+            t!("workspace-status-editing")
+        };
+        Some(label.to_owned())
+    } else if app.saved_notice_visible(doc.id) {
+        Some(t!("workspace-status-saved").to_owned())
+    } else {
+        None
+    }
+}
+
+/// 写作工作区模式下的状态栏右侧文档 / 工作区条目。
+fn writing_status_entries(
+    app: &App,
+    active_doc: Option<&plinth_editor::Document>,
+) -> Vec<(StatusKey, String, Option<StatusItem>)> {
+    let Some(doc) = active_doc.filter(|d| d.edits_text() && !d.is_pending()) else {
+        if app.library_shown() {
+            let cards = &app.library.cards;
+            let folders = cards
+                .iter()
+                .filter(|card| {
+                    matches!(
+                        card.content,
+                        crate::app::workspace::library::CardContent::Folder(_)
+                    )
+                })
+                .count();
+            let notes = cards.len() - folders;
+            let label = match (folders, notes) {
+                (f, n) if f > 0 && n > 0 => format!(
+                    "{} · {}",
+                    t!("workspace-status-library-folders", count = f),
+                    t!("workspace-status-library-notes", count = n),
+                ),
+                (_, n) if n > 0 => t!("workspace-status-library-notes", count = n),
+                (f, _) if f > 0 => t!("workspace-status-library-folders", count = f),
+                _ => t!("workspace-breadcrumb-empty").to_owned(),
+            };
+            return vec![(StatusKey::WorkspaceInfo, label, None)];
+        }
+        if active_doc.is_none() {
+            return vec![(
+                StatusKey::WorkspaceInfo,
+                t!("workspace-status-no-document").to_owned(),
+                None,
+            )];
+        }
+        return Vec::new();
+    };
+
+    let mut items = Vec::new();
+    if let Some(state) = document_save_state(app, doc) {
+        items.push((StatusKey::SaveState, state, None));
+    }
+    if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
+        if let Some((total, selected)) = app.word_count() {
+            items.push((
+                StatusKey::Words,
+                word_count_label(total, selected),
+                Some(StatusItem::Stats),
+            ));
+        }
+        return items;
+    }
+
+    let clickable = |item| doc.title.is_none().then_some(item);
+    items.push((StatusKey::Position, format_position(doc), None));
+    items.push((
+        StatusKey::Encoding,
+        doc.encoding.label().to_owned(),
+        clickable(StatusItem::Encoding),
+    ));
+    items.push((
+        StatusKey::Language,
+        doc.highlighter.language().name.to_owned(),
+        clickable(StatusItem::Language),
+    ));
+    items
+}
+
+/// 传统多标签模式下的状态栏右侧文档条目。
+fn legacy_status_entries(
+    app: &App,
+    doc: &plinth_editor::Document,
+) -> Vec<(StatusKey, String, Option<StatusItem>)> {
+    let language = doc.highlighter.language();
+    let indent = indent_label(doc.indent(), doc.tab_width(app.editor.tab_width));
+    // 仅供查看的标签（格式化输出）没有可修改的缩进、行尾和编码。
+    let clickable = |item| doc.title.is_none().then_some(item);
+
+    let mut items = Vec::new();
+    if let Some(state) = document_save_state(app, doc) {
+        items.push((StatusKey::SaveState, state, None));
+    }
+    if let Some((total, selected)) = app.word_count() {
+        items.push((StatusKey::Words, word_count_label(total, selected), None));
+    }
+    items.extend([
+        (StatusKey::Position, format_position(doc), None),
+        (
+            StatusKey::LineEnding,
+            doc.line_ending.label().to_owned(),
+            clickable(StatusItem::LineEnding),
+        ),
+        (
+            StatusKey::Encoding,
+            doc.encoding.label().to_owned(),
+            clickable(StatusItem::Encoding),
+        ),
+        (StatusKey::Indent, indent, clickable(StatusItem::Indent)),
+        (
+            StatusKey::Language,
+            language.name.to_owned(),
+            clickable(StatusItem::Language),
+        ),
+    ]);
+    items
+}
+
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、`StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
@@ -370,12 +542,21 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let mut motion = std::mem::take(&mut app.status.motion);
 
     let doc = app.editor.active();
-    // 无法显示文本的文件没有光标、编码等信息；仍在读取中的文件这些信息也尚不可用。
-    let shown = doc.filter(|d| d.shows_text() && !d.is_pending());
+    let writing = app.writing_workspace();
+    let active_doc = (!app.library_shown()).then_some(doc).flatten();
+    // 写作模式下 Markdown 实时预览同样具备文本状态，不再以源码模式为限。
+    let shown = active_doc.filter(|d| {
+        !d.is_pending()
+            && if writing {
+                d.edits_text()
+            } else {
+                d.shows_text()
+            }
+    });
     let mut right = bar.right() - 14.0;
     let mut status_hits = Vec::new();
 
-    if !app.writing_workspace() {
+    if !writing {
         let item = StatusItem::Settings;
         let slot = right - icons::SIDEBAR_WIDTH;
         right -= icons::SIDEBAR_WIDTH + STATUS_GAP;
@@ -393,48 +574,21 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         status_hits.push((pill, item));
     }
 
-    // 终端模块开着时左边是终端面板的开关：悬停时与其他可点击项一样铺按钮底色，面板开着时
-    // 图标亮、收着时灰。面板收着、后台有命令结束了时右上角一个小点（失败了是红的），和标签上的
-    // 一样。
-    // 开关模块时淡入淡出，左边的几项跟着滑过去（`App::track_modules`）；消失途中点不到。
-    let enabled = app.terminal_enabled();
-    let share = app.motion.module_fx.terminal.share(enabled);
-    let opacity = app.motion.module_fx.terminal.opacity(enabled);
-    if share > 0.0 {
-        let item = StatusItem::Terminal;
-        let slot = right - icons::SIDEBAR_WIDTH;
-        right -= (icons::SIDEBAR_WIDTH + STATUS_GAP) * share;
-        let pill = Rect::new(
-            slot - CRUMB_PAD,
-            bar.y + 4.0,
-            icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD,
-            bar.h - 8.0,
-        );
-        let open = app.terminal.open;
-        let hovered = enabled && app.pointer.hover == Hover::Status(item);
-        frame.with_opacity(opacity, |frame| {
-            draw_button(frame, p, pill, bar, hovered, false);
-        });
-        let center = (slot + icons::SIDEBAR_WIDTH / 2.0, bar.y + bar.h / 2.0);
-        let color = if open || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::terminal(frame, center, color.alpha(opacity), bar);
-        let unseen = app.terminal.tabs.iter().filter_map(|t| t.unseen);
-        if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
-            let dot = if failed { p.error } else { p.accent };
-            let at = Rect::new(pill.right() - 7.0, pill.y + 2.0, 5.0, 5.0);
-            frame.rect_clipped(at, dot.alpha(opacity), 2.5, bar);
-        }
-        if app.terminal_enabled() {
-            status_hits.push((pill, item));
-        }
+    if app.notice.unread > 0 {
+        let item = StatusItem::Notices;
+        let label = app.notice.unread.to_string();
+        let width = (frame.measure(FontKind::Ui, app.fonts.ui_small, &label) + 12.0).max(20.0);
+        let badge = Rect::new(right - width, bar.y + 5.0, width, bar.h - 10.0);
+        right -= width + STATUS_GAP;
+        let hovered = app.pointer.hover == Hover::Status(item);
+        let backdrop = if hovered { p.selected } else { p.hover };
+        frame.rect_clipped(badge, backdrop, badge.h / 2.0, bar);
+        ui_text_small(frame, app, badge.x + 6.0, badge, &label, p.text, bar);
+        status_hits.push((badge, item));
     }
 
-    // 只读开关位于状态栏右侧控件组；文档因自身的状态而只读时不显示。
-    if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
+    // 只读开关仅在传统多标签模式保留；写作模式状态栏保持简洁。
+    if !writing && let Some(doc) = shown.filter(|doc| doc.can_lock()) {
         let item = StatusItem::ReadOnly;
         let slot = right - icons::SIDEBAR_WIDTH;
         right -= icons::SIDEBAR_WIDTH + STATUS_GAP;
@@ -458,7 +612,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         status_hits.push((pill, item));
     }
 
-    // 后台检查更新找到了新版本：在终端开关左边放一个更新按钮（见 [`update_button`]）。
+    // 后台检查更新找到了新版本：在右侧控件组左边放一个更新按钮（见 [`update_button`]）。
     let mut items = Vec::new();
     if let Some(button) = update_button(app) {
         items.push((StatusKey::Update, button.label, Some(StatusItem::Update)));
@@ -479,7 +633,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     // 图片、SVG 预览：依次显示图片大小（像素）、文件大小、格式，以及 SVG 中未能绘制的特性。
     // 切换源代码与预览的按钮在标签栏右端（`Layout::preview`）。
     let mut items = Vec::new();
-    if let Some(picture) = doc.and_then(|d| d.picture()) {
+    if let Some(picture) = active_doc.and_then(|d| d.picture()) {
         if !picture.missing().is_empty() {
             let features = picture.missing().join(t!("workspace-list-separator"));
             let text = t!("workspace-status-not-shown", features = features);
@@ -506,7 +660,9 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     // PDF 预览：视口中线所在的页和总页数。
     let mut items = Vec::new();
-    if let Some((page, total)) = app.preview.pdf.page {
+    if !app.library_shown()
+        && let Some((page, total)) = app.preview.pdf.page
+    {
         let text = t!("preview-pdf-page", page = page + 1, total = total);
         items.push((StatusKey::PdfPage, text, None));
     }
@@ -523,85 +679,13 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         &mut status_hits,
     );
 
-    let mut items = Vec::new();
-    if let Some(doc) = shown {
-        let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
-        let selected = doc.selection.to() - doc.selection.from();
-        let language = doc.highlighter.language();
-        let extra = doc.extra_selections();
-        let position = if extra.is_empty() {
-            match selected {
-                0 => format!("{}:{}", line + 1, col + 1),
-                n => t!(
-                    "workspace-status-position-selected",
-                    position = format!("{}:{}", line + 1, col + 1),
-                    count = n
-                ),
-            }
-        } else {
-            // 多光标：显示选区个数和一共选中的字符数。
-            let count = extra.len() + 1;
-            match selected + doc.extra_selected_chars() {
-                0 => t!("workspace-status-selections", count = count),
-                n => t!(
-                    "workspace-status-selections-chars",
-                    count = count,
-                    chars = n
-                ),
-            }
-        };
-        let indent = indent_label(doc.indent(), doc.tab_width(app.editor.tab_width));
-        // 仅供查看的标签（格式化输出）没有可修改的缩进、行尾和编码。
-        let clickable = |item| doc.title.is_none().then_some(item);
-
-        items = vec![(StatusKey::Position, position, None)];
-        if let Some((total, selected)) = app.word_count() {
-            let words = match selected {
-                0 => t!("workspace-status-words", count = total),
-                n => t!(
-                    "workspace-status-words-selected",
-                    selected = n,
-                    count = total
-                ),
-            };
-            items.insert(0, (StatusKey::Words, words, None));
-        }
-        let save_state = if app.saving(doc.id) {
-            Some(t!("workspace-status-saving").to_owned())
-        } else if doc.is_dirty() {
-            let label = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-                t!("workspace-status-unsaved")
-            } else {
-                t!("workspace-status-editing")
-            };
-            Some(label.to_owned())
-        } else if app.saved_notice_visible(doc.id) {
-            Some(t!("workspace-status-saved").to_owned())
-        } else {
-            None
-        };
-        if let Some(state) = save_state {
-            items.insert(0, (StatusKey::SaveState, state, None));
-        }
-        items.extend([
-            (
-                StatusKey::LineEnding,
-                doc.line_ending.label().to_owned(),
-                clickable(StatusItem::LineEnding),
-            ),
-            (
-                StatusKey::Encoding,
-                doc.encoding.label().to_owned(),
-                clickable(StatusItem::Encoding),
-            ),
-            (StatusKey::Indent, indent, clickable(StatusItem::Indent)),
-            (
-                StatusKey::Language,
-                language.name.to_owned(),
-                clickable(StatusItem::Language),
-            ),
-        ]);
-    }
+    let items = if writing {
+        writing_status_entries(app, active_doc)
+    } else if let Some(doc) = shown {
+        legacy_status_entries(app, doc)
+    } else {
+        Vec::new()
+    };
     draw_group(
         frame,
         app,

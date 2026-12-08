@@ -223,6 +223,7 @@ impl GlobalSearch {
             include_ignored: self.include_ignored,
             include: self.include.text().to_owned(),
             exclude: self.exclude.text().to_owned(),
+            workspace_exclude: Vec::new(),
             required: String::new(),
         }
     }
@@ -402,6 +403,9 @@ impl App {
     /// 返回当前生效的全局搜索条件（笔记侧栏下按文件名或正文单模切换，启用相关性排序，不使用包含/排除过滤）。
     pub(in crate::app) fn global_query(&self) -> Query {
         let mut query = self.panels.global.current_query();
+        query
+            .workspace_exclude
+            .clone_from(&self.config.files_exclude);
         if self.notebook_sidebar() {
             query.hybrid = false;
             query.rank_relevance = true;
@@ -420,7 +424,9 @@ impl App {
         } else {
             (!g.query.text().is_empty() && !self.no_search_results()) || g.engine.error().is_some()
         };
-        let (replace, details) = (g.replace_share(), g.details_share());
+        let can_replace = self.editor.workspace.is_some();
+        let replace = if can_replace { g.replace_share() } else { 0.0 };
+        let details = g.details_share();
         let panel = self.panel_rect();
         let heights = g.field_heights();
         if self.notebook_sidebar() {
@@ -430,7 +436,11 @@ impl App {
             }
             parts
         } else {
-            PanelParts::new(panel, replace, details, summary, heights)
+            let mut parts = PanelParts::new(panel, replace, details, summary, heights);
+            if !can_replace {
+                parts.expand = Rect::default();
+            }
+            parts
         }
     }
 
@@ -565,11 +575,10 @@ impl App {
     }
 
     pub(in crate::app) fn focus_global_search(&mut self, replace: bool, seed: Option<String>) {
+        let replace = replace && self.editor.workspace.is_some();
         if self.editor.workspace.is_none() {
-            self.flash(t!("workspace-open-folder-first"));
-            return;
+            self.panels.global.replace_open = false;
         }
-
         self.set_sidebar_view(SidebarView::Search);
 
         if !self.panels.sidebar.visible {
@@ -624,9 +633,10 @@ impl App {
     pub(in crate::app) fn run_global_search(&mut self) {
         self.panels.global.due = None;
 
-        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
-            return;
-        };
+        let root = self.editor.root().map(Path::to_path_buf);
+        if root.is_none() {
+            self.panels.global.replace_open = false;
+        }
         let query = self.global_query();
 
         // 有未保存修改的文档按内存中的内容搜索。
@@ -644,8 +654,27 @@ impl App {
         };
 
         let notebook = self.notebook_sidebar();
-        (self.panels.global.engine).set_extra_folders(self.extra_folders());
-        self.panels.global.engine.start(&root, &query, dirty, wake);
+        if let Some(root) = root {
+            (self.panels.global.engine).set_extra_folders(self.extra_folders());
+            self.panels.global.engine.start(&root, &query, dirty, wake);
+        } else {
+            let docs = self
+                .editor
+                .documents
+                .iter()
+                .filter_map(|doc| {
+                    if !doc.holds_file_text() || doc.is_pending() {
+                        return None;
+                    }
+                    let rope = doc.text().rope()?.clone();
+                    Some((doc.id, doc.path.clone(), doc.name().into_owned(), rope))
+                })
+                .collect();
+            self.panels
+                .global
+                .engine
+                .start_open_documents(&query, docs, wake);
+        }
         self.panels.global.notebook_cards = notebook;
         self.panels.global.expanded_files.clear();
         self.panels.global.scroll = 0.0;
@@ -765,6 +794,7 @@ impl App {
         {
             return;
         }
+        let can_replace = self.editor.workspace.is_some();
         let g = &mut self.panels.global;
 
         match button {
@@ -804,7 +834,7 @@ impl App {
                     self.relayout();
                 }
             }
-            PanelButton::Expand if !g.file_names => {
+            PanelButton::Expand if can_replace && !g.file_names => {
                 g.replace_open = !g.replace_open;
                 self.focus = if g.replace_open {
                     Focus::GlobalReplace
@@ -951,6 +981,7 @@ impl App {
             return;
         };
         let file = &self.panels.global.engine.results[row.file()];
+        let open_document = file.open_document;
         let path = file.path.clone();
         let target = match row {
             ResultRow::Match(_, m) => file.matches.get(m).map(|m| (m.line, m.cols.clone())),
@@ -973,7 +1004,14 @@ impl App {
                 app.select(start + cols.start.min(len), end);
             }
         };
-        if keep {
+        if let Some(id) = open_document {
+            let Some(index) = self.editor.index_of(id) else {
+                self.run_global_search();
+                return;
+            };
+            self.activate_tab(index);
+            then(self);
+        } else if keep {
             self.open_path_then(&path, then);
         } else {
             self.preview_path_then(&path, then);
@@ -1174,8 +1212,13 @@ impl App {
         };
         let file = &self.panels.global.engine.results[f];
         let found = &file.matches[m];
-        let text = self
-            .line_text(&file.path, found.line)
+        let text = file
+            .open_document
+            .and_then(|id| {
+                let text = self.editor.document(id)?.text().line_content(found.line);
+                Some(text.slice().to_string())
+            })
+            .or_else(|| self.line_text(&file.path, found.line))
             .unwrap_or_else(|| found.preview.clone());
         self.set_clipboard(text, false);
         self.flash(t!("workspace-search-line-copied"));

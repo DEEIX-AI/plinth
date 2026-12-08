@@ -1,16 +1,16 @@
-//! mermaid 图的布局与绘制；解析见 `plinth_preview::markdown::mermaid`。
+//! mermaid 图的布局与绘制；解析见 `plinth_markdown::mermaid`。
 //!
 //! 配色由预览的背景色和正文颜色按比例混合得出（见 `Look`）。流程图采用分层布局：去除环后按最长
 //! 路径分层，跨层的连线插入虚节点，连线文字占用其中一个虚节点；逐层按邻居的平均位置排序以减少
 //! 交叉，再按邻居对齐确定横坐标。时序图、饼图见子模块。坐标单位均为逻辑像素。
 
-use plinth_preview::markdown::mermaid::{self, Diagram, Dir, Edge, Flow, Head, Line, Shape};
-use plinth_preview::markdown::{Align, Inline, Run, Style};
+use plinth_markdown::mermaid::{self, Diagram, Dir, Edge, Flow, Head, Line, Shape};
+use plinth_markdown::{Align, Inline, Run, Style};
 use plinth_render::{Color, FontKind, Rect, Stroke};
 
 use super::math::polyline;
 use super::memo::Piece;
-use super::{Cx, Env, Flow as Laid, Item, Para};
+use super::{Cx, Env, Flow as Laid, Item, Out, Para, Scroller};
 use plinth_render::rounded_outline;
 
 mod class;
@@ -193,12 +193,14 @@ impl Cx<'_, '_> {
         y: f32,
         width: f32,
         env: Env,
-        out: &mut Vec<Item>,
+        out: &mut Out,
     ) -> Option<Laid> {
         let diagram = supported(source)?;
         let look = self.look(env);
         let (text_len, chars) = (self.text.len(), self.chars);
+        let first_item = out.items.len();
         let mut size = self.base * TEXT_RATIO;
+        let floor = size * TALL_MIN_SCALE;
         let mut wrap = 1.0;
         let mut items = Vec::new();
         // 图宽于可用宽度时，先按 `NARROW_WRAP` 折窄文字重排，仍然过宽再按超出的比例缩小字号
@@ -227,7 +229,8 @@ impl Cx<'_, '_> {
                 wrap = NARROW_WRAP;
                 continue;
             }
-            let next = size * width / w * 0.98;
+            let width_floor = if self.horizontal_scroll { floor } else { 0.0 };
+            let next = (size * width / w * 0.98).max(width_floor);
             if next >= size {
                 break;
             }
@@ -237,7 +240,6 @@ impl Cx<'_, '_> {
         let id = self.toggle_id(tall_id(source));
         let open = self.toggled.contains(&id);
         let tall = self.tall;
-        let floor = self.base * TEXT_RATIO * TALL_MIN_SCALE;
         let shrink = h > tall && size * tall / h * 0.98 >= floor;
         for _ in 0..4 {
             if !shrink || h <= tall || size <= floor {
@@ -255,19 +257,30 @@ impl Cx<'_, '_> {
         let dx = x + ((width - w) / 2.0).max(0.0) - bounds.0;
         // 收起时只保留完全位于截断线以上的项。
         let keep = |item: &Item| !clipped || item.span_y().1 <= tall;
-        out.extend(
+        out.items.extend(
             items
                 .iter()
                 .filter(|i| keep(i))
                 .map(|item| item.moved(dx, y, 0)),
         );
         let h = if clipped { tall } else { h };
+        let h = if self.horizontal_scroll && w > width + 0.5 {
+            let h = h + super::SCROLL_BAR_ROOM;
+            out.scrolls.push(Scroller {
+                items: first_item as u32..out.items.len() as u32,
+                rect: Rect::new(x, y, width, h),
+                content: w,
+            });
+            h
+        } else {
+            h
+        };
         if clipped {
             let band = FADE / FADE_STEPS as f32;
             for k in 0..FADE_STEPS {
                 let alpha = (k + 1) as f32 / FADE_STEPS as f32;
                 let top = y + h - FADE + band * k as f32;
-                out.push(Item::Fill {
+                out.items.push(Item::Fill {
                     rect: Rect::new(x, top, width, band + 0.5),
                     color: self.surface.alpha(alpha),
                     radius: 0.0,
@@ -292,13 +305,13 @@ impl Cx<'_, '_> {
                 pill_w,
                 pill_h,
             );
-            out.push(Item::Fill {
+            out.items.push(Item::Fill {
                 rect: pill,
                 color: self.colors.code_block,
                 radius: pill_h / 2.0,
             });
             let color = self.colors.muted;
-            out.push(Item::Text {
+            out.items.push(Item::Text {
                 x: pill.x + pad,
                 baseline: pill.y + pill_h / 2.0 + size * 0.35,
                 text: label.into(),
@@ -310,7 +323,7 @@ impl Cx<'_, '_> {
             });
             let (ax, ay) = (pill.x + pad + text_w + gap + arrow, pill.y + pill_h / 2.0);
             let dy = if clipped { arrow * 0.5 } else { -arrow * 0.5 };
-            out.push(Item::Path {
+            out.items.push(Item::Path {
                 rect: Rect::new(ax - arrow, ay - arrow, arrow * 2.0, arrow * 2.0),
                 strokes: std::sync::Arc::from([
                     Stroke::Line(ax - arrow, ay - dy, ax, ay + dy),
@@ -319,7 +332,7 @@ impl Cx<'_, '_> {
                 width: 1.3,
                 color,
             });
-            out.push(Item::Link {
+            out.items.push(Item::Link {
                 rect: pill,
                 url: format!("{}{id:x}", super::DETAILS).into(),
                 underline: None,
@@ -329,8 +342,8 @@ impl Cx<'_, '_> {
             h
         };
         // 记录图所在的一栏：鼠标悬停时，栏的右上角显示全屏按钮和复制源码按钮。
-        out.push(Item::Code {
-            rect: Rect::new(x, y, width.max(w), h),
+        out.items.push(Item::Code {
+            rect: Rect::new(x, y, width, h),
             text: source.into(),
             lang: "mermaid".into(),
             fence,

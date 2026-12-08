@@ -7,8 +7,8 @@
 use std::ops::Range;
 
 use plinth_core::{Change, History, LineEnding, Selection};
-use plinth_preview::markdown::{
-    self,
+use plinth_markdown::{
+    self as markdown,
     paragraph::Kind as ParagraphKind,
     reparse_local,
     reveal::{include_hidden_paragraph_markers, reveal, reveal_blocks},

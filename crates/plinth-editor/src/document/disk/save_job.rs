@@ -15,10 +15,11 @@ pub struct SaveJob {
     path: PathBuf,
     /// 写给哪个文件：路径是符号链接时取链接指向的文件。
     target: PathBuf,
+    destination: SaveDestination,
     /// 大文件的片段表副本。
     text: Box<LargeText>,
-    /// 是否在文件开头写入 UTF-8 BOM。
-    bom: bool,
+    /// 保存时使用的编码。
+    encoding: Encoding,
     /// 发起时的撤销版本，即 [`plinth_core::History::seal`] 的返回值。
     version: u64,
     /// 发起时的文档版本号（`revision`）。
@@ -84,20 +85,35 @@ impl SaveJob {
     /// 和文件大小成正比。
     pub fn run(self) -> Saved {
         // 片段引用原文件的字节范围，不用原地写入（会先截断原文件）。
-        let result = write_atomic(&self.target, self.bom, false, |out| self.text.write_to(out))
-            .map(|written| Written {
-                fresh: plinth_backend::fs::open(&self.target, 0)
-                    .and_then(|opened| LargeText::open(opened.into_handle()))
-                    .ok(),
-                mtime: written.modified,
-                len: written.len,
+        let result =
+            write_large(&self.target, &self.text, self.encoding, self.destination).map(|written| {
+                Written {
+                    fresh: matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom)
+                        .then(|| {
+                            plinth_backend::fs::open(&self.target, 0)
+                                .and_then(|opened| LargeText::open(opened.into_handle()))
+                                .ok()
+                        })
+                        .flatten(),
+                    mtime: written.modified,
+                    len: written.len,
+                }
             });
+        let changed = if result.is_err() {
+            SaveDestination::read(&self.target)
+                .ok()
+                .filter(|found| *found != self.destination)
+                .and_then(|found| found.0)
+                .map(|found| (found.modified, found.len))
+        } else {
+            None
+        };
         Saved {
             path: self.path,
             version: self.version,
             revision: self.revision,
             result,
-            changed: None,
+            changed,
         }
     }
 }
@@ -129,11 +145,21 @@ impl Document {
             }
             Content::Large(large) => Box::new(large.try_clone()?),
         };
+        let target = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let destination = SaveDestination::read(&target)?;
+        if let Some(found) = destination.0
+            && (self.conflict || self.disk_differs(&found))
+        {
+            (self.disk_mtime, self.disk_len) = (found.modified, found.len);
+            self.conflict = true;
+            return Err(io::Error::other(t!("editor-original-changed")));
+        }
         Ok(Some(SaveJob {
             path: path.clone(),
-            target: plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.clone()),
+            target,
+            destination,
             text,
-            bom: self.encoding == Encoding::Utf8Bom,
+            encoding: self.encoding,
             version: self.history.seal(),
             revision: self.revision,
         }))

@@ -103,14 +103,8 @@ impl WorkspaceLayout {
                 Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
                 Component::Normal(part) => {
                     let text = part.to_str()?;
-                    for sub in text.split('\\') {
-                        if sub.is_empty() || sub == "." {
-                            continue;
-                        }
-                        if sub == ".." {
-                            return None;
-                        }
-                        segments.push(sub);
+                    if !text.is_empty() {
+                        segments.push(text);
                     }
                 }
             }

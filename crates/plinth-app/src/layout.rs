@@ -57,6 +57,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
+    /// 顶栏右端的设置入口按钮；由 `App::relayout` 放置。
+    pub settings_button: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -214,6 +216,7 @@ impl Layout {
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
+            settings_button: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),
@@ -498,10 +501,10 @@ pub enum Scrollbar {
     DiffRightHorizontal,
     /// 文件树的竖直滚动条。
     Tree,
-    /// 文件树的水平滚动条。
-    TreeHorizontal,
     /// 全局搜索结果列表的竖直滚动条。
     Panel,
+    /// Quick-open results.
+    Picker,
     /// 文件视图底部大纲符号列表的竖直滚动条。
     Outline,
     /// 终端面板的竖直滚动条（回滚缓冲）。

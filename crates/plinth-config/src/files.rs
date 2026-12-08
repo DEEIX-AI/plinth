@@ -260,6 +260,15 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             .file_name()
             .map_or(Cow::Borrowed("file"), |n| n.to_string_lossy());
         let existing = std::fs::metadata(&path).ok();
+        if existing
+            .as_ref()
+            .is_some_and(|meta| meta.permissions().readonly())
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("file is read-only: {}", path.display()),
+            ));
+        }
         let (temp, mut file) = create_temporary(dir, &name, existing.is_some())?;
         let result = (|| {
             file.write_all(bytes)?;
@@ -267,6 +276,7 @@ pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             if let Some(metadata) = &existing {
                 file.set_permissions(metadata.permissions())?;
             }
+            drop(file);
             replace_file(&temp, &path)?;
             sync_dir(dir);
             Ok(())

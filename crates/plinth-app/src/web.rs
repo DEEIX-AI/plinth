@@ -171,7 +171,7 @@ pub(crate) fn redact(text: &str) -> String {
 /// 请求失败或超过上限时返回失败的原因。
 #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u8>, Failure> {
-    use std::io;
+    use std::io::{self, Read};
     use std::process::Stdio;
     let timeout = timeout.to_string();
     let within = limit.map(|limit| limit.to_string());
@@ -180,30 +180,94 @@ pub(crate) fn fetch(url: &str, timeout: u64, limit: Option<u64>) -> Result<Vec<u
         .flat_map(|limit| ["--max-filesize", limit.as_str()]);
     let mut curl = curl();
     let proxied = plinth_editor::proxy::configured(&curl);
+    // 生产构建仅放行 HTTP(S)；单元测试使用 `file://` 模拟本地更新源。
+    let proto = if cfg!(test) {
+        "=http,https,file"
+    } else {
+        "=http,https"
+    };
     let output = curl
-        .args(["--fail", "--silent", "--show-error", "--location"])
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            proto,
+            "--proto-redir",
+            "=http,https",
+        ])
         .args(["--max-time", &timeout])
         .args(bound)
-        .arg(url)
+        .args(["--", url])
         .stdin(Stdio::null())
         .output();
-    let (output, wget) = match output {
+    match output {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let output = wget()
-                .args(["--quiet", "--timeout", &timeout, "--output-document", "-"])
-                .arg(url)
+            let mut child = wget()
+                .args([
+                    "--quiet",
+                    "--timeout",
+                    &timeout,
+                    "--output-document",
+                    "-",
+                    "--",
+                    url,
+                ])
                 .stdin(Stdio::null())
-                .output();
-            (output, true)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| Failure::Other(e.to_string()))?;
+            let stderr_thread = child.stderr.take().map(|err| {
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = err.take(64 * 1024).read_to_end(&mut buf);
+                    buf
+                })
+            });
+            let mut stdout = Vec::new();
+            let mut exceeded = false;
+            if let Some(mut out) = child.stdout.take() {
+                if let Some(cap) = limit {
+                    let _ = out
+                        .by_ref()
+                        .take(cap.saturating_add(1))
+                        .read_to_end(&mut stdout);
+                    if stdout.len() as u64 > cap {
+                        exceeded = true;
+                        let _ = child.kill();
+                    }
+                } else {
+                    let _ = out.read_to_end(&mut stdout);
+                }
+            }
+            let status = child.wait().map_err(|e| Failure::Other(e.to_string()))?;
+            let stderr = stderr_thread
+                .and_then(|h| h.join().ok())
+                .unwrap_or_default();
+            if exceeded {
+                return Err(Failure::Invalid);
+            }
+            let output = std::process::Output {
+                status,
+                stdout,
+                stderr,
+            };
+            if !output.status.success() {
+                return Err(failure(&output, true, proxied));
+            }
+            Ok(output.stdout)
         }
-        output => (output, false),
-    };
-    let output = output.map_err(|e| Failure::Other(e.to_string()))?;
-    if !output.status.success() {
-        return Err(failure(&output, wget, proxied));
+        output => {
+            let output = output.map_err(|e| Failure::Other(e.to_string()))?;
+            if !output.status.success() {
+                return Err(failure(&output, false, proxied));
+            }
+            let fits = limit.is_none_or(|limit| output.stdout.len() as u64 <= limit);
+            fits.then_some(output.stdout).ok_or(Failure::Invalid)
+        }
     }
-    let fits = limit.is_none_or(|limit| output.stdout.len() as u64 <= limit);
-    fits.then_some(output.stdout).ok_or(Failure::Invalid)
 }
 
 /// 下载命令（`wget` 为真时是 `wget`，否则是 `curl`）失败的原因；`proxied` 见

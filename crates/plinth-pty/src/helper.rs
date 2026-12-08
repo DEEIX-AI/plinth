@@ -228,8 +228,15 @@ impl Helper {
     /// 返回 `false` 时退出。
     #[cfg(windows)]
     fn turn(&mut self) -> io::Result<bool> {
-        let timeout = self.timeout();
-        pty::wait((timeout >= 0).then(|| Duration::from_millis(timeout as u64)));
+        let has_ready = pty::stdin_pending()
+            || self
+                .tabs
+                .values()
+                .any(|tab| !tab.eof && tab.pty.as_ref().is_some_and(pty::Pty::has_pending_output));
+        if !has_ready {
+            let timeout = self.timeout();
+            pty::wait((timeout >= 0).then(|| Duration::from_millis(timeout as u64)));
+        }
         if pty::stdin_pending() && !self.read_messages()? {
             return Ok(false);
         }
@@ -588,8 +595,8 @@ impl Helper {
         for (&id, tab) in &mut self.tabs {
             let Some(pty) = &tab.pty else { continue };
             if let Some(code) = pty.try_wait() {
-                // 先把剩下的输出读完再报退出。
-                read_output(tab, buf);
+                // 先把剩下的输出全部读完再报退出，避免超过单轮 `READ_BUDGET` 的尾部输出被截断。
+                drain_output_all(tab, buf);
                 if tab.banner {
                     tab.term.feed(format!("\x1b]133;D;{code}\x07").as_bytes());
                 }
@@ -822,6 +829,23 @@ fn pollfd(fd: i32, events: libc::c_short) -> libc::pollfd {
         fd,
         events,
         revents: 0,
+    }
+}
+
+/// 退出回收前无预算上限地排空伪终端中已缓冲的剩余输出，直到 EOF 或 `WouldBlock`。
+fn drain_output_all(tab: &mut Tab, buf: &mut [u8]) {
+    let Some(pty) = &tab.pty else { return };
+    loop {
+        match pty.read(buf) {
+            Ok(0) => {
+                tab.eof = true;
+                tab.input.clear();
+                break;
+            }
+            Ok(n) => tab.term.feed(&buf[..n]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
     }
 }
 

@@ -55,11 +55,19 @@ fn normalize_relative_accepts_clean_paths_and_blocks_escapes() {
             .as_deref(),
         Some("notes/draft.md")
     );
+    #[cfg(windows)]
     assert_eq!(
         layout
             .normalize_relative(Path::new(r"notes\sub\a.md"))
             .as_deref(),
         Some("notes/sub/a.md")
+    );
+    #[cfg(not(windows))]
+    assert_eq!(
+        layout
+            .normalize_relative(Path::new(r"notes\sub\a.md"))
+            .as_deref(),
+        Some(r"notes\sub\a.md")
     );
 
     // 工作区内的绝对路径（即使文件尚未创建）也能正确归一化。
@@ -75,12 +83,20 @@ fn normalize_relative_accepts_clean_paths_and_blocks_escapes() {
         Path::new("."),
         Path::new("../outside.md"),
         Path::new("notes/../../outside.md"),
-        Path::new(r"..\outside.md"),
         Path::new(".plinth/config.json"),
         Path::new(".plinth/attribution/abc.json"),
     ] {
         assert_eq!(layout.normalize_relative(bad), None, "{bad:?} 应被拒绝");
     }
+    #[cfg(windows)]
+    assert_eq!(layout.normalize_relative(Path::new(r"..\outside.md")), None);
+    #[cfg(not(windows))]
+    assert_eq!(
+        layout
+            .normalize_relative(Path::new(r"..\outside.md"))
+            .as_deref(),
+        Some(r"..\outside.md")
+    );
 
     let outside = std::env::temp_dir().join("outside-workspace-note.md");
     assert_eq!(layout.normalize_relative(&outside), None);
@@ -94,8 +110,16 @@ fn shard_paths_are_deterministic_and_scoped() {
     let layout = WorkspaceLayout::new(&dir);
 
     let attr_a = layout.attribution_path("./notes/draft.md").unwrap();
-    let attr_b = layout.attribution_path(r"notes\draft.md").unwrap();
-    assert_eq!(attr_a, attr_b);
+    #[cfg(windows)]
+    {
+        let attr_b = layout.attribution_path(r"notes\draft.md").unwrap();
+        assert_eq!(attr_a, attr_b);
+    }
+    #[cfg(not(windows))]
+    {
+        let attr_b = layout.attribution_path(r"notes\draft.md").unwrap();
+        assert_ne!(attr_a, attr_b);
+    }
     assert_eq!(attr_a.parent().unwrap(), layout.attribution_dir());
     let stem = attr_a.file_stem().unwrap().to_str().unwrap();
     assert_eq!(stem.len(), 16);

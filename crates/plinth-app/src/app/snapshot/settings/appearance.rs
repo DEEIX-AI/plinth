@@ -321,6 +321,17 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
             Setting::StatusBar,
         ]
     );
+    assert!(layout.row(Setting::StatusBar).is_some());
+    app.panels.sidebar.legacy_chrome = false;
+    assert!(!app.switch_on(Setting::StatusBar));
+    app.settings_toggle(Setting::StatusBar);
+    assert!(app.switch_on(Setting::StatusBar));
+    assert_eq!(app.config.status_bar, Some(true));
+    app.settings_toggle(Setting::StatusBar);
+    assert!(!app.switch_on(Setting::StatusBar));
+    assert_eq!(app.config.status_bar, Some(false));
+    app.config.status_bar = None;
+    app.panels.sidebar.legacy_chrome = true;
     assert!(layout.row(Setting::MarkdownFontSize).is_none());
     assert_eq!(
         Setting::ContentWidth.description(),

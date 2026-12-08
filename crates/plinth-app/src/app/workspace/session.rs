@@ -378,6 +378,31 @@ impl App {
         let locked = (self.editor.documents.iter()).filter(|doc| doc.is_locked());
         let readonly = locked.filter_map(|doc| doc.path.clone()).collect();
         let readonly_all = self.editor.all_locked();
+        let encodings = self
+            .editor
+            .documents
+            .iter()
+            .filter_map(|doc| {
+                let encoding = doc.reads_with()?.key()?;
+                Some((doc.path.clone()?, encoding.to_owned()))
+            })
+            .collect();
+        let text_scrolls = self
+            .editor
+            .documents
+            .iter()
+            .filter_map(|doc| {
+                let path = doc.path.as_ref()?;
+                let position = self
+                    .disk
+                    .loads
+                    .text_scrolls
+                    .get(&doc.id)
+                    .copied()
+                    .unwrap_or((doc.scroll_line, doc.scroll_x));
+                (position.0 > 0.0 || position.1 > 0.0).then(|| (path.clone(), position))
+            })
+            .collect();
         let bookmarks = self
             .editor
             .all_bookmarks()
@@ -405,6 +430,8 @@ impl App {
                 name,
                 readonly,
                 readonly_all,
+                encodings,
+                text_scrolls,
                 sidebar_hidden,
                 window,
                 panes,
@@ -463,6 +490,14 @@ impl App {
         self.link
             .shared
             .request(crate::plinth::Request::NewWindow(folder));
+    }
+
+    pub(in crate::app) fn move_active_to_new_window(&mut self) {
+        if let (Some(key), Some(doc)) = (self.link.key, self.editor.active()) {
+            self.link
+                .shared
+                .request(crate::plinth::Request::MoveTabToWindow(key, doc.id));
+        }
     }
 
     /// 在新窗口中打开最近列表中的第 `index` 个目录（项目菜单里按住 `⌥`、开始页上按住 `⌥` 单击）。

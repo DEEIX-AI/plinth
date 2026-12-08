@@ -172,3 +172,5 @@ preview-convert-paragraph = Paragraph
 preview-convert-heading-4 = Heading 4
 preview-convert-heading-5 = Heading 5
 preview-convert-heading-6 = Heading 6
+
+preview-mermaid-unsupported = This Mermaid diagram could not be rendered

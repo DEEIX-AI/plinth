@@ -1,31 +1,142 @@
-# Pull request rules that need no build:
-# - "Commit messages": pull request titles and commit subjects use Conventional Commits with an
-#   optional scope. The rules are in "Commit Messages" in CONTRIBUTING.md.
+# Pull request checks that the branch rules require, read from a pull request without building it.
+#
+# - "Commit messages": the pull request title and every commit subject use Conventional Commits in
+#   printable ASCII (`type: subject` or `type(scope): subject`).
+# - "Source branch": a pull request into `main` comes from `dev` of this repository.
+# - "Release version": a pull request into `main` carries an unreleased SemVer VERSION with matching
+#   bilingual changelog headings.
+#
+# pull_request_target runs this workflow from the default branch, without the approval that pull
+# requests from forks need for CI. No job here checks out or executes code from a pull request:
+# commits and release metadata are inspected only through Git commit objects and the GitHub API.
 
-name: Commits
+name: Pull request checks
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, edited, reopened, synchronize]
 
-permissions:
-  contents: read
-
-concurrency:
-  group: commits-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
   commits:
     name: Commit messages
     runs-on: ubuntu-24.04
+    concurrency:
+      group: commits-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      # In the C locale, [[:graph:]] and [[:print:]] match printable ASCII only.
+      LC_ALL: C
+      TYPES: 'build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test'
+      SCOPE: '[a-z0-9]+(-[a-z0-9]+)*'
+      EXEMPT: '^(Revert "|fixup! |squash! |amend! )'
+      HINT: >-
+        Use "type: subject" or "type(scope): subject" in printable ASCII, for example "fix: keep
+        the cursor column after undo". See .github/CONTRIBUTING.md.
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Check title and commit subjects
+      # Pull requests into `main` are merged with a merge commit, so their title may also start
+      # with "Merge".
+      - name: Title
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: bash scripts/check-commits.sh "$BASE_SHA" "$HEAD_SHA" "$PR_TITLE"
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          PATTERN="^(${TYPES})(\(${SCOPE}(,${SCOPE})*\))?: [[:graph:]][[:print:]]*$"
+          if [[ "${TITLE}" =~ ${PATTERN} || "${TITLE}" =~ ${EXEMPT} ]] \
+            || [[ "${BASE_REF}" == main && "${TITLE}" == Merge\ * ]]; then
+            exit 0
+          fi
+          echo "::error title=Invalid pull request title::${TITLE}"
+          echo "${HINT}"
+          exit 1
+
+      # Only commit objects are fetched, without trees or files, and nothing is checked out.
+      # Merge commits are exempt whatever their subject.
+      - name: Commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          PATTERN="^(${TYPES})(\(${SCOPE}(,${SCOPE})*\))?: [[:graph:]][[:print:]]*$"
+          git init -q
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}"
+          git fetch -q --no-tags --filter=tree:0 origin "${BASE}" "${HEAD}"
+          commits="$(git log --no-merges --format='%H %s' "${BASE}..${HEAD}")"
+          status=0
+          while IFS= read -r line; do
+            [[ -n "${line}" ]] || continue
+            sha="${line%% *}"
+            subject="${line#* }"
+            if [[ ! "${subject}" =~ ${PATTERN} && ! "${subject}" =~ ${EXEMPT} ]]; then
+              echo "::error title=Invalid commit subject::${sha:0:12} ${subject}"
+              status=1
+            fi
+          done <<< "${commits}"
+          if ((status != 0)); then
+            echo "${HINT} Reword the commits with \`git rebase -i\`, then force-push."
+          fi
+          exit "${status}"
+
+  # `main` holds released code: only `dev` of this repository merges into it.
+  source:
+    name: Source branch
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Only dev merges into main
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [[ "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" || "${HEAD_REF}" != dev ]]; then
+            echo "::error::Only ${GITHUB_REPOSITORY}:dev can be merged into main." \
+              "Open the pull request against dev instead."
+            exit 1
+          fi
+
+  # Every merge into `main` is a release, so its version must not be released yet and both
+  # changelogs must carry matching headings. Files are read from the API without checking out code.
+  version:
+    name: Release version
+    if: github.event.pull_request.base.ref == 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Version is unreleased and changelogs match
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          version="$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/${GITHUB_REPOSITORY}/contents/VERSION?ref=${HEAD}")"
+          version="${version//[[:space:]]/}"
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::VERSION is not a valid Plinth semantic version: ${version}"
+            exit 1
+          fi
+
+          heading_re="^## ${version//./\\.}[[:space:]]·[[:space:]][0-9]{4}-[0-9]{2}-[0-9]{2}$"
+          for changelog in CHANGELOG.md CHANGELOG.zh-CN.md; do
+            content="$(gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/${GITHUB_REPOSITORY}/contents/${changelog}?ref=${HEAD}")"
+            if ! grep -Eq "${heading_re}" <<< "${content}"; then
+              echo "::error::${changelog} is missing heading \"## ${version} · YYYY-MM-DD\""
+              exit 1
+            fi
+          done
+
+          status=0
+          git ls-remote --exit-code --tags "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            "refs/tags/v${version}" >/dev/null || status=$?
+          if (( status == 0 )); then
+            echo "::error::v${version} is already released. Raise the version in VERSION" \
+              "and update the changelogs on dev before merging into main."
+            exit 1
+          elif (( status != 2 )); then
+            echo "::error::Failed to verify whether v${version} exists on origin (exit ${status})."
+            exit "${status}"
+          fi
+          echo "Merging releases v${version}." | tee -a "$GITHUB_STEP_SUMMARY"

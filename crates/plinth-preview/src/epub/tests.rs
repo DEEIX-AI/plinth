@@ -239,6 +239,26 @@ fn protected_damaged_and_invalid_books() {
     ] {
         assert_eq!(convert(bytes).unwrap_err(), t!("preview-epub-invalid"));
     }
+
+    // 含递归实体（Billion Laughs）的 container.xml 应被安全拒绝而非指数放大或栈溢出。
+    let bomb = concat!(
+        r#"<?xml version="1.0"?>"#,
+        r#"<!DOCTYPE container ["#,
+        r#"<!ENTITY a "aaaaaaaaaa">"#,
+        r#"<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">"#,
+        r#"<!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">"#,
+        r#"<!ENTITY d "&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;">"#,
+        r#"]>"#,
+        r#"<container version="1.0"><rootfiles><rootfile full-path="&d;"/></rootfiles></container>"#,
+    );
+    let bomb_epub = crate::zip::build(
+        &[
+            ("mimetype", b"application/epub+zip"),
+            ("META-INF/container.xml", bomb.as_bytes()),
+        ],
+        false,
+    );
+    assert_eq!(convert(&bomb_epub).unwrap_err(), t!("preview-epub-invalid"));
 }
 
 /// 由纯文本转换来的书：一个段落元素中有多段，每段换行后以全角空格缩进。换行后的全角空格处

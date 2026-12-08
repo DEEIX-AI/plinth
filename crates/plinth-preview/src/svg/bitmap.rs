@@ -90,18 +90,31 @@ impl<'a, 'input> Parser<'a, 'input> {
             }
         } else if !self.external_images {
             return None;
-        } else if link.contains("://") && !link.starts_with("file://") {
+        } else if link.contains("://") {
             self.miss(plinth_i18n::t!("preview-svg-missing-remote-images"));
             return None;
         } else {
-            let path = link.strip_prefix("file://").unwrap_or(link);
-            let path = percent_decode(path);
-            let path = Path::new(std::str::from_utf8(&path).ok()?);
-            let full = if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                self.base.as_ref()?.join(path)
-            };
+            let decoded = percent_decode(link);
+            let rel_str = std::str::from_utf8(&decoded).ok()?;
+            // 拒绝绝对路径、UNC/盘符前缀与 `..` 路径逃逸，仅允许 `self.base` 目录树内的相对路径。
+            if rel_str.starts_with('/') || rel_str.starts_with('\\') || rel_str.contains('\0') {
+                self.miss(plinth_i18n::t!("preview-svg-missing-image-not-found"));
+                return None;
+            }
+            let rel = Path::new(rel_str);
+            let mut full = self.base.as_ref()?.clone();
+            for component in rel.components() {
+                match component {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::Normal(seg) => full.push(seg),
+                    std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_) => {
+                        self.miss(plinth_i18n::t!("preview-svg-missing-image-not-found"));
+                        return None;
+                    }
+                }
+            }
             // 只读取普通文件，且大小不超过 `crate::raster::FILE_MAX`：`href="/dev/zero"` 或管道的
             // 读取没有尽头。
             let file = plinth_backend::fs::metadata(&full)

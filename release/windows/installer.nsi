@@ -34,11 +34,16 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Plinth Contributors"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
-; The optional section that lists plinth under the supported file types.
-LangString FileTypesSection ${LANG_ENGLISH} "Associate file types"
-LangString FileTypesSection ${LANG_SIMPCHINESE} "关联文件类型"
-LangString FileTypesText ${LANG_ENGLISH} "Lists Plinth among the programs for source and text files. A type opened with Plinth by default then shows its own document icon. Windows may ask once which program to use for these files."
-LangString FileTypesText ${LANG_SIMPCHINESE} "把 Plinth 列为源代码和文本文件的可选程序。设为默认程序的类型会显示各自的文档图标。Windows 可能会询问一次用哪个程序打开这些文件。"
+; The default-on section that associates .md and .markdown with Plinth, and the optional section
+; that lists Plinth under the remaining supported file types.
+LangString MarkdownSection ${LANG_ENGLISH} "Associate Markdown files (.md, .markdown)"
+LangString MarkdownSection ${LANG_SIMPCHINESE} "关联 Markdown 文件 (.md, .markdown)"
+LangString MarkdownText ${LANG_ENGLISH} "Sets Plinth as the default program for .md and .markdown files and shows the Markdown document icon."
+LangString MarkdownText ${LANG_SIMPCHINESE} "将 Plinth 设为 .md 和 .markdown 文件的默认打开程序并显示 Markdown 文档图标。"
+LangString FileTypesSection ${LANG_ENGLISH} "Associate other file types"
+LangString FileTypesSection ${LANG_SIMPCHINESE} "关联其他文件类型"
+LangString FileTypesText ${LANG_ENGLISH} "Lists Plinth among the programs for other source and text files. A type opened with Plinth by default then shows its own document icon. Windows may ask once which program to use for these files."
+LangString FileTypesText ${LANG_SIMPCHINESE} "把 Plinth 列为其他源代码和文本文件的可选程序。设为默认程序的类型会显示各自的文档图标。Windows 可能会询问一次用哪个程序打开这些文件。"
 
 ; Explorer context menu labels, in the installer's language.
 LangString OpenFileVerb ${LANG_ENGLISH} "Open with Plinth"
@@ -97,6 +102,7 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Plinth 中打开"
   !insertmacro ${Action} LOG text
   !insertmacro ${Action} LUA code
   !insertmacro ${Action} M code
+  !insertmacro ${Action} MARKDOWN markdown
   !insertmacro ${Action} MD markdown
   !insertmacro ${Action} MJS javascript
   !insertmacro ${Action} MM code
@@ -138,9 +144,15 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Plinth 中打开"
   !insertmacro ${Action} CMD file
 !macroend
 
-; The plinth.<type> ProgID is not listed under any type. Earlier versions listed it in the type's
-; OpenWithProgids, and a user who then chose plinth as the default program has a choice that names
-; this ProgID; keeping it keeps that choice working.
+; Markdown extensions associated by default (controlled by SEC_MARKDOWN).
+!macro ForEachMarkdownType Action
+  !insertmacro ${Action} MARKDOWN markdown
+  !insertmacro ${Action} MD markdown
+!macroend
+
+; The plinth.<type> ProgID is not listed under any non-Markdown type by default. Earlier versions
+; listed it in the type's OpenWithProgids, and a user who then chose plinth as the default program
+; has a choice that names this ProgID; keeping it keeps that choice working.
 ; The verb under SystemFileAssociations adds "Open with Plinth" to the type's context menu without
 ; changing its default program. Windows 11 shows it under "Show more options".
 ; The ProgID carries the type's own document icon. Explorer shows it for a type whose chosen program
@@ -148,7 +160,7 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Plinth 中打开"
 !macro RegisterFileType Type Icon
   WriteRegStr HKCU "Software\Classes\Applications\plinth.exe\SupportedTypes" ".${Type}" ""
   WriteRegStr HKCU "Software\Classes\plinth.${Type}" "" "${Type} File"
-  WriteRegStr HKCU "Software\Classes\plinth.${Type}\DefaultIcon" "" "$INSTDIR\icons\${Icon}.ico"
+  WriteRegStr HKCU "Software\Classes\plinth.${Type}\DefaultIcon" "" "$INSTDIR\icons\${Icon}.ico,0"
   WriteRegStr HKCU "Software\Classes\plinth.${Type}\shell\open\command" "" '"$INSTDIR\plinth.exe" "%1"'
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${Type}\shell\plinth" "" "$(OpenFileVerb)"
   WriteRegStr HKCU "Software\Classes\SystemFileAssociations\.${Type}\shell\plinth" "Icon" "$INSTDIR\plinth.exe,0"
@@ -167,6 +179,43 @@ LangString OpenFolderVerb ${LANG_SIMPCHINESE} "在 Plinth 中打开"
 ; type's default program is not changed; choosing plinth for it then shows the type's document icon.
 !macro ListFileType Type Icon
   WriteRegStr HKCU "Software\Classes\.${Type}\OpenWithProgids" "plinth.${Type}" ""
+!macroend
+
+; Lists only non-Markdown types under SEC_FILE_TYPES so SEC_MARKDOWN controls .md and .markdown.
+!macro ListOtherFileType Type Icon
+  !if "${Type}" != "MD"
+    !if "${Type}" != "MARKDOWN"
+      !insertmacro ListFileType ${Type} ${Icon}
+    !endif
+  !endif
+!macroend
+
+; Sets Plinth's ProgID as the default handler and lists it under OpenWithProgids for Markdown files.
+!macro AssociateMarkdownType Type Icon
+  WriteRegStr HKCU "Software\Classes\.${Type}" "" "plinth.${Type}"
+  WriteRegStr HKCU "Software\Classes\.${Type}\OpenWithProgids" "plinth.${Type}" ""
+!macroend
+
+; Removes Plinth's default handler (only if it still points to plinth.<Type>) and cleans up
+; OpenWithProgids and Explorer's FileExts candidate cache.
+!macro UnassociateMarkdownType Type Icon
+  !define /redef UNASSOC ${__COUNTER__}
+  ClearErrors
+  ReadRegStr $0 HKCU "Software\Classes\.${Type}" ""
+  IfErrors unassoc_default_done_${UNASSOC}
+  StrCmp $0 "plinth.${Type}" 0 unassoc_default_done_${UNASSOC}
+  DeleteRegValue HKCU "Software\Classes\.${Type}" ""
+  unassoc_default_done_${UNASSOC}:
+  ClearErrors
+  !insertmacro UnlistFileType ${Type} ${Icon}
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.${Type}\OpenWithProgids" "plinth.${Type}"
+  ClearErrors
+!macroend
+
+; Registers App Paths so `plinth` can be launched from Win+R.
+!macro RegisterAppPath
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe" "" "$INSTDIR\plinth.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe" "Path" "$INSTDIR"
 !macroend
 
 !macro UnregisterFileType Type Icon
@@ -279,32 +328,58 @@ Section "Plinth" SEC_MAIN
   WriteRegStr HKCU "Software\Classes\Applications\plinth.exe\DefaultIcon" "" "$INSTDIR\plinth.exe,0"
   WriteRegStr HKCU "Software\Classes\Applications\plinth.exe\shell\open\command" "" '"$INSTDIR\plinth.exe" "%1"'
   !insertmacro ForEachRetiredFileType UnregisterFileType
+  !insertmacro ForEachMarkdownType UnassociateMarkdownType
   !insertmacro ForEachFileType UnlistFileType
   !insertmacro ForEachFileType RegisterFileType
   !insertmacro RegisterFolderVerb "Directory"
   !insertmacro RegisterFolderVerb "Directory\Background"
   !insertmacro RegisterUrlScheme
-  ; The optional section below records the choice again when it is selected.
+  !insertmacro RegisterAppPath
+  ; The optional sections below record the choices again when selected.
+  WriteRegDWORD HKCU "Software\Plinth\plinth" "Markdown" 0
   DeleteRegValue HKCU "Software\Plinth\plinth" "FileTypes"
+  !insertmacro NotifyAssociationsChanged
+SectionEnd
+
+; On by default: associates .md and .markdown with Plinth and shows the Markdown document icon.
+Section "$(MarkdownSection)" SEC_MARKDOWN
+  !insertmacro ForEachMarkdownType AssociateMarkdownType
+  WriteRegDWORD HKCU "Software\Plinth\plinth" "Markdown" 1
   !insertmacro NotifyAssociationsChanged
 SectionEnd
 
 ; Off by default: a handler listed under a type makes Windows ask which program to use.
 Section /o "$(FileTypesSection)" SEC_FILE_TYPES
-  !insertmacro ForEachFileType ListFileType
+  !insertmacro ForEachFileType ListOtherFileType
   WriteRegDWORD HKCU "Software\Plinth\plinth" "FileTypes" 1
   !insertmacro NotifyAssociationsChanged
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MARKDOWN} "$(MarkdownText)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FILE_TYPES} "$(FileTypesText)"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
-; The earlier choice is kept: updates run silently and show no page. /FILETYPES=1 or /FILETYPES=0 on
-; the command line, before /D, sets it for a silent installation.
+; Earlier choices are kept: updates run silently and show no page. /MARKDOWN=0|1 and /FILETYPES=0|1
+; on the command line, before /D, set them for a silent installation.
 Function .onInit
-  ReadRegDWORD $0 HKCU "Software\Plinth\plinth" "FileTypes"
   ${GetParameters} $1
+  ClearErrors
+  ReadRegDWORD $0 HKCU "Software\Plinth\plinth" "Markdown"
+  IfErrors 0 markdown_from_reg
+  StrCpy $0 "1"
+  markdown_from_reg:
+  ClearErrors
+  ${GetOptions} $1 "/MARKDOWN=" $2
+  IfErrors markdown_decided
+  StrCpy $0 $2
+  markdown_decided:
+  StrCmp $0 "0" 0 markdown_done
+  !insertmacro UnselectSection ${SEC_MARKDOWN}
+  markdown_done:
+  ClearErrors
+  StrCpy $0 ""
+  ReadRegDWORD $0 HKCU "Software\Plinth\plinth" "FileTypes"
   ClearErrors
   ${GetOptions} $1 "/FILETYPES=" $2
   IfErrors file_types_decided
@@ -336,11 +411,13 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Plinth\plinth"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\plinth"
+  !insertmacro ForEachMarkdownType UnassociateMarkdownType
   !insertmacro ForEachFileType UnregisterFileType
   !insertmacro ForEachRetiredFileType UnregisterFileType
   !insertmacro UnregisterFolderVerb "Directory"
   !insertmacro UnregisterFolderVerb "Directory\Background"
   DeleteRegKey HKCU "Software\Classes\Applications\plinth.exe"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe"
   DeleteRegKey HKCU "Software\Classes\plinth"
   !insertmacro NotifyAssociationsChanged
 SectionEnd

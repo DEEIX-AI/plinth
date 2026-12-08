@@ -18,7 +18,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopClosed, EventLoop
 use winit::window::WindowId;
 
 use plinth_config::State;
-use plinth_editor::Editor;
+use plinth_editor::{DocumentId, Editor};
 
 use crate::app::{App, UserEvent};
 use crate::bench::Bench;
@@ -87,6 +87,8 @@ impl WindowProxy {
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
+    /// Move a document into an empty window, with its undo history.
+    MoveTabToWindow(WindowKey, DocumentId),
     /// Open or raise the app-wide settings window, optionally on a specific page.
     OpenSettings(WindowKey, Option<SettingsPage>),
     /// Open release notes in a document window rather than a preferences tab.
@@ -626,6 +628,9 @@ impl Plinth {
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
                     }
+                    Request::MoveTabToWindow(from, id) => {
+                        self.move_tab_to_new_window(event_loop, from, id);
+                    }
                     Request::OpenSettings(from, page) => {
                         if let Some(app) = self.prepare_settings(from, page) {
                             app.resumed(event_loop);
@@ -789,7 +794,7 @@ impl Plinth {
         folder: Option<PathBuf>,
         token: Option<String>,
         cascade: bool,
-    ) {
+    ) -> Option<WindowKey> {
         let folder = folder.map(|f| plinth_config::files::canonicalize(&f).unwrap_or(f));
         if let Some(key) = folder
             .as_ref()
@@ -799,13 +804,13 @@ impl Plinth {
                 app.set_activation(token);
                 app.raise();
             }
-            return;
+            return Some(key);
         }
         let Some(template) = self.template.clone() else {
             if let Some(app) = self.active_key().and_then(|key| self.by_key(key)) {
                 app.flash(plinth_i18n::t!("cmd-one-off-no-new-window"));
             }
-            return;
+            return None;
         };
         // 当前窗口处于全屏时，新窗口同样进入全屏。
         let fullscreen = (self.windows.iter())
@@ -830,7 +835,7 @@ impl Plinth {
             }
             self.active = Some(key);
             self.refresh_shared();
-            return;
+            return Some(key);
         }
 
         // 配置用当前窗口的（和配置文件一样，各窗口之间已同步），最近列表重新读。
@@ -859,15 +864,45 @@ impl Plinth {
         app.opening.glyphs_from = glyphs;
         self.add(key, app);
         self.active = Some(key);
-        let Some(app) = self.by_key(key) else {
-            return;
-        };
+        let app = self.by_key(key)?;
         if let Some(folder) = &folder {
             app.open_folder_now(folder);
         }
         app.set_activation(token);
         app.resumed(event_loop);
+        let created = app.window_id().is_some();
         self.refresh_shared();
+        created.then_some(key)
+    }
+
+    fn move_tab_to_new_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        from: WindowKey,
+        id: DocumentId,
+    ) {
+        let eligible = self.by_key(from).is_some_and(|app| {
+            app.editor
+                .active()
+                .is_some_and(|doc| doc.id == id && !doc.is_pending() && !app.saving(id))
+        });
+        if !eligible {
+            return;
+        }
+        let Some(to) = self.new_window(event_loop, None, None, true) else {
+            return;
+        };
+        if to != from
+            && self
+                .by_key(to)
+                .is_some_and(|app| app.editor.documents.is_empty())
+            && let Some(doc) = self
+                .by_key(from)
+                .and_then(|app| app.take_tab_for_window(id))
+            && let Some(app) = self.by_key(to)
+        {
+            app.receive_tab_from_window(doc);
+        }
     }
 
     /// 退出时记下其他窗口开着的目录（`State::others`），下次启动时各开一个窗口；当前窗口的是

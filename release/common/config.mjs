@@ -19,7 +19,7 @@ export function msiVersion(version) {
   return `${core}.${revision}`;
 }
 
-const releases = "https://github.com/Loosand/plinth/releases";
+const releases = "https://github.com/DEEIX-AI/plinth/releases";
 
 // Stable clients read appcasts from GitHub's latest release; beta clients read the rolling `beta` release.
 export const channelOf = (version) => version.includes("-") ? "beta" : "stable";

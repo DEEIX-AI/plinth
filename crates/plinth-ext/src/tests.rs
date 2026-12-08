@@ -331,6 +331,33 @@ templates = "templates"
 }
 
 #[test]
+fn https_origin_validation_rejects_control_chars_bad_ports_and_malformed_hosts() {
+    for good in [
+        "https://api.example.com",
+        "https://api.example.com:443",
+        "https://[::1]",
+        "https://[::1]:8443",
+    ] {
+        assert!(is_valid_https_origin(good), "expected valid: {good}");
+    }
+    for bad in [
+        "http://api.example.com",
+        "https://api.example.com\r\nX-Injected:1",
+        "https://api.example.com\t",
+        "https://example.com:443:80",
+        "https://example.com:0",
+        "https://example.com:080",
+        "https://example.com:999999999",
+        "https://[::1]evil.com",
+        "https://[not-ipv6]",
+        "https://bad..example.com",
+        "https://-bad.example.com",
+    ] {
+        assert!(!is_valid_https_origin(bad), "expected invalid: {bad:?}");
+    }
+}
+
+#[test]
 fn state_round_trip_and_50_manifest_scan() {
     let mut state = ExtensionsState::default();
     assert!(state.is_l0_enabled("user.pack"));

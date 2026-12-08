@@ -60,21 +60,30 @@ impl ModalPattern {
         let content = text.line_content(line);
         let mut haystack = content.slice().to_string();
         let len = haystack.len();
+        let mut line_starts = vec![(0usize, start)];
         if self.multiline {
             let last = (line + FIND_LINES).min(text.line_count().saturating_sub(1));
             for next in line + 1..=last {
                 haystack.push('\n');
+                line_starts.push((haystack.len(), text.line_start(next)));
                 haystack.push_str(&text.line_content(next).slice().to_string());
             }
         }
-        let chars = |byte: usize| haystack[..byte.min(haystack.len())].chars().count();
+        let doc_pos = |byte: usize| {
+            let byte = byte.min(haystack.len());
+            let idx = line_starts
+                .partition_point(|&(b, _)| b <= byte)
+                .saturating_sub(1);
+            let (base_byte, base_char) = line_starts[idx];
+            base_char + haystack[base_byte..byte].chars().count()
+        };
         let mut found = Vec::new();
         let mut from = 0;
         while let Ok(Some((s, e))) = self.pattern.find_at(&haystack, from) {
             if s > len {
                 break;
             }
-            found.push((start + chars(s), start + chars(e)));
+            found.push((doc_pos(s), doc_pos(e)));
             if e > len || s == len {
                 break;
             }
@@ -94,10 +103,12 @@ impl ModalPattern {
         let content = text.line_content(line);
         let mut haystack = content.slice().to_string();
         let len = haystack.len();
+        let mut line_starts = vec![(0usize, start)];
         if self.multiline {
             let last = (line + FIND_LINES).min(text.line_count().saturating_sub(1));
             for next in line + 1..=last {
                 haystack.push('\n');
+                line_starts.push((haystack.len(), text.line_start(next)));
                 haystack.push_str(&text.line_content(next).slice().to_string());
             }
         }
@@ -109,11 +120,18 @@ impl ModalPattern {
         if whole > len {
             return None;
         }
-        let chars = |byte: usize| start + haystack[..byte.min(haystack.len())].chars().count();
+        let doc_pos = |byte: usize| {
+            let byte = byte.min(haystack.len());
+            let idx = line_starts
+                .partition_point(|&(b, _)| b <= byte)
+                .saturating_sub(1);
+            let (base_byte, base_char) = line_starts[idx];
+            base_char + haystack[base_byte..byte].chars().count()
+        };
         Some(
             groups
                 .into_iter()
-                .map(|group| group.map(|(a, b)| (chars(a), chars(b))))
+                .map(|group| group.map(|(a, b)| (doc_pos(a), doc_pos(b))))
                 .collect(),
         )
     }

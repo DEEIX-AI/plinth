@@ -162,6 +162,47 @@ impl App {
         self.clamp_scroll();
     }
 
+    pub(in crate::app) fn reload_all(&mut self) {
+        let files: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| doc.path.is_some() && doc.holds_file_text() && !doc.is_pending())
+            .map(|doc| (doc.id, doc.revision))
+            .collect();
+        let dirty = files
+            .iter()
+            .filter(|&&(id, _)| self.editor.document(id).is_some_and(|doc| doc.is_dirty()))
+            .count();
+        if dirty > 0 {
+            if self.window.handle.is_some() {
+                self.show_confirm(
+                    t!("cmd-reload-all"),
+                    &t!("workspace-reload-all-detail", count = dirty),
+                    t!("workspace-reload-all-discard"),
+                    move |yes| yes.then(|| UserEvent::ReloadFiles(files.clone())),
+                );
+            } else {
+                self.flash(t!("workspace-reopen-dirty"));
+            }
+            return;
+        }
+        self.reload_files(files);
+    }
+
+    pub(in crate::app) fn reload_files(&mut self, files: Vec<(DocumentId, u64)>) {
+        for (id, revision) in files {
+            if self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.revision == revision)
+                && !self.saving(id)
+            {
+                self.take_disk_version(id);
+            }
+        }
+    }
+
     /// 把文档 `id` 换成磁盘上的内容，放弃未保存的修改（`⌘Z` 可以撤回）。
     ///
     /// 读取和比较在后台进行（大文件需要重新建索引，普通文件需要逐行比较），完成后由

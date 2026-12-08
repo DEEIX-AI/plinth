@@ -93,8 +93,12 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(all(unix, not(target_os = "macos")))]
         {
             use winit::platform::startup_notify::WindowAttributesExtStartupNotify;
-            use winit::platform::wayland::WindowAttributesExtWayland;
+            use winit::platform::wayland::{ActiveEventLoopExtWayland, WindowAttributesExtWayland};
             attributes = attributes.with_name("plinth", "plinth");
+            // Wayland 下只有窗口声明支持透明且走 `Argb8888` 缓冲时，合成器才不会截断透明外圆角。
+            if event_loop.is_wayland() && self.window.controls {
+                attributes = attributes.with_transparent(true);
+            }
             // 激活令牌：Wayland 上新窗口凭该令牌切换到前台，X11 上凭该令牌结束启动通知。
             if let Some(token) = self.opening.activation.take() {
                 attributes = attributes.with_activation_token(token);
@@ -218,6 +222,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.frame.renderer = Some(renderer);
         self.measure_fonts();
         self.window.handle = Some(window.clone());
+        self.sync_window_corners();
         #[cfg(windows)]
         {
             self.touch.window_input = crate::windows::WindowInput::new(&window);
@@ -347,8 +352,9 @@ impl ApplicationHandler<UserEvent> for App {
                     renderer.resize();
                 }
 
-                // 先摆放窗口控制按钮，布局按其本次的位置计算。
+                // 先摆放窗口控制按钮，并同步窗口圆角，布局按本次状态计算。
                 self.place_traffic_lights();
+                self.sync_window_corners();
                 self.relayout();
                 self.clamp_scroll();
                 // 拖动边缘或双击标题栏缩放时，窗口大小每改变一帧，winit 同步发出该事件，新的窗口
@@ -511,6 +517,10 @@ impl App {
             | UserEvent::Replaced
             | UserEvent::Wrapped) => self.finished(done),
             UserEvent::Rediffed => self.poll_rediffs(),
+            UserEvent::ReloadFiles(files) => self.reload_files(files),
+            UserEvent::CopiedImage(pixels) => self.finish_copy_image(pixels),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::CopiedFolderPrompt(prompt) => self.finish_folder_prompt(prompt),
             UserEvent::Outline => self.poll_outline(),
             UserEvent::ReplaceAllConfirmed(total) => self.replace_all_confirmed(total),
             UserEvent::TerminalClose(id, whole) => self.confirmed_terminal_close(id, whole),
@@ -604,6 +614,7 @@ impl App {
     /// 返回本窗口下一次唤醒的时刻；无需唤醒时返回 `None`。应用层取各窗口中最早的时刻（见
     /// [`crate::plinth`]）。窗口何时退出由应用层决定，本窗口只设置 `Closing::quit_requested`。
     pub(crate) fn tick(&mut self) -> Option<Instant> {
+        self.advance_save_all();
         let now = Instant::now();
         self.track_navigation();
 
@@ -795,6 +806,8 @@ impl App {
         // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
         self.wait_for_saves();
         self.cancel_all_formatting();
+        // 先等待后台正在写入的备份落盘并回收失败记录，防止乐观记入 `backup.written` 的文档在退出时丢数据。
+        self.collect_backups(true);
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前
         // 内容再写一次备份，使下次启动恢复最新内容。未经询问直接退出时（未保存的内容均已有
         // 备份，或系统注销、关机）同样按当前内容写一次，不丢失最近的修改。

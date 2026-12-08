@@ -82,4 +82,6 @@ fn numbers_json_cannot_hold_are_written_as_null() {
         Json::parse(&text),
         Some(Json::Array(vec![Json::Null, Json::Null, Json::Number(1.5)]))
     );
+    assert_eq!(Json::parse("1e999"), None);
+    assert_eq!(Json::parse("-1e999"), None);
 }

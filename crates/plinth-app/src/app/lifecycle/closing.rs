@@ -226,7 +226,11 @@ impl App {
         // 打开该目录时恢复。没开目录的窗口关闭后，这些备份没有恢复的时机，因此逐个询问。
         let backed_up = match request {
             CloseRequest::Quit => self.back_up_for_quit(),
-            CloseRequest::CloseWindow if self.editor.workspace.is_some() => self.back_up_for_quit(),
+            CloseRequest::CloseWindow | CloseRequest::Switch(_)
+                if self.editor.workspace.is_some() =>
+            {
+                self.back_up_for_quit()
+            }
             _ => Default::default(),
         };
         let dirty: Vec<DocumentId> = self
@@ -392,6 +396,11 @@ impl App {
             }
             CloseRequest::CloseWindow => self.close_window_now(),
             CloseRequest::Switch(folder) => {
+                if self.editor.workspace.is_some() {
+                    self.quit_backups();
+                    self.remember_session();
+                    self.leave_backups_on_disk();
+                }
                 self.remove_all_tabs();
                 self.close_all_terminal_tabs();
                 self.open_folder_now(&folder);
@@ -471,6 +480,13 @@ impl App {
     /// 全部关完以后才重新排版一次：逐个排版时，中途轮到当前的每个文档都会按自动换行整篇折一遍，
     /// 下一步又被关掉。
     pub(in crate::app) fn remove_tabs(&mut self, ids: &[DocumentId]) {
+        let return_to = self
+            .editor
+            .active()
+            .filter(|doc| ids.contains(&doc.id))
+            .and_then(|doc| self.preview.markdown.link_sources.get(&doc.id))
+            .copied()
+            .filter(|id| !ids.contains(id));
         let mut closed = false;
         for id in ids {
             if let Some(index) = self.editor.index_of(*id) {
@@ -482,8 +498,12 @@ impl App {
             // 前台窗格的标签都关掉了：窗格跟着去掉。
             self.drop_empty_pane();
             self.forget_closed_panes();
-            self.relayout();
-            self.request_redraw();
+            if let Some(index) = return_to.and_then(|id| self.editor.index_of(id)) {
+                self.activate_tab(index);
+            } else {
+                self.relayout();
+                self.request_redraw();
+            }
         }
     }
 
@@ -494,6 +514,7 @@ impl App {
         };
         self.cancel_format(id);
         if let Some(doc) = self.editor.close(index) {
+            self.disk.loads.text_scrolls.remove(&doc.id);
             self.preview.markdown.forget(doc.id);
         }
         self.bars.search.reset_position();
@@ -514,11 +535,15 @@ impl App {
             _ => self.editor.close(index),
         };
         if let Some(doc) = closed {
+            self.disk.loads.text_scrolls.remove(&doc.id);
             self.preview.markdown.forget(doc.id);
         }
         self.bars.search.reset_position();
         self.check_waiting();
+        self.close_empty_editor_tools();
+    }
 
+    fn close_empty_editor_tools(&mut self) {
         if self.editor.documents.is_empty() {
             // 最后一个标签关闭后，查找条和跳转条随之关闭。「只显示匹配的行」也必须关闭，
             // 否则之后打开其他文件并查找下一个时，该文件会因残留的筛选状态而被隐藏一部分行。
@@ -539,6 +564,34 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Removes a tab for a transfer once the receiving window is ready.
+    pub(crate) fn take_tab_for_window(
+        &mut self,
+        id: DocumentId,
+    ) -> Option<plinth_editor::Document> {
+        let index = self.editor.index_of(id)?;
+        if self.editor.documents[index].is_pending() || self.saving(id) {
+            return None;
+        }
+        self.cancel_format(id);
+        let doc = self.editor.close_everywhere(id)?;
+        self.tabs.marked.retain(|tab| *tab != id);
+        self.disk.loads.text_scrolls.remove(&id);
+        self.preview.markdown.forget(id);
+        self.bars.search.reset_position();
+        self.close_empty_editor_tools();
+        self.drop_empty_pane();
+        self.forget_closed_panes();
+        self.relayout();
+        self.request_redraw();
+        Some(doc)
+    }
+
+    pub(crate) fn receive_tab_from_window(&mut self, doc: plinth_editor::Document) {
+        let index = self.editor.adopt_document(doc);
+        self.activate_tab(index);
     }
 
     /// 记录已关闭的标签（路径和光标位置，`caret` 为字符偏移）。

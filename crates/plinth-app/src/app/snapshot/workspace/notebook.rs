@@ -3,6 +3,7 @@ use crate::app::OutlineTarget;
 use crate::layout::SidebarView;
 
 mod attachments;
+mod settings_button;
 mod showcase;
 
 #[test]
@@ -906,13 +907,17 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
     std::fs::write(root.join("data.json"), "{\"a\":1}\n").unwrap();
     paint(&mut app);
 
-    // 默认未悬停在侧栏时底部栏隐藏且不截获底部区域。
+    // 默认未悬停在侧栏时底部栏以低透明度常驻显示，且不遮挡文件树底部、支持直接点击。
     assert!(!app.sidebar_footer_wanted());
-    assert_eq!(app.sidebar_footer_opacity(), 0.0);
+    assert_eq!(
+        app.sidebar_footer_opacity(),
+        crate::app::workspace::notebook::FOOTER_IDLE_OPACITY
+    );
+    assert!(app.layout.tree.bottom() <= app.panels.sidebar.navigation.footer.y);
     let view_btn = app.panels.sidebar.navigation.view_mode;
     assert_eq!(
         app.notebook_sidebar_at(view_btn.x + 4.0, view_btn.y + 4.0),
-        None
+        Some(crate::app::workspace::notebook::SidebarTarget::ViewModeToggle)
     );
 
     // 悬停到侧栏任意位置时底部栏出现，点击右侧切换按钮切换到平铺列表。
@@ -946,11 +951,14 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
     paint(&mut app);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&paths[0]));
 
-    // 鼠标移出侧栏后底部栏重新隐藏。
+    // 鼠标移出侧栏后底部栏回到常驻低透明度。
     app.on_mouse_move(app.layout.editor.x + 40.0, app.layout.editor.y + 40.0);
     paint(&mut app);
     assert!(!app.sidebar_footer_wanted());
-    assert_eq!(app.sidebar_footer_opacity(), 0.0);
+    assert_eq!(
+        app.sidebar_footer_opacity(),
+        crate::app::workspace::notebook::FOOTER_IDLE_OPACITY
+    );
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -1025,12 +1033,16 @@ fn notebook_footer_animates_with_curve_and_new_tab_is_icon_only_with_tooltip() {
     app.config.ui_animations = Some(true);
     paint(&mut app);
 
-    // 验证底部栏淡入使用三次缓出曲线（1 - (1 - 0.5)^3 = 0.875 > 0.5）。
-    assert_eq!(app.sidebar_footer_opacity(), 0.0);
+    // 验证底部栏淡入使用三次缓出曲线（从 idle 淡入至 1.0：0.55 + 0.45 * 0.875）。
+    let idle = crate::app::workspace::notebook::FOOTER_IDLE_OPACITY;
+    assert_eq!(app.sidebar_footer_opacity(), idle);
     app.panels.sidebar.footer_shown = true;
-    app.panels.sidebar.footer_fade =
-        Some((0.0, 1.0, Clock::stopped(FOOTER_FADE_IN, FOOTER_FADE_IN / 2)));
-    assert_eq!(app.sidebar_footer_opacity(), 0.875);
+    app.panels.sidebar.footer_fade = Some((
+        idle,
+        1.0,
+        Clock::stopped(FOOTER_FADE_IN, FOOTER_FADE_IN / 2),
+    ));
+    assert!((app.sidebar_footer_opacity() - (idle + (1.0 - idle) * 0.875)).abs() < 1e-6);
 
     // 新建标签页为纯图标按钮并带有悬停提示。
     let new_tab = app.tabs.new_tab;

@@ -151,3 +151,30 @@ fn the_in_place_preference_and_the_callback_apply_to_existing_files_only() {
     assert_eq!(called.get(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn publish_check_protects_a_file_created_while_the_temporary_file_is_written() {
+    let dir = scratch("publish-check");
+    let file = dir.join("note.txt");
+    let validate = |path: &Path| {
+        if path.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "destination appeared",
+            ));
+        }
+        Ok(())
+    };
+    let options = SaveOptions {
+        before_publish: Some(&validate),
+        ..SaveOptions::default()
+    };
+    let saved = save(&file, &options, |out| {
+        std::fs::write(&file, "another writer")?;
+        out.write_all(b"ours")
+    });
+    assert!(saved.is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"another writer");
+    assert_eq!(names(&dir), ["note.txt"]);
+    std::fs::remove_dir_all(dir).unwrap();
+}

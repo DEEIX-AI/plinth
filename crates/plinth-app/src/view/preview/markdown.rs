@@ -30,12 +30,14 @@ mod viewer;
 
 use caret::draw_live_caret;
 use line_numbers::{draw_source_numbers, number_room};
-use table::{draw_table_controls, draw_table_fades, draw_table_scrollbar};
+use table::{
+    draw_table_col_resize_guide, draw_table_controls, draw_table_fades, draw_table_scrollbar,
+};
 
 const TOC_FLASH_RADIUS: f32 = 3.0;
 
 use plinth_typeset::Item;
-pub(in crate::view) use viewer::draw_diagram_view;
+pub(in crate::view) use viewer::{draw_diagram_view, draw_standalone_mermaid};
 
 use crate::app::preview::markdown::laid::*;
 use crate::layout::drawn_scroll;
@@ -51,7 +53,9 @@ use decorations::{
 pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let p = &{ app.palette };
     frame.rect(area, p.editor_bg);
-    app.preview.markdown.area = area;
+    let md = &mut app.preview.markdown;
+    md.area = area;
+    let prev_scroll = md.scroll().min(md.max_scroll());
     if app
         .editor
         .active()
@@ -90,6 +94,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
         numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
+        horizontal_scroll: true,
     };
     let source = app.preview.markdown.parse_serial;
     let block_selected = app.active_block_selection().is_some();
@@ -126,6 +131,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             blocks: caret.into_iter().chain(head).chain(picked).collect(),
         }
     };
+    let active_doc_id = app.editor.active().map(|d| d.id);
+    let table_widths_rev = app.preview.markdown.table_widths_rev;
     let widgets_hash = app
         .preview
         .markdown
@@ -140,6 +147,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     source,
                     live_key.as_ref(),
                     widgets_hash,
+                    table_widths_rev,
                     &near,
                     area.h,
                 ) && loaded.is_empty()
@@ -149,8 +157,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 laid
             }
             Some(mut laid)
-                if laid.can_resume(key, source, live_key.as_ref(), widgets_hash)
-                    && !laid.pending()
+                if laid.can_resume(
+                    key,
+                    source,
+                    live_key.as_ref(),
+                    widgets_hash,
+                    table_widths_rev,
+                ) && !laid.pending()
                     && loaded.is_empty()
                     && toggled.is_none()
                     && !property_changed =>
@@ -186,7 +199,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     style: &style,
                     dark: p.dark,
                     token: &token,
-                    images: app.preview.markdown.images.as_typeset_map(),
+                    images: &app.preview.markdown.images,
                     image_path: &image_path,
                     memo: &mut app.preview.markdown.memo,
                     toggled: &app.preview.markdown.toggled,
@@ -194,6 +207,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                     checked,
                     properties,
                     decorations: Some(&app.preview.markdown.session.decorations),
+                    table_widths: active_doc_id
+                        .and_then(|id| app.preview.markdown.table_col_widths.get(&id)),
+                    table_widths_rev,
                 };
                 let wanted_images = laid.refresh_near(input, frame, &parsed, live.as_ref(), near);
                 for (path, url) in wanted_images {
@@ -205,8 +221,13 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 // 继续上一帧未完成的排版，或视口移到了保留的范围之外：排版条件和文字都未变，选区、
                 // 查找结果和光标位置保留。
                 let resumed = old.as_ref().is_some_and(|l| {
-                    l.can_resume(key, source, live_key.as_ref(), widgets_hash)
-                        && loaded.is_empty()
+                    l.can_resume(
+                        key,
+                        source,
+                        live_key.as_ref(),
+                        widgets_hash,
+                        table_widths_rev,
+                    ) && loaded.is_empty()
                         && toggled.is_none()
                 });
                 // 文字变了：选区、查找用的文字作废。只是重排（宽度、图片变了）时选区留着。
@@ -225,14 +246,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             app.old_markdown_caret(old.as_ref(), source, live_key.as_ref(), caret)
                         });
                     slide = std::mem::take(&mut app.preview.markdown.slide);
-                    let scroll = app.preview.markdown.scroll();
                     let motion = app.preview.markdown.motion.as_ref();
-                    // 纯文字输入（已有编辑态且版本号确实变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
+                    // 纯文字输入（已有编辑态且版本号或 IME preedit 变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
                     let typing = old
                         .as_ref()
-                        .and_then(Laid::live_revision)
-                        .is_some_and(|rev| Some(rev) != current_rev);
-                    if typing && !slide {
+                        .is_some_and(|l| l.is_typing_update(current_rev, live_key.as_ref()));
+                    if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
                         app.preview.markdown.motion = None;
                     } else {
                         before = old
@@ -241,7 +260,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             .map(|l| {
                                 (
                                     l.snapshot_before(
-                                        scroll,
+                                        prev_scroll,
                                         |i| motion.map_or(0.0, |m| m.offset(i)),
                                         current_rev,
                                     ),
@@ -293,7 +312,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         style: &style,
                         dark: p.dark,
                         token: &token,
-                        images: app.preview.markdown.images.as_typeset_map(),
+                        images: &app.preview.markdown.images,
                         image_path: &image_path,
                         memo: &mut app.preview.markdown.memo,
                         toggled: &app.preview.markdown.toggled,
@@ -301,6 +320,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         checked,
                         properties: None,
                         decorations: Some(&app.preview.markdown.session.decorations),
+                        table_widths: active_doc_id
+                            .and_then(|id| app.preview.markdown.table_col_widths.get(&id)),
+                        table_widths_rev,
                     };
                     match candidate.patch_edited(
                         input,
@@ -380,7 +402,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             style: &style,
                             dark: p.dark,
                             token: &token,
-                            images: app.preview.markdown.images.as_typeset_map(),
+                            images: &app.preview.markdown.images,
                             image_path: &image_path,
                             memo: &mut app.preview.markdown.memo,
                             toggled: &app.preview.markdown.toggled,
@@ -388,6 +410,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                             checked,
                             properties: properties.clone(),
                             decorations: Some(&app.preview.markdown.session.decorations),
+                            table_widths: active_doc_id
+                                .and_then(|id| app.preview.markdown.table_col_widths.get(&id)),
+                            table_widths_rev,
                         };
                         let (laid, wanted_images) = Laid::build(
                             input,
@@ -460,8 +485,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         .take()
         .expect("刚放进去");
 
-    let max = (app.preview.markdown.height - area.h).max(0.0);
-    let scroll = app.preview.markdown.scroll().min(max);
+    let scroll = app.clamp_markdown_scroll(laid.pending());
     let origin_y = laid.origin_y(area.y, scroll);
     if let Some((before, slide)) = before {
         let muted = p.text_muted;
@@ -508,6 +532,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let label_size = app.fonts.ui_small;
     let virtual_tail = live && app.virtual_tail_active();
     let focus_blank_line = app.live_caret_on_blank_line();
+    let preedit = app.preedit_at(Focus::Editor);
+    let preedit_cursor = app.ime.prefix(preedit).chars().count();
     let md = &mut app.preview.markdown;
     let selection = md
         .selection
@@ -696,7 +722,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                                 Some(Rect::new(left + x + x0, y0, x1 - x0, h))
                             };
                             let mut mark = |a: usize, b: usize, color: Color| {
-                                if let Some(r) = span_rect(a, b) {
+                                if a == b {
+                                    let (x0, _) = span.visual_range(a - from, a - from);
+                                    let (y0, h) = line_box(top + baseline, *size);
+                                    let rect = Rect::new(left + x + x0, y0, 2.0, h);
+                                    frame.rect_clipped(rect, color, 1.0, area);
+                                } else if let Some(r) = span_rect(a, b) {
                                     frame.rect_clipped(r, color, 2.0, area);
                                 }
                             };
@@ -988,20 +1019,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                         rows,
                         ..
                     } => {
-                        if live && let Some(range) = laid.block_range(i) {
-                            let r = at(rect);
-                            let visible = r.intersect(area);
-                            if visible.w > 0.0 && visible.h > 0.0 {
-                                app.hits.markdown_tables.push(crate::app::hits::TableHit {
-                                    block: i,
-                                    range: range.clone(),
-                                    rect: r,
-                                    visible,
-                                    cols: cols.clone(),
-                                    rows: rows.clone(),
-                                    aligns: aligns.clone(),
-                                });
-                            }
+                        let r = at(rect);
+                        let visible = r.intersect(area);
+                        if visible.w > 0.0 && visible.h > 0.0 {
+                            let range = laid.block_range(i).cloned().unwrap_or(0..0);
+                            app.hits.markdown_tables.push(crate::app::hits::TableHit {
+                                block: i,
+                                range,
+                                rect: r,
+                                visible,
+                                cols: cols.clone(),
+                                rows: rows.clone(),
+                                aligns: aligns.clone(),
+                            });
                         }
                     }
                     Item::Spot { .. } => {}
@@ -1107,6 +1137,21 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             bars.push((i, s, fixed(&scroller.rect), laid.hscroll_of(i, s)));
         }
     }
+    if live
+        && app.layout.search.h > 0.0
+        && let Some(doc) = app.editor.active()
+        && search.document() == Some(doc.id)
+        && let Some(rope) = doc.text().rope()
+    {
+        decorations::draw_empty_search_matches(
+            frame,
+            &laid,
+            (search, rope),
+            (left, origin_y),
+            area,
+            (p.search_match, p.search_current),
+        );
+    }
     if (!md.session.decorations.is_empty() || laid.has_widgets())
         && motion.as_ref().is_none_or(|m| !m.moving())
     {
@@ -1181,7 +1226,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         Some(((x, y, h), Some(Some(body))))
     } else {
         live_caret.and_then(|source| {
-            let point = laid.caret_point(source);
+            let point = laid
+                .preedit_point(source, preedit_cursor)
+                .or_else(|| laid.caret_point(source));
             if point.is_none()
                 && parsed
                     .properties
@@ -1250,6 +1297,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
     app.release_markdown_images(&images, &missing);
     draw_table_scrollbar(app, frame, chosen, area);
+    draw_table_col_resize_guide(app, frame, area);
     if live {
         draw_table_controls(app, frame, area, mouse);
     }

@@ -22,6 +22,10 @@ impl ProjectSearch {
             receiver,
             refresh,
         };
+        let mut excludes = crate::workspace::excludes::Excludes::default();
+        if let Some(query) = &self.query {
+            excludes.set(&query.workspace_exclude);
+        }
         let walk = Walk {
             root: self.root.clone(),
             extra: Arc::clone(&self.labelled),
@@ -29,6 +33,7 @@ impl ProjectSearch {
             file_names: self.query.as_ref().is_some_and(|query| query.file_names),
             hybrid: self.query.as_ref().is_some_and(|query| query.hybrid),
             source,
+            excludes,
             dirty,
             cancel: Arc::clone(&job.cancel),
             truncated: Arc::clone(&job.truncated),
@@ -95,6 +100,7 @@ pub(super) struct Walk {
     file_names: bool,
     hybrid: bool,
     source: Source,
+    excludes: crate::workspace::excludes::Excludes,
     dirty: Arc<HashMap<PathBuf, Rope>>,
     cancel: Arc<AtomicBool>,
     truncated: Arc<AtomicBool>,
@@ -323,6 +329,18 @@ impl<'a> Worker<'a> {
     }
 
     fn visit(&mut self, path: &Path) -> WalkState {
+        if !self.walk.excludes.patterns.is_empty()
+            && self
+                .walk
+                .extra
+                .iter()
+                .map(|(_, dir)| dir)
+                .chain(std::iter::once(&self.walk.root))
+                .find_map(|dir| path.strip_prefix(dir).ok())
+                .is_some_and(|relative| self.walk.excludes.matches(relative, false))
+        {
+            return WalkState::Continue;
+        }
         if self.walk.cancel.load(Relaxed) {
             return WalkState::Quit;
         }

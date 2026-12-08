@@ -11,7 +11,7 @@ homepage.workspace = true
 [dependencies]
 plinth-theme.workspace = true
 plinth-emoji.workspace = true
-plinth-preview.workspace = true
+plinth-markdown.workspace = true
 plinth-render.workspace = true
 plinth-syntax.workspace = true
 plinth-i18n.workspace = true

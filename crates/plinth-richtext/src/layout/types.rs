@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use plinth_render::{Color, Frame};
 use plinth_syntax::TokenKind;
-use plinth_typeset::{Colors, Cx, ImageSlot, LaidBlock, Memo, Raw};
+use plinth_typeset::{Colors, Cx, ImageMetrics, LaidBlock, Memo, Raw};
 
 use crate::decorations::DecorationSet;
 use crate::mapping::LiveLeaf;
@@ -127,6 +127,8 @@ pub struct Key {
     pub numbers: bool,
     /// 预览视口高度，用于长图/公式比例控制。
     pub tall: f32,
+    /// Whether wide elements can scroll independently in this view.
+    pub horizontal_scroll: bool,
 }
 
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
@@ -149,7 +151,7 @@ pub struct LayoutInput<'a> {
     /// 代码块语法高亮配色回调。
     pub token: &'a dyn Fn(TokenKind) -> Color,
     /// 图片池（只读引用，按规范化路径查询已加载图片）。
-    pub images: &'a HashMap<PathBuf, ImageSlot>,
+    pub images: &'a dyn ImageMetrics,
     /// 将文档中的图片相对/绝对地址解析为本地路径的函数。
     pub image_path: &'a dyn Fn(&str) -> Option<PathBuf>,
     /// 跨块复用的排版测字缓存。
@@ -161,9 +163,13 @@ pub struct LayoutInput<'a> {
     /// 解析结果是否与当前文档版本号一致。
     pub checked: bool,
     /// 若文档带 YAML 属性面板，替换第 0 块参与排版。
-    pub properties: Option<plinth_preview::markdown::Block>,
+    pub properties: Option<plinth_markdown::Block>,
     /// 可选非侵入式装饰层（仅读取其中的块级虚拟挂件，在排版流中为其预留纵向槽位）。
     pub decorations: Option<&'a DecorationSet>,
+    /// 当前文档各表格块自定义的列宽覆盖（按顶层块序号索引）。
+    pub table_widths: Option<&'a std::collections::HashMap<usize, Vec<f32>>>,
+    /// `table_widths` 的单调版本号，用于在复用排版缓存时检测列宽变更。
+    pub table_widths_rev: u64,
 }
 
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。
@@ -174,8 +180,8 @@ pub fn line_box(baseline: f32, size: f32) -> (f32, f32) {
 }
 
 /// 判断块或其子块中是否包含带展开/收起状态的块（`<details>` 折叠块或可能折叠的 Mermaid 图）。
-pub(super) fn block_has_toggle(block: &plinth_preview::markdown::Block) -> bool {
-    use plinth_preview::markdown::Block;
+pub(super) fn block_has_toggle(block: &plinth_markdown::Block) -> bool {
+    use plinth_markdown::Block;
     match block {
         Block::Details { .. } => true,
         Block::Code { lang, .. } => lang == "mermaid",
@@ -263,7 +269,7 @@ pub(super) fn build_cx<'a, 'f>(
     input: LayoutInput<'a>,
     frame: &'a mut Frame<'f>,
     key: Key,
-) -> (Cx<'a, 'f>, Option<plinth_preview::markdown::Block>) {
+) -> (Cx<'a, 'f>, Option<plinth_markdown::Block>) {
     let properties = input.properties;
     let cx = Cx {
         style: input.style,
@@ -290,7 +296,9 @@ pub(super) fn build_cx<'a, 'f>(
         preedit: false,
         line_numbers: key.numbers,
         tall: key.tall,
+        horizontal_scroll: key.horizontal_scroll,
         repeat: 0,
+        table_widths: None,
         toggles: HashMap::new(),
     };
     (cx, properties)

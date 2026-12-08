@@ -85,6 +85,53 @@ pub(crate) struct Clipboard {
 }
 
 impl Clipboard {
+    pub(in crate::app) fn set_pixels(&mut self, pixels: plinth_preview::image::Pixels) -> bool {
+        let (width, height) = (pixels.width as usize, pixels.height as usize);
+        #[cfg(test)]
+        {
+            let Some(png) = plinth_editor::paste::encode_png(width, height, &pixels.rgba) else {
+                return false;
+            };
+            if self.unavailable {
+                return false;
+            }
+            *self = Self {
+                copied_image: Some(png),
+                ..Self::default()
+            };
+            true
+        }
+        #[cfg(all(not(test), target_os = "macos"))]
+        {
+            let stored = plinth_editor::paste::encode_png(width, height, &pixels.rgba)
+                .is_some_and(|png| crate::macos::set_pasteboard_png(&png));
+            if stored {
+                self.whole_line = None;
+            }
+            stored
+        }
+        #[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "macos")))]
+        {
+            let image = arboard::ImageData {
+                width,
+                height,
+                bytes: pixels.rgba.into(),
+            };
+            let stored = self
+                .system()
+                .is_some_and(|system| system.set_image(image).is_ok());
+            if stored {
+                self.whole_line = None;
+            }
+            stored
+        }
+        #[cfg(all(not(test), target_arch = "wasm32"))]
+        {
+            let _ = (width, height);
+            false
+        }
+    }
+
     /// 返回剪贴板中的文本；没有文本或无法访问系统剪贴板时返回 `None`。
     pub(in crate::app) fn text(&mut self) -> Option<String> {
         #[cfg(test)]

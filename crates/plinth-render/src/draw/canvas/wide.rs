@@ -5,7 +5,7 @@
 
 #![allow(unsafe_code)]
 
-use super::{lerp, mix};
+use super::{div255, lerp, mix, mix_pre};
 
 /// 定义一个按整段像素处理的函数，见模块说明。
 macro_rules! wide {
@@ -88,6 +88,67 @@ wide! {
     ) {
         for (((p, &f), &s), &w) in row.iter_mut().zip(first).zip(second).zip(weights) {
             *p = lerp(*p, lerp(f, s, w), a);
+        }
+    }
+}
+
+wide! {
+    /// 把不透明颜色 `color` 按 8 位覆盖率蒙版 `mask` 叠到 `dst`（`dims = (cols, rows)`）。
+    ///
+    /// 内循环无分支、无查表，在 x86-64 上按 AVX2 向量化、在 ARM64 上按 NEON 自动向量化，
+    /// 显著降低宽幅 CJK 字形等大面积覆盖率蒙版的逐像素混色开销。
+    fn coverage_opaque(
+        dst: &mut [u32],
+        mask: &[u8],
+        strides: (usize, usize),
+        dims: (usize, usize),
+        color: u32,
+    ) {
+        let (dst_stride, mask_stride) = strides;
+        let (cols, rows) = dims;
+        let src_rb = color & 0x00ff_00ff;
+        let src_g = (color >> 8) & 0xff;
+        let mut dst_off = 0;
+        let mut src_off = 0;
+
+        for _ in 0..rows {
+            let dst_row = &mut dst[dst_off..dst_off + cols];
+            let mask_row = &mask[src_off..src_off + cols];
+            for (p, &m) in dst_row.iter_mut().zip(mask_row) {
+                *p = mix_pre(*p, src_rb, src_g, u32::from(m));
+            }
+            dst_off += dst_stride;
+            src_off += mask_stride;
+        }
+    }
+}
+
+wide! {
+    /// 把半透明颜色 `color`（不透明度 `alpha`）按 8 位覆盖率蒙版 `mask` 叠到 `dst`。
+    fn coverage_alpha(
+        dst: &mut [u32],
+        mask: &[u8],
+        strides: (usize, usize),
+        dims: (usize, usize),
+        color: u32,
+        alpha: u32,
+    ) {
+        let (dst_stride, mask_stride) = strides;
+        let (cols, rows) = dims;
+        let src_rb = color & 0x00ff_00ff;
+        let src_g = (color >> 8) & 0xff;
+        let mut dst_off = 0;
+        let mut src_off = 0;
+
+        for _ in 0..rows {
+            let dst_row = &mut dst[dst_off..dst_off + cols];
+            let mask_row = &mask[src_off..src_off + cols];
+            for (p, &m) in dst_row.iter_mut().zip(mask_row) {
+                let sa = div255(alpha * u32::from(m));
+                *p = mix_pre(*p, src_rb, src_g, sa);
+            }
+            dst_off += dst_stride;
+            src_off += mask_stride;
         }
     }
 }

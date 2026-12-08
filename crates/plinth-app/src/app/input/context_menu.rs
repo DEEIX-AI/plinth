@@ -99,6 +99,7 @@ pub enum MenuCommand {
     NotebookSearch,
     NotebookOutline,
     NotebookNameOrder(bool),
+    TreeModifiedOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
     NotebookTypora,
@@ -170,6 +171,9 @@ pub enum MenuCommand {
     /// 项目菜单：新建窗口。
     NewWindow,
     OpenFolder,
+    OpenDefaultApp,
+    #[cfg(not(target_arch = "wasm32"))]
+    CopyFolderPrompt,
     CloseFolder,
     Cut,
     Copy,
@@ -332,6 +336,9 @@ pub enum MenuCommand {
     PropertyOption(usize),
     /// 在新标签中打开右键点击的本地图片。
     OpenImage,
+    CopyImagePixels,
+    CopyLinkText,
+    CopyLinkAddress,
     /// 粘贴为 AI 生成内容。
     PasteAsAi,
     /// 粘贴自 AI 的修改（按词比对）。
@@ -365,6 +372,7 @@ impl MenuCommand {
             MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
+            MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
             MenuCommand::SwitchNotebookWorkspace(_) => "",
             MenuCommand::NotebookTypora => t!("workspace-open-in-typora"),
@@ -374,6 +382,9 @@ impl MenuCommand {
             MenuCommand::GroupFolder(..) => "",
             MenuCommand::Reveal => crate::system::reveal_label(),
             MenuCommand::OpenInTerminal => t!("menu-open-in-terminal"),
+            MenuCommand::OpenDefaultApp => t!("menu-open-default-app"),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::CopyFolderPrompt => t!("menu-copy-folder-prompt"),
             MenuCommand::FindInFolder => t!("cmd-find-in-folder"),
             MenuCommand::CopyPath => t!("cmd-copy-path"),
             MenuCommand::CopyRelativePath => t!("cmd-copy-relative-path"),
@@ -460,6 +471,7 @@ impl MenuCommand {
                 "left" => t!("menu-table-align-left"),
                 "center" => t!("menu-table-align-center"),
                 "right" => t!("menu-table-align-right"),
+                "reset-widths" => t!("menu-table-reset-widths"),
                 "delete" => t!("preview-table-delete"),
                 _ => "",
             },
@@ -535,11 +547,14 @@ impl MenuCommand {
                     Callout => t!("preview-slash-callout"),
                 }
             }
-            MenuCommand::PropertyType(kind) => kind.label(),
+            MenuCommand::PropertyType(kind) => {
+                crate::app::preview::markdown::properties::kind_label(kind)
+            }
             MenuCommand::PropertyExportYaml => t!("properties-copy-yaml"),
             MenuCommand::PropertyImportYaml => t!("properties-paste-yaml"),
-            MenuCommand::PropertyAddKind(kind) => kind.label(),
-            MenuCommand::PropertyNestedType(kind) => kind.label(),
+            MenuCommand::PropertyAddKind(kind) | MenuCommand::PropertyNestedType(kind) => {
+                crate::app::preview::markdown::properties::value_kind_label(kind)
+            }
             MenuCommand::PropertyNestedToggleFlow => t!("properties-inline-flow"),
             MenuCommand::PropertyNestedInsert(delta) if delta < 0 => t!("properties-insert-above"),
             MenuCommand::PropertyNestedInsert(_) => t!("properties-insert-below"),
@@ -553,6 +568,9 @@ impl MenuCommand {
             MenuCommand::PropertyCheck(false) => t!("properties-uncheck"),
             MenuCommand::PropertyOption(_) => t!("properties-options"),
             MenuCommand::OpenImage => t!("menu-open-image"),
+            MenuCommand::CopyImagePixels => t!("menu-copy-image-pixels"),
+            MenuCommand::CopyLinkText => t!("menu-copy-link-text"),
+            MenuCommand::CopyLinkAddress => t!("menu-copy-link-address"),
             MenuCommand::ImageWidth(percent) => match percent {
                 25 => "25%",
                 50 => "50%",
@@ -702,6 +720,8 @@ pub enum MenuTarget {
     Editor(DocumentId),
     /// Markdown 预览（分栏右边，或只看预览时整个编辑区）。
     Markdown,
+    /// An image opened in its own tab.
+    Picture(PathBuf),
     /// 实时块手柄转换菜单，绑定打开时的文档版本。
     BlockHandle {
         doc: DocumentId,

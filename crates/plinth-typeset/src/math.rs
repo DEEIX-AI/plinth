@@ -7,7 +7,7 @@
 //!
 //! 坐标和尺寸都是逻辑像素。
 
-use plinth_preview::markdown::math::{self, Accent, Class, Font, Grid, Node};
+use plinth_markdown::math::{self, Accent, Arrow, Class, Font, Grid, Node};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 
 use super::Item;
@@ -198,6 +198,9 @@ impl Math<'_, '_> {
                     self.limits(base, over.as_deref(), under.as_deref(), s * 0.1, env),
                     Class::Ord,
                 )
+            }
+            Node::ExtensibleArrow(arrow, over, under) => {
+                self.extensible_arrow(*arrow, over, under.as_deref(), env)
             }
             Node::Space(n) => {
                 // `\!` 记成 0：往回退一点。
@@ -550,9 +553,20 @@ impl Math<'_, '_> {
             level: env.level.script(),
             ..env
         };
-        let s = self.size(env.level);
         let over = over.map(|n| self.node(n, script).b);
         let under = under.map(|n| self.node(n, script).b);
+        self.stack_boxes(base, over, under, gap, env)
+    }
+
+    fn stack_boxes(
+        &self,
+        base: MathBox,
+        over: Option<MathBox>,
+        under: Option<MathBox>,
+        gap: f32,
+        env: Env,
+    ) -> MathBox {
+        let s = self.size(env.level);
         let w = base
             .w
             .max(over.as_ref().map_or(0.0, |b| b.w))
@@ -574,6 +588,83 @@ impl Math<'_, '_> {
         }
         out.w = w;
         out
+    }
+
+    fn extensible_arrow(
+        &mut self,
+        arrow: Arrow,
+        over: &Node,
+        under: Option<&Node>,
+        env: Env,
+    ) -> Laid {
+        let script = Env {
+            level: env.level.script(),
+            ..env
+        };
+        let over = self.node(over, script).b;
+        let under = under.map(|node| self.node(node, script).b);
+        let size = self.size(env.level);
+        let width = (size * 1.35).max(over.w.max(under.as_ref().map_or(0.0, |b| b.w)) + size * 0.5);
+        let axis = -self.axis(env.level);
+        let head = size * 0.24;
+        let half = size * 0.12;
+        let inset = self.rule(env.level) / 2.0;
+        let right = width - inset;
+        let mut strokes = Vec::new();
+        let mut shaft = |y| strokes.push(Stroke::Line(inset, y, right, y));
+        let single = matches!(
+            arrow,
+            Arrow::Left | Arrow::Right | Arrow::Both | Arrow::Mapsto
+        );
+        if single {
+            shaft(axis);
+        } else {
+            shaft(axis - half);
+            shaft(axis + half);
+        }
+        let mut tip = |x, y, inward, upper, lower| {
+            if upper {
+                strokes.push(Stroke::Line(x, y, x + inward * head, y - half));
+            }
+            if lower {
+                strokes.push(Stroke::Line(x, y, x + inward * head, y + half));
+            }
+        };
+        match arrow {
+            Arrow::Right | Arrow::Mapsto => tip(right, axis, -1.0, true, true),
+            Arrow::Left => tip(inset, axis, 1.0, true, true),
+            Arrow::Both | Arrow::DoubleBoth => {
+                tip(inset, axis, 1.0, true, true);
+                tip(right, axis, -1.0, true, true);
+            }
+            Arrow::DoubleRight => tip(right, axis, -1.0, true, true),
+            Arrow::DoubleLeft => tip(inset, axis, 1.0, true, true),
+            Arrow::RightLeft | Arrow::RightLeftHarpoons => {
+                let full = arrow == Arrow::RightLeft;
+                tip(right, axis - half, -1.0, true, full);
+                tip(inset, axis + half, 1.0, full, true);
+            }
+            Arrow::LeftRight | Arrow::LeftRightHarpoons => {
+                let full = arrow == Arrow::LeftRight;
+                tip(inset, axis - half, 1.0, true, full);
+                tip(right, axis + half, -1.0, full, true);
+            }
+            Arrow::Equal => {}
+        }
+        if arrow == Arrow::Mapsto {
+            strokes.push(Stroke::Line(inset, axis - half, inset, axis + half));
+        }
+        let extent = if single { half } else { half * 2.0 };
+        let base = MathBox {
+            w: width,
+            asc: -axis + extent + inset,
+            desc: (axis + extent + inset).max(0.0),
+            items: vec![Item::path(strokes, 2.0 * inset, env.color)],
+        };
+        Laid::new(
+            self.stack_boxes(base, Some(over), under, size * 0.1, env),
+            Class::Rel,
+        )
     }
 
     /// 排运算符 `text`；`big` 为真时按层级放大（`\sum`、`\int` 这类大运算符）。

@@ -786,9 +786,10 @@ impl Emulator {
             _ => return,
         };
         // `A` 之后可以带 `redraw=1` 或 `redraw=0`，表示 shell 改宽度时是否自行重画整个提示符。
-        // 没有携带参数时不改动（提示符主题也可能发送 `A`）。命令运行期间收到的 `A` 来自命令的输出
-        // （远程 shell、日志文件），不代表本地 shell 会重画。
-        if flag == Marks::PROMPT && !self.blocks.running() {
+        // 没有携带参数时不改动（提示符主题也可能发送 `A`）。命令运行期间或已验签命令尚未
+        // 收到有效 `D` 之前收到的 `A`（如命令输出连续打印两个 `133;A`）不得重置 `signed_end`，
+        // 避免绕过 `signed=1` 伪造 `133;D` 退出码。
+        if flag == Marks::PROMPT && !self.blocks.running() && !self.verified {
             let rest = params.get(2..).unwrap_or_default();
             self.blocks.update_prompt_params(rest);
             // `signed=1` 表示这个 shell 的结束标记附带随机数；换了 shell 后以新的提示符为准。

@@ -45,9 +45,125 @@ fn all_pages_use_the_window_margin_by_default() {
 
     app.config.status_bar = Some(true);
     assert!(app.status_bar_shown());
+    app.track_words();
     paint(&mut app);
     assert_eq!(app.layout.status.h, STATUS_HEIGHT);
+    let keys: Vec<_> = app
+        .status
+        .motion
+        .entries()
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert_eq!(keys, [StatusKey::Words]);
+    assert!(
+        app.hits
+            .status
+            .iter()
+            .any(|(_, item)| *item == StatusItem::Stats)
+    );
+    assert!(
+        !app.hits
+            .status
+            .iter()
+            .any(|(_, item)| *item == StatusItem::ReadOnly)
+    );
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn markdown_writing_status_bar_shows_words_and_hover_stats() {
+    use crate::app::StatusKey;
+
+    let dir = sample_folder("status-writing-md");
+    let note = dir.join("note.md");
+    let text = "# 标题\n\n中文和 English 混排，共两段测试内容。\n";
+    std::fs::write(&note, text).unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.terminal_enabled = Some(true);
+    app.open_path(&note);
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        plinth_editor::PreviewMode::Preview
+    );
+
+    // 默认隐藏状态栏；开启后仅展示字数，无只读锁、文件体积、字符数、IDE 项与终端按钮。
+    assert!(!app.status_bar_shown());
+    app.config.status_bar = Some(true);
+    app.track_words();
+    paint(&mut app);
+
+    let entries = app.status.motion.entries();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].0, StatusKey::Words);
+    assert_eq!(app.hits.status.len(), 1);
+    assert_eq!(app.hits.status[0].1, StatusItem::Stats);
+
+    // 选中片段后展示选中字数。
+    let start = text.find("中文和").unwrap();
+    let from = text[..start].chars().count();
+    let to = from + "中文和".chars().count();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(from, to);
+    app.track_words();
+    paint(&mut app);
+    let entries = app.status.motion.entries();
+    let words = entries
+        .iter()
+        .find(|(k, _)| *k == StatusKey::Words)
+        .unwrap()
+        .1;
+    assert!(words.contains("3 / "), "{words}");
+
+    // 悬停字数显示完整摘要（字数、行数、预计阅读时间），不含字符数；点击复制并闪烁提示。
+    let stats_rect = app.hits.status[0].0;
+    let at = (
+        stats_rect.x + stats_rect.w / 2.0,
+        stats_rect.y + stats_rect.h / 2.0,
+    );
+    app.on_mouse_move(at.0, at.1);
+    assert_eq!(app.pointer.hover, Hover::Status(StatusItem::Stats));
+    let (_, tip) = crate::view::tests::tooltip(&app).unwrap();
+    assert!(
+        tip.contains("字")
+            && tip.contains("行")
+            && tip.contains("分钟阅读")
+            && !tip.contains("字符"),
+        "{tip}"
+    );
+
+    app.set_clipboard(String::new(), false);
+    click(&mut app, at);
+    assert_eq!(app.clipboard_text().as_deref(), Some(tip.as_str()));
+    assert_eq!(app.status.message.as_deref(), Some("已复制文档统计"));
+
+    // 开始页与笔记本库视图也展示工作区信息而非空白状态栏。
+    app.open_path(&dir);
+    paint(&mut app);
+    assert!(app.library_shown());
+    assert!(
+        app.status
+            .motion
+            .entries()
+            .iter()
+            .any(|(k, _)| *k == StatusKey::WorkspaceInfo)
+    );
+
+    app.close_folder();
+    app.editor.documents.clear();
+    app.editor.active = None;
+    paint(&mut app);
+    assert!(
+        app.status
+            .motion
+            .entries()
+            .iter()
+            .any(|(k, label)| *k == StatusKey::WorkspaceInfo && *label == "未打开文档")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -61,10 +177,10 @@ fn the_settings_button_stays_at_the_right_end_of_the_status_bar() {
         hit.map(|(rect, _)| *rect)
     }
 
-    // 最右边是设置，终端开关在它左边。
+    // 最右边是设置；状态栏不再放置重复的终端开关，只通过顶栏进入。
     let settings = pill(&app, StatusItem::Settings).unwrap();
-    assert!(pill(&app, StatusItem::Terminal).unwrap().right() < settings.x);
     assert!(settings.right() < app.layout.status.right());
+    assert!(app.hits.status.len() == 1);
 
     // 悬停时提示命令名，点击打开设置。
     let at = (settings.x + settings.w / 2.0, settings.y + settings.h / 2.0);
@@ -80,7 +196,6 @@ fn the_settings_button_stays_at_the_right_end_of_the_status_bar() {
     // 关掉终端模块：设置按钮的位置不变。
     app.settings_toggle(Setting::TerminalModule);
     paint(&mut app);
-    assert!(pill(&app, StatusItem::Terminal).is_none());
     assert_eq!(pill(&app, StatusItem::Settings), Some(settings));
 
     let _ = std::fs::remove_dir_all(&dir);

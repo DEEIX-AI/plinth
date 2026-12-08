@@ -1,20 +1,21 @@
 //! Windows 上用 `Windows.Data.Pdf`（Windows 10 起系统自带）打开和渲染 PDF。
 //!
-//! 页面先渲染成内存中的 PNG，再由 Windows 图像组件（WIC）的 `BitmapDecoder` 解成 RGBA 像素：
+//! 页面先渲染成内存中的 BMP，再由 Windows 图像组件（WIC）的 `BitmapDecoder` 解成 RGBA 像素：
 //! `Windows.Data.Pdf` 只能把页面输出成编码后的图片流。输出的图片大小由系统决定，可能与请求的
 //! 大小相差一两个像素，解码时缩放到请求的大小。异步接口在渲染线程上阻塞等待结果
 //! （`join`），首次调用时 `windows-core` 为该线程初始化多线程单元（MTA）。
 
+use std::io::Read;
 use std::path::Path;
 
 use plinth_i18n::t;
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Graphics::Imaging::{
-    BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform,
-    ColorManagementMode, ExifOrientationMode,
+    BitmapAlphaMode, BitmapDecoder, BitmapEncoder, BitmapInterpolationMode, BitmapPixelFormat,
+    BitmapTransform, ColorManagementMode, ExifOrientationMode,
 };
 use windows::Storage::StorageFile;
-use windows::Storage::Streams::InMemoryRandomAccessStream;
+use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
 use windows::core::HSTRING;
 
 use super::PageSize;
@@ -34,6 +35,43 @@ fn failed(error: windows::core::Error) -> String {
     t!("preview-pdf-render-failed-code", code = code).to_owned()
 }
 
+/// Keep ordinary PDFs off the original file handle while bounding the in-memory copy.
+fn open_pdf(path: &Path) -> Result<PdfDocument, String> {
+    const MEMORY_LIMIT: u64 = 128 << 20;
+    let mut opened = plinth_backend::fs::open(path, 0).map_err(|e| e.to_string())?;
+    if opened.metadata.len <= MEMORY_LIMIT {
+        let mut bytes = Vec::new();
+        opened
+            .reader()
+            .map_err(|e| e.to_string())?
+            .take(MEMORY_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        drop(opened);
+        if bytes.len() as u64 <= MEMORY_LIMIT {
+            let stream = InMemoryRandomAccessStream::new().map_err(failed)?;
+            let writer = DataWriter::CreateDataWriter(&stream).map_err(failed)?;
+            writer.WriteBytes(&bytes).map_err(failed)?;
+            drop(bytes);
+            writer
+                .StoreAsync()
+                .and_then(|op| op.join())
+                .map_err(failed)?;
+            writer.DetachStream().map_err(failed)?;
+            stream.Seek(0).map_err(failed)?;
+            return PdfDocument::LoadFromStreamAsync(&stream)
+                .and_then(|op| op.join())
+                .map_err(invalid);
+        }
+    }
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))
+        .and_then(|op| op.join())
+        .map_err(|e| e.message())?;
+    PdfDocument::LoadFromFileAsync(&file)
+        .and_then(|op| op.join())
+        .map_err(invalid)
+}
+
 /// 用 `Windows.Data.Pdf` 打开的 PDF 文档。
 pub(super) struct Document {
     doc: PdfDocument,
@@ -42,12 +80,7 @@ pub(super) struct Document {
 impl Document {
     /// 打开 `path`，返回文档和各页大小。
     pub(super) fn open(path: &Path) -> Result<(Document, Vec<PageSize>), String> {
-        let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path))
-            .and_then(|op| op.join())
-            .map_err(|e| e.message())?;
-        let doc = PdfDocument::LoadFromFileAsync(&file)
-            .and_then(|op| op.join())
-            .map_err(invalid)?;
+        let doc = open_pdf(path)?;
         if doc.IsPasswordProtected().unwrap_or(false) {
             return Err(t!("preview-pdf-encrypted").to_owned());
         }
@@ -72,6 +105,9 @@ impl Document {
         let index = u32::try_from(index).map_err(|_| t!("preview-pdf-render-failed").to_owned())?;
         let page = self.doc.GetPage(index).map_err(failed)?;
         let options = PdfPageRenderOptions::new().map_err(failed)?;
+        if let Ok(bmp) = BitmapEncoder::BmpEncoderId() {
+            options.SetBitmapEncoderId(bmp).map_err(failed)?;
+        }
         options.SetDestinationWidth(width).map_err(failed)?;
         options.SetDestinationHeight(height).map_err(failed)?;
         let stream = InMemoryRandomAccessStream::new().map_err(failed)?;

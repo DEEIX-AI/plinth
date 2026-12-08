@@ -106,6 +106,8 @@ pub struct Query {
     pub include_ignored: bool,
     /// 不搜索匹配的文件：逗号分隔的 glob。
     pub exclude: String,
+    /// Workspace-wide exclusions, applied even when ignored files are included.
+    pub workspace_exclude: Vec<String>,
     /// 每处匹配都含有的一段文字，大小写规则与 `case_sensitive` 相同，用于跳过不含它的内容；
     /// 为空时没有这项信息。
     pub required: String,
@@ -132,6 +134,8 @@ impl Query {
 /// 一个文件的搜索结果：路径、全部匹配，以及是否含无法解码的字节。
 #[derive(Debug, Clone)]
 pub struct FileResult {
+    /// Matching tab when searching the contents of open documents.
+    pub open_document: Option<DocumentId>,
     /// 文件的绝对路径。
     pub path: PathBuf,
     /// 相对工作区根目录的路径，用 `/` 分隔。
@@ -255,6 +259,80 @@ impl ProjectSearch {
         wake: impl Fn() + Send + Sync + 'static,
     ) {
         self.begin(root, query, dirty, Arc::new(wake), true);
+    }
+
+    /// Search snapshots of open text tabs without traversing a workspace.
+    pub fn start_open_documents(
+        &mut self,
+        query: &Query,
+        docs: Vec<(DocumentId, Option<PathBuf>, String, Rope)>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) {
+        self.clear();
+        self.query = Some(query.clone());
+        if query.text.is_empty() {
+            return;
+        }
+        let matcher = match Matcher::requiring(&query.text, query.options(), &query.required) {
+            Ok(matcher) => matcher,
+            Err(error) => {
+                let message =
+                    plinth_i18n::t!("workspace-search-regex-error", error = error.to_string());
+                self.error = Some(SearchError::Pattern(message));
+                return;
+            }
+        };
+        let (sender, receiver) = mpsc::channel();
+        let job = Job {
+            cancel: Arc::new(AtomicBool::new(false)),
+            truncated: Arc::new(AtomicBool::new(false)),
+            receiver,
+            refresh: None,
+        };
+        let cancel = Arc::clone(&job.cancel);
+        let truncated = Arc::clone(&job.truncated);
+        let file_names = query.file_names;
+        crate::background::spawn(move || {
+            let mut remaining = MAX_RESULTS;
+            for (id, path, name, text) in docs {
+                if cancel.load(Relaxed) || remaining == 0 {
+                    break;
+                }
+                let (matches, found) = if file_names {
+                    (
+                        Vec::new(),
+                        matcher
+                            .find_all(&name, |_, _| ControlFlow::Break(()))
+                            .is_break(),
+                    )
+                } else {
+                    let matches = matches::search_lines(&matcher, &text, remaining);
+                    let found = !matches.is_empty();
+                    (matches, found)
+                };
+                if found {
+                    remaining = remaining.saturating_sub(matches.len().max(1));
+                    let path = path.unwrap_or_else(|| PathBuf::from(format!("./draft-{}", id.0)));
+                    if sender
+                        .send(Message::File(FileResult {
+                            open_document: Some(id),
+                            path,
+                            relative: name,
+                            matches,
+                            lossy: false,
+                        }))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    wake();
+                }
+            }
+            truncated.store(remaining == 0, Relaxed);
+            let _ = sender.send(Message::Done);
+            wake();
+        });
+        self.job = Some(job);
     }
 
     fn begin(
@@ -704,16 +782,7 @@ fn globs(root: &Path, include: &str, exclude: &str) -> Result<Override, String> 
 
         for (text, prefix, include) in [(include, "", true), (exclude, "!", false)] {
             for pattern in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-                let pattern = pattern.trim_end_matches('/');
-                let anchored = pattern.starts_with("./") || pattern.starts_with('/');
-                let body = pattern.trim_start_matches("./").trim_start_matches('/');
-                let base = if anchored || body.contains('/') {
-                    format!("/{body}")
-                } else {
-                    format!("**/{body}")
-                };
-
-                for glob in [base.clone(), format!("{base}/**")] {
+                for glob in super::excludes::relative_globs(pattern) {
                     builder.add(&format!("{prefix}{glob}")).map_err(|e| {
                         let error = e.to_string();
                         if include {

@@ -149,6 +149,12 @@ impl Presenter {
 
     /// 设置窗口是否完全看不见；空闲的缓冲由 [`Self::make_idle_purgeable`] 释放，此处不做处理。
     pub(crate) fn set_occluded(&mut self, _occluded: bool) {}
+
+    /// `softbuffer` 始终以不透明格式呈现，不支持窗口级逐像素透明。
+    #[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
+    pub(crate) fn supports_window_alpha(&self) -> bool {
+        false
+    }
 }
 
 /// 执行当前线程排队的 GDI 调用，使呈现时的 `BitBlt` 在改写或释放窗口缓冲之前复制完。

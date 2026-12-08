@@ -58,7 +58,9 @@ pub use document::editing::folding::{Fold, FoldCommand, Folds, LineWindow, WrapJ
 pub use document::editing::long_lines::LineSpan;
 pub use document::editing::modal::ModalPattern;
 pub use document::editing::paste;
-pub use document::editing::search::{MAX_MATCHES, Search, SearchOptions, SearchStatus, TextSearch};
+pub use document::editing::search::{
+    MAX_MATCHES, Search, SearchOptions, SearchPass, SearchStatus, TextSearch,
+};
 pub use document::encoding::Encoding;
 pub use document::large::LargeText;
 pub use document::progress::ReadProgress;
@@ -75,6 +77,8 @@ pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
     ReplacePreview, replace_in_document, replace_in_file,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use workspace::prompt::{FolderPrompt, folder_prompt};
 pub use workspace::tree::{
     DirEntry, DirListing, DirScan, EXPAND_DIRS, Entry, EntryKind, Workspace, copy_entry, create_at,
     list_dir, move_at, natural_cmp, rename_at, segment_name,
@@ -469,6 +473,13 @@ impl Editor {
             *active += 1;
         }
         index
+    }
+
+    /// Inserts an existing document from another window, keeping its content and history.
+    pub fn adopt_document(&mut self, mut document: Document) -> usize {
+        document.id = self.allocate_id();
+        document.parked = Default::default();
+        self.insert_tab(document)
     }
 
     /// 窗口是否把全部文档设为只读。

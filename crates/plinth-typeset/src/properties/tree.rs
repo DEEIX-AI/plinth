@@ -6,8 +6,8 @@ use super::{
 };
 use super::{NestedAction, PropertyControl, RowAction};
 use crate::{Cx, FontKind, Item, Out, Rect};
-use plinth_preview::markdown::properties::YamlNode;
-use plinth_preview::markdown::properties::path::PathStep;
+use plinth_markdown::properties::YamlNode;
+use plinth_markdown::properties::path::PathStep;
 
 /// Horizontal indent per nested sub-panel level (logical pixels).
 pub(super) const TREE_INDENT: f32 = 18.0;

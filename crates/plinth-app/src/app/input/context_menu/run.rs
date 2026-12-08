@@ -21,6 +21,11 @@ impl App {
 
         match menu.target {
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
+            MenuTarget::Picture(path) => {
+                if command == MenuCommand::CopyImagePixels {
+                    self.copy_image_pixels(path);
+                }
+            }
             MenuTarget::NotebookWorkspaces { roots, typora } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
                 MenuCommand::SwitchNotebookWorkspace(i) => {
@@ -111,6 +116,26 @@ impl App {
                 MenuCommand::CopyMarkdown => {
                     self.copy_note_selection(true);
                 }
+                MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
+                    if let Some((target, label)) = self.preview.markdown.menu_link.take() {
+                        let text = if command == MenuCommand::CopyLinkText {
+                            label
+                        } else {
+                            target
+                                .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
+                                .unwrap_or(&target)
+                                .to_owned()
+                        };
+                        if !text.is_empty() {
+                            self.set_clipboard(text, false);
+                        }
+                    }
+                }
+                MenuCommand::CopyImagePixels => {
+                    if let Some(path) = self.preview.markdown.menu_picture.take() {
+                        self.copy_image_pixels(path);
+                    }
+                }
                 MenuCommand::OpenImage => {
                     if let Some(path) = self.preview.markdown.menu_picture.take() {
                         self.open_path(&path);
@@ -137,14 +162,20 @@ impl App {
                 }
             }
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
-            MenuTarget::TableHandle { range, kind, .. } => {
+            MenuTarget::TableHandle {
+                block, range, kind, ..
+            } => {
                 if let MenuCommand::Table(op) = command {
-                    let (row, col) = match kind {
-                        TableMenuKind::Table => (0, 0),
-                        TableMenuKind::Row { row, .. } => (row, 0),
-                        TableMenuKind::Column { col, .. } => (0, col),
-                    };
-                    self.run_table_handle_op(range, row, col, op);
+                    if op == "reset-widths" {
+                        self.reset_table_col_widths(block);
+                    } else {
+                        let (row, col) = match kind {
+                            TableMenuKind::Table => (0, 0),
+                            TableMenuKind::Row { row, .. } => (row, 0),
+                            TableMenuKind::Column { col, .. } => (0, col),
+                        };
+                        self.run_table_handle_op(range, row, col, op);
+                    }
                 }
             }
             MenuTarget::Terminal(block) => self.run_terminal_command(command, block),
@@ -382,10 +413,18 @@ impl App {
             }
             MenuTarget::TreeTools => match command {
                 MenuCommand::NotebookOutline => self.show_outline(),
-                MenuCommand::NotebookNameOrder(_) | MenuCommand::NotebookShowHidden => {
+                MenuCommand::NotebookNameOrder(_)
+                | MenuCommand::NotebookShowHidden
+                | MenuCommand::TreeModifiedOrder => {
                     match command {
                         MenuCommand::NotebookNameOrder(reverse) => {
-                            self.panels.sidebar.reverse_name_order = reverse
+                            self.panels.sidebar.reverse_name_order = reverse;
+                            self.panels.sidebar.sort_by_modified = false;
+                        }
+                        MenuCommand::TreeModifiedOrder => {
+                            self.panels.sidebar.sort_by_modified = true;
+                            self.panels.sidebar.file_mode =
+                                crate::app::workspace::SidebarFileMode::Tree;
                         }
                         _ => self.panels.sidebar.show_hidden_files ^= true,
                     }

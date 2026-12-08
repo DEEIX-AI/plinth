@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if git rev-parse --verify --quiet origin/dev >/dev/null && [[ -n "$(git rev-list origin/dev..HEAD)" ]]; then
+    bash scripts/check-commits.sh origin/dev HEAD
+fi

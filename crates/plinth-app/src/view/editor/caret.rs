@@ -400,7 +400,12 @@ pub(in crate::view) fn draw_caret(
         0.0,
         clip,
     );
-    Rect::new(px, y, 2.0, app.fonts.line_height)
+    let before = app.ime.prefix(preedit).chars().count();
+    let caret_x = x + cells[..before].iter().sum::<usize>() as f32 * cell;
+    if app.ime.prefix(preedit).len() < preedit.len() {
+        caret_bar(app, frame, caret_x, y, clip);
+    }
+    Rect::new(caret_x, y, 2.0, app.fonts.line_height)
 }
 
 /// 在一行的顶边 `y` 处、横坐标 `x` 绘制一道光标竖线；处于闪烁周期的熄灭阶段时不绘制。

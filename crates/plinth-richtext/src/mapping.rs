@@ -9,13 +9,13 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use plinth_core::{Change, Selection};
-use plinth_preview::markdown::{self, LeafRange, Markdown};
+use plinth_markdown::{self as markdown, LeafRange, Markdown};
 use ropey::{Rope, RopeSlice};
 
 /// 可编辑的预览中显示原文的块的缓存键；各字段均不变时沿用上一次的排版。
 pub type LiveKey = (usize, Range<usize>, u64, Option<usize>, String);
 
-/// 可编辑的预览中光标所在的叶子块（见 [`plinth_preview::markdown::Markdown::leaves`]），该块显示原文。
+/// 可编辑的预览中光标所在的叶子块（见 [`plinth_markdown::Markdown::leaves`]），该块显示原文。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveLeaf {
     /// 所在顶层块序号。

@@ -69,7 +69,8 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let px = |v: f32| (v * scale).round().max(1.0) as u32;
         // 请求的是最终倍数下的大小；缩放过渡期间本帧显示的大小与它不同。
         let (w, h) = (px(rect.w * ratio), px(rect.h * ratio));
-        wanted.push((i, w, h));
+        let distance = (top + rect.h / 2.0 - (body.y + body.h / 2.0)).abs();
+        wanted.push((distance, (i, w, h)));
         if top <= body.y + body.h / 2.0 {
             current = i;
         }
@@ -94,6 +95,9 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
                 frame.pixels_scaled(page, pixels.width, pixels.height, &pixels.rgba, body);
             }
             None => {
+                if let Some(thumb) = app.preview.pdf.thumbs.get(&i) {
+                    frame.pixels_scaled(page, thumb.width, thumb.height, &thumb.rgba, body);
+                }
                 if let Some(reason) = app.preview.pdf.failed.get(&(i, w)) {
                     draw_failure(app, frame, page.intersect(body), reason);
                 }
@@ -107,6 +111,11 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     } else {
         Vec::new()
     };
+    wanted.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    let wanted: Vec<_> = wanted
+        .into_iter()
+        .map(|(_, dimensions)| dimensions)
+        .collect();
     app.request_pdf_pages(&wanted, &thumbs);
     app.preview.pdf.page = Some((current, pages.len()));
     draw_toolbar(app, frame, body, strip_fits.then_some(open));

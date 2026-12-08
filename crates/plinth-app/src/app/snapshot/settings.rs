@@ -892,12 +892,12 @@ fn general_settings_links_out_and_hides_unavailable_updates() {
 
     // 链接取自 Cargo.toml：显示名去掉协议和 github.com，许可证链接到仓库中的全文。
     let value = |setting| about_value(setting).unwrap();
-    assert_eq!(value(Setting::Website), "Loosand/plinth");
-    assert_eq!(value(Setting::Repository), "Loosand/plinth");
+    assert_eq!(value(Setting::Website), "DEEIX-AI/plinth");
+    assert_eq!(value(Setting::Repository), "DEEIX-AI/plinth");
     assert_eq!(value(Setting::License), "Apache-2.0");
     assert_eq!(
         about_link(Setting::License).as_deref(),
-        Some("https://github.com/Loosand/plinth/blob/HEAD/LICENSE")
+        Some("https://github.com/DEEIX-AI/plinth/blob/HEAD/LICENSE")
     );
     assert_eq!(about_link(Setting::Version), None);
 
@@ -1000,7 +1000,7 @@ fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
     click_part(&mut app, SettingsPart::Action(Setting::AgentInstallSkill));
     assert_eq!(
         app.clipboard.copied.as_deref(),
-        Some("npx skills add Loosand/plinth")
+        Some("npx skills add DEEIX-AI/plinth")
     );
     assert_eq!(
         app.settings.copied.map(|(s, _)| s),

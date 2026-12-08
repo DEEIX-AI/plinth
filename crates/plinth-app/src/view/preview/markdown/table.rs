@@ -513,3 +513,32 @@ pub(super) fn draw_table_controls(
         Some(TableHover::TableCorner { .. }) | None => {}
     }
 }
+
+/// 绘制鼠标悬停或拖拽调整表格列宽时的列边界高亮指示线。
+pub(super) fn draw_table_col_resize_guide(app: &App, frame: &mut Frame<'_>, area: Rect) {
+    let (block, col, dragging) = if let Some(drag) = app.preview.markdown.table_col_resize.as_ref()
+    {
+        (drag.block, drag.col, true)
+    } else if let crate::app::Hover::TableColResize(block, col) = app.pointer.hover {
+        (block, col, false)
+    } else {
+        return;
+    };
+    let Some(hit) = app.hits.markdown_tables.iter().find(|t| t.block == block) else {
+        return;
+    };
+    let xs = col_boundaries(hit);
+    let Some(&bx) = xs.get(col + 1) else {
+        return;
+    };
+    if bx < hit.visible.x - 1.0 || bx > hit.visible.right() + 1.0 {
+        return;
+    }
+    let color = if dragging {
+        app.palette.accent
+    } else {
+        app.palette.accent.alpha(0.55)
+    };
+    let line = Rect::new(bx - 1.0, hit.visible.y, 2.0, hit.visible.h);
+    frame.rect_clipped(line, color, 1.0, area);
+}

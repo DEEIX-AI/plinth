@@ -2,7 +2,7 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use plinth_preview::markdown::mermaid::Radar;
+use plinth_markdown::mermaid::Radar;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};

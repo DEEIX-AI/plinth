@@ -48,22 +48,35 @@ foreach ($kind in @('nsis', 'msi')) {
         if ((Get-CommandPath $kind) -notcontains "$directory\bin") { throw "${kind}: bin is not on the Path" }
         if ((Get-Content "$directory/plinth-installation" -Raw).Trim() -ne $kind) { throw 'incorrect installation marker' }
         # Each type's ProgID shows the document icon of its group.
-        foreach ($pair in @(@('JSON', 'json'), @('MD', 'markdown'), @('RS', 'rust'), @('SQL', 'code'))) {
+        foreach ($pair in @(@('JSON', 'json'), @('MARKDOWN', 'markdown'), @('MD', 'markdown'), @('RS', 'rust'), @('SQL', 'code'))) {
             $icon = (Get-ItemProperty -LiteralPath "$classes\plinth.$($pair[0])\DefaultIcon").'(default)'
-            if ($icon -ne "$directory\icons\$($pair[1]).ico") { throw "${kind}: wrong icon for $($pair[0]): $icon" }
-            if (-not (Test-Path -LiteralPath $icon)) { throw "${kind}: missing $icon" }
+            $icoPath = "$directory\icons\$($pair[1]).ico"
+            if ($icon -ne "$icoPath,0") { throw "${kind}: wrong icon for $($pair[0]): $icon" }
+            if (-not (Test-Path -LiteralPath $icoPath)) { throw "${kind}: missing $icoPath" }
         }
         $command = (Get-ItemProperty -LiteralPath "$classes\plinth.JSON\shell\open\command").'(default)'
         if ($command -ne "`"$directory\plinth.exe`" `"%1`"") { throw "${kind}: wrong open command: $command" }
-        if ($null -eq (Get-ItemProperty -LiteralPath "$classes\Applications\plinth.exe\SupportedTypes").'.json') { throw "${kind}: json is not a supported type" }
+        foreach ($ext in @('.json', '.md', '.markdown')) {
+            if ($null -eq (Get-ItemProperty -LiteralPath "$classes\Applications\plinth.exe\SupportedTypes").$ext) { throw "${kind}: $ext is not a supported type" }
+        }
         if ((Get-ItemProperty -LiteralPath "$classes\Applications\plinth.exe").FriendlyAppName -cne 'Plinth') { throw "${kind}: the application is not named Plinth" }
+        $appPaths = if ($kind -eq 'nsis') { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe' } else { 'HKLM:\Software\Microsoft\Windows\CurrentVersion\App Paths\plinth.exe' }
+        if ((Get-ItemProperty -LiteralPath $appPaths).'(default)' -ne "$directory\plinth.exe") { throw "${kind}: wrong App Paths executable" }
+        if ((Get-ItemProperty -LiteralPath $appPaths).Path.TrimEnd('\') -ne $directory) { throw "${kind}: wrong App Paths directory" }
         # Explorer context menu: supported types open the file, folders and their empty space open
         # the folder. The label follows the installer's language.
-        foreach ($verb in @(@('SystemFileAssociations\.json', '%1'), @('Directory', '%V'), @('Directory\Background', '%V'))) {
+        foreach ($verb in @(@('SystemFileAssociations\.json', '%1'), @('SystemFileAssociations\.md', '%1'), @('SystemFileAssociations\.markdown', '%1'), @('Directory', '%V'), @('Directory\Background', '%V'))) {
             $key = "$classes\$($verb[0])\shell\plinth"
             if (-not (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)') { throw "${kind}: no context menu label under $($verb[0])" }
             $command = (Get-ItemProperty -LiteralPath "$key\command").'(default)'
             if ($command -ne "`"$directory\plinth.exe`" `"$($verb[1])`"") { throw "${kind}: wrong context menu command under $($verb[0]): $command" }
+        }
+        # Markdown files (.md and .markdown) are associated by default.
+        foreach ($type in @('md', 'markdown')) {
+            $upper = $type.ToUpperInvariant()
+            if ((Get-ItemProperty -LiteralPath "$classes\.$type").'(default)' -ne "plinth.$upper") { throw "${kind}: .$type default handler is not plinth.$upper" }
+            $listed = Get-ItemProperty -LiteralPath "$classes\.$type\OpenWithProgids" -ErrorAction SilentlyContinue
+            if ($null -eq $listed -or $null -eq $listed."plinth.$upper") { throw "${kind}: plinth.$upper is not listed under .$type OpenWithProgids" }
         }
         # The plinth: URL scheme hands the whole link to plinth.exe.
         if ($null -eq (Get-ItemProperty -LiteralPath "$classes\plinth").'URL Protocol') { throw "${kind}: plinth is not a URL scheme" }
@@ -86,11 +99,25 @@ foreach ($kind in @('nsis', 'msi')) {
         # installation, which is how updates run; /FILETYPES=0 turns it off again.
         if ($kind -eq 'nsis') {
             $listed = { $null -ne (Get-ItemProperty -LiteralPath "$classes\.json\OpenWithProgids" -ErrorAction SilentlyContinue).'plinth.JSON' }
+            $mdAssociated = { (Get-ItemProperty -LiteralPath "$classes\.md" -ErrorAction SilentlyContinue).'(default)' -eq 'plinth.MD' }
             foreach ($step in @(@('/FILETYPES=1', $true), @('', $true), @('/FILETYPES=0', $false), @('', $false))) {
                 $process = Start-Process -FilePath $setup -ArgumentList "/S $($step[0]) /D=$directory" -Wait -PassThru
                 if ($process.ExitCode -ne 0) { throw "nsis installation with '$($step[0])' failed: $($process.ExitCode)" }
                 if ((& $listed) -ne $step[1]) { throw "nsis: after '$($step[0])' the json listing is not $($step[1])" }
+                if (-not (& $mdAssociated)) { throw "nsis: after '$($step[0])' .md lost its default association" }
             }
+            foreach ($step in @(@('/MARKDOWN=0', $false), @('', $false), @('/MARKDOWN=1', $true), @('', $true))) {
+                $process = Start-Process -FilePath $setup -ArgumentList "/S $($step[0]) /D=$directory" -Wait -PassThru
+                if ($process.ExitCode -ne 0) { throw "nsis installation with '$($step[0])' failed: $($process.ExitCode)" }
+                if ((& $mdAssociated) -ne $step[1]) { throw "nsis: after '$($step[0])' the md association is not $($step[1])" }
+            }
+            # Unassociating must not overwrite another application's .md handler.
+            Set-ItemProperty -LiteralPath "$classes\.md" -Name '(default)' -Value 'Other.Markdown'
+            $process = Start-Process -FilePath $setup -ArgumentList "/S /MARKDOWN=0 /D=$directory" -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "nsis installation preserving Other.Markdown failed: $($process.ExitCode)" }
+            if ((Get-ItemProperty -LiteralPath "$classes\.md").'(default)' -ne 'Other.Markdown') { throw 'nsis: unassociating overwrote non-Plinth .md handler' }
+            $process = Start-Process -FilePath $setup -ArgumentList "/S /MARKDOWN=1 /D=$directory" -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "nsis installation restoring Markdown failed: $($process.ExitCode)" }
         }
         # A short-lived parent exercises the updater's wait before reinstalling.
         $parent = Start-Process powershell.exe -ArgumentList '-NoProfile -Command "Start-Sleep -Seconds 2"' -PassThru -WindowStyle Hidden
@@ -123,10 +150,23 @@ foreach ($kind in @('nsis', 'msi')) {
         if (Test-Path "$directory/$file") { throw "${kind}: uninstall left $file behind" }
     }
     if ((Get-CommandPath $kind) -contains "$directory\bin") { throw "${kind}: uninstall left bin on the Path" }
-    if (Test-Path -LiteralPath "$classes\plinth.JSON") { throw "${kind}: uninstall left the file type behind" }
+    foreach ($type in @('JSON', 'MD', 'MARKDOWN')) {
+        if (Test-Path -LiteralPath "$classes\plinth.$type") { throw "${kind}: uninstall left plinth.$type behind" }
+    }
+    foreach ($type in @('md', 'markdown')) {
+        $upper = $type.ToUpperInvariant()
+        if ((Get-ItemProperty -LiteralPath "$classes\.$type" -ErrorAction SilentlyContinue).'(default)' -eq "plinth.$upper") {
+            throw "${kind}: uninstall left .$type default handler"
+        }
+        $listed = Get-ItemProperty -LiteralPath "$classes\.$type\OpenWithProgids" -ErrorAction SilentlyContinue
+        if ($null -ne $listed -and $null -ne $listed."plinth.$upper") {
+            throw "${kind}: uninstall left plinth.$upper under .$type OpenWithProgids"
+        }
+    }
     if (Test-Path "$directory/icons") { throw "${kind}: uninstall left the icons behind" }
     if (Test-Path -LiteralPath "$classes\Applications\plinth.exe") { throw "${kind}: uninstall left the application behind" }
-    foreach ($key in @('SystemFileAssociations\.json', 'Directory', 'Directory\Background')) {
+    if (Test-Path -LiteralPath $appPaths) { throw "${kind}: uninstall left App Paths behind" }
+    foreach ($key in @('SystemFileAssociations\.json', 'SystemFileAssociations\.md', 'SystemFileAssociations\.markdown', 'Directory', 'Directory\Background')) {
         if (Test-Path -LiteralPath "$classes\$key\shell\plinth") { throw "${kind}: uninstall left the context menu under $key" }
     }
     if (Test-Path -LiteralPath "$classes\plinth") { throw "${kind}: uninstall left the URL scheme behind" }

@@ -194,7 +194,7 @@ impl App {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，
                 // 使记录的尺寸等于绘制的尺寸。拖过编辑区最小尺寸的一半时吸附为最大化，往回拖
                 // 又松开吸附，从最大的平常尺寸接着拖。
-                let right = self.terminal_right();
+                let right = self.terminal_drawn_right();
                 let wanted = if right {
                     size - (x - start)
                 } else {
@@ -250,23 +250,12 @@ impl App {
                 }
             }
             Drag::Scrollbar {
-                bar: bar @ (Scrollbar::Tree | Scrollbar::TreeHorizontal),
+                bar: Scrollbar::Tree,
                 grab,
             } => {
                 let tree = self.layout.tree;
 
-                if bar == Scrollbar::TreeHorizontal {
-                    let max = self.tree_max_scroll_x();
-
-                    if let Some(thumb) = hscrollbar_thumb(
-                        tree,
-                        self.panels.tree.scroll_x,
-                        self.panels.tree.content_w,
-                    ) {
-                        self.panels.tree.scroll_x =
-                            scroll_for_thumb(tree.x, tree.w, thumb.w, x, grab, max);
-                    }
-                } else if self.sidebar_flat_list() {
+                if self.sidebar_flat_list() {
                     let content = self.panels.sidebar.flat_notes.content_height();
                     if let Some(thumb) =
                         scrollbar_thumb(tree, self.panels.sidebar.flat_notes.scroll, content)
@@ -296,6 +285,18 @@ impl App {
                     }
                 }
 
+                self.request_redraw();
+            }
+            Drag::Scrollbar {
+                bar: Scrollbar::Picker,
+                grab,
+            } => {
+                if let Some((list, content)) = self.picker_scrollbar()
+                    && let Some(thumb) = scrollbar_thumb(list, 0.0, content)
+                {
+                    self.overlays.picker.scroll =
+                        scroll_for_thumb(list.y, list.h, thumb.h, y, grab, content - list.h);
+                }
                 self.request_redraw();
             }
             Drag::Scrollbar {
@@ -452,6 +453,7 @@ impl App {
                 }
             }
             Drag::ImageResize => self.drag_image_resize(x),
+            Drag::TableColResize => self.drag_table_col_resize(x),
             Drag::TableCells => self.drag_table(x, y),
             Drag::TableHandle => self.drag_table_handle(x, y),
             Drag::BlockHandle => self.drag_block_handle(x, y),

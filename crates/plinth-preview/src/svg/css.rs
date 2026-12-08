@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use roxmltree::Node;
 
@@ -32,8 +33,8 @@ struct Rule {
     selector: Vec<(Combinator, Compound)>,
     /// 优先级（id 数，类、属性和伪类数，标签数），按元组字典序比较。
     specificity: (usize, usize, usize),
-    /// （属性名，值）列表，属性名为小写。
-    declarations: Vec<(String, String)>,
+    /// （属性名，值）列表，属性名为小写；同规则下逗号分隔的多个选择器共享同一份切片，避免内存平方放大。
+    declarations: Arc<[(String, String)]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,7 +87,7 @@ impl Sheet {
             if selectors.starts_with('@') || selectors.is_empty() {
                 continue;
             }
-            let declarations: Vec<(String, String)> = declarations(body)
+            let declarations: Arc<[(String, String)]> = declarations(body)
                 .into_iter()
                 .map(|(k, v)| (k.into_owned(), v.to_owned()))
                 .collect();
@@ -95,7 +96,7 @@ impl Sheet {
                     Some(selector) => self.push(Rule {
                         specificity: specificity(&selector),
                         selector,
-                        declarations: declarations.clone(),
+                        declarations: Arc::clone(&declarations),
                     }),
                     None => unknown = true,
                 }

@@ -68,6 +68,7 @@ pub struct Sidebar {
     pub(crate) footer_fade: Option<(f32, f32, crate::app::animation::Clock)>,
     pub(in crate::app) show_hidden_files: bool,
     pub(in crate::app) reverse_name_order: bool,
+    pub(in crate::app) sort_by_modified: bool,
     /// Explicit compatibility mode for the original Plinth UI tests.
     #[cfg(test)]
     pub(in crate::app) legacy_chrome: bool,
@@ -91,6 +92,7 @@ impl Default for Sidebar {
             footer_fade: None,
             show_hidden_files: false,
             reverse_name_order: false,
+            sort_by_modified: false,
             #[cfg(test)]
             legacy_chrome: false,
         }
@@ -115,6 +117,8 @@ pub(crate) struct DiskState {
     pub(in crate::app) saves: workspace::background_save::BackgroundSaves,
     /// 正在后台读取的、刚打开的文件。
     pub(in crate::app) loads: workspace::loading::Loads,
+    pub(in crate::app) save_all: Option<workspace::files::SaveBatch>,
+    pub(in crate::app) save_all_drafts: std::collections::VecDeque<DocumentId>,
 }
 
 /// 本窗口最近关闭的标签、最近切换到的文件和最近使用的命令。

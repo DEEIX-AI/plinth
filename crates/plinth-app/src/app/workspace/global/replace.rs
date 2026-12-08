@@ -34,12 +34,26 @@ impl ReplaceTally {
 }
 
 impl App {
+    fn disk_search_results(&self) -> bool {
+        self.editor.workspace.is_some()
+            && self
+                .panels
+                .global
+                .engine
+                .results
+                .iter()
+                .all(|file| file.open_document.is_none())
+    }
+
     /// 弹出确认框，用户确认后执行全部替换。
     ///
     /// 未打开的文件会直接写回磁盘且无法撤销，因此须先确认；确认后经事件循环进入
     /// [`App::replace_all_confirmed`]。搜索未完成、结果被截断或不全、没有结果时不弹出确认框，
     /// 改为在状态栏提示原因。
     pub(in crate::app) fn ask_replace_all(&mut self) {
+        if !self.disk_search_results() {
+            return;
+        }
         let g = &self.panels.global;
 
         if g.replacing.is_some() {
@@ -120,6 +134,9 @@ impl App {
     /// 已打开的文件在文档中替换，在界面线程完成；没有打开的文件需要逐个读取、写回磁盘，文件数可达
     /// 数千个，在后台完成，结束后由 [`App::poll_replace_all`] 提示结果。
     pub(in crate::app) fn replace_all_global(&mut self) {
+        if !self.disk_search_results() {
+            return;
+        }
         let Some(query) = self.panels.global.engine.query().cloned() else {
             return;
         };
@@ -287,6 +304,9 @@ impl App {
             return;
         };
         let file = &self.panels.global.engine.results[row.file()];
+        if self.editor.workspace.is_none() || file.open_document.is_some() {
+            return;
+        }
         let path = file.path.clone();
         let matches = match row {
             ResultRow::File(_) => file.matches.clone(),

@@ -44,7 +44,7 @@ impl App {
             return Vec::new();
         };
         let card = self.terminal_whole_card();
-        let column = self.terminal_right();
+        let column = self.terminal_drawn_right();
         let cards = pane_cards(card, tab.pane_count(), column);
         let header = header_height(card);
         (cards.windows(2))
@@ -63,7 +63,7 @@ impl App {
         let tab = self.terminal.tab().filter(|t| t.pane_count() > 1)?;
         let card = self.terminal_whole_card();
         let header = header_height(card);
-        let cards = pane_cards(card, tab.pane_count(), self.terminal_right());
+        let cards = pane_cards(card, tab.pane_count(), self.terminal_drawn_right());
         let inside = |c: &Rect| {
             let body = Rect::new(c.x, c.y + header, c.w, c.h - header);
             body.contains(x, y)

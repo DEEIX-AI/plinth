@@ -9,10 +9,3 @@ release/out/
 .plinth/
 /references/
 /promo-video/
-site/node_modules/
-site/.next/
-site/out/
-site/tsconfig.tsbuildinfo
-site/.vercel/
-site/AGENTS.md
-site/.env*

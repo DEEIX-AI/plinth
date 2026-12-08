@@ -1,9 +1,10 @@
-<!-- Open pull requests against `main`. Use a `type: subject` title, for example
-     `fix: keep the cursor column after undo`. -->
+<!-- Open pull requests against `dev`. Use a `type: subject` or `type(scope): subject` title
+     in printable ASCII, for example `fix: keep the cursor column after undo`. -->
 
 ## Summary
 
-<!-- What does this change, and why? Link the issue, for example "Fixes #123". -->
+<!-- What does this change, and why? Link the issue it resolves, for example "Fixes #123":
+     a pull request without one becomes a draft. -->
 
 ## Change type
 
@@ -29,7 +30,7 @@
 
 ## Checklist
 
-- [ ] The change is focused and does not include unrelated refactoring or formatting.
+- [ ] The change is small, focused on a single concern, and excludes unrelated refactoring or formatting.
 - [ ] Tests cover the fixed bug or the new behavior.
 - [ ] New interface text is added in both English and Simplified Chinese.
 - [ ] Startup time, memory use, and large files are not made slower (run `cargo xtask bench` when in doubt).

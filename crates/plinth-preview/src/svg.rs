@@ -18,7 +18,7 @@ use crate::raster::Pixels;
 
 mod bitmap;
 mod css;
-mod dtd;
+pub(crate) mod dtd;
 mod filter;
 mod masking;
 mod paint;

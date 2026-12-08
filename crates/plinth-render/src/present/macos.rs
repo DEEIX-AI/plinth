@@ -457,6 +457,11 @@ impl Presenter {
         std::mem::take(&mut self.reclaimed)
     }
 
+    /// 当前呈现器是否把缓冲的 Alpha 通道原样交由系统合成窗口外圆角。
+    pub(crate) fn supports_window_alpha(&self) -> bool {
+        false
+    }
+
     /// 设置窗口是否在前台（有焦点且没有被完全遮住）；转入后台时马上把空闲的 surface 标成可清除，
     /// 不等 [`PURGEABLE_IDLE`]。
     pub(crate) fn set_foreground(&mut self, foreground: bool) {

@@ -92,9 +92,15 @@ impl App {
                 None => (doc.path.as_deref())
                     .and_then(|path| local_target(path, url))
                     .filter(|target| {
-                        !self
-                            .indexed_note_exists(target)
-                            .unwrap_or_else(|| self.may_exist(target))
+                        let exists = |target: &Path| {
+                            self.indexed_note_exists(target)
+                                .unwrap_or_else(|| self.may_exist(target))
+                        };
+                        !exists(target)
+                            && !target
+                                .to_str()
+                                .and_then(crate::cli::position)
+                                .is_some_and(|(path, _, _)| exists(Path::new(path)))
                     })
                     .map(|_| Broken::File),
             },
@@ -227,7 +233,20 @@ impl App {
             .and_then(|path| local_target(path, url));
         match local {
             Some(path) if self.may_be_file(&path) => self.open_markdown_file(&path, url),
-            Some(_) => self.flash(t!("preview-markdown-link-file-not-found")),
+            Some(path) => {
+                let target = path.to_str().and_then(crate::cli::position);
+                if let Some((path, Some(line), col)) = target
+                    && self.may_be_file(Path::new(path))
+                {
+                    self.open_markdown_file_at(
+                        Path::new(path),
+                        url,
+                        Some((line, col.unwrap_or(0))),
+                    );
+                } else {
+                    self.flash(t!("preview-markdown-link-file-not-found"));
+                }
+            }
             None => {
                 if let Err(e) = system::open_url(url) {
                     self.flash(t!(
@@ -311,6 +330,144 @@ impl App {
             .live_caret_source()
             .zip(self.editor.active())
             .map(|(source, d)| (d.id, source, d.revision));
+        self.preview
+            .markdown
+            .session
+            .live
+            .sync_after_programmatic_edit(editing, true, current);
+        self.request_redraw();
+    }
+}
+
+/// 返回文档 `doc` 中地址 `url` 指向的本地文件；网址、`mailto:` 等返回 `None`。
+///
+/// 去掉 `#…`、`?…`，相对路径按文档所在目录解析，并还原 `%20` 等转义。`file://主机/路径`
+/// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
+/// 时会运行这些文件。
+pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
+    let (is_file_url, url) = match url
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
+        .map(|_| &url[7..])
+    {
+        Some(rest) => (true, &rest[rest.find('/')?..]),
+        None if url.is_empty()
+            || url.contains("://")
+            || plinth_preview::note_links::is_web(url)
+            || url.starts_with("mailto:")
+            || url.starts_with("data:") =>
+        {
+            return None;
+        }
+        None => (false, url),
+    };
+    let path = url.split(['#', '?']).next().unwrap_or_default();
+    if path.is_empty() {
+        return None;
+    }
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut path = percent_decode(path);
+    #[cfg(windows)]
+    if is_file_url
+        && matches!(
+            path.as_bytes(),
+            [b'/', drive, b':', b'/' | b'\\', ..] | [b'/', drive, b':'] if drive.is_ascii_alphabetic()
+        )
+    {
+        path.remove(0);
+    }
+    #[cfg(not(windows))]
+    let _ = is_file_url;
+    let path = Path::new(&path);
+    Some(if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        doc.parent()?.join(path)
+    })
+}
+
+/// 还原网址里 `%xx` 形式的转义；不是合法 UTF-8 时原样返回。
+pub(crate) fn percent_decode(text: &str) -> String {
+    if !text.contains('%') {
+        return text.to_owned();
+    }
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && let (Some(hi), Some(lo)) = (
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            )
+        {
+            out.push((hi * 16 + lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+impl App {
+    pub(in crate::app) fn toggle_selected_markdown_tasks(&mut self) {
+        use plinth_core::edit::{Change, EditKind, Transaction};
+        let editing = self.live_caret_shown();
+        let Some(doc) = self
+            .editor
+            .active_mut()
+            .filter(|doc| doc.readonly_reason().is_none())
+        else {
+            return;
+        };
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let (selections, primary) = doc.selections();
+        let lines: Vec<_> = selections
+            .iter()
+            .map(|selection| {
+                let from = rope.char_to_line(selection.from());
+                let end = selection
+                    .to()
+                    .saturating_sub(usize::from(!selection.is_empty()));
+                from..=rope.char_to_line(end)
+            })
+            .collect();
+        let text = rope.to_string();
+        let changes: Vec<_> = plinth_preview::markdown::task_markers(&text)
+            .filter_map(|(byte, checked)| {
+                let line = rope.byte_to_line(byte);
+                if !lines.iter().any(|range| range.contains(&line)) {
+                    return None;
+                }
+                let mark = text.get(byte + 1..byte + 2)?;
+                matches!(mark, " " | "x" | "X").then(|| Change {
+                    start: rope.byte_to_char(byte) + 1,
+                    removed: mark.to_owned(),
+                    inserted: if checked { " " } else { "x" }.to_owned(),
+                })
+            })
+            .collect();
+        if changes.is_empty() {
+            return;
+        }
+        let selection = selections[primary];
+        let mut edit = Transaction::new(changes, selection, selection, EditKind::Other);
+        edit.extra_before = selections
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, selection)| (index != primary).then_some(selection))
+            .collect();
+        edit.extra_after.clone_from(&edit.extra_before);
+        doc.apply(edit);
+        let current = self
+            .live_caret_source()
+            .zip(self.editor.active())
+            .map(|(source, doc)| (doc.id, source, doc.revision));
         self.preview
             .markdown
             .session

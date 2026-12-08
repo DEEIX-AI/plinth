@@ -1,0 +1,39 @@
+{
+    "version": "0.0.5",
+    "description": "A local-first Markdown writing app",
+    "homepage": "https://github.com/DEEIX-AI/plinth",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/DEEIX-AI/plinth/releases/download/v0.0.5/Plinth-0.0.5-windows-x64-portable.zip",
+            "hash": "ec0b257b3be9238c97df88a87385dd0d8d26863b417d691cfc724f4a669a2014"
+        }
+    },
+    "bin": [
+        [
+            "plinth.exe",
+            "plinth",
+            "--launcher"
+        ]
+    ],
+    "shortcuts": [
+        [
+            "plinth.exe",
+            "Plinth"
+        ]
+    ],
+    "persist": "data",
+    "checkver": {
+        "github": "https://github.com/DEEIX-AI/plinth"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/DEEIX-AI/plinth/releases/download/v$version/Plinth-$version-windows-x64-portable.zip"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS"
+        }
+    }
+}

@@ -27,7 +27,9 @@ impl App {
                 MenuLabel::plain(self.tree_copy_path_label())
             }
             MenuCommand::PropertyType(target) => {
-                let mut label = MenuLabel::plain(target.label());
+                let mut label = MenuLabel::plain(
+                    crate::app::preview::markdown::properties::kind_label(target),
+                );
                 if let Some(MenuTarget::NoteProperty(menu)) =
                     self.overlays.context_menu.as_ref().map(|menu| &menu.target)
                     && self.property_conversion_loses_value(menu, target)

@@ -3,8 +3,8 @@
 use super::{NestedAction, PropertyControl};
 use super::{PropertyStrings, draw_soft_pill, draw_toggle_switch, link};
 use crate::{Cx, FontKind, Item, Rect};
-use plinth_preview::markdown::properties::YamlNode;
-use plinth_preview::markdown::properties::path::PathStep;
+use plinth_markdown::properties::YamlNode;
+use plinth_markdown::properties::path::PathStep;
 
 /// Detect whether `items` is a homogeneous array of flat scalar-valued maps suitable for
 /// rendering as an inline compact mini table. Returns ordered union column names on match.

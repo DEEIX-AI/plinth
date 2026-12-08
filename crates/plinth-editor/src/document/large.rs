@@ -348,6 +348,13 @@ impl LargeText {
     /// 调用方不能用它替换原文件。写完时原文件已被其他程序修改（`LargeText::original_changed`）
     /// 同样返回错误：写出的内容可能混有修改前后的字节，替换原文件还会丢失该程序的修改。
     pub fn write_to(&self, out: &mut (impl Write + ?Sized)) -> io::Result<()> {
+        self.write_chunks(|chunk| out.write_all(chunk))
+    }
+
+    pub(super) fn write_chunks(
+        &self,
+        mut write: impl FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         let mut result = Ok(());
         let mut written = 0u64;
 
@@ -356,7 +363,7 @@ impl LargeText {
                 piece: 0,
                 offset: 0,
             },
-            |chunk| match out.write_all(chunk) {
+            |chunk| match write(chunk) {
                 Ok(()) => {
                     written += chunk.len() as u64;
                     ControlFlow::Continue(())

@@ -57,7 +57,7 @@ fn long_tree_names_unfold_under_the_mouse() {
 
 #[test]
 fn the_scrollbar_strip_belongs_to_the_scrollbar_not_the_row_under_it() {
-    // 文件树的内容比树本身高，横向滚动条压在最后一行上。
+    // 文件树的内容比树本身高，竖直滚动条压在每行右端。
     let dir = sample_folder("scrollbar-strip");
     for i in 0..40 {
         std::fs::write(dir.join(format!("zz_{i:02}.txt")), "x").unwrap();
@@ -67,39 +67,33 @@ fn the_scrollbar_strip_belongs_to_the_scrollbar_not_the_row_under_it() {
     app.relayout();
     paint(&mut app);
     let tree = app.layout.tree;
-    let thumb = hscrollbar_thumb(tree, 0.0, app.panels.tree.content_w).unwrap();
-    let x = thumb.x + thumb.w / 2.0;
-    // 紧挨在滚动条那一条上面的行。
-    let last_row = app
-        .tree_row_at(tree.bottom() - SCROLLBAR_HIT - 1.0)
-        .unwrap();
+    let rows = app.editor.workspace.as_ref().unwrap().rows().len();
+    let content = app.tree_content_height(rows);
+    let thumb = scrollbar_thumb(tree, 0.0, content).unwrap();
+    let y = thumb.y + thumb.h / 2.0;
+    // 紧挨在滚动条那一条左侧的行。
+    let hovered_row = app.tree_row_at(y).unwrap();
 
-    // 从树底向上 `SCROLLBAR_HIT` 高的一条属于滚动条：其下的行不显示悬停高亮，长名称也不展开。
-    app.on_mouse_move(x, tree.bottom() - SCROLLBAR_HIT);
+    // 从树右缘向左 `SCROLLBAR_HIT` 宽的一条属于滚动条：其下的行不显示悬停高亮，长名称也不展开。
+    app.on_mouse_move(tree.right() - SCROLLBAR_HIT, y);
     paint(&mut app);
-    assert_eq!(
-        app.pointer.hover,
-        Hover::Scrollbar(Scrollbar::TreeHorizontal)
-    );
+    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::Tree));
     assert_eq!(app.panels.tree.overflow, None);
-    assert!(app.scrollbar_active(Scrollbar::TreeHorizontal));
-    app.on_mouse_move(x, tree.bottom() - SCROLLBAR_HIT - 1.0);
-    assert_eq!(app.pointer.hover, Hover::TreeRow(last_row));
-    assert!(!app.scrollbar_active(Scrollbar::TreeHorizontal));
+    assert!(app.scrollbar_active(Scrollbar::Tree));
+    app.on_mouse_move(tree.right() - SCROLLBAR_HIT - 1.0, y);
+    assert_eq!(app.pointer.hover, Hover::TreeRow(hovered_row));
+    assert!(!app.scrollbar_active(Scrollbar::Tree));
 
-    // 点击滑块右侧的轨道：滑块立即跳到点击处，无需移动鼠标。
-    let track_x = thumb.right() + 30.0;
-    app.on_mouse_move(track_x, thumb.y + 3.0);
+    // 点击滑块下方的轨道：滑块立即跳到点击处，无需移动鼠标。
+    let track_y = thumb.bottom() + 30.0;
+    app.on_mouse_move(thumb.x + 3.0, track_y);
     app.on_mouse_down(MouseButton::Left);
-    assert!(app.panels.tree.scroll_x > 0.0);
+    assert!(app.panels.tree.scroll > 0.0);
 
     // 拖动滑块时鼠标划过文件树的行，悬停仍保持在滚动条上；松开后才轮到下方的行，
     // 且没有打开其他文件。
-    app.on_mouse_move(track_x, tree.y + 10.0);
-    assert_eq!(
-        app.pointer.hover,
-        Hover::Scrollbar(Scrollbar::TreeHorizontal)
-    );
+    app.on_mouse_move(tree.x + 20.0, track_y);
+    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::Tree));
     app.on_mouse_up(MouseButton::Left);
     assert!(matches!(app.pointer.hover, Hover::TreeRow(_)));
     assert_eq!(app.editor.active().unwrap().name(), "a.txt");
@@ -166,10 +160,10 @@ fn new_entry_row_follows_the_selection_and_reports_errors() {
         app.layout.tree.y + (src as f32 + 1.0) * TREE_ROW
     );
 
-    // 名称输入框的起点与普通行的名称相同：缩进 + 箭头 + 图标 + 间隔，并随横向滚动偏移。
+    // 名称输入框的起点与普通行的名称相同，且横向滚动始终固定在 0。
     let name_x = |app: &App, depth: usize| {
         let tree = app.layout.tree;
-        tree.x + 48.0 + depth as f32 * TREE_INDENT - app.panels.tree.scroll_x
+        tree.x + 48.0 + depth as f32 * TREE_INDENT
     };
     paint(&mut app);
     assert_eq!(
@@ -178,11 +172,11 @@ fn new_entry_row_follows_the_selection_and_reports_errors() {
     );
     app.panels.tree.scroll_x = 12.0;
     paint(&mut app);
+    assert_eq!(app.panels.tree.scroll_x, 0.0);
     assert_eq!(
         app.panels.name_input.as_ref().unwrap().field.view.area.x,
         name_x(&app, 1)
     );
-    app.panels.tree.scroll_x = 0.0;
 
     // 收起的目录：先展开，输入行落在子行的第一行；展开走动画流程（离屏测试中直接到位）。
     app.close_name_input();
@@ -1018,5 +1012,59 @@ fn symbolic_links_carry_a_badge_on_the_icon() {
     );
     let end = (tree.right() - 40.0, tree.right() - 2.0);
     assert_eq!(row(plain, end.0, end.1), row(link, end.0, end.1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn hovering_tree_file_builds_preview_card_with_word_count_and_paints() {
+    let dir = sample_folder("tree-file-preview");
+    let md = dir.join("随笔.md");
+    let content = "---\ntags: [demo]\n---\n\n第一段正文。\n\n第二段内容。\n";
+    std::fs::write(&md, content).unwrap();
+    let expected_words = plinth_preview::markdown::words::count([content]);
+    let expected_metric = plinth_i18n::t!("workspace-status-words", count = expected_words);
+
+    let mut app = app_with(&dir.join("a.txt"), false);
+    paint(&mut app);
+
+    let md_row = row_of(&app, "随笔.md");
+    hover_tree_row(&mut app, md_row, 80.0);
+    let (_, tip) = crate::view::tests::file_preview_tooltip(&app).unwrap();
+    assert_eq!(tip.title, "随笔.md");
+    assert_eq!(
+        tip.paragraphs,
+        vec!["第一段正文。".to_owned(), "第二段内容。".to_owned()]
+    );
+    assert!(!tip.truncated);
+    assert!(!tip.modified.is_empty());
+    assert_eq!(tip.metric, expected_metric);
+    assert_eq!(crate::view::tests::tooltip(&app), None);
+
+    // 悬停超过延迟后绘制一帧，生成 FilePreview 提示卡片并写入缓存。
+    app.overlays.tooltip.since = Some(
+        web_time::Instant::now()
+            - crate::theme::TOOLTIP_DELAY
+            - crate::app::animation::TOOLTIP_FADE,
+    );
+    paint(&mut app);
+    assert!(matches!(
+        app.overlays.tooltip.last.borrow().as_ref().map(|(_, c, _)| c),
+        Some(crate::app::animation::TipContent::FilePreview(card)) if card.metric == expected_metric
+    ));
+
+    // 二进制文件回退为文件大小且无正文摘要。
+    let bin_row = row_of(&app, "data.bin");
+    hover_tree_row(&mut app, bin_row, 80.0);
+    let (_, bin_tip) = crate::view::tests::file_preview_tooltip(&app).unwrap();
+    let bin_len = std::fs::metadata(dir.join("data.bin")).unwrap().len();
+    assert!(bin_tip.paragraphs.is_empty());
+    assert_eq!(bin_tip.metric, plinth_editor::size_text(bin_len));
+
+    // 目录仍使用文本提示，不触发文件预览卡片。
+    let src_row = row_of(&app, "src");
+    hover_tree_row(&mut app, src_row, 80.0);
+    assert_eq!(crate::view::tests::file_preview_tooltip(&app), None);
+    assert!(crate::view::tests::tooltip(&app).is_some());
+
     std::fs::remove_dir_all(&dir).unwrap();
 }

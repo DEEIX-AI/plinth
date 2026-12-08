@@ -14,7 +14,10 @@ use crate::layout::{
     SearchButton, SidebarView, row_actions,
 };
 
+mod file_preview;
 mod overflow;
+
+pub(in crate::view) use file_preview::file_preview_tooltip;
 
 use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_width};
 pub(in crate::view) use overflow::{
@@ -1152,6 +1155,23 @@ fn draw_match_row(
 
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
+    if let Hover::TreeRow(row) = app.pointer.hover {
+        let entry = app.editor.workspace.as_ref()?.rows().get(row)?;
+        let info = entry.metadata()?;
+        if info.is_file() {
+            return None;
+        }
+        let mut details = entry.name.clone();
+        let modified = crate::app::workspace::flat_list::format_relative_time(
+            info.modified
+                .and_then(|stamp| u64::try_from(stamp.secs).ok()),
+        );
+        if !modified.is_empty() {
+            details.push('\n');
+            details.push_str(&modified);
+        }
+        return Some((app.tree_row_geometry(row).0, details));
+    }
     use crate::app::DiffTarget;
     use crate::keymap::Action;
     use crate::layout::with_key;
@@ -1249,14 +1269,9 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 with_key(t!("terminal-hide-panel"), Some(Action::ToggleTerminalPanel)),
             ))
         }
-        Hover::Status(item @ crate::app::StatusItem::Terminal) => {
+        Hover::Status(item @ crate::app::StatusItem::Stats) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = if app.terminal.open {
-                t!("terminal-hide-panel")
-            } else {
-                t!("terminal-show-panel")
-            };
-            Some((rect, with_key(label, Some(Action::ToggleTerminalPanel))))
+            Some((rect, app.document_stats_summary()?))
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1335,6 +1350,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             (
                 app.tabs.new_tab,
                 t!("workspace-notebook-new-tab").to_owned(),
+            )
+        }),
+        Hover::SettingsButton => (app.layout.settings_button.w > 0.0).then(|| {
+            (
+                app.layout.settings_button,
+                with_key(t!("cmd-settings"), Some(Action::Settings)),
             )
         }),
         Hover::ViewTab(view) => {

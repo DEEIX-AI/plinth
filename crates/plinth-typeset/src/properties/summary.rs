@@ -2,7 +2,7 @@
 
 use super::{draw_pastel_chip, draw_soft_pill, draw_toggle_switch};
 use crate::{Cx, FontKind, Inline, Item, Rect};
-use plinth_preview::markdown::properties::{Kind, YAML_NODE, YamlNode};
+use plinth_markdown::properties::{Kind, YAML_NODE, YamlNode};
 
 enum SummaryToken {
     PrimaryText(String),

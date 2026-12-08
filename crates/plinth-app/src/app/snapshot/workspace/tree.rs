@@ -6,49 +6,33 @@ use super::*;
 mod rows;
 
 #[test]
-fn tree_scrolls_sideways_and_drags() {
+fn tree_does_not_scroll_sideways() {
     let dir = sample_folder("hscroll");
     let mut app = app_with(&dir.join("a.txt"), true);
     app.panels.sidebar.width = 200.0;
     app.relayout();
     paint(&mut app);
 
-    // 横向滚动条：仅当内容比文件树宽时才出现。
+    // 侧栏宽度固定：内容宽度不超过文件树宽度，不出现横向滚动条。
     let tree = app.layout.tree;
     assert!(
-        app.panels.tree.content_w > tree.w,
+        app.panels.tree.content_w <= tree.w,
         "{} {}",
         app.panels.tree.content_w,
         tree.w
     );
-    let thumb = hscrollbar_thumb(tree, 0.0, app.panels.tree.content_w).unwrap();
-    assert_eq!(
-        (thumb.x, thumb.bottom()),
-        (tree.x + SCROLLBAR_END, tree.bottom() - SCROLLBAR_INSET)
-    );
-    assert!(app.tree_max_scroll_x() > 0.0);
+    assert_eq!(hscrollbar_thumb(tree, 0.0, app.panels.tree.content_w), None);
+    assert_eq!(app.tree_max_scroll_x(), 0.0);
 
-    // 按住滑块向右拖动，横向滚动位置随之变化。
-    app.on_mouse_move(thumb.x + 4.0, thumb.y + 3.0);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(thumb.x + 60.0, thumb.y + 3.0);
-    app.on_mouse_up(MouseButton::Left);
-    let dragged = app.panels.tree.scroll_x;
-    assert!(dragged > 0.0);
-
-    // 触控板的横向滚动同样有效，且不会超出滚动范围。
+    // 触控板横向滚动不会使文件树产生横向位移。
     for _ in 0..40 {
         app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
             -40.0, 0.0,
         )));
     }
-
-    assert!(app.panels.tree.scroll_x <= app.tree_max_scroll_x());
+    assert_eq!(app.panels.tree.scroll_x, 0.0);
     paint(&mut app);
-
-    // 横向滚动到底时，滑块停在离文件树右边缘 `SCROLLBAR_END` 处。
-    let last = hscrollbar_thumb(tree, app.tree_max_scroll_x(), app.panels.tree.content_w).unwrap();
-    assert_eq!(last.right(), tree.right() - SCROLLBAR_END);
+    assert_eq!(app.panels.tree.scroll_x, 0.0);
 
     // 行数少于文件树高度时没有竖直滑块，因此也无法拖动滑块。
     let rows = app.editor.workspace.as_ref().unwrap().rows().len();
@@ -560,6 +544,7 @@ fn resizing_the_sidebar_and_scrolling_sideways_do_not_animate_labels() {
     }
     app.panels.tree.scroll_x = 30.0;
     paint(&mut app);
+    assert_eq!(app.panels.tree.scroll_x, 0.0);
     assert!(!app.panels.tree.labels.moving());
 }
 

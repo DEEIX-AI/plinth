@@ -28,9 +28,13 @@ pub fn extract_headings(text: &str) -> Vec<HeadingItem> {
         {
             match fence {
                 None => {
-                    fence = Some((ch, count));
-                    i += 1;
-                    continue;
+                    // CommonMark §4.5: backtick code fence info strings cannot contain backticks,
+                    // so inline code spans like ```` ```foo``` ```` at line start do not open a fence.
+                    if ch != '`' || !trimmed_start[count..].contains('`') {
+                        fence = Some((ch, count));
+                        i += 1;
+                        continue;
+                    }
                 }
                 Some((open_ch, open_count)) if open_ch == ch && count >= open_count => {
                     // 闭合围栏之后只能跟空白。

@@ -318,7 +318,7 @@ impl Document {
                 cursors.push(Selection::point(selection.to()));
             }
         }
-        if cursors == all {
+        if cursors.is_empty() || cursors == all {
             return false;
         }
         self.record_cursors();

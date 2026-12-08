@@ -90,6 +90,7 @@ impl App {
             .filter(|d| !d.selection.is_empty())
             .map(|d| (d.id, d.selection));
         self.preview.markdown.toolbar = picked.filter(|_| self.toolbar_supported());
+        self.preview.markdown.toolbar_left = None;
         self.request_redraw();
     }
 
@@ -152,8 +153,10 @@ impl App {
     pub(in crate::app) fn run_selection_tool(&mut self, tool: Tool) {
         match tool.mark() {
             Some(mark) => {
+                let left = self.hits.selection_card.map(|card| card.x);
                 self.live_format(mark);
                 self.offer_selection_toolbar();
+                self.preview.markdown.toolbar_left = left;
             }
             None => {
                 self.markdown_link(false);

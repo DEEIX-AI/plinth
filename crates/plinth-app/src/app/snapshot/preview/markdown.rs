@@ -866,7 +866,7 @@ fn epidemic_modeling_renders_consistently_across_themes_and_cache_cycles() {
         let mut y = 0.0_f32;
         while y < max_scroll {
             app.scroll_markdown_to(y);
-            paint(&mut app);
+            paint_once(&mut app);
             y += step;
         }
         for (idx, &cp) in checkpoints.iter().enumerate() {

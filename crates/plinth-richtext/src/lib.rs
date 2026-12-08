@@ -5,6 +5,8 @@
 //! - [`decorations`]：非侵入式装饰层（[`DecorationSet`]、区间标记、行内虚文字与块级虚拟区块）；
 //! - [`layout`]：排版与几何层（[`Laid`] 整篇块级缓存排版与视图坐标 ↔ 原文位置双向定位）；
 //! - [`session`]：编辑会话状态与可见光标导航（[`LiveState`]、隐藏标记跳过、折行归属与竖直导航）；
+//! - [`selection`]：无窗口指针选区单位、拖拽扩展与空行归属判定（[`LiveDrag`]、[`SelectionUnit`]）；
+//! - [`table`]：可编辑表格悬停控件、列宽调整、手柄拖拽与单元格范围夹紧（[`TableHit`]、[`TableSelection`]）；
 //! - [`commands`]：无副作用的结构化编辑命令、按键路由与写作命令规划器；
 //! - [`input_rules`]：可单步撤销的两段式输入规则引擎（[`InputRulePlan`]）；
 //! - [`clipboard`]：隐藏标记选区扩展、富文本复制载荷与智能粘贴改写规划器。
@@ -17,7 +19,9 @@ pub mod input_rules;
 pub mod layout;
 pub mod mapping;
 pub mod overlay;
+pub mod selection;
 pub mod session;
+pub mod table;
 
 pub use clipboard::{CopyPayload, PasteSpot};
 pub use commands::{
@@ -40,7 +44,12 @@ pub use mapping::{
     LiveLeaf, SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before,
     line_end, line_text, paragraph_lines,
 };
+pub use selection::{
+    LiveDrag, SelectionTarget, SelectionUnit, caret_on_blank_line, selection_from_click,
+    selection_target, selection_unit_for_click, virtual_tail_caret_point,
+};
 pub use session::{
     DocumentSession, LiveState, ScrollFollow, SessionEffect, SessionInput, follow_caret_scroll,
     row_affinity, vertical_move_target, visible_position,
 };
+pub use table::{TableBar, TableColResize, TableHandleDrag, TableHit, TableHover, TableSelection};

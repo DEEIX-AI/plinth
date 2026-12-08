@@ -1,7 +1,7 @@
 //! 围栏代码块与公式块内的回车自动缩进与 `Tab` / `⇧Tab` 多行缩进命令。
 
 use plinth_core::Selection;
-use plinth_preview::markdown::enter;
+use plinth_markdown::enter;
 use ropey::Rope;
 
 use super::{EditPlan, chars_in, plan_replace_lines, selected_lines};

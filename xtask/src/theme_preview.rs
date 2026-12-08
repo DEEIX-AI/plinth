@@ -126,7 +126,7 @@ fn render(
             accent: p.accent,
             colors: Colors::from_theme(variant),
             dark: p.dark,
-            images: &HashMap::new(),
+            images: &(),
             image_path: &|_| None,
             missing_image: Some("Image"),
             wanted: Vec::new(),
@@ -139,7 +139,9 @@ fn render(
             preedit: false,
             line_numbers: false,
             tall: 880.0,
+            horizontal_scroll: false,
             repeat: 0,
+            table_widths: None,
             toggles: HashMap::new(),
         };
         let mut prior: Option<f32> = None;

@@ -30,6 +30,32 @@ struct CachedTypes {
     json: Option<Arc<Json>>,
 }
 
+pub(crate) fn kind_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => t!("properties-text"),
+        Kind::Number => t!("properties-number"),
+        Kind::Checkbox => t!("properties-checkbox"),
+        Kind::Date => t!("properties-date"),
+        Kind::Url => t!("properties-url"),
+        Kind::Link => t!("properties-link"),
+        Kind::List => t!("properties-list"),
+        Kind::Select => t!("properties-select"),
+        Kind::MultiSelect => t!("properties-multi-select"),
+    }
+}
+
+pub(crate) fn value_kind_label(kind: properties::path::ValueKind) -> &'static str {
+    use properties::path::ValueKind;
+    match kind {
+        ValueKind::String => t!("properties-text"),
+        ValueKind::Number => t!("properties-number"),
+        ValueKind::Boolean => t!("properties-boolean"),
+        ValueKind::Null => t!("properties-null"),
+        ValueKind::Array => t!("properties-array"),
+        ValueKind::Object => t!("properties-object"),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PropertyEdit {
     pub(crate) doc: DocumentId,
@@ -70,7 +96,7 @@ impl PropertyEdit {
         }
         values.push(QuestionValue {
             label: t!("properties-type"),
-            text: self.kind.label().to_owned(),
+            text: kind_label(self.kind).to_owned(),
         });
         inputs.push(QuestionInput {
             label: t!("properties-value"),
@@ -274,10 +300,32 @@ impl App {
         let source = id
             .filter(|id| md.property_source.contains(id))
             .and_then(|_| self.property_source_text());
-        properties::panel(
+        let format_date = |year: i32, month: u32, day: u32| {
+            t!(
+                "properties-date-display",
+                year = format!("{year:04}"),
+                month = format!("{month:02}"),
+                day = format!("{day:02}")
+            )
+        };
+        let labels = properties::PanelLabels {
+            title: t!("properties-title"),
+            source_done: t!("properties-source-done"),
+            source_cancel: t!("properties-source-cancel"),
+            view_source: t!("properties-view-source"),
+            empty_value: t!("properties-empty-value"),
+            add: t!("properties-add"),
+            add_item: t!("properties-add-item"),
+            tab_fields: t!("properties-tab-fields"),
+            tab_yaml: t!("properties-tab-yaml"),
+            unsupported_value: t!("properties-unsupported-value"),
+            format_date: Some(&format_date),
+        };
+        properties::panel_with_labels(
             &fields,
             source,
             id.is_none_or(|id| !md.property_collapsed.contains(&id)),
+            &labels,
         )
     }
 

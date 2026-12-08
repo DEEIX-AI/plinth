@@ -1,6 +1,6 @@
 //! 流程图分层布局的测试：子图框不与其他节点重叠、嵌套子图互相包含。
 
-use plinth_preview::markdown::mermaid::{self, Diagram};
+use plinth_markdown::mermaid::{self, Diagram};
 
 use super::*;
 

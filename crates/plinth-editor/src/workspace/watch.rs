@@ -122,6 +122,10 @@ impl Watcher {
                         // 打开、读取文件不算变化。
                         Ok(event) if matches!(event.kind, EventKind::Access(_)) => return,
                         Ok(event) => pending.add_paths(&base, event.paths),
+                        Err(err) if matches!(err.kind, notify::ErrorKind::MaxFilesWatch) => {
+                            pending.limit = true;
+                            pending.rescan = true;
+                        }
                         Err(_) => pending.rescan = true,
                     }
                     if pending.wake_due() {

@@ -287,3 +287,23 @@ fn titles_decode_the_text_string_encodings() {
     assert_eq!(text(b"\x80 Bullet\n"), "\u{2022} Bullet");
     assert_eq!(text(b"Line\rbreak"), "Line break");
 }
+
+#[test]
+fn malformed_streams_and_cyclic_lengths_do_not_overflow_or_oom() {
+    // 自引用 `/Length 1 0 R` 不应递归栈溢出。
+    let cyclic = b"%PDF-1.7\n1 0 obj << /Length 1 0 R >>\nstream\nabc\nendstream\nendobj\n";
+    assert!(outline(cyclic).is_empty());
+
+    // 超大 `/W` 与超大 `/Columns` 预测参数不应溢出或触发 OOM。
+    let huge_xref = b"%PDF-1.7\n\
+        1 0 obj << /Type /XRef /Size 2 /W [9223372036854775807 9223372036854775807 3] /Length 4 >>\n\
+        stream\n\x01\x00\x00\x00\nendstream\nendobj\n\
+        startxref\n9\n%%EOF\n";
+    assert!(outline(huge_xref).is_empty());
+
+    let huge_predictor = b"%PDF-1.7\n\
+        1 0 obj << /Type /XRef /Size 2 /W [1 1 1] /DecodeParms << /Predictor 12 /Columns 2000000000 >> /Length 4 >>\n\
+        stream\n\x00\x01\x02\x03\nendstream\nendobj\n\
+        startxref\n9\n%%EOF\n";
+    assert!(outline(huge_predictor).is_empty());
+}

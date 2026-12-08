@@ -1,0 +1,19 @@
+[package]
+name = "plinth-markdown"
+description = "Plinth 纯 Markdown 解析内核：CommonMark/GFM 解析、SourceMap 源码映射、局部增量重解析、中间态隔离、光标显隐、块级操作、YAML 属性头、公式与 Mermaid 解析。不依赖图片解码、PDF 与 GUI。"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+memchr.workspace = true
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+pulldown-cmark = { workspace = true, features = ["html"] }
+serde_yaml = "0.9"
+
+[lints]
+workspace = true

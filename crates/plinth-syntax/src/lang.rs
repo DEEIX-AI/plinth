@@ -533,6 +533,12 @@ const BRACKETS: &[char] = &['{', '(', '['];
 
 /// 纯文本的规则：没有任何高亮规则，识别不出语言时使用。
 static PLAIN: Language = BASE;
+static MERMAID: Language = Language {
+    id: "mermaid",
+    name: "Mermaid",
+    extensions: &["mmd", "mermaid"],
+    ..BASE
+};
 
 /// 全部支持高亮的语言（不含纯文本）；顺序决定识别时的先后。
 static ALL: &[&Language] = &[
@@ -588,6 +594,7 @@ static ALL: &[&Language] = &[
     &HTML,
     &XML,
     &SVG,
+    &MERMAID,
     &VUE,
     &SVELTE,
     &WXML,
@@ -670,18 +677,11 @@ pub(crate) fn language_at(index: u8) -> Option<&'static Language> {
     ALL.get(usize::from(index)).copied()
 }
 
-/// 按文件名识别语言，依次匹配完整文件名、文件名开头和扩展名（不区分大小写）。
+/// 依次按完整文件名、扩展名（不区分大小写）和文件名开头识别语言。
 ///
 /// 都认不出时返回纯文本的规则。
 pub fn detect(file_name: &str) -> &'static Language {
     if let Some(language) = ALL.iter().find(|l| l.file_names.contains(&file_name)) {
-        return language;
-    }
-
-    if let Some(language) = ALL
-        .iter()
-        .find(|l| l.name_prefixes.iter().any(|p| file_name.starts_with(p)))
-    {
         return language;
     }
 
@@ -707,7 +707,15 @@ pub fn detect(file_name: &str) -> &'static Language {
         }
     }
 
-    &PLAIN
+    ALL.iter()
+        .find(|language| {
+            language
+                .name_prefixes
+                .iter()
+                .any(|prefix| file_name.starts_with(prefix))
+        })
+        .copied()
+        .unwrap_or(&PLAIN)
 }
 
 /// 按文件名识别语言，认不出时再按首行 `first_line` 的 `#!` 行识别解释器（见

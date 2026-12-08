@@ -1,6 +1,6 @@
 //! 直角走线的测试：连线只有横线和竖线，上下对着的节点之间是一条直线。
 
-use plinth_preview::markdown::mermaid::{self, Diagram};
+use plinth_markdown::mermaid::{self, Diagram};
 
 use super::super::rank::layout;
 use super::*;

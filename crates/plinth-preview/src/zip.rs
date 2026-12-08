@@ -16,10 +16,10 @@ const LOCAL_SIGNATURE: u32 = 0x0403_4b50;
 /// 固定为 22 字节：签名 4 字节、两段计数各 2 字节、中央目录大小 4 字节、偏移 4 字节、
 /// 注释长度 2 字节。
 const END_LEN: usize = 22;
-/// 解压后一个文件的大小上限（字节，1 GiB，经验值）。
+/// 解压后一个文件的大小上限（字节，128 MiB，经验值）。
 ///
 /// 防止压缩比极高的包在解压时耗尽内存：解压输出的上限取本值与该文件解压后大小中较小的一个。
-const MAX_ENTRY: usize = 1024 * 1024 * 1024;
+const MAX_ENTRY: usize = 128 * 1024 * 1024;
 
 /// 压缩包中的一个文件。
 #[derive(Debug)]
@@ -115,16 +115,31 @@ impl<'a> Archive<'a> {
             .entries
             .iter()
             .find(|e| e.name.eq_ignore_ascii_case(name))?;
-        Some(self.extract(entry))
+        Some(self.extract(entry, MAX_ENTRY))
     }
 
-    /// 列出包中所有条目路径（按中央目录顺序）。
-    pub(crate) fn entry_names(&self) -> Vec<&str> {
-        self.entries.iter().map(|e| e.name.as_str()).collect()
+    /// 包中条目总数。
+    pub(crate) fn entry_count(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// 返回第 `index` 个条目的路径。
+    pub(crate) fn entry_name(&self, index: usize) -> Option<&str> {
+        self.entries.get(index).map(|e| e.name.as_str())
+    }
+
+    /// 按中央目录序号 `index` 解压条目，并限制解压上限不超过 `max_bytes`。
+    pub(crate) fn read_at_limit(
+        &self,
+        index: usize,
+        max_bytes: usize,
+    ) -> Option<Result<Vec<u8>, Error>> {
+        let entry = self.entries.get(index)?;
+        Some(self.extract(entry, max_bytes.min(MAX_ENTRY)))
     }
 
     /// 解压 `entry` 的数据；`entry` 必须来自本包的中央目录。
-    fn extract(&self, entry: &Entry) -> Result<Vec<u8>, Error> {
+    fn extract(&self, entry: &Entry, max_bytes: usize) -> Result<Vec<u8>, Error> {
         let bytes = self.bytes;
         let at = entry.offset;
         if u32_at(bytes, at) != Some(LOCAL_SIGNATURE) {
@@ -132,14 +147,22 @@ impl<'a> Archive<'a> {
         }
         let name_len = usize::from(u16_at(bytes, at + 26).ok_or(Error::Invalid)?);
         let extra_len = usize::from(u16_at(bytes, at + 28).ok_or(Error::Invalid)?);
-        let start = at + 30 + name_len + extra_len;
-        let data = bytes
-            .get(start..start + entry.compressed)
+        let start = at
+            .checked_add(30)
+            .and_then(|v| v.checked_add(name_len))
+            .and_then(|v| v.checked_add(extra_len))
             .ok_or(Error::Invalid)?;
+        let end = start.checked_add(entry.compressed).ok_or(Error::Invalid)?;
+        let data = bytes.get(start..end).ok_or(Error::Invalid)?;
         match entry.method {
-            0 => Ok(data.to_vec()),
+            0 => {
+                if data.len() > max_bytes {
+                    return Err(Error::Invalid);
+                }
+                Ok(data.to_vec())
+            }
             8 => {
-                let limit = entry.size.min(MAX_ENTRY);
+                let limit = entry.size.min(max_bytes);
                 decompress_to_vec_with_limit(data, limit).map_err(|_| Error::Invalid)
             }
             _ => Err(Error::Unsupported),

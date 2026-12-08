@@ -117,6 +117,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
         },
         MarkdownPreview,
         JsonPreview,
+        MermaidPreview,
         Diff,
         Loading,
         Unsupported(Unsupported),
@@ -133,6 +134,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
         },
         TabSurface::MarkdownPreview => DrawPlan::MarkdownPreview,
         TabSurface::JsonPreview => DrawPlan::JsonPreview,
+        TabSurface::MermaidPreview => DrawPlan::MermaidPreview,
         TabSurface::Diff => DrawPlan::Diff,
         TabSurface::Loading => DrawPlan::Loading,
         TabSurface::Unsupported(reason) => DrawPlan::Unsupported(reason.clone()),
@@ -263,6 +265,14 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                 app.preview.picture_cache = None;
             }
             match other {
+                DrawPlan::MermaidPreview => {
+                    crate::view::preview::markdown::draw_standalone_mermaid(
+                        app,
+                        frame,
+                        app.layout.editor,
+                    );
+                    return PaneView::Drawn;
+                }
                 DrawPlan::JsonPreview => {
                     super::preview::json::draw(app, frame, app.layout.editor);
                     return PaneView::Drawn;
@@ -310,6 +320,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
         }
     }
 
+    app.restore_text_scroll();
     draw_text_area(app, frame, index);
     PaneView::Drawn
 }

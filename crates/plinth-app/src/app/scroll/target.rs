@@ -188,14 +188,7 @@ impl App {
                 view.scroll = (view.scroll - dy).max(0.0);
             }
             ScrollTarget::Tabs => self.scroll_pane_by(target, along),
-            ScrollTarget::Tree => {
-                self.scroll_pane_by(target, sy);
-                // 斜向滚动只取主方向，竖直滚动时不同时产生左右位移。
-                if !self.sidebar_flat_list() && sx != 0.0 && (sy == 0.0 || sx.abs() > sy.abs()) {
-                    let max_x = self.tree_max_scroll_x();
-                    self.panels.tree.scroll_x = (self.panels.tree.scroll_x - sx).clamp(0.0, max_x);
-                }
-            }
+            ScrollTarget::Tree => self.scroll_pane_by(target, sy),
             ScrollTarget::TerminalStrip => {
                 let delta = if self.terminal_tab_list().is_some() {
                     dy

@@ -107,6 +107,11 @@ impl App {
         self.glide_pane(target, before);
     }
 
+    /// 区域 `target` 是否正处于跳转过渡中。
+    pub(crate) fn is_pane_gliding(&self, target: ScrollTarget) -> bool {
+        self.scroll.pane_glides.iter().any(|g| g.target == target)
+    }
+
     /// 返回区域 `target` 一行的高度（逻辑像素），用于换算过渡的最小距离。
     fn pane_row(&self, target: ScrollTarget) -> f32 {
         match target {

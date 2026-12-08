@@ -1331,3 +1331,68 @@ fn a_maximized_terminal_on_the_right_leaves_the_sidebar_toggle_usable() {
     assert!(picker.x > terminal.x && picker.right() < terminal.right());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn right_docked_terminal_falls_back_to_bottom_when_narrow_and_returns_when_wider() {
+    use crate::theme::ISLAND_GAP;
+    use plinth_render::Renderer;
+    use winit::window::CursorIcon;
+
+    let dir = sample_folder("term-right-narrow");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    let bg = app.palette.frame_bg;
+    app.frame.renderer = Some(Renderer::offscreen(813.0, 1045.0, SCALE, bg, None, None).unwrap());
+    app.panels.sidebar.visible = true;
+    app.panels.sidebar.width = 230.0;
+    app.panels.sidebar.motion = None;
+    app.config.terminal_enabled = Some(true);
+    app.config.terminal_right = Some(true);
+    app.relayout();
+
+    // 窗口较窄时（编辑区宽度不足 646px），右侧停靠偏好自动回退到底部显示。
+    app.click_terminal_button();
+    app.terminal.motion = None;
+    app.relayout();
+    paint(&mut app);
+    assert!(app.terminal.open);
+    assert!(!app.terminal_drawn_right());
+    assert!(app.layout.terminal.w > 0.0 && app.layout.terminal.h > 0.0);
+    assert!(app.layout.terminal.y > app.layout.editor.y);
+
+    // 回退到底部时，分隔条光标和拖动方向都按底部面板生效。
+    let div = app.layout.terminal_divider;
+    let (dx, dy) = (div.x + div.w / 2.0, div.y + div.h / 2.0);
+    app.on_mouse_move(dx, dy);
+    assert_eq!(app.pointer.cursor_icon, CursorIcon::RowResize);
+    let h_before = app.layout.terminal.h;
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(dx, dy - 40.0);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(app.layout.terminal.h > h_before);
+
+    // 较窄时切到右侧停靠，保留偏好但不播动画，并给出提示条。
+    app.config.terminal_right = Some(false);
+    app.relayout();
+    app.toggle_terminal_position();
+    assert_eq!(app.config.terminal_right, Some(true));
+    assert!(!app.terminal_drawn_right());
+    assert!(app.layout.terminal.h > 0.0);
+    assert!(app.terminal.motion.is_none());
+    assert_eq!(
+        app.status.message.as_deref().or(app.notice.text.as_deref()),
+        Some(plinth_i18n::t!("terminal-dock-right-narrow"))
+    );
+
+    // 收起侧栏让出足够宽度后，自动回到右侧停靠。
+    app.panels.sidebar.visible = false;
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    assert!(app.terminal_drawn_right());
+    assert_eq!(
+        app.layout.terminal.x,
+        app.layout.editor.right() + ISLAND_GAP
+    );
+    assert!(app.layout.terminal.w >= terminal::MIN_WIDTH);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

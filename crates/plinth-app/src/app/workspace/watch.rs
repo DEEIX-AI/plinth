@@ -328,6 +328,7 @@ impl App {
         let mut taken = Vec::new();
         let mut attr_reload_ids = Vec::new();
         let active = self.editor.active().map(|d| d.id);
+        let revision = self.editor.active().map(|doc| (doc.id, doc.revision));
         let auto_merge_conflict = self.config.sync_conflict_policy.unwrap_or_default()
             == plinth_config::SyncConflictPolicy::AutoMerge;
 
@@ -417,6 +418,20 @@ impl App {
         }
         for id in attr_reload_ids {
             self.load_document_attribution(id);
+        }
+        if self.editor.active().map(|doc| (doc.id, doc.revision)) != revision {
+            use crate::app::Drag;
+            if matches!(
+                self.pointer.drag,
+                Drag::Select { .. }
+                    | Drag::SelectLine { .. }
+                    | Drag::Columns { .. }
+                    | Drag::AddSelect { .. }
+                    | Drag::MarkdownText
+                    | Drag::MarkdownLink { .. }
+            ) {
+                self.pointer.drag = Drag::None;
+            }
         }
         self.report_disk(report);
         if !recheck.is_empty() {

@@ -252,9 +252,12 @@ pub(super) fn classify(code: &str) -> NumberFormat {
             seconds: has('s'),
         }
     } else if has('%') {
-        let decimals = plain.split_once('.').map_or(0, |(_, rest)| {
-            rest.chars().take_while(|&c| c == '0').count()
-        });
+        let decimals = plain
+            .split_once('.')
+            .map_or(0, |(_, rest)| {
+                rest.chars().take_while(|&c| c == '0').count()
+            })
+            .min(20);
         NumberFormat::Percent(decimals)
     } else {
         NumberFormat::General
@@ -314,7 +317,7 @@ fn worksheet(xml: &str, name: String, context: &Context) -> Option<Sheet> {
                     .and_then(|r| r.parse::<usize>().ok())
                     .and_then(|r| r.checked_sub(1))
                     .unwrap_or(next_row);
-                next_row = index + 1;
+                next_row = index.saturating_add(1);
                 cells[..used].iter_mut().for_each(String::clear);
                 (used, next_column) = (0, 0);
                 row = (index < MAX_ROWS).then_some(index);
@@ -332,7 +335,7 @@ fn worksheet(xml: &str, name: String, context: &Context) -> Option<Sheet> {
                 let column = attribute(attributes, "r")
                     .and_then(|r| column_of(&r))
                     .unwrap_or(next_column);
-                next_column = column + 1;
+                next_column = column.saturating_add(1);
                 if column >= MAX_COLUMNS {
                     truncated = true;
                     continue;

@@ -5,6 +5,7 @@ use plinth_editor::PreviewMode;
 
 use super::*;
 
+mod backport;
 mod caret;
 mod epub;
 mod images;
@@ -1148,6 +1149,7 @@ fn each_kind_of_file_keeps_its_own_preview_mode() {
             PreviewMode::Preview,
             PreviewMode::Split,
             PreviewMode::Source,
+            PreviewMode::Preview,
         ]
     );
     let _ = std::fs::remove_dir_all(&dir);

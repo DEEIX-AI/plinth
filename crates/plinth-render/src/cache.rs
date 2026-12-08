@@ -139,6 +139,7 @@ impl<K: Hash + Eq + Copy, V> Generations<K, V> {
     ///
     /// `cost` 返回一项占用的字节数，用于估算新一代的占用。新一代超过上限时在本次调用开头换代，
     /// 本次返回的项一定留在缓存里。
+    #[inline]
     pub(crate) fn get_or_insert_with(
         &mut self,
         key: K,
@@ -151,11 +152,17 @@ impl<K: Hash + Eq + Copy, V> Generations<K, V> {
         match self.new.entry(key) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => {
-                let value = self.old.remove(&key).unwrap_or_else(make);
+                let value = Self::miss(&mut self.old, key, make);
                 self.bytes += cost(&value);
                 entry.insert(value)
             }
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn miss(old: &mut FastMap<K, V>, key: K, make: impl FnOnce() -> V) -> V {
+        old.remove(&key).unwrap_or_else(make)
     }
 }
 

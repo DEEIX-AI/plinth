@@ -57,6 +57,16 @@ fn menu_icon_size(command: MenuCommand) -> (f32, f32) {
 }
 
 impl App {
+    fn add_link_copy_entries(&self, menu: &mut Vec<MenuEntry>) {
+        if let Some((_, text)) = &self.preview.markdown.menu_link {
+            menu.extend([
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::CopyLinkText, !text.is_empty()),
+                MenuEntry::Item(MenuCommand::CopyLinkAddress, true),
+            ]);
+        }
+    }
+
     /// 处理右键点击（macOS 上也包括 `⌃` 单击）：点在标签上弹出标签菜单，点在文件树里弹出
     /// 文件树菜单，点在编辑区里弹出编辑区菜单。
     ///
@@ -169,6 +179,14 @@ impl App {
             return;
         } else if self.markdown_context_target(x, y) {
             MenuTarget::Markdown
+        } else if !cfg!(target_arch = "wasm32")
+            && self
+                .shown_picture()
+                .is_some_and(|(_, area)| area.contains(x, y))
+            && !self.over_corner_card(x, y)
+            && let Some(path) = self.editor.active().and_then(|doc| doc.path.clone())
+        {
+            MenuTarget::Picture(path)
         } else if let Some(id) = self.editor_context_target(x, y) {
             MenuTarget::Editor(id)
         } else {
@@ -423,6 +441,7 @@ impl App {
                 menu
             }
             MenuTarget::Tree(path) => self.tree_menu_entries(path.as_deref()),
+            MenuTarget::Picture(_) => vec![MenuEntry::Item(MenuCommand::CopyImagePixels, true)],
             MenuTarget::Editor(id) => {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
@@ -505,6 +524,7 @@ impl App {
                     menu.push(MenuEntry::Item(MenuCommand::PropertyImportYaml, editable));
                 }
                 // 右键点击图片时提供「在新标签中打开图片」和「图片大小」，两项同在一组。
+                self.add_link_copy_entries(&mut menu);
                 let (picture, image) = (
                     self.preview.markdown.menu_picture.is_some(),
                     self.preview.markdown.menu_image.is_some(),
@@ -514,6 +534,9 @@ impl App {
                 }
                 if picture {
                     menu.push(MenuEntry::Item(MenuCommand::OpenImage, true));
+                    if !cfg!(target_arch = "wasm32") {
+                        menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
+                    }
                 }
                 if image {
                     use crate::app::preview::markdown::resize::PRESETS;
@@ -542,11 +565,15 @@ impl App {
                     MenuEntry::Item(MenuCommand::Copy, self.markdown_selected_text().is_some()),
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ];
+                self.add_link_copy_entries(&mut menu);
                 if self.preview.markdown.menu_picture.is_some() {
                     menu.extend([
                         MenuEntry::Separator,
                         MenuEntry::Item(MenuCommand::OpenImage, true),
                     ]);
+                    if !cfg!(target_arch = "wasm32") {
+                        menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
+                    }
                 }
                 menu.extend([
                     MenuEntry::Separator,
@@ -555,7 +582,9 @@ impl App {
                 ]);
                 menu
             }
-            MenuTarget::TableHandle { kind, .. } => table_handle_menu(*kind),
+            MenuTarget::TableHandle { block, kind, .. } => {
+                table_handle_menu(*kind, self.table_has_custom_widths(*block))
+            }
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
                 MenuEntry::Item(MenuCommand::SplitTerminal, self.terminal_splittable(*id)),
@@ -964,6 +993,7 @@ impl App {
             return vec![
                 Item(NotebookNameOrder(false), true),
                 Item(NotebookNameOrder(true), true),
+                Item(TreeModifiedOrder, true),
                 Separator,
                 Item(NotebookShowHidden, true),
                 Separator,
@@ -1036,12 +1066,13 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
     ]
 }
 
-fn table_handle_menu(kind: TableMenuKind) -> Vec<MenuEntry> {
+fn table_handle_menu(kind: TableMenuKind, has_custom_widths: bool) -> Vec<MenuEntry> {
     let item = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled);
     match kind {
         TableMenuKind::Table => vec![
             item("copy-table", true),
             item("select-table", true),
+            item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
             item("delete", true),
         ],
@@ -1066,6 +1097,7 @@ fn table_handle_menu(kind: TableMenuKind) -> Vec<MenuEntry> {
                     item("right", true),
                 ],
             ),
+            item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
             item("delete-column", cols > 1),
         ],

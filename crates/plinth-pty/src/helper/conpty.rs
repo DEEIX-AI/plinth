@@ -12,6 +12,7 @@
 #[path = "conpty/api.rs"]
 mod api;
 
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -32,7 +33,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, UpdateProcThreadAttribute, WaitForSingleObject,
+    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 
 use plinth_pty::protocol::Size;
@@ -68,13 +69,40 @@ pub struct Command<'a> {
     pub size: Size,
 }
 
-/// 后台线程读进来、等事件循环取走的字节。
+/// 后台读线程输出缓冲的背压上限（2 MiB），防止高速输出在 Windows 上无限囤积内存。
+const MAX_PENDING_BYTES: usize = 2 << 20;
+/// 后台读缓冲排空后保留的最大容量（256 KiB）。
+const IDLE_PENDING_CAP: usize = 256 << 10;
+/// 后台写线程输入队列容量上限（256 KiB），避免单标签页阻塞写管道拖死整个辅助进程。
+const MAX_INPUT_QUEUE: usize = 256 << 10;
+
+/// 后台线程读进来、等事件循环取走的字节（环形队列，头部出队 O(1)）。
 #[derive(Default)]
 struct Pending {
     /// 读线程读到的、还没取走的字节。
-    bytes: Vec<u8>,
+    bytes: VecDeque<u8>,
     /// 读到了结尾（管道的另一端都关了）或出错。
     closed: bool,
+}
+
+/// 带背压条件变量的读缓冲通道。
+#[derive(Default)]
+struct PendingChannel {
+    state: Mutex<Pending>,
+    space: Condvar,
+}
+
+/// 异步输入队列：事件循环非阻塞入队，后台写线程向 ConPTY 管道写入。
+#[derive(Default)]
+struct InputState {
+    bytes: VecDeque<u8>,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct InputQueue {
+    state: Mutex<InputState>,
+    ready: Condvar,
 }
 
 /// 一个伪终端和在其中运行的进程。
@@ -83,10 +111,10 @@ pub struct Pty {
     api: &'static api::Api,
     /// 伪终端；关掉以后为 `None`。
     console: Mutex<Option<HPCON>>,
-    /// 写给伪终端的输入（管道的写入端）。
-    input: File,
-    /// 读线程放进来的输出。
-    output: Arc<Mutex<Pending>>,
+    /// 写给伪终端的异步输入队列（由后台线程排空到管道）。
+    input: Arc<InputQueue>,
+    /// 读线程放进来的输出（带背压上限）。
+    output: Arc<PendingChannel>,
     /// shell 的进程。
     process: OwnedHandle,
     /// shell 和它启动的所有进程所在的作业。
@@ -113,11 +141,12 @@ impl Pty {
         };
         drop((input_read, output_write));
         let (api, console) = created?;
+        let input_queue = Arc::new(InputQueue::default());
         let pty = start(command, console).map(|(process, job)| Pty {
             api,
             console: Mutex::new(Some(console)),
-            input: File::from(input),
-            output: Arc::new(Mutex::new(Pending::default())),
+            input: input_queue.clone(),
+            output: Arc::new(PendingChannel::default()),
             process,
             job,
         });
@@ -130,6 +159,7 @@ impl Pty {
                 return Err(error);
             }
         };
+        write_in_background(File::from(input), input_queue);
         read_in_background(File::from(output), pty.output.clone());
         watch_exit(&pty.process);
         Ok(pty)
@@ -144,13 +174,42 @@ impl Pty {
         take(&self.output, buf)
     }
 
-    /// 写给伪终端；伪终端一直不读时会阻塞。
+    /// 返回输出缓冲中是否仍有尚未取走的字节或已经到达 EOF。
+    pub fn has_pending_output(&self) -> bool {
+        let pending = self
+            .output
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        !pending.bytes.is_empty() || pending.closed
+    }
+
+    /// 非阻塞入队写给伪终端；队列满时返回 `WouldBlock`，不会阻塞事件循环。
     ///
     /// # Errors
     ///
-    /// 伪终端已经关了时返回对应的 `std::io::Error`。
+    /// 队列满时返回 `io::ErrorKind::WouldBlock`，管道关闭时返回 `io::ErrorKind::BrokenPipe`。
     pub fn write(&self, buf: &[u8]) -> io::Result<usize> {
-        (&self.input).write(buf)
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let mut state = self
+            .input
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let room = MAX_INPUT_QUEUE.saturating_sub(state.bytes.len());
+        if room == 0 {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        let n = buf.len().min(room);
+        state.bytes.extend(&buf[..n]);
+        drop(state);
+        self.input.ready.notify_one();
+        Ok(n)
     }
 
     /// 改伪终端的尺寸。
@@ -202,7 +261,10 @@ impl Pty {
         if unsafe { WaitForSingleObject(handle, 0) } != WAIT_OBJECT_0 {
             return None;
         }
-        let closed = (self.output.lock())
+        let closed = self
+            .output
+            .state
+            .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .closed;
         if !closed {
@@ -231,6 +293,27 @@ impl Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
+        {
+            let mut state = self
+                .input
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            state.closed = true;
+            state.bytes.clear();
+        }
+        self.input.ready.notify_all();
+        // 唤醒可能正在背压等待的读线程，使其尽快退出。
+        {
+            let mut out = self
+                .output
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            out.closed = true;
+            out.bytes.clear();
+        }
+        self.output.space.notify_all();
         // 作业的句柄随后关闭，系统结束作业中剩下的进程。
         self.hang_up();
     }
@@ -304,8 +387,8 @@ pub fn wait(timeout: Option<Duration>) {
 }
 
 /// 主程序发来的、还没取走的字节。
-fn stdin() -> &'static Arc<Mutex<Pending>> {
-    static STDIN: OnceLock<Arc<Mutex<Pending>>> = OnceLock::new();
+fn stdin() -> &'static Arc<PendingChannel> {
+    static STDIN: OnceLock<Arc<PendingChannel>> = OnceLock::new();
     STDIN.get_or_init(Arc::default)
 }
 
@@ -316,7 +399,7 @@ pub fn read_stdin_in_background() {
 
 /// 返回 stdin 是否有未读的字节，或者是否已经读到结尾。
 pub fn stdin_pending() -> bool {
-    let pending = stdin().lock().unwrap_or_else(PoisonError::into_inner);
+    let pending = stdin().state.lock().unwrap_or_else(PoisonError::into_inner);
     !pending.bytes.is_empty() || pending.closed
 }
 
@@ -329,9 +412,9 @@ pub fn read_stdin(buf: &mut [u8]) -> io::Result<usize> {
     take(stdin(), buf)
 }
 
-/// 从 `pending` 取走最多 `buf.len()` 个字节，返回取到的个数。
-fn take(pending: &Mutex<Pending>, buf: &mut [u8]) -> io::Result<usize> {
-    let mut pending = pending.lock().unwrap_or_else(PoisonError::into_inner);
+/// 从 `channel` 取走最多 `buf.len()` 个字节，返回取到的个数。
+fn take(channel: &PendingChannel, buf: &mut [u8]) -> io::Result<usize> {
+    let mut pending = channel.state.lock().unwrap_or_else(PoisonError::into_inner);
     if pending.bytes.is_empty() {
         return if pending.closed {
             Ok(0)
@@ -340,23 +423,43 @@ fn take(pending: &Mutex<Pending>, buf: &mut [u8]) -> io::Result<usize> {
         };
     }
     let n = buf.len().min(pending.bytes.len());
-    buf[..n].copy_from_slice(&pending.bytes[..n]);
+    let (front, back) = pending.bytes.as_slices();
+    let first = n.min(front.len());
+    buf[..first].copy_from_slice(&front[..first]);
+    if first < n {
+        buf[first..n].copy_from_slice(&back[..n - first]);
+    }
     pending.bytes.drain(..n);
+    if pending.bytes.is_empty() && pending.bytes.capacity() > IDLE_PENDING_CAP {
+        pending.bytes.shrink_to(IDLE_PENDING_CAP);
+    }
+    drop(pending);
+    channel.space.notify_one();
     Ok(n)
 }
 
-/// 在后台线程上一直读 `source`，读到的放进 `pending` 并唤醒事件循环。
+/// 在后台线程上一直读 `source`，读到的放进 `channel` 并唤醒事件循环；缓冲达到上限时暂停等待。
 ///
 /// 读到结尾或出错时标记结束，唤醒事件循环后线程退出。
-fn read_in_background(mut source: impl Read + Send + 'static, pending: Arc<Mutex<Pending>>) {
+fn read_in_background(mut source: impl Read + Send + 'static, channel: Arc<PendingChannel>) {
     std::thread::spawn(move || {
         // 一次读 64 KiB：块大时取锁的次数少，块过大时读线程占用的内存多。
         let mut buf = vec![0; 64 << 10];
         loop {
+            {
+                let mut shared = channel.state.lock().unwrap_or_else(PoisonError::into_inner);
+                shared = channel
+                    .space
+                    .wait_while(shared, |s| !s.closed && s.bytes.len() >= MAX_PENDING_BYTES)
+                    .unwrap_or_else(PoisonError::into_inner);
+                if shared.closed {
+                    break;
+                }
+            }
             let read = source.read(&mut buf);
-            let mut shared = pending.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut shared = channel.state.lock().unwrap_or_else(PoisonError::into_inner);
             match read {
-                Ok(n) if n > 0 => shared.bytes.extend_from_slice(&buf[..n]),
+                Ok(n) if n > 0 => shared.bytes.extend(&buf[..n]),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 _ => {
                     shared.closed = true;
@@ -367,6 +470,48 @@ fn read_in_background(mut source: impl Read + Send + 'static, pending: Arc<Mutex
             }
             drop(shared);
             wake();
+        }
+    });
+}
+
+/// 在后台线程上把 `queue` 中的输入字节写入伪终端管道，释放队列空间后唤醒事件循环。
+fn write_in_background(mut sink: File, queue: Arc<InputQueue>) {
+    std::thread::spawn(move || {
+        let mut chunk = Vec::with_capacity(4096);
+        loop {
+            chunk.clear();
+            {
+                let mut state = queue.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state = queue
+                    .ready
+                    .wait_while(state, |s| !s.closed && s.bytes.is_empty())
+                    .unwrap_or_else(PoisonError::into_inner);
+                if state.closed {
+                    break;
+                }
+                let take = state.bytes.len().min(64 << 10);
+                chunk.extend(state.bytes.drain(..take));
+            }
+            wake();
+            let mut offset = 0;
+            while offset < chunk.len() {
+                match sink.write(&chunk[offset..]) {
+                    Ok(0) => {
+                        let mut state = queue.state.lock().unwrap_or_else(PoisonError::into_inner);
+                        state.closed = true;
+                        state.bytes.clear();
+                        return;
+                    }
+                    Ok(n) => offset += n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => {
+                        let mut state = queue.state.lock().unwrap_or_else(PoisonError::into_inner);
+                        state.closed = true;
+                        state.bytes.clear();
+                        return;
+                    }
+                }
+            }
         }
     });
 }
@@ -430,27 +575,38 @@ fn start(command: &Command<'_>, console: HPCON) -> io::Result<(OwnedHandle, Owne
     let env = environment_block(command.env);
     let cwd = wide(&String::from_utf8_lossy(command.cwd));
 
-    // 进程的属性表：把伪终端交给新进程。先问要多大，再在这块内存上初始化。
+    // 进程的属性表：把伪终端交给新进程。先问要多大，再在这块内存上初始化，用守卫保证任何错误路径都释放。
+    struct AttrListGuard(*mut c_void);
+    impl Drop for AttrListGuard {
+        fn drop(&mut self) {
+            // SAFETY: 仅在 `InitializeProcThreadAttributeList` 成功后构造本守卫，释放一次且不再使用。
+            unsafe { DeleteProcThreadAttributeList(self.0) };
+        }
+    }
+
     let mut size = 0;
     // SAFETY: 第一次调用只查所需大小：属性表指针为空，属性个数与调用一致，`size` 由调用写入。
     unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
     let mut attributes = vec![0u8; size];
     let list = attributes.as_mut_ptr().cast::<c_void>();
-    // SAFETY: `attributes` 正好有第一次调用要到的 `size` 字节，并活到函数结束，`list` 指向它的
-    // 首字节；属性值按 `UpdateProcThreadAttribute` 的要求直接给伪终端句柄，值的大小是 `HPCON`。
-    let ready = unsafe {
-        InitializeProcThreadAttributeList(list, 1, 0, &mut size) != 0
-            && UpdateProcThreadAttribute(
-                list,
-                0,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
-                console as *const c_void,
-                size_of::<HPCON>(),
-                std::ptr::null_mut(),
-                std::ptr::null(),
-            ) != 0
+    // SAFETY: `attributes` 正好有第一次调用要到的 `size` 字节，并活到守卫销毁之后，`list` 指向它的首字节。
+    if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut size) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let _attr_guard = AttrListGuard(list);
+    // SAFETY: `list` 已成功初始化；属性值按 `UpdateProcThreadAttribute` 的要求直接给伪终端句柄。
+    let updated = unsafe {
+        UpdateProcThreadAttribute(
+            list,
+            0,
+            PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize,
+            console as *const c_void,
+            size_of::<HPCON>(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
     };
-    if !ready {
+    if updated == 0 {
         return Err(io::Error::last_os_error());
     }
 
@@ -483,8 +639,7 @@ fn start(command: &Command<'_>, console: HPCON) -> io::Result<(OwnedHandle, Owne
             &mut info,
         )
     };
-    // SAFETY: 属性表在上面初始化成功（否则已经返回），`CreateProcessW` 返回以后不再使用。
-    unsafe { DeleteProcThreadAttributeList(list) };
+    drop(_attr_guard);
     if created == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -496,16 +651,21 @@ fn start(command: &Command<'_>, console: HPCON) -> io::Result<(OwnedHandle, Owne
             OwnedHandle::from_raw_handle(info.hThread),
         )
     };
-    let job = new_job();
-    let assigned = job.as_ref().is_ok_and(|job| {
-        // SAFETY: 两个句柄都由 `OwnedHandle` 持有、都没有关闭。
-        unsafe {
-            AssignProcessToJobObject(
-                job.as_raw_handle() as HANDLE,
-                process.as_raw_handle() as HANDLE,
-            ) != 0
+    let job = match new_job() {
+        Ok(job) => job,
+        Err(err) => {
+            // SAFETY: `process` 处于挂起态且归本函数所有，创建作业失败时立即终止它，避免产生孤儿进程。
+            unsafe { TerminateProcess(process.as_raw_handle() as HANDLE, 1) };
+            return Err(err);
         }
-    });
+    };
+    // SAFETY: 两个句柄都由 `OwnedHandle` 持有、都没有关闭。
+    let assigned = unsafe {
+        AssignProcessToJobObject(
+            job.as_raw_handle() as HANDLE,
+            process.as_raw_handle() as HANDLE,
+        ) != 0
+    };
     // SAFETY: 线程句柄由 `thread` 持有、有效；只恢复一次，放不进作业时进程也照常运行。
     unsafe { ResumeThread(thread.as_raw_handle() as HANDLE) };
     if !assigned {
@@ -513,7 +673,7 @@ fn start(command: &Command<'_>, console: HPCON) -> io::Result<(OwnedHandle, Owne
         // 关闭伪终端让它退出。
         eprintln!("plinth-pty: 无法把终端里的进程放进作业");
     }
-    Ok((process, job?))
+    Ok((process, job))
 }
 
 /// 创建一个关掉句柄时结束其中所有进程的作业。

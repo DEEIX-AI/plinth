@@ -117,7 +117,7 @@ impl Raw {
 }
 
 fn quote_blank_prefix(line: &str) -> Option<usize> {
-    let (quote, _) = plinth_preview::markdown::enter::margins(line);
+    let (quote, _) = plinth_markdown::enter::margins(line);
     (quote > 0 && line[quote..].trim().is_empty()).then_some(quote)
 }
 
@@ -128,7 +128,7 @@ fn live_math_tex(raw: &Raw) -> Option<(String, usize)> {
         .lines()
         .map(|l| {
             let l = l.trim_end_matches('\r');
-            let (q, _) = plinth_preview::markdown::enter::margins(l);
+            let (q, _) = plinth_markdown::enter::margins(l);
             l[q..].to_owned()
         })
         .collect();
@@ -174,7 +174,7 @@ pub(super) enum RawState {
     Skip,
     /// 光标所在的段落、标题：按排版显示，只显示光标接触到的标记。
     ///
-    /// 规则见 `plinth_preview::markdown::reveal`。当编辑期间拆出多个块时逐块保持排版；
+    /// 规则见 `plinth_markdown::reveal`。当编辑期间拆出多个块时逐块保持排版；
     /// 光标位于段落之后的空行上时，这些空行（原文起点，相对顶层块）各排一行，供光标定位。
     Reveal(Vec<Block>, Vec<usize>),
     /// 光标所在的分隔线，见 [`Cx::raw_rule`]。
@@ -212,7 +212,7 @@ fn content_end(text: &str) -> usize {
     text[..end].trim_end_matches('\r').len()
 }
 
-/// 返回光标所在的段落、标题按当前原文生成的块列表（见 `plinth_preview::markdown::reveal`）、
+/// 返回光标所在的段落、标题按当前原文生成的块列表（见 `plinth_markdown::reveal`）、
 /// 光标位于其后的空行上时需要排版的空行（原文起点，相对顶层块），以及组字是否已排入该块。
 pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
     let before = &raw.block[..raw.leaf.start];
@@ -265,12 +265,8 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
     };
     let at = (caret <= content).then_some(caret);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut blocks = plinth_preview::markdown::reveal::reveal_blocks(
-        &text[..content],
-        at,
-        preedit,
-        leading_quote,
-    );
+    let mut blocks =
+        plinth_markdown::reveal::reveal_blocks(&text[..content], at, preedit, leading_quote);
     for block in &mut blocks {
         if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
             inline.source = start;
@@ -332,10 +328,10 @@ impl Cx<'_, '_> {
 
     /// 返回光标所在的表格（`rows` 是解析出的各行）里光标所在的单元格。
     ///
-    /// 按现在的原文切分（见 `plinth_preview::markdown::cells`）；光标在表头下面那一行或列数尚未
+    /// 按现在的原文切分（见 `plinth_markdown::cells`）；光标在表头下面那一行或列数尚未
     /// 对齐时返回 `None`，表格仍按所见即所得绘制而不退化为源码。
     pub(crate) fn live_cell(&self, rows: &[Vec<Inline>]) -> Option<LiveCell> {
-        use plinth_preview::markdown::cells;
+        use plinth_markdown::cells;
         let raw = self.raw.as_ref()?;
         let text = raw.block.get(raw.leaf.clone())?;
         let mut start = raw.leaf.start;
@@ -440,7 +436,7 @@ impl Cx<'_, '_> {
                     below,
                     width,
                     env,
-                    &mut out.items,
+                    out,
                 ),
                 _ if html => self.preview(block, x, below, width, env, out),
                 _ => None,

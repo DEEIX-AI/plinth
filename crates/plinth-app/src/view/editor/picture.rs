@@ -46,6 +46,10 @@ pub(in crate::view) fn draw_split(app: &mut App, frame: &mut Frame<'_>) {
         }
         return;
     }
+    if kind == Some(plinth_editor::PreviewKind::Mermaid) && !doc.is_pending() {
+        crate::view::preview::markdown::draw_standalone_mermaid(app, frame, area);
+        return;
+    }
     if kind == Some(plinth_editor::PreviewKind::Json) && !doc.is_pending() {
         crate::view::preview::json::draw(app, frame, area);
         return;

@@ -4,6 +4,17 @@
 use super::*;
 
 #[test]
+fn legacy_encoding_survives_a_character_cut_by_the_sample_limit() {
+    let phrase = "中华人民共和国科技发展与你我有关这是一段普通的中文笔记";
+    let input = format!("a{}", phrase.repeat(1500));
+    let bytes = encode(&input, Encoding::Legacy(encoding_rs::GBK)).unwrap();
+
+    let decoded = decode_in(&bytes, None);
+    assert_eq!(decoded.encoding, Encoding::Legacy(encoding_rs::GB18030));
+    assert_eq!(decoded.text, input);
+}
+
+#[test]
 fn a_bounded_prefix_ends_at_the_last_complete_character() {
     assert_eq!(decode_prefix(&"café".as_bytes()[..4], true), "caf");
     for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {

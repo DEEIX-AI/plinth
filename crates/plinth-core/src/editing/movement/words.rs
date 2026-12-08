@@ -71,7 +71,10 @@ pub fn word_at(text: &impl Lines, pos: usize) -> (usize, usize) {
     let right = classified_graphemes(slice, at, false).next();
     let (at, class) = match (left, right) {
         (Some(left), None) => left,
-        (Some(left @ (_, WordClass::Word)), Some((_, WordClass::Space | WordClass::Punct))) => left,
+        (
+            Some(left @ (_, WordClass::Word | WordClass::EastAsian)),
+            Some((_, WordClass::Space | WordClass::Punct)),
+        ) => left,
         (_, Some((_, class))) => (at, class),
         (None, None) => return (base, base),
     };
@@ -88,6 +91,7 @@ enum WordClass {
     Space,
     /// 字母、数字和下划线。
     Word,
+    EastAsian,
     Punct,
 }
 
@@ -95,6 +99,16 @@ impl WordClass {
     fn of(first: char) -> Self {
         if first.is_whitespace() {
             Self::Space
+        } else if first.is_alphabetic()
+            && matches!(first,
+                '\u{3040}'..='\u{30ff}' | '\u{31f0}'..='\u{31ff}' |
+                '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' |
+                '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}' |
+                '\u{ac00}'..='\u{d7ff}' | '\u{ff66}'..='\u{ff9d}' |
+                '\u{20000}'..='\u{323af}'
+            )
+        {
+            Self::EastAsian
         } else if first.is_alphanumeric() || first == '_' {
             Self::Word
         } else {

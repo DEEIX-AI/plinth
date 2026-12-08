@@ -124,16 +124,9 @@ impl DiagramView {
     }
 }
 
-impl App {
-    /// 全屏查看上一帧绘制了全屏按钮的图（`MarkdownPreview::expand`）。
-    pub(crate) fn open_diagram_view(&mut self) {
-        let (Some(source), Some(doc)) = (
-            self.hits.markdown_expand.clone(),
-            self.editor.active().map(|d| d.id),
-        ) else {
-            return;
-        };
-        self.preview.markdown.diagram = Some(DiagramView {
+impl DiagramView {
+    pub(crate) fn mermaid(doc: DocumentId, source: Arc<str>) -> Self {
+        Self {
             doc,
             content: ViewerContent::Mermaid { source, laid: None },
             zoom: None,
@@ -143,7 +136,20 @@ impl App {
             buttons: Vec::new(),
             hover: None,
             grab: None,
-        });
+        }
+    }
+}
+
+impl App {
+    /// 全屏查看上一帧绘制了全屏按钮的图（`MarkdownPreview::expand`）。
+    pub(crate) fn open_diagram_view(&mut self) {
+        let (Some(source), Some(doc)) = (
+            self.hits.markdown_expand.clone(),
+            self.editor.active().map(|d| d.id),
+        ) else {
+            return;
+        };
+        self.preview.markdown.diagram = Some(DiagramView::mermaid(doc, source));
         self.request_redraw();
     }
 

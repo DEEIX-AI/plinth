@@ -13,6 +13,7 @@ mod english;
 pub enum Action {
     ShowCommands,
     QuickOpen,
+    RecentFiles,
     GoToSymbol,
     GoToLine,
     GoToDefinition,
@@ -33,6 +34,11 @@ pub enum Action {
     OpenRecent,
     Save,
     SaveAs,
+    SaveAll,
+    MoveTabToWindow,
+    ReloadAll,
+    AlwaysOnTop,
+    NoticeHistory,
     /// Import notes from a file, archive, or folder with automatic source detection.
     ImportAuto,
     /// Import a Notion Markdown & CSV export folder or archive.
@@ -118,6 +124,8 @@ pub enum Action {
     MarkdownOrderedList,
     /// Markdown 中选中的各行改为无序列表，或去掉列表记号。
     MarkdownBulletList,
+    MarkdownToggleTask,
+    MarkdownPreserveLineBreaks,
     /// Markdown 中把选中的各行放进代码块，或插入一个空的代码块。
     MarkdownCodeBlock,
     /// Markdown 中把选中的各行放进公式块，或插入一个空的公式块。
@@ -352,6 +360,7 @@ impl Action {
         match self {
             ShowCommands => t!("cmd-show-commands"),
             QuickOpen => t!("cmd-quick-open"),
+            RecentFiles => t!("cmd-recent-files"),
             GoToSymbol => t!("cmd-go-to-symbol"),
             GoToLine => t!("cmd-go-to-line"),
             GoToDefinition => t!("cmd-go-to-definition"),
@@ -370,6 +379,11 @@ impl Action {
             OpenRecent => t!("cmd-open-recent"),
             Save => t!("cmd-save"),
             SaveAs => t!("cmd-save-as"),
+            SaveAll => t!("cmd-save-all"),
+            MoveTabToWindow => t!("cmd-move-tab-to-window"),
+            ReloadAll => t!("cmd-reload-all"),
+            AlwaysOnTop => t!("cmd-always-on-top"),
+            NoticeHistory => t!("cmd-notice-history"),
             ImportAuto => t!("cmd-import-auto"),
             ImportNotion => t!("cmd-import-notion"),
             ImportFeishu => t!("cmd-import-feishu"),
@@ -434,6 +448,8 @@ impl Action {
             MarkdownQuote => t!("cmd-markdown-quote"),
             MarkdownOrderedList => t!("cmd-markdown-ordered-list"),
             MarkdownBulletList => t!("cmd-markdown-bullet-list"),
+            MarkdownToggleTask => t!("cmd-markdown-toggle-task"),
+            MarkdownPreserveLineBreaks => t!("cmd-markdown-preserve-line-breaks"),
             MarkdownCodeBlock => t!("cmd-markdown-code-block"),
             MarkdownMathBlock => t!("cmd-markdown-math-block"),
             MarkdownTable => t!("cmd-markdown-table"),
@@ -619,6 +635,7 @@ impl Action {
         match self {
             ShowCommands
             | QuickOpen
+            | RecentFiles
             | GoToSymbol
             | GoToLine
             | GoToDefinition
@@ -628,12 +645,14 @@ impl Action {
             | Settings
             | ReleaseNotes
             | KeyboardShortcuts
+            | NoticeHistory
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
-            NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | ImportAuto
-            | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf
-            | ExportHtml | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
+            NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | SaveAll
+            | MoveTabToWindow | ReloadAll | AlwaysOnTop | ImportAuto | ImportNotion
+            | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf | ExportHtml
+            | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
             | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab
             | CloseFolder | CloseWindow | CopyPath | CopyRelativePath | RevealInFinder
             | CopyActivePath | CopyKeyPath | RevealActiveFile | OpenInTerminal | Quit => {
@@ -662,6 +681,8 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownToggleTask
+            | MarkdownPreserveLineBreaks
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
@@ -839,6 +860,8 @@ impl Action {
                 | MarkdownQuote
                 | MarkdownOrderedList
                 | MarkdownBulletList
+                | MarkdownToggleTask
+                | MarkdownPreserveLineBreaks
                 | MarkdownCodeBlock
                 | MarkdownMathBlock
                 | MarkdownTable
@@ -907,6 +930,8 @@ impl Action {
             | MarkdownQuote
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownToggleTask
+            | MarkdownPreserveLineBreaks
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
@@ -1029,6 +1054,7 @@ pub const ACTIONS: &[Action] = {
     use Action::*;
     &[
         QuickOpen,
+        RecentFiles,
         GoToSymbol,
         GoToLine,
         GoToDefinition,
@@ -1069,6 +1095,11 @@ pub const ACTIONS: &[Action] = {
         OpenRecent,
         Save,
         SaveAs,
+        SaveAll,
+        MoveTabToWindow,
+        ReloadAll,
+        AlwaysOnTop,
+        NoticeHistory,
         ImportAuto,
         ImportNotion,
         ImportFeishu,
@@ -1127,6 +1158,8 @@ pub const ACTIONS: &[Action] = {
         MarkdownQuote,
         MarkdownOrderedList,
         MarkdownBulletList,
+        MarkdownToggleTask,
+        MarkdownPreserveLineBreaks,
         MarkdownCodeBlock,
         MarkdownMathBlock,
         MarkdownTable,

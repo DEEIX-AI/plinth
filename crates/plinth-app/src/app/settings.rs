@@ -841,12 +841,32 @@ impl App {
     /// 当前版本不检查更新，或正在检查、下载时忽略本次点击。
     pub(in crate::app) fn settings_check_updates(&mut self) {
         self.settings.selected = Setting::Updates;
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        if self.settings_update_action().is_some() {
+            self.click_update();
+            return;
+        }
         if self.can_check_updates() {
             #[cfg(target_os = "macos")]
             crate::macos::check_for_updates(true);
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
             crate::updates::check();
         }
+    }
+
+    pub(crate) fn settings_update_action(&self) -> Option<&'static str> {
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        {
+            use crate::plinth::UpdateState;
+            match &*self.link.shared.update_state.borrow() {
+                UpdateState::Found(_) => Some(t!("workspace-status-update")),
+                UpdateState::Ready(_) => Some(t!("workspace-status-update-restart")),
+                UpdateState::InstallFailed(_) => Some(t!("workspace-status-update-retry")),
+                _ => None,
+            }
+        }
+        #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
+        None
     }
 
     /// 是否可以检查更新：当前版本启用了更新检查，且没有正在检查、下载或已下载完成的更新。

@@ -5,7 +5,7 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use plinth_preview::markdown::mermaid::Pie;
+use plinth_markdown::mermaid::Pie;
 use plinth_render::{Color, Rect, Stroke};
 
 use super::super::{Cx, Item};

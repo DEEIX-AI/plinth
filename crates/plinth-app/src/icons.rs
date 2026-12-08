@@ -800,22 +800,16 @@ pub fn copy(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rec
     frame.stroke(&back, STROKE, color, clip);
 }
 
-/// 绘制「专注模式」图标：极简新月，由两段相交圆弧首尾衔接而成，开口朝向右上。
+/// 绘制「专注模式」图标，13×8：极简单眼，由上下两道对称圆弧眼眶与中心圆环瞳孔组成。
 pub fn focus_mode(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    use std::f32::consts::{FRAC_PI_4, TAU};
-
-    let (ox, oy) = (cx + 0.15, cy - 0.15);
-    let (outer_r, inner_r, dist) = (5.5_f32, 4.8_f32, 3.0_f32);
-    let phi = -FRAC_PI_4;
-    let ix = ox + dist * FRAC_1_SQRT_2;
-    let iy = oy - dist * FRAC_1_SQRT_2;
-    let alpha =
-        ((outer_r * outer_r + dist * dist - inner_r * inner_r) / (2.0 * outer_r * dist)).acos();
-    let beta =
-        ((inner_r * inner_r + dist * dist - outer_r * outer_r) / (2.0 * inner_r * dist)).acos();
+    let (hw, hh) = (6.5_f32, 4.0_f32);
+    let r = (hw * hw + hh * hh) / (2.0 * hh);
+    let d = r - hh;
+    let corner = d.atan2(hw);
     let strokes = [
-        Stroke::Arc(ox, oy, outer_r, phi + alpha, phi + TAU - alpha),
-        Stroke::Arc(ix, iy, inner_r, phi + PI - beta, phi + PI + beta),
+        Stroke::Arc(cx, cy + d, r, -PI + corner, -corner),
+        Stroke::Arc(cx, cy - d, r, corner, PI - corner),
+        Stroke::Circle(cx, cy, 1.9),
     ];
     frame.stroke(&strokes, STROKE, color, clip);
 }

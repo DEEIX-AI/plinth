@@ -21,11 +21,13 @@ use plinth_i18n::t;
 use plinth_syntax::{Highlighter, LineState};
 use ropey::Rope;
 
+#[cfg(test)]
+use crate::Command;
 use crate::diff_view::DiffView;
 use crate::scopes::{
     self, FoldRange, STICKY_HIGHLIGHT_BUDGET, Scope, ScopeMemo, rope_starts_quoted,
 };
-use crate::{Command, DocumentId, LARGE_FILE};
+use crate::{DocumentId, LARGE_FILE};
 use bookmarks::Bookmarks;
 use content::Content;
 use editing::Marks;
@@ -118,6 +120,8 @@ pub struct TableView {
     pub revision: u64,
     /// 显示的是第几张工作表（从 0 起）。
     pub sheet: usize,
+    /// Horizontal scroll in the worksheet tab strip.
+    pub tab_scroll: f32,
     /// 横向、纵向的滚动位置（逻辑像素）。纵向用 `f64`：行数很多时总高度超出 `f32` 能精确
     /// 表示的范围。
     pub scroll: (f32, f64),
@@ -138,6 +142,7 @@ impl TableView {
             state: TableState::Loading,
             revision,
             sheet: 0,
+            tab_scroll: 0.0,
             scroll: (0.0, 0.0),
             selection: ((0, 0), (0, 0)),
             card_scroll: 0.0,
@@ -178,11 +183,19 @@ pub enum PreviewKind {
     Table,
     /// JSON：预览为由界面绘制的结构图。
     Json,
+    /// Mermaid diagram.
+    Mermaid,
 }
 
 impl PreviewKind {
     /// 全部种类。
-    pub const ALL: [PreviewKind; 4] = [Self::Svg, Self::Markdown, Self::Table, Self::Json];
+    pub const ALL: [PreviewKind; 5] = [
+        Self::Svg,
+        Self::Markdown,
+        Self::Table,
+        Self::Json,
+        Self::Mermaid,
+    ];
 
     /// 返回语言 `language` 的文本可以预览成哪一种；不能预览的语言返回 `None`。
     pub fn of(language: &plinth_syntax::Language) -> Option<PreviewKind> {
@@ -191,6 +204,7 @@ impl PreviewKind {
             "markdown" => Some(PreviewKind::Markdown),
             "csv" | "tsv" => Some(PreviewKind::Table),
             "json" => Some(PreviewKind::Json),
+            "mermaid" => Some(PreviewKind::Mermaid),
             _ => None,
         }
     }
@@ -495,7 +509,7 @@ pub struct Document {
     /// SVG 的预览使用 `picture`。
     rendered: bool,
     /// 是否只显示 JSON 结构图；图由界面持有，不替换原文。
-    json_preview: bool,
+    diagram_preview: bool,
     /// 不对应文件的只读标签（格式化工具的输出、安装说明）的标题。
     pub title: Option<String>,
     /// 阅读标签的内容：编辑区显示排版后的 Markdown，没有可切换的源代码，文本为空。
@@ -566,6 +580,8 @@ pub struct Document {
     /// 用户通过「通过编码重新打开」选的编码：之后从磁盘重新读取时按它解码，不再识别编码，也不
     /// 再判断是否二进制。
     chosen: Option<Encoding>,
+    /// 文档是否由空草稿开始，删空后关闭无需提示。
+    started_empty: bool,
 }
 
 /// 从磁盘读出的内容。
@@ -594,6 +610,7 @@ impl Document {
 
     /// 用已有的内容 `text` 创建没有路径的文档，换行风格取默认值。
     fn from_content(id: DocumentId, text: Content) -> Self {
+        let started_empty = text.end_pos() == 0;
         Self {
             id,
             path: None,
@@ -617,7 +634,7 @@ impl Document {
             readonly_before_preview: false,
             split: false,
             rendered: false,
-            json_preview: false,
+            diagram_preview: false,
             title: None,
             reading: None,
             revision: 0,
@@ -650,6 +667,7 @@ impl Document {
             pending: false,
             pending_as_text: false,
             chosen: None,
+            started_empty,
         }
     }
 
@@ -973,43 +991,6 @@ impl Document {
         }
     }
 
-    /// 返回不能执行编辑命令 `command` 的原因（显示给用户）；可以执行时返回 `None`。
-    pub fn edit_blocked(&self, command: &Command) -> Option<&'static str> {
-        if !command.is_edit() {
-            return None;
-        }
-
-        if let Some(reason) = self.readonly_reason() {
-            return Some(reason);
-        }
-
-        // 作用于整个文件的命令需要读取并改写整个文件，大文件不支持。
-        let whole_file = match command {
-            Command::TrimTrailingWhitespace => true,
-            Command::SortLines { .. } => {
-                plinth_core::transform::sorts_whole_file(&self.text, self.selection)
-            }
-            _ => false,
-        };
-        if whole_file && self.is_large() {
-            return Some(t!("editor-large-whole-file"));
-        }
-
-        if matches!(command, Command::Undo | Command::Redo) {
-            return None;
-        }
-        // 多光标时每个选区都会被改写，被删除的文字都要记入撤销历史，按全部选区的总和计算。
-        // 光标（空选区）不占字节，不必逐个计算。
-        let mut total = 0;
-        for selection in self.all_selections().filter(|s| !s.is_empty()) {
-            total += self.text.byte_len(selection.from(), selection.to());
-            if total > EDIT_LIMIT {
-                return Some(t!("editor-selection-too-large-to-edit"));
-            }
-        }
-        None
-    }
-
     /// 返回第 `line` 行（从 0 起）开头的高亮状态。
     ///
     /// 普通文档从头推算并缓存，每次最多向后推算 `budget` 行；尚未推算到 `line` 时返回 `None`。
@@ -1157,6 +1138,7 @@ impl Document {
     /// 是否有未保存的修改。
     pub fn is_dirty(&self) -> bool {
         self.history.is_dirty()
+            && (self.path.is_some() || !self.started_empty || self.text.end_pos() != 0)
     }
 
     /// 最近一次读写时磁盘文件的修改时间。
@@ -1402,6 +1384,7 @@ impl Document {
             return false;
         };
         let config = editorconfig::lookup(path);
+        let markdown = plinth_preview::markdown::is_markdown(path);
         if to.is_none() {
             self.editorconfig = config.clone();
         }
@@ -1425,7 +1408,8 @@ impl Document {
             }
         }
         let old = rope.to_string();
-        let new = editorconfig::tidy(&old, &config, self.line_ending, &keep);
+        let new =
+            editorconfig::tidy_with_hard_breaks(&old, &config, self.line_ending, &keep, markdown);
         if let Some(eol) = config.end_of_line {
             self.line_ending = eol;
         }

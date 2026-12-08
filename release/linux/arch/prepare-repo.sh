@@ -17,7 +17,7 @@ done
 
 fingerprint=${PLINTH_ARCH_SIGNING_FINGERPRINT:-}
 [[ $fingerprint =~ ^[0-9A-F]{40}$ ]] || fail '请设置 PLINTH_ARCH_SIGNING_FINGERPRINT 为 40 位大写十六进制公钥指纹'
-github_repo=github.com/Loosand/plinth
+github_repo=github.com/DEEIX-AI/plinth
 repo=plinth
 version=${tag#v}-1
 package="plinth-$version-x86_64.pkg.tar.zst"

@@ -508,6 +508,37 @@ fn tidying_keeps_every_cursor_and_its_line() {
 }
 
 #[test]
+fn saving_markdown_preserves_hard_breaks_when_trimming() {
+    let dir = scratch("tidy-markdown");
+    fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*]\ntrim_trailing_whitespace = true\n",
+    )
+    .unwrap();
+    let path = dir.join("note.md");
+    fs::write(&path, "hard   \nsoft \n  \nlast  ").unwrap();
+    let mut doc = Document::open(DocumentId(1), path).unwrap();
+
+    assert!(doc.tidy_for_save(None, false));
+    assert_eq!(doc.text_range(0, 100).unwrap(), "hard  \nsoft\n\nlast");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn deleting_an_untitled_draft_back_to_empty_clears_the_dirty_state() {
+    let mut doc = Document::empty(DocumentId(1));
+    doc.execute(Command::Insert("draft".into()), 10, 4);
+    assert!(doc.is_dirty());
+
+    doc.selection = Selection::new(0, 5);
+    doc.execute(Command::Backspace { word: false }, 10, 4);
+    assert!(!doc.is_dirty());
+
+    doc.execute(Command::Undo, 10, 4);
+    assert!(doc.is_dirty());
+}
+
+#[test]
 fn save_as_and_rename_to_markdown_show_the_editable_view() {
     let dir = scratch("save-as-markdown");
     let path = dir.join("note.md");
@@ -768,15 +799,23 @@ fn large_files_edit_save_and_undo() {
     while !search.is_complete() {
         search.update(&doc);
     }
-    assert!(search.is_truncated());
+    assert!(!search.is_truncated());
+    assert_eq!(search.matches().len(), count);
     let (start, end) = search.matches()[1];
     assert_eq!(doc.text().pos_to_line_col(start), (1, 3));
     assert_eq!(doc.text_range(start, end).unwrap(), "status");
 
-    // 选区超过 `EDIT_LIMIT`：拒绝编辑，但撤销不受限制。
-    doc.selection = Selection::new(0, doc.text().end_pos());
-    assert!(doc.edit_blocked(&Command::Delete { word: false }).is_some());
-    assert!(doc.edit_blocked(&Command::Undo).is_none());
+    // 单次删除超过普通编辑的预算也能撤销。
+    let all = Selection::new(0, doc.text().end_pos());
+    doc.selection = all;
+    doc.execute(Command::Backspace { word: false }, 10, 4);
+    assert_eq!(doc.text().end_pos(), 0);
+    doc.execute(Command::Undo, 10, 4);
+    assert_eq!(doc.selection, all);
+    assert_eq!(doc.text().line_count(), count + 1);
+    doc.execute(Command::Redo, 10, 4);
+    assert_eq!(doc.text().end_pos(), 0);
+    doc.execute(Command::Undo, 10, 4);
     // 超过上限的选区不是主选区（主选区为光标）时同样拒绝。
     let end = doc.text().end_pos();
     doc.set_selections(vec![Selection::new(0, end - 1), Selection::point(end)], 1);
@@ -802,7 +841,7 @@ fn large_file_refuses_to_save_after_external_change() {
 }
 
 #[test]
-fn large_files_still_save_after_the_original_grows_but_only_as_utf8() {
+fn supports_streaming_encodings_when_the_original_large_file_grows() {
     use std::io::Write as _;
 
     let dir = scratch("large-grow");
@@ -820,9 +859,9 @@ fn large_files_still_save_after_the_original_grows_but_only_as_utf8() {
     let saved = fs::read(&copy).unwrap();
     assert_eq!(saved, format!("a{content}").as_bytes());
 
-    // 片段原样写出原文件的字节：只能用 UTF-8 保存，带或不带 BOM。
+    // 编码必须支持分段写出。
     assert!(!doc.can_save_with(Encoding::Utf16Le));
-    assert!(!doc.set_save_encoding(Encoding::Legacy(encoding_rs::GBK)));
+    assert!(!doc.set_save_encoding(Encoding::Legacy(encoding_rs::BIG5)));
     assert!(doc.set_save_encoding(Encoding::Utf8Bom));
     assert_eq!(doc.encoding, Encoding::Utf8Bom);
     fs::remove_dir_all(&dir).unwrap();
@@ -1046,7 +1085,7 @@ fn reopening_with_an_encoding_refuses_files_grown_past_the_large_limit() {
     let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
     fs::write(&path, "x".repeat(LARGE_FILE as usize + 1)).unwrap();
     let error = doc
-        .reopen_with_encoding(Encoding::Legacy(encoding_rs::GBK))
+        .reopen_with_encoding(Encoding::Legacy(encoding_rs::BIG5))
         .unwrap_err();
     assert_eq!(error, t!("editor-large-utf8-only"));
     assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "short\n");
@@ -1250,4 +1289,62 @@ fn far_lines_get_an_approximate_highlight_state_before_the_exact_one() {
     );
     // 精确的状态推算完成后与近似状态一致。
     assert_eq!(doc.highlight_state(line, usize::MAX), Some(approx));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn large_gb18030_remains_editable_and_keeps_encoding_after_save() {
+    let dir = scratch("large-gb18030");
+    let path = dir.join("han.txt");
+    let encoding = Encoding::Legacy(encoding_rs::GB18030);
+    let line = "中文GB18030边界测试𠀀𠀁\n";
+    let bytes = encoding.encode(line).unwrap();
+    let count = LARGE_FILE as usize / bytes.len() + 3;
+    fs::write(&path, bytes.repeat(count)).unwrap();
+
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert!(doc.is_large());
+    assert_eq!(doc.encoding, encoding);
+    assert!(doc.readonly_reason().is_none());
+    let mut search = crate::Search::with_query("𠀀𠀁");
+    search.update(&doc);
+    assert_eq!(search.matches().first().copied(), Some((13, 15)));
+    doc.execute(Command::Insert("好".into()), 10, 4);
+    let saved = doc.begin_save().unwrap().unwrap().run();
+    doc.finish_save(saved).unwrap();
+    assert!(!doc.is_dirty());
+    let prefix = encoding.encode(&format!("好{line}")).unwrap();
+    assert!(fs::read(&path).unwrap().starts_with(&prefix));
+    doc.reopen_with_encoding(encoding).unwrap();
+    assert_eq!(
+        doc.text().line_content(0).slice(),
+        format!("好{}", line.trim_end())
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn background_save_preserves_external_changes_to_a_transcoded_large_file() {
+    let dir = scratch("large-gb18030-save-conflict");
+    let path = dir.join("notes.txt");
+    let encoding = Encoding::Legacy(encoding_rs::GB18030);
+    let line = encoding.encode("中文边界𠀀𠀁\n").unwrap();
+    fs::write(&path, line.repeat(LARGE_FILE as usize / line.len() + 1)).unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    assert_eq!(doc.encoding, encoding);
+    doc.execute(Command::Insert("local edit ".into()), 10, 4);
+
+    let pending = doc.begin_save().unwrap().unwrap();
+    fs::write(&path, b"outside edit").unwrap();
+    assert!(doc.finish_save(pending.run()).is_err());
+    assert!(doc.is_dirty() && doc.in_conflict());
+    assert_eq!(fs::read(&path).unwrap(), b"outside edit");
+
+    doc.keep_mine();
+    let accepted = doc.begin_save().unwrap().unwrap();
+    doc.finish_save(accepted.run()).unwrap();
+    assert!(!doc.is_dirty() && !doc.in_conflict());
+    assert!(fs::read(&path).unwrap().starts_with(b"local edit "));
+    fs::remove_dir_all(dir).unwrap();
 }

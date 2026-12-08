@@ -207,3 +207,20 @@ fn fold_edges_come_from_the_blocks_of_the_document() {
     assert_eq!(d.fold_edge(5, false, 4), Some(4));
     assert_eq!(d.fold_edge(0, false, 4), None);
 }
+
+#[test]
+fn multiline_modal_pattern_maps_crlf_character_offsets_accurately() {
+    use plinth_core::Lines;
+
+    let d = Document::from_text(DocumentId(1), "foo\r\nbar\r\nbaz");
+    let pattern = crate::ModalPattern::new(r"foo\nbar", false).unwrap();
+    let matches = pattern.in_line(d.text(), 0);
+    assert_eq!(matches, vec![(0, 8)]);
+    assert_eq!(d.text().substring(0, 8), "foo\r\nbar");
+
+    let capture_pattern = crate::ModalPattern::new(r"(foo)\n(bar)", false).unwrap();
+    let groups = capture_pattern.groups_at(d.text(), 0).unwrap();
+    assert_eq!(groups[0], Some((0, 8)));
+    assert_eq!(groups[1], Some((0, 3)));
+    assert_eq!(groups[2], Some((5, 8)));
+}

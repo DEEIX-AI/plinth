@@ -65,7 +65,7 @@ impl WorkspaceManifest {
         root.write(0).into_bytes()
     }
 
-    fn from_json_bytes(bytes: &[u8]) -> Result<Self, String> {
+    pub(super) fn from_json_bytes(bytes: &[u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(bytes)
             .map_err(|e| format!("Invalid UTF-8 in remote manifest: {e}"))?;
         let root = Json::parse(text).ok_or_else(|| "Invalid JSON in manifest".to_owned())?;
@@ -79,12 +79,18 @@ impl WorkspaceManifest {
         let mut files = BTreeMap::new();
         if let Some(map) = obj.get("files").and_then(Json::as_object) {
             for (rel, item) in map {
+                if !is_safe_sync_rel(rel) {
+                    return Err(format!("Unsafe sync manifest path: {rel:?}"));
+                }
                 let Some(item) = item.as_object() else {
                     continue;
                 };
                 let Some(blob_hash) = item.get("blobHash").and_then(Json::as_str) else {
                     continue;
                 };
+                if !is_valid_blob_hash(blob_hash) {
+                    return Err(format!("Invalid sync blob hash for {rel:?}"));
+                }
                 let size = item.get("size").and_then(Json::as_number).unwrap_or(0.0) as u64;
                 let modified_unix = item
                     .get("modifiedUnix")
@@ -519,12 +525,53 @@ fn build_local_entry(key: Option<&[u8; 32]>, bytes: &[u8], modified_unix: u64) -
     }
 }
 
-fn object_key(blob_hash: &str, encrypted: bool) -> String {
-    if encrypted {
+/// 校验远端同步清单中的相对路径，阻止绝对路径、反斜杠、驱动器前缀、`..` 越界以及 `.git`/`.plinth/cache`/`.plinth/locks`。
+fn is_safe_sync_rel(rel: &str) -> bool {
+    if rel.is_empty() || rel.starts_with('/') || rel.ends_with('/') || rel.contains(['\\', '\0']) {
+        return false;
+    }
+    let mut parts = rel.split('/');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let valid_part = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && !part.contains(':')
+            && !part.eq_ignore_ascii_case(".git")
+    };
+    if !valid_part(first) {
+        return false;
+    }
+    let second = parts.next();
+    if let Some(second) = second {
+        if !valid_part(second) {
+            return false;
+        }
+        if first.eq_ignore_ascii_case(".plinth")
+            && (second.eq_ignore_ascii_case("cache") || second.eq_ignore_ascii_case("locks"))
+        {
+            return false;
+        }
+    }
+    parts.all(valid_part)
+}
+
+/// 校验内容寻址对象哈希是否为标准 64 位十六进制 SHA-256 / HMAC-SHA256 摘要。
+fn is_valid_blob_hash(hash: &str) -> bool {
+    hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn object_key(blob_hash: &str, encrypted: bool) -> Result<String, String> {
+    if !is_valid_blob_hash(blob_hash) {
+        return Err("Invalid remote blob hash.".to_owned());
+    }
+    Ok(if encrypted {
         format!("objects/{blob_hash}.enc")
     } else {
         format!("objects/{blob_hash}.bin")
-    }
+    })
 }
 
 fn upload_blob_if_needed(
@@ -536,7 +583,7 @@ fn upload_blob_if_needed(
     if !uploaded.insert(local.entry.blob_hash.clone()) {
         return Ok(());
     }
-    let obj_key = object_key(&local.entry.blob_hash, key.is_some());
+    let obj_key = object_key(&local.entry.blob_hash, key.is_some())?;
     if remote.get_object(&obj_key)?.is_some() {
         return Ok(());
     }
@@ -553,7 +600,7 @@ fn fetch_remote_blob(
     key: Option<&[u8; 32]>,
     blob_hash: &str,
 ) -> Result<Vec<u8>, String> {
-    let obj_key = object_key(blob_hash, key.is_some());
+    let obj_key = object_key(blob_hash, key.is_some())?;
     let (bytes, _) = remote
         .get_object(&obj_key)?
         .ok_or_else(|| format!("Missing remote object {obj_key}"))?;
@@ -564,12 +611,20 @@ fn fetch_remote_blob(
 }
 
 fn write_local_synced_file(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
-    let target = root.join(rel);
+    if !is_safe_sync_rel(rel) {
+        return Err(format!("Refusing unsafe sync path: {rel:?}"));
+    }
+    let target = rel
+        .split('/')
+        .fold(root.to_path_buf(), |acc, p| acc.join(p));
     write_atomic_bytes(&target, bytes)
         .map_err(|e| format!("Failed writing {}: {e}", target.display()))
 }
 
 fn write_sync_conflict_copy(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    if !is_safe_sync_rel(rel) {
+        return Err(format!("Refusing unsafe sync conflict path: {rel:?}"));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

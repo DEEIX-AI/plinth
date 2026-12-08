@@ -492,13 +492,17 @@ pub fn expand_selection(text: &impl Lines, selection: Selection) -> Option<Selec
         let Some((first, close)) = movement::matching_bracket(text, open + 1, budget) else {
             break;
         };
-        budget = budget.saturating_sub(close.abs_diff(first));
-        // `matching_bracket` 先看左边、再看右边的字符：`open` 本身没有配对（括号还没写完）时，
-        // 该函数会改用右边紧邻的括号，配出来的不是 `open` 这一对，跳过它继续向外找。
         if first != open {
+            // `open` 未配对时 `matching_bracket` 已向前扫描到文末或预算耗尽，扣除实际开销防止 O(N^2)。
+            let scanned = text.end_pos().saturating_sub(open + 1).min(budget);
+            budget = budget.saturating_sub(scanned.max(close.abs_diff(first)));
+            if budget == 0 {
+                break;
+            }
             at = open;
             continue;
         }
+        budget = budget.saturating_sub(close.abs_diff(first));
         if close >= to {
             candidates.push((open + 1, close));
             candidates.push((open, close + 1));

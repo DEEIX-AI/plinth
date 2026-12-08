@@ -287,8 +287,8 @@ pub(crate) const ADAM7: [(usize, usize, usize, usize); 7] = [
 
 /// 隔行扫描的 PNG 边解码边缩小：像素不按行序到达，按坐标累加进新图的一格。
 ///
-/// 分格与 [`Shrinker`] 相同（[`spans`]），结果也相同。每格的和用 `u32`：一格最多
-/// `PIXELS_MAX / KEEP_MAX` 个原像素（约 3.9 万），每个乘不透明度后不超过 65025，和不超过 26 亿。
+/// 分格与 [`Shrinker`] 相同（[`spans`]），结果也相同。每格的和用 `u64`：生成极小缩略图时
+/// 单格可汇聚超过 6.6 万个原像素，用 `u32` 会溢出。
 struct Scatter {
     /// 缩小后的宽、高（像素）。
     kept: (usize, usize),
@@ -298,7 +298,7 @@ struct Scatter {
     /// 原图的宽、高（像素）。
     size: (usize, usize),
     /// 新图每格的（R、G、B 各乘不透明度之和，不透明度之和），按行排列。
-    sums: Vec<[u32; 4]>,
+    sums: Vec<[u64; 4]>,
 }
 
 impl Scatter {
@@ -329,10 +329,10 @@ impl Scatter {
         for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
             let x = self.col_of[x_start + i * x_step] as usize;
             let sum = &mut self.sums[base + x];
-            let a = u32::from(p[3]);
-            sum[0] += u32::from(p[0]) * a;
-            sum[1] += u32::from(p[1]) * a;
-            sum[2] += u32::from(p[2]) * a;
+            let a = u64::from(p[3]);
+            sum[0] += u64::from(p[0]) * a;
+            sum[1] += u64::from(p[1]) * a;
+            sum[2] += u64::from(p[2]) * a;
             sum[3] += a;
         }
     }
@@ -344,7 +344,7 @@ impl Scatter {
         let mut rgba = Vec::with_capacity(w * h * 4);
         for (y, &(y0, y1)) in rows.iter().enumerate() {
             for (x, &(x0, x1)) in columns.iter().enumerate() {
-                let sum = self.sums[y * w + x].map(u64::from);
+                let sum = self.sums[y * w + x];
                 rgba.extend_from_slice(&average(sum, ((y1 - y0) * (x1 - x0)) as u64));
             }
         }
@@ -610,10 +610,16 @@ fn decode_dib(dib: &[u8], pixels_at: Option<usize>, icon: bool) -> Result<Pixels
                 .ok_or(plinth_i18n::t!("preview-image-palette-incomplete").to_owned())
         })
         .collect::<Result<_, _>>()?;
+    if !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32) {
+        return Err(plinth_i18n::t!(
+            "preview-image-bmp-depth-unsupported",
+            bits = bits
+        ));
+    }
     let start = pixels_at.unwrap_or(palette_at + palette_entries * entry);
     let stride = (width as usize * usize::from(bits)).div_ceil(32) * 4;
     let (w, h) = (width as usize, height as usize);
-    if dib.len() < start + stride * h {
+    if dib.len() < start.saturating_add(stride.saturating_mul(h)) {
         return Err(plinth_i18n::t!("preview-image-truncated").to_owned());
     }
 

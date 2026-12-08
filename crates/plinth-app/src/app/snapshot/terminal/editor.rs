@@ -588,7 +588,6 @@ fn the_terminal_can_sit_right_of_the_editor() {
 
 #[test]
 fn the_status_bar_button_slides_the_panel_out_and_back() {
-    use crate::app::StatusItem;
     use crate::theme::ISLAND_GAP;
     use std::time::Duration;
 
@@ -599,12 +598,8 @@ fn the_status_bar_button_slides_the_panel_out_and_back() {
     let size = app.terminal_size();
     let button = |app: &mut App| {
         paint(app);
-        let (pill, _) = *app
-            .hits
-            .status
-            .iter()
-            .find(|(_, item)| *item == StatusItem::Terminal)
-            .unwrap();
+        let pill = app.layout.terminal_button;
+        assert!(pill.w > 0.0);
         (pill.x + pill.w / 2.0, pill.y + pill.h / 2.0)
     };
 

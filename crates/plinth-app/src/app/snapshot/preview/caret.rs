@@ -297,7 +297,14 @@ fn a_click_below_the_body_opens_one_empty_paragraph() {
         let (x, y) = below(&app);
         app.on_mouse_move(x, y);
         app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+        settle(&mut app);
+        assert!(
+            app.virtual_tail_active(),
+            "{name}: virtual tail must enter on mouse_down"
+        );
         assert_eq!(doc_text(&app), source);
+        assert!(!app.editor.active().unwrap().is_dirty(), "{name}");
+        let down_cursor = app.ime.cursor.unwrap();
         app.on_mouse_up(MouseButton::Left);
         settle(&mut app);
 
@@ -305,7 +312,11 @@ fn a_click_below_the_body_opens_one_empty_paragraph() {
         assert_eq!(doc_text(&app), source, "{name}");
         assert!(!app.editor.active().unwrap().is_dirty(), "{name}");
         assert!(app.virtual_tail_active(), "{name}");
-        assert!(app.ime.cursor.is_some(), "{name}");
+        assert_eq!(
+            app.ime.cursor.unwrap().y,
+            down_cursor.y,
+            "{name}: cursor y must not jump between mouse_down and mouse_up"
+        );
 
         let single_click = |app: &mut App, (px, py): (f32, f32)| {
             app.on_mouse_move(px, py);
@@ -313,7 +324,13 @@ fn a_click_below_the_body_opens_one_empty_paragraph() {
             app.on_mouse_up(MouseButton::Left);
         };
         let at = below(&app);
-        single_click(&mut app, at);
+        app.on_mouse_move(at.0, at.1);
+        app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+        assert!(
+            app.virtual_tail_active(),
+            "{name}: re-click below body must stay in virtual tail on mouse_down"
+        );
+        app.on_mouse_up(MouseButton::Left);
         assert_eq!(doc_text(&app), source, "{name}");
         assert!(!app.editor.active().unwrap().is_dirty(), "{name}");
 
@@ -1198,5 +1215,51 @@ fn enter_type_delete_then_backspace_removes_both_paragraph_newlines() {
     assert!(app.markdown_key(&Key::Named(NamedKey::Backspace), false));
     assert_eq!(doc_text(&app), "第一段");
     assert_eq!(app.live_caret_source(), Some("第一段".len()));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn tail_click_enters_virtual_tail_on_mouse_down_and_drag_up_selects_text() {
+    let source = "第一段\n\n# 末尾标题";
+    let (mut app, dir) = live_doc("md-tail-mouse-down-drag", source);
+    put_caret(&mut app, "末尾标题", true);
+    let last_line_y = app.ime.cursor.unwrap().y;
+
+    let (x, y, heading_y) = {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let origin_y = laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll());
+        let heading_top = laid.tops()[1];
+        let heading_h = laid.block_at(1).unwrap().height;
+        (
+            laid.column_bounds().0 + 10.0,
+            app.preview.markdown.area.y + laid.height() - app.preview.markdown.scroll() + 20.0,
+            origin_y + heading_top + heading_h * 0.5,
+        )
+    };
+
+    app.on_mouse_move(x, y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+    assert!(app.virtual_tail_active());
+    assert!(app.live_layout_leaf().is_none());
+    settle(&mut app);
+    assert!(
+        app.ime.cursor.unwrap().y > last_line_y,
+        "cursor should land on virtual tail immediately on mouse_down: {} <= {last_line_y}",
+        app.ime.cursor.unwrap().y
+    );
+
+    // Horizontal jitter below the body still stays in virtual tail with empty selection.
+    app.on_mouse_move(x + 6.0, y);
+    assert!(app.virtual_tail_active());
+    assert!(app.editor.active().unwrap().selection.is_empty());
+
+    // Dragging upward into the last heading exits virtual tail and selects text from the end.
+    app.on_mouse_move(x, heading_y);
+    assert!(!app.virtual_tail_active());
+    assert!(!app.editor.active().unwrap().selection.is_empty());
+
+    app.on_mouse_up(MouseButton::Left);
+    assert!(!app.virtual_tail_active());
+    assert!(!app.editor.active().unwrap().selection.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }

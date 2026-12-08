@@ -5,7 +5,7 @@ use super::*;
 use crate::keymap::{Action, Context};
 
 /// 打开内容为 `text` 的 Markdown 文件，只看源代码。
-fn source_doc(name: &str, text: &str) -> (App, PathBuf) {
+pub(super) fn source_doc(name: &str, text: &str) -> (App, PathBuf) {
     let dir = sample_folder(name);
     let path = dir.join("NOTES.md");
     std::fs::write(&path, text).unwrap();
@@ -15,7 +15,7 @@ fn source_doc(name: &str, text: &str) -> (App, PathBuf) {
 }
 
 /// 返回在光标处插入 `|`（有选区时在两端插入 `[`、`]`）后的文档文字。
-fn marked(app: &App) -> String {
+pub(super) fn marked(app: &App) -> String {
     let doc = app.editor.active().unwrap();
     let rope = doc.text().rope().unwrap();
     let (a, b) = (
@@ -227,6 +227,7 @@ fn link_paths_are_suggested_while_typing() {
         (hits.iter())
             .map(|hit| match hit {
                 Hit::File(path, _) => path.clone(),
+                Hit::Directory { insert, .. } => insert.clone(),
                 Hit::Heading(_, _, slug) => format!("#{slug}"),
                 Hit::Command(command) => format!("/{}", command.label()),
                 Hit::Snippet { title, .. } => format!("/{title}"),
@@ -819,49 +820,6 @@ fn slash_lists_writing_commands() {
     assert!(
         app.preview.markdown.suggest.hits.is_empty() || app.preview.markdown.suggest.at.is_none()
     );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 可编辑的预览中选中文字后显示格式工具栏，按钮执行写作命令；选区改变或关闭设置后不显示。
-#[test]
-fn selecting_text_shows_the_format_toolbar() {
-    use crate::app::preview::markdown::toolbar::Tool;
-    let (mut app, dir) = live_doc("md-toolbar", "前文\n\n这是一段要强调的文字。\n");
-    let select = |app: &mut App, needle: &str| {
-        let text = doc_text(app);
-        let at = text.find(needle).unwrap();
-        let doc = app.editor.active_mut().unwrap();
-        let rope = doc.text().rope().unwrap();
-        let (a, b) = (rope.byte_to_char(at), rope.byte_to_char(at + needle.len()));
-        doc.selection = plinth_core::Selection::new(a, b);
-        app.start_live_editing();
-        app.offer_selection_toolbar();
-        paint(app);
-    };
-    select(&mut app, "强调");
-    assert!(app.hits.selection_card.is_some());
-    shoot(&mut app, "md-toolbar");
-    let bold = (app.hits.selection_tools.iter())
-        .find(|(_, t)| *t == Tool::Bold)
-        .map(|(r, _)| *r)
-        .unwrap();
-    super::click(&mut app, (bold.x + bold.w / 2.0, bold.y + bold.h / 2.0));
-    paint(&mut app);
-    assert!(
-        doc_text(&app).contains("要**强调**的"),
-        "{}",
-        doc_text(&app)
-    );
-    assert!(app.hits.selection_card.is_some());
-    assert_eq!(app.active_tools(), [Tool::Bold]);
-    // 选区改变后不再显示。
-    put_caret(&mut app, "文字", true);
-    paint(&mut app);
-    assert!(app.hits.selection_card.is_none());
-    // 关闭设置后不显示。
-    app.config.markdown_selection_toolbar = Some(false);
-    select(&mut app, "前文");
-    assert!(app.hits.selection_card.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

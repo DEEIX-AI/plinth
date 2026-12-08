@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use plinth_core::Selection;
-use plinth_preview::markdown::Markdown;
+use plinth_markdown::Markdown;
 use ropey::Rope;
 
 use crate::mapping::{SourceBridge, line_end};
@@ -530,19 +530,19 @@ pub fn visible_position(
         && let line = rope.char_to_line(pos)
         && let Some(leaf) = SourceBridge::new(rope, md, 0, Some(0)).leaf_at(rope.char_to_byte(pos))
         && leaf.table
-        && plinth_preview::markdown::cells::is_delimiter(&crate::mapping::line_text(rope, line))
+        && plinth_markdown::cells::is_delimiter(&crate::mapping::line_text(rope, line))
     {
         if forward {
             if line + 1 < rope.len_lines() {
                 let next_line = crate::mapping::line_text(rope, line + 1);
-                if let Some(first) = plinth_preview::markdown::cells::cells(&next_line).first() {
+                if let Some(first) = plinth_markdown::cells::cells(&next_line).first() {
                     return rope.line_to_char(line + 1)
                         + next_line[..first.content.start].chars().count();
                 }
             }
         } else if let Some(prev) = line.checked_sub(1) {
             let prev_line = crate::mapping::line_text(rope, prev);
-            if let Some(last) = plinth_preview::markdown::cells::cells(&prev_line).last() {
+            if let Some(last) = plinth_markdown::cells::cells(&prev_line).last() {
                 return rope.line_to_char(prev) + prev_line[..last.content.end].chars().count();
             }
         }
@@ -645,7 +645,7 @@ pub fn vertical_move_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plinth_preview::markdown;
+    use plinth_markdown as markdown;
 
     #[test]
     fn live_state_tracks_editing_empty_paragraph_and_caret_anchor() {
@@ -946,7 +946,7 @@ impl<D: Copy + Eq> DocumentSession<D> {
                     ));
                 }
                 if !parsed {
-                    self.parsed = Some(std::sync::Arc::new(plinth_preview::markdown::parse(
+                    self.parsed = Some(std::sync::Arc::new(plinth_markdown::parse(
                         &rope.to_string(),
                     )));
                 }
@@ -975,7 +975,7 @@ impl<D: Copy + Eq> DocumentSession<D> {
             return false;
         };
         let bytes = rope.len_bytes();
-        plinth_preview::markdown::reparse_local_bounded(
+        plinth_markdown::reparse_local_bounded(
             parsed,
             old_edit,
             new_edit,
@@ -1019,7 +1019,7 @@ mod document_session_tests {
         });
         assert_eq!(
             session.parsed.as_deref(),
-            Some(&plinth_preview::markdown::parse(new))
+            Some(&plinth_markdown::parse(new))
         );
         assert_eq!(
             session.decorations.get(mark).unwrap().range,

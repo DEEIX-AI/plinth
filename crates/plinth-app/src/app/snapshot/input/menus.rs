@@ -219,8 +219,10 @@ fn notebook_sidebar_context_menu_creates_markdown_and_only_offers_available_past
             Some(MenuCommand::NewFile),
             Some(MenuCommand::NewFolder),
             None,
+            Some(MenuCommand::OpenDefaultApp),
             Some(MenuCommand::CopyPath),
-            Some(MenuCommand::Reveal)
+            Some(MenuCommand::Reveal),
+            Some(MenuCommand::CopyFolderPrompt)
         ]
     );
     app.run_menu_command(MenuCommand::NewFile);
@@ -251,10 +253,12 @@ fn notebook_sidebar_context_menu_creates_markdown_and_only_offers_available_past
             Some(MenuCommand::NewFile),
             Some(MenuCommand::NewFolder),
             None,
+            Some(MenuCommand::OpenDefaultApp),
             Some(MenuCommand::Paste),
             None,
             Some(MenuCommand::CopyPath),
-            Some(MenuCommand::Reveal)
+            Some(MenuCommand::Reveal),
+            Some(MenuCommand::CopyFolderPrompt)
         ]
     );
     app.run_menu_command(MenuCommand::NewFolder);

@@ -35,6 +35,7 @@ use images::load_downloaded;
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
 pub(crate) mod laid;
 pub(crate) mod links;
+pub(crate) use links::{local_target, percent_decode};
 mod live;
 mod live_caret;
 mod live_selection;
@@ -46,6 +47,7 @@ mod scroll;
 pub(crate) mod slash;
 pub(crate) mod suggest;
 pub(crate) mod table;
+pub(crate) use table::{TableBar, TableHover, TableSelection};
 pub(crate) mod toolbar;
 mod viewer;
 mod writing;
@@ -66,7 +68,7 @@ type Converted = (Markdown, Media, Option<Arc<[TocEntry]>>);
 /// 后台任务的结果。
 enum Done {
     /// 文档、所依据的文档版本、解析结果、解析所用的时间。
-    Parsed(DocumentId, u64, Markdown, std::time::Duration),
+    Parsed(DocumentId, u64, bool, Markdown, std::time::Duration),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
     Converted(DocumentId, u64, Result<Converted, String>),
     /// 图片（解析后的本地路径）、读取结果。
@@ -79,7 +81,8 @@ enum Done {
     ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
 }
 
-pub(crate) use plinth_typeset::ImageSlot;
+#[cfg(test)]
+pub(crate) use images::ImageSlot;
 
 /// 可编辑的预览在界面线程上解析的时间预算：60 Hz 下一帧（约 16.7 ms）的四分之一。
 ///
@@ -104,59 +107,6 @@ const RECENT_DOC_STATES: usize = 64;
 const RECENT_MEMOS: usize = 3;
 
 /// 当前标签的 Markdown 预览。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TableHover {
-    InsertCol { block: usize, at: usize },
-    InsertRow { block: usize, at: usize },
-    ColHandle { block: usize, col: usize },
-    RowHandle { block: usize, row: usize },
-    TableCorner { block: usize, over_button: bool },
-}
-
-/// 实时表格的矩形多单元格选区（从锚点格到焦点格，行号均按视觉行计）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TableSelection {
-    pub(crate) doc: DocumentId,
-    pub(crate) revision: u64,
-    pub(crate) block: usize,
-    pub(crate) range: std::ops::Range<usize>,
-    pub(crate) anchor: (usize, usize),
-    pub(crate) focus: (usize, usize),
-}
-
-impl TableSelection {
-    pub(crate) fn rows(&self) -> std::ops::RangeInclusive<usize> {
-        let (r0, r1) = (
-            self.anchor.0.min(self.focus.0),
-            self.anchor.0.max(self.focus.0),
-        );
-        r0..=r1
-    }
-
-    pub(crate) fn cols(&self) -> std::ops::RangeInclusive<usize> {
-        let (c0, c1) = (
-            self.anchor.1.min(self.focus.1),
-            self.anchor.1.max(self.focus.1),
-        );
-        c0..=c1
-    }
-
-    pub(crate) fn matches(&self, doc: DocumentId, revision: u64) -> bool {
-        self.doc == doc && self.revision == revision
-    }
-}
-
-/// 可横向滚动的表格的滚动条，见 [`MarkdownPreview::table_bar`]。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct TableBar {
-    /// 表格：（顶层块序号，块中表格的序号）。
-    pub key: (usize, usize),
-    /// 滚动条的轨道（窗口坐标）：表格的显示区域，滑块位于其底部。
-    pub track: plinth_render::Rect,
-    /// 表格的总宽度（逻辑像素）。
-    pub content: f32,
-}
-
 pub(crate) struct MarkdownPreview {
     /// 上一帧的绘制区域（分栏的右半边或整个编辑区）；不显示时为空矩形。
     pub area: plinth_render::Rect,
@@ -170,6 +120,7 @@ pub(crate) struct MarkdownPreview {
     pub(crate) parse_serial: usize,
     /// 最新解析过的文档版本号（`revision`）。
     checked: Option<u64>,
+    parse_line_breaks: bool,
     /// 正在后台解析的版本号（`revision`）。
     pending: Option<u64>,
     /// 首次为当前文档发起后台解析的时刻：在该文档拿到第一份解析结果前，用于配合
@@ -206,6 +157,8 @@ pub(crate) struct MarkdownPreview {
     pub toggled_now: Option<String>,
     /// 点击 `其他.md#标题` 打开的文档与目标标题：该文档排版完成后滚动到该标题。
     pub pending_anchor: Option<(DocumentId, String)>,
+    pub(crate) link_sources: HashMap<DocumentId, DocumentId>,
+    pub(crate) standalone_diagram: Option<(DocumentId, u64, viewer::DiagramView)>,
     /// 最近一次横向滚动的表格：（顶层块序号，块中表格的序号），见 `view::markdown` 的
     /// `Laid::hscroll`。
     pub last_table: Option<(usize, usize)>,
@@ -268,14 +221,22 @@ pub(crate) struct MarkdownPreview {
     pub(crate) suggest: suggest::Suggest,
     /// 鼠标选中文字后的选区，选区不变时显示格式工具栏。
     pub(crate) toolbar: Option<(DocumentId, plinth_core::Selection)>,
+    pub(crate) toolbar_left: Option<f32>,
     /// 正文链接的检查结果。
     pub(crate) links: links::LinkChecks,
     /// 右键点击的本地图片文件，供菜单「在新标签中打开图片」使用。
     pub(crate) menu_picture: Option<PathBuf>,
+    pub(crate) menu_link: Option<(String, String)>,
     /// 右键点击的图片，供菜单「图片大小」使用。
     pub(crate) menu_image: Option<resize::ImageAt>,
     /// 正在拖动把手的图片。
     pub(crate) resizing: Option<resize::Resizing>,
+    /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
+    pub(crate) table_col_widths: HashMap<DocumentId, HashMap<usize, Vec<f32>>>,
+    /// `table_col_widths` 的单调版本号，用于在重排与缓存复用时识别列宽变化。
+    pub(crate) table_widths_rev: u64,
+    /// 正在进行的表格列宽拖拽状态。
+    pub(crate) table_col_resize: Option<table::TableColResize>,
     /// 非侵入式视图装饰层（搜索高亮、断链诊断、批注、AI 原位预览等），随编辑自动同步锚点。
     /// `decorations` 最近一次同步对应的文档版本号。
     decorations_revision: Option<u64>,
@@ -349,6 +310,7 @@ impl Default for MarkdownPreview {
             doc_path: None,
             parse_serial: 0,
             checked: None,
+            parse_line_breaks: false,
             pending: None,
             first_parse_since: None,
             cost: None,
@@ -369,6 +331,8 @@ impl Default for MarkdownPreview {
             toggled: HashSet::new(),
             toggled_now: None,
             pending_anchor: None,
+            link_sources: HashMap::new(),
+            standalone_diagram: None,
             catch_up: scroll::CatchUp::default(),
             anchor_flash: None,
             diagram: None,
@@ -396,9 +360,14 @@ impl Default for MarkdownPreview {
             suggest: Default::default(),
             links: Default::default(),
             toolbar: None,
+            toolbar_left: None,
             menu_picture: None,
+            menu_link: None,
             menu_image: None,
             resizing: None,
+            table_col_widths: HashMap::new(),
+            table_widths_rev: 0,
+            table_col_resize: None,
             decorations_revision: None,
             search_deco_key: None,
             diag_deco_key: None,
@@ -411,9 +380,14 @@ impl Default for MarkdownPreview {
 impl MarkdownPreview {
     /// 标签 `id` 关闭后释放其按 ID 索引的滚动与属性面板状态（按路径记忆的仍保留）。
     pub(crate) fn forget(&mut self, id: DocumentId) {
+        self.link_sources
+            .retain(|target, source| *target != id && *source != id);
         self.scrolls.remove(&id);
         self.property_collapsed.remove(&id);
         self.property_source.remove(&id);
+        if self.table_col_widths.remove(&id).is_some() {
+            self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
+        }
     }
 
     /// 和 `other` 交换各本书的阅读位置。
@@ -534,6 +508,7 @@ impl MarkdownPreview {
         self.image_hover = None;
         self.table_hover = None;
         self.table_selection = None;
+        self.table_col_resize = None;
         self.blocks.clear();
         self.last_live_click = None;
         self.find_doc = None;
@@ -710,8 +685,10 @@ impl App {
         };
         let (id, revision, path) = (doc.id, doc.revision, doc.path.clone());
         let md = &mut self.preview.markdown;
-        if md.doc != Some(id) {
+        let breaks = self.config.markdown_preserve_line_breaks == Some(true);
+        if md.doc != Some(id) || md.parse_line_breaks != breaks {
             md.reset(Some(id), path);
+            md.parse_line_breaks = breaks;
         } else if md.doc_path != path {
             md.doc_path = path;
         }
@@ -771,7 +748,8 @@ impl App {
         if md.session.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES {
             let started = web_time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
-            let parsed = crate::frame_log::time_parse(|| markdown::parse(&text));
+            let parsed =
+                crate::frame_log::time_parse(|| markdown::parse_with_line_breaks(&text, breaks));
             md.cost = Some(started.elapsed());
             md.pending = None;
             md.first_parse_since = None;
@@ -788,8 +766,8 @@ impl App {
         plinth_editor::background::spawn(move || {
             let started = web_time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
-            let parsed = markdown::parse(&text);
-            let done = Done::Parsed(id, revision, parsed, started.elapsed());
+            let parsed = markdown::parse_with_line_breaks(&text, breaks);
+            let done = Done::Parsed(id, revision, breaks, parsed, started.elapsed());
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -850,7 +828,9 @@ impl App {
             return false;
         }
         let started = web_time::Instant::now();
-        let parsed = crate::frame_log::time_parse(|| markdown::parse(&rope.to_string()));
+        let parsed = crate::frame_log::time_parse(|| {
+            markdown::parse_with_line_breaks(&rope.to_string(), md.parse_line_breaks)
+        });
         md.cost = Some(started.elapsed());
         md.pending = None;
         md.first_parse_since = None;
@@ -868,7 +848,9 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
-                Done::Parsed(id, revision, parsed, cost) => {
+                Done::Parsed(id, revision, breaks, parsed, cost)
+                    if breaks == md.parse_line_breaks =>
+                {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
@@ -879,6 +861,7 @@ impl App {
                     md.session.parsed = Some(Arc::new(parsed));
                     md.parse_serial = md.parse_serial.wrapping_add(1);
                 }
+                Done::Parsed(..) => {}
                 Done::Converted(id, revision, result) => {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
@@ -944,6 +927,11 @@ impl App {
     ///
     /// 目标同为 Markdown 时直接显示可编辑的排版视图；`其他.md#标题` 在排版完成后滚到该标题。
     pub(in crate::app) fn open_markdown_file(&mut self, path: &Path, url: &str) {
+        self.open_markdown_file_at(path, url, None);
+    }
+
+    fn open_markdown_file_at(&mut self, path: &Path, url: &str, place: Option<(usize, usize)>) {
+        let source = self.editor.active().map(|doc| doc.id);
         let mode = self
             .editor
             .active()
@@ -957,13 +945,26 @@ impl App {
                 return;
             };
             let id = doc.id;
+            if let Some(source) =
+                source.filter(|source| *source != id && app.editor.index_of(*source).is_some())
+            {
+                app.preview.markdown.link_sources.insert(id, source);
+            }
+            if let Some((line, col)) = place {
+                app.set_preview_mode(PreviewMode::Source);
+                app.go_to(line, col, 0);
+                return;
+            }
             match doc.preview_kind() {
                 Some(PreviewKind::Markdown) if doc.preview_mode() != PreviewMode::Preview => {
                     app.set_preview_mode(PreviewMode::Preview);
                 }
-                Some(PreviewKind::Svg | PreviewKind::Table | PreviewKind::Json)
-                    if doc.preview_mode() == PreviewMode::Source =>
-                {
+                Some(
+                    PreviewKind::Svg
+                    | PreviewKind::Table
+                    | PreviewKind::Json
+                    | PreviewKind::Mermaid,
+                ) if doc.preview_mode() == PreviewMode::Source => {
                     if let Some(mode) = mode {
                         app.set_preview_mode(mode);
                     }
@@ -1210,9 +1211,27 @@ impl App {
         let pictures = &self.hits.markdown_pictures;
         let picture = (pictures.iter().rev()).find(|(r, _)| r.contains(x, y));
         self.preview.markdown.menu_picture = picture.map(|(_, path)| path.clone());
-        // 链接上的右键点击不在此处理，包在链接中的图片除外。
-        let on_link = self.markdown_link_at(x, y).is_some() && picture.is_none();
-        if !self.preview.markdown.area.contains(x, y) || on_link {
+        let link = self
+            .markdown_link_at(x, y)
+            .filter(|&index| !self.markdown_link_is_control(index));
+        self.preview.markdown.menu_link = link.and_then(|index| {
+            let target = self.hits.markdown_links.get(index)?.1.clone();
+            let source = self.preview.markdown.source_at(x, y);
+            let text = source
+                .and_then(|source| {
+                    let parsed = self.preview.markdown.session.parsed.as_ref()?;
+                    parsed
+                        .links_with_text()
+                        .into_iter()
+                        .find(|(range, url, _)| {
+                            *url == target && range.start <= source && source <= range.end
+                        })
+                        .map(|(_, _, text)| text.to_owned())
+                })
+                .unwrap_or_default();
+            Some((target, text))
+        });
+        if !self.preview.markdown.area.contains(x, y) {
             return false;
         }
         self.focus = crate::app::Focus::Editor;
@@ -1395,63 +1414,6 @@ fn text_row(doc: &plinth_editor::Document, line: f32) -> f64 {
     let whole = (line.max(0.0) as usize).min(last);
     let rows = doc.rows_of(whole).max(1) as f64;
     doc.row_of(whole) as f64 + f64::from((line - whole as f32).clamp(0.0, 1.0)) * rows
-}
-
-/// 返回文档 `doc` 中地址 `url` 指向的本地文件；网址、`mailto:` 等返回 `None`。
-///
-/// 去掉 `#…`、`?…`，相对路径按文档所在目录解析，并还原 `%20` 等转义。`file://主机/路径`
-/// 取其中的路径：本地文件都在编辑区中打开，不交给系统，因为系统打开 `.app`、`.command`
-/// 时会运行这些文件。
-pub(crate) fn local_target(doc: &Path, url: &str) -> Option<PathBuf> {
-    let url = match url.strip_prefix("file://") {
-        Some(rest) => &rest[rest.find('/')?..],
-        None if url.is_empty()
-            || url.contains("://")
-            || plinth_preview::note_links::is_web(url)
-            || url.starts_with("mailto:")
-            || url.starts_with("data:") =>
-        {
-            return None;
-        }
-        None => url,
-    };
-    let path = url.split(['#', '?']).next().unwrap_or_default();
-    if path.is_empty() {
-        return None;
-    }
-    let path = percent_decode(path);
-    let path = Path::new(&path);
-    Some(if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        doc.parent()?.join(path)
-    })
-}
-
-/// 还原网址里 `%xx` 形式的转义；不是合法 UTF-8 时原样返回。
-pub(crate) fn percent_decode(text: &str) -> String {
-    if !text.contains('%') {
-        return text.to_owned();
-    }
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        if bytes[i] == b'%'
-            && let (Some(hi), Some(lo)) = (
-                bytes.get(i + 1).copied().and_then(hex),
-                bytes.get(i + 2).copied().and_then(hex),
-            )
-        {
-            out.push((hi * 16 + lo) as u8);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
 impl App {

@@ -680,3 +680,196 @@ fn the_title_bar_config_applies_at_once() {
     assert!(app.window.controls && app.layout.controls.w > 0.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn moving_a_tab_between_windows_preserves_its_unsaved_text_and_undo_history() {
+    let (mut plinth, from, to, dir) = two_windows("windows-transfer");
+    let source = plinth.app(from);
+    source.new_file();
+    source.run(Command::Insert("unsaved draft".into()));
+    let id = source.editor.active().unwrap().id;
+    assert!(source.run_action(crate::keymap::Action::MoveTabToWindow));
+    assert_eq!(
+        plinth.settle_for_test().0,
+        [Request::MoveTabToWindow(from, id)]
+    );
+    let doc = plinth.app(from).take_tab_for_window(id).unwrap();
+    assert!(plinth.app(from).editor.index_of(id).is_none());
+    let destination = plinth.app(to);
+    destination.receive_tab_from_window(doc);
+    let text = |app: &App| {
+        app.editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(text(destination), "unsaved draft");
+    destination.run(Command::Undo);
+    assert!(text(destination).is_empty());
+    destination.run(Command::Redo);
+    assert_eq!(text(destination), "unsaved draft");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
+    use winit::window::ResizeDirection;
+
+    let dir = sample_folder("window-corners");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.window.controls = true;
+    app.relayout();
+    assert!(app.layout.sidebar.x >= 0.0 && app.layout.sidebar.right() > 0.0);
+
+    // 默认没有窗口外圆角时，所有卡片四角保持 `RADIUS_ISLAND`。
+    assert_eq!(app.window.corner_radii, [0.0; 4]);
+    let sidebar = app.layout.sidebar;
+    assert_eq!(app.island_corners(sidebar), [RADIUS_ISLAND; 4]);
+
+    // 启用 12 px 外圆角后：贴近窗口外缘的角收敛为同心角 `12 - 6 = 6`，内角保持 `RADIUS_ISLAND`。
+    app.window.corner_radii = [12.0; 4];
+    let sidebar_corners = app.island_corners(sidebar);
+    assert_eq!(sidebar_corners[0], 6.0);
+    assert_eq!(sidebar_corners[1], RADIUS_ISLAND);
+    assert_eq!(sidebar_corners[2], RADIUS_ISLAND);
+    assert_eq!(sidebar_corners[3], 6.0);
+
+    let editor_card = Rect::new(
+        app.layout.top_bar.x,
+        app.layout.top_bar.y,
+        app.layout.top_bar.w,
+        app.layout.editor.bottom() - app.layout.top_bar.y,
+    );
+    let editor_corners = app.island_corners(editor_card);
+    assert_eq!(editor_corners[0], RADIUS_ISLAND);
+    assert_eq!(editor_corners[1], 6.0);
+    assert_eq!(editor_corners[2], 6.0);
+    assert_eq!(editor_corners[3], RADIUS_ISLAND);
+
+    // 界面缩放到 150% 时，外圆角按系统逻辑像素保持不变，内侧同心角按缩放后像素落到下限 4.0。
+    app.config.ui_zoom = Some(150);
+    assert_eq!(app.island_corners(sidebar)[0], 4.0);
+    app.config.ui_zoom = None;
+
+    // 12 px 外圆角下，四角对角拖动区适度放大（(5, 5) 可命中），且不遮挡右上角关闭按钮。
+    let w = app.layout.window.w;
+    assert_eq!(
+        app.resize_edge_at(5.0, 5.0),
+        Some(ResizeDirection::NorthWest)
+    );
+    assert_eq!(
+        app.resize_edge_at(w - 5.0, 5.0),
+        Some(ResizeDirection::NorthEast)
+    );
+    assert_eq!(app.resize_edge_at(5.0, 24.0), None);
+    let (close_rect, _) = app.window_control_rects()[2];
+    assert_eq!(
+        app.resize_edge_at(
+            close_rect.x + close_rect.w / 2.0,
+            close_rect.y + close_rect.h / 2.0
+        ),
+        None
+    );
+
+    // 离屏绘制整帧并叠加 `draw_window_frame`：四角透明、预乘正确、四边外框与底色形成对比。
+    app.select_theme(false);
+    let mut renderer = app.frame.renderer.take().unwrap();
+    app.declare_base(&mut renderer);
+    renderer.draw(|frame| {
+        view::draw(&mut app, frame);
+        view::draw_window_frame(&app, frame);
+    });
+    let image = renderer.image().unwrap();
+    let iw = image.width as usize;
+    let ih = image.height as usize;
+    assert_eq!(image.pixels[0], 0);
+    assert_eq!(image.pixels[iw - 1], 0);
+    assert_eq!(image.pixels[(ih - 1) * iw], 0);
+    assert_eq!(image.pixels[ih * iw - 1], 0);
+    let top_mid = image.pixels[iw / 2];
+    let interior = image.pixels[2 * iw + iw / 2];
+    assert_eq!(top_mid >> 24, 0xff);
+    assert_ne!(top_mid, interior);
+    app.frame.renderer = Some(renderer);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
+    use crate::app::StatusKey;
+
+    let dir = sample_folder("windows-status-toggle");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Hello\n\nSome markdown writing.\n").unwrap();
+
+    let mut plinth = Plinth::new(None, None);
+    let mut main_app = blank_app(false);
+    main_app.panels.sidebar.legacy_chrome = false;
+    main_app.store.config_path = Some(dir.join("config.json"));
+    main_app.open_path(&note);
+    main_app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    paint(&mut main_app);
+
+    // 默认隐藏状态栏。
+    assert!(!main_app.status_bar_shown());
+    assert_eq!(main_app.layout.status.h, ISLAND_MARGIN);
+
+    let main = plinth.add_detached(main_app);
+    plinth.set_active(main);
+
+    // 在独立设置窗口（Windows / Linux / macOS 通用）切换「显示状态栏」，应立即同步到主窗口并渲染字数/字符/大小。
+    {
+        let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
+        settings.frame.renderer = blank_app(false).frame.renderer.take();
+        paint(settings);
+        assert!(!settings.switch_on(Setting::StatusBar));
+        click_part(settings, SettingsPart::Switch(Setting::StatusBar));
+        assert!(settings.switch_on(Setting::StatusBar));
+    }
+    plinth.settle_for_test();
+
+    {
+        let app = plinth.app(main);
+        assert!(app.status_bar_shown());
+        app.track_words();
+        paint(app);
+        assert_eq!(app.layout.status.h, STATUS_HEIGHT);
+        let keys: Vec<_> = app
+            .status
+            .motion
+            .entries()
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(keys, [StatusKey::Words]);
+        assert!(
+            !app.hits
+                .status
+                .iter()
+                .any(|(_, item)| *item == crate::app::StatusItem::ReadOnly)
+        );
+    }
+
+    // 再次关闭开关，主窗口状态栏应恢复隐藏。
+    {
+        let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
+        paint(settings);
+        assert!(settings.switch_on(Setting::StatusBar));
+        click_part(settings, SettingsPart::Switch(Setting::StatusBar));
+        assert!(!settings.switch_on(Setting::StatusBar));
+    }
+    plinth.settle_for_test();
+
+    {
+        let app = plinth.app(main);
+        assert!(!app.status_bar_shown());
+        paint(app);
+        assert_eq!(app.layout.status.h, ISLAND_MARGIN);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

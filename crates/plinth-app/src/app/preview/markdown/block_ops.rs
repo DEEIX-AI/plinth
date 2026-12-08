@@ -702,6 +702,8 @@ impl App {
         if !marquee.active {
             if self.preview.markdown.in_content(marquee.start.0) {
                 self.click_live_inner(marquee.start.0, marquee.start.1, Some(1), false);
+                self.finish_markdown_drag();
+                self.pointer.drag = Drag::None;
             }
         } else if let Some(caret) = self
             .active_block_selection()

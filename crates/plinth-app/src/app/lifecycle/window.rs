@@ -369,6 +369,7 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
+        self.place_settings_button();
         let single_doc = self.writing_workspace()
             && !self.persistent_tabs()
             && self.editor.documents.len() <= 1
@@ -410,6 +411,24 @@ impl App {
         self.place_browser_button();
         self.place_split();
         self.place_minimap();
+    }
+
+    /// 写作窗口在顶栏右端留出常驻设置入口按钮，标签栏与其它右端按钮让出这一块。
+    fn place_settings_button(&mut self) {
+        let show = self.writing_workspace() && !self.settings.standalone;
+        let l = &mut self.layout;
+        l.settings_button = Rect::default();
+        if !show || l.tabs.w < BUTTON * 2.0 {
+            return;
+        }
+        let tabs = l.tabs;
+        l.settings_button = Rect::new(
+            tabs.right() - BUTTON,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
     }
 
     /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
@@ -583,6 +602,7 @@ impl App {
         l.terminal_divider = Rect::default();
         l.column = Rect::default();
         if shown <= 0.0 {
+            self.terminal.drawn_right = right;
             return;
         }
         // 编辑区一栏：顶栏那一行连同下面的编辑区。
@@ -594,15 +614,26 @@ impl App {
         );
         l.column = column;
         if full >= 1.0 {
+            self.terminal.drawn_right = right;
             self.place_full_terminal(column, shown, right);
             return;
         }
-        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
-        if right {
-            let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
-            if room < terminal::MIN_WIDTH {
+        let fits_right = column.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP >= terminal::MIN_WIDTH;
+        let fits_bottom = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP >= terminal::MIN_HEIGHT;
+        let drawn_right = match (right, fits_right, fits_bottom) {
+            (true, true, _) | (false, true, false) => true,
+            (true, false, true) | (false, _, true) => false,
+            _ => {
+                self.terminal.drawn_right = right;
+                self.place_full_terminal(column, shown, right);
                 return;
             }
+        };
+        self.terminal.drawn_right = drawn_right;
+        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
+        if drawn_right {
+            let l = &mut self.layout;
+            let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
             let w = match self.terminal.width {
                 w if w > 0.0 => w,
                 _ => terminal::DEFAULT_WIDTH,
@@ -623,11 +654,13 @@ impl App {
             l.terminal = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
             l.terminal_divider = Rect::new(l.editor.right(), top, gap, h);
         } else {
+            let l = &mut self.layout;
             let room = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP;
-            if room < terminal::MIN_HEIGHT {
-                return;
-            }
-            let h = self.terminal.height.clamp(terminal::MIN_HEIGHT, room);
+            let h = match self.terminal.height {
+                h if h > 0.0 => h,
+                _ => terminal::DEFAULT_HEIGHT,
+            };
+            let h = h.clamp(terminal::MIN_HEIGHT, room);
             let shrink = ((h + ISLAND_GAP) * shown).round();
             for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
                 rect.h = (rect.h - shrink).max(0.0);
@@ -635,6 +668,7 @@ impl App {
             l.terminal = Rect::new(l.editor.x, l.editor.bottom() + ISLAND_GAP, l.editor.w, h);
             l.terminal_divider = Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap);
         }
+        let l = &mut self.layout;
         // 最大化、还原途中：编辑区按平常的大小排好不动，面板在平常的位置和整栏之间伸缩，
         // 盖在编辑区上面；途中分隔条不能拖。
         if full > 0.0 {
@@ -819,10 +853,18 @@ impl App {
         }
         let scrolled = self.begin_scroll_frame();
         let present = if timed {
-            crate::frame_log::in_draw_phase(|| renderer.draw_timed(|frame| view::draw(self, frame)))
+            crate::frame_log::in_draw_phase(|| {
+                renderer.draw_timed(|frame| {
+                    view::draw(self, frame);
+                    view::draw_window_frame(self, frame);
+                })
+            })
         } else {
             renderer
-                .draw(|frame| view::draw(self, frame))
+                .draw(|frame| {
+                    view::draw(self, frame);
+                    view::draw_window_frame(self, frame);
+                })
                 .then_some(Duration::ZERO)
         };
         self.end_scroll_frame(scrolled);
@@ -1000,9 +1042,10 @@ pub(in crate::app) fn frame_interval(window: &Window) -> Duration {
 /// 系统窗口及其状态：窗口句柄、是否有焦点、是否隐藏、是否由应用绘制窗口按钮、保存的位置。
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
+    pub(in crate::app) always_on_top: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
-    pub(in crate::app) focused: bool,
+    pub(crate) focused: bool,
     /// 窗口是否已关闭（隐藏）而应用仍在运行。
     ///
     /// macOS 上关闭窗口不退出应用，点击程序坞中的图标时重新显示窗口。
@@ -1013,6 +1056,8 @@ pub struct WindowState {
     pub(crate) frame: Option<plinth_config::WindowFrame>,
     /// 下一次记录 `frame` 的时刻（见 `App::window_frame_tick`）；没有待记录的变化时为 `None`。
     pub(in crate::app) frame_due: Option<Instant>,
+    /// 窗口四角的圆角半径（系统逻辑像素，顺序为左上、右上、右下、左下）。
+    pub(in crate::app) corner_radii: [f32; 4],
     /// 窗口是否完全不可见（被遮挡、最小化或位于其他桌面）；不可见时不绘制，窗口画面标记为可清除。
     pub(in crate::app) occluded: bool,
 }
@@ -1021,11 +1066,13 @@ impl Default for WindowState {
     fn default() -> Self {
         Self {
             handle: None,
+            always_on_top: false,
             controls: false,
             focused: true,
             hidden: false,
             frame: None,
             frame_due: None,
+            corner_radii: [0.0; 4],
             occluded: false,
         }
     }

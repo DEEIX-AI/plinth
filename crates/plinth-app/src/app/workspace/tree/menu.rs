@@ -6,6 +6,20 @@ use super::*;
 use crate::app::input::context_menu::{MenuCommand, MenuEntry, tree_menu, tree_selection_menu};
 
 impl App {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_folder_prompt(&mut self, prompt: plinth_editor::FolderPrompt) {
+        if prompt.files == 0 {
+            self.flash(t!("workspace-prompt-no-files"));
+        } else {
+            self.set_clipboard(prompt.text, false);
+            self.flash(if prompt.limited {
+                t!("workspace-prompt-copied-limited", count = prompt.files)
+            } else {
+                t!("workspace-prompt-copied", count = prompt.files)
+            });
+        }
+    }
+
     /// 返回右键点中文件树时的菜单项；`path` 为 `None` 时作用于根目录。
     pub(in crate::app) fn tree_menu_entries(&mut self, path: Option<&Path>) -> Vec<MenuEntry> {
         if path.is_some()
@@ -35,6 +49,23 @@ impl App {
         };
         if kind.is_none() && !self.notebook_sidebar() {
             menu.extend(self.folder_items(folder));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if kind != Some(EntryKind::File) {
+            menu.push(MenuEntry::Item(MenuCommand::CopyFolderPrompt, true));
+        }
+        if !cfg!(target_arch = "wasm32") {
+            if kind == Some(EntryKind::File)
+                && path.is_some_and(|p| {
+                    plinth_preview::image::is_image(p) || plinth_preview::image::is_svg(p)
+                })
+            {
+                menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
+            }
+            menu.insert(
+                3.min(menu.len()),
+                MenuEntry::Item(MenuCommand::OpenDefaultApp, true),
+            );
         }
         menu
     }
@@ -93,10 +124,33 @@ impl App {
             MenuCommand::AddFolder => self.ask_add_folder(),
             MenuCommand::RemoveFolder => self.remove_folder(&target),
             MenuCommand::Reveal => self.reveal_in_file_manager(&target),
+            MenuCommand::OpenDefaultApp => {
+                if let Err(error) = crate::system::open_with_default_app(&target) {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "workspace-open-default-app-failed",
+                            error = error.to_string()
+                        ),
+                    );
+                }
+            }
             MenuCommand::OpenInTerminal => self.open_in_terminal(Some(&target)),
             MenuCommand::FindInFolder => self.find_in_folder(&target),
+            MenuCommand::CopyImagePixels => self.copy_image_pixels(target),
             MenuCommand::CopyPath => self.copy_path(&target, false),
             MenuCommand::CopyRelativePath => self.copy_path(&target, true),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::CopyFolderPrompt => {
+                if let Some(proxy) = self.link.proxy.clone() {
+                    plinth_editor::background::spawn(move || {
+                        let prompt = plinth_editor::folder_prompt(&target);
+                        let _ = proxy.send_event(UserEvent::CopiedFolderPrompt(prompt));
+                    });
+                } else {
+                    self.finish_folder_prompt(plinth_editor::folder_prompt(&target));
+                }
+            }
             MenuCommand::Rename => self.start_rename(&target),
             MenuCommand::Delete => self.ask_delete(&target),
             MenuCommand::Cut => self.cut_entries(std::slice::from_ref(&target)),

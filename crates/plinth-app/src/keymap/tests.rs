@@ -665,6 +665,25 @@ fn a_key_taken_by_the_input_method_still_matches_with_ctrl() {
 }
 
 #[test]
+fn non_latin_shortcuts_use_the_physical_letter_without_intercepting_altgr() {
+    use winit::keyboard::{Key, KeyCode as Code, KeyLocation, ModifiersState, PhysicalKey};
+
+    let character = Key::Character("с".into());
+    let physical = PhysicalKey::Code(Code::KeyC);
+    let stroke = |mods| {
+        Stroke::from_event(&character, "с", physical, KeyLocation::Standard, mods)
+            .map(|stroke| stroke.key)
+    };
+
+    assert_eq!(stroke(ModifiersState::CONTROL), Some(KeyCode::Char('c')));
+    assert_eq!(stroke(ModifiersState::SUPER), Some(KeyCode::Char('c')));
+    assert_eq!(
+        stroke(ModifiersState::CONTROL | ModifiersState::ALT),
+        Some(KeyCode::Char('с')),
+    );
+}
+
+#[test]
 fn diff_navigation_keys_reach_their_commands_from_key_events() {
     use winit::keyboard::{
         Key, KeyCode as Code, KeyLocation, ModifiersState, NamedKey, PhysicalKey,

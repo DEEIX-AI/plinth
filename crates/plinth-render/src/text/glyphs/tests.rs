@@ -74,3 +74,101 @@ fn the_sequence_cache_keeps_entries_in_use_across_generations() {
     assert!(cache.sequences[0].len() <= SEQUENCE_ENTRIES);
     assert!(cache.sequences[1].len() <= SEQUENCE_ENTRIES);
 }
+
+#[test]
+fn glyph_key_pack_preserves_every_field_without_collisions() {
+    let base = GlyphKey {
+        slot: 0xab,
+        glyph: 0x1234,
+        size: 0x5678_9abc,
+        subpixel: 2,
+        oblique: false,
+        bold: false,
+        dark: false,
+    };
+    let variants = [
+        GlyphKey { slot: 0xac, ..base },
+        GlyphKey {
+            glyph: 0x1235,
+            ..base
+        },
+        GlyphKey {
+            size: 0x5678_9abd,
+            ..base
+        },
+        GlyphKey {
+            subpixel: 3,
+            ..base
+        },
+        GlyphKey {
+            oblique: true,
+            ..base
+        },
+        GlyphKey { bold: true, ..base },
+        GlyphKey { dark: true, ..base },
+    ];
+    let base_packed = base.pack();
+    for v in variants {
+        assert_ne!(v.pack(), base_packed, "{v:?}");
+    }
+    // 极限值不发生位域越界覆盖。
+    let max = GlyphKey {
+        slot: u8::MAX,
+        glyph: u16::MAX,
+        size: u32::MAX,
+        subpixel: 3,
+        oblique: true,
+        bold: true,
+        dark: true,
+    };
+    assert_eq!(max.pack() >> 61, 0);
+}
+
+#[test]
+fn cell_painter_matches_cell_char_pixel_for_pixel() {
+    let bg = Color::hex(0x1e1e1e);
+    let mut renderer =
+        Renderer::offscreen(320.0, 48.0, 2.0, bg, None, None).expect("系统里有等宽字体");
+    let cell = renderer.metrics(FontKind::Mono, 14.0).cell;
+    let clip = Rect::new(0.0, 0.0, 320.0, 48.0);
+    let fg = Color::hex(0xd4d4d4);
+    let accent = Color::hex(0x569cd6).alpha(0.75);
+    let sample: Vec<char> = "0123abc 中文测试，标点！XYZ".chars().collect();
+
+    let mut expected = Vec::new();
+    renderer.draw(|frame| {
+        let mut x = 8.0;
+        for (i, &c) in sample.iter().enumerate() {
+            let kind = if i % 5 == 0 {
+                FontKind::MonoItalic
+            } else {
+                FontKind::Mono
+            };
+            let color = if i % 3 == 0 { accent } else { fg };
+            let cells = if c.is_ascii() { 1 } else { 2 };
+            frame.cell_char(kind, 14.0, x, 28.0, cell, cells, c, color, clip);
+            x += cells as f32 * cell;
+        }
+        expected = frame.snapshot(clip).px;
+    });
+
+    let mut actual = Vec::new();
+    renderer.draw(|frame| {
+        let mut painter = frame.cell_painter(14.0, 28.0, cell, clip);
+        let mut x = 8.0;
+        for (i, &c) in sample.iter().enumerate() {
+            let kind = if i % 5 == 0 {
+                FontKind::MonoItalic
+            } else {
+                FontKind::Mono
+            };
+            let color = if i % 3 == 0 { accent } else { fg };
+            let cells = if c.is_ascii() { 1 } else { 2 };
+            painter.draw_char(kind, x, cells, c, color);
+            x += cells as f32 * cell;
+        }
+        actual = frame.snapshot(clip).px;
+    });
+
+    assert_eq!(actual, expected);
+}

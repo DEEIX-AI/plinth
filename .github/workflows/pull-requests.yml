@@ -1,0 +1,52 @@
+# Pull request triage that never builds a pull request:
+#
+# - "Drafts": an external pull request into `dev` stays a draft until it links an issue, and
+#   drafts inactive for 7 days are closed automatically.
+#
+# pull_request_target runs from the default branch (`dev`), so no job here checks out or runs code
+# from a pull request. The script comes from `.github/scripts` on the default branch.
+
+name: Pull requests
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, ready_for_review, synchronize]
+  # Linking an issue under Development raises no webhook event, and drafts close after 7 days.
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  drafts:
+    name: Drafts
+    if: >-
+      github.repository == 'DEEIX-AI/plinth'
+      && (github.event_name == 'schedule'
+          || github.event_name == 'workflow_dispatch'
+          || github.event.pull_request.base.ref == 'dev')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: drafts
+      cancel-in-progress: false
+    # Only a classic personal access token can toggle a pull request's draft state via GraphQL;
+    # GITHUB_TOKEN and fine-grained PATs are rejected. DRAFTS_TOKEN lives in the `drafts`
+    # environment restricted to `dev` so another branch cannot read it.
+    environment:
+      name: drafts
+      deployment: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/github-script@v9
+        env:
+          DRAFTS_TOKEN: ${{ secrets.DRAFTS_TOKEN }}
+        with:
+          script: await require("./.github/scripts/drafts.js")({ github, context, core });

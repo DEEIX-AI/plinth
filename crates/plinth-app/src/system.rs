@@ -197,17 +197,29 @@ pub(crate) fn default_icloud_folder() -> Option<PathBuf> {
     resolve_icloud_folder().map(|(path, _)| path)
 }
 
+/// 返回当前用户的主目录：Unix 取 `HOME`，Windows 优先取 `USERPROFILE`（其次 `HOME`）。
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let home = std::env::var_os("USERPROFILE")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("HOME").filter(|h| !h.is_empty()));
+    #[cfg(not(windows))]
+    let home = std::env::var_os("HOME").filter(|h| !h.is_empty());
+    home.map(PathBuf::from)
+}
+
 /// 将用户主目录前缀缩写为 `~`，便于在设置列表展示简洁路径。
 pub(crate) fn abbreviate_home(path: &Path) -> String {
-    #[cfg(unix)]
-    if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
-        let home = PathBuf::from(home);
-        if let Ok(rel) = path.strip_prefix(&home) {
-            if rel.as_os_str().is_empty() {
-                return "~".to_owned();
-            }
-            return format!("~/{}", rel.display());
+    if let Some(home) = home_dir()
+        && let Ok(rel) = path.strip_prefix(&home)
+    {
+        if rel.as_os_str().is_empty() {
+            return "~".to_owned();
         }
+        let rel = rel.display().to_string();
+        #[cfg(windows)]
+        let rel = rel.replace('\\', "/");
+        return format!("~/{rel}");
     }
     path.display().to_string()
 }
@@ -451,19 +463,25 @@ pub fn open_terminal(dir: &Path, app: Option<&str>) -> io::Result<()> {
             let app = app.unwrap_or("Terminal");
             spawn(Command::new("open").args(["-a", app]).arg(dir))
         } else if cfg!(windows) {
-            let mut command = Command::new("cmd");
-            command
-                .args(["/C", "start", "", app.unwrap_or("cmd.exe")])
-                .current_dir(dir);
-            // 只借用 `cmd` 的 `start` 启动终端：`cmd` 自身不需要窗口，打开的终端有自己的窗口。
-            // `0x0800_0000` 是 `CREATE_NO_WINDOW`，即不为 `cmd` 创建控制台窗口。
+            // 直接启动终端程序并分配新控制台窗口，避免经由 `cmd /C start` 被 shell 元字符注入。
+            let exe = app
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("cmd.exe");
+            let mut command = Command::new(exe);
+            command.current_dir(dir);
+            // `0x0000_0010` 是 `CREATE_NEW_CONSOLE`，为启动的终端分配独立的控制台窗口。
             #[cfg(windows)]
-            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+            std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0000_0010);
             spawn(&mut command)
         } else {
+            let non_empty = |s: &str| {
+                let s = s.trim();
+                (!s.is_empty()).then(|| s.to_owned())
+            };
             let app = app
-                .map(str::to_owned)
-                .or_else(|| std::env::var("TERMINAL").ok())
+                .and_then(non_empty)
+                .or_else(|| std::env::var("TERMINAL").ok().and_then(|v| non_empty(&v)))
                 .or_else(|| {
                     let path = std::env::var_os("PATH")?;
                     TERMINALS
@@ -497,11 +515,24 @@ fn spawn(_command: &mut Command) -> io::Result<()> {
 
 /// 返回当前本地时间：年、月、日、时、分、秒。
 #[cfg(unix)]
-#[allow(unsafe_code)] // localtime_r
 pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     let now = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs()) as libc::time_t;
+        .map_or(0, |d| d.as_secs()) as i64;
+    local_time_from_secs(now)
+}
+
+/// 将 Unix 秒时间戳换算为本地时间：年、月、日、时、分、秒。
+#[cfg(unix)]
+#[allow(unsafe_code)] // localtime_r
+pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+    #[allow(
+        irrefutable_let_patterns,
+        reason = "time_t may be narrower than i64 on 32-bit unix"
+    )]
+    let Ok(now) = libc::time_t::try_from(secs) else {
+        return civil_from_unix_secs(secs);
+    };
     let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
     // SAFETY: `localtime_r` 只读 `now`、只写传入的结构体，失败时返回空指针。
     if unsafe { libc::localtime_r(&now, tm.as_mut_ptr()).is_null() } {
@@ -527,12 +558,33 @@ pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     (y, mo, d, field(t.wHour), field(t.wMinute), field(t.wSecond))
 }
 
+/// 将 Unix 秒时间戳换算为本地时间：年、月、日、时、分、秒。
+#[cfg(windows)]
+pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+    let now_utc = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as i64;
+    let local_as_unix = unix_secs_from_civil(local_time());
+    let offset = ((local_as_unix - now_utc + 30).div_euclid(60)) * 60;
+    civil_from_unix_secs(secs.saturating_add(offset))
+}
+
 /// 返回当前日期时间：年、月、日、时、分、秒（`wasm32` 使用 UTC）。
 #[cfg(target_arch = "wasm32")]
 pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     let secs = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs()) as i64;
+    local_time_from_secs(secs)
+}
+
+/// 将 Unix 秒时间戳换算为日期时间：年、月、日、时、分、秒（`wasm32` 使用 UTC）。
+#[cfg(target_arch = "wasm32")]
+pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+    civil_from_unix_secs(secs)
+}
+
+fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let hour = (rem / 3600) as i32;
@@ -551,6 +603,18 @@ pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
         year += 1;
     }
     (year as i32, month, day, hour, min, sec)
+}
+
+#[cfg(windows)]
+fn unix_secs_from_civil((year, month, day, hour, min, sec): (i32, i32, i32, i32, i32, i32)) -> i64 {
+    let y = i64::from(year) - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    days * 86_400 + i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec)
 }
 
 #[cfg(test)]

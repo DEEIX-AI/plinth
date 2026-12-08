@@ -74,6 +74,7 @@ impl App {
         while let Ok(done) = self.disk.saves.results.1.try_recv() {
             self.saved_in_background(done);
         }
+        self.advance_save_all();
     }
 
     /// 等文档 `id` 在后台的那次保存完成（没有正在保存时立即返回）；等待期间完成的其他文档一并收取。

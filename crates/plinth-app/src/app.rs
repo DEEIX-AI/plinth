@@ -251,6 +251,10 @@ pub enum UserEvent {
     FolderDropped(PathBuf, Option<PathBuf>, bool, bool),
     /// 后台已检查或重读被其他程序修改的文件。
     Reread,
+    ReloadFiles(Vec<(DocumentId, u64)>),
+    CopiedImage(Result<plinth_preview::image::Pixels, String>),
+    #[cfg(not(target_arch = "wasm32"))]
+    CopiedFolderPrompt(plinth_editor::FolderPrompt),
     /// 后台已重读文件树中被其他程序修改的目录。
     TreeScanned,
     /// 本地笔记库的卡片读取完成。
@@ -399,6 +403,8 @@ pub enum Hover {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
+    /// 顶栏右端的设置入口按钮。
+    SettingsButton,
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -413,6 +419,8 @@ pub enum Hover {
     ImageAction(crate::app::preview::markdown::resize::ImageAction),
     /// Markdown 预览中的图片主体（点击可打开全屏灯箱预览）。
     MarkdownImage,
+    /// 悬停在 Markdown 表格列的右边界分隔线上（块序号，列序号）。
+    TableColResize(usize, usize),
     /// 可编辑的 Markdown 预览中左侧块级手柄。
     BlockHandle,
     /// PDF 预览右下角工具栏上的按钮。
@@ -478,6 +486,7 @@ impl Hover {
         matches!(
             self,
             Hover::TreeTool(_)
+                | Hover::TreeRow(_)
                 | Hover::TerminalHeader(
                     terminal::HeaderHit::Position
                         | terminal::HeaderHit::Maximize
@@ -485,7 +494,12 @@ impl Hover {
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide,
                 )
-                | Hover::Status(StatusItem::Terminal | StatusItem::Settings)
+                | Hover::Status(
+                    StatusItem::Settings
+                        | StatusItem::ReadOnly
+                        | StatusItem::Stats
+                        | StatusItem::Update,
+                )
                 | Hover::TreeMore
                 | Hover::CloudBadge(_)
                 | Hover::SidebarButton
@@ -496,6 +510,7 @@ impl Hover {
                 | Hover::Preview(_)
                 | Hover::Browser
                 | Hover::TerminalButton
+                | Hover::SettingsButton
                 | Hover::ViewTab(_)
                 | Hover::NotebookNav(
                     workspace::notebook::SidebarTarget::Search
@@ -579,6 +594,8 @@ enum Drag {
     },
     /// 拖动预览中图片的把手调整大小（`App::drag_image_resize`）。
     ImageResize,
+    /// 拖动 Markdown 表格列分隔线调整列宽（`App::drag_table_col_resize`）。
+    TableColResize,
     /// 在表格中拖选单元格（`App::drag_table`）。
     TableCells,
     /// 拖动表格行或列手柄调整顺序（`App::drag_table_handle`）。
@@ -1054,7 +1071,8 @@ impl App {
     fn advance_search(&mut self) {
         // 查找条关闭时也可能有等待中的跳转：⌘G、F3 在大文件中一个时间片内没有搜到下一处。
         let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
-        if searching && let Some((id, _)) = self.update_diff_find() {
+        if searching && let Some((id, _)) = self.update_diff_find(plinth_editor::SearchPass::Frame)
+        {
             // 记录的跳转只对当时的文档有效，切换标签后作废。
             match self.bars.find.pending_jump {
                 Some((pending, pos, backwards)) if pending == id => {
@@ -1075,7 +1093,9 @@ impl App {
         };
         match doc {
             Some(doc) if searching => {
-                self.bars.search.update(doc);
+                self.bars
+                    .search
+                    .update_for(doc, plinth_editor::SearchPass::Frame);
 
                 // 记录的跳转只对当时的文档有效，切换标签后作废。
                 match self.bars.find.pending_jump {

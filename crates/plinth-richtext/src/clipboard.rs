@@ -10,8 +10,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use plinth_core::{Change, EditKind, Selection, Transaction};
-use plinth_preview::markdown::{
-    self, Block, Markdown, cells, clipboard, enter, format, from_html::from_html, paragraph, reveal,
+use plinth_markdown::{
+    self as markdown, Block, Markdown, cells, clipboard, enter, format, from_html::from_html,
+    paragraph, reveal,
 };
 use ropey::Rope;
 

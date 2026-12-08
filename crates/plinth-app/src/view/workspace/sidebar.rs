@@ -15,8 +15,8 @@ use crate::app::animation::stage;
 use crate::app::{DropZone, Focus, LabelCause, LabelView, NameInput, TreeMotion};
 use crate::icons::Direction;
 use crate::layout::{
-    SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, hscrollbar_thumb, tree_indent_x,
-    tree_row_slot_at_height, tree_tools,
+    SidebarView, TREE_NAME_MIN, TreeTool, folding_tools, tree_indent_x, tree_row_slot_at_height,
+    tree_tools,
 };
 use crate::theme::SCROLLBAR_HIT;
 use crate::view::controls::list::{
@@ -441,7 +441,6 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
     let shift = -app.panels.tree.scroll_x;
     let mut segments = Vec::new();
-    let mut widest: f32 = 0.0;
 
     for v in first..(first + visible).min(total) {
         let (row, row_clip) = tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
@@ -472,8 +471,7 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             _ => 0.0,
         };
         let parts = (row, row_clip, open);
-        let width = draw_tree_entry(app, frame, entry, index, parts, &mut segments);
-        widest = widest.max(width);
+        draw_tree_entry(app, frame, entry, index, parts, &mut segments);
         if let Some(status) = app.cloud_status(&entry.path) {
             let badge = cloud_badge_rect(tree, row);
             draw_cloud_badge(app, frame, status, badge, row_clip);
@@ -489,29 +487,16 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
 
     draw_scrollbar(app, frame, ScrollArea::Tree, 0, tree, scroll, content);
 
-    // 最宽的一行决定横向能滚多远，只统计当前屏幕上的可见行。末尾留出 20 逻辑像素，使滚到头时
-    // 名称不贴着侧栏边缘。收起目录、刷新之后该宽度会变小，横向滚动位置随之回收。
-    app.panels.tree.content_w = widest + 20.0;
+    // 侧栏宽度固定，内容宽度不超过可见区域，禁止横向滚动。
+    app.panels.tree.content_w = tree.w;
     app.clamp_tree_scroll_x();
     app.panels.name_input = name_input;
     app.ime.cursor = ime;
-
-    let thumb = hscrollbar_thumb(tree, app.panels.tree.scroll_x, app.panels.tree.content_w);
-    let look = app.scrollbar_look(
-        ScrollArea::TreeHorizontal,
-        0,
-        app.panels.tree.scroll_x,
-        thumb.map(|_| tree),
-    );
-    if let Some(thumb) = thumb {
-        draw_thumb(frame, p, thumb, look);
-    }
 }
 
 /// 绘制文件树的一行：选中或悬停的底色、箭头、图标和名称。
 ///
-/// `open` 是目录箭头已转过的比例（0 为收起，1 为展开）。返回从行左边缘到名称末尾的宽度（逻辑像素，
-/// 不含横向滚动偏移），横向滚动范围据此计算。
+/// `open` 是目录箭头已转过的比例（0 为收起，1 为展开）。
 fn draw_tree_entry(
     app: &App,
     frame: &mut Frame<'_>,
@@ -519,7 +504,7 @@ fn draw_tree_entry(
     index: Option<usize>,
     (row, clip, open): (Rect, Rect, f32),
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
-) -> f32 {
+) {
     let p = &app.palette;
     let tree = app.layout.tree;
     let shift = -app.panels.tree.scroll_x;
@@ -687,10 +672,6 @@ fn draw_tree_entry(
         let edge = Rect::new(text_right - reach, row.y, reach, row.h);
         frame.within(clip, |frame| fade(frame, edge, solid, false));
     }
-
-    // 横向滚动范围按折叠后的宽度计算，鼠标移到这一行上时滚动条不变。
-    let end = folded.map_or(label_x + full, |(_, width)| label_x + width);
-    end - shift - row.x
 }
 
 fn cloud_badge_rect(tree: Rect, row: Rect) -> Rect {

@@ -21,6 +21,7 @@ const OFFSET: f32 = 6.0;
 pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     let Some(selection) = app.selection_toolbar() else {
         app.preview.markdown.toolbar = None;
+        app.preview.markdown.toolbar_left = None;
         return;
     };
     let Some(rope) = app.editor.active().and_then(|d| d.text().rope()) else {
@@ -48,7 +49,8 @@ pub(in crate::view) fn draw_selection_toolbar(app: &mut App, frame: &mut Frame<'
     } else {
         left + start.0
     };
-    let x = x.min(area.right() - w - 8.0).max(area.x + 8.0).round();
+    let x = app.preview.markdown.toolbar_left.unwrap_or(x);
+    let x = x.clamp(area.x + 8.0, area.right() - w - 8.0).round();
     let above = top + start.1 - OFFSET - h;
     let y = if above >= area.y + 4.0 {
         above

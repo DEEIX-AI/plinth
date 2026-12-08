@@ -36,8 +36,10 @@ pub(super) fn export_docx(
         cmd.arg("--resource-path").arg(dir);
     }
     cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
 
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -49,22 +51,33 @@ pub(super) fn export_docx(
         }
     };
 
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(source.as_bytes())
-            .map_err(|e| t!("export-pandoc-failed", error = e.to_string()).to_owned())?;
+    // 后台并发排空 stderr，避免警告超出管道缓冲区时与 stdin 写入或 try_wait 形成互锁死锁。
+    let stderr_reader = child.stderr.take().map(|mut stderr| {
+        thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = stderr.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    if let Some(mut stdin) = child.stdin.take()
+        && let Err(e) = stdin.write_all(source.as_bytes())
+    {
+        drop(stdin);
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(t!("export-pandoc-failed", error = e.to_string()).to_owned());
     }
 
     let deadline = Instant::now() + PANDOC_TIMEOUT;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
+                let err_buf = stderr_reader
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
                 if status.success() {
                     return Ok(());
-                }
-                let mut err_buf = String::new();
-                if let Some(mut stderr) = child.stderr.take() {
-                    let _ = stderr.read_to_string(&mut err_buf);
                 }
                 let detail = err_buf.trim();
                 let msg = if detail.is_empty() {
@@ -83,6 +96,8 @@ pub(super) fn export_docx(
                 thread::sleep(Duration::from_millis(20));
             }
             Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
                 return Err(t!("export-pandoc-failed", error = error.to_string()).to_owned());
             }
         }

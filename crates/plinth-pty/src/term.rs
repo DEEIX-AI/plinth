@@ -97,10 +97,19 @@ impl Terminal {
                     self.osc = Osc::Escaped;
                 }
                 Osc::Escaped => {
-                    if bytes[0] == b']' {
+                    let b = bytes[0];
+                    if b == b']' {
                         self.parser.advance(&mut self.emu, &bytes[..1]);
                         bytes = &bytes[1..];
                         self.osc = Osc::Inside(0);
+                    } else if matches!(b, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff)
+                        || b == ESC
+                    {
+                        // `vte` 在 `State::Escape` 下收到上述 C0 / 高字节 / ESC 时仍停留在
+                        // `State::Escape`，后续 `]` 仍会进入 `OscString`；必须保持 `Osc::Escaped`
+                        // 防止绕过 `MAX_OSC` 保护导致解析器无限增长。
+                        self.parser.advance(&mut self.emu, &bytes[..1]);
+                        bytes = &bytes[1..];
                     } else {
                         self.osc = Osc::Outside;
                     }

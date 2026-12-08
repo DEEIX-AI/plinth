@@ -18,6 +18,7 @@ pub(super) struct AreaWrap {
     row_starts: Vec<usize>,
     /// 组字文字的起点和终点：（行，x）；没有组字时都是光标的位置。
     preedit_span: ((u32, f32), (u32, f32)),
+    caret_point: (u32, f32),
     /// 每个字素边界的（输入框文字里的字节偏移，x），见 [`FieldView::stops`]。
     stops: Vec<(usize, f32)>,
     /// 每个边界在第几个显示行，见 [`FieldView::rows`]。
@@ -164,6 +165,11 @@ pub(super) fn wrap_area_field_font(
         preedit: pl,
         row_starts,
         preedit_span: (pre_start, pre_end),
+        caret_point: if pl == 0 {
+            pre_end
+        } else {
+            place(caret + app.ime.prefix(preedit).len())
+        },
         stops,
         rows,
         ends,
@@ -193,6 +199,7 @@ pub(crate) fn draw_area_field(
         preedit: pl,
         row_starts,
         preedit_span: (pre_start, pre_end),
+        caret_point,
         stops,
         rows,
         ends,
@@ -200,12 +207,12 @@ pub(crate) fn draw_area_field(
 
     // 纵向滚动：光标或文字变了，光标（组字文字的末尾）所在的行露在区域里；都没变时保持
     // 滚轮设定的滚动量。滚动量不超出文字范围。
-    let caret_row = pre_end.0;
+    let caret_row = caret_point.0;
     let visible = (area.h / AREA_LINE).floor().max(1.0) as u32;
     let last_row = row_starts.len() as u32 - 1;
     let follow = (field.caret(), display.len());
     let mut scroll = field.view.scroll;
-    if field.view.follow != Some(follow) {
+    if field.view.follow != Some(follow) || pl != 0 {
         let caret_top = caret_row as f32 * AREA_LINE;
         if caret_top < scroll {
             scroll = caret_top;
@@ -302,8 +309,8 @@ pub(crate) fn draw_area_field(
         }
     }
 
-    let line = band(pre_end.0);
-    let x = area.x + pre_end.1;
+    let line = band(caret_point.0);
+    let x = area.x + caret_point.1;
     if focused && app.blink.visible && from == to {
         draw_field_caret(frame, p, x, line, area.inset(-3.0, 0.0));
     }
@@ -498,6 +505,7 @@ pub(super) fn draw_bar_field_styled(
         frame.text(font, size, origin, baseline, before, color, area)
     };
 
+    let mut caret_at = x;
     if !preedit.is_empty() {
         let start = x;
         x = if masked {
@@ -512,6 +520,13 @@ pub(super) fn draw_bar_field_styled(
             1.0,
         );
         frame.rect_clipped(underline, p.accent, 0.0, area);
+        let prefix = app.ime.prefix(preedit);
+        caret_at = start
+            + if masked {
+                count(prefix) as f32 * MASK_W
+            } else {
+                frame.measure(font, size, prefix)
+            };
     }
 
     if masked {
@@ -522,10 +537,10 @@ pub(super) fn draw_bar_field_styled(
 
     // 有选区时不显示光标，选区本身已指示位置。
     if focused && app.blink.visible && from == to {
-        draw_caret(frame, x);
+        draw_caret(frame, caret_at);
     }
 
-    focused.then(|| caret_rect(x))
+    focused.then(|| caret_rect(caret_at))
 }
 
 /// 绘制查找选项的三个开关：区分大小写 `Aa`、全字匹配 `ab`、正则 `.*`。

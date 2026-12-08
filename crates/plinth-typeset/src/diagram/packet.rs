@@ -1,6 +1,6 @@
 //! 数据包结构图（`packet-beta`）：固定 32 位宽度报文行、跨行自动切分与位偏移标尺。
 
-use plinth_preview::markdown::mermaid::Packet;
+use plinth_markdown::mermaid::Packet;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};
@@ -42,19 +42,29 @@ impl Cx<'_, '_> {
         }
         y += ruler_h + s * 0.25;
 
+        /// 布局允许渲染的最大位编号（与解析层一致，防止外部构造超大图导致溢出或 OOM）。
+        const MAX_BIT: u32 = 4095;
+
         let mut max_row = 0u32;
         for (idx, field) in pkt.fields.iter().enumerate() {
+            if field.start > MAX_BIT {
+                continue;
+            }
+            let field_end = field.end.min(MAX_BIT);
             let color = palette(idx);
             let bg = mix(look.fill, color, if look.dark { 0.14 } else { 0.08 });
             let border = mix(look.border, color, 0.35);
 
             let mut cur = field.start;
-            while cur <= field.end {
+            while cur <= field_end {
                 let row = cur / ROW_BITS;
                 max_row = max_row.max(row);
                 let col_start = cur % ROW_BITS;
-                let row_end = (row + 1) * ROW_BITS - 1;
-                let seg_end = field.end.min(row_end);
+                let row_end = row
+                    .saturating_add(1)
+                    .saturating_mul(ROW_BITS)
+                    .saturating_sub(1);
+                let seg_end = field_end.min(row_end);
                 let bits = seg_end - cur + 1;
 
                 let rx = col_start as f32 * bit_w;

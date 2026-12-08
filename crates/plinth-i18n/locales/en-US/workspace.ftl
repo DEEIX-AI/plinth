@@ -357,6 +357,7 @@ workspace-status-update = Update
 workspace-status-update-restart = Restart
 workspace-status-update-retry = Retry
 workspace-status-update-pacman = Run sudo pacman -Syu to update Plinth
+workspace-status-update-scoop = Run scoop update plinth to update Plinth
 workspace-status-not-shown = Not shown: { $features }
 workspace-status-position-selected = { $position } ({ $count } selected)
 workspace-status-words =
@@ -365,6 +366,24 @@ workspace-status-words =
        *[other] { $count } words
     }
 workspace-status-words-selected = { $selected } / { $count } words
+workspace-status-lines =
+    { $count ->
+        [one] { $count } line
+       *[other] { $count } lines
+    }
+workspace-status-read-time = ~{ $minutes } min read
+workspace-status-stats-copied = Copied document stats
+workspace-status-library-notes =
+    { $count ->
+        [one] { $count } note
+       *[other] { $count } notes
+    }
+workspace-status-library-folders =
+    { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
+workspace-status-no-document = No document open
 workspace-status-selections = { $count ->
         [one] { $count } selection
        *[other] { $count } selections
@@ -507,7 +526,36 @@ workspace-notebook-time-minutes = { $count }m ago
 workspace-notebook-time-hours = { $count }h ago
 workspace-notebook-time-yesterday = Yesterday
 workspace-notebook-time-days = { $count } days ago
+workspace-file-preview-date = { $year }/{ $month }/{ $day } { $hour }:{ $minute }
 
 properties-copy-yaml = Copy as YAML code block
 properties-paste-yaml = Paste YAML code block
 properties-conversion-resets = Requires resetting the value
+
+workspace-reload-all-detail = { $count } open files have unsaved changes. Reloading will discard those changes.
+workspace-reload-all-discard = Discard Changes and Reload
+workspace-save-all-conflicts = { $count } files have conflicts. Resolve them before saving.
+
+workspace-picker-path-not-found = The file does not exist at that path
+
+menu-open-default-app = Open with Default App
+
+menu-copy-image-pixels = Copy Image
+menu-copy-link-text = Copy Link Text
+menu-copy-link-address = Copy Link Address
+menu-image-pixels-copied = Image copied
+menu-copy-image-failed = Could not copy the image
+
+menu-copy-folder-prompt = Copy Folder Contents as Markdown
+workspace-prompt-no-files = This folder has no eligible text files
+workspace-prompt-copied = Copied { $count } text files
+workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
+
+workspace-tree-modified-order = Modified Time (Newest First)
+
+workspace-notice-source-workspace = Workspace
+workspace-notice-source-editor = Editor
+workspace-notice-source-preview = Preview
+workspace-notice-source-terminal = Terminal
+workspace-notice-source-settings = Settings
+workspace-notice-history-empty = No notifications yet

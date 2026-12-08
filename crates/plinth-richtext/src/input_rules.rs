@@ -8,7 +8,7 @@
 //! 由此保证按第 1 次撤销只退回自动转换、保留用户原始输入；按第 2 次撤销才撤回原始输入。
 
 use plinth_core::{Change, EditKind, LineEnding, Selection, Transaction};
-use plinth_preview::markdown::{
+use plinth_markdown::{
     cells,
     enter::{self, Fence},
 };
@@ -157,10 +157,8 @@ pub fn plan_fence_char_rule(
     if typed.len() - typed.trim_end_matches(mark).len() != 3 * mark.len() {
         return None;
     }
-    let below: Vec<String> = (line + 1..rope.len_lines())
-        .map(|l| line_text(rope, l))
-        .collect();
-    let tail = match enter::fence(&typed, &current[at..], below.iter().map(String::as_str))? {
+    let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
+    let tail = match enter::fence_lazy(&typed, &current[at..], below)? {
         Fence::Open { tail, .. } => tail,
         Fence::Closed => return None,
     };
@@ -216,11 +214,10 @@ pub fn plan_fence_enter_rule(
     if !before.contains(['`', '~', '$']) {
         return None;
     }
-    let after = line_text(rope, line)[byte - start..].to_owned();
-    let below: Vec<String> = (line + 1..rope.len_lines())
-        .map(|l| line_text(rope, l))
-        .collect();
-    let fence = enter::fence(&before, &after, below.iter().map(String::as_str))?;
+    let line_str = line_text(rope, line);
+    let after = &line_str[(byte - start).min(line_str.len())..];
+    let below = (line + 1..rope.len_lines()).map(|l| line_text(rope, l));
+    let fence = enter::fence_lazy(&before, after, below)?;
     let (head, tail) = match fence {
         Fence::Open { head, tail } => (head, tail),
         Fence::Closed => return Some(FenceEnterRule::Closed),
@@ -502,7 +499,7 @@ pub fn plan_inline_pair_skip(
 mod tests {
     use super::*;
     use plinth_core::History;
-    use plinth_preview::markdown;
+    use plinth_markdown as markdown;
 
     use crate::mapping::SourceBridge;
 
@@ -559,6 +556,14 @@ mod tests {
             assert!(history.redo(&mut buf).is_some());
             assert_eq!(buf.to_string(), expected_after);
         }
+    }
+
+    #[test]
+    fn fence_enter_rule_handles_caret_between_cr_and_lf_without_panicking() {
+        let rope = Rope::from_str("```rust\r\nhello\r\n");
+        // 光标落在 `\r` 与 `\n` 之间时，`byte - start` 比去尾后的 `line_text` 长 1，不能越界 panic。
+        let caret = "```rust\r".chars().count();
+        let _ = plan_fence_enter_rule(&rope, None, Selection::point(caret), LineEnding::CrLf);
     }
 
     #[test]

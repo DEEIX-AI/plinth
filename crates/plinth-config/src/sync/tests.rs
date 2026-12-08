@@ -241,6 +241,41 @@ fn two_device_e2ee_sync_keeps_remote_opaque_merges_cleanly_and_protects_conflict
 }
 
 #[test]
+fn sync_manifest_rejects_traversal_paths_and_invalid_blob_hashes() {
+    use super::WorkspaceManifest;
+
+    let valid_hash = "0".repeat(64);
+    for bad_rel in [
+        "../outside.md",
+        "notes/../../outside.md",
+        "/etc/passwd",
+        r"notes\escape.md",
+        "C:evil.md",
+        ".git/hooks/post-checkout",
+        ".plinth/cache/a.json",
+        ".plinth/locks/x.lock",
+    ] {
+        let json = format!(
+            r#"{{"version":1,"files":{{{:?}:{{"blobHash":"{valid_hash}","size":1,"modifiedUnix":1}}}}}}"#,
+            bad_rel
+        );
+        assert!(
+            WorkspaceManifest::from_json_bytes(json.as_bytes()).is_err(),
+            "should reject rel={bad_rel:?}"
+        );
+    }
+
+    let bad_hash =
+        r#"{"version":1,"files":{"ok.md":{"blobHash":"../../evil","size":1,"modifiedUnix":1}}}"#;
+    assert!(WorkspaceManifest::from_json_bytes(bad_hash.as_bytes()).is_err());
+
+    let ok_json = format!(
+        r#"{{"version":1,"files":{{"notes/a.md":{{"blobHash":"{valid_hash}","size":1,"modifiedUnix":1}}}}}}"#
+    );
+    assert!(WorkspaceManifest::from_json_bytes(ok_json.as_bytes()).is_ok());
+}
+
+#[test]
 fn credentials_redacted_debug_permissions_and_profiles_round_trip() {
     let dir = temp_dir("creds");
     let cred_path = dir.join("credentials.json");

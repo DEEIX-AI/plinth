@@ -6,14 +6,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plinth_preview::markdown::{Align, IMAGE_MARK, Inline, Length, Style};
+use plinth_markdown::{Align, IMAGE_MARK, Inline, Length, Style};
 use plinth_render::{Color, Faux, FontKind, Rect, Stroke};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::math::MathBox;
 use super::{Cx, Flow, Item, Para, Span};
-use crate::ImageSlot;
+use crate::ImageStatus;
 
 /// 行内文字拆出的一个单位（一个字、图片、行内代码两边的留白）。
 /// 查找 emoji 序列的起点时向前看的字符数上限（个）：Unicode 推荐的 emoji 序列最长 10 个
@@ -175,26 +175,21 @@ impl Cx<'_, '_> {
     /// 返回图片 `url` 的本地路径（网址的图片是下载到的缓存文件）和显示大小（逻辑像素）。
     ///
     /// 无法显示（读不了、下载不了、不让联网）时返回 `None`；还在读时大小为 0。
-    fn image(
-        &mut self,
-        image: &plinth_preview::markdown::Image,
-        room: f32,
-    ) -> Option<(PathBuf, f32, f32)> {
+    fn image(&mut self, image: &plinth_markdown::Image, room: f32) -> Option<(PathBuf, f32, f32)> {
         // `<picture>` 给深色外观配了图时，深色主题用它。
         let url = match &image.dark {
             Some(dark) if self.dark => dark,
             _ => &image.url,
         };
         let path = (self.image_path)(url)?;
-        let (width, height) = match self.images.get(&path) {
-            Some(ImageSlot::Ready {
+        let (width, height) = match self.images.image_status(&path) {
+            Some(ImageStatus::Ready {
                 width,
                 height,
                 density,
-                ..
-            }) => (*width / (*density).max(1), *height / (*density).max(1)),
-            Some(ImageSlot::Failed) => return None,
-            Some(ImageSlot::Loading) => return Some((path, 0.0, 0.0)),
+            }) => (width / density.max(1), height / density.max(1)),
+            Some(ImageStatus::Failed) => return None,
+            Some(ImageStatus::Loading) => return Some((path, 0.0, 0.0)),
             None => {
                 self.wanted.push((path.clone(), url.clone()));
                 return Some((path, 0.0, 0.0));
@@ -756,6 +751,7 @@ impl Cx<'_, '_> {
                     size: para.size,
                     color: para.color,
                     span: Some(Span {
+                        preedit: false,
                         start: self.chars,
                         advances: Arc::from([]),
                         lead_shift: 0.0,
@@ -1158,7 +1154,7 @@ fn end_web_link(atoms: &mut Vec<Atom>, runs: &mut Vec<RunStyle>, inline: &Inline
         || !inline
             .links
             .get(st.link as usize - 1)
-            .is_some_and(|url| plinth_preview::note_links::is_web(url))
+            .is_some_and(|url| plinth_markdown::note_links::is_web(url))
     {
         return;
     }
@@ -1218,6 +1214,7 @@ fn flush_text(
         size: st.size,
         color: st.color,
         span: Some(Span {
+            preedit: st.flags & Style::PREEDIT != 0,
             start: pending.start,
             advances: pending.advances.into(),
             lead_shift: pending.lead_shift,

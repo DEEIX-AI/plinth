@@ -343,3 +343,59 @@ fn scrolling_the_list_keeps_rows_at_the_top() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn workspace_excludes_update_the_tree_picker_and_search() {
+    let dir = plinth_editor::canonical_path(&search_folder("workspace-excludes"));
+    std::fs::create_dir_all(dir.join("generated")).unwrap();
+    std::fs::write(dir.join("generated/output.txt"), "specificneedle").unwrap();
+    std::fs::write(dir.join("editable.txt"), "specificneedle").unwrap();
+    let mut app = app_with(&dir, false);
+    app.open_picker();
+    assert!(
+        app.overlays
+            .picker
+            .index
+            .position_of(&dir.join("generated/output.txt"))
+            .is_some()
+    );
+    let mut config = app.config.clone();
+    config.files_exclude = vec!["generated".into()];
+    app.adopt_config(config);
+    assert!(
+        !app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|item| item.name == "generated")
+    );
+    assert!(
+        app.overlays
+            .picker
+            .index
+            .position_of(&dir.join("generated/output.txt"))
+            .is_none()
+    );
+    app.close_picker();
+    app.focus_global_search(false, Some("specificneedle".into()));
+    app.panels.global.engine.wait();
+    assert_eq!(app.panels.global.engine.results.len(), 1);
+    assert_eq!(app.panels.global.engine.results[0].relative, "editable.txt");
+    let mut config = app.config.clone();
+    config.files_exclude.clear();
+    app.adopt_config(config);
+    app.panels.global.engine.wait();
+    assert_eq!(app.panels.global.engine.results.len(), 2);
+    assert!(
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|item| item.name == "generated")
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

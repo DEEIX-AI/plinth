@@ -22,7 +22,7 @@ use swash::zeno::{Angle, Format, Transform, Vector};
 use winit::window::Window;
 
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
-pub use draw::frame::Frame;
+pub use draw::frame::{CellPainter, Frame};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};
@@ -427,21 +427,39 @@ impl Renderer {
         mono: Option<&FontSpec>,
         ui: Option<&FontSpec>,
     ) -> Result<Renderer, String> {
+        let fonts = Fonts::load(
+            mono.cloned().as_slice(),
+            ui.cloned().as_slice(),
+            &[],
+            &[],
+            FONT_WEIGHT_NORMAL,
+        )?;
+        Ok(Self::offscreen_with_glyphs(
+            width,
+            height,
+            scale,
+            background,
+            SharedGlyphs(new_glyphs(fonts)),
+        ))
+    }
+
+    /// 创建离屏渲染器，共用 `glyphs` 中的字体和字形缓存，不再重复加载字体。
+    pub fn offscreen_with_glyphs(
+        width: f32,
+        height: f32,
+        scale: f32,
+        background: Color,
+        glyphs: SharedGlyphs,
+    ) -> Renderer {
         let (w, h) = ((width * scale) as u32, (height * scale) as u32);
 
-        Ok(Renderer {
+        Renderer {
             target: Target::Image(Image {
                 pixels: vec![0; (w * h) as usize],
                 width: w,
                 height: h,
             }),
-            glyphs: new_glyphs(Fonts::load(
-                mono.cloned().as_slice(),
-                ui.cloned().as_slice(),
-                &[],
-                &[],
-                FONT_WEIGHT_NORMAL,
-            )?),
+            glyphs: glyphs.0,
             strokes: StrokeCache::new(),
             gamma: gamma_for(background),
             dark: is_dark(background),
@@ -453,7 +471,7 @@ impl Renderer {
             row: Vec::new(),
             has_hardware_carets: false,
             caret_visible: true,
-        })
+        }
     }
 
     /// 返回本渲染器的字体和字形缓存，供之后新建的窗口共用（[`Renderer::with_glyphs`]）。
@@ -564,6 +582,15 @@ impl Renderer {
     /// 最近一次成功呈现的帧是否使用了硬件光标层。
     pub fn has_hardware_carets(&self) -> bool {
         self.has_hardware_carets
+    }
+
+    /// 当前窗口呈现路径是否支持逐像素透明通道（例如 Linux Wayland 下的 `Argb8888`）。
+    pub fn supports_window_alpha(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Target::Window(_, presenter) = &self.target {
+            return presenter.supports_window_alpha();
+        }
+        false
     }
 
     /// 切换硬件光标层的显隐（macOS 窗口呈现器下直接切换 `CALayer.hidden`，无需重画画面）。

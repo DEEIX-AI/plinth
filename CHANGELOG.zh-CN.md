@@ -1,3 +1,13 @@
+## 0.0.6 · 2026-12-08
+
+- 改进 Markdown 实时写作体验：新增不修改原文的文末虚拟空行（点击即刻落位不跳动）、专注模式空行淡化、默认全宽可调列宽表格、LaTeX 定界符与表格公式保护、保留列表空行，并修复输入法组字与越界滚动导致的排版抖动。
+- 升级侧栏与工作区界面：为侧栏文件新增悬停预览卡片（含正文摘要、修改时间与字数），取消侧栏文件树横向滚动以固定宽度显示，重设计写作状态栏并新增顶栏常驻设置按钮，同时更新专注模式图标。
+- 优化日常写作流：默认开启自动保存与持久标签页，在当前活跃目录内新建笔记，拖入图片自动归档至工作区附件目录，主题支持自定义字间距，且右侧停靠终端在窗口较窄时自动回退至底部。
+- 新增 Linux Wayland 窗口圆角与外边框、Windows 安装包默认 `.md` 文件关联、Windows Scoop 安装支持以及 L0 扩展系统（`plinth-ext`）。
+- 提升 CJK 文本滚动绘制性能，并加固 `plinth-cli`（工作区边界校验、行尾与 BOM 保留）、PTY/ConPTY、文档预览解析器与备份保存安全性。
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.6)
+
 ## 0.0.5 · 2026-12-06
 
 - 通过左侧手柄选择、移动和转换 Markdown 块。移动时保留原文行尾和未触及的代码块。属性面板支持嵌套列表和对象，并可通过 YAML 代码块导入和导出属性。
@@ -6,7 +16,7 @@
 - 通过桌面应用或 CLI 导入 Notion 和飞书导出文件、Word 文档和 Markdown。可导出 PDF、HTML、图片或 Markdown 包，并保存常用的导出预设。
 - 改善编辑器和预览中的多语言字形排版与双向文字显示。
 
-[下载与安装说明](https://github.com/Loosand/plinth/releases/tag/v0.0.5)
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.5)
 
 ## 0.0.4 · 2026-12-05
 
@@ -16,7 +26,7 @@
 - 修复 Mermaid 流程图中的双向箭头。改善搜索文字和链接的对比度，保留过长文件夹名称的开头，并恢复 macOS IDEA 键位方案中用 Command-P 快速打开的快捷键。
 - 更新应用图标和官网地址。
 
-[下载与安装说明](https://github.com/Loosand/plinth/releases/tag/v0.0.4)
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.4)
 
 ## 0.0.3 · 2026-12-04
 
@@ -28,7 +38,7 @@
 - 「连接 Agent」移至实验性功能，Telegram 连接器已移除。
 - 官网更新「声音与声学工作台」示例。英文版位于站点根路径，简体中文版位于 `/zh`，网页示例按屏幕像素密度渲染。
 
-[下载与安装说明](https://github.com/Loosand/plinth/releases/tag/v0.0.3)
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.3)
 
 ## 0.0.2 · 2026-12-03
 
@@ -38,7 +48,7 @@
 - 新增 macOS CALayer 硬件光标叠加层、性能 HUD、`.md` 默认应用关联、侧栏工作区底栏与大纲/扁平视图切换，并在工作区菜单中新增「设置」入口。
 - 移除旧版 Git 界面、SSH/WSL、Vim 与十六进制编辑模块，进一步聚焦本地优先的 Markdown 写作体验。
 
-[下载与安装说明](https://github.com/Loosand/plinth/releases/tag/v0.0.2)
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.2)
 
 ## 0.0.1 · 2026-12-02
 
@@ -48,4 +58,4 @@ Plinth 首个公开版本面向 macOS、Linux 和 Windows，提供本地 Markdow
 - 使用实时排版、YAML 属性、双链、公式和图表写作。
 - 搜索笔记标题和正文，并在工作区内预览参考资料。
 
-[下载与安装说明](https://github.com/Loosand/plinth/releases/tag/v0.0.1)
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.1)

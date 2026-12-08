@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use plinth_preview::markdown::BlankRows;
+use plinth_markdown::BlankRows;
 use plinth_render::Rect;
 
 use super::types::{Point, line_box};

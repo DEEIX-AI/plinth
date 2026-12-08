@@ -84,14 +84,10 @@ fn lay_themed(
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,
 ) -> Vec<(Out, f32)> {
-    lay_with_options(markdown, width, letter_spacing, style, &HashMap::new())
+    lay_with_options(markdown, width, letter_spacing, style, &())
 }
 
-fn lay_with_images(
-    markdown: &str,
-    width: f32,
-    images: &HashMap<PathBuf, ImageSlot>,
-) -> Vec<(Out, f32)> {
+fn lay_with_images(markdown: &str, width: f32, images: &dyn ImageMetrics) -> Vec<(Out, f32)> {
     lay_with_options(
         markdown,
         width,
@@ -106,9 +102,9 @@ fn lay_with_options(
     width: f32,
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,
-    images: &HashMap<PathBuf, ImageSlot>,
+    images: &dyn ImageMetrics,
 ) -> Vec<(Out, f32)> {
-    let parsed = plinth_preview::markdown::parse(markdown);
+    let parsed = plinth_markdown::parse(markdown);
     let mut laid = Vec::new();
     draw_typeset(images, letter_spacing, style, |cx, env| {
         for block in &parsed.blocks {
@@ -121,7 +117,7 @@ fn lay_with_options(
 }
 
 fn draw_typeset(
-    images: &HashMap<PathBuf, ImageSlot>,
+    images: &dyn ImageMetrics,
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,
     draw: impl FnOnce(&mut Cx<'_, '_>, Env),
@@ -158,7 +154,9 @@ fn draw_typeset(
             preedit: false,
             line_numbers: false,
             tall: f32::INFINITY,
+            horizontal_scroll: true,
             repeat: 0,
+            table_widths: None,
             toggles: HashMap::new(),
         };
         draw(
@@ -252,10 +250,10 @@ fn tables_wider_than_the_text_scroll_sideways() {
 #[test]
 fn focused_empty_table_never_degrades_to_raw_source() {
     let md_src = "|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |";
-    let parsed = plinth_preview::markdown::parse(md_src);
+    let parsed = plinth_markdown::parse(md_src);
     let mut renderer =
         Renderer::offscreen(800.0, 600.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
-    let (images, toggled) = (HashMap::new(), HashSet::new());
+    let (images, toggled) = ((), HashSet::new());
     let mut memo = Memo::default();
 
     // Caret in first empty cell, on delimiter line, and on outer pipe all render Item::Table.
@@ -296,7 +294,9 @@ fn focused_empty_table_never_degrades_to_raw_source() {
                 preedit: false,
                 line_numbers: false,
                 tall: f32::INFINITY,
+                horizontal_scroll: true,
                 repeat: 0,
+                table_widths: None,
                 toggles: HashMap::new(),
             };
             let env = Env {
@@ -325,13 +325,50 @@ fn focused_empty_table_never_degrades_to_raw_source() {
 }
 
 #[test]
-fn wide_text_only_tables_keep_natural_columns_and_scroll() {
+fn wide_text_only_tables_fill_width_by_default_and_scroll_with_custom_widths() {
     let cell = "alpha beta gamma delta epsilon zeta";
     let markdown = format!("| A | B | C |\n|---|---|---|\n| {cell} | {cell} | {cell} |\n");
-    let laid = lay(&markdown, 340.0);
+    let narrow = lay(&markdown, 340.0);
+    assert_eq!(narrow[0].0.scrolls.len(), 1);
+    let laid = lay(&markdown, 470.0);
     let out = &laid[0].0;
-    assert_eq!(out.scrolls.len(), 1);
-    assert_eq!(lines(out), 2, "the body cells should each fit on one line");
+    assert!(
+        out.scrolls.is_empty(),
+        "default table should wrap to full content width without horizontal scroll"
+    );
+    let (rect, col_count) = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, cols, .. } => Some((*rect, cols.len())),
+            _ => None,
+        })
+        .expect("expected a table item");
+    assert!(
+        (rect.w - 470.0).abs() <= 1.0,
+        "expected default table to span full width 470.0, got {}",
+        rect.w
+    );
+    assert_eq!(col_count, 3);
+
+    let parsed = plinth_markdown::parse(&markdown);
+    const CUSTOM: [f32; 3] = [360.0, 360.0, 360.0];
+    let mut custom_out = Out::default();
+    draw_typeset(
+        &(),
+        0.0,
+        &plinth_theme::TypesetStyle::default(),
+        |cx, env| {
+            cx.table_widths = Some(&CUSTOM);
+            cx.block(&parsed.blocks[0], 0.0, 0.0, 340.0, env, &mut custom_out);
+        },
+    );
+    assert_eq!(custom_out.scrolls.len(), 1);
+    assert_eq!(
+        lines(&custom_out),
+        2,
+        "widened cells should each fit on one line"
+    );
 }
 
 #[test]
@@ -876,12 +913,11 @@ fn extended_headings_lists_tables_and_inline_code_apply_styles() {
         list_marker: Some(accent),
         ..DocColors::default()
     };
-    let images = HashMap::new();
-    let parsed = plinth_preview::markdown::parse(
+    let parsed = plinth_markdown::parse(
         "# Centered\n\n## Ribbon\n\n- one\n- two\n\n`code`\n\n| H | V |\n|---|---|\n| 1 | 2 |\n",
     );
     let mut laid = Vec::new();
-    draw_typeset(&images, 0.0, &style, |cx, env| {
+    draw_typeset(&(), 0.0, &style, |cx, env| {
         cx.colors = colors;
         for block in &parsed.blocks {
             let mut out = Out::default();
@@ -930,14 +966,11 @@ fn extended_headings_lists_tables_and_inline_code_apply_styles() {
     assert!(laid[4].items.iter().any(|i| matches!(i, Item::Path { .. })));
 }
 
-fn ready_image(width: u32, height: u32) -> ImageSlot {
-    ImageSlot::Ready {
+fn ready_image(width: u32, height: u32) -> ImageStatus {
+    ImageStatus::Ready {
         width,
         height,
         density: 1,
-        picture: None,
-        pixels: Vec::new(),
-        drawing: Vec::new(),
     }
 }
 
@@ -946,7 +979,7 @@ fn large_image_table_can_patch_an_edited_text_cell() {
     let mut markdown =
         "| Note | Image |\n|---|---|\n| A much wider note | ![icon](icon.png) |\n".to_owned();
     markdown.push_str(&"| old | |\n".repeat(100));
-    let parsed = plinth_preview::markdown::parse(&markdown);
+    let parsed = plinth_markdown::parse(&markdown);
     let block = &parsed.blocks[0];
     let images = HashMap::from([(PathBuf::from("icon.png"), ready_image(32, 32))]);
     let word_start = markdown.find("| old |").unwrap() + 2;
@@ -960,9 +993,9 @@ fn large_image_table_can_patch_an_edited_text_cell() {
         None,
     );
     markdown.replace_range(word_start..word_start + 3, "new");
-    let reparsed = plinth_preview::markdown::parse(&markdown);
+    let reparsed = plinth_markdown::parse(&markdown);
     let changed_image = markdown.replacen("icon.png", "mark.png", 1);
-    let reparsed_image = plinth_preview::markdown::parse(&changed_image);
+    let reparsed_image = plinth_markdown::parse(&changed_image);
     let edited = Raw::new(
         markdown.into(),
         0..original_len,
@@ -1087,6 +1120,19 @@ fn small_icons_in_table_keep_natural_size() {
     let laid = lay_with_images(md, 600.0, &images);
     let out = &laid[0].0;
     assert!(out.scrolls.is_empty());
+    let rect = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { rect, .. } => Some(*rect),
+            _ => None,
+        })
+        .expect("expected a table item");
+    assert!(
+        (rect.w - 600.0).abs() <= 1.0,
+        "expected table to expand to full width 600.0, got {}",
+        rect.w
+    );
     let imgs: Vec<Rect> = out
         .items
         .iter()
@@ -1142,7 +1188,7 @@ fn mixed_text_and_image_table_keeps_text_compact_and_scales_image() {
 
 #[test]
 fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
-    use plinth_preview::markdown::properties::{self, Header, control::PropertyControl};
+    use plinth_markdown::properties::{self, Header, control::PropertyControl};
 
     let md = "---\ntitle: Acme\ntoc:\n  levels: [2, 3]\n  numbered: false\npackage:\n  name: acme-md\n  license: MIT\n  exports:\n    targets: [browser, node]\nlinks:\n  - label: GitHub\n    url: https://example.com/gh\n---\n\nBody\n";
     let Header::Valid { fields, .. } = properties::header(md) else {
@@ -1151,18 +1197,12 @@ fn property_panel_renders_flat_nested_yaml_and_toggles_cleanly() {
     let fields_panel = properties::panel(&fields, None, true);
     let source_panel = properties::panel(&fields, Some("title: Acme".into()), true);
 
-    let images = HashMap::new();
     let mut out = Out::default();
     let mut src_out = Out::default();
-    draw_typeset(
-        &images,
-        0.0,
-        &plinth_theme::TypesetStyle::BUILTIN,
-        |cx, env| {
-            cx.block(&fields_panel, 0.0, 0.0, 600.0, env, &mut out);
-            cx.block(&source_panel, 0.0, 0.0, 600.0, env, &mut src_out);
-        },
-    );
+    draw_typeset(&(), 0.0, &plinth_theme::TypesetStyle::BUILTIN, |cx, env| {
+        cx.block(&fields_panel, 0.0, 0.0, 600.0, env, &mut out);
+        cx.block(&source_panel, 0.0, 0.0, 600.0, env, &mut src_out);
+    });
     let rendered_texts: Vec<&str> = out
         .items
         .iter()

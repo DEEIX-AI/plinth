@@ -16,7 +16,7 @@ use plinth_editor::{Command, EntryKind, segment_name};
 
 use crate::app::{App, Focus, ResultRow};
 use crate::field::{TextField, Unit};
-use crate::keymap::{self, Context, Lookup, Os, Stroke};
+use crate::keymap::{self, Action, Context, Lookup, Os, Stroke};
 use crate::theme::KEYS_ROW;
 
 /// 文件树键入跳转的重置间隔（毫秒，经验值）。
@@ -74,9 +74,6 @@ impl App {
         if event.state != ElementState::Pressed {
             return;
         }
-        // 按键后不再显示格式工具栏，鼠标重新选中时再显示。
-        self.preview.markdown.toolbar = None;
-
         let m = self.pointer.modifiers;
         let cmd = if cfg!(target_os = "macos") {
             m.super_key()
@@ -104,6 +101,18 @@ impl App {
             event.logical_key,
             Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
         );
+        let stroke = self.stroke_of(&event.logical_key, base, event.physical_key, event.location);
+        if !modifier && self.preview.markdown.toolbar.is_some() {
+            let copying = stroke.is_some_and(|stroke| {
+                matches!(
+                    self.lookup_shortcut(stroke, self.pending_chord),
+                    Lookup::Run(actions) if matches!(actions.first(), Some(Action::Copy | Action::MarkdownCopy | Action::MarkdownCopyRich))
+                )
+            });
+            if !copying {
+                self.preview.markdown.toolbar = None;
+            }
+        }
         // 名字旁边的提示气泡在按下任意键（单独按修饰键除外）时淡出。
         if !modifier {
             self.dismiss_hint();
@@ -134,7 +143,6 @@ impl App {
 
         // 快捷键都定义在键位表中，先查表；不是快捷键的按键（打字、方向键、回车）再交给
         // 焦点所在的部件。
-        let stroke = self.stroke_of(&event.logical_key, base, event.physical_key, event.location);
         if let Some(stroke) = stroke
             && self.on_shortcut(stroke)
         {
@@ -1040,7 +1048,8 @@ impl App {
     pub(in crate::app) fn on_ime(&mut self, ime: Ime) {
         match ime {
             // 组字文字只属于焦点所在的一处，另一处的清空。
-            Ime::Preedit(text, _) => {
+            Ime::Preedit(text, range) => {
+                self.ime.preedit_cursor = range.map(|(start, _)| start);
                 if self.focus.is_field() {
                     self.ime.field_preedit = text;
                     self.ime.preedit.clear();
@@ -1054,6 +1063,7 @@ impl App {
                 }
             }
             Ime::Commit(text) => {
+                self.ime.preedit_cursor = None;
                 self.ime.preedit.clear();
                 self.ime.field_preedit.clear();
                 self.scroll.keyed = true;
@@ -1068,10 +1078,11 @@ impl App {
                 }
             }
             Ime::Disabled => {
+                self.ime.preedit_cursor = None;
                 self.ime.preedit.clear();
                 self.ime.field_preedit.clear();
             }
-            Ime::Enabled => {}
+            Ime::Enabled => self.ime.last_area = None,
         }
 
         self.request_redraw();

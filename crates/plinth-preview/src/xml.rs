@@ -167,7 +167,12 @@ fn unescape(text: &str) -> Cow<'_, str> {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let entity = rest.find(';').map(|end| &rest[1..end]);
+        let entity = rest
+            .as_bytes()
+            .iter()
+            .take(12)
+            .position(|&b| b == b';')
+            .map(|end| &rest[1..end]);
         let decoded = entity.and_then(|entity| match entity {
             "lt" => Some('<'),
             "gt" => Some('>'),

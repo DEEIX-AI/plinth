@@ -119,6 +119,18 @@ pub(super) fn split_goto(query: &str) -> (&str, Option<&str>) {
     }
 }
 
+fn absolute_picker_path(input: &str) -> Option<PathBuf> {
+    if let Some(relative) = input
+        .strip_prefix("~/")
+        .or_else(|| input.strip_prefix("~\\"))
+    {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+        return Some(PathBuf::from(home).join(relative));
+    }
+    let path = PathBuf::from(input);
+    path.is_absolute().then_some(path)
+}
+
 impl App {
     /// 返回文件列表第 `i` 行（`Picker::hits` 中的下标）路径里命中查询的字符下标，绘制时标出
     /// 这些字符；末尾的 `:行:列` 不参与匹配。
@@ -137,11 +149,39 @@ impl App {
     ///
     /// 文件表由 `picker_refresh` 在需要时建立；通常已在打开目录时由 `index_folder` 预先建好。
     pub(in crate::app) fn open_picker(&mut self) {
+        let selected = self
+            .markdown_selected_text()
+            .or_else(|| {
+                let doc = self.editor.active()?;
+                let selection = doc.selection;
+                if selection.is_empty() || selection.to() - selection.from() >= 200 {
+                    return None;
+                }
+                doc.text_range(selection.from(), selection.to())
+            })
+            .filter(|text| {
+                !text.is_empty() && text.chars().count() < 200 && !text.contains(['\n', '\r'])
+            });
         self.open_picker_mode(None);
+        if let Some(selected) = selected {
+            self.overlays.picker.input.set_text(&selected);
+            self.overlays.picker.input.select_all();
+            self.picker_refresh();
+        }
+    }
+
+    pub(in crate::app) fn open_recent_files(&mut self) {
+        if self.editor.root().is_none() {
+            self.flash(plinth_i18n::t!("workspace-open-folder-first"));
+            return;
+        }
+        self.start_picker(None, None);
+        self.overlays.picker.recent_only = true;
+        self.picker_refresh();
     }
 
     pub(super) fn open_picker_mode(&mut self, notebook: Option<super::note_search::NoteSearch>) {
-        if self.editor.root().is_none() {
+        if notebook.is_some() && self.editor.root().is_none() {
             self.flash(plinth_i18n::t!("workspace-open-folder-first"));
             return;
         }
@@ -166,6 +206,7 @@ impl App {
         self.overlays.picker.places_out = None;
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.recent_only = false;
         self.overlays.picker.notebook = notebook;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
@@ -209,6 +250,7 @@ impl App {
         }
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.recent_only = false;
         self.hits.picker_parts.clear();
         self.overlays.picker.places_in = None;
         if let Some(places) = self.overlays.picker.places.take()
@@ -357,6 +399,24 @@ impl App {
         Some((x, y))
     }
 
+    pub(crate) fn picker_scrollbar(&self) -> Option<(Rect, f32)> {
+        let picker = &self.overlays.picker;
+        if !picker.open
+            || picker.property.is_some()
+            || picker.notebook.is_some()
+            || picker.places.is_some()
+            || picker.folders
+            || picker.languages
+            || self.picker_lists_symbols()
+            || self.picker_lists_commands()
+        {
+            return None;
+        }
+        let list = crate::layout::PickerParts::new(self.picker_rect()).list;
+        let content = picker.hits.len() as f32 * PICKER_ROW;
+        (content > list.h).then_some((list, content))
+    }
+
     /// 返回面板布局完成后的位置；动画期间高度取动画终点的高度。
     ///
     /// 滚动范围按该位置计算，不随动画逐帧变化。
@@ -428,7 +488,24 @@ impl App {
             return;
         }
 
+        self.overlays
+            .picker
+            .index
+            .set_excludes(&self.config.files_exclude);
         self.overlays.picker.hits = self.overlays.picker.index.search(query);
+        if self.overlays.picker.recent_only {
+            let index = &self.overlays.picker.index;
+            let hits = &self.overlays.picker.hits;
+            self.overlays.picker.hits = self
+                .history
+                .files
+                .iter()
+                .filter_map(|p| index.position_of(p))
+                .filter(|i| query.trim().is_empty() || hits.contains(i))
+                .collect();
+            self.overlays.picker.recent = self.overlays.picker.hits.len();
+            return;
+        }
 
         // 没有输入时，最近打开的文件排在最前面；第一条是上一个文件，因此 `⌘P` 加回车即可切回。
         if query.trim().is_empty() {
@@ -629,6 +706,27 @@ impl App {
             self.symbols_accept();
             return;
         }
+        let input = self.overlays.picker.input.text().trim();
+        if !self.overlays.picker.recent_only {
+            let (path, goto) = split_goto(input);
+            let direct = absolute_picker_path(input)
+                .filter(|p| self.may_be_file(p))
+                .map(|path| (path, None))
+                .or_else(|| absolute_picker_path(path).map(|path| (path, goto.map(str::to_owned))));
+            if let Some((path, goto)) = direct {
+                if self.may_be_file(&path) {
+                    self.close_picker();
+                    self.open_path_then(&path, move |app| {
+                        if let Some(goto) = goto {
+                            app.goto_line(&goto);
+                        }
+                    });
+                } else {
+                    self.flash(plinth_i18n::t!("workspace-picker-path-not-found"));
+                }
+                return;
+            }
+        }
         let goto = self.overlays.picker.goto.take();
         let path = self
             .overlays
@@ -771,6 +869,7 @@ pub struct Picker {
     pub(crate) default: Option<usize>,
     /// 结果开头属于「最近打开」的条数（未输入查询时列在最前面）。
     pub(crate) recent: usize,
+    recent_only: bool,
     /// 查询末尾的 `:行` 或 `:行:列`，打开文件后跳转到该位置。
     pub(crate) goto: Option<String>,
     /// 是否需要在下次打开 ⌘P 时于后台重新扫描文件表。
@@ -819,6 +918,7 @@ impl Default for Picker {
             selected: 0,
             default: None,
             recent: 0,
+            recent_only: false,
             goto: None,
             stale: false,
             scroll: 0.0,

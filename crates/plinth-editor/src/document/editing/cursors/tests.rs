@@ -310,6 +310,14 @@ fn cursors_are_capped_at_the_limit() {
 }
 
 #[test]
+fn add_cursors_to_line_ends_returns_false_when_all_selected_lines_are_hidden() {
+    let mut d = doc("a\nb\nc\n", &[0]);
+    d.filter_lines(Some(&[]), 4);
+    d.selection = Selection::new(0, d.text().end_pos());
+    assert!(!d.add_cursors_to_line_ends());
+}
+
+#[test]
 fn cursor_undo_steps_back_through_selection_changes() {
     let mut d = doc("abc\nabc\nabc", &[1]);
     d.add_cursor_vertically(true, 4);

@@ -1,6 +1,6 @@
 //! 四象限图（`quadrantChart`）：2×2 淡色象限分区、十字坐标轴、象限标签与散点。
 
-use plinth_preview::markdown::mermaid::Quadrant;
+use plinth_markdown::mermaid::Quadrant;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};

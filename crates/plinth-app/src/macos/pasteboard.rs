@@ -33,6 +33,31 @@ pub fn pasteboard_png() -> Option<Vec<u8>> {
     unsafe { png_on(general()?) }
 }
 
+/// Replace the current pasteboard contents with PNG data.
+#[cfg(not(test))]
+pub fn set_pasteboard_png(bytes: &[u8]) -> bool {
+    let Some(kind) = ns_string(PNG) else {
+        return false;
+    };
+    // SAFETY: these AppKit messages use a live shared pasteboard and retained type string.
+    // NSData copies the given bytes before returning.
+    unsafe {
+        let Some(board) = general() else {
+            return false;
+        };
+        let data: *mut AnyObject = msg_send![
+            class!(NSData),
+            dataWithBytes: bytes.as_ptr().cast::<std::ffi::c_void>(),
+            length: bytes.len()
+        ];
+        let Some(data) = data.as_ref() else {
+            return false;
+        };
+        let _: isize = msg_send![board, clearContents];
+        msg_send![board, setData: data, forType: &*kind]
+    }
+}
+
 /// 剪贴板中是否有图片（PNG 或 TIFF），不取出数据。
 #[cfg_attr(test, allow(dead_code))]
 pub fn pasteboard_has_image() -> bool {

@@ -526,11 +526,92 @@ fn reads_files_exactly_like_opening_them() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+const CHUNK_PATTERNS: &[&str] = &[
+    "z$|中",
+    "中.z",
+    "^中",
+    "^$",
+    "中$",
+    r"\bb\b",
+    "c.d",
+    "(?i)D中$",
+    r"\A中|x",
+    r"(?<=中)b",
+    r"(?<!\s)中$",
+    r"(中)\1",
+    r"\bz(?=中)",
+    r"(?i)(?<![a-z])D",
+    r"\s*中",
+    r"[^a]z",
+];
+
+fn large_chunk_sample() -> Vec<u8> {
+    // 大文件：按需从磁盘读取，只按 `\n` 分行，去掉行尾的 `\r`，非法字节替换为 U+FFFD。
+    let mut large = [
+        &b"\xEF\xBB\xBF"[..],
+        "中".as_bytes(),
+        b"\xFF\r\nz",
+        "中".as_bytes(),
+        b"\rz\n",
+    ]
+    .concat();
+    let filler = [&[b'a'; 1023][..], b"\n"].concat();
+    while large.len() as u64 <= LARGE_FILE {
+        large.extend_from_slice(&filler);
+    }
+    large.extend_from_slice(&[&b"z\r\n"[..], "中\rz\n中".as_bytes(), b"\xC3z\xE4\xB8"].concat());
+    large
+}
+
+fn assert_chunk_search(dir_name: &str, sample_name: &str, bytes: &[u8], patterns: &[&str]) {
+    let dir = scratch(dir_name);
+    let options = Options {
+        case_sensitive: true,
+        whole_word: false,
+        regex: true,
+    };
+    let path = dir.join(sample_name);
+    fs::write(&path, bytes).unwrap();
+    let doc = Document::open(DocumentId(1), path.clone()).unwrap();
+    let text = doc.text();
+    let lines: Vec<String> = (0..text.line_count())
+        .map(|i| text.line_content(i).slice().to_string())
+        .collect();
+
+    for pattern in patterns {
+        let matcher = Matcher::new(pattern, options).unwrap();
+        let (found, lossy) = search_disk(
+            &matcher,
+            &mut Vec::new(),
+            &path,
+            usize::MAX,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let found: Vec<(usize, Range<usize>)> =
+            found.into_iter().map(|m| (m.line, m.cols)).collect();
+
+        let mut expected = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let mut out = Vec::new();
+            let _ = collect(&matcher, i, line, &mut out, usize::MAX);
+            expected.extend(out.into_iter().map(|m| (m.line, m.cols)));
+        }
+        assert_eq!(found, expected, "{sample_name} {pattern}");
+        assert_eq!(
+            lossy,
+            doc.encoding == crate::Encoding::Lossy,
+            "{sample_name}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn reading_in_chunks_finds_what_the_opened_file_shows() {
-    let dir = scratch("chunks");
     // 测试中每块只有 `CHUNK`（7）字节：`\r\n`、多字节字符、BOM 都会落在块的边界上。
-    let mut samples: Vec<(&str, Vec<u8>)> = vec![
+    let samples: Vec<(&str, Vec<u8>)> = vec![
         ("empty", Vec::new()),
         ("mixed", "中a\nb中\r\n中\rd中\n\n中中中中中中\r".into()),
         ("bom", "\u{feff}中x\r\n\r\n末尾中".into()),
@@ -555,83 +636,22 @@ fn reading_in_chunks_finds_what_the_opened_file_shows() {
         ),
         ("crlf-z", "a\r\nz\r\nxz\r\nb\rz\nyz中\r\n\r\nz".into()),
     ];
-    // 大文件：按需从磁盘读取，只按 `\n` 分行，去掉行尾的 `\r`，非法字节替换为 U+FFFD。
-    let mut large = [
-        &b"\xEF\xBB\xBF"[..],
-        "中".as_bytes(),
-        b"\xFF\r\nz",
-        "中".as_bytes(),
-        b"\rz\n",
-    ]
-    .concat();
-    let filler = [&[b'a'; 1023][..], b"\n"].concat();
-    while large.len() as u64 <= LARGE_FILE {
-        large.extend_from_slice(&filler);
-    }
-    large.extend_from_slice(&[&b"z\r\n"[..], "中\rz\n中".as_bytes(), b"\xC3z\xE4\xB8"].concat());
-    samples.push(("large", large));
 
-    let options = Options {
-        case_sensitive: true,
-        whole_word: false,
-        regex: true,
-    };
-    // 整块查找候选位置（`block_find`）不能漏掉任何匹配：覆盖行首行尾、整词、`.`、大小写、`\A`、
-    // 环视、反向引用。
-    let patterns = [
-        "z$|中",
-        "中.z",
-        "^中",
-        "^$",
-        "中$",
-        r"\bb\b",
-        "c.d",
-        "(?i)D中$",
-        r"\A中|x",
-        r"(?<=中)b",
-        r"(?<!\s)中$",
-        r"(中)\1",
-        r"\bz(?=中)",
-        r"(?i)(?<![a-z])D",
-        r"\s*中",
-        r"[^a]z",
-    ];
     for (name, bytes) in samples {
-        let path = dir.join(name);
-        fs::write(&path, &bytes).unwrap();
-        let doc = Document::open(DocumentId(1), path.clone()).unwrap();
-        let text = doc.text();
-        let lines: Vec<String> = (0..text.line_count())
-            .map(|i| text.line_content(i).slice().to_string())
-            .collect();
-        // 大文件每块只有几个字节时搜一遍耗时较长，只取前两个模式。
-        let count = if name == "large" { 2 } else { patterns.len() };
-
-        for pattern in &patterns[..count] {
-            let matcher = Matcher::new(pattern, options).unwrap();
-            let (found, lossy) = search_disk(
-                &matcher,
-                &mut Vec::new(),
-                &path,
-                usize::MAX,
-                &AtomicBool::new(false),
-            )
-            .unwrap();
-            let found: Vec<(usize, Range<usize>)> =
-                found.into_iter().map(|m| (m.line, m.cols)).collect();
-
-            let mut expected = Vec::new();
-            for (i, line) in lines.iter().enumerate() {
-                let mut out = Vec::new();
-                let _ = collect(&matcher, i, line, &mut out, usize::MAX);
-                expected.extend(out.into_iter().map(|m| (m.line, m.cols)));
-            }
-            assert_eq!(found, expected, "{name} {pattern}");
-            assert_eq!(lossy, doc.encoding == crate::Encoding::Lossy, "{name}");
-        }
+        assert_chunk_search("chunks", name, &bytes, CHUNK_PATTERNS);
     }
+}
 
-    let _ = fs::remove_dir_all(&dir);
+#[test]
+fn reading_large_file_in_chunks_pattern_alternation() {
+    let bytes = large_chunk_sample();
+    assert_chunk_search("chunks-large-alt", "large", &bytes, &[CHUNK_PATTERNS[0]]);
+}
+
+#[test]
+fn reading_large_file_in_chunks_pattern_dot() {
+    let bytes = large_chunk_sample();
+    assert_chunk_search("chunks-large-dot", "large", &bytes, &[CHUNK_PATTERNS[1]]);
 }
 
 #[test]
@@ -778,6 +798,7 @@ fn splits_lines_like_the_rope() {
 #[test]
 fn batches_merge_in_the_same_order_as_all_at_once() {
     let file = |relative: &str, matches: usize| FileResult {
+        open_document: None,
         path: PathBuf::from(relative),
         relative: relative.to_owned(),
         matches: vec![

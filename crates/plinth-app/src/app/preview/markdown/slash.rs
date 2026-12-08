@@ -118,9 +118,9 @@ impl Slash {
     /// 返回筛选用的别名（英文、拼音和拼音首字母），以空格分隔。
     fn words(self) -> &'static str {
         match self {
-            Slash::Heading(1) => "h1 heading title biaoti bt",
-            Slash::Heading(2) => "h2 heading title biaoti bt",
-            Slash::Heading(_) => "h3 heading title biaoti bt",
+            Slash::Heading(1) => "1 h1 heading title biaoti bt",
+            Slash::Heading(2) => "2 h2 heading title biaoti bt",
+            Slash::Heading(_) => "3 h3 heading title biaoti bt",
             Slash::Bullet => "ul bullet list liebiao lb",
             Slash::Ordered => "ol ordered numbered list liebiao lb",
             Slash::Task => "todo task checklist renwu rw",
@@ -196,7 +196,16 @@ fn today() -> String {
 /// 返回与 `query` 相符的命令：名字含有 `query`（不区分大小写），或名字、别名中有以 `query`
 /// 开头的词；英文、拼音的 `query` 只按词首匹配。开头相符的排在前面。
 pub(super) fn command_hits(query: &str) -> Vec<Slash> {
-    let query = query.to_lowercase();
+    let query: String = query
+        .chars()
+        .flat_map(|c| {
+            match c {
+                '０'..='９' => char::from(b'0' + (c as u32 - '０' as u32) as u8),
+                _ => c,
+            }
+            .to_lowercase()
+        })
+        .collect();
     let starts = |c: &Slash| {
         let label = c.label().to_lowercase();
         let words = label.split(' ').chain(c.words().split(' '));

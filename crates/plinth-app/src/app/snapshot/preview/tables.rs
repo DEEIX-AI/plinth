@@ -623,3 +623,121 @@ fn stale_native_menu_without_popup_clears_on_click_and_restores_hover() {
     assert!(app.preview.markdown.table_hover.is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn table_defaults_to_full_width_and_supports_column_resize_and_reset() {
+    use crate::app::input::context_menu::MenuCommand;
+    use crate::app::preview::markdown::laid::TABLE;
+    use winit::event::MouseButton;
+
+    let initial_md = "前文\n\n| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n";
+    let (mut app, dir) = live_doc("md-table-col-resize", initial_md);
+    paint(&mut app);
+
+    // 1. 默认铺满可用内容宽度且不出现横向滚动条。
+    let hit = app.hits.markdown_tables[0].clone();
+    let default_w = hit.rect.w;
+    assert_eq!(hit.cols.len(), 3);
+    assert!(
+        default_w > 500.0,
+        "expected full-width table, got {default_w}"
+    );
+    assert!(app.hits.markdown_table_bar.is_none());
+    assert!(!app.table_has_custom_widths(hit.block));
+
+    // 2. 向左大幅拖拽第 0 列右边界：列宽钳制在 MIN_TABLE_COL_WIDTH (48.0)，且不修改 Markdown 原文。
+    let border_x = hit.rect.x + hit.cols[0];
+    let border_y = hit.rect.y + 20.0;
+    app.on_mouse_move(border_x, border_y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(border_x - 1000.0, border_y);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert_eq!(doc_text(&app), initial_md);
+    assert!(app.table_has_custom_widths(hit.block));
+    let hit = app.hits.markdown_tables[0].clone();
+    assert!(
+        (hit.cols[0] - plinth_typeset::MIN_TABLE_COL_WIDTH).abs() <= 0.5,
+        "expected clamped min width 48.0, got {}",
+        hit.cols[0]
+    );
+
+    // 3. 向右拖拽第 0 列右边界使其总宽超出内容区：触发横向溢出滚动条。
+    let border_x = hit.rect.x + hit.cols[0];
+    app.on_mouse_move(border_x, border_y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(border_x + 400.0, border_y);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert_eq!(doc_text(&app), initial_md);
+    let hit = app.hits.markdown_tables[0].clone();
+    assert!(hit.rect.w > default_w + 100.0);
+    assert!(app.hits.markdown_table_bar.is_some());
+
+    // 4. 双击列边界恢复默认满宽。
+    let border_x = hit.rect.x + hit.cols[0];
+    assert!(border_x >= hit.visible.x && border_x <= hit.visible.right());
+    app.on_mouse_move(border_x, border_y);
+    app.on_mouse_down_with_click_count(MouseButton::Left, Some(2));
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert!(!app.table_has_custom_widths(hit.block));
+    assert!(app.hits.markdown_table_bar.is_none());
+    let reset_hit = app.hits.markdown_tables[0].clone();
+    assert!((reset_hit.rect.w - default_w).abs() <= 1.0);
+
+    // 5. 通过表菜单「重置列宽」、增删/移动列、删除表格时同步清理自定义列宽。
+    let widen_col0 = |app: &mut App| {
+        paint(app);
+        let h = app.hits.markdown_tables[0].clone();
+        let bx = h.rect.x + h.cols[0];
+        let by = h.rect.y + 20.0;
+        app.on_mouse_move(bx, by);
+        app.on_mouse_down_with_click_count(MouseButton::Left, Some(1));
+        app.on_mouse_move(bx + 120.0, by);
+        app.on_mouse_up(MouseButton::Left);
+        paint(app);
+        assert!(app.table_has_custom_widths(h.block));
+        h
+    };
+
+    // 5a. 右键/表格菜单「重置列宽」
+    let h = widen_col0(&mut app);
+    app.on_mouse_move(h.visible.x + 20.0, h.visible.y + 20.0);
+    paint(&mut app);
+    let table_btn = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(&format!("{TABLE}menu-table:")))
+        .map(|(r, _)| *r)
+        .expect("corner menu button");
+    super::click(
+        &mut app,
+        (
+            table_btn.x + table_btn.w / 2.0,
+            table_btn.y + table_btn.h / 2.0,
+        ),
+    );
+    app.run_menu_command(MenuCommand::Table("reset-widths"));
+    paint(&mut app);
+    assert!(!app.table_has_custom_widths(h.block));
+
+    // 5b. 插入列、移动列、删除列与删除表格均会清理自定义列宽
+    for op in ["insert-col:1", "move-col-right", "delete-column"] {
+        let h = widen_col0(&mut app);
+        assert!(app.run_table_handle_op(h.range, 0, 0, op), "op {op} failed");
+        settle(&mut app);
+        assert!(
+            !app.table_has_custom_widths(h.block),
+            "custom widths should clear after {op}"
+        );
+    }
+
+    let h = widen_col0(&mut app);
+    assert!(app.run_table_handle_op(h.range, 0, 0, "delete"));
+    settle(&mut app);
+    assert!(app.preview.markdown.table_col_widths.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

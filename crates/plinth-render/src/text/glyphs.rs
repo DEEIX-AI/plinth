@@ -28,6 +28,41 @@ pub(crate) struct GlyphKey {
     pub(crate) dark: bool,
 }
 
+impl GlyphKey {
+    /// 无损打包为单个 `u64`（共占 61 位），热路径仅需一次整数哈希与比较。
+    #[inline(always)]
+    pub(crate) fn pack(self) -> u64 {
+        debug_assert!(self.subpixel < 4);
+        u64::from(self.size)
+            | (u64::from(self.glyph) << 32)
+            | (u64::from(self.slot) << 48)
+            | (u64::from(self.subpixel & 3) << 56)
+            | (u64::from(self.oblique) << 58)
+            | (u64::from(self.bold) << 59)
+            | (u64::from(self.dark) << 60)
+    }
+}
+
+/// 等宽网格单字符热缓存项：一次查找同时拿到字体槽位、字形 id、前进宽度与斜切/emoji 标记。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CellGlyph {
+    pub(crate) slot: u8,
+    pub(crate) glyph: u16,
+    pub(crate) advance: f32,
+    pub(crate) oblique: bool,
+    pub(crate) emoji: bool,
+}
+
+#[inline(always)]
+fn advance_key(slot: u8, glyph: u16, size_q: u32) -> u64 {
+    (u64::from(slot) << 48) | (u64::from(glyph) << 32) | u64::from(size_q)
+}
+
+#[inline(always)]
+fn cell_key(kind: FontKind, c: char) -> u64 {
+    ((kind as u64) << 32) | u64::from(c as u32)
+}
+
 /// 一个已光栅化的字形位图。
 pub(crate) struct Glyph {
     /// 位图宽度（物理像素）。
@@ -61,10 +96,16 @@ pub(crate) struct GlyphCache {
     hinting: bool,
     /// swash 的光栅化上下文，复用以避免重复分配。
     scaler: ScaleContext,
-    /// 光栅化后的字形，每一代的上限为 [`GLYPH_CACHE_BYTES`] 字节。
-    glyphs: Generations<GlyphKey, Glyph>,
-    /// （槽位，字形，字号×4）→ 前进宽度，逻辑像素。
-    advances: FastMap<(u8, u16, u32), f32>,
+    /// 光栅化后的字形，每一代的上限为 [`GLYPH_CACHE_BYTES`] 字节（以 [`GlyphKey::pack`] 为键）。
+    glyphs: Generations<u64, Glyph>,
+    /// 打包后的 `（槽位，字形，字号×4）` → 前进宽度，逻辑像素。
+    advances: FastMap<u64, f32>,
+    /// 等宽网格单字符热缓存对应的字号（`size * 4` 取整）。
+    cell_size: u32,
+    /// 等宽正体与斜体的 ASCII 网格快速表：避免每字符查哈希表。
+    cell_ascii: [[Option<CellGlyph>; 128]; 2],
+    /// 等宽网格非 ASCII 字符的一次性解析缓存：合并字体解析、前进宽度与斜切判定。
+    cell_resolved: FastMap<u64, CellGlyph>,
     /// （槽位，左字形，右字形）→ 字距调整（以 1 em 为单位，与字号无关）。
     kerning: FastMap<(u8, u16, u16), f32>,
     /// swash 的整形上下文，复用以避免重复分配。
@@ -129,6 +170,9 @@ impl GlyphCache {
             scaler: ScaleContext::new(),
             glyphs: Generations::per_frame(GLYPH_CACHE_BYTES),
             advances: FastMap::default(),
+            cell_size: 0,
+            cell_ascii: [[None; 128]; 2],
+            cell_resolved: FastMap::default(),
             kerning: FastMap::default(),
             shaper: ShapeContext::new(),
             sequences: Default::default(),
@@ -140,6 +184,9 @@ impl GlyphCache {
         self.fonts = fonts;
         self.clear();
         self.advances.clear();
+        self.cell_size = 0;
+        self.cell_ascii = [[None; 128]; 2];
+        self.cell_resolved.clear();
         self.kerning.clear();
     }
 
@@ -349,6 +396,53 @@ impl GlyphCache {
         self.lookup_faux(kind, Faux::default(), size, c)
     }
 
+    /// 等宽网格字符的合并查询：单次查表同时得到字体槽位、字形 id、前进宽度、斜切和 emoji 标记。
+    #[inline]
+    pub(crate) fn lookup_cell(&mut self, kind: FontKind, size: f32, c: char) -> CellGlyph {
+        let size_q = (size * 4.0) as u32;
+        if self.cell_size != size_q {
+            self.cell_size = size_q;
+            self.cell_ascii = [[None; 128]; 2];
+            self.cell_resolved.clear();
+        }
+        let ascii_bucket = match kind {
+            FontKind::Mono => Some(0usize),
+            FontKind::MonoItalic => Some(1usize),
+            _ => None,
+        };
+        if (c as u32) < 128
+            && let Some(bucket) = ascii_bucket
+            && let Some(hit) = self.cell_ascii[bucket][c as usize]
+        {
+            return hit;
+        }
+        let key = cell_key(kind, c);
+        if (c as u32) >= 128
+            && let Some(&hit) = self.cell_resolved.get(&key)
+        {
+            return hit;
+        }
+        let resolved = self.lookup(kind, size, c);
+        let entry = CellGlyph {
+            slot: resolved.slot,
+            glyph: resolved.glyph,
+            advance: resolved.advance,
+            oblique: self.fonts.needs_oblique(kind, resolved.slot, false),
+            emoji: self.fonts.is_emoji_slot(resolved.slot),
+        };
+        if (c as u32) < 128
+            && let Some(bucket) = ascii_bucket
+        {
+            self.cell_ascii[bucket][c as usize] = Some(entry);
+        } else {
+            if self.cell_resolved.len() >= ADVANCE_CACHE_ENTRIES {
+                self.cell_resolved.clear();
+            }
+            self.cell_resolved.insert(key, entry);
+        }
+        entry
+    }
+
     /// 与 [`Self::lookup`] 相同；请求粗体时优先解析真粗体槽位，仅在无真粗体回退模拟加粗时
     /// 为前进宽度加上笔画加宽的量。
     pub(crate) fn lookup_faux(
@@ -367,21 +461,23 @@ impl GlyphCache {
             let (slot, glyph) = self.fonts.resolve(kind, c);
             (slot, glyph, false)
         };
-        let fonts = &self.fonts;
-        let key = (slot, glyph, (size * 4.0) as u32);
+        let key = advance_key(slot, glyph, (size * 4.0) as u32);
 
-        if self.advances.len() >= ADVANCE_CACHE_ENTRIES && !self.advances.contains_key(&key) {
-            self.advances = FastMap::default();
-        }
-
-        let advance = *self.advances.entry(key).or_insert_with(|| {
-            fonts.face(slot).map_or(0.0, |face| {
+        let advance = if let Some(&cached) = self.advances.get(&key) {
+            cached
+        } else {
+            if self.advances.len() >= ADVANCE_CACHE_ENTRIES {
+                self.advances = FastMap::default();
+            }
+            let computed = self.fonts.face(slot).map_or(0.0, |face| {
                 face.font()
                     .glyph_metrics(&face.coords)
                     .scale(size)
                     .advance_width(glyph)
-            })
-        });
+            });
+            self.advances.insert(key, computed);
+            computed
+        };
         Resolved {
             slot,
             glyph,
@@ -501,7 +597,7 @@ impl GlyphCache {
     pub(crate) fn get(&mut self, key: GlyphKey, size_px: f32, gamma: &[u8; 256]) -> Option<&Glyph> {
         let (fonts, scaler, hinting) = (&self.fonts, &mut self.scaler, self.hinting);
         // 空字形同样占用表中的一项，按一项的大小计入。
-        let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(GlyphKey, Glyph)>();
+        let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(u64, Glyph)>();
         // 光栅化失败的字形（如字体不含可渲染的轮廓或位图）同样记为空字形：同一个键下次仍会
         // 失败，避免每帧重试。
         let make = || {
@@ -522,7 +618,7 @@ impl GlyphCache {
             }
             glyph
         };
-        let glyph = self.glyphs.get_or_insert_with(key, cost, make);
+        let glyph = self.glyphs.get_or_insert_with(key.pack(), cost, make);
         (glyph.width > 0 && glyph.height > 0).then_some(&*glyph)
     }
 }

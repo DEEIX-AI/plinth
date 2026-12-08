@@ -162,7 +162,7 @@ impl Encoding {
     /// 返回写进备份头的名字，[`Encoding::from_key`] 能还原。
     ///
     /// 不能写回的 `Lossy`、`Binary` 返回 `None`。
-    pub(crate) fn key(self) -> Option<&'static str> {
+    pub fn key(self) -> Option<&'static str> {
         match self {
             Encoding::Utf8 => Some("UTF-8"),
             Encoding::Utf8Bom => Some("UTF-8 BOM"),
@@ -174,7 +174,7 @@ impl Encoding {
     }
 
     /// 按 [`Encoding::key`] 写出的名字还原编码；不认识的名字返回 `None`。
-    pub(crate) fn from_key(key: &str) -> Option<Encoding> {
+    pub fn from_key(key: &str) -> Option<Encoding> {
         match key {
             "UTF-8" => Some(Encoding::Utf8),
             "UTF-8 BOM" => Some(Encoding::Utf8Bom),
@@ -359,7 +359,8 @@ fn decode_in<'a>(bytes: &'a [u8], region: Option<&str>) -> Decoded<'a> {
     }
 
     let mut detector = chardetng::EncodingDetector::new();
-    detector.feed(detection_sample(bytes), true);
+    let (sample, at_eof) = detection_sample(bytes);
+    detector.feed(sample, at_eof);
     let guess = detector.guess(region.map(str::as_bytes), false);
     // `encoding_rs` 的 GBK 解码器与 GB18030 相同（识别四字节扩展），编码器却只能写出 GBK 的
     // 两字节形式：猜成 GBK 的文件含四字节字符（emoji、生僻字）时保存会被拒绝，记成 GB18030
@@ -390,10 +391,12 @@ const DETECT_SAMPLE: usize = 64 << 10;
 ///
 /// 纯 ASCII 的部分不提供区分编码的信息，跳过；保留所在行的行首，使非 ASCII 字符前后的拉丁字母
 /// 仍参与判断。
-fn detection_sample(bytes: &[u8]) -> &[u8] {
+fn detection_sample(bytes: &[u8]) -> (&[u8], bool) {
     let first = bytes.iter().position(|b| !b.is_ascii()).unwrap_or(0);
     let start = memchr::memrchr(b'\n', &bytes[..first]).map_or(0, |i| i + 1);
-    &bytes[start..bytes.len().min(start + DETECT_SAMPLE)]
+    let sample = &bytes[start..];
+    let at_eof = sample.len() <= DETECT_SAMPLE;
+    (&sample[..sample.len().min(DETECT_SAMPLE)], at_eof)
 }
 
 /// 是否大体是 UTF-8：合法的非 ASCII 字符数不少于损坏处（非法字节序列）个数的 8 倍。
@@ -401,7 +404,7 @@ fn detection_sample(bytes: &[u8]) -> &[u8] {
 /// GBK、Big5 等编码的字节恰好构成合法 UTF-8 多字节字符的情况很少，单字节编码（如 Windows 1252）
 /// 的非 ASCII 字节几乎都构不成；8 倍用于容忍少量拼接、截断造成的损坏。该倍数取自调参，作用范围
 /// 限于打开文件时的编码猜测。
-fn mostly_utf8(mut bytes: &[u8]) -> bool {
+pub(super) fn mostly_utf8(mut bytes: &[u8]) -> bool {
     let (mut good, mut bad) = (0usize, 0usize);
     loop {
         match std::str::from_utf8(bytes) {

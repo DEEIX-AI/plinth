@@ -38,3 +38,12 @@ fn word_operations_cross_rope_chunks() {
     assert_eq!(next_word(&text, 0), end + 1);
     assert_eq!(prev_word(&text, end + 1), 0);
 }
+
+#[test]
+fn mixed_cjk_and_latin_words_have_distinct_boundaries() {
+    let text = ropey::Rope::from_str("这是Rust代码测试");
+    assert_eq!(next_word(&text, 0), 2);
+    assert_eq!(next_word(&text, 2), 6);
+    assert_eq!(prev_word(&text, 6), 2);
+    assert_eq!(word_at(&text, 3), (2, 6));
+}

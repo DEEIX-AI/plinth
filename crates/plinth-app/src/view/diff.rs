@@ -724,9 +724,16 @@ fn draw_body(
         if let Some(start) = search_start {
             let end = start + chars.len();
             let current = app.bars.search.current_match();
-            for &(from, to) in app.bars.search.matches_in(start, end.max(start + 1)) {
-                let (a, b) = (from.max(start) - start, to.min(end).max(from) - start);
-                if b <= range.start || a >= range.end {
+            for &(from, to) in app.bars.search.matches_in(start, end + 1) {
+                if from == end && from != to {
+                    continue;
+                }
+                let (a, b) = (from.max(start) - start, to.min(end) - start);
+                if if from == to {
+                    a < range.start || a > range.end
+                } else {
+                    b <= range.start || a >= range.end
+                } {
                     continue;
                 }
                 let x0 = origin_x + at(a) * app.metrics.cell;

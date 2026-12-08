@@ -479,6 +479,7 @@ impl App {
         };
         self.editor.set_preview_default(kind, mode);
         let saved = match mode {
+            PreviewMode::Source if kind == PreviewKind::Mermaid => Some("source"),
             PreviewMode::Source => None,
             PreviewMode::Split => Some("split"),
             PreviewMode::Preview => Some("preview"),
@@ -495,7 +496,9 @@ impl App {
         editor.apply_preview_defaults(|kind| {
             let saved = state.preview_modes.get(preview_key(kind));
             match (kind, saved.map(String::as_str)) {
-                (PreviewKind::Markdown, _) | (_, Some("preview")) => PreviewMode::Preview,
+                (PreviewKind::Markdown, _)
+                | (PreviewKind::Mermaid, None)
+                | (_, Some("preview")) => PreviewMode::Preview,
                 (_, Some("split")) => PreviewMode::Split,
                 _ => PreviewMode::Source,
             }
@@ -537,6 +540,7 @@ fn preview_key(kind: PreviewKind) -> &'static str {
         PreviewKind::Markdown => "markdown",
         PreviewKind::Table => "table",
         PreviewKind::Json => "json",
+        PreviewKind::Mermaid => "mermaid",
     }
 }
 

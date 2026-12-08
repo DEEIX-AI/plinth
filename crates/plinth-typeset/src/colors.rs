@@ -1,6 +1,6 @@
 //! 文档默认配色以及主题覆盖。
 
-use plinth_preview::markdown::Alert;
+use plinth_markdown::Alert;
 use plinth_render::Color;
 
 /// 排版用到的颜色，由配色推出来，换主题时跟着变。

@@ -28,8 +28,14 @@ pub struct OutlineItem {
     pub top: Option<f32>,
 }
 
-/// 读出 PDF 文件 `path` 的目录，按出现的顺序排列；读不出来时为空。
+/// 读出 PDF 文件 `path` 的目录，按出现的顺序排列；读不出来或超出大小上限时为空。
 pub fn read_outline(path: &Path) -> Vec<OutlineItem> {
+    let Ok(meta) = plinth_backend::fs::metadata(path) else {
+        return Vec::new();
+    };
+    if !meta.is_file() || meta.len > crate::raster::FILE_MAX {
+        return Vec::new();
+    }
     plinth_backend::fs::read(path).map_or_else(|_| Vec::new(), |bytes| outline(&bytes))
 }
 

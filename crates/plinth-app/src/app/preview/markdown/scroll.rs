@@ -201,6 +201,17 @@ impl App {
         self.preview.markdown.anchor_flash = clock.map(|clock| ((top, height), clock));
     }
 
+    /// 返回当前帧裁剪到内容高度范围内的 Markdown 预览滚动偏移，必要时同步回写已越界的滚动位置。
+    pub(crate) fn clamp_markdown_scroll(&mut self, pending: bool) -> f32 {
+        let max = self.preview.markdown.max_scroll();
+        let raw = self.preview.markdown.scroll();
+        let clamped = raw.min(max);
+        if !pending && raw > max && !self.is_pane_gliding(ScrollTarget::Markdown) {
+            self.preview.markdown.set_scroll(clamped);
+        }
+        clamped
+    }
+
     /// 将预览滚动到 `y`；分栏时左侧的文字随之滚动到对应位置。
     pub(crate) fn scroll_markdown_to(&mut self, y: f32) {
         self.preview.markdown.scroll_to(y);

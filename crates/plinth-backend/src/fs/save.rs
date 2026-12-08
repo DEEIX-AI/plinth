@@ -9,7 +9,7 @@ mod tests;
 use std::io::{self, Write};
 use std::path::Path;
 
-pub use crate::local::save::{BeforeReplace, SaveError, SaveOptions};
+pub use crate::local::save::{BeforePublish, BeforeReplace, SaveError, SaveOptions};
 use crate::local::save_local;
 use crate::meta::Metadata;
 

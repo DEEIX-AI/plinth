@@ -1,7 +1,7 @@
 //! 文件内查找与替换：纯文本、正则和跨行查找，替换模板展开，以及按字节判断整词。
 //!
 //! 搜索按时间片分段进行，每次 `update` 最多耗时 `SLICE`，长文件不会阻塞界面；结果按位置排序，
-//! 匹配数达到 [`MAX_MATCHES`] 后停止搜索并标记结果不完整。`Matcher` 编译一次查询后供多次查找
+//! 匹配数达到保存上限后停止搜索并标记结果不完整。`Matcher` 编译一次查询后供多次查找
 //! 使用：`Pattern` 在 `regex` 与 `fancy-regex` 之间选择实现，回溯过多时返回 `GaveUp`。
 
 use std::borrow::Cow;
@@ -23,6 +23,8 @@ use crate::document::Document;
 ///
 /// 达到该数量时计数显示为「10000+」，跳转只在这些匹配之间循环。
 pub const MAX_MATCHES: usize = 10_000;
+/// Larger retention budget for file search, independent of the multi-cursor limit.
+const FIND_MATCH_LIMIT: usize = 1_000_000;
 /// 单次 `update` 的搜索时间上限（毫秒）。
 ///
 /// 经验值：限制一次调用阻塞界面的时间。
@@ -58,7 +60,7 @@ pub struct SearchStatus<'a> {
     pub current: Option<usize>,
     /// 已找到的匹配数。
     pub matches: usize,
-    /// 结果是否因达到 [`MAX_MATCHES`] 或正则回溯超限而不完整。
+    /// 结果是否因达到保存上限或正则回溯超限而不完整。
     pub incomplete: bool,
     /// 是否仍在分片搜索中。
     pub searching: bool,
@@ -103,6 +105,17 @@ impl TextSearch {
     }
 }
 
+/// Why the editor is advancing an active search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchPass {
+    /// Standard work, using the normal per-pass budget.
+    Normal,
+    /// A short first pass immediately after the search query changed.
+    Input,
+    /// Advance before rendering unless the same input was just scanned.
+    Frame,
+}
+
 /// 一个文档上的查找状态，包括条件、匹配结果和替换串。
 #[derive(Debug, Clone, Default)]
 pub struct Search {
@@ -122,6 +135,7 @@ pub struct Search {
     lines: Vec<usize>,
     /// 结果所属的文档及其版本；与本次相同时不重新搜索。
     key: Option<Key>,
+    input_pass: Option<Key>,
     /// 编译 `matcher` 时的查询和选项；与当前条件相同时不必重新编译。
     compiled: Option<(String, SearchOptions)>,
     /// 按 `compiled` 的条件编译好的匹配器。
@@ -276,7 +290,9 @@ impl Search {
 
     /// 返回与位置范围 `from` 到 `to`（字符偏移，左闭右开）有交集的匹配。
     pub fn matches_in(&self, from: usize, to: usize) -> &[(usize, usize)] {
-        let start = self.matches.partition_point(|&(_, end)| end <= from);
+        let start = self
+            .matches
+            .partition_point(|&(start, end)| end < from || (end == from && start != end));
         let end = start + self.matches[start..].partition_point(|&(begin, _)| begin < to);
         &self.matches[start..end]
     }
@@ -286,9 +302,9 @@ impl Search {
         self.current.and_then(|i| self.matches.get(i).copied())
     }
 
-    /// 是否因为达到 [`MAX_MATCHES`] 而截断，此时结果不完整。
+    /// 是否因为达到保存上限而截断，此时结果不完整。
     pub fn is_truncated(&self) -> bool {
-        self.matches.len() >= MAX_MATCHES
+        self.matches.len() >= FIND_MATCH_LIMIT
     }
 
     /// 是否有行因正则回溯过多而放弃查找，此时结果可能不全：计数是下限，不能全部替换。
@@ -303,7 +319,7 @@ impl Search {
 
     /// 返回已搜索范围的行数上界：行号（从 0 起）小于该值的行都已搜索过。
     ///
-    /// 搜索完成时为 `usize::MAX`；因达到 [`MAX_MATCHES`] 而停止时，为最后一个匹配所在行的下一行，
+    /// 搜索完成时为 `usize::MAX`；因达到保存上限而停止时，为最后一个匹配所在行的下一行，
     /// 之后的行不算已搜索。
     pub fn searched_lines(&self) -> usize {
         match self.resume {
@@ -376,11 +392,12 @@ impl Search {
         self.gave_up = self.gave_up.filter(|&l| l < line);
         self.current = None;
         // 留下的匹配已达到上限：与搜到上限时相同，不再继续搜索。
-        self.resume = (matches < MAX_MATCHES).then_some(Resume { line, pos });
+        self.resume = (matches < FIND_MATCH_LIMIT).then_some(Resume { line, pos });
     }
 
     /// 清空结果，下次 [`Self::update`] 从第 0 行开始搜索。
     fn restart(&mut self) {
+        self.input_pass = None;
         self.matches.clear();
         self.lines.clear();
         self.gave_up = None;
@@ -394,6 +411,11 @@ impl Search {
     /// [`Document::unchanged_lines_since`]）；上次未搜完时从断点继续一个时间片。跨行查找（正则
     /// 含 `\n` 等）不分片，一次搜完，文档改动后从头搜索。
     pub fn update(&mut self, doc: &Document) {
+        self.update_for(doc, SearchPass::Normal);
+    }
+
+    /// Advance a document search for input or rendering.
+    pub fn update_for(&mut self, doc: &Document, pass: SearchPass) {
         // 仅文档内容变化时，已编译的匹配器仍然有效，不必重新编译。
         self.ensure_matcher();
         let key = Key {
@@ -413,13 +435,24 @@ impl Search {
             self.key = Some(key);
             self.restart_from(kept, doc);
         }
-        self.scan(doc.text(), !doc.text().is_large());
+        self.scan_pass(key, doc.text(), !doc.text().is_large(), pass);
     }
 
     /// 在差异标签 `doc` 第 `side` 侧的快照文本 `text` 中推进查找，单次调用最多耗时 `SLICE`。
     ///
     /// 快照不可修改，结果按（标签，版本，侧）区分，任一项变化时从头搜索。
     pub fn update_snapshot(&mut self, doc: &Document, side: usize, text: &ropey::Rope) {
+        self.update_snapshot_for(doc, side, text, SearchPass::Normal);
+    }
+
+    /// Advance a read-only snapshot search for input or rendering.
+    pub fn update_snapshot_for(
+        &mut self,
+        doc: &Document,
+        side: usize,
+        text: &ropey::Rope,
+        pass: SearchPass,
+    ) {
         self.ensure_matcher();
         let key = Key {
             doc: doc.id,
@@ -430,12 +463,26 @@ impl Search {
             self.key = Some(key);
             self.restart();
         }
-        self.scan(text, true);
+        self.scan_pass(key, text, true, pass);
+    }
+
+    fn scan_pass(&mut self, key: Key, text: &impl Lines, multiline: bool, pass: SearchPass) {
+        let previous = self.input_pass.take();
+        if pass == SearchPass::Frame && previous == Some(key) {
+            return;
+        }
+        let budget = if pass == SearchPass::Input {
+            self.input_pass = Some(key);
+            Duration::from_millis(3)
+        } else {
+            SLICE
+        };
+        self.scan(text, multiline, budget);
     }
 
     /// 从上次的断点起在 `text` 中继续搜索一个时间片；`multiline` 表示能否取得整篇文本，
     /// 不能时不支持跨行查找。
-    fn scan(&mut self, text: &impl Lines, multiline: bool) {
+    fn scan(&mut self, text: &impl Lines, multiline: bool, budget: Duration) {
         let (Some(from), Some(matcher)) = (self.resume.take(), &self.matcher) else {
             return;
         };
@@ -448,14 +495,14 @@ impl Search {
                 return;
             }
             let (joined, starts) = joined(text);
-            matcher.scan_joined(&joined, &starts, |m| {
+            matcher.scan_joined(&joined, &starts, true, |m| {
                 matches.push(m.range);
                 for line in m.line..=m.last {
                     if lines.last().is_none_or(|&l| l < line) {
                         lines.push(line);
                     }
                 }
-                if matches.len() >= MAX_MATCHES {
+                if matches.len() >= FIND_MATCH_LIMIT {
                     ControlFlow::Break(())
                 } else {
                     ControlFlow::Continue(())
@@ -475,14 +522,14 @@ impl Search {
 
             if count % CLOCK_INTERVAL == 0 || bytes >= CLOCK_BYTES {
                 bytes = 0;
-                if started.elapsed() >= SLICE {
+                if started.elapsed() >= budget {
                     paused_at = start;
                     return ControlFlow::Break(());
                 }
             }
             bytes += line.len();
 
-            let flow = matcher.scan(index, start, line, matches, lines, MAX_MATCHES);
+            let flow = matcher.scan(index, start, line, matches, lines, FIND_MATCH_LIMIT);
             if matcher.take_gave_up() {
                 gave_up.get_or_insert(index);
             }
@@ -506,7 +553,10 @@ impl Search {
     /// 匹配，不会提前绕回另一端。
     pub fn next_from(&mut self, pos: usize, backwards: bool) -> Option<(usize, usize)> {
         // `matches` 按起点排序：`i` 是第一个起点不早于 `pos` 的匹配。
-        let i = self.matches.partition_point(|&(start, _)| start < pos);
+        let mut i = self.matches.partition_point(|&(start, _)| start < pos);
+        if !backwards && self.current == Some(i) && self.matches.get(i) == Some(&(pos, pos)) {
+            i += 1;
+        }
         let found = if backwards {
             // 断点早于 `pos` 时，`pos` 之前可能还有尚未找到的匹配，无法确定「上一个」。
             let scanned = self.resume.is_none_or(|r| r.pos >= pos);
@@ -534,7 +584,7 @@ impl Search {
     /// 返回 `ranges`（按位置排序、互不重叠）中仍是匹配的位置及各自的替换文字，正则模式下已
     /// 展开分组引用和转义。
     ///
-    /// 在对应的行上重新匹配，不依赖已记录的 `matches`，因此超过 [`MAX_MATCHES`] 而尚未搜到的
+    /// 在对应的行上重新匹配，不依赖已记录的 `matches`，因此超过保存上限而尚未搜到的
     /// 位置也能判断，搜索之后文档被修改也不会替换到错误位置。
     fn edits_for(
         &self,
@@ -557,7 +607,7 @@ impl Search {
             }
             let (joined, starts) = joined(text);
             let mut found = Vec::new();
-            matcher.scan_joined(&joined, &starts, |m| {
+            matcher.scan_joined(&joined, &starts, true, |m| {
                 found.push((m.range, m.bytes));
                 ControlFlow::Continue(())
             });
@@ -598,7 +648,7 @@ impl Search {
             let bytes = content.as_bytes();
             let (mut byte, mut pos) = (0, line_start);
             found.clear();
-            let _ = matcher.find_all(&content, |s, e| {
+            let _ = matcher.find_on_line(&content, true, |s, e| {
                 let start = pos + count_chars(&bytes[byte..s]);
                 (byte, pos) = (e, start + count_chars(&bytes[s..e]));
                 found.push(((start, pos), (s, e)));
@@ -683,7 +733,7 @@ impl Search {
     ///
     /// # Errors
     ///
-    /// 文档只读、搜索尚未完成、匹配数达到 [`MAX_MATCHES`]，或被替换的文字超过复制上限而无法取出时，
+    /// 文档只读、搜索尚未完成、匹配数达到保存上限，或被替换的文字超过复制上限而无法取出时，
     /// 返回错误说明。
     pub fn replace_all(&mut self, doc: &mut Document) -> Result<usize, &'static str> {
         if let Some(reason) = doc.readonly_reason() {
@@ -1059,6 +1109,15 @@ impl Matcher {
     pub(crate) fn find_all(
         &self,
         line: &str,
+        f: impl FnMut(usize, usize) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        self.find_on_line(line, false, f)
+    }
+
+    fn find_on_line(
+        &self,
+        line: &str,
+        include_empty: bool,
         mut f: impl FnMut(usize, usize) -> ControlFlow<()>,
     ) -> ControlFlow<()> {
         // 用到环视、反向引用时先用放宽后的正则判断：该正则不匹配时该行一定没有匹配，可以跳过回溯。
@@ -1070,6 +1129,7 @@ impl Matcher {
 
         let bytes = line.as_bytes();
         let mut from = 0;
+        let mut last_nonempty_end = None;
 
         while from <= bytes.len() {
             let Some((s, e)) = self.find(line, from) else {
@@ -1078,13 +1138,17 @@ impl Matcher {
 
             // 跳过空匹配和不满足全字条件的匹配，从下一个字符继续查找；例如在「foofoo foo」中
             // 仍能找到最后的 `foo`。
-            if s == e || (self.whole_word && !is_whole_word(bytes, s, e)) {
+            if (s == e && (!include_empty || self.whole_word || last_nonempty_end == Some(s)))
+                || (self.whole_word && !is_whole_word(bytes, s, e))
+            {
                 from = s + char_width(bytes, s);
                 continue;
             }
 
             f(s, e)?;
-            from = e;
+            // Like regex::find_iter, suppress an empty match immediately after a nonempty one.
+            last_nonempty_end = (s < e).then_some(e);
+            from = if s == e { s + char_width(bytes, s) } else { e };
         }
 
         ControlFlow::Continue(())
@@ -1107,7 +1171,7 @@ impl Matcher {
         // 查找得到的是字节偏移，增量换算为字符偏移：`byte` 处的位置是 `pos`。
         let (mut byte, mut pos) = (0, start);
 
-        self.find_all(line, |s, e| {
+        self.find_on_line(line, true, |s, e| {
             let from = pos + count_chars(&bytes[byte..s]);
             (byte, pos) = (e, from + count_chars(&bytes[s..e]));
             matches.push((from, pos));
@@ -1132,17 +1196,21 @@ impl Matcher {
         &self,
         joined: &str,
         starts: &[usize],
+        allow_empty: bool,
         mut f: impl FnMut(JoinedMatch) -> ControlFlow<()>,
     ) {
         let bytes = joined.as_bytes();
         let mut cursor = Cursor::default();
         let mut from = 0;
+        let mut last_nonempty_end = None;
 
         while from <= bytes.len() {
             let Some((s, e)) = self.find(joined, from) else {
                 break;
             };
-            if s == e || (self.whole_word && !is_whole_word(bytes, s, e)) {
+            if (s == e && (!allow_empty || self.whole_word || last_nonempty_end == Some(s)))
+                || (self.whole_word && !is_whole_word(bytes, s, e))
+            {
                 from = s + char_width(bytes, s);
                 continue;
             }
@@ -1165,7 +1233,8 @@ impl Matcher {
             if f(found).is_break() {
                 return;
             }
-            from = e;
+            last_nonempty_end = (s < e).then_some(e);
+            from = if s == e { s + char_width(bytes, s) } else { e };
         }
     }
 
@@ -1198,17 +1267,15 @@ fn relaxed(pattern: &str) -> Option<String> {
             | Expr::LookAround(..)
             | Expr::KeepOut
             | Expr::ContinueFromPreviousMatchEnd => out.push_str("(?:)"),
-            // 保留行首、行尾断言（`\A`、`^` 都写成 `^`；整块文本按行匹配，语义恰好对应），
+            // 保留行首、行尾断言（`\A`、`^` 均写成 `^`，`\z`、`$` 均写成 `$`，以便整块文本按行筛选），
             // 其余断言移除。
-            Expr::Assertion(
-                Assertion::StartText
-                | Assertion::EndText
-                | Assertion::StartLine { .. }
-                | Assertion::EndLine { .. },
-            )
-            | Expr::Literal { .. }
-            | Expr::Any { .. }
-            | Expr::Delegate { .. } => {
+            Expr::Assertion(Assertion::StartText | Assertion::StartLine { .. }) => {
+                out.push_str("(?:^)");
+            }
+            Expr::Assertion(Assertion::EndText | Assertion::EndLine { .. }) => {
+                out.push_str("(?:$)");
+            }
+            Expr::Literal { .. } | Expr::Any { .. } | Expr::Delegate { .. } => {
                 out.push_str("(?:");
                 expr.to_str(out, 0);
                 out.push(')');

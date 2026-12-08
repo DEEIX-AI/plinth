@@ -131,6 +131,8 @@ pub struct Config {
     pub markdown_focus: Option<bool>,
     /// 编辑 Markdown 时是否让光标所在的行停在编辑区中间（打字机模式），默认为否。
     pub markdown_typewriter: Option<bool>,
+    /// Render ordinary newlines as visible breaks in Markdown.
+    pub markdown_preserve_line_breaks: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
     pub markdown_selection_toolbar: Option<bool>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
@@ -204,6 +206,8 @@ pub struct Config {
     pub format_on_save: Option<bool>,
     /// 保存时不格式化的语言（语言的 id）；手动格式化（`⇧⌥F`）仍然生效。
     pub format_on_save_exclude: Vec<String>,
+    /// Glob patterns excluded from workspace browsing and search.
+    pub files_exclude: Vec<String>,
     /// 各语言的格式化命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具。
@@ -530,6 +534,7 @@ impl Config {
         ("editor", Self::EDITOR),
         ("ui", Self::UI),
         ("tree", Self::TREE),
+        ("files", Self::FILES),
         ("markdown", Self::MARKDOWN),
         ("update", Self::UPDATE),
         ("terminal", Self::TERMINAL),
@@ -542,6 +547,35 @@ impl Config {
         ("sync", Self::SYNC),
         ("experimental", Self::EXPERIMENTAL),
     ];
+
+    const FILES: &[Field<Self>] = &[Field {
+        key: "exclude",
+        read: |config, value, name, problems| {
+            let Some(items) = value.as_array() else {
+                problems.push(t!("config-not-array", name = name));
+                return;
+            };
+            for item in items {
+                if let Some(pattern) = item.as_str() {
+                    config.files_exclude.push(pattern.to_owned());
+                } else {
+                    problems.push(t!("config-item-not-string", name = name));
+                }
+            }
+        },
+        write: |config| {
+            (!config.files_exclude.is_empty()).then(|| {
+                Json::Array(
+                    config
+                        .files_exclude
+                        .iter()
+                        .cloned()
+                        .map(Json::String)
+                        .collect(),
+                )
+            })
+        },
+    }];
 
     /// 顶层的单值设置，写在各节之后。
     const TOP_LEVEL: &[Field<Self>] = &[
@@ -833,6 +867,7 @@ impl Config {
         bool_field!("shortcuts", markdown_shortcuts),
         bool_field!("focusMode", markdown_focus),
         bool_field!("typewriterMode", markdown_typewriter),
+        bool_field!("preserveLineBreaks", markdown_preserve_line_breaks),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
         string_field!("imageFolder", markdown_image_folder),
         string_field!("imageName", markdown_image_name),

@@ -1,6 +1,6 @@
 //! 各平台文件选择面板与窗口事件的连接。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(not(target_os = "macos"))]
 use plinth_i18n::t;
@@ -22,6 +22,10 @@ impl App {
     /// macOS 上是系统的面板；Windows 上是系统的文件对话框；其他 Unix 平台通过 XDG 桌面门户由
     /// 桌面环境显示面板（`portal.rs`），门户不可用时说明原因（`App::pick_failed`）。
     pub(in crate::app) fn pick(&mut self, kind: Pick) {
+        self.pick_in_directory(kind, None);
+    }
+
+    pub(in crate::app) fn pick_in_directory(&mut self, kind: Pick, directory: Option<PathBuf>) {
         let Some(proxy) = self.link.proxy.clone() else {
             return;
         };
@@ -56,6 +60,8 @@ impl App {
             Pick::InstallTheme | Pick::AddSyncFolder | Pick::Import(_) => (String::new(), None),
             Pick::Open | Pick::OpenFolder | Pick::AddFolder => (String::new(), None),
         };
+
+        let dir = directory.or(dir);
 
         #[cfg(target_os = "macos")]
         {

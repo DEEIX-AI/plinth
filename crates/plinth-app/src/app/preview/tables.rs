@@ -239,11 +239,18 @@ impl App {
     pub(crate) fn scroll_table(&mut self, dx: f32, dy: f32, (x, y): (f32, f32)) {
         let layout = &self.preview.table_layout;
         let (max_x, max_y) = layout.max_scroll;
+        let tab_scroll = layout
+            .tab_strip
+            .contains(x, y)
+            .then_some(layout.tab_scroll_max);
         let (in_card, card_max) = (layout.card.contains(x, y), layout.card_max);
         let Some(view) = self.active_table_mut() else {
             return;
         };
-        if in_card {
+        if let Some(max) = tab_scroll {
+            let delta = if dx.abs() > dy.abs() { dx } else { dy };
+            view.tab_scroll = (view.tab_scroll - delta).clamp(0.0, max);
+        } else if in_card {
             view.card_scroll = (view.card_scroll - dy).clamp(0.0, card_max);
         } else if dx.abs() > dy.abs() {
             view.scroll.0 = (view.scroll.0 - dx).clamp(0.0, max_x);
@@ -494,6 +501,8 @@ impl App {
 pub(crate) struct TableLayout {
     /// 底部各张工作表标签的矩形，按工作表的顺序。
     pub(crate) sheets: Vec<Rect>,
+    pub(crate) tab_strip: Rect,
+    pub(crate) tab_scroll_max: f32,
     /// 横向、纵向的最大滚动距离（逻辑像素）。
     pub(crate) max_scroll: (f32, f64),
     /// 表格所在的区域：编辑区，或分栏时的右边。

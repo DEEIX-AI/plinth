@@ -38,7 +38,7 @@ struct Doctype<'a> {
 /// # Errors
 ///
 /// 展开出的文本超过 [`MAX_EXPANSION`] 等上限时返回原因。
-pub(super) fn expand(text: &str) -> Result<Cow<'_, str>, String> {
+pub(crate) fn expand(text: &str) -> Result<Cow<'_, str>, String> {
     let Some(doctype) = doctype(text) else {
         return Ok(Cow::Borrowed(text));
     };

@@ -14,6 +14,7 @@ use std::rc::Rc;
 use ignore::WalkBuilder;
 use plinth_i18n::t;
 
+use super::excludes::Excludes;
 use crate::tools::copying::{self, Copying};
 
 /// 文件树里一项的类型。
@@ -107,6 +108,16 @@ pub struct DirEntry {
     pub kind: EntryKind,
     /// 是否为符号链接；类别按它指向的对象给出。
     pub symlink: bool,
+    metadata: std::cell::OnceCell<Option<plinth_backend::fs::Metadata>>,
+}
+
+impl DirEntry {
+    /// Read metadata once per listing when needed for display or ordering.
+    pub fn metadata(&self) -> Option<plinth_backend::fs::Metadata> {
+        *self
+            .metadata
+            .get_or_init(|| plinth_backend::fs::metadata(&self.path).ok())
+    }
 }
 
 /// 一个打开的工作区：目录树、展开状态和目录缓存。
@@ -140,7 +151,9 @@ pub struct Workspace {
     compact: bool,
     /// Hide dot-prefixed entries in the notebook tree without changing the filesystem.
     hide_dot_entries: bool,
+    excludes: Excludes,
     reverse_name_order: bool,
+    sort_by_modified: bool,
     /// 已展开的目录（绝对路径）。
     expanded: HashSet<PathBuf>,
     /// 读过的目录内容，已排序。
@@ -269,7 +282,9 @@ impl Workspace {
             segment: None,
             compact: true,
             hide_dot_entries: false,
+            excludes: Excludes::default(),
             reverse_name_order: false,
+            sort_by_modified: false,
             expanded: HashSet::from([root]),
             children: HashMap::new(),
             missing: Missing::default(),
@@ -287,10 +302,25 @@ impl Workspace {
         }
     }
 
+    /// Hides matching relative paths without changing the cached directory listings.
+    pub fn set_excludes(&mut self, patterns: &[String]) {
+        if self.excludes.set(patterns) {
+            self.rebuild();
+        }
+    }
+
     /// Reverse the natural name order within directories and within files.
     pub fn set_reverse_name_order(&mut self, reverse: bool) {
         if self.reverse_name_order != reverse {
             self.reverse_name_order = reverse;
+            self.rebuild();
+        }
+    }
+
+    /// Sort files in each folder from most recently modified to oldest.
+    pub fn set_sort_by_modified(&mut self, modified: bool) {
+        if self.sort_by_modified != modified {
+            self.sort_by_modified = modified;
             self.rebuild();
         }
     }
@@ -448,7 +478,7 @@ impl Workspace {
             if !self.children.contains_key(&path) {
                 self.missing.chains.insert(path.clone());
             }
-            let Some(only) = sole_folder(&children, self.hide_dot_entries) else {
+            let Some(only) = sole_folder(&children, &|entry| self.entry_visible(entry)) else {
                 break;
             };
             let next = children[only].path.clone();
@@ -814,6 +844,16 @@ impl Workspace {
         self.reveal(to);
     }
 
+    fn entry_visible(&self, entry: &DirEntry) -> bool {
+        visible_entry(
+            entry,
+            self.hide_dot_entries,
+            &self.excludes,
+            &self.root,
+            &self.extra,
+        )
+    }
+
     /// 按展开状态重新拍平可见行。
     ///
     /// 选中项保持不变；选中项被折叠隐藏时，改为选中最近的可见上级目录。
@@ -833,12 +873,21 @@ impl Workspace {
             &mut self.children,
             &mut self.missing,
             &self.expanded,
-            (
-                self.compact,
-                top.1,
-                self.hide_dot_entries,
-                self.reverse_name_order,
-            ),
+            TreeDisplay {
+                compact: self.compact,
+                merge: top.1,
+                reverse: self.reverse_name_order,
+                modified: self.sort_by_modified,
+                visible: &|entry| {
+                    visible_entry(
+                        entry,
+                        self.hide_dot_entries,
+                        &self.excludes,
+                        &self.root,
+                        &self.extra,
+                    )
+                },
+            },
             top.0,
             None,
             &mut rows,
@@ -889,47 +938,98 @@ fn cached_children(
 /// 返回可以和所在目录合并显示的子目录：目录的内容 `children` 只有一项，且是目录。
 ///
 /// 指向目录的符号链接不合并，避免链接成环时无限展开。
-fn sole_folder(children: &[DirEntry], hide_dot_entries: bool) -> Option<usize> {
+fn visible_entry(
+    entry: &DirEntry,
+    hide_dot_entries: bool,
+    excludes: &Excludes,
+    root: &Path,
+    extra: &[PathBuf],
+) -> bool {
+    if hide_dot_entries && entry.name.starts_with('.') {
+        return false;
+    }
+    if excludes.patterns.is_empty() {
+        return true;
+    }
+    let relative = extra
+        .iter()
+        .map(PathBuf::as_path)
+        .chain(std::iter::once(root))
+        .find_map(|dir| entry.path.strip_prefix(dir).ok());
+    !relative.is_some_and(|p| {
+        !p.as_os_str().is_empty() && excludes.matches(p, entry.kind == EntryKind::Dir)
+    })
+}
+
+fn sole_folder(children: &[DirEntry], visible: &dyn Fn(&DirEntry) -> bool) -> Option<usize> {
     let mut visible = children
         .iter()
         .enumerate()
-        .filter(|(_, entry)| !hide_dot_entries || !entry.name.starts_with('.'));
+        .filter(|(_, entry)| visible(entry));
     let (index, only) = visible.next()?;
     (only.kind == EntryKind::Dir && !only.symlink && visible.next().is_none()).then_some(index)
+}
+
+#[derive(Clone, Copy)]
+struct TreeDisplay<'a> {
+    compact: bool,
+    merge: bool,
+    reverse: bool,
+    modified: bool,
+    visible: &'a dyn Fn(&DirEntry) -> bool,
 }
 
 /// 把同一目录中的各项 `children` 和其中已展开的部分按显示顺序追加到 `rows`；未缓存的目录先读取
 /// 并写入 `cache`。
 ///
-/// `compact` 的第一项为真时，已展开的目录中唯一的一项也是目录时与它合并为一行；第二项是这一层
-/// 是否合并（各个文件夹自己的行不与其内容合并），第三项为真时跳过以点开头的项。
+/// 展开的目录如果只有一项可见且也是目录，可以合并为一行。附加文件夹根目录不合并。
 /// 收起的目录不读取内容，因此不会访问磁盘去判断能否合并。
 fn flatten(
     cache: &mut HashMap<PathBuf, Rc<[DirEntry]>>,
     missing: &mut Missing,
     expanded: &HashSet<PathBuf>,
-    (compact, merge, hide_dot_entries, reverse): (bool, bool, bool, bool),
+    display: TreeDisplay<'_>,
     children: Rc<[DirEntry]>,
     parent: Option<usize>,
     rows: &mut Vec<Entry>,
 ) {
+    let TreeDisplay {
+        compact,
+        merge,
+        reverse,
+        modified,
+        visible,
+    } = display;
     let depth = parent.map_or(0, |p| rows[p].depth + 1);
 
     // Directories stay above files. Each group can be scanned backward without copying the cache.
-    let folders = if reverse {
+    let sorted = modified.then(|| {
+        let mut order: Vec<_> = (0..children.len()).collect();
+        order.sort_by_cached_key(|&index| {
+            let entry = &children[index];
+            let date = (entry.kind == EntryKind::File)
+                .then(|| entry.metadata().and_then(|info| info.modified))
+                .flatten();
+            (entry.kind == EntryKind::File, std::cmp::Reverse(date))
+        });
+        order
+    });
+    let folders = if reverse && !modified {
         children.partition_point(|entry| entry.kind == EntryKind::Dir)
     } else {
         0
     };
     for slot in 0..children.len() {
-        let index = if !reverse {
+        let index = if let Some(sorted) = &sorted {
+            sorted[slot]
+        } else if !reverse {
             slot
         } else if slot < folders {
             folders - 1 - slot
         } else {
             children.len() - 1 - (slot - folders)
         };
-        if hide_dot_entries && children[index].name.starts_with('.') {
+        if !visible(&children[index]) {
             continue;
         }
         let (mut siblings, mut at) = (Rc::clone(&children), index);
@@ -937,7 +1037,7 @@ fn flatten(
         while merge && siblings[at].kind == EntryKind::Dir && expanded.contains(&siblings[at].path)
         {
             let inner = cached_children(cache, missing, &siblings[at].path);
-            let Some(only) = sole_folder(&inner, hide_dot_entries) else {
+            let Some(only) = sole_folder(&inner, visible) else {
                 break;
             };
             chain.push(siblings[at].path.clone());
@@ -963,8 +1063,11 @@ fn flatten(
 
         if open {
             let inner = cached_children(cache, missing, &tail);
-            let compact = (compact, compact, hide_dot_entries, reverse);
-            flatten(cache, missing, expanded, compact, inner, Some(row), rows);
+            let display = TreeDisplay {
+                merge: compact,
+                ..display
+            };
+            flatten(cache, missing, expanded, display, inner, Some(row), rows);
             rows[row].end = rows.len();
         }
     }
@@ -987,9 +1090,13 @@ pub fn create_at(
 ) -> io::Result<PathBuf> {
     let name = name.trim().trim_matches('/');
     let invalid = name.is_empty()
+        || name.contains(['\\', '\0'])
         || name
             .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..");
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        || Path::new(name)
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)));
 
     if invalid || !dir.starts_with(root) {
         return Err(io::Error::new(
@@ -1030,7 +1137,14 @@ pub fn create_at(
 /// 同 [`Workspace::rename`]。
 pub fn rename_at(root: &Path, path: &Path, name: &str) -> io::Result<PathBuf> {
     let name = name.trim();
-    let invalid = name.is_empty() || name == "." || name == ".." || name.contains('/');
+    let mut comps = Path::new(name).components();
+    let single_normal =
+        matches!(comps.next(), Some(std::path::Component::Normal(_))) && comps.next().is_none();
+    let invalid = name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\', '\0'])
+        || !single_normal;
 
     if invalid {
         return Err(io::Error::new(
@@ -1234,6 +1348,7 @@ pub fn list_dir(dir: &Path) -> io::Result<Vec<DirEntry>> {
                 name,
                 kind,
                 symlink,
+                metadata: Default::default(),
             })
         })
         .collect();

@@ -96,18 +96,6 @@ fn snapshot_tree_tools() {
         app.panels.sidebar.width = MIN_PANEL_WIDTH;
         paint(&mut app);
         shoot(&mut app, &format!("tree-more-{theme}"));
-        app.panels.sidebar.width = 200.0;
-
-        // 横向滚动到底：缩进、图标、名称一起左移，底色不动，底部显示横向滑块。
-        app.panels.tree.scroll_x = app.tree_max_scroll_x();
-        shoot(&mut app, &format!("tree-hscroll-{theme}"));
-
-        // 鼠标停在横向滚动条所在区域：滑块颜色加深，宽度不变。
-        let tree = app.layout.tree;
-        let thumb =
-            hscrollbar_thumb(tree, app.panels.tree.scroll_x, app.panels.tree.content_w).unwrap();
-        app.on_mouse_move(thumb.x + thumb.w / 2.0, thumb.y + 3.0);
-        shoot(&mut app, &format!("tree-hscroll-hover-{theme}"));
     }
 
     std::fs::remove_dir_all(&dir).unwrap();

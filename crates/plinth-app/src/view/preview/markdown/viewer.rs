@@ -378,7 +378,9 @@ fn lay_diagram(
         preedit: false,
         line_numbers: false,
         tall: f32::INFINITY,
+        horizontal_scroll: false,
         repeat: 0,
+        table_widths: None,
         toggles: HashMap::new(),
     };
     let env = Env {
@@ -515,4 +517,46 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut Diagra
         view.buttons.push((r, tool));
         x += w;
     }
+}
+
+pub(in crate::view) fn draw_standalone_mermaid(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
+    let Some(doc) = app.editor.active() else {
+        return;
+    };
+    let id = doc.id;
+    let revision = doc.revision;
+    let previous = app.preview.markdown.standalone_diagram.take();
+    let view = match previous {
+        Some((shown, cached, view)) if shown == id && cached == revision => view,
+        _ => {
+            let Some(source) = doc.text().rope().map(ToString::to_string) else {
+                return;
+            };
+            DiagramView::mermaid(id, source.into())
+        }
+    };
+    frame.rect(area, app.palette.editor_bg);
+    let view = lay_out_mermaid(app, frame, view, app.markdown_base_size(), area);
+    if let ViewerContent::Mermaid {
+        laid: Some(laid), ..
+    } = &view.content
+    {
+        let (w, h) = laid.size;
+        let left = (area.x + (area.w - w) / 2.0).round();
+        let top = (area.y + (area.h - h) / 2.0).round();
+        draw_items(frame, &laid.items, (left, top), area);
+    } else {
+        let label = plinth_i18n::t!("preview-mermaid-unsupported");
+        let message = Rect::new(area.x + 16.0, area.y + 12.0, (area.w - 32.0).max(0.0), 24.0);
+        crate::view::ui_text(
+            frame,
+            app,
+            message.x,
+            message,
+            label,
+            app.palette.text_muted,
+            area,
+        );
+    }
+    app.preview.markdown.standalone_diagram = Some((id, revision, view));
 }

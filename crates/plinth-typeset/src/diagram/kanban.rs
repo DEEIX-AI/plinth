@@ -1,6 +1,6 @@
 //! 看板图（`kanban`）：按列并排容器、顶部色条标识与竖向任务卡片堆叠。
 
-use plinth_preview::markdown::mermaid::Kanban;
+use plinth_markdown::mermaid::Kanban;
 use plinth_render::Rect;
 
 use super::super::{Cx, Item};

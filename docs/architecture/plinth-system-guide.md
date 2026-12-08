@@ -32,32 +32,36 @@ Plinth 在 Rust Workspace 内通过严格的 Crate 边界防止界面胶水反�
 ```mermaid
 flowchart TD
     Core["plinth-core\nRope · Transaction · History · Selection · Attribution"]
-    Preview["plinth-preview\nMarkdown Parser · SourceMap · incremental · reveal · transient · blocks · properties"]
-    Typeset["plinth-typeset\nLaidBlock · Item · Memo · Math/Mermaid/Table Layout"]
-    Richtext["plinth-richtext\nmapping · decorations · layout::Laid · session::LiveState · commands · input_rules · clipboard"]
+    Markdown["plinth-markdown (Zero Internal Deps)\nMarkdown Parser · SourceMap · incremental · reveal · transient · blocks · properties · delims"]
+    Typeset["plinth-typeset\nLaidBlock · Item · Memo · Math/Mermaid/Table Layout · ImageMetrics"]
+    Richtext["plinth-richtext\nmapping · decorations · layout::Laid · session::LiveState · selection · table · commands · input_rules · clipboard"]
+    Preview["plinth-preview\nImages · SVG · PDF · docx · xlsx · epub · JSON"]
     Render["plinth-render & plinth-cpui\nCPU Rasterizer (swash/zeno) · IOSurface · Flexbox UI (taffy)"]
     App["plinth-app (Desktop) & plinth-web (wasm32)"]
-    Cli["plinth-cli (Zero GUI)\nplinth-core + plinth-config + plinth-theme"]
+    Cli["plinth-cli (Zero GUI)\nplinth-core + plinth-config + plinth-preview + plinth-theme"]
 
-    Core --> Preview
+    Markdown --> Typeset
+    Markdown --> Richtext
+    Markdown --> Preview
     Core --> Richtext
-    Preview --> Typeset
-    Preview --> Richtext
     Typeset --> Richtext
     Richtext --> Render
     Render --> App
     Richtext --> App
+    Preview --> App
     Core --> Cli
+    Preview --> Cli
 ```
 
 | Crate | 核心职责 | 硬性依赖红线 |
 | :--- | :--- | :--- |
 | `plinth-core` | 字符坐标文本内核：`EditBuffer`、`Change`、`Transaction`、`History`、`Selection`、`LineEnding`、词级 `diff`、AI 归属范围计算 | 仅依赖纯文本与算法库，零解析器/GUI 依赖 |
-| `plinth-preview` | 基于 `pulldown-cmark` 的 CommonMark/GFM 解析、`SourceMap`/`BlankRows`、`reparse_local` 增量解析、`reveal` 显隐、`transient` 中间态隔离、`blocks` 单元重排、`properties` YAML 局部 patch、`cells`/`enter`/`words`；另有图片/SVG/PDF/docx/xlsx/JSON 预览 | **不依赖编辑器状态与 GUI 框架**，可直接无头单测 |
-| `plinth-typeset` | 位置无关块级排版引擎：产出逻辑像素 `LaidBlock` 与绘制原语 `Item`，内置 `Memo` 排版缓存与公式/Mermaid/表格布局 | 不依赖窗口系统与文件 I/O |
-| `plinth-richtext` | **富文本编辑内核**：`mapping` 坐标桥、`decorations` 非侵入式装饰、`layout::Laid` 整篇缓存几何、`session::LiveState` 会话导航、`commands` 纯命令规划、`input_rules` 输入规则、`clipboard` | **不依赖窗口系统（`winit`）与顶层 `App`**，支持纯无头测试与 `wasm32` |
+| `plinth-markdown` | 纯 Markdown 解析内核：`pulldown-cmark` 扩展解析、`SourceMap`/`BlankRows`、`reparse_local` 增量解析、`reveal` 显隐、`transient` 中间态隔离、`delims` / `math_source` LaTeX 定界符与表格公式保护、`blocks` 单元重排、`properties` YAML 局部 patch（支持 `PanelLabels` 注入）、`cells`/`enter`/`words`/`note_links` | **零内部 workspace crate 依赖**，零图片/PDF/GUI/i18n 依赖，可直接无头单测 |
+| `plinth-typeset` | 位置无关块级排版引擎：产出逻辑像素 `LaidBlock` 与绘制原语 `Item`，内置 `Memo` 排版缓存、Mermaid/公式/表格布局，以及仅含尺寸与状态的 `ImageMetrics` / `ImageStatus` 查询抽象 | 不依赖 `plinth-preview`、窗口系统与文件 I/O |
+| `plinth-richtext` | **富文本编辑内核**：`mapping` 坐标桥、`decorations` 非侵入式装饰、`layout::Laid` 整篇缓存几何、`session::LiveState` 会话导航、`selection` 指针选区、`table` 表格几何/拖拽/单元格夹紧、`commands` 纯命令规划、`input_rules` 输入规则、`clipboard` | **不依赖 `plinth-preview`、窗口系统（`winit`）与顶层 `App`**，支持纯无头测试、独立示例与 `wasm32` |
+| `plinth-preview` | 多格式与多媒体解码/导出层：基于 `plinth-markdown` 向上重导出 Markdown 内核，并提供图片、SVG、PDF、Word（`docx`）、Excel/CSV、EPUB 与交互式 JSON 预览 | 不依赖编辑器会话与 GUI 框架 |
 | `plinth-render` / `plinth-cpui` | `swash`/`zeno` 字形与矢量光栅化、`IOSurface`/帧呈现；基于 `taffy` 的声明式 Flexbox 界面、命中测试与浮层控件 | 不侵入 Markdown 解析与文档事务逻辑 |
-| `plinth-app` / `plinth-web` | 桌面应用外壳（`winit` + IME + 剪贴板 + 工作区视图）与浏览器 `wasm32` 离屏交互入口（`WebApp`） | 通过声明式指令/状态桥调用 `plinth-richtext`，逐层收口交互胶水 |
+| `plinth-app` / `plinth-web` | 桌面应用外壳（`winit` + IME + 剪贴板 + 工作区视图，含 `ImagePool` / `PanelLabels` 具体实现）与浏览器 `wasm32` 离屏交互入口（`WebApp`） | 通过声明式指令/状态桥调用 `plinth-richtext`，逐层收口交互胶水 |
 | `plinth-cli` | 面向外部 AI Agent 与脚本的无界面工作区 CLI（乐观锁 `--expect-rev`、写锁、`--dry-run`、归属统计） | **严格零 GUI 依赖**（不引入 `plinth-render`/`winit`） |
 
 ---
@@ -76,10 +80,10 @@ flowchart TD
 
 ### 2.2 派生块树与源码锚定：`Markdown` 与 `SourceMap`
 
-`plinth-preview::markdown` 使用 `pulldown-cmark`（开启表格、任务列表、删除线、脚注、`> [!NOTE]` 提示块与数学定界符等扩展）解析原文，产出不可变派生快照 [`Markdown`](../../crates/plinth-preview/src/markdown/types.rs#L35-L66)：
+`plinth-markdown` 使用 `pulldown-cmark`（开启表格、任务列表、删除线、脚注、`> [!NOTE]` 提示块、`[[WikiLink]]` 与数学定界符等扩展）配合 [`delims.rs`](../../crates/plinth-markdown/src/delims.rs) 与 [`math_source.rs`](../../crates/plinth-markdown/src/math_source.rs) 的等长原地保护（支持 `\(…\)`、`\[…\]`、7 类独立数学环境与表格内含 `|` 公式的完整解析且保持所有 UTF-8 字节偏移不变），产出不可变派生快照 [`Markdown`](../../crates/plinth-markdown/src/types.rs#L35-L66)：
 
 ```rust
-// 核心结构概念示意（对应 crates/plinth-preview/src/markdown/types.rs）
+// 核心结构概念示意（对应 crates/plinth-markdown/src/types.rs）
 pub struct Markdown {
     pub blocks: Vec<Block>,                       // 顶层块（脚注定义移至末尾）
     pub hashes: Vec<u64>,                         // 顶层块内容哈希，驱动排版结果零成本复用
@@ -98,24 +102,24 @@ pub struct Markdown {
 解析过程中的关键工程设计：
 
 - **显式嵌套上限（`MAX_NESTING = 100`）**：参照 `markdown-it` 默认阈值，对引用、列表、脚注与 `<details>` 容器施加深度上限。恶意或极端深层嵌套 `> > > ...` 不会在递归解析、释放或排版时触发栈溢出，超限层级内容直接收容进当前最深容器照常显示。
-- **双端定位索引**：每个 [`Inline`](../../crates/plinth-preview/src/markdown/types.rs) 持有相对其所属顶层块的 `source` 起点和 [`SourceMap`](../../crates/plinth-preview/src/markdown/source_map.rs#L173)，将渲染字符序列里的每一个可见字符（含 `IMAGE_MARK` `\u{FFFC}` 占位符）反向锚定到 `.md` 原文 UTF-8 字节区间。
+- **双端定位索引**：每个 [`Inline`](../../crates/plinth-markdown/src/types.rs) 持有相对其所属顶层块的 `source` 起点和 [`SourceMap`](../../crates/plinth-markdown/src/source_map.rs#L280)，将渲染字符序列里的每一个可见字符（含 `IMAGE_MARK` `\u{FFFC}` 占位符）反向锚定到 `.md` 原文 UTF-8 字节区间。
 
 ### 2.3 行内源码与原地显隐边界（Inline Reveal Boundary）
 
 与将行内富文本拆成嵌套树状 Marks 的传统编辑器不同，Plinth 把**块/叶子之间的边界作为「结构排版」与「行内源码」的接缝**——块级负责真实容器排版，而叶子块内部的行内内容**本身就是 `Rope` 上的连续原始 Markdown 字符**。
 
-阅读态与编辑态在同一视图内无缝切换的核心机制位于 [`reveal.rs`](../../crates/plinth-preview/src/markdown/reveal.rs)：
+阅读态与编辑态在同一视图内无缝切换的核心机制位于 [`reveal.rs`](../../crates/plinth-markdown/src/reveal.rs)：
 
-1. **非焦点态隐藏定界符**：除光标当前所在的叶子块（[`LiveLeaf`](../../crates/plinth-richtext/src/mapping.rs#L20-L41)）之外，其余段落、标题均以完整排版样式呈现，语法定界符（`**`、`*`、`~~`、`==`、`[text](url)` 的括号与链接目标、`[[` `]]`、`` ` ``）隐藏，不扰乱阅读视线。
+1. **非焦点态隐藏定界符**：除光标当前所在的叶子块（[`LiveLeaf`](../../crates/plinth-richtext/src/mapping.rs#L20)）之外，其余段落、标题均以完整排版样式呈现，语法定界符（`**`、`*`、`~~`、`==`、`[text](url)` 的括号与链接目标、`[[` `]]`、`` ` ``、`$…$`/`\(…\)`）隐藏，不扰乱阅读视线。
 2. **接触即显隐（`reveal` / `reveal_blocks`）**：当光标进入或贴边某一元素时（如 `**bold**` 或 `[[笔记]]`），`reveal` 仅针对当前叶子块的最新原文切片实时重算显示流，只把**当前被接触元素**的定界符以次要色原地展开（同段其余元素继续保持隐藏）。这一步完全在内存中生成临时显示流与 `SourceMap`，**零文件改动、零撤销记录**。
-3. **表格单元格独立显隐（`reveal_table_cell`）**：单元格聚焦时借助虚拟安全前缀 `"x "` 强制按行内流解析并剥离前缀偏移，从而在保持格首字面 `#`、`- [ ]` 文本不被误当成块结构的同时，完整支持格内粗体、代码、链接的原地显隐与映射。
+3. **表格单元格独立显隐（`reveal_table_cell`）**：单元格聚焦时借助虚拟安全前缀 `"x "` 强制按行内流解析并剥离前缀偏移，从而在保持格首字面 `#`、`- [ ]` 文本不被误当成块结构的同时，完整支持格内粗体、代码、链接与数学公式的原地显隐与映射。
 4. **选区跨隐藏标记保护（`include_hidden_paragraph_markers` & `plan_repair_emphasis`）**：用户拖拽或键盘选区完整包住一个已隐藏定界符的元素并执行删除/剪切时，自动将两侧隐藏定界符一并纳入选区；跨块删除若只截断了半边 `**`/`~~`/`==`/`$`，规划器自动修复或补齐闭合，杜绝留下残缺符号。
 
 ### 2.4 编辑中间态语法隔离（Transient Syntax Isolation）
 
 Pure Markdown 真值模型最经典的用户痛点是「打字打到一半时排版地震」：比如刚在文章开头输入 ```` ``` ```` 或 `$$` 准备写一段代码/公式，还没敲闭合围栏，整篇下文瞬间全变成代码块、引用/列表全塌、滚动条狂跳。
 
-Plinth 通过 [`transient.rs`](../../crates/plinth-preview/src/markdown/transient.rs) 与输入保护规则构筑两道防线：
+Plinth 通过 [`transient.rs`](../../crates/plinth-markdown/src/transient.rs) 与输入保护规则构筑两道防线：
 
 1. **未闭合围栏与独立 `$$` 局部切断（`split_transient_chunks`）**：扫描源码发现顶层存在未闭合 ```` ``` ```` / `~~~` 或跨空行未配对 `$$` 时，在空行后的首条非空行处将其切断，未闭合区域降级为 `Chunk::Literal` 逐字段落，后方正文继续走 `Chunk::Parse` 正常渲染，直到用户输入闭合定界符后无缝合拢。
 2. **实时态 Setext 畸变屏蔽**：按行为契约 B-10，在实时编辑态下输入单个 `-`、`=` 或列表项内的 `---`/`===` 不得把上一行文本瞬间吸成硕大的 Setext H1/H2 标题，彻底消除文字字号跳变闪屏。
@@ -126,7 +130,7 @@ Plinth 通过 [`transient.rs`](../../crates/plinth-preview/src/markdown/transien
 
 ### 3.1 局部增量重解析与顶层列表项粒度
 
-用户每敲一个字都全量跑一次全文 `parse` 会在长文档场景下拖慢主线程与后台同步。[`incremental.rs`](../../crates/plinth-preview/src/markdown/incremental.rs) 提供 [`reparse_local`](../../crates/plinth-preview/src/markdown/incremental.rs#L511)（及有界版本 `reparse_local_bounded` / `reparse_local_in_place`），遵循一条**数学级硬不变量**：
+用户每敲一个字都全量跑一次全文 `parse` 会在长文档场景下拖慢主线程与后台同步。[`incremental.rs`](../../crates/plinth-markdown/src/incremental.rs) 提供 [`reparse_local`](../../crates/plinth-markdown/src/incremental.rs#L721)（及有界版本 `reparse_local_bounded` / `reparse_local_in_place`），遵循一条**数学级硬不变量**：
 
 > **在任意编辑序列下，只要 `reparse_local` 返回 `Some(Markdown)`，其每一个字段（`blocks`、`hashes`、`ranges`、`leaves`、`lines`、`blank_rows`、`has_link_defs`、`link_def_ranges`、`has_toc`、`len`）必须与从头调用全文 `parse` 的结果逐字段完全等价。**
 
@@ -145,7 +149,7 @@ Plinth 通过 [`transient.rs`](../../crates/plinth-preview/src/markdown/transien
 
 ### 3.3 块级原子重排与块边界消歧（Boundary Disambiguation）
 
-Plinth 支持左侧 6 点手柄拖拽重排顶层块或携带嵌套子项的列表项，以及边缘框选批量复制/剪切/删除（[`blocks.rs`](../../crates/plinth-preview/src/markdown/blocks.rs)）。即便底层直接改写 `Rope`，只要移动/删除跨越了原有块上下文边界，就必须面对与块树编辑器完全相同的 CommonMark **块边界消歧** 挑战：
+Plinth 支持左侧 6 点手柄拖拽重排顶层块或携带嵌套子项的列表项，以及边缘框选批量复制/剪切/删除（[`blocks.rs`](../../crates/plinth-markdown/src/blocks.rs)）。即便底层直接改写 `Rope`，只要移动/删除跨越了原有块上下文边界，就必须面对与块树编辑器完全相同的 CommonMark **块边界消歧** 挑战：
 
 1. **分隔线升顶消歧**：若无 YAML Frontmatter 的文档删去顶部块或将 `---` 拖至第 1 行，且后文另有 `---`，裸 `---` 会瞬间被解析器当成 YAML 头围栏吞噬整篇正文。此类操作在落盘拼接前必须将落首的 `---` 自动消歧改写为 `----`。
 2. **未闭合围栏边界闭合**：当目标落点紧邻前方一个未闭合的 ```` ``` ```` / `~~~` / `$$` 时，若直接拼接新块会被吞进代码块正文；拼接守卫应先补全匹配闭合围栏再插入。
@@ -154,7 +158,7 @@ Plinth 支持左侧 6 点手柄拖拽重排顶层块或携带嵌套子项的列�
 
 ### 3.4 结构化 YAML 属性头（Partial-Patch Frontmatter）
 
-[`properties.rs`](../../crates/plinth-preview/src/markdown/properties.rs) 将文档顶部的有效 YAML Frontmatter 解析为独立的 `Header` 与嵌套 `YamlNode`（支持文本、数字、日期、布尔复选框、URL、`[[WikiLink]]`、单选/多选标签、嵌套映射与对象数组）。其核心设计准则为：
+[`properties.rs`](../../crates/plinth-markdown/src/properties.rs) 将文档顶部的有效 YAML Frontmatter 解析为独立的 `Header` 与嵌套 `YamlNode`（支持文本、数字、日期、布尔复选框、URL、`[[WikiLink]]`、单选/多选标签、嵌套映射与对象数组）；本地化面板文案通过 [`PanelLabels`](../../crates/plinth-markdown/src/properties/panel.rs) 从应用层注入，不将 i18n 耦合进解析内核。其核心设计准则为：
 
 - **解析校验 + 局部原位 Patch**：`serde_yaml` 仅做结构校验与键值定位，任何单字段值修改、键重命名、容器增删或流式（Flow）↔ 块状（Block）切换只精确替换目标字符切片，保留其余所有字段的键序、缩进习惯、引号风格与 YAML 注释。
 - **源码模式容错与安全全选**：提供字段视图 ↔ 原生 YAML 源码视图双态切换，源码校验失败时保留草稿并高亮报错，不强制覆写磁盘；正文区 `⌘A`（`plan_select_all`）先选当前块再选正文（`body_start` 之后），绝不误把隐藏属性头选入删除。
@@ -169,22 +173,22 @@ Plinth 支持左侧 6 点手柄拖拽重排顶层块或携带嵌套子项的列�
 | 坐标系 | 主责 Crate / 边界 | 单位与语义 | 典型用途 |
 | :--- | :--- | :--- | :--- |
 | **字符坐标（Char）** | `plinth-core` | Unicode 标量（`char`）索引 | `Selection`、`EditBuffer`、`Change`、`History` 撤销点 |
-| **源码字节坐标（Byte）** | `plinth-preview`、`plinth-richtext`、`.plinth/attribution/`、`plinth-cli` | 原文 UTF-8 字节偏移 | `Markdown::ranges`、`LeafRange`、`SourceMap`、`LiveLeaf`、`Decoration`、`AiAttribution` |
+| **源码字节坐标（Byte）** | `plinth-markdown`、`plinth-richtext`、`.plinth/attribution/`、`plinth-cli` | 原文 UTF-8 字节偏移 | `Markdown::ranges`、`LeafRange`、`SourceMap`、`LiveLeaf`、`Decoration`、`AiAttribution` |
 | **显示字符与几何坐标（Visual / Point）** | `plinth-typeset`、`plinth-richtext::layout` | 隐藏语法后的显示 `char` 下标 & 逻辑像素 `(x, y)` | `Laid::source_at` ↔ `Laid::caret_point`、`Laid::point_of`、表格列宽与横向滚动 |
 | **宿主编码坐标（UTF-16）** | 仅 `plinth-web` Web 边界 | UTF-16 code unit 偏移 | 与浏览器 JS 字符串及 Web IME 事件交换偏移时在入口即刻完成互转 |
 
 ### 4.1 位置映射：`ChangeMap`、`Assoc` 与 `SourceBridge`
 
-1. **增量位置重锚（[`mapping.rs`](../../crates/plinth-richtext/src/mapping.rs)）**：借鉴 CodeMirror 6 `ChangeDesc` 模型，[`ChangeMap`](../../crates/plinth-richtext/src/mapping.rs#L75) 记录升序不重叠原子变更 `(old_start, old_len, new_len)`，[`ChangeSeq`](../../crates/plinth-richtext/src/mapping.rs#L100) 组合多步事务。任何附着在旧原文上的位置或装饰通过 `map_pos(pos, Assoc)` 迁移到新文本——`Assoc::Before` 停在插入左侧，`Assoc::After` 随插入后推。
+1. **增量位置重锚（[`mapping.rs`](../../crates/plinth-richtext/src/mapping.rs)）**：借鉴 CodeMirror 6 `ChangeDesc` 模型，[`ChangeMap`](../../crates/plinth-richtext/src/mapping.rs#L83) 记录升序不重叠原子变更 `(old_start, old_len, new_len)`，[`ChangeSeq`](../../crates/plinth-richtext/src/mapping.rs#L195) 组合多步事务。任何附着在旧原文上的位置或装饰通过 `map_pos(pos, Assoc)` 迁移到新文本——`Assoc::Before` 停在插入左侧，`Assoc::After` 随插入后推。
 2. **后台追平与零漂移（`SourceBridge`）**：`pulldown-cmark` 后台异步解析尚未追上最新击键版本时，`SourceBridge` 持有自快照版本 `parsed_rev` 到当前编辑版本之间的累计 `ChangeSeq`，在每一帧实时把最新光标位置反映射回旧快照用于临时定位，同时 `Laid` 中的 `Item::shift_source` 同步平移兄弟绘制项偏移，保证快速打字期间**视口与滚动零抖动**。
 
 ### 4.2 可见光标、折行归属与 CJK/Emoji 不变量
 
 [`session.rs`](../../crates/plinth-richtext/src/session.rs) 与 [`layout/query.rs`](../../crates/plinth-richtext/src/layout/query.rs) 共同维护四项导航不变量：
 
-- **跳过不可见区域（[`visible_position`](../../crates/plinth-richtext/src/session.rs#L414)）**：左右方向键自动跨越被折叠的分隔行与未显露的语法前缀，绝不卡死在 0 宽度字符上，亦不在文档开头发生下溢。
-- **软折行行尾归属（[`row_affinity`](../../crates/plinth-richtext/src/session.rs#L491) & `upstream_line_end`）**：同一字符偏移在软折行边界既可以是上一显示行末尾，也可以是下一显示行行首。`LiveState` 显式追踪归属标志，保证按 `End` / `⌘→` 后光标留在当前显示行末尾而非跳到下一行行首，且 `hit_test` ↔ `caret_point` 往返误差小于半个字符宽。
-- **竖直导航目标横坐标（[`vertical_move_target`](../../crates/plinth-richtext/src/session.rs#L505)）**：上下移动（含经过空行或短行）记忆 `NavMemory.goal` 目标列像素坐标，离开竖直导航序列后立即清除。
+- **跳过不可见区域（[`visible_position`](../../crates/plinth-richtext/src/session.rs#L502)）**：左右方向键自动跨越被折叠的分隔行与未显露的语法前缀，绝不卡死在 0 宽度字符上，亦不在文档开头发生下溢。
+- **软折行行尾归属（[`row_affinity`](../../crates/plinth-richtext/src/session.rs#L579) & `upstream_line_end`）**：同一字符偏移在软折行边界既可以是上一显示行末尾，也可以是下一显示行行首。`LiveState` 显式追踪归属标志，保证按 `End` / `⌘→` 后光标留在当前显示行末尾而非跳到下一行行首，且 `hit_test` ↔ `caret_point` 往返误差小于半个字符宽。
+- **竖直导航目标横坐标（[`vertical_move_target`](../../crates/plinth-richtext/src/session.rs#L593)）**：上下移动（含经过空行或短行）记忆 `NavMemory.goal` 目标列像素坐标，离开竖直导航序列后立即清除。
 - **字素簇与多字节免疫**：所有鼠标命中（`hit_content`）、左右移动与 `Backspace` / `Delete` 均基于 `unicode-segmentation` 字素簇（Grapheme Cluster）步进——诸如 `👨‍👩‍👧‍👦`（ZWJ 家庭 Emoji）等复合字素与中文汉字永远作为完整原子单元处理，绝不在字节或码点中间切裂。
 
 ---
@@ -193,12 +197,12 @@ Plinth 支持左侧 6 点手柄拖拽重排顶层块或携带嵌套子项的列�
 
 ### 5.1 增量块级排版与帧预算（`Laid`）
 
-[`Laid::build`](../../crates/plinth-richtext/src/layout.rs#L98) 是连接「解析结构」与「屏幕像素」的调度中心，承担四项关键优化以保障数万字文档的 60/120Hz 跟手度：
+[`Laid::build`](../../crates/plinth-richtext/src/layout.rs#L112) 是连接「解析结构」与「屏幕像素」的调度中心，承担四项关键优化以保障数万字文档的 60/120Hz 跟手度：
 
 1. **顶层块内容哈希复用（`reuse`）**：未变动且非当前实时编辑焦点的顶层块直接按 `(hash, Arc<LaidBlock>)` O(1) 复用上一帧结果；仅当主题样式、排版宽度 `width`、字号 `base` 或实时焦点叶子块 `LiveKey` 变化时重排受影响块。
 2. **邻域视口裁剪与渐进帧预算（`Near` & `LAYOUT_BUDGET`）**：超长文档首次加载或全局调宽时，优先排好视口附近的窗口块（`NEAR_BLOCKS`）并在单帧时间预算 `LAYOUT_BUDGET` 内渐进补齐远端块；超出 `SHED_BLOCKS` 阈值的远端块按需回收绘制项缓存仅保留几何占位，控制峰值内存。
 3. **表格横向独立视口（`hscroll`）**：超宽表格支持内置横向滚动条与独立 `hscroll` 状态延续，`Laid::follow_caret` 在格内向右输入或 `Tab` 跳格时自动触发平滑横向跟随。
-4. **本地多格式预览同框协同**：除 Markdown 外，`plinth-preview` 原生解码图片、SVG、PDF、Word（`docx`）、Excel/CSV 表格与交互式 JSON 结构图，遵循相同的只读局部刷新与异步后台解码调度模型。
+4. **排版与多媒体解码解耦（`ImageMetrics`）**：`plinth-typeset` 与 `plinth-richtext` 仅通过只读 `ImageMetrics` / `ImageStatus` 接口查询图片尺寸与加载态，不直接依赖解码后端；图片、SVG、PDF、Word（`docx`）、Excel/CSV 表格、EPUB 与 JSON 预览的解码和像素缓存留在 `plinth-preview` / `plinth-app` 层并遵循只读局部刷新模型。
 
 ### 5.2 非侵入式装饰层（`DecorationSet`）
 
@@ -227,7 +231,7 @@ Plinth 不使用 Chromium/WebView，也不借助系统 Web 控件做文本排版
 
 ### 6.1 无头状态机（Headless Session）
 
-[`LiveState<D>`](../../crates/plinth-richtext/src/session.rs#L66) 通过泛型文档 ID `D` 完全与宿主应用的窗口生命周期解耦，集中管理三组最小正交状态：
+[`LiveState<D>`](../../crates/plinth-richtext/src/session.rs#L68) 通过泛型文档 ID `D` 完全与宿主应用的窗口生命周期解耦，集中管理三组最小正交状态：
 
 1. `editing` / `followed` / `layout_caret`（`DocCursor<D>`）：当前进入实时编辑态的文档、排版锚点与滚动追踪锚点；
 2. `nav`（`NavMemory`）：竖直移动 `goal`、折行行尾归属 `upstream_line_end` 与当帧单击抑制 `pending_click_anchor`；
@@ -278,7 +282,7 @@ Rope::apply(Transaction) + History::push + 局部重解析触发
 
 ### 7.2 质量契约与安全修改分层
 
-Plinth 通过 [`richtext-matrix.md`](../specs/richtext-matrix.md) 将富文本编辑器的一切交互划分为两级契约，并建立 **M-1 ~ M-7** 全量回归矩阵：
+Plinth 通过 [`richtext-matrix.md`](../specs/richtext-matrix.md) 将富文本编辑器的一切交互划分为两级契约，并建立 **M-1 ~ M-7** 全量回归矩阵，同时在 [`plinth-richtext`](../../crates/plinth-richtext/src/lib.rs) 内通过无窗口独立宿主示例（[`standalone_editor.rs`](../../crates/plinth-richtext/examples/standalone_editor.rs)）与集成契约测试（[`standalone_host.rs`](../../crates/plinth-richtext/tests/standalone_host.rs)）持续验证脱离应用层的编辑、导航、装饰与 IME 边界：
 
 - **A 类（标准答案区）**：偏移换算、字节边界、字素簇完整性、无 `panic`、`reparse_local == parse` 逐字段等价、`Undo`/`Redo` 100% 闭环、`hit_test ↔ caret_point` 精度与最小 Diff 源码保真——任何违背均为明确缺陷，直接修复。
 - **B 类（已锁定产品手感区，当前 B-01 ~ B-14）**：例如空列表/引用回车退层规则、表格 `Shift+Enter` 插入 `<br>` 与 `⌘⇧Enter` 跳出、光标接触即显隐（B-04）、两段式 `⌘A` 全选（B-13）、块手柄拖拽适配规则（B-14）等。**未经产品决策确认，绝不以“规范统一”为名擅自改坏既有手感。**
@@ -287,7 +291,7 @@ Plinth 通过 [`richtext-matrix.md`](../specs/richtext-matrix.md) 将富文本�
 
 理解「明确不做什么」与理解「要做什么」同等重要。以下红线保障 Plinth 不在架构演化中偏离根本原则：
 
-1. **绝不向 `.md` 写入 `U+200B`（ZWSP）等不可见占位字符**：块树编辑器常被迫往磁盘注入零宽空格来维持空段或空标题。Plinth 宁可借助内存会话里的 [`EditTransient::EmptyParagraph`](../../crates/plinth-richtext/src/session.rs#L48-L53) 表现文末可收回空段，也绝不用隐形控制字符污染 Git diff、Markdown 互操作性与 AI 读取体验。
+1. **绝不向 `.md` 写入 `U+200B`（ZWSP）等不可见占位字符**：块树编辑器常被迫往磁盘注入零宽空格来维持空段或空标题。Plinth 宁可借助内存会话里的 [`EditTransient::EmptyParagraph`](../../crates/plinth-richtext/src/session.rs#L44) 表现文末可收回空段，也绝不用隐形控制字符污染 Git diff、Markdown 互操作性与 AI 读取体验。
 2. **绝不以块级 AST 取代 `Rope` 作为持久化真值**：反解析序列化写回虽适合纯树模型，却必然丧失对未改段落的字节级忠实度和原生 CRLF 保留，并破坏 AI 归属与 `plinth-cli` 的直接字节对齐。
 3. **绝不嵌入 WebView / `contenteditable` 或通用脚本虚拟机**：输入法控制、毫秒级冷启动、内存足迹与渲染像素确定性全部压在纯 Rust 自绘栈上。
 4. **绝不在编辑内核引入中心化数据库、实时 CRDT 状态机或特定个人方法论**：复杂协作与云锁不在 Plinth 的内核边界内；通用知识工作流优先通过标准 `.md`、YAML Frontmatter、双链索引与开放 CLI 生态解决。

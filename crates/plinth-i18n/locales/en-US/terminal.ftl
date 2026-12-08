@@ -2,6 +2,7 @@
 
 terminal-dock-bottom = Dock to bottom
 terminal-dock-right = Dock to right
+terminal-dock-right-narrow = Window is too narrow to dock on the right; staying at the bottom
 terminal-maximize-panel = Maximize panel
 terminal-restore-panel = Restore panel
 terminal-hide-panel = Hide terminal panel

@@ -4,9 +4,76 @@ use std::collections::VecDeque;
 
 use super::*;
 
+/// 一张图片在应用层的解码与渲染缓存状态。
+pub(crate) enum ImageSlot {
+    /// 正在后台读取。
+    Loading,
+    /// 已读取；`pixels` 是按显示大小绘制的像素，最近绘制的在前（同一张图可能以多种大小出现，
+    /// 例如并排的截图和表格中的缩略图）；`drawing` 是正在后台绘制的大小。
+    Ready {
+        /// 原图的宽度（像素）。
+        width: u32,
+        /// 原图的高度（像素）。
+        height: u32,
+        /// 每个逻辑像素对应的像素数（见 `plinth_preview::image::density`）。
+        density: u32,
+        /// 解码后的图片；不再需要绘制时释放，为 `None`，需要绘制时重新读取。
+        picture: Option<Arc<Picture>>,
+        /// 按显示大小绘制的像素。
+        pixels: Vec<Arc<Pixels>>,
+        /// 正在后台绘制的大小（物理像素）。
+        drawing: Vec<(u32, u32)>,
+    },
+    /// 无法读取（文件不存在或格式不支持）：显示替代文字。
+    Failed,
+}
+
 /// 切换文档时最多保留的本地图片缓存数量与渲染像素总字节上限。
 const RECENT_IMAGE_SLOTS: usize = 12;
 const RECENT_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+impl App {
+    pub(in crate::app) fn copy_image_pixels(&mut self, path: PathBuf) {
+        let embedded = self.preview.markdown.images.embedded.get(&path).cloned();
+        let proxy = self.link.proxy.clone();
+        let read = move || {
+            let picture = if let Some(bytes) = embedded {
+                plinth_preview::image::load_bytes(&bytes)
+            } else {
+                plinth_preview::image::load(&path)
+            }?;
+            let pixels = match picture.source {
+                plinth_preview::image::Source::Raster(pixels) => pixels,
+                plinth_preview::image::Source::Vector(drawing) => {
+                    let scale = (2560.0 / picture.width.max(picture.height).max(1) as f32).min(1.0);
+                    let dimension = |value| (value as f32 * scale).round().max(1.0) as u32;
+                    drawing.render(dimension(picture.width), dimension(picture.height))
+                }
+            };
+            Ok(pixels)
+        };
+        if let Some(proxy) = proxy {
+            plinth_editor::background::spawn(move || {
+                let _ = proxy.send_event(UserEvent::CopiedImage(read()));
+            });
+        } else {
+            self.finish_copy_image(read());
+        }
+    }
+
+    pub(in crate::app) fn finish_copy_image(&mut self, pixels: Result<Pixels, String>) {
+        match pixels {
+            Ok(pixels) => {
+                if self.clipboard.set_pixels(pixels) {
+                    self.flash(t!("menu-image-pixels-copied"));
+                } else {
+                    self.flash(t!("menu-copy-image-failed"));
+                }
+            }
+            Err(_) => self.flash(t!("menu-copy-image-failed")),
+        }
+    }
+}
 
 struct CachedImage {
     path: PathBuf,
@@ -224,6 +291,7 @@ impl ImagePool {
     }
 
     /// 返回供排版器查询尺寸的图片表。
+    #[cfg(test)]
     pub(crate) fn as_typeset_map(&self) -> &HashMap<PathBuf, ImageSlot> {
         &self.slots
     }
@@ -499,11 +567,12 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
         let hash = url.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
         });
-        // 扩展名统一按位图写，读取时按内容判断真实格式。
+        // 扩展名统一按位图写，读取时按内容判断真实格式。优先放在用户私有状态目录下，避免共享 `/tmp` 路径被抢占。
         return remote.then(|| {
-            std::env::temp_dir()
-                .join(REMOTE_CACHE)
-                .join(format!("{hash:016x}.png"))
+            let base = plinth_config::state_path()
+                .and_then(|p| p.parent().map(|d| d.join("cache").join(REMOTE_CACHE)))
+                .unwrap_or_else(|| std::env::temp_dir().join(REMOTE_CACHE));
+            base.join(format!("{hash:016x}.png"))
         });
     }
     local_target(doc?, url)
@@ -542,7 +611,14 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
             return Ok(());
         }
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let part = path.with_extension(format!("part{}", std::process::id()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
+        static PART_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = PART_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part = path.with_extension(format!("part{}-{seq}", std::process::id()));
         let mut command = crate::web::curl();
         #[cfg(test)]
         if url.starts_with("http://127.0.0.1:") {
@@ -638,4 +714,23 @@ pub(super) fn load_downloaded(path: &Path) -> Result<Picture, String> {
         return image::load_svg(&text, None, Some(system_glyphs()));
     }
     image::load(path)
+}
+
+impl plinth_typeset::ImageMetrics for ImagePool {
+    fn image_status(&self, path: &Path) -> Option<plinth_typeset::ImageStatus> {
+        self.slots.get(path).map(|slot| match slot {
+            ImageSlot::Loading => plinth_typeset::ImageStatus::Loading,
+            ImageSlot::Ready {
+                width,
+                height,
+                density,
+                ..
+            } => plinth_typeset::ImageStatus::Ready {
+                width: *width,
+                height: *height,
+                density: *density,
+            },
+            ImageSlot::Failed => plinth_typeset::ImageStatus::Failed,
+        })
+    }
 }

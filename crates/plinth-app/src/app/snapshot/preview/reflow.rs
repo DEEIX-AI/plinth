@@ -340,3 +340,58 @@ fn typing_shows_the_final_layout_in_the_same_frame() {
     assert!(heading.1 > item.1 + 10.0, "{heading:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ime_preedit_and_overshot_scroll_do_not_jitter_markdown_preview() {
+    use winit::event::Ime;
+
+    let mut body = String::from("# 标题\n\n");
+    for i in 1..=25 {
+        body.push_str(&format!("- 列表项 {i} 测试实时排版与滚动稳定性。\n"));
+    }
+    let (mut app, dir) = live_doc("md-ime-jitter", &body);
+    app.preview.markdown.frozen = Some(std::time::Duration::ZERO);
+    paint(&mut app);
+
+    put_caret(&mut app, "列表项 10", true);
+    let max = app.preview.markdown.max_scroll();
+    assert!(max > 20.0);
+    app.preview.markdown.scroll_to(max);
+    paint(&mut app);
+
+    // 模拟视口高度或内容微调造成 scroll 略微超出 max_scroll，再在中文 IME preedit 期间逐键输入。
+    app.preview.markdown.set_scroll(max + 12.0);
+    for preedit in ["s", "sh", "sha", ""] {
+        app.on_ime(Ime::Preedit(
+            preedit.to_owned(),
+            (!preedit.is_empty()).then_some((preedit.len(), preedit.len())),
+        ));
+        paint(&mut app);
+        assert!(
+            app.preview.markdown.motion.is_none(),
+            "IME preedit {preedit:?} 不应触发 BlockMotion 抖动"
+        );
+        assert!(
+            app.preview.markdown.scroll() <= app.preview.markdown.max_scroll() + 0.5,
+            "越界滚动应被收敛回有效范围"
+        );
+    }
+
+    // 人工越界滚动后跨块移动光标：prev_scroll 与当前绘制均已对齐到 clamp 后的位置，不应注入虚高偏移。
+    let max = app.preview.markdown.max_scroll();
+    app.preview.markdown.set_scroll(max + 12.0);
+    put_caret(&mut app, "列表项 12", true);
+    paint(&mut app);
+    let offset = app
+        .preview
+        .markdown
+        .motion
+        .as_ref()
+        .map_or(0.0, |m| m.offset(0));
+    assert!(
+        offset.abs() < 0.5,
+        "不应因越界滚动差值导致整篇跳动：{offset}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

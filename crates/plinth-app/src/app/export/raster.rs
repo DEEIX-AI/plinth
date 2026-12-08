@@ -11,7 +11,7 @@ use plinth_preview::image::{self, Picture};
 use plinth_preview::markdown::{self, Block, Markdown};
 use plinth_render::{Color, FontKind, Frame, Rect, Renderer, Stroke};
 use plinth_richtext::layout::{Key, Laid, LayoutInput};
-use plinth_typeset::{Colors, ImageSlot, Item, LaidBlock, Memo};
+use plinth_typeset::{Colors, ImageStatus, Item, LaidBlock, Memo};
 
 use crate::app::App;
 use crate::app::export::EffectiveExportOptions;
@@ -230,7 +230,7 @@ fn layout_offscreen(
         measure.use_glyphs(main.shared_glyphs());
     }
 
-    let mut images: HashMap<PathBuf, ImageSlot> = HashMap::new();
+    let mut images: HashMap<PathBuf, ImageStatus> = HashMap::new();
     let mut pictures: HashMap<PathBuf, Arc<Picture>> = HashMap::new();
     let mut memo = Memo::default();
     let toggled = HashSet::new();
@@ -249,6 +249,7 @@ fn layout_offscreen(
         images: version,
         numbers,
         tall: 400.0,
+        horizontal_scroll: false,
     };
 
     // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.
@@ -275,6 +276,8 @@ fn layout_offscreen(
             checked: false,
             properties: None,
             decorations: None,
+            table_widths: None,
+            table_widths_rev: 0,
         };
         let (_, need) = Laid::build(
             input,
@@ -299,19 +302,16 @@ fn layout_offscreen(
                 let pic = Arc::new(pic);
                 images.insert(
                     path.clone(),
-                    ImageSlot::Ready {
+                    ImageStatus::Ready {
                         width: pic.width,
                         height: pic.height,
                         density: pic.density,
-                        picture: Some(pic.clone()),
-                        pixels: Vec::new(),
-                        drawing: Vec::new(),
                     },
                 );
                 pictures.insert(path, pic);
             }
             Err(_) => {
-                images.insert(path, ImageSlot::Failed);
+                images.insert(path, ImageStatus::Failed);
             }
         }
     }
@@ -340,6 +340,8 @@ fn layout_offscreen(
             checked: false,
             properties: None,
             decorations: None,
+            table_widths: None,
+            table_widths_rev: 0,
         };
         let (laid, _) = Laid::build(
             input,

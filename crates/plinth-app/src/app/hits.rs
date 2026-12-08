@@ -5,16 +5,7 @@
 use super::*;
 
 /// 本帧绘制的可编辑表格几何信息，供边缘悬停控件与弹出菜单使用。
-#[derive(Debug, Clone)]
-pub(crate) struct TableHit {
-    pub(crate) block: usize,
-    pub(crate) range: std::ops::Range<usize>,
-    pub(crate) rect: plinth_render::Rect,
-    pub(crate) visible: plinth_render::Rect,
-    pub(crate) cols: std::sync::Arc<[f32]>,
-    pub(crate) rows: std::sync::Arc<[f32]>,
-    pub(crate) aligns: std::sync::Arc<[plinth_preview::markdown::Align]>,
-}
+pub(crate) use plinth_richtext::table::TableHit;
 
 /// 本帧绘制时记录的可点击范围与位置。
 #[derive(Default)]

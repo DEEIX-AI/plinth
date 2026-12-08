@@ -223,6 +223,78 @@ fn extract_excerpt(text: &str) -> [String; 2] {
     [first, second]
 }
 
+/// 提取文件悬停预览卡片使用的正文段落列表与截断标记。
+pub(crate) fn extract_preview_paragraphs(
+    text: &str,
+    source_truncated: bool,
+) -> (Vec<String>, bool) {
+    const MAX_PARAGRAPHS: usize = 6;
+    const MAX_CHARS: usize = 600;
+
+    let mut lines = text.lines();
+    let mut paragraphs = Vec::new();
+    let mut total_chars = 0usize;
+    let mut clipped = false;
+
+    if let Some(first) = lines.next() {
+        let trimmed = first.trim();
+        if trimmed == "---" {
+            for line in &mut lines {
+                let end = line.trim();
+                if end == "---" || end == "..." {
+                    break;
+                }
+            }
+        } else if let Some(clean) = clean_preview_line(trimmed) {
+            let count = clean.chars().count();
+            if count > MAX_CHARS {
+                paragraphs.push(clean.chars().take(MAX_CHARS).collect());
+                clipped = true;
+            } else {
+                total_chars = count;
+                paragraphs.push(clean);
+            }
+        }
+    }
+
+    if !clipped {
+        for line in &mut lines {
+            let Some(clean) = clean_preview_line(line) else {
+                continue;
+            };
+            if paragraphs.len() >= MAX_PARAGRAPHS {
+                clipped = true;
+                break;
+            }
+            let count = clean.chars().count();
+            if total_chars + count > MAX_CHARS {
+                if paragraphs.is_empty() {
+                    paragraphs.push(clean.chars().take(MAX_CHARS).collect());
+                }
+                clipped = true;
+                break;
+            }
+            total_chars += count;
+            paragraphs.push(clean);
+        }
+    }
+
+    (paragraphs, clipped || source_truncated)
+}
+
+/// 将 Unix 秒时间戳格式化为本地日期时间字符串（用于文件悬停预览底栏）。
+pub(crate) fn format_modified_datetime(secs: i64) -> String {
+    let (year, month, day, hour, minute, _) = crate::system::local_time_from_secs(secs);
+    t!(
+        "workspace-file-preview-date",
+        year = year,
+        month = month,
+        day = day,
+        hour = format!("{hour:02}"),
+        minute = format!("{minute:02}")
+    )
+}
+
 fn find_next_clean_line<'a>(lines: &mut impl Iterator<Item = &'a str>) -> String {
     for line in lines {
         if let Some(clean) = clean_preview_line(line) {

@@ -1,6 +1,6 @@
 //! 左侧手柄的原地块转换。
 
-use plinth_preview::markdown::{
+use plinth_markdown::{
     Block,
     blocks::{BlockUnit, BlockUnitKind},
 };
@@ -54,7 +54,7 @@ pub fn plan_block_convert(
     crlf: bool,
 ) -> Option<EditPlan> {
     use BlockConversion::*;
-    use plinth_preview::markdown::blocks::ListMarker;
+    use plinth_markdown::blocks::ListMarker;
     let raw = rope.get_byte_slice(unit.range.clone())?.to_string();
     let mut lines = raw.lines().map(str::to_owned).collect::<Vec<_>>();
     let first = raw.lines().next()?;
@@ -243,7 +243,7 @@ fn strip_closing_hashes(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plinth_preview::markdown::{blocks::scan_units, parse};
+    use plinth_markdown::{blocks::scan_units, parse};
 
     #[test]
     fn single_line_paragraph_to_callout_preserves_crlf() {

@@ -1,6 +1,6 @@
 //! 时间轴（`timeline`）：横向时间主轴、可选分组色带与下方事件卡片列。
 
-use plinth_preview::markdown::mermaid::Timeline;
+use plinth_markdown::mermaid::Timeline;
 use plinth_render::{Rect, Stroke};
 
 use super::super::{Cx, Item};

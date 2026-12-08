@@ -9,6 +9,10 @@ use crate::zip::{self, Archive};
 use super::{ImportSource, ImportWarning};
 
 const MAX_ZIP_DEPTH: usize = 3;
+/// 单次导入累计装入内存的字节上限（256 MiB），防止多条目或嵌套 Zip 炸弹耗尽内存。
+const MAX_IMPORT_BYTES: usize = 256 * 1024 * 1024;
+/// 单次导入最多处理的条目数，防止超大目录或畸形归档造成长时间卡顿。
+const MAX_IMPORT_ENTRIES: usize = 20_000;
 
 /// 加载到内存中的规范化导入文件树（相对 POSIX 路径 -> 原始字节）。
 #[derive(Debug, Default)]
@@ -16,6 +20,33 @@ pub(crate) struct SourceTree {
     pub files: BTreeMap<String, Vec<u8>>,
     pub warnings: Vec<ImportWarning>,
     pub single_file: bool,
+    total_bytes: usize,
+    total_entries: usize,
+}
+
+impl SourceTree {
+    fn reserve_entry(&mut self, bytes: usize) -> Result<(), String> {
+        let next_entries = self.total_entries.saturating_add(1);
+        let next_bytes = self.total_bytes.saturating_add(bytes);
+        if next_entries > MAX_IMPORT_ENTRIES {
+            return Err(format!(
+                "Import exceeds maximum entry limit ({MAX_IMPORT_ENTRIES})."
+            ));
+        }
+        if next_bytes > MAX_IMPORT_BYTES {
+            return Err(format!(
+                "Import exceeds maximum total size ({} MiB).",
+                MAX_IMPORT_BYTES / (1024 * 1024)
+            ));
+        }
+        self.total_entries = next_entries;
+        self.total_bytes = next_bytes;
+        Ok(())
+    }
+
+    fn remaining_bytes(&self) -> usize {
+        MAX_IMPORT_BYTES.saturating_sub(self.total_bytes)
+    }
 }
 
 impl SourceTree {
@@ -105,8 +136,15 @@ fn load_dir(dir: &Path, prefix: &str, tree: &mut SourceTree) -> Result<(), Strin
         if meta.is_dir() {
             load_dir(&path, &rel, tree)?;
         } else if meta.is_file() {
+            if meta.len as usize > tree.remaining_bytes() {
+                return Err(format!(
+                    "Import exceeds maximum total size ({} MiB).",
+                    MAX_IMPORT_BYTES / (1024 * 1024)
+                ));
+            }
             match plinth_backend::fs::read(&path) {
                 Ok(bytes) => {
+                    tree.reserve_entry(bytes.len())?;
                     if let Some(safe) = validate_entry_path(&rel) {
                         tree.files.insert(safe, bytes);
                     }
@@ -127,36 +165,40 @@ fn load_zip(bytes: &[u8], prefix: &str, depth: usize, tree: &mut SourceTree) -> 
         zip::Error::Unsupported => "Encrypted or zip64 archives are not supported.".to_owned(),
     })?;
 
-    let names: Vec<String> = archive
-        .entry_names()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let non_ignored: Vec<&String> = names
-        .iter()
-        .filter(|n| !n.ends_with('/') && validate_entry_path(n).is_some())
-        .collect();
-    let nested_count = non_ignored.len();
-    let unwrap_nested = depth < MAX_ZIP_DEPTH
-        && nested_count > 0
-        && non_ignored
-            .iter()
-            .all(|n| n.to_ascii_lowercase().ends_with(".zip"));
+    let entry_count = archive.entry_count();
+    let mut non_ignored_count = 0usize;
+    let mut all_nested_zip = true;
+    for index in 0..entry_count {
+        let Some(name) = archive.entry_name(index) else {
+            continue;
+        };
+        if !name.ends_with('/') && validate_entry_path(name).is_some() {
+            non_ignored_count += 1;
+            if !name.to_ascii_lowercase().ends_with(".zip") {
+                all_nested_zip = false;
+            }
+        }
+    }
+    let unwrap_nested = depth < MAX_ZIP_DEPTH && non_ignored_count > 0 && all_nested_zip;
 
-    for raw_name in names {
+    for index in 0..entry_count {
+        let Some(raw_name) = archive.entry_name(index) else {
+            continue;
+        };
         if raw_name.ends_with('/') {
             continue;
         }
-        let Some(safe) = validate_entry_path(&raw_name) else {
-            if !is_noise_path(&raw_name) {
+        let Some(safe) = validate_entry_path(raw_name) else {
+            if !is_noise_path(raw_name) {
                 tree.warnings.push(ImportWarning {
-                    path: raw_name,
+                    path: raw_name.to_owned(),
                     message: "Skipped unsafe archive path.".to_owned(),
                 });
             }
             continue;
         };
-        let Some(entry_res) = archive.read(&raw_name) else {
+        let remaining = tree.remaining_bytes();
+        let Some(entry_res) = archive.read_at_limit(index, remaining) else {
             continue;
         };
         let data = match entry_res {
@@ -170,7 +212,7 @@ fn load_zip(bytes: &[u8], prefix: &str, depth: usize, tree: &mut SourceTree) -> 
             }
         };
         if unwrap_nested && safe.to_ascii_lowercase().ends_with(".zip") {
-            let sub_prefix = if nested_count == 1 {
+            let sub_prefix = if non_ignored_count == 1 {
                 prefix.to_owned()
             } else {
                 let stem = safe
@@ -188,6 +230,7 @@ fn load_zip(bytes: &[u8], prefix: &str, depth: usize, tree: &mut SourceTree) -> 
             }
             continue;
         }
+        tree.reserve_entry(data.len())?;
         let full_rel = join_posix(prefix, &safe);
         tree.files.insert(full_rel, data);
     }

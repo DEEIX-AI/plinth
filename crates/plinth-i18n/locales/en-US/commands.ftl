@@ -296,3 +296,15 @@ cmd-group-edit = Edit
 cmd-group-find = Find
 cmd-group-tree = File Tree
 cmd-group-view = View
+
+cmd-save-all = Save All
+cmd-reload-all = Reload All Files from Disk
+cmd-always-on-top = Toggle Always on Top
+
+cmd-recent-files = Recent Files in Workspace
+
+cmd-markdown-toggle-task = Markdown: Toggle Task Checkboxes
+cmd-markdown-preserve-line-breaks = Markdown: Toggle Visible Line Breaks
+
+cmd-notice-history = Notification History
+cmd-move-tab-to-window = Move Tab to New Window

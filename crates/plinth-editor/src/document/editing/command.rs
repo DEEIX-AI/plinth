@@ -9,10 +9,14 @@ use plinth_core::edit::{self, EditKind, EditOptions, Transaction};
 use plinth_core::text::Aligned;
 use plinth_core::transform::{self, Case};
 use plinth_core::{Lines, Selection, movement};
+use plinth_i18n::t;
 use plinth_syntax::Language;
 
 use crate::Document;
 use crate::EDIT_LIMIT;
+
+/// A direct deletion records a single copy of the selection in undo history.
+const LARGE_DELETE_LIMIT: u64 = 32 << 20;
 
 /// 编辑命令。
 ///
@@ -164,6 +168,51 @@ impl Command {
 }
 
 impl Document {
+    /// 返回不能执行编辑命令 `command` 的原因（显示给用户）；可以执行时返回 `None`。
+    pub fn edit_blocked(&self, command: &Command) -> Option<&'static str> {
+        if !command.is_edit() {
+            return None;
+        }
+
+        if let Some(reason) = self.readonly_reason() {
+            return Some(reason);
+        }
+
+        // 作用于整个文件的命令需要读取并改写整个文件，大文件不支持。
+        let whole_file = match command {
+            Command::TrimTrailingWhitespace => true,
+            Command::SortLines { .. } => {
+                plinth_core::transform::sorts_whole_file(&self.text, self.selection)
+            }
+            _ => false,
+        };
+        if whole_file && self.is_large() {
+            return Some(t!("editor-large-whole-file"));
+        }
+
+        if matches!(command, Command::Undo | Command::Redo) {
+            return None;
+        }
+        // 多光标时每个选区都会被改写，被删除的文字都要记入撤销历史，按全部选区的总和计算。
+        // 光标（空选区）不占字节，不必逐个计算。
+        let limit = if self.is_large()
+            && !self.has_cursors()
+            && matches!(command, Command::Backspace { .. } | Command::Delete { .. })
+        {
+            LARGE_DELETE_LIMIT
+        } else {
+            EDIT_LIMIT
+        };
+        let mut total = 0;
+        for selection in self.all_selections().filter(|s| !s.is_empty()) {
+            total += self.text.byte_len(selection.from(), selection.to());
+            if total > limit {
+                return Some(t!("editor-selection-too-large-to-edit"));
+            }
+        }
+        None
+    }
+
     /// 只按主选区执行 `command`；参数含义同 [`Self::execute`]，调用方已检查过能否执行。
     pub(crate) fn execute_one(&mut self, command: Command, page_lines: usize, tab_width: usize) {
         let page = page_lines.max(1) as isize;

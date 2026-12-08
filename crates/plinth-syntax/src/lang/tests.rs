@@ -28,6 +28,9 @@ fn detects_by_name_and_extension() {
     assert_eq!(detect("a.ts").indent_unit, "  ");
     assert_eq!(detect("Makefile").indent_unit, "\t");
     assert_eq!(detect("rules.mk").indent_unit, "\t");
+    assert_eq!(detect("Dockerfile.rs").id, "rust");
+    assert_eq!(detect("Makefile.md").id, "markdown");
+    assert_eq!(detect("Dockerfile.dev").id, "dockerfile");
 }
 
 #[test]

@@ -514,106 +514,74 @@ fn invariant_15_block_widget_reserves_layout_slot_and_preserves_geometry() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// 不变量 16（R2 升级版多场景随机 Fuzz，共 5 场景 × 400 步 = 2,000 步）：
-/// 覆盖中英 Emoji 混排、三层嵌套列表/引用、YAML/表格/代码围栏/数学块、CRLF 文档与 Undo/Redo 往返；
-/// 动作包含字符/中文/Emoji 输入、Enter/Shift+Enter/Backspace/Delete/Tab/Shift+Tab、
-/// 四向移动、Home/End、Shift 扩选替换、Undo/Redo 交错与 IME 组字提交/取消。
-#[test]
-fn invariant_16_extended_multiscenario_fuzz() {
+const INVARIANT_16_MIXED: &str = concat!(
+    "# 中文标题 🦠\n\n",
+    "第一段 **加粗** 与 *斜体*、~~删除~~、==高亮==、`code`、[链接](https://example.com) 与 $R_0$。\n\n",
+    "第二段含 4 字节表情 🚀 与多行  \n硬换行结尾。\n",
+);
+
+const INVARIANT_16_NESTED: &str = concat!(
+    "- 一级项目\n",
+    "  - 二级项目\n",
+    "    - 三级项目\n",
+    "- [ ] 待办甲\n",
+    "- [x] 已办乙\n\n",
+    "1. 有序一\n",
+    "2. 有序二\n\n",
+    "> 一层引用\n",
+    "> > 二层引用\n\n",
+    "> - 引用内列表\n",
+);
+
+const INVARIANT_16_STRUCTURAL: &str = concat!(
+    "---\n",
+    "title: 结构体文档\n",
+    "---\n\n",
+    "| 列一 | 列二 | 列三 |\n",
+    "|:---|:---:|---:|\n",
+    "| 甲 |  | 数值 |\n",
+    "| 乙 | B | 99 |\n\n",
+    "```rust\n",
+    "fn demo() {\n",
+    "    let x = 1;\n",
+    "}\n",
+    "```\n\n",
+    "---\n\n",
+    "$$\n",
+    "E = mc^2\n",
+    "$$\n\n",
+    "尾段正文。\n",
+);
+
+const INVARIANT_16_CRLF: &str = concat!(
+    "# CRLF 文档\r\n\r\n",
+    "第一段 **加粗** 内容\r\n\r\n",
+    "- 列表一\r\n",
+    "- 列表二\r\n\r\n",
+    "> 引用行\r\n\r\n",
+    "| 甲 | 乙 |\r\n",
+    "| --- | --- |\r\n",
+    "| 1 | 2 |\r\n",
+);
+
+const INVARIANT_16_UNDO: &str = concat!(
+    "# 撤销往返压力\n\n",
+    "起始正文 **粗体** 与 *斜体* 文本。\n\n",
+    "- 项目一\n",
+    "- 项目二\n\n",
+    "> 引用内容\n",
+);
+
+/// 不变量 16（R2 升级版多场景随机 Fuzz 单场景执行器，每场景 400 步）。
+fn run_invariant_16_scenario(
+    name: &str,
+    doc: &str,
+    anchor: &str,
+    seed: u64,
+    check_undo_drain: bool,
+) {
     use winit::event::Ime;
     use winit::keyboard::ModifiersState;
-
-    const SCENARIO_MIXED: &str = concat!(
-        "# 中文标题 🦠\n\n",
-        "第一段 **加粗** 与 *斜体*、~~删除~~、==高亮==、`code`、[链接](https://example.com) 与 $R_0$。\n\n",
-        "第二段含 4 字节表情 🚀 与多行  \n硬换行结尾。\n",
-    );
-    const SCENARIO_NESTED: &str = concat!(
-        "- 一级项目\n",
-        "  - 二级项目\n",
-        "    - 三级项目\n",
-        "- [ ] 待办甲\n",
-        "- [x] 已办乙\n\n",
-        "1. 有序一\n",
-        "2. 有序二\n\n",
-        "> 一层引用\n",
-        "> > 二层引用\n\n",
-        "> - 引用内列表\n",
-    );
-    const SCENARIO_STRUCTURAL: &str = concat!(
-        "---\n",
-        "title: 结构体文档\n",
-        "---\n\n",
-        "| 列一 | 列二 | 列三 |\n",
-        "|:---|:---:|---:|\n",
-        "| 甲 |  | 数值 |\n",
-        "| 乙 | B | 99 |\n\n",
-        "```rust\n",
-        "fn demo() {\n",
-        "    let x = 1;\n",
-        "}\n",
-        "```\n\n",
-        "---\n\n",
-        "$$\n",
-        "E = mc^2\n",
-        "$$\n\n",
-        "尾段正文。\n",
-    );
-    const SCENARIO_CRLF: &str = concat!(
-        "# CRLF 文档\r\n\r\n",
-        "第一段 **加粗** 内容\r\n\r\n",
-        "- 列表一\r\n",
-        "- 列表二\r\n\r\n",
-        "> 引用行\r\n\r\n",
-        "| 甲 | 乙 |\r\n",
-        "| --- | --- |\r\n",
-        "| 1 | 2 |\r\n",
-    );
-    const SCENARIO_UNDO: &str = concat!(
-        "# 撤销往返压力\n\n",
-        "起始正文 **粗体** 与 *斜体* 文本。\n\n",
-        "- 项目一\n",
-        "- 项目二\n\n",
-        "> 引用内容\n",
-    );
-
-    let scenarios: [(&str, &str, &str, u64, bool); 5] = [
-        (
-            "mixed-prose-cn-emoji",
-            SCENARIO_MIXED,
-            "第一段",
-            0xA11C_E001_0001_1001,
-            false,
-        ),
-        (
-            "nested-lists-quotes",
-            SCENARIO_NESTED,
-            "三级项目",
-            0xB22D_F112_0002_2002,
-            false,
-        ),
-        (
-            "tables-fences-math-yaml",
-            SCENARIO_STRUCTURAL,
-            "尾段正文",
-            0xC33E_0223_0003_3003,
-            false,
-        ),
-        (
-            "crlf-doc",
-            SCENARIO_CRLF,
-            "加粗",
-            0xD44F_1334_0004_4004,
-            false,
-        ),
-        (
-            "undo-roundtrip-stress",
-            SCENARIO_UNDO,
-            "起始正文",
-            0xE550_2445_0005_5005,
-            true,
-        ),
-    ];
 
     let enter = Key::Named(NamedKey::Enter);
     let bs = Key::Named(NamedKey::Backspace);
@@ -629,251 +597,304 @@ fn invariant_16_extended_multiscenario_fuzz() {
     let mut violations = Vec::new();
     let mut total_steps = 0usize;
 
-    for (name, doc, anchor, seed, check_undo_drain) in scenarios {
-        let (mut app, dir) = live_doc(&format!("inv-16-{name}"), doc);
-        put_caret(&mut app, anchor, true);
-        settle(&mut app);
+    let (mut app, dir) = live_doc(&format!("inv-16-{name}"), doc);
+    put_caret(&mut app, anchor, true);
+    settle(&mut app);
 
-        let mut state: u64 = seed;
-        let mut next = || {
-            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
-            (state >> 33) as usize
-        };
+    let mut state: u64 = seed;
+    let mut next = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (state >> 33) as usize
+    };
 
-        for step in 0..400 {
-            total_steps += 1;
-            app.preview.markdown.cost = Some(std::time::Duration::from_millis(if step % 3 == 0 {
-                20
-            } else {
-                0
-            }));
+    for step in 0..400 {
+        total_steps += 1;
+        app.preview.markdown.cost = Some(std::time::Duration::from_millis(if step % 3 == 0 {
+            20
+        } else {
+            0
+        }));
 
-            let action = if check_undo_drain && step == 200 {
-                // 在第 200 步先执行一次全量 Undo 排空校验（200 步编辑后应能无损回到初版全文）
-                for _ in 0..600 {
-                    let prev = doc_text(&app);
-                    app.run(plinth_editor::Command::Undo);
-                    if doc_text(&app) == prev {
-                        break;
-                    }
-                }
-                paint(&mut app);
-                if doc_text(&app) != doc {
-                    violations.push(format!(
-                        "[{name} step {step}] 排空 Undo 未还原初始原文: got={:?}",
-                        doc_text(&app)
-                    ));
+        let action = if check_undo_drain && step == 200 {
+            // 在第 200 步先执行一次全量 Undo 排空校验（200 步编辑后应能无损回到初版全文）
+            for _ in 0..600 {
+                let prev = doc_text(&app);
+                app.run(plinth_editor::Command::Undo);
+                if doc_text(&app) == prev {
                     break;
                 }
-                19
-            } else {
-                next() % 20
-            };
-
-            match action {
-                0 => app.run(plinth_editor::Command::Insert("a".into())),
-                1 => app.run(plinth_editor::Command::Insert(" ".into())),
-                2 => app.run(plinth_editor::Command::Insert("中".into())),
-                3 => app.run(plinth_editor::Command::Insert("🦠".into())),
-                4 => app.run(plinth_editor::Command::Insert("**".into())),
-                5 => {
-                    if !app.markdown_key(&enter, false) {
-                        app.run(plinth_editor::Command::Insert("\n".into()));
-                    }
-                }
-                6 => {
-                    app.pointer.modifiers = ModifiersState::SHIFT;
-                    let handled = app.markdown_key(&enter, false);
-                    app.pointer.modifiers = ModifiersState::empty();
-                    if !handled {
-                        app.run(plinth_editor::Command::Insert("\n".into()));
-                    }
-                }
-                7 => {
-                    if !app.markdown_key(&bs, false) {
-                        app.run(plinth_editor::Command::Backspace { word: false });
-                    }
-                }
-                8 => {
-                    if !app.markdown_key(&del, false) {
-                        app.run(plinth_editor::Command::Delete { word: false });
-                    }
-                }
-                9 => {
-                    let _ = app.markdown_key(&tab, false);
-                }
-                10 => {
-                    app.pointer.modifiers = ModifiersState::SHIFT;
-                    let _ = app.markdown_key(&tab, false);
-                    app.pointer.modifiers = ModifiersState::empty();
-                }
-                11 => {
-                    if !app.markdown_key(&left, false) {
-                        app.run(plinth_editor::Command::MoveLeft {
-                            extend: false,
-                            word: false,
-                        });
-                    }
-                }
-                12 => {
-                    if !app.markdown_key(&right, false) {
-                        app.run(plinth_editor::Command::MoveRight {
-                            extend: false,
-                            word: false,
-                        });
-                    }
-                }
-                13 => {
-                    let _ = app.markdown_key(&up, false);
-                }
-                14 => {
-                    let _ = app.markdown_key(&down, false);
-                }
-                15 => {
-                    let _ = app.markdown_key(&home, false);
-                }
-                16 => {
-                    let _ = app.markdown_key(&end, false);
-                }
-                17 => {
-                    // Shift 扩选后再替换/删除
-                    app.pointer.modifiers = ModifiersState::SHIFT;
-                    let dir_key = if step % 2 == 0 { &right } else { &left };
-                    if !app.markdown_key(dir_key, false) {
-                        if step % 2 == 0 {
-                            app.run(plinth_editor::Command::MoveRight {
-                                extend: true,
-                                word: false,
-                            });
-                        } else {
-                            app.run(plinth_editor::Command::MoveLeft {
-                                extend: true,
-                                word: false,
-                            });
-                        }
-                    }
-                    app.pointer.modifiers = ModifiersState::empty();
-                    if step % 4 == 0 {
-                        app.run(plinth_editor::Command::Insert("替".into()));
-                    } else if !app.markdown_key(&bs, false) {
-                        app.run(plinth_editor::Command::Backspace { word: false });
-                    }
-                }
-                18 => {
-                    // Undo / Redo 交错（undo-roundtrip-stress 前 200 步只测持续正向编辑，后 200 步混入 Undo/Redo）
-                    if !check_undo_drain || step > 200 {
-                        if step % 3 == 0 {
-                            app.run(plinth_editor::Command::Redo);
-                        } else {
-                            app.run(plinth_editor::Command::Undo);
-                        }
-                    }
-                }
-                _ => {
-                    // IME preedit 组字（不改文档）-> 取消或上屏，并周期性 settle 追平后台解析
-                    let before = doc_text(&app);
-                    app.on_ime(Ime::Preedit("zhong".into(), Some((5, 5))));
-                    paint(&mut app);
-                    if doc_text(&app) != before {
-                        violations.push(format!("[{name} step {step}] IME preedit 改写了原文"));
-                        break;
-                    }
-                    if step % 2 == 0 {
-                        app.on_ime(Ime::Preedit(String::new(), None));
-                    } else {
-                        app.on_ime(Ime::Commit("文".into()));
-                    }
-                    settle(&mut app);
-                }
             }
-
-            paint(&mut app);
-
-            let text = doc_text(&app);
-            if text.is_empty() {
-                // 极少情况下全删空后再插入一个兜底字符，继续后续序列而不提前中止
-                app.run(plinth_editor::Command::Insert("a".into()));
-                paint(&mut app);
-            }
-            let text = doc_text(&app);
-            let Some(src) = app.live_caret_source() else {
-                violations.push(format!("[{name} step {step}] live_caret_source 为 None"));
-                break;
-            };
-            if src > text.len() || !text.is_char_boundary(src) {
+            paint_once(&mut app);
+            if doc_text(&app) != doc {
                 violations.push(format!(
-                    "[{name} step {step}] 非法光标字节偏移 src={src}, len={}",
-                    text.len()
+                    "[{name} step {step}] 排空 Undo 未还原初始原文: got={:?}",
+                    doc_text(&app)
                 ));
                 break;
             }
-            if let Some(doc_ref) = app.editor.active() {
-                let chars = doc_ref.text().rope().unwrap().len_chars();
-                if doc_ref.selection.anchor > chars || doc_ref.selection.head > chars {
-                    violations.push(format!(
-                        "[{name} step {step}] 选区越界 sel={:?}, chars={chars}",
-                        doc_ref.selection
-                    ));
-                    break;
+            19
+        } else {
+            next() % 20
+        };
+
+        match action {
+            0 => app.run(plinth_editor::Command::Insert("a".into())),
+            1 => app.run(plinth_editor::Command::Insert(" ".into())),
+            2 => app.run(plinth_editor::Command::Insert("中".into())),
+            3 => app.run(plinth_editor::Command::Insert("🦠".into())),
+            4 => app.run(plinth_editor::Command::Insert("**".into())),
+            5 => {
+                if !app.markdown_key(&enter, false) {
+                    app.run(plinth_editor::Command::Insert("\n".into()));
                 }
             }
-            match caret_xyh(&app) {
-                Some((x, y, h)) => {
-                    if !x.is_finite() || !y.is_finite() || !h.is_finite() || x < -1.0 || h < 10.0 {
-                        violations.push(format!(
-                            "[{name} step {step}] 异常光标几何 ({x:.1},{y:.1},{h:.1}), src={src}"
-                        ));
-                        break;
+            6 => {
+                app.pointer.modifiers = ModifiersState::SHIFT;
+                let handled = app.markdown_key(&enter, false);
+                app.pointer.modifiers = ModifiersState::empty();
+                if !handled {
+                    app.run(plinth_editor::Command::Insert("\n".into()));
+                }
+            }
+            7 => {
+                if !app.markdown_key(&bs, false) {
+                    app.run(plinth_editor::Command::Backspace { word: false });
+                }
+            }
+            8 => {
+                if !app.markdown_key(&del, false) {
+                    app.run(plinth_editor::Command::Delete { word: false });
+                }
+            }
+            9 => {
+                let _ = app.markdown_key(&tab, false);
+            }
+            10 => {
+                app.pointer.modifiers = ModifiersState::SHIFT;
+                let _ = app.markdown_key(&tab, false);
+                app.pointer.modifiers = ModifiersState::empty();
+            }
+            11 => {
+                if !app.markdown_key(&left, false) {
+                    app.run(plinth_editor::Command::MoveLeft {
+                        extend: false,
+                        word: false,
+                    });
+                }
+            }
+            12 => {
+                if !app.markdown_key(&right, false) {
+                    app.run(plinth_editor::Command::MoveRight {
+                        extend: false,
+                        word: false,
+                    });
+                }
+            }
+            13 => {
+                let _ = app.markdown_key(&up, false);
+            }
+            14 => {
+                let _ = app.markdown_key(&down, false);
+            }
+            15 => {
+                let _ = app.markdown_key(&home, false);
+            }
+            16 => {
+                let _ = app.markdown_key(&end, false);
+            }
+            17 => {
+                // Shift 扩选后再替换/删除
+                app.pointer.modifiers = ModifiersState::SHIFT;
+                let dir_key = if step % 2 == 0 { &right } else { &left };
+                if !app.markdown_key(dir_key, false) {
+                    if step % 2 == 0 {
+                        app.run(plinth_editor::Command::MoveRight {
+                            extend: true,
+                            word: false,
+                        });
+                    } else {
+                        app.run(plinth_editor::Command::MoveLeft {
+                            extend: true,
+                            word: false,
+                        });
                     }
                 }
-                None => {
-                    violations.push(format!(
-                        "[{name} step {step}] caret_point 为 None (src={src}, act={action}, text={text:?})"
-                    ));
-                    break;
+                app.pointer.modifiers = ModifiersState::empty();
+                if step % 4 == 0 {
+                    app.run(plinth_editor::Command::Insert("替".into()));
+                } else if !app.markdown_key(&bs, false) {
+                    app.run(plinth_editor::Command::Backspace { word: false });
                 }
             }
-            let scroll = app.preview.markdown.scroll();
-            if !scroll.is_finite() || scroll < 0.0 {
-                violations.push(format!("[{name} step {step}] 非法滚动值 scroll={scroll}"));
-                break;
+            18 => {
+                // Undo / Redo 交错（undo-roundtrip-stress 前 200 步只测持续正向编辑，后 200 步混入 Undo/Redo）
+                if !check_undo_drain || step > 200 {
+                    if step % 3 == 0 {
+                        app.run(plinth_editor::Command::Redo);
+                    } else {
+                        app.run(plinth_editor::Command::Undo);
+                    }
+                }
             }
-            if app.ime.preedit.is_empty()
-                && let Some(rev) = app.editor.active().map(|d| d.revision)
-                && app.preview.markdown.is_checked(rev)
-                && let Some(parsed) = app.preview.markdown.session.parsed.as_deref()
-            {
-                let full = plinth_preview::markdown::parse(&text);
-                if parsed != &full {
-                    violations.push(format!(
-                        "[{name} step {step}] 已检验解析态与全文 parse 不一致 (act={action}, len={}):\n  blocks_eq={}\n  ranges_eq={}\n  lines_eq={}\n  leaves_eq={}\n  blank_rows_eq={}\n  hashes_eq={}\n  inc_blocks={:?}\n  full_blocks={:?}\n  inc_ranges={:?}\n  full_ranges={:?}\n  inc_blank={:?}\n  full_blank={:?}",
-                        text.len(),
-                        parsed.blocks == full.blocks,
-                        parsed.ranges == full.ranges,
-                        parsed.lines == full.lines,
-                        parsed.leaves == full.leaves,
-                        parsed.blank_rows == full.blank_rows,
-                        parsed.hashes == full.hashes,
-                        parsed.blocks.len(),
-                        full.blocks.len(),
-                        parsed.ranges,
-                        full.ranges,
-                        parsed.blank_rows,
-                        full.blank_rows,
-                    ));
+            _ => {
+                // IME preedit 组字（不改文档）-> 取消或上屏，并周期性 settle 追平后台解析
+                let before = doc_text(&app);
+                app.on_ime(Ime::Preedit("zhong".into(), Some((5, 5))));
+                paint_once(&mut app);
+                if doc_text(&app) != before {
+                    violations.push(format!("[{name} step {step}] IME preedit 改写了原文"));
                     break;
                 }
+                if step % 2 == 0 {
+                    app.on_ime(Ime::Preedit(String::new(), None));
+                } else {
+                    app.on_ime(Ime::Commit("文".into()));
+                }
+                settle(&mut app);
             }
         }
 
-        let _ = std::fs::remove_dir_all(dir);
+        paint_once(&mut app);
+
+        let text = doc_text(&app);
+        if text.is_empty() {
+            // 极少情况下全删空后再插入一个兜底字符，继续后续序列而不提前中止
+            app.run(plinth_editor::Command::Insert("a".into()));
+            paint_once(&mut app);
+        }
+        let text = doc_text(&app);
+        let Some(src) = app.live_caret_source() else {
+            violations.push(format!("[{name} step {step}] live_caret_source 为 None"));
+            break;
+        };
+        if src > text.len() || !text.is_char_boundary(src) {
+            violations.push(format!(
+                "[{name} step {step}] 非法光标字节偏移 src={src}, len={}",
+                text.len()
+            ));
+            break;
+        }
+        if let Some(doc_ref) = app.editor.active() {
+            let chars = doc_ref.text().rope().unwrap().len_chars();
+            if doc_ref.selection.anchor > chars || doc_ref.selection.head > chars {
+                violations.push(format!(
+                    "[{name} step {step}] 选区越界 sel={:?}, chars={chars}",
+                    doc_ref.selection
+                ));
+                break;
+            }
+        }
+        match caret_xyh(&app) {
+            Some((x, y, h)) => {
+                if !x.is_finite() || !y.is_finite() || !h.is_finite() || x < -1.0 || h < 10.0 {
+                    violations.push(format!(
+                        "[{name} step {step}] 异常光标几何 ({x:.1},{y:.1},{h:.1}), src={src}"
+                    ));
+                    break;
+                }
+            }
+            None => {
+                violations.push(format!(
+                    "[{name} step {step}] caret_point 为 None (src={src}, act={action}, text={text:?})"
+                ));
+                break;
+            }
+        }
+        let scroll = app.preview.markdown.scroll();
+        if !scroll.is_finite() || scroll < 0.0 {
+            violations.push(format!("[{name} step {step}] 非法滚动值 scroll={scroll}"));
+            break;
+        }
+        if app.ime.preedit.is_empty()
+            && let Some(rev) = app.editor.active().map(|d| d.revision)
+            && app.preview.markdown.is_checked(rev)
+            && let Some(parsed) = app.preview.markdown.session.parsed.as_deref()
+        {
+            let full = plinth_preview::markdown::parse(&text);
+            if parsed != &full {
+                violations.push(format!(
+                    "[{name} step {step}] 已检验解析态与全文 parse 不一致 (act={action}, len={}):\n  blocks_eq={}\n  ranges_eq={}\n  lines_eq={}\n  leaves_eq={}\n  blank_rows_eq={}\n  hashes_eq={}\n  inc_blocks={:?}\n  full_blocks={:?}\n  inc_ranges={:?}\n  full_ranges={:?}\n  inc_blank={:?}\n  full_blank={:?}",
+                    text.len(),
+                    parsed.blocks == full.blocks,
+                    parsed.ranges == full.ranges,
+                    parsed.lines == full.lines,
+                    parsed.leaves == full.leaves,
+                    parsed.blank_rows == full.blank_rows,
+                    parsed.hashes == full.hashes,
+                    parsed.blocks.len(),
+                    full.blocks.len(),
+                    parsed.ranges,
+                    full.ranges,
+                    parsed.blank_rows,
+                    full.blank_rows,
+                ));
+                break;
+            }
+        }
     }
+
+    let _ = std::fs::remove_dir_all(dir);
 
     assert!(
         violations.is_empty(),
-        "不变量 16（5 场景 × 400 步 = 2,000 步多场景 Fuzz，实际执行 {total_steps} 步）发现 {} 处违背:\n{}",
+        "不变量 16 场景 {name}（400 步，实际执行 {total_steps} 步）发现 {} 处违背:\n{}",
         violations.len(),
         violations.join("\n")
     );
-    assert_eq!(total_steps, 2000);
+    assert_eq!(total_steps, 400);
+}
+
+#[test]
+fn invariant_16_mixed_prose_cn_emoji() {
+    run_invariant_16_scenario(
+        "mixed-prose-cn-emoji",
+        INVARIANT_16_MIXED,
+        "第一段",
+        0xA11C_E001_0001_1001,
+        false,
+    );
+}
+
+#[test]
+fn invariant_16_nested_lists_quotes() {
+    run_invariant_16_scenario(
+        "nested-lists-quotes",
+        INVARIANT_16_NESTED,
+        "三级项目",
+        0xB22D_F112_0002_2002,
+        false,
+    );
+}
+
+#[test]
+fn invariant_16_tables_fences_math_yaml() {
+    run_invariant_16_scenario(
+        "tables-fences-math-yaml",
+        INVARIANT_16_STRUCTURAL,
+        "尾段正文",
+        0xC33E_0223_0003_3003,
+        false,
+    );
+}
+
+#[test]
+fn invariant_16_crlf_doc() {
+    run_invariant_16_scenario(
+        "crlf-doc",
+        INVARIANT_16_CRLF,
+        "加粗",
+        0xD44F_1334_0004_4004,
+        false,
+    );
+}
+
+#[test]
+fn invariant_16_undo_roundtrip_stress() {
+    run_invariant_16_scenario(
+        "undo-roundtrip-stress",
+        INVARIANT_16_UNDO,
+        "起始正文",
+        0xE550_2445_0005_5005,
+        true,
+    );
 }

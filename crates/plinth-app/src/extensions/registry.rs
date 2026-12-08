@@ -300,10 +300,11 @@ impl ExtensionRegistry {
         let ext_id = loaded.manifest.id.clone();
         let mut errors = Vec::new();
 
+        let mut staged_themes = Vec::new();
         for theme_dir in &loaded.theme_dirs {
             let (theme, diag) = plinth_theme::load_dir(theme_dir);
             if let Some(theme) = theme {
-                self.themes.push(Arc::new(theme));
+                staged_themes.push(Arc::new(theme));
             } else if let Some(err) = diag.errors.first() {
                 errors.push(format!("{}: {err}", theme_dir.display()));
             }
@@ -311,6 +312,7 @@ impl ExtensionRegistry {
         if !errors.is_empty() {
             return errors;
         }
+        self.themes.extend(staged_themes);
 
         for loc in loaded.localizations {
             let key = format!("{ext_id}:{}", loc.locale);

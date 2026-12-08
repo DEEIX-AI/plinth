@@ -608,8 +608,9 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。
                 Setting::Updates => {
                     if app.updates_supported() {
-                        let enabled = app.can_check_updates();
-                        let label = t!("settings-check-now");
+                        let update = app.settings_update_action();
+                        let enabled = update.is_some() || app.can_check_updates();
+                        let label = update.unwrap_or_else(|| t!("settings-check-now"));
                         let role = ButtonRole::Normal;
                         draw_action_button(app, frame, row.control, label, role, enabled, hovered);
                     }

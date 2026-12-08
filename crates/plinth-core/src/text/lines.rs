@@ -373,6 +373,23 @@ pub fn line_slice(text: &Rope, line: usize) -> RopeSlice<'_> {
     slice.slice(..slice.len_chars() - ending_of(slice))
 }
 
+/// 常见且恒占 2 个显示列、不参与任何 emoji 序列连接的中日韩文字与全角标点区间。
+///
+/// 避开 `U+302A..=U+302F` 等零宽组合符与 `U+3030` 等表情符，与 `unicode-width` 逐码点一致。
+#[inline(always)]
+fn is_fast_wide_cjk(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3000..=0x3002
+            | 0x3008..=0x3011
+            | 0x3014..=0x301F
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7A3
+            | 0xFF01..=0xFF60
+    )
+}
+
 /// 返回字符 `c` 从显示列 `cell` 起占用的显示列数。
 ///
 /// 制表符补齐到下一个制表位；没有显示宽度的字符（如控制字符）返回 0。
@@ -387,6 +404,7 @@ pub fn char_cells(c: char, cell: usize, tab_width: usize) -> usize {
         // 可打印 ASCII 字符占 1 个显示列，无需查 Unicode 宽度表。断行与测宽都逐字符调用本函数，
         // 该分支随调用方内联，查表放在单独的函数中。
         ' '..='~' => 1,
+        _ if is_fast_wide_cjk(c) => 2,
         _ => table_cells(c),
     }
 }
@@ -440,6 +458,8 @@ impl Behind {
             '\t' => tab_width - cell % tab_width,
             // 可打印 ASCII 字符占 1 个显示列，不属于任何序列。
             ' '..='~' => 1,
+            // 常用 CJK 汉字与全角标点恒占 2 列且不参与任何 emoji 序列连接。
+            _ if is_fast_wide_cjk(c) => 2,
             _ => self.wide(c),
         };
         self.earlier = self.previous;

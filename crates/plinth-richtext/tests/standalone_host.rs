@@ -1,0 +1,328 @@
+//! Integration tests verifying `plinth-richtext` works end-to-end as a standalone host
+//! without depending on `plinth-app`, `plinth-preview`, or `winit`.
+
+use std::collections::HashSet;
+use std::ops::Range;
+
+use plinth_core::{Change, EditKind, History, LineEnding, Selection, Transaction};
+use plinth_render::{Color, Renderer};
+use plinth_richtext::{
+    BASE_RATIO, ByteOffset, Decoration, DecorationId, DecorationLayer, DocumentSession, Key, Laid,
+    LayoutInput, MarkStyle, Memo, NEAR_BLOCKS, Near, PAD, SessionInput, SourceBridge,
+    follow_caret_scroll, input_rules::plan_space_input_rule, row_affinity, vertical_move_target,
+    visible_position,
+};
+use plinth_theme::TypesetStyle;
+use plinth_typeset::Colors;
+use ropey::Rope;
+
+struct Harness {
+    rope: Rope,
+    history: History,
+    selection: Selection,
+    session: DocumentSession<u64>,
+    memo: Memo,
+    toggled: HashSet<u64>,
+    renderer: Renderer,
+    serial: usize,
+}
+
+impl Harness {
+    fn new(doc: &str) -> Self {
+        let rope = Rope::from_str(doc);
+        let mut session = DocumentSession::default();
+        session.reset(Some(42));
+        session.dispatch(SessionInput::Settle {
+            rope: &rope,
+            edit: None,
+        });
+        let renderer =
+            Renderer::offscreen(760.0, 520.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+        Self {
+            rope,
+            history: History::default(),
+            selection: Selection::point(0),
+            session,
+            memo: Memo::default(),
+            toggled: HashSet::new(),
+            renderer,
+            serial: 1,
+        }
+    }
+
+    fn key(&self) -> Key {
+        Key {
+            width: 696.0,
+            base: 13.0 * BASE_RATIO,
+            line_height: 1.55,
+            paragraph_gap: 0.7,
+            letter_spacing: 0.0,
+            fonts: 1,
+            theme_rev: 1,
+            text: Color::hex(0x222222),
+            background: Color::hex(0xffffff),
+            images: 0,
+            numbers: false,
+            tall: 400.0,
+            horizontal_scroll: true,
+        }
+    }
+
+    fn live_leaf(&self) -> Option<plinth_richtext::LiveLeaf> {
+        let parsed = self.session.parsed.as_ref()?;
+        let caret = self
+            .rope
+            .char_to_byte(self.selection.head.min(self.rope.len_chars()));
+        let rev = self.history.version();
+        SourceBridge::new(&self.rope, parsed, rev, Some(rev)).leaf_at(caret)
+    }
+
+    fn layout(&mut self, preedit: &str) {
+        self.serial += 1;
+        let key = self.key();
+        let parsed = self.session.parsed.as_ref().unwrap().clone();
+        let live = self.live_leaf();
+        let accent = Color::hex(0x3574f0);
+        let colors = Colors::new(key.text, Color::hex(0x707070), accent, false);
+        let mut out = None;
+        let serial = self.serial;
+        self.renderer.draw(|frame| {
+            let token = |_| Color::hex(0x005cc5);
+            let image_path = |_: &str| None;
+            let input = LayoutInput {
+                style: &TypesetStyle::BUILTIN,
+                rope: Some(&self.rope),
+                preedit,
+                surface: key.background,
+                accent,
+                colors,
+                dark: false,
+                token: &token,
+                images: &(),
+                image_path: &image_path,
+                memo: &mut self.memo,
+                toggled: &self.toggled,
+                editable: true,
+                checked: true,
+                properties: None,
+                decorations: Some(&self.session.decorations),
+                table_widths: None,
+                table_widths_rev: 0,
+            };
+            let (mut laid, wanted) = Laid::build(
+                input,
+                frame,
+                &parsed,
+                key,
+                serial,
+                live.as_ref(),
+                Vec::new(),
+                None,
+                None,
+            );
+            assert!(wanted.is_empty());
+            laid.place(PAD, PAD, None);
+            out = Some(laid);
+        });
+        self.session.mount_view(out.unwrap());
+    }
+
+    fn apply(&mut self, tx: Transaction) {
+        let byte_start = self
+            .rope
+            .char_to_byte(tx.changes.first().map_or(0, |c| c.start));
+        let old_bytes: usize = tx.changes.iter().map(|c| c.removed.len()).sum();
+        let new_bytes: usize = tx.changes.iter().map(|c| c.inserted.len()).sum();
+        tx.apply(&mut self.rope);
+        self.selection = tx.after;
+        self.history.push(tx);
+        self.session.dispatch(SessionInput::Settle {
+            rope: &self.rope,
+            edit: Some((
+                ByteOffset::range(byte_start..byte_start + old_bytes),
+                ByteOffset::range(byte_start..byte_start + new_bytes),
+            )),
+        });
+    }
+}
+
+#[test]
+fn standalone_host_opens_decorates_and_navigates_without_app_layer() {
+    let doc = "# Heading\n\nFirst **bold** line\n\n\\begin{equation}\na = b\n\\end{equation}\n\n| A | B |\n| --- | --- |\n| $|x|$ | end |\n";
+    let mut host = Harness::new(doc);
+    let target_byte = doc.find("line").unwrap();
+    host.session.decorations.upsert(Decoration::mark(
+        DecorationId(10),
+        DecorationLayer::Annotation,
+        ByteOffset::range(target_byte..target_byte + 4),
+        MarkStyle::SolidUnderline(Color::hex(0x2ea043)),
+    ));
+    host.session.decorations.upsert(
+        Decoration::block_widget(
+            DecorationId(11),
+            DecorationLayer::AiPreview,
+            ByteOffset(target_byte),
+            "suggestion-1",
+            44.0,
+            true,
+        )
+        .with_label("Suggested phrasing")
+        .with_action("accept", "Accept", true),
+    );
+    host.layout("");
+    let laid = host.session.layout.as_ref().unwrap();
+    assert!(laid.has_widgets());
+    let widget = laid
+        .widget_by_id(DecorationId(11))
+        .expect("block widget laid out");
+    assert!((widget.rect.h - 44.0).abs() < 1.0);
+    assert!(!laid.mark_rects(target_byte..target_byte + 4).is_empty());
+
+    // Caret point & hit-test round-trip inside the paragraph.
+    let (cx, cy, ch) = laid.caret_point(target_byte).expect("caret point");
+    let hit = laid
+        .source_at(0.0, 0.0, PAD + cx + 1.0, PAD + cy + ch * 0.5)
+        .expect("source_at resolves hit");
+    assert!(hit.abs_diff(target_byte) <= 4);
+    assert!(!row_affinity(laid, target_byte, cy + ch * 0.5));
+    let _moved = vertical_move_target(laid, 0.0, 0.0, cy, ch, cx, true, None);
+    // Collapsed separator line between `# Heading` and `First **bold** line` snaps forward.
+    let collapsed_blank = host.rope.line_to_char(1);
+    let after_blank = visible_position(
+        &host.rope,
+        host.session.parsed.as_deref(),
+        None,
+        true,
+        collapsed_blank,
+        true,
+        0,
+    );
+    assert_eq!(after_blank, host.rope.line_to_char(2));
+    let visible_at = visible_position(
+        &host.rope,
+        host.session.parsed.as_deref(),
+        None,
+        true,
+        host.rope.byte_to_char(target_byte),
+        true,
+        0,
+    );
+    assert_eq!(visible_at, host.rope.byte_to_char(target_byte));
+    assert!(follow_caret_scroll(600.0, 20.0, 0.0, 400.0, false, true).is_some());
+}
+
+#[test]
+fn standalone_host_incremental_settle_patch_and_ime_preedit() {
+    let doc = "# Note\n\nAlpha beta gamma\n\nTail paragraph.\n";
+    let mut host = Harness::new(doc);
+    let mark_at = doc.find("gamma").unwrap();
+    host.session.decorations.upsert(Decoration::mark(
+        DecorationId(1),
+        DecorationLayer::Search,
+        ByteOffset::range(mark_at..mark_at + 5),
+        MarkStyle::Background(Color::hex(0xffe58f)),
+    ));
+    host.layout("");
+
+    let edit_at = doc.find("beta").unwrap();
+    let edit_char = host.rope.byte_to_char(edit_at);
+    host.apply(Transaction::new(
+        vec![Change {
+            start: edit_char,
+            removed: String::new(),
+            inserted: "delta ".to_owned(),
+        }],
+        Selection::point(edit_char),
+        Selection::point(edit_char + 6),
+        EditKind::Typing,
+    ));
+
+    let expected_range: Range<ByteOffset> =
+        ByteOffset::range(mark_at + 6..mark_at + 6 + "gamma".len());
+    assert_eq!(
+        host.session.decorations.get(DecorationId(1)).unwrap().range,
+        expected_range
+    );
+
+    // Patch edited block in-place while also attaching IME composition preedit text.
+    let mut laid = host.session.unmount_view().unwrap();
+    let key = host.key();
+    let parsed = host.session.parsed.as_ref().unwrap().clone();
+    let live = host.live_leaf();
+    let colors = Colors::new(key.text, Color::hex(0x707070), Color::hex(0x3574f0), false);
+    let mut patched = false;
+    host.renderer.draw(|frame| {
+        let token = |_| Color::hex(0x005cc5);
+        let image_path = |_: &str| None;
+        let input = LayoutInput {
+            style: &TypesetStyle::BUILTIN,
+            rope: Some(&host.rope),
+            preedit: "zhongwen",
+            surface: key.background,
+            accent: Color::hex(0x3574f0),
+            colors,
+            dark: false,
+            token: &token,
+            images: &(),
+            image_path: &image_path,
+            memo: &mut host.memo,
+            toggled: &host.toggled,
+            editable: true,
+            checked: true,
+            properties: None,
+            decorations: Some(&host.session.decorations),
+            table_widths: None,
+            table_widths_rev: 0,
+        };
+        let near = Near {
+            rows: (0.0, 520.0),
+            blocks: std::iter::once(0..parsed.blocks.len().min(NEAR_BLOCKS)).collect(),
+        };
+        patched = laid
+            .patch_edited(input, frame, &parsed, 99, live.as_ref(), near)
+            .is_some();
+    });
+    assert!(patched);
+    assert!(laid.has_preedit());
+    assert!(
+        laid.caret_point(host.rope.char_to_byte(host.selection.head))
+            .is_some()
+    );
+    // Input rule does not mutate Rope; composing state does not pollute Rope.
+    assert!(!host.rope.to_string().contains("zhongwen"));
+
+    // View unmount/remount cycle keeps session snapshot and decorations.
+    host.session.mount_view(laid);
+    let _ = host.session.unmount_view();
+    assert_eq!(host.session.decorations.len(), 1);
+    assert!(host.session.parsed.is_some());
+}
+
+#[test]
+fn standalone_host_two_step_input_rule_undo_redo() {
+    let mut host = Harness::new("[]");
+    host.selection = Selection::point(2);
+    let plan = plan_space_input_rule(
+        &host.rope,
+        host.selection,
+        host.live_leaf().as_ref(),
+        LineEnding::Lf,
+    )
+    .expect("task list input rule fires");
+    host.apply(plan.raw);
+    host.apply(plan.transform);
+    assert_eq!(host.rope.to_string(), "- [ ] ");
+
+    let first_undo = host.history.undo(&mut host.rope).expect("undo transform");
+    assert_eq!(host.rope.to_string(), "[] ");
+    assert_eq!(first_undo.selection, Selection::point(3));
+
+    let second_undo = host.history.undo(&mut host.rope).expect("undo raw space");
+    assert_eq!(host.rope.to_string(), "[]");
+    assert_eq!(second_undo.selection, Selection::point(2));
+
+    host.history.redo(&mut host.rope);
+    assert_eq!(host.rope.to_string(), "[] ");
+    host.history.redo(&mut host.rope);
+    assert_eq!(host.rope.to_string(), "- [ ] ");
+}

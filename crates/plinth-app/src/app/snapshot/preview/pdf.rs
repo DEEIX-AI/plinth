@@ -102,17 +102,24 @@ fn table_edits_do_not_scroll_the_page() {
 }
 
 #[test]
-fn wide_diagrams_shrink_to_fit_the_page() {
+fn wide_diagrams_fit_or_scroll_within_the_preview() {
     let (mut app, dir) = live_doc(
         "md-mermaid-wide",
         &format!("前文\n\n{WIDE_DIAGRAM}\n后文\n"),
     );
-    // 只显示预览和分栏（较窄）时都完整显示整张图：缩小字号重排，左侧的空白不计入宽度。
+    // Shrink to the reading limit, then scroll any remaining overflow.
     for mode in [PreviewMode::Preview, PreviewMode::Split] {
         app.set_preview_mode(mode);
         settle(&mut app);
         let over = crate::view::preview::markdown::tests::overflow(&app);
-        assert!(over <= 0.5, "{mode:?} 超出 {over}");
+        if over > 0.5 {
+            let layout = app.preview.markdown.session.layout.as_ref().unwrap();
+            assert!(
+                layout
+                    .iter_blocks()
+                    .any(|(_, _, block)| !block.scrollers().is_empty())
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

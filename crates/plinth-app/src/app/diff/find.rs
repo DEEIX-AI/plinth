@@ -31,7 +31,10 @@ impl App {
     ///
     /// 查找光标或选区所在的一侧；尚未在任一侧放置光标时查找右侧，右侧不存在
     /// （文件已删除）时查找左侧。所查的一侧变化时，等待中的跳转作废。
-    pub(in crate::app) fn update_diff_find(&mut self) -> Option<(DocumentId, Selection)> {
+    pub(in crate::app) fn update_diff_find(
+        &mut self,
+        pass: plinth_editor::SearchPass,
+    ) -> Option<(DocumentId, Selection)> {
         let doc = self.editor.active()?;
         let view = doc.diff.as_deref().filter(|view| view.new.path.is_none())?;
         let read = view.read_selection.filter(|s| !view.side(s.side).missing);
@@ -43,7 +46,7 @@ impl App {
         }
         self.bars
             .search
-            .update_snapshot(doc, side, &view.side(side).text);
+            .update_snapshot_for(doc, side, &view.side(side).text, pass);
         Some((doc.id, selection))
     }
 
