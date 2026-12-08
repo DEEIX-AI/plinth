@@ -6,7 +6,7 @@ arch=('x86_64')
 url='https://github.com/DEEIX-AI/plinth'
 license=('Apache-2.0')
 depends=('glibc>=2.39' 'libgcc' 'fontconfig' 'ttf-dejavu' 'libxkbcommon'
-         'libxkbcommon-x11' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'wayland')
+         'libxkbcommon-x11' 'libx11' 'libxcb' 'libxcursor' 'libxi' 'libxrandr' 'wayland' 'alsa-lib')
 options=('!strip' '!debug')
 
 package() {

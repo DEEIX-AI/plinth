@@ -21,6 +21,7 @@ Requires:       libXrandr.so.2()(64bit)
 Requires:       libxkbcommon.so.0()(64bit)
 Requires:       libxkbcommon-x11.so.0()(64bit)
 Requires:       libwayland-client.so.0()(64bit)
+Requires:       libasound.so.2()(64bit)
 Recommends:     (dejavu-sans-fonts or dejavu-fonts)
 
 # Ship the release binaries as built: no stripping and no debug package.
