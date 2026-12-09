@@ -713,6 +713,8 @@ pub(crate) struct Tracked<'a> {
     pub attribution: &'a mut plinth_core::attribution::AttributionMap,
     /// 需要随修改移动的、其他窗格里的视图状态。
     pub parked: &'a mut super::Parked,
+    /// 按应用顺序收集本次每步 `replace` 对应的 `(start_byte, old_byte_len, new_byte_len)`。
+    pub byte_steps: &'a mut Vec<(usize, usize, usize)>,
 }
 
 impl EditBuffer for Tracked<'_> {
@@ -754,6 +756,16 @@ impl EditBuffer for Tracked<'_> {
                 .edit(start, removed, inserted.chars().count(), (first, delta));
             (first, last)
         });
+        if let Some(rope) = self.text.rope() {
+            let len_chars = rope.len_chars();
+            let b0 = rope.char_to_byte(start.min(len_chars));
+            let b1 = rope.char_to_byte((start + removed).min(len_chars));
+            let old_len = b1.saturating_sub(b0);
+            let new_len = inserted.len();
+            if old_len > 0 || new_len > 0 {
+                self.byte_steps.push((b0, old_len, new_len));
+            }
+        }
         self.text.replace(start, removed, inserted);
         let after = self.text.line_count();
         if !self.folds.is_empty() {
@@ -788,10 +800,13 @@ impl EditBuffer for Tracked<'_> {
             && !parked
             && self.attribution.is_empty()
         {
-            // 整批修改不逐处调整列索引，全部丢弃。
+            // 整批修改不逐处调整列索引，全部丢弃；大文件交由片段表一次处理，
+            // `Rope` 则逐处应用以精确记录每步字节替换范围。
             self.whole.forget();
-            self.text.replace_each(changes);
-            return;
+            if self.text.rope().is_none() {
+                self.text.replace_each(changes);
+                return;
+            }
         }
         for &(start, removed, inserted) in changes {
             self.replace(start, removed, inserted);
@@ -846,6 +861,40 @@ impl Document {
                 .set_wrap(&self.text, Some(wrap), limits, self.revision);
         }
         true
+    }
+
+    /// 记录当前 `revision` 对应的一批顺序字节替换步骤。
+    pub(crate) fn record_byte_steps(&mut self, steps: Vec<(usize, usize, usize)>) {
+        self.byte_change_steps.push_back((self.revision, steps));
+        if self.byte_change_steps.len() > crate::document::EDIT_LOG {
+            self.byte_change_steps.pop_front();
+        }
+    }
+
+    /// 返回从版本 `revision` 到当前版本之间按实际应用顺序记录的全部字节替换步骤
+    /// `(start_byte, old_byte_len, new_byte_len)`；若期间发生重载或日志不足则返回 `None`。
+    pub fn byte_changes_since(&self, revision: u64) -> Option<Vec<(usize, usize, usize)>> {
+        let wanted = self.revision.checked_sub(revision)?;
+        if wanted == 0 {
+            return None;
+        }
+        let mut entries: Vec<&[(usize, usize, usize)]> = self
+            .byte_change_steps
+            .iter()
+            .rev()
+            .take_while(|(at, _)| *at > revision)
+            .map(|(_, steps)| steps.as_slice())
+            .collect();
+        if entries.len() as u64 != wanted {
+            return None;
+        }
+        entries.reverse();
+        let total: usize = entries.iter().map(|s| s.len()).sum();
+        let mut out = Vec::with_capacity(total);
+        for steps in entries {
+            out.extend_from_slice(steps);
+        }
+        Some(out)
     }
 }
 

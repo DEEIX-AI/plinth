@@ -21,6 +21,7 @@ use crate::layout::{
 mod animation;
 mod editor;
 mod export;
+#[cfg(feature = "experimental-modules")]
 mod import;
 mod input;
 #[cfg(target_os = "macos")]
@@ -32,7 +33,7 @@ mod shots;
 mod status;
 mod sync;
 mod table;
-#[cfg(unix)]
+#[cfg(all(unix, feature = "experimental-modules"))]
 mod terminal;
 mod tiny;
 mod windows;

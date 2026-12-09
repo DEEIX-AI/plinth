@@ -60,6 +60,8 @@ pub struct Hits {
     pub(crate) markdown_controls:
         std::collections::HashMap<usize, plinth_richtext::overlay::ControlHandle>,
     pub(crate) markdown_links: Vec<(plinth_render::Rect, String)>,
+    /// Indices in [`Self::markdown_links`] generated from `[TOC]` that jump directly on plain click.
+    pub(crate) markdown_direct_links: Vec<usize>,
     /// 上一帧在可编辑的预览中绘制的、原文可以改写的图片。
     pub(crate) markdown_images: Vec<crate::app::preview::markdown::resize::ImageAt>,
     /// 上一帧绘制的本地图片及其文件。
@@ -175,6 +177,7 @@ impl Hits {
             notice_card,
             notice_button,
             markdown_links,
+            markdown_direct_links,
             markdown_controls,
             markdown_images,
             markdown_pictures,
@@ -226,6 +229,7 @@ impl Hits {
         *notice_card = None;
         *notice_button = None;
         markdown_links.clear();
+        markdown_direct_links.clear();
         markdown_controls.clear();
         markdown_images.clear();
         markdown_pictures.clear();

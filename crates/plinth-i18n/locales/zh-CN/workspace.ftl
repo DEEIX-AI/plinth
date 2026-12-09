@@ -42,7 +42,11 @@ workspace-tree-open-folder-hint-key = { $key } 打开目录
 workspace-tree-open-folder-hint = 打开目录
 workspace-tree-empty = 目录为空
 workspace-tree-empty-hint = 双击此处新建文件
+workspace-tree-rename-file-title = 重命名文件
+workspace-tree-rename-folder-title = 重命名文件夹
+workspace-tree-rename-label = 名称
 workspace-tree-rename-placeholder = 新名称
+workspace-tree-rename-button = 重命名
 workspace-tree-create-placeholder = 名称，可用 / 创建子目录
 workspace-tree-copy-failed = 无法复制「{ $name }」：{ $error }
 workspace-tree-copying-file = 正在复制「{ $name }」… { $done } / { $total }
@@ -297,7 +301,6 @@ workspace-status-words = { $count } 字
 workspace-status-words-selected = { $selected } / { $count } 字
 workspace-status-lines = { $count } 行
 workspace-status-read-time = 约 { $minutes } 分钟阅读
-workspace-status-stats-copied = 已复制文档统计
 workspace-status-library-notes = { $count } 篇笔记
 workspace-status-library-folders = { $count } 个文件夹
 workspace-status-no-document = 未打开文档
@@ -305,8 +308,6 @@ workspace-status-selections = { $count } 个选区
 workspace-status-selections-chars = { $count } 个选区（{ $chars } 个字符）
 workspace-status-readonly = 只读
 workspace-status-large-file = 大文件
-workspace-status-formatting = 正在格式化…
-workspace-status-fixing = 正在修复…
 workspace-status-saving = 保存中…
 workspace-status-unsaved = 未保存
 workspace-status-editing = 编辑中
@@ -390,9 +391,6 @@ workspace-reopen-tab-none = 无可重新打开的标签页
 
 ## 提示和窗口
 
-workspace-notice-show-output = 查看输出
-workspace-notice-install = 安装方法
-workspace-format-output-title = 格式化输出
 workspace-font-missing-key = 无法使用配置中的字体 { $fonts }，已改用默认字体（按 { $key } 打开设置）
 workspace-font-missing = 无法使用配置中的字体 { $fonts }，已改用默认字体
 workspace-font-missing-item = { $key }「{ $name }」
@@ -424,7 +422,6 @@ workspace-notebook-time-minutes = { $count } 分钟前
 workspace-notebook-time-hours = { $count } 小时前
 workspace-notebook-time-yesterday = 昨天
 workspace-notebook-time-days = { $count } 天前
-workspace-file-preview-date = { $year }年{ $month }月{ $day }日 { $hour }:{ $minute }
 
 properties-copy-yaml = 复制为 YAML 代码块
 properties-paste-yaml = 粘贴 YAML 代码块
@@ -450,10 +447,4 @@ workspace-prompt-copied = 已复制 { $count } 个文本文件
 workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达到复制上限
 
 workspace-tree-modified-order = 按修改时间从新到旧
-
-workspace-notice-source-workspace = 工作区
-workspace-notice-source-editor = 编辑器
-workspace-notice-source-preview = 预览
-workspace-notice-source-terminal = 终端
-workspace-notice-source-settings = 设置
-workspace-notice-history-empty = 暂无通知
+workspace-new-tab = 新标签页

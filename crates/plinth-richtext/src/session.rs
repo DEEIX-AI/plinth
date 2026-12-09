@@ -23,12 +23,23 @@ struct DocCursor<D> {
 /// 导航与点击瞬态记忆：竖直目标横坐标、折行行尾归属与单击锚点抑制。
 #[derive(Debug, Default, Clone, Copy)]
 struct NavMemory {
-    /// ↑↓ 移动的目标横坐标（相对内容左边）与对应字符位置。
-    goal: Option<(f32, CharOffset)>,
+    /// ↑↓ 移动的目标横坐标（相对内容左边）、对应字符位置与文档版本号。
+    goal: Option<(f32, CharOffset, u64)>,
     /// 折行处光标位于上一显示行末尾的归属标记 `(char_pos, revision)`。
     upstream_line_end: Option<(CharOffset, u64)>,
     /// 最近一次单击落点（原文字节偏移），用于抑制单击当帧的滚动锚定。
     pending_click_anchor: Option<ByteOffset>,
+}
+
+/// 最近一次有效单击快照（带文档与版本号约束），防止双击期间因标记展开引起落点漂移。
+#[derive(Debug, Clone, Copy)]
+struct LastClick<D> {
+    document: D,
+    revision: u64,
+    at: web_time::Instant,
+    x: f32,
+    y: f32,
+    source: ByteOffset,
 }
 
 impl NavMemory {
@@ -68,6 +79,8 @@ enum EditTransient<D> {
 pub struct LiveState<D> {
     /// 已进入编辑态的文档（光标所在块显示原文）。
     editing: Option<D>,
+    /// 曾经进入实时编辑态的文档集合（切走再切回同一标签页时恢复编辑态与选区呈现）。
+    editing_docs: Vec<D>,
     /// 上一帧跟踪的文档、光标原文位置与版本号。
     followed: Option<DocCursor<D>>,
     /// 最近一次用于单光标排版的位置，拖选和键盘扩选时继续使用。
@@ -76,6 +89,8 @@ pub struct LiveState<D> {
     gesture_selection: Option<(D, u64, Selection, CharRange)>,
     /// 导航与点击瞬态记忆。
     nav: NavMemory,
+    /// 最近一次单击的防漂移记录。
+    last_click: Option<LastClick<D>>,
     /// 互斥的编辑瞬态（空段收回 / 表格工具版本标记）。
     transient: EditTransient<D>,
 }
@@ -84,11 +99,13 @@ impl<D> Default for LiveState<D> {
     fn default() -> Self {
         Self {
             editing: None,
+            editing_docs: Vec::new(),
             followed: None,
             layout_caret: None,
             gesture_reveal_lock: None,
             gesture_selection: None,
             nav: NavMemory::default(),
+            last_click: None,
             transient: EditTransient::None,
         }
     }
@@ -101,18 +118,54 @@ impl<D: Copy + Eq> LiveState<D> {
         self.gesture_reveal_lock = None;
         self.gesture_selection = None;
         self.nav.clear();
+        self.last_click = None;
         self.transient = EditTransient::None;
     }
 
     /// 离开预览模式时清除全部编辑态、跟随记录与瞬态记忆。
     pub fn leave_mode(&mut self) {
         self.editing = None;
+        self.editing_docs.clear();
         self.followed = None;
         self.layout_caret = None;
         self.gesture_reveal_lock = None;
         self.gesture_selection = None;
         self.nav.clear();
+        self.last_click = None;
         self.transient = EditTransient::None;
+    }
+
+    /// 单个文档离开实时预览模式时仅清除该文档的编辑态记忆及当前视图瞬态。
+    pub fn leave_doc_mode(&mut self, doc: D) {
+        self.editing_docs.retain(|d| *d != doc);
+        self.editing = None;
+        self.followed = None;
+        self.layout_caret = None;
+        self.gesture_reveal_lock = None;
+        self.gesture_selection = None;
+        self.nav.clear();
+        self.last_click = None;
+        self.transient = EditTransient::None;
+    }
+
+    fn remember_editing_doc(&mut self, doc: Option<D>) {
+        if let Some(doc) = doc {
+            if let Some(pos) = self.editing_docs.iter().position(|d| *d == doc) {
+                self.editing_docs.remove(pos);
+            }
+            self.editing_docs.push(doc);
+            if self.editing_docs.len() > 64 {
+                self.editing_docs.remove(0);
+            }
+        }
+    }
+
+    /// 清除已关闭文档的编辑态记忆。
+    pub fn forget_doc(&mut self, doc: D) {
+        self.editing_docs.retain(|d| *d != doc);
+        if self.editing == Some(doc) {
+            self.editing = None;
+        }
     }
 
     /// 清除竖直移动目标列、折行行尾归属与单击锚点抑制。
@@ -128,6 +181,7 @@ impl<D: Copy + Eq> LiveState<D> {
             self.nav.upstream_line_end = None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// 记录水平/拖动移动后的折行行尾归属。
@@ -153,6 +207,7 @@ impl<D: Copy + Eq> LiveState<D> {
             self.transient = EditTransient::None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// 完成竖直方向移动：更新折行归属、目标横坐标、清理空段瞬态并进入编辑态。
@@ -165,7 +220,7 @@ impl<D: Copy + Eq> LiveState<D> {
         goal: f32,
     ) {
         self.nav.upstream_line_end = upstream.then_some((CharOffset(pos), revision));
-        self.nav.goal = Some((goal, CharOffset(pos)));
+        self.nav.goal = Some((goal, CharOffset(pos), revision));
         self.nav.pending_click_anchor = None;
         if matches!(
             self.transient,
@@ -174,6 +229,73 @@ impl<D: Copy + Eq> LiveState<D> {
             self.transient = EditTransient::None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
+    }
+
+    /// 解析单/双/三击的落点原文偏移：同文档同版本下在 500ms 与容差半径内的双击
+    /// 沿用初次单击的源码字节位置，避免语法标记展开后第二次点击位置发生漂移。
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_click_source(
+        &mut self,
+        doc: D,
+        revision: u64,
+        count: u8,
+        x: f32,
+        y: f32,
+        source: usize,
+        slop: f32,
+        max_bytes: usize,
+    ) -> usize {
+        self.resolve_click_source_at(
+            doc,
+            revision,
+            count,
+            x,
+            y,
+            source,
+            slop,
+            max_bytes,
+            web_time::Instant::now(),
+        )
+    }
+
+    /// 供无头单测显式传入时间戳的 [`Self::resolve_click_source`] 变体。
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_click_source_at(
+        &mut self,
+        doc: D,
+        revision: u64,
+        count: u8,
+        x: f32,
+        y: f32,
+        source: usize,
+        slop: f32,
+        max_bytes: usize,
+        now: web_time::Instant,
+    ) -> usize {
+        if count == 1 {
+            self.last_click = Some(LastClick {
+                document: doc,
+                revision,
+                at: now,
+                x,
+                y,
+                source: ByteOffset(source),
+            });
+            return source;
+        }
+        if count == 2
+            && let Some(prev) = self.last_click
+            && prev.document == doc
+            && prev.revision == revision
+            && now.saturating_duration_since(prev.at) <= std::time::Duration::from_millis(500)
+            && (x - prev.x).hypot(y - prev.y) <= slop
+            && prev.source.0 <= max_bytes
+        {
+            return prev.source.0;
+        }
+        self.last_click = None;
+        source
     }
 
     /// 记录单击落点与折行行尾归属，清除互斥编辑瞬态，同时标记文档进入实时编辑态。
@@ -190,6 +312,7 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.pending_click_anchor = Some(ByteOffset(source));
         self.transient = EditTransient::None;
         self.editing = Some(doc);
+        self.remember_editing_doc(Some(doc));
     }
 
     /// 清除单光标排版锚点。
@@ -268,6 +391,15 @@ impl<D: Copy + Eq> LiveState<D> {
         };
     }
 
+    /// 判断 `(id, revision)` 是否正处于刚由表格结构操作提交后的版本上。
+    pub fn is_table_edit(&self, id: D, revision: u64) -> bool {
+        matches!(
+            self.transient,
+            EditTransient::TableEdit { document, revision: rev }
+                if document == id && rev == revision
+        )
+    }
+
     /// 重排前检查是否需要保持该光标在屏幕上的位置不动，同时消费掉单次点击标记。
     pub fn allow_caret_anchor(
         &mut self,
@@ -286,12 +418,7 @@ impl<D: Copy + Eq> LiveState<D> {
         let Some((id, revision)) = doc else {
             return false;
         };
-        let is_table_edit = matches!(
-            self.transient,
-            EditTransient::TableEdit { document, revision: rev }
-                if document == id && rev == revision
-        );
-        !is_table_edit
+        !self.is_table_edit(id, revision)
             && self.followed
                 == Some(DocCursor {
                     document: id,
@@ -305,17 +432,17 @@ impl<D: Copy + Eq> LiveState<D> {
         self.nav.upstream_line_end == Some((CharOffset(head), revision))
     }
 
-    /// 计算本次竖直移动应沿用的目标横坐标。
-    pub fn goal_x_for(&self, head: usize, fallback_x: f32) -> f32 {
+    /// 计算本次竖直移动应沿用的目标横坐标（匹配当前字符位置与文档版本号）。
+    pub fn goal_x_for(&self, head: usize, revision: u64, fallback_x: f32) -> f32 {
         match self.nav.goal {
-            Some((goal, at)) if at.0 == head => goal,
+            Some((goal, at, rev)) if at.0 == head && rev == revision => goal,
             _ => fallback_x,
         }
     }
 
     /// 当前活动文档是否应显示实时编辑光标。
     pub fn caret_shown_for(&self, doc: Option<D>) -> bool {
-        doc.is_some() && self.editing == doc
+        doc.is_some_and(|id| self.editing == Some(id) || self.editing_docs.contains(&id))
     }
 
     /// 显式将文档置入实时编辑态；切换文档时同步清理过期瞬态与导航记忆。
@@ -323,8 +450,10 @@ impl<D: Copy + Eq> LiveState<D> {
         if self.editing != doc {
             self.transient = EditTransient::None;
             self.nav.clear();
+            self.last_click = None;
         }
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// 排版前同步编辑态：若光标或文档版本相对上一帧发生变化，则自动进入实时编辑态。
@@ -334,8 +463,11 @@ impl<D: Copy + Eq> LiveState<D> {
             source: ByteOffset(source),
             revision,
         };
-        if self.followed.is_some_and(|f| f.document == id && f != now) {
+        if self.editing_docs.contains(&id)
+            || self.followed.is_some_and(|f| f.document == id && f != now)
+        {
             self.editing = Some(id);
+            self.remember_editing_doc(Some(id));
         }
         self.editing == Some(id)
     }
@@ -368,6 +500,9 @@ impl<D: Copy + Eq> LiveState<D> {
         if !was_editing {
             if clear_editing {
                 self.editing = None;
+                if let Some((document, _, _)) = current {
+                    self.editing_docs.retain(|d| *d != document);
+                }
             }
             if let Some((document, source, revision)) = current {
                 self.followed = Some(DocCursor {
@@ -436,12 +571,14 @@ impl<D: Copy + Eq> LiveState<D> {
         self.transient = EditTransient::None;
         self.nav.goal = None;
         self.editing = doc;
+        self.remember_editing_doc(doc);
     }
 
     /// Enter a non-mutating virtual trailing blank line at the bottom of `document`.
     pub fn enter_virtual_tail(&mut self, document: D, revision: u64) {
         self.transient = EditTransient::VirtualTail { document, revision };
         self.editing = Some(document);
+        self.remember_editing_doc(Some(document));
         self.nav.clear();
     }
 
@@ -517,12 +654,21 @@ pub fn visible_position(
             parsed.and_then(|md| md.collapsed_separator_at(rope.char_to_byte(pos)))
     {
         if !forward {
-            return match rope.byte_to_line(separator.start).checked_sub(1) {
-                Some(above) => line_end(rope, above).max(body_start),
-                None => body_start,
-            };
+            match rope.byte_to_line(separator.start).checked_sub(1) {
+                Some(above) => {
+                    pos = plinth_core::movement::snap_rope_to_grapheme(
+                        rope,
+                        line_end(rope, above).max(body_start),
+                    );
+                }
+                None => return body_start,
+            }
+        } else {
+            pos = plinth_core::movement::snap_rope_to_grapheme(
+                rope,
+                rope.byte_to_char(separator.end),
+            );
         }
-        pos = plinth_core::movement::snap_rope_to_grapheme(rope, rope.byte_to_char(separator.end));
     }
     // Skip table delimiter lines (`| --- | --- |`) during horizontal navigation.
     if fresh
@@ -532,19 +678,49 @@ pub fn visible_position(
         && leaf.table
         && plinth_markdown::cells::is_delimiter(&crate::mapping::line_text(rope, line))
     {
+        let clamp_to_header_end = || {
+            line.checked_sub(1).and_then(|prev| {
+                let prev_line = crate::mapping::line_text(rope, prev);
+                plinth_markdown::cells::cells(&prev_line)
+                    .last()
+                    .map(|last| {
+                        rope.line_to_char(prev) + prev_line[..last.content.end].chars().count()
+                    })
+            })
+        };
         if forward {
             if line + 1 < rope.len_lines() {
+                let next_byte = rope.line_to_byte(line + 1);
                 let next_line = crate::mapping::line_text(rope, line + 1);
-                if let Some(first) = plinth_markdown::cells::cells(&next_line).first() {
+                if next_byte < leaf.leaf.end
+                    && !next_line.trim().is_empty()
+                    && let Some(first) = plinth_markdown::cells::cells(&next_line).first()
+                {
                     return rope.line_to_char(line + 1)
                         + next_line[..first.content.start].chars().count();
                 }
+                let has_after = !next_line.trim().is_empty()
+                    || line + 2 < rope.len_lines()
+                    || laid.is_some_and(|l| l.blank_point(next_byte).is_some());
+                if has_after {
+                    pos = plinth_core::movement::snap_rope_to_grapheme(
+                        rope,
+                        rope.line_to_char(line + 1),
+                    );
+                    if let Some(separator) = md.collapsed_separator_at(rope.char_to_byte(pos)) {
+                        pos = plinth_core::movement::snap_rope_to_grapheme(
+                            rope,
+                            rope.byte_to_char(separator.end),
+                        );
+                    }
+                } else if let Some(target) = clamp_to_header_end() {
+                    return target.max(body_start);
+                }
+            } else if let Some(target) = clamp_to_header_end() {
+                return target.max(body_start);
             }
-        } else if let Some(prev) = line.checked_sub(1) {
-            let prev_line = crate::mapping::line_text(rope, prev);
-            if let Some(last) = plinth_markdown::cells::cells(&prev_line).last() {
-                return rope.line_to_char(prev) + prev_line[..last.content.end].chars().count();
-            }
+        } else if let Some(target) = clamp_to_header_end() {
+            return target.max(body_start);
         }
     }
     let line = rope.char_to_line(pos);
@@ -642,191 +818,124 @@ pub fn vertical_move_target(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use plinth_markdown as markdown;
-
-    #[test]
-    fn live_state_tracks_editing_empty_paragraph_and_caret_anchor() {
-        let mut state: LiveState<u64> = LiveState::default();
-        assert!(!state.caret_shown_for(Some(1)));
-
-        // 首次同步不自动进入编辑态；光标或版本变化后进入编辑态。
-        assert!(!state.sync_editing(1, 0, 1));
-        assert!(!state.advance_followed(Some((1, 0, 1))));
-        assert!(state.sync_editing(1, 5, 2));
-        assert!(state.caret_shown_for(Some(1)));
-        assert!(state.advance_followed(Some((1, 5, 2))));
-
-        // 记录空段并在精确匹配时可收回。
-        state.remember_empty(1, 2, 10..12, 12);
-        assert_eq!(
-            state.matching_empty_paragraph(1, 2, Selection::point(12), false),
-            Some((10, 12, 12))
-        );
-        assert_eq!(
-            state.matching_empty_paragraph(1, 2, Selection::point(11), false),
-            None
-        );
-        state.finish_empty_paragraph_backspace(Some(1));
-        assert_eq!(
-            state.matching_empty_paragraph(1, 2, Selection::point(12), false),
-            None
-        );
-
-        // 单击落点首次不锚定，随后键入移动时恢复锚定。
-        state.record_click(1, 5, true, 5, 2);
-        assert!(state.is_upstream(5, 2));
-        assert!(!state.allow_caret_anchor(5, false, false, Some((1, 2))));
-        assert!(state.allow_caret_anchor(5, false, false, Some((1, 2))));
+/// 计算水平方向（←/→）跨越隐藏标记与分隔行时的目标字符偏移；落在普通可见文字时返回 `None`。
+#[allow(clippy::too_many_arguments)]
+pub fn horizontal_move_target(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    laid: Option<&Laid>,
+    fresh: bool,
+    selection: Selection,
+    right: bool,
+    extend: bool,
+    body_start: usize,
+) -> Option<usize> {
+    if !selection.is_empty() && !extend {
+        return None;
     }
+    let next = if right {
+        plinth_core::movement::next_grapheme(rope, selection.head)
+    } else {
+        plinth_core::movement::prev_grapheme(rope, selection.head)
+    };
+    let target = visible_position(rope, parsed, laid, fresh, next, right, body_start);
+    (target != next && next != selection.head).then_some(target)
+}
 
-    #[test]
-    fn visible_position_skips_hidden_list_marker_and_collapsed_separator() {
-        let text = "第一段\n\n- 第二项\n";
-        let rope = Rope::from_str(text);
-        let parsed = markdown::parse(text);
-
-        // 落在第二块 `- ` 标记内部向后移动时跳到正文开头「第」。
-        let list_marker = rope.line_to_char(2) + 1;
-        let second_text = rope.line_to_char(2) + 2;
-        assert_eq!(
-            visible_position(&rope, Some(&parsed), None, true, list_marker, true, 0),
-            second_text
-        );
-        // 落在两块之间的折叠分隔空行上向后移动时跳到下一块正文开头。
-        let sep_char = rope.line_to_char(1);
-        assert_eq!(
-            visible_position(&rope, Some(&parsed), None, true, sep_char, true, 0),
-            second_text
-        );
-        // 落在两块之间的折叠分隔空行上向前移动时回到第一段行尾。
-        assert_eq!(
-            visible_position(&rope, Some(&parsed), None, true, sep_char, false, 0),
-            line_end(&rope, 0)
-        );
+/// 在常规移动命令执行后，将落入隐藏块前缀或分隔行中的光标吸附到移动方向上的最近可见位置。
+pub fn settle_caret_target(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    laid: Option<&Laid>,
+    fresh: bool,
+    before: usize,
+    selection: Selection,
+    body_start: usize,
+) -> Option<Selection> {
+    if selection.head == before {
+        return None;
     }
-
-    #[test]
-    fn live_state_reset_doc_and_leave_mode_clear_all_transients() {
-        let mut state: LiveState<u64> = LiveState::default();
-        state.set_layout_caret(1, 3, 25);
-        state.finish_vertical_move(Some(1), true, 12, 3, 160.0);
-        state.remember_empty(1, 3, 10..12, 12);
-        state.advance_followed(Some((1, 12, 3)));
-
-        // reset_doc 清除跨文档一切瞬态（不漏掉 goal / upstream / layout_caret / transient）
-        state.reset_doc();
-        assert_eq!(state.layout_caret_for(1, 3), None);
-        assert!(!state.is_upstream(12, 3));
-        assert_eq!(state.goal_x_for(12, 10.0), 10.0);
-        assert_eq!(
-            state.matching_empty_paragraph(1, 3, Selection::point(12), false),
-            None
-        );
-
-        // leave_mode 额外清除 editing 与 followed
-        state.record_click(2, 8, true, 8, 4);
-        state.advance_followed(Some((2, 8, 4)));
-        state.leave_mode();
-        assert!(!state.caret_shown_for(Some(2)));
-        assert!(!state.is_upstream(8, 4));
-        assert!(!state.sync_editing(2, 9, 5));
+    let head = visible_position(
+        rope,
+        parsed,
+        laid,
+        fresh,
+        selection.head,
+        selection.head > before,
+        body_start,
+    );
+    if head == selection.head {
+        return None;
     }
+    let anchor = if selection.is_empty() {
+        head
+    } else {
+        selection.anchor
+    };
+    Some(Selection::new(anchor, head))
+}
 
-    #[test]
-    fn live_state_transient_mutual_exclusion_and_navigation_cleanup() {
-        let mut state: LiveState<u64> = LiveState::default();
-        state.remember_empty(1, 2, 10..12, 12);
-        assert!(
-            state
-                .matching_empty_paragraph(1, 2, Selection::point(12), false)
-                .is_some()
-        );
+/// 计算将光标跳到当前显示行首/尾（`end`）后的目标字符偏移与折行行尾归属标记。
+#[allow(clippy::too_many_arguments)]
+pub fn line_edge_target(
+    rope: &Rope,
+    laid: &Laid,
+    area_y: f32,
+    area_w: f32,
+    scroll: f32,
+    source: usize,
+    upstream: bool,
+    end: bool,
+) -> Option<(usize, bool)> {
+    let (_, y, h) = laid.caret_point_with_affinity(source, upstream)?;
+    let (col_left, col_right) = laid.column_bounds();
+    let x = if end {
+        col_right + area_w
+    } else {
+        col_left - area_w
+    };
+    let screen_top = area_y - scroll;
+    let sy = screen_top + y + h / 2.0;
+    let found = laid.source_at(area_y, scroll, x, sy)?;
+    let wrapped = end && row_affinity(laid, found, sy - screen_top);
+    let pos = plinth_core::movement::snap_rope_to_grapheme(
+        rope,
+        rope.byte_to_char(found.min(rope.len_bytes())),
+    );
+    Some((pos, wrapped))
+}
 
-        // 表格工具编辑与空段收回互斥
-        state.record_table_edit(1, 2);
-        assert_eq!(
-            state.matching_empty_paragraph(1, 2, Selection::point(12), false),
-            None
-        );
-
-        // 垂直移动或行首尾跳转自动清理过期空段
-        state.remember_empty(1, 3, 14..16, 16);
-        state.finish_vertical_move(Some(1), false, 20, 3, 90.0);
-        assert_eq!(
-            state.matching_empty_paragraph(1, 3, Selection::point(16), false),
-            None
-        );
-
-        state.remember_empty(1, 4, 18..20, 20);
-        state.finish_line_end_move(Some(1), true, 22, 4);
-        assert_eq!(
-            state.matching_empty_paragraph(1, 4, Selection::point(20), false),
-            None
-        );
-
-        // 切换文档置入编辑态自动清理旧文档导航与瞬态
-        state.remember_empty(1, 5, 22..24, 24);
-        state.begin_editing(Some(2));
-        assert_eq!(
-            state.matching_empty_paragraph(1, 5, Selection::point(24), false),
-            None
-        );
-        assert!(!state.is_upstream(22, 4));
-
-        // VirtualTail 仅匹配指定文档版本，任何导航/重置都会静默清理
-        state.enter_virtual_tail(2, 10);
-        assert!(state.is_virtual_tail(2, 10));
-        assert!(!state.is_virtual_tail(2, 11));
-        assert!(state.caret_shown_for(Some(2)));
-        state.clear_virtual_tail();
-        assert!(!state.is_virtual_tail(2, 10));
-
-        state.enter_virtual_tail(2, 10);
-        state.finish_vertical_move(Some(2), false, 5, 10, 0.0);
-        assert!(!state.is_virtual_tail(2, 10));
-    }
-
-    #[test]
-    fn follow_caret_scroll_handles_typewriter_and_edge_margins() {
-        // 打字机模式 + 键盘移动：居中平滑滚动；已在中心 1px 内则不滚
-        assert_eq!(
-            follow_caret_scroll(200.0, 20.0, 0.0, 400.0, true, true),
-            Some(ScrollFollow::Glide(10.0))
-        );
-        assert_eq!(
-            follow_caret_scroll(200.0, 20.0, 10.5, 400.0, true, true),
-            None
-        );
-        // 打字机模式 + 鼠标点击（keyed = false）：不强制居中，只做遮挡检查
-        assert_eq!(
-            follow_caret_scroll(200.0, 20.0, 0.0, 400.0, true, false),
-            None
-        );
-
-        // 常规键盘模式：上下边缘各留一行余量（h.min(view/4)）
-        assert_eq!(
-            follow_caret_scroll(10.0, 20.0, 20.0, 400.0, false, true),
-            Some(ScrollFollow::Jump(-10.0))
-        );
-        assert_eq!(
-            follow_caret_scroll(390.0, 20.0, 0.0, 400.0, false, true),
-            Some(ScrollFollow::Jump(30.0))
-        );
-
-        // 常规点击：余量为 0，完全在视口内返回 None，被下边缘遮挡才跳
-        assert_eq!(
-            follow_caret_scroll(380.0, 20.0, 0.0, 400.0, false, false),
-            None
-        );
-        assert_eq!(
-            follow_caret_scroll(390.0, 20.0, 0.0, 400.0, false, false),
-            Some(ScrollFollow::Jump(10.0))
-        );
+/// 解析竖直导航结果（含首末行边界回退），返回 `(target_char, upstream_line_end)`。
+///
+/// 在首行继续向上（`moved == None && !down`）时通过 [`visible_position`] 越过首行隐藏块前缀。
+pub fn resolve_vertical_position(
+    rope: &Rope,
+    parsed: Option<&Markdown>,
+    laid: Option<&Laid>,
+    fresh: bool,
+    moved: Option<(usize, bool)>,
+    down: bool,
+    body_start: usize,
+) -> (usize, bool) {
+    match moved {
+        Some((source, upstream)) => {
+            let pos = plinth_core::movement::snap_rope_to_grapheme(
+                rope,
+                rope.byte_to_char(source.min(rope.len_bytes())),
+            )
+            .max(body_start);
+            (pos, upstream)
+        }
+        None if down => (rope.len_chars().max(body_start), false),
+        None => (
+            visible_position(rope, parsed, laid, fresh, body_start, true, body_start),
+            false,
+        ),
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 /// 无窗口的富文本文档会话。解析与装饰可在卸载视图期间保留。
 pub struct DocumentSession<D> {
@@ -840,6 +949,12 @@ pub struct DocumentSession<D> {
     pub overlays: crate::overlay::OverlayState<D>,
     /// 最近完成的解析快照。首次异步解析完成前为空。
     pub parsed: Option<std::sync::Arc<Markdown>>,
+    /// [`Self::parsed`] 对应的文档版本号。
+    pub checked_revision: Option<u64>,
+    /// 解析结果提交或失效的单调代数，供排版缓存判旧。
+    pub parse_serial: usize,
+    /// 是否按硬换行模式解析正文中的软换行。
+    pub preserve_line_breaks: bool,
     /// 已挂载的排版视图。
     pub layout: Option<Laid>,
 }
@@ -893,6 +1008,9 @@ impl<D> Default for DocumentSession<D> {
             decorations: crate::DecorationSet::new(),
             overlays: crate::overlay::OverlayState::default(),
             parsed: None,
+            checked_revision: None,
+            parse_serial: 0,
+            preserve_line_breaks: false,
             layout: None,
         }
     }
@@ -906,7 +1024,33 @@ impl<D: Copy + Eq> DocumentSession<D> {
         self.decorations.clear();
         self.overlays.activate(crate::overlay::ActiveOverlay::None);
         self.parsed = None;
+        self.checked_revision = None;
+        self.parse_serial = self.parse_serial.wrapping_add(1);
         self.unmount_view();
+    }
+
+    /// 设置软换行是否按硬换行解析。
+    pub fn set_preserve_line_breaks(&mut self, preserve: bool) {
+        self.preserve_line_breaks = preserve;
+    }
+
+    /// 提交一次完整的解析结果，并同步推进版本号与单调代数。
+    pub fn commit_parsed(&mut self, revision: u64, parsed: Option<Markdown>) {
+        self.parsed = parsed.map(std::sync::Arc::new);
+        self.checked_revision = Some(revision);
+        self.parse_serial = self.parse_serial.wrapping_add(1);
+    }
+
+    /// 在 [`Self::reparse`] 成功原位推进解析结果后记录已校验版本与单调代数。
+    pub fn commit_reparse(&mut self, revision: u64) {
+        self.checked_revision = Some(revision);
+        self.parse_serial = self.parse_serial.wrapping_add(1);
+    }
+
+    /// 使当前解析版本号失效并推进代数（如扩展宏表变化时）。
+    pub fn invalidate_parsed(&mut self) {
+        self.checked_revision = None;
+        self.parse_serial = self.parse_serial.wrapping_add(1);
     }
 
     /// 挂载宿主已排版的视图。
@@ -944,12 +1088,21 @@ impl<D: Copy + Eq> DocumentSession<D> {
                         old.len(),
                         new.len(),
                     ));
+                } else if !self.decorations.is_empty() {
+                    let len = rope.len_bytes();
+                    self.decorations.sanitize_for_text(len, |b| {
+                        rope.char_to_byte(rope.byte_to_char(b.min(len)))
+                    });
                 }
                 if !parsed {
-                    self.parsed = Some(std::sync::Arc::new(plinth_markdown::parse(
-                        &rope.to_string(),
-                    )));
+                    self.parsed = Some(std::sync::Arc::new(
+                        plinth_markdown::parse_with_line_breaks(
+                            &rope.to_string(),
+                            self.preserve_line_breaks,
+                        ),
+                    ));
                 }
+                self.parse_serial = self.parse_serial.wrapping_add(1);
                 None
             }
         }
@@ -984,48 +1137,5 @@ impl<D: Copy + Eq> DocumentSession<D> {
             |range| rope.byte_slice(range).to_string(),
             max_window_bytes,
         )
-    }
-}
-
-#[cfg(test)]
-mod document_session_tests {
-    use super::*;
-    use crate::{ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle};
-
-    #[test]
-    fn detached_session_settles_a_batch_and_migrates_decorations_once() {
-        let old = "intro\n\n中文 🦀\n";
-        let new = "expanded intro\n\n中文 🦀\n";
-        let mut session = DocumentSession::default();
-        session.reset(Some(7));
-        session.dispatch(SessionInput::Settle {
-            rope: &Rope::from_str(old),
-            edit: None,
-        });
-        let mark = DecorationId(1);
-        let start = old.find("中文").unwrap();
-        session.decorations.upsert(Decoration::mark(
-            mark,
-            DecorationLayer::Diagnostic,
-            ByteOffset::range(start..old.len() - 1),
-            MarkStyle::Dimmed(0.5),
-        ));
-        session.dispatch(SessionInput::Settle {
-            rope: &Rope::from_str(new),
-            edit: Some((
-                ByteOffset::range(0..0),
-                ByteOffset::range(0.."expanded ".len()),
-            )),
-        });
-        assert_eq!(
-            session.parsed.as_deref(),
-            Some(&plinth_markdown::parse(new))
-        );
-        assert_eq!(
-            session.decorations.get(mark).unwrap().range,
-            ByteOffset::range(new.find("中文").unwrap()..new.len() - 1)
-        );
-        assert!(session.unmount_view().is_none());
-        assert_eq!(session.doc_id, Some(7));
     }
 }

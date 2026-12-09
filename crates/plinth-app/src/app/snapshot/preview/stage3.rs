@@ -708,3 +708,273 @@ links:
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn table_mouse_selection_keeps_active_overlay_in_sync() {
+    use plinth_richtext::overlay::ActiveOverlay;
+
+    let (mut app, dir) = live_doc(
+        "stage3-table-overlay-sync",
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n\nProse line\n",
+    );
+    settle(&mut app);
+    put_caret(&mut app, "1", true);
+    paint(&mut app);
+
+    let table_range = app
+        .editor
+        .active()
+        .and_then(|d| d.text().rope())
+        .and_then(|_| {
+            app.preview
+                .markdown
+                .session
+                .parsed
+                .as_ref()
+                .and_then(|p| p.leaves.iter().find(|l| l.table).map(|l| l.range.clone()))
+        })
+        .expect("table range");
+    assert!(app.run_table_handle_op(table_range, 0, 0, "select-table"));
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::TableSelection(_)
+    ));
+
+    let screen_point_of = |app: &App, byte_pos: usize| -> (f32, f32) {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let (x, y, h) = laid.caret_point(byte_pos).unwrap();
+        let scroll = app.preview.markdown.scroll();
+        (
+            laid.column_bounds().0 + x + 4.0,
+            app.preview.markdown.area.y + y - scroll + h * 0.5,
+        )
+    };
+
+    // Clicking on prose must clear both `table_selection` and `ActiveOverlay::TableSelection`.
+    let text = doc_text(&app);
+    let prose_pt = screen_point_of(&app, text.find("Prose").unwrap());
+    super::click(&mut app, prose_pt);
+    paint(&mut app);
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert_eq!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::None
+    );
+
+    // Shift+clicking a table cell creates a table selection and activates `ActiveOverlay::TableSelection`.
+    let cell_b_pt = screen_point_of(&app, text.find("2").unwrap());
+    super::click(&mut app, cell_b_pt);
+    paint(&mut app);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::SHIFT;
+    let cell_a_pt = screen_point_of(&app, text.find("A").unwrap());
+    super::click(&mut app, cell_a_pt);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
+    paint(&mut app);
+    assert!(app.preview.markdown.table_selection.is_some());
+    assert!(matches!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::TableSelection(_)
+    ));
+
+    // Clicking outside the preview content area also clears `ActiveOverlay::TableSelection`.
+    let outside_pt = (
+        app.preview.markdown.area.x + 8.0,
+        app.preview.markdown.area.y + 8.0,
+    );
+    super::click(&mut app, outside_pt);
+    paint(&mut app);
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert_eq!(
+        app.preview.markdown.session.overlays.active,
+        ActiveOverlay::None
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn toggling_preserve_line_breaks_keeps_decorations_and_live_editing_state() {
+    use plinth_richtext::{ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle};
+
+    let (mut app, dir) = live_doc("stage3-line-breaks-deco", "first line\nsecond line\n");
+    settle(&mut app);
+    put_caret(&mut app, "first", true);
+    paint(&mut app);
+    assert!(app.live_editing());
+
+    app.preview
+        .markdown
+        .session
+        .decorations
+        .upsert(Decoration::mark(
+            DecorationId(42),
+            DecorationLayer::Annotation,
+            ByteOffset::range(0.."first".len()),
+            MarkStyle::SolidUnderline(plinth_render::Color::hex(0x2288ff)),
+        ));
+    let two_lines = app.preview.markdown.full_text().unwrap();
+    assert!(
+        two_lines.contains("first line\nsecond line"),
+        "{two_lines:?}"
+    );
+
+    app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+    settle(&mut app);
+    assert!(!app.markdown_preserve_line_breaks());
+    assert!(
+        app.live_editing(),
+        "live editing state must survive option toggle"
+    );
+    assert_eq!(
+        app.preview
+            .markdown
+            .session
+            .decorations
+            .get(DecorationId(42))
+            .map(|d| d.range.clone()),
+        Some(ByteOffset::range(0.."first".len()))
+    );
+    let folded = app.preview.markdown.full_text().unwrap();
+    assert!(folded.contains("first line second line"), "{folded:?}");
+
+    app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+    settle(&mut app);
+    assert!(app.markdown_preserve_line_breaks());
+    assert!(
+        app.preview
+            .markdown
+            .session
+            .decorations
+            .get(DecorationId(42))
+            .is_some()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clearing_line_in_list_heading_quote_and_table_preserves_vertical_height() {
+    let source = "# Heading\n\nParagraph text\n\n- list text\n\n> quote text\n\n| A | B |\n| --- | --- |\n| cell | end |\n\nAnchor tail\n";
+    let (mut app, dir) = live_doc("stage3-height-stability", source);
+    settle(&mut app);
+
+    let tail_y = |app: &App| -> f32 {
+        let pos = doc_text(app).find("Anchor tail").unwrap();
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .and_then(|laid| laid.caret_point(pos))
+            .map(|(_, y, _)| y)
+            .expect("tail caret point")
+    };
+    let line_height_at = |app: &App, byte_pos: usize| -> f32 {
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .and_then(|laid| laid.caret_point(byte_pos))
+            .map(|(_, _, h)| h)
+            .expect("caret height")
+    };
+
+    // 1. Clearing paragraph text completely with Backspace preserves height and tail Y.
+    put_caret(&mut app, "Paragraph text", true);
+    paint(&mut app);
+    let tail_before_para = tail_y(&app);
+    let h_before_para = line_height_at(&app, doc_text(&app).find("Paragraph").unwrap());
+    for _ in 0.."Paragraph text".chars().count() {
+        app.run(plinth_editor::Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    let caret_src = app.live_caret_source().unwrap();
+    let h_after_para = line_height_at(&app, caret_src);
+    assert!(
+        (h_after_para - h_before_para).abs() < 0.5,
+        "clearing paragraph line must preserve caret height: before={h_before_para}, after={h_after_para}"
+    );
+    assert!(
+        (tail_y(&app) - tail_before_para).abs() <= 1.0,
+        "clearing paragraph text must not vertically shift Anchor tail: before={tail_before_para}, after={}, text={:?}",
+        tail_y(&app),
+        doc_text(&app)
+    );
+
+    // 2. Clearing list item text (keeping `- `) preserves caret height and tail Y.
+    put_caret(&mut app, "list text", true);
+    paint(&mut app);
+    let tail_before_list = tail_y(&app);
+    let h_before_list = line_height_at(&app, doc_text(&app).find("list text").unwrap());
+    for _ in 0.."list text".chars().count() {
+        app.run(plinth_editor::Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    let h_after_list = line_height_at(&app, app.live_caret_source().unwrap());
+    assert!(
+        (h_after_list - h_before_list).abs() < 0.5,
+        "clearing list item text must preserve caret height: before={h_before_list}, after={h_after_list}"
+    );
+    assert!(
+        (tail_y(&app) - tail_before_list).abs() <= 1.0,
+        "clearing list item text must not shift Anchor tail: before={tail_before_list}, after={}",
+        tail_y(&app)
+    );
+
+    // 3. Clearing blockquote line text (keeping `> `) preserves caret height and tail Y.
+    put_caret(&mut app, "quote text", true);
+    paint(&mut app);
+    let tail_before_quote = tail_y(&app);
+    let h_before_quote = line_height_at(&app, doc_text(&app).find("quote text").unwrap());
+    for _ in 0.."quote text".chars().count() {
+        app.run(plinth_editor::Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    let h_after_quote = line_height_at(&app, app.live_caret_source().unwrap());
+    assert!(
+        (h_after_quote - h_before_quote).abs() < 0.5,
+        "clearing quote line text must preserve caret height: before={h_before_quote}, after={h_after_quote}"
+    );
+    assert!(
+        (tail_y(&app) - tail_before_quote).abs() <= 1.0,
+        "clearing quote line text must not shift Anchor tail: before={tail_before_quote}, after={}",
+        tail_y(&app)
+    );
+
+    // 4. Clearing a table cell text preserves row height and tail Y.
+    put_caret(&mut app, "cell", true);
+    paint(&mut app);
+    let tail_before_cell = tail_y(&app);
+    for _ in 0.."cell".chars().count() {
+        app.run(plinth_editor::Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    assert!(
+        (tail_y(&app) - tail_before_cell).abs() <= 1.0,
+        "clearing table cell text must not collapse row height or shift Anchor tail: before={tail_before_cell}, after={}",
+        tail_y(&app)
+    );
+
+    // 5. Clearing empty ATX heading text preserves heading line height and tail Y.
+    put_caret(&mut app, "Heading", true);
+    paint(&mut app);
+    let tail_before_heading = tail_y(&app);
+    let h_before_heading = line_height_at(&app, doc_text(&app).find("Heading").unwrap());
+    for _ in 0.."Heading".chars().count() {
+        app.run(plinth_editor::Command::Backspace { word: false });
+    }
+    settle(&mut app);
+    let h_after_heading = line_height_at(&app, app.live_caret_source().unwrap());
+    assert!(
+        (h_after_heading - h_before_heading).abs() < 0.5,
+        "clearing heading text must preserve heading caret height: before={h_before_heading}, after={h_after_heading}"
+    );
+    assert!(
+        (tail_y(&app) - tail_before_heading).abs() <= 1.0,
+        "clearing heading text must not collapse heading row or shift Anchor tail: before={tail_before_heading}, after={}",
+        tail_y(&app)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

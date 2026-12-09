@@ -47,6 +47,27 @@ fn json_line(data: &Value) -> Result<String> {
         .map_err(CliError::io)
 }
 
+fn sanitize_terminal_text(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c {
+            '\t' | '\n' | '\r' => Some(' '),
+            c if c.is_control()
+                || matches!(
+                    c,
+                    '\u{061C}'
+                        | '\u{200E}'
+                        | '\u{200F}'
+                        | '\u{202A}'..='\u{202E}'
+                        | '\u{2066}'..='\u{2069}'
+                ) =>
+            {
+                None
+            }
+            c => Some(c),
+        })
+        .collect()
+}
+
 fn report(diagnostics: &Diagnostics) -> String {
     use std::fmt::Write as _;
 
@@ -56,10 +77,10 @@ fn report(diagnostics: &Diagnostics) -> String {
         "Theme check failed.\n".to_owned()
     };
     for error in &diagnostics.errors {
-        let _ = writeln!(output, "error: {error}");
+        let _ = writeln!(output, "error: {}", sanitize_terminal_text(error));
     }
     for warning in &diagnostics.warnings {
-        let _ = writeln!(output, "warning: {warning}");
+        let _ = writeln!(output, "warning: {}", sanitize_terminal_text(warning));
     }
     for ratio in &diagnostics.contrast_ratios {
         let _ = writeln!(
@@ -85,10 +106,12 @@ fn list(json_output: bool) -> Result<String> {
             (_, true, false) => "warning",
             _ => "error",
         };
+        let display_name =
+            sanitize_terminal_text(theme.map_or("", |theme| theme.meta.name.as_str()));
         let _ = writeln!(
             text,
-            "{id}\t{}\t{status}",
-            theme.map_or("", |theme| theme.meta.name.as_str())
+            "{}\t{display_name}\t{status}",
+            sanitize_terminal_text(id),
         );
         rows.push(json!({
             "id": id, "name": theme.map(|theme| &theme.meta.name),

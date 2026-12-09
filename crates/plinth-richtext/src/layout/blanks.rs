@@ -153,13 +153,8 @@ impl BlankGaps {
         true
     }
 
-    /// 块级单步编辑完成后，按各块高度变化同步平移其后的空行槽，并更新最新解析的空行偏移表。
-    pub(super) fn commit_edit(
-        &mut self,
-        block_shifts: &[(usize, f32)],
-        offsets: Arc<[usize]>,
-        in_offsets: Arc<[usize]>,
-    ) {
+    /// 按已变更块的纵向位移同步平移其后的空行槽位。
+    pub(super) fn shift_blocks(&mut self, block_shifts: &[(usize, f32)]) {
         for &(block, dy) in block_shifts {
             if dy.abs() > 0.0 {
                 for gap in &mut self.gaps {
@@ -173,6 +168,16 @@ impl BlankGaps {
                 }
             }
         }
+    }
+
+    /// 块级单步编辑完成后，按各块高度变化同步平移其后的空行槽，并更新最新解析的空行偏移表。
+    pub(super) fn commit_edit(
+        &mut self,
+        block_shifts: &[(usize, f32)],
+        offsets: Arc<[usize]>,
+        in_offsets: Arc<[usize]>,
+    ) {
+        self.shift_blocks(block_shifts);
         self.offsets = offsets;
         self.in_offsets = in_offsets;
     }

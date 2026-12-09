@@ -1263,3 +1263,70 @@ fn tail_click_enters_virtual_tail_on_mouse_down_and_drag_up_selects_text() {
     assert!(!app.editor.active().unwrap().selection.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn clicking_below_footnote_with_trailing_blank_keeps_caret_and_stability() {
+    let source = "Body[^1].\n\n[^1]: Footnote note.\n\n---\n\nLast paragraph.\n\n";
+    let (mut app, dir) = live_doc("md-footnote-tail-click", source);
+    put_caret(&mut app, "Last paragraph.", true);
+    settle(&mut app);
+
+    let (before_rule_top, before_footnote_top, click_pt) = {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let n = laid.block_count();
+        (
+            laid.top(n - 2),
+            laid.top(n - 1),
+            (
+                laid.column_bounds().0 + 10.0,
+                app.preview.markdown.area.y + laid.height() - app.preview.markdown.scroll() + 20.0,
+            ),
+        )
+    };
+
+    super::click(&mut app, click_pt);
+    settle(&mut app);
+
+    assert!(!app.virtual_tail_active());
+    assert_eq!(app.live_caret_source(), Some(source.len()));
+    let cursor = app.ime.cursor.expect("EOF caret should be visible");
+
+    let (after_rule_top, after_footnote_top, origin_y) = {
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let n = laid.block_count();
+        (
+            laid.top(n - 2),
+            laid.top(n - 1),
+            laid.origin_y(app.preview.markdown.area.y, app.preview.markdown.scroll()),
+        )
+    };
+    assert_eq!(after_rule_top, before_rule_top);
+    assert_eq!(after_footnote_top, before_footnote_top);
+    assert!(
+        cursor.y > origin_y + after_footnote_top,
+        "EOF caret must land below footnote, not at top ({} <= {}, origin_y={origin_y})",
+        cursor.y,
+        origin_y + after_footnote_top
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn eof_caret_in_footnote_doc_without_trailing_blank_targets_last_content_block() {
+    let source = "Body[^1].\n\n[^1]: Footnote note.\n\nLast paragraph.";
+    let (mut app, dir) = live_doc("md-footnote-eof-no-blank", source);
+    put_caret(&mut app, "Last paragraph.", true);
+    settle(&mut app);
+
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let eof = source.len();
+    assert_eq!(laid.block_at_source(eof), Some(1));
+    let (_, caret_y, _) = laid.caret_point(eof).expect("EOF should have caret point");
+    let pad = laid.origin_y(0.0, 0.0);
+    assert!(
+        caret_y > pad + laid.top(1),
+        "EOF caret should sit in Last paragraph block: caret_y={caret_y}, block_top={}",
+        pad + laid.top(1)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

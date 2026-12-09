@@ -52,6 +52,8 @@ impl App {
         self.window.controls = !self.settings.standalone
             && !cfg!(any(target_os = "macos", target_arch = "wasm32"))
             && self.config.ui_native_title_bar != Some(true);
+        self.window.app_menu =
+            !self.settings.standalone && !cfg!(any(target_os = "macos", target_arch = "wasm32"));
         if let Some(window) = &self.window.handle {
             window.set_decorations(!self.window.controls);
         }

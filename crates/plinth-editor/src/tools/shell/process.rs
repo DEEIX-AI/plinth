@@ -34,10 +34,12 @@ const SPAWN_TRIES: u32 = 5;
 #[derive(Debug)]
 pub(crate) struct Output {
     /// 程序的退出状态。
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub status: ExitStatus,
     /// 标准输出的内容（字节）。
     pub stdout: Vec<u8>,
     /// 标准错误的内容（字节）；调用方没有把它设为 `Stdio::piped()` 时为空。
+    #[cfg_attr(not(all(test, unix)), allow(dead_code))]
     pub stderr: Vec<u8>,
 }
 

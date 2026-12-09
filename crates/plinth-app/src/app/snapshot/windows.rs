@@ -364,6 +364,31 @@ fn native_settings_fill_their_own_window_and_share_config_without_a_workspace() 
 }
 
 #[test]
+fn detach_window_preserves_settings_state_for_wayland_recreation() {
+    let (mut plinth, a, _, dir) = two_windows("settings-detach");
+    let settings = plinth.settings_for_test(a, Some(SettingsPage::Appearance));
+    settings.settings.scroll = 140.0;
+    settings.settings.search.set_text("line");
+    settings.window.focused = false;
+    settings.window.hidden = true;
+
+    settings.detach_window();
+
+    assert!(settings.window.handle.is_none());
+    assert!(!settings.window.focused);
+    assert!(!settings.window.hidden);
+    assert!(settings.settings.open);
+    assert_eq!(
+        settings.settings.selected.page(),
+        Some(SettingsPage::Appearance)
+    );
+    assert_eq!(settings.settings.scroll, 140.0);
+    assert_eq!(settings.settings.search.text(), "line");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn settings_written_back_keep_what_was_edited_in_the_file_meanwhile() {
     let (mut plinth, a, b, dir) = two_windows("windows-config-edits");
     let path = dir.join("config.json");
@@ -730,13 +755,13 @@ fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
     let sidebar = app.layout.sidebar;
     assert_eq!(app.island_corners(sidebar), [RADIUS_ISLAND; 4]);
 
-    // 启用 12 px 外圆角后：贴近窗口外缘的角收敛为同心角 `12 - 6 = 6`，内角保持 `RADIUS_ISLAND`。
+    // 启用 12 px 外圆角后：贴边侧栏的外角直接对齐 12 px 窗口圆角，内角保持 `RADIUS_ISLAND`。
     app.window.corner_radii = [12.0; 4];
     let sidebar_corners = app.island_corners(sidebar);
-    assert_eq!(sidebar_corners[0], 6.0);
+    assert_eq!(sidebar_corners[0], 12.0);
     assert_eq!(sidebar_corners[1], RADIUS_ISLAND);
     assert_eq!(sidebar_corners[2], RADIUS_ISLAND);
-    assert_eq!(sidebar_corners[3], 6.0);
+    assert_eq!(sidebar_corners[3], 12.0);
 
     let editor_card = Rect::new(
         app.layout.top_bar.x,
@@ -747,12 +772,12 @@ fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
     let editor_corners = app.island_corners(editor_card);
     assert_eq!(editor_corners[0], RADIUS_ISLAND);
     assert_eq!(editor_corners[1], 6.0);
-    assert_eq!(editor_corners[2], 6.0);
+    assert_eq!(editor_corners[2], 12.0);
     assert_eq!(editor_corners[3], RADIUS_ISLAND);
 
-    // 界面缩放到 150% 时，外圆角按系统逻辑像素保持不变，内侧同心角按缩放后像素落到下限 4.0。
+    // 界面缩放到 150% 时，外圆角按系统逻辑像素折算为 12 / 1.5 = 8.0。
     app.config.ui_zoom = Some(150);
-    assert_eq!(app.island_corners(sidebar)[0], 4.0);
+    assert_eq!(app.island_corners(sidebar)[0], 8.0);
     app.config.ui_zoom = None;
 
     // 12 px 外圆角下，四角对角拖动区适度放大（(5, 5) 可命中），且不遮挡右上角关闭按钮。
@@ -816,7 +841,7 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
 
     // 默认隐藏状态栏。
     assert!(!main_app.status_bar_shown());
-    assert_eq!(main_app.layout.status.h, ISLAND_MARGIN);
+    assert_eq!(main_app.layout.status.h, 0.0);
 
     let main = plinth.add_detached(main_app);
     plinth.set_active(main);
@@ -845,7 +870,10 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
             .into_iter()
             .map(|(k, _)| k)
             .collect();
-        assert_eq!(keys, [StatusKey::Words]);
+        assert_eq!(
+            keys,
+            [StatusKey::Words, StatusKey::Lines, StatusKey::ReadTime]
+        );
         assert!(
             !app.hits
                 .status
@@ -868,8 +896,109 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
         let app = plinth.app(main);
         assert!(!app.status_bar_shown());
         paint(app);
-        assert_eq!(app.layout.status.h, ISLAND_MARGIN);
+        assert_eq!(app.layout.status.h, 0.0);
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quick_open_and_drop_markdown_locate_recorded_workspace_and_open_outline() {
+    use crate::layout::SidebarView;
+    use plinth_config::Session;
+
+    let base = sample_folder("quick-open-recorded-ws");
+    std::fs::create_dir_all(base.join("Vault")).unwrap();
+    std::fs::create_dir_all(base.join("Other")).unwrap();
+    let vault = plinth_config::files::canonicalize(base.join("Vault")).unwrap();
+    let other_ws = plinth_config::files::canonicalize(base.join("Other")).unwrap();
+    let nested_dir = vault.join("topic");
+    std::fs::create_dir_all(&nested_dir).unwrap();
+    let note = nested_dir.join("entry.md");
+    let second_note = vault.join("second.md");
+    std::fs::write(&note, "# Entry\n\n## Alpha\n").unwrap();
+    std::fs::write(&second_note, "# Second\n\n## Beta\n").unwrap();
+
+    let target = |path: &Path| crate::cli::Target {
+        path: path.to_path_buf(),
+        line: None,
+        col: None,
+    };
+
+    // 1. Blank window receiving external `open_files` for a file inside a recorded workspace
+    //    (even with `sidebar_hidden: true` saved in session) locates `Vault` and opens Outline.
+    let mut plinth = Plinth::new(None, None);
+    let mut blank = blank_app(false);
+    blank.panels.sidebar.legacy_chrome = false;
+    blank.state.register_notebook(&vault);
+    blank.state.set_session(Session {
+        folder: vault.clone(),
+        sidebar_hidden: true,
+        ..Session::default()
+    });
+    let blank_key = plinth.add_detached(blank);
+    plinth.set_active(blank_key);
+    assert_eq!(plinth.window_for_test(&[target(&note)]), Ok(blank_key));
+    plinth.app(blank_key).open_files(&[target(&note)]);
+    plinth.app(blank_key).editor.load_active();
+    plinth.app(blank_key).poll_loads();
+    paint(plinth.app(blank_key));
+    assert_eq!(plinth.app(blank_key).editor.root(), Some(vault.as_path()));
+    assert!(plinth.app(blank_key).sidebar_open());
+    assert_eq!(
+        plinth.app(blank_key).panels.sidebar.view,
+        SidebarView::Outline
+    );
+
+    // 2. When `Vault` is open in `vault_key`, dropping a file from `Vault` into `other_key`
+    //    requests opening it in `vault_key` (`Request::OpenFileIn`).
+    let mut other_app = blank_app(false);
+    other_app.panels.sidebar.legacy_chrome = false;
+    other_app.state.register_notebook(&vault);
+    other_app.open_folder_now(&other_ws);
+    let other_key = plinth.add_detached(other_app);
+    plinth.set_active(other_key);
+    plinth.settle_for_test();
+
+    plinth.app(other_key).drop_plain(&second_note, None);
+    let (requests, _) = plinth.settle_for_test();
+    assert_eq!(
+        requests,
+        vec![crate::plinth::Request::OpenFileIn(
+            blank_key,
+            second_note.clone()
+        )]
+    );
+
+    // 3. Dropping a recorded workspace file onto a single window on `other_ws` switches into `Vault`
+    //    and enters Outline mode.
+    let mut single = Plinth::new(None, None);
+    let mut single_app = blank_app(false);
+    single_app.panels.sidebar.legacy_chrome = false;
+    single_app.state.register_notebook(&vault);
+    single_app.open_folder_now(&other_ws);
+    let single_key = single.add_detached(single_app);
+    single.set_active(single_key);
+    single.settle_for_test();
+
+    single.app(single_key).drop_plain(&note, None);
+    single.app(single_key).editor.load_active();
+    single.app(single_key).poll_loads();
+    paint(single.app(single_key));
+    assert_eq!(single.app(single_key).editor.root(), Some(vault.as_path()));
+    assert_eq!(
+        single
+            .app(single_key)
+            .editor
+            .active()
+            .and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
+    assert!(single.app(single_key).sidebar_open());
+    assert_eq!(
+        single.app(single_key).panels.sidebar.view,
+        SidebarView::Outline
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
 }

@@ -142,6 +142,8 @@ unsafe fn panel_path(panel: &AnyObject) -> Option<PathBuf> {
 pub struct MenuItem<'a> {
     /// 标题。
     pub title: &'a str,
+    /// 同行右侧对齐展示的数值或说明（与标题列按全菜单最大标题宽度对齐）。
+    pub detail: Option<&'a str>,
     /// 标题下面一行小字（使用系统的次要文字颜色），例如项目所在的目录。
     pub subtitle: Option<&'a str>,
     /// 鼠标停在该项上时的提示。
@@ -196,6 +198,19 @@ pub struct MenuPlace {
     pub min_width: f64,
 }
 
+/// 菜单离屏幕可见区域上下边缘预留的安全距离（AppKit 点），避免贴边触发系统折叠滚动。
+const MENU_EDGE_MARGIN: f64 = 16.0;
+
+/// 计算菜单在翻转视图坐标系（`+y` 向下）中的顶边 `y`：
+/// 下方空间不足以完整放下菜单且上方空间更宽裕时，翻转到触发点上方展开（并限制不超出上方可用空间）。
+pub(super) fn flip_popup_y(at_y: f64, menu_height: f64, space_below: f64, space_above: f64) -> f64 {
+    if menu_height > space_below && space_above > space_below {
+        at_y - menu_height.min(space_above)
+    } else {
+        at_y
+    }
+}
+
 /// 在窗口上按 `place` 弹出系统菜单，`items` 中的 `None` 表示分隔线。
 ///
 /// 菜单关闭后才返回，选中的项通过 [`super::on_menu_command`] 注册的回调送出；返回是否选中了菜单项。
@@ -214,9 +229,14 @@ pub fn popup_menu(window: &Window, items: &[Option<MenuItem<'_>>], place: MenuPl
         let positioning = checked.as_deref().filter(|_| place.at_checked);
         let mut at = place.at;
         let () = msg_send![&*menu, setMinimumWidth: place.min_width];
+        let size: CGSize = msg_send![&*menu, size];
         if place.right_aligned {
-            let size: CGSize = msg_send![&*menu, size];
             at.0 -= size.width;
+        }
+        if positioning.is_none()
+            && let Some((space_below, space_above)) = popup_vertical_space(window, at)
+        {
+            at.1 = flip_popup_y(at.1, size.height, space_below, space_above);
         }
         pop_up(window, &menu, positioning, at)
     }
@@ -237,6 +257,13 @@ unsafe fn fill_menu(
     // SAFETY: `instancesRespondToSelector:` 是公开的类方法，只读查询，参数是有效的 selector。
     let subtitles: bool =
         unsafe { msg_send![class!(NSMenuItem), instancesRespondToSelector: sel!(setSubtitle:)] };
+    // SAFETY: 在主线程查询当前菜单使用的系统字体与最大标题宽度，用于给带 `detail` 的选项
+    // 设置对齐制表位。
+    let menu_font = unsafe { menu_font() };
+    let detail_tab_x = menu_font.as_deref().and_then(|font| {
+        // SAFETY: `font` 为有效的 `NSFont`，且由调用方保证在主线程调用。
+        unsafe { detail_tab_location(items, font) }
+    });
     let mut checked = None;
 
     // SAFETY: NSMenuItem、NSMenu 的公开 API，由调用方保证 `menu`、`target` 有效且在主线程调用；
@@ -247,14 +274,25 @@ unsafe fn fill_menu(
                 add_separator(menu);
                 continue;
             };
+            let parent = !item.submenu.is_empty();
+            let detail = item.detail.filter(|_| !parent && item.subtitle.is_none());
             let title = match item.subtitle {
                 Some(subtitle) if !subtitles => format!("{} — {subtitle}", item.title),
+                None => match detail {
+                    Some(detail) => format!("{} ({detail})", item.title),
+                    None => item.title.to_owned(),
+                },
                 _ => item.title.to_owned(),
             };
-            let parent = !item.submenu.is_empty();
             let Some(entry) = menu_item(&title, (!parent).then_some(action), item.key) else {
                 continue;
             };
+            if let (Some(detail), Some(font), Some(tab_x)) =
+                (detail, menu_font.as_deref(), detail_tab_x)
+                && let Some(attr) = aligned_attributed_title(item.title, detail, font, tab_x)
+            {
+                let () = msg_send![&*entry, setAttributedTitle: &*attr];
+            }
             if subtitles && let Some(subtitle) = item.subtitle.and_then(ns_string) {
                 let () = msg_send![&*entry, setSubtitle: &*subtitle];
             }
@@ -502,6 +540,119 @@ pub(super) fn menu_item(
     }
 }
 
+#[link(name = "AppKit", kind = "framework")]
+unsafe extern "C" {
+    static NSFontAttributeName: &'static AnyObject;
+    static NSParagraphStyleAttributeName: &'static AnyObject;
+}
+
+/// 同一菜单中两栏文字之间保留的最小间距（AppKit 点）。
+const DETAIL_TAB_GAP: f64 = 16.0;
+
+/// 返回当前系统菜单默认字号对应的 `NSFont`。
+///
+/// # Safety
+///
+/// 须在主线程调用。
+unsafe fn menu_font() -> Option<Retained<AnyObject>> {
+    // SAFETY: `NSFont menuFontOfSize:` 为 AppKit 公开 API，传入 `0.0` 返回系统默认菜单字体。
+    unsafe {
+        let font: *mut AnyObject = msg_send![class!(NSFont), menuFontOfSize: 0.0_f64];
+        Retained::retain(font)
+    }
+}
+
+/// 用系统菜单字体测量 `text` 的绘制宽度（AppKit 点）。
+///
+/// # Safety
+///
+/// `attrs` 必须是有效的 `NSDictionary`，并在主线程上调用。
+unsafe fn measure_menu_title(text: &str, attrs: &AnyObject) -> f64 {
+    let Some(title) = ns_string(text) else {
+        return 0.0;
+    };
+    // SAFETY: `sizeWithAttributes:` 为 AppKit NSString 分类公开方法，`attrs` 有效。
+    unsafe {
+        let size: CGSize = msg_send![&*title, sizeWithAttributes: attrs];
+        size.width
+    }
+}
+
+/// 扫描带 `detail` 的菜单项，返回使第二栏左对齐的制表位 `x` 位置（AppKit 点）。
+///
+/// # Safety
+///
+/// `font` 必须是有效的 `NSFont`，并在主线程上调用。
+unsafe fn detail_tab_location(items: &[Option<MenuItem<'_>>], font: &AnyObject) -> Option<f64> {
+    let has_detail = items
+        .iter()
+        .flatten()
+        .any(|item| item.detail.is_some() && item.subtitle.is_none() && item.submenu.is_empty());
+    if !has_detail {
+        return None;
+    }
+    // SAFETY: `dictionaryWithObject:forKey:` 与 `measure_menu_title` 在主线程执行且参数有效；
+    // 不设置前景色以保留系统浅/深色与选中高亮白色文字。
+    unsafe {
+        let attrs: *mut AnyObject = msg_send![
+            class!(NSDictionary),
+            dictionaryWithObject: font,
+            forKey: NSFontAttributeName
+        ];
+        let attrs = attrs.as_ref()?;
+        let mut max_w = 0.0_f64;
+        for item in items.iter().flatten() {
+            if item.detail.is_some() && item.subtitle.is_none() && item.submenu.is_empty() {
+                max_w = max_w.max(measure_menu_title(item.title, attrs));
+            }
+        }
+        Some(max_w.ceil() + DETAIL_TAB_GAP)
+    }
+}
+
+/// 生成 `{title}\t{detail}` 的 `NSAttributedString`，将第一处制表位设为 `tab_x`。
+///
+/// # Safety
+///
+/// `font` 必须是有效的 `NSFont`，并在主线程上调用。
+unsafe fn aligned_attributed_title(
+    title: &str,
+    detail: &str,
+    font: &AnyObject,
+    tab_x: f64,
+) -> Option<Retained<AnyObject>> {
+    let combined = format!("{title}\t{detail}");
+    let text = ns_string(&combined)?;
+    // SAFETY: NSTextTab、NSMutableParagraphStyle、NSArray、NSMutableDictionary、NSAttributedString
+    // 均为 Foundation/AppKit 公开 API；不指定前景色以便系统自动处理普通态与高亮态配色。
+    unsafe {
+        let empty_opts: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+        let tab: *mut AnyObject = msg_send![class!(NSTextTab), alloc];
+        let tab: *mut AnyObject = msg_send![
+            tab,
+            initWithTextAlignment: 0_isize,
+            location: tab_x,
+            options: empty_opts
+        ];
+        let tab = Retained::from_raw(tab)?;
+
+        let tabs: *mut AnyObject = msg_send![class!(NSArray), arrayWithObject: &*tab];
+        let style: *mut AnyObject = msg_send![class!(NSMutableParagraphStyle), alloc];
+        let style: *mut AnyObject = msg_send![style, init];
+        let style = Retained::from_raw(style)?;
+        let () = msg_send![&*style, setTabStops: tabs];
+
+        let attrs: *mut AnyObject = msg_send![class!(NSMutableDictionary), dictionary];
+        let attrs = attrs.as_ref()?;
+        let () = msg_send![attrs, setObject: font, forKey: NSFontAttributeName];
+        let () = msg_send![attrs, setObject: &*style, forKey: NSParagraphStyleAttributeName];
+
+        let attr: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
+        let attr: *mut AnyObject = msg_send![attr, initWithString: &*text, attributes: attrs];
+        Retained::from_raw(attr)
+    }
+}
+
 /// 在菜单末尾加一条分隔线。
 ///
 /// # Safety
@@ -515,6 +666,37 @@ pub(super) unsafe fn add_separator(menu: &AnyObject) {
         if let Some(separator) = separator.as_ref() {
             let () = msg_send![menu, addItem: separator];
         }
+    }
+}
+
+/// 计算菜单触发点 `at`（翻转视图逻辑坐标）相对所在屏幕可见区域底部与顶部的可用空间。
+///
+/// # Safety
+///
+/// 必须在主线程调用。`window` 须仍有效；内部使用的 `NSView`/`NSWindow`/`NSScreen` 选择子均为只读查询。
+unsafe fn popup_vertical_space(window: &Window, at: (f64, f64)) -> Option<(f64, f64)> {
+    let view = ns_view(window)?;
+    // SAFETY: `view` 来自仍然存活的窗口；`window`/`screen`/`mainScreen`/`visibleFrame` 与坐标转换
+    // 选择子均由 `AppKit` 在主线程安全执行，且空指针在解引用前已检查。
+    unsafe {
+        let ns_window: *mut AnyObject = msg_send![view, window];
+        let ns_win = ns_window.as_ref()?;
+        let mut screen: *mut AnyObject = msg_send![ns_win, screen];
+        if screen.is_null() {
+            screen = msg_send![class!(NSScreen), mainScreen];
+        }
+        let screen_ref = screen.as_ref()?;
+        let in_win: CGPoint = msg_send![
+            view,
+            convertPoint: CGPoint::new(at.0, at.1),
+            toView: std::ptr::null::<AnyObject>()
+        ];
+        let on_screen: CGPoint = msg_send![ns_win, convertPointToScreen: in_win];
+        let visible: CGRect = msg_send![screen_ref, visibleFrame];
+        let space_below = (on_screen.y - visible.origin.y - MENU_EDGE_MARGIN).max(0.0);
+        let space_above =
+            (visible.origin.y + visible.size.height - on_screen.y - MENU_EDGE_MARGIN).max(0.0);
+        Some((space_below, space_above))
     }
 }
 

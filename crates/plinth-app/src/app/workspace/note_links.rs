@@ -261,7 +261,7 @@ fn update(root: &Path, previous: Option<&Index>, changes: Changes) -> Index {
     for (source, links) in &index.notes {
         for link in links.iter() {
             let target = match link.syntax {
-                LinkSyntax::Markdown => local_target(source, &link.target)
+                LinkSyntax::Markdown => local_target(Some(source), &link.target)
                     .as_deref()
                     .and_then(normalize)
                     .filter(|target| index.notes.contains_key(target)),

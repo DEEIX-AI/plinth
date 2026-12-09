@@ -441,12 +441,30 @@ fn theme_init_and_check_report_json_and_errors() {
             format!("{source}\n[[fonts]]\nfamily = 'Body'\nsrc = '../escape.ttf'\n"),
             "fonts.src",
         ),
+        (
+            source.replace("name = \"Reading\"", "name = \"Evil\\u001b\\nTheme\""),
+            "name:",
+        ),
+        (
+            source.replace(
+                "[typography]",
+                "[typography]\nbody_font = \"Inter</style>\"",
+            ),
+            "typography.body_font",
+        ),
     ] {
         std::fs::write(&manifest, updated).unwrap();
         let output = cli(&check);
         assert_eq!(output.status.code(), Some(1));
         let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(json["errors"].to_string().contains(expected), "{json}");
+        let plain = cli(&["theme", "check", path]);
+        assert_eq!(plain.status.code(), Some(1));
+        assert!(
+            !plain.stdout.contains(&0x1b),
+            "plain CLI output must strip ESC control bytes: {:?}",
+            String::from_utf8_lossy(&plain.stdout)
+        );
     }
     std::fs::remove_dir_all(root).unwrap();
 }

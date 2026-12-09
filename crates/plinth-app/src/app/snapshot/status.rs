@@ -19,15 +19,9 @@ fn all_pages_use_the_window_margin_by_default() {
     let check = |app: &mut App| {
         paint(app);
         assert!(app.hits.status.is_empty());
-        assert_eq!(app.layout.status.h, ISLAND_MARGIN);
-        assert_eq!(
-            app.layout.window.bottom() - app.layout.editor.bottom(),
-            ISLAND_MARGIN
-        );
-        assert_eq!(
-            app.layout.window.bottom() - app.layout.sidebar.bottom(),
-            ISLAND_MARGIN
-        );
+        assert_eq!(app.layout.status.h, 0.0);
+        assert_eq!(app.layout.editor.bottom(), app.layout.window.bottom());
+        assert_eq!(app.layout.sidebar.bottom(), app.layout.window.bottom());
     };
 
     assert!(!app.status_bar_shown());
@@ -55,24 +49,16 @@ fn all_pages_use_the_window_margin_by_default() {
         .into_iter()
         .map(|(k, _)| k)
         .collect();
-    assert_eq!(keys, [StatusKey::Words]);
-    assert!(
-        app.hits
-            .status
-            .iter()
-            .any(|(_, item)| *item == StatusItem::Stats)
+    assert_eq!(
+        keys,
+        [StatusKey::Words, StatusKey::Lines, StatusKey::ReadTime]
     );
-    assert!(
-        !app.hits
-            .status
-            .iter()
-            .any(|(_, item)| *item == StatusItem::ReadOnly)
-    );
+    assert!(app.hits.status.is_empty());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn markdown_writing_status_bar_shows_words_and_hover_stats() {
+fn markdown_writing_status_bar_shows_words_lines_and_read_time_directly() {
     use crate::app::StatusKey;
 
     let dir = sample_folder("status-writing-md");
@@ -90,19 +76,23 @@ fn markdown_writing_status_bar_shows_words_and_hover_stats() {
         plinth_editor::PreviewMode::Preview
     );
 
-    // 默认隐藏状态栏；开启后仅展示字数，无只读锁、文件体积、字符数、IDE 项与终端按钮。
+    // 默认隐藏状态栏；开启后直接展示字数、行数与预计阅读时间，无需悬停，无只读锁或可点击热区。
     assert!(!app.status_bar_shown());
     app.config.status_bar = Some(true);
     app.track_words();
     paint(&mut app);
 
     let entries = app.status.motion.entries();
-    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries.len(), 3, "{entries:?}");
     assert_eq!(entries[0].0, StatusKey::Words);
-    assert_eq!(app.hits.status.len(), 1);
-    assert_eq!(app.hits.status[0].1, StatusItem::Stats);
+    assert_eq!(entries[1].0, StatusKey::Lines);
+    assert_eq!(entries[2].0, StatusKey::ReadTime);
+    assert!(entries[0].1.contains('字'), "{entries:?}");
+    assert!(entries[1].1.contains('行'), "{entries:?}");
+    assert!(entries[2].1.contains("分钟阅读"), "{entries:?}");
+    assert!(app.hits.status.is_empty());
 
-    // 选中片段后展示选中字数。
+    // 选中片段后更新字数，同时继续直接展示行数与阅读时长。
     let start = text.find("中文和").unwrap();
     let from = text[..start].chars().count();
     let to = from + "中文和".chars().count();
@@ -116,28 +106,14 @@ fn markdown_writing_status_bar_shows_words_and_hover_stats() {
         .unwrap()
         .1;
     assert!(words.contains("3 / "), "{words}");
+    assert_eq!(entries[1].0, StatusKey::Lines);
+    assert_eq!(entries[2].0, StatusKey::ReadTime);
 
-    // 悬停字数显示完整摘要（字数、行数、预计阅读时间），不含字符数；点击复制并闪烁提示。
-    let stats_rect = app.hits.status[0].0;
-    let at = (
-        stats_rect.x + stats_rect.w / 2.0,
-        stats_rect.y + stats_rect.h / 2.0,
-    );
-    app.on_mouse_move(at.0, at.1);
-    assert_eq!(app.pointer.hover, Hover::Status(StatusItem::Stats));
-    let (_, tip) = crate::view::tests::tooltip(&app).unwrap();
-    assert!(
-        tip.contains("字")
-            && tip.contains("行")
-            && tip.contains("分钟阅读")
-            && !tip.contains("字符"),
-        "{tip}"
-    );
-
-    app.set_clipboard(String::new(), false);
-    click(&mut app, at);
-    assert_eq!(app.clipboard_text().as_deref(), Some(tip.as_str()));
-    assert_eq!(app.status.message.as_deref(), Some("已复制文档统计"));
+    // 触发右上角即时通知时仍正常展示浮层消息，状态栏底部不再出现未读通知角标。
+    app.notify(crate::app::NoticeKind::Info, "同步完成");
+    paint(&mut app);
+    assert_eq!(app.notice.text.as_deref(), Some("同步完成"));
+    assert!(app.hits.status.is_empty());
 
     // 开始页与笔记本库视图也展示工作区信息而非空白状态栏。
     app.open_path(&dir);

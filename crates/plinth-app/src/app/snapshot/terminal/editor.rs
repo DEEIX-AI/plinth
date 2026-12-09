@@ -527,7 +527,7 @@ fn a_right_terminal_leaves_room_for_the_window_buttons() {
 #[test]
 fn the_terminal_can_sit_right_of_the_editor() {
     use super::add_tab;
-    use crate::theme::ISLAND_GAP;
+    use crate::theme::TERMINAL_GAP;
 
     let dir = sample_folder("terminal-right");
     let mut app = app_with(&dir.join("short.rs"), false);
@@ -539,9 +539,12 @@ fn the_terminal_can_sit_right_of_the_editor() {
     app.config.terminal_right = Some(true);
     app.relayout();
     let l = app.layout;
-    assert_eq!(l.editor.h, bottom.editor.h + bottom.terminal.h + ISLAND_GAP);
+    assert_eq!(
+        l.editor.h,
+        bottom.editor.h + bottom.terminal.h + TERMINAL_GAP
+    );
     assert_eq!(l.terminal.w, crate::app::terminal::DEFAULT_WIDTH);
-    assert_eq!(l.terminal.x, l.editor.right() + ISLAND_GAP);
+    assert_eq!(l.terminal.x, l.editor.right() + TERMINAL_GAP);
     assert_eq!(l.top_bar.right(), l.editor.right());
     assert!(l.tabs.right() < l.terminal.x);
     assert_eq!(
@@ -588,7 +591,7 @@ fn the_terminal_can_sit_right_of_the_editor() {
 
 #[test]
 fn the_status_bar_button_slides_the_panel_out_and_back() {
-    use crate::theme::ISLAND_GAP;
+    use crate::theme::TERMINAL_GAP;
     use std::time::Duration;
 
     let dir = sample_folder("terminal-motion");
@@ -610,9 +613,9 @@ fn the_status_bar_button_slides_the_panel_out_and_back() {
     assert!(!app.terminal.open);
     let l = app.layout;
     assert!(open.editor.h < l.editor.h);
-    assert!(l.editor.h < open.editor.h + open.terminal.h + ISLAND_GAP);
+    assert!(l.editor.h < open.editor.h + open.terminal.h + TERMINAL_GAP);
     assert_eq!(l.terminal.h, open.terminal.h);
-    assert_eq!(l.terminal.y, l.editor.bottom() + ISLAND_GAP);
+    assert_eq!(l.terminal.y, l.editor.bottom() + TERMINAL_GAP);
     assert_eq!(app.terminal_size(), size);
 
     // 到头：编辑区占满，面板不画。
@@ -621,7 +624,7 @@ fn the_status_bar_button_slides_the_panel_out_and_back() {
     app.relayout();
     assert_eq!(
         app.layout.editor.h,
-        open.editor.h + open.terminal.h + ISLAND_GAP
+        open.editor.h + open.terminal.h + TERMINAL_GAP
     );
 
     // 再次点击滑回，停在原来的位置。
@@ -646,9 +649,9 @@ fn the_status_bar_button_slides_the_panel_out_and_back() {
     app.toggle_terminal_position();
     app.toggle_terminal_position();
     let l = app.layout;
-    assert_eq!(l.terminal.x, l.editor.right() + ISLAND_GAP);
+    assert_eq!(l.terminal.x, l.editor.right() + TERMINAL_GAP);
     assert_eq!(l.terminal.w, crate::app::terminal::DEFAULT_WIDTH);
-    assert!(l.editor.w > open.editor.w - l.terminal.w - ISLAND_GAP);
+    assert!(l.editor.w > open.editor.w - l.terminal.w - TERMINAL_GAP);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1330,7 +1333,8 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     let button = app.layout.terminal_button;
     assert!(button.w > 0.0);
     assert!(app.layout.top_bar.contains(button.x + 1.0, button.y + 1.0));
-    assert!(button.right() <= app.tabs.new_tab.x);
+    assert!(button.right() <= app.layout.settings_button.x);
+    assert!(app.tabs.new_tab.right() <= button.x);
 
     let center = (button.x + button.w / 2.0, button.y + button.h / 2.0);
     app.on_mouse_move(center.0, center.1);
@@ -1346,7 +1350,7 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     paint(&mut app);
     assert!(!app.terminal.open);
 
-    // 单文档 Markdown 模式下按从左到右依次为：专注模式 -> 终端 -> 新建(+)。
+    // 写作模式下按从左到右依次为：专注模式 -> 终端 -> 设置。
     let mut md_app = app_with(&note, false);
     md_app.panels.sidebar.legacy_chrome = false;
     md_app.config.terminal_enabled = Some(true);
@@ -1354,16 +1358,22 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     assert!(md_app.markdown_writing());
     assert!(md_app.hits.focus_mode.w > 0.0);
     assert!(md_app.layout.terminal_button.w > 0.0);
+    assert!(md_app.layout.settings_button.w > 0.0);
+    assert!(md_app.hits.focus_mode.right() <= md_app.layout.terminal_button.x);
+    assert!(md_app.layout.terminal_button.right() <= md_app.layout.settings_button.x);
+
+    md_app.relayout();
+    paint(&mut md_app);
     assert!(md_app.tabs.new_tab.w > 0.0);
     assert!(md_app.hits.focus_mode.right() <= md_app.layout.terminal_button.x);
-    assert!(md_app.layout.terminal_button.right() <= md_app.tabs.new_tab.x);
+    assert!(md_app.layout.terminal_button.right() <= md_app.layout.settings_button.x);
 
     md_app.settings_toggle(crate::layout::Setting::TerminalModule);
     paint(&mut md_app);
     assert_eq!(md_app.layout.terminal_button, Rect::default());
-    assert!(md_app.hits.focus_mode.right() <= md_app.tabs.new_tab.x);
+    assert!(md_app.hits.focus_mode.right() <= md_app.layout.settings_button.x);
     assert_eq!(
-        md_app.tabs.new_tab.x - md_app.hits.focus_mode.right(),
+        md_app.layout.settings_button.x - md_app.hits.focus_mode.right(),
         crate::theme::BUTTON_GAP
     );
 

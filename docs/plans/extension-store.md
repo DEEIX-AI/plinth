@@ -144,7 +144,7 @@
      - 通过 `web.rs` 拉取商店 `index.json` 并按 `ETag` 本地缓存（支持环境变量 `PLINTH_EXTENSIONS_STORE=http://localhost:8788` 切换本地测试源，且严格校验下载 URL 同源）；
      - 执行安装 / 更新工作流：下载 → `sha256` 校验 → 安全解压至暂存目录 → 本地 `plinth-theme`/`plinth-ext` 二次校验 → 若属 L1 且首次安装或权限扩大则挂起待弹窗授权 → 原子落盘生效；
      - 每次目录同步后扫描 `revoked` 列表：若命中本机已启用的 `<id>@<version>`，立即自动停用并提示吊销原因。
-  3. **支持本地文件导入**：提供「从本地 `.plinth-theme` / `.plinth-extension` 安装」入口（L0 主题预览即装，L1 扩展展示权限清单确认）。
+  3. **支持本地归档、Git URL 与开发目录挂载**：提供「从本地 `.plinth-theme` / `.plinth-extension` / `.zip` 导入」、「从外部 Git URL 安装」以及「挂载本地开发目录（`Dev` 徽标与热重载）」入口（L0 主题预览即装，L1 扩展展示权限清单确认）；所有非官方商店来源在安装与授权确认前必须通过本地校验并显著提示「未经官方商店审核」风险横幅。
 - **验收标准**：
   - 对接本地 `serve.mjs` 测试服务器跑通集成测试：正常安装、SHA-256 不匹配拒绝安装、Zip Slip 恶意压缩包拦截、升级权限扩大强制暂停再确认、命中 `revoked` 自动停用。
 
@@ -173,7 +173,7 @@
   1. **完善创作 Skill 投稿章节**：在 `skills/plinth-theme-author/SKILL.md` 与 `skills/plinth-extension-author/SKILL.md` 补充社区提交流程指南（校验 → 准备合规截图与许可说明 → 命名空间确认 → 提交 PR 并解读自动评论）。
   2. **记录远期 L2 架构预留契约（不在本阶段实现代码）**：
      - **沙盒运行时预留**：若未来引入进程内脚本扩展，统一选型为 **`wasmtime` + Component Model（WIT）**，所有外部能力（文档读写、网络、配置读取）通过 Host Capability 注入，无缝复用既有 `[permissions]` 白名单；
-     - **视图协议预留**：L2 若需提供侧栏面板或内嵌交互视图，必须通过基于 `plinth-cpui` 的受限声明式组件 JSON/WIT 协议（列表、卡片、指标、表格、触发按钮）由宿主原生绘制，严禁绕回 HTML/WebView 破坏主题一致性和冷启动耗时。
+     - **视图协议预留**：面向 **L1 `daemon` JSON-RPC 扩展与远期 L2 Wasm 扩展**共同预留受限声明式 `plinth-cpui` 组件视图协议（列表、卡片、指标、表格、可交互按钮，如 CSV 表格编辑器或看板视图），由宿主原生绘制，严禁绕回 HTML/WebView 破坏主题一致性和冷启动耗时。
   3. **文档收口（遵循 [`docs/README.md`](../README.md) 规范）**：
      - 沉淀稳定协议至 `docs/specs/store-spec.md`，更新 [`docs/README.md`](../README.md) 索引。
 - **验收标准**：

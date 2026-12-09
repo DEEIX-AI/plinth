@@ -260,12 +260,6 @@ impl ApplicationHandler<UserEvent> for App {
             self.restore_sidebar_for_window();
         }
 
-        // 开启「保存时格式化」时，启动后在后台预先读取用户 shell 的环境，避免第一次 `⌘S` 时等待；
-        // 读取耗时取决于用户 shell 初始化脚本的速度。测量时不读取，避免干扰启动测量。
-        if !settings && self.config.format_on_save == Some(true) && !self.frame.bench.silent() {
-            self.format.formatter.prepare(|| {});
-        }
-
         if self.editor.active.is_none()
             && self.editor.workspace.is_some()
             && self.panels.sidebar.visible
@@ -375,6 +369,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.update_foreground(focused);
                 // 离开窗口时停止录制按键，菜单项的快捷键随之恢复，不影响别的窗口和应用。
                 if !focused {
+                    self.taps.clear();
                     self.cancel_touch();
                     self.set_recording(false);
                 }
@@ -497,7 +492,6 @@ impl App {
             #[cfg(all(unix, not(target_os = "macos")))]
             UserEvent::PickFailed(kind, error) => self.pick_failed(kind, error.as_deref()),
             UserEvent::Searched => self.poll_global(),
-            UserEvent::Definitions => self.poll_definitions(),
             UserEvent::FilesChanged => self.files_changed(),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ThemeFilesChanged => self.reload_themes(),
@@ -600,8 +594,6 @@ impl App {
                 }
             }
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
-            UserEvent::Formatted => self.poll_formatting(),
-            UserEvent::ToolChoice(answer) => self.answer_tool_choice(answer),
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
             UserEvent::ImageReady => self.poll_images(),
@@ -649,7 +641,6 @@ impl App {
             self.status.until,
             self.notice.until,
             self.settings.copied.map(|(_, until)| until),
-            self.hint_tick(now),
             self.touch_tick(now),
         ]
         .into_iter()
@@ -778,9 +769,7 @@ impl App {
 
         earliest(&mut wake, self.bench_wheel_tick(now));
 
-        earliest(&mut wake, self.format_progress_tick(now));
-
-        earliest(&mut wake, self.definition_tick(now));
+        earliest(&mut wake, self.markdown_image_tick(now));
 
         if let Some(at) = self.frame.next_frame {
             if now >= at {
@@ -801,11 +790,10 @@ impl App {
         wake
     }
 
-    /// 在事件循环结束前收尾：等待后台保存完成，停止格式化，补写同意退出后的修改，记录会话状态。
+    /// 在事件循环结束前收尾：等待后台保存完成，补写同意退出后的修改，记录会话状态。
     pub(crate) fn prepare_exit(&mut self) {
         // 等待后台保存的大文件写完，避免留下写入不完整的临时文件。
         self.wait_for_saves();
-        self.cancel_all_formatting();
         // 先等待后台正在写入的备份落盘并回收失败记录，防止乐观记入 `backup.written` 的文档在退出时丢数据。
         self.collect_backups(true);
         // 同意退出后不再定时写备份，但其他窗口仍在询问期间本窗口的文档可能再被修改，因此按当前

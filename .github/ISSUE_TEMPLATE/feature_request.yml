@@ -10,21 +10,21 @@ body:
       label: Area
       description: The part of Plinth this proposal affects.
       options:
+        - Markdown / Live preview
         - Editor
-        - Vim mode
-        - Syntax highlighting / navigation
-        - Formatting
+        - Properties / Frontmatter
+        - Tables / Math / Diagrams
+        - Workspace / Sidebar
         - Search
-        - File tree
-        - Preview
-        - Git
+        - Sync / Files
+        - Import / Export
+        - Themes / Interface
+        - Settings / Shortcuts
         - Terminal
-        - SSH remote / WSL
-        - Interface / themes
-        - Settings / shortcuts
-        - Command line
+        - CLI / Attribution
+        - Extensions
         - Performance
-        - Install / update
+        - Install / Update
         - Other
     validations:
       required: true

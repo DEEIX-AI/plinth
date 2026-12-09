@@ -67,26 +67,11 @@ editor-symbol-module = Module
 editor-symbol-variable = Variable
 editor-symbol-heading = Heading
 editor-symbol-section = Section
-editor-definition-no-name = No name to look up at the cursor
-editor-usages-not-found = No other usages of “{ $name }” found
-editor-definition-at-caret = The cursor is already at the definition of “{ $name }”
-editor-definition-not-found = No definition of “{ $name }” found
-editor-open-folder-first = Open a folder first
-editor-places-definitions-count = { $count ->
-        [one] { $count } definition
-       *[other] { $count } definitions
-    }
-editor-places-usages-count = { $count ->
-        [one] { $count } usage
-       *[other] { $count } usages
-    }
 editor-places-bookmarks-count = { $count ->
         [one] { $count } bookmark
        *[other] { $count } bookmarks
     }
 editor-places-no-match = No matching locations
-editor-places-usages-suffix = { " " }usages
-editor-places-definitions-suffix = { " " }definitions
 editor-places-bookmarks = Bookmarks
 
 ## Diff view.
@@ -197,8 +182,6 @@ editor-paste-clipboard-unavailable = Couldn’t write to the system clipboard
 editor-paste-copy-name = { $stem } copy{ $ext }
 editor-paste-copy-name-numbered = { $stem } copy { $number }{ $ext }
 
-editor-definition-in-dependencies = “{ $name }” isn’t defined in the project; searching dependencies…
-
 ## Disk conflicts & diff navigation.
 
 editor-read-file-failed = Couldn’t read “{ $name }”: { $error }
@@ -231,3 +214,7 @@ editor-attribution-marked-edits = Marked AI-modified words via diff
 editor-attribution-marked-human = Marked selection as human-authored
 editor-attribution-needs-selection = Select text or paste first to mark attribution
 editor-attribution-paste-hint = Paste looks like it came from { $origin }; mark it via AI Attribution if desired
+editor-new-tab-new-note = New note
+editor-new-tab-open-file = Open file
+editor-new-tab-quick-open = Quick open
+editor-new-tab-library = Browse library

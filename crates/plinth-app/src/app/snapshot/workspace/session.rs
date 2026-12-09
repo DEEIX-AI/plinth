@@ -12,7 +12,7 @@ fn no_history_starts_on_the_start_page() {
     // 没有目录时侧栏收起，编辑区卡片占满整个宽度；开始页上有应用设置、新建文件和打开操作，没有
     // 最近列表。只有 macOS 的选择器能同时选文件和目录，其他平台上打开文件和打开目录是两项。
     assert!(app.layout.sidebar.right() <= 0.0);
-    assert_eq!(app.layout.editor.x, ISLAND_MARGIN);
+    assert_eq!(app.layout.editor.x, 0.0);
     let actions: Vec<StartAction> = app.hits.start.iter().map(|(_, a)| *a).collect();
     let mut expected = vec![
         StartAction::Settings,

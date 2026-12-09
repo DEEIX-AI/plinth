@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
-use super::{sanitize_link_url, split_front_matter};
+use super::{sanitize_css_color, sanitize_css_font_stack, sanitize_link_url, split_front_matter};
 
 /// 内联富文本的样式配色与字体设置。
 #[derive(Debug, Clone)]
@@ -29,14 +29,32 @@ pub struct RichStyle<'a> {
 
 /// 将 Markdown 渲染为 `(纯文本降级串, 带完整内联 style 属性的便携 HTML)`。
 pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, String) {
+    render_rich_html_with_line_breaks(markdown, style, false)
+}
+
+/// Variant of `render_rich_html` that optionally preserves single newlines as visible breaks.
+pub fn render_rich_html_with_line_breaks(
+    markdown: &str,
+    style: &RichStyle<'_>,
+    preserve_line_breaks: bool,
+) -> (String, String) {
+    let fg = sanitize_css_color(style.fg, "#111111");
+    let muted = sanitize_css_color(style.muted, "#666666");
+    let accent = sanitize_css_color(style.accent, "#0066cc");
+    let code_bg = sanitize_css_color(style.code_bg, "#f5f5f5");
+    let quote_bg = sanitize_css_color(style.quote_bg, "#fafafa");
+    let border = sanitize_css_color(style.border, "#dddddd");
+    let body_font = sanitize_css_font_stack(style.body_font, "sans-serif");
+    let code_font = sanitize_css_font_stack(style.code_font, "monospace");
+
     let (_, body) = split_front_matter(markdown);
     let mut plain = String::new();
     let mut html = String::new();
     let _ = write!(
         html,
         "<section style=\"font-family:{};color:{};font-size:15px;line-height:1.7;\">",
-        esc_attr(style.body_font),
-        esc_attr(style.fg),
+        esc_attr(&body_font),
+        esc_attr(&fg),
     );
 
     let mut table_head = false;
@@ -58,7 +76,7 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                     let _ = write!(
                         html,
                         "<{tag_name} style=\"font-size:{size};font-weight:700;margin:1.2em 0 0.5em;line-height:1.35;color:{};\">",
-                        esc_attr(style.fg)
+                        esc_attr(&fg)
                     );
                 }
                 Tag::Paragraph => {
@@ -68,9 +86,9 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                     let _ = write!(
                         html,
                         "<blockquote style=\"margin:1em 0;padding:10px 14px;border-left:3px solid {};background:{};color:{};\">",
-                        esc_attr(style.accent),
-                        esc_attr(style.quote_bg),
-                        esc_attr(style.muted),
+                        esc_attr(&accent),
+                        esc_attr(&quote_bg),
+                        esc_attr(&muted),
                     );
                 }
                 Tag::CodeBlock(kind) => {
@@ -83,8 +101,8 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                     let _ = write!(
                         html,
                         "<pre{lang} style=\"background:{};padding:12px 14px;border-radius:6px;overflow-x:auto;font-family:{};font-size:13px;line-height:1.55;\"><code>",
-                        esc_attr(style.code_bg),
-                        esc_attr(style.code_font),
+                        esc_attr(&code_bg),
+                        esc_attr(&code_font),
                     );
                 }
                 Tag::List(Some(start)) => {
@@ -113,7 +131,7 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                         html,
                         "<a href=\"{}\" style=\"color:{};text-decoration:underline;\">",
                         esc_attr(href),
-                        esc_attr(style.accent)
+                        esc_attr(&accent)
                     );
                 }
                 Tag::Image {
@@ -136,7 +154,7 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                     let _ = write!(
                         html,
                         "<table style=\"border-collapse:collapse;width:100%;margin:1em 0;border:1px solid {};\">",
-                        esc_attr(style.border)
+                        esc_attr(&border)
                     );
                 }
                 Tag::TableHead => {
@@ -159,14 +177,14 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                         let _ = write!(
                             html,
                             "<th style=\"border:1px solid {};padding:8px 10px;background:{};{align_css}\">",
-                            esc_attr(style.border),
-                            esc_attr(style.code_bg),
+                            esc_attr(&border),
+                            esc_attr(&code_bg),
                         );
                     } else {
                         let _ = write!(
                             html,
                             "<td style=\"border:1px solid {};padding:8px 10px;{align_css}\">",
-                            esc_attr(style.border)
+                            esc_attr(&border)
                         );
                     }
                 }
@@ -236,8 +254,8 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                 let _ = write!(
                     html,
                     "<code style=\"font-family:{};background:{};padding:2px 5px;border-radius:4px;font-size:0.9em;\">{}</code>",
-                    esc_attr(style.code_font),
-                    esc_attr(style.code_bg),
+                    esc_attr(&code_font),
+                    esc_attr(&code_bg),
                     esc_text(&code)
                 );
             }
@@ -246,8 +264,13 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                 html.push_str(&esc_text(&math));
             }
             Event::SoftBreak => {
-                plain.push(' ');
-                html.push('\n');
+                if preserve_line_breaks {
+                    plain.push('\n');
+                    html.push_str("<br/>");
+                } else {
+                    plain.push(' ');
+                    html.push('\n');
+                }
             }
             Event::HardBreak => {
                 plain.push('\n');
@@ -258,7 +281,7 @@ pub fn render_rich_html(markdown: &str, style: &RichStyle<'_>) -> (String, Strin
                 let _ = write!(
                     html,
                     "<hr style=\"border:none;border-top:1px solid {};margin:1.5em 0;\"/>",
-                    esc_attr(style.border)
+                    esc_attr(&border)
                 );
             }
             Event::TaskListMarker(done) => {

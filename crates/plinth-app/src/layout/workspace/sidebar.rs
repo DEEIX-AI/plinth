@@ -176,7 +176,7 @@ pub(in crate::layout) fn first_button_x(icon_width: f32) -> f32 {
     if end > 0.0 {
         end + LIGHTS_GAP - (BUTTON - icon_width) / 2.0
     } else {
-        ISLAND_MARGIN + 8.0
+        8.0
     }
 }
 
@@ -208,7 +208,7 @@ pub fn view_tabs(
         .enumerate()
         .map(|(i, v)| (SEGMENT_W + gap(i)) * v.1);
     let track_w = widths.sum::<f32>() + 4.0;
-    let left = (sidebar.right() - 8.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0;
+    let left = (sidebar.right() - 12.0 - track_w).max(toggle.right() + SEGMENT_GAP) + 2.0;
     let y = toggle.y + (toggle.h - SEGMENT_H) / 2.0;
     let mut x = left;
     views

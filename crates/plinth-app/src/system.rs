@@ -558,17 +558,6 @@ pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     (y, mo, d, field(t.wHour), field(t.wMinute), field(t.wSecond))
 }
 
-/// 将 Unix 秒时间戳换算为本地时间：年、月、日、时、分、秒。
-#[cfg(windows)]
-pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
-    let now_utc = web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs()) as i64;
-    let local_as_unix = unix_secs_from_civil(local_time());
-    let offset = ((local_as_unix - now_utc + 30).div_euclid(60)) * 60;
-    civil_from_unix_secs(secs.saturating_add(offset))
-}
-
 /// 返回当前日期时间：年、月、日、时、分、秒（`wasm32` 使用 UTC）。
 #[cfg(target_arch = "wasm32")]
 pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
@@ -580,10 +569,11 @@ pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
 
 /// 将 Unix 秒时间戳换算为日期时间：年、月、日、时、分、秒（`wasm32` 使用 UTC）。
 #[cfg(target_arch = "wasm32")]
-pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     civil_from_unix_secs(secs)
 }
 
+#[cfg(any(unix, target_arch = "wasm32"))]
 fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
@@ -603,18 +593,6 @@ fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
         year += 1;
     }
     (year as i32, month, day, hour, min, sec)
-}
-
-#[cfg(windows)]
-fn unix_secs_from_civil((year, month, day, hour, min, sec): (i32, i32, i32, i32, i32, i32)) -> i64 {
-    let y = i64::from(year) - i64::from(month <= 2);
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let m = i64::from(month);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    days * 86_400 + i64::from(hour) * 3600 + i64::from(min) * 60 + i64::from(sec)
 }
 
 #[cfg(test)]

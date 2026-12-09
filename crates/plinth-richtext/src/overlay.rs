@@ -147,6 +147,32 @@ impl<D: Copy + Eq> OverlayState<D> {
         matches!(self.active, ActiveOverlay::Trigger(trigger)
             if (self.epoch, trigger.id) == token && trigger.doc == doc && trigger.revision == revision)
     }
+
+    /// 当前是否没有浮层或特殊选区占有交互（此时允许悬停选择工具栏等非独占界面显示）。
+    pub fn is_none(&self) -> bool {
+        matches!(self.active, ActiveOverlay::None)
+    }
+
+    /// 返回当前浮层借用的按键掩码；仅在候选浮层占有交互时借用导航与确认键。
+    pub fn borrowed_keys(&self) -> Option<OverlayKeyMask> {
+        matches!(self.active, ActiveOverlay::Trigger(_)).then_some(OverlayKeyMask::SUGGESTIONS)
+    }
+
+    /// 校验候选令牌、文档版本及所有权均有效后，再决定是否由当前浮层接管该按键。
+    pub fn route_trigger_key(
+        &self,
+        token: (OverlayEpoch, TriggerId),
+        doc: D,
+        revision: u64,
+        key: LiveKey,
+        modified: bool,
+        ime_composing: bool,
+    ) -> bool {
+        self.matches_trigger(token, doc, revision)
+            && self
+                .borrowed_keys()
+                .is_some_and(|mask| route_overlay_key(mask, key, modified, ime_composing))
+    }
 }
 
 /// 活跃候选委托的导航键。
@@ -201,16 +227,26 @@ mod tests {
     #[test]
     fn overlay_rejects_old_tokens_after_revision_or_control_change() {
         let mut overlay = OverlayState::default();
+        assert!(overlay.is_none());
+        assert_eq!(overlay.borrowed_keys(), None);
         let first = overlay.trigger(1, 1, CharOffset(5));
+        assert!(!overlay.is_none());
+        assert_eq!(overlay.borrowed_keys(), Some(OverlayKeyMask::SUGGESTIONS));
         let second = overlay.trigger(1, 2, CharOffset(5));
         assert_eq!(first.1, second.1);
         assert!(!overlay.matches_trigger(first, 1, 2));
         assert!(overlay.matches_trigger(second, 1, 2));
+        assert!(overlay.route_trigger_key(second, 1, 2, LiveKey::Enter, false, false));
+        assert!(!overlay.route_trigger_key(first, 1, 2, LiveKey::Enter, false, false));
+        assert!(!overlay.route_trigger_key(second, 1, 2, LiveKey::Enter, false, true));
         overlay.activate(ActiveOverlay::Control(ControlSession {
             doc: 1,
             kind: ControlOverlay::Picker,
         }));
+        assert!(!overlay.is_none());
+        assert_eq!(overlay.borrowed_keys(), None);
         assert!(!overlay.matches_trigger(second, 1, 2));
+        assert!(!overlay.route_trigger_key(second, 1, 2, LiveKey::Enter, false, false));
         assert_ne!(overlay.trigger(1, 2, CharOffset(5)).1, second.1);
     }
 

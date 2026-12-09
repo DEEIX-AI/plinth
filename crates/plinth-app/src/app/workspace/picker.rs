@@ -49,7 +49,7 @@ const PLACES_GAP: f32 = 4.0;
 /// 位置浮窗关闭时的状态，淡出动画据此绘制（此时面板状态已清空）。
 pub struct PlacesGhost {
     /// 列出的位置。
-    pub places: editor::definition::Places,
+    pub places: editor::places::Places,
     /// 筛选后留下的条目序号。
     pub hits: Vec<usize>,
     /// 选中项在 `hits` 中的序号。
@@ -817,7 +817,6 @@ impl App {
             && self.settings.motion.is_none()
             && self.notice.text.is_none()
             && self.notice.leaving.is_none()
-            && self.jumps.name_hint.is_none()
             && self.hits.conflict_card.is_none()
             && !self.dragging()
     }
@@ -881,7 +880,7 @@ pub struct Picker {
     /// 在快速打开中输入 `@` 时列出的当前文件的符号。
     pub(crate) symbols: Option<crate::app::editor::symbols::SymbolList>,
     /// 转到定义找到多个位置时，卡片中列出的位置。
-    pub(crate) places: Option<crate::app::editor::definition::Places>,
+    pub(crate) places: Option<crate::app::editor::places::Places>,
     /// 面板是否列出最近打开的目录（`⌃R`）；为真时 `Picker::hits` 是最近列表中的下标。
     pub(crate) folders: bool,
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见

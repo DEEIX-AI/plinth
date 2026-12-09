@@ -115,6 +115,8 @@ pub(crate) struct GlyphCache {
     /// 新一代达到 [`SEQUENCE_ENTRIES`] 项时换代并释放旧一代；
     /// 旧一代中被查到的项移入新一代，无需重新整形。
     sequences: [FastMap<Box<str>, Option<Rc<Shaped>>>; 2],
+    /// 复杂脚本 / 双向文本 `visual_clusters` 的两代缓存，按样式和文本切片缓存切片结果。
+    pub(super) visual_clusters_cache: VisualClusterCache,
 }
 
 /// 字距调整缓存的最大项数（项）：文档中常见的拉丁字偶通常只有数百对。
@@ -122,6 +124,88 @@ const KERN_CACHE_ENTRIES: usize = 16_384;
 
 /// 整形结果缓存一代的最大项数（项）：文档中不同的 emoji 序列通常只有几十种，远少于该值。
 const SEQUENCE_ENTRIES: usize = 1024;
+
+/// 复杂脚本 / 双向文本视觉簇缓存一代的最大项数（项）。
+pub(crate) const VISUAL_CLUSTER_ENTRIES: usize = 1024;
+
+/// 进入 `visual_clusters` 缓存的文本最大字节长度：过长的文本跳过缓存，避免长段文本常驻堆内存。
+pub(crate) const VISUAL_CLUSTER_MAX_TEXT: usize = 2048;
+
+/// `visual_clusters` 缓存外层键：将字体种类、模拟样式与规范化后的字号（`-0.0` 归并到 `0.0`）打包。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct VisualClusterStyle {
+    kind: FontKind,
+    faux: Faux,
+    size_bits: u32,
+}
+
+impl VisualClusterStyle {
+    pub(super) fn new(kind: FontKind, faux: Faux, size: f32) -> Option<Self> {
+        if !size.is_finite() {
+            return None;
+        }
+        let normalized = if size == 0.0 { 0.0 } else { size };
+        Some(Self {
+            kind,
+            faux,
+            size_bits: normalized.to_bits(),
+        })
+    }
+}
+
+type VisualClusterGen =
+    FastMap<VisualClusterStyle, FastMap<Box<str>, Rc<[super::complex::Cluster]>>>;
+
+/// 两代式 `visual_clusters` 缓存：先按样式索引再按 `Box<str>` 索引，查询仅需 `&str`（零分配）。
+#[derive(Default)]
+pub(super) struct VisualClusterCache {
+    gens: [VisualClusterGen; 2],
+    gen0_len: usize,
+}
+
+impl VisualClusterCache {
+    pub(super) fn get(
+        &mut self,
+        style: VisualClusterStyle,
+        text: &str,
+    ) -> Option<Rc<[super::complex::Cluster]>> {
+        if let Some(found) = self.gens[0].get(&style).and_then(|bucket| bucket.get(text)) {
+            return Some(Rc::clone(found));
+        }
+        let kept = self.gens[1]
+            .get_mut(&style)
+            .and_then(|bucket| bucket.remove(text))?;
+        self.insert(style, text, Rc::clone(&kept));
+        Some(kept)
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        style: VisualClusterStyle,
+        text: &str,
+        clusters: Rc<[super::complex::Cluster]>,
+    ) {
+        if self.gen0_len >= VISUAL_CLUSTER_ENTRIES {
+            self.gens.swap(0, 1);
+            self.gens[0].clear();
+            self.gen0_len = 0;
+        }
+        let existed = self.gens[0]
+            .entry(style)
+            .or_default()
+            .insert(text.into(), clusters)
+            .is_some();
+        if !existed {
+            self.gen0_len += 1;
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.gens[0].clear();
+        self.gens[1].clear();
+        self.gen0_len = 0;
+    }
+}
 
 /// 一个 emoji 序列由 emoji 字体合成的结果，长度以字号为单位（乘以字号得到逻辑像素）。
 #[derive(Debug)]
@@ -176,6 +260,7 @@ impl GlyphCache {
             kerning: FastMap::default(),
             shaper: ShapeContext::new(),
             sequences: Default::default(),
+            visual_clusters_cache: VisualClusterCache::default(),
         }
     }
 
@@ -188,6 +273,8 @@ impl GlyphCache {
         self.cell_ascii = [[None; 128]; 2];
         self.cell_resolved.clear();
         self.kerning.clear();
+        self.sequences = Default::default();
+        self.visual_clusters_cache.clear();
     }
 
     /// 槽位 `slot` 是否为 emoji 字体。

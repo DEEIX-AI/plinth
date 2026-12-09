@@ -74,7 +74,7 @@ pub(super) fn draw_root_row(app: &App, frame: &mut Frame<'_>) {
         (row.h - 2.0).max(0.0),
     );
     if active {
-        frame.rect_clipped(pill, p.selection_inactive, RADIUS_ROW, clip);
+        frame.rect_clipped(pill, p.sidebar_selected(), RADIUS_ROW, clip);
     } else if hovered {
         frame.rect_clipped(pill, p.hover, RADIUS_ROW, clip);
     }
@@ -120,26 +120,21 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
 
         let title = nav.folder_menu;
         if title.w > 0.0 {
-            draw_button(
-                frame,
-                p,
-                title,
-                clip,
-                hot(SidebarTarget::FolderMenu) || folders_open,
-                false,
-            );
+            if hot(SidebarTarget::FolderMenu) || folders_open {
+                frame.rect_clipped(title, p.hover, 0.0, clip);
+            }
             if switching {
-                frame.rect_clipped(title, p.accent.alpha(0.13), RADIUS_ROW, clip);
+                frame.rect_clipped(title, p.accent.alpha(0.13), 0.0, clip);
             }
             let name = plinth_editor::display_name(root);
             let size = app.fonts.ui;
-            let max_w = (title.w - 24.0).max(0.0);
+            let max_w = (title.w - 28.0).max(0.0);
             let name = crate::layout::fit_text(&name, max_w, false, |text| {
                 frame.measure(FontKind::Ui, size, text)
             });
             let text_w = frame.measure(FontKind::Ui, size, &name);
             let group_w = text_w + 12.0;
-            let name_x = (title.x + (title.w - group_w) / 2.0).max(title.x + 6.0);
+            let name_x = (title.x + (title.w - group_w) / 2.0).max(title.x + 12.0);
             let (x, y) = (name_x + text_w + 8.0, center(title).1);
             ui_text(frame, app, name_x, title, &name, p.text, title);
             for (dy, direction) in [(-2.5, icons::Direction::Up), (2.5, icons::Direction::Down)] {
@@ -148,9 +143,19 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         }
 
         let mode = nav.view_mode;
+        if title.w > 0.0 && mode.w > 0.0 {
+            frame.rect_clipped(
+                Rect::new(mode.x - 1.0, mode.y, 1.0, mode.h),
+                p.separator,
+                0.0,
+                clip,
+            );
+        }
         if mode.w > 0.0 {
             let hovered = hot(SidebarTarget::ViewModeToggle);
-            draw_button(frame, p, mode, clip, hovered, false);
+            if hovered {
+                frame.rect_clipped(mode, p.hover, 0.0, clip);
+            }
             let color = if hovered { p.text } else { p.text_muted };
             if flat {
                 icons::file_tree(frame, center(mode), color, mode);
@@ -174,7 +179,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     let tile = Rect::new(cx - 18.0, open.y - 46.0, 36.0, 36.0);
     frame.rect_clipped(tile, p.editor_bg, 8.0, clip);
     let tile_outline = icons::rounded_outline(tile.x, tile.y, tile.w, tile.h, 8.0);
-    frame.stroke(&tile_outline, 1.0, p.border, clip);
+    frame.stroke(&tile_outline, 1.0, p.chrome_border(), clip);
     icons::folder_small(frame, center(tile), p.accent, clip);
 
     let text = t!("workspace-notebook-open-folder");
@@ -193,7 +198,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         if open_hovered {
             p.accent.alpha(0.55)
         } else {
-            p.border
+            p.chrome_border()
         },
         clip,
     );

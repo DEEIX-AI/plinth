@@ -2,10 +2,11 @@
 // publish it unless `--draft` is requested.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, createReadStream, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, createReadStream, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { extractChangelogSection } from "./check-release.mjs";
 import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
 import { channelOf, releaseAssetUrl } from "./config.mjs";
 import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
@@ -128,15 +129,39 @@ function existingDraft(releases, tag) {
   return matches[0];
 }
 
-function releaseNotes(version) {
+const RELEASE_TAG_LINK_RE =
+  /^\[[^\]]+\]\(https:\/\/github\.com\/DEEIX-AI\/plinth\/releases\/tag\/v[^)]+\)$/;
+
+export function formatReleaseChangelog(changelogContent, version) {
+  const section = extractChangelogSection(changelogContent, version);
+  if (section === null) {
+    throw new Error(`CHANGELOG.md is missing heading "## ${version} · YYYY-MM-DD"`);
+  }
+  const filtered = section
+    .split(/\r?\n/)
+    .filter((line) => !RELEASE_TAG_LINK_RE.test(line.trim()))
+    .join("\n")
+    .trim();
+  if (!filtered) {
+    throw new Error(`CHANGELOG.md (${version}) has no release notes content`);
+  }
+  return filtered;
+}
+
+export function releaseNotes(version, { directory = process.cwd(), changelog, zhChangelogUrl } = {}) {
+  const changelogContent = changelog ?? readFileSync(join(directory, "CHANGELOG.md"), "utf8");
+  const notes = formatReleaseChangelog(changelogContent, version);
   const links = (platform) => Object.fromEntries(releaseAssets(platform, version)
     .filter((asset) => !asset.feed)
-    .map(({ directory, name }) => [directory, `[${name}](${releaseAssetUrl(version, name)})`]));
+    .map(({ directory: dir, name }) => [dir, `[${name}](${releaseAssetUrl(version, name)})`]));
   const arm = links("macos-arm64");
   const intel = links("macos-x64");
   const linux = links("linux-x64");
   const windows = links("windows-x64");
-  return `### Download
+  const zhLink = zhChangelogUrl ?? `https://github.com/DEEIX-AI/plinth/blob/v${version}/CHANGELOG.zh-CN.md`;
+  return `${notes}
+
+### ⏬ Download
 
 | Platform | Download |
 | --- | --- |
@@ -148,6 +173,8 @@ ${linux.arch ? `| Arch Linux · x86_64 | ${linux.arch} |\n` : ""}| Windows · x8
 | Windows · x86_64 · Portable | ${windows.portable} |
 
 [SHA256SUMS](${releaseAssetUrl(version, CHECKSUMS_FILE)}) lists the installation assets and their checksums.
+
+[简体中文更新日志](${zhLink})
 `;
 }
 
@@ -185,7 +212,7 @@ async function main() {
     // can require workflow-write permission, which GITHUB_TOKEN cannot grant.
     release = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/releases`, "--input", "-"], JSON.stringify({
       tag_name: tag, name: tag, draft: true,
-      prerelease: isPrerelease(version), body: releaseNotes(version),
+      prerelease: isPrerelease(version), body: releaseNotes(version, { directory: process.cwd() }),
     })));
   }
   gh(["release", "upload", tag, ...files.map((name) => join(directory, name)), "--repo", repository, "--clobber"]);

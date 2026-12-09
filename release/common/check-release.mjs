@@ -9,14 +9,66 @@ import { isPrerelease, root, workspaceVersion } from "./version.mjs";
 const PRERELEASE_PATTERN = /^\d+\.\d+\.\d+-(alpha|beta|rc)\.\d+$/;
 const CHANGELOG_FILES = ["CHANGELOG.md", "CHANGELOG.zh-CN.md"];
 
+export const CHANGELOG_CATEGORIES = {
+  "CHANGELOG.md": ["### ✨ Feature", "### ⚡ Optimization", "### 🐛 Fixed"],
+  "CHANGELOG.zh-CN.md": ["### ✨ 新功能", "### ⚡ 优化与性能", "### 🐛 问题修复"],
+};
+
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function hasChangelogEntry(directory, fileName, version) {
-  const content = readFileSync(join(directory, fileName), "utf8");
-  const headingRe = new RegExp(`^## ${escapeRegExp(version)} · \\d{4}-\\d{2}-\\d{2}$`, "m");
-  return headingRe.test(content);
+export function extractChangelogSection(content, version) {
+  const lines = content.split(/\r?\n/);
+  const headingRe = new RegExp(`^## ${escapeRegExp(version)} · \\d{4}-\\d{2}-\\d{2}$`);
+  const startIndex = lines.findIndex((line) => headingRe.test(line));
+  if (startIndex === -1) return null;
+
+  const bodyLines = [];
+  for (let i = startIndex + 1; i < lines.length; i += 1) {
+    if (/^## /.test(lines[i])) break;
+    bodyLines.push(lines[i]);
+  }
+  return bodyLines.join("\n");
+}
+
+export function validateChangelogSection(fileName, version, section) {
+  const allowed = CHANGELOG_CATEGORIES[fileName];
+  if (!allowed) {
+    throw new Error(`Unsupported changelog file: ${fileName}`);
+  }
+  const allowedSet = new Set(allowed);
+  let activeCategory = null;
+  let categoryCount = 0;
+  let categorizedBullets = 0;
+
+  for (const rawLine of section.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (/^###\s+/.test(line)) {
+      if (!allowedSet.has(line)) {
+        throw new Error(
+          `${fileName} (${version}) has unrecognized category "${line}"; expected one of: ${allowed.join(", ")}`,
+        );
+      }
+      activeCategory = line;
+      categoryCount += 1;
+      continue;
+    }
+    if (activeCategory && line.startsWith("- ")) {
+      categorizedBullets += 1;
+    }
+  }
+
+  if (categoryCount === 0) {
+    throw new Error(
+      `${fileName} (${version}) must include at least one category heading: ${allowed.join(", ")}`,
+    );
+  }
+  if (categorizedBullets === 0) {
+    throw new Error(
+      `${fileName} (${version}) must include at least one "- " bullet under a category heading`,
+    );
+  }
 }
 
 export function checkRelease({ directory = root, version, requireChangelog = true } = {}) {
@@ -36,9 +88,12 @@ export function checkRelease({ directory = root, version, requireChangelog = tru
 
   if (requireChangelog) {
     for (const fileName of CHANGELOG_FILES) {
-      if (!hasChangelogEntry(directory, fileName, resolved)) {
+      const content = readFileSync(join(directory, fileName), "utf8");
+      const section = extractChangelogSection(content, resolved);
+      if (section === null) {
         throw new Error(`${fileName} is missing heading "## ${resolved} · YYYY-MM-DD"`);
       }
+      validateChangelogSection(fileName, resolved, section);
     }
   }
 

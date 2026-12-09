@@ -7,6 +7,7 @@ use plinth_config::{FrontMatterExport, PdfPageSize};
 use plinth_editor::paste::encode_png;
 
 use super::*;
+#[cfg(feature = "experimental-modules")]
 use crate::app::NoticeKind;
 use crate::app::export::ExportFormat;
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
@@ -178,6 +179,7 @@ fn copy_as_rich_text_populates_inline_html_clipboard() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "experimental-modules")]
 #[test]
 fn export_docx_reports_missing_pandoc_gracefully() {
     let dir = temp_dir("pandoc-missing");
@@ -212,6 +214,7 @@ fn desktop_menu_and_export_preset_switching_work() {
             Action::ExportHtml,
             Action::ExportImage,
             Action::ExportMarkdown,
+            #[cfg(feature = "experimental-modules")]
             Action::ExportDocx,
             Action::MarkdownCopyRich,
         ] {
@@ -232,6 +235,7 @@ fn desktop_menu_and_export_preset_switching_work() {
         Action::ExportHtml,
         Action::ExportImage,
         Action::ExportMarkdown,
+        #[cfg(feature = "experimental-modules")]
         Action::ExportDocx,
         Action::MarkdownCopyRich,
     ] {
@@ -247,6 +251,7 @@ fn desktop_menu_and_export_preset_switching_work() {
 
     let layout = app.settings_layout();
     assert!(layout.row(Setting::ExportPreset).is_some());
+    #[cfg(feature = "experimental-modules")]
     assert!(layout.row(Setting::ExportPresetsFile).is_some());
 
     let part = SettingsPart::Action(Setting::ExportPreset);

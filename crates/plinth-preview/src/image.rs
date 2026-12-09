@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 #[cfg(test)]
 use crate::raster::{ADAM7, decode_png, resize_rows, shrink};
-use crate::raster::{FILE_MAX, KEEP_MAX, decode, decode_fitted, sniff};
+use crate::raster::{FILE_MAX, KEEP_MAX, decode, decode_fitted, probe_dimensions, sniff};
 pub use crate::raster::{Pixels, decode_bytes, resize};
 #[cfg(all(test, target_os = "macos"))]
 use crate::raster::{decode_jpeg, decode_jpeg_fitted, imageio};
@@ -87,6 +87,89 @@ fn format_of(path: &Path) -> Option<&'static str> {
         "ico" => "ICO",
         "cur" => "CUR",
         _ => return None,
+    })
+}
+
+/// 仅通过文件头探测位图尺寸时初始读取的字节数上限（64 KiB）。
+const PROBE_HEAD: usize = 64 * 1024;
+
+/// 仅探测图片文件头得到的逻辑尺寸与像素密度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dimensions {
+    /// 原图宽度（像素）。
+    pub width: u32,
+    /// 原图高度（像素）。
+    pub height: u32,
+    /// 每个逻辑像素对应的像素数（见 [`density`]）。
+    pub density: u32,
+}
+
+/// 仅读取图片头探测尺寸与像素密度，不解码整张图的像素。
+///
+/// 先读取前 64 KiB（`PROBE_HEAD`）；若 EXIF/ICC 等元数据较长导致未能读到帧头，再回退读取整文件。
+///
+/// # Errors
+///
+/// 格式不支持、文件无法读取、不是普通文件、超过 `FILE_MAX`（256 MiB）或文件头无效时返回原因。
+pub fn probe(path: &Path) -> Result<Dimensions, String> {
+    let named = format_of(path).ok_or(plinth_i18n::t!("preview-image-format-unsupported"))?;
+    let metadata = plinth_backend::fs::metadata(path).map_err(|e| e.to_string())?;
+    // 管道、设备文件即使有图片扩展名也不能读取：读取没有终点，会使后台线程一直阻塞。
+    if !metadata.is_file() {
+        return Err(plinth_i18n::t!("preview-image-not-regular-file").to_owned());
+    }
+    if metadata.len > FILE_MAX {
+        return Err(plinth_i18n::t!("preview-image-too-large").to_owned());
+    }
+    let mut opened = plinth_backend::fs::open(path, PROBE_HEAD).map_err(|e| e.to_string())?;
+    if !opened.metadata.is_file() {
+        return Err(plinth_i18n::t!("preview-image-not-regular-file").to_owned());
+    }
+    if opened.metadata.len > FILE_MAX {
+        return Err(plinth_i18n::t!("preview-image-too-large").to_owned());
+    }
+    if let Ok(dims) = probe_head_or_slice(Some(path), named, &opened.head) {
+        return Ok(dims);
+    }
+    if (opened.head.len() as u64) < opened.metadata.len {
+        let mut bytes = Vec::with_capacity(opened.metadata.len as usize);
+        opened
+            .reader()
+            .and_then(|mut r| std::io::Read::read_to_end(&mut r, &mut bytes))
+            .map_err(|e| e.to_string())?;
+        return probe_head_or_slice(Some(path), named, &bytes);
+    }
+    probe_head_or_slice(Some(path), named, &opened.head)
+}
+
+/// 仅读取内存中图片数据的文件头探测尺寸与像素密度（不解码像素）。
+///
+/// # Errors
+///
+/// 无法识别格式或文件头无效时返回原因。
+pub fn probe_bytes(bytes: &[u8]) -> Result<Dimensions, String> {
+    let format = sniff(bytes).ok_or(plinth_i18n::t!("preview-image-format-unknown"))?;
+    let (width, height) = probe_dimensions(format, bytes)
+        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
+    Ok(Dimensions {
+        width,
+        height,
+        density: density(None, bytes),
+    })
+}
+
+fn probe_head_or_slice(
+    path: Option<&Path>,
+    named: &str,
+    bytes: &[u8],
+) -> Result<Dimensions, String> {
+    let format = sniff(bytes).unwrap_or(named);
+    let (width, height) = probe_dimensions(format, bytes)
+        .map_err(|e| plinth_i18n::t!("preview-image-decode-failed", error = e.to_string()))?;
+    Ok(Dimensions {
+        width,
+        height,
+        density: density(path, bytes),
     })
 }
 

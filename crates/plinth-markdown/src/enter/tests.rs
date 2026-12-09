@@ -72,6 +72,19 @@ fn quotes_continue_and_end() {
     assert_eq!(press("> > 两层\n> > |"), "> > 两层\n>\n> |");
     assert_eq!(press("> - 一|"), "> - 一\n> - |");
     assert_eq!(press("> - 一\n> - |"), "> - 一\n>\n> |");
+    // Tab or 4-space indented blockquotes nested inside list items preserve container indentation.
+    assert_eq!(
+        press("- 外层\n\t> 前半|后半"),
+        "- 外层\n\t> 前半\n\t>\n\t> |后半"
+    );
+    assert_eq!(
+        press("10. 外层\n    > 前半|后半"),
+        "10. 外层\n    > 前半\n    >\n    > |后半"
+    );
+    assert_eq!(
+        press("- 外层\n\t> 引用\n\t> |"),
+        "- 外层\n\t> 引用\n\t\n\t|"
+    );
 }
 
 /// 在 `before` 末尾按删除键，返回修改后的行；按普通删除处理时返回 `None`。
@@ -93,6 +106,9 @@ fn backspace_removes_one_marker() {
     assert_eq!(delete("> - ").as_deref(), Some(">   "));
     assert_eq!(delete("> ").as_deref(), Some(""));
     assert_eq!(delete("> > ").as_deref(), Some("> "));
+    assert_eq!(delete("\t> ").as_deref(), Some("\t"));
+    assert_eq!(delete("    > ").as_deref(), Some("    "));
+    assert_eq!(delete("\t> > ").as_deref(), Some("\t> "));
     assert_eq!(delete("## ").as_deref(), Some(""));
     assert_eq!(delete("> # ").as_deref(), Some("> "));
     assert_eq!(delete("- ### ").as_deref(), Some("- "));

@@ -599,9 +599,13 @@ fn stale_native_menu_without_popup_clears_on_click_and_restores_hover() {
 
     let (mut app, dir) = live_doc("md-stale-native-menu", "| a | b |\n|---|---|\n| c | d |\n");
     paint(&mut app);
+    let doc = app.editor.active().unwrap();
+    let (doc_id, revision) = (doc.id, doc.revision);
     let hit = app.hits.markdown_tables[0].clone();
     app.overlays.context_menu = Some(ContextMenu {
         target: MenuTarget::TableHandle {
+            doc: doc_id,
+            revision,
             block: hit.block,
             range: hit.range.clone(),
             kind: TableMenuKind::Table,
@@ -738,6 +742,78 @@ fn table_defaults_to_full_width_and_supports_column_resize_and_reset() {
     assert!(app.run_table_handle_op(h.range, 0, 0, "delete"));
     settle(&mut app);
     assert!(app.preview.markdown.table_col_widths.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wide_table_aligns_left_and_scrolls_across_full_viewport_width() {
+    let md = "# Title\n\n| Col1 | Col2 | Col3 | Col4 | Col5 | Col6 | Col7 |\n| --- | --- | --- | --- | --- | --- | --- |\n| alpha_long_word_01 | beta_long_word_02 | gamma_long_word_03 | delta_long_word_04 | epsilon_long_word_05 | zeta_long_word_06 | eta_long_word_07 |\n";
+    let (mut app, dir) = live_doc("md-table-bleed-scroll", md);
+    // Use narrow content column (640 px) inside wide 1280 px viewport so both margins exist.
+    app.config.markdown_content_width = Some(640);
+    app.frame.renderer =
+        Some(Renderer::offscreen(1280.0, 720.0, SCALE, app.palette.frame_bg, None, None).unwrap());
+    paint(&mut app);
+
+    let area = app.preview.markdown.area;
+    let pad = if area.w >= 600.0 {
+        crate::app::preview::markdown::laid::PAD
+    } else {
+        crate::app::preview::markdown::laid::PAD_NARROW
+    };
+    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+    let (col_left, col_right) = laid.column_bounds();
+    assert!(col_left > area.x + pad + 100.0);
+    assert!(col_right < area.right() - pad - 100.0);
+
+    let hit = app.hits.markdown_tables[0].clone();
+    // 1. At scroll_x = 0, table left edge aligns with document column left edge, and bleeds into right margin.
+    assert!((hit.rect.x - col_left).abs() <= 1.0);
+    assert!(
+        hit.visible.right() > col_right + 10.0,
+        "expected table to bleed into right margin: visible={:?}, col_right={col_right}",
+        hit.visible
+    );
+    assert!((hit.visible.x - col_left).abs() <= 1.0);
+
+    // Clicking in the right bled area of the table is inside content, while empty left margin is not.
+    let bled_right_x = col_right + 40.0;
+    let table_y = hit.visible.y + 10.0;
+    assert!(app.preview.markdown.in_content_at(bled_right_x, table_y));
+    assert!(
+        !app.preview
+            .markdown
+            .in_content_at(area.x + pad + 10.0, table_y)
+    );
+
+    // 2. Hovering in the bled right area shows the scrollbar; scrolling right slides table into the left margin up to full viewport padding.
+    app.on_mouse_move(bled_right_x, table_y);
+    paint(&mut app);
+    let bar = app
+        .hits
+        .markdown_table_bar
+        .expect("overflowing table should have scrollbar");
+    assert!(bar.track.w > 640.0);
+    let max_scroll = bar.content - bar.track.w;
+    assert!(max_scroll > 0.0);
+    app.preview
+        .markdown
+        .scroll_table(hit.visible.x + 10.0, table_y, -(max_scroll + 500.0));
+    paint(&mut app);
+
+    let scrolled_hit = app.hits.markdown_tables[0].clone();
+    assert!(
+        scrolled_hit.visible.x < col_left - 10.0,
+        "expected scrolled table to expand into left margin: visible={:?}, col_left={col_left}",
+        scrolled_hit.visible
+    );
+    assert!((scrolled_hit.visible.x - (area.x + pad)).abs() <= 2.0);
+    assert!(
+        app.preview
+            .markdown
+            .in_content_at(area.x + pad + 10.0, table_y)
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

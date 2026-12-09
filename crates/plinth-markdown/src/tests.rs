@@ -995,3 +995,42 @@ fn standalone_display_math_keeps_block_markers_as_math_source() {
     );
     assert_eq!(&text[doc.ranges[1].clone()], "$$\na\n=\nb\n- c\n+ d\n$$");
 }
+
+#[test]
+fn callout_with_empty_quoted_body_line_keeps_anchor_paragraph() {
+    let with_body_line = "> [!NOTE]\n> \n";
+    let doc = parse(with_body_line);
+    let [Block::Quote(Some(Alert::Note), blocks)] = doc.blocks.as_slice() else {
+        panic!("expected note callout: {:?}", doc.blocks);
+    };
+    assert_eq!(
+        blocks.len(),
+        1,
+        "expected empty body anchor paragraph: {blocks:?}"
+    );
+    assert!(matches!(&blocks[0], Block::Paragraph(inline) if inline.text.is_empty()));
+    let anchor = with_body_line.trim_end_matches('\n').len();
+    assert!(
+        doc.leaves.iter().any(|leaf| leaf.range == (anchor..anchor)),
+        "expected leaf anchor at {anchor}, got {:?}",
+        doc.leaves
+    );
+
+    let bare = parse("> [!NOTE]\n");
+    assert!(matches!(
+        bare.blocks.as_slice(),
+        [Block::Quote(Some(Alert::Note), blocks)] if blocks.is_empty()
+    ));
+}
+
+#[test]
+fn footnote_docs_keep_trailing_blank_rows_and_exclude_link_defs() {
+    let with_tail_para = parse("ref[^1]\n\n[^1]: note\n\nlast\n\n");
+    assert_eq!(with_tail_para.blank_rows.after().len(), 3);
+
+    let ending_with_footnote = parse("ref[^1]\n\n[^1]: note\n\n");
+    assert_eq!(ending_with_footnote.blank_rows.after().len(), 3);
+
+    let ending_with_link_def = parse("ref[^1]\n\n[^1]: note\n\n[r]: https://example.com\n\n");
+    assert!(ending_with_link_def.blank_rows.after().is_empty());
+}

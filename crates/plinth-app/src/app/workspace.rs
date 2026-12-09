@@ -69,6 +69,7 @@ pub struct Sidebar {
     pub(in crate::app) show_hidden_files: bool,
     pub(in crate::app) reverse_name_order: bool,
     pub(in crate::app) sort_by_modified: bool,
+    pub(in crate::app) quick_open_outline: bool,
     /// Explicit compatibility mode for the original Plinth UI tests.
     #[cfg(test)]
     pub(in crate::app) legacy_chrome: bool,
@@ -93,6 +94,7 @@ impl Default for Sidebar {
             show_hidden_files: false,
             reverse_name_order: false,
             sort_by_modified: false,
+            quick_open_outline: false,
             #[cfg(test)]
             legacy_chrome: false,
         }

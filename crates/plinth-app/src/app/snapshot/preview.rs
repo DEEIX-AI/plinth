@@ -7,6 +7,7 @@ use super::*;
 
 mod backport;
 mod caret;
+mod combination_matrix;
 mod epub;
 mod images;
 mod invariants;
@@ -1041,9 +1042,28 @@ fn a_new_note_can_be_written_saved_and_reopened_in_the_single_view() {
     super::click(&mut app, (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0));
     settle(&mut app);
     assert_eq!(
-        app.editor.active().unwrap().path.as_deref(),
-        Some(app.editor.root().unwrap().join("untitled.md").as_path())
+        app.editor.active().unwrap().reading,
+        Some(plinth_editor::Reading::NewTab)
     );
+    assert!(!app.editor.root().unwrap().join("untitled.md").exists());
+
+    let new_note_pill = app
+        .hits
+        .placeholder
+        .iter()
+        .find_map(|&(r, a)| (a == crate::app::PlaceholderAction::NewNote).then_some(r))
+        .expect("NewNote pill rendered on empty NewTab");
+    super::click(
+        &mut app,
+        (
+            new_note_pill.x + new_note_pill.w / 2.0,
+            new_note_pill.y + new_note_pill.h / 2.0,
+        ),
+    );
+    settle(&mut app);
+    let doc = app.editor.active().unwrap();
+    assert!(doc.path.is_none() && doc.reading.is_none());
+    assert_eq!(app.save_as_name(doc.id), "untitled.md");
     assert!(app.markdown_live() && app.live_caret_shown());
     let _ = std::fs::remove_dir_all(&dir);
 }

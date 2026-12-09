@@ -20,6 +20,13 @@ pub(crate) struct Taps {
     last: Option<(Mods, Instant)>,
 }
 
+impl Taps {
+    /// 清除尚未完成或上一次单按的记录（鼠标点击、窗口失焦时避免 `Alt+点击` / `Alt+Tab` 误触）。
+    pub(in crate::app) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 impl App {
     /// 按状态与逻辑键记录单按的修饰键；连按两下时执行键位表中对应的命令。
     pub(in crate::app) fn track_tap_key(
@@ -53,10 +60,19 @@ impl App {
         }
     }
 
-    /// 单按了一下修饰键 `bit`：与上一下同键且间隔不超过 [`DOUBLE_TAP`] 时执行对应的命令。
+    /// 单按了一下修饰键 `bit`：非 macOS 端单按 `Alt` 开关主菜单；其余与上一下同键且间隔不超过
+    /// [`DOUBLE_TAP`] 时执行对应的命令。
     fn tap(&mut self, bit: Mods) {
-        // 设置浮层和对话框是模态的，快捷键不传到下层。
-        if self.settings.open || self.overlays.form_dialog.is_some() {
+        // 设置浮层、弹窗和警告框是模态的，快捷键不传到下层。
+        if self.settings.open
+            || self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+        {
+            return;
+        }
+        if bit == Mods::ALT && self.window.app_menu {
+            self.toggle_app_menu();
+            self.taps.clear();
             return;
         }
         let now = Instant::now();

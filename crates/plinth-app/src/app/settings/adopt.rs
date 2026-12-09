@@ -41,6 +41,7 @@ impl App {
         let minimap = old.minimap != new.minimap
             || old.line_numbers != new.line_numbers
             || old.status_bar != new.status_bar
+            || old.ui_menu_button != new.ui_menu_button
             || old.outline != new.outline;
         let hide_outline = old.outline != new.outline && new.outline == Some(false);
         let stop_preview_tabs =

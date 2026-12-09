@@ -431,9 +431,12 @@ impl Cx<'_, '_> {
         {
             return false;
         }
+        let raw_shows_marker = item.task.is_none()
+            && first_block_source(&item.blocks)
+                .is_some_and(|body_start| raw.leaf.start < body_start);
         let baseline = flow.marker_baseline();
         match (item.task, start) {
-            _ if item.bare => {}
+            _ if item.bare || raw_shows_marker => {}
             (Some(checked), _) => {
                 let size = (base * 0.85).round();
                 let line_mid = baseline.map_or(item_top + base * 0.75, |b| b - base * 0.35);

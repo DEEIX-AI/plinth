@@ -116,7 +116,11 @@ pub fn tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    let mut menu = vec![Item(NewFile, true), Item(NewFolder, true), Separator];
+    let mut menu = Vec::new();
+    if kind == Some(EntryKind::File) {
+        menu.extend([Item(OpenInNewTab, true), Separator]);
+    }
+    menu.extend([Item(NewFile, true), Item(NewFolder, true), Separator]);
     menu.push(Item(Reveal, true));
     menu.push(Item(OpenInTerminal, true));
     if kind != Some(EntryKind::File) {
@@ -242,9 +246,6 @@ pub fn editor_menu(editable: bool, _selected: bool, bookmarked: bool) -> Vec<Men
     use MenuEntry::{Item, Separator};
 
     vec![
-        Item(GoToDefinition, true),
-        Item(FindReferences, true),
-        Separator,
         Item(AddBookmark, !bookmarked),
         Item(RemoveBookmark, bookmarked),
         Item(ListBookmarks, true),
@@ -356,6 +357,20 @@ pub fn code_font_menu(current: Option<&str>) -> Vec<MenuEntry> {
     menu
 }
 
+/// 返回外观页「字体大小」菜单的菜单项。
+pub fn markdown_font_size_menu() -> Vec<MenuEntry> {
+    std::iter::once(MenuEntry::Item(MenuCommand::MarkdownFontSize(None), true))
+        .chain(
+            (0..crate::layout::FONT_SIZE_OPTIONS.len())
+                .map(|i| MenuEntry::Item(MenuCommand::MarkdownFontSize(Some(i)), true)),
+        )
+        .chain([
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::MarkdownFontSizeCustom, true),
+        ])
+        .collect()
+}
+
 /// 返回外观页「行高」菜单的菜单项。
 pub fn line_height_menu() -> Vec<MenuEntry> {
     std::iter::once(MenuEntry::Item(MenuCommand::LineHeight(None), true))
@@ -363,17 +378,49 @@ pub fn line_height_menu() -> Vec<MenuEntry> {
             (0..crate::layout::LINE_HEIGHT_OPTIONS.len())
                 .map(|i| MenuEntry::Item(MenuCommand::LineHeight(Some(i)), true)),
         )
+        .chain([
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::LineHeightCustom, true),
+        ])
         .collect()
 }
 
-/// 返回外观页「内容宽度」菜单的菜单项。
-pub fn content_width_menu() -> Vec<MenuEntry> {
+/// 返回外观页「字间距」菜单的菜单项（含「自定义…」）。
+pub fn letter_spacing_menu() -> Vec<MenuEntry> {
+    std::iter::once(MenuEntry::Item(MenuCommand::LetterSpacing(None), true))
+        .chain(
+            (0..crate::layout::LETTER_SPACING_OPTIONS.len())
+                .map(|i| MenuEntry::Item(MenuCommand::LetterSpacing(Some(i)), true)),
+        )
+        .chain([
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::LetterSpacingCustom, true),
+        ])
+        .collect()
+}
+
+/// 返回正文内容宽度的标准档位菜单项（用于 Markdown 右键菜单）。
+pub fn content_width_preset_menu() -> Vec<MenuEntry> {
     std::iter::once(MenuEntry::Item(MenuCommand::ContentWidth(None), true))
         .chain(
             (0..crate::layout::CONTENT_WIDTH_OPTIONS.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ContentWidth(Some(i)), true)),
         )
+        .chain(std::iter::once(MenuEntry::Item(
+            MenuCommand::ContentWidthFull,
+            true,
+        )))
         .collect()
+}
+
+/// 返回外观页「内容宽度」菜单的菜单项（含「全宽」与「自定义…」）。
+pub fn content_width_menu() -> Vec<MenuEntry> {
+    let mut menu = content_width_preset_menu();
+    menu.extend([
+        MenuEntry::Separator,
+        MenuEntry::Item(MenuCommand::ContentWidthCustom, true),
+    ]);
+    menu
 }
 
 /// 返回外观页「段落间距」菜单的菜单项。
@@ -383,6 +430,10 @@ pub fn paragraph_spacing_menu() -> Vec<MenuEntry> {
             (0..crate::layout::PARAGRAPH_SPACING_OPTIONS.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ParagraphSpacing(Some(i)), true)),
         )
+        .chain([
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::ParagraphSpacingCustom, true),
+        ])
         .collect()
 }
 
@@ -390,13 +441,6 @@ pub fn paragraph_spacing_menu() -> Vec<MenuEntry> {
 pub fn whitespace_menu() -> Vec<MenuEntry> {
     (0..plinth_config::RenderWhitespace::ALL.len())
         .map(|i| MenuEntry::Item(MenuCommand::Whitespace(i), true))
-        .collect()
-}
-
-/// 返回「正文宽度」菜单的菜单项，当前的选择打勾。
-pub fn text_width_menu() -> Vec<MenuEntry> {
-    (0..plinth_config::TextWidth::ALL.len())
-        .map(|i| MenuEntry::Item(MenuCommand::TextWidth(i), true))
         .collect()
 }
 

@@ -42,7 +42,11 @@ workspace-tree-open-folder-hint-key = { $key } to open a folder
 workspace-tree-open-folder-hint = Open a folder
 workspace-tree-empty = This folder is empty
 workspace-tree-empty-hint = Double-click here to create a file
+workspace-tree-rename-file-title = Rename File
+workspace-tree-rename-folder-title = Rename Folder
+workspace-tree-rename-label = Name
 workspace-tree-rename-placeholder = New name
+workspace-tree-rename-button = Rename
 workspace-tree-create-placeholder = Name (use / to create subfolders)
 workspace-tree-copy-failed = Couldn’t copy “{ $name }”: { $error }
 workspace-tree-copying-file = Copying “{ $name }”… { $done } of { $total }
@@ -372,7 +376,6 @@ workspace-status-lines =
        *[other] { $count } lines
     }
 workspace-status-read-time = ~{ $minutes } min read
-workspace-status-stats-copied = Copied document stats
 workspace-status-library-notes =
     { $count ->
         [one] { $count } note
@@ -394,8 +397,6 @@ workspace-status-selections-chars = { $count ->
     }
 workspace-status-readonly = Read-Only
 workspace-status-large-file = Large File
-workspace-status-formatting = Formatting…
-workspace-status-fixing = Fixing…
 workspace-status-saving = Saving…
 workspace-status-unsaved = Unsaved
 workspace-status-editing = Editing
@@ -488,9 +489,6 @@ workspace-reopen-tab-none = No closed tabs to reopen
 
 ## Notices and window
 
-workspace-notice-show-output = Show Output
-workspace-notice-install = How to Install
-workspace-format-output-title = Formatter Output
 workspace-font-missing-key = Couldn’t use the configured fonts { $fonts }; using the default font instead (press { $key } to open Settings)
 workspace-font-missing = Couldn’t use the configured fonts { $fonts }; using the default font instead
 workspace-font-missing-item = { $key } “{ $name }”
@@ -526,7 +524,6 @@ workspace-notebook-time-minutes = { $count }m ago
 workspace-notebook-time-hours = { $count }h ago
 workspace-notebook-time-yesterday = Yesterday
 workspace-notebook-time-days = { $count } days ago
-workspace-file-preview-date = { $year }/{ $month }/{ $day } { $hour }:{ $minute }
 
 properties-copy-yaml = Copy as YAML code block
 properties-paste-yaml = Paste YAML code block
@@ -552,10 +549,4 @@ workspace-prompt-copied = Copied { $count } text files
 workspace-prompt-copied-limited = Copied { $count } text files and reached the clipboard export limit
 
 workspace-tree-modified-order = Modified Time (Newest First)
-
-workspace-notice-source-workspace = Workspace
-workspace-notice-source-editor = Editor
-workspace-notice-source-preview = Preview
-workspace-notice-source-terminal = Terminal
-workspace-notice-source-settings = Settings
-workspace-notice-history-empty = No notifications yet
+workspace-new-tab = New tab

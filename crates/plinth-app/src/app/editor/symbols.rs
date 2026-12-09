@@ -151,7 +151,14 @@ impl App {
         // 先清空 `Picker::symbols`，使关闭面板时 `drop_symbols` 不恢复打开前的滚动位置。
         self.overlays.picker.symbols = None;
         self.close_picker();
-        self.jump_to(symbol.line, symbol.col, symbol.name.chars().count());
+        if self.markdown_shown_area() == Some(self.layout.editor) {
+            self.focus = Focus::Editor;
+            self.when_loaded(move |app| {
+                app.jump_to_markdown_heading(symbol.line, symbol.col, symbol.name.chars().count())
+            });
+        } else {
+            self.jump_to(symbol.line, symbol.col, symbol.name.chars().count());
+        }
     }
 
     /// 离开 `@` 模式（关闭面板或删除 `@`）时清理符号列表。

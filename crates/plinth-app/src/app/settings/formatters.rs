@@ -64,10 +64,10 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            content_width_label, drop_folder_label, front_matter_export_label, language_label,
-            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
-            paragraph_spacing_label, pdf_page_size_label, sync_conflict_policy_label,
-            whitespace_label,
+            content_width_label, drop_folder_label, font_size_label, front_matter_export_label,
+            language_label, letter_spacing_label, line_height_label, open_folder_label,
+            option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
+            sync_conflict_policy_label, whitespace_label,
         };
 
         let label = match setting {
@@ -93,6 +93,12 @@ impl App {
                     .copied()
                     .unwrap_or_else(|| t!("settings-follow-theme"))
             }
+            Setting::MarkdownFontSize => {
+                let effective = (self.config.markdown_custom_font_size != Some(false))
+                    .then_some(self.config.markdown_font_size)
+                    .flatten();
+                return Cow::Owned(font_size_label(effective));
+            }
             Setting::LineHeight => {
                 return Cow::Owned(line_height_label(self.config.markdown_line_height));
             }
@@ -100,7 +106,10 @@ impl App {
                 return Cow::Owned(letter_spacing_label(self.config.markdown_letter_spacing));
             }
             Setting::ContentWidth => {
-                return Cow::Owned(content_width_label(self.config.markdown_content_width));
+                return Cow::Owned(content_width_label(
+                    self.config.markdown_content_width,
+                    self.config.markdown_text_width,
+                ));
             }
             Setting::ParagraphSpacing => {
                 return Cow::Owned(paragraph_spacing_label(
@@ -300,6 +309,7 @@ impl App {
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
             Setting::BodyFont => MenuTarget::BodyFont,
             Setting::CodeFont => MenuTarget::CodeFont,
+            Setting::MarkdownFontSize => MenuTarget::MarkdownFontSize,
             Setting::LineHeight => MenuTarget::LineHeight,
             Setting::LetterSpacing => MenuTarget::LetterSpacing,
             Setting::ContentWidth => MenuTarget::ContentWidth,

@@ -7,6 +7,7 @@ use web_time::{Duration, Instant};
 
 use plinth_pty::protocol::Decoder;
 
+#[cfg_attr(not(feature = "experimental-modules"), allow(dead_code))]
 impl App {
     /// 测试用：接上一个什么也不做的「辅助进程」，发出去的消息不处理，标签当作已经可以用了。
     pub(crate) fn attach_idle_helper(&mut self) {

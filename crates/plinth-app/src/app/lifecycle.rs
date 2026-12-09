@@ -15,8 +15,11 @@ mod install;
 pub(super) mod notice;
 pub(super) mod one_off;
 pub(in crate::app) mod placement;
-mod shell_command;
+pub(super) mod redraw;
+pub(super) mod relayout;
+pub(super) mod shell_command;
 pub(super) mod startup;
+pub(super) mod terminal_layout;
 pub(super) mod title_bar;
 pub(super) mod window;
 

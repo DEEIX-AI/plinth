@@ -208,6 +208,91 @@ pub(super) fn draw_welcome(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 绘制空标签页（`Reading::NewTab`）：居中的圆角胶囊快捷入口（新建笔记、打开文件、快速打开、浏览主页）。
+pub(super) fn draw_new_tab(app: &mut App, frame: &mut Frame<'_>) {
+    #[derive(Clone, Copy)]
+    enum Icon {
+        New,
+        Open,
+        Quick,
+        Library,
+    }
+
+    let mut items = vec![
+        (
+            PlaceholderAction::NewNote,
+            Icon::New,
+            t!("editor-new-tab-new-note"),
+            Some(Action::NewFile),
+        ),
+        (
+            PlaceholderAction::OpenFile,
+            Icon::Open,
+            t!("editor-new-tab-open-file"),
+            Some(Action::OpenFile),
+        ),
+        (
+            PlaceholderAction::QuickOpen,
+            Icon::Quick,
+            t!("editor-new-tab-quick-open"),
+            Some(Action::QuickOpen),
+        ),
+    ];
+    if app.library_root().is_some() {
+        items.push((
+            PlaceholderAction::BrowseLibrary,
+            Icon::Library,
+            t!("editor-new-tab-library"),
+            None,
+        ));
+    }
+
+    const PILL_MAX_W: f32 = 228.0;
+    const PILL_H: f32 = 38.0;
+    const GAP: f32 = 10.0;
+
+    let p = &app.palette;
+    let editor = app.layout.editor;
+    let width = PILL_MAX_W.min((editor.w - 40.0).max(120.0));
+    let radius = PILL_H * 0.5;
+    let total_h = items.len() as f32 * PILL_H + items.len().saturating_sub(1) as f32 * GAP;
+    let left = (editor.x + (editor.w - width) * 0.5).round();
+    let mut y = (editor.y + (editor.h - total_h) * 0.5).round();
+    let outline_color = p.chrome_border();
+    let mut hits = Vec::with_capacity(items.len());
+
+    for (action, icon, label, shortcut_action) in items {
+        let rect = Rect::new(left, y, width, PILL_H);
+        let hovered = app.pointer.hover == Hover::Placeholder(action);
+        let fill = if hovered { p.hover } else { p.editor_bg };
+        frame.rect_clipped(rect, fill, radius, editor);
+        let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
+        frame.stroke(&outline, 1.0, outline_color, editor);
+
+        let (ix, iy) = (rect.x + 22.0, icon_center_y(app, rect, app.fonts.ui));
+        let fg = if hovered { p.text } else { p.text_muted };
+        match icon {
+            Icon::New => icons::new_file(frame, (ix - 6.0, iy - 7.5), fg, editor),
+            Icon::Open => icons::folder(frame, (ix - 7.5, iy - 6.0), true, fg, editor),
+            Icon::Quick => icons::search(frame, (ix, iy), 1.0, fg, editor),
+            Icon::Library => {
+                super::super::workspace::library::home_icon(frame, (ix, iy), fg, editor)
+            }
+        }
+
+        ui_text(frame, app, rect.x + 40.0, rect, label, fg, editor);
+        if let Some(key_action) = shortcut_action
+            && let Some(key) = keymap::shortcut(key_action)
+        {
+            draw_keycap(app, frame, rect.inset(8.0, 0.0), &key, editor);
+        }
+        hits.push((rect.intersect(editor), action));
+        y += PILL_H + GAP;
+    }
+
+    app.hits.placeholder = hits;
+}
+
 /// 在 `row` 的右端垂直居中绘制快捷键的圆角键帽。
 pub(in crate::view) fn draw_keycap(
     app: &App,

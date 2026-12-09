@@ -95,6 +95,8 @@ struct RunStyle {
     link: u16,
     /// 基线上移多少（脚注编号是上标）。
     rise: f32,
+    /// 图片加载失败时的替代文字胶囊样式。
+    broken: bool,
 }
 
 impl Cx<'_, '_> {
@@ -169,6 +171,7 @@ impl Cx<'_, '_> {
             } else {
                 0.0
             },
+            broken: false,
         }
     }
 
@@ -288,12 +291,36 @@ impl Cx<'_, '_> {
                             space: false,
                             source,
                         }),
-                        // 无法显示时用替代文字。
+                        // 无法显示时以淡色胶囊占位展示替代文字，并与原文位置保持对齐。
                         None => {
+                            let broken_st = RunStyle {
+                                font: para.font,
+                                faux: Faux::default(),
+                                size: st.size,
+                                color: self.colors.muted,
+                                flags: st.flags & !Style::CODE,
+                                link: st.link,
+                                rise: st.rise,
+                                broken: true,
+                            };
+                            let broken_run = runs.len();
+                            runs.push(broken_st);
+                            let pad = (broken_st.size * 0.3).round();
+                            atoms.push(Atom {
+                                kind: AtomKind::Pad,
+                                width: pad,
+                                trailing_gap: 0.0,
+                                lead_shift: 0.0,
+                                run: broken_run,
+                                brk: true,
+                                attached: false,
+                                space: false,
+                                source: None,
+                            });
                             if let Some(label) = self.missing_image {
                                 for c in label.chars().chain((!image.alt.is_empty()).then_some(' '))
                                 {
-                                    self.push_char(&mut atoms, c, run, st, source);
+                                    self.push_char(&mut atoms, c, broken_run, broken_st, source);
                                 }
                             }
                             let alt = if self.missing_image.is_none() && image.alt.is_empty() {
@@ -302,8 +329,19 @@ impl Cx<'_, '_> {
                                 &image.alt
                             };
                             for c in alt.chars() {
-                                self.push_char(&mut atoms, c, run, st, source);
+                                self.push_char(&mut atoms, c, broken_run, broken_st, source);
                             }
+                            atoms.push(Atom {
+                                kind: AtomKind::Pad,
+                                width: pad,
+                                trailing_gap: 0.0,
+                                lead_shift: 0.0,
+                                run: broken_run,
+                                brk: false,
+                                attached: false,
+                                space: false,
+                                source: None,
+                            });
                         }
                     }
                     continue;
@@ -890,6 +928,28 @@ impl Cx<'_, '_> {
             } else {
                 (start, *pen - trailing)
             };
+            if st.broken && end > start {
+                let m = self.frame.metrics(st.font, st.size);
+                let pad_y = (st.size * 0.15).round();
+                let rect = Rect::new(
+                    start,
+                    baseline - m.ascent - pad_y,
+                    end - start,
+                    m.ascent + m.descent + pad_y * 2.0,
+                );
+                out.insert(
+                    group,
+                    Item::Fill {
+                        rect,
+                        color: self.colors.muted.alpha(0.08),
+                        radius: 4.0,
+                    },
+                );
+                out.insert(
+                    group + 1,
+                    Item::path(super::rounded_frame(rect, 4.0), 1.0, self.colors.border),
+                );
+            }
             if st.flags & Style::CODE != 0 && end > start {
                 let m = self.frame.metrics(st.font, st.size);
                 let pad = st.size * 0.2;
@@ -1383,63 +1443,4 @@ fn para_font(left: FontKind, right: FontKind) -> FontKind {
 }
 
 #[cfg(test)]
-mod tests {
-    //! `inline` 的测试：折行时不能出现在行首的标点不放在行首。
-
-    use super::*;
-
-    /// 把 `text` 拆成每个字宽 1 逻辑像素的原子，可断处按 [`can_break`] 确定。
-    fn atoms(text: &str) -> Vec<Atom> {
-        let mut out: Vec<Atom> = Vec::new();
-        let mut prev = None;
-        for c in text.chars() {
-            out.push(Atom {
-                kind: AtomKind::Char(c),
-                width: 1.0,
-                trailing_gap: 0.0,
-                lead_shift: 0.0,
-                run: 0,
-                brk: prev.is_some_and(|p| can_break(p, c)),
-                attached: false,
-                space: is_space(c),
-                source: None,
-            });
-            prev = Some(c);
-        }
-        out
-    }
-
-    /// 返回按宽度 `width`（逻辑像素）折行后各行的文字，去掉首尾空格。
-    fn lines(text: &str, width: f32) -> Vec<String> {
-        let chars: Vec<char> = text.chars().collect();
-        break_lines(&atoms(text), width)
-            .into_iter()
-            .map(|r| chars[r].iter().collect::<String>().trim().to_owned())
-            .collect()
-    }
-
-    #[test]
-    fn japanese_small_kana_and_korean_word_boundaries() {
-        assert_eq!(lines("図書きょう", 3.0), ["図書", "きょう"]);
-        assert_eq!(lines("도서관 안내문", 5.0), ["도서관", "안내문"]);
-    }
-
-    #[test]
-    fn fullwidth_stops_and_brackets_stay_off_the_line_ends() {
-        // 全角句点（U+FF0E）和右方括号不放在行首；左方括号不留在行尾。
-        assert_eq!(lines("一二三四．五", 4.0), ["一二三", "四．五"]);
-        assert_eq!(lines("一二三四］五", 4.0), ["一二三", "四］五"]);
-        assert_eq!(lines("一二三［四五", 4.0), ["一二三", "［四五"]);
-    }
-
-    #[test]
-    fn middle_dots_stay_with_the_word_before_them() {
-        assert_eq!(lines("规则表 · 规则包", 5.0), ["规则表 ·", "规则包"]);
-    }
-
-    #[test]
-    fn forced_breaks_keep_closing_marks_off_the_line_start() {
-        // 括号内的字母串没有可断处，只能在字与字之间强制断行；右括号随前一个字换到下一行。
-        assert_eq!(lines("（abcdef）", 7.0), ["（abcde", "f）"]);
-    }
-}
+mod tests;

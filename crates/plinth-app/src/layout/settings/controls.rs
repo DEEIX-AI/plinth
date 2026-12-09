@@ -75,7 +75,6 @@ pub(super) fn control_rect(
             | SettingControl::CopyValue,
             _,
         ) => (SETTINGS_FIELD_W, SETTINGS_CONTROL_H),
-        (SettingControl::Number, _) => (SETTINGS_NUMBER_W, SETTINGS_CONTROL_H),
         (SettingControl::Button, _) => {
             #[cfg(not(target_arch = "wasm32"))]
             let min_w = match setting {

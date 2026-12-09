@@ -16,8 +16,13 @@ commit. It creates the tag and starts Release on that tag.
    Prepare the release against the current `main` and review its full diff. If the branches have
    diverged, reconcile their changes before choosing the release source. Preserve both histories
    until the candidate contains every change intended for this release.
-2. Set `VERSION` to an unused version and add matching entries at the top of `CHANGELOG.md` and
-   `CHANGELOG.zh-CN.md`. When updating the browser playground in `Loosand/plinth-site`, run
+2. Set `VERSION` to an unused version and add matching categorized entries at the top of `CHANGELOG.md` and
+   `CHANGELOG.zh-CN.md`. Group changes under `### ✨ Feature` / `### ⚡ Optimization` / `### 🐛 Fixed`
+   (`### ✨ 新功能` / `### ⚡ 优化与性能` / `### 🐛 问题修复` in Chinese, omitting empty sections), with one concise
+   user-facing item per bullet ending in the resolved Issue link `([#N](https://github.com/DEEIX-AI/plinth/issues/N))`
+   (or PR link `([#N](https://github.com/DEEIX-AI/plinth/pull/N))` when no separate Issue exists).
+   `release/common/publish.mjs` extracts the `CHANGELOG.md` section automatically when publishing the GitHub Release.
+   When updating the browser playground in `Loosand/plinth-site`, run
    `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` with the `wasm-bindgen` version in
    `Cargo.lock` and publish the bundle in `plinth-site`.
 3. Run the fast checks on the candidate before pushing it. Use the actual PR title and run the
@@ -125,6 +130,7 @@ repository root:
 | `.github/workflows/release-tag.yml` | Manually tags the selected ref and starts the Release workflow |
 | `.github/workflows/release.yml` | Entry point: prepare, the four platform builds, and the draft |
 | `.github/workflows/release-arch-repo.yml` | Stages the signed Arch repository after a stable release is published |
+| `.github/workflows/release-sync-website.yml` | Rebuilds `plinth-web` WASM and syncs `Loosand/plinth-site` after a stable release is published |
 | `.github/workflows/release-{prepare,macos,linux,windows}.yml` | Reusable jobs called by `release.yml` |
 | `.github/actions/build-setup/` | Shared source check and toolchain setup; pins the release Rust version |
 | `release/macos/` | `package.sh` (app, dmg, appcast), `verify.sh`, and Apple signing setup |
@@ -214,8 +220,11 @@ installed clients. Each appcast points to the installer under
 `https://github.com/DEEIX-AI/plinth/releases/download/v<version>/<file name>`.
 
 The app bundles [English](../CHANGELOG.md) and [Simplified Chinese](../CHANGELOG.zh-CN.md)
-release notes. Add a `## <version> · <date>` heading and an entry in each language before tagging.
-The in-app browser link points to the full GitHub release history.
+release notes. Add a `## <version> · <date>` heading and categorized entries (`### ✨ Feature` /
+`### ⚡ Optimization` / `### 🐛 Fixed` and Chinese equivalents) in each language before tagging.
+`release/common/check-release.mjs` validates those sections, and `release/common/publish.mjs` builds
+each GitHub Release body by combining the `CHANGELOG.md` section with `### ⏬ Download` and a link to
+`CHANGELOG.zh-CN.md`. The in-app browser link points to the full GitHub release history.
 
 Windows NSIS installations are per-user; MSI installations are per-machine and use the fixed
 UpgradeCode `00FDC6A5-D527-59AE-B4A5-E051B25222F3`. Do not change it between releases. Each installer
@@ -248,6 +257,18 @@ v1.2.3 --out target/plinth-arch-v1.2.3` on an Arch machine with the signing key 
 
 Once the deployed repository is verified, link to its installer from the download page. Until then,
 link users to the standalone Arch package in GitHub Releases.
+
+### Automatic website sync
+
+The **Release · Sync website** workflow runs asynchronously after a stable GitHub Release (`vX.Y.Z`) is published. It rebuilds the `plinth-web` WASM bundle on that tag using the `wasm-bindgen` version pinned in `Cargo.lock`, updates fallback release metadata (`FALLBACK_VERSION`, `FALLBACK_PUBLISHED_AT`, `FALLBACK_SIZES`) in `Loosand/plinth-site`, and pushes a sync commit to trigger deployment. It is completely isolated from `ci.yml` and `release.yml`.
+
+Configure this repository Actions secret to enable automatic pushes (if omitted on a release event, the workflow exits cleanly with a summary note):
+
+| Name | Value |
+| --- | --- |
+| `PLINTH_SITE_SYNC_TOKEN` | Fine-grained GitHub personal access token with `Contents: Read and write` scoped to `Loosand/plinth-site` |
+
+Optional repository variables override the destination repository (`PLINTH_SITE_REPO`, default `Loosand/plinth-site`) or branch (`PLINTH_SITE_BRANCH`, default `main`). To backfill or re-run sync manually for an existing stable tag, dispatch **Release · Sync website** with `release_tag=vX.Y.Z`.
 
 ## Verification and publication
 

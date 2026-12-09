@@ -1,0 +1,350 @@
+//! 各视图共用的基础控件、卡片、列表状态与滚动条绘制原语。
+
+use super::*;
+pub(in crate::view) use crate::ui::widgets::ButtonKind as ButtonRole;
+
+/// 卡片阴影超出卡片矩形的范围（逻辑像素）。
+///
+/// 由阴影参数决定：模糊半径 16、向下偏移 4、细边框 1 像素，合计 24。
+pub(in crate::view) const CARD_SHADOW: f32 = 24.0;
+
+/// 绘制输入框的外框：平时没有边框，只在底色 `base` 上铺一层略深的中性色。
+///
+/// 有焦点时改为编辑区底色并加一圈强调色外环，出错时外环为错误色。侧栏的搜索框、提交信息框和
+/// 日志标签的筛选框共用该函数。输入框不加边框：接近白色的侧栏上叠加多个浅色边框时层次混乱，
+/// 只保留一层底色时层次更清楚。
+///
+/// 外环宽度为整数个物理像素（缩放倍数四舍五入，至少为 1）：输入框四边先对齐到物理像素，再向外
+/// 扩出外环。缩放倍数不是整数（系统缩放 125%、界面缩放 110% 等）时，若按逻辑像素外扩 1，四边
+/// 各自取整后宽度在 0 到 2 个物理像素之间，宽度不一致。
+pub(in crate::view) fn field_box(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    base: Color,
+    focused: bool,
+    error: bool,
+) {
+    let p = &app.palette;
+    let ring = if error {
+        Some(p.error)
+    } else if focused {
+        Some(p.accent)
+    } else {
+        None
+    };
+    match ring {
+        Some(color) => {
+            let scale = frame.scale();
+            let snap = |v: f32| (v * scale).round() / scale;
+            let (x, y) = (snap(rect.x), snap(rect.y));
+            let inner = Rect::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y);
+            let ring = scale.round().max(1.0) / scale;
+            frame.rounded(inner.inset(-ring, -ring), color, RADIUS_ROW + ring);
+            frame.rounded(inner, p.editor_bg, RADIUS_ROW);
+        }
+        None => frame.rounded(rect, workspace::over(base, p.hover), RADIUS_ROW),
+    }
+}
+
+/// 侧栏中空列表说明的居中范围（逻辑像素）：顶栏以下的整个侧栏。
+pub(in crate::view) fn sidebar_span(app: &App) -> Rect {
+    let s = app.layout.sidebar;
+    Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0))
+}
+
+/// 绘制列表为空时（没有结果、没有更改、尚无提交）的说明文字。
+///
+/// 标题一行使用正文字号和次要色，下方可附一行淡色小字作补充，放不下时按宽度折行。整块在
+/// `span`（纵向范围）内上下居中，中线位于 `span` 高度的 45% 处，列表很矮时顶部至少留
+/// 16 逻辑像素。
+///
+/// 居中参照 `span` 而非各自的列表：各视图的列表起始高度不同，按列表居中会使切换视图时说明
+/// 文字上下跳动。返回最后一行的下沿，供调用方在说明下方继续排列按钮。
+pub(in crate::view) fn draw_empty_state(
+    app: &App,
+    frame: &mut Frame<'_>,
+    (area, span): (Rect, Rect),
+    title: &str,
+    detail: Option<&str>,
+) -> f32 {
+    // 每行高 22 逻辑像素：正文一行 20，两行之间留 2。
+    const ROW: f32 = 22.0;
+    let p = &app.palette;
+    let room = (area.w - 32.0).max(40.0);
+    let mut lines = vec![(title, app.fonts.ui, p.text_muted)];
+    if let Some(detail) = detail {
+        let size = app.fonts.ui_small;
+        // 逐字累加宽度（界面字体不做字距调整），超出可用宽度时换行；每行至少一个字。
+        let (mut start, mut width) = (0, 0.0);
+        for (i, c) in detail.char_indices() {
+            let w = frame.measure(FontKind::Ui, size, c.encode_utf8(&mut [0; 4]));
+            if width + w > room && i > start {
+                lines.push((&detail[start..i], size, p.text_dim));
+                (start, width) = (i, 0.0);
+            }
+            width += w;
+        }
+        lines.push((&detail[start..], size, p.text_dim));
+    }
+    let block = lines.len() as f32 * ROW;
+    let top = (span.y + span.h * 0.45 - block / 2.0).max(area.y + 16.0);
+    for (i, (text, size, color)) in lines.iter().enumerate() {
+        let row = Rect::new(area.x, top + i as f32 * ROW, area.w, ROW);
+        let w = frame.measure(FontKind::Ui, *size, text);
+        let x = area.x + ((area.w - w) / 2.0).max(16.0);
+        label(frame, app, *size, (x, row), text, *color, area);
+    }
+    top + block
+}
+
+/// 返回列表行（文件树、搜索结果）的底色；不需要底色时返回 `None`。
+///
+/// 选中的行在有焦点时用强调的选中色，没有焦点时用不透明度减半的选中色，以便与悬停时的浅灰
+/// 区分。未选中但悬停的行用浅色，其余行没有底色。
+pub(in crate::view) fn row_color(
+    p: &Palette,
+    selected: bool,
+    focused: bool,
+    hovered: bool,
+) -> Option<Color> {
+    match (selected, hovered) {
+        (true, _) if focused => Some(p.sidebar_selected_focused()),
+        (true, _) => Some(p.sidebar_selected()),
+        (false, true) => Some(p.hover),
+        (false, false) => None,
+    }
+}
+
+/// 绘制文件图标，垂直中心在 `cy`，返回图标右边缘的 x 坐标。
+pub(in crate::view) fn draw_file_icon(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    (x, cy): (f32, f32),
+    file_name: &str,
+    clip: Rect,
+) -> f32 {
+    let (glyph, color) = p.file_icon(file_name);
+    // 不取整：文件图标均由线条构成，`cy` 本身落在半像素上（[`icon_center_y`]）；取整上沿会使图标
+    // 比同一行的侧栏开关、修改圆点、加号低约半个像素。
+    icons::file(frame, (x, cy - 7.5), glyph, color, clip);
+    x + icons::FILE_WIDTH
+}
+
+pub(in crate::view) fn center(rect: Rect) -> (f32, f32) {
+    (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+}
+
+/// 绘制对话框、提示框底部的一个按钮，文字居中。
+///
+/// `enabled` 为假时按钮不响应悬停。主按钮不可用时改为灰底淡字，而不用减淡的强调色填充：
+/// 减淡后的强调色与可用状态不易区分。
+pub(in crate::view) fn draw_action_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    role: ButtonRole,
+    enabled: bool,
+    hovered: bool,
+) {
+    let p = &app.palette;
+    let hovered = enabled && hovered;
+    let ink = match role {
+        ButtonRole::Destructive => p.error,
+        _ => p.text,
+    };
+    let (fill, color) = match (role == ButtonRole::Primary, enabled, hovered) {
+        (true, false, _) => (p.hover, p.text_dim),
+        (true, true, false) => (p.accent_fill, p.text_on_accent),
+        (true, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
+        (false, false, _) => (p.hover, p.text_dim),
+        (false, _, false) => (p.hover, ink),
+        (false, _, true) => (p.selected_inactive, ink),
+    };
+    frame.rounded(rect, fill, RADIUS_ROW);
+    let w = frame.measure(FontKind::Ui, app.fonts.ui, text);
+    let at = (center(rect).0 - w / 2.0).round();
+    ui_text(frame, app, at, rect, text, color, rect);
+}
+
+/// 在 `row` 中绘制一行勾选项，返回名称右端的 x 坐标。
+///
+/// 绘制按钮底色：按下（`on`）时用中性的选中色，悬停时再叠加一层浅色；超出 `clip` 的部分不绘制。
+pub(in crate::view) fn draw_button(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    clip: Rect,
+    hovered: bool,
+    on: bool,
+) {
+    if on {
+        frame.rect_clipped(rect, p.sidebar_selected(), RADIUS_ROW, clip);
+    }
+    if hovered {
+        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
+    }
+}
+
+/// 绘制选项开关（`Aa`、`ab`、`.*`）的底色：打开时用淡强调色，悬停时再叠加一层浅色。
+pub(in crate::view) fn draw_toggle(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    clip: Rect,
+    hovered: bool,
+    on: bool,
+) {
+    if on {
+        frame.rect_clipped(rect, p.selected, RADIUS_ROW, clip);
+    }
+    draw_button(frame, p, rect, clip, hovered, false);
+}
+
+/// 绘制浮动卡片：柔和阴影、细边框和圆角底色。
+///
+/// `background` 必须不透明：卡片覆盖的区域不绘制阴影和边框，二者只显示在卡片外侧。
+///
+/// # Panics
+///
+/// 调试构建中 `background` 的不透明度小于 1 时触发断言。
+pub(in crate::view) fn draw_card(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+    background: Color,
+) {
+    debug_assert!(background.a >= 1.0, "卡片的底色要不透明");
+    draw_card_frame(frame, p, rect, radius);
+    frame.rounded(rect, background, radius);
+}
+
+/// 绘制卡片外侧的阴影与细边框（`rect` 内部不绘制）；细边框画在一圈卡片底色上，不透出下方的
+/// 内容。
+pub(in crate::view) fn draw_card_frame(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    rect: Rect,
+    radius: f32,
+) {
+    let covered = frame.covered(rect, radius);
+    frame.shadow(rect, radius, 16.0, 4.0, p.shadow, Some(covered));
+    let edge = rect.inset(-1.0, -1.0);
+    frame.rect_except(edge, p.popup_bg, radius + 1.0, covered);
+    frame.rect_except(edge, p.popup_border, radius + 1.0, covered);
+}
+
+/// 把存下的卡片快照 `shot`（原位于 `rect`）作为一个图层叠加绘制。
+///
+/// 整张快照按 `fade` 调整不透明度、以中心缩放 `scale`，阴影和细边绘制在缩放后的位置上，与
+/// 快照一同淡入淡出。设置浮层、`⌘P` 面板、输入条的出现和消失都用这种方式：逐个图形分别
+/// 叠加不透明度时，半透明卡片会透出下层内容和自身边框，边缘模糊。
+pub(in crate::view) fn blend_card(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    (rect, shot): (Rect, &plinth_render::Snapshot),
+    radius: f32,
+    (fade, scale): (f32, f32),
+) {
+    let shown = Rect::new(
+        rect.x + rect.w * (1.0 - scale) / 2.0,
+        rect.y + rect.h * (1.0 - scale) / 2.0,
+        rect.w * scale,
+        rect.h * scale,
+    );
+    frame.with_opacity(fade, |frame| {
+        draw_card_frame(frame, p, shown, radius * scale)
+    });
+    frame.blend_snapshot(shot, radius, fade, scale);
+}
+
+/// 绘制一张带出现、消失动画的浮层卡片（`⌘P` 面板、输入条）。
+///
+/// `draw` 绘制卡片内容，卡片位于 `rect`。淡入期间先绘制并保存卡片快照，再恢复卡片下方
+/// （含阴影范围）的画面，之后整张淡入并放大；其余时间每帧也保存一份快照，关闭后由
+/// [`draw_card_ghost`] 用最后一份快照淡出。
+pub(in crate::view) fn draw_moving_card(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    card: Card,
+    rect: Rect,
+    draw: impl FnOnce(&mut App, &mut Frame<'_>),
+) {
+    // 两份快照复用上一帧的缓冲区：面板打开期间每帧都要保存快照，若每帧新分配数 MB，
+    // macOS 的分配器会保留已释放的大块内存，物理内存占用增加数十 MB。
+    let mut shot = app
+        .card_fx(card)
+        .shot
+        .take()
+        .map(|(_, s)| s)
+        .unwrap_or_default();
+    let Some((true, clock)) = app.card_fx(card).motion else {
+        draw(app, frame);
+        frame.snapshot_into(rect, &mut shot);
+        app.card_fx(card).shot = Some((rect, shot));
+        return;
+    };
+    let mut base = app.card_fx(card).base.take().unwrap_or_default();
+    frame.snapshot_into(rect.inset(-CARD_SHADOW, -CARD_SHADOW), &mut base);
+    draw(app, frame);
+    frame.snapshot_into(rect, &mut shot);
+    frame.restore_tinted(&base, Color::hex(0).alpha(0.0));
+    let curve = dialog_curve(true, clock);
+    blend_card(frame, &app.palette, (rect, &shot), card.radius(), curve);
+    let fx = app.card_fx(card);
+    fx.shot = Some((rect, shot));
+    fx.base = Some(base);
+}
+
+/// 在关闭后的淡出期间绘制卡片，使用最后一帧保存的快照。
+///
+/// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
+pub(in crate::view) fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
+    let p = &{ app.palette };
+    let scale = frame.scale();
+    if let Some((clock, rect, shot)) = app.card_fx(card).closing()
+        && shot.covers(rect, scale)
+    {
+        let curve = dialog_curve(false, clock);
+        blend_card(frame, p, (rect, shot), card.radius(), curve);
+    }
+}
+
+/// 绘制区域 `area` 的竖直滚动条，返回本帧滑块的显示状态。
+///
+/// 滚动条平时隐藏，按 [`App::scrollbar_look`] 淡入、淡出和变色，`owner` 的含义见该方法。
+/// 内容高度不超过 `track` 时没有滑块，不绘制。
+pub(in crate::view) fn draw_scrollbar(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    area: ScrollArea,
+    owner: u64,
+    track: Rect,
+    scroll: f32,
+    content: f32,
+) -> ThumbLook {
+    let thumb = scrollbar_thumb(track, scroll, content);
+    let look = app.scrollbar_look(area, owner, scroll, thumb.map(|_| track));
+
+    if let Some(thumb) = thumb {
+        draw_thumb(frame, &app.palette, thumb, look);
+    }
+    look
+}
+
+/// 绘制滚动条的滑块：宽 6 逻辑像素（`SCROLLBAR_THUMB`）的细条，颜色和不透明度按 `look`。
+///
+/// 鼠标位于滑块的可点击区域内或滑块正在被拖动时颜色加深；宽度不随颜色变化，鼠标进出时
+/// 滑块宽度保持一致。
+pub(in crate::view) fn draw_thumb(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    thumb: Rect,
+    look: ThumbLook,
+) {
+    if look.opacity > 0.0 {
+        frame.rounded(thumb, look.color(p.scrollbar, p.scrollbar_active), 3.0);
+    }
+}

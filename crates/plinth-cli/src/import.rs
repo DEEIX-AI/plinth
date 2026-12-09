@@ -160,20 +160,23 @@ fn report_json(report: &ImportReport) -> Json {
 }
 
 fn curl_fetch(url: &str) -> std::result::Result<Vec<u8>, String> {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("Only http/https image URLs are allowed".to_owned());
-    }
+    plinth_preview::import::validate_remote_image_url_with_dns(url)?;
     let output = Command::new("curl")
         .args([
+            "-q",
             "--fail",
             "--silent",
             "--show-error",
             "--location",
+            "--max-redirs",
+            "5",
             "--max-time",
             "15",
             "--max-filesize",
             "20971520",
             "--proto",
+            "=http,https",
+            "--proto-redir",
             "=http,https",
             "--",
             url,

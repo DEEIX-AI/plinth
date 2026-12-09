@@ -174,6 +174,7 @@ fn sample() -> State {
         sign_off_repos: vec![PathBuf::from("/a/项目")],
         pdf_thumbnails_hidden: true,
         markdown_toc_pinned: true,
+        sidebar_outline: true,
         stay_outside_applications: true,
         panel_width: Some(360.0),
         preview_modes: [
@@ -529,4 +530,52 @@ fn pinned_folders_round_trip_toggle_and_remove_cleanly() {
     state.remove_sync_folder(&first);
     assert!(!state.pinned_folders.contains(&first));
     assert!(!state.notebook_workspaces.contains(&first));
+}
+
+#[test]
+fn recorded_workspace_for_picks_deepest_existing_workspace() {
+    let dir = std::env::temp_dir().join(format!("plinth-recorded-ws-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let parent_ws = dir.join("Notes");
+    let nested_ws = parent_ws.join("SubVault");
+    let recent_ws = dir.join("RecentVault");
+    let outside = dir.join("Outside");
+    let missing_ws = dir.join("MissingVault");
+    for d in [&nested_ws, &recent_ws, &outside] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let parent_note = parent_ws.join("top.md");
+    let nested_note = nested_ws.join("chapters/one.md");
+    let recent_note = recent_ws.join("diary.md");
+    let outside_note = outside.join("solo.md");
+    let missing_note = missing_ws.join("ghost.md");
+    std::fs::create_dir_all(nested_note.parent().unwrap()).unwrap();
+    for f in [&parent_note, &nested_note, &recent_note, &outside_note] {
+        std::fs::write(f, "# Note\n").unwrap();
+    }
+
+    let canon = |p: &Path| crate::files::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let state = State {
+        notebook_workspaces: vec![parent_ws.clone(), nested_ws.clone(), missing_ws.clone()],
+        recent: vec![recent_ws.clone()],
+        ..State::default()
+    };
+
+    assert_eq!(
+        state.recorded_workspace_for(&parent_note),
+        Some(canon(&parent_ws))
+    );
+    assert_eq!(
+        state.recorded_workspace_for(&nested_note),
+        Some(canon(&nested_ws))
+    );
+    assert_eq!(
+        state.recorded_workspace_for(&recent_note),
+        Some(canon(&recent_ws))
+    );
+    assert_eq!(state.recorded_workspace_for(&outside_note), None);
+    assert_eq!(state.recorded_workspace_for(&missing_note), None);
+    assert_eq!(state.recorded_workspace_for(&parent_ws), None);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -148,7 +148,9 @@ pub fn run() {
     }
 
     App::apply_preview_state(&mut editor, &state);
-    for problem in open_targets(&mut editor, &args) {
+    let (problems, restored) =
+        open_launch_targets(&mut editor, &args, &state, backup_root.as_deref());
+    for problem in problems {
         eprintln!("plinth: {problem}");
     }
     // `--wait` 给的全是打不开的目标（例如目录）时没有标签可等，窗口在命令行目标处理完之后
@@ -160,17 +162,6 @@ pub fn run() {
         );
         std::process::exit(1);
     }
-    // 没有命令行目标时恢复上次的现场；没有现场则显示开始页。
-    let session = (args.targets.is_empty() && !args.one_off())
-        .then(|| state.last_session())
-        .flatten()
-        .filter(|session| open_session_folder(&mut editor, session));
-    // 从命令行打开的目录没有现场，只恢复其未保存的内容；临时打开时不恢复任何内容。
-    let restored = if args.one_off() {
-        Default::default()
-    } else {
-        app::restore_at_launch(&mut editor, session, backup_root.as_deref())
-    };
     let silent = bench.silent();
     // 上次退出时其他窗口开着的目录：没有命令行目标时与恢复上次的现场一样全部打开，各占一个窗口。
     let others = if args.targets.is_empty() && !args.one_off() {
@@ -246,6 +237,15 @@ pub fn run() {
         }
         // 从命令行打开的目录同样记入「最近打开」。
         app.remember_workspace();
+        app.ensure_default_home_tab();
+    }
+    if !args.targets.is_empty()
+        && args
+            .targets
+            .iter()
+            .any(|t| !plinth_backend::fs::is_dir(&t.path))
+    {
+        app.enable_quick_open_outline();
     }
 
     plinth.add(key, app);
@@ -261,6 +261,55 @@ pub fn run() {
     }
     #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
     updates::after_exit();
+}
+
+pub(crate) fn open_launch_targets(
+    editor: &mut Editor,
+    args: &cli::Args,
+    state: &State,
+    backup_root: Option<&Path>,
+) -> (Vec<String>, app::Restored) {
+    if args.one_off() {
+        return (open_targets(editor, args), Default::default());
+    }
+    let has_dir = args
+        .targets
+        .iter()
+        .any(|t| plinth_backend::fs::is_dir(&t.path));
+    if !args.targets.is_empty()
+        && !has_dir
+        && let Some(ws_root) = args
+            .targets
+            .iter()
+            .find_map(|t| state.recorded_workspace_for(&t.path))
+    {
+        let session = state.session_for(&ws_root);
+        let opened_ws = if let Some(session) = session {
+            open_session_folder(editor, session)
+        } else {
+            editor.open_folder(&ws_root).is_ok()
+        };
+        if opened_ws {
+            let restored = app::restore_at_launch(editor, session, backup_root);
+            let problems = open_targets(editor, args);
+            if let (Some(file), Some(ws)) = (
+                editor.active().and_then(|d| d.path.clone()),
+                &mut editor.workspace,
+            ) {
+                ws.reveal(&file);
+            }
+            return (problems, restored);
+        }
+    }
+    let problems = open_targets(editor, args);
+    let session = args
+        .targets
+        .is_empty()
+        .then(|| state.last_session())
+        .flatten()
+        .filter(|session| open_session_folder(editor, session));
+    let restored = app::restore_at_launch(editor, session, backup_root);
+    (problems, restored)
 }
 
 /// 按命令行参数打开目录和文件，返回需要提示用户的 `Vec<String>`。

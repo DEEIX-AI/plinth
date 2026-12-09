@@ -415,8 +415,79 @@ fn a_tab_dropped_after_the_last_tab_of_a_pane_goes_last() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn writing_workspace_split_panes_render_both_tab_bars_and_navigate_independently() {
+    let dir = sample_folder("writing-panes-render");
+    let a = dir.join("note_a.md");
+    let b = dir.join("note_b.md");
+    std::fs::write(&a, "# Note A\n").unwrap();
+    std::fs::write(&b, "# Note B\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&dir);
+    app.open_path(&a);
+    paint(&mut app);
+
+    app.run_action(Action::SplitRight);
+    paint(&mut app);
+    let [left, right] = app.panes.rects[..] else {
+        panic!("{:?}", app.panes.rects);
+    };
+    assert_eq!(app.panes.dividers.len(), 1);
+    assert!(left.top_bar.right() <= right.top_bar.x);
+    assert_eq!(app.editor.panes.focused, right.id);
+
+    // 验证左右两排都在各自的顶栏画出了当前活页标签的纸面底色（不会互相擦除）。
+    let left_tab = app.with_pane(left.id, |app| {
+        let i = app.editor.active.unwrap();
+        app.hits.tabs.iter().find(|h| h.index == i).unwrap().tab
+    });
+    let right_tab = {
+        let i = app.editor.active.unwrap();
+        app.hits.tabs.iter().find(|h| h.index == i).unwrap().tab
+    };
+    let expected_bg = {
+        let c = app.palette.editor_bg;
+        let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        0xff00_0000 | (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
+    };
+    let renderer = app.frame.renderer.take().unwrap();
+    let scale = renderer.scale_factor();
+    let image = renderer.image().unwrap();
+    let pixel = |x: f32, y: f32| {
+        let (px, py) = ((x * scale) as usize, (y * scale) as usize);
+        image.pixels[py * image.width as usize + px]
+    };
+    assert_eq!(
+        pixel(left_tab.x + left_tab.w * 0.5, left_tab.bottom() - 2.0),
+        expected_bg,
+        "left pane tab bar was overwritten or not drawn"
+    );
+    assert_eq!(
+        pixel(right_tab.x + right_tab.w * 0.5, right_tab.bottom() - 2.0),
+        expected_bg,
+        "right pane tab bar was overwritten or not drawn"
+    );
+    app.frame.renderer = Some(renderer);
+
+    // 在右侧（前台）窗格打开 note_b：仅更新右侧窗格，左侧窗格仍保留 note_a。
+    app.open_path(&b);
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&b).as_path())
+    );
+    let left_doc = app.editor.pane_tabs(left.id).0[0];
+    assert_eq!(
+        app.editor.document(left_doc).unwrap().path.as_deref(),
+        Some(plinth_editor::canonical_path(&a).as_path())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 手动运行：截一张三个窗格（右边再上下拆）加上拆分过的终端的图。
-#[cfg(unix)]
+#[cfg(all(unix, feature = "experimental-modules"))]
 #[test]
 #[ignore = "截图，手动运行"]
 fn shoot_split_panes() {

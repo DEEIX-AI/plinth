@@ -19,6 +19,8 @@ const SEPARATOR: f32 = 9.0;
 const KEY_GAP: f32 = 28.0;
 /// 右边留白（逻辑像素）。
 const RIGHT_PAD: f32 = 12.0;
+/// 带分栏数值的菜单项在左栏文字与右栏数值之间的最小间距（逻辑像素）。
+const DETAIL_GAP: f32 = 16.0;
 /// 菜单的最小、最大宽度（逻辑像素）。
 const WIDTH: (f32, f32) = (160.0, 420.0);
 /// 菜单离窗口边缘至少留出的距离（逻辑像素）。
@@ -47,7 +49,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let window = app.layout.window;
 
     for l in 0..popup.levels.len() {
-        let (w, content) = measure(app, frame, &popup.levels[l].rows, row_base);
+        let search = (l == 0)
+            .then_some((
+                popup.search_placeholder.as_deref().unwrap_or(""),
+                popup.preedit.as_str(),
+            ))
+            .filter(|(placeholder, pre)| !placeholder.is_empty() || !pre.is_empty());
+        let (w, content) = measure(app, frame, &popup.levels[l].rows, row_base, search);
         let w = if l == 0 && workspace {
             popup.min_width
         } else if l == 0 {
@@ -56,9 +64,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             w
         };
         let rect = if l == 0 {
+            let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
+            let above_space = (popup.at.1 - (window.y + MARGIN)).max(0.0);
             let anchor_y_offset = if popup.at_checked {
                 checked_offset(&popup.levels[0].rows).unwrap_or(0.0)
-            } else if workspace && popup.at.1 > window.h * 0.5 {
+            } else if (workspace && popup.at.1 > window.h * 0.5)
+                || (content > below_space && above_space > below_space)
+            {
                 content
             } else {
                 0.0
@@ -108,7 +120,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 row_rect
             })
             .collect();
-        draw_level(app, frame, level, workspace, popup.app_icon.as_deref());
+        draw_level(
+            app,
+            frame,
+            level,
+            workspace,
+            popup.app_icon.as_deref(),
+            search,
+        );
     }
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
@@ -116,9 +135,16 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 }
 
 /// 一级菜单需要的宽度和内容高度（逻辑像素）。
-fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], row_base: f32) -> (f32, f32) {
+fn measure(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rows: &[PopupRow],
+    row_base: f32,
+    search: Option<(&str, &str)>,
+) -> (f32, f32) {
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
+    let detail_col = detail_title_column(frame, rows, size);
     let mut w: f32 = 0.0;
     let mut h = 2.0 * POPUP_PAD;
     let lead = CHECK_COLUMN + icon_column(rows);
@@ -128,17 +154,21 @@ fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], row_base: f32) -
             PopupRow::Separator => continue,
             PopupRow::Heading(text) => frame.measure(FontKind::Ui, small, text),
             PopupRow::Item { label, key, .. } => {
-                let title = frame.measure(FontKind::Ui, size, &label.title);
-                let subtitle = label
-                    .subtitle
-                    .as_deref()
-                    .map_or(0.0, |s| frame.measure(FontKind::Ui, small, s));
                 let key = if key.is_empty() {
                     0.0
                 } else {
                     KEY_GAP + frame.measure(FontKind::Ui, small, key)
                 };
-                title.max(subtitle) + key
+                if let Some(detail) = label.detail.as_deref().filter(|_| label.subtitle.is_none()) {
+                    detail_col + DETAIL_GAP + frame.measure(FontKind::Ui, size, detail) + key
+                } else {
+                    let title = frame.measure(FontKind::Ui, size, &label.title);
+                    let subtitle = label
+                        .subtitle
+                        .as_deref()
+                        .map_or(0.0, |s| frame.measure(FontKind::Ui, small, s));
+                    title.max(subtitle) + key
+                }
             }
             PopupRow::Submenu { label, .. } => {
                 frame.measure(FontKind::Ui, size, &label.title) + KEY_GAP
@@ -147,11 +177,33 @@ fn measure(app: &App, frame: &mut Frame<'_>, rows: &[PopupRow], row_base: f32) -
                 let arrow = if *dir { KEY_GAP } else { 0.0 };
                 frame.measure(FontKind::Ui, size, name) + arrow
             }
-            PopupRow::Query(query) => frame.measure(FontKind::Ui, size, query),
+            PopupRow::Query(query) => {
+                if query.is_empty() && search.is_some_and(|(_, pre)| pre.is_empty()) {
+                    let placeholder = search.map_or("", |(p, _)| p);
+                    frame.measure(FontKind::Ui, size, placeholder)
+                } else {
+                    let pre = search.map_or(0.0, |(_, p)| frame.measure(FontKind::Ui, size, p));
+                    frame.measure(FontKind::Ui, size, query) + pre
+                }
+            }
         };
         w = w.max(lead + text + RIGHT_PAD);
     }
     (w.clamp(WIDTH.0, WIDTH.1), h)
+}
+
+/// 同级菜单中含 `detail` 的项共享的最大左侧标题宽度（逻辑像素）。
+fn detail_title_column(frame: &mut Frame<'_>, rows: &[PopupRow], size: f32) -> f32 {
+    let mut max_w = 0.0_f32;
+    for row in rows {
+        if let PopupRow::Item { label, .. } = row
+            && label.detail.is_some()
+            && label.subtitle.is_none()
+        {
+            max_w = max_w.max(frame.measure(FontKind::Ui, size, &label.title));
+        }
+    }
+    max_w
 }
 
 /// 图标那一列的宽度：有一行带图标时为 [`ICON_COLUMN`]，否则为 0，文字紧接打勾的一列。
@@ -172,6 +224,7 @@ fn row_height(row: &PopupRow, row_base: f32) -> f32 {
     match row {
         PopupRow::Separator => SEPARATOR,
         PopupRow::Heading(_) => 20.0,
+        PopupRow::Query(_) => 30.0,
         PopupRow::Item { label, .. } if label.subtitle.is_some() => ROW_TALL,
         _ => row_base,
     }
@@ -199,111 +252,154 @@ fn draw_level(
     level: &PopupLevel,
     workspace: bool,
     app_icon: Option<&plinth_preview::image::Pixels>,
+    search: Option<(&str, &str)>,
 ) {
     let p = &app.palette;
     let card = level.rect;
     let clip = card.inset(0.0, POPUP_PAD);
     let icons = icon_column(&level.rows);
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
+    let detail_col = detail_title_column(frame, &level.rows, size);
     let basis = ui::text_basis(size, app.metrics.ui);
 
     let list = ui::VisibleWindow::from_rects(&level.row_rects, clip)
         .build(|i| {
             let row = &level.rows[i];
             let row_h = level.row_rects[i].h;
-            let (title, subtitle, icon, checked, enabled, key, submenu) = match row {
-                PopupRow::Heading(label) => {
-                    return ui::hstack()
-                        .w_full()
-                        .h(row_h)
-                        .flex_shrink(0.0)
-                        .pl(WORKSPACE_INSET)
-                        .items_center()
-                        .child(
-                            ui::text(label.as_str())
-                                .text_size(small)
-                                .color(p.text_dim)
-                                .flex_shrink(0.0),
+            let (title, detail, subtitle, icon, checked, enabled, destructive, key, submenu) =
+                match row {
+                    PopupRow::Heading(label) => {
+                        return ui::hstack()
+                            .w_full()
+                            .h(row_h)
+                            .flex_shrink(0.0)
+                            .pl(WORKSPACE_INSET)
+                            .items_center()
+                            .child(
+                                ui::text(label.as_str())
+                                    .text_size(small)
+                                    .color(p.text_dim)
+                                    .flex_shrink(0.0),
+                            );
+                    }
+                    PopupRow::Separator => {
+                        return ui::box_()
+                            .w_full()
+                            .h(row_h)
+                            .flex_shrink(0.0)
+                            .px(ROW_INSET + 6.0)
+                            .justify_center()
+                            .child(ui::divider(p.separator));
+                    }
+                    PopupRow::Query(query) => {
+                        let (placeholder, preedit) = search.unwrap_or(("", ""));
+                        // 键入的文字：搜索图标放在打勾的一列，文字与各行的名称对齐，下面一条分隔线。
+                        let search_slot = ui::custom(
+                            (CHECK_COLUMN + icons, ROW.min(row_h - 1.0).max(0.0)),
+                            move |frame, slot, clip| {
+                                let cy = icon_center_y(app, slot, size);
+                                icons::search(frame, (slot.x + 13.0, cy), 0.75, p.text_muted, clip);
+                            },
                         );
-                }
-                PopupRow::Separator => {
-                    return ui::box_()
-                        .w_full()
-                        .h(row_h)
-                        .flex_shrink(0.0)
-                        .px(ROW_INSET + 6.0)
-                        .justify_center()
-                        .child(ui::divider(p.separator));
-                }
-                PopupRow::Query(query) => {
-                    // 键入的文字：搜索图标放在打勾的一列，文字与各行的名称对齐，下面一条分隔线。
-                    let search_slot = ui::custom(
-                        (CHECK_COLUMN + icons, ROW.min(row_h - 1.0).max(0.0)),
-                        move |frame, slot, clip| {
-                            let cy = icon_center_y(app, slot, size);
-                            icons::search(frame, (slot.x + 13.0, cy), 0.75, p.text_muted, clip);
-                        },
-                    );
-                    return ui::vstack()
-                        .w_full()
-                        .h(row_h)
-                        .flex_shrink(0.0)
-                        .child(
-                            ui::hstack()
-                                .w_full()
-                                .flex_1()
-                                .items_center()
-                                .child(search_slot)
-                                .child(
-                                    ui::text(query.as_str())
+                        let mut input_row = ui::hstack()
+                            .w_full()
+                            .flex_1()
+                            .items_center()
+                            .child(search_slot);
+                        if query.is_empty() && preedit.is_empty() {
+                            input_row = input_row.child(
+                                ui::text(placeholder)
+                                    .text_size(size)
+                                    .color(p.text_dim)
+                                    .flex_shrink(0.0),
+                            );
+                        } else {
+                            input_row = input_row.child(
+                                ui::text(query.as_str())
+                                    .text_size(size)
+                                    .color(p.text)
+                                    .flex_shrink(0.0),
+                            );
+                            if !preedit.is_empty() {
+                                input_row = input_row.child(
+                                    ui::text(preedit)
                                         .text_size(size)
-                                        .color(p.text)
+                                        .color(p.text_muted)
                                         .flex_shrink(0.0),
-                                ),
+                                );
+                            }
+                        }
+                        return ui::vstack()
+                            .w_full()
+                            .h(row_h)
+                            .flex_shrink(0.0)
+                            .child(input_row)
+                            .child(
+                                ui::box_()
+                                    .w_full()
+                                    .h(1.0)
+                                    .px(ROW_INSET + 6.0)
+                                    .flex_shrink(0.0)
+                                    .child(ui::divider(p.separator)),
+                            );
+                    }
+                    PopupRow::Item {
+                        label,
+                        icon,
+                        key,
+                        enabled,
+                        checked,
+                        destructive,
+                        ..
+                    } => (
+                        label.title.as_str(),
+                        label.detail.as_deref().filter(|_| label.subtitle.is_none()),
+                        label.subtitle.as_deref(),
+                        *icon,
+                        *checked,
+                        *enabled,
+                        *destructive,
+                        if workspace { "" } else { key.as_str() },
+                        false,
+                    ),
+                    PopupRow::Submenu {
+                        label,
+                        icon,
+                        checked,
+                        ..
+                    } => (
+                        label.title.as_str(),
+                        None,
+                        None,
+                        *icon,
+                        *checked,
+                        true,
+                        false,
+                        "",
+                        true,
+                    ),
+                    PopupRow::Entry {
+                        name, dir, checked, ..
+                    } => {
+                        let icon = if *dir {
+                            MenuIcon::Folder
+                        } else {
+                            let (glyph, colors) = crate::theme::file_kind(name);
+                            MenuIcon::File(glyph, colors)
+                        };
+                        (
+                            name.as_str(),
+                            None,
+                            None,
+                            Some(icon),
+                            *checked,
+                            true,
+                            false,
+                            "",
+                            *dir,
                         )
-                        .child(
-                            ui::box_()
-                                .w_full()
-                                .h(1.0)
-                                .px(ROW_INSET + 6.0)
-                                .flex_shrink(0.0)
-                                .child(ui::divider(p.separator)),
-                        );
-                }
-                PopupRow::Item {
-                    label,
-                    icon,
-                    key,
-                    enabled,
-                    checked,
-                    ..
-                } => (
-                    label.title.as_str(),
-                    label.subtitle.as_deref(),
-                    *icon,
-                    *checked,
-                    *enabled,
-                    if workspace { "" } else { key.as_str() },
-                    false,
-                ),
-                PopupRow::Submenu {
-                    label,
-                    icon,
-                    checked,
-                    ..
-                } => (label.title.as_str(), None, *icon, *checked, true, "", true),
-                PopupRow::Entry {
-                    name, dir, checked, ..
-                } => {
-                    let icon = if *dir {
-                        MenuIcon::Folder
-                    } else {
-                        let (glyph, colors) = crate::theme::file_kind(name);
-                        MenuIcon::File(glyph, colors)
-                    };
-                    (name.as_str(), None, Some(icon), *checked, true, "", *dir)
-                }
-            };
+                    }
+                };
 
             let hovered = level.hover == Some(i);
             let current_path = matches!(icon, Some(MenuIcon::NotebookFolder { current: true }));
@@ -311,6 +407,8 @@ fn draw_level(
                 band_ink(p)
             } else if current_path {
                 (p.text_muted, p.text_dim)
+            } else if enabled && destructive {
+                (p.error, p.text_dim)
             } else if enabled {
                 (p.text, p.text_dim)
             } else {
@@ -410,6 +508,35 @@ fn draw_level(
                                 .color(dim)
                                 .flex_shrink(0.0),
                         ),
+                    )
+            } else if let Some(detail) = detail {
+                let left_w = (detail_col + DETAIL_GAP).min(room.max(0.0));
+                let title_text =
+                    ellipsize(frame, title, size, (left_w - DETAIL_GAP).max(0.0)).into_owned();
+                let detail_text =
+                    ellipsize(frame, detail, size, (room - left_w).max(0.0)).into_owned();
+                ui::hstack()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .child(
+                        ui::hstack()
+                            .w(left_w)
+                            .h_full()
+                            .items_center()
+                            .flex_shrink(0.0)
+                            .child(
+                                ui::text(title_text)
+                                    .text_size(size)
+                                    .color(ink)
+                                    .flex_shrink(0.0),
+                            ),
+                    )
+                    .child(
+                        ui::text(detail_text)
+                            .text_size(size)
+                            .color(dim)
+                            .flex_shrink(0.0),
                     )
             } else {
                 ui::hstack().flex_1().h_full().items_center().child(

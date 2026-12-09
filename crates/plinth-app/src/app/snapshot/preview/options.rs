@@ -35,8 +35,8 @@ fn text_width(app: &App) -> f32 {
         .width
 }
 
-/// 正文宽度默认为「标准」，不超过 [`MAX_WIDTH`]；在预览右键菜单的「正文宽度」中改为「较宽」
-/// 时不超过 [`WIDE_WIDTH`]，「铺满」时铺满预览，选中的一项打勾，并写回配置。
+/// 正文宽度默认为主题宽度，可在预览右键菜单「正文宽度」中选择预设档位或「全宽」，
+/// 选中的一项打勾，并写回配置。
 #[test]
 fn the_text_width_has_three_levels() {
     use plinth_config::TextWidth;
@@ -44,16 +44,16 @@ fn the_text_width_has_three_levels() {
     app.toggle_sidebar();
     settle(&mut app);
     assert_eq!(text_width(&app), MAX_WIDTH);
-    assert!(app.menu_checked(MenuCommand::TextWidth(0)));
+    assert!(app.menu_checked(MenuCommand::ContentWidth(None)));
 
     let area = app.preview.markdown.area;
-    let choose = |app: &mut App, i: usize| {
+    let choose = |app: &mut App, cmd: MenuCommand| {
         right_click(app, (area.x + area.w / 2.0, area.y + 40.0));
-        app.run_menu_command(MenuCommand::TextWidth(i));
+        app.run_menu_command(cmd);
         settle(app);
     };
-    choose(&mut app, 1);
-    assert_eq!(app.config.markdown_text_width, Some(TextWidth::Wide));
+    choose(&mut app, MenuCommand::ContentWidth(Some(2))); // LG (1024 px)
+    assert_eq!(app.config.markdown_content_width, Some(1024));
     // 已移除主区目录导航：不再在左侧为指示条预留列宽，左右各自保留 32 逻辑像素留白。
     let room = |app: &App| {
         let left = app
@@ -67,13 +67,16 @@ fn the_text_width_has_three_levels() {
             .0;
         (area.right() - 32.0 - left).floor()
     };
-    assert_eq!(text_width(&app), WIDE_WIDTH.min(room(&app)));
-    assert!(app.menu_checked(MenuCommand::TextWidth(1)));
-    choose(&mut app, 2);
+    assert_eq!(text_width(&app), 1024.0_f32.min(room(&app)));
+    assert!(app.menu_checked(MenuCommand::ContentWidth(Some(2))));
+    choose(&mut app, MenuCommand::ContentWidthFull);
+    assert_eq!(app.config.markdown_text_width, Some(TextWidth::Full));
+    assert!(app.menu_checked(MenuCommand::ContentWidthFull));
     assert_eq!(text_width(&app), room(&app));
     assert_eq!(room(&app), (area.w - 64.0).floor());
-    choose(&mut app, 0);
+    choose(&mut app, MenuCommand::ContentWidth(None));
     assert_eq!(text_width(&app), MAX_WIDTH);
+    let _ = WIDE_WIDTH;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -104,19 +107,22 @@ fn shoot_writing_page() {
 }
 
 /// 可编辑的预览按原文编行号：从原文一行的开头排起的显示行写该行的行号，空行和代码块的围栏
-/// 没有；段落里连成一段的几行原文只写第一行。代码块里不再另编行号。
+/// 没有；开启普通换行保留时续行单独编号，关闭后折叠为一段只写首行。代码块里不再另编行号。
 #[test]
 fn the_editable_preview_numbers_source_lines() {
-    let (app, dir) = notes("md-numbers", PreviewMode::Preview);
+    let (mut app, dir) = notes("md-numbers", PreviewMode::Preview);
     assert!(app.markdown_live());
     assert!(!app.markdown_line_numbers_on());
-    let lines = || {
+    let lines = |app: &App| {
         let laid = app.preview.markdown.session.layout.as_ref().unwrap();
         let rope = app.editor.active().unwrap().text().rope().unwrap();
         let found = laid.source_lines(rope, 0.0..laid.height);
         found.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
     };
-    assert_eq!(lines(), [0, 2, 4, 8, 9, 10, 13, 15]);
+    assert_eq!(lines(&app), [0, 2, 4, 5, 8, 9, 10, 13, 15]);
+    assert!(app.run_action(crate::keymap::Action::MarkdownPreserveLineBreaks));
+    settle(&mut app);
+    assert_eq!(lines(&app), [0, 2, 4, 8, 9, 10, 13, 15]);
     // 可编辑的预览在左侧编行号，代码块里不再另编。
     assert!(
         !app.preview
@@ -185,7 +191,7 @@ fn shoot_preview_options() {
     settle(&mut app);
     shoot(&mut app, "md-options-split");
     app.set_preview_mode(PreviewMode::Preview);
-    app.set_text_width(plinth_config::TextWidth::Full);
+    app.set_markdown_content_width_full();
     settle(&mut app);
     shoot(&mut app, "md-options-full");
     let _ = std::fs::remove_dir_all(&dir);
@@ -254,7 +260,7 @@ fn a_long_document_is_laid_out_over_several_frames_after_its_width_changes() {
     let mut app = app_with(&path, false);
     paint(&mut app);
     app.set_preview_mode(PreviewMode::Preview);
-    app.set_text_width(plinth_config::TextWidth::Full);
+    app.set_markdown_content_width_full();
     settle(&mut app);
     let laid = |app: &App| {
         let laid = app.preview.markdown.session.layout.as_ref().unwrap();
@@ -380,7 +386,7 @@ fn a_long_document_keeps_layout_only_near_the_viewport() {
     assert!(!laid.block_at(1450).unwrap().is_shed());
 
     // 改变宽度后分帧重排，排完后离视口远的块仍然释放。
-    app.set_text_width(plinth_config::TextWidth::Full);
+    app.set_markdown_content_width_full();
     settle(&mut app);
     let (shed, drawn, _, seen) = state(&app);
     let laid = app.preview.markdown.session.layout.as_ref().unwrap();

@@ -163,10 +163,14 @@ fn required_blank_lines(left: &ClosingEdge, right: &OpeningEdge, separate: bool)
 }
 
 fn leading_rule(before: &str, right: &str, opts: GuardOptions) -> bool {
-    !opts.has_frontmatter
-        && before.is_empty()
-        && right.lines().next().is_some_and(|line| line == "---")
-        && right.lines().skip(1).any(|line| line == "---")
+    if opts.has_frontmatter || !before.is_empty() {
+        return false;
+    }
+    let mut lines = right.lines();
+    lines
+        .next()
+        .is_some_and(|line| line.trim_start_matches('\u{feff}') == "---")
+        && lines.any(|line| matches!(line, "---" | "..."))
 }
 
 fn seam(before: &str, after: &str, opts: GuardOptions) -> String {
@@ -234,7 +238,8 @@ pub fn guard_splice(
         &format!("{inserted}{eol}{after}", eol = opts.eol),
         opts,
     ) {
-        body.insert(0, '-');
+        let bom = usize::from(body.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
+        body.insert(bom, '-');
     } else if !before.trim().is_empty()
         && body
             .lines()
@@ -271,7 +276,10 @@ pub(super) fn guard_after_delete(
     after: &str,
     opts: GuardOptions,
 ) -> Option<GuardedSplice> {
-    let after_prefix_replace = leading_rule(before, after, opts).then(|| (3, "----".into()));
+    let after_prefix_replace = leading_rule(before, after, opts).then(|| {
+        let bom = usize::from(after.starts_with('\u{feff}')) * '\u{feff}'.len_utf8();
+        (bom + 3, format!("{}----", &after[..bom]))
+    });
     let left = ClosingEdge::at(before);
     let right = OpeningEdge::at(after);
     let needs_seam = left.fence.is_some()
@@ -354,5 +362,28 @@ mod tests {
             GuardOptions::new(false, false),
         );
         assert_eq!(plan.prefix_fix, "\n");
+    }
+
+    #[test]
+    fn disambiguates_leading_rule_closed_with_dots_or_preceded_by_bom() {
+        let dots = guard_after_delete(
+            "",
+            "---\n\ntitle: foo\n...\n\nbody\n",
+            GuardOptions::new(false, false),
+        )
+        .unwrap();
+        assert_eq!(dots.after_prefix_replace, Some((3, "----".into())));
+
+        let bom = guard_after_delete(
+            "",
+            "\u{feff}---\n\ntitle: foo\n---\n\nbody\n",
+            GuardOptions::new(false, false),
+        )
+        .unwrap();
+        let bom_len = '\u{feff}'.len_utf8();
+        assert_eq!(
+            bom.after_prefix_replace,
+            Some((bom_len + 3, "\u{feff}----".into()))
+        );
     }
 }

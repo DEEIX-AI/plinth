@@ -77,9 +77,10 @@ fn big_tree_does_not_steal_clicks_from_the_editor() {
     assert!(doc.selection.to() > doc.selection.from());
 
     // 状态栏同样如此：从状态栏按下并拖到文件树区域，文件树不滚动。
-    app.on_mouse_move(text.x + 40.0, app.layout.status.y + 4.0);
+    let status_blank_x = app.layout.status.x + app.layout.status.w / 2.0;
+    app.on_mouse_move(status_blank_x, app.layout.status.y + 4.0);
     app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(text.x + 40.0, tree.y + 4.0);
+    app.on_mouse_move(status_blank_x, tree.y + 4.0);
     app.on_mouse_up(MouseButton::Left);
     assert_eq!(app.panels.tree.scroll, scroll);
 

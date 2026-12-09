@@ -13,6 +13,7 @@ impl Setting {
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBar => t!("settings-status-bar"),
+            Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::OpenFolder => t!("settings-open-folder"),
@@ -48,7 +49,6 @@ impl Setting {
             Setting::InstallTheme => t!("settings-install-theme"),
             Setting::BodyFont => t!("settings-body-font"),
             Setting::CodeFont => t!("settings-code-font"),
-            Setting::CustomFontSize => t!("settings-custom-font-size"),
             Setting::MarkdownFontSize => t!("settings-markdown-font-size"),
             Setting::LineHeight => t!("settings-line-height"),
             Setting::LetterSpacing => t!("settings-letter-spacing"),
@@ -59,7 +59,6 @@ impl Setting {
             Setting::TabWidth => t!("settings-tab-width"),
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
-            Setting::PersistentTabs => t!("settings-persistent-tabs"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
             Setting::RestoreFolder => t!("settings-restore-folder"),
             Setting::DropFolder => t!("settings-drop-folder"),
@@ -87,6 +86,7 @@ impl Setting {
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
+            Setting::MarkdownPreserveLineBreaks => t!("settings-markdown-preserve-line-breaks"),
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
             Setting::CheckUpdates => t!("settings-check-updates"),
@@ -121,8 +121,12 @@ impl Setting {
             }
             Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
+            Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
+            Setting::MarkdownPreserveLineBreaks => {
+                Some(t!("settings-markdown-preserve-line-breaks-desc"))
+            }
             Setting::OpenFolder => Some(t!("settings-open-folder-desc")),
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
@@ -154,7 +158,6 @@ impl Setting {
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
-            Setting::PersistentTabs => Some(t!("settings-persistent-tabs-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
             Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
@@ -214,7 +217,6 @@ impl Setting {
             Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
                 SettingControl::Stepper
             }
-            Setting::MarkdownFontSize => SettingControl::Number,
             Setting::WorkspaceImageFolder | Setting::ImageFolder | Setting::ImageName => {
                 SettingControl::Text
             }
@@ -222,15 +224,14 @@ impl Setting {
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme => SettingControl::Themes,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
-            Setting::CustomFontSize
-            | Setting::RestoreWindow
+            Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::StatusBar
+            | Setting::AppMenuButton
             | Setting::SelectionToolbar
             | Setting::MarkdownShortcuts
             | Setting::AutoSave
             | Setting::HotExit
-            | Setting::PersistentTabs
             | Setting::ConfirmClose
             | Setting::RestoreFolder
             | Setting::CompactFolders
@@ -247,6 +248,7 @@ impl Setting {
             | Setting::AttributionEnabled
             | Setting::AttributionShowHighlights
             | Setting::MarkdownLineNumbers
+            | Setting::MarkdownPreserveLineBreaks
             | Setting::MarkdownFocus
             | Setting::MarkdownTypewriter
             | Setting::CheckUpdates
@@ -260,13 +262,14 @@ impl Setting {
             | Setting::ImportLocalizeImages
             | Setting::ImportOpenAfter
             | Setting::ExportHtmlInlineAssets => SettingControl::Switch,
-            Setting::TerminalShell => SettingControl::Command,
-            Setting::BodyFont
-            | Setting::CodeFont
+            Setting::TerminalShell
+            | Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::LetterSpacing
             | Setting::ContentWidth
-            | Setting::ParagraphSpacing
+            | Setting::ParagraphSpacing => SettingControl::Command,
+            Setting::BodyFont
+            | Setting::CodeFont
             | Setting::RenderWhitespace
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition

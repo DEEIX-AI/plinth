@@ -215,6 +215,32 @@ pub fn operation_range(
     rope.byte_to_char(start)..rope.byte_to_char(end)
 }
 
+/// 单行选区经 [`operation_range`] 向左扩选后，键入或粘贴普通文本时保留原有的列表与任务前缀。
+pub fn preserve_single_line_list_prefix(
+    rope: &Rope,
+    selection: Selection,
+    mut range: Range<usize>,
+    replace: &str,
+) -> Range<usize> {
+    if selection.is_empty() || replace.is_empty() || enter::list_prefix(replace).is_some() {
+        return range;
+    }
+    let chars = rope.len_chars();
+    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let line = rope.char_to_line(from);
+    if rope.char_to_line(to) != line {
+        return range;
+    }
+    let text = line_text(rope, line);
+    if let Some(marker) = enter::list_prefix(&text) {
+        let marker_end = rope.byte_to_char(rope.line_to_byte(line) + marker.end);
+        if from >= marker_end && range.start < marker_end {
+            range.start = marker_end.min(range.end);
+        }
+    }
+    range
+}
+
 /// 规划 Markdown 单选区复制的剪贴板载荷；选区字节数超过 `max_copy_bytes` 时返回 `None`。
 ///
 /// - `markdown` 为真、位于代码块/公式等字面块内或内容超限时，返回 [`CopyPayload::Plain`]；
@@ -804,7 +830,7 @@ mod tests {
 
         // 未展开标记时：覆盖整项可见文字应一并包入 `- ` 与 `**`。
         let expanded = operation_range(&rope, Selection::new(from, to), Some(&parsed), true, None);
-        assert_eq!(rope.slice(expanded).to_string(), "- **重点**");
+        assert_eq!(rope.slice(expanded.clone()).to_string(), "- **重点**");
 
         // 光标正在加粗内（标记已展开）时：仅保留用户选中部分。
         let revealed = Some(text.find("重点").unwrap());
@@ -816,6 +842,35 @@ mod tests {
             revealed,
         );
         assert_eq!(rope.slice(exact).to_string(), "重点");
+
+        // 直接替换文字时保留 `- ` 与 `- [x] ` 列表前缀。
+        let preserved =
+            preserve_single_line_list_prefix(&rope, Selection::new(from, to), expanded, "新字");
+        assert_eq!(rope.slice(preserved).to_string(), "**重点**");
+
+        let task = "- [x] task alpha\n";
+        let task_rope = Rope::from_str(task);
+        let task_parsed = markdown::parse(task);
+        let t_from = task_rope.byte_to_char("- [x] ".len());
+        let t_to = task_rope.byte_to_char("- [x] task alpha".len());
+        let t_op = operation_range(
+            &task_rope,
+            Selection::new(t_from, t_to),
+            Some(&task_parsed),
+            true,
+            None,
+        );
+        assert_eq!(
+            task_rope.slice(t_op.clone()).to_string(),
+            "- [x] task alpha"
+        );
+        let t_preserved = preserve_single_line_list_prefix(
+            &task_rope,
+            Selection::new(t_from, t_to),
+            t_op,
+            "replaced",
+        );
+        assert_eq!(task_rope.slice(t_preserved).to_string(), "task alpha");
     }
 
     #[test]

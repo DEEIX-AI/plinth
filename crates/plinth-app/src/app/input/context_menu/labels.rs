@@ -70,6 +70,7 @@ impl App {
                 if i == 0 {
                     return MenuLabel {
                         title: full.replace(['\n', '\r', '\t'], " "),
+                        detail: None,
                         subtitle: None,
                         tooltip: Some(full),
                     };
@@ -82,6 +83,7 @@ impl App {
                     > 1;
                 MenuLabel {
                     title: name.replace(['\n', '\r', '\t'], " "),
+                    detail: None,
                     subtitle: path
                         .parent()
                         .filter(|_| duplicate)
@@ -101,12 +103,31 @@ impl App {
                 MenuLabel::plain(title)
             }
             MenuCommand::ThemeCustom(index) => {
-                let title = self
+                let raw = self
                     .themes
                     .custom_by_index(index)
                     .map(|t| t.meta.name.as_str())
                     .unwrap_or_default();
-                MenuLabel::plain(title)
+                let title: String = raw
+                    .chars()
+                    .filter_map(|c| match c {
+                        '\n' | '\r' | '\t' => Some(' '),
+                        c if c.is_control()
+                            || matches!(
+                                c,
+                                '\u{061C}'
+                                    | '\u{200E}'
+                                    | '\u{200F}'
+                                    | '\u{202A}'..='\u{202E}'
+                                    | '\u{2066}'..='\u{2069}'
+                            ) =>
+                        {
+                            None
+                        }
+                        c => Some(c),
+                    })
+                    .collect();
+                MenuLabel::plain(&title)
             }
             MenuCommand::ExportPreset(index) => {
                 let title = self.export_preset_label(index);
@@ -141,6 +162,7 @@ impl App {
                 };
                 MenuLabel {
                     title: title.to_owned(),
+                    detail: None,
                     subtitle: None,
                     tooltip: None,
                 }
@@ -149,38 +171,48 @@ impl App {
                 let shell = self.terminal_shell_list().into_iter().nth(i);
                 MenuLabel {
                     title: shell.as_ref().map(|s| s.name.clone()).unwrap_or_default(),
+                    detail: None,
                     subtitle: shell.map(|s| s.command),
                     tooltip: None,
                 }
             }
-            MenuCommand::LineHeight(Some(i)) => MenuLabel::plain(
-                &crate::layout::LINE_HEIGHT_OPTIONS
-                    .get(i)
-                    .map(|&v| crate::layout::line_height_label(Some(v)))
-                    .unwrap_or_default(),
-            ),
-            MenuCommand::LetterSpacing(Some(i)) => MenuLabel::plain(
-                &crate::layout::LETTER_SPACING_OPTIONS
-                    .get(i)
-                    .map(|&v| crate::layout::letter_spacing_label(Some(v)))
-                    .unwrap_or_default(),
-            ),
-            MenuCommand::ContentWidth(Some(i)) => MenuLabel::plain(
-                &crate::layout::CONTENT_WIDTH_OPTIONS
-                    .get(i)
-                    .map(|&v| crate::layout::content_width_label(Some(v)))
-                    .unwrap_or_default(),
-            ),
-            MenuCommand::ParagraphSpacing(Some(i)) => MenuLabel::plain(
-                &crate::layout::PARAGRAPH_SPACING_OPTIONS
-                    .get(i)
-                    .map(|&v| crate::layout::paragraph_spacing_label(Some(v)))
-                    .unwrap_or_default(),
-            ),
+            MenuCommand::MarkdownFontSize(Some(i)) => {
+                match crate::layout::font_size_option_parts(i) {
+                    Some((tier, value)) => MenuLabel::with_detail(tier, value),
+                    None => MenuLabel::plain(""),
+                }
+            }
+            MenuCommand::LineHeight(Some(i)) => match crate::layout::line_height_option_parts(i) {
+                Some((tier, value)) => MenuLabel::with_detail(tier, value),
+                None => MenuLabel::plain(""),
+            },
+            MenuCommand::LetterSpacing(Some(i)) => {
+                match crate::layout::letter_spacing_option_parts(i) {
+                    Some((tier, value)) => MenuLabel::with_detail(tier, value),
+                    None => MenuLabel::plain(""),
+                }
+            }
+            MenuCommand::ContentWidth(Some(i)) => {
+                match crate::layout::content_width_option_parts(i) {
+                    Some((tier, value)) => MenuLabel::with_detail(tier, value),
+                    None => MenuLabel::plain(""),
+                }
+            }
+            MenuCommand::ContentWidthFull => {
+                let (tier, value) = crate::layout::content_width_full_parts();
+                MenuLabel::with_detail(tier, value)
+            }
+            MenuCommand::ParagraphSpacing(Some(i)) => {
+                match crate::layout::paragraph_spacing_option_parts(i) {
+                    Some((tier, value)) => MenuLabel::with_detail(tier, value),
+                    None => MenuLabel::plain(""),
+                }
+            }
             MenuCommand::DefaultShell(Some(i)) => {
                 let shell = self.terminal.shells.get(i);
                 MenuLabel {
                     title: shell.map(|s| s.name.clone()).unwrap_or_default(),
+                    detail: None,
                     subtitle: shell.map(|s| s.command.clone()),
                     tooltip: None,
                 }
@@ -196,6 +228,7 @@ impl App {
             {
                 MenuLabel {
                     title: t!("settings-terminal-font-default").to_owned(),
+                    detail: None,
                     subtitle: None,
                     tooltip: None,
                 }
@@ -222,6 +255,7 @@ impl App {
         };
         MenuLabel {
             title: doc.name().into_owned(),
+            detail: None,
             subtitle: crate::app::workspace::tab_names::tab_folder(docs, i),
             tooltip: doc
                 .path

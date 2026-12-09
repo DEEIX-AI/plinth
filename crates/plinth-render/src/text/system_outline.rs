@@ -131,6 +131,9 @@ mod macos {
         ///
         /// CoreText 字体从该文件本身创建，不按名字创建，避免取到系统中同名字体的其他副本。
         pub(crate) fn new(path: &Path, postscript: &str, font: &FontRef) -> Option<SystemOutlines> {
+            if !path.starts_with("/System/Library/") && !path.starts_with("/Library/Fonts/") {
+                return None;
+            }
             let descriptor = descriptor_in(path, postscript)?;
             // SAFETY: `descriptor` 是下面取到的有效描述符，调用期间保持存活；矩阵参数传 null
             // 表示使用单位矩阵，`CTFontCreateWithFontDescriptor` 接受该值。

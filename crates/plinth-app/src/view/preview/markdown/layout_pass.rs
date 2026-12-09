@@ -1,0 +1,392 @@
+//! Markdown 预览排版决策管线：缓存命中、`Near` 就地刷新、单块快路径与分帧重排。
+
+use std::path::PathBuf;
+
+use plinth_render::{Frame, Rect};
+use plinth_richtext::LiveLeaf;
+
+use crate::app::{App, Focus};
+use crate::layout::drawn_scroll;
+
+use crate::app::preview::markdown::laid::*;
+
+/// mermaid 图的高度上限占预览区高度的比例。
+const TALL_SHARE: f32 = 0.66;
+/// mermaid 图高度上限的最小值（逻辑像素）。
+const TALL_MIN: f32 = 320.0;
+
+pub(super) struct LayoutOutcome {
+    pub(super) laid: Laid,
+    pub(super) still: Option<(usize, f32)>,
+    pub(super) before: Option<(Before, bool)>,
+    pub(super) key: Key,
+    pub(super) pad: f32,
+    pub(super) left: f32,
+    pub(super) blank: bool,
+}
+
+fn compute_near(
+    app: &App,
+    area: Rect,
+    pad: f32,
+    live: Option<&LiveLeaf>,
+    block_selected: bool,
+) -> Near {
+    let view = drawn_scroll(
+        app.preview
+            .markdown
+            .scroll()
+            .min(app.preview.markdown.max_scroll()),
+    ) - pad;
+    let around = |block: usize| block.saturating_sub(NEAR_BLOCKS)..block + NEAR_BLOCKS + 1;
+    let chosen = app.preview.markdown.selection;
+    let picked = (app.preview.markdown.session.layout.as_ref().zip(chosen))
+        .map(|(laid, (a, b))| laid.block_range_for_selection(a, b));
+    let caret = live.as_ref().map(|live| around(live.block));
+    let head = (app.markdown_live() && app.live_caret_shown() && !block_selected)
+        .then(|| app.live_caret_source())
+        .flatten()
+        .filter(|&source| live.as_ref().is_none_or(|live| live.at != source))
+        .and_then(|_| app.live_leaf())
+        .map(|leaf| around(leaf.block));
+    Near {
+        rows: (view - area.h, view + area.h * 2.0),
+        blocks: caret.into_iter().chain(head).chain(picked).collect(),
+    }
+}
+
+fn with_layout_input<R>(
+    app: &mut App,
+    colors: plinth_typeset::Colors,
+    style: &plinth_theme::TypesetStyle,
+    preedit: &str,
+    properties: Option<plinth_preview::markdown::Block>,
+    f: impl FnOnce(LayoutInput<'_>) -> R,
+) -> R {
+    let p = app.palette;
+    let doc_path = app.editor.active().and_then(|d| d.path.clone());
+    let active_doc_id = app.editor.active().map(|d| d.id);
+    let remote_images = app.config.markdown_remote_images != Some(false);
+    let editable = app.markdown_live();
+    let checked = app
+        .editor
+        .active()
+        .is_some_and(|d| app.preview.markdown.is_checked(d.revision));
+    let image_path = |url: &str| {
+        crate::app::preview::markdown::image_path(doc_path.as_deref(), url, remote_images)
+    };
+    let token = |kind| p.token(kind);
+    let rope = app.editor.active().and_then(|d| d.text().rope());
+    let md = &mut app.preview.markdown;
+    let input = LayoutInput {
+        rope,
+        preedit,
+        surface: p.editor_bg,
+        accent: p.accent,
+        colors,
+        style,
+        dark: p.dark,
+        token: &token,
+        images: &md.images,
+        image_path: &image_path,
+        memo: &mut md.memo,
+        toggled: &md.toggled,
+        editable,
+        checked,
+        properties,
+        decorations: Some(&md.session.decorations),
+        table_widths: active_doc_id.and_then(|id| md.table_col_widths.get(&id)),
+        table_widths_rev: md.table_widths_rev,
+    };
+    f(input)
+}
+
+fn request_wanted_images(app: &mut App, wanted_images: Vec<(PathBuf, String)>) {
+    for (path, url) in wanted_images {
+        app.request_markdown_image(&path, &url);
+    }
+}
+
+pub(super) fn resolve_layout(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    area: Rect,
+    parsed: &plinth_preview::markdown::Markdown,
+    prev_scroll: f32,
+    block_selected: bool,
+) -> LayoutOutcome {
+    let p = &{ app.palette };
+    let pad = if area.w >= 600.0 { PAD } else { PAD_NARROW };
+    let widest = app.markdown_content_width();
+    let width = (area.w - pad * 2.0).clamp(1.0, widest).floor();
+    let left = (area.x + (area.w - width) / 2.0).round();
+    let _ = super::line_numbers::number_room(app, frame);
+    let base = app.markdown_base_size();
+    let style = app.theme_variant().style;
+    let colors = plinth_typeset::Colors::from_theme(app.theme_variant());
+    let source = app.preview.markdown.parse_serial;
+    let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
+    let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
+    let current_rev = app.editor.active().map(|d| d.revision);
+    let (images_version, loaded) = app.begin_markdown_layout(width, current_rev, live_key.as_ref());
+    let key = Key {
+        theme_rev: app.theme_rev,
+        width,
+        base,
+        line_height: app.markdown_line_height(),
+        paragraph_gap: app.markdown_paragraph_gap(),
+        letter_spacing: app.markdown_letter_spacing(),
+        fonts: app.font_rev,
+        text: p.text,
+        background: p.editor_bg,
+        images: images_version,
+        // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
+        numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
+        tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
+        horizontal_scroll: true,
+    };
+    let blank = live.as_ref().is_some_and(|l| l.blank);
+    let toggled = app.preview.markdown.toggled_now.take();
+    let property_changed = std::mem::take(&mut app.preview.markdown.property_layout_dirty);
+    // 重排之前光标在旧排版里的高度：重排后据此保持光标在屏幕上不动（见 [`keep_caret_still`]）。
+    let mut still = None;
+    // 记录重排之前各块的绘制位置，重排后各块从该位置滑动到新位置（见 `BlockMotion`）。
+    let mut before = None;
+    // 很长的文档只保留这个范围内的块的排版结果：视口前后各两屏，以及光标、选区所在的块前后。
+    let near = compute_near(app, area, pad, live.as_ref(), block_selected);
+    let table_widths_rev = app.preview.markdown.table_widths_rev;
+    let widgets_hash = app
+        .preview
+        .markdown
+        .session
+        .decorations
+        .block_widget_fingerprint();
+    let laid = crate::frame_log::time_layout(|| match app.preview.markdown.session.layout.take() {
+        Some(laid)
+            if laid.matches_frame(
+                key,
+                source,
+                live_key.as_ref(),
+                widgets_hash,
+                table_widths_rev,
+                &near,
+                area.h,
+            ) && loaded.is_empty()
+                && toggled.is_none()
+                && !property_changed =>
+        {
+            laid
+        }
+        Some(mut laid)
+            if laid.can_resume(
+                key,
+                source,
+                live_key.as_ref(),
+                widgets_hash,
+                table_widths_rev,
+            ) && !laid.pending()
+                && loaded.is_empty()
+                && toggled.is_none()
+                && !property_changed =>
+        {
+            // 纯滚动或跳转跨出 `Near` 缓冲：就地释放离屏块、重排新进入视口的块，不重建整篇排版。
+            let properties = parsed
+                .properties
+                .as_ref()
+                .filter(|_| app.note_properties_available())
+                .map(|(_, fields)| app.property_panel(fields));
+            let preedit = app.preedit_at(Focus::Editor).to_owned();
+            let wanted_images =
+                with_layout_input(app, colors, &style, &preedit, properties, |input| {
+                    laid.refresh_near(input, frame, parsed, live.as_ref(), near)
+                });
+            request_wanted_images(app, wanted_images);
+            laid
+        }
+        old => {
+            // 继续上一帧未完成的排版，或视口移到了保留的范围之外：排版条件和文字都未变，选区、
+            // 查找结果和光标位置保留。
+            let resumed = old.as_ref().is_some_and(|l| {
+                l.can_resume(
+                    key,
+                    source,
+                    live_key.as_ref(),
+                    widgets_hash,
+                    table_widths_rev,
+                ) && loaded.is_empty()
+                    && toggled.is_none()
+            });
+            // 文字变了：选区、查找用的文字作废。只是重排（宽度、图片变了）时选区留着。
+            if old.as_ref().is_none_or(|l| l.source != source) {
+                app.preview.markdown.selection = None;
+            }
+            let mut slide = false;
+            if !resumed {
+                app.preview.markdown.find_doc = None;
+                still = app
+                    .markdown_live()
+                    .then(|| app.live_caret_source())
+                    .flatten()
+                    .and_then(|caret| {
+                        app.old_markdown_caret(old.as_ref(), source, live_key.as_ref(), caret)
+                    });
+                slide = std::mem::take(&mut app.preview.markdown.slide);
+                let motion = app.preview.markdown.motion.as_ref();
+                // 纯文字输入（已有编辑态且版本号或 IME preedit 变化）不触发块滑动与淡入动画，跳过对整篇拍快照并清理旧动画。
+                let typing = old
+                    .as_ref()
+                    .is_some_and(|l| l.is_typing_update(current_rev, live_key.as_ref()));
+                if (typing && !slide) || app.preview.markdown.table_col_resize.is_some() {
+                    app.preview.markdown.motion = None;
+                } else {
+                    before = old
+                        .as_ref()
+                        .filter(|l| l.key == key && app.markdown_live())
+                        .map(|l| {
+                            (
+                                l.snapshot_before(
+                                    prev_scroll,
+                                    |i| motion.map_or(0.0, |m| m.offset(i)),
+                                    current_rev,
+                                ),
+                                slide,
+                            )
+                        });
+                }
+            }
+            // 单块常规实时输入快路径：条件、挂件与块数未变且无需过渡动画时，就地重排改动的块。
+            let properties = parsed
+                .properties
+                .as_ref()
+                .filter(|_| app.note_properties_available())
+                .map(|(_, fields)| app.property_panel(fields));
+            let preedit = app.preedit_at(Focus::Editor).to_owned();
+            let mut old = old;
+            let patched = if before.is_none()
+                && !slide
+                && !resumed
+                && loaded.is_empty()
+                && toggled.is_none()
+                && !property_changed
+                && properties.is_none()
+                && old.as_ref().is_some_and(|l| {
+                    l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
+                }) {
+                let mut candidate = old.take().unwrap();
+                let result = with_layout_input(app, colors, &style, &preedit, None, |input| {
+                    candidate.patch_edited(
+                        input,
+                        frame,
+                        parsed,
+                        source,
+                        live.as_ref(),
+                        near.clone(),
+                    )
+                });
+                match result {
+                    Some(wanted_images) => {
+                        request_wanted_images(app, wanted_images);
+                        Some(candidate)
+                    }
+                    None => {
+                        old = Some(candidate);
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            if let Some(laid) = patched {
+                laid
+            } else {
+                // 文字未变时保留旧的各块供沿用，并记录视口顶边所在的块，排版期间保持其屏幕位置。
+                let same = (old.as_ref())
+                    .filter(|l| l.source == source && l.block_count() == parsed.blocks.len());
+                let width_changed = same.is_some_and(|l| l.key.width != key.width);
+                let top = drawn_scroll(
+                    app.preview
+                        .markdown
+                        .scroll()
+                        .min(app.preview.markdown.max_scroll()),
+                );
+                let held = same.and_then(|l| l.place_at(l.content_y(top)));
+                let mut window =
+                    same.map(|l| l.blocks_in(l.content_y(top) - area.h, top + area.h * 2.0));
+                let mut kept = same.map(Laid::clone_blocks);
+                let was_pending = same.is_some_and(Laid::pending);
+                // 有图片刚读好时，用到它的块大小变了，需要重排；折叠块开合时，它所在的块需要
+                // 重排；其余块沿用上次的结果。
+                let mut reuse = old.as_ref().filter(|l| l.key == key).map(|l| {
+                    l.fresh()
+                        .into_iter()
+                        .filter(|(_, block)| {
+                            !block.uses_any(&loaded)
+                                && toggled.as_deref().is_none_or(|url| !block.links_to(url))
+                        })
+                        .collect()
+                });
+                let deadline = app.preview.markdown.catch_up_deadline();
+                // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
+                let mut laid = loop {
+                    let later = (kept.as_deref().zip(window.clone())).map(|(old, window)| Later {
+                        old,
+                        window,
+                        deadline,
+                    });
+                    let fresh = reuse.take().unwrap_or_default();
+                    let (laid, wanted_images) = with_layout_input(
+                        app,
+                        colors,
+                        &style,
+                        &preedit,
+                        properties.clone(),
+                        |input| {
+                            Laid::build(
+                                input,
+                                frame,
+                                parsed,
+                                key,
+                                source,
+                                live.as_ref(),
+                                fresh,
+                                later,
+                                Some(near.clone()),
+                            )
+                        },
+                    );
+                    request_wanted_images(app, wanted_images);
+                    let y = held.map_or(top - pad, |(i, off)| {
+                        laid.top(i) + off.min(laid.room_below(i))
+                    });
+                    let seen = laid.blocks_in(y, y + area.h);
+                    if window.as_ref() == Some(&seen) || !laid.has_stale_in(seen.clone()) {
+                        break laid;
+                    }
+                    (reuse, window) = (Some(laid.fresh()), Some(seen));
+                    kept = Some(laid.into_blocks());
+                };
+                // 分帧排版和图片加载完成后，视口顶边所在块的屏幕位置不变。
+                let anchored = width_changed || was_pending || laid.pending() || !loaded.is_empty();
+                if let Some((i, off)) = held.filter(|_| anchored) {
+                    let y = laid.top(i) + off.min(laid.room_below(i)) + pad;
+                    app.preview.markdown.set_scroll(y);
+                    still = None;
+                }
+                app.preview.markdown.finish_catch_up(laid.pending());
+                // 释放了要画的项的块不再使用排版缓存，缓存只保留其余的块用到的条目。
+                laid.sweep_memo(&mut app.preview.markdown.memo);
+                laid.restore_hscroll_from(old.as_ref());
+                laid
+            }
+        }
+    });
+    LayoutOutcome {
+        laid,
+        still,
+        before,
+        key,
+        pad,
+        left,
+        blank,
+    }
+}

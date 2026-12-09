@@ -2,8 +2,8 @@
 
 use plinth_render::Rect;
 pub(crate) use plinth_richtext::table::{
-    TableBar, TableHandleDrag, TableHover, col_boundaries, col_pill_rect, col_plus_rect,
-    col_resize_at, corner_button_rect, hover_at, row_boundaries, row_pill_rect, row_plus_rect,
+    TableBar, TableHover, col_boundaries, col_pill_rect, col_plus_rect, col_resize_at,
+    corner_button_rect, hover_at, row_boundaries, row_pill_rect, row_plus_rect,
 };
 
 use super::{App, DocumentId};
@@ -13,6 +13,9 @@ pub(crate) type TableSelection = plinth_richtext::TableSelection<DocumentId>;
 
 /// 正在进行的表格列宽拖拽状态。
 pub(crate) type TableColResize = plinth_richtext::TableColResize<DocumentId>;
+
+/// 正在进行的表格行或列手柄拖拽状态。
+pub(crate) type TableHandleDrag = plinth_richtext::TableHandleDrag<DocumentId>;
 
 impl App {
     /// 当前激活且与文档版本一致的可编辑表格矩形选区。
@@ -71,6 +74,13 @@ impl App {
     ) {
         use crate::app::input::context_menu::{MenuTarget, TableMenuKind};
         use plinth_richtext::overlay::TableControl;
+        let Some((doc_id, revision, readonly)) = self
+            .editor
+            .active()
+            .map(|doc| (doc.id, doc.revision, doc.readonly_reason().is_some()))
+        else {
+            return;
+        };
         let Some(hit) = self
             .hits
             .markdown_tables
@@ -82,11 +92,15 @@ impl App {
         };
         let (kind, position) = match action {
             TableControl::InsertColumn(at) => {
-                self.run_table_handle_op(hit.range, 0, 0, &format!("insert-col:{at}"));
+                if !readonly {
+                    self.run_table_handle_op(hit.range, 0, 0, &format!("insert-col:{at}"));
+                }
                 return;
             }
             TableControl::InsertRow(at) => {
-                self.run_table_handle_op(hit.range, 0, 0, &format!("insert-row:{at}"));
+                if !readonly {
+                    self.run_table_handle_op(hit.range, 0, 0, &format!("insert-row:{at}"));
+                }
                 return;
             }
             TableControl::Menu => (TableMenuKind::Table, (rect.x, rect.bottom() + 4.0)),
@@ -108,6 +122,8 @@ impl App {
         };
         self.open_context_menu(
             MenuTarget::TableHandle {
+                doc: doc_id,
+                revision,
                 block,
                 range: hit.range,
                 kind,
@@ -123,6 +139,14 @@ impl App {
         start: (f32, f32),
     ) -> bool {
         use plinth_richtext::overlay::ControlHandle;
+        let Some((doc_id, revision)) = self
+            .editor
+            .active()
+            .filter(|doc| doc.readonly_reason().is_none())
+            .map(|doc| (doc.id, doc.revision))
+        else {
+            return false;
+        };
         let Some(ControlHandle::Table { block, action }) =
             self.hits.markdown_controls.get(&link_index)
         else {
@@ -139,7 +163,9 @@ impl App {
         else {
             return false;
         };
-        let Some(drag) = TableHandleDrag::start_for_control(&hit, action, start, link_index) else {
+        let Some(drag) =
+            TableHandleDrag::start_for_control(doc_id, revision, &hit, action, start, link_index)
+        else {
             return false;
         };
         self.preview.markdown.table_drag = Some(drag);
@@ -152,6 +178,14 @@ impl App {
         let Some(mut drag) = self.preview.markdown.table_drag.take() else {
             return;
         };
+        if !self
+            .editor
+            .active()
+            .is_some_and(|doc| drag.matches(doc.id, doc.revision))
+        {
+            self.request_redraw();
+            return;
+        }
         let hit = self
             .hits
             .markdown_tables
@@ -167,6 +201,13 @@ impl App {
         let Some(drag) = self.preview.markdown.table_drag.take() else {
             return;
         };
+        if !self
+            .editor
+            .active()
+            .is_some_and(|doc| drag.matches(doc.id, doc.revision))
+        {
+            return;
+        }
         if !drag.dragging {
             self.open_markdown_link(drag.link_index);
             return;

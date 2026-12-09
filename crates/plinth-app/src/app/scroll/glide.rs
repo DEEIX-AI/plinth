@@ -4,6 +4,8 @@
 //! 位置并对齐到逻辑像素，绘制后 [`App::end_scroll_frame`] 换回目标位置：连续的跳转都按目标计算，
 //! 绘制与命中测试使用同一个位置。
 
+use web_time::Duration;
+
 use super::*;
 
 use crate::app::animation::SCROLL_GLIDE;
@@ -23,6 +25,8 @@ const PANES: [ScrollTarget; 7] = [
 /// 区域的跳转过渡：区域的滚动位置已经是目标，绘制时按时钟从 `from` 插值到目标。
 #[derive(Debug, Clone)]
 pub(crate) struct PaneGlide {
+    /// 用于区分同一区域前后两次不同过渡的标识。
+    pub(crate) id: u64,
     /// 正在滚动的区域。
     pub(crate) target: ScrollTarget,
     /// 开始时屏幕上的滚动位置（逻辑像素）。
@@ -45,8 +49,8 @@ struct EditorFrame {
 pub(in crate::app) struct ScrollFrame {
     /// 当前文档换入的位置；没有打开文档时为 `None`。
     editor: Option<EditorFrame>,
-    /// 与 [`PANES`] 一一对应的（目标，换入值）（逻辑像素）；位置未变的区域为 `None`。
-    panes: [Option<(f32, f32)>; PANES.len()],
+    /// 与 [`PANES`] 一一对应的（目标，换入值，帧初过渡标识）（逻辑像素）；位置未变的区域为 `None`。
+    panes: [Option<(f32, f32, Option<u64>)>; PANES.len()],
 }
 
 /// 返回把滚动位置 `row`（显示行）对齐到逻辑像素后的值；`lh` 为行高（逻辑像素）。
@@ -67,9 +71,20 @@ impl App {
     /// 距离不小于 [`GLIDE_MIN_ROWS`] 行（按该区域的行高换算）时过渡，否则直接到达；同一区域已在
     /// 过渡时从屏幕上的当前位置继续。动态效果关闭或没有窗口时不播放动画。
     pub(in crate::app) fn glide_pane(&mut self, target: ScrollTarget, from: f32) {
-        let Some(to) = self.pane_scroll(target) else {
-            return;
-        };
+        let min_distance = GLIDE_MIN_ROWS as f32 * self.pane_row(target);
+        self.glide_pane_with(target, from, SCROLL_GLIDE, min_distance);
+    }
+
+    /// 在区域 `target` 的滚动位置从 `from`（逻辑像素）变为当前值后调用，位移不小于
+    /// `min_distance` 时以时长 `duration` 启动跳转过渡。
+    fn glide_pane_with(
+        &mut self,
+        target: ScrollTarget,
+        from: f32,
+        duration: Duration,
+        min_distance: f32,
+    ) -> Option<(f32, u64)> {
+        let to = self.pane_scroll(target)?;
         let existing = self
             .scroll
             .pane_glides
@@ -79,32 +94,61 @@ impl App {
             let glide = &self.scroll.pane_glides[i];
             glide.clock.between(glide.from, from)
         });
-        if (to - shown).abs() < GLIDE_MIN_ROWS as f32 * self.pane_row(target) {
+        if (to - shown).abs() < min_distance {
             // 距离较近时直接到达；进行中的过渡保留，继续滚向新目标。
-            return;
+            return None;
         }
-        let Some(clock) = self.clock(SCROLL_GLIDE) else {
-            return;
-        };
+        let clock = self.clock(duration)?;
         if let Some(i) = existing {
             self.scroll.pane_glides.swap_remove(i);
         }
+        let id = self.scroll.next_glide_id;
+        self.scroll.next_glide_id = self.scroll.next_glide_id.wrapping_add(1).max(1);
         self.scroll.pane_glides.push(PaneGlide {
+            id,
             target,
             from: shown,
             clock,
         });
         self.request_redraw();
+        Some((shown, id))
     }
 
     /// 把区域 `target` 滚动到 `to`（逻辑像素，按 [`Self::set_pane_scroll`] 限制范围），距离较远时
     /// 启动跳转过渡（见 [`Self::glide_pane`]）。
     pub(in crate::app) fn glide_pane_to(&mut self, target: ScrollTarget, to: f32) {
+        let min_distance = GLIDE_MIN_ROWS as f32 * self.pane_row(target);
+        self.glide_pane_to_with(target, to, SCROLL_GLIDE, min_distance);
+    }
+
+    /// 以指定过渡时长与最小触发距离，将区域 `target` 平滑滚动到 `to`（逻辑像素）。
+    ///
+    /// 若在 [`Self::begin_scroll_frame`] 与 [`Self::end_scroll_frame`] 包裹的绘制帧内调用且
+    /// 实际启动了过渡，会在本帧余下绘制阶段保持屏幕起始位置，待帧末再换回目标位置，避免首帧闪烁。
+    pub(in crate::app) fn glide_pane_to_with(
+        &mut self,
+        target: ScrollTarget,
+        to: f32,
+        duration: Duration,
+        min_distance: f32,
+    ) {
         let Some(before) = self.pane_scroll(target) else {
             return;
         };
         self.set_pane_scroll(target, to);
-        self.glide_pane(target, before);
+        let Some(clamped_to) = self.pane_scroll(target) else {
+            return;
+        };
+        if let Some((shown, id)) = self.glide_pane_with(target, before, duration, min_distance)
+            && self.scroll.in_scroll_frame
+        {
+            let frame_shown = shown.round();
+            self.set_pane_raw(target, frame_shown);
+            self.scroll.mid_frame_glides.retain(|(t, ..)| *t != target);
+            self.scroll
+                .mid_frame_glides
+                .push((target, clamped_to, frame_shown, id));
+        }
     }
 
     /// 区域 `target` 是否正处于跳转过渡中。
@@ -180,16 +224,19 @@ impl App {
             }
         });
 
+        self.scroll.in_scroll_frame = true;
+        self.scroll.mid_frame_glides.clear();
         let mut panes = [None; PANES.len()];
         for (slot, target) in panes.iter_mut().zip(PANES) {
             let Some(to) = self.pane_scroll(target) else {
                 continue;
             };
             let glide = self.scroll.pane_glides.iter().find(|g| g.target == target);
+            let glide_id = glide.map(|g| g.id);
             let shown = glide.map_or(to, |g| g.clock.between(g.from, to)).round();
             if shown != to {
                 self.set_pane_raw(target, shown);
-                *slot = Some((to, shown));
+                *slot = Some((to, shown, glide_id));
             }
         }
         ScrollFrame { editor, panes }
@@ -197,8 +244,10 @@ impl App {
 
     /// 绘制完一帧后换回目标位置，见 [`Self::begin_scroll_frame`]。
     ///
-    /// 绘制期间位置被改写（例如绘制时按新的内容收紧了上限）时保留改写后的值，并结束该处的过渡。
+    /// 绘制期间位置被改写（例如绘制时按新的内容收紧了上限）时保留改写后的值，并结束帧初已有的该处过渡。
     pub(in crate::app) fn end_scroll_frame(&mut self, frame: ScrollFrame) {
+        self.scroll.in_scroll_frame = false;
+        let mid_frame_glides = std::mem::take(&mut self.scroll.mid_frame_glides);
         if let Some(EditorFrame {
             doc: id,
             row: (target, row),
@@ -218,13 +267,27 @@ impl App {
             }
         }
         for (slot, target) in frame.panes.into_iter().zip(PANES) {
-            let Some((to, shown)) = slot else {
+            if let Some(&(_, mid_to, mid_shown, mid_id)) =
+                mid_frame_glides.iter().find(|(t, ..)| *t == target)
+            {
+                if self.pane_scroll(target) == Some(mid_shown) {
+                    self.set_pane_raw(target, mid_to);
+                } else {
+                    self.scroll
+                        .pane_glides
+                        .retain(|g| g.target != target || g.id != mid_id);
+                }
+                continue;
+            }
+            let Some((to, shown, started_id)) = slot else {
                 continue;
             };
             if self.pane_scroll(target) == Some(shown) {
                 self.set_pane_raw(target, to);
-            } else {
-                self.scroll.pane_glides.retain(|g| g.target != target);
+            } else if let Some(id) = started_id {
+                self.scroll
+                    .pane_glides
+                    .retain(|g| g.target != target || g.id != id);
             }
         }
     }

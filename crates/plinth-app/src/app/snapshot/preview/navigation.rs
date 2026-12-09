@@ -352,8 +352,9 @@ fn home_and_end_follow_the_wrapped_rows() {
 #[test]
 fn clicking_toc_or_anchor_links_jumps_directly_in_live_preview() {
     let filler = "\n\n占位段落用于拉开滚动高度。\n".repeat(30);
-    let source =
-        format!("[TOC]\n\n# 顶部标题\n\n[回到顶部](#顶部标题)\n{filler}\n## 底部小节\n\n结尾\n");
+    let source = format!(
+        "[TOC]\n\n# 顶部标题\n\n[回到顶部](#顶部标题) 与 [[#底部小节]]。\n{filler}\n## 底部小节\n\n结尾\n"
+    );
     let (mut app, dir) = live_doc("md-toc-anchor-jump", &source);
     let link_rect = |app: &App, needle: &str| {
         app.hits
@@ -363,6 +364,7 @@ fn clicking_toc_or_anchor_links_jumps_directly_in_live_preview() {
             .map(|(r, _)| (r.x + r.w * 0.5, r.y + r.h * 0.5))
     };
 
+    // `[TOC]` 目录项保持普通左键单击直接跳转。
     let (x, y) = link_rect(&app, "#底部小节").expect("TOC 应包含底部小节锚点");
     click(&mut app, (x, y));
     settle(&mut app);
@@ -372,13 +374,45 @@ fn clicking_toc_or_anchor_links_jumps_directly_in_live_preview() {
         plinth_preview::markdown::Block::List(..)
     ));
 
-    // 滚动回上方以便点击正文的页内锚点链接，单击应直接跳到顶部标题而不必按住 Cmd。
+    // 正文 `[回到顶部](#顶部标题)` 与 `[[#底部小节]]` 普通单击只进入实时编辑而不跳转；
+    // 按住 `⌘`/`Ctrl` 单击才触发跳转（注意 `#顶部标题` 第一处命中在 `[TOC]` 内，第二处在正文中）。
     app.preview.markdown.scroll_to(0.0);
     paint(&mut app);
-    let (ax, ay) = link_rect(&app, "#顶部标题").expect("应命中 #顶部标题 锚点");
+    let (ax, ay) = app
+        .hits
+        .markdown_links
+        .iter()
+        .filter(|(_, url)| url == "#顶部标题")
+        .nth(1)
+        .map(|(r, _)| (r.x + r.w * 0.5, r.y + r.h * 0.5))
+        .expect("应命中正文中的 #顶部标题 锚点");
     click(&mut app, (ax, ay));
     settle(&mut app);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    assert!(app.live_editing());
+    assert!(
+        app.preview
+            .markdown
+            .full_text()
+            .unwrap()
+            .contains("[回到顶部](#顶部标题)")
+    );
+    command_click(&mut app, (ax, ay));
+    settle(&mut app);
     assert!(app.preview.markdown.scroll() > 0.0);
+
+    app.preview.markdown.scroll_to(0.0);
+    app.preview.markdown.session.live.leave_mode();
+    settle(&mut app);
+    let wiki_url = format!("{}#底部小节", plinth_preview::note_links::WIKI_TARGET);
+    let (wx, wy) = link_rect(&app, &wiki_url).expect("应命中 [[#底部小节]] 锚点");
+    click(&mut app, (wx, wy));
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    assert!(app.live_editing());
+    command_click(&mut app, (wx, wy));
+    settle(&mut app);
+    assert!(app.preview.markdown.scroll() > 50.0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -455,7 +489,13 @@ fn navigable_link_activates_on_mouse_up_and_drag_past_threshold_selects_text() {
         .expect("应命中 #底部小节 链接");
     let (lx, ly) = (link.x + 4.0, link.y + link.h * 0.5);
 
-    // 1. 按下尚未抬手时不应跳转，也不应提前出现选区。
+    // 1. 按住 ⌘/Ctrl 点击正文锚点：按下尚未抬手时不应跳转，也不应提前出现选区。
+    let cmd_mod = if cfg!(target_os = "macos") {
+        command_modifiers()
+    } else {
+        winit::keyboard::ModifiersState::CONTROL
+    };
+    app.pointer.modifiers = cmd_mod;
     app.on_mouse_move(lx, ly);
     app.on_mouse_down(MouseButton::Left);
     assert!(matches!(
@@ -468,11 +508,13 @@ fn navigable_link_activates_on_mouse_up_and_drag_past_threshold_selects_text() {
     app.on_mouse_move(lx + 24.0, ly);
     assert!(matches!(app.pointer.drag, crate::app::Drag::MarkdownText));
     app.on_mouse_up(MouseButton::Left);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
     settle(&mut app);
     assert!(app.preview.markdown.scroll() < 1.0);
     assert!(!app.editor.active().unwrap().selection.is_empty());
 
     // 3. 在 4px 阈值内按下并抬手时才在 mouse_up 触发跳转。
+    app.pointer.modifiers = cmd_mod;
     app.on_mouse_move(lx, ly);
     app.on_mouse_down(MouseButton::Left);
     assert!(app.preview.markdown.scroll() < 1.0);
@@ -482,6 +524,7 @@ fn navigable_link_activates_on_mouse_up_and_drag_past_threshold_selects_text() {
         crate::app::Drag::MarkdownLink { .. }
     ));
     app.on_mouse_up(MouseButton::Left);
+    app.pointer.modifiers = winit::keyboard::ModifiersState::empty();
     settle(&mut app);
     assert!(app.preview.markdown.scroll() > 50.0);
 

@@ -19,12 +19,6 @@ pub enum CloseRequest {
     Switch(PathBuf),
     /// 关闭目录，回到开始页。
     CloseFolder,
-    /// 在单文档写作工作区切换到另一个文件。
-    OpenFile { path: PathBuf, preview: bool },
-    /// 在单文档写作工作区新建未命名笔记。
-    NewFile,
-    /// 在单文档写作工作区切回资料库文件夹视图。
-    BrowseLibrary { folder: PathBuf, focus: Focus },
 }
 
 /// 提示框上被点击的按钮。
@@ -163,7 +157,6 @@ impl App {
     pub(crate) fn closing_pending(&self) -> bool {
         self.closing.prompt.is_some()
             || self.closing.continuation.is_some()
-            || self.format.then_close.is_some()
             || self.closing.confirming.is_some()
     }
 
@@ -173,7 +166,6 @@ impl App {
             |p: &Option<SavePrompt>| p.as_ref().is_some_and(|p| p.request == CloseRequest::Quit);
         quits(&self.closing.prompt)
             || quits(&self.closing.continuation)
-            || quits(&self.format.then_close)
             || self.closing.confirming == Some(CloseRequest::Quit)
     }
 
@@ -193,10 +185,6 @@ impl App {
     /// 退出时先备份未保存的内容（热退出），已备份的文档不再询问。
     pub(in crate::app) fn request_close(&mut self, request: CloseRequest) {
         if !self.finish_property_picker() {
-            return;
-        }
-        // 正在为关闭而保存或格式化时，等待其完成，不重复处理。
-        if self.format.then_close.is_some() {
             return;
         }
         // 后台在存的大文件先存完：要不要问、备份哪些，都按存完以后的样子算。
@@ -246,13 +234,18 @@ impl App {
                 CloseRequest::Quit
                 | CloseRequest::CloseWindow
                 | CloseRequest::Switch(_)
-                | CloseRequest::CloseFolder
-                | CloseRequest::OpenFile { .. }
-                | CloseRequest::NewFile
-                | CloseRequest::BrowseLibrary { .. } => true,
+                | CloseRequest::CloseFolder => true,
             })
             .map(|d| d.id)
             .collect();
+
+        let reopen_home_if_empty = self.writing_workspace()
+            && self.library_root().is_some()
+            && matches!(&request, CloseRequest::Tabs(ids) if ids.iter().any(|id| {
+                self.editor
+                    .document(*id)
+                    .is_some_and(|d| d.reading != Some(plinth_editor::Reading::Library))
+            }));
 
         // 没有修改的标签先关闭，只有剩下的才需要询问。
         let request = match request {
@@ -270,6 +263,11 @@ impl App {
 
         if dirty.is_empty() {
             self.finish_close(request);
+            if reopen_home_if_empty && self.editor.documents.is_empty() {
+                self.ensure_default_home_tab();
+                self.relayout();
+                self.request_redraw();
+            }
             return;
         }
 
@@ -371,11 +369,6 @@ impl App {
                 self.pick(Pick::SaveAs(id));
                 return;
             }
-            if self.prepares_on_save(id) {
-                self.format.then_close = Some(prompt);
-                self.format_then_save(id);
-                return;
-            }
             if !self.save_document(id, None) {
                 return;
             }
@@ -388,7 +381,19 @@ impl App {
     /// 在所有未保存的修改都已保存或放弃之后，执行 `request` 对应的关闭。
     fn finish_close(&mut self, request: CloseRequest) {
         match request {
-            CloseRequest::Tabs(ids) => self.remove_tabs(&ids),
+            CloseRequest::Tabs(ids) => {
+                let reopen_home = self.writing_workspace()
+                    && self.library_root().is_some()
+                    && ids.iter().any(|id| {
+                        self.editor
+                            .document(*id)
+                            .is_some_and(|d| d.reading != Some(plinth_editor::Reading::Library))
+                    });
+                self.remove_tabs(&ids);
+                if reopen_home && self.editor.documents.is_empty() {
+                    self.ensure_default_home_tab();
+                }
+            }
             // 退出时不关闭标签：退出前还需要把标签记入现场。
             CloseRequest::Quit => {
                 self.quit_backups();
@@ -411,29 +416,9 @@ impl App {
                 self.set_terminal_open(false);
                 self.close_folder_now();
             }
-            CloseRequest::OpenFile { path, preview } => {
-                self.close_all_documents();
-                self.open_file(&path, preview);
-                return;
-            }
-            CloseRequest::NewFile => {
-                self.close_all_documents();
-                self.new_file();
-                return;
-            }
-            CloseRequest::BrowseLibrary { folder, focus } => {
-                self.close_all_documents();
-                self.browse_library_folder(folder, focus);
-                return;
-            }
         }
         self.relayout();
         self.request_redraw();
-    }
-
-    fn close_all_documents(&mut self) {
-        let ids: Vec<_> = self.editor.documents.iter().map(|d| d.id).collect();
-        self.close_documents(&ids);
     }
 
     /// 关闭窗口而不退出应用（macOS）；询问过的文档都已保存或放弃。
@@ -512,7 +497,6 @@ impl App {
         let Some(index) = self.editor.index_of(id) else {
             return;
         };
-        self.cancel_format(id);
         if let Some(doc) = self.editor.close(index) {
             self.disk.loads.text_scrolls.remove(&doc.id);
             self.preview.markdown.forget(doc.id);
@@ -524,9 +508,7 @@ impl App {
     /// 直接关闭第 `index` 个标签，不询问，也不重新排版（由 [`App::remove_tabs`] 统一排版）。
     fn remove_tab(&mut self, index: usize) {
         if let Some(doc) = self.editor.documents.get(index) {
-            let id = doc.id;
             self.remember_closed(doc.path.clone(), doc.selection.head);
-            self.cancel_format(id);
         }
         self.animate_tab_close(index);
         // 不是前台窗格的标签：已经从各窗格去掉了，文档直接关掉。
@@ -575,7 +557,6 @@ impl App {
         if self.editor.documents[index].is_pending() || self.saving(id) {
             return None;
         }
-        self.cancel_format(id);
         let doc = self.editor.close_everywhere(id)?;
         self.tabs.marked.retain(|tab| *tab != id);
         self.disk.loads.text_scrolls.remove(&id);

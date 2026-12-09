@@ -232,3 +232,37 @@ fn incremental_reparse_matches_full_parse_with_latex_delimiters() {
         .is_none()
     );
 }
+
+#[test]
+fn code_fence_with_info_string_inside_fence_does_not_leak_math_protection() {
+    let source = "```\n```rust\n$$\n```\n\nTitle\n=\n";
+    let doc = parse(source);
+    assert!(
+        matches!(&doc.blocks[0], Block::Code { text, .. } if text == "```rust\n$$"),
+        "{:?}",
+        doc.blocks
+    );
+    assert!(
+        matches!(&doc.blocks[1], Block::Heading(1, inline) if inline.text == "Title"),
+        "{:?}",
+        doc.blocks
+    );
+}
+
+#[test]
+fn blockquoted_display_math_protects_markdown_syntax_lines() {
+    let source = "> $$\n> a\n> - c\n> = b\n> 1. d\n> $$\n";
+    let doc = parse(source);
+    let [Block::Quote(None, inner)] = doc.blocks.as_slice() else {
+        panic!("expected single blockquote: {:?}", doc.blocks);
+    };
+    assert_eq!(
+        inner.len(),
+        1,
+        "expected single math block inside quote: {inner:?}"
+    );
+    let Block::Math(latex, _) = &inner[0] else {
+        panic!("expected math block inside quote: {inner:?}");
+    };
+    assert_eq!(latex, "a\n- c\n= b\n1. d");
+}

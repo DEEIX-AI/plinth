@@ -3,10 +3,8 @@
 use std::ops::Range;
 
 use plinth_core::Selection;
-use plinth_markdown::{
-    Markdown, cells, enter, format,
-    paragraph::{self, Kind as ParagraphKind},
-};
+pub use plinth_markdown::paragraph::Kind as ParagraphKind;
+use plinth_markdown::{Markdown, cells, enter, format, paragraph};
 use ropey::Rope;
 
 use super::EditPlan;
@@ -485,4 +483,208 @@ pub fn plan_insert_link(
         paste: true,
         slide: false,
     })
+}
+
+/// 虚拟空尾激活时，按内核动作路由结果执行的状态迁移与宿主动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VirtualTailKeyAction {
+    /// 退出虚拟空尾并消费按键（不再触发正文退格/左移/上移）。
+    ClearAndConsume,
+    /// 退出虚拟空尾并继续执行向上翻页。
+    ClearAndPageUp,
+    /// 保持在虚拟空尾且消费按键（末尾右移/下移/前删无操作）。
+    Consume,
+    /// 透传给编辑框处理常规空格或围栏字符输入。
+    PassThrough,
+    /// 交由编辑器插入真实换行。
+    InsertNewline,
+    /// 退出虚拟空尾并回退到常规按键处理。
+    ClearAndFallback,
+}
+
+/// 将实时按键动作映射为虚拟空尾状态下的处理意图。
+pub fn route_virtual_tail_key(action: super::LiveKeyAction) -> VirtualTailKeyAction {
+    use super::LiveKeyAction;
+    match action {
+        LiveKeyAction::Backspace
+        | LiveKeyAction::Horizontal { right: false }
+        | LiveKeyAction::Vertical {
+            down: false,
+            page: false,
+        }
+        | LiveKeyAction::LineEdge { .. } => VirtualTailKeyAction::ClearAndConsume,
+        LiveKeyAction::Vertical {
+            down: false,
+            page: true,
+        } => VirtualTailKeyAction::ClearAndPageUp,
+        LiveKeyAction::Horizontal { right: true }
+        | LiveKeyAction::Vertical { down: true, .. }
+        | LiveKeyAction::Delete => VirtualTailKeyAction::Consume,
+        LiveKeyAction::SpaceRule | LiveKeyAction::FenceChar(_) => VirtualTailKeyAction::PassThrough,
+        LiveKeyAction::Enter { .. } => VirtualTailKeyAction::InsertNewline,
+        _ => VirtualTailKeyAction::ClearAndFallback,
+    }
+}
+
+/// 检查由 [`inline_format_segments`] 产出的行内选区片段是否全部应用了指定格式标记。
+pub fn inline_mark_active(segments: &[(String, Range<usize>)], mark: &str) -> bool {
+    !segments.is_empty()
+        && segments
+            .iter()
+            .all(|(text, range)| format::active(text, range.clone(), mark))
+}
+
+/// 检查由 [`inline_format_segments`] 产出的单行片段是否正好落在 Markdown 链接文本内部。
+pub fn inline_link_active(segments: &[(String, Range<usize>)]) -> bool {
+    matches!(
+        segments,
+        [(text, range)] if text[..range.start].ends_with('[') && text[range.end..].starts_with("](")
+    )
+}
+
+/// 光标占位符 `\u{1}`，用于内部与 `/` 片段模板展开。
+pub const SNIPPET_CARET_MARKER: char = '\u{1}';
+
+/// 展开后的片段文本与对应的字节/字符光标偏移。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpandedSnippet {
+    /// 移除光标占位符后待写入的文本。
+    pub text: String,
+    /// 光标在 [`Self::text`] 中的 UTF-8 字节偏移（适用于整行或块级替换）。
+    pub caret_byte: usize,
+    /// 光标在 [`Self::text`] 中的字符偏移（适用于行内插入）。
+    pub caret_chars: usize,
+}
+
+/// 解析片段正文中的 `\u{1}` 或首个 `$0` 占位符，返回纯文本与安全的字节/字符光标位置。
+pub fn expand_snippet(body: &str) -> ExpandedSnippet {
+    let text_with_marker = if body.contains(SNIPPET_CARET_MARKER) {
+        std::borrow::Cow::Borrowed(body)
+    } else if let Some(pos) = body.find("$0") {
+        let mut replaced = String::with_capacity(body.len());
+        replaced.push_str(&body[..pos]);
+        replaced.push(SNIPPET_CARET_MARKER);
+        replaced.push_str(&body[pos + 2..]);
+        std::borrow::Cow::Owned(replaced)
+    } else {
+        std::borrow::Cow::Borrowed(body)
+    };
+    let at = text_with_marker
+        .find(SNIPPET_CARET_MARKER)
+        .unwrap_or(text_with_marker.len());
+    let head = &text_with_marker[..at];
+    let caret_chars = head.chars().count();
+    let mut text = String::with_capacity(text_with_marker.len());
+    text.push_str(head);
+    let caret_byte = text.len();
+    for ch in text_with_marker[at..].chars() {
+        if ch != SNIPPET_CARET_MARKER {
+            text.push(ch);
+        }
+    }
+    ExpandedSnippet {
+        text,
+        caret_byte,
+        caret_chars,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::LiveKeyAction;
+
+    #[test]
+    fn virtual_tail_routing_covers_all_navigation_and_edit_cases() {
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Backspace),
+            VirtualTailKeyAction::ClearAndConsume
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Horizontal { right: false }),
+            VirtualTailKeyAction::ClearAndConsume
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Vertical {
+                down: false,
+                page: false
+            }),
+            VirtualTailKeyAction::ClearAndConsume
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::LineEdge { end: true }),
+            VirtualTailKeyAction::ClearAndConsume
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Vertical {
+                down: false,
+                page: true
+            }),
+            VirtualTailKeyAction::ClearAndPageUp
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Horizontal { right: true }),
+            VirtualTailKeyAction::Consume
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Vertical {
+                down: true,
+                page: false
+            }),
+            VirtualTailKeyAction::Consume
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Delete),
+            VirtualTailKeyAction::Consume
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::SpaceRule),
+            VirtualTailKeyAction::PassThrough
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::FenceChar('`')),
+            VirtualTailKeyAction::PassThrough
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::Enter { shift: false }),
+            VirtualTailKeyAction::InsertNewline
+        );
+        assert_eq!(
+            route_virtual_tail_key(LiveKeyAction::TabOrListShift { reverse: false }),
+            VirtualTailKeyAction::ClearAndFallback
+        );
+    }
+
+    #[test]
+    fn inline_mark_and_link_active_checks_segments() {
+        let single = vec![("hello **world**!".to_owned(), 8..13)];
+        assert!(inline_mark_active(&single, "**"));
+        assert!(!inline_mark_active(&single, "*"));
+        let mixed = vec![("**one**".to_owned(), 2..5), ("two".to_owned(), 0..3)];
+        assert!(!inline_mark_active(&mixed, "**"));
+        assert!(!inline_mark_active(&[], "**"));
+
+        let link = vec![("[label](https://example.com)".to_owned(), 1..6)];
+        assert!(inline_link_active(&link));
+        assert!(!inline_link_active(&single));
+    }
+
+    #[test]
+    fn expand_snippet_handles_utf8_and_placeholders() {
+        let dollar = expand_snippet("中文$0测试");
+        assert_eq!(dollar.text, "中文测试");
+        assert_eq!(dollar.caret_byte, "中文".len());
+        assert_eq!(dollar.caret_chars, 2);
+        assert!(dollar.text.is_char_boundary(dollar.caret_byte));
+
+        let marker = expand_snippet("> [!NOTE]\n> \u{1}");
+        assert_eq!(marker.text, "> [!NOTE]\n> ");
+        assert_eq!(marker.caret_byte, marker.text.len());
+        assert_eq!(marker.caret_chars, 12);
+
+        let plain = expand_snippet("abc");
+        assert_eq!(plain.text, "abc");
+        assert_eq!(plain.caret_byte, 3);
+        assert_eq!(plain.caret_chars, 3);
+    }
 }

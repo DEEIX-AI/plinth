@@ -1,8 +1,8 @@
 //! 状态栏绘制。
 //!
-//! 左侧是当前文档的路径和临时消息；右侧在写作模式下针对 Markdown 笔记显示字数（悬停展示
-//! 字数、行数与预计阅读时间，点击复制统计），无文档或浏览笔记本库时显示工作区摘要；非 Markdown
-//! 文档附带光标位置、编码和语言。
+//! 左侧是当前文档的路径和临时消息；右侧在写作模式下针对 Markdown 笔记直接显示字数、行数与
+//! 预计阅读时间，无文档或浏览笔记本库时显示工作区摘要；非 Markdown 文档附带光标位置、编码和
+//! 语言。
 
 use plinth_core::Lines;
 use plinth_i18n::t;
@@ -28,6 +28,8 @@ const DOCUMENT: &[StatusKey] = &[
     StatusKey::WorkspaceInfo,
     StatusKey::SaveState,
     StatusKey::Words,
+    StatusKey::Lines,
+    StatusKey::ReadTime,
     StatusKey::Position,
     StatusKey::LineEnding,
     StatusKey::Encoding,
@@ -373,6 +375,29 @@ fn word_count_label(total: usize, selected: usize) -> String {
     }
 }
 
+/// 生成 Markdown 文档直接显示在状态栏上的字数、行数与预计阅读时间条目。
+fn markdown_stats_entries(
+    doc: &plinth_editor::Document,
+    total: usize,
+    selected: usize,
+) -> [(StatusKey, String, Option<StatusItem>); 3] {
+    let lines = doc.text().line_count();
+    let minutes = total.div_ceil(300).max(1);
+    [
+        (StatusKey::Words, word_count_label(total, selected), None),
+        (
+            StatusKey::Lines,
+            t!("workspace-status-lines", count = lines),
+            None,
+        ),
+        (
+            StatusKey::ReadTime,
+            t!("workspace-status-read-time", minutes = minutes),
+            None,
+        ),
+    ]
+}
+
 /// 格式化光标位置或选中字符信息。
 fn format_position(doc: &plinth_editor::Document) -> String {
     let (line, col) = doc.text().pos_to_line_col(doc.selection.head);
@@ -465,11 +490,7 @@ fn writing_status_entries(
     }
     if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
         if let Some((total, selected)) = app.word_count() {
-            items.push((
-                StatusKey::Words,
-                word_count_label(total, selected),
-                Some(StatusItem::Stats),
-            ));
+            items.extend(markdown_stats_entries(doc, total, selected));
         }
         return items;
     }
@@ -504,7 +525,7 @@ fn legacy_status_entries(
         items.push((StatusKey::SaveState, state, None));
     }
     if let Some((total, selected)) = app.word_count() {
-        items.push((StatusKey::Words, word_count_label(total, selected), None));
+        items.extend(markdown_stats_entries(doc, total, selected));
     }
     items.extend([
         (StatusKey::Position, format_position(doc), None),
@@ -532,11 +553,11 @@ fn legacy_status_entries(
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
     let bar = app.layout.status;
-    frame.rect(bar, p.frame_bg);
-    // 隐藏时只剩窗口底边的边距，没有可以点击的项。
     if !app.status_bar_shown() {
         return;
     }
+    frame.rect(bar, p.editor_bg);
+    frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
     // 绘制各组时同时读取 `app`，因此过渡状态先移出，绘制结束后恢复。
     let animate = app.animate_status();
     let mut motion = std::mem::take(&mut app.status.motion);
@@ -572,19 +593,6 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         let color = if hovered { p.text } else { p.text_muted };
         icons::gear(frame, center, color, bar);
         status_hits.push((pill, item));
-    }
-
-    if app.notice.unread > 0 {
-        let item = StatusItem::Notices;
-        let label = app.notice.unread.to_string();
-        let width = (frame.measure(FontKind::Ui, app.fonts.ui_small, &label) + 12.0).max(20.0);
-        let badge = Rect::new(right - width, bar.y + 5.0, width, bar.h - 10.0);
-        right -= width + STATUS_GAP;
-        let hovered = app.pointer.hover == Hover::Status(item);
-        let backdrop = if hovered { p.selected } else { p.hover };
-        frame.rect_clipped(badge, backdrop, badge.h / 2.0, bar);
-        ui_text_small(frame, app, badge.x + 6.0, badge, &label, p.text, bar);
-        status_hits.push((badge, item));
     }
 
     // 只读开关仅在传统多标签模式保留；写作模式状态栏保持简洁。
@@ -710,7 +718,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             let icon_w = if locked { 13.0 } else { 0.0 };
             let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text) + icon_w + 16.0;
             let chip = Rect::new(right + 8.0 - w, bar.y + 4.0, w, bar.h - 8.0);
-            frame.rounded(chip, p.selected_inactive, chip.h / 2.0);
+            frame.rounded(chip, p.sidebar_selected(), chip.h / 2.0);
 
             if locked {
                 let cy = icon_center_y(app, chip, app.fonts.ui_small);
@@ -732,11 +740,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     // 消息放不下时从中间截短；可用宽度不超过 60 逻辑像素时不显示。
     let room = left.right() - x;
 
-    let progress = app.format_in_progress().map(|task| match task {
-        plinth_editor::format::Task::Format => t!("workspace-status-formatting"),
-        plinth_editor::format::Task::Fix => t!("workspace-status-fixing"),
-    });
-    if let Some(message) = app.status.message.as_deref().or(progress)
+    if let Some(message) = app.status.message.as_deref()
         && room > 60.0
     {
         let message = ellipsize(frame, message, app.fonts.ui_small, room);

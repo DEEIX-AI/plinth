@@ -5,8 +5,7 @@
 use super::*;
 
 pub(super) mod context_menu;
-#[cfg(target_os = "macos")]
-mod desktop_menu;
+pub(crate) mod desktop_menu;
 pub(super) mod keyboard;
 pub(super) mod mouse;
 pub(super) mod palette;
@@ -249,8 +248,6 @@ impl App {
             }
             GoToSymbol => self.open_symbols(),
             GoToLine => self.open_goto(),
-            GoToDefinition => self.go_to_definition(),
-            FindReferences => self.find_references(),
             GoBack => self.navigate(false),
             GoForward => self.navigate(true),
             Settings => self.open_settings(),
@@ -269,7 +266,6 @@ impl App {
             Save => self.save_active(),
             SaveAll => self.save_all(),
             ReloadAll => self.reload_all(),
-            NoticeHistory => self.open_notice_history(),
             AlwaysOnTop => {
                 let Some(window) = self.window.handle.as_ref() else {
                     return false;
@@ -413,11 +409,7 @@ impl App {
             MarkdownBulletList => self.markdown_paragraph(Kind::Bullet),
             MarkdownToggleTask => self.toggle_selected_markdown_tasks(),
             MarkdownPreserveLineBreaks => {
-                let on = self.config.markdown_preserve_line_breaks != Some(true);
-                self.config.markdown_preserve_line_breaks = Some(on);
-                self.save_config();
-                self.advance_markdown();
-                self.request_redraw();
+                self.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks)
             }
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),
@@ -509,15 +501,6 @@ impl App {
             PreviousBookmark => self.cycle_bookmark(false),
             ListBookmarks => self.list_bookmarks(),
             ClearBookmarks => self.clear_bookmarks(),
-            Format => self.format_active(),
-            FormatSelection => {
-                if self.editor.active().is_some_and(|d| d.selection.is_empty()) {
-                    self.flash(plinth_i18n::t!("cmd-no-selection"));
-                } else {
-                    self.format_selection();
-                }
-            }
-            Fix => self.fix_active(),
 
             Find => self.open_search(false),
             Replace => self.open_search(true),
@@ -674,6 +657,9 @@ impl App {
 
     /// 命令当前是否可用：属于某个模块的命令只在模块开着时可用。
     pub(in crate::app) fn action_available(&self, action: Action) -> bool {
+        if !action.available_in_build() {
+            return false;
+        }
         match action {
             Action::MoveTabToWindow
                 if cfg!(target_arch = "wasm32")

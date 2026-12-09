@@ -169,10 +169,10 @@ fn editor_overlapping_edits_and_always_ask_keep_conflict_card() {
 
 #[test]
 fn settings_sync_controls_and_conflict_policy_persist() {
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
     use crate::keymap::Action;
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
     {
         let empty = blank_app(false);
         assert!(
@@ -183,7 +183,7 @@ fn settings_sync_controls_and_conflict_policy_persist() {
 
     let dir = temp_dir("settings");
     let mut app = app_with(&dir, false);
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
     assert!(app.desktop_menu_state(Action::SyncWorkspace).enabled);
 
     app.open_settings();
@@ -191,8 +191,11 @@ fn settings_sync_controls_and_conflict_policy_persist() {
     paint(&mut app);
 
     let layout = app.settings_layout();
-    assert!(layout.row(Setting::SyncNow).is_some());
-    assert!(layout.row(Setting::SyncProfilesFile).is_some());
+    #[cfg(feature = "experimental-modules")]
+    {
+        assert!(layout.row(Setting::SyncNow).is_some());
+        assert!(layout.row(Setting::SyncProfilesFile).is_some());
+    }
     assert!(layout.row(Setting::SyncConflictPolicy).is_some());
 
     app.open_context_menu(MenuTarget::SyncConflictPolicy, (100.0, 100.0));

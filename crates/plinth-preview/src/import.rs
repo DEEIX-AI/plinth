@@ -9,6 +9,8 @@ mod localize;
 mod notion;
 mod source;
 
+pub use localize::{validate_remote_image_url, validate_remote_image_url_with_dns};
+
 #[cfg(test)]
 mod tests;
 

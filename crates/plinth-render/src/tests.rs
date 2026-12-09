@@ -14,8 +14,8 @@ fn multilingual_text_shapes_with_system_fallbacks() {
             frame
                 .glyphs
                 .visual_clusters(FontKind::Body, Faux::default(), 16.0, text)
-                .into_iter()
-                .flat_map(|cluster| cluster.glyphs)
+                .iter()
+                .flat_map(|cluster| cluster.glyphs.iter())
                 .map(|glyph| (glyph.resolved.slot, glyph.resolved.glyph))
                 .collect::<Vec<_>>()
         };
@@ -688,4 +688,65 @@ fn downscaled_pixels_interpolate_without_bleeding_hidden_color() {
     let rect = Rect::new(0.0, 0.0, 1.0, 1.0);
     renderer.draw(|frame| frame.pixels_scaled(rect, 2, 1, &rgba, rect));
     assert_eq!(renderer.image().unwrap().pixels[0] & 0xff_ffff, 0x80_00_00);
+}
+
+#[test]
+fn visual_clusters_cache_hits_promotes_and_invalidates_on_set_fonts() {
+    use std::rc::Rc;
+
+    let mut cache = GlyphCache::new(Fonts::load(&[], &[], &[], &[], 400).unwrap());
+    let sample = "العربية 09:30";
+
+    // Identical style + text hits cache and shares the same Rc<[Cluster]>.
+    let a = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, sample);
+    let b = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, sample);
+    assert!(Rc::ptr_eq(&a, &b));
+
+    // -0.0 and 0.0 normalize to the same style key.
+    let zero_pos = cache.visual_clusters(FontKind::Body, Faux::default(), 0.0, sample);
+    let zero_neg = cache.visual_clusters(FontKind::Body, Faux::default(), -0.0, sample);
+    assert!(Rc::ptr_eq(&zero_pos, &zero_neg));
+
+    // Distinct size / faux / kind produce separate cached entries.
+    let diff_size = cache.visual_clusters(FontKind::Body, Faux::default(), 18.0, sample);
+    let diff_bold = cache.visual_clusters(
+        FontKind::Body,
+        Faux {
+            bold: true,
+            ..Faux::default()
+        },
+        16.0,
+        sample,
+    );
+    let diff_kind = cache.visual_clusters(FontKind::Ui, Faux::default(), 16.0, sample);
+    assert!(!Rc::ptr_eq(&a, &diff_size));
+    assert!(!Rc::ptr_eq(&a, &diff_bold));
+    assert!(!Rc::ptr_eq(&a, &diff_kind));
+
+    // Over-limit text bypasses cache without panicking or allocating permanently.
+    let long_sample = "ب".repeat(crate::text::glyphs::VISUAL_CLUSTER_MAX_TEXT + 16);
+    let long_a = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, &long_sample);
+    let long_b = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, &long_sample);
+    assert!(!Rc::ptr_eq(&long_a, &long_b));
+
+    // Filling gen0 triggers swap into gen1; querying `a` promotes it back into gen0.
+    for i in 0..crate::text::glyphs::VISUAL_CLUSTER_ENTRIES {
+        let s = format!("ب{i}");
+        let _ = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, &s);
+    }
+    let promoted = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, sample);
+    assert!(Rc::ptr_eq(&a, &promoted));
+
+    // Another full generation evicts unpromoted items from gen1 while keeping `promoted`.
+    for i in 0..crate::text::glyphs::VISUAL_CLUSTER_ENTRIES {
+        let s = format!("ت{i}");
+        let _ = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, &s);
+    }
+    let still_cached = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, sample);
+    assert!(Rc::ptr_eq(&promoted, &still_cached));
+
+    // Replacing fonts invalidates cached visual clusters.
+    cache.set_fonts(Fonts::load(&[], &[], &[], &[], 400).unwrap());
+    let after_reset = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, sample);
+    assert!(!Rc::ptr_eq(&still_cached, &after_reset));
 }

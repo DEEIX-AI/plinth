@@ -84,42 +84,28 @@ impl App {
         if count == 1
             && shift
             && let Some((hit, r1, c1)) = &clicked_cell
+            && let Some(doc) = self.editor.active()
+            && let Some(rope) = doc.text().rope()
+            && let active = self.active_table_selection()
+            && let Some(next) = plinth_richtext::table::shift_click_table_selection(
+                doc.id,
+                doc.revision,
+                rope,
+                hit,
+                (*r1, *c1),
+                active.as_ref(),
+                self.live_caret_source(),
+            )
         {
-            if let Some(mut sel) = self
-                .active_table_selection()
-                .filter(|s| s.block == hit.block)
-            {
-                sel.focus = (*r1, *c1);
-                self.preview.markdown.table_selection = Some(sel);
-                return;
+            let had_active = active.as_ref().is_some_and(|s| s.block == hit.block);
+            self.set_table_selection_overlay(next);
+            if !had_active && let Some(doc) = self.editor.active_mut() {
+                let p = doc.selection.anchor;
+                doc.selection = Selection::point(p);
             }
-            if let Some(doc) = self.editor.active()
-                && let Some(rope) = doc.text().rope()
-                && let Some(caret) = self.live_caret_source()
-                && hit.range.contains(&caret)
-                && let end = hit.range.end.min(rope.len_bytes())
-                && let Some(slice) = rope.get_byte_slice(hit.range.start..end)
-                && let text = slice.to_string()
-                && let Some((r0, c0)) =
-                    plinth_preview::markdown::cells::cell_at(&text, caret - hit.range.start)
-                && (r0, c0) != (*r1, *c1)
-            {
-                self.preview.markdown.table_selection = Some(super::TableSelection {
-                    doc: doc.id,
-                    revision: doc.revision,
-                    block: hit.block,
-                    range: hit.range.clone(),
-                    anchor: (r0, c0),
-                    focus: (*r1, *c1),
-                });
-                if let Some(doc) = self.editor.active_mut() {
-                    let p = doc.selection.anchor;
-                    doc.selection = Selection::point(p);
-                }
-                return;
-            }
+            return;
         }
-        self.preview.markdown.table_selection = None;
+        self.clear_table_selection_overlay();
         self.preview.markdown.session.live.clear_virtual_tail();
         let tail = count == 1
             && clicked_cell.is_none()
@@ -154,23 +140,19 @@ impl App {
             return;
         };
         let slop = self.repeat_slop();
-        let max_bytes = self
-            .editor
-            .active()
-            .and_then(|doc| doc.text().rope())
-            .map_or(0, ropey::Rope::len_bytes);
-        let source = if count == 1 {
-            self.preview.markdown.last_live_click = Some((web_time::Instant::now(), x, y, source));
-            source
-        } else if count == 2
-            && let Some((at, px, py, prev)) = self.preview.markdown.last_live_click
-            && at.elapsed() <= std::time::Duration::from_millis(500)
-            && (x - px).hypot(y - py) <= slop
-            && prev <= max_bytes
-        {
-            prev
+        let source = if let Some(doc) = self.editor.active() {
+            let max_bytes = doc.text().rope().map_or(0, ropey::Rope::len_bytes);
+            self.preview.markdown.session.live.resolve_click_source(
+                doc.id,
+                doc.revision,
+                count,
+                x,
+                y,
+                source,
+                slop,
+                max_bytes,
+            )
         } else {
-            self.preview.markdown.last_live_click = None;
             source
         };
         let Some((unit, mut target)) = self.selection_from_click(source, count) else {
@@ -280,7 +262,7 @@ impl App {
             && let Some((hit, r1, c1)) = self.table_cell_in(block, x, y)
         {
             if (r1, c1) != (r0, c0) {
-                self.preview.markdown.table_selection = Some(super::TableSelection {
+                self.set_table_selection_overlay(super::TableSelection {
                     doc: doc_id,
                     revision: doc_rev,
                     block,
@@ -295,7 +277,7 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            self.preview.markdown.table_selection = None;
+            self.clear_table_selection_overlay();
             self.preview.markdown.session.live.clear_virtual_tail();
             let Some(rope) = self.editor.active().and_then(|d| d.text().rope()) else {
                 return;
@@ -309,10 +291,18 @@ impl App {
             let Some(target) = self.selection_target(source, drag.unit) else {
                 return;
             };
+            let upstream =
+                drag.unit == SelectionUnit::Character && self.live_row_affinity(source, y);
+            let next = drag.extend_to(target);
             let Some(doc) = self.editor.active_mut() else {
                 return;
             };
-            doc.selection = drag.extend_to(target);
+            self.preview.markdown.session.live.set_line_end(
+                upstream,
+                target.position,
+                doc.revision,
+            );
+            doc.selection = next;
             self.reset_blink();
             return;
         }

@@ -69,9 +69,9 @@ pub use document::{
     PreviewMode, Reading, TabSurface, TableState, TableView, Unsupported, looks_binary, size_text,
 };
 pub use document::{editorconfig, encoding};
-pub use navigation::{definition, keypath, symbols, usages};
+pub use navigation::{keypath, symbols};
 pub use tools::copying::Copying;
-pub use tools::{format, shell};
+pub use tools::shell;
 pub use workspace::picker::{FileIndex, IndexedFile, MAX_RESULTS as PICKER_MAX_RESULTS};
 pub use workspace::project_search::{
     FileResult, LineMatch, MAX_RESULTS, MAX_THREADS as MAX_SEARCH_THREADS, ProjectSearch, Query,
@@ -361,6 +361,14 @@ impl Editor {
     pub fn open_reading(&mut self, title: &str, reading: Reading) -> usize {
         let id = self.allocate_id();
         self.insert_tab(Document::reading(id, title, reading))
+    }
+
+    /// 新建一个空标签页并切换到该标签，由界面绘制快捷操作入口。
+    pub fn new_empty_tab(&mut self, title: &str) -> usize {
+        let id = self.allocate_id();
+        let index = self.insert_tab(Document::reading(id, title, Reading::NewTab));
+        self.active = Some(index);
+        index
     }
 
     /// 把阅读标签 `id` 的内容换成 `reading`，标题不变，不切换标签；返回是否有这个标签。

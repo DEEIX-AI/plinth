@@ -44,6 +44,10 @@ pub struct Config {
     ///
     /// 写成 `"custom"` 或没写时，窗口按钮在 plinth 的顶栏中绘制。只影响 macOS 以外的平台。
     pub ui_native_title_bar: Option<bool>,
+    /// 是否在顶栏左上角显示主菜单按钮（`☰`，默认显示；仅影响 macOS 以外的桌面平台）。
+    ///
+    /// 隐藏后仍可单按 `Alt` 键临时呼出主菜单。
+    pub ui_menu_button: Option<bool>,
     /// 是否播放界面的过渡动画（面板、弹出层、列表的变化）。
     ///
     /// 没写时跟随系统的「减弱动态效果」设置；系统没有该设置或未读取时为是。
@@ -131,7 +135,7 @@ pub struct Config {
     pub markdown_focus: Option<bool>,
     /// 编辑 Markdown 时是否让光标所在的行停在编辑区中间（打字机模式），默认为否。
     pub markdown_typewriter: Option<bool>,
-    /// Render ordinary newlines as visible breaks in Markdown.
+    /// Render ordinary single newlines as visible breaks in Markdown (defaults to `true`).
     pub markdown_preserve_line_breaks: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
     pub markdown_selection_toolbar: Option<bool>,
@@ -737,6 +741,7 @@ impl Config {
         string_field!("font", ui_font),
         bool_field!("animations", ui_animations),
         bool_field!("persistentTabs", ui_persistent_tabs),
+        bool_field!("menuButton", ui_menu_button),
         Field {
             // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。
             key: "perfHud",

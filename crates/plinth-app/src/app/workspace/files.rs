@@ -34,7 +34,6 @@ pub(crate) struct AutoSaveWatch {
 #[derive(Default)]
 pub(in crate::app) struct SaveBatch {
     files: VecDeque<DocumentId>,
-    waiting_for: Option<DocumentId>,
     conflicts: usize,
 }
 
@@ -84,6 +83,14 @@ pub enum PlaceholderAction {
     ShowSource,
     /// 阅读标签的内容未能取回时，在浏览器中查看。
     OpenInBrowser,
+    /// 空标签页上新建笔记。
+    NewNote,
+    /// 空标签页上打开文件或目录。
+    OpenFile,
+    /// 空标签页上快速打开文件。
+    QuickOpen,
+    /// 空标签页上浏览笔记库主页。
+    BrowseLibrary,
 }
 
 /// 一个标签在标签栏上的位置，绘制时记录，点击时使用。
@@ -277,51 +284,97 @@ impl App {
             return true;
         }
 
+        let was_start_home = self.is_start_home();
         let writing = self.writing_workspace();
-        let multi_tab = force_new_tab
-            || (writing && (self.persistent_tabs() || self.editor.documents.len() > 1));
-        let pristine_untitled = if multi_tab && !force_new_tab {
+        if writing {
+            self.auto_save_active();
             let canonical = plinth_editor::canonical_path(path);
-            let already_open = self
+            let already_in_pane = self
                 .editor
-                .documents
+                .tabs()
                 .iter()
-                .any(|doc| doc.path.as_ref() == Some(&canonical));
-            (!already_open)
+                .any(|doc| doc.path.as_deref() == Some(canonical.as_path()));
+            let replaceable = (!force_new_tab)
+                .then(|| self.replaceable_active_tab())
+                .flatten();
+            let placeholder_to_drop = (!force_new_tab && already_in_pane)
                 .then(|| {
-                    self.editor.active.filter(|&i| {
-                        let doc = &self.editor.documents[i];
-                        doc.path.is_none()
-                            && !doc.is_dirty()
-                            && doc.text().rope().is_some_and(|r| r.len_chars() == 0)
-                            && doc.reading.is_none()
-                    })
+                    self.editor
+                        .active
+                        .filter(|&i| i < self.editor.tab_count())
+                        .and_then(|i| {
+                            let doc = &self.editor.documents[i];
+                            matches!(
+                                doc.reading,
+                                Some(
+                                    plinth_editor::Reading::NewTab
+                                        | plinth_editor::Reading::Library
+                                )
+                            )
+                            .then_some(doc.id)
+                        })
                 })
-                .flatten()
-        } else {
-            None
-        };
-        if writing && !multi_tab {
-            self.remember_workspace_visit();
-            let canonical = plinth_editor::canonical_path(path);
-            let keep = self
-                .editor
-                .documents
-                .iter()
-                .find(|doc| doc.path.as_ref() == Some(&canonical))
-                .map(|doc| doc.id);
-            if !self.prepare_writing_switch(
-                keep,
-                Some(CloseRequest::OpenFile {
-                    path: path.to_path_buf(),
-                    preview,
-                }),
-            ) {
-                return false;
-            }
+                .flatten();
             self.preview_tab = None;
+            let count = self.editor.tab_count();
+            let index = self.editor.open_tab(path);
+            let id = self.editor.documents[index].id;
+            if already_in_pane {
+                if let Some(drop_id) = placeholder_to_drop
+                    && drop_id != id
+                {
+                    self.discard_tab(drop_id);
+                }
+            } else if let Some((old_idx, _)) = replaceable
+                && self.editor.tab_count() > count
+            {
+                self.replace_preview_tab(old_idx, index);
+            }
+            self.load_active_in_background();
+            self.load_document_attribution(id);
+            self.make_room_for_editor();
+            self.focus = Focus::Editor;
+            self.note_recent_file();
+            if was_start_home && self.state.sidebar_outline && self.outline_view_available() {
+                self.restore_sidebar_view();
+                if self.editor.workspace.is_none() && self.active_is_markdown() {
+                    self.panels.sidebar.visible = true;
+                    self.panels.sidebar.motion = None;
+                }
+            }
+            self.relayout();
+            self.reveal_active();
+            self.announce_readonly();
+            self.ensure_caret_visible();
+            self.reset_blink();
+            self.remember_workspace_visit();
+            self.prepare_previews_after_switch(None);
+            self.request_redraw();
+            return true;
         }
-        let preview = preview && !writing;
+
+        let multi_tab = force_new_tab;
+        let pristine_untitled = (!force_new_tab)
+            .then(|| {
+                let canonical = plinth_editor::canonical_path(path);
+                let already_open = self
+                    .editor
+                    .documents
+                    .iter()
+                    .any(|doc| doc.path.as_ref() == Some(&canonical));
+                (!already_open)
+                    .then(|| {
+                        self.editor.active.filter(|&i| {
+                            let doc = &self.editor.documents[i];
+                            doc.path.is_none()
+                                && !doc.is_dirty()
+                                && doc.text().rope().is_some_and(|r| r.len_chars() == 0)
+                                && doc.reading.is_none()
+                        })
+                    })
+                    .flatten()
+            })
+            .flatten();
         let replace = if pristine_untitled.is_some() {
             pristine_untitled
         } else {
@@ -330,9 +383,8 @@ impl App {
         if !preview && pristine_untitled.is_none() && replace.is_none() {
             self.preview_tab = None;
         }
-        if !writing || multi_tab {
-            self.auto_save_active();
-        }
+        let _ = multi_tab;
+        self.auto_save_active();
         let count = self.editor.tab_count();
         let index = self.editor.open_tab(path);
         let id = self.editor.documents[index].id;
@@ -357,6 +409,13 @@ impl App {
         self.make_room_for_editor();
         self.focus = Focus::Editor;
         self.note_recent_file();
+        if was_start_home && self.state.sidebar_outline && self.outline_view_available() {
+            self.restore_sidebar_view();
+            if self.editor.workspace.is_none() && self.active_is_markdown() {
+                self.panels.sidebar.visible = true;
+                self.panels.sidebar.motion = None;
+            }
+        }
         self.relayout();
         self.reveal_active();
         self.announce_readonly();
@@ -368,45 +427,19 @@ impl App {
         true
     }
 
-    /// Flush or prompt before replacing the document. A failed or canceled save must not close any document.
-    pub(in crate::app) fn prepare_writing_switch(
-        &mut self,
-        keep: Option<DocumentId>,
-        pending: Option<CloseRequest>,
-    ) -> bool {
-        if !self.writing_workspace() {
-            return true;
-        }
-        let closing: Vec<_> = self
+    /// 返回当前窗格中可在原地导航替换的活动标签（下标、文档编号）：空标签页、笔记库主页
+    /// 或无未保存修改的文档。
+    pub(in crate::app) fn replaceable_active_tab(&self) -> Option<(usize, DocumentId)> {
+        let index = self
             .editor
-            .documents
-            .iter()
-            .filter_map(|doc| (Some(doc.id) != keep).then_some(doc.id))
-            .collect();
-        if closing.is_empty() {
-            return true;
-        }
-        if self.effective_auto_save() == AutoSave::Off {
-            for &id in &closing {
-                self.wait_for_save(id);
-            }
-            let has_dirty = closing
-                .iter()
-                .any(|&id| self.editor.document(id).is_some_and(|d| d.is_dirty()));
-            if has_dirty {
-                if let Some(request) = pending {
-                    self.request_close(request);
-                }
-                return false;
-            }
-            self.close_documents(&closing);
-            return true;
-        }
-        if !closing.iter().all(|&id| self.flush_writing_document(id)) {
-            return false;
-        }
-        self.close_documents(&closing);
-        true
+            .active
+            .filter(|&i| i < self.editor.tab_count())?;
+        let doc = &self.editor.documents[index];
+        let replaceable = matches!(
+            doc.reading,
+            Some(plinth_editor::Reading::NewTab | plinth_editor::Reading::Library)
+        ) || !doc.is_dirty();
+        replaceable.then_some((index, doc.id))
     }
 
     pub(in crate::app) fn flush_writing_document(&mut self, id: DocumentId) -> bool {
@@ -414,9 +447,7 @@ impl App {
         let Some(doc) = self.editor.document(id) else {
             return true;
         };
-        if self.is_formatting(id)
-            || (doc.is_dirty() && (doc.path.is_none() || doc.deleted_on_disk()))
-        {
+        if doc.is_dirty() && (doc.path.is_none() || doc.deleted_on_disk()) {
             let name = doc.name().into_owned();
             self.notify(
                 NoticeKind::Warning,
@@ -430,7 +461,7 @@ impl App {
 
     /// 用新打开的第 `new` 个标签替换预览标签（第 `old` 个）：新标签移到原位置，原标签关闭，
     /// 不播放动画，不记入最近关闭的标签。
-    fn replace_preview_tab(&mut self, old: usize, new: usize) {
+    pub(in crate::app) fn replace_preview_tab(&mut self, old: usize, new: usize) {
         let id = self.editor.documents[new].id;
         let replaced = self.editor.documents[old].id;
         self.editor.move_document(new, old);
@@ -538,8 +569,27 @@ impl App {
         self.editor.active().is_some_and(|d| d.shows_text())
     }
 
-    /// 执行无法打开的文件在编辑区中的按钮操作 `action`。
+    /// 执行无法打开的文件或空标签页在编辑区中的按钮操作 `action`。
     pub(in crate::app) fn run_placeholder_action(&mut self, action: PlaceholderAction) {
+        match action {
+            PlaceholderAction::NewNote => {
+                self.new_file();
+                return;
+            }
+            PlaceholderAction::OpenFile => {
+                self.pick(Pick::Open);
+                return;
+            }
+            PlaceholderAction::QuickOpen => {
+                self.run_action(crate::keymap::Action::QuickOpen);
+                return;
+            }
+            PlaceholderAction::BrowseLibrary => {
+                self.browse_library();
+                return;
+            }
+            _ => {}
+        }
         let Some(index) = self.editor.active else {
             return;
         };
@@ -574,7 +624,11 @@ impl App {
                 }
             }
             PlaceholderAction::Reveal => self.reveal_in_file_manager(&path),
-            PlaceholderAction::OpenInBrowser => {}
+            PlaceholderAction::OpenInBrowser
+            | PlaceholderAction::NewNote
+            | PlaceholderAction::OpenFile
+            | PlaceholderAction::QuickOpen
+            | PlaceholderAction::BrowseLibrary => {}
         }
 
         self.relayout();
@@ -735,12 +789,30 @@ impl App {
         self.activate_tab(index);
     }
 
-    /// 新建未命名笔记，直接在排版视图里放好光标。
+    /// 新建未命名笔记，直接在排版视图里放好光标；写作工作区下优先在当前目录建文件并替换可复用标签。
     pub(in crate::app) fn new_file(&mut self) {
-        if !self.prepare_writing_switch(None, Some(CloseRequest::NewFile)) {
+        if self.writing_workspace()
+            && let Some(dir) = self.current_note_dir()
+            && self.create_note_in_dir(dir, false)
+        {
             return;
         }
-        self.editor.new_untitled_note();
+        self.auto_save_active();
+        let replace_here = self.writing_workspace()
+            || self
+                .editor
+                .active()
+                .is_some_and(|d| d.reading == Some(plinth_editor::Reading::NewTab));
+        let replaceable = replace_here
+            .then(|| self.replaceable_active_tab())
+            .flatten();
+        let count = self.editor.tab_count();
+        let index = self.editor.new_untitled_note();
+        if let Some((old_idx, _)) = replaceable
+            && self.editor.tab_count() > count
+        {
+            self.replace_preview_tab(old_idx, index);
+        }
         self.focus = Focus::Editor;
         self.relayout();
         if self.markdown_live() {
@@ -752,10 +824,18 @@ impl App {
 
     /// 按纯 `.md` 模板内容新建未命名笔记。
     pub(in crate::app) fn new_file_from_template(&mut self, content: &str) {
-        if !self.prepare_writing_switch(None, Some(CloseRequest::NewFile)) {
-            return;
+        self.auto_save_active();
+        let replaceable = self
+            .writing_workspace()
+            .then(|| self.replaceable_active_tab())
+            .flatten();
+        let count = self.editor.tab_count();
+        let index = self.editor.new_untitled_note();
+        if let Some((old_idx, _)) = replaceable
+            && self.editor.tab_count() > count
+        {
+            self.replace_preview_tab(old_idx, index);
         }
-        self.editor.new_untitled_note();
         if !content.is_empty() {
             self.run_source_edit(plinth_editor::Command::Insert(content.to_owned()));
             if let Some(doc) = self.editor.active_mut() {
@@ -860,23 +940,13 @@ impl App {
         }
     }
 
-    /// 新建标签页（保留已有标签页，不关闭当前文档），优先在当前目录创建 `.md` 笔记文件；
-    /// 无工作区时回退到未命名草稿标签。
+    /// 打开一个新的空标签页（不新建磁盘文件，由编辑区显示快捷入口）。
     pub(in crate::app) fn new_tab(&mut self) {
         self.auto_save_active();
-        if let Some(dir) = self.current_note_dir()
-            && self.create_note_in_dir(dir, true)
-        {
-            return;
-        }
-        self.editor.new_untitled_note();
+        self.editor.new_empty_tab(t!("workspace-new-tab"));
         self.focus = Focus::Editor;
         self.relayout();
         self.prepare_previews_after_switch(None);
-        if self.markdown_live() {
-            self.start_live_editing();
-            self.reset_blink();
-        }
         self.request_redraw();
     }
 
@@ -946,10 +1016,7 @@ impl App {
             return;
         };
         loop {
-            if !self.disk.saves.running.is_empty()
-                || self.overlays.alert.is_some()
-                || batch.waiting_for.is_some_and(|id| self.is_formatting(id))
-            {
+            if !self.disk.saves.running.is_empty() || self.overlays.alert.is_some() {
                 self.disk.save_all = Some(batch);
                 return;
             }
@@ -964,7 +1031,6 @@ impl App {
             if doc.check_overwrite() {
                 batch.conflicts += 1;
             } else {
-                batch.waiting_for = Some(id);
                 self.save_by_id(id);
             }
         }
@@ -991,25 +1057,16 @@ impl App {
         }
     }
 
-    /// 保存有路径的文档 `id`：开启了「保存时格式化」时先格式化再保存。
+    /// 保存有路径的文档 `id`。
     ///
     /// 不检查磁盘冲突，调用方已确认可以覆盖。
     pub(in crate::app) fn save_by_id(&mut self, id: DocumentId) {
-        if self.prepares_on_save(id) {
-            self.format_then_save(id);
-        } else {
-            self.write_document_with(id, None, false, true);
-        }
+        self.write_document_with(id, None, false, true);
     }
 
     /// 返回当前生效的自动保存模式：未显式配置时默认在停止输入后自动保存。
     pub(crate) fn effective_auto_save(&self) -> AutoSave {
         self.config.auto_save.unwrap_or(AutoSave::AfterDelay)
-    }
-
-    /// 是否开启「常驻标签页」：即使只有一篇文档也显示标签栏，侧栏点击在新标签页打开。
-    pub(crate) fn persistent_tabs(&self) -> bool {
-        self.config.ui_persistent_tabs == Some(true)
     }
 
     /// 事件循环空闲时调用：焦点离开编辑区（例如切到终端）时保存当前文档；「停止输入后」时，有
@@ -1114,7 +1171,7 @@ impl App {
                 continue;
             }
             self.deleted_told.remove(&id);
-            if candidate && doc.can_save_quietly() && !self.is_formatting(id) {
+            if candidate && doc.can_save_quietly() {
                 self.write_document_with(id, None, true, true);
             }
         }
@@ -1407,6 +1464,7 @@ impl App {
     /// `⌘P` 的文件表在下次使用时于后台重新遍历。
     pub(in crate::app) fn check_disk(&mut self) {
         self.sync_documents(|_| true);
+        self.preview.markdown.images.evict_changed_local();
         let live = self
             .disk
             .watcher

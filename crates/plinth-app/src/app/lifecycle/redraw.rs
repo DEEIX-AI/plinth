@@ -1,0 +1,261 @@
+//! 每帧的绘制管线调度、提交与基准测量步进。
+
+use super::*;
+use crate::app::scroll::set_scroll_line;
+
+/// 预览滚动测量中每帧滚动的距离（逻辑像素）。
+///
+/// 取默认字号下约三行的高度：文本的滚动测量每帧滚动三行。
+const BENCH_PREVIEW_STEP: f32 = 60.0;
+
+impl App {
+    /// 向渲染器声明下一帧的底色矩形（`view::base`），使其随窗口背景色一趟绘制。
+    pub(in crate::app) fn declare_base(&mut self, renderer: &mut plinth_render::Renderer) {
+        if self.settings.standalone {
+            renderer.cover_next_frame(self.layout.window);
+            return;
+        }
+        let (window, scale) = (self.layout.window, renderer.scale_factor());
+        if self.settings_reuses_base(window, scale) {
+            // 滚动设置页时由保存的快照覆盖整个窗口，无需先填充背景。
+            renderer.cover_next_frame(window);
+        } else {
+            renderer.base_next_frame(&view::base(self));
+        }
+    }
+
+    /// 绘制一帧并提交。
+    ///
+    /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
+    /// 并安排下一帧。
+    pub(in crate::app) fn redraw(&mut self) {
+        // 看不见时不画（`dirty` 留着），又看得见时再画。
+        if self.unseen() {
+            return;
+        }
+        // 切换标签的路径很多，个别没经过 `activate_tab` 的也在绘制之前开始读（见
+        // `Document::pending`）。
+        self.load_active_in_background();
+        // 当前标签已读好但尚未拿到首次预览结果时，立即同步解析（常规文档）或发起后台任务；
+        // 若进入后台加载，下方的 `holding_frame` 会继续保留上一帧，避免切页闪出一帧空白。
+        self.prepare_previews_after_switch(None);
+        // 当前标签在读或等待首次预览就绪：先不画，屏幕上留着上一帧，就绪或到时再画
+        // （见 `App::holding_frame`）。
+        if self.holding_frame(Instant::now()).is_some() {
+            self.disk.loads.held = true;
+            self.frame.dirty = false;
+            return;
+        }
+        self.disk.loads.held = false;
+        self.settle_animations();
+        self.advance_wheel_glide();
+        self.advance_fling(Instant::now());
+        self.continue_drag_scroll();
+        self.track_modules();
+        self.track_search_rows();
+        self.track_words();
+        self.track_suggest();
+        let timed = self.frame.frame_log.enabled() || self.frame.bench.silent();
+        crate::frame_log::begin_frame(timed);
+        crate::frame_log::time_layout(|| self.relayout());
+        self.run_when_loaded();
+        self.advance_search();
+        self.advance_images();
+
+        self.caches.highlight_pending = false;
+        self.ime.cursor = None;
+        // 此前的重画请求由这一帧满足；绘制之后（例如 `refresh_hover`）再提出的请求留到下一帧。
+        self.frame.dirty = false;
+
+        let Some(mut renderer) = self.frame.renderer.take() else {
+            crate::frame_log::cancel_frame();
+            return;
+        };
+        let started = Instant::now();
+        self.declare_base(&mut renderer);
+        renderer.prepare_hardware_caret_visible(self.blink.visible);
+        // Wayland 上随本帧向合成器请求帧回调：之后的重画在合成器发出帧回调后进行，动画跟随
+        // 合成器的刷新，而不是计时器。本帧在 `renderer.draw` 中绘制并提交，因此在调用它之前请求。
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if let Some(window) = &self.window.handle {
+            window.pre_present_notify();
+        }
+        let scrolled = self.begin_scroll_frame();
+        let present = if timed {
+            crate::frame_log::in_draw_phase(|| {
+                renderer.draw_timed(|frame| {
+                    view::draw(self, frame);
+                    view::draw_window_frame(self, frame);
+                })
+            })
+        } else {
+            renderer
+                .draw(|frame| {
+                    view::draw(self, frame);
+                    view::draw_window_frame(self, frame);
+                })
+                .then_some(Duration::ZERO)
+        };
+        self.end_scroll_frame(scrolled);
+        let elapsed = started.elapsed();
+        self.frame.renderer = Some(renderer);
+        let Some(present) = present else {
+            crate::frame_log::cancel_frame();
+            self.frame.frame_log.frame_skipped();
+            self.retry_frame(started);
+            return;
+        };
+        let phases = crate::frame_log::finish_frame(elapsed, present);
+        if self.frame.frame_log.enabled()
+            && let Some(window) = &self.window.handle
+        {
+            let size = window.inner_size();
+            let refresh = super::window::frame_interval(window);
+            let reclaimed = (self.frame.renderer.as_mut()).map_or(0, Renderer::take_reclaimed);
+            let size = (size.width, size.height);
+            (self.frame.frame_log).record(phases, refresh, size, reclaimed);
+        }
+        self.refresh_hover();
+        // 命中测试区域随本帧的布局更新；两帧之间的落指与抬手由 `on_touch` 另行同步。
+        #[cfg(windows)]
+        self.sync_window_input();
+
+        // 高亮状态尚未推算完、大文件尚未搜完时，马上绘制下一帧，不按刷新率等：每帧本身有预算
+        // （高亮 `HIGHLIGHT_BUDGET` 行、查找一个 8 ms 的时间片），已经不比刷新间隔短，按刷新率
+        // 等反而常常错过一次刷新。
+        let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
+        self.frame.dirty |=
+            self.caches.highlight_pending || (searching && !self.bars.search.is_complete());
+        // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
+        self.frame.dirty |= self.terminal_find_tick();
+        // 动画帧按显示器的刷新率安排。winit 在 macOS 上请求重画后立即绘制，不等待屏幕刷新，
+        // 因此不能直接置 `dirty`，否则绘制频率会远高于刷新率。
+        self.schedule_frame(started);
+        self.update_ime_area();
+        self.after_terminal_frame();
+        self.frame.presented += 1;
+
+        self.step_bench_after_present(phases);
+    }
+
+    fn step_bench_after_present(&mut self, phases: crate::frame_log::FramePhases) {
+        match self.frame.bench.on_present(self.frame.presented, phases) {
+            Next::Continue => {}
+            // 应用层看到以后结束事件循环（测量时只有一个窗口）。
+            Next::Exit => self.closing.quit_requested = true,
+            // 当前显示 Markdown 预览时滚动预览，到达末尾后回到开头。
+            Next::Scroll if self.preview.markdown.area.h > 0.0 => {
+                let before = self.preview.markdown.scroll();
+                self.scroll_markdown(-BENCH_PREVIEW_STEP);
+                if self.preview.markdown.scroll() == before {
+                    self.scroll_markdown_to(0.0);
+                }
+                self.request_redraw();
+            }
+            Next::Scroll => {
+                let max = self.max_scroll_line();
+
+                if let Some(doc) = self.editor.active_mut() {
+                    let row = if doc.scroll_line + 3.0 > max {
+                        0.0
+                    } else {
+                        doc.scroll_line + 3.0
+                    };
+                    set_scroll_line(doc, row);
+                }
+
+                self.request_redraw();
+            }
+            Next::Key { step, list_item } => {
+                if list_item
+                    && step == 0
+                    && let Some(doc) = self.editor.active_mut()
+                    && let Some(rope) = doc.text().rope()
+                {
+                    let middle = rope.len_lines() / 2;
+                    let at = plinth_richtext::line_end(rope, middle);
+                    doc.selection = plinth_core::Selection::point(at);
+                }
+                let started = Instant::now();
+                if self.markdown_live() {
+                    self.start_live_editing();
+                }
+                if !list_item && step % 40 == 39 {
+                    self.run(Command::Newline);
+                } else {
+                    self.run(Command::Insert("x".into()));
+                }
+                self.frame.bench.key_handled(started.elapsed());
+                self.request_redraw();
+            }
+            Next::Move { step } => {
+                // 每 10 帧按一次方向键：先向下 8 次，再向上 8 次。
+                let started = Instant::now();
+                if step % 10 == 0 {
+                    self.start_live_editing();
+                    let down = (step / 10 / 8) % 2 == 0;
+                    let key = match down {
+                        true => winit::keyboard::NamedKey::ArrowDown,
+                        false => winit::keyboard::NamedKey::ArrowUp,
+                    };
+                    self.markdown_key(&winit::keyboard::Key::Named(key), false);
+                }
+                self.frame.bench.key_handled(started.elapsed());
+                self.request_redraw();
+            }
+            Next::Preview => {
+                self.set_preview_mode(plinth_editor::PreviewMode::Preview);
+                self.request_redraw();
+            }
+            Next::Terminal => self.toggle_terminal(),
+            Next::Search(query) => {
+                self.open_global_search(false);
+                self.panels.global.query.set_text(&query);
+                self.global_changed(true);
+            }
+            Next::QuickOpen => self.open_picker(),
+            Next::Find(query) => {
+                self.open_search(false);
+                self.bars.find.input.set_text(&query);
+                self.bars.search.set_query(query);
+                self.search_changed();
+            }
+            Next::Highlight => {
+                let max = self.max_scroll_line();
+                if let Some(doc) = self.editor.active_mut() {
+                    set_scroll_line(doc, max);
+                }
+                self.request_redraw();
+            }
+        }
+        let ready = self.terminal_ready();
+        if let Some(command) = self.frame.bench.terminal_command(ready) {
+            self.terminal_input(format!("{command}\n").into_bytes());
+        }
+        let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
+        let done = !self.caches.highlight_pending && (!searching || self.bars.search.is_complete());
+        if self.frame.bench.on_progress(done) {
+            self.closing.quit_requested = true;
+        }
+        let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
+        if self.frame.bench.on_wheel_frame(scroll) {
+            self.closing.quit_requested = true;
+        }
+    }
+
+    /// 滚轮测量：到达送出时刻时，在编辑区上送出一格向下的鼠标滚轮滚动；返回之后需要唤醒的时刻。
+    ///
+    /// 文件尚未读完时不送出：总行数未定，滚动会停在已读到的末尾。
+    pub(in crate::app) fn bench_wheel_tick(&mut self, now: Instant) -> Option<Instant> {
+        let (send, next) = self.frame.bench.wheel_due(now);
+        let loading = self.editor.active().is_some_and(|doc| doc.is_pending());
+        if send && !loading {
+            let text = self.layout.text;
+            self.pointer.mouse = (text.x + text.w / 2.0, text.y + text.h / 2.0);
+            let lines = self.wheel_step().1 / self.fonts.line_height;
+            self.frame.bench.wheel_sent(lines);
+            self.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+        }
+        next
+    }
+}

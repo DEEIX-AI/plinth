@@ -277,3 +277,79 @@ fn markdown_keeps_only_the_images_on_screen() {
     settle(&mut app);
     assert_eq!(held(&app).1, top);
 }
+
+#[test]
+fn sidebar_splitter_drags_both_ways_while_image_lightbox_is_open() {
+    let dir = sample_folder("md-image-sidebar-drag");
+    std::fs::write(dir.join("logo.svg"), LOGO).unwrap();
+    let path = dir.join("LIVE.md");
+    std::fs::write(&path, "前\n\n![标志](logo.svg)\n\n后\n").unwrap();
+
+    let mut app = app_with(&path, false);
+    app.set_sidebar(true);
+    app.panels.sidebar.width = 240.0;
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    paint(&mut app);
+
+    // 点击 Markdown 中的图片打开灯箱，此时 `view.area` 紧贴侧栏分隔条右缘。
+    let image_hit = app.hits.markdown_images[0];
+    super::click(&mut app, (image_hit.rect.x + 12.0, image_hit.rect.y + 12.0));
+    paint(&mut app);
+    let view = app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("图片灯箱应已打开");
+    assert!(view.area.w > 0.0);
+
+    // 抓住侧栏分隔条先左拖缩小，再不松手向右拖入图片灯箱覆盖区域（`view.area`）。
+    let y = app.layout.editor.y + 40.0;
+    let start_x = app.layout.splitter.x + app.layout.splitter.w / 2.0;
+    app.on_mouse_move(start_x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(start_x - 40.0, y);
+    paint(&mut app);
+    assert!(app.panels.sidebar.width < 240.0);
+
+    app.on_mouse_move(start_x + 80.0, y);
+    assert!(
+        app.panels.sidebar.width > 240.0,
+        "右拖跨过灯箱区域后宽度应增大: {}",
+        app.panels.sidebar.width
+    );
+    assert_eq!(
+        app.pointer.cursor_icon,
+        winit::window::CursorIcon::ColResize
+    );
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+
+    // 缩窄后松手，再重新抓住分隔条直接向右拖入 `view.area`，同样能正常拉宽侧栏。
+    let narrowed_x = app.layout.splitter.x + app.layout.splitter.w / 2.0;
+    app.on_mouse_move(narrowed_x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(narrowed_x - 60.0, y);
+    paint(&mut app);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    let after_shrink = app.panels.sidebar.width;
+
+    let grab_x = app.layout.splitter.x + app.layout.splitter.w / 2.0;
+    app.on_mouse_move(grab_x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(grab_x + 70.0, y);
+    assert!(
+        app.panels.sidebar.width > after_shrink,
+        "重新右拖后宽度应从 {after_shrink} 增大，实际为 {}",
+        app.panels.sidebar.width
+    );
+    assert_eq!(
+        app.pointer.cursor_icon,
+        winit::window::CursorIcon::ColResize
+    );
+    app.on_mouse_up(MouseButton::Left);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

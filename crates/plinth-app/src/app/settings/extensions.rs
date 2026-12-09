@@ -16,7 +16,7 @@ use crate::keymap::{self, Custom, Preset};
 impl App {
     /// 是否启用实验性扩展与插件体系（Beta），默认关闭。
     pub(crate) fn extensions_enabled(&self) -> bool {
-        self.config.experimental_extensions == Some(true)
+        cfg!(feature = "experimental-modules") && self.config.experimental_extensions == Some(true)
     }
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。

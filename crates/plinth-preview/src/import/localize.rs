@@ -404,3 +404,290 @@ fn parse_link_target(line: &str, start: usize) -> Option<(&str, usize)> {
     }
     None
 }
+
+/// 校验外链图片 URL 是否为安全的公网 `http(s)` 目标，阻止常见的 SSRF 内网/回环/元数据地址。
+///
+/// # Errors
+/// 协议不是 `http`/`https`、包含空白或 `@` 凭据区、主机名属于保留本地域名，或 IP 为回环/私网/链路本地/保留段时返回错误。
+pub fn validate_remote_image_url(url: &str) -> Result<(), String> {
+    let (host, _) = parse_http_host_port(url)?;
+    validate_host(&host)
+}
+
+/// 在 [`validate_remote_image_url`] 的基础上检查 DNS 解析结果，阻止域名解析到内网或保留 IP。
+///
+/// 当本机 DNS 解析自身失败时不阻断（兼容仅由外部代理完成解析的网络环境）。
+///
+/// # Errors
+/// URL 校验不通过，或域名解析到任意回环/私网/链路本地/非公网保留 IP 时返回错误。
+pub fn validate_remote_image_url_with_dns(url: &str) -> Result<(), String> {
+    let (host, port) = parse_http_host_port(url)?;
+    validate_host(&host)?;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::net::ToSocketAddrs;
+
+        let addr_str = if host.contains(':') {
+            format!("[{host}]:{port}")
+        } else {
+            format!("{host}:{port}")
+        };
+        if let Ok(addrs) = addr_str.to_socket_addrs() {
+            for socket in addrs {
+                if !is_public_ip(socket.ip()) {
+                    return Err(format!(
+                        "Blocked remote image resolving to non-public address ({})",
+                        socket.ip()
+                    ));
+                }
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = port;
+
+    Ok(())
+}
+
+fn parse_http_host_port(url: &str) -> Result<(String, u16), String> {
+    if url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err(
+            "Remote image URL contains invalid control characters or whitespace".to_owned(),
+        );
+    }
+    let (default_port, rest) = if let Some(rest) = strip_prefix_ignore_ascii_case(url, "https://") {
+        (443u16, rest)
+    } else if let Some(rest) = strip_prefix_ignore_ascii_case(url, "http://") {
+        (80u16, rest)
+    } else {
+        return Err("Only http/https image URLs are allowed".to_owned());
+    };
+
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.is_empty() || authority.contains('\\') || authority.contains('@') {
+        return Err("Remote image URL has an invalid or disallowed authority".to_owned());
+    }
+
+    let (raw_host, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let Some(close) = after_open.find(']') else {
+            return Err("Invalid IPv6 host in remote image URL".to_owned());
+        };
+        let host = &after_open[..close];
+        let suffix = &after_open[close + 1..];
+        let port = if suffix.is_empty() {
+            default_port
+        } else if let Some(port_str) = suffix.strip_prefix(':') {
+            parse_port(port_str)?
+        } else {
+            return Err("Invalid port suffix in remote image URL".to_owned());
+        };
+        (host, port)
+    } else if let Some((h, port_str)) = authority.split_once(':') {
+        if port_str.contains(':') {
+            return Err("Unbracketed IPv6 literal in remote image URL".to_owned());
+        }
+        (h, parse_port(port_str)?)
+    } else {
+        (authority, default_port)
+    };
+
+    let host = raw_host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return Err("Empty host in remote image URL".to_owned());
+    }
+    Ok((host, port))
+}
+
+fn strip_prefix_ignore_ascii_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &s[prefix.len()..])
+}
+
+fn parse_port(port_str: &str) -> Result<u16, String> {
+    if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Invalid port in remote image URL".to_owned());
+    }
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| "Port out of range in remote image URL".to_owned())?;
+    if port == 0 {
+        return Err("Port 0 is not allowed in remote image URL".to_owned());
+    }
+    Ok(port)
+}
+
+fn validate_host(host: &str) -> Result<(), String> {
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".home.arpa")
+    {
+        return Err(format!(
+            "Blocked local or internal remote image host: {host}"
+        ));
+    }
+
+    if let Some((ip_part, zone)) = host.split_once('%')
+        && (zone.is_empty() || ip_part.parse::<std::net::Ipv6Addr>().is_ok())
+    {
+        return Err(format!("Blocked scoped IPv6 remote image host: {host}"));
+    }
+
+    if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
+        if !is_public_ipv6(ip) {
+            return Err(format!("Blocked non-public IPv6 remote image host: {ip}"));
+        }
+        return Ok(());
+    }
+
+    if let Ok(ip) = host.parse::<std::net::Ipv4Addr>() {
+        if !is_public_ipv4(ip) {
+            return Err(format!("Blocked non-public IPv4 remote image host: {ip}"));
+        }
+        return Ok(());
+    }
+
+    if looks_like_numeric_ipv4(host) {
+        let Some(ip) = parse_legacy_ipv4(host) else {
+            return Err(format!(
+                "Blocked malformed numeric remote image host: {host}"
+            ));
+        };
+        if !is_public_ipv4(ip) {
+            return Err(format!(
+                "Blocked non-public numeric remote image host: {ip}"
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn looks_like_numeric_ipv4(host: &str) -> bool {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return false;
+    }
+    parts.iter().all(|part| parse_ip_component(part).is_some())
+}
+
+fn parse_legacy_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let vals: Vec<u32> = parts
+        .iter()
+        .map(|p| parse_ip_component(p))
+        .collect::<Option<_>>()?;
+    let addr = match vals.as_slice() {
+        [a] => *a,
+        [a, b] => {
+            if *a > 0xff || *b > 0x00ff_ffff {
+                return None;
+            }
+            (*a << 24) | *b
+        }
+        [a, b, c] => {
+            if *a > 0xff || *b > 0xff || *c > 0xffff {
+                return None;
+            }
+            (*a << 24) | (*b << 16) | *c
+        }
+        [a, b, c, d] => {
+            if *a > 0xff || *b > 0xff || *c > 0xff || *d > 0xff {
+                return None;
+            }
+            (*a << 24) | (*b << 16) | (*c << 8) | *d
+        }
+        _ => return None,
+    };
+    Some(std::net::Ipv4Addr::from(addr))
+}
+
+fn parse_ip_component(part: &str) -> Option<u32> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x") {
+        if hex.is_empty() {
+            return None;
+        }
+        u32::from_str_radix(hex, 16).ok()
+    } else if part.starts_with('0') && part.len() > 1 {
+        u32::from_str_radix(&part[1..], 8).ok()
+    } else {
+        part.parse::<u32>().ok()
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => is_public_ipv4(v4),
+        std::net::IpAddr::V6(v6) => is_public_ipv6(v6),
+    }
+}
+
+fn is_public_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    let shared_cgnat = o[0] == 100 && (o[1] & 0xc0) == 64; // 100.64.0.0/10
+    let ietf_protocol = o[0] == 192 && o[1] == 0 && o[2] == 0; // 192.0.0.0/24
+    let test_net_1 = o[0] == 192 && o[1] == 0 && o[2] == 2; // 192.0.2.0/24
+    let benchmark = o[0] == 198 && (o[1] & 0xfe) == 18; // 198.18.0.0/15
+    let test_net_2 = o[0] == 198 && o[1] == 51 && o[2] == 100; // 198.51.100.0/24
+    let test_net_3 = o[0] == 203 && o[1] == 0 && o[2] == 113; // 203.0.113.0/24
+    let future_reserved = o[0] >= 240; // 240.0.0.0/4 & broadcast
+
+    o[0] != 0
+        && !ip.is_private()
+        && !ip.is_loopback()
+        && !ip.is_link_local()
+        && !ip.is_broadcast()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !shared_cgnat
+        && !ietf_protocol
+        && !test_net_1
+        && !benchmark
+        && !test_net_2
+        && !test_net_3
+        && !future_reserved
+}
+
+fn is_public_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
+        return false;
+    }
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_public_ipv4(v4);
+    }
+    let s = ip.segments();
+    // Deprecated IPv4-compatible IPv6 (::w.x.y.z)
+    if s[0..6] == [0; 6] {
+        let v4 =
+            std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+        return is_public_ipv4(v4);
+    }
+    // 6to4 (2002::/16)
+    if s[0] == 0x2002 {
+        let v4 =
+            std::net::Ipv4Addr::new((s[1] >> 8) as u8, s[1] as u8, (s[2] >> 8) as u8, s[2] as u8);
+        return is_public_ipv4(v4);
+    }
+    // NAT64 well-known prefix (64:ff9b::/96)
+    if s[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0] {
+        let v4 =
+            std::net::Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
+        return is_public_ipv4(v4);
+    }
+    let ula = (s[0] & 0xfe00) == 0xfc00; // fc00::/7
+    let link_local = (s[0] & 0xffc0) == 0xfe80; // fe80::/10
+    let site_local = (s[0] & 0xffc0) == 0xfec0; // fec0::/10
+    let doc = s[0] == 0x2001 && s[1] == 0x0db8; // 2001:db8::/32
+    !ula && !link_local && !site_local && !doc
+}

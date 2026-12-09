@@ -79,7 +79,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             FLAT_ROW - 8.0,
         );
         if selected {
-            frame.rect_clipped(card, p.selection_inactive, RADIUS_ROW, tree);
+            frame.rect_clipped(card, p.sidebar_selected(), RADIUS_ROW, tree);
         } else if hovered {
             frame.rect_clipped(card, p.hover, RADIUS_ROW, tree);
         }

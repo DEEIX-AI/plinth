@@ -572,8 +572,9 @@ impl<'a> Frame<'a> {
     ) -> f32 {
         let mut pen = x;
         if text.chars().any(|c| needs_shaping(c) || needs_bidi(c)) {
-            for cluster in self.glyphs.visual_clusters(kind, faux, size, text) {
-                self.paint_cluster(kind, faux, size, (pen, baseline), &cluster, color, clip);
+            let clusters = self.glyphs.visual_clusters(kind, faux, size, text);
+            for cluster in clusters.iter() {
+                self.paint_cluster(kind, faux, size, (pen, baseline), cluster, color, clip);
                 pen += cluster.width;
             }
             return pen;

@@ -7,6 +7,15 @@ const SEARCH_DECO_BASE: u64 = 0x4000_0000_0000_0000;
 const DIAG_DECO_BASE: u64 = 0x8000_0000_0000_0000;
 const ATTR_DECO_BASE: u64 = 0xC000_0000_0000_0000;
 
+fn color_bits(color: plinth_render::Color) -> [u32; 4] {
+    [
+        color.r.to_bits(),
+        color.g.to_bits(),
+        color.b.to_bits(),
+        color.a.to_bits(),
+    ]
+}
+
 impl App {
     /// 按当前活动文档的最新编辑记录同步装饰层锚点，并刷新查找高亮与断链诊断层。
     pub(crate) fn sync_markdown_decorations(&mut self) {
@@ -17,18 +26,39 @@ impl App {
         if self.preview.markdown.doc != Some(doc_id) {
             return;
         }
-        // 1. 先按增量字节变更推进已有的持久装饰（批注、AI 原位预览、块级挂件等）。
+        // 1. 先按精确顺序字节替换步骤推进已有的持久装饰（批注、AI 原位预览、块级挂件等）；
+        // 无法追溯逐条步骤（如外部重载或超出日志上限）时清除瞬态 AI 预览并把存留装饰夹紧到合法字符边界。
         if let Some(prev_rev) = self.preview.markdown.decorations_revision
             && prev_rev != doc_rev
             && !self.preview.markdown.session.decorations.is_empty()
-            && let Some((old_range, new_range)) = doc.byte_edit_since(prev_rev)
         {
-            let change = plinth_richtext::ChangeMap::single(
-                plinth_richtext::ByteOffset(old_range.start),
-                old_range.len(),
-                new_range.len(),
-            );
-            self.preview.markdown.session.decorations.map(&change);
+            if let Some(steps) = doc.byte_changes_since(prev_rev) {
+                let mut seq = plinth_richtext::ChangeSeq::default();
+                for (start, old_len, new_len) in steps {
+                    seq.push(plinth_richtext::ChangeMap::single(
+                        plinth_richtext::ByteOffset(start),
+                        old_len,
+                        new_len,
+                    ));
+                }
+                self.preview.markdown.session.decorations.map_seq(&seq);
+            } else {
+                self.preview
+                    .markdown
+                    .session
+                    .decorations
+                    .clear_layer(plinth_richtext::DecorationLayer::AiPreview);
+                if let Some(rope) = doc.text().rope() {
+                    let len = rope.len_bytes();
+                    self.preview
+                        .markdown
+                        .session
+                        .decorations
+                        .sanitize_for_text(len, |b| {
+                            rope.char_to_byte(rope.byte_to_char(b.min(len)))
+                        });
+                }
+            }
         }
         self.preview.markdown.decorations_revision = Some(doc_rev);
 
@@ -43,8 +73,9 @@ impl App {
             let current = self.bars.search.current_match();
             let mut h = DefaultHasher::new();
             matches.len().hash(&mut h);
-            matches.first().hash(&mut h);
-            matches.last().hash(&mut h);
+            for m in matches {
+                m.hash(&mut h);
+            }
             current.hash(&mut h);
             self.palette.search_decoration_fingerprint().hash(&mut h);
             let key = Some((doc_id, doc_rev, h.finish()));
@@ -92,7 +123,7 @@ impl App {
                 doc_id,
                 self.preview.markdown.parse_serial,
                 self.preview.markdown.links.generation,
-                self.palette.error.r.to_bits(),
+                color_bits(self.palette.error),
             ));
             if self.preview.markdown.diag_deco_key != diag_key
                 && let Some(parsed) = self.preview.markdown.session.parsed.clone()
@@ -119,7 +150,7 @@ impl App {
             }
         }
 
-        // 4. 同步 AI 内容归属层（`DecorationLayer::AiPreview`）。
+        // 4. 同步 AI 内容归属层（`DecorationLayer::Attribution`）。
         let attr_visible = self.attribution_highlights_visible(doc_id)
             && self
                 .editor
@@ -134,7 +165,7 @@ impl App {
                 span.end.hash(&mut h);
                 span.contributor.kind.hash(&mut h);
             }
-            let attr_key = Some((doc_id, h.finish(), self.palette.accent.r.to_bits()));
+            let attr_key = Some((doc_id, doc_rev, h.finish()));
             if self.preview.markdown.attribution_deco_key != attr_key {
                 let mut built = Vec::with_capacity(doc.attribution.spans().len());
                 if let Some(rope) = doc.text().rope() {
@@ -156,7 +187,7 @@ impl App {
                             };
                             built.push(plinth_richtext::Decoration::mark(
                                 plinth_richtext::DecorationId(ATTR_DECO_BASE + idx as u64),
-                                plinth_richtext::DecorationLayer::AiPreview,
+                                plinth_richtext::DecorationLayer::Attribution,
                                 plinth_richtext::ByteOffset::range(start..end),
                                 plinth_richtext::MarkStyle::Dimmed(factor),
                             ));
@@ -167,7 +198,7 @@ impl App {
                     .markdown
                     .session
                     .decorations
-                    .replace_layer(plinth_richtext::DecorationLayer::AiPreview, built);
+                    .replace_layer(plinth_richtext::DecorationLayer::Attribution, built);
                 self.preview.markdown.attribution_deco_key = attr_key;
             }
         } else if self.preview.markdown.attribution_deco_key.take().is_some() {
@@ -175,7 +206,7 @@ impl App {
                 .markdown
                 .session
                 .decorations
-                .clear_layer(plinth_richtext::DecorationLayer::AiPreview);
+                .clear_layer(plinth_richtext::DecorationLayer::Attribution);
         }
     }
 }

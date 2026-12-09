@@ -20,9 +20,9 @@
 
 | 层级 | 定位 | 可贡献能力 | 安全模型与运行时 |
 | :--- | :--- | :--- | :--- |
-| **L0** | 纯声明式数据（零代码、零权限） | `themes`、`localizations`（Fluent `.ftl`）、`templates`（纯 `.md`）、`snippets`（`/` 片段）、`keymaps`、`tex_macros`（LaTeX 宏） | 纯数据解析，无进程启动与网络能力；安装即生效，**免权限确认弹窗** |
-| **L1** | 外部命令 / 协议型插件 | `fence_renderers`（源码 → SVG）、`image_uploaders`（图片文件 → URL）、`commands`（文档命令）、`publish_adapters`（导出/发布）、`configuration`（自动生成原生设置表单） | 进程隔离（`stdin`/`stdout` 无状态 JSON）或声明式 HTTP；必须显式声明最小权限并获用户授权 |
-| **L2** | 进程内沙盒扩展（**本期不做，仅预留边界**） | 高频编辑期装饰、受限原生声明式侧边视图 | 远期由 `wasmtime` Component Model（WIT）+ `plinth-cpui` 受限组件协议承载，复用同套权限模型 |
+| **L0** | 纯声明式数据（零代码、零权限） | `themes`、`localizations`（Fluent `.ftl`）、`templates`（纯 `.md`）、`snippets`（`/` 片段，支持 `$1`/`${1:default}`/`$0` 占位符）、`keymaps`（支持 `os` 与视图作用域）、`tex_macros`（LaTeX 宏），及可选的轻量声明式代码块高亮规则 | 纯数据解析，无脚本引擎、无进程启动与网络能力；安装即生效，**免权限确认弹窗** |
+| **L1** | 外部命令 / 协议型插件 | `fence_renderers`（源码 → SVG）、`image_uploaders`（图片文件 → URL）、`commands`（文档命令）、`publish_adapters`（导出/发布）、`configuration`（自动生成原生设置表单），并可向受限声明式 `plinth-cpui` 原生视图演进 | 进程隔离（支持 `oneshot` 默认无状态 JSON 与按需激活的 `daemon` JSON-RPC 2.0 会话）或声明式 HTTP；具备懒启动、空闲回收、崩溃熔断，必须显式声明最小权限并获用户授权 |
+| **L2** | 进程内沙盒扩展（**本期不做，仅预留边界**） | 高频编辑期装饰、受限原生声明式侧边/内嵌视图 | 远期由 `wasmtime` Component Model（WIT）+ `plinth-cpui` 受限组件协议承载，与 L1 共用同套权限与视图约束 |
 
 ### 非目标
 
@@ -33,9 +33,9 @@
 
 ---
 
-## 2. 已拍板的架构决策（D1–D7）
+## 2. 已拍板的架构决策（D1–D8）
 
-以下 7 项决策已在设计阶段确定，执行 Agent 直接遵循即可：
+以下 8 项决策已在设计阶段确定，执行 Agent 直接遵循即可：
 
 - **D1 · 统一清单元格式 `plinth-extension.toml`（`schema_version = 1`）**：
   - 全部扩展包共用包 ID 规范：`^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+$`（≤ 64 字符），且目录名必须严格等于 `id`。
@@ -49,9 +49,11 @@
     - Windows：`%APPDATA%\plinth\extensions\`（便携版 `<exe_dir>\data\extensions\`）
     - Linux：`$XDG_CONFIG_HOME/plinth/extensions/` 或 `~/.config/plinth/extensions/`
   - 扩展启用状态、已授予的 `permissions_hash` 快照以及各扩展的 `configuration` 值保存在 `extensions-state.json`，避免污染主 `config.json`；`type = "secret"` 凭据写入系统钥匙串或权限收紧（Unix `0600`）的独立凭据存储，不进入明文状态文件与诊断日志。
-- **D4 · L1 通信协议：无状态 stdin/stdout JSON + 强超时 + 输出上限**：
-  - 宿主直接通过 `std::process::Command` 启动命令与参数（**严禁拼接 `sh -c` / `cmd /C`**，杜绝命令注入），向 `stdin` 写入单次请求 JSON（`protocol_version = 1`），从 `stdout` 读取单份 JSON 响应，`stderr` 仅收集作为诊断日志。
-  - **资源与环境隔离**：默认超时按能力分级（图表渲染 10s、图床上传 30s、命令/发布 60s；超时后参考根 [`Cargo.toml`](../../Cargo.toml#L53-L55) 模式使用 `libc` 清理进程组），`stdout` 最大读取上限 8 MB，子进程只继承最小环境变量白名单（`PATH`、`HOME` / `USERPROFILE`、`LANG` / `LC_ALL` 等，不透传无关宿主密钥）。
+- **D4 · L1 通信协议：双模式（`oneshot` 无状态 JSON + `daemon` 按需激活 JSON-RPC 2.0）**：
+  - 宿主直接通过 `std::process::Command` 启动命令与参数（**严禁拼接 `sh -c` / `cmd /C`**，杜绝命令注入），`stderr` 仅收集作为诊断日志，支持以下两种进程模式：
+    - **`oneshot`（默认）**：向 `stdin` 写入单次请求 JSON（`protocol_version = 1`），从 `stdout` 读取单份 JSON 响应后退出；适用于图床上传、一次性文档命令、发布适配器等低频任务，零常驻内存。
+    - **`daemon`（常驻会话型，按需激活）**：长驻子进程通过 `stdin`/`stdout` 使用 **JSON-RPC 2.0 + 类 LSP `Content-Length` 消息帧**通信（适用于单篇文档批量渲染数十个图表避免冷启动、以及后续有状态工具与声明式视图扩展）。必须严格遵守懒启动与自动回收：仅在匹配清单 `activation_events` 时拉起（应用冷启动零开销），超过 `idle_timeout_ms`（默认 60000 ms）自动发送 `shutdown` 并在超时后强杀回收；若进程异常崩溃，按指数退避策略重试，**3 分钟内连续崩溃 ≥ 3 次触发自动熔断**（自动停用该扩展并在状态栏/设置页标红提示，支持手动重启/恢复）。
+  - **资源与环境隔离**：默认超时按能力分级（图表渲染 10s、图床上传 30s、命令/发布 60s；超时后参考根 [`Cargo.toml`](../../Cargo.toml#L53-L55) 模式使用 `libc` 清理进程组），单次消息/输出 `stdout` 最大读取上限 8 MB，子进程只继承最小环境变量白名单（`PATH`、`HOME` / `USERPROFILE`、`LANG` / `LC_ALL` 等，不透传无关宿主密钥）。
 - **D5 · 显式最小权限与变更再授权**：
   - 仅允许以下权限键：
     - `document = "read" | "write"`
@@ -67,6 +69,9 @@
 - **D7 · 外部围栏图表复用现有 SVG 矢量管线**：
   - `fence_renderers` 扩展输出标准 SVG 字符串 → 后台工作线程调用 [`plinth_preview::image::load_svg`](../../crates/plinth-preview/src/image.rs#L137-L152) 光栅/矢量解析并存入独立异步缓存（键包含 `lang`、`source_hash`、`dark`、`config_hash`）→ 交由 `plinth-typeset` 绘制。
   - **不闪烁、不阻塞**：编辑态延迟 300ms 去抖后触发重渲染；后台渲染期间保留上一版结果或柔和占位；渲染报错时回退代码块源码并在角标展示可折叠错误详情，主线程输入与滚动保持零阻塞。
+- **D8 · 开发态原位挂载与多来源安装**：
+  - 支持通过 `plinth-cli ext link <DIR>` 或设置页将任意本地开发目录原位挂载为扩展，外部目录映射列表保存在 `extensions-state.json` 的 `dev_links` 字段（保持主 `config.json` 干净），宿主对其启用文件变更热重载并在设置列表打上醒目的 `Dev` 徽标。
+  - 除官方静态商店外，客户端支持导入本地 `.plinth-extension` / `.zip` 归档包以及从外部 Git URL 拉取安装；所有非商店来源一律复用本地 `plinth-ext` 校验与防 Zip Slip/Bomb 解压检查，且在启用/权限授权弹窗中显著展示「未经官方商店审核」风险警示横幅。
 
 ---
 
@@ -114,6 +119,7 @@
   - `tags`（限定商店分类枚举，如 `["Diagram"]`、`["Image Uploader"]`、`["Language Pack"]`）
   - `os`（可选平台限制：`["macos"]` / `["windows"]` / `["linux"]`）
   - `min_plinth_version`（可选，SemVer）、`unlisted`（可选 `bool`）
+  - `activation_events`（可选 `string[]`，仅 `daemon` 模式生效：支持 `on_fence:<lang>`、`on_command:<id>`、`on_file_ext:<ext>`、`on_workspace_contains:<glob>`）
 - **`[permissions]`**（L0 必须省略）：
   - `document`：`"read"` | `"write"`
   - `workspace`：`"read"`
@@ -125,11 +131,11 @@
     - `themes`：`string[]`（相对目录，如 `["themes/ash"]`）
     - `localizations`：`[{ locale, name, dir }]`
     - `templates`：`string`（目录路径）
-    - `snippets`：`string`（TOML/JSON 文件路径）
-    - `keymaps`：`[{ id, title, path }]`
+    - `snippets`：`string`（TOML/JSON 文件路径，正文支持 `$1`、`${1:默认值}`、`$0` tab-stop 占位符）
+    - `keymaps`：`[{ id, title, path, os, when }]`（支持可选 `os` 平台限定与 `when` 编辑/预览视图作用域过滤）
     - `tex_macros`：键值对 `{ macro = "expansion" }`
   - L1 贡献点：
-    - `fence_renderers`：`[{ id, langs, title, runner, timeout_ms }]`（`runner.kind = "command" | "kroki"`）
+    - `fence_renderers`：`[{ id, langs, title, runner, timeout_ms }]`（`runner.kind = "command" | "kroki"`，`runner.mode = "oneshot" | "daemon"` 默认 `"oneshot"`，可选 `idle_timeout_ms` 默认 `60000`）
     - `image_uploaders`：`[{ id, title, runner, timeout_ms }]`
     - `commands`：`[{ id, title, category, runner, timeout_ms }]`
     - `publish_adapters`：`[{ id, title, capabilities, runner, timeout_ms }]`（`capabilities` 子集 `["draft", "media"]`）
@@ -203,6 +209,8 @@ when = { backend = "kroki" }
 
 ### 4.4 L1 统一 stdin/stdout JSON 协议（`protocol_version = 1`）
 
+#### 4.4.1 无状态单次模式（`oneshot`，默认）
+
 **通用请求包裹体（宿主写入子进程 `stdin`）**：
 
 ```json
@@ -235,6 +243,16 @@ when = { backend = "kroki" }
 
 > **命令写入安全约束**：`command.run` 返回 `edits` 时，宿主必须校验扩展声明了 `document = "write"` 且字符范围合法，并封装为标准单步 Undo 事务写入编辑器，用户随时可按 `Cmd+Z` / `Ctrl+Z` 整步撤销。
 
+#### 4.4.2 常驻会话模式（`daemon`，JSON-RPC 2.0）
+
+当 `runner.mode = "daemon"` 时，宿主按清单 `activation_events` 懒启动唯一长驻子进程，经 `stdin`/`stdout` 使用与 LSP 一致的 `Content-Length: <bytes>\r\n\r\n` 帧头收发 **JSON-RPC 2.0** 消息：
+
+- **标准方法**：
+  - `initialize`：宿主在激活后首帧发送 `{ "protocol_version": 1, "extension_id": "...", "config": {...} }`，校验扩展就绪状态与声明能力。
+  - 能力调用方法：`fence.render`、`image.upload`、`command.run`、`publish.execute`，其 `params` 与返回 `result` 字段结构完全复用上表 `oneshot` 约定，零迁移成本。
+  - `shutdown`：当距离上次请求超过 `idle_timeout_ms`（默认 `60000`）或停用扩展/退出应用时，宿主发送 `shutdown` 请求给子进程优雅清理（超时 3 秒未退出则强杀进程组）。
+- **韧性与熔断**：单次调用仍受各自 `timeout_ms` 与 8 MB 单帧上限约束；进程意外退出时采用指数退避（如 1s / 2s / 4s）按需拉起，若 3 分钟内连续崩溃达到 3 次则自动熔断停用并保留错误日志供用户排查。
+
 ---
 
 ## 5. 四阶段实施路线（E1 → E4）
@@ -253,11 +271,11 @@ when = { backend = "kroki" }
      - `themes`：把 L0 主题包自动注册进 `ThemeRegistry`；
      - `localizations`：接入设置页语言列表；
      - `templates`：接入新建笔记模板菜单（`.md` 纯文件拷贝，无额外语义）；
-     - `snippets`：接入 [`slash.rs`](../../crates/plinth-app/src/app/preview/markdown/slash.rs) `/` 命令列表；
-     - `keymaps`：接入设置页快捷键方案列表；
+     - `snippets`：接入 [`slash.rs`](../../crates/plinth-app/src/app/preview/markdown/slash.rs) `/` 命令列表（支持解析 `$1` / `${1:default}` / `$0` tab-stop 光标落点与占位符）；
+     - `keymaps`：接入设置页快捷键方案列表（支持 `os` 与视图作用域条件匹配）；
      - `tex_macros`：在数学公式排版前注入自定义宏展开映射。
   4. **新增设置页「扩展」基础面板**：
-     - 展示已扫描的扩展（名称、ID、版本、层级 `L0`/`L1`、状态开关、损坏报错详情）及「打开扩展目录」按钮。
+     - 展示已扫描的扩展（名称、ID、版本、层级 `L0`/`L1`、状态开关、`Dev` 开发挂载标记、损坏/熔断状态提示）及「打开扩展目录」按钮。
 - **验收标准**：
   - 启动扫描 50 个以上未启用 L0 扩展 manifest 不出现明显启动延迟；
   - 6 类 L0 贡献点均有独立单测或快照验证；
@@ -270,7 +288,7 @@ when = { backend = "kroki" }
 - **目标**：落地安全的 L1 外部进程执行与授权体系，解决图表扩展与图床上传两大刚需痛点。
 - **任务清单**：
   1. **L1 子进程运行器（`crates/plinth-app`，仅非 `wasm32`）**：
-     - 实现安全执行器：校验 `permissions.process` 白名单、直连 `Command::new`（无 shell）、最小环境变量、超时强杀进程组、`stdout` 8 MB 截断、异步后台工作池执行与结果回传。
+     - 优先落地 `oneshot` 无状态运行器及共用的进程安全基座：校验 `permissions.process` 白名单、直连 `Command::new`（无 shell）、最小环境变量、超时强杀进程组、`stdout` 8 MB 截断、异步后台工作池与连续崩溃计数/自动熔断停用机制。
   2. **权限弹窗与变更再授权**：
      - 启用含 L1 权限的扩展前弹出权限清单确认框，记录 `permissions_hash`；
      - 重载或更新后若 `permissions_hash` 发生变化且涉及权限扩大，自动停用扩展并在界面标红提示需重新授权。
@@ -286,17 +304,21 @@ when = { backend = "kroki" }
 
 ---
 
-### E3 · L1 文档命令、`publish_adapters` 与自动生成扩展设置页
+### E3 · `daemon` 常驻会话管理器、文档命令、`publish_adapters` 与自动生成扩展设置页
 
-- **目标**：让插件无需自己写任何 GUI，即可拥有完整配置表单，并提供受权限与 Undo 保护的文档级命令和发布导出能力。
+- **目标**：让插件无需自己写任何 GUI 即可拥有完整配置表单，支持高频无冷启动的常驻 JSON-RPC 会话，并提供受权限与 Undo 保护的文档级命令和发布导出能力。
 - **任务清单**：
   1. **JSON Schema 驱动的原生设置表单**：
      - 根据清单中的 `contributes.configuration`，利用 `plinth-cpui` 现有控件渲染开关、单选下拉、文本输入、数字步进、隐藏明文的 `secret` 框与文件选择行，支持 `when` 条件显隐联动，值实时持久化至 `extensions-state.json`。
-  2. **落地 `commands`**：
+  2. **`daemon` JSON-RPC 2.0 会话管理器（`crates/plinth-app`，仅非 `wasm32`）**：
+     - 实现 `Content-Length` 消息帧收发、`activation_events` 匹配懒启动、`idle_timeout_ms` 空闲自动 `shutdown` 回收、以及指数退避重连与连续崩溃自动熔断，优先供 `fence_renderers` 批量渲染与后续有状态扩展复用。
+  3. **落地 `commands`**：
      - 注册至命令面板；根据 `permissions.document` 决定是否传入正文及是否允许应用 `edits`；所有正文写入走标准单步 Undo 事务，保证可撤销性与并发修订号保护。
-  3. **落地 `publish_adapters`**：
+  4. **落地 `publish_adapters`**：
      - 在文档菜单或导出入口提供已启用的发布适配器（如 Pandoc 导出 / 博客推送），展示草稿选项与状态栏结果链接。
 - **验收标准**：
+  - 同一文档包含 20+ 个启用 `daemon` 模式的扩展图表块时，只复用单个长驻子进程完成渲染，并在空闲超过 `idle_timeout_ms` 后自动退出回收；
+  - `daemon` 进程被模拟连续崩溃 3 次后触发自动熔断停用并在设置页给出提示；
   - `document = "read"` 插件返回 `edits` 时被宿主硬拦截并报错；
   - `document = "write"` 插件修改正文后，按一次撤销即可完整回退；
   - `configuration` 含 `when` 条件字段与 `secret` 遮罩在设置快照测试中表现正确。
@@ -312,12 +334,13 @@ when = { backend = "kroki" }
      - 新增命令组（全支持 `--json`）：
        - `plinth-cli ext check <DIR> [--json]`：校验清单字段、权限声明合理性、风险评级、禁止二进制/混淆源码/符号链接/`..` 逃逸、所有引用文件路径存在；
        - `plinth-cli ext init <DIR> --id <ID> --kind l0|fence|uploader|command`：生成对应能力的合规脚手架与默认 `fixtures/`；
-       - `plinth-cli ext test <DIR> [--json]`：读取扩展的 `fixtures/` 样本直接跑一遍 L1 JSON 协议，验证超时、JSON Schema 合规性与输出 SVG/URL/edits 合法性；
-       - `plinth-cli ext list [--json]`：列出本地扩展目录状态与权限摘要。
+       - `plinth-cli ext test <DIR> [--json]`：读取扩展的 `fixtures/` 样本直接跑一遍 L1 JSON 协议（覆盖 `oneshot` 与 `daemon` 两种模式），验证超时、JSON Schema 合规性与输出 SVG/URL/edits 合法性；
+       - `plinth-cli ext list [--json]`：列出本地扩展目录（含 `Dev` 挂载目录）状态与权限摘要；
+       - `plinth-cli ext link <DIR>` / `plinth-cli ext unlink <ID>`：原位挂载或卸载本地开发扩展目录（写入 `extensions-state.json` 的 `dev_links`）。
   2. **发布 JSON Schema**：
-     - 新增 `docs/schemas/extension-v1.schema.json`，加测试保证与 `plinth-ext` Rust 结构严格同步。
+     - 新增 `docs/schemas/extension-v1.schema.json`，加测试保证与 `plinth-ext` Rust 结构（含 `mode`、`activation_events`、`idle_timeout_ms` 等字段）严格同步。
   3. **编写官方创作 Skill**：
-     - 新增 `skills/plinth-extension-author/SKILL.md`，引导用户 Agent 遵循：优先选 L0 再选 L1、最小权限清单、`stdin`/`stdout` JSON 协议契约、`ext init → 编码与写 fixtures → ext check → ext test` 闭环验证。
+     - 新增 `skills/plinth-extension-author/SKILL.md`，引导用户 Agent 遵循：优先选 L0 再选 L1、`oneshot` vs `daemon` 模式与 `activation_events` 选型、最小权限清单、`stdin`/`stdout` JSON 协议契约、`ext init / link → 编码与写 fixtures → ext check → ext test` 闭环验证。
   4. **文档收口（遵循 [`docs/README.md`](../README.md) 规范）**：
      - 沉淀稳定契约至 `docs/specs/extension-spec.md`，更新 [`docs/README.md`](../README.md)。
 - **验收标准**：

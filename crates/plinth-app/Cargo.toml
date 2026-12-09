@@ -8,6 +8,11 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+[features]
+# Deferred post-0.1.0 UI modules (terminal, AI agent/attribution, extensions,
+# BYOS sync profiles, batch import, Pandoc DOCX export).
+experimental-modules = []
+
 [dependencies]
 plinth-theme.workspace = true
 plinth-ext.workspace = true

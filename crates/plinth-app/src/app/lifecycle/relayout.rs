@@ -1,0 +1,401 @@
+//! 窗口内各区域的布局编排：顶栏按钮、分栏预览、缩略图以及右上角浮层区域。
+
+use super::*;
+
+impl App {
+    /// 重新计算各区域的矩形。
+    ///
+    /// 窗口尺寸、面板宽度、标签或预览状态变化后调用；面板跟着焦点关闭也在这一步完成。
+    pub(crate) fn relayout(&mut self) {
+        if self.settings.standalone {
+            if let Some(renderer) = &self.frame.renderer {
+                let (w, h) = renderer.logical_size();
+                let window = Rect::new(0.0, 0.0, w, h);
+                if window != self.layout.window {
+                    self.layout = Layout {
+                        window,
+                        editor: window,
+                        ..Layout::default()
+                    };
+                    self.settings.scroll = self
+                        .settings
+                        .scroll
+                        .clamp(0.0, self.settings_scroll_area().1);
+                }
+            }
+            return;
+        }
+        self.note_terminal_tab_position();
+        // 面板打开以后换了标签（⌘W、切换标签、后退前进、新建文件）：面板里的符号、书签、用法
+        // 都属于原来的文档，回车会在新标签里跳到错误的位置，所以关掉。`close_picker` 会再次
+        // 调用本函数，那时面板已经关了。
+        if self.overlays.picker.open
+            && self.editor.active().map(|d| d.id) != self.overlays.picker.doc
+        {
+            self.close_picker();
+            return;
+        }
+        // 浮层和焦点不分家：快捷键、点击把焦点挪到了其他位置（⌘F、⇧⌘F、⌃G、⌃Tab、点编辑区……）
+        // 时面板、输入条跟着关掉。否则 Esc 和回车都到不了面板，面板会一直留在屏幕上。
+        if self.overlays.picker.open && self.focus != Focus::Picker {
+            self.close_picker();
+            return;
+        }
+        if self.bars.goto_input.is_some() && self.focus != Focus::Prompt {
+            self.bars.goto_input = None;
+        }
+        // 切换到不能替换的标签时收起替换。
+        if self.bars.find.replace_open && !self.can_replace() {
+            self.bars.find.replace_open = false;
+            if self.focus == Focus::Replace {
+                self.focus = Focus::Search;
+            }
+        }
+        let Some(renderer) = &self.frame.renderer else {
+            return;
+        };
+        let (w, h) = renderer.logical_size();
+        let prev_w = self.layout.window.w;
+        self.sync_sidebar_for_width(prev_w, w);
+
+        // 隐藏状态栏时右栏直接贴到底边，不再保留悬浮边距。
+        let status_height = if self.status_bar_shown() {
+            STATUS_HEIGHT
+        } else {
+            0.0
+        };
+        let rows = match (
+            self.bars.find.open && self.editor.active.is_some(),
+            self.bars.find.replace_open,
+        ) {
+            (false, _) => 0,
+            (true, false) => 1,
+            (true, true) => 2,
+        };
+        // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
+        // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
+        let picker_rows = if self.overlays.picker.open {
+            let room =
+                (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
+            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
+            self.overlays.picker.hits.len().clamp(1, most)
+        } else {
+            0
+        };
+        let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
+        self.layout = Layout::compute(
+            w,
+            h,
+            panel,
+            shown,
+            rows,
+            picker_rows,
+            self.gutter_width(),
+            status_height,
+        );
+        let lights = crate::layout::traffic_lights_end();
+        if self.writing_workspace() && lights > 0.0 {
+            // Keep an 8 px outer margin from the native window buttons outside the button's
+            // inner padding in both sidebar states.
+            let l = &mut self.layout;
+            l.sidebar_button.x = lights + 8.0;
+            let right = l.tabs.right();
+            l.tabs.x = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
+            l.tabs.w = (right - l.tabs.x).max(0.0);
+        }
+        self.place_app_menu_button();
+        // 差异标签：查找条放在差异的标题栏下面，不盖住标题栏右端的按钮。
+        if self.layout.search.h > 0.0 && self.editor.active().is_some_and(|d| d.diff.is_some()) {
+            self.layout.search.y += crate::app::diff::DIFF_HEADER;
+        }
+
+        self.place_terminal();
+        self.place_window_controls();
+        self.place_settings_button();
+        self.place_terminal_button();
+        self.place_panes();
+        self.place_editor_parts();
+        // 依附于触发位置的浮层在终端、窗格都排好以后再放。
+        self.place_places();
+        self.place_property_picker();
+        self.animate_picker((w, h));
+        if let Some(bottom) = self.overlays.picker.places_bottom {
+            self.layout.picker.y = bottom - self.layout.picker.h;
+        }
+
+        self.place_notebook_search((w, h));
+        self.place_notebook_sidebar();
+        self.place_outline();
+        self.sync_sidebar_footer();
+        self.clamp_flat_scroll();
+        self.sync_library();
+        // 搜索有自己的列表，不能命中工作区文件树原来的区域。
+        if self.panels.sidebar.view == SidebarView::Search {
+            let tree = self.layout.tree;
+            self.layout.tree = Rect::new(tree.x, tree.y, 0.0, 0.0);
+        }
+        self.sync_wrap();
+        self.sync_terminal();
+    }
+
+    /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
+    pub(in crate::app) fn place_editor_parts(&mut self) {
+        self.place_focus_mode_button();
+        self.place_preview_button();
+        self.place_browser_button();
+        self.place_split();
+        self.place_minimap();
+    }
+
+    /// 非 macOS 桌面端在顶栏左上角放置主菜单按钮（`☰`），并将侧栏开关和标签栏让到其右侧。
+    fn place_app_menu_button(&mut self) {
+        let show = self.window.app_menu && self.app_menu_button_shown();
+        let show_sidebar = self.sidebar_button_shown();
+        let l = &mut self.layout;
+        l.app_menu_button = Rect::default();
+        if !show {
+            return;
+        }
+        let y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
+        l.app_menu_button = Rect::new(8.0, y, BUTTON, BUTTON);
+        let left_clear = if show_sidebar {
+            l.sidebar_button.x = l.app_menu_button.right() + BUTTON_GAP;
+            l.sidebar_button.right() + TAB_GAP
+        } else {
+            l.app_menu_button.right() + TAB_GAP
+        };
+        let right = l.tabs.right();
+        l.tabs.x = (l.top_bar.x + TAB_INSET).max(left_clear);
+        l.tabs.w = (right - l.tabs.x).max(0.0);
+    }
+
+    /// 写作窗口在顶栏右端留出常驻设置入口按钮，标签栏与其它右端按钮让出这一块。
+    fn place_settings_button(&mut self) {
+        let show = self.writing_workspace() && !self.settings.standalone;
+        let l = &mut self.layout;
+        l.settings_button = Rect::default();
+        if !show || l.tabs.w < BUTTON * 2.0 {
+            return;
+        }
+        let tabs = l.tabs;
+        l.settings_button = Rect::new(
+            tabs.right() - BUTTON,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
+    }
+
+    /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
+    fn place_terminal_button(&mut self) {
+        let enabled = self.terminal_enabled();
+        let share = self.motion.module_fx.terminal.share(enabled);
+        let l = &mut self.layout;
+        l.terminal_button = Rect::default();
+        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 {
+            return;
+        }
+        let (tabs, w) = (l.tabs, BUTTON * share);
+        l.terminal_button = Rect::new(
+            tabs.right() - w,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            w,
+            BUTTON,
+        );
+        l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
+    }
+
+    /// 写作窗口编辑 Markdown 文档时，在顶栏右端（设置与终端按钮左侧）放置专注模式开关按钮。
+    fn place_focus_mode_button(&mut self) {
+        let show = self.writing_workspace()
+            && !self.settings.standalone
+            && self.markdown_writing()
+            && !self.library_shown();
+        let l = &mut self.layout;
+        l.focus_mode_button = Rect::default();
+        if !show || l.tabs.w < BUTTON * 2.0 {
+            return;
+        }
+        let tabs = l.tabs;
+        l.focus_mode_button = Rect::new(
+            tabs.right() - BUTTON,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
+    }
+
+    /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏
+    /// 让出这一块。
+    ///
+    /// 在可预览与不可预览的文件之间切换时，按钮组按比例从右侧展开或收起，标签栏随之让出或
+    /// 收回空间。
+    fn place_preview_button(&mut self) {
+        let present = self.preview_switch_available();
+        let share = self.motion.module_fx.preview.share(present);
+        let l = &mut self.layout;
+        l.preview = Rect::default();
+        let full = crate::layout::PREVIEW_GROUP_W;
+        if share <= 0.0 || l.tabs.w < full * 2.0 {
+            return;
+        }
+        let (tabs, w) = (l.tabs, full * share);
+        l.preview = Rect::new(
+            tabs.right() - w,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            w,
+            BUTTON,
+        );
+        l.tabs.w -= (full + TAB_GAP) * share;
+    }
+
+    /// 当前文件是网页（`App::browser_page`）时，在标签栏右端留出「在浏览器中打开」按钮，标签栏
+    /// 让出该处；出现、消失的动画同预览切换。
+    fn place_browser_button(&mut self) {
+        let share = self
+            .motion
+            .module_fx
+            .browser
+            .share(self.browser_page().is_some());
+        let l = &mut self.layout;
+        l.browser = Rect::default();
+        if share <= 0.0 || l.tabs.w < BUTTON * 4.0 {
+            return;
+        }
+        let (tabs, w) = (l.tabs, BUTTON * share);
+        l.browser = Rect::new(
+            tabs.right() - w,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            w,
+            BUTTON,
+        );
+        l.tabs.w -= (BUTTON + TAB_GAP) * share;
+    }
+
+    /// 分栏预览中间的分隔线是否正被悬停或拖动。
+    pub(crate) fn split_divider_active(&self) -> bool {
+        self.pointer.hover == Hover::SplitDivider
+            || matches!(self.pointer.drag, Drag::SplitDivider { .. })
+    }
+
+    /// 分栏预览：编辑区左右分开，左边是行号栏和文字，右边画预览，中间一道分隔线。
+    ///
+    /// 左边占的比例按 `split_share`（默认各占一半），两边都至少留 `SPLIT_MIN`；编辑区太窄、
+    /// 两边都放不下 `SPLIT_MIN` 时不分，只显示源代码。
+    fn place_minimap(&mut self) {
+        // 编辑区窄于该宽度时不显示（逻辑像素，经验值）：优先留给代码。
+        const MINIMAP_MIN: f32 = 480.0;
+        // 缩略图占的宽度（逻辑像素，经验值），右边一段让给滚动条。
+        const MINIMAP_W: f32 = 84.0;
+        self.layout.minimap = Rect::default();
+        let shows_code = self.editor.active().is_some_and(|doc| {
+            doc.shows_text()
+                && doc.diff.is_none()
+                && doc.preview_mode() != plinth_editor::PreviewMode::Preview
+        });
+        let l = &mut self.layout;
+        if self.config.minimap != Some(true) || !shows_code || l.editor.w < MINIMAP_MIN {
+            return;
+        }
+        l.text.w = (l.text.w - MINIMAP_W).max(0.0);
+        l.minimap = Rect::new(
+            l.text.right(),
+            l.editor.y,
+            MINIMAP_W - SCROLLBAR_HIT,
+            l.editor.h,
+        );
+    }
+
+    fn place_split(&mut self) {
+        // 分栏时每一半的最小宽度（逻辑像素，经验值）。
+        const SPLIT_MIN: f32 = 240.0;
+        // 分隔线两侧各放宽的可拖动范围（逻辑像素，经验值）。
+        const GRIP: f32 = 4.0;
+        let share = self.preview.split_share.unwrap_or(0.5);
+        let l = &mut self.layout;
+        l.split = Rect::default();
+        l.split_divider = Rect::default();
+        let split = self.editor.active().map(|d| d.preview_mode());
+        if split != Some(plinth_editor::PreviewMode::Split) || l.editor.w < SPLIT_MIN * 2.0 {
+            return;
+        }
+        let left = (l.editor.w * share)
+            .round()
+            .clamp(SPLIT_MIN, l.editor.w - SPLIT_MIN);
+        l.split_divider = Rect::new(
+            l.editor.x + left - GRIP,
+            l.editor.y,
+            2.0 * GRIP + 1.0,
+            l.editor.h,
+        );
+        let shrink = l.editor.w - left;
+        l.split = Rect::new(
+            l.editor.x + left + 1.0,
+            l.editor.y,
+            shrink - 1.0,
+            l.editor.h,
+        );
+        l.editor.w = left;
+        l.text.w = (l.text.w - shrink).max(0.0);
+        // 查找条贴着编辑区右边。
+        l.search.x -= shrink;
+    }
+
+    /// 右上角的提示、冲突卡片和输入条所在的区域：平常是编辑区；面板铺满编辑区一栏时是面板
+    /// 标签栏以下的内容区域。最大化、还原途中按同一进度在两者之间过渡，不随面板的边移动。
+    pub(crate) fn overlay_area(&self) -> Rect {
+        if self.settings.standalone {
+            return self.layout.window;
+        }
+        if self.settings.open {
+            return self.settings_layout().card;
+        }
+        let editor = self.layout.editor;
+        let fill = match self.terminal.grow {
+            Some(_) => self.terminal_fill(),
+            None if editor.w <= 0.0 => 1.0,
+            None => 0.0,
+        };
+        let card = self.terminal_content_card_in(self.layout.column);
+        if fill <= 0.0 || self.layout.terminal.w <= 0.0 || card.w <= 0.0 || card.h <= 0.0 {
+            return editor;
+        }
+        let top = card.y + terminal::header_height(card);
+        let full = Rect::new(card.x, top, card.w, card.bottom() - top);
+        if fill >= 1.0 {
+            return full;
+        }
+        let mix = |a: f32, b: f32| (a + (b - a) * fill).round();
+        let (x, y) = (mix(editor.x, full.x), mix(editor.y, full.y));
+        let (right, bottom) = (
+            mix(editor.right(), full.right()),
+            mix(editor.bottom(), full.bottom()),
+        );
+        Rect::new(x, y, right - x, bottom - y)
+    }
+
+    /// 右上角浮层的上边界（不含留白）：编辑区或面板的查找条打开时是查找条的下边；最大化、
+    /// 还原途中是区域的上边。
+    pub(crate) fn overlay_top(&self) -> f32 {
+        if self.settings.standalone {
+            return self.layout.window.y;
+        }
+        if self.settings.open {
+            return self.settings_layout().header.bottom();
+        }
+        let area = self.overlay_area();
+        if area != self.layout.editor {
+            if self.terminal.grow.is_some() {
+                return area.y;
+            }
+            return self.terminal_find_bar().map_or(area.y, |bar| bar.bottom());
+        }
+        if self.layout.search.h > 0.0 {
+            self.layout.search.bottom()
+        } else {
+            area.y
+        }
+    }
+}

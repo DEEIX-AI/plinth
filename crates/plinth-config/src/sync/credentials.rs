@@ -146,13 +146,16 @@ fn write_secret_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     {
         use std::io::Write;
         use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(parent)?;
         let temp = parent.join(format!(
             ".credentials.{}.{}.tmp",
             std::process::id(),
-            super::e2ee::next_nonce_seq()
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
         ));
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true).mode(0o600);

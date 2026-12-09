@@ -553,7 +553,6 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 
     match row.setting.control() {
         SettingControl::Font | SettingControl::Text => draw_field(app, frame, row, clip),
-        SettingControl::Number => draw_number_field(app, frame, row, clip),
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
@@ -778,44 +777,6 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
     (top, bottom)
 }
 
-/// 绘制紧凑数字输入框（如「编辑器字体大小」）：平时为圆角胶囊底色加居中数字，
-/// 点击进入编辑后显示强调色外框与光标。
-fn draw_number_field(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    row: &SettingRow,
-    clip: Rect,
-) -> Option<Rect> {
-    let p = &app.palette;
-    let rect = row.control;
-    let radius = rect.h / 2.0;
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
-    let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
-
-    if editing {
-        frame.rect_clipped(rect.inset(-1.5, -1.5), p.accent, radius + 1.5, clip);
-        frame.rect_clipped(rect, p.editor_bg, radius, clip);
-        let area = rect.inset(10.0, 0.0);
-        let focused = app.focus == Focus::Setting;
-        let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
-        let caret = draw_bar_field(app, frame, area, &mut field, "16", focused);
-        app.settings.editing = Some((setting, field));
-        return caret;
-    }
-
-    let bg = if hovered {
-        p.selected_inactive
-    } else {
-        p.hover
-    };
-    frame.rect_clipped(rect, bg, radius, clip);
-    let (value, _, _) = app.setting_value(row.setting);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui, &value);
-    let x = (rect.x + (rect.w - w) / 2.0).round();
-    caps_label(frame, app, app.fonts.ui, (x, rect), &value, p.text, clip);
-    None
-}
-
 /// 绘制字体名和正在输入的命令：平时是右对齐的一段文本（未设置时显示「系统默认」），
 /// 悬停时铺输入框底色，点击后变成输入框，外圈为强调色（字体名无效时为错误色）。
 ///
@@ -833,6 +794,11 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             app.config.terminal_font.clone(),
             t!("settings-terminal-font-default"),
         ),
+        Setting::MarkdownFontSize
+        | Setting::LineHeight
+        | Setting::LetterSpacing
+        | Setting::ContentWidth
+        | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
         Setting::WorkspaceImageFolder => (
             app.panels.project_image_folder.clone(),

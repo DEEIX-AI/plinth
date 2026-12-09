@@ -822,3 +822,404 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
     let hit = laid.source_at(0.0, 0.0, 4.0, blank_y + 2.0);
     assert_eq!(hit, Some(blank_byte));
 }
+
+#[test]
+fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
+    use plinth_richtext::{
+        ByteOffset, Decoration, DecorationId, DecorationLayer, DecorationSet, Laid, LayoutInput,
+        Near,
+    };
+
+    let mut doc = String::new();
+    for idx in 0..525 {
+        if idx == 520 {
+            doc.push_str("![sample](img.png)\n\n");
+        } else {
+            doc.push_str(&format!("Paragraph block {idx}\n\n"));
+        }
+    }
+    doc.push('\n');
+    let rope = Rope::from_str(&doc);
+    let parsed = markdown::parse(&doc);
+    assert!(parsed.blocks.len() > 512);
+
+    let trailing_blank_src = doc.len() - 1;
+    let block522_src = doc.find("Paragraph block 522").unwrap();
+    let mut decorations = DecorationSet::new();
+    decorations.upsert(Decoration::block_widget(
+        DecorationId(1),
+        DecorationLayer::Annotation,
+        ByteOffset(block522_src),
+        "after-widget",
+        40.0,
+        true,
+    ));
+
+    let mut renderer = plinth_render::Renderer::offscreen(
+        600.0,
+        400.0,
+        1.0,
+        plinth_render::Color::hex(0xffffff),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut memo = plinth_typeset::Memo::default();
+    let toggled = std::collections::HashSet::new();
+    let style = plinth_theme::TypesetStyle::BUILTIN;
+    let key = plinth_richtext::Key {
+        width: 500.0,
+        base: 16.0,
+        line_height: 1.6,
+        paragraph_gap: 0.75,
+        letter_spacing: 0.0,
+        fonts: 0,
+        theme_rev: 0,
+        text: plinth_render::Color::hex(0x202020),
+        background: plinth_render::Color::hex(0xffffff),
+        images: 0,
+        numbers: false,
+        tall: 400.0,
+        horizontal_scroll: true,
+    };
+    let mut images = std::collections::HashMap::new();
+    let img_path = std::path::PathBuf::from("img.png");
+    images.insert(img_path.clone(), plinth_typeset::ImageStatus::Failed);
+    let initial_near = Near {
+        rows: (0.0, 200.0),
+        blocks: std::iter::once(0..5).collect(),
+    };
+
+    let mut laid = None;
+    renderer.draw(|frame| {
+        let input = LayoutInput {
+            style: &style,
+            rope: Some(&rope),
+            preedit: "",
+            surface: plinth_render::Color::hex(0xffffff),
+            accent: plinth_render::Color::hex(0x3574f0),
+            colors: plinth_typeset::Colors::new(
+                plinth_render::Color::hex(0x202020),
+                plinth_render::Color::hex(0x808080),
+                plinth_render::Color::hex(0x3574f0),
+                false,
+            ),
+            dark: false,
+            token: &|_| plinth_render::Color::hex(0x000000),
+            images: &images,
+            image_path: &|_| Some(img_path.clone()),
+            memo: &mut memo,
+            toggled: &toggled,
+            editable: true,
+            checked: true,
+            properties: None,
+            decorations: Some(&decorations),
+            table_widths: None,
+            table_widths_rev: 0,
+        };
+        let (built, _) = Laid::build(
+            input,
+            frame,
+            &parsed,
+            key,
+            1,
+            None,
+            Vec::new(),
+            None,
+            Some(initial_near.clone()),
+        );
+        laid = Some(built);
+    });
+    let mut laid = laid.unwrap();
+
+    let top521_before = laid.iter_blocks().nth(521).unwrap().1;
+    let height_before = laid.height();
+    let (_, blank_y_before, _) = laid.caret_point(trailing_blank_src).unwrap();
+    let widget_y_before = laid.widget_by_id(DecorationId(1)).unwrap().rect.y;
+
+    // Resolve image to tall 120px height and scroll Near down to re-hydrate block 520.
+    images.insert(
+        img_path.clone(),
+        plinth_typeset::ImageStatus::Ready {
+            width: 120,
+            height: 120,
+            density: 1,
+        },
+    );
+    let moved_near = Near {
+        rows: (top521_before - 100.0, top521_before + 100.0),
+        blocks: std::iter::once(518..525).collect(),
+    };
+    renderer.draw(|frame| {
+        let input = LayoutInput {
+            style: &style,
+            rope: Some(&rope),
+            preedit: "",
+            surface: plinth_render::Color::hex(0xffffff),
+            accent: plinth_render::Color::hex(0x3574f0),
+            colors: plinth_typeset::Colors::new(
+                plinth_render::Color::hex(0x202020),
+                plinth_render::Color::hex(0x808080),
+                plinth_render::Color::hex(0x3574f0),
+                false,
+            ),
+            dark: false,
+            token: &|_| plinth_render::Color::hex(0x000000),
+            images: &images,
+            image_path: &|_| Some(img_path.clone()),
+            memo: &mut memo,
+            toggled: &toggled,
+            editable: true,
+            checked: true,
+            properties: None,
+            decorations: Some(&decorations),
+            table_widths: None,
+            table_widths_rev: 0,
+        };
+        let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);
+    });
+
+    let top521_after = laid.iter_blocks().nth(521).unwrap().1;
+    let dy = top521_after - top521_before;
+    assert!(dy > 60.0, "expected block 520 growth, got dy={dy}");
+    assert!((laid.height() - height_before - dy).abs() < 0.5);
+    let (_, blank_y_after, _) = laid.caret_point(trailing_blank_src).unwrap();
+    assert!((blank_y_after - blank_y_before - dy).abs() < 0.5);
+    let widget_y_after = laid.widget_by_id(DecorationId(1)).unwrap().rect.y;
+    assert!((widget_y_after - widget_y_before - dy).abs() < 0.5);
+}
+
+#[test]
+fn session_settle_without_edit_sanitizes_decorations_to_utf8_boundaries() {
+    use plinth_richtext::{ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle};
+
+    let mut session = plinth_richtext::DocumentSession::default();
+    session.reset(Some(1));
+    let initial = Rope::from_str("first long line with plenty of ascii bytes\n");
+    session.dispatch(plinth_richtext::SessionInput::Settle {
+        rope: &initial,
+        edit: None,
+    });
+    session.decorations.upsert(Decoration::mark(
+        DecorationId(1),
+        DecorationLayer::Annotation,
+        ByteOffset::range(4..30),
+        MarkStyle::SolidUnderline(plinth_render::Color::hex(0x3366ff)),
+    ));
+    session.decorations.upsert(Decoration::mark(
+        DecorationId(2),
+        DecorationLayer::Annotation,
+        ByteOffset::range(20..35),
+        MarkStyle::SolidUnderline(plinth_render::Color::hex(0x3366ff)),
+    ));
+
+    // Settle onto a shorter multibyte document without an explicit edit range.
+    let shorter = Rope::from_str("中文🦀");
+    session.dispatch(plinth_richtext::SessionInput::Settle {
+        rope: &shorter,
+        edit: None,
+    });
+    let surviving = session
+        .decorations
+        .get(DecorationId(1))
+        .unwrap()
+        .range
+        .clone();
+    assert_eq!(surviving, ByteOffset::range(3..shorter.len_bytes()));
+    assert!(session.decorations.get(DecorationId(2)).is_none());
+}
+
+#[test]
+fn visible_position_skips_header_only_table_delimiter_forward_and_backward() {
+    use plinth_richtext::{commands, horizontal_move_target, visible_position};
+
+    let with_after = "| A | B |\n| --- | --- |\n\nAfter\n";
+    let rope = Rope::from_str(with_after);
+    let parsed = markdown::parse(with_after);
+    let header_end = "| A | B |".chars().count();
+    let after_start = with_after.find("After").unwrap();
+    let after_start_char = rope.byte_to_char(after_start);
+
+    // Moving right from the end of header row must skip the hidden delimiter row and blank gap.
+    let forward = horizontal_move_target(
+        &rope,
+        Some(&parsed),
+        None,
+        true,
+        Selection::point(header_end),
+        true,
+        false,
+        0,
+    )
+    .expect("moving right across delimiter row should resolve a visible target");
+    assert_eq!(forward, after_start_char);
+
+    // Moving left from the start of "After" must skip both the separator and the hidden delimiter
+    // row, landing on the header's last cell content end.
+    let backward = horizontal_move_target(
+        &rope,
+        Some(&parsed),
+        None,
+        true,
+        Selection::point(after_start_char),
+        false,
+        false,
+        0,
+    )
+    .expect("moving left across separator into header-only table should skip delimiter row");
+    assert_eq!(backward, "| A | B".chars().count());
+
+    // Header-only table at EOF must not allow entering the delimiter row.
+    for eof_src in ["| A | B |\n| --- | --- |", "| A | B |\n| --- | --- |\n"] {
+        let r = Rope::from_str(eof_src);
+        let p = markdown::parse(eof_src);
+        let delim_start = eof_src.find("| ---").unwrap();
+        let vis = visible_position(&r, Some(&p), None, true, delim_start, true, 0);
+        assert_eq!(
+            vis,
+            "| A | B".chars().count(),
+            "header-only table at EOF should keep caret out of delimiter row: {eof_src:?}"
+        );
+    }
+    let _ = commands::plan_delete(&rope, Some(&parsed), None, after_start_char, 0, Some(0));
+}
+
+#[test]
+fn backspace_below_table_and_delete_above_table_land_inside_cells() {
+    use plinth_richtext::{BackspaceAction, DeleteAction, SourceBridge, commands};
+
+    // 1. Backspace below header-only table lands at end of last header cell, not on delimiter row.
+    let header_only = "| A | B |\n| --- | --- |\n\nAfter\n";
+    let r1 = Rope::from_str(header_only);
+    let p1 = markdown::parse(header_only);
+    let caret1 = r1.byte_to_char(header_only.find("After").unwrap());
+    let leaf1 = SourceBridge::new(&r1, &p1, 1, Some(1)).leaf_at(r1.char_to_byte(caret1));
+    assert_eq!(
+        commands::plan_backspace(&r1, Some(&p1), leaf1.as_ref(), caret1, 1, Some(1)),
+        Some(BackspaceAction::MoveCaret("| A | B".chars().count()))
+    );
+
+    // 2. Backspace below a table with an empty last cell lands inside the cell content boundary.
+    let empty_last_cell = "| A | B |\n| --- | --- |\n| 1 |  |\n\nAfter\n";
+    let r2 = Rope::from_str(empty_last_cell);
+    let p2 = markdown::parse(empty_last_cell);
+    let caret2 = r2.byte_to_char(empty_last_cell.find("After").unwrap());
+    let leaf2 = SourceBridge::new(&r2, &p2, 1, Some(1)).leaf_at(r2.char_to_byte(caret2));
+    let expected_empty_cell = empty_last_cell.find("| 1 |  |").unwrap() + "| 1 | ".len();
+    assert_eq!(
+        commands::plan_backspace(&r2, Some(&p2), leaf2.as_ref(), caret2, 1, Some(1)),
+        Some(BackspaceAction::MoveCaret(expected_empty_cell))
+    );
+
+    // 3. Delete at the end of a paragraph above a table moves caret into the first cell content.
+    let above_table = "Above\n\n| A | B |\n| --- | --- |\n";
+    let r3 = Rope::from_str(above_table);
+    let p3 = markdown::parse(above_table);
+    let caret3 = "Above".chars().count();
+    let leaf3 = SourceBridge::new(&r3, &p3, 1, Some(1)).leaf_at(r3.char_to_byte(caret3));
+    let expected_first_cell = above_table.find("| A | B |").unwrap() + "| ".len();
+    assert_eq!(
+        commands::plan_delete(&r3, Some(&p3), leaf3.as_ref(), caret3, 1, Some(1)),
+        Some(DeleteAction::MoveCaret(expected_first_cell))
+    );
+}
+
+#[test]
+fn input_rules_two_step_undo_crlf_and_multibyte_symmetry() {
+    use plinth_core::{History, LineEnding};
+    use plinth_richtext::{SourceBridge, input_rules};
+
+    let _ = (
+        input_rules::plan_space_input_rule,
+        input_rules::plan_fence_char_rule,
+        input_rules::plan_fence_enter_rule,
+    );
+
+    // Verify space task rule with multibyte CJK prefix & CRLF two-step undo symmetry.
+    let task_src = "- [] 中文";
+    let task_rope = Rope::from_str(task_src);
+    let task_parsed = markdown::parse(task_src);
+    let task_caret = "- []".chars().count();
+    let task_leaf = SourceBridge::new(&task_rope, &task_parsed, 1, Some(1))
+        .leaf_at(task_rope.char_to_byte(task_caret));
+    let task_plan = input_rules::plan_space_input_rule(
+        &task_rope,
+        Selection::point(task_caret),
+        task_leaf.as_ref(),
+        LineEnding::CrLf,
+    )
+    .expect("CJK task shortcut");
+    let mut tbuf = Rope::from_str(task_src);
+    let mut thist = History::default();
+    task_plan.raw.apply(&mut tbuf);
+    thist.push(task_plan.raw);
+    task_plan.transform.apply(&mut tbuf);
+    thist.push(task_plan.transform);
+    assert_eq!(tbuf.to_string(), "- [ ]  中文");
+    thist.undo(&mut tbuf).unwrap();
+    assert_eq!(tbuf.to_string(), "- []  中文");
+    thist.undo(&mut tbuf).unwrap();
+    assert_eq!(tbuf.to_string(), task_src);
+    assert!(thist.redo(&mut tbuf).is_some());
+    assert!(thist.redo(&mut tbuf).is_some());
+    assert_eq!(tbuf.to_string(), "- [ ]  中文");
+
+    for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
+        // Table header shortcut with multibyte CJK labels.
+        let src = format!("| 列一 | 列二 |{eol}");
+        let caret = "| 列一 | 列二 |".len();
+        let rope = Rope::from_str(&src);
+        let parsed = markdown::parse(&src);
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(caret);
+        let plan = input_rules::plan_table_header_enter_rule(
+            &rope,
+            leaf.as_ref(),
+            Selection::point(rope.byte_to_char(caret)),
+            ending,
+        )
+        .expect("CJK table header enter rule");
+
+        let mut buf = Rope::from_str(&src);
+        let mut history = History::default();
+        plan.raw.apply(&mut buf);
+        history.push(plan.raw);
+        plan.transform.apply(&mut buf);
+        history.push(plan.transform);
+        assert_eq!(
+            buf.to_string(),
+            format!("| 列一 | 列二 |{eol}| --- | --- |{eol}|  |  |{eol}")
+        );
+
+        history
+            .undo(&mut buf)
+            .expect("1st undo removes generated rows");
+        assert_eq!(buf.to_string(), format!("| 列一 | 列二 |{eol}{eol}"));
+
+        history.undo(&mut buf).expect("2nd undo removes enter");
+        assert_eq!(buf.to_string(), src);
+    }
+
+    // Rule enter inside prose with multibyte prefix before delimiter.
+    let rule_src = "---";
+    let rule_rope = Rope::from_str(rule_src);
+    let rule_parsed = markdown::parse(rule_src);
+    let rule_leaf = SourceBridge::new(&rule_rope, &rule_parsed, 1, Some(1)).leaf_at(3);
+    let rule_plan = input_rules::plan_rule_enter_rule(
+        &rule_rope,
+        rule_leaf.as_ref(),
+        Selection::point(3),
+        LineEnding::CrLf,
+    )
+    .expect("rule enter rule");
+    let mut rbuf = Rope::from_str(rule_src);
+    let mut rhist = History::default();
+    rule_plan.raw.apply(&mut rbuf);
+    rhist.push(rule_plan.raw);
+    rule_plan.transform.apply(&mut rbuf);
+    rhist.push(rule_plan.transform);
+    assert_eq!(rbuf.to_string(), "---\r\n\r\n");
+    rhist.undo(&mut rbuf).unwrap();
+    assert_eq!(rbuf.to_string(), "---\r\n");
+    rhist.undo(&mut rbuf).unwrap();
+    assert_eq!(rbuf.to_string(), "---");
+}

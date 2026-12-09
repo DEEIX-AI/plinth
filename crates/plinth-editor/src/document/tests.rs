@@ -1348,3 +1348,33 @@ fn background_save_preserves_external_changes_to_a_transcoded_large_file() {
     assert!(fs::read(&path).unwrap().starts_with(b"local edit "));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn byte_changes_since_tracks_single_multi_cursor_undo_and_redo() {
+    let mut doc = Document::from_text(DocumentId(1), "alpha beta gamma");
+    let rev0 = doc.revision;
+    doc.selection = Selection::point(0);
+    doc.execute(Command::Insert("你好 ".to_owned()), 10, 4);
+    let rev1 = doc.revision;
+    assert_eq!(
+        doc.byte_changes_since(rev0),
+        Some(vec![(0, 0, "你好 ".len())])
+    );
+
+    // 多光标分别在两个位置插入。
+    let p0 = doc.selection.head;
+    let p1 = "你好 ".chars().count() + "alpha ".chars().count();
+    doc.set_selections(vec![Selection::point(p0), Selection::point(p1)], 0);
+    doc.execute(Command::Insert("!".to_owned()), 10, 4);
+    let rev2 = doc.revision;
+    let steps = doc.byte_changes_since(rev1).expect("multi-cursor steps");
+    assert_eq!(steps.len(), 2);
+
+    // 撤销与重做均继续产出合法字节步骤。
+    doc.execute(Command::Undo, 10, 4);
+    let rev3 = doc.revision;
+    assert_eq!(doc.byte_changes_since(rev2).unwrap().len(), 2);
+
+    doc.execute(Command::Redo, 10, 4);
+    assert_eq!(doc.byte_changes_since(rev3).unwrap().len(), 2);
+}

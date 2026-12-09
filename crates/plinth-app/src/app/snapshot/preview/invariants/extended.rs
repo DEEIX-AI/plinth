@@ -182,7 +182,10 @@ fn invariant_12_long_doc_edits_stay_synchronous_via_incremental_reparse() {
             .unwrap()
             .as_ref()
             .clone();
-        let full = plinth_preview::markdown::parse(&doc_text(&app));
+        let full = plinth_preview::markdown::parse_with_line_breaks(
+            &doc_text(&app),
+            app.markdown_preserve_line_breaks(),
+        );
         assert_eq!(inc, full, "[{name}] 增量解析结果与全文解析存在差异");
     }
 
@@ -810,7 +813,10 @@ fn run_invariant_16_scenario(
             && app.preview.markdown.is_checked(rev)
             && let Some(parsed) = app.preview.markdown.session.parsed.as_deref()
         {
-            let full = plinth_preview::markdown::parse(&text);
+            let full = plinth_preview::markdown::parse_with_line_breaks(
+                &text,
+                app.markdown_preserve_line_breaks(),
+            );
             if parsed != &full {
                 violations.push(format!(
                     "[{name} step {step}] 已检验解析态与全文 parse 不一致 (act={action}, len={}):\n  blocks_eq={}\n  ranges_eq={}\n  lines_eq={}\n  leaves_eq={}\n  blank_rows_eq={}\n  hashes_eq={}\n  inc_blocks={:?}\n  full_blocks={:?}\n  inc_ranges={:?}\n  full_ranges={:?}\n  inc_blank={:?}\n  full_blank={:?}",

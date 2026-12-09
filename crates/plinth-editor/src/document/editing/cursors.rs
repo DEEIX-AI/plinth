@@ -637,6 +637,7 @@ impl Document {
         let mut changes = Vec::new();
         let mut typing = true;
         let mut first = usize::MAX;
+        let mut byte_steps = Vec::new();
 
         let order: Vec<&Unit> = if upward {
             units.iter().collect()
@@ -670,6 +671,7 @@ impl Document {
                 marks: &mut self.marks,
                 attribution: &mut self.attribution,
                 parked: &mut self.parked,
+                byte_steps: &mut byte_steps,
             });
             typing &= transaction.kind == EditKind::Typing;
             first = first.min(transaction.first_offset());
@@ -706,6 +708,7 @@ impl Document {
         transaction.extra_after = others(&merged, primary);
         self.history.push(transaction);
         self.after_change(first);
+        self.record_byte_steps(byte_steps);
         self.set_selections(merged, primary);
     }
 
@@ -727,6 +730,7 @@ impl Document {
 
         if matches!(command, Command::Undo | Command::Redo) {
             self.goal_cell = None;
+            let mut byte_steps = Vec::new();
             let mut text = Tracked {
                 text: &mut self.text,
                 folds: &mut self.folds,
@@ -735,13 +739,18 @@ impl Document {
                 marks: &mut self.marks,
                 attribution: &mut self.attribution,
                 parked: &mut self.parked,
+                byte_steps: &mut byte_steps,
             };
             let result = if command == Command::Undo {
                 self.history.undo(&mut text)
             } else {
                 self.history.redo(&mut text)
             };
+            let had_change = result.is_some();
             self.restore(result);
+            if had_change {
+                self.record_byte_steps(byte_steps);
+            }
         } else if self.has_cursors() {
             self.execute_each(command, page_lines, tab_width);
         } else {

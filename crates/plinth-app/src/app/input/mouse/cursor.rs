@@ -1,0 +1,363 @@
+//! 悬停目标映射、每帧悬停刷新与系统鼠标指针样式更新。
+
+use super::*;
+
+impl App {
+    /// 返回窗口坐标 (`x`, `y`)（逻辑像素）处的悬停目标。
+    pub(in crate::app) fn hover_at(&self, x: f32, y: f32) -> Hover {
+        let l = &self.layout;
+        // 窗口内的菜单位于最上层，打开期间下方的部件不产生悬停。
+        if self.popup().is_some() {
+            return Hover::None;
+        }
+
+        // 拖动滚动条时鼠标会经过文件树的行和编辑区，悬停保持在这根滚动条上，下方的内容不高亮。
+        // 拖动文件树中的项或标签时没有悬停目标；文件树中高亮的是放置目标目录，而不是鼠标所在的行。
+        match self.pointer.drag {
+            Drag::Scrollbar { bar, .. } => return Hover::Scrollbar(bar),
+            _ if self.tree_dragging().is_some() || self.tab_dragging() => {
+                return Hover::None;
+            }
+            _ => {}
+        }
+
+        if self.link_tooltip_at(x, y).is_some() {
+            return self.pointer.hover;
+        }
+        if self
+            .preview
+            .markdown
+            .diagram
+            .as_ref()
+            .is_some_and(|view| view.area.contains(x, y))
+            && !matches!(self.target_at(x, y), Target::Splitter)
+        {
+            return Hover::None;
+        }
+        match self.target_at(x, y) {
+            Target::WindowControl(control) => Hover::WindowControl(control),
+            Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),
+            Target::NoticeButton => Hover::NoticeButton,
+            Target::Conflict(action) => Hover::ConflictButton(action),
+            Target::Picker
+                if let Some(&(_, part)) =
+                    (self.hits.picker_parts.iter()).find(|(rect, _)| rect.contains(x, y)) =>
+            {
+                Hover::PickerPart(part)
+            }
+            Target::Picker => {
+                let parts = crate::app::workspace::picker::picker_parts(self, l.picker);
+                if parts.list.contains(x, y) {
+                    let scroll = if self.overlays.picker.notebook.is_some() {
+                        crate::layout::drawn_scroll(self.overlays.picker.scroll)
+                    } else {
+                        self.overlays.picker.scroll
+                    };
+                    parts
+                        .row_at(y, scroll)
+                        .filter(|&i| i < self.overlays.picker.hits.len())
+                        .map_or(Hover::None, Hover::PickerRow)
+                } else {
+                    Hover::None
+                }
+            }
+            Target::TreeMore => Hover::TreeMore,
+            Target::Scrollbar(bar, _) => Hover::Scrollbar(bar),
+            Target::Minimap => Hover::Minimap,
+            Target::Panel(hover) => hover,
+            Target::Search => SearchParts::new(l.search)
+                .button_at(x, y)
+                .map_or(Hover::None, Hover::Search),
+            Target::Splitter => Hover::Splitter,
+            Target::TreeTool(tool) => Hover::TreeTool(tool),
+            Target::ProjectName => Hover::ProjectName,
+            Target::AppMenuButton => Hover::AppMenuButton,
+            Target::SidebarButton => Hover::SidebarButton,
+            Target::WorkspaceHistory(forward) => Hover::WorkspaceHistory(forward),
+            Target::FocusMode => Hover::FocusMode,
+            Target::Library(target) => Hover::Library(target),
+            Target::Json(target) => Hover::Json(target),
+            Target::NewTab => Hover::NewTab,
+            Target::TabList => Hover::TabList,
+            Target::Preview(mode) => Hover::Preview(mode),
+            Target::Browser => Hover::Browser,
+            Target::TerminalButton => Hover::TerminalButton,
+            Target::SettingsButton => Hover::SettingsButton,
+            Target::MarkdownLink(link) => Hover::MarkdownLink(link),
+            Target::Suggest(row) => Hover::Suggest(row),
+            Target::SelectionTool(tool) => Hover::SelectionTool(tool),
+            Target::MarkdownText(Some(link)) => Hover::MarkdownLinkText(link),
+            Target::ImageAction(_, action) => Hover::ImageAction(action),
+            Target::MarkdownImage(_) => Hover::MarkdownImage,
+            Target::TableColResize(block, col) => Hover::TableColResize(block, col),
+            Target::ImageHandle => Hover::ImageHandle,
+            Target::BlockHandle(_) => Hover::BlockHandle,
+            Target::MarkdownText(None) | Target::PdfThumb(_) | Target::Picture => Hover::None,
+            Target::PdfTool(tool) => Hover::PdfTool(tool),
+            Target::Tab(index, on_close) => Hover::Tab(index, on_close),
+            Target::Crumb(index) => Hover::Crumb(index),
+            Target::Status(item) => Hover::Status(item),
+            Target::TreeDisclosure(row) => Hover::TreeRow(row),
+            Target::Tree(row) => row.map_or(Hover::None, |row| {
+                if self
+                    .hits
+                    .cloud_badges
+                    .iter()
+                    .any(|(badge, _)| badge.contains(x, y))
+                {
+                    Hover::CloudBadge(row)
+                } else {
+                    Hover::TreeRow(row)
+                }
+            }),
+            Target::Placeholder(action) => Hover::Placeholder(action),
+            Target::Diff(target) => Hover::Diff(target),
+            Target::Start(action) => Hover::Start(action),
+            Target::Sticky(row) => Hover::Sticky(row.depth),
+            Target::Folded(line) => Hover::Folded(line),
+            Target::LongLine(line) => Hover::LongLine(line),
+            Target::Gutter => Hover::Gutter,
+            Target::TerminalDivider => Hover::TerminalDivider,
+            Target::OutlineDivider => Hover::OutlineDivider,
+            Target::SplitDivider => Hover::SplitDivider,
+            Target::PaneDivider(index) => Hover::PaneDivider(index),
+            Target::TerminalHeader(hit) => Hover::TerminalHeader(hit),
+            Target::TerminalBlock(hit) => Hover::TerminalBlock(hit),
+            // 遮挡下方但没有按钮的区域，以及没有悬停效果的部件：输入条、顶栏空白、编辑区文字。
+            Target::Blocked
+            | Target::Prompt
+            | Target::TitleBar
+            | Target::Editor
+            | Target::Terminal
+            | Target::None => Hover::None,
+        }
+    }
+
+    /// 窗口坐标 (`x`, `y`)（逻辑像素）是否位于文件树中显示不全的文件名
+    /// 向右展开、覆盖到编辑区上方的区域内。
+    /// 按鼠标当前位置重新判断悬停目标和指针样式；每绘制完一帧调用一次。
+    ///
+    /// 悬停通常只在鼠标移动时判断。界面因按键而变化（`Esc` 关闭面板、提示条到时消失、输入使
+    /// 文字滚动）而鼠标未动时，原悬停目标可能已不存在或已换成其他部件；不重新判断时，下次打开
+    /// 面板会高亮上次的行。判断依据刚绘制完的一帧记录的各矩形；悬停变化时再绘制一帧后即稳定。
+    pub(in crate::app) fn refresh_hover(&mut self) {
+        if !self.pointer.cursor_inside || self.settings.open || self.overlays.form_dialog.is_some()
+        {
+            return;
+        }
+        let (x, y) = self.pointer.mouse;
+        let hover = self.hover_at(x, y);
+        if hover != self.pointer.hover {
+            self.set_hover(hover);
+            self.update_cursor_icon();
+        }
+        self.track_tree_segment();
+    }
+
+    /// `(x, y)` 是否位于编辑区右上角的卡片（冲突卡片、提示条）上。
+    ///
+    /// 卡片浮于文字之上，点击、右键和指针样式都不应作用于下方的文字。
+    /// 根据鼠标位置和拖动状态更新鼠标指针的样式；鼠标在其他窗格上时按那个窗格判断。
+    pub(in crate::app) fn update_cursor_icon(&mut self) {
+        self.in_hovered_pane(Self::place_cursor_icon);
+    }
+
+    fn place_cursor_icon(&mut self) {
+        let (x, y) = self.pointer.mouse;
+        // 新建工作树对话框打开时只判断对话框自身：
+        // 名称输入框上显示文本光标（I 形），其余位置显示箭头。
+        if self.overlays.form_dialog.is_some() {
+            let icon = if self.dialog_part_at(x, y) == Some(crate::layout::DialogPart::Branch) {
+                CursorIcon::Text
+            } else {
+                CursorIcon::Default
+            };
+            self.set_cursor_icon(icon);
+            return;
+        }
+        // 位于全屏查看的图片上时，工具栏按钮处显示手形指针，其余位置显示表示可拖动的抓手指针；
+        // 正在拖动外部部件（如侧栏分隔条）跨越查看区域时保留原拖动光标。
+        if let Some(view) = &self.preview.markdown.diagram
+            && (view.grab.is_some() || (!self.has_active_drag() && view.area.contains(x, y)))
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none()
+        {
+            let icon = if view.grab.is_some() {
+                CursorIcon::Grabbing
+            } else if view.hover.is_some() {
+                CursorIcon::Pointer
+            } else if let crate::app::preview::markdown::ViewerContent::Image(img) = &view.content
+                && img.shown_rect.w > 0.0
+                && !img.shown_rect.contains(x, y)
+            {
+                CursorIcon::Default
+            } else {
+                CursorIcon::Grab
+            };
+            self.set_cursor_icon(icon);
+            return;
+        }
+        if self.settings.open {
+            // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
+            // 链接上显示手形，其余位置显示箭头。
+            let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
+            let icon = match self.settings_part_at(x, y) {
+                Some(SettingsPart::Field(s))
+                    if matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                        || editing == Some(s) =>
+                {
+                    CursorIcon::Text
+                }
+                Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
+                Some(
+                    SettingsPart::Link(_)
+                    | SettingsPart::Result(_)
+                    | SettingsPart::ThemeMixShuffle
+                    | SettingsPart::ThemeMixSave
+                    | SettingsPart::ThemeMixReset
+                    | SettingsPart::SyncFolderOpen(_)
+                    | SettingsPart::SyncFolderPin(_)
+                    | SettingsPart::SyncFolderRemove(_)
+                    | SettingsPart::ExtensionToggle(_),
+                ) => CursorIcon::Pointer,
+                _ => CursorIcon::Default,
+            };
+            self.set_cursor_icon(icon);
+            return;
+        }
+
+        if self
+            .link_tooltip_at(x, y)
+            .is_some_and(|card| card.contains(x, y))
+        {
+            self.set_cursor_icon(CursorIcon::Pointer);
+            return;
+        }
+        let in_text = self.editor.active.is_some()
+            && self.active_shows_text()
+            && !matches!(
+                self.pointer.hover,
+                Hover::TreeRow(_) | Hover::Sticky(_) | Hover::Folded(_) | Hover::LongLine(_)
+            )
+            && self.layout.text.contains(x, y)
+            && !self.layout.search.contains(x, y)
+            && !(self.overlays.picker.open && self.layout.picker.contains(x, y))
+            && !self.over_corner_card(x, y)
+            && x < self.layout.editor.right() - SCROLLBAR_HIT
+            || self.over_diff_text(x, y) && x < self.layout.editor.right() - SCROLLBAR_HIT;
+        let in_field = self.field_at(x, y).is_some()
+            || matches!(self.pointer.drag, Drag::MarkdownText)
+            || (self.preview.markdown.area.contains(x, y) && self.markdown_link_at(x, y).is_none());
+        let in_property_field = self.focus == Focus::Picker
+            && self.overlays.picker.property.is_some()
+            && self.overlays.picker.input.view.area.contains(x, y);
+
+        let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
+            resize_cursor(direction)
+        } else if matches!(self.pointer.drag, Drag::ImageResize | Drag::TableColResize)
+            || matches!(
+                self.pointer.hover,
+                Hover::ImageHandle | Hover::TableColResize(..)
+            )
+        {
+            CursorIcon::ColResize
+        } else if let Some(drag) = self.tree_dragging() {
+            // 鼠标在文件树内但放置没有效果（目标在被拖项自身之内，或被拖项已在该目录中）时显示
+            // 禁止图标；在文件树之外松开则不移动，显示普通箭头。
+            if drag.target.is_none() && self.layout.tree.contains(x, y) {
+                CursorIcon::NotAllowed
+            } else {
+                CursorIcon::Default
+            }
+        } else if matches!(self.pointer.drag, Drag::OutlineDivider { .. })
+            || self.pointer.hover == Hover::OutlineDivider
+        {
+            CursorIcon::RowResize
+        } else if let Some(axis) = self.pane_divider_axis() {
+            match axis {
+                plinth_editor::panes::Axis::Row => CursorIcon::ColResize,
+                plinth_editor::panes::Axis::Column => CursorIcon::RowResize,
+            }
+        } else if matches!(self.pointer.drag, Drag::TerminalDivider { .. })
+            || self.pointer.hover == Hover::TerminalDivider
+        {
+            // 面板位于下方时上下拖动，位于右侧时左右拖动。
+            if self.terminal_drawn_right() {
+                CursorIcon::ColResize
+            } else {
+                CursorIcon::RowResize
+            }
+        } else if matches!(
+            self.pointer.drag,
+            Drag::Splitter { .. } | Drag::SplitDivider { .. }
+        ) || matches!(self.pointer.hover, Hover::Splitter | Hover::SplitDivider)
+        {
+            CursorIcon::ColResize
+        } else if matches!(self.pointer.drag, Drag::Json { .. }) {
+            CursorIcon::Grabbing
+        } else if let Hover::Json(hit) = self.pointer.hover {
+            use crate::app::preview::json::Target;
+            match hit {
+                Target::Blank => CursorIcon::Default,
+                Target::Canvas => CursorIcon::Grab,
+                _ => CursorIcon::Pointer,
+            }
+        } else if in_property_field {
+            CursorIcon::Text
+        } else if matches!(self.pointer.drag, Drag::BlockHandle) {
+            if self
+                .preview
+                .markdown
+                .blocks
+                .drag
+                .as_ref()
+                .is_some_and(|d| d.dragging)
+            {
+                CursorIcon::Grabbing
+            } else {
+                CursorIcon::Grab
+            }
+        } else if matches!(self.pointer.drag, Drag::MarginMarquee) {
+            CursorIcon::Default
+        } else if self.pointer.hover == Hover::BlockHandle {
+            CursorIcon::Grab
+        } else if matches!(
+            self.pointer.hover,
+            Hover::TerminalBlock(_)
+                | Hover::Diff(crate::app::DiffTarget::Sticky(..))
+                | Hover::MarkdownLink(_)
+                | Hover::ImageAction(_)
+                | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
+                | Hover::Library(_)
+        ) || self.terminal.link.is_some()
+        {
+            // 终端中命令块的色带和吸顶的命令行同样可点击。
+            CursorIcon::Pointer
+        } else if self.pointer.hover == Hover::MarkdownImage
+            && !matches!(self.pointer.drag, Drag::MarkdownText)
+        {
+            CursorIcon::ZoomIn
+        } else if matches!(self.pointer.drag, Drag::Picture { .. }) {
+            CursorIcon::Grabbing
+        } else if self.picture_pannable() && matches!(self.target_at(x, y), Target::Picture) {
+            // 图片超出预览区域时可以按住拖动。
+            CursorIcon::Grab
+        } else if in_text || in_field {
+            CursorIcon::Text
+        } else {
+            CursorIcon::Default
+        };
+
+        self.set_cursor_icon(icon);
+    }
+
+    fn set_cursor_icon(&mut self, icon: CursorIcon) {
+        if icon != self.pointer.cursor_icon {
+            self.pointer.cursor_icon = icon;
+
+            if let Some(window) = &self.window.handle {
+                window.set_cursor(icon);
+            }
+        }
+    }
+}

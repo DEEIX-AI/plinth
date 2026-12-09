@@ -2,8 +2,8 @@
 //!
 //! 缓存都以帧为失效周期：字形与描边蒙版在帧首检查占用，超过上限时淘汰旧的一代。
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 
 /// 适用于小整数键的快速哈希，算法取自 rustc 内部的 `FxHasher`。
@@ -70,6 +70,9 @@ impl Hasher for FxHasher {
 
 /// 用 [`FxHasher`] 的哈希表。
 pub(crate) type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
+
+/// 用 [`FxHasher`] 的哈希集合。
+pub(crate) type FastSet<T> = HashSet<T, BuildHasherDefault<FxHasher>>;
 
 /// 按代淘汰的缓存：新一代的估算占用超过 `cap` 字节后，新一代整代降为旧的一代，旧的一代释放，
 /// 旧一代里再次用到的项搬回新一代。

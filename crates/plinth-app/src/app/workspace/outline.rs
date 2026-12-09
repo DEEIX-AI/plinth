@@ -384,6 +384,7 @@ impl App {
                 self.panels.outline.revealed = None;
             }
             self.set_sidebar_view(SidebarView::Outline);
+            self.remember_sidebar_outline(true);
             self.set_sidebar(true);
             self.focus = Focus::Outline;
             self.panels.outline.selected = None;
@@ -402,6 +403,47 @@ impl App {
         self.panels.outline.selected = None;
         self.sync_outline(Instant::now());
         self.request_redraw();
+    }
+
+    /// 按全局持久化偏好恢复侧栏视图（大纲或目录）。
+    pub(crate) fn restore_sidebar_view(&mut self) {
+        if !self.state.sidebar_outline || !self.outline_view_available() {
+            return;
+        }
+        if self.panels.sidebar.view != SidebarView::Outline {
+            self.panels.sidebar.view = SidebarView::Outline;
+            self.panels.sidebar.view_slide = None;
+            self.panels.outline.source = None;
+            self.panels.outline.revealed = None;
+        }
+        self.sync_outline(Instant::now());
+    }
+
+    /// 快速或外部打开 Markdown 文件时自动展开侧栏并切到大纲视图，不改写全局侧栏偏好。
+    pub(crate) fn open_sidebar_outline_for_markdown(&mut self) {
+        if !self.active_is_markdown() || !self.outline_view_available() {
+            return;
+        }
+        if self.panels.sidebar.view != SidebarView::Outline {
+            self.panels.outline.source = None;
+            self.panels.outline.revealed = None;
+        }
+        self.set_sidebar_view(SidebarView::Outline);
+        self.panels.sidebar.auto_hidden = false;
+        self.set_sidebar(true);
+        self.focus = Focus::Editor;
+        self.sync_outline(Instant::now());
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 冷启动带文件参数时激活大纲视图，并在创建窗口后覆盖会话的侧栏折叠状态。
+    pub(crate) fn enable_quick_open_outline(&mut self) {
+        if self.active_is_markdown() && self.outline_view_available() {
+            self.panels.sidebar.quick_open_outline = true;
+            self.open_sidebar_outline_for_markdown();
+            self.panels.sidebar.motion = None;
+        }
     }
 
     /// 按当前文档更新符号，返回下次需要检查的时刻。
@@ -492,7 +534,12 @@ impl App {
         o.pending = None;
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
-        if notebook && doc.reading == Some(plinth_editor::Reading::Library) {
+        if notebook
+            && matches!(
+                doc.reading,
+                Some(plinth_editor::Reading::Library | plinth_editor::Reading::NewTab)
+            )
+        {
             self.apply_outline(Some(id), Vec::new(), Some(OutlineEmpty::NoFile));
             return;
         }
@@ -894,7 +941,14 @@ impl App {
         self.panels.outline.selected = None;
         self.panels.outline.revealed = Some(i);
         match &self.panels.outline.kind {
-            OutlineKind::Symbols => self.jump_to(line, col, len),
+            OutlineKind::Symbols => {
+                if self.markdown_shown_area() == Some(self.layout.editor) {
+                    self.focus = Focus::Editor;
+                    self.when_loaded(move |app| app.jump_to_markdown_heading(line, col, len));
+                } else {
+                    self.jump_to(line, col, len);
+                }
+            }
             // PDF 的书签、EPUB 的目录：转到指向的位置；指向书外（网址、别的文件）的不动。
             OutlineKind::Pages(tops) => {
                 if line != usize::MAX {

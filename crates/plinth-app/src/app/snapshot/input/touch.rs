@@ -182,6 +182,22 @@ fn caption_controls_cover_top_bar_targets() {
     writing.relayout();
     paint(&mut writing);
     verify(&writing);
+
+    // 写作模式下的 Markdown 文档额外包含专注模式按钮，同样必须列入客户区。
+    let dir = sample_folder("caption-controls-focus-mode");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Note\n\nBody.\n").unwrap();
+    let mut md = blank_app(false);
+    md.panels.sidebar.legacy_chrome = false;
+    md.window.controls = true;
+    md.config.terminal_enabled = Some(true);
+    md.open_path(&note);
+    md.relayout();
+    paint(&mut md);
+    assert!(md.hits.focus_mode.w > 0.0);
+    assert!(md.caption_controls().contains(&md.hits.focus_mode));
+    verify(&md);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

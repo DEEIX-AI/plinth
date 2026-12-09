@@ -26,6 +26,18 @@ fn reads_obsidian_properties_without_losing_order_or_lists() {
         doc.properties.is_some(),
         "header and rendered block must agree"
     );
+
+    let blank_after_open = "---\n\ntitle: foo\n\n---\n\nbody\n";
+    assert!(
+        super::super::parse(blank_after_open).properties.is_none(),
+        "thematic break followed by blank lines must not activate duplicate properties panel"
+    );
+
+    let dots_close = "---\ntitle: foo\n...\n\nbody\n";
+    assert!(
+        super::super::parse(dots_close).properties.is_some(),
+        "valid YAML metadata closed with `...` must still populate properties"
+    );
 }
 
 #[test]

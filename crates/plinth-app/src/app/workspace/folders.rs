@@ -296,6 +296,7 @@ impl App {
         match self.group_folders(i).get(j) {
             Some(folder) => MenuLabel {
                 title: plinth_editor::display_name(folder).into_owned(),
+                detail: None,
                 subtitle: None,
                 tooltip: Some(plinth_editor::display_path(folder, None)),
             },
@@ -317,6 +318,7 @@ impl App {
         let ambiguous = self.state.recent.iter().filter(|p| same_name(p)).count() > 1;
         let title = self.recent_title(folder);
         MenuLabel {
+            detail: None,
             subtitle: folder
                 .parent()
                 .filter(|_| ambiguous)

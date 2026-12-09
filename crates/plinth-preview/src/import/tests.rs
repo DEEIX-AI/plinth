@@ -289,3 +289,50 @@ fn generic_import_handles_html_remote_images_zip_slip_and_non_destructive_dir() 
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn validate_remote_image_url_allows_public_and_blocks_ssrf() {
+    for allowed in [
+        "https://example.com/images/pic.png",
+        "http://93.184.216.34:8080/pic.jpg",
+        "https://[2606:2800:220:1:248:1893:25c8:1946]/pic.webp",
+    ] {
+        assert!(
+            super::validate_remote_image_url(allowed).is_ok(),
+            "expected allowed URL {allowed}"
+        );
+    }
+
+    for blocked in [
+        "file:///etc/passwd",
+        "ftp://example.com/a.png",
+        "http://localhost/a.png",
+        "http://sub.localhost./a.png",
+        "http://service.internal/a.png",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://printer.local/a.png",
+        "http://127.0.0.1/a.png",
+        "http://127.1/a.png",
+        "http://2130706433/a.png",
+        "http://0x7f000001/a.png",
+        "http://0177.0.0.1/a.png",
+        "http://10.0.0.1/a.png",
+        "http://172.16.0.1/a.png",
+        "http://192.168.1.1/a.png",
+        "http://169.254.169.254/latest/meta-data",
+        "http://100.64.0.1/a.png",
+        "http://0.0.0.0/a.png",
+        "http://[::1]/a.png",
+        "http://[::ffff:127.0.0.1]/a.png",
+        "http://[fe80::1]/a.png",
+        "http://[fc00::1]/a.png",
+        "http://[2002:7f00:0001::]/a.png",
+        "http://public.example.com@127.0.0.1/a.png",
+        "https://example.com\\@127.0.0.1/a.png",
+    ] {
+        assert!(
+            super::validate_remote_image_url(blocked).is_err(),
+            "expected blocked SSRF URL {blocked}"
+        );
+    }
+}

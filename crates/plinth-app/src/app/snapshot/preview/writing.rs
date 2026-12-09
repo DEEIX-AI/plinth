@@ -968,6 +968,43 @@ fn empty_markdown_auto_focuses_and_shows_slash_hint_only_on_empty_prose() {
 }
 
 #[test]
+fn empty_markdown_does_not_steal_focus_from_the_new_file_name_input() {
+    use crate::app::Focus;
+    use winit::event::Ime;
+
+    // 与 `App::redraw` 相同：每次绘制前先推进预览（空白笔记的自动聚焦就在这一步）。
+    let frame = |app: &mut App| {
+        app.prepare_previews_after_switch(None);
+        paint(app);
+    };
+
+    // 空白笔记打开时聚焦编辑区；随后在文件树中新建文件，之后的每一帧都不能把焦点抢回编辑区。
+    let (mut app, dir) = live_doc("md-empty-new-file-focus", "");
+    assert_eq!(app.focus, Focus::Editor);
+
+    app.start_new_entry(false);
+    assert_eq!(app.focus, Focus::Prompt);
+    frame(&mut app);
+    frame(&mut app);
+    assert_eq!(app.focus, Focus::Prompt);
+
+    // 输入的名字进入命名输入框，笔记内容不变。
+    app.panels.name_input.as_mut().unwrap().field.set_text("");
+    app.on_ime(Ime::Commit("bug".into()));
+    frame(&mut app);
+    assert_eq!(app.focus, Focus::Prompt);
+    assert_eq!(app.panels.name_input.as_ref().unwrap().field.text(), "bug");
+    assert_eq!(doc_text(&app), "");
+
+    // 焦点移到文件树本身同样保持。
+    app.close_name_input();
+    frame(&mut app);
+    assert_eq!(app.focus, Focus::Tree);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn picked_media_and_files_insert_relative_markdown_links() {
     use crate::app::Pick;
     let (mut app, dir) = live_doc("md-pick-file", "");

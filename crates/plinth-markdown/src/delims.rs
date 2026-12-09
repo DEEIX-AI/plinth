@@ -89,6 +89,27 @@ const PROTECTED: [(u8, u8); 11] = [
     (b'1', 0x10),
 ];
 
+fn strip_blockquote_prefix(line: &str, max_depth: Option<usize>) -> (usize, usize) {
+    let bytes = line.as_bytes();
+    let mut at = 0usize;
+    let mut depth = 0usize;
+    while max_depth.is_none_or(|limit| depth < limit) {
+        let mut spaces = 0usize;
+        while at + spaces < bytes.len() && bytes[at + spaces] == b' ' && spaces < 3 {
+            spaces += 1;
+        }
+        if bytes.get(at + spaces) != Some(&b'>') {
+            break;
+        }
+        at += spaces + 1;
+        if bytes.get(at) == Some(&b' ') {
+            at += 1;
+        }
+        depth += 1;
+    }
+    (at, depth)
+}
+
 /// 把独立公式块中间各行行首的块语法字符替换为控制字符，返回处理后文本与被替换的字节位置（升序）。
 pub(super) fn protect(text: &str) -> (Cow<'_, str>, Vec<usize>) {
     let mut swapped = Vec::new();
@@ -100,38 +121,70 @@ pub(super) fn protect(text: &str) -> (Cow<'_, str>, Vec<usize>) {
         _ => 0,
     };
     let mut out: Option<Vec<u8>> = None;
-    let mut fence: Option<(u8, usize)> = None;
-    let mut math = false;
+    let mut fence: Option<(usize, u8, usize)> = None;
+    let mut math: Option<usize> = None;
     let mut at = start_at;
     while at < text.len() {
         let end = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
         let line = &text[at..end];
-        let space_body = line.trim_start_matches(' ');
-        let space_indent = line.len() - space_body.len();
-        let body = line.trim_start_matches([' ', '\t']);
-        let indent = line.len() - body.len();
-        let content = space_body.trim_end();
-        let run = |mark: u8| space_body.bytes().take_while(|&b| b == mark).count();
-        if let Some((mark, len)) = fence {
-            if space_indent <= 3 && space_body.as_bytes().first() == Some(&mark) && run(mark) >= len
-            {
+        let inspect = |q_bytes: usize| {
+            let rest = &line[q_bytes..];
+            let space_body = rest.trim_start_matches(' ');
+            let space_indent = rest.len() - space_body.len();
+            let body = rest.trim_start_matches([' ', '\t']);
+            let indent = rest.len() - body.len();
+            let content = space_body.trim_end();
+            (space_body, space_indent, body, indent, content)
+        };
+        if let Some((f_depth, mark, len)) = fence {
+            let (q_bytes, q_depth) = strip_blockquote_prefix(line, Some(f_depth));
+            if q_depth < f_depth {
                 fence = None;
+            } else {
+                let (space_body, space_indent, _, _, content) = inspect(q_bytes);
+                let run = space_body.bytes().take_while(|&b| b == mark).count();
+                if space_indent <= 3
+                    && space_body.as_bytes().first() == Some(&mark)
+                    && run >= len
+                    && content.len() == run
+                {
+                    fence = None;
+                }
+                at = end;
+                continue;
             }
-        } else if math {
-            if content.is_empty() || content.contains("$$") {
-                math = false;
-            } else if let Some(&(_, code)) =
-                (PROTECTED.iter()).find(|(from, _)| body.as_bytes().first() == Some(from))
-            {
-                out.get_or_insert_with(|| text.as_bytes().to_vec())[at + indent] = code;
-                swapped.push(at + indent);
+        }
+        if let Some(m_depth) = math {
+            let (q_bytes, q_depth) = strip_blockquote_prefix(line, Some(m_depth));
+            if q_depth < m_depth {
+                math = None;
+            } else {
+                let (_, _, body, indent, content) = inspect(q_bytes);
+                if content.is_empty() || content.contains("$$") {
+                    math = None;
+                } else if let Some(&(_, code)) =
+                    (PROTECTED.iter()).find(|(from, _)| body.as_bytes().first() == Some(from))
+                {
+                    let swap_at = at + q_bytes + indent;
+                    out.get_or_insert_with(|| text.as_bytes().to_vec())[swap_at] = code;
+                    swapped.push(swap_at);
+                }
+                at = end;
+                continue;
             }
-        } else if let Some(mark) = (space_body.as_bytes().first().copied())
+        }
+        let (q_bytes, q_depth) = strip_blockquote_prefix(line, None);
+        let (space_body, space_indent, _, _, content) = inspect(q_bytes);
+        let run = |mark: u8| space_body.bytes().take_while(|&b| b == mark).count();
+        if let Some(mark) = (space_body.as_bytes().first().copied())
             .filter(|&b| (b == b'`' || b == b'~') && space_indent < 4 && run(b) >= 3)
         {
-            fence = Some((mark, run(mark)));
-        } else {
-            math = space_indent <= 3 && content.starts_with("$$") && !content[2..].contains("$$");
+            let run_len = run(mark);
+            if mark != b'`' || !content[run_len..].contains('`') {
+                fence = Some((q_depth, mark, run_len));
+            }
+        } else if space_indent <= 3 && content.starts_with("$$") && !content[2..].contains("$$") {
+            math = Some(q_depth);
         }
         at = end;
     }

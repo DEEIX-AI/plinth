@@ -5,7 +5,6 @@
 mod area;
 mod caret;
 mod glyphs;
-pub(super) mod hint;
 mod minimap;
 mod picture;
 mod placeholder;
@@ -81,12 +80,13 @@ pub(super) enum PaneView {
 /// 当前标签是图片、SVG、Markdown 的预览或无法显示的文件时，改为绘制相应的预览或说明；
 /// 笔记库主页、开始页、差异和日志视图交由调用方继续绘制。
 pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
-    // Markdown、PDF 预览绘制时重新填充；预览不显示时若仍保留，滚轮和点击事件会被预览接收。
+    // Markdown、PDF 预览与占位页按钮绘制时重新填充；不显示时清除旧命中。
     app.preview.markdown.area = Rect::default();
     app.preview.json.clear_hits();
     app.preview.pdf.area = Rect::default();
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();
+    app.hits.placeholder.clear();
 
     if app.library_shown() {
         app.preview.picture_cache = None;
@@ -186,6 +186,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
             match reading {
                 // 本地笔记库关闭后，旧主页不再指向任何目录。
                 plinth_editor::Reading::Library => {}
+                plinth_editor::Reading::NewTab => draw_new_tab(app, frame),
                 plinth_editor::Reading::Loading => {
                     let name = app.editor.documents[index].name().into_owned();
                     draw_placeholder(app, frame, t!("editor-reading", name = name), &[]);

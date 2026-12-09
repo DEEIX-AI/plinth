@@ -23,6 +23,7 @@ fn listed(app: &App) -> (Vec<Setting>, Vec<String>) {
     (rows, titles)
 }
 
+#[cfg(feature = "experimental-modules")]
 #[test]
 fn search_finds_settings_on_every_page() {
     let dir = search_folder("settings-search");
@@ -70,6 +71,7 @@ fn search_finds_settings_on_every_page() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(feature = "experimental-modules")]
 #[test]
 fn keyboard_and_clicks_move_in_and_out_of_search() {
     let dir = search_folder("settings-search-keys");

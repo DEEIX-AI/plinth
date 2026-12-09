@@ -18,6 +18,8 @@ pub(super) const TREE_ANIMATION: Duration = Duration::from_millis(160);
 ///
 /// 取自调参：该时长足以看清滚动方向，连续翻页时也不会明显滞后于按键。
 pub(super) const SCROLL_GLIDE: Duration = Duration::from_millis(125);
+/// 大纲及文档内标题跳转的平滑滚动时长，略长于 [`SCROLL_GLIDE`]，使远距离跳转的过渡更柔和。
+pub(super) const OUTLINE_GLIDE: Duration = Duration::from_millis(220);
 /// 差异跳转到一处改动时该段改动的高亮时长。
 ///
 /// 长于 [`SCROLL_GLIDE`]：滚动结束后高亮仍持续约 475 ms，跳转距离很近时同样能看清落点。
@@ -391,7 +393,6 @@ impl App {
         settle(&mut self.settings.switch_slide, |s| s.1);
         settle(&mut self.settings.key_slide, |s| s.1);
         self.show_update_notice();
-        self.settle_hint();
         self.tabs.slides.retain(|s| !s.clock.done());
         self.tabs.closing.retain(|g| !g.clock.done());
         self.tabs.opening.retain(|(_, c)| !c.done());
@@ -480,7 +481,6 @@ impl App {
             || self.settings.mode_slide.is_some()
             || self.settings.switch_slide.is_some()
             || self.settings.key_slide.is_some()
-            || self.hint_animating()
             || !self.tabs.slides.is_empty()
             || !self.tabs.closing.is_empty()
             || !self.tabs.opening.is_empty()
@@ -501,33 +501,6 @@ impl App {
 mod presence;
 pub use presence::*;
 
-/// 文件悬停预览卡片的缓存键。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FilePreviewKey {
-    pub(crate) path: std::path::PathBuf,
-    pub(crate) modified: Option<(i64, u32)>,
-    pub(crate) len: u64,
-    pub(crate) open_doc: Option<(DocumentId, u64)>,
-    pub(crate) locale: plinth_i18n::Locale,
-}
-
-/// 文件悬停预览卡片的预提取数据。
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FilePreviewTip {
-    pub(crate) title: String,
-    pub(crate) paragraphs: Vec<String>,
-    pub(crate) truncated: bool,
-    pub(crate) modified: String,
-    pub(crate) metric: String,
-}
-
-/// 悬停提示的绘制内容：普通文本或文件预览卡片。
-#[derive(Clone, Debug)]
-pub(crate) enum TipContent {
-    Text(String),
-    FilePreview(FilePreviewTip),
-}
-
 /// 工具栏按钮悬停提示的计时状态。
 #[derive(Default)]
 pub struct Tooltip {
@@ -535,14 +508,12 @@ pub struct Tooltip {
     pub(crate) since: Option<Instant>,
     /// 提示是否已绘制出来；已绘制时无需再为提示唤醒事件循环。
     pub(crate) shown: bool,
-    /// 最近一次画出的提示：对着的按钮、内容、是否放在按钮旁边（见 `view::draw_tip`）。
-    pub(crate) last: std::cell::RefCell<Option<(Rect, TipContent, bool)>>,
+    /// 最近一次画出的提示：对着的按钮、文字、是否放在按钮旁边（见 `view::draw_tip`）。
+    pub(crate) last: std::cell::RefCell<Option<(Rect, String, bool)>>,
     /// 只有 Markdown 链接提示能接住鼠标；普通按钮提示不截获悬停。
     pub(crate) link: std::cell::RefCell<Option<LinkTooltip>>,
     /// 鼠标离开后正在淡出的提示和淡出的时钟。
-    pub(crate) leaving: Option<(Rect, TipContent, bool, Clock)>,
-    /// 最近一次悬停的文件预览卡片缓存，避免逐帧重复读取磁盘和统计字数。
-    pub(crate) file_cache: std::cell::RefCell<Option<(FilePreviewKey, FilePreviewTip)>>,
+    pub(crate) leaving: Option<(Rect, String, bool, Clock)>,
 }
 
 /// A visible link tooltip and the gap the pointer crosses to reach it.

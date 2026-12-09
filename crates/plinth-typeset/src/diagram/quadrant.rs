@@ -150,7 +150,13 @@ impl Cx<'_, '_> {
                 look.label_bg,
             ));
             let lbl = self.label(&pt.name, s * 0.78, look.text, s * 8.0);
-            let lx = px.clamp(plot.x + lbl.w / 2.0 + 3.0, plot.right() - lbl.w / 2.0 - 3.0);
+            let min_lx = plot.x + lbl.w / 2.0 + 3.0;
+            let max_lx = plot.right() - lbl.w / 2.0 - 3.0;
+            let lx = if min_lx <= max_lx {
+                px.clamp(min_lx, max_lx)
+            } else {
+                plot.x + plot.w / 2.0
+            };
             let ly = if py + dot_r + lbl.h + s * 0.3 > plot.bottom() {
                 py - dot_r - s * 0.25 - lbl.h / 2.0
             } else {

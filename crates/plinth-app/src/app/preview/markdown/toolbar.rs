@@ -104,6 +104,7 @@ impl App {
     fn toolbar_supported(&self) -> bool {
         self.config.markdown_selection_toolbar != Some(false)
             && self.markdown_live()
+            && self.preview.markdown.session.overlays.is_none()
             && self.live_leaf().is_none_or(|leaf| leaf.prose)
             && self.inline_format_available()
     }
@@ -134,16 +135,10 @@ impl App {
         ) else {
             return Vec::new();
         };
-        let link = if let [(text, range)] = segments.as_slice() {
-            text[..range.start].ends_with('[') && text[range.end..].starts_with("](")
-        } else {
-            false
-        };
+        let link = plinth_richtext::inline_link_active(&segments);
         (Tool::ALL.into_iter())
             .filter(|tool| match tool.mark() {
-                Some(mark) => segments.iter().all(|(text, range)| {
-                    plinth_preview::markdown::format::active(text, range.clone(), mark)
-                }),
+                Some(mark) => plinth_richtext::inline_mark_active(&segments, mark),
                 None => link,
             })
             .collect()

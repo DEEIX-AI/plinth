@@ -2,8 +2,10 @@
 //!
 //! 纯状态与导航算法位于 `plinth_richtext::session`，本模块负责对接活动文档与滚动视图。
 
-use plinth_core::{Selection, movement};
-use plinth_richtext::{row_affinity, vertical_move_target, visible_position};
+use plinth_richtext::{
+    horizontal_move_target, line_edge_target, resolve_vertical_position, row_affinity,
+    settle_caret_target, vertical_move_target,
+};
 
 use crate::app::{App, ScrollTarget};
 
@@ -58,6 +60,9 @@ impl App {
         still: Option<(usize, f32)>,
         laid: &super::laid::Laid,
     ) {
+        if self.is_pane_gliding(ScrollTarget::Markdown) {
+            return;
+        }
         let Some((source, before)) = still else {
             return;
         };
@@ -229,23 +234,27 @@ impl App {
     pub(super) fn live_horizontal(&mut self, right: bool) -> bool {
         self.preview.markdown.session.live.set_line_end(false, 0, 0);
         let extend = self.pointer.modifiers.shift_key();
+        let body_start = self.property_body_start().unwrap_or(0);
         let Some(doc) = self.editor.active() else {
             return false;
         };
-        let sel = doc.selection;
-        if !sel.is_empty() && !extend {
+        let Some(rope) = doc.text().rope() else {
             return false;
-        }
-        // 和文档层用同一个字素边界，包括跨过整组 CRLF。
-        let next = if right {
-            movement::next_grapheme(doc.text(), sel.head)
-        } else {
-            movement::prev_grapheme(doc.text(), sel.head)
         };
-        let target = self.live_visible(next, right);
-        if target == next || next == sel.head {
+        let preview = &self.preview.markdown;
+        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
+        let Some(target) = horizontal_move_target(
+            rope,
+            preview.session.parsed.as_deref(),
+            preview.session.layout.as_ref(),
+            fresh,
+            doc.selection,
+            right,
+            extend,
+            body_start,
+        ) else {
             return false;
-        }
+        };
         if let Some(doc) = self.editor.active_mut() {
             doc.goal_cell = None;
             doc.collapse_selections();
@@ -257,48 +266,37 @@ impl App {
         true
     }
 
-    /// 光标落在块标记或分隔行时，返回移动方向上最近的可见位置（字符偏移）。
-    pub(super) fn live_visible(&self, pos: usize, forward: bool) -> usize {
-        let Some(doc) = self.editor.active() else {
-            return pos;
-        };
-        let Some(rope) = doc.text().rope() else {
-            return pos;
-        };
-        let body_start = self.property_body_start().unwrap_or(0);
-        let preview = &self.preview.markdown;
-        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
-        visible_position(
-            rope,
-            preview.session.parsed.as_deref(),
-            preview.session.layout.as_ref(),
-            fresh,
-            pos,
-            forward,
-            body_start,
-        )
-    }
-
     /// 编辑区的命令移动光标之后调用：光标落在不显示的块标记中时移到可见位置。
     pub(in crate::app) fn live_settle_caret(&mut self, before: usize) {
         if !self.markdown_live() {
             return;
         }
         self.parse_markdown_inline();
+        let body_start = self.property_body_start().unwrap_or(0);
         let Some(doc) = self.editor.active() else {
             return;
         };
-        let sel = doc.selection;
-        if sel.head == before || !doc.extra_selections().is_empty() {
+        if !doc.extra_selections().is_empty() {
             return;
         }
-        let head = self.live_visible(sel.head, sel.head > before);
-        if head == sel.head {
+        let Some(rope) = doc.text().rope() else {
             return;
-        }
+        };
+        let preview = &self.preview.markdown;
+        let fresh = preview.doc == Some(doc.id) && preview.checked == Some(doc.revision);
+        let Some(settled) = settle_caret_target(
+            rope,
+            preview.session.parsed.as_deref(),
+            preview.session.layout.as_ref(),
+            fresh,
+            before,
+            doc.selection,
+            body_start,
+        ) else {
+            return;
+        };
         if let Some(doc) = self.editor.active_mut() {
-            let anchor = if sel.is_empty() { head } else { sel.anchor };
-            doc.selection = Selection::new(anchor, head);
+            doc.selection = settled;
         }
         self.request_redraw();
     }
@@ -312,34 +310,32 @@ impl App {
         let Some(source) = self.live_caret_source() else {
             return false;
         };
-        let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
-            return false;
-        };
-        let Some((_, y, h)) =
-            laid.caret_point_with_affinity(source, self.live_upstream() == Some(source))
-        else {
-            return false;
-        };
-        // 横坐标取内容一栏之外：命中的是该行最左、最右的字缝。
-        let (col_left, col_right) = laid.column_bounds();
-        let x = if end {
-            col_right + self.preview.markdown.area.w
-        } else {
-            col_left - self.preview.markdown.area.w
-        };
-        let sy = self.preview.markdown.area.y - self.preview.markdown.scroll() + y + h / 2.0;
-        let Some(found) = self.preview.markdown.source_at(x, sy) else {
-            return false;
-        };
-        let wrapped = end && self.live_row_affinity(found, sy);
-        let Some(doc) = self.editor.active_mut() else {
+        let upstream = self.live_upstream() == Some(source);
+        let Some(doc) = self.editor.active() else {
             return false;
         };
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let pos =
-            movement::snap_to_grapheme(doc.text(), rope.byte_to_char(found.min(rope.len_bytes())));
+        let md = &self.preview.markdown;
+        let Some(laid) = md.session.layout.as_ref() else {
+            return false;
+        };
+        let Some((pos, wrapped)) = line_edge_target(
+            rope,
+            laid,
+            md.area.y,
+            md.area.w,
+            md.scroll(),
+            source,
+            upstream,
+            end,
+        ) else {
+            return false;
+        };
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
         let revision = doc.revision;
         doc.goal_cell = None;
         doc.collapse_selections();
@@ -392,8 +388,16 @@ impl App {
         else {
             return;
         };
-        let head = self.editor.active().map_or(0, |d| d.selection.head);
-        let goal = self.preview.markdown.session.live.goal_x_for(head, x);
+        let (head, doc_rev) = self
+            .editor
+            .active()
+            .map_or((0, 0), |d| (d.selection.head, d.revision));
+        let goal = self
+            .preview
+            .markdown
+            .session
+            .live
+            .goal_x_for(head, doc_rev, x);
         let moved = vertical_move_target(
             laid,
             self.preview.markdown.area.y,
@@ -410,26 +414,35 @@ impl App {
         }
         // 仍在原来的行上（已是第一行或最后一行）时，移到可编辑正文的开头、末尾。
         let body_start = self.property_body_start().unwrap_or(0);
+        let parsed = self.preview.markdown.session.parsed.clone();
+        let fresh = self.editor.active().is_some_and(|doc| {
+            self.preview.markdown.doc == Some(doc.id)
+                && self.preview.markdown.checked == Some(doc.revision)
+        });
+        let (pos, upstream) = {
+            let Some(doc) = self.editor.active() else {
+                return;
+            };
+            let Some(rope) = doc.text().rope() else {
+                return;
+            };
+            resolve_vertical_position(
+                rope,
+                parsed.as_deref(),
+                self.preview.markdown.session.layout.as_ref(),
+                fresh,
+                moved,
+                down,
+                body_start,
+            )
+        };
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
-        let Some(rope) = doc.text().rope() else {
-            return;
-        };
-        let pos = match moved {
-            Some((source, _)) => movement::snap_to_grapheme(
-                doc.text(),
-                rope.byte_to_char(source.min(rope.len_bytes())),
-            ),
-            None if down => rope.len_chars(),
-            None => body_start,
-        }
-        .max(body_start);
         doc.goal_cell = None;
         doc.collapse_selections();
         doc.selection = doc.selection.moved_to(pos, extend);
         let (doc_id, revision) = (doc.id, doc.revision);
-        let upstream = moved.is_some_and(|(_, upstream)| upstream);
         self.preview.markdown.session.live.finish_vertical_move(
             Some(doc_id),
             upstream,
@@ -497,13 +510,14 @@ impl App {
             return;
         }
         let virtual_tail = self.virtual_tail_active();
+        let upstream = self.live_upstream() == Some(source);
         let Some(laid) = self.preview.markdown.session.layout.as_ref() else {
             return;
         };
         let Some((_, y, h)) = (if virtual_tail {
             Some(Self::virtual_tail_caret_point(laid))
         } else {
-            laid.caret_point(source)
+            laid.caret_point_with_affinity(source, upstream)
         }) else {
             return;
         };
@@ -524,5 +538,44 @@ impl App {
                 self.preview.markdown.scroll_to(to);
             }
         }
+    }
+
+    /// 打开或切入空白 Markdown 文档时默认聚焦到可编辑预览并点亮光标。
+    ///
+    /// 每次绘制前都会调用；同一篇文档（且可编辑状态不变）只在切入时判断一次，否则空白笔记会
+    /// 在每一帧把焦点从文件树的命名输入框、搜索框等处抢回编辑区。
+    pub(in crate::app) fn auto_focus_empty_markdown(&mut self) {
+        let live = self.markdown_live();
+        let seen = self.editor.active().map(|doc| (doc.id, live));
+        if self.preview.markdown.auto_focus_seen == seen {
+            return;
+        }
+        self.preview.markdown.auto_focus_seen = seen;
+        if !live || self.focus != crate::app::Focus::Editor {
+            return;
+        }
+        let body_start = self.property_body_start().unwrap_or(0);
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.reading.is_some() {
+            return;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let start = body_start.min(rope.len_chars());
+        if !rope.slice(start..).chars().all(char::is_whitespace) {
+            return;
+        }
+        let caret = rope.len_chars().max(start);
+        if let Some(doc) = self.editor.active_mut() {
+            doc.goal_cell = None;
+            doc.collapse_selections();
+            doc.selection = plinth_core::Selection::point(caret);
+        }
+        self.focus = crate::app::Focus::Editor;
+        self.start_live_editing();
+        self.reset_blink();
     }
 }

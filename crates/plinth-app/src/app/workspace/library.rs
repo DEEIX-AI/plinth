@@ -436,6 +436,18 @@ impl App {
         .intersect(self.layout.sidebar)
     }
 
+    /// 写作工作区中还没有打开任何标签时，默认打开一个「主页」标签（`Reading::Library`）。
+    pub(crate) fn ensure_default_home_tab(&mut self) {
+        if !self.writing_workspace()
+            || self.library_root().is_none()
+            || !self.editor.documents.is_empty()
+        {
+            return;
+        }
+        self.editor
+            .show_reading(t!("workspace-library-home"), Reading::Library);
+    }
+
     /// 回到笔记库根目录。写作窗口先保存并关闭当前笔记。
     pub(in crate::app) fn browse_library(&mut self) {
         let Some(root) = self.library_root().map(Path::to_path_buf) else {
@@ -446,35 +458,45 @@ impl App {
 
     pub(in crate::app) fn browse_library_folder(&mut self, folder: PathBuf, focus: Focus) {
         self.remember_workspace_visit();
-        if self.writing_workspace()
-            && !self.library_shown()
-            && !self.prepare_writing_switch(
-                None,
-                Some(CloseRequest::BrowseLibrary {
-                    folder: folder.clone(),
-                    focus,
-                }),
-            )
-        {
-            return;
-        }
         if self.notebook_sidebar() && focus == Focus::Editor {
             self.reveal_path(&folder);
         }
         let was_shown = self.library_shown();
         self.set_library_folder(folder, was_shown);
-        if !self.library_shown() {
+        if !self.library_shown() || (self.writing_workspace() && self.editor.active().is_none()) {
             let tab = self
                 .editor
-                .documents
+                .tabs()
                 .iter()
                 .position(|d| d.reading == Some(Reading::Library));
+            let old_placeholder = self
+                .editor
+                .active
+                .filter(|&i| i < self.editor.tab_count())
+                .and_then(|i| {
+                    let d = &self.editor.documents[i];
+                    (d.reading == Some(Reading::NewTab)).then_some(d.id)
+                });
             if let Some(index) = tab {
                 self.activate_tab(index);
+                if let Some(drop_id) = old_placeholder {
+                    self.discard_tab(drop_id);
+                }
             } else {
                 self.auto_save_active();
-                self.editor
+                let replaceable = self
+                    .writing_workspace()
+                    .then(|| self.replaceable_active_tab())
+                    .flatten();
+                let count = self.editor.tab_count();
+                let index = self
+                    .editor
                     .show_reading(t!("workspace-library-home"), Reading::Library);
+                if let Some((old_idx, _)) = replaceable
+                    && self.editor.tab_count() > count
+                {
+                    self.replace_preview_tab(old_idx, index);
+                }
             }
         }
         self.focus = focus;

@@ -4,7 +4,12 @@ use super::*;
 
 impl App {
     /// 返回界面缩放倍数（配置中的 `ui.zoom` 除以 100，未设置时为 1）。
+    ///
+    /// 独立设置窗口固定保持 1.0，不随主界面缩放变化。
     pub(crate) fn zoom(&self) -> f32 {
+        if self.settings.standalone {
+            return 1.0;
+        }
         f32::from(self.config.ui_zoom.unwrap_or(100)) / 100.0
     }
 
@@ -108,32 +113,23 @@ impl App {
         Config::FONT_WEIGHT
     }
 
-    /// 返回是否启用了用户正文基准字号。
-    pub(crate) fn custom_markdown_size(&self) -> bool {
-        self.config
-            .markdown_custom_font_size
-            .unwrap_or(self.config.markdown_font_size.is_some())
-    }
-
     /// 返回 Markdown 编辑器正文基准字号（逻辑像素）。
     ///
-    /// 开启「使用自定义字体大小」时直接取配置值（默认 16）；关闭时跟随主题默认比例。
+    /// 未设置时跟随主题默认字号（或源码字号按比例推导）。
     pub(crate) fn markdown_base_size(&self) -> f32 {
-        if self.custom_markdown_size() {
-            self.config
-                .markdown_font_size
-                .or(self.theme_variant().style.font_size)
-                .unwrap_or(Config::MARKDOWN_FONT_SIZE)
+        if self.config.markdown_custom_font_size != Some(false)
+            && let Some(px) = self.config.markdown_font_size
+        {
+            return px
                 .clamp(
                     *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
                     *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
                 )
-                .round()
-        } else {
-            self.theme_variant().style.font_size.unwrap_or_else(|| {
-                (self.fonts.code * crate::app::preview::markdown::laid::BASE_RATIO).round()
-            })
+                .round();
         }
+        self.theme_variant().style.font_size.unwrap_or_else(|| {
+            (self.fonts.code * crate::app::preview::markdown::laid::BASE_RATIO).round()
+        })
     }
 
     /// 返回 Markdown 正文行高倍数；未设置时使用主题默认。
@@ -188,10 +184,26 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置 Markdown 正文字体大小并写回配置；`None` 表示自动（跟随主题）。
+    pub(in crate::app) fn set_markdown_font_size(&mut self, value: Option<f32>) {
+        self.config.markdown_custom_font_size = None;
+        self.config.markdown_font_size = value;
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置 Markdown 编辑窗口内容宽度并写回配置；`None` 表示自动（跟随主题）。
     pub(in crate::app) fn set_markdown_content_width(&mut self, value: Option<u16>) {
         self.config.markdown_content_width = value;
         self.config.markdown_text_width = None;
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 将 Markdown 编辑窗口内容宽度设为全宽（100%）并写回配置。
+    pub(in crate::app) fn set_markdown_content_width_full(&mut self) {
+        self.config.markdown_content_width = None;
+        self.config.markdown_text_width = Some(plinth_config::TextWidth::Full);
         self.save_config();
         self.request_redraw();
     }

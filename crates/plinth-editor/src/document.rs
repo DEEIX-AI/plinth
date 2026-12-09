@@ -16,7 +16,7 @@ use plinth_core::attribution::{AttributionMap, Contributor};
 use plinth_core::edit::{EditKind, Transaction};
 use plinth_core::selection::merge;
 use plinth_core::text::{Aligned, CellLayout, ColumnWidths, Columns};
-use plinth_core::{Change, History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
+use plinth_core::{History, Indent, LineEnding, Lines, Selection, diff, indent, transform};
 use plinth_i18n::t;
 use plinth_syntax::{Highlighter, LineState};
 use ropey::Rope;
@@ -164,6 +164,8 @@ impl TableView {
 pub enum Reading {
     /// 由界面绘制的笔记库主页，不对应磁盘上的文件。
     Library,
+    /// 用户主动打开的空标签页（尚未选择文档），由界面绘制快捷操作入口。
+    NewTab,
     /// 正在取回。
     Loading,
     /// 已取回的 Markdown 原文，排版后显示。
@@ -406,7 +408,12 @@ fn changed_lines(old: &ropey::Rope, new: &ropey::Rope) -> (usize, usize, usize) 
 /// 改动日志保留的最近改动条数（条，64），供 `Document::unchanged_lines_since` 向前追溯。
 ///
 /// 一次连续输入与随后的滚动查询通常只涉及几十次改动，64 条足以覆盖；记录更多只会增加内存开销。
-const EDIT_LOG: usize = 64;
+pub(crate) const EDIT_LOG: usize = 64;
+
+/// 单次原文字节替换步骤：`(start_byte, old_byte_len, new_byte_len)`。
+pub(crate) type ByteStep = (usize, usize, usize);
+/// 按版本号顺序记录的字节替换步骤日志。
+pub(crate) type ByteStepLog = std::collections::VecDeque<(u64, Vec<ByteStep>)>;
 
 /// 可打开的文件大小上限（字节，4 GiB）。
 ///
@@ -560,6 +567,8 @@ pub struct Document {
     /// 最近的若干次单一连续字节改动：（改动后的版本号，旧字节范围，新字节范围），供
     /// Markdown 预览在局部编辑时执行块级增量重解析。
     byte_edits: std::collections::VecDeque<(u64, std::ops::Range<usize>, std::ops::Range<usize>)>,
+    /// 最近的若干次改动按实际应用顺序记录的字节替换步骤列表，供装饰层在多光标及撤销/重做后精确映射。
+    pub(crate) byte_change_steps: ByteStepLog,
     /// 文档的文本：`rope`，或按需读取磁盘的大文件。
     pub(crate) text: Content,
     /// 最近一次读写时磁盘文件的修改时间。
@@ -659,6 +668,7 @@ impl Document {
             whole: WholeLines::default(),
             edits: std::collections::VecDeque::new(),
             byte_edits: std::collections::VecDeque::new(),
+            byte_change_steps: std::collections::VecDeque::new(),
             text,
             disk_mtime: None,
             disk_len: 0,
@@ -1202,6 +1212,7 @@ impl Document {
             None
         };
 
+        let mut byte_steps = Vec::new();
         transaction.apply(&mut Tracked {
             text: &mut self.text,
             folds: &mut self.folds,
@@ -1210,6 +1221,7 @@ impl Document {
             marks: &mut self.marks,
             attribution: &mut self.attribution,
             parked: &mut self.parked,
+            byte_steps: &mut byte_steps,
         });
         self.selection = transaction.after.clamped(self.text.end_pos());
         let extra = transaction.extra_after.clone();
@@ -1218,6 +1230,7 @@ impl Document {
             let first = transaction.first_offset();
             self.history.push(transaction);
             self.after_change(first);
+            self.record_byte_steps(byte_steps);
             if let Some((old_range, new_range)) = byte_edit {
                 self.byte_edits
                     .push_back((self.revision, old_range, new_range));
@@ -1328,50 +1341,6 @@ impl Document {
             Some(view) => view.scroll_rows().max(1),
             None => self.folds.row_count(self.text.line_count()),
         }
-    }
-
-    /// 返回要交给格式化工具的内容。
-    ///
-    /// # Errors
-    ///
-    /// 文档只读（含预览、二进制、无法解码）或属于大文件时返回原因。
-    pub fn format_source(&self) -> Result<Rope, String> {
-        if let Some(reason) = self.readonly_reason() {
-            return Err(reason.to_owned());
-        }
-        match &self.text {
-            Content::Rope(rope) => Ok(rope.clone()),
-            Content::Large(_) => Err(t!("format-file-too-large").to_owned()),
-        }
-    }
-
-    /// 用格式化的结果替换内容：算一次修改，⌘Z 一次还原；选区跟随原来的文字移动，并重新检测缩进。
-    ///
-    /// `top` 是窗口第一行的行首位置（字符偏移），与选区一起换算，返回换算后的位置。
-    ///
-    /// 内容与送去格式化时不一样（期间又被修改，或从磁盘重新加载过）时不做任何改动，返回 `None`。
-    /// 不能用撤销记录的版本号判断：重新加载会清空撤销记录，版本号可能回到原来的值。
-    pub fn apply_formatted(
-        &mut self,
-        sent: &Rope,
-        changes: Vec<Change>,
-        top: usize,
-    ) -> Option<usize> {
-        if self.text.rope() != Some(sent) || self.readonly_reason().is_some() {
-            return None;
-        }
-        if changes.is_empty() {
-            return Some(top);
-        }
-
-        let before = self.selection;
-        // `map_positions` 按输入的数量返回位置，因此这里正好取到三个。
-        let mapped = diff::map_positions(&changes, &[before.anchor, before.head, top]);
-        let after = Selection::new(mapped[0], mapped[1]);
-        self.apply(Transaction::new(changes, before, after, EditKind::Other));
-        self.goal_cell = None;
-        self.detected_indent = indent::detect(&self.text);
-        Some(mapped[2])
     }
 
     /// 保存前按 `.editorconfig` 清理文本，返回是否有改动。

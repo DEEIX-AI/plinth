@@ -140,7 +140,11 @@ fn writing_workspace_drop_switches_folder_and_renders_file() {
     paint(&mut app);
     assert_eq!(app.editor.root(), Some(first.as_path()));
     assert_eq!(app.state.notebook_workspaces, std::slice::from_ref(&first));
-    assert!(app.editor.active().is_none());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.reading.as_ref()),
+        Some(&plinth_editor::Reading::Library)
+    );
+    assert!(app.library_shown());
 
     // 3. 已有工作区时拖入外部 Markdown 文件到侧栏文件树：打开并渲染，不复制到工作区。
     let tree = app.layout.tree;
@@ -269,7 +273,9 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
     // 删除、改名对目录自己的一行不起作用。
     app.ask_delete(&other);
     app.start_rename(&other);
-    assert!(app.panels.name_input.is_none() && other.is_dir());
+    assert!(
+        app.overlays.form_dialog.is_none() && app.panels.name_input.is_none() && other.is_dir()
+    );
 
     // 重复添加、添加其中的子目录：说明原因，不改变列表。
     app.add_folder(&other.join("src"));

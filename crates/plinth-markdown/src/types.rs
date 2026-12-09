@@ -58,7 +58,7 @@ pub struct Markdown {
     /// 原文的字节数：与当前文档的长度相比，得出解析之后又改了多少。
     pub len: usize,
     /// Ordinary newlines are laid out as visible breaks.
-    pub(super) preserve_line_breaks: bool,
+    pub preserve_line_breaks: bool,
     /// 原文是否包含非脚注的链接引用定义（`[id]: url`），用于决定是否可安全局部增量重解析。
     pub has_link_defs: bool,
     /// 非脚注链接引用定义（`[id]: url`）所在原文行的字节范围，用于局部重解析时仅在命中时回退。

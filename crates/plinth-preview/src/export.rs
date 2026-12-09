@@ -121,3 +121,108 @@ pub(crate) fn sanitize_link_url(url: &str) -> bool {
     }
     true
 }
+
+pub(crate) fn sanitize_css_color(value: &str, fallback: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'#' | b'(' | b')' | b',' | b'.' | b'%' | b' ' | b'-')
+        })
+    {
+        return fallback.to_owned();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("url") || lower.contains("expression") {
+        return fallback.to_owned();
+    }
+    let mut depth = 0i32;
+    for b in trimmed.bytes() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return fallback.to_owned();
+                }
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return fallback.to_owned();
+    }
+    trimmed.to_owned()
+}
+
+pub(crate) fn sanitize_css_page_size(value: &str) -> String {
+    let trimmed = value.trim();
+    if !trimmed.is_empty()
+        && trimmed.len() <= 32
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b' ' | b'-'))
+        && !trimmed.to_ascii_lowercase().contains("url")
+    {
+        trimmed.to_owned()
+    } else {
+        "A4".to_owned()
+    }
+}
+
+pub(crate) fn sanitize_css_font_stack(stack: &str, fallback: &str) -> String {
+    const GENERIC_FAMILIES: [&str; 12] = [
+        "serif",
+        "sans-serif",
+        "monospace",
+        "cursive",
+        "fantasy",
+        "system-ui",
+        "ui-serif",
+        "ui-sans-serif",
+        "ui-monospace",
+        "ui-rounded",
+        "-apple-system",
+        "blinkmacsystemfont",
+    ];
+
+    let mut families = Vec::new();
+    for part in stack.split(',') {
+        let mut token = part.trim();
+        if token.len() >= 2
+            && ((token.starts_with('"') && token.ends_with('"'))
+                || (token.starts_with('\'') && token.ends_with('\'')))
+        {
+            token = &token[1..token.len() - 1];
+        }
+        let cleaned: String = token
+            .chars()
+            .filter(|&c| {
+                !c.is_control()
+                    && !matches!(
+                        c,
+                        '<' | '>' | '"' | '\'' | '\\' | ';' | '{' | '}' | '`' | '/' | '*'
+                    )
+            })
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let limited: String = trimmed.chars().take(128).collect();
+        if GENERIC_FAMILIES
+            .iter()
+            .any(|generic| limited.eq_ignore_ascii_case(generic))
+        {
+            families.push(limited);
+        } else {
+            families.push(format!("\"{limited}\""));
+        }
+    }
+    if families.is_empty() {
+        fallback.to_owned()
+    } else {
+        families.join(", ")
+    }
+}

@@ -9,13 +9,6 @@ pub(crate) fn tooltip(app: &App) -> Option<(Rect, String)> {
     workspace::panel::tooltip(app)
 }
 
-/// 返回鼠标悬停的文件预览卡片数据；见 `workspace::panel::file_preview_tooltip`。
-pub(crate) fn file_preview_tooltip(
-    app: &App,
-) -> Option<(Rect, crate::app::animation::FilePreviewTip)> {
-    workspace::panel::file_preview_tooltip(app)
-}
-
 pub(crate) use super::settings::draw_cached as settings_draw_cached;
 pub(crate) use crate::app::workspace::tab_names::distinct_folder;
 
@@ -189,29 +182,4 @@ fn same_named_recent_folders_keep_the_part_that_tells_them_apart() {
         let middle = fit_parent(frame, &unique, size, max);
         assert!(middle.starts_with("~/") && middle.contains('…'), "{middle}");
     });
-}
-
-#[test]
-fn extract_preview_paragraphs_skips_frontmatter_and_marks_truncation() {
-    let source = "---\ntitle: demo\n---\n\n# 标题\n\n第一段 `代码` 内容。\n\n> 第二段引用。\n";
-    let (paragraphs, truncated) =
-        crate::app::workspace::flat_list::extract_preview_paragraphs(source, false);
-    assert!(!truncated);
-    assert_eq!(
-        paragraphs,
-        vec![
-            "标题".to_owned(),
-            "第一段 代码 内容。".to_owned(),
-            "第二段引用。".to_owned(),
-        ]
-    );
-
-    let long = (1..=8)
-        .map(|i| format!("第 {i} 行内容"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let (paragraphs, truncated) =
-        crate::app::workspace::flat_list::extract_preview_paragraphs(&long, false);
-    assert!(truncated);
-    assert_eq!(paragraphs.len(), 6);
 }

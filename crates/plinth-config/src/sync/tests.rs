@@ -65,7 +65,7 @@ fn sha256_hmac_pbkdf2_and_chacha20_poly1305_match_official_test_vectors() {
     );
 
     // 篡改任意密文或标签均应拒绝解密。
-    let mut tampered = encrypt_blob(&key, b"Secret Markdown");
+    let mut tampered = encrypt_blob(&key, b"Secret Markdown").unwrap();
     let last = tampered.len() - 1;
     tampered[last] ^= 0xff;
     assert!(decrypt_blob(&key, &tampered).is_err());
@@ -238,6 +238,21 @@ fn two_device_e2ee_sync_keeps_remote_opaque_merges_cleanly_and_protects_conflict
     assert!(has_conflict_copy);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn encrypt_blob_uses_unique_random_nonces() {
+    use std::collections::HashSet;
+
+    let key = derive_master_key("correct horse battery staple", b"plinth:vault");
+    let mut nonces = HashSet::new();
+    for _ in 0..32 {
+        let envelope = encrypt_blob(&key, b"same").unwrap();
+        let nonce: [u8; 12] = envelope[8..20].try_into().unwrap();
+        assert_ne!(nonce, [0u8; 12]);
+        assert!(nonces.insert(nonce), "duplicate E2EE nonce generated");
+        assert_eq!(decrypt_blob(&key, &envelope).unwrap(), b"same");
+    }
 }
 
 #[test]

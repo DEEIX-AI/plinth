@@ -1,6 +1,100 @@
 //! Markdown 光标与输入法组字的绘制。
 
 use super::{App, Focus, Frame, Point, Rect};
+use crate::app::preview::markdown::BlockMotion;
+use crate::app::preview::markdown::laid::{Laid, line_box};
+
+pub(super) type CaretOverlayFont =
+    Option<Option<(plinth_render::FontKind, plinth_render::Faux, f32)>>;
+pub(super) type LiveCaretPoint = (Point, CaretOverlayFont);
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_live_caret_point(
+    laid: &Laid,
+    parsed: &plinth_preview::markdown::Markdown,
+    motion: Option<&BlockMotion>,
+    live_caret: Option<usize>,
+    (base, pad, blank, virtual_tail): (f32, f32, bool, bool),
+    preedit_cursor: usize,
+) -> Option<LiveCaretPoint> {
+    if virtual_tail {
+        let (x, y, h) = App::virtual_tail_caret_point(laid);
+        let body = (plinth_render::FontKind::Body, Default::default(), base);
+        return Some(((x, y, h), Some(Some(body))));
+    }
+    let source = live_caret?;
+    let point = laid
+        .preedit_point(source, preedit_cursor)
+        .or_else(|| laid.caret_point(source));
+    if point.is_none()
+        && parsed
+            .properties
+            .as_ref()
+            .is_some_and(|&(end, _)| source < end)
+    {
+        return None;
+    }
+    let (x, y, h) = point.unwrap_or((0.0, pad, line_box(0.0, base).1));
+    let gap_row = laid.blank_point(source).is_some();
+    // 空行的命中高度由段距决定：槽位高于正文光标时按正文字号居中，窄槽位保留安全高度避免撞进邻接段落。
+    let (y, h) = if gap_row {
+        let (_, body_height) = line_box(0.0, base);
+        if h > body_height {
+            (y + (h - body_height) / 2.0, body_height)
+        } else {
+            (y, h)
+        }
+    } else {
+        (y, h)
+    };
+    let block = laid.block_at_source(source);
+    let shift = motion.zip(block).map_or(0.0, |(m, b)| {
+        // 光标位于刚显示原文的块的渲染结果中时，加上渲染结果的偏移。
+        let below = laid
+            .block_at(b)
+            .and_then(|block| block.preview_split())
+            .map(|(_, top)| top + laid.top(b) + pad);
+        let inner = m
+            .inner(b)
+            .filter(|_| below.is_some_and(|top| y + h / 2.0 >= top));
+        m.offset(b) + inner.map_or(0.0, |(_, d)| d)
+    });
+    let point = (x, y + shift, h);
+    // 正文中的组字文字已排入所在的行，不再在其上重复绘制。
+    let inline = laid.has_preedit();
+    // 段落之后的空行上组字使用正文的字体，不沿用上方标题的字体。
+    let body = (plinth_render::FontKind::Body, Default::default(), base);
+    let font = if blank || gap_row {
+        Some(body)
+    } else {
+        laid.font_at(source)
+    };
+    Some((point, (!inline).then_some(font)))
+}
+
+pub(super) fn draw_live_caret_overlay(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    live_point: Option<LiveCaretPoint>,
+    live_selection: Option<(usize, usize)>,
+    (left, area, scroll, base): (f32, Rect, f32, f32),
+) {
+    // 与源代码的光标相同，只在编辑区持有焦点时绘制；焦点在终端、查找条等处时不显示，
+    // 也不占用输入法候选窗的位置。
+    if let Some(((x, y, h), font)) = live_point.filter(|_| {
+        app.focus == Focus::Editor
+            && app.window.focused
+            && app.active_table_selection().is_none()
+            && app.active_block_selection().is_none()
+            && (live_selection.is_none() || !app.preedit_at(Focus::Editor).is_empty())
+    }) {
+        let (x, y) = (left + x, area.y - scroll + y);
+        app.ime.cursor = Some(draw_live_caret(app, frame, (x, y, h), font, area));
+        if app.slash_hint_visible() {
+            draw_slash_hint(frame, &app.palette, (x, y, h), base, area);
+        }
+    }
+}
 
 /// 画可编辑预览中的文字光标（左边缘 `x`、所在那一行的上边缘 `y` 和高度 `h`，窗口坐标），
 /// 或输入法正在组字的文字；返回输入法候选框应对齐的矩形。

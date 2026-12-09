@@ -7,8 +7,16 @@
 //! 输入的文字仍写入文档，列表只处理 ↑↓、回车、Tab 和 Esc。文件来自快速打开的文件表，不另外
 //! 遍历磁盘。
 
-use plinth_preview::markdown::Alert;
-use plinth_preview::markdown::paragraph::{Target, WikiTarget};
+pub(crate) use plinth_richtext::commands::TriggerKind as Kind;
+use plinth_richtext::{
+    CharOffset, EditPlan, LiveKey,
+    commands::{
+        Alert, LinkTarget as Target, WikiTarget, detect_inline_trigger, extract_atx_headings,
+        locate_callout_badge, locate_code_language_badge, plan_accept_callout,
+        plan_accept_code_language,
+    },
+    overlay::{ActiveOverlay, ControlOverlay, ControlSession, OverlayEpoch, TriggerId},
+};
 use winit::keyboard::Key;
 
 use super::*;
@@ -54,24 +62,6 @@ pub(crate) enum Hit {
     Callout(Option<Alert>),
 }
 
-/// 补全的对象：链接地址、双链、Callout 类型、代码块语言或 `/` 之后的命令名。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Link(Target),
-    WikiLink(WikiTarget),
-    Callout,
-    Command,
-    CodeLanguage,
-}
-
-use plinth_richtext::{
-    CharOffset, LiveKey,
-    overlay::{
-        ActiveOverlay, ControlOverlay, ControlSession, OverlayEpoch, OverlayKeyMask, TriggerId,
-        route_overlay_key,
-    },
-};
-
 /// 补全地址的状态。
 #[derive(Default)]
 pub(crate) struct Suggest {
@@ -96,6 +86,22 @@ pub(crate) struct Suggest {
     pub(crate) first: usize,
     /// 滚轮累计的、不足一行的位移（逻辑像素）。
     wheel: f32,
+}
+
+impl Suggest {
+    /// 切换文档或重置预览会话时清空宿主的候选与触发镜像状态，保留最近语言历史。
+    pub(super) fn reset_for_doc_change(&mut self) {
+        self.at = None;
+        self.token = None;
+        self.anchor = None;
+        self.hits.clear();
+        self.selected = 0;
+        self.basis = None;
+        self.dismissed = None;
+        self.seen = None;
+        self.first = 0;
+        self.wheel = 0.0;
+    }
 }
 
 impl App {
@@ -127,12 +133,26 @@ impl App {
         };
         let md = &mut self.preview.markdown;
         md.table_selection = None;
+        md.toolbar = None;
+        md.toolbar_left = None;
         if !keep_block_selection {
             md.blocks.clear_selection();
         }
         md.session
             .overlays
             .activate(ActiveOverlay::Control(ControlSession { doc, kind }));
+    }
+
+    fn prepare_badge_trigger(&mut self) {
+        self.overlays.context_menu = None;
+        if self.overlays.picker.open {
+            self.close_picker();
+        }
+        self.clear_table_selection_overlay();
+        self.clear_block_selection_overlay();
+        let md = &mut self.preview.markdown;
+        md.toolbar = None;
+        md.toolbar_left = None;
     }
 
     fn clear_inactive_markdown_control(&mut self) {
@@ -239,11 +259,22 @@ impl App {
                 self.ensure_note_links();
             }
         }
-        let md = &mut self.preview.markdown;
-        md.suggest.token = Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
         let basis = (query, self.overlays.picker.index.len());
         let old = self.preview.markdown.suggest.basis.as_ref();
         if old == Some(&basis) {
+            let md = &mut self.preview.markdown;
+            if md.suggest.hits.is_empty() {
+                md.suggest.token = None;
+                if matches!(md.session.overlays.active, ActiveOverlay::Trigger(_)) {
+                    md.session
+                        .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+                }
+                self.hits.suggest_card = None;
+                self.hits.suggest_token = None;
+            } else {
+                md.suggest.token =
+                    Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
+            }
             return;
         }
         // 输入变了时回到第一项：重新排过的列表里原来那一行是另一个文件。
@@ -291,6 +322,18 @@ impl App {
             suggest.first = 0;
         }
         (suggest.hits, suggest.basis) = (hits, Some(basis));
+        let md = &mut self.preview.markdown;
+        if md.suggest.hits.is_empty() {
+            md.suggest.token = None;
+            if matches!(md.session.overlays.active, ActiveOverlay::Trigger(_)) {
+                md.session
+                    .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+            }
+            self.hits.suggest_card = None;
+            self.hits.suggest_token = None;
+        } else {
+            md.suggest.token = Some(md.session.overlays.trigger(id, revision, CharOffset(start)));
+        }
     }
 
     /// 返回匹配 `query` 的代码块语言（含 Mermaid 与纯文本）；`query` 为空时把纯文本放首位
@@ -466,43 +509,26 @@ impl App {
         hint_byte: usize,
         button_rect: plinth_render::Rect,
     ) {
-        let Some((doc_id, revision, current_alert, start_char, end_char)) =
-            self.editor.active().and_then(|doc| {
-                if doc.readonly_reason().is_some() {
-                    return None;
-                }
-                let rope = doc.text().rope()?;
-                let hint_line = rope.byte_to_line(hint_byte.min(rope.len_bytes()));
-                let mut header = None;
-                for l in (hint_line.saturating_sub(64)..=hint_line).rev() {
-                    let text = super::writing::line_text(rope, l);
-                    if let Some(parsed) = plinth_preview::markdown::paragraph::callout_header(&text)
-                    {
-                        header = Some((l, text, parsed));
-                        break;
-                    }
-                    if plinth_preview::markdown::paragraph::quote_parts(&text).is_none() {
-                        break;
-                    }
-                }
-                let (line, line_str, header) = header?;
-                let line_start = rope.line_to_char(line);
-                let start_char = line_start + line_str[..header.marker.start + 2].chars().count();
-                let end_char = line_start + line_str[..header.marker.end].chars().count();
-                Some((doc.id, doc.revision, header.alert, start_char, end_char))
-            })
-        else {
+        let Some((doc_id, revision, target)) = self.editor.active().and_then(|doc| {
+            if doc.readonly_reason().is_some() {
+                return None;
+            }
+            let rope = doc.text().rope()?;
+            let target = locate_callout_badge(rope, hint_byte)?;
+            Some((doc.id, doc.revision, target))
+        }) else {
             return;
         };
-        if self.preview.markdown.suggest.at == Some((doc_id, start_char, Kind::Callout)) {
+        if self.preview.markdown.suggest.at == Some((doc_id, target.start_char, Kind::Callout)) {
             self.clear_markdown_trigger();
             self.request_redraw();
             return;
         }
+        self.prepare_badge_trigger();
         self.focus = Focus::Editor;
         if let Some(doc) = self.editor.active_mut() {
             doc.collapse_selections();
-            doc.selection = plinth_core::Selection::point(end_char);
+            doc.selection = plinth_core::Selection::point(target.end_char);
         }
         if self.markdown_live() {
             self.start_live_editing();
@@ -510,20 +536,20 @@ impl App {
         let hits = self.callout_hits("", true);
         let selected = hits
             .iter()
-            .position(|h| matches!(h, Hit::Callout(Some(alert)) if *alert == current_alert))
+            .position(|h| matches!(h, Hit::Callout(Some(alert)) if *alert == target.alert))
             .unwrap_or(0);
         let picker_len = self.overlays.picker.index.len();
         let suggest = &mut self.preview.markdown.suggest;
-        suggest.at = Some((doc_id, start_char, Kind::Callout));
+        suggest.at = Some((doc_id, target.start_char, Kind::Callout));
         suggest.token = Some(self.preview.markdown.session.overlays.trigger(
             doc_id,
             revision,
-            CharOffset(start_char),
+            CharOffset(target.start_char),
         ));
         suggest.anchor = Some(button_rect);
         suggest.dismissed = None;
         suggest.seen = Some((doc_id, revision));
-        suggest.basis = Some((current_alert.tag().to_owned(), picker_len));
+        suggest.basis = Some((target.alert.tag().to_owned(), picker_len));
         suggest.hits = hits;
         suggest.selected = selected;
         suggest.first = 0;
@@ -536,38 +562,33 @@ impl App {
         fence_byte: usize,
         button_rect: plinth_render::Rect,
     ) {
-        let Some((doc_id, revision, current_query, start_char, end_char)) =
-            self.editor.active().and_then(|doc| {
-                if doc.readonly_reason().is_some() {
-                    return None;
-                }
-                let rope = doc.text().rope()?;
-                let line = rope.byte_to_line(fence_byte.min(rope.len_bytes()));
-                let line_str = super::writing::line_text(rope, line);
-                let span = plinth_preview::markdown::paragraph::fence_language_span(&line_str)?;
-                let line_start = rope.line_to_char(line);
-                let start_char = line_start + line_str[..span.start].chars().count();
-                let end_char = line_start + line_str[..span.end].chars().count();
-                let query = line_str[span].to_owned();
-                Some((doc.id, doc.revision, query, start_char, end_char))
-            })
-        else {
+        let Some((doc_id, revision, target)) = self.editor.active().and_then(|doc| {
+            if doc.readonly_reason().is_some() {
+                return None;
+            }
+            let rope = doc.text().rope()?;
+            let target = locate_code_language_badge(rope, fence_byte)?;
+            Some((doc.id, doc.revision, target))
+        }) else {
             return;
         };
-        if self.preview.markdown.suggest.at == Some((doc_id, start_char, Kind::CodeLanguage)) {
+        if self.preview.markdown.suggest.at == Some((doc_id, target.start_char, Kind::CodeLanguage))
+        {
             self.clear_markdown_trigger();
             self.request_redraw();
             return;
         }
+        self.prepare_badge_trigger();
         self.focus = Focus::Editor;
         if let Some(doc) = self.editor.active_mut() {
             doc.collapse_selections();
-            doc.selection = plinth_core::Selection::point(end_char);
+            doc.selection = plinth_core::Selection::point(target.end_char);
         }
         if self.markdown_live() {
             self.start_live_editing();
         }
         let hits = self.language_hits("");
+        let current_query = target.query;
         let target_id = if current_query.is_empty() {
             ""
         } else if current_query.eq_ignore_ascii_case("mermaid") {
@@ -586,11 +607,11 @@ impl App {
         let first = selected.saturating_sub(SUGGEST_VISIBLE / 2);
         let picker_len = self.overlays.picker.index.len();
         let suggest = &mut self.preview.markdown.suggest;
-        suggest.at = Some((doc_id, start_char, Kind::CodeLanguage));
+        suggest.at = Some((doc_id, target.start_char, Kind::CodeLanguage));
         suggest.token = Some(self.preview.markdown.session.overlays.trigger(
             doc_id,
             revision,
-            CharOffset(start_char),
+            CharOffset(target.start_char),
         ));
         suggest.anchor = Some(button_rect);
         suggest.dismissed = None;
@@ -645,12 +666,7 @@ impl App {
                 let Some(rope) = doc.text().rope() else {
                     return Vec::new();
                 };
-                // 只复制以 `#`、反引号、`~` 开头的行：结果只取决于标题和围栏行。
-                let lines: Vec<String> = (rope.lines())
-                    .filter(|l| matches!(l.chars().find(|&c| c != ' '), Some('#' | '`' | '~')))
-                    .map(|l| l.to_string())
-                    .collect();
-                plinth_preview::markdown::paragraph::headings(lines.iter().map(String::as_str))
+                extract_atx_headings(rope)
             }
         };
         let query = query.trim_start_matches('#').to_lowercase();
@@ -673,51 +689,27 @@ impl App {
             return None;
         }
         let rope = doc.text().rope()?;
-        let caret = doc.selection.head.min(rope.len_chars());
-        let line = rope.char_to_line(caret);
-        let from = rope.line_to_char(line).max(caret.saturating_sub(LOOK_BACK));
-        let before = rope.slice(from..caret).to_string();
-        let link = plinth_preview::markdown::paragraph::link_target(&before);
-        let (start, kind) = match link {
-            Some((start, target)) => (start, Kind::Link(target)),
-            None => match plinth_preview::markdown::paragraph::wiki_link_target(&before) {
-                Some((start, target)) => (start, Kind::WikiLink(target)),
-                None => match plinth_preview::markdown::paragraph::code_fence_lang(&before) {
-                    Some(start)
-                        if {
-                            let above: Vec<String> = (0..line)
-                                .map(|l| super::writing::line_text(rope, l))
-                                .collect();
-                            plinth_preview::markdown::paragraph::is_opening_fence_line(
-                                above.iter().map(String::as_str),
-                            )
-                        } =>
-                    {
-                        (start, Kind::CodeLanguage)
-                    }
-                    _ => match plinth_preview::markdown::paragraph::callout_kind_target(&before) {
-                        Some(start) => (start, Kind::Callout),
-                        None => {
-                            let at = plinth_preview::markdown::paragraph::slash(&before)?;
-                            self.prose_spot()?;
-                            let len = before[at..].chars().next()?.len_utf8();
-                            (at + len, Kind::Command)
-                        }
-                    },
-                },
-            },
-        };
+        let found = detect_inline_trigger(
+            rope,
+            doc.selection.head,
+            LOOK_BACK,
+            self.prose_spot().is_some(),
+        )?;
         // 补全文件需要打开的目录；没有时只补全本文的标题。
         let files = matches!(
-            kind,
+            found.kind,
             Kind::Link(Target::File | Target::Image) | Kind::WikiLink(WikiTarget::Note)
         );
         if files && self.editor.root().is_none() {
             return None;
         }
-        let query = before[start..].to_owned();
-        let start = from + before[..start].chars().count();
-        Some((doc.id, doc.revision, start, kind, query))
+        Some((
+            doc.id,
+            doc.revision,
+            found.start_char,
+            found.kind,
+            found.query,
+        ))
     }
 
     /// 列表画出来了时处理不带修饰键的 ↑↓（换选中的一项）、回车和 Tab（写入）、Esc（关掉），
@@ -732,13 +724,28 @@ impl App {
         let Some(key) = super::live::to_live_key(key) else {
             return false;
         };
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        let md = &mut self.preview.markdown;
+        let Some(token) = md.suggest.token else {
+            return false;
+        };
         if self.focus != Focus::Editor
             || !shown
-            || !route_overlay_key(OverlayKeyMask::SUGGESTIONS, key, modified, composing)
+            || self.hits.suggest_token.is_some_and(|drawn| drawn != token)
+            || !md.session.overlays.route_trigger_key(
+                token,
+                doc.id,
+                doc.revision,
+                key,
+                modified,
+                composing,
+            )
         {
             return false;
         }
-        let suggest = &mut self.preview.markdown.suggest;
+        let suggest = &mut md.suggest;
         if suggest.at.is_none() {
             return false;
         }
@@ -944,6 +951,18 @@ impl App {
         self.request_redraw();
     }
 
+    fn apply_suggest_plan(&mut self, plan: EditPlan) -> bool {
+        let Some(doc) = self.editor.active_mut() else {
+            return false;
+        };
+        doc.selection = plinth_core::Selection::new(plan.replace.start, plan.replace.end);
+        self.run_source_edit(plinth_editor::Command::Paste(plan.insert));
+        if let Some(doc) = self.editor.active_mut() {
+            doc.selection = plan.selection;
+        }
+        true
+    }
+
     fn accept_code_language(
         &mut self,
         doc_id: DocumentId,
@@ -951,61 +970,15 @@ impl App {
         lang_id: String,
         from_badge: bool,
     ) {
-        use plinth_preview::markdown::paragraph::{fence_language_accept, fence_language_span};
-
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(plan) = self.editor.active().and_then(|doc| {
+            let rope = doc.text().rope()?;
+            let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+            plan_accept_code_language(rope, start, &lang_id, from_badge, crlf)
+        }) else {
             return;
         };
-        let Some(rope) = doc.text().rope() else {
+        if !self.apply_suggest_plan(plan) {
             return;
-        };
-        let line = rope.char_to_line(start.min(rope.len_chars()));
-        let line_str = super::writing::line_text(rope, line);
-        let Some(span) = fence_language_span(&line_str) else {
-            return;
-        };
-        let line_start = rope.line_to_char(line);
-        if start != line_start + line_str[..span.start].chars().count() {
-            return;
-        }
-        let next_line = line + 1;
-        let next_str =
-            (next_line < rope.len_lines()).then(|| super::writing::line_text(rope, next_line));
-        let (body_prefix, next_prefix_chars) =
-            fence_language_accept(&line_str, next_str.as_deref());
-        let token_end = line_start + line_str[..span.end].chars().count();
-        let (end, insert, caret_col) = match body_prefix {
-            Some(prefix) if !from_badge => {
-                // 补全进入正文时，把开围栏剩余的信息保留在换行之前。
-                let suffix = &line_str[span.end..];
-                (
-                    line_start + line_str.chars().count(),
-                    format!("{lang_id}{suffix}\n{prefix}"),
-                    Some(prefix.chars().count()),
-                )
-            }
-            Some(_) => (token_end, lang_id.clone(), None),
-            None => (
-                token_end,
-                lang_id.clone(),
-                next_str.map(|_| next_prefix_chars),
-            ),
-        };
-        let end_of_language = start + lang_id.chars().count();
-        doc.selection = plinth_core::Selection::new(start, end);
-        self.run_source_edit(plinth_editor::Command::Paste(insert));
-        if let Some(doc) = self.editor.active_mut()
-            && let Some(rope) = doc.text().rope()
-        {
-            let pos = if let Some(col) = caret_col
-                && next_line < rope.len_lines()
-            {
-                let line_len = super::writing::line_text(rope, next_line).chars().count();
-                rope.line_to_char(next_line) + col.min(line_len)
-            } else {
-                end_of_language.min(rope.len_chars())
-            };
-            doc.selection = plinth_core::Selection::point(pos);
         }
         if !lang_id.is_empty() {
             let recent = &mut self.preview.markdown.suggest.recent_languages;
@@ -1028,103 +1001,15 @@ impl App {
         alert: Option<Alert>,
         from_badge: bool,
     ) {
-        let Some(doc) = self.editor.active_mut() else {
+        let Some(plan) = self.editor.active().and_then(|doc| {
+            let rope = doc.text().rope()?;
+            let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+            plan_accept_callout(rope, start, doc.selection.head, alert, from_badge, crlf)
+        }) else {
             return;
         };
-        let Some(rope) = doc.text().rope() else {
+        if !self.apply_suggest_plan(plan) {
             return;
-        };
-        let line = rope.char_to_line(start.min(rope.len_chars()));
-        let line_str = super::writing::line_text(rope, line);
-        let line_start = rope.line_to_char(line);
-        if from_badge {
-            let Some(header) = plinth_preview::markdown::paragraph::callout_header(&line_str)
-            else {
-                return;
-            };
-            match alert {
-                Some(new_alert) => {
-                    let from = line_start + line_str[..header.marker.start].chars().count();
-                    let to = line_start + line_str[..header.marker.end].chars().count();
-                    let replacement = format!("[!{}]", new_alert.tag());
-                    let caret = from + replacement.chars().count();
-                    doc.selection = plinth_core::Selection::new(from, to);
-                    self.run_source_edit(plinth_editor::Command::Paste(replacement));
-                    if let Some(doc) = self.editor.active_mut() {
-                        doc.selection = plinth_core::Selection::point(caret);
-                    }
-                }
-                None => {
-                    let trailing = &line_str[header.trailing.clone()];
-                    let next_line_quote = (line + 1 < rope.len_lines())
-                        .then(|| {
-                            let next_str = super::writing::line_text(rope, line + 1);
-                            plinth_preview::markdown::paragraph::quote_parts(&next_str)
-                                .map(|(q, _, _)| q.chars().count())
-                        })
-                        .flatten();
-                    if trailing.trim().is_empty()
-                        && let Some(quote_chars) = next_line_quote
-                    {
-                        let next_start = rope.line_to_char(line + 1);
-                        doc.selection = plinth_core::Selection::new(line_start, next_start);
-                        self.run_source_edit(plinth_editor::Command::Paste(String::new()));
-                        if let Some(doc) = self.editor.active_mut() {
-                            doc.selection = plinth_core::Selection::point(line_start + quote_chars);
-                        }
-                    } else if trailing.trim().is_empty() {
-                        let from = line_start + line_str[..header.marker.start].chars().count();
-                        let to = line_start + line_str[..header.marker.end].chars().count();
-                        doc.selection = plinth_core::Selection::new(from, to);
-                        self.run_source_edit(plinth_editor::Command::Paste(String::new()));
-                        if let Some(doc) = self.editor.active_mut() {
-                            doc.selection = plinth_core::Selection::point(from);
-                        }
-                    } else {
-                        let skip_space = usize::from(trailing.starts_with(' '));
-                        let from = line_start + line_str[..header.marker.start].chars().count();
-                        let to =
-                            line_start + line_str[..header.marker.end + skip_space].chars().count();
-                        doc.selection = plinth_core::Selection::new(from, to);
-                        self.run_source_edit(plinth_editor::Command::Paste(String::new()));
-                        if let Some(doc) = self.editor.active_mut() {
-                            doc.selection = plinth_core::Selection::point(from);
-                        }
-                    }
-                }
-            }
-        } else {
-            let Some(new_alert) = alert else {
-                return;
-            };
-            let caret = doc.selection.head.min(rope.len_chars());
-            let has_close = caret < rope.len_chars() && rope.char(caret) == ']';
-            let quote = plinth_preview::markdown::paragraph::quote_parts(&line_str)
-                .map_or("", |(q, _, _)| q);
-            let after_caret_empty = caret >= line_start + line_str.chars().count()
-                || (has_close && caret + 1 >= line_start + line_str.chars().count());
-            let next_quoted = line + 1 < rope.len_lines()
-                && plinth_preview::markdown::paragraph::quote_parts(&super::writing::line_text(
-                    rope,
-                    line + 1,
-                ))
-                .is_some();
-            let tag = new_alert.tag();
-            let (insert, end_caret) = if after_caret_empty && !next_quoted {
-                let text = format!("{tag}]\n{quote}");
-                let c = start + text.chars().count();
-                (text, c)
-            } else {
-                let text = format!("{tag}]");
-                let c = start + text.chars().count();
-                (text, c)
-            };
-            let replace_to = caret + usize::from(has_close);
-            doc.selection = plinth_core::Selection::new(start, replace_to);
-            self.run_source_edit(plinth_editor::Command::Paste(insert));
-            if let Some(doc) = self.editor.active_mut() {
-                doc.selection = plinth_core::Selection::point(end_caret);
-            }
         }
         let suggest = &mut self.preview.markdown.suggest;
         suggest.dismissed = Some((doc_id, start));

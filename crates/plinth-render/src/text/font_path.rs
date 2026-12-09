@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 /// 解析出的字体：所在的文件和要使用的 PostScript 名。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct FontFile {
     /// 字体文件路径。
     pub path: PathBuf,

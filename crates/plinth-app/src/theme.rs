@@ -91,6 +91,64 @@ impl Palette {
             border: self.popup_border,
         }
     }
+
+    /// 返回标签栏轨道的底色：与窗口底色 `frame_bg` 一致，使侧栏、顶栏与未选中标签融为同一底面；
+    /// 若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
+    pub(crate) fn tab_strip_bg(&self) -> Color {
+        let diff = (self.frame_bg.r - self.editor_bg.r).abs()
+            + (self.frame_bg.g - self.editor_bg.g).abs()
+            + (self.frame_bg.b - self.editor_bg.b).abs();
+        if diff < 0.02 {
+            Color::hex(0x000000).mix(self.editor_bg, if self.dark { 0.16 } else { 0.055 })
+        } else {
+            self.frame_bg
+        }
+    }
+
+    /// 返回未选中标签悬停时的胶囊底色，叠在 `tab_strip_bg` 之上。
+    pub(crate) fn tab_strip_hover(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.075 } else { 0.06 })
+    }
+
+    /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
+    pub(crate) fn tab_strip_divider(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(0.14)
+    }
+
+    /// 侧栏列表在失焦或按钮处于激活态时的克制中性底色（基于透明墨色叠加，在 `frame_bg` 上不过分抢眼）。
+    pub(crate) fn sidebar_selected(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.10 } else { 0.075 })
+    }
+
+    /// 侧栏列表在拥有键盘焦点时的强调色浅底。
+    pub(crate) fn sidebar_selected_focused(&self) -> Color {
+        self.accent_fill.alpha(if self.dark { 0.28 } else { 0.14 })
+    }
+
+    /// 贴边纸面、活页标签、状态栏分隔线与空侧栏描边使用的极淡 `1 px` 轮廓色。
+    pub(crate) fn chrome_border(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.10 } else { 0.095 })
+    }
 }
 
 /// 徽章文字最多占用的显示列数（显示列）。
@@ -257,8 +315,8 @@ impl Default for ViewFonts {
 pub const TOP_BAR: f32 = 40.0;
 /// 窗口边缘到侧栏、编辑区两张卡片的留白；卡片底边贴着状态栏，下方不留。
 pub const ISLAND_MARGIN: f32 = 6.0;
-/// 侧栏卡片与编辑区卡片之间的间距，拖动调整侧栏宽度的分隔条就在这里。
-pub const ISLAND_GAP: f32 = 6.0;
+/// 贴边模式下编辑区与终端面板之间的 `1 px` 分隔缝。
+pub const TERMINAL_GAP: f32 = 1.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 状态栏高度。
@@ -412,8 +470,6 @@ pub const SETTINGS_POPUP_INSET: f32 = 10.0;
 pub const SETTINGS_POPUP_ARROW_W: f32 = 16.0;
 /// 设置行右侧的文本输入框和链接控件的宽度。
 pub const SETTINGS_FIELD_W: f32 = 172.0;
-/// 设置行右侧紧凑数字输入框（「编辑器字体大小」）的宽度。
-pub const SETTINGS_NUMBER_W: f32 = 68.0;
 /// 设置行右侧按钮（「检查更新」）的宽度。
 pub const SETTINGS_BUTTON_W: f32 = 96.0;
 /// 加减控件中单个按钮的宽度。

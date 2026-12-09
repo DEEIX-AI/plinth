@@ -455,12 +455,17 @@ fn draw_header(app: &mut App, frame: &mut Frame<'_>, card: Rect) {
     let y = card.y + (header.h - TAB_H) / 2.0;
     // 面板在右边时标签栏在顶栏那一行，右端让给窗口按钮（由应用绘制标题栏时）；最大化、侧栏
     // 收起时面板伸到窗口左边，左端让给侧栏开关（macOS 上还有它左边的红绿灯）。
-    let toggle = app.layout.sidebar_button;
-    let left = if toggle.y < header.bottom() && toggle.right() > card.x {
-        (card.x + tab_inset(card)).max(toggle.right() + TAB_GAP)
+    let left_button = if app.sidebar_button_shown() {
+        app.layout.sidebar_button
     } else {
-        card.x + tab_inset(card)
+        app.layout.app_menu_button
     };
+    let left =
+        if left_button.w > 0.0 && left_button.y < header.bottom() && left_button.right() > card.x {
+            (card.x + tab_inset(card)).max(left_button.right() + TAB_GAP)
+        } else {
+            card.x + tab_inset(card)
+        };
     let controls = app.layout.controls;
     let end = if controls.w > 0.0 && controls.y < header.bottom() && controls.x < header.right() {
         controls.x - TAB_GAP

@@ -2,6 +2,18 @@
 
 This file defines the mandatory Git, commit, verification, and release rules for human and AI contributors working in `https://github.com/DEEIX-AI/plinth`.
 
+## Issue-First Workflow
+
+Before writing code for any feature, optimization, or bug fix:
+
+1. **Search existing open issues first**: check `gh issue list -R DEEIX-AI/plinth --state open` (or GitHub search) to see if an issue already tracks the work.
+2. **Create an issue if none exists**: file one following the matching template under `.github/ISSUE_TEMPLATE/` (`bug_report.yml`, `feature_request.yml`, or `documentation.yml`) and claim it immediately via `--assignee @me` (`gh issue create --assignee @me ...`).
+3. **Claim an existing open issue**: before starting implementation, assign yourself (`gh issue edit <N> --add-assignee @me`) so progress and ownership stay visible.
+4. **Implement and link**: branch from latest `origin/dev`, verify locally, and link the issue in the PR body with `Closes #<N>` or `Fixes #<N>` so merging closes the issue automatically and release notes can reference it directly.
+
+- **Exemptions**: trivial documentation/typo fixes, CI workflow maintenance, and release preparation PRs (`chore: prepare vX.Y.Z`).
+- **macOS proxy note**: in non-login shells on macOS where a system HTTP/HTTPS proxy is active (`scutil --proxy`), pass `HTTPS_PROXY` and `HTTP_PROXY` explicitly to `git` and `gh` commands instead of bypassing network configuration.
+
 ## Branches and Pull Requests
 
 - **`dev` is the default integration branch**; **`main` is the release baseline**.
@@ -42,6 +54,16 @@ cargo check -p plinth-web --target wasm32-unknown-unknown --locked   # optional 
 ```
 
 The official website lives separately in `Loosand/plinth-site`. For releases that update the browser playground, run `bash scripts/build-web.sh <path-to-plinth-site>/public/wasm` and commit the updated bundle in `plinth-site`.
+
+## Changelog and Release Notes Standard
+
+- Both `CHANGELOG.md` and `CHANGELOG.zh-CN.md` follow Winc-style categorized release notes under each `## <version> · YYYY-MM-DD` heading (omit empty categories):
+  - `CHANGELOG.md`: `### ✨ Feature`, `### ⚡ Optimization`, `### 🐛 Fixed`
+  - `CHANGELOG.zh-CN.md`: `### ✨ 新功能`, `### ⚡ 优化与性能`, `### 🐛 问题修复`
+- Write one concise, user-facing bullet per change (avoid bundling unrelated changes into one paragraph).
+- **Reference rule**: append the resolved Issue link `([#N](https://github.com/DEEIX-AI/plinth/issues/N))` at the end of the bullet when an Issue exists; for internal improvements or fixes with no separate Issue, append the PR link `([#N](https://github.com/DEEIX-AI/plinth/pull/N))`. Separate multiple links with `, `. Never fabricate numbers for historical commits that had no PR or Issue.
+- Keep `CHANGELOG.md` and `CHANGELOG.zh-CN.md` strictly aligned across versions, categories, and references. `node release/common/check-release.mjs` validates both structure and categories.
+- GitHub Release bodies are generated automatically by `release/common/publish.mjs` from the matching `CHANGELOG.md` version section, followed by the `### ⏬ Download` asset table and a link to `CHANGELOG.zh-CN.md`.
 
 ## Repository Conventions
 

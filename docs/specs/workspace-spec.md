@@ -8,7 +8,7 @@
 
 ## 1. 设计原则
 
-本规范受 [`PRODUCT.zh-CN.md`](../../PRODUCT.zh-CN.md) 约束，借鉴 Git / Claude Code / Agent Trace / Quiet MD 的工程实践，坚持四条原则：
+本规范借鉴 Git / Claude Code / Agent Trace / Quiet MD 的工程实践，坚持四条原则：
 
 1. **`.md` 正文零污染**：用户的 Markdown 源文件始终保持标准、干净、可读的纯文本。不得向 `.md` 正文或末尾注入私有坐标块、HTML 注释或标注尾注。
 2. **三层数据物理隔离**：

@@ -27,6 +27,8 @@ pub enum DecorationLayer {
     Annotation,
     /// AI 原位补全与修订预览。
     AiPreview,
+    /// AI 内容归属与来源淡化高亮。
+    Attribution,
 }
 
 /// 区间装饰的视觉样式。
@@ -213,12 +215,33 @@ impl Decoration {
     }
 }
 
-/// 有序装饰集合：按 `(range.start, range.end, id)` 维护，支持按区间快速查询与随编辑自动映射。
+/// 归入长跨度独立分桶的字节长度阈值，防止跨段长装饰拉大短装饰二分回溯窗口。
+const LONG_SPAN_THRESHOLD: usize = 512;
+
+fn decoration_sort_key(d: &Decoration) -> (ByteOffset, ByteOffset, DecorationId) {
+    (d.range.start, d.range.end, d.id)
+}
+
+fn is_long_mark(d: &Decoration) -> bool {
+    !d.is_point() && d.range.end.0.saturating_sub(d.range.start.0) > LONG_SPAN_THRESHOLD
+}
+
+fn ensure_sorted(list: &mut [Decoration]) {
+    if !list.is_sorted_by_key(decoration_sort_key) {
+        list.sort_by_key(decoration_sort_key);
+    }
+}
+
+/// 有序装饰集合：将短跨度装饰/点挂件与超长跨度区间（如大段归属高亮）分桶维护，
+/// 按 `(range.start, range.end, id)` 保持有序，支持快速局部查询与随编辑自动映射。
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct DecorationSet {
+    /// 全部点挂件（`InlineWidget` / `BlockWidget`）及跨度 `<= LONG_SPAN_THRESHOLD` 的区间标记。
     items: Vec<Decoration>,
-    /// 所有装饰中最长的范围跨度（字节），用于二分检索起点前移，避免漏查跨块长装饰。
-    max_span: usize,
+    /// 跨度 `> LONG_SPAN_THRESHOLD` 的长区间标记，避免将 `max_short_span` 拉大导致局部查询退化。
+    long_items: Vec<Decoration>,
+    /// `items` 中最长装饰的字节跨度（恒 `<= LONG_SPAN_THRESHOLD`）。
+    max_short_span: usize,
     /// 当前集合中块级虚拟挂件的数量，用于零开销判断排版是否受装饰影响。
     block_widget_count: usize,
 }
@@ -231,17 +254,17 @@ impl DecorationSet {
 
     /// 装饰条目总数。
     pub fn len(&self) -> usize {
-        self.items.len()
+        self.items.len() + self.long_items.len()
     }
 
     /// 指定语义层的装饰条目数量。
     pub fn layer_len(&self, layer: DecorationLayer) -> usize {
-        self.items.iter().filter(|d| d.layer == layer).count()
+        self.iter_all().filter(|d| d.layer == layer).count()
     }
 
     /// 是否没有任何装饰。
     pub fn is_empty(&self) -> bool {
-        self.items.is_empty()
+        self.items.is_empty() && self.long_items.is_empty()
     }
 
     /// 是否包含任意需要参与排版的块级虚拟挂件。
@@ -286,12 +309,12 @@ impl DecorationSet {
 
     /// 按标识查找单条装饰。
     pub fn get(&self, id: DecorationId) -> Option<&Decoration> {
-        self.items.iter().find(|d| d.id == id)
+        self.iter_all().find(|d| d.id == id)
     }
 
     /// 枚举全部区间标记装饰（`DecorationKind::Mark`）及其原文范围与样式。
     pub fn marks(&self) -> impl Iterator<Item = (&ByteRange, MarkStyle)> {
-        self.items.iter().filter_map(|d| match d.kind {
+        self.iter_all().filter_map(|d| match d.kind {
             DecorationKind::Mark { style } => Some((&d.range, style)),
             _ => None,
         })
@@ -307,7 +330,7 @@ impl DecorationSet {
 
     /// 枚举指定语义层 `layer` 下的全部装饰。
     pub fn in_layer(&self, layer: DecorationLayer) -> impl Iterator<Item = &Decoration> {
-        self.items.iter().filter(move |d| d.layer == layer)
+        self.iter_all().filter(move |d| d.layer == layer)
     }
 
     /// 插入或替换同 [`DecorationId`] 的装饰。
@@ -317,21 +340,28 @@ impl DecorationSet {
             if removed.is_block_widget() {
                 self.block_widget_count = self.block_widget_count.saturating_sub(1);
             }
+        } else if let Some(pos) = self.long_items.iter().position(|d| d.id == decoration.id) {
+            self.long_items.remove(pos);
         }
         if decoration.is_block_widget() {
             self.block_widget_count += 1;
         }
-        let span = decoration
-            .range
-            .end
-            .0
-            .saturating_sub(decoration.range.start.0);
-        self.max_span = self.max_span.max(span);
-        let key = (decoration.range.start, decoration.range.end, decoration.id);
-        let idx = self
-            .items
-            .partition_point(|d| (d.range.start, d.range.end, d.id) < key);
-        self.items.insert(idx, decoration);
+        let key = decoration_sort_key(&decoration);
+        if is_long_mark(&decoration) {
+            let idx = self
+                .long_items
+                .partition_point(|d| decoration_sort_key(d) < key);
+            self.long_items.insert(idx, decoration);
+        } else {
+            let span = decoration
+                .range
+                .end
+                .0
+                .saturating_sub(decoration.range.start.0);
+            self.max_short_span = self.max_short_span.max(span);
+            let idx = self.items.partition_point(|d| decoration_sort_key(d) < key);
+            self.items.insert(idx, decoration);
+        }
     }
 
     /// 批量替换指定语义层的全部装饰。
@@ -341,17 +371,23 @@ impl DecorationSet {
         decorations: impl IntoIterator<Item = Decoration>,
     ) {
         self.items.retain(|d| d.layer != layer);
+        self.long_items.retain(|d| d.layer != layer);
         for d in decorations {
-            self.items.push(d);
+            if is_long_mark(&d) {
+                self.long_items.push(d);
+            } else {
+                self.items.push(d);
+            }
         }
         self.rebuild_index();
     }
 
     /// 按标识移除单条装饰，返回是否命中。
     pub fn remove(&mut self, id: DecorationId) -> bool {
-        let before = self.items.len();
+        let before = self.len();
         self.items.retain(|d| d.id != id);
-        if self.items.len() != before {
+        self.long_items.retain(|d| d.id != id);
+        if self.len() != before {
             self.recompute_meta();
             true
         } else {
@@ -361,9 +397,10 @@ impl DecorationSet {
 
     /// 清空指定语义层的全部装饰。
     pub fn clear_layer(&mut self, layer: DecorationLayer) {
-        let before = self.items.len();
+        let before = self.len();
         self.items.retain(|d| d.layer != layer);
-        if self.items.len() != before {
+        self.long_items.retain(|d| d.layer != layer);
+        if self.len() != before {
             self.recompute_meta();
         }
     }
@@ -371,7 +408,8 @@ impl DecorationSet {
     /// 清空全部装饰。
     pub fn clear(&mut self) {
         self.items.clear();
-        self.max_span = 0;
+        self.long_items.clear();
+        self.max_short_span = 0;
         self.block_widget_count = 0;
     }
 
@@ -380,10 +418,77 @@ impl DecorationSet {
     /// - 区间标记（`Mark`）若整个范围被删除导致坍缩为空，自动移除；
     /// - 点挂件（`InlineWidget` / `BlockWidget`）按各自的 [`Assoc`] 保持稳定锚定。
     pub fn map(&mut self, change: &ChangeMap) {
-        if self.items.is_empty() {
+        if self.is_empty() || change.is_empty() {
             return;
         }
-        self.items.retain_mut(|d| {
+        self.apply_map_step(change);
+        self.finalize_after_map();
+    }
+
+    /// 依次经过一组编辑步骤映射全部装饰。
+    pub fn map_seq(&mut self, seq: &ChangeSeq) {
+        if self.is_empty() || seq.is_empty() {
+            return;
+        }
+        for step in seq.steps() {
+            self.apply_map_step(step);
+        }
+        self.finalize_after_map();
+    }
+
+    /// 无法获取精确编辑步骤（如磁盘重载或无映射重置）时，把装饰夹紧到最新文档长度和合法字符边界；
+    /// 夹紧后为空的区间标记自动移除。
+    pub fn sanitize_for_text(&mut self, len_bytes: usize, snap: impl Fn(usize) -> usize) {
+        if self.is_empty() {
+            return;
+        }
+        let clamp = |d: &mut Decoration| -> bool {
+            if d.is_point() {
+                let at = ByteOffset(snap(d.range.start.0.min(len_bytes)).min(len_bytes));
+                d.range = at..at;
+                true
+            } else {
+                let start = snap(d.range.start.0.min(len_bytes)).min(len_bytes);
+                let end = snap(d.range.end.0.min(len_bytes)).min(len_bytes);
+                if start < end {
+                    d.range = ByteOffset(start)..ByteOffset(end);
+                    true
+                } else {
+                    false
+                }
+            }
+        };
+        self.items.retain_mut(clamp);
+        self.long_items.retain_mut(clamp);
+        self.finalize_after_map();
+    }
+
+    /// 枚举与字节区间 `query` 相交（含点挂件落入 `query.start..=query.end`）的全部装饰。
+    pub fn in_range(&self, query: ByteRange) -> impl Iterator<Item = &Decoration> {
+        let floor = ByteOffset(query.start.0.saturating_sub(self.max_short_span));
+        let start = self.items.partition_point(|d| d.range.start < floor);
+        let end = self.items.partition_point(|d| d.range.start <= query.end);
+        let long_end = self
+            .long_items
+            .partition_point(|d| d.range.start < query.end);
+        self.items[start..end]
+            .iter()
+            .chain(self.long_items[..long_end].iter())
+            .filter(move |d| {
+                if d.is_point() {
+                    query.start <= d.range.start && d.range.start <= query.end
+                } else {
+                    d.range.start < query.end && d.range.end > query.start
+                }
+            })
+    }
+
+    fn iter_all(&self) -> impl Iterator<Item = &Decoration> {
+        self.items.iter().chain(self.long_items.iter())
+    }
+
+    fn apply_map_step(&mut self, change: &ChangeMap) {
+        let remap = |d: &mut Decoration| -> bool {
             if d.is_point() {
                 let at = change.map_pos(d.range.start, d.assoc);
                 d.range = at..at;
@@ -397,39 +502,44 @@ impl DecorationSet {
                     true
                 }
             }
-        });
+        };
+        self.items.retain_mut(remap);
+        self.long_items.retain_mut(remap);
+    }
+
+    fn finalize_after_map(&mut self) {
+        // 仅在装饰跨过长短阈值时迁桶，避免常规编辑重分配。
+        if self.items.iter().any(is_long_mark) {
+            let mut idx = 0;
+            while idx < self.items.len() {
+                if is_long_mark(&self.items[idx]) {
+                    self.long_items.push(self.items.remove(idx));
+                } else {
+                    idx += 1;
+                }
+            }
+        }
+        if self.long_items.iter().any(|d| !is_long_mark(d)) {
+            let mut idx = 0;
+            while idx < self.long_items.len() {
+                if !is_long_mark(&self.long_items[idx]) {
+                    self.items.push(self.long_items.remove(idx));
+                } else {
+                    idx += 1;
+                }
+            }
+        }
         self.rebuild_index();
     }
 
-    /// 依次经过一组编辑步骤映射全部装饰。
-    pub fn map_seq(&mut self, seq: &ChangeSeq) {
-        for step in seq.steps() {
-            self.map(step);
-        }
-    }
-
-    /// 枚举与字节区间 `query` 相交（含点挂件落入 `query.start..=query.end`）的全部装饰。
-    pub fn in_range(&self, query: ByteRange) -> impl Iterator<Item = &Decoration> {
-        let floor = ByteOffset(query.start.0.saturating_sub(self.max_span));
-        let start = self.items.partition_point(|d| d.range.start < floor);
-        let end = self.items.partition_point(|d| d.range.start <= query.end);
-        self.items[start..end].iter().filter(move |d| {
-            if d.is_point() {
-                query.start <= d.range.start && d.range.start <= query.end
-            } else {
-                d.range.start < query.end && d.range.end > query.start
-            }
-        })
-    }
-
     fn rebuild_index(&mut self) {
-        self.items
-            .sort_by_key(|d| (d.range.start, d.range.end, d.id));
+        ensure_sorted(&mut self.items);
+        ensure_sorted(&mut self.long_items);
         self.recompute_meta();
     }
 
     fn recompute_meta(&mut self) {
-        self.max_span = self
+        self.max_short_span = self
             .items
             .iter()
             .map(|d| d.range.end.0.saturating_sub(d.range.start.0))
@@ -544,5 +654,130 @@ mod tests {
             vec![DecorationId(4)]
         );
         assert_eq!(set.block_widget_fingerprint(), 0);
+    }
+
+    #[test]
+    fn long_span_bucket_isolates_short_queries_and_tracks_threshold_crossings() {
+        let mut set = DecorationSet::new();
+        let bg = MarkStyle::Background(Color::hex(0xffee88));
+        let dimmed = MarkStyle::Dimmed(0.42);
+
+        // 长区间标记（2000 字节）不应拉大短装饰的检索回溯窗口。
+        set.upsert(Decoration::mark(
+            DecorationId(10),
+            DecorationLayer::Attribution,
+            ByteOffset::range(0..2000),
+            dimmed,
+        ));
+        set.upsert(Decoration::mark(
+            DecorationId(11),
+            DecorationLayer::Search,
+            ByteOffset::range(100..110),
+            bg,
+        ));
+        set.upsert(Decoration::mark(
+            DecorationId(12),
+            DecorationLayer::Search,
+            ByteOffset::range(1500..1510),
+            bg,
+        ));
+        assert!(set.max_short_span <= LONG_SPAN_THRESHOLD);
+        assert_eq!(set.len(), 3);
+        assert_eq!(set.marks().count(), 3);
+        assert_eq!(
+            set.get(DecorationId(10)).unwrap().range,
+            ByteOffset::range(0..2000)
+        );
+
+        let hit_early: Vec<_> = set
+            .in_range(ByteOffset::range(100..105))
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(hit_early, vec![DecorationId(11), DecorationId(10)]);
+
+        let hit_late: Vec<_> = set
+            .in_range(ByteOffset::range(1600..1605))
+            .map(|d| d.id)
+            .collect();
+        assert_eq!(hit_late, vec![DecorationId(10)]);
+
+        // 短标记内部插入 600 字节 -> 跨过阈值迁入长桶。
+        set.map(&ChangeMap::single(ByteOffset(105), 0, 600));
+        assert!(is_long_mark(set.get(DecorationId(11)).unwrap()));
+        assert_eq!(set.max_short_span, 10);
+
+        // 删除 600 字节 -> 缩回短桶。
+        set.map(&ChangeMap::single(ByteOffset(105), 600, 0));
+        assert!(!is_long_mark(set.get(DecorationId(11)).unwrap()));
+
+        set.clear_layer(DecorationLayer::Attribution);
+        assert_eq!(set.len(), 2);
+        assert!(set.get(DecorationId(10)).is_none());
+    }
+
+    #[test]
+    fn map_seq_preserves_marks_between_non_adjacent_edits() {
+        let mut set = DecorationSet::new();
+        set.upsert(Decoration::mark(
+            DecorationId(1),
+            DecorationLayer::Annotation,
+            ByteOffset::range(100..120),
+            MarkStyle::SolidUnderline(Color::hex(0x3366ff)),
+        ));
+        let mut seq = ChangeSeq::default();
+        seq.push(ChangeMap::single(ByteOffset(10), 2, 5));
+        seq.push(ChangeMap::single(ByteOffset(300), 4, 1));
+        set.map_seq(&seq);
+        assert_eq!(
+            set.get(DecorationId(1)).unwrap().range,
+            ByteOffset::range(103..123)
+        );
+    }
+
+    #[test]
+    fn sanitize_for_text_clamps_to_char_boundaries_and_drops_empty_marks() {
+        let text = "中文🦀";
+        let snap = |b: usize| {
+            let mut b = b.min(text.len());
+            while !text.is_char_boundary(b) {
+                b -= 1;
+            }
+            b
+        };
+        let mut set = DecorationSet::new();
+        // Mark spanning across mid-character and out-of-bounds: clamps to 3..6 ("文").
+        set.upsert(Decoration::mark(
+            DecorationId(1),
+            DecorationLayer::Annotation,
+            ByteOffset::range(4..99),
+            MarkStyle::SolidUnderline(Color::hex(0x3366ff)),
+        ));
+        // Mark entirely past end: clamped to 10..10 and dropped.
+        set.upsert(Decoration::mark(
+            DecorationId(2),
+            DecorationLayer::Annotation,
+            ByteOffset::range(50..80),
+            MarkStyle::SolidUnderline(Color::hex(0x3366ff)),
+        ));
+        // Point widget mid-emoji (byte 7 -> snaps to 6) survives cleanly.
+        set.upsert(Decoration::block_widget(
+            DecorationId(3),
+            DecorationLayer::Annotation,
+            ByteOffset(7),
+            "w1",
+            32.0,
+            true,
+        ));
+        set.sanitize_for_text(text.len(), snap);
+        assert_eq!(
+            set.get(DecorationId(1)).unwrap().range,
+            ByteOffset::range(3..text.len())
+        );
+        assert!(set.get(DecorationId(2)).is_none());
+        assert_eq!(
+            set.get(DecorationId(3)).unwrap().range,
+            ByteOffset::range(6..6)
+        );
+        assert!(set.has_block_widgets());
     }
 }

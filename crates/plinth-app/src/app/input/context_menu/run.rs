@@ -20,6 +20,16 @@ impl App {
         }
 
         match menu.target {
+            MenuTarget::AppMenu => match command {
+                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::OpenLink(_, url) => {
+                    if let Err(error) = crate::system::open_url(url) {
+                        self.flash(error.to_string());
+                    }
+                }
+                MenuCommand::ToggleFullscreen => self.toggle_fullscreen(),
+                _ => {}
+            },
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Picture(path) => {
                 if command == MenuCommand::CopyImagePixels {
@@ -93,11 +103,13 @@ impl App {
                     }
                 }
                 MenuCommand::SelectAll => self.markdown_select_all(),
-                MenuCommand::TextWidth(i) => {
-                    if let Some(&width) = plinth_config::TextWidth::ALL.get(i) {
-                        self.set_text_width(width);
+                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
+                MenuCommand::ContentWidth(Some(i)) => {
+                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
+                        self.set_markdown_content_width(Some(v));
                     }
                 }
+                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
                 MenuCommand::MarkdownLineNumbers => {
                     self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
                 }
@@ -163,9 +175,18 @@ impl App {
             }
             MenuTarget::NoteProperty(menu) => self.select_property_menu(menu, command),
             MenuTarget::TableHandle {
-                block, range, kind, ..
+                doc,
+                revision,
+                block,
+                range,
+                kind,
             } => {
-                if let MenuCommand::Table(op) = command {
+                if let MenuCommand::Table(op) = command
+                    && self
+                        .editor
+                        .active()
+                        .is_some_and(|d| d.id == doc && d.revision == revision)
+                {
                     if op == "reset-widths" {
                         self.reset_table_col_widths(block);
                     } else {
@@ -333,12 +354,27 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::MarkdownFontSize => match command {
+                MenuCommand::MarkdownFontSize(None) => self.set_markdown_font_size(None),
+                MenuCommand::MarkdownFontSize(Some(i)) => {
+                    if let Some(&v) = crate::layout::FONT_SIZE_OPTIONS.get(i) {
+                        self.set_markdown_font_size(Some(v));
+                    }
+                }
+                MenuCommand::MarkdownFontSizeCustom => {
+                    self.settings_start_editing(Setting::MarkdownFontSize);
+                }
+                _ => {}
+            },
             MenuTarget::LineHeight => match command {
                 MenuCommand::LineHeight(None) => self.set_markdown_line_height(None),
                 MenuCommand::LineHeight(Some(i)) => {
                     if let Some(&v) = crate::layout::LINE_HEIGHT_OPTIONS.get(i) {
                         self.set_markdown_line_height(Some(v));
                     }
+                }
+                MenuCommand::LineHeightCustom => {
+                    self.settings_start_editing(Setting::LineHeight);
                 }
                 _ => {}
             },
@@ -349,6 +385,9 @@ impl App {
                         self.set_markdown_letter_spacing(Some(value));
                     }
                 }
+                MenuCommand::LetterSpacingCustom => {
+                    self.settings_start_editing(Setting::LetterSpacing);
+                }
                 _ => {}
             },
             MenuTarget::ContentWidth => match command {
@@ -358,6 +397,10 @@ impl App {
                         self.set_markdown_content_width(Some(v));
                     }
                 }
+                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
+                MenuCommand::ContentWidthCustom => {
+                    self.settings_start_editing(Setting::ContentWidth);
+                }
                 _ => {}
             },
             MenuTarget::ParagraphSpacing => match command {
@@ -366,6 +409,9 @@ impl App {
                     if let Some(&v) = crate::layout::PARAGRAPH_SPACING_OPTIONS.get(i) {
                         self.set_markdown_paragraph_spacing(Some(v));
                     }
+                }
+                MenuCommand::ParagraphSpacingCustom => {
+                    self.settings_start_editing(Setting::ParagraphSpacing);
                 }
                 _ => {}
             },
@@ -479,8 +525,6 @@ impl App {
             MenuCommand::Cut => self.copy(true),
             MenuCommand::Copy => self.copy(false),
             MenuCommand::Paste => self.paste(),
-            MenuCommand::GoToDefinition => self.go_to_definition(),
-            MenuCommand::FindReferences => self.find_references(),
             MenuCommand::AddBookmark => self.set_bookmark(true),
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
@@ -721,8 +765,7 @@ impl App {
         }
     }
 
-    /// 在文件树中就地改名：那一行变成输入框，填入原来的名字，并选中扩展名之前的部分；`↩` 确认，
-    /// `Esc` 放弃。
+    /// 打开改名对话框：填入原来的名字，文件默认选中扩展名之前的部分；`↩` 确认，`Esc` 放弃。
     pub(in crate::app) fn start_rename(&mut self, path: &Path) {
         self.bars.goto_input = None;
         let Some(ws) = &mut self.editor.workspace else {
@@ -732,14 +775,28 @@ impl App {
         if ws.is_folder_row(path) {
             return;
         }
-        let Some(index) = ws.row_of(path) else {
-            return;
+        let (kind, row_index) = if let Some(index) = ws.row_of(path) {
+            let kind = ws.rows()[index].kind;
+            ws.select_segment(index, Some(path));
+            (kind, Some(index))
+        } else {
+            if !ws.folder_of(path).is_some_and(|folder| folder != path) {
+                return;
+            }
+            let Ok(meta) = plinth_backend::fs::symlink_metadata(path) else {
+                return;
+            };
+            (
+                if meta.is_dir() {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                },
+                None,
+            )
         };
-        let entry = &ws.rows()[index];
-        let name = plinth_editor::segment_name(path).into_owned();
-        let (kind, depth, expanded) = (entry.kind, entry.depth, entry.expanded);
-        ws.select_segment(index, Some(path));
 
+        let name = plinth_editor::segment_name(path).into_owned();
         let mut field = TextField::default();
         field.set_text(&name);
         let stem = match name.rfind('.') {
@@ -749,70 +806,57 @@ impl App {
         field.set_caret(0, false);
         field.set_caret(stem, true);
 
-        self.panels.name_input = Some(NameInput {
-            dir: path.parent().map(Path::to_path_buf).unwrap_or_default(),
+        if let Some(index) = row_index {
+            self.scroll_tree_to(index, false);
+        }
+        let form = crate::app::dialog::FormKind::RenameEntry {
+            path: path.to_path_buf(),
             kind,
-            index,
-            depth,
-            field,
-            error: None,
-            rename: Some((path.to_path_buf(), expanded)),
-            contents: None,
-        });
-        self.focus = Focus::Prompt;
-        self.ime.field_preedit.clear();
-        self.scroll_tree_to(index, false);
-        self.relayout();
-        self.request_redraw();
+        };
+        self.show_form_dialog(form, field, crate::layout::DialogPart::Branch);
     }
 
-    /// 提交改名 `entry`：文件树同步更新，已打开文档换成新路径（内容和修改状态不变）。
+    /// 提交改名：文件树同步更新，已打开文档换成新路径（内容和修改状态不变）。
     ///
-    /// 失败时输入行保留，并显示原因。
-    pub(in crate::app) fn submit_rename(&mut self, entry: NameInput) {
-        let Some((path, _)) = entry.rename.clone() else {
-            return;
-        };
-        let input = entry.field.text().to_owned();
+    /// 失败时对话框保持打开，并在底部显示原因。
+    pub(in crate::app) fn submit_rename(&mut self, path: &Path, input: &str) {
         // 先等待后台保存完成：保存的最后一步把临时文件改名为原路径，
         // 在此之前改名会使旧路径上重新出现该文件。
         self.wait_for_saves();
 
-        let Some(root) = self.folder_root(&path) else {
+        let Some(root) = self.folder_root(path) else {
+            self.close_form_dialog();
             return;
         };
-        let renamed = plinth_editor::rename_at(&root, &path, &input);
-        self.entry_renamed(entry, &path, renamed);
+        let renamed = plinth_editor::rename_at(&root, path, input);
+        self.entry_renamed(path, renamed);
     }
 
-    /// 改名完成：成功时更新文件树和已打开文档的路径，失败时恢复输入行并显示原因。
-    fn entry_renamed(
-        &mut self,
-        mut entry: NameInput,
-        path: &Path,
-        renamed: std::io::Result<PathBuf>,
-    ) {
+    /// 改名完成：成功时关闭对话框并更新文件树与已打开文档的路径，失败时在对话框中显示原因。
+    fn entry_renamed(&mut self, path: &Path, renamed: std::io::Result<PathBuf>) {
         match renamed {
             Ok(target) => {
+                self.close_form_dialog();
                 if target != path
                     && let Some(ws) = &mut self.editor.workspace
                 {
                     ws.relocated(path, &target);
                 }
                 self.paths_moved(path, &target);
-                self.focus = Focus::Tree;
                 if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
                     self.scroll_tree_to(index, false);
                 }
+                self.relayout();
             }
             Err(e) => {
-                entry.error = Some(e.to_string());
-                self.panels.name_input = Some(entry);
-                self.focus = Focus::Prompt;
+                if let Some(dialog) = &mut self.overlays.form_dialog {
+                    dialog.error = Some(e.to_string());
+                    dialog.focus = crate::layout::DialogPart::Branch;
+                }
+                self.focus = Focus::Dialog;
             }
         }
 
-        self.relayout();
         self.request_redraw();
     }
 

@@ -209,6 +209,9 @@ impl App {
             })) if plinth_backend::fs::is_file(path) => {
                 self.open_dropped_in_split(path, pane, edge);
                 self.note_opened_file(path);
+                if self.active_is_markdown() && self.outline_view_available() {
+                    self.open_sidebar_outline_for_markdown();
+                }
                 return;
             }
             DropZone::Open(drop) => {
@@ -227,6 +230,27 @@ impl App {
     /// 选中它。
     pub(in crate::app) fn drop_plain(&mut self, path: &Path, into: Option<PathBuf>) {
         let Some(dir) = into else {
+            let is_dir = self.is_folder(path);
+            if !is_dir {
+                let canon =
+                    plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                if self
+                    .editor
+                    .root()
+                    .is_none_or(|root| !canon.starts_with(root))
+                    && let Some(ws_root) = self.state.recorded_workspace_for(path)
+                {
+                    if let Some(key) = self.link.shared.window_with(&ws_root, self.link.key) {
+                        self.link
+                            .shared
+                            .request(crate::plinth::Request::OpenFileIn(key, path.to_path_buf()));
+                        return;
+                    }
+                    if self.writing_workspace() {
+                        self.switch_folder(&ws_root);
+                    }
+                }
+            }
             self.open_path(path);
             if self.writing_workspace() {
                 self.when_loaded(|app| {
@@ -239,7 +263,9 @@ impl App {
                 });
             }
             self.note_opened_file(path);
-            if self.editor.workspace.is_none() && self.panels.sidebar.visible {
+            if !is_dir && self.active_is_markdown() && self.outline_view_available() {
+                self.open_sidebar_outline_for_markdown();
+            } else if self.editor.workspace.is_none() && self.panels.sidebar.visible {
                 self.set_sidebar(false);
             }
             return;

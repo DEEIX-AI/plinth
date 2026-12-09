@@ -90,13 +90,16 @@ impl Marker<'_> {
 pub(super) fn parse(line: &str) -> Prefix<'_> {
     let bytes = line.as_bytes();
     let mut at = 0;
-    // 引用：每层前面最多 3 个空格，`>` 后面的一个空格算在标记里。
+    // 引用：支持普通顶层缩进与列表项内缩进（含 `\t` 与 4+ 空格）之后紧跟的 `>`，`>` 后面的一个空格算在标记里。
     loop {
-        let spaces = bytes[at..].iter().take_while(|&&b| b == b' ').count();
-        if spaces > 3 || bytes.get(at + spaces) != Some(&b'>') {
+        let ws = bytes[at..]
+            .iter()
+            .take_while(|&&b| b == b' ' || b == b'\t')
+            .count();
+        if bytes.get(at + ws) != Some(&b'>') {
             break;
         }
-        at += spaces + 1;
+        at += ws + 1;
         if matches!(bytes.get(at), Some(b' ' | b'\t')) {
             at += 1;
         }
@@ -288,18 +291,23 @@ pub fn enter<'a>(
             text: format!("{}\n{}", p.quote.trim_end(), p.quote),
         },
         Some(m) => Edit::insert(format!("\n{}{}{}", p.quote, p.indent, m.next())),
-        // 空的引用段落：退出一层引用。
+        // 空的引用段落：退出一层引用；若外层仍有列表缩进（`\t` 或 >= 4 列），保留该缩进继续同一列表项。
         None if !p.quote.is_empty() && empty => {
             let outer = outer(p.quote);
-            let inner = if outer.is_empty() {
-                String::new()
+            let text = if outer.is_empty() {
+                let lead = p.quote.find('>').map_or("", |i| &p.quote[..i]);
+                if indent_columns(lead) >= 4 {
+                    format!("{lead}\n{lead}")
+                } else {
+                    "\n".to_owned()
+                }
             } else {
-                format!("{outer} ")
+                format!("{outer}\n{outer} ")
             };
             Edit {
                 before: before.len(),
                 after: after.len(),
-                text: format!("{outer}\n{inner}"),
+                text,
             }
         }
         None if !p.quote.is_empty() => {
@@ -645,7 +653,12 @@ pub fn backspace(before: &str) -> Option<Edit> {
         None if !p.quote.is_empty() => {
             let outer = outer(p.quote);
             let text = if outer.is_empty() {
-                String::new()
+                let lead = p.quote.find('>').map_or("", |i| &p.quote[..i]);
+                if indent_columns(lead) >= 4 {
+                    lead.to_owned()
+                } else {
+                    String::new()
+                }
             } else {
                 format!("{outer} ")
             };
@@ -815,6 +828,39 @@ pub fn fence_lazy<S: AsRef<str>>(
         head: format!("\n{prefix}"),
         tail: format!("\n{prefix}{fence}"),
     })
+}
+
+/// If `line` begins with an opening backtick fence (`>= 3` backticks), return
+/// `(open_end_byte, expected_closing_fence_line)`.
+pub fn opening_backtick_fence_close(line: &str) -> Option<(usize, String)> {
+    let p = parse(line);
+    let body = p.rest.trim_start_matches(' ');
+    if p.rest.len() - body.len() > 3 {
+        return None;
+    }
+    let n = body.bytes().take_while(|&b| b == b'`').count();
+    if n < 3 {
+        return None;
+    }
+    let open_end = line.len() - body.len() + n;
+    let prefix = format!("{}{}", p.quote, list_continuation(&p));
+    Some((open_end, format!("{prefix}{}", "`".repeat(n))))
+}
+
+/// Returns the byte offset (relative to `block`) for an anchor paragraph inside an empty
+/// blockquote or an explicit empty quoted body line of a callout (e.g. `> [!NOTE]\n> `).
+pub(crate) fn empty_quote_anchor(block: &str, callout: bool) -> Option<usize> {
+    if !callout {
+        return Some(block.lines().next().unwrap_or_default().len());
+    }
+    let nl = block.find('\n')?;
+    let line2 = block[nl + 1..]
+        .split('\n')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('\r');
+    let (quote, _) = margins(line2);
+    (quote > 0 && line2[quote..].trim().is_empty()).then_some(nl + 1 + line2.len())
 }
 
 #[cfg(test)]

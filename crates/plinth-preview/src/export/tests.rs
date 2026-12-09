@@ -1,7 +1,7 @@
 use super::html::{HtmlExportOptions, HtmlTheme, render_html, write_html_export};
 use super::markdown::{MarkdownExportOptions, bundle_markdown, write_markdown_bundle};
 use super::pdf::{PdfOutlineEntry, PdfPage, write_pdf};
-use super::rich_html::{RichStyle, render_rich_html};
+use super::rich_html::{RichStyle, render_rich_html, render_rich_html_with_line_breaks};
 
 fn sample_theme<'a>() -> HtmlTheme<'a> {
     HtmlTheme {
@@ -40,6 +40,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
             title: "Fallback",
             source_dir: Some(&dir),
             inline_assets: true,
+            preserve_line_breaks: false,
             theme: sample_theme(),
         },
     );
@@ -58,6 +59,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
             title: "Fallback",
             source_dir: Some(&dir),
             inline_assets: false,
+            preserve_line_breaks: false,
             theme: sample_theme(),
         },
     )
@@ -177,4 +179,119 @@ fn pdf_writer_builds_valid_pdf_with_pages_and_outlines() {
     assert!(text.contains("/FlateDecode"));
     assert!(text.contains("xref\n"));
     assert!(text.ends_with("%%EOF\n"));
+}
+
+#[test]
+fn html_and_rich_html_respect_preserve_line_breaks() {
+    let source = "第一行说明\n第二行 ~~旧文~~\n";
+    let preserved = render_html(
+        source,
+        "out",
+        &HtmlExportOptions {
+            title: "Doc",
+            source_dir: None,
+            inline_assets: true,
+            preserve_line_breaks: true,
+            theme: sample_theme(),
+        },
+    );
+    assert!(
+        preserved.html.contains("第一行说明<br"),
+        "{}",
+        preserved.html
+    );
+
+    let folded = render_html(
+        source,
+        "out",
+        &HtmlExportOptions {
+            title: "Doc",
+            source_dir: None,
+            inline_assets: true,
+            preserve_line_breaks: false,
+            theme: sample_theme(),
+        },
+    );
+    assert!(!folded.html.contains("<br"), "{}", folded.html);
+
+    let style = RichStyle {
+        fg: "#111111",
+        muted: "#666666",
+        accent: "#0066cc",
+        code_bg: "#f5f5f5",
+        quote_bg: "#fafafa",
+        border: "#dddddd",
+        body_font: "sans-serif",
+        code_font: "monospace",
+    };
+    let (plain_keep, html_keep) = render_rich_html_with_line_breaks(source, &style, true);
+    assert!(plain_keep.contains("第一行说明\n第二行"), "{plain_keep:?}");
+    assert!(html_keep.contains("第一行说明<br/>"), "{html_keep}");
+
+    let (plain_fold, html_fold) = render_rich_html_with_line_breaks(source, &style, false);
+    assert!(plain_fold.contains("第一行说明 第二行"), "{plain_fold:?}");
+    assert!(!html_fold.contains("<br"), "{html_fold}");
+}
+
+#[test]
+fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
+    let malicious_font = "Inter\"; }</style><script>alert(1)</script><style>, sans-serif";
+    let malicious_color = "#ffffff; background: url(https://evil.example/a.png)";
+    let rendered = render_html(
+        "# Clean",
+        "out",
+        &HtmlExportOptions {
+            title: "Safe",
+            source_dir: None,
+            inline_assets: true,
+            preserve_line_breaks: false,
+            theme: HtmlTheme {
+                bg: malicious_color,
+                fg: "</style><script>alert(2)</script>",
+                muted: "red; expression(alert(3))",
+                accent: "#0969da",
+                border: "#d0d7de",
+                code_bg: "#f6f8fa",
+                quote_bg: "#f6f8fa",
+                body_font: malicious_font,
+                code_font: "Mono</style><img src=x onerror=alert(4)>",
+                base_size: f32::NAN,
+                line_height: 1.5,
+                letter_spacing: 0.0,
+                content_width: 720.0,
+                page_size_css: "A4; } </style><script>alert(5)</script>",
+            },
+        },
+    );
+    assert!(
+        !rendered.html.contains("</style><script>"),
+        "{}",
+        rendered.html
+    );
+    assert!(!rendered.html.contains("<script>"), "{}", rendered.html);
+    assert!(!rendered.html.contains("url("), "{}", rendered.html);
+    assert!(!rendered.html.contains("expression("), "{}", rendered.html);
+    assert!(rendered.html.contains("<style>"), "{}", rendered.html);
+    assert!(
+        rendered.html.contains("--bg: #ffffff;"),
+        "{}",
+        rendered.html
+    );
+
+    let (_, rich) = render_rich_html(
+        "# Clean",
+        &RichStyle {
+            fg: malicious_color,
+            muted: "#666666",
+            accent: "#0066cc",
+            code_bg: "#f5f5f5",
+            quote_bg: "#fafafa",
+            border: "#dddddd",
+            body_font: malicious_font,
+            code_font: "Mono\"; background: url(https://evil.example); \"",
+        },
+    );
+    assert!(!rich.contains("<script>"), "{rich}");
+    assert!(!rich.contains("url("), "{rich}");
+    assert!(rich.contains("color:#111111;"), "{rich}");
 }

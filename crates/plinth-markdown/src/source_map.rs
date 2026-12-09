@@ -576,8 +576,9 @@ pub(super) fn blank_rows(
         before[i] = push(rows, start, false);
     }
     let after = ranges
-        .last()
-        .filter(|_| main == ranges.len())
+        .iter()
+        .filter(|r| !r.is_empty())
+        .max_by_key(|r| r.end)
         .map_or(0, |last| {
             let tail = &source[last.start..];
             let end = end_of_content(tail);

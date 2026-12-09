@@ -5,6 +5,14 @@ use super::*;
 use crate::app::scroll::set_scroll_line;
 
 impl App {
+    /// 是否有非全屏查看器的拖动正在进行（分隔条、滚动条、文件树、标签或终端标签）。
+    pub(super) fn has_active_drag(&self) -> bool {
+        self.pointer.drag != Drag::None
+            || self.panels.tree.drag.is_some()
+            || self.tabs.drag.is_some()
+            || self.terminal.strip.dragging()
+    }
+
     /// 按下滚动条 `bar`，抓住滑块 `grab` 处开始拖；点在轨道上时滑块立即跳到鼠标处，
     /// 无需等待鼠标移动。
     pub(super) fn grab_scrollbar(&mut self, bar: Scrollbar, grab: f32) {
@@ -123,8 +131,9 @@ impl App {
             return;
         }
 
-        // 鼠标位于全屏查看的图上或正在拖动图时，被遮住的部件不响应悬停。
-        if self.diagram_view_mouse_move(x, y) {
+        // 鼠标位于全屏查看的图上或正在拖动图时，被遮住的部件不响应悬停；
+        // 正在拖动侧栏分隔条、滚动条、标签等外部部件时不截断拖动。
+        if !self.has_active_drag() && self.diagram_view_mouse_move(x, y) {
             return;
         }
 

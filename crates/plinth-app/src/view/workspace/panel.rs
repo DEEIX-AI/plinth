@@ -14,10 +14,7 @@ use crate::layout::{
     SearchButton, SidebarView, row_actions,
 };
 
-mod file_preview;
 mod overflow;
-
-pub(in crate::view) use file_preview::file_preview_tooltip;
 
 use overflow::{actions_lag, draw_text, file_text, moved_back, sync_name, text_width};
 pub(in crate::view) use overflow::{
@@ -235,7 +232,7 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 
 /// 侧栏里的输入框，见 [`field_box`]。
 fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, error: bool) {
-    field_box(app, frame, rect, app.palette.sidebar_bg, focused, error);
+    field_box(app, frame, rect, app.palette.editor_bg, focused, error);
 }
 
 /// 绘制查找、替换、包含、排除四个输入框及其旁边的按钮，返回有焦点的输入框的光标矩形。
@@ -1155,23 +1152,6 @@ fn draw_match_row(
 
 /// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
-    if let Hover::TreeRow(row) = app.pointer.hover {
-        let entry = app.editor.workspace.as_ref()?.rows().get(row)?;
-        let info = entry.metadata()?;
-        if info.is_file() {
-            return None;
-        }
-        let mut details = entry.name.clone();
-        let modified = crate::app::workspace::flat_list::format_relative_time(
-            info.modified
-                .and_then(|stamp| u64::try_from(stamp.secs).ok()),
-        );
-        if !modified.is_empty() {
-            details.push('\n');
-            details.push_str(&modified);
-        }
-        return Some((app.tree_row_geometry(row).0, details));
-    }
     use crate::app::DiffTarget;
     use crate::keymap::Action;
     use crate::layout::with_key;
@@ -1268,10 +1248,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 rect,
                 with_key(t!("terminal-hide-panel"), Some(Action::ToggleTerminalPanel)),
             ))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Stats) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, app.document_stats_summary()?))
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;

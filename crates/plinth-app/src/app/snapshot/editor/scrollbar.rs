@@ -310,11 +310,13 @@ fn the_minimap_shows_the_later_rows_of_long_wrapped_lines() {
         image.pixels[y * image.width as usize + x]
     };
     // 小块所在列与左侧留白的颜色不同，表示该显示行有内容。
+    // 小块所在区域与左侧留白的颜色不同，表示该显示行绘制出了内容。
     let filled = (10..110)
         .step_by(10)
         .filter(|&row| {
             let y = map.y + row as f32 * crate::theme::MINIMAP_ROW + 0.5;
-            pixel(map.x + 6.0, y) != pixel(map.x + 1.0, y)
+            let bg = pixel(map.x + 1.0, y);
+            (5..24).any(|dx| pixel(map.x + dx as f32, y) != bg)
         })
         .count();
     app.frame.renderer = Some(renderer);

@@ -233,6 +233,23 @@ impl WidgetSlots {
             .min_by(f32::total_cmp)
     }
 
+    /// 块级虚拟挂件总数（内部方法供局部增量刷新顺延纵坐标）。
+    pub(super) fn shift_blocks(&mut self, block_shifts: &[(usize, f32)]) {
+        for &(block, dy) in block_shifts {
+            if dy.abs() > 0.0 {
+                for widget in &mut self.items {
+                    let after = match widget.block {
+                        Some(b) => b > block || (b == block && widget.after),
+                        None => true,
+                    };
+                    if after {
+                        widget.rect.y += dy;
+                    }
+                }
+            }
+        }
+    }
+
     /// 枚举与视口裁剪区 `clip` 相交的块级挂件及其窗口坐标系矩形（$O(\log W + K)$）。
     pub(super) fn visible(
         &self,

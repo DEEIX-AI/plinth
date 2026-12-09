@@ -6,7 +6,6 @@
 
 ## 根目录与公开入口
 
-- [`../PRODUCT.md`](../PRODUCT.md) / [`../PRODUCT.zh-CN.md`](../PRODUCT.zh-CN.md) — 产品总蓝图（顶层定位与边界，常青）
 - [`../CHANGELOG.md`](../CHANGELOG.md) / [`../CHANGELOG.zh-CN.md`](../CHANGELOG.zh-CN.md) — 发行说明 / 更新日志（应用内直接打包展示）
 - [主题范例](../examples/themes/) · [主题创作 Skill](../skills/plinth-theme-author/SKILL.md)
 - [`../examples/workspace/`](../examples/workspace/) — 给新用户试用的示例 Markdown 工作区

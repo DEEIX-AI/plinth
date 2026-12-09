@@ -14,21 +14,21 @@ body:
       label: Area
       description: The part of Plinth where the problem appears.
       options:
+        - Markdown / Live preview
         - Editor
-        - Vim mode
-        - Syntax highlighting / navigation
-        - Formatting
+        - Properties / Frontmatter
+        - Tables / Math / Diagrams
+        - Workspace / Sidebar
         - Search
-        - File tree
-        - Preview
-        - Git
+        - Sync / Files
+        - Import / Export
+        - Themes / Interface
+        - Settings / Shortcuts
         - Terminal
-        - SSH remote / WSL
-        - Interface / themes
-        - Settings / shortcuts
-        - Command line
+        - CLI / Attribution
+        - Extensions
         - Performance
-        - Install / update
+        - Install / Update
         - Other
     validations:
       required: true
@@ -48,8 +48,7 @@ body:
     attributes:
       label: System version
       description: >-
-        The system version, and the desktop environment on Linux. For SSH remote or WSL problems,
-        also name the system of the remote host or the distribution.
+        The system version, and the desktop environment on Linux.
       placeholder: "macOS 15.1 / Ubuntu 24.04, GNOME on Wayland / Windows 11 23H2"
     validations:
       required: false
@@ -58,7 +57,7 @@ body:
     attributes:
       label: Version
       description: Shown in Settings → About, or by running `plinth --version`.
-      placeholder: "0.0.1"
+      placeholder: "0.0.6"
     validations:
       required: true
   - type: dropdown

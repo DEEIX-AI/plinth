@@ -19,11 +19,13 @@ use crate::mapping::LiveLeaf;
 mod convert;
 mod fenced;
 mod stage3;
+mod trigger;
 mod writing;
 use crate::mapping::{Fenced, SourceBridge, fenced_lines, leaf_at_or_before, line_end, line_text};
 pub use convert::*;
 pub use fenced::*;
 pub use stage3::*;
+pub use trigger::*;
 pub use writing::*;
 
 /// 实时编辑预览中可由内核识别的平台无关按键。
@@ -1227,20 +1229,26 @@ pub fn plan_backspace(
             SourceBridge::new(rope, md, revision, checked).prose_at(rope.char_to_byte(from))
         })?;
         if !prose && !blank(line) {
-            let last = rope.line(above).to_string();
-            let last = last.trim_end();
-            let closed = parsed.and_then(|parsed| {
+            let leaf_above = parsed.and_then(|md| {
                 let end = rope.char_to_byte(from);
-                let leaf = leaf_at_or_before(parsed, end)?;
-                if leaf.prose || leaf.table {
-                    return None;
-                }
-                fenced_lines(rope, leaf.range.clone()).filter(|f| f.closed && f.last == above)
+                leaf_at_or_before(md, end)
             });
-            let target = if let Some(fence) = closed {
+            let target = if let Some(fence) =
+                leaf_above.filter(|l| !l.prose && !l.table).and_then(|l| {
+                    fenced_lines(rope, l.range.clone()).filter(|f| f.closed && f.last == above)
+                }) {
                 line_end(rope, fence.last - 1)
-            } else if let Some(cell) = last.strip_suffix('|') {
-                from - (last.chars().count() - cell.trim_end().chars().count())
+            } else if leaf_above.is_some_and(|l| l.table) {
+                let mut target_line = above;
+                if cells::is_delimiter(&line_text(rope, target_line)) && target_line > 0 {
+                    target_line -= 1;
+                }
+                let row_text = line_text(rope, target_line);
+                if let Some(last_cell) = cells::cells(&row_text).last() {
+                    rope.byte_to_char(rope.line_to_byte(target_line) + last_cell.content.end)
+                } else {
+                    line_end(rope, target_line)
+                }
             } else {
                 from
             };
@@ -1329,17 +1337,21 @@ pub fn plan_delete(
         return (head < delete_to).then_some(DeleteAction::Delete(head..delete_to));
     }
     let below = (line + 1..rope.len_lines()).find(|&l| !blank(l))?;
-    let bridge = parsed.map(|md| SourceBridge::new(rope, md, revision, checked));
-    let hidden = bridge
-        .as_ref()
-        .map_or(0, |src| src.hidden_prefix_chars(below));
-    let to = rope.line_to_char(below) + hidden;
-    let prose = bridge?.prose_at(rope.char_to_byte(to))?;
-    Some(if prose {
-        DeleteAction::Delete(head..to)
-    } else {
-        DeleteAction::MoveCaret(to)
-    })
+    let bridge = parsed.map(|md| SourceBridge::new(rope, md, revision, checked))?;
+    let hidden = bridge.hidden_prefix_chars(below);
+    let mut to = rope.line_to_char(below) + hidden;
+    let to_byte = rope.char_to_byte(to);
+    let prose = bridge.prose_at(to_byte)?;
+    if !prose {
+        if bridge.leaf_at(to_byte).is_some_and(|l| l.table) {
+            let row_text = line_text(rope, below);
+            if let Some(first_cell) = cells::cells(&row_text).first() {
+                to = rope.byte_to_char(rope.line_to_byte(below) + first_cell.content.start);
+            }
+        }
+        return Some(DeleteAction::MoveCaret(to));
+    }
+    Some(DeleteAction::Delete(head..to))
 }
 
 /// 规划实时 Markdown 模式下的两段式全选：首次全选当前所在块（段落、表格单元格内容或

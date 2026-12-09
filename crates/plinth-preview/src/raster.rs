@@ -45,6 +45,49 @@ pub fn decode_bytes(bytes: &[u8]) -> Result<Pixels, String> {
     decode(format, bytes).map(|(pixels, _)| pixels)
 }
 
+/// 只读图片头探测逻辑尺寸（宽、高，像素），不解码像素内容。
+pub(crate) fn probe_dimensions(format: &str, bytes: &[u8]) -> Result<(u32, u32), String> {
+    match format {
+        "PNG" => probe_png(bytes),
+        "JPEG" => jpeg_size(bytes),
+        "GIF" => probe_gif(bytes),
+        "WebP" => probe_webp(bytes),
+        "BMP" => probe_bmp(bytes),
+        _ => probe_ico(bytes),
+    }
+}
+
+/// 只读 PNG 头探测尺寸并检查尺寸限制。
+fn probe_png(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let info = reader.info();
+    let (width, height) = (info.width, info.height);
+    check_size(width, height)?;
+    Ok((width, height))
+}
+
+/// 只读 GIF 头探测画布尺寸并检查尺寸限制。
+fn probe_gif(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::RGBA);
+    let decoder = options
+        .read_info(Cursor::new(bytes))
+        .map_err(|e| e.to_string())?;
+    let (width, height) = (u32::from(decoder.width()), u32::from(decoder.height()));
+    check_size(width, height)?;
+    Ok((width, height))
+}
+
+/// 只读 WebP 头探测尺寸并检查尺寸限制。
+fn probe_webp(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let (width, height) = decoder.dimensions();
+    check_size(width, height)?;
+    Ok((width, height))
+}
+
 /// 解码一张图，长边缩到不超过 [`KEEP_MAX`]；返回缩小后的图和原图的大小。
 pub(crate) fn decode(format: &str, bytes: &[u8]) -> Result<(Pixels, (u32, u32)), String> {
     decode_fitted(format, bytes, KEEP_MAX)
@@ -376,7 +419,6 @@ pub(crate) fn decode_jpeg_fitted(bytes: &[u8], edge: u32) -> Result<(Pixels, (u3
 }
 
 /// 只读 JPEG 的头，返回图片大小；大小不合要求（见 [`check_size`]）时返回原因。
-#[cfg(target_os = "macos")]
 fn jpeg_size(bytes: &[u8]) -> Result<(u32, u32), String> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
 
@@ -518,26 +560,19 @@ fn u32_at(bytes: &[u8], at: usize) -> Result<u32, String> {
     Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-fn decode_bmp(bytes: &[u8]) -> Result<Pixels, String> {
-    let offset = u32_at(bytes, 10)? as usize;
-    decode_dib(
-        bytes
-            .get(14..)
-            .ok_or(plinth_i18n::t!("preview-image-truncated"))?,
-        Some(offset.saturating_sub(14)),
-        false,
-    )
+struct DibHeader {
+    header: usize,
+    width: u32,
+    height: u32,
+    bits: u16,
+    compression: u32,
+    colors_used: usize,
+    top_down: bool,
 }
 
-/// 解码 Windows 的 DIB 位图（BMP 去掉文件头的部分，ICO 中的位图也是这种格式）：1、4、8 位为调色板，
-/// 16、24、32 位为直接颜色。
-///
-/// `pixels_at` 是像素数据相对于 `dib` 开头的偏移：BMP 在文件头中指明，ICO 中紧跟在调色板之后
-/// （传 `None`）。`icon` 为 `true` 时，信息头中的高度是实际高度的两倍，像素之后还有一张
-/// 1 位的透明遮罩。
-fn decode_dib(dib: &[u8], pixels_at: Option<usize>, icon: bool) -> Result<Pixels, String> {
+fn parse_dib_header(dib: &[u8], icon: bool) -> Result<DibHeader, String> {
     let header = u32_at(dib, 0)? as usize;
-    let (width, raw_height, bits, compression, colors_used) = if header == 12 {
+    let (raw_width, raw_height, bits, compression, colors_used) = if header == 12 {
         // OS/2 的旧版信息头（12 字节）。
         let (w, h) = (u16_at(dib, 4)?, u16_at(dib, 6)?);
         (i32::from(w), i32::from(h), u16_at(dib, 10)?, 0, 0)
@@ -558,13 +593,66 @@ fn decode_dib(dib: &[u8], pixels_at: Option<usize>, icon: bool) -> Result<Pixels
     if icon {
         height /= 2;
     }
-    let width = u32::try_from(width).map_err(|_| plinth_i18n::t!("preview-image-width-invalid"))?;
+    let width =
+        u32::try_from(raw_width).map_err(|_| plinth_i18n::t!("preview-image-width-invalid"))?;
     check_size(width, height)?;
     // 压缩方式 0 为不压缩，3（BI_BITFIELDS）和 6（BI_ALPHABITFIELDS）用掩码取颜色；1、
     // 2 的游程压缩（RLE）不支持。
     if !matches!(compression, 0 | 3 | 6) {
         return Err(plinth_i18n::t!("preview-image-bmp-compressed").to_owned());
     }
+    if !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32) {
+        return Err(plinth_i18n::t!(
+            "preview-image-bmp-depth-unsupported",
+            bits = bits
+        ));
+    }
+    Ok(DibHeader {
+        header,
+        width,
+        height,
+        bits,
+        compression,
+        colors_used,
+        top_down,
+    })
+}
+
+fn probe_bmp(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let dib = bytes
+        .get(14..)
+        .ok_or(plinth_i18n::t!("preview-image-truncated"))?;
+    let info = parse_dib_header(dib, false)?;
+    Ok((info.width, info.height))
+}
+
+fn decode_bmp(bytes: &[u8]) -> Result<Pixels, String> {
+    let offset = u32_at(bytes, 10)? as usize;
+    decode_dib(
+        bytes
+            .get(14..)
+            .ok_or(plinth_i18n::t!("preview-image-truncated"))?,
+        Some(offset.saturating_sub(14)),
+        false,
+    )
+}
+
+/// 解码 Windows 的 DIB 位图（BMP 去掉文件头的部分，ICO 中的位图也是这种格式）：1、4、8 位为调色板，
+/// 16、24、32 位为直接颜色。
+///
+/// `pixels_at` 是像素数据相对于 `dib` 开头的偏移：BMP 在文件头中指明，ICO 中紧跟在调色板之后
+/// （传 `None`）。`icon` 为 `true` 时，信息头中的高度是实际高度的两倍，像素之后还有一张
+/// 1 位的透明遮罩。
+fn decode_dib(dib: &[u8], pixels_at: Option<usize>, icon: bool) -> Result<Pixels, String> {
+    let DibHeader {
+        header,
+        width,
+        height,
+        bits,
+        compression,
+        colors_used,
+        top_down,
+    } = parse_dib_header(dib, icon)?;
 
     // 颜色掩码：位于 V4 及以上的信息头中，或紧跟在 40 字节的信息头之后。
     let masks = if compression == 3 || compression == 6 {
@@ -610,12 +698,6 @@ fn decode_dib(dib: &[u8], pixels_at: Option<usize>, icon: bool) -> Result<Pixels
                 .ok_or(plinth_i18n::t!("preview-image-palette-incomplete").to_owned())
         })
         .collect::<Result<_, _>>()?;
-    if !matches!(bits, 1 | 4 | 8 | 16 | 24 | 32) {
-        return Err(plinth_i18n::t!(
-            "preview-image-bmp-depth-unsupported",
-            bits = bits
-        ));
-    }
     let start = pixels_at.unwrap_or(palette_at + palette_entries * entry);
     let stride = (width as usize * usize::from(bits)).div_ceil(32) * 4;
     let (w, h) = (width as usize, height as usize);
@@ -719,9 +801,7 @@ fn decode_dib(dib: &[u8], pixels_at: Option<usize>, icon: bool) -> Result<Pixels
     })
 }
 
-/// 解码 ICO、CUR：文件内含多种尺寸，取面积最大的一张（面积相同时取颜色位数多的）；
-/// 每张是 PNG 或 DIB 位图。
-fn decode_ico(bytes: &[u8]) -> Result<Pixels, String> {
+fn ico_best_entry(bytes: &[u8]) -> Result<&[u8], String> {
     let count = usize::from(u16_at(bytes, 4)?);
     if count == 0 {
         return Err(plinth_i18n::t!("preview-image-icon-empty").to_owned());
@@ -741,9 +821,26 @@ fn decode_ico(bytes: &[u8]) -> Result<Pixels, String> {
         }
     }
     let (_, _, offset, size) = best.ok_or(plinth_i18n::t!("preview-image-icon-empty"))?;
-    let data = bytes
-        .get(offset..offset.saturating_add(size).min(bytes.len()))
-        .ok_or(plinth_i18n::t!("preview-image-truncated"))?;
+    let end = offset.saturating_add(size).min(bytes.len());
+    bytes
+        .get(offset..end)
+        .ok_or_else(|| plinth_i18n::t!("preview-image-truncated").to_owned())
+}
+
+fn probe_ico(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let data = ico_best_entry(bytes)?;
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        probe_png(data)
+    } else {
+        let info = parse_dib_header(data, true)?;
+        Ok((info.width, info.height))
+    }
+}
+
+/// 解码 ICO、CUR：文件内含多种尺寸，取面积最大的一张（面积相同时取颜色位数多的）；
+/// 每张是 PNG 或 DIB 位图。
+fn decode_ico(bytes: &[u8]) -> Result<Pixels, String> {
+    let data = ico_best_entry(bytes)?;
     if data.starts_with(b"\x89PNG\r\n\x1a\n") {
         decode_png(data, KEEP_MAX).map(|(pixels, _)| pixels)
     } else {

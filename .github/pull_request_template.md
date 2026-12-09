@@ -3,8 +3,10 @@
 
 ## Summary
 
-<!-- What does this change, and why? Link the issue it resolves, for example "Fixes #123":
+<!-- What does this change, and why? Link the issue it resolves, for example "Closes #123":
      a pull request without one becomes a draft. -->
+
+Closes #
 
 ## Change type
 
@@ -30,6 +32,7 @@
 
 ## Checklist
 
+- [ ] The resolved issue was created/claimed before coding and is linked above (or this is an exempt maintenance/release-prep PR).
 - [ ] The change is small, focused on a single concern, and excludes unrelated refactoring or formatting.
 - [ ] Tests cover the fixed bug or the new behavior.
 - [ ] New interface text is added in both English and Simplified Chinese.

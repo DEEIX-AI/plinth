@@ -11,7 +11,7 @@ use plinth_markdown::{Align, cells};
 use plinth_render::Rect;
 use ropey::Rope;
 
-use crate::overlay::TableControl;
+use crate::{LiveKey, overlay::TableControl};
 
 const INTERIOR_BAND: f32 = 6.0;
 const BOUNDARY_SNAP: f32 = 7.0;
@@ -120,6 +120,41 @@ impl<D: Copy + Eq> TableSelection<D> {
     }
 }
 
+/// 计算表格内 Shift+单击产生的跨单元格矩形选区（或扩展已有表格选区）。
+///
+/// 若已存在同表格的活跃选区，直接更新其焦点格；否则从当前正文光标所在单元格扩展到目标格
+/// （同一单元格时返回 `None`，交回格内文本选区处理）。
+pub fn shift_click_table_selection<D: Copy + Eq>(
+    doc: D,
+    revision: u64,
+    rope: &Rope,
+    hit: &TableHit,
+    clicked_cell: (usize, usize),
+    active: Option<&TableSelection<D>>,
+    caret_source: Option<usize>,
+) -> Option<TableSelection<D>> {
+    if let Some(sel) = active.filter(|s| s.block == hit.block) {
+        let mut next = sel.clone();
+        next.focus = clicked_cell;
+        return Some(next);
+    }
+    let caret = caret_source?;
+    if !hit.range.contains(&caret) {
+        return None;
+    }
+    let end = hit.range.end.min(rope.len_bytes());
+    let text = rope.get_byte_slice(hit.range.start..end)?.to_string();
+    let origin = cells::cell_at(&text, caret - hit.range.start)?;
+    (origin != clicked_cell).then(|| TableSelection {
+        doc,
+        revision,
+        block: hit.block,
+        range: hit.range.clone(),
+        anchor: origin,
+        focus: clicked_cell,
+    })
+}
+
 /// 可横向滚动的表格对应的底部滚动条轨道与总宽信息。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TableBar {
@@ -186,7 +221,11 @@ impl<D> TableColResize<D> {
 
 /// 拖动表格行或列手柄调整顺序时的状态。
 #[derive(Debug, Clone)]
-pub struct TableHandleDrag {
+pub struct TableHandleDrag<D> {
+    /// 所属文档标识。
+    pub doc: D,
+    /// 创建拖拽句柄时的文档版本号。
+    pub revision: u64,
     /// 表格所在顶层块序号。
     pub block: usize,
     /// 表格在原文中的 UTF-8 字节范围。
@@ -207,9 +246,19 @@ pub struct TableHandleDrag {
     pub link_index: usize,
 }
 
-impl TableHandleDrag {
+impl<D> TableHandleDrag<D> {
+    /// 判断句柄是否仍属于当前文档及版本号。
+    pub fn matches(&self, doc: D, revision: u64) -> bool
+    where
+        D: Eq,
+    {
+        self.doc == doc && self.revision == revision
+    }
+
     /// 若点中的是可拖拽的数据行手柄（`row >= 1`）或列手柄且行/列数允许重排，创建拖拽状态。
     pub fn start_for_control(
+        doc: D,
+        revision: u64,
         hit: &TableHit,
         action: TableControl,
         start: (f32, f32),
@@ -224,6 +273,8 @@ impl TableHandleDrag {
             return None;
         }
         Some(Self {
+            doc,
+            revision,
             block: hit.block,
             range: hit.range.clone(),
             is_row,
@@ -566,6 +617,112 @@ pub fn clamp_selection_to_cell(
     ))
 }
 
+pub use plinth_markdown::cells::Step as TableStep;
+
+/// 查询表格第 `(row, col)` 个单元格的建议光标相对字节偏移。
+pub fn table_cell_caret_byte(table_text: &str, row: usize, col: usize) -> Option<usize> {
+    cells::cell_caret(table_text, row, col)
+}
+
+/// 根据相对表格文本起点的字节偏移，定位所在的单元格 `(row, col)`。
+pub fn table_cell_at(table_text: &str, rel_byte: usize) -> Option<(usize, usize)> {
+    cells::cell_at(table_text, rel_byte)
+}
+
+/// 将表格第 `row` 行格式化为制表符分隔的剪贴板文本。
+pub fn copy_table_row(table_text: &str, row: usize) -> Option<String> {
+    cells::copy_row(table_text, row)
+}
+
+/// 将表格第 `col` 列格式化为按行分隔的剪贴板文本。
+pub fn copy_table_column(table_text: &str, col: usize) -> Option<String> {
+    cells::copy_column(table_text, col)
+}
+
+/// 表格矩形多单元格选区激活时对按键的语义路由结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableSelectionKeyAction {
+    /// 按 Esc 取消表格矩形选区。
+    Dismiss,
+    /// 按 Backspace / Delete 清空选区内各单元格文字。
+    ClearCells,
+    /// 退化为单格光标并跳至选区左上角（`start = true`）或焦点格。
+    MoveToCell {
+        /// 为真时跳到选区起始单元格，否则跳到焦点单元格。
+        start: bool,
+    },
+    /// 直接输入字符时先清空选中单元格再透传字符输入。
+    ClearAndPassThrough,
+}
+
+/// 将窗口按键路由为表格矩形选区操作（不涉及修改正文以外的快捷键时不接管）。
+pub fn route_table_selection_key(
+    key: Option<LiveKey>,
+    is_character: bool,
+    cmd: bool,
+    alt: bool,
+    ctrl: bool,
+) -> Option<TableSelectionKeyAction> {
+    match key {
+        Some(LiveKey::Escape) => Some(TableSelectionKeyAction::Dismiss),
+        Some(LiveKey::Backspace | LiveKey::Delete) if !cmd => {
+            Some(TableSelectionKeyAction::ClearCells)
+        }
+        Some(LiveKey::ArrowLeft | LiveKey::ArrowUp | LiveKey::Home) if !cmd => {
+            Some(TableSelectionKeyAction::MoveToCell { start: true })
+        }
+        Some(
+            LiveKey::ArrowRight | LiveKey::ArrowDown | LiveKey::Tab | LiveKey::Enter | LiveKey::End,
+        ) if !cmd => Some(TableSelectionKeyAction::MoveToCell { start: false }),
+        _ if (is_character || matches!(key, Some(LiveKey::Char(_)))) && !cmd && !alt && !ctrl => {
+            Some(TableSelectionKeyAction::ClearAndPassThrough)
+        }
+        _ => None,
+    }
+}
+
+/// 块多选状态激活时对按键的语义路由结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockSelectionKeyAction {
+    /// 按 Esc 取消块选区。
+    Dismiss,
+    /// 按 Backspace / Delete 删除选中的顶层块。
+    DeleteBlocks,
+    /// 收起块选区并将光标置于首块开头或末块末尾。
+    MoveToEdge {
+        /// 为真时移到末块末尾，否则移到首块开头。
+        end: bool,
+    },
+    /// 直接输入字符时先清除块选区再透传字符输入。
+    ClearAndPassThrough,
+}
+
+/// 将窗口按键路由为块级选区操作。
+pub fn route_block_selection_key(
+    key: Option<LiveKey>,
+    is_character: bool,
+    cmd: bool,
+    alt: bool,
+    ctrl: bool,
+) -> Option<BlockSelectionKeyAction> {
+    match key {
+        Some(LiveKey::Escape) => Some(BlockSelectionKeyAction::Dismiss),
+        Some(LiveKey::Backspace | LiveKey::Delete) if !cmd => {
+            Some(BlockSelectionKeyAction::DeleteBlocks)
+        }
+        Some(LiveKey::ArrowRight | LiveKey::ArrowDown | LiveKey::End) if !cmd => {
+            Some(BlockSelectionKeyAction::MoveToEdge { end: true })
+        }
+        Some(LiveKey::ArrowLeft | LiveKey::ArrowUp | LiveKey::Home | LiveKey::Enter) if !cmd => {
+            Some(BlockSelectionKeyAction::MoveToEdge { end: false })
+        }
+        _ if (is_character || matches!(key, Some(LiveKey::Char(_)))) && !cmd && !alt && !ctrl => {
+            Some(BlockSelectionKeyAction::ClearAndPassThrough)
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -643,9 +800,17 @@ mod tests {
         assert!(sel.matches(7, 3));
         assert!(!sel.matches(7, 4));
 
-        let mut row_drag =
-            TableHandleDrag::start_for_control(&hit, TableControl::Row(1), (100.0, 110.0), 0)
-                .unwrap();
+        let mut row_drag = TableHandleDrag::start_for_control(
+            7u64,
+            3,
+            &hit,
+            TableControl::Row(1),
+            (100.0, 110.0),
+            0,
+        )
+        .unwrap();
+        assert!(row_drag.matches(7, 3));
+        assert!(!row_drag.matches(7, 4));
         row_drag.update(Some(&hit), 100.0, 111.0);
         assert!(!row_drag.dragging);
         row_drag.update(Some(&hit), 100.0, 168.0);
@@ -671,5 +836,89 @@ mod tests {
         let selected_bytes = rope.char_to_byte(clamped.anchor)..rope.char_to_byte(clamped.head);
         assert_eq!(&md[selected_bytes], "$|x|$");
         assert_eq!(pos, clamped.anchor);
+    }
+
+    #[test]
+    fn table_cell_helpers_and_selection_key_routes_behave_accurately() {
+        let md = "| 标题 | 备注 |\n| --- | --- |\n| 一 | 二 |\n";
+        let caret = table_cell_caret_byte(md, 1, 1).unwrap();
+        assert_eq!(&md[caret..caret + "二".len()], "二");
+        assert_eq!(copy_table_row(md, 1).as_deref(), Some("一\t二"));
+        assert_eq!(copy_table_column(md, 0).as_deref(), Some("标题\n一"));
+
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Escape), false, false, false, false),
+            Some(TableSelectionKeyAction::Dismiss)
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Backspace), false, false, false, false),
+            Some(TableSelectionKeyAction::ClearCells)
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::ArrowUp), false, false, false, false),
+            Some(TableSelectionKeyAction::MoveToCell { start: true })
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Tab), false, false, false, false),
+            Some(TableSelectionKeyAction::MoveToCell { start: false })
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Char('x')), true, false, false, false),
+            Some(TableSelectionKeyAction::ClearAndPassThrough)
+        );
+        assert_eq!(
+            route_table_selection_key(Some(LiveKey::Char('c')), true, true, false, false),
+            None
+        );
+
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Escape), false, false, false, false),
+            Some(BlockSelectionKeyAction::Dismiss)
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Delete), false, false, false, false),
+            Some(BlockSelectionKeyAction::DeleteBlocks)
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::End), false, false, false, false),
+            Some(BlockSelectionKeyAction::MoveToEdge { end: true })
+        );
+        assert_eq!(
+            route_block_selection_key(Some(LiveKey::Enter), false, false, false, false),
+            Some(BlockSelectionKeyAction::MoveToEdge { end: false })
+        );
+        assert_eq!(
+            route_block_selection_key(None, true, false, false, false),
+            Some(BlockSelectionKeyAction::ClearAndPassThrough)
+        );
+    }
+
+    #[test]
+    fn shift_click_table_selection_starts_extends_and_skips_same_cell() {
+        let md = "| A | B |\n| --- | --- |\n| c1 | c2 |\n";
+        let rope = Rope::from_str(md);
+        let mut hit = sample_hit();
+        hit.range = 0..md.len();
+        let caret_in_a = md.find('A').unwrap();
+
+        // 同单元格不建矩形选区。
+        assert!(
+            shift_click_table_selection(1u64, 1, &rope, &hit, (0, 0), None, Some(caret_in_a))
+                .is_none()
+        );
+
+        // 跨单元格从 A(0,0) 扩到 c2(1,1)。
+        let created =
+            shift_click_table_selection(1u64, 1, &rope, &hit, (1, 1), None, Some(caret_in_a))
+                .expect("table selection");
+        assert_eq!(created.anchor, (0, 0));
+        assert_eq!(created.focus, (1, 1));
+
+        // 已有活跃表格选区时继续移动 focus。
+        let extended =
+            shift_click_table_selection(1u64, 1, &rope, &hit, (1, 0), Some(&created), None)
+                .expect("extended selection");
+        assert_eq!(extended.anchor, (0, 0));
+        assert_eq!(extended.focus, (1, 0));
     }
 }

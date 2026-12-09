@@ -91,6 +91,13 @@ impl App {
         };
         let range = self.markdown_operation_range()?;
         let doc = self.editor.active()?;
+        let range = if matches!(command, Command::Insert(_) | Command::Paste(_))
+            && let Some(rope) = doc.text().rope()
+        {
+            clipboard::preserve_single_line_list_prefix(rope, doc.selection, range, replace)
+        } else {
+            range
+        };
         if let Some(repair) = self.plan_markdown_selection_replace(doc, range.clone(), replace) {
             return Some(repair);
         }

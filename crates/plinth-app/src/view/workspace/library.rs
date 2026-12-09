@@ -1327,7 +1327,12 @@ fn rounded_surface(
     frame.polygon(&outline, color, clip);
 }
 
-pub(super) fn home_icon(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect) {
+pub(in crate::view) fn home_icon(
+    frame: &mut Frame<'_>,
+    (x, y): (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
     use Stroke::Line;
     frame.stroke(
         &[

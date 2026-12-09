@@ -372,6 +372,29 @@ fn wide_text_only_tables_fill_width_by_default_and_scroll_with_custom_widths() {
 }
 
 #[test]
+fn short_columns_do_not_bloat_to_force_horizontal_scroll() {
+    let markdown = "| ID | St | Tag | Description |\n|---|---|---|---|\n| 1 | OK | a | Some longer description text that wraps cleanly inside the remaining space |\n";
+    let laid = lay(markdown, 420.0);
+    let out = &laid[0].0;
+    assert!(
+        out.scrolls.is_empty(),
+        "short columns should keep natural width so long column wraps without horizontal scroll"
+    );
+    let cols = out
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Table { cols, .. } => Some(cols.clone()),
+            _ => None,
+        })
+        .expect("expected a table item");
+    assert!(
+        cols[0] < 80.0 && cols[1] < 80.0 && cols[2] < 80.0,
+        "short columns should not be inflated to 10 * font_size: {cols:?}"
+    );
+}
+
+#[test]
 fn task_list_items_have_checkboxes() {
     let laid = lay("- [x] done\n- [ ] todo\n", 600.0);
     let checks: Vec<bool> = laid[0]
@@ -1326,4 +1349,41 @@ fn intra_list_blank_lines_allocate_proportional_height_and_slots() {
     assert!(one_blank.1 > tight.1);
     assert!(three_blanks.1 > one_blank.1);
     assert!(three_blanks.0.list_blanks[0].1 > one_blank.0.list_blanks[0].1);
+}
+
+#[test]
+fn yaml_frontmatter_does_not_panic_across_font_sizes_and_widths() {
+    let markdown = concat!(
+        "---\n",
+        "title: Note\n",
+        "meta:\n",
+        "  author: Alice\n",
+        "  draft: true\n",
+        "items:\n",
+        "  - name: a\n",
+        "    count: 1\n",
+        "---\n\n",
+        "Body paragraph.\n",
+    );
+    let parsed = plinth_markdown::parse(markdown);
+    for base in [10.0_f32, 12.0, 14.0, 16.0, 24.0, 36.0] {
+        let style = plinth_theme::TypesetStyle {
+            font_size: Some(base),
+            ..Default::default()
+        };
+        for width in [260.0_f32, 640.0, 1280.0] {
+            let mut total_h = 0.0_f32;
+            draw_typeset(&(), 0.0, &style, |cx, env| {
+                for block in &parsed.blocks {
+                    let mut out = Out::default();
+                    let flow = cx.block(block, 0.0, total_h, width, env, &mut out);
+                    total_h += flow.height;
+                }
+            });
+            assert!(
+                total_h > 0.0,
+                "expected positive height for base={base}, width={width}"
+            );
+        }
+    }
 }

@@ -504,3 +504,138 @@ fn retina_screenshots_count_two_pixels_per_point() {
     assert_eq!(density(None, &png(5669, 0)), 1);
     assert_eq!(density(Some(Path::new("icon@3x.png")), b""), 3);
 }
+
+#[test]
+fn probe_matches_decoded_dimensions_and_falls_back_past_probe_head() {
+    let probe_file = |name: &str, bytes: &[u8]| -> Result<Dimensions, String> {
+        let dir = std::env::temp_dir().join(format!(
+            "plinth-preview-probe-{}-{name}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        let result = probe(&path);
+        let _ = fs::remove_dir_all(&dir);
+        result
+    };
+
+    // PNG（含 @2x 密度）。
+    let png_bytes = png(3, 2, png::ColorType::Rgb, &[1; 18]);
+    let dims = probe_file("shot@2x.png", &png_bytes).unwrap();
+    assert_eq!(
+        dims,
+        Dimensions {
+            width: 3,
+            height: 2,
+            density: 2,
+        }
+    );
+    assert_eq!(
+        probe_bytes(&png_bytes).unwrap(),
+        Dimensions {
+            width: 3,
+            height: 2,
+            density: 1,
+        }
+    );
+
+    // JPEG（含超过 PROBE_HEAD 64 KiB 的 APP1 元数据块，触发整文件回退探测）。
+    let jpeg = include_bytes!("../../testdata/red-8x8.jpg");
+    assert_eq!(
+        probe_file("a.jpg", jpeg).unwrap(),
+        Dimensions {
+            width: 8,
+            height: 8,
+            density: 1,
+        }
+    );
+    let mut padded_jpeg = jpeg[..2].to_vec();
+    for _ in 0..2 {
+        // APP1 (FF E1), 长度 40002 (2 + 40000 字节负载)
+        padded_jpeg.extend_from_slice(&[0xFF, 0xE1]);
+        padded_jpeg.extend_from_slice(&(40_002u16).to_be_bytes());
+        padded_jpeg.extend(std::iter::repeat_n(0u8, 40_000));
+    }
+    padded_jpeg.extend_from_slice(&jpeg[2..]);
+    assert_eq!(
+        probe_file("long-exif.jpg", &padded_jpeg).unwrap(),
+        Dimensions {
+            width: 8,
+            height: 8,
+            density: 1,
+        }
+    );
+
+    // GIF、WebP、BMP、ICO。
+    let mut gif_bytes = Vec::new();
+    {
+        let mut encoder =
+            gif::Encoder::new(&mut gif_bytes, 4, 5, &[0, 0, 0, 255, 255, 255]).unwrap();
+        let mut frame = gif::Frame::default();
+        (frame.width, frame.height) = (1, 1);
+        frame.buffer = std::borrow::Cow::Owned(vec![0]);
+        encoder.write_frame(&frame).unwrap();
+    }
+    assert_eq!(
+        probe_bytes(&gif_bytes).unwrap(),
+        Dimensions {
+            width: 4,
+            height: 5,
+            density: 1,
+        }
+    );
+
+    let webp = include_bytes!("../../testdata/icon-16.webp");
+    assert_eq!(
+        probe_bytes(webp).unwrap(),
+        Dimensions {
+            width: 16,
+            height: 16,
+            density: 1,
+        }
+    );
+
+    let bmp_bytes = bmp(2, -3, 24, &[], &[0; 24]);
+    assert_eq!(
+        probe_bytes(&bmp_bytes).unwrap(),
+        Dimensions {
+            width: 2,
+            height: 3,
+            density: 1,
+        }
+    );
+
+    let small_dib = {
+        let mut d = dib_header(1, 2, 32, 0);
+        d.extend_from_slice(&[10, 20, 30, 128, 0, 0, 0, 0]);
+        d
+    };
+    let large_png = png(4, 4, png::ColorType::Rgb, &[9; 48]);
+    let mut ico = vec![0, 0, 1, 0, 2, 0];
+    let first = 6 + 32;
+    for (side, data, at) in [
+        (1u8, &small_dib, first),
+        (4, &large_png, first + small_dib.len()),
+    ] {
+        ico.extend_from_slice(&[side, side, 0, 0, 1, 0, 32, 0]);
+        ico.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        ico.extend_from_slice(&(at as u32).to_le_bytes());
+    }
+    ico.extend_from_slice(&small_dib);
+    ico.extend_from_slice(&large_png);
+    assert_eq!(
+        probe_bytes(&ico).unwrap(),
+        Dimensions {
+            width: 4,
+            height: 4,
+            density: 1,
+        }
+    );
+
+    // 异常输入：损坏头、未知格式、0 尺寸均返回错误。
+    assert!(probe_file("bad.png", b"\x89PNG\r\n\x1a\nbad").is_err());
+    assert!(probe_file("bad.svg", b"<svg/>").is_err());
+    assert!(probe_bytes(b"unknown").is_err());
+    assert!(probe_bytes(&bmp(0, 1, 24, &[], &[])).is_err());
+}

@@ -1,0 +1,205 @@
+name: Release · Sync website
+
+# Synchronize plinth-site (public/wasm and fallback release metadata) after a stable GitHub Release
+# is published, without affecting PR or main/dev CI runs.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Stable release tag to sync (for example v0.0.6)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sync-website-${{ inputs.release_tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Build WASM and sync website
+    if: >-
+      github.repository == 'DEEIX-AI/plinth' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (!github.event.release.draft &&
+         !github.event.release.prerelease &&
+         !contains(github.event.release.tag_name, '+') &&
+         !contains(github.event.release.tag_name, '-')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Guard tag and token
+        id: guard
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+          SYNC_TOKEN: ${{ secrets.PLINTH_SITE_SYNC_TOKEN }}
+          SITE_REPO: ${{ vars.PLINTH_SITE_REPO }}
+          SITE_BRANCH: ${{ vars.PLINTH_SITE_BRANCH }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable vX.Y.Z release tag, got '$RELEASE_TAG'."
+            exit 1
+          fi
+          repo="${SITE_REPO:-Loosand/plinth-site}"
+          branch="${SITE_BRANCH:-main}"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "site_repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "site_branch=$branch" >> "$GITHUB_OUTPUT"
+          if [ -z "$SYNC_TOKEN" ]; then
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              echo "::error::Configure the PLINTH_SITE_SYNC_TOKEN secret to sync $repo."
+              exit 1
+            fi
+            {
+              echo "Skipped website sync for \`$RELEASE_TAG\`: repository secret \`PLINTH_SITE_SYNC_TOKEN\` is not configured."
+              echo "Configure a fine-grained token with \`Contents: Read and write\` on \`$repo\` to enable automatic sync."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          ref: ${{ github.sha }}
+          path: .sync-helper
+          sparse-checkout: release/common/sync-website.mjs
+          persist-credentials: false
+
+      - name: Stage sync helper
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          cp .sync-helper/release/common/sync-website.mjs "$RUNNER_TEMP/sync-website.mjs"
+          rm -rf .sync-helper
+
+      - uses: actions/checkout@v7
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          ref: refs/tags/${{ steps.guard.outputs.tag }}
+          persist-credentials: false
+
+      - name: Resolve tagged commit
+        if: steps.guard.outputs.ready == 'true'
+        id: source
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$(git rev-parse --short=8 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v7
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+
+      - name: Install Rust
+        if: steps.guard.outputs.ready == 'true'
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+
+      # Never write caches from release-tag jobs into branch scopes.
+      - uses: Swatinem/rust-cache@v2
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          key: release-web-wasm
+          save-if: false
+
+      - name: Resolve wasm-bindgen version
+        if: steps.guard.outputs.ready == 'true'
+        id: wasm-tools
+        run: |
+          version=$(node "$RUNNER_TEMP/sync-website.mjs" --wasm-bindgen-version --lockfile "$GITHUB_WORKSPACE/Cargo.lock")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Restore web build tools cache
+        if: steps.guard.outputs.ready == 'true'
+        id: wasm-bindgen-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/wasm-tools
+          key: web-wasm-tools-linux-${{ steps.wasm-tools.outputs.version }}-binaryen-133
+
+      - name: Install web build tools
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          WASM_BINDGEN_VERSION: ${{ steps.wasm-tools.outputs.version }}
+          WASM_BINDGEN_CACHE_HIT: ${{ steps.wasm-bindgen-cache.outputs.cache-hit }}
+          BINARYEN_VERSION: version_133
+          BINARYEN_SHA256: 2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489
+        run: |
+          if [ "$WASM_BINDGEN_CACHE_HIT" != "true" ]; then
+            archive="$RUNNER_TEMP/binaryen.tar.gz"
+            curl -fsSL "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz" -o "$archive"
+            printf '%s  %s\n' "$BINARYEN_SHA256" "$archive" | sha256sum -c -
+            mkdir -p "$RUNNER_TEMP/wasm-tools/binaryen"
+            tar -xzf "$archive" -C "$RUNNER_TEMP/wasm-tools/binaryen" --strip-components=1
+            rm -f "$archive"
+            cargo install --locked wasm-bindgen-cli --version "$WASM_BINDGEN_VERSION" --root "$RUNNER_TEMP/wasm-tools"
+          fi
+          echo "$RUNNER_TEMP/wasm-tools/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/wasm-tools/binaryen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/wasm-tools/bin/wasm-bindgen" --version
+          "$RUNNER_TEMP/wasm-tools/binaryen/bin/wasm-opt" --version
+
+      - uses: actions/checkout@v7
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          repository: ${{ steps.guard.outputs.site_repo }}
+          ref: ${{ steps.guard.outputs.site_branch }}
+          path: .website-sync
+          token: ${{ secrets.PLINTH_SITE_SYNC_TOKEN }}
+          persist-credentials: true
+
+      - name: Build plinth-web WASM bundle
+        if: steps.guard.outputs.ready == 'true'
+        run: bash scripts/build-web.sh "$GITHUB_WORKSPACE/.website-sync/public/wasm"
+
+      - name: Update website fallback release metadata
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.guard.outputs.tag }}
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json publishedAt,assets > "$RUNNER_TEMP/release.json"
+          node "$RUNNER_TEMP/sync-website.mjs" \
+            --update-releases-ts "$GITHUB_WORKSPACE/.website-sync/src/lib/releases.ts" \
+            --tag "$RELEASE_TAG" \
+            --release-json "$RUNNER_TEMP/release.json"
+
+      - name: Commit and push website sync
+        if: steps.guard.outputs.ready == 'true'
+        env:
+          RELEASE_TAG: ${{ steps.guard.outputs.tag }}
+          SOURCE_SHORT_SHA: ${{ steps.source.outputs.short_sha }}
+          SITE_REPO: ${{ steps.guard.outputs.site_repo }}
+          SITE_BRANCH: ${{ steps.guard.outputs.site_branch }}
+        run: |
+          cd .website-sync
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add \
+            public/wasm/plinth_web.js \
+            public/wasm/plinth_web.d.ts \
+            public/wasm/plinth_web_bg.wasm \
+            public/wasm/plinth_web_bg.wasm.d.ts \
+            src/lib/releases.ts
+          if git diff --cached --quiet; then
+            echo "Website already up to date for \`$RELEASE_TAG\` (\`$SITE_REPO@$SITE_BRANCH\`)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git commit -m "chore: sync website for ${RELEASE_TAG}" -m "Built from ${GITHUB_REPOSITORY}@${SOURCE_SHORT_SHA}."
+          git push origin "HEAD:${SITE_BRANCH}"
+          pushed_sha=$(git rev-parse --short=8 HEAD)
+          echo "Synced \`$SITE_REPO@$SITE_BRANCH\` to \`$pushed_sha\` for \`$RELEASE_TAG\`." >> "$GITHUB_STEP_SUMMARY"

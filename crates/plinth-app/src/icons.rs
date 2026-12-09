@@ -523,13 +523,33 @@ pub fn list_view(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip
     frame.stroke(&lines, RING_STROKE, color, clip);
 }
 
-/// 绘制「大纲视图」图标，约 10×8：左侧三点对齐，右侧三道等长水平线，与搜索/筛选图标视觉重量一致。
+/// 绘制「大纲视图」图标，约 11×9（含描边约 12×10）：树形层级目录（ListTree）——左侧竖干线
+/// 带出两条圆角分支，右侧顶部为主标题长横线、下方为两条明显向右缩进的子标题短横线，
+/// 与左上角主菜单 `☰` 清晰区分，并与相邻放大镜、筛选图标尺寸均衡。
 pub fn outline_view(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let ys = [cy - 3.75, cy, cy + 3.75];
-    let dots = ys.map(|y| Stroke::Line(cx - 4.75, y, cx - 4.75, y));
-    let lines = ys.map(|y| Stroke::Line(cx - 1.75, y, cx + 5.25, y));
-    frame.stroke(&dots, 1.8, color, clip);
-    frame.stroke(&lines, RING_STROKE, color, clip);
+    let left = cx - 5.25;
+    let right = cx + 5.75;
+    let top = cy - 4.5;
+    let mid = cy;
+    let bot = cy + 4.5;
+    let r = 1.75;
+    let branch_end = cx - 2.25;
+    let child_start = cx + 0.25;
+    let shapes = [
+        // 左侧竖向干线（从顶部延伸至底行圆角起点）。
+        Stroke::Line(left, top, left, bot - r),
+        // 中行圆角分支。
+        Stroke::Arc(left + r, mid - r, r, FRAC_PI_2, PI),
+        Stroke::Line(left + r, mid, branch_end, mid),
+        // 底行圆角分支。
+        Stroke::Arc(left + r, bot - r, r, FRAC_PI_2, PI),
+        Stroke::Line(left + r, bot, branch_end, bot),
+        // 顶部主标题长横线，以及下方两条显著缩进的子标题短横线。
+        Stroke::Line(branch_end, top, right, top),
+        Stroke::Line(child_start, mid, right, mid),
+        Stroke::Line(child_start, bot, right, bot),
+    ];
+    frame.stroke(&shapes, RING_STROKE, color, clip);
 }
 
 /// 绘制「平铺列表视图」图标，约 10.5×12：三层百叶窗分隔框，对应连续平铺卡片。
@@ -859,6 +879,17 @@ pub fn trash(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Re
         // 桶内两道竖线。
         Stroke::Line(cx - 1.25, cy - 0.5, cx - 1.0, cy + 2.75),
         Stroke::Line(cx + 1.25, cy - 0.5, cx + 1.0, cy + 2.75),
+    ];
+    frame.stroke(&strokes, STROKE, color, clip);
+}
+
+/// 绘制「主菜单」图标（三条水平横线 `☰`，约 13×8）。
+pub fn menu(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let half = 6.5;
+    let strokes = [
+        Stroke::Line(cx - half, cy - 4.0, cx + half, cy - 4.0),
+        Stroke::Line(cx - half, cy, cx + half, cy),
+        Stroke::Line(cx - half, cy + 4.0, cx + half, cy + 4.0),
     ];
     frame.stroke(&strokes, STROKE, color, clip);
 }

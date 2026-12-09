@@ -337,7 +337,7 @@ fn notebook_main_area_browses_all_visible_files_and_follows_the_sidebar() {
     press(&mut app, config_card);
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&config));
-    app.run(Command::Insert("saved when browsing\n".into()));
+    app.run(Command::Insert("kept dirty when browsing\n".into()));
 
     let row = app
         .editor
@@ -349,20 +349,17 @@ fn notebook_main_area_browses_all_visible_files_and_follows_the_sidebar() {
     let at = tree_row_center(&app, row);
     click(&mut app, at);
     paint(&mut app);
-    assert!(app.closing.prompt.is_some());
-    assert!(!app.library_shown());
-    app.answer_save_prompt(SaveChoice::Save);
-    app.wait_for_saves();
-    paint(&mut app);
     assert_eq!(app.focus, Focus::Tree);
     assert!(app.library_shown());
     assert_eq!(app.library.folder.as_ref(), Some(&recipes));
-    assert_eq!(paths(&app), [drafts.clone(), asset, tea]);
+    assert_eq!(app.editor.documents.len(), 2);
     assert!(
-        std::fs::read_to_string(&config)
-            .unwrap()
-            .contains("saved when browsing")
+        app.editor
+            .documents
+            .iter()
+            .any(|d| d.path.as_ref() == Some(&config) && d.is_dirty())
     );
+    assert_eq!(paths(&app), [drafts.clone(), asset, tea]);
 
     let subfolder = hit(&app, LibraryTarget::Card(0));
     press(&mut app, subfolder);

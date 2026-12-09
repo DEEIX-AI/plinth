@@ -1,19 +1,17 @@
 //! 顶栏绘制：标签栏和新建标签按钮，由应用绘制标题栏时右端还有窗口按钮。
 
-use std::path::Path;
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use plinth_render::Stroke;
 
 use super::*;
 use crate::app::TabHit;
 
-/// Use path history in writing windows and tabs in multi-document windows.
+/// 顶栏绘制：每个窗格自己的标签栏、新建标签按钮及工具按钮，窗口最右端还有窗口按钮。
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
-        if app.writing_workspace() && !app.persistent_tabs() && app.editor.documents.len() <= 1 {
-            app.tabs = Default::default();
-            draw_workspace_history(app, frame);
-        } else {
-            draw_tabs(app, frame);
-        }
+        draw_tabs(app, frame);
+        draw_focus_mode_button(app, frame);
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
     };
@@ -22,195 +20,6 @@ pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         draw(app, frame);
     }
-}
-
-fn draw_workspace_history(app: &mut App, frame: &mut Frame<'_>) {
-    let bar = app.layout.tabs;
-    let p = &app.palette;
-    let button_y = bar.y + (bar.h - BUTTON) / 2.0;
-
-    // 单文档 / 主页模式下在顶栏右侧提供「+」新建标签页图标按钮；点击后立即切换到多标签栏。
-    let new_tab = if bar.w >= BUTTON + 8.0 {
-        let rect = Rect::new(bar.right() - BUTTON, button_y, BUTTON, BUTTON);
-        let hovered = app.pointer.hover == Hover::NewTab;
-        draw_button(frame, p, rect, bar, hovered, false);
-        let color = if hovered { p.text } else { p.text_muted };
-        icons::plus(frame, center(rect), 9.0, color, bar);
-        app.tabs.new_tab = rect.intersect(bar);
-        rect
-    } else {
-        Rect::default()
-    };
-
-    if app.editor.active().is_none() && !app.library_shown() {
-        return;
-    }
-    let mut x = bar.x + 4.0;
-    for (forward, direction) in [
-        (false, icons::Direction::Left),
-        (true, icons::Direction::Right),
-    ] {
-        let button = Rect::new(x, button_y, BUTTON, BUTTON);
-        let enabled = app.can_step_workspace_path(forward);
-        let hovered = enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
-        draw_button(frame, p, button, bar, hovered, false);
-        icons::chevron(
-            frame,
-            center(button),
-            8.0,
-            direction,
-            if enabled {
-                p.text_muted
-            } else {
-                p.text_dim.alpha(0.5)
-            },
-            bar,
-        );
-        app.hits.workspace_history[usize::from(forward)] = button.intersect(bar);
-        x = button.right() + BUTTON_GAP;
-    }
-
-    let Some(doc) = app.editor.active().filter(|_| !app.library_shown()) else {
-        return;
-    };
-    let terminal_left = (app.layout.terminal_button.w > 0.0
-        && app.layout.terminal_button.right() <= new_tab.x)
-        .then_some(app.layout.terminal_button.x);
-    let right_anchor = terminal_left.unwrap_or(new_tab.x);
-    let focus_x = right_anchor - BUTTON_GAP - BUTTON;
-    let focus_button = if app.markdown_writing() && new_tab.w > 0.0 && focus_x >= bar.x + 12.0 {
-        let rect = Rect::new(focus_x, button_y, BUTTON, BUTTON);
-        let hovered = app.pointer.hover == Hover::FocusMode;
-        let active = app.markdown_focus();
-        draw_button(frame, p, rect, bar, hovered, active);
-        let color = if active {
-            p.accent
-        } else if hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        icons::focus_mode(frame, center(rect), color, bar);
-        app.hits.focus_mode = rect.intersect(bar);
-        rect
-    } else {
-        Rect::default()
-    };
-    let raw_name = doc
-        .path
-        .as_deref()
-        .map_or_else(|| doc.name(), plinth_editor::display_name);
-    let is_md = plinth_preview::markdown::is_markdown(Path::new(raw_name.as_ref()));
-
-    // 在导航按钮与文件名胶囊之间放一条细腻的竖线，区分导航与当前文档身份。
-    let div_x = x + 3.0;
-    frame.rect_clipped(
-        Rect::new(div_x, bar.y + (bar.h - 12.0) / 2.0, 1.0, 12.0),
-        p.separator,
-        0.0,
-        bar,
-    );
-
-    let pill_x = div_x + 9.0;
-    let pill_h = 24.0;
-    let pill_y = (bar.y + (bar.h - pill_h) / 2.0).round();
-    let pad_left = if is_md { 9.0 } else { 8.0 };
-    let leading_w = if is_md {
-        pad_left
-    } else {
-        pad_left + icons::FILE_WIDTH + 6.0
-    };
-    let dirty = doc.is_dirty();
-    let dirty_space = if dirty { 10.0 } else { 0.0 };
-    let pad_right = 9.0;
-    let right_limit = if focus_button.w > 0.0 {
-        focus_button.x - 10.0
-    } else if let Some(tx) = terminal_left {
-        tx - 10.0
-    } else if new_tab.w > 0.0 {
-        new_tab.x - 10.0
-    } else {
-        bar.right() - 8.0
-    };
-    let text_x = pill_x + leading_w;
-    let room = right_limit - text_x - dirty_space - pad_right;
-    if room <= 0.0 {
-        return;
-    }
-
-    let folder_prefix = doc
-        .path
-        .as_deref()
-        .and_then(|path| path.parent())
-        .filter(|parent| app.library_root().is_some_and(|root| *parent != root))
-        .map(plinth_editor::display_name)
-        .filter(|folder| !folder.is_empty())
-        .and_then(|folder| {
-            let prefix = format!("{folder} / ");
-            let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &prefix);
-            (room - w >= 90.0).then_some((prefix, w))
-        });
-    let prefix_w = folder_prefix.as_ref().map_or(0.0, |(_, w)| *w);
-    let name_room = (room - prefix_w).max(0.0);
-
-    let (stem, ext) = if is_md
-        && let Some(dot) = raw_name.rfind('.')
-        && dot > 0
-    {
-        let (s, e) = raw_name.split_at(dot);
-        let ext_w = frame.measure(FontKind::Ui, app.fonts.ui, e);
-        if name_room > ext_w + 24.0 {
-            let stem = truncate_end(frame, s, app.fonts.ui, name_room - ext_w).into_owned();
-            (stem, Some(e))
-        } else {
-            (
-                truncate_end(frame, &raw_name, app.fonts.ui, name_room).into_owned(),
-                None,
-            )
-        }
-    } else {
-        (
-            truncate_end(frame, &raw_name, app.fonts.ui, name_room).into_owned(),
-            None,
-        )
-    };
-    let name_w = frame.measure(FontKind::Ui, app.fonts.ui, &stem)
-        + ext.map_or(0.0, |e| frame.measure(FontKind::Ui, app.fonts.ui, e));
-    let pill_w = (leading_w + prefix_w + name_w + dirty_space + pad_right)
-        .min((right_limit - pill_x).max(0.0));
-    let pill = Rect::new(pill_x, pill_y, pill_w, pill_h);
-
-    frame.rect_clipped(pill, p.group_bg, 6.0, bar);
-    let outline = icons::rounded_outline(pill.x, pill.y, pill.w, pill.h, 6.0);
-    frame.stroke(&outline, 1.0, p.border.alpha(0.75), bar);
-
-    let cy = pill.y + pill.h / 2.0;
-    if !is_md {
-        draw_file_icon(frame, p, (pill.x + pad_left, cy), &raw_name, bar);
-    }
-
-    let mut cursor_x = text_x;
-    if let Some((prefix, _)) = &folder_prefix {
-        cursor_x = ui_text_small(frame, app, cursor_x, pill, prefix, p.text_dim, bar);
-    }
-    let mut end = ui_text(frame, app, cursor_x, pill, &stem, p.text, bar);
-    if let Some(ext) = ext {
-        end = ui_text(frame, app, end, pill, ext, p.text_dim, bar);
-    }
-    if dirty {
-        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-            if p.dark {
-                Color::hex(0x60A5FA)
-            } else {
-                Color::hex(0x3B82F6)
-            }
-        } else {
-            p.text_dim.alpha(0.55)
-        };
-        let dot = Rect::new(end + 5.0, cy - 2.75, 5.5, 5.5);
-        frame.rect_clipped(dot, dot_color, 2.75, bar);
-    }
-    app.hits.document_title = pill.intersect(bar);
 }
 
 /// 绘制顶栏右端的窗口按钮（最小化、最大化或还原、关闭），由应用绘制标题栏时才有。
@@ -282,8 +91,17 @@ const TAB_FOLDER_MIN: f32 = 24.0;
 
 pub(in crate::view) use crate::view::controls::list::TAB_FADE;
 
-/// 相邻标签之间竖线的高度（逻辑像素），为标签高度的一半，在标签内垂直居中。
-const TAB_DIVIDER: f32 = 14.0;
+/// 相邻标签之间竖线的高度（逻辑像素），在标签内垂直居中。
+const TAB_DIVIDER: f32 = 15.0;
+
+/// 标签顶边在顶栏内的下沉留白（逻辑像素）；当前标签底边贴齐顶栏下沿以接入编辑区。
+const TAB_TOP_INSET: f32 = 4.0;
+
+/// 连通型标签顶部的圆角半径（逻辑像素）。
+const TAB_TOP_RADIUS: f32 = 9.0;
+
+/// 连通型当前标签底部外翻反圆角半径（逻辑像素），与 `TAB_INSET` 对齐以避免首标签左侧溢出。
+const TAB_FLARE_RADIUS: f32 = 7.0;
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///
@@ -353,18 +171,28 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
 /// 标签放不下时，新建按钮和最右端「⌄」之间的间距（逻辑像素）。
 const TAB_LIST_GAP: f32 = 2.0;
 
-/// 绘制标签栏：当前标签是实心胶囊，相邻两个未选中标签之间绘制一条竖线；有未保存修改的标签
-/// 显示圆点，悬停时变成关闭按钮。
+/// 绘制标签栏：当前标签与下方编辑区无缝连通，底部带柔和外翻反圆角；相邻未选中标签之间
+/// 绘制一条竖线；有未保存修改的标签显示圆点，悬停时变成关闭按钮。
 ///
 /// 放不下时可以横向滚动，被裁掉的一端渐隐，新建按钮和列出全部标签的「⌄」固定在右端。
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
     let area = app.layout.tabs;
-    let top = area.y + (area.h - TAB_HEIGHT) / 2.0;
-    let button_y = area.y + (area.h - BUTTON) / 2.0;
+    let top = area.y + TAB_TOP_INSET;
+    let tab_h = (area.h - TAB_TOP_INSET).max(0.0);
+    let button_y = top + (tab_h - BUTTON) / 2.0;
 
     app.note_opened_tabs();
+    let has_tabs = !app.editor.tabs().is_empty();
+    let strip_bg = if has_tabs {
+        let bg = p.tab_strip_bg();
+        frame.rect(app.layout.top_bar, bg);
+        bg
+    } else {
+        p.editor_bg
+    };
+
     let mut labels = tab_labels(app, frame);
     // 刚打开的标签按长出来的程度算宽度：右边的标签、新建按钮跟着逐步让开
     // （`App::note_opened_tabs`）。
@@ -454,12 +282,27 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     // 绘制时滚动位置取整到物理像素：触控板滚动产生小数位移，文字按不同的亚像素位置光栅化时
     // 会逐帧变化，表现为闪烁和模糊。
     let scroll = (tabs.scroll * frame.scale()).round() / frame.scale();
+    let max_scroll = app.tabs.max_scroll();
     let dragged = app.dragged_tab();
     // 每帧重新生成命中区域，并复用上一帧的 `hits` 内存。
     let mut hits = std::mem::take(&mut app.hits.tabs);
     hits.clear();
     let mut x = view.x - scroll;
     let mut lifted = None;
+    let mut active_draw = None;
+    let left_pad = if scroll > 0.0 { 0.0 } else { TAB_FLARE_RADIUS };
+    let right_pad = if max_scroll - scroll > 0.0 {
+        0.0
+    } else {
+        TAB_FLARE_RADIUS
+    };
+    let flare_clip = Rect::new(
+        view.x - left_pad,
+        view.y,
+        view.w + left_pad + right_pad,
+        view.h,
+    )
+    .intersect(app.layout.top_bar);
     // 当前、悬停和拖动中的标签有自己的底色，两侧不绘制竖线；拖动中的标签离开了原位，原位两侧的
     // 竖线也不绘制。
     let hovered = match app.pointer.hover {
@@ -478,12 +321,19 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         if opacity <= 0.0 {
             continue;
         }
-        let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, TAB_HEIGHT);
+        let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, tab_h);
         let clip = tab.intersect(view);
         frame.with_opacity(opacity, |frame| {
             if ghost.active {
                 let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
-                draw_tab_fill(frame, p, full, true, false, clip);
+                draw_connected_tab_fill(
+                    frame,
+                    full,
+                    p.editor_bg,
+                    p.chrome_border(),
+                    clip,
+                    flare_clip,
+                );
             }
             let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
             let text_x = draw_file_icon(frame, p, icon, &ghost.icon, clip) + 7.0;
@@ -504,7 +354,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             }
             _ => slot + app.tab_slide(doc.id),
         };
-        let tab = Rect::new(left, top, label.width, TAB_HEIGHT);
+        let tab = Rect::new(left, top, label.width, tab_h);
         if tab.right() < view.x || tab.x > view.right() {
             continue;
         }
@@ -513,46 +363,89 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         if index > 0 && plain(index) && plain(index - 1) {
             let line = Rect::new(
                 left - TAB_GAP / 2.0 - 0.5,
-                top + (TAB_HEIGHT - TAB_DIVIDER) / 2.0,
+                top + (tab_h - TAB_DIVIDER) / 2.0,
                 1.0,
                 TAB_DIVIDER,
             );
-            frame.rect_clipped(line, p.tab_divider, 0.0, view);
+            frame.rect_clipped(line, p.tab_strip_divider(), 0.0, view);
         }
 
-        // 展开途中按最终宽度排列图标、名字和关闭按钮，裁剪到当前宽度；内容在宽度展开大部分后才
-        // 淡入（`reveal`），不显示被裁去大半的名字。
+        if Some(index) == app.editor.active {
+            active_draw = Some((index, tab, grow[index]));
+            continue;
+        }
+
         let g = grow[index];
         if g < 1.0 {
             let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
             let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
             frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip);
+                let mut hit = draw_tab(app, frame, index, full, label, clip, clip);
                 hit.tab = tab;
                 hits.push(hit);
             });
             continue;
         }
-        hits.push(draw_tab(app, frame, index, tab, label, view));
+        hits.push(draw_tab(app, frame, index, tab, label, view, flare_clip));
     }
+
+    if !overflow && !labels.is_empty() && plain(labels.len() - 1) {
+        let trailing_div_x = view.x - scroll + content + trailing - TAB_GAP / 2.0 - 0.5;
+        frame.rect_clipped(
+            Rect::new(
+                trailing_div_x,
+                top + (tab_h - TAB_DIVIDER) / 2.0,
+                1.0,
+                TAB_DIVIDER,
+            ),
+            p.tab_strip_divider(),
+            0.0,
+            area,
+        );
+    }
+
+    if let Some((index, tab, g)) = active_draw {
+        let label = &labels[index];
+        if g < 1.0 {
+            let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
+            let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
+            frame.with_opacity(reveal(g), |frame| {
+                let mut hit = draw_tab(app, frame, index, full, label, clip, clip);
+                hit.tab = tab;
+                hits.push(hit);
+            });
+        } else {
+            hits.push(draw_tab(app, frame, index, tab, label, view, flare_clip));
+        }
+    }
+
+    hits.sort_by_key(|h| h.index);
 
     if let Some((index, left)) = lifted {
-        let tab = Rect::new(left, top, labels[index].width, TAB_HEIGHT);
-        hits.push(draw_tab(app, frame, index, tab, &labels[index], view));
+        let tab = Rect::new(left, top, labels[index].width, tab_h);
+        hits.push(draw_tab(
+            app,
+            frame,
+            index,
+            tab,
+            &labels[index],
+            view,
+            flare_clip,
+        ));
     }
 
-    let fade_h = Rect::new(view.x, top, TAB_FADE, TAB_HEIGHT);
+    let fade_h = Rect::new(view.x, area.y, TAB_FADE, area.h);
 
     // 渐隐的强度随离两端的距离在 `TAB_FADE` 内线性变化，滚到两端附近时不突然出现或消失。
     let left = (scroll / TAB_FADE).min(1.0);
     if left > 0.0 {
-        frame.with_opacity(left, |frame| fade(frame, fade_h, p.editor_bg, true));
+        frame.with_opacity(left, |frame| fade(frame, fade_h, strip_bg, true));
     }
 
-    let rest = ((app.tabs.max_scroll() - scroll) / TAB_FADE).min(1.0);
+    let rest = ((max_scroll - scroll) / TAB_FADE).min(1.0);
     if rest > 0.0 {
-        let right = Rect::new(view.right() - TAB_FADE, top, TAB_FADE, TAB_HEIGHT);
-        frame.with_opacity(rest, |frame| fade(frame, right, p.editor_bg, false));
+        let right = Rect::new(view.right() - TAB_FADE, area.y, TAB_FADE, area.h);
+        frame.with_opacity(rest, |frame| fade(frame, right, strip_bg, false));
     }
 
     draw_button(
@@ -601,13 +494,13 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
     let hovered = enabled && app.pointer.hover == Hover::TerminalButton;
     let pressed = enabled && open;
     frame.with_opacity(opacity * dim, |frame| {
-        draw_button(frame, p, button, app.layout.top_bar, hovered, pressed);
+        draw_button(frame, p, button, app.layout.window, hovered, pressed);
         let color = if open || hovered {
             p.text
         } else {
             p.text_muted
         };
-        let clip = button.intersect(app.layout.top_bar);
+        let clip = button.intersect(app.layout.window);
         icons::terminal(frame, center(button), color, clip);
         let unseen = app.terminal.tabs.iter().filter_map(|t| t.unseen);
         if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
@@ -629,15 +522,38 @@ pub(in crate::view) fn draw_settings_button(app: &App, frame: &mut Frame<'_>) {
     let hovered = app.pointer.hover == Hover::SettingsButton;
     let pressed = app.settings.open;
     frame.with_opacity(dim, |frame| {
-        draw_button(frame, p, button, app.layout.top_bar, hovered, pressed);
+        draw_button(frame, p, button, app.layout.window, hovered, pressed);
         let color = if pressed || hovered {
             p.text
         } else {
             p.text_muted
         };
-        let clip = button.intersect(app.layout.top_bar);
+        let clip = button.intersect(app.layout.window);
         icons::gear(frame, center(button), color, clip);
     });
+}
+
+/// 绘制顶栏右端（设置与终端按钮左侧）的 Markdown 专注模式切换按钮（`Layout::focus_mode_button`）。
+fn draw_focus_mode_button(app: &mut App, frame: &mut Frame<'_>) {
+    let rect = app.layout.focus_mode_button;
+    if rect.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let bar = app.layout.top_bar;
+    let hovered = app.pointer.hover == Hover::FocusMode;
+    let active = app.markdown_focus();
+    draw_button(frame, p, rect, bar, hovered, active);
+    let color = if active {
+        p.accent
+    } else if hovered {
+        p.text
+    } else {
+        p.text_muted
+    };
+    let clip = rect.intersect(bar);
+    icons::focus_mode(frame, center(rect), color, clip);
+    app.hits.focus_mode = clip;
 }
 
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入
@@ -707,21 +623,30 @@ fn draw_tab(
     tab: Rect,
     label: &TabLabel,
     view: Rect,
+    flare_clip: Rect,
 ) -> TabHit {
     let p = &app.palette;
     let doc = &app.editor.documents[index];
     let active = app.editor.active == Some(index);
     let hovered = matches!(app.pointer.hover, Hover::Tab(i, _) if i == index);
-    // 多选里不是当前的标签：底色是当前标签的一半深，文字用当前标签的颜色。
+    // 多选里不是当前的标签：用圆角胶囊浅标底色，文字用当前标签的颜色。
     let marked = !active && app.tabs_multi_selected() && app.tab_selection().contains(&doc.id);
-    // 不在前台的窗格的当前标签：底色同样一半深，文字淡一些，看得出哪个窗格在前台。
+    // 不在前台的窗格的当前标签：同样与下方编辑区连通，只用较淡的标题区分焦点的窗格。
     let behind = active && app.panes.drawing_background;
 
-    // 当前的是一块带细边的底（颜色由主题定：带一点强调色，其余是凸起的一块灰），悬停只铺浅色。
-    if marked || behind {
-        frame.rect_clipped(tab, p.tab_fill.alpha(p.tab_fill.a * 0.5), RADIUS_TAB, view);
-    } else {
-        draw_tab_fill(frame, p, tab, active, hovered, view);
+    if active {
+        draw_connected_tab_fill(frame, tab, p.editor_bg, p.chrome_border(), view, flare_clip);
+    } else if marked {
+        let pill = Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0));
+        frame.rect_clipped(
+            pill,
+            p.tab_fill.alpha(p.tab_fill.a * 0.65),
+            RADIUS_TAB,
+            view,
+        );
+    } else if hovered {
+        let pill = Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0));
+        frame.rect_clipped(pill, p.tab_strip_hover(), RADIUS_TAB, view);
     }
 
     // 图标按 `tab_icon_name` 取。
@@ -730,6 +655,18 @@ fn draw_tab(
     let cx = if doc.reading == Some(plinth_editor::Reading::Library) {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
         super::library::home_icon(frame, c, p.accent, view);
+        icon.0 + icons::FILE_WIDTH + 7.0
+    } else if doc.reading == Some(plinth_editor::Reading::NewTab) {
+        icons::new_file(
+            frame,
+            (icon.0 + 1.0, icon.1 - 7.5),
+            if active && !behind {
+                p.text_muted
+            } else {
+                p.text_dim
+            },
+            view,
+        );
         icon.0 + icons::FILE_WIDTH + 7.0
     } else {
         draw_file_icon(frame, p, icon, &icon_name, view) + 7.0
@@ -759,12 +696,13 @@ fn draw_tab(
         };
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, dot_color, 3.0, view);
-    } else if hovered || active {
-        draw_tab_close(
+    } else {
+        draw_editor_tab_close(
             frame,
             p,
             close,
             app.pointer.hover == Hover::Tab(index, true),
+            active || hovered,
             view,
         );
     }
@@ -775,6 +713,108 @@ fn draw_tab(
         close,
         elided: label.elided,
     }
+}
+
+/// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，
+/// 并沿外沿纸面外侧绘制极淡 `1 px` 轮廓线，保持内部底色纯净无侵入。
+fn draw_connected_tab_fill(
+    frame: &mut Frame<'_>,
+    tab: Rect,
+    fill: Color,
+    border: Color,
+    clip: Rect,
+    flare_clip: Rect,
+) {
+    frame.rect_corners(tab, fill, [TAB_TOP_RADIUS, TAB_TOP_RADIUS, 0.0, 0.0], clip);
+    let r = TAB_FLARE_RADIUS.min(tab.h * 0.5).min(tab.w * 0.5);
+    if r > 0.5 {
+        let left_clip = Rect::new(tab.x - r, tab.bottom() - r, r, r).intersect(flare_clip);
+        if left_clip.w > 0.0 && left_clip.h > 0.0 {
+            let left_box = Rect::new(tab.x - 2.0 * r, tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
+            frame.within(left_clip, |frame| frame.round_corners(left_box, r, fill));
+            frame.stroke(
+                &[Stroke::Arc(
+                    tab.x - r,
+                    tab.bottom() - r,
+                    (r - 0.5).max(0.5),
+                    0.0,
+                    FRAC_PI_2,
+                )],
+                1.0,
+                border,
+                left_clip,
+            );
+        }
+        let right_clip = Rect::new(tab.right(), tab.bottom() - r, r, r).intersect(flare_clip);
+        if right_clip.w > 0.0 && right_clip.h > 0.0 {
+            let right_box = Rect::new(tab.right(), tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
+            frame.within(right_clip, |frame| frame.round_corners(right_box, r, fill));
+            frame.stroke(
+                &[Stroke::Arc(
+                    tab.right() + r,
+                    tab.bottom() - r,
+                    (r - 0.5).max(0.5),
+                    FRAC_PI_2,
+                    PI,
+                )],
+                1.0,
+                border,
+                right_clip,
+            );
+        }
+    }
+
+    let top_r = TAB_TOP_RADIUS.min(tab.w * 0.5).min(tab.h * 0.5);
+    let side_bottom = (tab.bottom() - r).max(tab.y + top_r);
+    if tab.w > 2.0 * top_r && top_r > 0.5 {
+        let outline_clip = Rect::new(
+            (clip.x - 1.0).max(0.0),
+            (clip.y - 1.0).max(0.0),
+            clip.w + 2.0,
+            clip.h + 1.0,
+        );
+        let shapes = [
+            Stroke::Line(tab.x - 0.5, side_bottom, tab.x - 0.5, tab.y + top_r),
+            Stroke::Arc(tab.x + top_r, tab.y + top_r, top_r + 0.5, -PI, -FRAC_PI_2),
+            Stroke::Line(tab.x + top_r, tab.y - 0.5, tab.right() - top_r, tab.y - 0.5),
+            Stroke::Arc(
+                tab.right() - top_r,
+                tab.y + top_r,
+                top_r + 0.5,
+                -FRAC_PI_2,
+                0.0,
+            ),
+            Stroke::Line(
+                tab.right() + 0.5,
+                tab.y + top_r,
+                tab.right() + 0.5,
+                side_bottom,
+            ),
+        ];
+        frame.stroke(&shapes, 1.0, border, outline_clip);
+    }
+}
+
+/// 绘制编辑器标签右侧关闭按钮：未悬停标签较柔和，当前/悬停标签清晰，指针落在按钮上时铺圆底。
+fn draw_editor_tab_close(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    close: Rect,
+    on: bool,
+    emphasized: bool,
+    clip: Rect,
+) {
+    if on {
+        frame.rect_clipped(close, p.hover, close.h / 2.0, clip);
+    }
+    let color = if on {
+        p.text
+    } else if emphasized {
+        p.text_muted
+    } else {
+        p.text_dim.alpha(0.75)
+    };
+    icons::close(frame, center(close), 6.5, color, clip);
 }
 
 /// 标签的底（编辑区和终端面板的标签共用），都不带边：当前的是一块实底，颜色由主题定，带一点

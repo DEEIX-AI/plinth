@@ -449,3 +449,320 @@ fn shoot_outline() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn sidebar_outline_preference_persists_across_markdown_files_and_folders() {
+    let dir = sample_folder("persist-sidebar-outline");
+    let solo_a = dir.join("solo_a.md");
+    let solo_b = dir.join("solo_b.md");
+    let folder = dir.join("Vault");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(&solo_a, "# Alpha\n\n## Section A\n").unwrap();
+    std::fs::write(&solo_b, "# Beta\n\n## Section B\n").unwrap();
+    std::fs::write(folder.join("note.md"), "# Vault Note\n\n## Details\n").unwrap();
+
+    // 1. Selecting Outline in the sidebar persists `state.sidebar_outline = true`.
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&solo_a);
+    app.restore_sidebar_for_window();
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    assert!(app.state.sidebar_outline);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Outline);
+    assert!(app.sidebar_open());
+    let persisted = app.state.clone();
+
+    // 2. Opening another standalone .md file in a fresh window restores Outline directly.
+    let mut win2 = blank_app(false);
+    win2.panels.sidebar.legacy_chrome = false;
+    win2.state = persisted.clone();
+    win2.open_path(&solo_b);
+    win2.restore_sidebar_for_window();
+    paint(&mut win2);
+    assert_eq!(win2.panels.sidebar.view, SidebarView::Outline);
+    assert!(win2.sidebar_open());
+    assert_eq!(row_names(&win2), vec!["Beta", "Section B"]);
+
+    // 3. Opening another .md file from Start Home via open_files also lands on Outline.
+    let mut from_home = blank_app(false);
+    from_home.panels.sidebar.legacy_chrome = false;
+    from_home.state = persisted.clone();
+    from_home.restore_sidebar_for_window();
+    assert!(!from_home.sidebar_open());
+    from_home.open_files(&[crate::cli::Target {
+        path: solo_b.clone(),
+        line: None,
+        col: None,
+    }]);
+    paint(&mut from_home);
+    assert_eq!(from_home.panels.sidebar.view, SidebarView::Outline);
+    assert!(from_home.sidebar_open());
+    assert_eq!(row_names(&from_home), vec!["Beta", "Section B"]);
+
+    // 4. Opening a workspace folder with `sidebar_outline` stays on Outline and honors Search exit.
+    let mut ws = blank_app(false);
+    ws.panels.sidebar.legacy_chrome = false;
+    ws.state = persisted.clone();
+    ws.open_folder_now(&folder);
+    ws.restore_sidebar_for_window();
+    ws.open_path(&folder.join("note.md"));
+    paint(&mut ws);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Outline);
+    assert!(ws.sidebar_open());
+    assert_eq!(row_names(&ws), vec!["Vault Note", "Details"]);
+
+    // Toggling Search on and off returns to Outline instead of Files, keeping `sidebar_outline`.
+    ws.open_global_search(false);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Search);
+    assert!(ws.state.sidebar_outline);
+    let search_btn = ws.panels.sidebar.navigation.search;
+    press(&mut ws, search_btn);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Outline);
+
+    // Explicitly switching back to Files clears the persisted preference.
+    ws.show_files();
+    assert!(!ws.state.sidebar_outline);
+    assert_eq!(ws.panels.sidebar.view, SidebarView::Files);
+
+    // 5. If `config.outline == Some(false)` in standalone mode, safely fall back to Files without clearing state.
+    let mut disabled = blank_app(false);
+    disabled.panels.sidebar.legacy_chrome = false;
+    disabled.state = persisted;
+    disabled.config.outline = Some(false);
+    disabled.open_path(&solo_a);
+    disabled.restore_sidebar_for_window();
+    paint(&mut disabled);
+    assert_eq!(disabled.panels.sidebar.view, SidebarView::Files);
+    assert!(disabled.state.sidebar_outline);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quick_open_and_drop_markdown_auto_open_sidebar_outline_without_changing_pref() {
+    let dir = sample_folder("quick-open-markdown-outline");
+    let solo_md = dir.join("quick.md");
+    let dropped_md = dir.join("drop.md");
+    let plain_txt = dir.join("plain.txt");
+    std::fs::write(&solo_md, "# Quick Title\n\n## Subheading\n").unwrap();
+    std::fs::write(&dropped_md, "# Drop Title\n\n## Drop Section\n").unwrap();
+    std::fs::write(&plain_txt, "just text\n").unwrap();
+
+    // 1. Standalone Markdown opened via external `open_files` enters Outline even when `state.sidebar_outline == false`.
+    let mut external = blank_app(false);
+    external.panels.sidebar.legacy_chrome = false;
+    assert!(!external.state.sidebar_outline);
+    external.open_files(&[crate::cli::Target {
+        path: solo_md.clone(),
+        line: None,
+        col: None,
+    }]);
+    external.editor.load_active();
+    external.poll_loads();
+    paint(&mut external);
+    assert!(external.sidebar_open());
+    assert_eq!(external.panels.sidebar.view, SidebarView::Outline);
+    assert_eq!(row_names(&external), vec!["Quick Title", "Subheading"]);
+    assert!(!external.state.sidebar_outline);
+
+    // 2. Non-Markdown file opened via `open_files` on a standalone window keeps the sidebar closed.
+    let mut non_md = blank_app(false);
+    non_md.panels.sidebar.legacy_chrome = false;
+    non_md.open_files(&[crate::cli::Target {
+        path: plain_txt.clone(),
+        line: None,
+        col: None,
+    }]);
+    non_md.editor.load_active();
+    non_md.poll_loads();
+    paint(&mut non_md);
+    assert!(!non_md.sidebar_open());
+
+    // 3. Dropping a Markdown file onto the editor opens sidebar Outline; dropping .txt does not.
+    let mut dropped = blank_app(false);
+    dropped.panels.sidebar.legacy_chrome = false;
+    dropped.drop_plain(&plain_txt, None);
+    assert!(!dropped.sidebar_open());
+    dropped.drop_plain(&dropped_md, None);
+    dropped.editor.load_active();
+    dropped.poll_loads();
+    paint(&mut dropped);
+    assert!(dropped.sidebar_open());
+    assert_eq!(dropped.panels.sidebar.view, SidebarView::Outline);
+    assert_eq!(row_names(&dropped), vec!["Drop Title", "Drop Section"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cold_launch_recorded_workspace_opens_workspace_and_outline_for_markdown() {
+    use plinth_config::{Session, State};
+    use plinth_editor::Editor;
+
+    let dir = sample_folder("cold-launch-recorded-ws");
+    let vault = dir.join("Vault");
+    let sub = vault.join("notes");
+    std::fs::create_dir_all(&sub).unwrap();
+    let target = sub.join("chapter.md");
+    std::fs::write(&target, "# Chapter One\n\n## Beat\n").unwrap();
+
+    let mut state = State::default();
+    state.register_notebook(&vault);
+    state.set_session(Session {
+        folder: vault.clone(),
+        sidebar_hidden: true,
+        ..Session::default()
+    });
+
+    let args = crate::cli::parse([target.clone().into_os_string()]).unwrap();
+    let mut editor = Editor::default();
+    let (problems, _restored) = crate::open_launch_targets(&mut editor, &args, &state, None);
+    assert!(problems.is_empty(), "{problems:?}");
+
+    let canon_vault = plinth_config::files::canonicalize(&vault).unwrap();
+    let canon_target = plinth_config::files::canonicalize(&target).unwrap();
+    assert_eq!(editor.root(), Some(canon_vault.as_path()));
+    assert_eq!(
+        editor.active().and_then(|d| d.path.as_deref()),
+        Some(canon_target.as_path())
+    );
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.editor = editor;
+    app.state = state;
+    app.panels.sidebar.quick_open_outline = true;
+    app.restore_sidebar_for_window();
+    paint(&mut app);
+    assert!(app.sidebar_open());
+    assert_eq!(app.panels.sidebar.view, SidebarView::Outline);
+    assert_eq!(
+        app.panels
+            .outline
+            .items
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Chapter One", "Beat"]
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 在全文 Markdown 预览中点击侧栏大纲标题时：
+/// - 即使目标标题当前已在视口内（如贴近视口底部），仍滚到视口上方并保留顶部留白 `pad`；
+/// - 点击文首一级标题时滚动到 `0.0`，保留完整顶部留白而非贴边裁剪；
+/// - 跳转选中标题文字并收起原先的实时语法展开态；
+/// - 只读 Markdown 预览下同样定位准确。
+#[test]
+fn clicking_markdown_outline_positions_headings_with_top_padding_and_recovers_after_live_edit() {
+    let dir = sample_folder("outline-markdown-jump");
+    let file = dir.join("doc.md");
+    let filler =
+        "占位正文段落，用于拉开文档高度，确保各标题都能完整滚动到视口顶部附近。\n\n".repeat(35);
+    let source = format!(
+        "# Title One\n\n开头摘要。\n\n{filler}## Section Two\n\n中间正文。\n\n{filler}## Section Three\n\n结尾正文。\n\n{filler}"
+    );
+    std::fs::write(&file, &source).unwrap();
+
+    let mut app = blank_app(false);
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&file);
+    app.run_action(Action::ShowOutline);
+    let settle_md = |app: &mut App| {
+        for _ in 0..4 {
+            app.wait_for_markdown();
+            paint(app);
+        }
+    };
+    settle_md(&mut app);
+
+    assert_eq!(
+        row_names(&app),
+        ["Title One", "Section Two", "Section Three"]
+    );
+    assert_eq!(app.markdown_shown_area(), Some(app.layout.editor));
+
+    let click_row = |app: &mut App, row_index: usize| {
+        let row = app
+            .hits
+            .outline
+            .iter()
+            .find(|(_, t)| *t == OutlineTarget::Row(row_index))
+            .expect("大纲行命中矩形应存在")
+            .0;
+        click(app, (row.x + row.w / 2.0, row.y + row.h / 2.0));
+        settle_md(app);
+    };
+
+    let heading_scroll_target = |app: &App, heading: &str| -> f32 {
+        let byte = source.find(heading).unwrap();
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        laid.content_y(laid.source_top(byte).unwrap()).max(0.0)
+    };
+    let expected_two = heading_scroll_target(&app, "## Section Two");
+    let expected_three = heading_scroll_target(&app, "## Section Three");
+    assert!(expected_two > 100.0, "{expected_two}");
+    assert!(expected_three > expected_two + 100.0, "{expected_three}");
+
+    // 1. 从文首跳到 `## Section Two`：定位到 `expected_two`（保留顶部 `pad` 留白），且选中标题文字。
+    click_row(&mut app, 1);
+    assert_eq!(app.focus, Focus::Editor);
+    assert!(!app.live_editing());
+    let doc = app.editor.active().unwrap();
+    let (from, to) = (doc.selection.from(), doc.selection.to());
+    assert_eq!(doc.text_range(from, to).as_deref(), Some("Section Two"));
+    assert!(
+        (app.preview.markdown.scroll() - expected_two).abs() < 1.0,
+        "scroll={}, expected={expected_two}",
+        app.preview.markdown.scroll()
+    );
+    assert_eq!(app.outline_current(&app.outline_rows()), Some(1));
+
+    // 2. 先滚到 `## Section Three` 刚好落在视口底部的范围，再点击它：
+    //    即使它已在视口内，仍滚到视口顶部并保留 `pad` 留白。
+    let near_bottom = (expected_three - (app.preview.markdown.area.h - 80.0)).max(0.0);
+    app.scroll_markdown_to(near_bottom);
+    paint(&mut app);
+    assert!(app.preview.markdown.scroll() < expected_three - 50.0);
+    click_row(&mut app, 2);
+    assert!(
+        (app.preview.markdown.scroll() - expected_three).abs() < 1.0,
+        "scroll={}, expected={expected_three}",
+        app.preview.markdown.scroll()
+    );
+    assert_eq!(app.outline_current(&app.outline_rows()), Some(2));
+
+    // 3. 点击文首一级标题 `# Title One`：回到 `0.0`，完整保留文档上边距，不贴边。
+    click_row(&mut app, 0);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    assert_eq!(app.outline_current(&app.outline_rows()), Some(0));
+
+    // 4. 在文首标题处进入实时语法展开后再跳 `## Section Two`：
+    //    先退出实时展开并等重排收起，再落到收起后的精确位置。
+    app.start_live_editing();
+    settle_md(&mut app);
+    assert!(app.live_editing());
+    click_row(&mut app, 1);
+    assert!(!app.live_editing());
+    assert!(
+        (app.preview.markdown.scroll() - expected_two).abs() < 1.0,
+        "scroll={}, expected={expected_two}",
+        app.preview.markdown.scroll()
+    );
+
+    // 5. 只读 Markdown 预览同样按标题顶部留白定位，点击文首一级标题回到 `0.0`。
+    app.editor.active_mut().unwrap().readonly = true;
+    paint(&mut app);
+    click_row(&mut app, 0);
+    assert_eq!(app.preview.markdown.scroll(), 0.0);
+    click_row(&mut app, 2);
+    assert!(
+        (app.preview.markdown.scroll() - expected_three).abs() < 1.0,
+        "scroll={}, expected={expected_three}",
+        app.preview.markdown.scroll()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

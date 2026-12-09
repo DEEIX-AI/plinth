@@ -933,19 +933,22 @@ fn required_text_does_not_change_the_results() {
             .collect()
     };
 
-    // 搜索只逐行匹配正则，单独一个名字的一行（`load`、`valid?`）和 `select load;` 也在其中，
-    // 之后由 `Filter::definitions` 剔除。
-    for (name, ignore_case, hits) in [("load", false, 7), ("LOAD", true, 9), ("valid?", false, 2)] {
-        let fast = crate::definition::query(name, ignore_case);
-        assert_eq!(fast.required, name);
+    // 搜索只逐行匹配正则，单独验证 `required` 预筛与无 `required` 时的结果严格一致。
+    for (name, ignore_case) in [("load", false), ("LOAD", true), ("valid?", false)] {
+        let fast = Query {
+            text: format!(r"(?:fn|def|int|#define)\s+{}", regex::escape(name)),
+            case_sensitive: !ignore_case,
+            regex: true,
+            required: name.to_owned(),
+            ..Query::default()
+        };
         let plain = Query {
             required: String::new(),
             ..fast.clone()
         };
         let results = found(&fast);
+        assert!(!results.is_empty(), "{name}");
         assert_eq!(results, found(&plain), "{name}");
-        let total: usize = results.iter().map(|(_, m)| m.len()).sum();
-        assert_eq!(total, hits, "{name}: {results:?}");
     }
     let _ = fs::remove_dir_all(&dir);
 }

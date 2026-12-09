@@ -42,7 +42,7 @@ impl PathHistory {
 
 impl App {
     fn workspace_visit(&self) -> Option<(&Path, bool)> {
-        if !self.writing_workspace() || self.persistent_tabs() || self.editor.documents.len() > 1 {
+        if !self.writing_workspace() || self.editor.documents.len() > 1 {
             return None;
         }
         if self.library_shown() {

@@ -516,7 +516,11 @@ pub(crate) fn column_widths(
         return widths;
     }
     let readable = 10.0 * font_size;
-    let min_ceil: Vec<f32> = min.iter().map(|lo| lo.max(readable).ceil()).collect();
+    let min_ceil: Vec<f32> = min
+        .iter()
+        .zip(max)
+        .map(|(&lo, &hi)| lo.max(readable.min(hi)).ceil())
+        .collect();
     let max_ceil: Vec<f32> = min_ceil
         .iter()
         .zip(max)

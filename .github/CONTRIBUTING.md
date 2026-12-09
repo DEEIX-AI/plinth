@@ -6,8 +6,12 @@ request needs before it can be merged.
 ## Before You Start
 
 - Search the existing issues and pull requests first.
+- Every feature, optimization, or bug-fix pull request should resolve a tracked issue. If none
+  exists yet, open one using the issue forms first (and for maintainers/AI agents, claim it with
+  an assignee such as `gh issue create --assignee @me` or `gh issue edit <N> --add-assignee @me`
+  before writing code).
 - For a larger change, such as a new feature, a new module, or a change to the rendering pipeline,
-  open an issue to discuss it before writing code.
+  discuss the design in the issue before writing code.
 - Report security problems privately as described in [SECURITY.md](SECURITY.md), not in a public
   issue.
 
@@ -49,8 +53,10 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/):
   integer (`N >= 1`), always targeting the next stable version (for example,
   `0.1.0-beta.1` -> `0.1.0-beta.2` -> `0.1.0`).
 
-Follow the [release guide](../release/README.md) when preparing `VERSION`, updating both changelogs,
-and running **Release Tag** from the verified commit.
+Follow the [release guide](../release/README.md) when preparing `VERSION`, updating both categorized
+changelogs (`### ✨ Feature` / `### ⚡ Optimization` / `### 🐛 Fixed` in `CHANGELOG.md` and
+`### ✨ 新功能` / `### ⚡ 优化与性能` / `### 🐛 问题修复` in `CHANGELOG.zh-CN.md`, with Issue or PR
+links), and running **Release** from the verified merge commit.
 
 ## Setting Up
 

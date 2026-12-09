@@ -274,7 +274,6 @@ fn a_font_can_be_chosen_from_the_menu() {
 #[test]
 fn appearance_page_has_theme_fonts_and_typography_sections() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
-    use crate::layout::SettingsPart;
 
     let dir = sample_folder("settings-appearance-redesign");
     let md_path = dir.join("doc.md");
@@ -300,27 +299,65 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     let layout = app.settings_layout();
     assert_eq!(layout.page, SettingsPage::Appearance);
 
-    // 三个区块：主题、字体、排版；关闭「使用自定义字体大小」时，不显示「编辑器字体大小」。
+    // 四个区块：主题、字体、排版、界面；「字体大小」直接列出且默认为自动（跟随主题）。
     let rows: Vec<Setting> = layout.rows.iter().map(|r| r.setting).collect();
+    let mut expected = vec![
+        Setting::Theme,
+        Setting::LightTheme,
+        Setting::DarkTheme,
+        Setting::InstallTheme,
+        Setting::ThemesDirectory,
+        Setting::BodyFont,
+        Setting::CodeFont,
+        Setting::MarkdownFontSize,
+        Setting::LineHeight,
+        Setting::LetterSpacing,
+        Setting::ContentWidth,
+        Setting::ParagraphSpacing,
+        Setting::UiZoom,
+        Setting::StatusBar,
+    ];
+    if !cfg!(any(target_os = "macos", target_arch = "wasm32")) {
+        expected.push(Setting::AppMenuButton);
+    }
+    assert_eq!(rows, expected);
     assert_eq!(
-        rows,
-        [
-            Setting::Theme,
-            Setting::LightTheme,
-            Setting::DarkTheme,
-            Setting::InstallTheme,
-            Setting::ThemesDirectory,
-            Setting::BodyFont,
-            Setting::CodeFont,
-            Setting::CustomFontSize,
-            Setting::LineHeight,
-            Setting::LetterSpacing,
-            Setting::ContentWidth,
-            Setting::ParagraphSpacing,
-            Setting::UiZoom,
-            Setting::StatusBar,
-        ]
+        Setting::AppMenuButton.page(),
+        Some(SettingsPage::Appearance)
     );
+    assert!(
+        SettingsPage::Appearance
+            .sections_for_platform(false)
+            .iter()
+            .any(|s| s.items.contains(&Setting::AppMenuButton))
+    );
+    assert!(
+        !SettingsPage::Appearance
+            .sections_for_platform(true)
+            .iter()
+            .any(|s| s.items.contains(&Setting::AppMenuButton))
+    );
+    assert!(app.switch_on(Setting::AppMenuButton));
+    let baseline_sidebar_x = app.layout.sidebar_button.x;
+    app.window.app_menu = true;
+    app.relayout();
+    assert!(app.layout.app_menu_button.w > 0.0);
+    assert_eq!(
+        app.layout.sidebar_button.x,
+        app.layout.app_menu_button.right() + crate::theme::BUTTON_GAP
+    );
+    app.settings_toggle(Setting::AppMenuButton);
+    assert!(!app.switch_on(Setting::AppMenuButton));
+    assert_eq!(app.config.ui_menu_button, Some(false));
+    assert_eq!(app.layout.app_menu_button, Rect::default());
+    assert_eq!(app.layout.sidebar_button.x, baseline_sidebar_x);
+    app.settings_toggle(Setting::AppMenuButton);
+    assert!(app.switch_on(Setting::AppMenuButton));
+    assert_eq!(app.config.ui_menu_button, Some(true));
+    assert!(app.layout.app_menu_button.w > 0.0);
+    app.config.ui_menu_button = None;
+    app.window.app_menu = false;
+    app.relayout();
     assert!(layout.row(Setting::StatusBar).is_some());
     app.panels.sidebar.legacy_chrome = false;
     assert!(!app.switch_on(Setting::StatusBar));
@@ -332,7 +369,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(app.config.status_bar, Some(false));
     app.config.status_bar = None;
     app.panels.sidebar.legacy_chrome = true;
-    assert!(layout.row(Setting::MarkdownFontSize).is_none());
+    assert!(layout.row(Setting::MarkdownFontSize).is_some());
     assert_eq!(
         Setting::ContentWidth.description(),
         Some("只影响编辑窗口，不影响导出的文件。")
@@ -387,28 +424,36 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     app.run_menu_command(MenuCommand::CodeFontDefault);
     assert_eq!(app.config.editor_font, None);
 
-    // 打开「使用自定义字体大小」后出现「编辑器字体大小」数字输入项。
-    assert!(!app.switch_on(Setting::CustomFontSize));
-    app.settings_toggle(Setting::CustomFontSize);
-    assert!(app.switch_on(Setting::CustomFontSize));
-    assert_eq!(app.config.markdown_custom_font_size, Some(true));
-    assert!(
-        app.settings_layout()
-            .row(Setting::MarkdownFontSize)
-            .is_some()
+    // 「字体大小」默认跟随主题，可通过下拉预设或「自定义…」输入修改并钳制。
+    assert_eq!(
+        app.settings_popup_label(Setting::MarkdownFontSize),
+        "自动（跟随主题）"
     );
-    assert_eq!(app.markdown_base_size(), Config::MARKDOWN_FONT_SIZE);
+    app.settings_open_menu(Setting::MarkdownFontSize);
+    assert!(app.menu_checked(MenuCommand::MarkdownFontSize(None)));
+    app.run_menu_command(MenuCommand::MarkdownFontSize(Some(3))); // 大 (18 px)
+    assert_eq!(app.config.markdown_font_size, Some(18.0));
+    assert_eq!(app.markdown_base_size(), 18.0);
+    assert_eq!(
+        app.settings_popup_label(Setting::MarkdownFontSize),
+        "大 (18 px)"
+    );
 
-    // 编辑「编辑器字体大小」并回车提交，超出范围时自动钳制。
-    click_part(&mut app, SettingsPart::Field(Setting::MarkdownFontSize));
+    // 选择「自定义…」进入输入并回车提交，超出范围时自动钳制。
+    app.settings_open_menu(Setting::MarkdownFontSize);
+    app.run_menu_command(MenuCommand::MarkdownFontSizeCustom);
     assert_eq!(app.focus, Focus::Setting);
     app.edit_field(|f| {
         f.select_all();
-        f.insert("20")
+        f.insert("21 px")
     });
     app.settings_commit_field();
-    assert_eq!(app.config.markdown_font_size, Some(20.0));
-    assert_eq!(app.markdown_base_size(), 20.0);
+    assert_eq!(app.config.markdown_font_size, Some(21.0));
+    assert_eq!(app.markdown_base_size(), 21.0);
+    assert_eq!(app.settings_popup_label(Setting::MarkdownFontSize), "21 px");
+    app.settings_open_menu(Setting::MarkdownFontSize);
+    assert!(app.menu_checked(MenuCommand::MarkdownFontSizeCustom));
+    app.overlays.context_menu = None;
 
     // 超过上限 36 时钳制到 36。
     app.settings_start_editing(Setting::MarkdownFontSize);
@@ -420,37 +465,90 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(app.config.markdown_font_size, Some(36.0));
     assert_eq!(app.markdown_base_size(), 36.0);
 
-    // 排版下拉菜单修改后实时驱动 Markdown 排版键。
+    // 排版下拉菜单（Tailwind v3 档位）与自定义数值输入实时驱动 Markdown 排版键。
     app.settings_open_menu(Setting::LineHeight);
     assert!(app.menu_checked(MenuCommand::LineHeight(None)));
-    app.run_menu_command(MenuCommand::LineHeight(Some(3))); // 1.7
+    app.run_menu_command(MenuCommand::LineHeight(Some(4))); // 宽松 (1.625)
+    assert_eq!(app.config.markdown_line_height, Some(1.625));
+    assert_eq!(app.markdown_line_height(), 1.625);
+    assert_eq!(
+        app.settings_popup_label(Setting::LineHeight),
+        "宽松 (1.625)"
+    );
+    app.settings_open_menu(Setting::LineHeight);
+    app.run_menu_command(MenuCommand::LineHeightCustom);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("1.7")
+    });
+    app.settings_commit_field();
     assert_eq!(app.config.markdown_line_height, Some(1.7));
     assert_eq!(app.markdown_line_height(), 1.7);
+    assert_eq!(app.settings_popup_label(Setting::LineHeight), "1.7");
 
     app.settings_open_menu(Setting::ContentWidth);
     assert!(app.menu_checked(MenuCommand::ContentWidth(None)));
-    app.run_menu_command(MenuCommand::ContentWidth(Some(2))); // 800 px
+    app.run_menu_command(MenuCommand::ContentWidth(Some(1))); // 中 (768 px)
+    assert_eq!(app.config.markdown_content_width, Some(768));
+    assert_eq!(app.markdown_content_width(), 768.0);
+    assert_eq!(
+        app.settings_popup_label(Setting::ContentWidth),
+        "中 (768 px)"
+    );
+    app.settings_open_menu(Setting::ContentWidth);
+    app.run_menu_command(MenuCommand::ContentWidthFull); // 全宽 (100%)
+    assert_eq!(app.config.markdown_content_width, None);
+    assert_eq!(
+        app.config.markdown_text_width,
+        Some(plinth_config::TextWidth::Full)
+    );
+    assert_eq!(app.markdown_content_width(), f32::MAX);
+    assert_eq!(
+        app.settings_popup_label(Setting::ContentWidth),
+        "全宽 (100%)"
+    );
+    app.settings_open_menu(Setting::ContentWidth);
+    assert!(app.menu_checked(MenuCommand::ContentWidthFull));
+    app.run_menu_command(MenuCommand::ContentWidthCustom);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("800")
+    });
+    app.settings_commit_field();
     assert_eq!(app.config.markdown_content_width, Some(800));
     assert_eq!(app.markdown_content_width(), 800.0);
 
     app.settings_open_menu(Setting::ParagraphSpacing);
     assert!(app.menu_checked(MenuCommand::ParagraphSpacing(None)));
-    app.run_menu_command(MenuCommand::ParagraphSpacing(Some(3))); // 1.25 em
+    app.run_menu_command(MenuCommand::ParagraphSpacing(Some(4))); // 宽松 (1.25 em)
     assert_eq!(app.config.markdown_paragraph_spacing, Some(1.25));
     assert_eq!(app.markdown_paragraph_gap(), 1.25);
+    assert_eq!(
+        app.settings_popup_label(Setting::ParagraphSpacing),
+        "宽松 (1.25 em)"
+    );
+
     app.settings_open_menu(Setting::LetterSpacing);
     assert!(app.menu_checked(MenuCommand::LetterSpacing(None)));
     assert_eq!(
         app.settings_popup_label(Setting::LetterSpacing),
         "自动（跟随主题）"
     );
-    app.run_menu_command(MenuCommand::LetterSpacing(Some(2))); // 0 em explicit override
+    app.run_menu_command(MenuCommand::LetterSpacing(Some(2))); // 标准 (0 em)
     assert_eq!(app.config.markdown_letter_spacing, Some(0.0));
-    assert_eq!(app.settings_popup_label(Setting::LetterSpacing), "0 em");
+    assert_eq!(
+        app.settings_popup_label(Setting::LetterSpacing),
+        "标准 (0 em)"
+    );
     app.settings_open_menu(Setting::LetterSpacing);
     assert!(!app.menu_checked(MenuCommand::LetterSpacing(None)));
     assert!(app.menu_checked(MenuCommand::LetterSpacing(Some(2))));
-    app.run_menu_command(MenuCommand::LetterSpacing(Some(4))); // +0.04 em
+    app.run_menu_command(MenuCommand::LetterSpacingCustom);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("0.04 em")
+    });
+    app.settings_commit_field();
     assert_eq!(app.config.markdown_letter_spacing, Some(0.04));
 
     app.close_settings();
@@ -466,7 +564,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(laid.key.letter_spacing, 0.04);
     assert_eq!(laid.key.fonts, app.font_rev);
 
-    // 全部切回「自动（跟随主题）」恢复默认值。
+    // 全部切回「自动（跟随主题）」（包括空输入提交）恢复默认值。
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
     app.settings_open_menu(Setting::LineHeight);
@@ -477,12 +575,17 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     app.run_menu_command(MenuCommand::ParagraphSpacing(None));
     app.settings_open_menu(Setting::LetterSpacing);
     app.run_menu_command(MenuCommand::LetterSpacing(None));
+    app.settings_start_editing(Setting::MarkdownFontSize);
+    app.edit_field(|f| {
+        f.set_text("");
+        true
+    });
+    app.settings_commit_field();
     assert_eq!(app.config.markdown_letter_spacing, None);
-    app.settings_toggle(Setting::CustomFontSize);
     assert_eq!(app.config.markdown_line_height, None);
     assert_eq!(app.config.markdown_content_width, None);
     assert_eq!(app.config.markdown_paragraph_spacing, None);
-    assert_eq!(app.config.markdown_custom_font_size, Some(false));
+    assert_eq!(app.config.markdown_font_size, None);
     assert_eq!(app.markdown_line_height(), plinth_typeset::BODY_LINE);
     assert_eq!(app.markdown_paragraph_gap(), plinth_typeset::PARAGRAPH_GAP);
 
@@ -505,7 +608,10 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     );
     app.set_markdown_letter_spacing(Some(0.0));
     assert_eq!(app.markdown_letter_spacing(), 0.0);
-    assert_eq!(app.settings_popup_label(Setting::LetterSpacing), "0 em");
+    assert_eq!(
+        app.settings_popup_label(Setting::LetterSpacing),
+        "标准 (0 em)"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -540,7 +646,6 @@ fn user_typography_overrides_the_active_theme() {
     assert_eq!(app.markdown_paragraph_gap(), 0.5);
     assert_eq!(app.markdown_content_width(), 640.0);
     assert_eq!(app.markdown_base_size(), 20.0);
-    assert!(app.custom_markdown_size());
     app.config.markdown_custom_font_size = Some(false);
     assert_eq!(app.markdown_base_size(), 16.0);
     app.config.markdown_custom_font_size = Some(true);
@@ -710,6 +815,78 @@ fn random_theme_button_cycles_freely_and_resets_or_clears_on_close() {
     app.close_settings();
     assert!(app.theme_preview.is_none());
     assert_eq!(app.active_theme.meta.id, baseline_id);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn standalone_settings_window_ignores_ui_zoom() {
+    let mut app = blank_app(false);
+    app.config.ui_zoom = Some(150);
+    assert_eq!(app.zoom(), 1.5);
+
+    app.settings.standalone = true;
+    assert_eq!(app.zoom(), 1.0);
+}
+
+#[test]
+fn typography_menu_labels_split_tier_and_detail_for_alignment() {
+    let app = blank_app(false);
+
+    let narrow = app.menu_label(MenuCommand::ContentWidth(Some(0)));
+    assert_eq!(narrow.title, "窄");
+    assert_eq!(narrow.detail.as_deref(), Some("640 px"));
+
+    let wide = app.menu_label(MenuCommand::ContentWidth(Some(3)));
+    assert_eq!(wide.title, "超宽");
+    assert_eq!(wide.detail.as_deref(), Some("1280 px"));
+
+    let full = app.menu_label(MenuCommand::ContentWidthFull);
+    assert_eq!(full.title, "全宽");
+    assert_eq!(full.detail.as_deref(), Some("100%"));
+
+    let xs = app.menu_label(MenuCommand::MarkdownFontSize(Some(0)));
+    assert_eq!(xs.title, "极小");
+    assert_eq!(xs.detail.as_deref(), Some("12 px"));
+
+    let leading = app.menu_label(MenuCommand::LineHeight(Some(3)));
+    assert_eq!(leading.title, "标准");
+    assert_eq!(leading.detail.as_deref(), Some("1.5"));
+
+    let tracking = app.menu_label(MenuCommand::LetterSpacing(Some(0)));
+    assert_eq!(tracking.title, "极紧");
+    assert_eq!(tracking.detail.as_deref(), Some("-0.05 em"));
+
+    let spacing = app.menu_label(MenuCommand::ParagraphSpacing(Some(2)));
+    assert_eq!(spacing.title, "偏紧");
+    assert_eq!(spacing.detail.as_deref(), Some("0.75 em"));
+}
+
+#[test]
+fn switching_font_size_to_xs_with_yaml_frontmatter_does_not_panic() {
+    let dir = search_folder("xs-frontmatter-no-panic");
+    let note = dir.join("note.md");
+    std::fs::write(
+        &note,
+        "---\ntitle: Demo\nmeta:\n  author: Test\ntags: [a, b]\n---\n\n# Heading\n\nBody.\n",
+    )
+    .unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_file(&note, false);
+    paint(&mut app);
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    app.settings_open_menu(Setting::MarkdownFontSize);
+    app.run_menu_command(MenuCommand::MarkdownFontSize(Some(0)));
+    assert_eq!(app.config.markdown_font_size, Some(12.0));
+    paint(&mut app);
+
+    app.close_settings();
+    paint(&mut app);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

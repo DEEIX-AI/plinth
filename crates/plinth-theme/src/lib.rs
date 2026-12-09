@@ -441,7 +441,7 @@ impl Palette {
         Palette {
             dark,
             frame_bg: t.frame,
-            sidebar_bg: t.card,
+            sidebar_bg: t.frame,
             editor_bg: t.card,
             popup_bg: t.popup,
             tab_fill,

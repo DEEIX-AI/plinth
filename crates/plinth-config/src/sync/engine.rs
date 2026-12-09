@@ -404,7 +404,7 @@ pub fn sync_workspace(
     if manifest_changed {
         let plain = next_manifest.to_json_bytes();
         let payload = match key {
-            Some(k) => encrypt_blob(k, &plain),
+            Some(k) => encrypt_blob(k, &plain)?,
             None => plain,
         };
         remote.put_object(manifest_key, &payload, remote_etag.as_deref())?;
@@ -588,7 +588,7 @@ fn upload_blob_if_needed(
         return Ok(());
     }
     let payload = match key {
-        Some(k) => encrypt_blob(k, &local.bytes),
+        Some(k) => encrypt_blob(k, &local.bytes)?,
         None => local.bytes.clone(),
     };
     remote.put_object(&obj_key, &payload, None)?;
@@ -630,7 +630,11 @@ fn write_sync_conflict_copy(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), 
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     #[cfg(target_arch = "wasm32")]
-    let secs = super::e2ee::next_nonce_seq();
+    let secs = {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static CONFLICT_SEQ: AtomicU64 = AtomicU64::new(1);
+        CONFLICT_SEQ.fetch_add(1, Ordering::Relaxed)
+    };
     let (dir, file) = match rel.rsplit_once('/') {
         Some((d, f)) => (Some(d), f),
         None => (None, rel),

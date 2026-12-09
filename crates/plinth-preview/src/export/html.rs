@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 
 use pulldown_cmark::{Event, Parser, Tag, html};
 
-use super::{resolve_local_asset, sanitize_link_url, split_front_matter};
+use super::{
+    resolve_local_asset, sanitize_css_color, sanitize_css_font_stack, sanitize_css_page_size,
+    sanitize_link_url, split_front_matter,
+};
 
 /// HTML 导出沿用的主题配色与排版指标。
 #[derive(Debug, Clone)]
@@ -51,6 +54,8 @@ pub struct HtmlExportOptions<'a> {
     /// 为 `true` 时将本地图片转为 Base64 `data:` URI 内联进单个 HTML 文件；为 `false` 时
     /// 收集到 `assets` 并改写为相对路径。
     pub inline_assets: bool,
+    /// Render ordinary single newlines as visible `<br>` line breaks.
+    pub preserve_line_breaks: bool,
     /// 主题外观配置。
     pub theme: HtmlTheme<'a>,
 }
@@ -102,6 +107,9 @@ pub fn render_html(
                     }
                 }
             }
+            Event::SoftBreak if options.preserve_line_breaks => {
+                event = Event::HardBreak;
+            }
             _ => {}
         }
         event
@@ -111,8 +119,38 @@ pub fn render_html(
     html::push_html(&mut body_html, events);
 
     let theme = &options.theme;
-    let letter_spacing_css = if theme.letter_spacing.abs() > f32::EPSILON {
-        format!("\n  letter-spacing: {}em;", theme.letter_spacing)
+    let page_size = sanitize_css_page_size(theme.page_size_css);
+    let bg = sanitize_css_color(theme.bg, "#ffffff");
+    let fg = sanitize_css_color(theme.fg, "#1f2328");
+    let muted = sanitize_css_color(theme.muted, "#656d76");
+    let accent = sanitize_css_color(theme.accent, "#0969da");
+    let border = sanitize_css_color(theme.border, "#d0d7de");
+    let code_bg = sanitize_css_color(theme.code_bg, "#f6f8fa");
+    let quote_bg = sanitize_css_color(theme.quote_bg, "#f6f8fa");
+    let body_font = sanitize_css_font_stack(theme.body_font, "sans-serif");
+    let code_font = sanitize_css_font_stack(theme.code_font, "monospace");
+    let base_size = if theme.base_size.is_finite() {
+        theme.base_size
+    } else {
+        16.0
+    };
+    let line_height = if theme.line_height.is_finite() {
+        theme.line_height
+    } else {
+        1.5
+    };
+    let letter_spacing = if theme.letter_spacing.is_finite() {
+        theme.letter_spacing
+    } else {
+        0.0
+    };
+    let content_width = if theme.content_width.is_finite() {
+        theme.content_width
+    } else {
+        720.0
+    };
+    let letter_spacing_css = if letter_spacing.abs() > f32::EPSILON {
+        format!("\n  letter-spacing: {letter_spacing}em;")
     } else {
         String::new()
     };
@@ -195,20 +233,6 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
   body {{ padding: 0; background: #ffffff; }}
   main {{ max-width: none; }}
 }}"#,
-        page_size = theme.page_size_css,
-        bg = theme.bg,
-        fg = theme.fg,
-        muted = theme.muted,
-        accent = theme.accent,
-        border = theme.border,
-        code_bg = theme.code_bg,
-        quote_bg = theme.quote_bg,
-        body_font = theme.body_font,
-        code_font = theme.code_font,
-        base_size = theme.base_size,
-        line_height = theme.line_height,
-        letter_spacing_css = letter_spacing_css,
-        content_width = theme.content_width,
     );
 
     let mut html = String::with_capacity(css.len() + body_html.len() + 256);

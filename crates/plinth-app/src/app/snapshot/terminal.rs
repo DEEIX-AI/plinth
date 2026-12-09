@@ -137,9 +137,9 @@ fn the_panel_takes_its_room_from_the_editor_card() {
     assert_eq!(l.terminal.bottom(), before.bottom());
     assert_eq!(l.terminal.x, before.x);
     assert_eq!(l.terminal.w, before.w);
-    assert_eq!(l.editor.bottom() + ISLAND_GAP, l.terminal.y);
+    assert_eq!(l.editor.bottom() + TERMINAL_GAP, l.terminal.y);
     assert_eq!(l.text.h, l.editor.h);
-    assert_eq!(l.terminal_divider.y, l.editor.bottom());
+    assert_eq!(l.terminal_divider.y + 2.5, l.editor.bottom());
 
     // 网格放得下的列数行数和面板一致。
     let size = app.terminal_size();
@@ -1334,7 +1334,7 @@ fn a_maximized_terminal_on_the_right_leaves_the_sidebar_toggle_usable() {
 
 #[test]
 fn right_docked_terminal_falls_back_to_bottom_when_narrow_and_returns_when_wider() {
-    use crate::theme::ISLAND_GAP;
+    use crate::theme::TERMINAL_GAP;
     use plinth_render::Renderer;
     use winit::window::CursorIcon;
 
@@ -1390,7 +1390,7 @@ fn right_docked_terminal_falls_back_to_bottom_when_narrow_and_returns_when_wider
     assert!(app.terminal_drawn_right());
     assert_eq!(
         app.layout.terminal.x,
-        app.layout.editor.right() + ISLAND_GAP
+        app.layout.editor.right() + TERMINAL_GAP
     );
     assert!(app.layout.terminal.w >= terminal::MIN_WIDTH);
 

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::test_util::scratch;
-use crate::tools::format::tests::fake_tool;
+use crate::tools::shell::tests::fake_tool;
 
 fn sh(script: &str) -> Command {
     let mut command = Command::new("/bin/sh");

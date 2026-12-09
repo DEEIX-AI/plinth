@@ -151,6 +151,9 @@ impl App {
 
         self.apply_compact_folders();
         self.folder_opened();
+        if self.panels.sidebar.view == SidebarView::Files && self.state.sidebar_outline {
+            self.restore_sidebar_view();
+        }
         self.focus = match self.panels.sidebar.view {
             SidebarView::Files => Focus::Tree,
             SidebarView::Outline => Focus::Outline,
@@ -170,6 +173,16 @@ impl App {
             self.restore_group(session.as_ref());
         }
         self.watch_extra_folders();
+        let library_tabs: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| doc.reading == Some(plinth_editor::Reading::Library))
+            .map(|doc| doc.id)
+            .collect();
+        if !library_tabs.is_empty() {
+            self.close_documents(&library_tabs);
+        }
         let restored = restore_tabs(
             &mut self.editor,
             session.as_ref(),
@@ -191,7 +204,11 @@ impl App {
             self.focus = Focus::Editor;
             self.note_recent_file();
         }
+        self.ensure_default_home_tab();
         self.switch_terminal(session.as_ref().and_then(|s| s.terminal.as_ref()));
+        if self.panels.sidebar.view == SidebarView::Outline {
+            self.sync_outline(Instant::now());
+        }
 
         self.relayout();
         self.ensure_caret_visible();
@@ -231,6 +248,16 @@ impl App {
                 }
             });
         }
+        let library_tabs: Vec<_> = self
+            .editor
+            .documents
+            .iter()
+            .filter(|doc| doc.reading == Some(plinth_editor::Reading::Library))
+            .map(|doc| doc.id)
+            .collect();
+        if !library_tabs.is_empty() {
+            self.close_documents(&library_tabs);
+        }
         self.editor.workspace = None;
         self.refresh_project_attribution();
         // 标签都关了，没有要备份的：放开这个目录的备份锁（见 `release_folder_lock`）。
@@ -266,7 +293,6 @@ impl App {
         self.overlays.picker.index.cancel();
         self.overlays.picker.index = FileIndex::default();
         self.overlays.picker.notebook_cache = Default::default();
-        self.jumps.definitions = None;
         if self.overlays.picker.open {
             self.close_picker();
         }

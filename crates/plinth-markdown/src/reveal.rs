@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
 
-use super::{Block, Builder, Inline, Run, SourceMap, Style, options, parse};
+use super::{Block, Builder, Inline, Run, SourceMap, Style, options, parse_with_line_breaks};
 
 /// 编辑器核心 · 行内标记显隐：从当前段落或标题的原文 `text` 生成可编辑的排版块。
 /// 显露标记改变的是显示文本和位置映射，不是文件内容或撤销历史。
@@ -44,8 +44,19 @@ pub fn reveal_blocks(
     insert: Option<&str>,
     leading_quote: bool,
 ) -> Vec<Block> {
+    reveal_blocks_with_line_breaks(text, caret, insert, leading_quote, false)
+}
+
+/// Variant of `reveal_blocks` that optionally preserves ordinary single newlines as visible breaks.
+pub fn reveal_blocks_with_line_breaks(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    leading_quote: bool,
+    preserve_line_breaks: bool,
+) -> Vec<Block> {
     let lines = Lines::strip(text, leading_quote);
-    lines.reveal_blocks(text, caret, insert, leading_quote)
+    lines.reveal_blocks(text, caret, insert, leading_quote, preserve_line_breaks)
 }
 
 /// Render a focused table cell with inline syntax and preserve literal block prefixes.
@@ -268,6 +279,45 @@ impl Lines {
         Block::Paragraph(verbatim(plain, insert, |at| Some(self.to_text(at))))
     }
 
+    /// Preserve quote-container context when `Lines::strip` exposes a non-quoted Setext underline.
+    ///
+    /// Returns `Some(None)` if `text` is genuinely a `Heading` inside the quote,
+    /// `Some(Some(inline))` if `text` is a single `Paragraph` inside the quote,
+    /// or `None` if stripping `>` merged across a block break (e.g. `> foo\n---`).
+    fn inspect_quoted_setext(
+        &self,
+        text: &str,
+        preserve_line_breaks: bool,
+    ) -> Option<Option<Inline>> {
+        let mut parsed = parse_with_line_breaks(text, preserve_line_breaks);
+        if parsed.blocks.len() != 1 {
+            return None;
+        }
+        let block_start = parsed.ranges.first().map_or(0, |r| r.start);
+        let mut cur = parsed.blocks.pop()?;
+        while let Block::Quote(_, mut inner) = cur {
+            if inner.len() != 1 {
+                return None;
+            }
+            cur = inner.pop()?;
+        }
+        match cur {
+            Block::Heading(1 | 2, _) => Some(None),
+            Block::Paragraph(mut inline) => {
+                let base = block_start + inline.source;
+                let mut remapped = SourceMap::default();
+                for (at, raw_src, len) in inline.map.iter_spans() {
+                    let plain_src = self.to_plain(base + raw_src);
+                    remapped.push(at, plain_src, len);
+                }
+                inline.map = remapped;
+                inline.source = 0;
+                Some(Some(inline))
+            }
+            _ => None,
+        }
+    }
+
     /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记。
     fn reveal_blocks(
         &self,
@@ -275,6 +325,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<&str>,
         leading_quote: bool,
+        preserve_line_breaks: bool,
     ) -> Vec<Block> {
         let insert = caret.zip(insert);
         let plain = &self.plain;
@@ -283,10 +334,12 @@ impl Lines {
             let text = text.trim_end_matches(['\n', '\r']);
             return vec![Block::Paragraph(verbatim(text, insert, Some))];
         }
-        if let Some(blocks) = self.split_new_list_blocks(text, caret, insert, leading_quote) {
+        if let Some(blocks) =
+            self.split_new_list_blocks(text, caret, insert, leading_quote, preserve_line_breaks)
+        {
             return blocks;
         }
-        let parsed = parse(plain);
+        let parsed = parse_with_line_breaks(plain, preserve_line_breaks);
         if parsed.blocks.is_empty() {
             return vec![self.verbatim_block(insert)];
         }
@@ -306,6 +359,27 @@ impl Lines {
                     ))]
                 }
                 [Block::Heading(level, inline)] => {
+                    if leading_quote
+                        && matches!(level, 1 | 2)
+                        && !plain.trim_start_matches([' ', '\t']).starts_with('#')
+                    {
+                        match self.inspect_quoted_setext(text, preserve_line_breaks) {
+                            Some(Some(para)) => {
+                                return vec![Block::Paragraph(self.reveal_slice(
+                                    text,
+                                    0..plain.len(),
+                                    0,
+                                    &para,
+                                    caret,
+                                    insert,
+                                    leading_quote,
+                                    None,
+                                ))];
+                            }
+                            None => return vec![self.verbatim_block(insert)],
+                            Some(None) => {}
+                        }
+                    }
                     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
                     vec![Block::Heading(
                         *level,
@@ -389,6 +463,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<(usize, &str)>,
         leading_quote: bool,
+        preserve_line_breaks: bool,
     ) -> Option<Vec<Block>> {
         let plain = &self.plain;
         let mut splits = Vec::new();
@@ -420,7 +495,7 @@ impl Lines {
             let block_caret = here.then_some(caret).flatten();
             let block_insert = here.then_some(insert).flatten();
             if part.start == 0 {
-                let parsed = parse(&plain[part.clone()]);
+                let parsed = parse_with_line_breaks(&plain[part.clone()], preserve_line_breaks);
                 match parsed.blocks.as_slice() {
                     [Block::Paragraph(inline)] => {
                         let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
@@ -516,6 +591,7 @@ impl Lines {
             let src = base + raw_src;
             emit(&mut out, s..src.max(s), t..at.max(t));
             t = t.max(at);
+            s = s.max(src);
             if len > 0 {
                 out.copy(inline, at..at + len, Some((src, self)), &elements, caret);
                 t = at + len;

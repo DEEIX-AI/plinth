@@ -465,7 +465,8 @@ impl Cx<'_, '_> {
                 break;
             }
         }
-        let height = top.clamp(row.line_h * 3.0, max_height + 8.0) + 6.0;
+        let min_h = row.line_h * 3.0;
+        let height = top.clamp(min_h, (max_height + 8.0).max(min_h)) + 6.0;
         let box_rect = Rect::new(area.x, area.y + 2.0, area.w, height);
         out.items.insert(
             first,
@@ -549,7 +550,8 @@ impl Cx<'_, '_> {
     ) -> f32 {
         let size = self.base * 0.83;
         let height = (size * 2.04).round().max(26.0);
-        let label_width = (area.w * 0.22).clamp(96.0, size * 9.5);
+        let max_label_w = (size * 9.5).max(1.0);
+        let label_width = (area.w * 0.22).clamp(96.0_f32.min(max_label_w), max_label_w);
         let can_pair = area.w >= 440.0;
         let col_gap = 20.0;
         let half_w = ((area.w - col_gap) * 0.5).floor();

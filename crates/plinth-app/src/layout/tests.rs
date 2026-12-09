@@ -198,7 +198,7 @@ fn the_sidebar_toggle_stays_next_to_the_traffic_lights() {
     );
     let (files, search) = (tabs[0].0, tabs[1].0);
     let last = tabs.last().unwrap().0;
-    assert_eq!(last.right() + 2.0, open.sidebar.right() - 8.0);
+    assert_eq!(last.right() + 2.0, open.sidebar.right() - 12.0);
     assert_eq!(search.x, files.right() + SEGMENT_SPACING);
     assert_eq!(
         files.y + files.h / 2.0,
@@ -218,7 +218,7 @@ fn the_sidebar_toggle_stays_next_to_the_traffic_lights() {
     let all = [SidebarView::Files, SidebarView::Search].map(|v| (v, 1.0));
     let tabs = view_tabs(narrow.sidebar_button, narrow.sidebar, &all);
     assert!(tabs[0].0.x - 2.0 >= narrow.sidebar_button.right() + SEGMENT_GAP);
-    assert!(tabs.last().unwrap().0.right() + 2.0 <= narrow.sidebar.right() - 8.0);
+    assert!(tabs.last().unwrap().0.right() + 2.0 <= narrow.sidebar.right() - 12.0);
     // 第二段出现到一半：它和前面的缝都只有一半宽，整个控件仍靠右，前一段往右让出一半。
     let mut growing = all;
     growing[1].1 = 0.5;
@@ -238,18 +238,15 @@ fn the_sidebar_toggle_stays_next_to_the_traffic_lights() {
 fn hidden_sidebar_moves_button_next_to_traffic_lights() {
     let layout = Layout::compute(1000.0, 600.0, 260.0, 0.0, 0, 0, 40.0, STATUS_HEIGHT);
     assert!(layout.sidebar.right() <= 0.0);
-    assert_eq!(layout.editor.x, ISLAND_MARGIN);
+    assert_eq!(layout.editor.x, 0.0);
     assert_eq!(
         layout.sidebar_button.x,
         first_button_x(icons::SIDEBAR_WIDTH)
     );
     assert!(layout.tabs.x > layout.sidebar_button.right());
-    // 顶栏右端不放按钮，标签栏延伸到编辑区卡片的右端，只留出边距。
+    // 顶栏右端不放按钮，标签栏延伸到贴边编辑区的右端，只留出边距。
     assert_eq!(layout.tabs.right(), layout.top_bar.right() - 8.0);
-    assert_eq!(
-        layout.top_bar.right(),
-        layout.window.right() - ISLAND_MARGIN
-    );
+    assert_eq!(layout.top_bar.right(), layout.window.right());
     assert_eq!(layout.editor.bottom(), layout.status.y);
 }
 
@@ -260,13 +257,9 @@ fn sidebar_slides_during_animation() {
     let tiny = Layout::compute(1000.0, 600.0, 260.0, 0.1, 0, 0, 40.0, STATUS_HEIGHT);
     let closed = Layout::compute(1000.0, 600.0, 260.0, 0.0, 0, 0, 40.0, STATUS_HEIGHT);
 
-    // 侧栏卡片保持原宽滑出，与编辑区卡片之间始终隔 `ISLAND_GAP`。
-    let card_w = 260.0 - ISLAND_MARGIN - ISLAND_GAP / 2.0;
-    assert_eq!(
-        (half.sidebar.w, half.sidebar.right()),
-        (card_w, 130.0 - ISLAND_GAP / 2.0)
-    );
-    assert_eq!(half.editor.x - half.sidebar.right(), ISLAND_GAP);
+    // 侧栏整列保持原宽滑出，右边缘紧贴编辑区左边缘。
+    assert_eq!((half.sidebar.w, half.sidebar.right()), (260.0, 130.0));
+    assert_eq!(half.editor.x, half.sidebar.right());
     assert_eq!(half.splitter.w, 0.0);
     assert!(open.splitter.w > 0.0);
 
@@ -281,17 +274,16 @@ fn sidebar_slides_during_animation() {
 
 #[test]
 fn dragging_the_splitter_keeps_the_sidebar_in_place() {
-    // 拖动分隔条时宽度带小数（来自鼠标位置）。侧栏卡片的左边缘始终离窗口左边缘
-    // `ISLAND_MARGIN`，右边缘与编辑区卡片相隔 `ISLAND_GAP`，都在整像素上；宽度逐步增大时编辑区
-    // 只向右移动，不会回跳。
+    // 拖动分隔条时宽度带小数（来自鼠标位置）。侧栏始终贴紧窗口左边缘（0），
+    // 右边缘与编辑区左边缘紧接，都在整像素上；宽度逐步增大时编辑区只向右移动，不会回跳。
     let mut last = 0.0;
     for i in 0..=40 {
         let width = 260.0 + i as f32 * 0.125;
         let l = Layout::compute(1000.0, 600.0, width, 1.0, 0, 0, 40.0, STATUS_HEIGHT);
         for rect in [l.sidebar, l.sidebar_header, l.tree] {
-            assert_eq!(rect.x, ISLAND_MARGIN, "{width}");
+            assert_eq!(rect.x, 0.0, "{width}");
         }
-        assert_eq!(l.sidebar.right() + ISLAND_GAP, l.editor.x, "{width}");
+        assert_eq!(l.sidebar.right(), l.editor.x, "{width}");
         assert_eq!(l.editor.x, l.editor.x.round(), "{width}");
         assert!(l.editor.x >= last, "{width}");
         last = l.editor.x;

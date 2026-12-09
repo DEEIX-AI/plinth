@@ -6,11 +6,12 @@
 //! x 向右、y 向下；各区域的位置由 `crate::layout` 计算。
 
 use std::borrow::Cow;
+use std::f32::consts::{FRAC_PI_2, PI};
 use std::ops::Range;
 
 use plinth_editor::EntryKind;
 use plinth_i18n::t;
-use plinth_render::{Color, Faux, FontKind, Frame, Rect};
+use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::animation::{Card, dialog_curve, reveal};
@@ -33,16 +34,22 @@ mod fields;
 mod note_property;
 mod overlays;
 #[cfg(all(test, unix))]
+#[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use overlays::NOTICE_TEXT_X;
 mod popup_menu;
 pub(crate) mod preview;
+mod primitives;
 pub(crate) mod settings;
 mod status;
 mod suggest;
 mod terminal;
+mod text;
 mod tooltip;
 mod word_highlight;
 mod workspace;
+
+pub(in crate::view) use primitives::*;
+pub(in crate::view) use text::*;
 
 use tooltip::draw_tooltip;
 #[cfg(test)]
@@ -59,12 +66,16 @@ use overlays::{
 };
 use status::draw_status;
 use workspace::sidebar::{
-    draw_sidebar, draw_sidebar_button, draw_tree_overflow, draw_tree_overflow_closing,
-    tree_overflow,
+    draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
+    draw_tree_overflow_closing, tree_overflow,
 };
 use workspace::top_bar::{
     draw_settings_button, draw_terminal_button, draw_top_bar, draw_window_controls,
 };
+
+fn tab_strip_shown(app: &App) -> bool {
+    !app.editor.tabs().is_empty()
+}
 
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
 ///
@@ -72,9 +83,21 @@ use workspace::top_bar::{
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &app.palette);
+    let top_bg = if tab_strip_shown(app) || app.panes.card.is_some() {
+        p.tab_strip_bg()
+    } else {
+        p.editor_bg
+    };
+    let top_bar = match app.panes.card {
+        Some(card) => Rect::new(card.x, app.panes.area.y, card.w, TOP_BAR),
+        None if !tab_strip_shown(app) => {
+            Rect::new(l.top_bar.x, 0.0, l.top_bar.w, l.top_bar.bottom())
+        }
+        None => l.top_bar,
+    };
     [
         (l.sidebar, p.sidebar_bg),
-        (l.top_bar, p.editor_bg),
+        (top_bar, top_bg),
         // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
         (app.panes.card.unwrap_or(l.editor), p.editor_bg),
     ]
@@ -91,15 +114,53 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, _front: bool) {
         editor::PaneView::Diff(index) => diff::draw_diff(app, frame, index),
     }
     editor::draw_split(app, frame);
+    if app.panes.card.is_some() {
+        draw_pane_top_border(app, frame);
+    }
     preview::markdown::draw_diagram_view(app, frame);
 }
 
-/// 绘制窗格之间的分隔线；悬停或拖动时加深。
+/// 绘制单个窗格编辑区上沿的极淡 `1 px` 轮廓线，绕开该窗格当前活页标签的底部外翻反圆角接缝。
+fn draw_pane_top_border(app: &App, frame: &mut Frame<'_>) {
+    let l = &app.layout;
+    let border = app.palette.chrome_border();
+    let top_start = l.editor.x;
+    let top_y = (l.editor.y - 1.0).max(0.0);
+    let active_tab = app
+        .editor
+        .active
+        .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
+        .map(|h| h.tab);
+    if let Some(tab) = active_tab {
+        let r = 7.0_f32.min(tab.h * 0.5).min(tab.w * 0.5);
+        let gap_left = (tab.x - r).clamp(top_start, l.editor.right());
+        let gap_right = (tab.right() + r).clamp(top_start, l.editor.right());
+        if gap_left > top_start {
+            frame.rect(
+                Rect::new(top_start, top_y, gap_left - top_start, 1.0),
+                border,
+            );
+        }
+        if l.editor.right() > gap_right {
+            frame.rect(
+                Rect::new(gap_right, top_y, l.editor.right() - gap_right, 1.0),
+                border,
+            );
+        }
+    } else if l.editor.right() > top_start {
+        frame.rect(
+            Rect::new(top_start, top_y, l.editor.right() - top_start, 1.0),
+            border,
+        );
+    }
+}
+
+/// 绘制窗格之间的分隔线；悬停或拖动时用强调色突出。
 fn draw_pane_dividers(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     for divider in &app.panes.dividers {
         let active = app.active_pane_divider() == Some(divider.index);
-        let color = if active { p.accent } else { p.border };
+        let color = if active { p.accent } else { p.chrome_border() };
         frame.rect(divider.line, color);
     }
 }
@@ -228,10 +289,15 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         round_editor_corners(app, frame);
     }
     terminal::draw_terminal(app, frame);
-    // 侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
-    if !app.sidebar_open() && app.focus_chrome_dimmed() {
-        frame.with_opacity(0.18, |frame| draw_sidebar_button(app, frame));
+    // 主菜单按钮、侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
+    let menu_open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
+    if !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open {
+        frame.with_opacity(0.18, |frame| {
+            draw_app_menu_button(app, frame);
+            draw_sidebar_button(app, frame);
+        });
     } else {
+        draw_app_menu_button(app, frame);
         draw_sidebar_button(app, frame);
     }
     draw_window_controls(app, frame);
@@ -278,8 +344,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     } else if let Some(ghost) = &app.overlays.picker.places_out {
         editor::places::draw_ghost(app, frame, ghost);
     }
-
-    editor::hint::draw_name_hint(app, frame);
 
     app.hits.conflict_card = draw_conflict(app, frame);
     if !app.settings.open {
@@ -351,45 +415,124 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
     alert::draw(app, frame);
 }
 
-/// 把侧栏、编辑区（以及终端面板）的四角改为圆角。
-///
-/// 卡片内容按直角矩形绘制，最后用窗口底色覆盖四角圆弧外侧的部分；之后绘制的浮层不受影响。
-/// `editor` 为假时不修整编辑区：终端面板正盖在它上面，它的圆角已在面板之前修整过。
+/// 修整贴边文件夹编辑区的上沿圆角与极淡 `1 px` 轮廓线，并绘制编辑器与终端之间的 `1 px` 分隔缝。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     let l = &app.layout;
-
-    if l.sidebar.right() > 0.0 {
-        round_island(app, frame, l.sidebar);
-    }
     if editor {
         round_editor_corners(app, frame);
     }
-    if l.terminal.h > 0.0 {
-        round_island(app, frame, l.terminal);
+    if l.terminal.w > 0.0 && l.terminal.h > 0.0 && app.terminal_fill() < 1.0 {
+        let border = app.palette.chrome_border();
+        if app.terminal.drawn_right {
+            frame.rect(
+                Rect::new(l.editor.right(), l.terminal.y, TERMINAL_GAP, l.terminal.h),
+                border,
+            );
+        } else {
+            frame.rect(
+                Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, TERMINAL_GAP),
+                border,
+            );
+        }
     }
 }
 
-/// 修整编辑区卡片（顶栏那一行连同下面的编辑区）的四角，见 [`draw_island_corners`]。
+/// 修整贴边编辑区纸面的左上圆角并绘制外沿极淡 `1 px` 轮廓线（绕开当前活页标签接缝）。
 fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
     let l = &app.layout;
-    let editor = if app.panes.card.is_some() {
-        app.panes.area
+    let border = app.palette.chrome_border();
+    if let Some(sheet) = app.panes.card {
+        if sheet.x >= 1.0 {
+            frame.rect(
+                Rect::new(
+                    sheet.x - 1.0,
+                    sheet.y,
+                    1.0,
+                    (l.window.bottom() - sheet.y).max(0.0),
+                ),
+                border,
+            );
+        }
+        return;
+    }
+    if !tab_strip_shown(app) {
+        if l.top_bar.x >= 1.0 {
+            frame.rect(
+                Rect::new(l.top_bar.x - 1.0, 0.0, 1.0, l.window.bottom()),
+                border,
+            );
+        }
+        return;
+    }
+    let active_tab = app
+        .editor
+        .active
+        .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
+        .map(|h| h.tab);
+    let sheet = l.editor;
+    let [full_tl, ..] = app.island_corners(sheet);
+    let tl = if sheet.x > 0.5 && !active_tab.is_some_and(|t| t.x - sheet.x < full_tl + 7.0) {
+        full_tl
     } else {
-        Rect::new(
-            l.top_bar.x,
-            l.top_bar.y,
-            l.top_bar.w,
-            l.editor.bottom() - l.top_bar.y,
-        )
+        0.0
     };
-    round_island(app, frame, editor);
+    round_rect_corners(frame, sheet, [tl, 0.0, 0.0, 0.0], app.palette.frame_bg);
+
+    if sheet.x >= 1.0 {
+        let left_top = sheet.y + tl;
+        frame.rect(
+            Rect::new(
+                sheet.x - 1.0,
+                left_top,
+                1.0,
+                (l.window.bottom() - left_top).max(0.0),
+            ),
+            border,
+        );
+    }
+    if tl > 0.5 {
+        let arc = Stroke::Arc(sheet.x + tl, sheet.y + tl, tl + 0.5, -PI, -FRAC_PI_2);
+        frame.stroke(
+            &[arc],
+            1.0,
+            border,
+            Rect::new(
+                (sheet.x - 1.0).max(0.0),
+                (sheet.y - 1.0).max(0.0),
+                tl + 1.0,
+                tl + 1.0,
+            ),
+        );
+    }
+
+    let top_start = sheet.x + tl;
+    let top_y = (sheet.y - 1.0).max(0.0);
+    if let Some(tab) = active_tab {
+        let r = 7.0_f32.min(tab.h * 0.5).min(tab.w * 0.5);
+        let gap_left = (tab.x - r).clamp(top_start, sheet.right());
+        let gap_right = (tab.right() + r).clamp(top_start, sheet.right());
+        if gap_left > top_start {
+            frame.rect(
+                Rect::new(top_start, top_y, gap_left - top_start, 1.0),
+                border,
+            );
+        }
+        if sheet.right() > gap_right {
+            frame.rect(
+                Rect::new(gap_right, top_y, sheet.right() - gap_right, 1.0),
+                border,
+            );
+        }
+    } else if sheet.right() > top_start {
+        frame.rect(
+            Rect::new(top_start, top_y, sheet.right() - top_start, 1.0),
+            border,
+        );
+    }
 }
 
-/// 按 [`App::island_corners`] 给出的四角半径修整卡片 `rect` 的圆角；四个角半径不全相同时分
-/// 四个象限分别裁切，避免圆角较大的外角把相邻内角一并裁大。
-fn round_island(app: &App, frame: &mut Frame<'_>, rect: Rect) {
-    let [tl, tr, br, bl] = app.island_corners(rect);
-    let bg = app.palette.frame_bg;
+/// 按指定四角半径 `[tl, tr, br, bl]` 用 `bg` 修整矩形 `rect` 的圆角。
+fn round_rect_corners(frame: &mut Frame<'_>, rect: Rect, [tl, tr, br, bl]: [f32; 4], bg: Color) {
     if tl == tr && tr == br && br == bl {
         frame.round_corners(rect, tl, bg);
         return;
@@ -528,575 +671,6 @@ fn draw_drag_card(app: &App, frame: &mut Frame<'_>, name: Cow<'_, str>) -> (Rect
     let icon_x = card.x + 12.0;
     ui_text(frame, app, icon_x + 18.0, card, &name, p.text, card);
     (card, icon_x, cy)
-}
-
-/// 绘制按钮的悬停提示。
-///
-/// 返回文本在 `rect` 内垂直居中时的基线 y 坐标（逻辑像素，取整）。
-fn baseline_in(rect: Rect, ascent: f32, descent: f32) -> f32 {
-    (rect.y + (rect.h - (ascent + descent)) / 2.0 + ascent).round()
-}
-
-/// 返回字号为 `size` 的界面文本的视觉中心在基线上方的高度（逻辑像素）。
-///
-/// 视觉中心取小写字母中心与大写字母中心的中点，即（x 高度 + 大写高度）÷ 4。按字体的升降部
-/// 高度居中时，界面字体的下沿比上沿短，小写字母比行的中心低约 1 像素，与按几何中心放置的
-/// 关闭按钮、行底色不对齐；按视觉中心居中后，文字、图标和按钮的垂直位置一致。
-fn optical_center(app: &App, size: f32) -> f32 {
-    let k = size / app.fonts.ui;
-    (app.metrics.ui.x_height + app.metrics.ui.cap_height) * k / 4.0
-}
-
-/// 返回字号为 `size` 的界面文本在 `row` 内垂直居中时的基线 y 坐标（逻辑像素，取整）。
-fn ui_baseline(app: &App, row: Rect, size: f32) -> f32 {
-    (row.y + row.h / 2.0 + optical_center(app, size)).round()
-}
-
-/// 返回与 `row` 内字号为 `size` 的界面文本对齐的图标中心 y 坐标（逻辑像素）：文本的视觉中心，
-/// 与行的垂直中心只差基线取整的不到半个像素。
-///
-/// 结果取整到 0.5 逻辑像素：缩放倍数为 2 时，结果落在整数物理像素上，线条边缘清晰。
-fn icon_center_y(app: &App, row: Rect, size: f32) -> f32 {
-    let center = ui_baseline(app, row, size) - optical_center(app, size);
-    (center * 2.0).round() / 2.0
-}
-
-/// 返回与 `row` 内界面文本 `text` 对齐的图标中心 y 坐标（逻辑像素）：含全角字符时对齐汉字的
-/// 视觉中心，即大写字母高度的一半；否则与 [`icon_center_y`] 相同。
-fn text_icon_center_y(app: &App, row: Rect, size: f32, text: &str) -> f32 {
-    let wide = |c: char| plinth_core::text::char_cells(c, 0, 1) > 1;
-    if !text.chars().any(wide) {
-        return icon_center_y(app, row, size);
-    }
-    let k = size / app.fonts.ui;
-    let center = ui_baseline(app, row, size) - app.metrics.ui.cap_height * k / 2.0;
-    (center * 2.0).round() / 2.0
-}
-
-/// 在 `row` 内垂直居中绘制一段字号为 `size` 的界面文本，返回文本末尾的 x 坐标。
-///
-/// `(x, row)` 为文本起点的 x 和所在的行；超出 `clip` 的部分不绘制。
-fn label(
-    frame: &mut Frame<'_>,
-    app: &App,
-    size: f32,
-    (x, row): (f32, Rect),
-    text: &str,
-    color: Color,
-    clip: Rect,
-) -> f32 {
-    let baseline = ui_baseline(app, row, size);
-    frame.text(FontKind::Ui, size, x, baseline, text, color, clip)
-}
-
-/// 与 [`label`] 相同，但把 `marked` 中的字符（字符下标，升序）用强调色绘制。
-///
-/// 用于在快速打开和命令面板中标出查询命中的字符。文本按是否命中分成若干段依次绘制；界面
-/// 字体不做字距调整，段与段之间没有可见间隙。
-#[allow(clippy::too_many_arguments)]
-fn marked_label(
-    frame: &mut Frame<'_>,
-    app: &App,
-    size: f32,
-    (x, row): (f32, Rect),
-    text: &str,
-    marked: &[usize],
-    color: Color,
-    clip: Rect,
-) -> f32 {
-    let accent = app.palette.accent;
-    let (mut x, mut start, mut on) = (x, 0, false);
-    for (i, (at, _)) in text.char_indices().enumerate() {
-        let hit = marked.binary_search(&i).is_ok();
-        if hit != on {
-            if at > start {
-                let c = if on { accent } else { color };
-                x = label(frame, app, size, (x, row), &text[start..at], c, clip);
-            }
-            (start, on) = (at, hit);
-        }
-    }
-    let c = if on { accent } else { color };
-    label(frame, app, size, (x, row), &text[start..], c, clip)
-}
-
-/// 绘制输入框的外框：平时没有边框，只在底色 `base` 上铺一层略深的中性色。
-///
-/// 有焦点时改为编辑区底色并加一圈强调色外环，出错时外环为错误色。侧栏的搜索框、提交信息框和
-/// 日志标签的筛选框共用该函数。输入框不加边框：接近白色的侧栏上叠加多个浅色边框时层次混乱，
-/// 只保留一层底色时层次更清楚。
-///
-/// 外环宽度为整数个物理像素（缩放倍数四舍五入，至少为 1）：输入框四边先对齐到物理像素，再向外
-/// 扩出外环。缩放倍数不是整数（系统缩放 125%、界面缩放 110% 等）时，若按逻辑像素外扩 1，四边
-/// 各自取整后宽度在 0 到 2 个物理像素之间，宽度不一致。
-fn field_box(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    base: Color,
-    focused: bool,
-    error: bool,
-) {
-    let p = &app.palette;
-    let ring = if error {
-        Some(p.error)
-    } else if focused {
-        Some(p.accent)
-    } else {
-        None
-    };
-    match ring {
-        Some(color) => {
-            let scale = frame.scale();
-            let snap = |v: f32| (v * scale).round() / scale;
-            let (x, y) = (snap(rect.x), snap(rect.y));
-            let inner = Rect::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y);
-            let ring = scale.round().max(1.0) / scale;
-            frame.rounded(inner.inset(-ring, -ring), color, RADIUS_ROW + ring);
-            frame.rounded(inner, p.editor_bg, RADIUS_ROW);
-        }
-        None => frame.rounded(rect, workspace::over(base, p.hover), RADIUS_ROW),
-    }
-}
-
-/// 侧栏中空列表说明的居中范围（逻辑像素）：顶栏以下的整个侧栏。
-fn sidebar_span(app: &App) -> Rect {
-    let s = app.layout.sidebar;
-    Rect::new(s.x, TOP_BAR_END, s.w, (s.bottom() - TOP_BAR_END).max(0.0))
-}
-
-/// 绘制列表为空时（没有结果、没有更改、尚无提交）的说明文字。
-///
-/// 标题一行使用正文字号和次要色，下方可附一行淡色小字作补充，放不下时按宽度折行。整块在
-/// `span`（纵向范围）内上下居中，中线位于 `span` 高度的 45% 处，列表很矮时顶部至少留
-/// 16 逻辑像素。
-///
-/// 居中参照 `span` 而非各自的列表：各视图的列表起始高度不同，按列表居中会使切换视图时说明
-/// 文字上下跳动。返回最后一行的下沿，供调用方在说明下方继续排列按钮。
-fn draw_empty_state(
-    app: &App,
-    frame: &mut Frame<'_>,
-    (area, span): (Rect, Rect),
-    title: &str,
-    detail: Option<&str>,
-) -> f32 {
-    // 每行高 22 逻辑像素：正文一行 20，两行之间留 2。
-    const ROW: f32 = 22.0;
-    let p = &app.palette;
-    let room = (area.w - 32.0).max(40.0);
-    let mut lines = vec![(title, app.fonts.ui, p.text_muted)];
-    if let Some(detail) = detail {
-        let size = app.fonts.ui_small;
-        // 逐字累加宽度（界面字体不做字距调整），超出可用宽度时换行；每行至少一个字。
-        let (mut start, mut width) = (0, 0.0);
-        for (i, c) in detail.char_indices() {
-            let w = frame.measure(FontKind::Ui, size, c.encode_utf8(&mut [0; 4]));
-            if width + w > room && i > start {
-                lines.push((&detail[start..i], size, p.text_dim));
-                (start, width) = (i, 0.0);
-            }
-            width += w;
-        }
-        lines.push((&detail[start..], size, p.text_dim));
-    }
-    let block = lines.len() as f32 * ROW;
-    let top = (span.y + span.h * 0.45 - block / 2.0).max(area.y + 16.0);
-    for (i, (text, size, color)) in lines.iter().enumerate() {
-        let row = Rect::new(area.x, top + i as f32 * ROW, area.w, ROW);
-        let w = frame.measure(FontKind::Ui, *size, text);
-        let x = area.x + ((area.w - w) / 2.0).max(16.0);
-        label(frame, app, *size, (x, row), text, *color, area);
-    }
-    top + block
-}
-
-/// 在 `rect` 内垂直居中绘制一段字号为 `size`、没有小写字母的界面文本，返回文本末尾的 x 坐标。
-///
-/// 用于独自放在小框里的快捷键（⌘⇧F）、项目首字母、数字：按大写字母的高度居中（数字与大写字母
-/// 等高）。[`label`] 的视觉中心计入了小写字母的中心，此类文本按其居中会偏高约半个像素。
-/// 在一行内与普通文字并列的文本（状态栏、查找条的计数）仍用 [`label`]，与普通文字共用基线。
-///
-/// 含中日韩文字的文本（「双击」、姓名首字）按 [`label`] 的视觉中心居中：这些字的中心低于大写
-/// 字母的中心，按大写字母高度居中会偏低约 1 像素。
-fn caps_label(
-    frame: &mut Frame<'_>,
-    app: &App,
-    size: f32,
-    (x, rect): (f32, Rect),
-    text: &str,
-    color: Color,
-    clip: Rect,
-) -> f32 {
-    // U+2E80 起是中日韩部首、假名、表意文字和谚文；快捷键符号（⌘、⇧、→）都在它之前。
-    let baseline = if text.chars().any(|c| c >= '\u{2E80}') {
-        ui_baseline(app, rect, size)
-    } else {
-        let cap = app.metrics.ui.cap_height * size / app.fonts.ui;
-        (rect.y + rect.h / 2.0 + cap / 2.0).round()
-    };
-    frame.text(FontKind::Ui, size, x, baseline, text, color, clip)
-}
-
-/// 在 `row` 内按正文字号垂直居中绘制一段界面文本，返回文本末尾的 x 坐标。
-fn ui_text(
-    frame: &mut Frame<'_>,
-    app: &App,
-    x: f32,
-    row: Rect,
-    text: &str,
-    color: Color,
-    clip: Rect,
-) -> f32 {
-    label(frame, app, app.fonts.ui, (x, row), text, color, clip)
-}
-
-/// 与 [`ui_text`] 相同，文字倾斜；用于预览标签的名称。
-fn ui_text_italic(
-    frame: &mut Frame<'_>,
-    app: &App,
-    x: f32,
-    row: Rect,
-    text: &str,
-    color: Color,
-    clip: Rect,
-) -> f32 {
-    let size = app.fonts.ui;
-    let baseline = ui_baseline(app, row, size);
-    let italic = Faux {
-        italic: true,
-        ..Faux::default()
-    };
-    frame.text_faux(FontKind::Ui, italic, size, x, baseline, text, color, clip)
-}
-
-/// 在 `row` 内按小字号垂直居中绘制一段界面文本，返回文本末尾的 x 坐标。
-fn ui_text_small(
-    frame: &mut Frame<'_>,
-    app: &App,
-    x: f32,
-    row: Rect,
-    text: &str,
-    color: Color,
-    clip: Rect,
-) -> f32 {
-    label(frame, app, app.fonts.ui_small, (x, row), text, color, clip)
-}
-
-/// 返回列表行（文件树、搜索结果）的底色；不需要底色时返回 `None`。
-///
-/// 选中的行在有焦点时用强调的选中色，没有焦点时用不透明度减半的选中色，以便与悬停时的浅灰
-/// 区分。未选中但悬停的行用浅色，其余行没有底色。
-fn row_color(p: &Palette, selected: bool, focused: bool, hovered: bool) -> Option<Color> {
-    match (selected, hovered) {
-        (true, _) if focused => Some(p.selected),
-        (true, _) => Some(p.selected_unfocused),
-        (false, true) => Some(p.hover),
-        (false, false) => None,
-    }
-}
-
-/// 绘制文件图标，垂直中心在 `cy`，返回图标右边缘的 x 坐标。
-fn draw_file_icon(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    (x, cy): (f32, f32),
-    file_name: &str,
-    clip: Rect,
-) -> f32 {
-    let (glyph, color) = p.file_icon(file_name);
-    // 不取整：文件图标均由线条构成，`cy` 本身落在半像素上（[`icon_center_y`]）；取整上沿会使图标
-    // 比同一行的侧栏开关、修改圆点、加号低约半个像素。
-    icons::file(frame, (x, cy - 7.5), glyph, color, clip);
-    x + icons::FILE_WIDTH
-}
-
-fn center(rect: Rect) -> (f32, f32) {
-    (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
-}
-
-use crate::ui::widgets::ButtonKind as ButtonRole;
-
-/// 绘制对话框、提示框底部的一个按钮，文字居中。
-///
-/// `enabled` 为假时按钮不响应悬停。主按钮不可用时改为灰底淡字，而不用减淡的强调色填充：
-/// 减淡后的强调色与可用状态不易区分。
-fn draw_action_button(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    text: &str,
-    role: ButtonRole,
-    enabled: bool,
-    hovered: bool,
-) {
-    let p = &app.palette;
-    let hovered = enabled && hovered;
-    let ink = match role {
-        ButtonRole::Destructive => p.error,
-        _ => p.text,
-    };
-    let (fill, color) = match (role == ButtonRole::Primary, enabled, hovered) {
-        (true, false, _) => (p.hover, p.text_dim),
-        (true, true, false) => (p.accent_fill, p.text_on_accent),
-        (true, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (false, false, _) => (p.hover, p.text_dim),
-        (false, _, false) => (p.hover, ink),
-        (false, _, true) => (p.selected_inactive, ink),
-    };
-    frame.rounded(rect, fill, RADIUS_ROW);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui, text);
-    let at = (center(rect).0 - w / 2.0).round();
-    ui_text(frame, app, at, rect, text, color, rect);
-}
-
-/// 在 `row` 中绘制一行勾选项，返回名称右端的 x 坐标。
-///
-/// 绘制按钮底色：按下（`on`）时用中性的选中色，悬停时再叠加一层浅色；超出 `clip` 的部分不绘制。
-fn draw_button(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    rect: Rect,
-    clip: Rect,
-    hovered: bool,
-    on: bool,
-) {
-    if on {
-        frame.rect_clipped(rect, p.selected_inactive, RADIUS_ROW, clip);
-    }
-    if hovered {
-        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
-    }
-}
-
-/// 绘制选项开关（`Aa`、`ab`、`.*`）的底色：打开时用淡强调色，悬停时再叠加一层浅色。
-fn draw_toggle(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    rect: Rect,
-    clip: Rect,
-    hovered: bool,
-    on: bool,
-) {
-    if on {
-        frame.rect_clipped(rect, p.selected, RADIUS_ROW, clip);
-    }
-    draw_button(frame, p, rect, clip, hovered, false);
-}
-
-/// 绘制浮动卡片：柔和阴影、细边框和圆角底色。
-///
-/// `background` 必须不透明：卡片覆盖的区域不绘制阴影和边框，二者只显示在卡片外侧。
-///
-/// # Panics
-///
-/// 调试构建中 `background` 的不透明度小于 1 时触发断言。
-fn draw_card(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32, background: Color) {
-    debug_assert!(background.a >= 1.0, "卡片的底色要不透明");
-    draw_card_frame(frame, p, rect, radius);
-    frame.rounded(rect, background, radius);
-}
-
-/// 绘制卡片外侧的阴影与细边框（`rect` 内部不绘制）；细边框画在一圈卡片底色上，不透出下方的
-/// 内容。
-fn draw_card_frame(frame: &mut Frame<'_>, p: &Palette, rect: Rect, radius: f32) {
-    let covered = frame.covered(rect, radius);
-    frame.shadow(rect, radius, 16.0, 4.0, p.shadow, Some(covered));
-    let edge = rect.inset(-1.0, -1.0);
-    frame.rect_except(edge, p.popup_bg, radius + 1.0, covered);
-    frame.rect_except(edge, p.popup_border, radius + 1.0, covered);
-}
-
-/// 卡片阴影超出卡片矩形的范围（逻辑像素）。
-///
-/// 由阴影参数决定：模糊半径 16、向下偏移 4、细边框 1 像素，合计 24。
-const CARD_SHADOW: f32 = 24.0;
-
-/// 把存下的卡片快照 `shot`（原位于 `rect`）作为一个图层叠加绘制。
-///
-/// 整张快照按 `fade` 调整不透明度、以中心缩放 `scale`，阴影和细边绘制在缩放后的位置上，与
-/// 快照一同淡入淡出。设置浮层、`⌘P` 面板、输入条的出现和消失都用这种方式：逐个图形分别
-/// 叠加不透明度时，半透明卡片会透出下层内容和自身边框，边缘模糊。
-fn blend_card(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    (rect, shot): (Rect, &plinth_render::Snapshot),
-    radius: f32,
-    (fade, scale): (f32, f32),
-) {
-    let shown = Rect::new(
-        rect.x + rect.w * (1.0 - scale) / 2.0,
-        rect.y + rect.h * (1.0 - scale) / 2.0,
-        rect.w * scale,
-        rect.h * scale,
-    );
-    frame.with_opacity(fade, |frame| {
-        draw_card_frame(frame, p, shown, radius * scale)
-    });
-    frame.blend_snapshot(shot, radius, fade, scale);
-}
-
-/// 绘制一张带出现、消失动画的浮层卡片（`⌘P` 面板、输入条）。
-///
-/// `draw` 绘制卡片内容，卡片位于 `rect`。淡入期间先绘制并保存卡片快照，再恢复卡片下方
-/// （含阴影范围）的画面，之后整张淡入并放大；其余时间每帧也保存一份快照，关闭后由
-/// [`draw_card_ghost`] 用最后一份快照淡出。
-fn draw_moving_card(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    card: Card,
-    rect: Rect,
-    draw: impl FnOnce(&mut App, &mut Frame<'_>),
-) {
-    // 两份快照复用上一帧的缓冲区：面板打开期间每帧都要保存快照，若每帧新分配数 MB，
-    // macOS 的分配器会保留已释放的大块内存，物理内存占用增加数十 MB。
-    let mut shot = app
-        .card_fx(card)
-        .shot
-        .take()
-        .map(|(_, s)| s)
-        .unwrap_or_default();
-    let Some((true, clock)) = app.card_fx(card).motion else {
-        draw(app, frame);
-        frame.snapshot_into(rect, &mut shot);
-        app.card_fx(card).shot = Some((rect, shot));
-        return;
-    };
-    let mut base = app.card_fx(card).base.take().unwrap_or_default();
-    frame.snapshot_into(rect.inset(-CARD_SHADOW, -CARD_SHADOW), &mut base);
-    draw(app, frame);
-    frame.snapshot_into(rect, &mut shot);
-    frame.restore_tinted(&base, Color::hex(0).alpha(0.0));
-    let curve = dialog_curve(true, clock);
-    blend_card(frame, &app.palette, (rect, &shot), card.radius(), curve);
-    let fx = app.card_fx(card);
-    fx.shot = Some((rect, shot));
-    fx.base = Some(base);
-}
-
-/// 在关闭后的淡出期间绘制卡片，使用最后一帧保存的快照。
-///
-/// 窗口尺寸或缩放倍数变化后快照与当前画面不再对应，此时不绘制。
-fn draw_card_ghost(app: &mut App, frame: &mut Frame<'_>, card: Card) {
-    let p = &{ app.palette };
-    let scale = frame.scale();
-    if let Some((clock, rect, shot)) = app.card_fx(card).closing()
-        && shot.covers(rect, scale)
-    {
-        let curve = dialog_curve(false, clock);
-        blend_card(frame, p, (rect, shot), card.radius(), curve);
-    }
-}
-
-/// 绘制区域 `area` 的竖直滚动条，返回本帧滑块的显示状态。
-///
-/// 滚动条平时隐藏，按 [`App::scrollbar_look`] 淡入、淡出和变色，`owner` 的含义见该方法。
-/// 内容高度不超过 `track` 时没有滑块，不绘制。
-fn draw_scrollbar(
-    app: &mut App,
-    frame: &mut Frame<'_>,
-    area: ScrollArea,
-    owner: u64,
-    track: Rect,
-    scroll: f32,
-    content: f32,
-) -> ThumbLook {
-    let thumb = scrollbar_thumb(track, scroll, content);
-    let look = app.scrollbar_look(area, owner, scroll, thumb.map(|_| track));
-
-    if let Some(thumb) = thumb {
-        draw_thumb(frame, &app.palette, thumb, look);
-    }
-    look
-}
-
-/// 绘制滚动条的滑块：宽 6 逻辑像素（`SCROLLBAR_THUMB`）的细条，颜色和不透明度按 `look`。
-///
-/// 鼠标位于滑块的可点击区域内或滑块正在被拖动时颜色加深；宽度不随颜色变化，鼠标进出时
-/// 滑块宽度保持一致。
-fn draw_thumb(frame: &mut Frame<'_>, p: &Palette, thumb: Rect, look: ThumbLook) {
-    if look.opacity > 0.0 {
-        frame.rounded(thumb, look.color(p.scrollbar, p.scrollbar_active), 3.0);
-    }
-}
-
-/// 把字号为 `size` 的界面文本截短到 `max`（逻辑像素）以内，超出时从末尾截断并接上「…」。
-///
-/// 保留开头部分，「…」前不留空白。项目名、分支名、提交说明按开头辨认，保留开头即可识别条目。
-fn truncate_end<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max: f32) -> Cow<'a, str> {
-    fit(frame, text, size, max, false)
-}
-
-/// 把字号为 `size` 的界面文本截短到 `max`（逻辑像素）以内，超出时从中间截断，保留开头和
-/// 结尾（例如文件扩展名）。
-fn ellipsize<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max: f32) -> Cow<'a, str> {
-    fit(frame, text, size, max, true)
-}
-
-/// 把最近目录的上级目录 `parent` 截短到 `max`（逻辑像素）宽以内，字号为 `size`。
-///
-/// 另有同名目录时从开头逐级截去，至少保留区分各同名目录的末尾一段（见 [`Parent::keep`]），
-/// 写成 `…/a/src`；这一段也放不下时截去它的末尾。其余情况从中间截短。
-fn fit_parent<'a>(frame: &mut Frame<'_>, parent: &'a Parent, size: f32, max: f32) -> Cow<'a, str> {
-    let text = parent.text.as_str();
-    if frame.measure(FontKind::Ui, size, text) <= max {
-        return Cow::Borrowed(text);
-    }
-    let Some(keep) = parent.keep.filter(|&keep| keep > 0) else {
-        return ellipsize(frame, text, size, max);
-    };
-    let cuts = text.match_indices(['/', '\\']).map(|(i, _)| i);
-    for cut in cuts.take_while(|&cut| cut < keep) {
-        let short = format!("…{}", &text[cut..]);
-        if frame.measure(FontKind::Ui, size, &short) <= max {
-            return Cow::Owned(short);
-        }
-    }
-    let short = format!("…{}", &text[keep - 1..]);
-    Cow::Owned(truncate_end(frame, &short, size, max).into_owned())
-}
-
-/// 把路径 `path` 截短到 `max`（逻辑像素）宽以内，返回截短后的文本。
-///
-/// 先截短目录部分（从中间截），文件名保持完整；文件名本身放不下时对整个路径从中间截短。
-fn shorten_path<'a>(frame: &mut Frame<'_>, path: &'a str, size: f32, max: f32) -> Cow<'a, str> {
-    if frame.measure(FontKind::Ui, size, path) <= max {
-        return Cow::Borrowed(path);
-    }
-    let Some(slash) = path.rfind('/') else {
-        return ellipsize(frame, path, size, max);
-    };
-    let (dir, file) = path.split_at(slash + 1);
-    let room = max - frame.measure(FontKind::Ui, size, file);
-    // 目录部分至少需要显示开头两个字和「…」；可用宽度更小时无法辨认目录，改为截短整个路径。
-    if room < frame.measure(FontKind::Ui, size, "/…") * 2.0 {
-        return ellipsize(frame, path, size, max);
-    }
-    Cow::Owned(format!("{}{file}", ellipsize(frame, dir, size, room)))
-}
-
-fn fit<'a>(
-    frame: &mut Frame<'_>,
-    text: &'a str,
-    size: f32,
-    max: f32,
-    middle: bool,
-) -> Cow<'a, str> {
-    crate::layout::fit_text(text, max, middle, |s| frame.measure(FontKind::Ui, size, s))
-}
-
-/// 绘制横向渐隐：从 `rect` 一端的 `color` 渐变到另一端的透明。
-///
-/// `opaque_left` 为真时左端不透明、右端透明，否则相反。逐列绘制 1 逻辑像素宽的竖条，不透明度
-/// 按平方曲线变化，中段变化更快。
-fn fade(frame: &mut Frame<'_>, rect: Rect, color: Color, opaque_left: bool) {
-    let steps = rect.w.round().max(1.0) as usize;
-
-    for i in 0..steps {
-        let t = (i as f32 + 0.5) / steps as f32;
-        let a = if opaque_left { 1.0 - t } else { t };
-        let strip = Rect::new(rect.x + i as f32, rect.y, 1.0, rect.h);
-        frame.rect(strip, color.alpha(color.a * a * a));
-    }
 }
 
 #[cfg(test)]

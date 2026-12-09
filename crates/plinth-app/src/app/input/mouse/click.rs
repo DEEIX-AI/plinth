@@ -14,6 +14,7 @@ impl App {
         button: MouseButton,
         native_click_count: Option<u8>,
     ) {
+        self.taps.clear();
         self.scroll.keyed = false;
         let (x, y) = self.pointer.mouse;
         // 折叠动画期间绘制的是展开状态，而点击按的是折叠后的布局：先取消动画，使显示直接到位。
@@ -21,7 +22,6 @@ impl App {
         // 跳转过渡期间绘制的是插值位置，而命中测试按滚动位置换算：过渡停在屏幕上显示的位置。
         self.settle_glides();
         self.scroll.fling = None;
-        self.dismiss_hint();
 
         // 窗口内的提示框、菜单打开时，这次按下只交给它们：点在菜单外面即关掉菜单。
         if (button == MouseButton::Left && self.alert_mouse_down())
@@ -205,13 +205,13 @@ impl App {
             return;
         }
 
-        // 全屏查看的图位于编辑区上层，落在其范围内的点击只由查看器处理。
-        if self.diagram_view_mouse_down(x, y) {
+        // 全屏查看的图位于编辑区上层，落在其范围内的点击只由查看器处理；侧栏分隔条跨越边界，优先于灯箱。
+        let target = self.target_at(x, y);
+        if !matches!(target, Target::Splitter) && self.diagram_view_mouse_down(x, y) {
             return;
         }
 
         // 点在预览以外：预览的选区和焦点不要了（`click_markdown` 再拿回来）。拖预览的滚动条不算。
-        let target = self.target_at(x, y);
         let keeps_preview = matches!(
             target,
             Target::MarkdownText(_)
@@ -227,8 +227,9 @@ impl App {
             if matches!(self.hits.markdown_controls.get(&i), Some(plinth_richtext::overlay::ControlHandle::Table { .. })));
         if !matches!(target, Target::MarkdownText(_))
             && !table_control_link
-            && self.preview.markdown.table_selection.take().is_some()
+            && self.preview.markdown.table_selection.is_some()
         {
+            self.clear_table_selection_overlay();
             self.request_redraw();
         }
 
@@ -276,6 +277,7 @@ impl App {
             Target::TreeTool(tool) => self.run_tree_tool(tool),
             Target::TreeMore => self.open_tree_tools_menu(),
             Target::ProjectName => self.open_project_menu(),
+            Target::AppMenuButton => self.toggle_app_menu(),
             Target::SidebarButton => self.toggle_sidebar(),
             Target::Library(target) => self.press_library(target),
             Target::Json(target) => self.click_json(target, x, y),

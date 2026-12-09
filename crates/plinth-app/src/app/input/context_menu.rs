@@ -33,11 +33,13 @@ pub(crate) use popup::{
 
 const NOTEBOOK_MENU_WIDTH: f32 = 268.0;
 
-/// 菜单项上显示的文字：标题、标题下方的一行小字，以及悬停提示。
+/// 菜单项上显示的文字：标题、右侧对齐的附加数值、标题下方的一行小字，以及悬停提示。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MenuLabel {
     /// 标题。
     pub title: String,
+    /// 同行右侧对齐展示的数值或说明（例如设置档位对应的具体数值）。
+    pub detail: Option<String>,
     /// 标题下方的小字。
     pub subtitle: Option<String>,
     /// 悬停提示。
@@ -49,6 +51,17 @@ impl MenuLabel {
     pub(crate) fn plain(title: &str) -> MenuLabel {
         MenuLabel {
             title: title.to_owned(),
+            detail: None,
+            subtitle: None,
+            tooltip: None,
+        }
+    }
+
+    /// 标题与同行右侧对齐数值的两栏文字。
+    pub(crate) fn with_detail(title: &str, detail: String) -> MenuLabel {
+        MenuLabel {
+            title: title.to_owned(),
+            detail: Some(detail),
             subtitle: None,
             tooltip: None,
         }
@@ -71,6 +84,8 @@ const MENU_GAP: f32 = 4.0;
 /// 菜单打开期间，按钮绘制为按下的样子。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
+    /// 非 macOS 桌面端顶栏左上角的主菜单按钮（`☰`）。
+    AppMenu,
     /// 侧栏顶部的项目名。
     Project,
     /// 文件树工具栏收起按钮以后的「⋯」。
@@ -125,6 +140,8 @@ pub enum MenuCommand {
     /// 文件树里多选时：在编辑区打开选中的各个文件（目录跳过）；搜索结果里：打开这一行所在的
     /// 文件，匹配行还选中这一处。
     OpenFiles,
+    /// 在新标签页中打开文件树中的选中文件。
+    OpenInNewTab,
     /// 文件树里正好选中两个文件时：并排比较它们。
     CompareFiles,
     Close,
@@ -178,8 +195,6 @@ pub enum MenuCommand {
     Cut,
     Copy,
     Paste,
-    GoToDefinition,
-    FindReferences,
     /// 在当前行添加书签。
     AddBookmark,
     /// 删除当前行的书签。
@@ -208,8 +223,6 @@ pub enum MenuCommand {
     DefaultShell(Option<usize>),
     /// 设置中「默认 Shell」菜单的「自定义命令…」，进入输入框。
     DefaultShellCustom,
-    /// [`TextWidth::ALL`](plinth_config::TextWidth::ALL) 中的序号（从 0 起）。
-    TextWidth(usize),
     /// 在系统文件管理器中打开自定义主题包目录。
     #[cfg(not(target_arch = "wasm32"))]
     RevealTheme,
@@ -228,13 +241,27 @@ pub enum MenuCommand {
     CodeFontDefault,
     /// 设置外观页中「代码字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
     CodeFont(usize),
+    /// 设置外观页中「字体大小」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
+    MarkdownFontSize(Option<usize>),
+    /// 设置外观页中「字体大小」菜单的「自定义…」，进入输入框。
+    MarkdownFontSizeCustom,
     /// 设置外观页中「行高」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     LineHeight(Option<usize>),
+    /// 设置外观页中「行高」菜单的「自定义…」，进入输入框。
+    LineHeightCustom,
     LetterSpacing(Option<usize>),
+    /// 设置外观页中「字间距」菜单的「自定义…」，进入输入框。
+    LetterSpacingCustom,
     /// 设置外观页中「内容宽度」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ContentWidth(Option<usize>),
+    /// 设置外观页中「内容宽度」菜单的「全宽 (100%)」。
+    ContentWidthFull,
+    /// 设置外观页中「内容宽度」菜单的「自定义…」，进入输入框。
+    ContentWidthCustom,
     /// 设置外观页中「段落间距」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     ParagraphSpacing(Option<usize>),
+    /// 设置外观页中「段落间距」菜单的「自定义…」，进入输入框。
+    ParagraphSpacingCustom,
     /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
     TerminalPosition(bool),
     /// 设置中终端「标签位置」菜单的一项：`true` 为右侧，`false` 为顶部。
@@ -349,6 +376,12 @@ pub enum MenuCommand {
     ClearSelectionAttribution,
     /// 切换当前文档的 AI 归属标记显示。
     ToggleAttribution,
+    /// 桌面主菜单里的编辑器/应用命令。
+    DesktopAction(Action),
+    /// 桌面主菜单里的帮助链接（标题与网址）。
+    OpenLink(&'static str, &'static str),
+    /// 桌面主菜单里的全屏切换。
+    ToggleFullscreen,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -400,6 +433,7 @@ impl MenuCommand {
             MenuCommand::CloseRight => t!("menu-close-tabs-right"),
             MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
             MenuCommand::OpenFiles => t!("cmd-open-selected"),
+            MenuCommand::OpenInNewTab => t!("cmd-open-in-new-tab"),
             MenuCommand::CompareFiles => t!("menu-compare-selected"),
             MenuCommand::CloseSaved => t!("menu-close-saved-tabs"),
             MenuCommand::ReadOnly(true) => t!("menu-set-read-only"),
@@ -507,13 +541,21 @@ impl MenuCommand {
             | MenuCommand::ExportPreset(_) => "",
             MenuCommand::BodyFontDefault
             | MenuCommand::CodeFontDefault
+            | MenuCommand::MarkdownFontSize(None)
             | MenuCommand::LineHeight(None)
             | MenuCommand::LetterSpacing(None)
             | MenuCommand::ContentWidth(None)
             | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
-            MenuCommand::LineHeight(Some(_))
+            MenuCommand::MarkdownFontSizeCustom
+            | MenuCommand::LineHeightCustom
+            | MenuCommand::LetterSpacingCustom
+            | MenuCommand::ContentWidthCustom
+            | MenuCommand::ParagraphSpacingCustom => t!("settings-custom-value"),
+            MenuCommand::MarkdownFontSize(Some(_))
+            | MenuCommand::LineHeight(Some(_))
             | MenuCommand::LetterSpacing(Some(_))
             | MenuCommand::ContentWidth(Some(_))
+            | MenuCommand::ContentWidthFull
             | MenuCommand::ParagraphSpacing(Some(_)) => "",
             MenuCommand::Font(i)
             | MenuCommand::FallbackFont(i)
@@ -529,6 +571,11 @@ impl MenuCommand {
             MenuCommand::MarkSelectionAsAi => t!("menu-mark-as-ai"),
             MenuCommand::ClearSelectionAttribution => t!("menu-mark-as-human"),
             MenuCommand::ToggleAttribution => t!("menu-toggle-attribution"),
+            MenuCommand::DesktopAction(action) => {
+                crate::app::input::desktop_menu::spec::action_title(action)
+            }
+            MenuCommand::OpenLink(title, _) => title,
+            MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::EditProperty => t!("properties-edit"),
             MenuCommand::BlockConvert(kind) => {
                 use plinth_richtext::commands::BlockConversion::*;
@@ -578,16 +625,11 @@ impl MenuCommand {
                 100 => "100%",
                 _ => t!("menu-image-original-size"),
             },
-            MenuCommand::TextWidth(i) => plinth_config::TextWidth::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::text_width_label(choice)),
             MenuCommand::OpenFolder => t!("cmd-open-folder"),
             MenuCommand::CloseFolder => t!("cmd-close-folder"),
             MenuCommand::Cut => t!("cmd-cut"),
             MenuCommand::Copy => t!("cmd-copy"),
             MenuCommand::Paste => t!("cmd-paste"),
-            MenuCommand::GoToDefinition => t!("cmd-go-to-definition"),
-            MenuCommand::FindReferences => t!("cmd-find-references"),
             MenuCommand::AddBookmark => t!("menu-add-bookmark"),
             MenuCommand::RemoveBookmark => t!("menu-remove-bookmark"),
             MenuCommand::ListBookmarks => t!("cmd-list-bookmarks"),
@@ -651,8 +693,6 @@ impl MenuCommand {
             MenuCommand::SplitTerminal => Action::SplitTerminal,
             MenuCommand::RenameTerminal => Action::RenameTerminal,
             MenuCommand::CloseTerminal => Action::CloseTerminal,
-            MenuCommand::GoToDefinition => Action::GoToDefinition,
-            MenuCommand::FindReferences => Action::FindReferences,
             MenuCommand::AddBookmark | MenuCommand::RemoveBookmark => Action::ToggleBookmark,
             MenuCommand::ListBookmarks => Action::ListBookmarks,
             MenuCommand::NewFile => Action::NewFile,
@@ -661,6 +701,7 @@ impl MenuCommand {
             MenuCommand::ConvertToSpaces => Action::ConvertIndentationToSpaces,
             MenuCommand::ConvertToTabs => Action::ConvertIndentationToTabs,
             MenuCommand::DetectIndentation => Action::DetectIndentation,
+            MenuCommand::DesktopAction(action) => action,
             _ => return None,
         })
     }
@@ -675,10 +716,11 @@ impl MenuCommand {
         if self == MenuCommand::NewFile {
             return None;
         }
-        // 终端里的复制、粘贴另有终端的命令和键。
+        // 终端里的复制、粘贴与查找另有终端的命令和键。
         let action = match (self.action()?, context) {
             (Action::Copy, Context::Terminal) => Action::TerminalCopy,
             (Action::Paste, Context::Terminal) => Action::TerminalPaste,
+            (Action::Find, Context::Terminal) => Action::FindInTerminal,
             (action, _) => action,
         };
         let stroke = keymap::single_stroke(action, context)?;
@@ -707,6 +749,8 @@ pub enum TableMenuKind {
 /// 菜单所作用的目标：右键点击的位置，或弹出菜单的按钮。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
+    /// 非 macOS 桌面端顶栏左上角的主菜单。
+    AppMenu,
     /// 文件树中的一项；`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
     /// Workspace roots captured when the folder menu opens, with the current root first.
@@ -728,8 +772,10 @@ pub enum MenuTarget {
         revision: u64,
         unit: plinth_preview::markdown::blocks::BlockUnit,
     },
-    /// 实时表格边缘控件弹出的菜单。
+    /// 实时表格边缘控件弹出的菜单，绑定打开时的文档与版本号。
     TableHandle {
+        doc: DocumentId,
+        revision: u64,
         block: usize,
         range: std::ops::Range<usize>,
         kind: TableMenuKind,
@@ -765,6 +811,8 @@ pub enum MenuTarget {
     BodyFont,
     /// 设置外观页中的「代码字体」。
     CodeFont,
+    /// 设置外观页中的「字体大小」。
+    MarkdownFontSize,
     /// 设置外观页中的「行高」。
     LineHeight,
     LetterSpacing,

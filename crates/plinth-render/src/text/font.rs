@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use swash::{FontRef, StringId};
 
 use crate::FontSpec;
-use crate::cache::FastMap;
+use crate::cache::{FastMap, FastSet};
 use crate::text::face::{Face, REGULAR, postscript_name};
 use crate::text::font_path::FontFile;
 
@@ -144,6 +144,13 @@ fn resolved_key(kind: FontKind, c: char) -> u64 {
     ((kind as u64) << 32) | u64::from(c as u32)
 }
 
+/// 最多记录的系统后备未命中码点数，防止极端全字符扫描场景下集合无限膨胀。
+const FALLBACK_MISS_ENTRIES: usize = 4096;
+/// 同一 256 码点块内连续触发系统后备未命中的上限：超过后直接跳过外部字体查询。
+const FALLBACK_BLOCK_MISS_LIMIT: u8 = 3;
+/// 最多记录的无法打开的系统后备字体文件数，避免重复打开坏文件或受限路径。
+const FALLBACK_UNOPENABLE_ENTRIES: usize = 512;
+
 /// 全部字体槽位及字符解析缓存。
 pub(crate) struct Fonts {
     /// 字体槽位，顺序见模块文档。
@@ -166,6 +173,14 @@ pub(crate) struct Fonts {
     fallbacks: Range<u8>,
     /// 从系统按字符补齐的后备槽位，排在配置与平台默认字体之后。
     system_fallbacks: Vec<u8>,
+    /// 系统后备查询未命中的码点负缓存（跨字体种类共享）。
+    fallback_misses: FastSet<u32>,
+    /// 按 256 码点块（`cp >> 8`）累计的系统后备未命中次数，用于对缺失整块脚本限流。
+    fallback_miss_blocks: FastMap<u32, u8>,
+    /// 已通过系统后备加载进 `system_fallbacks` 的字体文件集合，避免重复打开。
+    fallback_loaded_files: FastSet<FontFile>,
+    /// 已尝试打开但失败的系统后备字体文件集合，避免重复探测。
+    fallback_unopenable_files: FastSet<FontFile>,
     /// 彩色 emoji 字体所在的后备槽位；默认按 emoji 显示的字符先在这里找。
     emoji: u8,
     /// 等宽字体、界面字体、正文字体和终端字体的列表中写在主字体之后的字体所在的槽位范围，依次尝试。
@@ -312,6 +327,10 @@ impl Fonts {
             ascii_bold: [[None; 128]; FontKind::COUNT],
             fallbacks,
             system_fallbacks: Vec::new(),
+            fallback_misses: FastSet::default(),
+            fallback_miss_blocks: FastMap::default(),
+            fallback_loaded_files: FastSet::default(),
+            fallback_unopenable_files: FastSet::default(),
             emoji,
             emphasis_slots: listed[5].clone(),
             weighted: FastMap::default(),
@@ -590,6 +609,23 @@ impl Fonts {
     }
 
     fn system_fallback(&mut self, c: char) -> Option<(u8, u16)> {
+        #[cfg(target_os = "macos")]
+        return self.system_fallback_with(c, |ch| super::font_path::fallback_for(ch).into_iter());
+        #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
+        return self.system_fallback_with(c, |ch| {
+            fontconfig_sorted(&format!("sans-serif:charset={:x}", ch as u32))
+                .into_iter()
+                .take(8)
+        });
+        #[cfg(any(windows, target_arch = "wasm32"))]
+        return self.system_fallback_with(c, |_| std::iter::empty::<FontFile>());
+    }
+
+    fn system_fallback_with<I: IntoIterator<Item = FontFile>>(
+        &mut self,
+        c: char,
+        query: impl FnOnce(char) -> I,
+    ) -> Option<(u8, u16)> {
         for &slot in &self.system_fallbacks {
             if let Some(face) = self.face(slot) {
                 let id = face.font().charmap().map(c);
@@ -598,27 +634,41 @@ impl Fonts {
                 }
             }
         }
+        let cp = c as u32;
+        let block = cp >> 8;
+        if self.fallback_misses.contains(&cp)
+            || self.fallback_miss_blocks.get(&block).copied().unwrap_or(0)
+                >= FALLBACK_BLOCK_MISS_LIMIT
+        {
+            return None;
+        }
         let slot = u8::try_from(self.slots.len()).ok()?;
-        #[cfg(target_os = "macos")]
-        let candidates = super::font_path::fallback_for(c).into_iter();
-        #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
-        let candidates = fontconfig_sorted(&format!("sans-serif:charset={:x}", c as u32))
-            .into_iter()
-            .take(8);
-        #[cfg(any(windows, target_arch = "wasm32"))]
-        let candidates = std::iter::empty::<FontFile>();
-        for file in candidates {
+        for file in query(c) {
+            if self.fallback_loaded_files.contains(&file)
+                || self.fallback_unopenable_files.contains(&file)
+            {
+                continue;
+            }
             let Some(face) = Face::open_at(&file, self.shift) else {
+                if self.fallback_unopenable_files.len() < FALLBACK_UNOPENABLE_ENTRIES {
+                    self.fallback_unopenable_files.insert(file);
+                }
                 continue;
             };
             let id = face.font().charmap().map(c);
             if id != 0 {
-                self.slots.push(Slot::Ready(face, Some(file)));
+                self.slots.push(Slot::Ready(face, Some(file.clone())));
                 self.bold_of.push(BoldSlot::Pending);
                 self.system_fallbacks.push(slot);
+                self.fallback_loaded_files.insert(file);
                 return Some((slot, id));
             }
         }
+        if self.fallback_misses.len() < FALLBACK_MISS_ENTRIES {
+            self.fallback_misses.insert(cp);
+        }
+        let misses = self.fallback_miss_blocks.entry(block).or_insert(0);
+        *misses = misses.saturating_add(1);
         None
     }
 

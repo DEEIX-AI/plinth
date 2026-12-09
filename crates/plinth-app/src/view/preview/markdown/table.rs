@@ -19,10 +19,12 @@ pub(super) fn draw_table_fades(
     scroller: &plinth_typeset::Scroller,
     strip: Rect,
     off: f32,
+    content_left: f32,
     area: Rect,
 ) {
-    let max = scroller.max();
-    if max <= 0.0 {
+    let clipped_left = (strip.x - (content_left - off)).max(0.0);
+    let clipped_right = ((content_left + scroller.content - off) - strip.right()).max(0.0);
+    if clipped_left <= 0.0 && clipped_right <= 0.0 {
         return;
     }
     let table = Rect::new(
@@ -31,8 +33,8 @@ pub(super) fn draw_table_fades(
         strip.w,
         strip.h - plinth_typeset::SCROLL_BAR_ROOM,
     );
-    let left = (off / TABLE_FADE).min(1.0);
-    let right = ((max - off) / TABLE_FADE).min(1.0);
+    let left = (clipped_left / TABLE_FADE).min(1.0);
+    let right = (clipped_right / TABLE_FADE).min(1.0);
     frame.within(table.intersect(area), |frame| {
         if left > 0.0 {
             let edge = Rect::new(table.x, table.y, TABLE_FADE, table.h);

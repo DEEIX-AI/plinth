@@ -40,6 +40,10 @@ pub enum StatusKey {
     SaveState,
     /// Markdown 文档的字数，有选区时另有选中部分的字数。
     Words,
+    /// Markdown 文档的总行数。
+    Lines,
+    /// Markdown 文档的预计阅读时长。
+    ReadTime,
     /// 光标位置、选中的字符数或多光标的选区个数。
     Position,
     /// 行尾。

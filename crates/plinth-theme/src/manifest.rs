@@ -107,6 +107,61 @@ enum Families {
     List(Vec<String>),
 }
 
+const MAX_NAME_CHARS: usize = 128;
+const MAX_AUTHOR_CHARS: usize = 128;
+const MAX_DESCRIPTION_CHARS: usize = 512;
+const MAX_FONT_NAME_CHARS: usize = 128;
+const MAX_FONT_LIST_ITEMS: usize = 16;
+const MAX_FONT_ASSETS: usize = 32;
+
+fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+fn is_unsafe_text_char(c: char) -> bool {
+    c.is_control() || is_bidi_control(c)
+}
+
+fn validate_text(value: &str, field: &str, max_chars: usize, required: bool) -> Result<()> {
+    if required && value.trim().is_empty() {
+        return Err(invalid(field, "expected a display name"));
+    }
+    if value.chars().count() > max_chars {
+        return Err(invalid(field, &format!("exceeds {max_chars} characters")));
+    }
+    if value.chars().any(is_unsafe_text_char) {
+        return Err(invalid(field, "control and bidi characters are prohibited"));
+    }
+    Ok(())
+}
+
+pub(crate) fn is_safe_font_family(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.chars().count() <= MAX_FONT_NAME_CHARS
+        && !value.chars().any(|c| {
+            is_unsafe_text_char(c) || matches!(c, '<' | '>' | '"' | '\\' | ';' | '{' | '}')
+        })
+}
+
+fn validate_font_family(value: &str, field: &str) -> Result<()> {
+    if value.trim().is_empty() {
+        return Err(invalid(field, "font family must have a name"));
+    }
+    if value.chars().count() > MAX_FONT_NAME_CHARS {
+        return Err(invalid(
+            field,
+            &format!("exceeds {MAX_FONT_NAME_CHARS} characters"),
+        ));
+    }
+    if !is_safe_font_family(value) {
+        return Err(invalid(field, "font family contains prohibited characters"));
+    }
+    Ok(())
+}
+
 impl Families {
     fn names(value: Option<Self>, field: &str) -> Result<Vec<String>> {
         let names = match value {
@@ -115,8 +170,14 @@ impl Families {
             Some(Self::List(_)) => return Err(invalid(field, "expected a list of font names")),
             None => Vec::new(),
         };
-        if names.iter().any(|name| name.trim().is_empty()) {
-            return Err(invalid(field, "font family must have a name"));
+        if names.len() > MAX_FONT_LIST_ITEMS {
+            return Err(invalid(
+                field,
+                &format!("exceeds {MAX_FONT_LIST_ITEMS} font entries"),
+            ));
+        }
+        for name in &names {
+            validate_font_family(name, field)?;
         }
         Ok(names)
     }
@@ -186,8 +247,12 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
     if !valid_id(&m.id) {
         return Err(invalid("id", "expected a lowercase namespaced ID"));
     }
-    if m.name.trim().is_empty() {
-        return Err(invalid("name", "expected a display name"));
+    validate_text(&m.name, "name", MAX_NAME_CHARS, true)?;
+    if let Some(author) = &m.author {
+        validate_text(author, "author", MAX_AUTHOR_CHARS, false)?;
+    }
+    if let Some(description) = &m.description {
+        validate_text(description, "description", MAX_DESCRIPTION_CHARS, false)?;
     }
     semver::Version::parse(&m.version).map_err(|e| invalid("version", &e.to_string()))?;
     let t = m.typography;
@@ -234,9 +299,16 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         emphasis: Families::names(t.emphasis_font, "typography.emphasis_font")?,
         assets: Vec::new(),
     };
+    if m.fonts.len() > MAX_FONT_ASSETS {
+        return Err(invalid(
+            "fonts",
+            &format!("exceeds {MAX_FONT_ASSETS} font declarations"),
+        ));
+    }
     for font in &m.fonts {
-        if font.family.trim().is_empty() {
-            return Err(invalid("fonts.family", "expected a font family name"));
+        validate_font_family(&font.family, "fonts.family")?;
+        if let Some(license) = &font.license {
+            validate_text(license, "fonts.license", MAX_DESCRIPTION_CHARS, false)?;
         }
         bounded(font.weight, "fonts.weight", 100..=900)?;
         crate::validate::font_relative(&font.src)

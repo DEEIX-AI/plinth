@@ -48,6 +48,8 @@ pub struct Layout {
     pub outline: Rect,
     /// 侧栏和编辑区之间可拖动的分隔条。
     pub splitter: Rect,
+    /// 非 macOS 桌面端左上角主菜单按钮（`☰`）；macOS 与独立设置窗口为空矩形。
+    pub app_menu_button: Rect,
     /// 侧栏开关按钮：固定在红绿灯右侧，侧栏展开、收起时都不动。
     pub sidebar_button: Rect,
     /// 编辑区卡片顶部的顶栏。
@@ -59,6 +61,8 @@ pub struct Layout {
     pub terminal_button: Rect,
     /// 顶栏右端的设置入口按钮；由 `App::relayout` 放置。
     pub settings_button: Rect,
+    /// 顶栏右端的 Markdown 专注模式切换按钮；由 `App::relayout` 放置。
+    pub focus_mode_button: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -119,8 +123,6 @@ impl Layout {
         status_height: f32,
     ) -> Layout {
         let window = Rect::new(0.0, 0.0, width, height);
-        let status = Rect::new(0.0, height - status_height, width, status_height);
-        let body_h = status.y.max(0.0);
 
         // 取整：拖动分隔条时宽度来自鼠标位置，可能是小数。`visible_w` 已取整；若 `full_w` 不取整，
         // 两者的小数差会计入侧栏起点，拖动时整个侧栏随鼠标左右抖动。
@@ -129,30 +131,24 @@ impl Layout {
             .round();
         let visible_w = (full_w * shown.clamp(0.0, 1.0)).round();
         let side_x = visible_w - full_w;
-        // 侧栏占据的一列宽 `full_w`：左侧和上方留出 `ISLAND_MARGIN`，右侧留出卡片间距的一半，
-        // 其余是侧栏卡片。
         let m = ISLAND_MARGIN;
-        let sidebar = Rect::new(
-            side_x + m,
-            m,
-            full_w - m - ISLAND_GAP / 2.0,
-            (body_h - m).max(0.0),
-        );
+        // 贴边布局：侧栏贴紧左边缘并从顶通到底，状态栏仅归属右侧编辑区一栏。
+        let sidebar = Rect::new(side_x, 0.0, full_w, height);
         let sidebar_header = Rect::new(sidebar.x, TOP_BAR_END, sidebar.w, SIDEBAR_HEADER);
         let tree = Rect::new(
             sidebar.x,
             sidebar_header.bottom(),
             sidebar.w,
-            (body_h - sidebar_header.bottom()).max(0.0),
+            (height - sidebar_header.bottom()).max(0.0),
         );
-        // 侧栏动画进行中（`shown` 小于 1）不显示分隔条，因此不能拖动；显示时宽 6 像素
-        // （`ISLAND_GAP`）。
-        let splitter_w = if shown >= 1.0 { 6.0 } else { 0.0 };
-        let splitter = Rect::new(visible_w - 3.0, 0.0, splitter_w, body_h);
+        // 侧栏动画进行中（`shown` 小于 1）不显示分隔条，因此不能拖动。
+        let splitter_w = if shown >= 1.0 { 4.0 } else { 0.0 };
+        let splitter = Rect::new(visible_w - 2.0, 0.0, splitter_w, height);
 
-        // 编辑区卡片从侧栏卡片右侧的间距之后开始；侧栏隐藏时与窗口左边缘相隔 `ISLAND_MARGIN`。
-        let main_x = (visible_w + ISLAND_GAP / 2.0).max(m);
-        let main_w = (width - m - main_x).max(0.0);
+        let main_x = visible_w;
+        let main_w = (width - main_x).max(0.0);
+        let status = Rect::new(main_x, height - status_height, main_w, status_height);
+        let body_h = status.y.max(0.0);
         let top_bar = Rect::new(main_x, m, main_w, TOP_BAR);
 
         // 侧栏开关固定在红绿灯右侧，侧栏展开、收起和动画期间位置不变，连续点击时无需重新定位。
@@ -212,11 +208,13 @@ impl Layout {
             tree,
             outline: Rect::default(),
             splitter,
+            app_menu_button: Rect::default(),
             sidebar_button,
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
             settings_button: Rect::default(),
+            focus_mode_button: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),

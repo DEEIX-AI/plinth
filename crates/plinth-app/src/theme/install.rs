@@ -23,8 +23,9 @@ pub(crate) fn local(path: &Path, root: &Path) -> Result<String, String> {
     let (theme, report) = plinth_theme::load_dir(source);
     let id = theme.ok_or_else(|| report.errors.join("\n"))?.meta.id;
     let mut budget = 20 * 1024 * 1024;
+    let mut entries = 0;
     install(root, &id, |destination| {
-        copy_package(source, destination, &mut budget)
+        copy_package(source, destination, &mut budget, 0, &mut entries)
     })?;
     Ok(id)
 }
@@ -95,23 +96,35 @@ fn install(
     result
 }
 
-fn copy_package(source: &Path, destination: &Path, remaining: &mut u64) -> std::io::Result<()> {
+fn copy_package(
+    source: &Path,
+    destination: &Path,
+    remaining: &mut u64,
+    depth: usize,
+    entries: &mut usize,
+) -> std::io::Result<()> {
+    const MAX_COPY_DEPTH: usize = 8;
+    const MAX_COPY_ENTRIES: usize = 256;
     let invalid = || {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "Invalid theme package entry",
         )
     };
-    if !fs::symlink_metadata(source)?.is_dir() {
+    if depth > MAX_COPY_DEPTH || !fs::symlink_metadata(source)?.is_dir() {
         return Err(invalid());
     }
     for entry in fs::read_dir(source)? {
+        *entries += 1;
+        if *entries > MAX_COPY_ENTRIES {
+            return Err(invalid());
+        }
         let entry = entry?;
         let kind = entry.file_type()?;
         let to = destination.join(entry.file_name());
         if kind.is_dir() {
             fs::create_dir(&to)?;
-            copy_package(&entry.path(), &to, remaining)?;
+            copy_package(&entry.path(), &to, remaining, depth + 1, entries)?;
         } else if kind.is_file() {
             let file = fs::File::open(entry.path())?;
             let mut output = fs::File::create(to)?;

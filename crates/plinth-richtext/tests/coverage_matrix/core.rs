@@ -826,8 +826,9 @@ fn m3_live_state_table_goal_and_navigation_lifecycle() {
     state.finish_vertical_move(Some(1), true, 12, 3, 180.0);
     assert!(state.is_upstream(12, 3));
     assert!(!state.is_upstream(12, 4));
-    assert_eq!(state.goal_x_for(12, 10.0), 180.0);
-    assert_eq!(state.goal_x_for(13, 10.0), 10.0);
+    assert_eq!(state.goal_x_for(12, 3, 10.0), 180.0);
+    assert_eq!(state.goal_x_for(12, 4, 10.0), 10.0);
+    assert_eq!(state.goal_x_for(13, 3, 10.0), 10.0);
 
     state.record_table_edit(1, 5);
     assert!(!state.allow_caret_anchor(0, false, true, Some((1, 5))));

@@ -198,6 +198,8 @@ fn read_package(path: &Path) -> Result<(Theme, Vec<String>), String> {
 
     const PACKAGE_MAX: u64 = 20 * 1024 * 1024;
     const FONT_MAX: u64 = 8 * 1024 * 1024;
+    const MAX_PACKAGE_ENTRIES: usize = 256;
+    const MAX_PACKAGE_DEPTH: usize = 8;
     let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
     let root = fs::symlink_metadata(path).map_err(|e| io(path, e))?;
     if !root.is_dir() || root.file_type().is_symlink() {
@@ -207,15 +209,29 @@ fn read_package(path: &Path) -> Result<(Theme, Vec<String>), String> {
         ));
     }
     let root = fs::canonicalize(path).map_err(|e| io(path, e))?;
-    let mut pending = vec![root.clone()];
+    let mut pending = vec![(root.clone(), 0usize)];
     let mut total = 0u64;
-    while let Some(dir) = pending.pop() {
+    let mut entries = 0usize;
+    while let Some((dir, depth)) = pending.pop() {
         for entry in fs::read_dir(&dir).map_err(|e| io(&dir, e))? {
+            entries += 1;
+            if entries > MAX_PACKAGE_ENTRIES {
+                return Err("theme package exceeds 256 entries".to_owned());
+            }
             let entry = entry.map_err(|e| io(&dir, e))?;
             let target = entry.path();
-            let info = entry.metadata().map_err(|e| io(&target, e))?;
+            let info = fs::symlink_metadata(&target).map_err(|e| io(&target, e))?;
+            if info.file_type().is_symlink() {
+                return Err(format!(
+                    "{}: symbolic links and special files are prohibited",
+                    target.display()
+                ));
+            }
             if info.is_dir() {
-                pending.push(target);
+                if depth + 1 > MAX_PACKAGE_DEPTH {
+                    return Err("theme package exceeds maximum directory depth".to_owned());
+                }
+                pending.push((target, depth + 1));
             } else if info.is_file() {
                 let font = target
                     .extension()
@@ -295,8 +311,17 @@ fn read_package(path: &Path) -> Result<(Theme, Vec<String>), String> {
                 });
             if looks_like_path {
                 let license = root.join(relative(&license)?);
-                if !license.is_file() {
-                    return Err(format!("{}: license file is missing", license.display()));
+                let license_meta = fs::symlink_metadata(&license).map_err(|e| io(&license, e))?;
+                let license_canonical = fs::canonicalize(&license).map_err(|e| io(&license, e))?;
+                if !license_meta.is_file()
+                    || license_meta.file_type().is_symlink()
+                    || license_canonical != license
+                    || !license_canonical.starts_with(&root)
+                {
+                    return Err(format!(
+                        "{}: expected a regular license file inside the package",
+                        license.display()
+                    ));
                 }
             }
         } else {

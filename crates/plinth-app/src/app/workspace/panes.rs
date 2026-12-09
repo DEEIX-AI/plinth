@@ -27,6 +27,8 @@ pub(crate) struct PaneRects {
     pub id: PaneId,
     /// 整个窗格（含标签栏）。
     pub whole: Rect,
+    /// 该窗格的顶栏区域（包含标签栏及同窗格顶栏背景）。
+    pub top_bar: Rect,
     /// 标签栏：贴着编辑区卡片上沿的窗格用顶栏的一段，其余的在窗格顶部另占一行。
     pub tabs: Rect,
     /// 编辑区。
@@ -182,6 +184,7 @@ impl App {
         let l = &self.layout;
         if area.y <= l.top_bar.y {
             // 贴着卡片上沿：标签栏用顶栏的一段，避开左边的侧栏按钮和右边的窗口按钮。
+            let top_bar = Rect::new(area.x, l.top_bar.y, area.w, l.top_bar.h);
             let x = (area.x + TAB_INSET).max(l.tabs.x);
             let right = (area.right() - 8.0).min(l.tabs.right());
             let tabs = Rect::new(x, l.tabs.y, (right - x).max(0.0), l.tabs.h);
@@ -189,10 +192,12 @@ impl App {
             return PaneRects {
                 id,
                 whole: area,
+                top_bar,
                 tabs,
                 editor,
             };
         }
+        let top_bar = Rect::new(area.x, area.y, area.w, TOP_BAR);
         let tabs = Rect::new(
             area.x + TAB_INSET,
             area.y,
@@ -208,6 +213,7 @@ impl App {
         PaneRects {
             id,
             whole: area,
+            top_bar,
             tabs,
             editor,
         }
@@ -217,6 +223,7 @@ impl App {
     fn use_pane_rects(&mut self, rects: PaneRects) {
         let gutter = self.gutter_width();
         let l = &mut self.layout;
+        l.top_bar = rects.top_bar;
         l.tabs = rects.tabs;
         l.editor = rects.editor;
         l.gutter = Rect::new(rects.editor.x, rects.editor.y, gutter, rects.editor.h);
@@ -426,14 +433,23 @@ impl App {
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
     }
 
-    /// `(x, y)` 所在的前台以外的窗格；被浮层盖住时为 `None`。
+    /// `(x, y)` 所在的前台以外的窗格；被浮层或窗口级顶栏按钮盖住时为 `None`。
     pub(in crate::app) fn background_pane_at(&self, x: f32, y: f32) -> Option<PaneId> {
         if self.overlay_covers(x, y) {
             return None;
         }
+        let l = &self.layout;
+        if l.settings_button.contains(x, y)
+            || l.terminal_button.contains(x, y)
+            || l.controls.contains(x, y)
+            || (self.sidebar_button_shown() && l.sidebar_button.contains(x, y))
+            || l.app_menu_button.contains(x, y)
+        {
+            return None;
+        }
         let focused = self.editor.panes.focused;
         (self.panes.rects.iter())
-            .find(|r| r.id != focused && (r.tabs.contains(x, y) || r.editor.contains(x, y)))
+            .find(|r| r.id != focused && r.whole.contains(x, y))
             .map(|r| r.id)
     }
 
@@ -448,7 +464,7 @@ impl App {
     /// `(x, y)` 所在的窗格（含它的标签栏）；没有拆分时为 `None`。
     pub(in crate::app) fn pane_at(&self, x: f32, y: f32) -> Option<PaneRects> {
         (self.panes.rects.iter())
-            .find(|r| r.tabs.contains(x, y) || r.editor.contains(x, y))
+            .find(|r| r.whole.contains(x, y))
             .copied()
     }
 
@@ -720,9 +736,6 @@ impl App {
 
     /// 向右（`Axis::Row`）或向下拆分前台窗格，新窗格打开当前标签。
     pub(in crate::app) fn split_editor(&mut self, axis: Axis) {
-        if self.writing_workspace() {
-            return;
-        }
         let old = self.editor.panes.focused;
         self.settle_editor_glide();
         if self.editor.split(axis).is_none() {
@@ -741,7 +754,7 @@ impl App {
         let Some(doc) = self.editor.active().map(|d| d.id) else {
             return;
         };
-        if self.writing_workspace() || self.editor.tab_count() < 2 {
+        if self.editor.tab_count() < 2 {
             return;
         }
         self.split_editor(axis);

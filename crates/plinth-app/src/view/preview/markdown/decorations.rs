@@ -220,7 +220,7 @@ pub(super) fn draw_dimmed_directional(
     }
 }
 
-/// 绘制落在块间/文末空行槽位中的区间装饰。
+/// 绘制落在块间/文末空行槽位中的区间装饰（按当前视口范围查询，并跳过无需空行槽位绘制的 `Dimmed`）。
 pub(super) fn draw_decoration_gaps(
     frame: &mut Frame<'_>,
     laid: &Laid,
@@ -229,9 +229,40 @@ pub(super) fn draw_decoration_gaps(
     origin_y: f32,
     clip: Rect,
 ) {
-    use plinth_richtext::MarkStyle;
-    for (range, style) in decorations.marks() {
-        for rect in laid.blank_selection_rects(range.start.0, range.end.0) {
+    use plinth_richtext::{DecorationKind, MarkStyle};
+    let count = laid.block_count();
+    let (vis_start, vis_end) = if count == 0 {
+        (0, usize::MAX)
+    } else {
+        let first = laid.first_visible_block(origin_y, clip.y).min(count - 1);
+        let tops = laid.tops();
+        let mut last = first;
+        while last + 1 < count && origin_y + tops[last + 1] <= clip.bottom() {
+            last += 1;
+        }
+        let lo = first.saturating_sub(1);
+        let hi = (last + 1).min(count - 1);
+        let mut vis_start = if first == 0 { 0 } else { usize::MAX };
+        let mut vis_end = if last + 1 >= count { usize::MAX } else { 0 };
+        for idx in lo..=hi {
+            if let Some(r) = laid.block_range(idx) {
+                vis_start = vis_start.min(r.start);
+                vis_end = vis_end.max(r.end);
+            }
+        }
+        (vis_start, vis_end)
+    };
+    if vis_start >= vis_end {
+        return;
+    }
+    for dec in decorations.in_range(plinth_richtext::ByteOffset::range(vis_start..vis_end)) {
+        let DecorationKind::Mark { style } = dec.kind else {
+            continue;
+        };
+        if matches!(style, MarkStyle::Dimmed(_)) {
+            continue;
+        }
+        for rect in laid.blank_selection_rects(dec.range.start.0, dec.range.end.0) {
             let r = Rect::new(left + rect.x, origin_y + rect.y, rect.w, rect.h);
             if r.bottom() <= clip.y || r.y >= clip.bottom() {
                 continue;
@@ -324,7 +355,7 @@ fn build_widget_card<'a>(
     use plinth_richtext::DecorationLayer;
 
     let (tone, tag) = match widget.layer {
-        DecorationLayer::AiPreview => (p.accent, "AI"),
+        DecorationLayer::AiPreview | DecorationLayer::Attribution => (p.accent, "AI"),
         DecorationLayer::Diagnostic => (p.error, "提示"),
         DecorationLayer::Annotation => (p.warning, "批注"),
         DecorationLayer::Search => (p.warning, "查找"),

@@ -108,6 +108,11 @@ impl Strip {
         if self.vertical { y } else { x }
     }
 
+    /// 是否正在按住或拖动终端标签。
+    pub(crate) fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     /// 按滚轮位移 `delta`（逻辑像素）沿排列方向滚动标签栏。
     pub fn wheel(&mut self, delta: f32) {
         self.scroll = (self.scroll - delta).clamp(0.0, self.max_scroll);

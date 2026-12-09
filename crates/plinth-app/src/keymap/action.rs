@@ -16,8 +16,6 @@ pub enum Action {
     RecentFiles,
     GoToSymbol,
     GoToLine,
-    GoToDefinition,
-    FindReferences,
     GoBack,
     GoForward,
     Settings,
@@ -38,7 +36,6 @@ pub enum Action {
     MoveTabToWindow,
     ReloadAll,
     AlwaysOnTop,
-    NoticeHistory,
     /// Import notes from a file, archive, or folder with automatic source detection.
     ImportAuto,
     /// Import a Notion Markdown & CSV export folder or archive.
@@ -213,9 +210,6 @@ pub enum Action {
     PreviousBookmark,
     ListBookmarks,
     ClearBookmarks,
-    Format,
-    FormatSelection,
-    Fix,
 
     Find,
     Replace,
@@ -363,8 +357,6 @@ impl Action {
             RecentFiles => t!("cmd-recent-files"),
             GoToSymbol => t!("cmd-go-to-symbol"),
             GoToLine => t!("cmd-go-to-line"),
-            GoToDefinition => t!("cmd-go-to-definition"),
-            FindReferences => t!("cmd-find-references"),
             GoBack => t!("cmd-go-back"),
             GoForward => t!("cmd-go-forward"),
             Settings => t!("cmd-settings"),
@@ -383,7 +375,6 @@ impl Action {
             MoveTabToWindow => t!("cmd-move-tab-to-window"),
             ReloadAll => t!("cmd-reload-all"),
             AlwaysOnTop => t!("cmd-always-on-top"),
-            NoticeHistory => t!("cmd-notice-history"),
             ImportAuto => t!("cmd-import-auto"),
             ImportNotion => t!("cmd-import-notion"),
             ImportFeishu => t!("cmd-import-feishu"),
@@ -522,9 +513,6 @@ impl Action {
             PreviousBookmark => t!("cmd-previous-bookmark"),
             ListBookmarks => t!("cmd-list-bookmarks"),
             ClearBookmarks => t!("cmd-clear-bookmarks"),
-            Format => t!("cmd-format"),
-            FormatSelection => t!("cmd-format-selection"),
-            Fix => t!("cmd-fix"),
             Find => t!("cmd-find"),
             Replace => t!("cmd-replace"),
             FindNext => t!("cmd-find-next"),
@@ -638,14 +626,11 @@ impl Action {
             | RecentFiles
             | GoToSymbol
             | GoToLine
-            | GoToDefinition
-            | FindReferences
             | GoBack
             | GoForward
             | Settings
             | ReleaseNotes
             | KeyboardShortcuts
-            | NoticeHistory
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
@@ -754,10 +739,7 @@ impl Action {
             | NextBookmark
             | PreviousBookmark
             | ListBookmarks
-            | ClearBookmarks
-            | Format
-            | FormatSelection
-            | Fix => Group::Edit,
+            | ClearBookmarks => Group::Edit,
             Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
             | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
             | ToggleRegex | FilterLines | FindInFiles | ReplaceInFiles | ReplaceAllInFiles
@@ -1005,6 +987,27 @@ impl Action {
         }
     }
 
+    /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时屏蔽延期模块入口）。
+    pub fn available_in_build(self) -> bool {
+        if cfg!(feature = "experimental-modules") {
+            return true;
+        }
+        if self.module().is_some() {
+            return false;
+        }
+        !matches!(
+            self,
+            Action::EnableTerminal
+                | Action::ImportAuto
+                | Action::ImportNotion
+                | Action::ImportFeishu
+                | Action::ImportDocx
+                | Action::ImportMarkdownFolder
+                | Action::ExportDocx
+                | Action::SyncWorkspace
+        )
+    }
+
     /// 是否在命令面板中列出。
     ///
     /// 不列出的命令：命令面板自身（`ShowCommands`）、`RecordKeys`、剪贴板命令、`Quit`，以及
@@ -1057,8 +1060,6 @@ pub const ACTIONS: &[Action] = {
         RecentFiles,
         GoToSymbol,
         GoToLine,
-        GoToDefinition,
-        FindReferences,
         GoBack,
         GoForward,
         ShowCommands,
@@ -1066,9 +1067,6 @@ pub const ACTIONS: &[Action] = {
         ReleaseNotes,
         KeyboardShortcuts,
         RecordKeys,
-        Format,
-        FormatSelection,
-        Fix,
         Find,
         Replace,
         FindNext,
@@ -1099,7 +1097,6 @@ pub const ACTIONS: &[Action] = {
         MoveTabToWindow,
         ReloadAll,
         AlwaysOnTop,
-        NoticeHistory,
         ImportAuto,
         ImportNotion,
         ImportFeishu,

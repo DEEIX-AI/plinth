@@ -61,7 +61,7 @@ wasm-bindgen \
 WASM_OUT="$OUT_DIR/plinth_web_bg.wasm"
 if command -v wasm-opt >/dev/null 2>&1; then
   echo "==> Optimizing Wasm binary with wasm-opt -Os..."
-  wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int "$WASM_OUT" -o "$WASM_OUT"
+  wasm-opt -Os --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext "$WASM_OUT" -o "$WASM_OUT"
 fi
 
 echo "==> Built Wasm assets in $OUT_DIR:"

@@ -35,9 +35,7 @@ pub use app_menu::{
 pub use default_app::DefaultMarkdownStatus;
 #[cfg_attr(test, allow(unused_imports))]
 pub use default_app::{default_markdown_status, set_default_markdown_app};
-pub(crate) use desktop_menu::{
-    MenuState as DesktopMenuState, install as install_desktop_menu, refresh as refresh_desktop_menu,
-};
+pub(crate) use desktop_menu::{install as install_desktop_menu, refresh as refresh_desktop_menu};
 pub(crate) use dialogs::application_icon_pixels;
 pub use dialogs::{
     AlertButton, MOD_COMMAND, MenuIcon, MenuItem, MenuPlace, Panel, alert, key_equivalent,

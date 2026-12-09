@@ -327,26 +327,18 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
 
     // 目录为空时居中显示一句提示，说明新建文件的方式，与搜索、提交视图的空列表相同；
     // 双击空白处即在根目录新建文件（见 `click_tree`）。正在输入新建的名称时不显示提示。
-    let creating = app
-        .panels
-        .name_input
-        .as_ref()
-        .is_some_and(|e| e.rename.is_none());
+    let creating = app.panels.name_input.is_some();
     if rows.is_empty() && !creating {
         let span = (tree, sidebar_span(app));
         let (title, hint) = (t!("workspace-tree-empty"), t!("workspace-tree-empty-hint"));
         draw_empty_state(app, frame, span, title, Some(hint));
     }
 
-    // 新建文件、目录时在目标目录子树中插入一行输入名称的输入行；重命名时输入框
-    // 绘制在原条目所在的行上，不另插一行。输入框先从 `app` 中取出，绘制后放回，
-    // 这样循环中读取 `app` 时不需要复制整棵文件树。
+    // 新建文件、目录时在目标目录子树中插入一行输入名称的输入行；输入框先从 `app` 中取出，
+    // 绘制后放回，这样循环中读取 `app` 时不需要复制整棵文件树。
     let mut name_input = app.panels.name_input.take();
     let editing = name_input.as_ref().map(|e| e.index);
-    let inserted = name_input
-        .as_ref()
-        .filter(|e| e.rename.is_none())
-        .map(|e| e.index);
+    let inserted = editing;
     let mut ime = None;
 
     // 目录展开或收起的动画中，按展开后的行序排布：收起时把正在收起的子行插回原位。子行区域
@@ -789,21 +781,8 @@ fn draw_name_input(
     let indent = row.x + 14.0 + shift;
     let x = indent + depth as f32 * TREE_INDENT + 14.0;
 
-    // 重命名目录时仍然绘制箭头，使该行看起来就是原来的那一行变成了输入框。
-    let open = match entry.rename {
-        Some((_, expanded)) => {
-            if kind == EntryKind::Dir {
-                let angle = if expanded { FRAC_PI_2 } else { 0.0 };
-                let arrow = (x - 14.0 + 4.0, cy);
-                icons::chevron_turned(frame, arrow, 6.0, angle, p.text_dim, row_clip);
-            }
-            expanded
-        }
-        None => true,
-    };
-
     if kind == EntryKind::Dir {
-        icons::folder(frame, (x, (cy - 6.0).round()), open, p.folder, row_clip);
+        icons::folder(frame, (x, (cy - 6.0).round()), true, p.folder, row_clip);
     } else {
         draw_file_icon(frame, p, (x + 1.5, cy), entry.field.text(), row_clip);
     }
@@ -819,11 +798,7 @@ fn draw_name_input(
         frame,
         area,
         &mut entry.field,
-        if entry.rename.is_some() {
-            t!("workspace-tree-rename-placeholder")
-        } else {
-            t!("workspace-tree-create-placeholder")
-        },
+        t!("workspace-tree-create-placeholder"),
         focused,
     );
 
@@ -1031,6 +1006,14 @@ fn draw_overflow_band(
     if let Some(color) = tint {
         frame.rect_corners(rect, color, radii, clip);
     }
+    let outline = icons::rounded_outline(
+        rect.x - RADIUS_ROW,
+        rect.y + 0.5,
+        rect.w + RADIUS_ROW - 0.5,
+        rect.h - 1.0,
+        RADIUS_ROW,
+    );
+    frame.stroke(&outline, 1.0, p.chrome_border(), clip);
 
     let color = tree_entry_color(app, entry, selected);
     if let Some(view) = view.filter(|view| closing && !view.old.is_empty()) {
@@ -1264,6 +1247,19 @@ fn chain_folded(
         chain_current(app, entry),
         room,
     ))
+}
+
+/// 绘制左上角主菜单按钮（`☰`）；菜单打开时按钮保持按下状态。
+pub(in crate::view) fn draw_app_menu_button(app: &App, frame: &mut Frame<'_>) {
+    let button = app.layout.app_menu_button;
+    if button.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let hovered = app.pointer.hover == Hover::AppMenuButton;
+    let open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
+    draw_button(frame, p, button, app.layout.window, hovered, open);
+    icons::menu(frame, center(button), p.text_muted, button);
 }
 
 /// 绘制侧栏开关按钮；侧栏展开时图标显示为展开状态。

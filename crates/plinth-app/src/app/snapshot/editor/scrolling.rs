@@ -536,6 +536,7 @@ fn pane_glides_swap_in_for_drawing_and_settle_where_shown() {
 
     let (mut app, dir) = long_file("pane-glide");
     let glide = |from: f32| PaneGlide {
+        id: 1,
         target: ScrollTarget::Tree,
         from,
         clock: Clock::frozen(SCROLL_GLIDE / 2, SCROLL_GLIDE),
@@ -566,6 +567,21 @@ fn pane_glides_swap_in_for_drawing_and_settle_where_shown() {
     app.settle_glides();
     assert_eq!(app.panels.tree.scroll, shown);
     assert!(app.scroll.pane_glides.is_empty());
+
+    // 帧初仅有小数像素对齐（无既有过渡）、绘制期间启动新过渡时，帧末应恢复新目标并保留新过渡。
+    app.panels.tree.scroll = 100.4;
+    let frame = app.begin_scroll_frame();
+    assert!(app.scroll.in_scroll_frame);
+    app.panels.tree.scroll = 100.0;
+    app.scroll.pane_glides.push(glide(100.0));
+    app.scroll
+        .mid_frame_glides
+        .push((ScrollTarget::Tree, 300.0, 100.0, 1));
+    app.end_scroll_frame(frame);
+    assert!(!app.scroll.in_scroll_frame);
+    assert_eq!(app.panels.tree.scroll, 300.0);
+    assert_eq!(app.scroll.pane_glides.len(), 1);
+    app.scroll.pane_glides.clear();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

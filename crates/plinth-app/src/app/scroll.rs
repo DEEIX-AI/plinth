@@ -28,6 +28,12 @@ pub(crate) struct ScrollState {
     pub(in crate::app) glide: Option<ScrollGlide>,
     /// 各区域（文件树、列表、预览）跳转式滚动的过渡，每个区域至多一项。
     pub(in crate::app) pane_glides: Vec<scroll::PaneGlide>,
+    /// 为每次新建的 [`PaneGlide`] 分配唯一递增编号，用于在帧末区分帧前与帧中启动的过渡。
+    pub(in crate::app) next_glide_id: u64,
+    /// 当前是否正处于 `begin_scroll_frame` 与 `end_scroll_frame` 包裹的绘制帧内。
+    pub(in crate::app) in_scroll_frame: bool,
+    /// 在绘制帧内部新启动的过渡及其待恢复的目标滚动位置。
+    pub(in crate::app) mid_frame_glides: Vec<(ScrollTarget, f32, f32, u64)>,
     /// 触摸滚动抬手后的惯性滚动；没有时为 `None`。
     pub(in crate::app) fling: Option<scroll::Fling>,
     /// 滚轮与触控板滚动的状态。

@@ -379,3 +379,124 @@ gap = 0.45
     assert_eq!(v.style.list_indent, Some(2.4));
     assert_eq!(v.style.list_gap, Some(0.45));
 }
+
+#[test]
+fn rejects_control_bidi_metacharacters_and_oversized_fields() {
+    for bad_name in [
+        "\"Bad\\u001bTheme\"",
+        "\"Line1\\nLine2\"",
+        "\"Tab\\tName\"",
+        "\"BiDi\\u202eName\"",
+        &format!("\"{}\"", "a".repeat(129)),
+    ] {
+        let source = MINIMAL.replace("name = \"Reading\"", &format!("name = {bad_name}"));
+        let err = parse_manifest(&source).and_then(resolve_theme).unwrap_err();
+        assert!(err.to_string().contains("name:"), "{err}");
+    }
+
+    for (field, line) in [
+        ("author", "author = \"Evil\\u001bAuthor\""),
+        ("description", "description = \"Desc\\u202eSpoof\""),
+        ("author", &format!("author = \"{}\"", "x".repeat(129))),
+        (
+            "description",
+            &format!("description = \"{}\"", "x".repeat(513)),
+        ),
+    ] {
+        let source = format!("{MINIMAL}\n{line}");
+        let err = parse_manifest(&source).and_then(resolve_theme).unwrap_err();
+        assert!(err.to_string().contains(field), "{err}");
+    }
+
+    for bad_font in [
+        "\"Inter</style><script>\"",
+        "\"Inter\\\"; color: red\"",
+        "\"Inter\\u001b\"",
+        "\"Inter{evil}\"",
+        "\"Inter\\\\\"",
+    ] {
+        let source = format!("{MINIMAL}\n[typography]\nbody_font = {bad_font}");
+        let err = parse_manifest(&source).and_then(resolve_theme).unwrap_err();
+        assert!(err.to_string().contains("typography.body_font"), "{err}");
+
+        let asset_source = format!(
+            "{MINIMAL}\n[typography]\nbody_font = \"Inter\"\n[[fonts]]\nfamily = {bad_font}\nsrc = \"fonts/a.ttf\""
+        );
+        let err = parse_manifest(&asset_source)
+            .and_then(resolve_theme)
+            .unwrap_err();
+        assert!(err.to_string().contains("fonts.family"), "{err}");
+    }
+
+    let too_many_fonts = (0..17)
+        .map(|i| format!("\"Font{i}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!("{MINIMAL}\n[typography]\nbody_font = [{too_many_fonts}]");
+    let err = parse_manifest(&source).and_then(resolve_theme).unwrap_err();
+    assert!(err.to_string().contains("exceeds 16"), "{err}");
+
+    let bad_license = format!(
+        "{MINIMAL}\n[typography]\nbody_font = \"Body\"\n[[fonts]]\nfamily = \"Body\"\nsrc = \"fonts/a.ttf\"\nlicense = \"MIT\\u001b\""
+    );
+    let err = parse_manifest(&bad_license)
+        .and_then(resolve_theme)
+        .unwrap_err();
+    assert!(err.to_string().contains("fonts.license"), "{err}");
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rejects_excessive_package_depth_and_entry_counts() {
+    use std::fs;
+
+    let root = std::env::temp_dir().join(format!("plinth-theme-limits-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+
+    let deep_pkg = root.join("deep/test.reading");
+    fs::create_dir_all(&deep_pkg).unwrap();
+    fs::write(deep_pkg.join("theme.toml"), MINIMAL).unwrap();
+    let mut nested = deep_pkg.clone();
+    for i in 0..9 {
+        nested = nested.join(format!("d{i}"));
+    }
+    fs::create_dir_all(&nested).unwrap();
+    let (_, diag) = load_dir(&deep_pkg);
+    assert!(
+        diag.errors.iter().any(|e| e.contains("depth")),
+        "{:?}",
+        diag.errors
+    );
+
+    let crowded_pkg = root.join("crowded/test.reading");
+    fs::create_dir_all(&crowded_pkg).unwrap();
+    fs::write(crowded_pkg.join("theme.toml"), MINIMAL).unwrap();
+    for i in 0..260 {
+        fs::write(crowded_pkg.join(format!("f{i}.txt")), b"").unwrap();
+    }
+    let (_, diag) = load_dir(&crowded_pkg);
+    assert!(
+        diag.errors.iter().any(|e| e.contains("256 entries")),
+        "{:?}",
+        diag.errors
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn unsafe_installed_font_names_are_sanitized_before_toml_build() {
+    let installed = [
+        "Inter\u{001b}\";",
+        "PingFang SC<script>",
+        "JetBrains Mono\n",
+        "Kaiti SC\u{202e}",
+    ];
+    for seed in 0..16 {
+        let recipe = generator::randomize(seed, false, &ThemeLocks::default(), None, &installed);
+        let theme = recipe.build_theme();
+        assert!(validate(&theme).passed());
+        let raw_toml = recipe.to_toml("custom.test", "Day \"Pine\" \\ \u{0008}\tTest");
+        assert!(parse_manifest(&raw_toml).is_ok());
+    }
+}

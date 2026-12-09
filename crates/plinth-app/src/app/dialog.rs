@@ -1,5 +1,8 @@
-//! 表单模态对话框：目录组改名与笔记属性编辑的状态、布局计算与交互分发。
+//! 表单模态对话框：目录组改名、文件与文件夹改名以及笔记属性编辑的状态、布局计算与交互分发。
 
+use std::path::PathBuf;
+
+use plinth_editor::EntryKind;
 use plinth_i18n::t;
 
 use crate::app::{App, Focus, Hover, TextField};
@@ -43,6 +46,22 @@ impl QuestionView {
             }],
         }
     }
+
+    /// 返回给文件或文件夹改名的对话框内容：一个输入框。
+    pub(super) fn rename_entry(kind: EntryKind) -> Self {
+        Self {
+            title: match kind {
+                EntryKind::Dir => t!("workspace-tree-rename-folder-title"),
+                EntryKind::File => t!("workspace-tree-rename-file-title"),
+            }
+            .to_owned(),
+            values: Vec::new(),
+            inputs: vec![QuestionInput {
+                label: t!("workspace-tree-rename-label"),
+                placeholder: t!("workspace-tree-rename-placeholder"),
+            }],
+        }
+    }
 }
 
 /// 表单对话框是哪一种。
@@ -50,6 +69,13 @@ impl QuestionView {
 pub(crate) enum FormKind {
     /// 给窗口中的这组目录起名。
     RenameGroup,
+    /// 给工作区中的文件或文件夹改名。
+    RenameEntry {
+        /// 原路径。
+        path: PathBuf,
+        /// 文件或文件夹。
+        kind: EntryKind,
+    },
     /// 添加或编辑本地笔记的属性。
     Property(crate::app::preview::markdown::properties::PropertyEdit),
 }
@@ -59,6 +85,7 @@ impl FormKind {
     pub(crate) fn view(&self) -> QuestionView {
         match self {
             FormKind::RenameGroup => QuestionView::rename_group(),
+            FormKind::RenameEntry { kind, .. } => QuestionView::rename_entry(*kind),
             FormKind::Property(edit) => edit.view(),
         }
     }
@@ -108,6 +135,7 @@ impl App {
         }
         self.finish_name_input();
         self.close_settings();
+        self.ime.field_preedit.clear();
 
         let back = match self.focus {
             focus @ (Focus::Editor | Focus::Tree | Focus::Terminal) => focus,
@@ -161,6 +189,10 @@ impl App {
                 confirm: t!("workspace-group-rename-button"),
                 enabled: true,
             },
+            FormKind::RenameEntry { .. } => FormPlan {
+                confirm: t!("workspace-tree-rename-button"),
+                enabled: !dialog.name.text().trim().is_empty(),
+            },
         }
     }
 
@@ -177,6 +209,13 @@ impl App {
                 let name = dialog.name.text().to_owned();
                 self.close_form_dialog();
                 self.rename_group(&name);
+            }
+            FormKind::RenameEntry { path, .. } => {
+                let input = dialog.name.text().to_owned();
+                if let Some(dialog) = &mut self.overlays.form_dialog {
+                    dialog.error = None;
+                }
+                self.submit_rename(&path, &input);
             }
             FormKind::Property(edit) => {
                 if let Some(dialog) = &mut self.overlays.form_dialog {

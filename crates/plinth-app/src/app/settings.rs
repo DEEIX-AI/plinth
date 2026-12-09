@@ -10,6 +10,7 @@ mod formatters;
 pub(super) mod shortcuts;
 mod store;
 pub(crate) mod themes;
+mod typography;
 
 pub(crate) use store::Store;
 
@@ -358,7 +359,6 @@ impl App {
         let view = SettingsView {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
-            custom_font_size: self.custom_markdown_size(),
             terminal: self
                 .motion
                 .module_fx
@@ -514,12 +514,11 @@ impl App {
 
     /// 返回键盘上下移动经过的设置项：搜索时为搜索结果，否则为各页的全部设置项。
     fn settings_items(&self) -> Vec<Setting> {
-        let custom_font_size = self.custom_markdown_size();
         let modules = self.settings_modules();
         if self.settings_searching() {
-            Setting::found(self.settings.search.text(), custom_font_size, modules)
+            Setting::found(self.settings.search.text(), modules)
         } else {
-            Setting::all(custom_font_size, modules)
+            Setting::all(modules)
         }
     }
 
@@ -624,7 +623,9 @@ impl App {
                 Some(crate::keymap::Module::Agent) => agent_on,
                 None => true,
             };
-            module_ok && keymap::row_matches(row, query, Os::CURRENT, recorded)
+            row.action.available_in_build()
+                && module_ok
+                && keymap::row_matches(row, query, Os::CURRENT, recorded)
         };
         let body = layout.body;
         let header = layout.keys_header;
@@ -728,7 +729,7 @@ impl App {
     }
 
     /// 滚动设置页，使指定设置项进入可见范围。
-    fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
+    pub(in crate::app) fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
         let layout = self.settings_layout();
         let (rect, max_scroll) = if layout.page == SettingsPage::Agent && !layout.searching {
             let agent = self.agent_layout(layout.body);
@@ -805,9 +806,7 @@ impl App {
         self.settings.keyboard = true;
 
         match setting.control() {
-            SettingControl::Stepper | SettingControl::Number => {
-                self.settings_adjust(setting, forward)
-            }
+            SettingControl::Stepper => self.settings_adjust(setting, forward),
             SettingControl::Themes => {
                 let current = THEME_CHOICES
                     .iter()
@@ -897,9 +896,7 @@ impl App {
         let setting = self.settings.selected;
 
         match setting.control() {
-            SettingControl::Font | SettingControl::Number | SettingControl::Text => {
-                self.settings_start_editing(setting)
-            }
+            SettingControl::Font | SettingControl::Text => self.settings_start_editing(setting),
             SettingControl::Switch => self.settings_toggle(setting),
             SettingControl::Command
             | SettingControl::Action
@@ -918,12 +915,11 @@ impl App {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::StatusBar => self.status_bar_shown(),
+            Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
-            Setting::CustomFontSize => self.custom_markdown_size(),
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
-            Setting::PersistentTabs => self.persistent_tabs(),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::RestoreFolder => self.config.restore_folder != Some(false),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
@@ -942,6 +938,7 @@ impl App {
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
+            Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
@@ -982,20 +979,9 @@ impl App {
                 self.preview.markdown.forget_images();
             }
             Setting::StatusBar => self.config.status_bar = Some(on),
+            Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
-            Setting::CustomFontSize => {
-                self.config.markdown_custom_font_size = Some(on);
-                if on && self.config.markdown_font_size.is_none() {
-                    self.config.markdown_font_size = Some(Config::MARKDOWN_FONT_SIZE);
-                }
-                if on {
-                    self.settings_scroll_setting_into_view(Setting::MarkdownFontSize);
-                }
-                if !on && matches!(&self.settings.editing, Some((Setting::MarkdownFontSize, _))) {
-                    self.settings_cancel_field();
-                }
-            }
             Setting::AutoSave => {
                 self.config.auto_save = Some(if on {
                     plinth_config::AutoSave::AfterDelay
@@ -1004,7 +990,6 @@ impl App {
                 });
             }
             Setting::HotExit => self.config.hot_exit = Some(on),
-            Setting::PersistentTabs => self.config.ui_persistent_tabs = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::RestoreFolder => self.config.restore_folder = Some(on),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
@@ -1049,6 +1034,10 @@ impl App {
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownPreserveLineBreaks => {
+                self.config.markdown_preserve_line_breaks = Some(on);
+                self.advance_markdown();
+            }
             Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
@@ -1084,6 +1073,7 @@ impl App {
                 | Setting::LineNumbers
                 | Setting::Outline
                 | Setting::StatusBar
+                | Setting::AppMenuButton
                 | Setting::TerminalModule
         ) {
             self.relayout();
@@ -1147,12 +1137,11 @@ impl App {
         self.settings_leave_field();
 
         let current = match setting {
-            Setting::MarkdownFontSize => Some(format!(
-                "{:.0}",
-                self.config
-                    .markdown_font_size
-                    .unwrap_or(Config::MARKDOWN_FONT_SIZE)
-            )),
+            Setting::MarkdownFontSize
+            | Setting::LineHeight
+            | Setting::LetterSpacing
+            | Setting::ContentWidth
+            | Setting::ParagraphSpacing => self.typography_field_text(setting),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
             Setting::WorkspaceImageFolder => {
                 if self.workspace_config_root().is_none() {
@@ -1273,26 +1262,10 @@ impl App {
         let (setting, text) = (*setting, field.text().trim().to_owned());
         let value = (!text.is_empty()).then_some(text);
 
+        if self.commit_typography_field(setting, value.as_deref()) {
+            return;
+        }
         match setting {
-            Setting::MarkdownFontSize => {
-                if let Some(parsed) = value.as_deref().and_then(|s| s.parse::<f32>().ok())
-                    && parsed.is_finite()
-                {
-                    let clamped = parsed
-                        .clamp(
-                            *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
-                            *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
-                        )
-                        .round();
-                    self.config.markdown_font_size = Some(clamped);
-                    self.save_config();
-                }
-                self.settings.editing = None;
-                self.settings.editing_original = None;
-                self.settings.error = None;
-                self.focus = Focus::Settings;
-                self.request_redraw();
-            }
             Setting::WorkspaceImageFolder => {
                 if let Some(root) = self.workspace_config_root().map(Path::to_path_buf)
                     && let Err(e) = Config::save_project_image_folder(&root, value.as_deref())
@@ -1332,14 +1305,19 @@ impl App {
                 self.request_redraw();
             }
             Setting::TerminalShell => {
-                self.settings.editing = None;
-                self.settings.editing_original = None;
-                self.settings.error = None;
-                self.focus = Focus::Settings;
+                self.finish_setting_edit();
                 self.set_terminal_shell(value);
             }
             _ => self.settings_commit_font(setting, value),
         }
+    }
+
+    fn finish_setting_edit(&mut self) {
+        self.settings.editing = None;
+        self.settings.editing_original = None;
+        self.settings.error = None;
+        self.focus = Focus::Settings;
+        self.request_redraw();
     }
 
     /// 提交字体名：立刻换字体并写回配置。

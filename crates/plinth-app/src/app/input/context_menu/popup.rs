@@ -77,6 +77,7 @@ pub(crate) enum PopupRow {
         enabled: bool,
         checked: bool,
         tag: isize,
+        destructive: bool,
     },
     /// 子菜单：标题、图标、是否打勾、子项。
     Submenu {
@@ -159,6 +160,10 @@ pub(crate) struct PopupMenu {
     pub query: String,
     /// 开始筛选前第一级的全部行；没有筛选时为 `None`。
     all: Option<Vec<PopupRow>>,
+    /// 搜索框为空且无拼音组字时显示的占位提示；仅桌面主菜单设置。
+    pub search_placeholder: Option<String>,
+    /// 搜索框中正在输入的输入法预编辑文字。
+    pub preedit: String,
 }
 
 impl PopupMenu {
@@ -179,11 +184,17 @@ impl PopupMenu {
             current: None,
             query: String::new(),
             all: None,
+            search_placeholder: None,
+            preedit: String::new(),
         }
     }
 
-    /// 是否可以键入文字筛选：只展开着第一级，且其中没有子菜单和目录项。
+    /// 是否可以键入文字筛选：带顶部搜索框的桌面主菜单始终支持筛选，其它菜单只在没有子菜单或
+    /// 目录项时筛选。
     fn filterable(&self) -> bool {
+        if self.search_placeholder.is_some() {
+            return true;
+        }
         let rows = self.all.as_ref().unwrap_or(&self.levels[0].rows);
         self.levels.len() == 1
             && !(rows.iter()).any(|r| {
@@ -198,6 +209,8 @@ impl PopupMenu {
     ///
     /// 第一次筛选时把菜单固定在当前的位置和宽度：列出的行变少时菜单不移动、不变窄。
     fn set_query(&mut self, query: String) {
+        self.levels.truncate(1);
+        self.preedit.clear();
         if self.all.is_none() {
             let rect = self.levels[0].rect;
             if rect.w > 0.0 {
@@ -206,11 +219,14 @@ impl PopupMenu {
             }
             self.all = Some(self.levels[0].rows.clone());
         }
+        let recursive = self.search_placeholder.is_some();
         let all = self.all.as_deref().unwrap_or_default();
         let rows = if query.is_empty() {
             let rows = all.to_vec();
             self.all = None;
             rows
+        } else if recursive {
+            filtered_recursive(all, &query)
         } else {
             filtered(all, &query)
         };
@@ -218,7 +234,11 @@ impl PopupMenu {
         let level = &mut self.levels[0];
         level.rows = rows;
         level.scroll = 0.0;
-        level.hover = level.rows.iter().position(PopupRow::selectable);
+        level.hover = if recursive && self.query.is_empty() {
+            None
+        } else {
+            level.rows.iter().position(PopupRow::selectable)
+        };
     }
 }
 
@@ -247,9 +267,84 @@ fn filtered(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
             enabled: false,
             checked: false,
             tag: 0,
+            destructive: false,
         });
     }
     rows.extend(matched.into_iter().map(|(_, row)| row.clone()));
+    rows
+}
+
+/// 递归检索带级联子菜单的桌面主菜单：同时匹配命令名与所属子菜单路径。
+fn filtered_recursive(all: &[PopupRow], typed: &str) -> Vec<PopupRow> {
+    fn visit<'a>(
+        rows: &'a [PopupRow],
+        trail: &mut Vec<&'a str>,
+        query: &str,
+        out: &mut Vec<((bool, bool, bool), PopupRow)>,
+    ) {
+        for row in rows {
+            match row {
+                PopupRow::Item {
+                    label,
+                    icon,
+                    key,
+                    enabled,
+                    checked,
+                    tag,
+                    destructive,
+                } if *tag > 0 => {
+                    let title = label.title.to_lowercase();
+                    let title_hit = title.contains(query);
+                    let trail_hit = trail.iter().any(|t| t.to_lowercase().contains(query));
+                    if title_hit || trail_hit {
+                        let mut item_label = label.clone();
+                        if item_label.subtitle.is_none() && !trail.is_empty() {
+                            item_label.subtitle = Some(trail.join(" › "));
+                        }
+                        out.push((
+                            (!enabled, !title.starts_with(query), !title_hit),
+                            PopupRow::Item {
+                                label: item_label,
+                                icon: *icon,
+                                key: key.clone(),
+                                enabled: *enabled,
+                                checked: *checked,
+                                tag: *tag,
+                                destructive: *destructive,
+                            },
+                        ));
+                    }
+                }
+                PopupRow::Submenu { label, rows, .. } => {
+                    trail.push(label.title.as_str());
+                    visit(rows, trail, query, out);
+                    trail.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let query = typed.to_lowercase();
+    let mut matched = Vec::new();
+    let mut trail = Vec::new();
+    visit(all, &mut trail, &query, &mut matched);
+    matched.sort_by_key(|(rank, _)| *rank);
+
+    let mut rows = vec![PopupRow::Query(typed.to_owned())];
+    if matched.is_empty() {
+        rows.push(PopupRow::Item {
+            label: MenuLabel::plain(t!("menu-filter-no-match")),
+            icon: None,
+            key: String::new(),
+            enabled: false,
+            checked: false,
+            tag: 0,
+            destructive: false,
+        });
+    } else {
+        rows.extend(matched.into_iter().map(|(_, row)| row));
+    }
     rows
 }
 
@@ -369,6 +464,7 @@ pub(crate) fn folder_rows(dir: &Path, current: &Path) -> Vec<PopupRow> {
                 enabled: false,
                 checked: false,
                 tag: 0,
+                destructive: false,
             },
         })
         .collect()
@@ -389,10 +485,16 @@ impl App {
             match entry {
                 MenuEntry::Item(command, enabled) => {
                     *numbered += 1;
-                    let key = command
+                    let mut key = command
                         .shortcut(context)
                         .map(|s| s.label(keymap::Os::CURRENT))
                         .unwrap_or_default();
+                    if key.is_empty()
+                        && matches!(command, MenuCommand::DesktopAction(Action::Quit))
+                        && cfg!(target_os = "windows")
+                    {
+                        key = "Alt+F4".to_owned();
+                    }
                     rows.push(PopupRow::Item {
                         label: self.menu_label(*command),
                         icon: self.menu_icon_kind(*command),
@@ -400,6 +502,7 @@ impl App {
                         enabled: *enabled,
                         checked: self.menu_checked(*command),
                         tag: *numbered,
+                        destructive: matches!(command, MenuCommand::DesktopAction(Action::Quit)),
                     });
                 }
                 // 按住 `⌥` 才出现的备选项不显示，只占一个编号。
@@ -642,7 +745,9 @@ impl App {
     /// 同 [`App::popup_key`]，给的是按键的逻辑键。
     pub(in crate::app) fn popup_logical_key(&mut self, key: &Key) -> bool {
         let mods = self.pointer.modifiers;
-        let shortcut = mods.control_key() || mods.super_key();
+        let shortcut = mods.control_key()
+            || mods.super_key()
+            || (!cfg!(target_os = "macos") && mods.alt_key());
         if self.block_conversion_popup()
             && (shortcut
                 || !matches!(
@@ -715,6 +820,35 @@ impl App {
         true
     }
 
+    /// 窗口内可筛选的菜单打开时接管输入法事件，把组字与提交文字写入搜索框。
+    pub(in crate::app) fn popup_ime(&mut self, ime: &winit::event::Ime) -> bool {
+        let Some(popup) = self.popup_mut().filter(|p| p.filterable()) else {
+            return false;
+        };
+        match ime {
+            winit::event::Ime::Preedit(text, _) => {
+                popup.preedit.clone_from(text);
+                self.request_overlay_redraw();
+            }
+            winit::event::Ime::Commit(text) => {
+                popup.preedit.clear();
+                if !text.chars().any(char::is_control) {
+                    let query = format!("{}{text}", popup.query);
+                    popup.set_query(query);
+                }
+                self.request_overlay_redraw();
+            }
+            winit::event::Ime::Disabled => {
+                if !popup.preedit.is_empty() {
+                    popup.preedit.clear();
+                    self.request_overlay_redraw();
+                }
+            }
+            winit::event::Ime::Enabled => {}
+        }
+        true
+    }
+
     /// 状态栏缩进、行尾、编码菜单中当前使用的那一项打勾；「排除的语言」菜单中已被排除的语言打勾；
     /// 格式化工具菜单中当前使用的那一项打勾。
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
@@ -752,6 +886,12 @@ impl App {
         }
         if command == MenuCommand::TerminalMaximize {
             return self.terminal.maximized;
+        }
+        if let MenuCommand::DesktopAction(action) = command {
+            return self.desktop_menu_state(action).checked;
+        }
+        if command == MenuCommand::ToggleFullscreen {
+            return self.is_fullscreen();
         }
         if let MenuCommand::Table(op) = command
             && let Some(MenuTarget::TableHandle {
@@ -858,10 +998,6 @@ impl App {
             MenuCommand::TerminalTabPosition(right) => {
                 (self.config.terminal_vertical_tabs == Some(true)) == right
             }
-            MenuCommand::TextWidth(i) => {
-                plinth_config::TextWidth::ALL.get(i)
-                    == Some(&self.config.markdown_text_width.unwrap_or_default())
-            }
             MenuCommand::OptionAsMeta(i) => {
                 let current =
                     (self.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);
@@ -926,14 +1062,39 @@ impl App {
                     .get(i)
                     .is_some_and(|f| current == Some(f.name.as_str()))
             }
+            MenuCommand::MarkdownFontSize(None) => {
+                self.config.markdown_custom_font_size == Some(false)
+                    || self.config.markdown_font_size.is_none()
+            }
+            MenuCommand::MarkdownFontSize(Some(i)) => {
+                self.config.markdown_custom_font_size != Some(false)
+                    && crate::layout::FONT_SIZE_OPTIONS.get(i).is_some_and(|&v| {
+                        self.config
+                            .markdown_font_size
+                            .is_some_and(|cur| (cur - v).abs() < 0.05)
+                    })
+            }
+            MenuCommand::MarkdownFontSizeCustom => {
+                self.config.markdown_custom_font_size != Some(false)
+                    && self.config.markdown_font_size.is_some_and(|cur| {
+                        crate::layout::FONT_SIZE_OPTIONS
+                            .iter()
+                            .all(|&v| (cur - v).abs() >= 0.05)
+                    })
+            }
             MenuCommand::LineHeight(None) => self.config.markdown_line_height.is_none(),
             MenuCommand::LineHeight(Some(i)) => {
                 crate::layout::LINE_HEIGHT_OPTIONS.get(i).is_some_and(|&v| {
                     self.config
                         .markdown_line_height
-                        .is_some_and(|cur| (cur - v).abs() < 0.005)
+                        .is_some_and(|cur| (cur - v).abs() < 0.0005)
                 })
             }
+            MenuCommand::LineHeightCustom => self.config.markdown_line_height.is_some_and(|cur| {
+                crate::layout::LINE_HEIGHT_OPTIONS
+                    .iter()
+                    .all(|&v| (cur - v).abs() >= 0.0005)
+            }),
             MenuCommand::LetterSpacing(None) => self.config.markdown_letter_spacing.is_none(),
             MenuCommand::LetterSpacing(Some(i)) => crate::layout::LETTER_SPACING_OPTIONS
                 .get(i)
@@ -942,19 +1103,44 @@ impl App {
                         .markdown_letter_spacing
                         .is_some_and(|current| (current - value).abs() < 0.0005)
                 }),
-            MenuCommand::ContentWidth(None) => self.config.markdown_content_width.is_none(),
+            MenuCommand::LetterSpacingCustom => {
+                self.config.markdown_letter_spacing.is_some_and(|cur| {
+                    crate::layout::LETTER_SPACING_OPTIONS
+                        .iter()
+                        .all(|&v| (cur - v).abs() >= 0.0005)
+                })
+            }
+            MenuCommand::ContentWidth(None) => {
+                self.config.markdown_content_width.is_none()
+                    && self.config.markdown_text_width != Some(plinth_config::TextWidth::Full)
+            }
             MenuCommand::ContentWidth(Some(i)) => {
                 crate::layout::CONTENT_WIDTH_OPTIONS.get(i)
                     == self.config.markdown_content_width.as_ref()
             }
+            MenuCommand::ContentWidthFull => {
+                self.config.markdown_content_width.is_none()
+                    && self.config.markdown_text_width == Some(plinth_config::TextWidth::Full)
+            }
+            MenuCommand::ContentWidthCustom => self
+                .config
+                .markdown_content_width
+                .is_some_and(|v| !crate::layout::CONTENT_WIDTH_OPTIONS.contains(&v)),
             MenuCommand::ParagraphSpacing(None) => self.config.markdown_paragraph_spacing.is_none(),
             MenuCommand::ParagraphSpacing(Some(i)) => crate::layout::PARAGRAPH_SPACING_OPTIONS
                 .get(i)
                 .is_some_and(|&v| {
                     self.config
                         .markdown_paragraph_spacing
-                        .is_some_and(|cur| (cur - v).abs() < 0.005)
+                        .is_some_and(|cur| (cur - v).abs() < 0.0005)
                 }),
+            MenuCommand::ParagraphSpacingCustom => {
+                self.config.markdown_paragraph_spacing.is_some_and(|cur| {
+                    crate::layout::PARAGRAPH_SPACING_OPTIONS
+                        .iter()
+                        .all(|&v| (cur - v).abs() >= 0.0005)
+                })
+            }
             MenuCommand::FontDefault | MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => {
                 let Some(ContextMenu {
                     target: MenuTarget::Font(setting),

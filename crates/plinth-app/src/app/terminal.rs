@@ -47,6 +47,7 @@ pub(crate) use pointer::BlockHit;
 #[cfg(any(target_os = "macos", all(test, unix)))]
 pub(crate) use shells::shell_quote;
 #[cfg(all(test, unix))]
+#[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use tab::{Point, Selection, Unit};
 pub(crate) use tab::{SETTLE, TabEnd, TermSplit, TermTab, ViewRow};
 
@@ -426,7 +427,7 @@ fn theme_colors(p: &Palette) -> Theme {
 impl App {
     /// 终端模块开着没有。
     pub(crate) fn terminal_enabled(&self) -> bool {
-        self.config.terminal_enabled.unwrap_or(false)
+        cfg!(feature = "experimental-modules") && self.config.terminal_enabled.unwrap_or(false)
     }
 
     /// 对比度保护的最低对比度（`terminal.minimumContrast`，0 表示关）。
@@ -653,11 +654,7 @@ impl App {
                 t!("terminal-close-folder-confirm-detail"),
                 t!("cmd-close-folder"),
             ),
-            CloseRequest::CloseWindow
-            | CloseRequest::Tabs(_)
-            | CloseRequest::OpenFile { .. }
-            | CloseRequest::NewFile
-            | CloseRequest::BrowseLibrary { .. } => (
+            CloseRequest::CloseWindow | CloseRequest::Tabs(_) => (
                 t!("terminal-close-window-confirm-detail"),
                 t!("cmd-close-window"),
             ),
@@ -695,7 +692,7 @@ impl App {
         } else {
             self.layout.editor.w
         };
-        width - EDITOR_MIN_WIDTH - crate::theme::ISLAND_GAP >= MIN_WIDTH
+        width - EDITOR_MIN_WIDTH - crate::theme::TERMINAL_GAP >= MIN_WIDTH
     }
 
     fn panel_clock(&mut self, duration: Duration) -> Option<Clock> {

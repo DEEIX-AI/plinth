@@ -339,3 +339,64 @@ fn pasting_copied_list_after_blank_or_continuation_line_stays_level_one() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn pasting_multiline_plain_text_preserves_visible_line_breaks_while_focused_and_unfocused() {
+    let sample = concat!(
+        "第一点：更新了首页文案描述。\n",
+        "第二点：移除了旧的 ~~删除线~~ 内容。\n",
+        "第三点：调整了模块展示顺序。\n",
+        "第四点：核对了导出分页与边距效果。",
+    );
+    let (mut app, dir) = live_doc("md-paste-multiline-breaks", "");
+    assert!(app.markdown_preserve_line_breaks());
+
+    app.clipboard.copied = Some(sample.into());
+    app.paste();
+    settle(&mut app);
+    assert_eq!(doc_text(&app), sample);
+
+    // Caret stays inside the pasted paragraph immediately after paste: every single `\n` must remain visible.
+    let expected_rendered = "第一点：更新了首页文案描述。\n第二点：移除了旧的 删除线 内容。\n第三点：调整了模块展示顺序。\n第四点：核对了导出分页与边距效果。";
+    let focused_shown = app.preview.markdown.full_text().unwrap();
+    assert_eq!(
+        focused_shown.trim_end_matches('\n'),
+        expected_rendered,
+        "{focused_shown:?}"
+    );
+
+    // Move caret into another block to verify unfocused layout matches focused reveal.
+    app.run(plinth_editor::Command::Insert("\n\n尾注段落".into()));
+    settle(&mut app);
+    let unfocused_shown = app.preview.markdown.full_text().unwrap();
+    assert!(
+        unfocused_shown.starts_with(expected_rendered),
+        "{unfocused_shown:?}"
+    );
+
+    // Turning the setting off folds soft line breaks in both unfocused and focused states.
+    assert!(app.run_action(crate::keymap::Action::MarkdownPreserveLineBreaks));
+    settle(&mut app);
+    assert!(!app.markdown_preserve_line_breaks());
+    let folded = app.preview.markdown.full_text().unwrap();
+    assert!(
+        folded.contains("第一点：更新了首页文案描述。第二点：移除了旧的 删除线 内容。"),
+        "{folded:?}"
+    );
+    put_caret(&mut app, "第二点", true);
+    paint(&mut app);
+    let focused_folded = app.preview.markdown.full_text().unwrap();
+    assert!(
+        focused_folded.contains("第一点：更新了首页文案描述。第二点：移除了旧的 删除线 内容。"),
+        "{focused_folded:?}"
+    );
+
+    // Turning it back on via setting toggle restores visible single line breaks immediately.
+    app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
+    settle(&mut app);
+    assert!(app.markdown_preserve_line_breaks());
+    let restored = app.preview.markdown.full_text().unwrap();
+    assert!(restored.starts_with(expected_rendered), "{restored:?}");
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

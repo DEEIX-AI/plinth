@@ -28,12 +28,6 @@ impl App {
             );
         }
         let (value, range) = match setting {
-            Setting::MarkdownFontSize => (
-                self.config
-                    .markdown_font_size
-                    .unwrap_or(Config::MARKDOWN_FONT_SIZE),
-                Config::MARKDOWN_FONT_SIZE_RANGE,
-            ),
             Setting::EditorSize => (
                 self.config.editor_size.unwrap_or(CODE_FONT),
                 Config::EDITOR_SIZE_RANGE,
@@ -60,14 +54,6 @@ impl App {
     pub(in crate::app) fn settings_adjust(&mut self, setting: Setting, up: bool) {
         match setting {
             Setting::UiZoom => return self.step_zoom(Some(up)),
-            Setting::MarkdownFontSize => {
-                let current = self
-                    .config
-                    .markdown_font_size
-                    .unwrap_or(Config::MARKDOWN_FONT_SIZE);
-                self.config.markdown_font_size =
-                    Some(step(current, up, Config::MARKDOWN_FONT_SIZE_RANGE));
-            }
             Setting::EditorSize => {
                 let current = self.config.editor_size.unwrap_or(CODE_FONT);
                 self.config.editor_size = Some(step(current, up, Config::EDITOR_SIZE_RANGE));
@@ -148,14 +134,6 @@ impl App {
                 t!("settings-config-write-failed", error = e.to_string()),
             ),
         }
-    }
-
-    /// 设置 Markdown 预览正文的最大宽度，并写回配置。
-    pub(in crate::app) fn set_text_width(&mut self, width: plinth_config::TextWidth) {
-        self.config.markdown_content_width = None;
-        self.config.markdown_text_width = Some(width);
-        self.save_config();
-        self.request_redraw();
     }
 }
 

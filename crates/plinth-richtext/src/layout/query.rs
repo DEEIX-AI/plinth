@@ -324,6 +324,11 @@ impl Laid {
         self.ranges
             .iter()
             .rposition(|range| range.contains(&source))
+            .or_else(|| {
+                self.ranges
+                    .iter()
+                    .rposition(|range| !range.is_empty() && range.end == source)
+            })
             .or_else(|| self.ranges.iter().rposition(|range| range.end == source))
     }
 
@@ -504,13 +509,17 @@ impl Laid {
 
     /// 原文第 `byte` 个字节所在行或块的上边缘（含留白），用于定位跳转。
     pub fn source_top(&self, byte: usize) -> Option<f32> {
-        self.caret_point(byte).map(|(_, top, _)| top).or_else(|| {
-            let i = self
-                .ranges
-                .partition_point(|range| range.start <= byte)
-                .checked_sub(1)?;
-            Some(self.tops[i] + self.pad)
-        })
+        let block_top = self
+            .ranges
+            .partition_point(|range| range.start <= byte)
+            .checked_sub(1)
+            .map(|i| self.tops[i] + self.pad);
+        self.caret_point(byte)
+            .map(|(_, top, height)| match block_top {
+                Some(bt) if top - bt <= height * 0.35 => bt,
+                _ => top,
+            })
+            .or(block_top)
     }
 
     /// 返回原文位置 `source` 处文字的字体、模拟粗斜体和字号。

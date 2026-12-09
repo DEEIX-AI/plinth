@@ -662,7 +662,9 @@ impl Cx<'_, '_> {
                     size,
                     out,
                     |cx, sub_area, out| {
-                        let inner_label_w = (sub_area.w * 0.25).clamp(88.0, size * 10.0);
+                        let max_inner_w = (size * 10.0).max(1.0);
+                        let inner_label_w =
+                            (sub_area.w * 0.25).clamp(88.0_f32.min(max_inner_w), max_inner_w);
                         let mut cy = sub_area.y;
                         for (ck, cv) in entries {
                             let child_path = push_step(path, PathStep::Key(ck.clone()));
@@ -730,7 +732,9 @@ impl Cx<'_, '_> {
                     size,
                     out,
                     |cx, sub_area, out| {
-                        let inner_label_w = (sub_area.w * 0.20).clamp(58.0, size * 5.6);
+                        let max_inner_w = (size * 5.6).max(1.0);
+                        let inner_label_w =
+                            (sub_area.w * 0.20).clamp(58.0_f32.min(max_inner_w), max_inner_w);
                         let mut cy = sub_area.y;
                         for (idx, item) in seq.iter().enumerate() {
                             let child_path = push_step(path, PathStep::Index(idx));

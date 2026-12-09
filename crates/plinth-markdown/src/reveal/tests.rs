@@ -162,3 +162,108 @@ fn reveal_blocks_splits_newly_inserted_list_items_from_previous_line() {
         assert!(second.text.starts_with("2. ") || second.text.starts_with("1. 1"));
     }
 }
+
+#[test]
+fn reveal_keeps_lazy_setext_lines_inside_quote_as_paragraph() {
+    let text = "> foo\n===";
+    let Block::Paragraph(inline) = reveal(text, Some(3), None, true) else {
+        panic!("lazy === inside quote must stay a paragraph");
+    };
+    assert_eq!(inline.text, "foo ===");
+    assert_eq!(inline.source_of(0), Some(2));
+    assert_eq!(
+        inline.source_of(inline.text.find("===").unwrap()),
+        text.find("===")
+    );
+
+    // Same behavior when preserve_line_breaks is enabled: stays a paragraph with the newline intact.
+    let blocks = reveal_blocks_with_line_breaks(text, Some(3), None, true, true);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!("lazy === inside quote with line breaks must stay a paragraph, got {blocks:?}");
+    };
+    assert_eq!(inline.text, "foo\n===");
+    assert_eq!(inline.source_of(0), Some(2));
+    assert_eq!(
+        inline.source_of(inline.text.find("===").unwrap()),
+        text.find("===")
+    );
+
+    // `> foo\n---` breaks out of the quote in CommonMark; reveal must keep it a paragraph, not H2.
+    let Block::Paragraph(dash_inline) = reveal("> foo\n---", Some(3), None, true) else {
+        panic!("lazy --- inside quote must not become Heading(2)");
+    };
+    assert_eq!(dash_inline.text, "foo\n---");
+
+    let bold = "> **foo**\n===";
+    let Block::Paragraph(inline) = reveal(bold, Some(5), None, true) else {
+        panic!("bold lazy underline inside quote must stay a paragraph");
+    };
+    assert_eq!(inline.text, "**foo** ===");
+
+    let bold_lb = reveal_blocks_with_line_breaks(bold, Some(5), None, true, true);
+    let [Block::Paragraph(inline)] = bold_lb.as_slice() else {
+        panic!(
+            "bold lazy underline inside quote with line breaks must stay a paragraph, got {bold_lb:?}"
+        );
+    };
+    assert_eq!(inline.text, "**foo**\n===");
+
+    // Explicit `> ===` inside a quote still stays a Setext heading.
+    assert!(matches!(
+        reveal("> foo\n> ===", Some(3), None, true),
+        Block::Heading(1, _)
+    ));
+    assert!(matches!(
+        reveal_blocks_with_line_breaks("> foo\n> ===", Some(3), None, true, true).as_slice(),
+        [Block::Heading(1, _)]
+    ));
+}
+
+#[test]
+fn reveal_blocks_with_line_breaks_preserves_single_newlines_and_inline_syntax() {
+    let text = "第一点：更新文案。\n第二点：移除 ~~旧文~~。\n第三点：调整顺序。";
+    let blocks = reveal_blocks_with_line_breaks(text, Some(0), None, false, true);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!("expected single paragraph, got {blocks:?}");
+    };
+    assert_eq!(
+        inline.text,
+        "第一点：更新文案。\n第二点：移除 旧文。\n第三点：调整顺序。"
+    );
+    let third = inline.text.find("第三点").unwrap();
+    assert_eq!(inline.source_of(third), text.find("第三点"));
+
+    // Touching strikethrough reveals markers while keeping surrounding newlines intact.
+    let caret = text.find("旧文").unwrap();
+    let touched = reveal_blocks_with_line_breaks(text, Some(caret), None, false, true);
+    let [Block::Paragraph(inline)] = touched.as_slice() else {
+        panic!("expected single paragraph, got {touched:?}");
+    };
+    assert_eq!(inline.text, text);
+
+    // CRLF and quote continuations keep single breaks too.
+    let crlf = "第一行\r\n第二行";
+    let blocks = reveal_blocks_with_line_breaks(crlf, Some(0), None, false, true);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!();
+    };
+    assert_eq!(inline.text, "第一行\n第二行");
+    assert_eq!(
+        inline.source_of(inline.text.find("第二行").unwrap()),
+        crlf.find("第二行")
+    );
+
+    let quoted = "第一行\n> 第二行";
+    let blocks = reveal_blocks_with_line_breaks(quoted, Some(0), None, false, true);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!();
+    };
+    assert_eq!(inline.text, "第一行\n第二行");
+
+    // Disabled flag keeps CommonMark soft-break folding.
+    let folded = reveal_blocks_with_line_breaks("第一行\n第二行", Some(0), None, false, false);
+    let [Block::Paragraph(inline)] = folded.as_slice() else {
+        panic!();
+    };
+    assert_eq!(inline.text, "第一行第二行");
+}

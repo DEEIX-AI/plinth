@@ -93,6 +93,22 @@ fn panel_messages_match_appkit_signatures() {
     );
     assert_eq!(encoding(c"NSMenu", sel!(addItem:), true), "v@:@");
     assert_eq!(encoding(c"NSMenu", sel!(setMinimumWidth:), true), "v@:d");
+    assert_eq!(encoding(c"NSMenu", sel!(size), true), "{CGSize=dd}@:");
+    assert_eq!(encoding(c"NSView", sel!(window), true), "@@:");
+    assert_eq!(
+        encoding(c"NSView", sel!(convertPoint:toView:), true),
+        "{CGPoint=dd}@:{CGPoint=dd}@"
+    );
+    assert_eq!(
+        encoding(c"NSWindow", sel!(convertPointToScreen:), true),
+        "{CGPoint=dd}@:{CGPoint=dd}"
+    );
+    assert_eq!(encoding(c"NSWindow", sel!(screen), true), "@@:");
+    assert_eq!(encoding(c"NSScreen", sel!(mainScreen), false), "@@:");
+    assert_eq!(
+        encoding(c"NSScreen", sel!(visibleFrame), true),
+        "{CGRect={CGPoint=dd}{CGSize=dd}}@:"
+    );
     assert_eq!(
         encoding(
             c"NSMenu",
@@ -123,10 +139,41 @@ fn panel_messages_match_appkit_signatures() {
     assert_eq!(encoding(c"NSMenuItem", sel!(setTarget:), true), "v@:@");
     assert_eq!(encoding(c"NSMenuItem", sel!(separatorItem), false), "@@:");
 
-    // 最近项目菜单：小字、图标、悬停提示。
+    // 最近项目菜单：小字、图标、悬停提示、分栏对齐属性串。
     assert_eq!(encoding(c"NSMenuItem", sel!(setSubtitle:), true), "v@:@");
+    assert_eq!(
+        encoding(c"NSMenuItem", sel!(setAttributedTitle:), true),
+        "v@:@"
+    );
     assert_eq!(encoding(c"NSMenuItem", sel!(setImage:), true), "v@:@");
     assert_eq!(encoding(c"NSMenuItem", sel!(setToolTip:), true), "v@:@");
+    assert_eq!(encoding(c"NSFont", sel!(menuFontOfSize:), false), "@@:d");
+    assert_eq!(
+        encoding(c"NSString", sel!(sizeWithAttributes:), true),
+        "{CGSize=dd}@:@"
+    );
+    assert_eq!(
+        encoding(
+            c"NSTextTab",
+            sel!(initWithTextAlignment:location:options:),
+            true
+        ),
+        "@@:qd@"
+    );
+    assert_eq!(
+        encoding(c"NSMutableParagraphStyle", sel!(setTabStops:), true),
+        "v@:@"
+    );
+    // SAFETY: `NSAttributedString` 为类簇，通过 `alloc` 返回的占位类验证 `initWithString:attributes:` 签名。
+    let placeholder_name = unsafe {
+        let alloced: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
+        let cls: &AnyClass = msg_send![alloced, class];
+        cls.name()
+    };
+    assert_eq!(
+        encoding(placeholder_name, sel!(initWithString:attributes:), true),
+        "@@:@@"
+    );
     assert_eq!(
         encoding(
             c"NSBitmapImageRep",
@@ -245,4 +292,73 @@ fn application_icon_pixels_renders_32px_rgba_and_caches_by_path() {
         std::sync::Arc::ptr_eq(&first, &second),
         "同一路径第二次查询应直接复用进程内缓存"
     );
+}
+
+#[test]
+fn popup_menu_flips_above_when_bottom_space_is_tight() {
+    // Fits comfortably below cursor: keep top at trigger y.
+    assert_eq!(flip_popup_y(200.0, 180.0, 300.0, 200.0), 200.0);
+    // Tight below, roomy above: flip upward by full menu height.
+    assert_eq!(flip_popup_y(600.0, 240.0, 90.0, 500.0), 360.0);
+    // Tight below, menu taller than space_above: clamp upward shift to space_above.
+    assert_eq!(flip_popup_y(300.0, 400.0, 80.0, 260.0), 40.0);
+    // Tight on both sides, but bottom still has more room: stay below.
+    assert_eq!(flip_popup_y(100.0, 240.0, 180.0, 90.0), 100.0);
+}
+
+#[test]
+fn menu_detail_tab_stop_aligns_to_widest_title() {
+    let narrow = MenuItem {
+        title: "窄",
+        detail: Some("640 px"),
+        subtitle: None,
+        tooltip: None,
+        icon: None,
+        key: "",
+        modifiers: 0,
+        enabled: true,
+        checked: false,
+        alternate: false,
+        tag: 1,
+        submenu: Vec::new(),
+    };
+    let wide = MenuItem {
+        title: "超宽",
+        detail: Some("1280 px"),
+        subtitle: None,
+        tooltip: None,
+        icon: None,
+        key: "",
+        modifiers: 0,
+        enabled: true,
+        checked: false,
+        alternate: false,
+        tag: 2,
+        submenu: Vec::new(),
+    };
+    let items = [Some(narrow), Some(wide)];
+    // SAFETY: 测试中在线程上查询 AppKit 字体宽度并构建只读 NSAttributedString。
+    unsafe {
+        let font = menu_font().expect("should fetch system menu font");
+        let attrs: *mut AnyObject = msg_send![
+            class!(NSDictionary),
+            dictionaryWithObject: &*font,
+            forKey: NSFontAttributeName
+        ];
+        let wide_w = measure_menu_title("超宽", attrs.as_ref().unwrap());
+        let tab_x = detail_tab_location(&items, &font).expect("detail items need tab location");
+        assert!(
+            tab_x >= wide_w + DETAIL_TAB_GAP - 0.01,
+            "tab_x={tab_x} should leave gap after widest title ({wide_w})"
+        );
+
+        let attr_narrow = aligned_attributed_title("窄", "640 px", &font, tab_x)
+            .expect("should build attributed title for short tier");
+        let size_narrow: CGSize = msg_send![&*attr_narrow, size];
+        assert!(
+            size_narrow.width > tab_x,
+            "attributed narrow option width {} should clear tab stop {tab_x}",
+            size_narrow.width
+        );
+    }
 }

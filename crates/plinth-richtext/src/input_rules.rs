@@ -14,8 +14,7 @@ use plinth_markdown::{
 };
 use ropey::Rope;
 
-use crate::mapping::LiveLeaf;
-use crate::mapping::line_text;
+use crate::mapping::{LiveLeaf, line_end, line_text};
 
 /// 单条输入规则产出的两段式原子事务：先提交原始输入，再提交可独立撤销的结构转换。
 #[derive(Debug, Clone)]
@@ -145,14 +144,60 @@ pub fn plan_fence_char_rule(
     mark: &str,
     line_ending: LineEnding,
 ) -> Option<InputRulePlan> {
-    if !selection.is_empty() || leaf.is_some_and(|l| !l.prose) {
+    if !selection.is_empty() {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
     let caret = rope.char_to_byte(caret_char);
     let line = rope.byte_to_line(caret);
+    let on_leaf_first_line =
+        leaf.is_none_or(|l| l.prose || rope.byte_to_line(l.leaf.start) == line);
+    if !on_leaf_first_line {
+        return None;
+    }
     let current = line_text(rope, line);
     let at = (caret - rope.line_to_byte(line)).min(current.len());
+
+    // If the user opened an eager fence with ``` and then closes an inline code span on the same
+    // opening line (` ```code``` `), retract the speculative empty closing fence right below it.
+    if mark == "`"
+        && line + 1 < rope.len_lines()
+        && let Some((open_end, expected_close)) = enter::opening_backtick_fence_close(&current)
+        && at > open_end
+        && !current[open_end..at].chars().all(|c| c == '`')
+        && !current[open_end..].contains('`')
+        && line_text(rope, line + 1).trim_end_matches(' ') == expected_close
+    {
+        let after_mark = caret_char + 1;
+        let raw = Transaction::new(
+            vec![Change {
+                start: caret_char,
+                removed: String::new(),
+                inserted: "`".to_owned(),
+            }],
+            selection,
+            Selection::point(after_mark),
+            EditKind::Typing,
+        );
+        let del_start = line_end(rope, line);
+        let del_end = line_end(rope, line + 1);
+        let removed = rope.slice(del_start..del_end).to_string();
+        let transform = Transaction::new(
+            vec![Change {
+                start: del_start + 1,
+                removed,
+                inserted: String::new(),
+            }],
+            Selection::point(after_mark),
+            Selection::point(after_mark),
+            EditKind::Other,
+        );
+        return Some(InputRulePlan { raw, transform });
+    }
+
+    if leaf.is_some_and(|l| !l.prose) {
+        return None;
+    }
     let typed = format!("{}{mark}", &current[..at]);
     if typed.len() - typed.trim_end_matches(mark).len() != 3 * mark.len() {
         return None;
@@ -621,5 +666,51 @@ mod tests {
             assert_eq!(buf.to_string(), source);
             assert_eq!(r2.selection, Selection::point(source.len()));
         }
+    }
+
+    #[test]
+    fn fence_char_rule_retracts_empty_closing_fence_when_closed_inline() {
+        for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
+            let source = format!("```code{eol}```{eol}{eol}Body{eol}");
+            let rope = Rope::from_str(&source);
+            let parsed = markdown::parse(&source);
+            let caret = "```code".chars().count();
+            let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(caret);
+            let plan =
+                plan_fence_char_rule(&rope, Selection::point(caret), leaf.as_ref(), "`", ending)
+                    .expect("closing backtick on opening line should retract empty trailing fence");
+
+            let (mut buf, mut history, sel) = run_rule(&source, plan);
+            assert_eq!(buf.to_string(), format!("```code`{eol}{eol}Body{eol}"));
+            assert_eq!(sel, Selection::point(caret + 1));
+
+            let r1 = history
+                .undo(&mut buf)
+                .expect("1st undo restores closing fence");
+            assert_eq!(
+                buf.to_string(),
+                format!("```code`{eol}```{eol}{eol}Body{eol}")
+            );
+            assert_eq!(r1.selection, Selection::point(caret + 1));
+
+            let r2 = history.undo(&mut buf).expect("2nd undo removes backtick");
+            assert_eq!(buf.to_string(), source);
+            assert_eq!(r2.selection, Selection::point(caret));
+        }
+
+        let with_body = "```rust\nfn main() {}\n```\n";
+        let rope = Rope::from_str(with_body);
+        let parsed = markdown::parse(with_body);
+        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(7);
+        assert!(
+            plan_fence_char_rule(
+                &rope,
+                Selection::point(7),
+                leaf.as_ref(),
+                "`",
+                LineEnding::Lf
+            )
+            .is_none()
+        );
     }
 }

@@ -61,17 +61,8 @@ editor-symbol-module = 模块
 editor-symbol-variable = 变量
 editor-symbol-heading = 标题
 editor-symbol-section = 小节
-editor-definition-no-name = 光标处无可查找的名称
-editor-usages-not-found = 未找到「{ $name }」的其他用法
-editor-definition-at-caret = 光标处即为「{ $name }」的定义
-editor-definition-not-found = 未找到「{ $name }」的定义
-editor-open-folder-first = 请先打开一个目录
-editor-places-definitions-count = { $count } 处定义
-editor-places-usages-count = { $count } 个用法
 editor-places-bookmarks-count = { $count } 个书签
 editor-places-no-match = 无匹配的位置
-editor-places-usages-suffix = { " " }的用法
-editor-places-definitions-suffix = { " " }的定义
 editor-places-bookmarks = 书签
 
 ## 差异视图。
@@ -170,8 +161,6 @@ editor-paste-clipboard-unavailable = 无法写入系统剪贴板
 editor-paste-copy-name = { $stem } 副本{ $ext }
 editor-paste-copy-name-numbered = { $stem } 副本 { $number }{ $ext }
 
-editor-definition-in-dependencies = 项目中没有「{ $name }」的定义，正在依赖目录中查找…
-
 ## 磁盘冲突与差异导航。
 
 editor-read-file-failed = 无法读取「{ $name }」：{ $error }
@@ -204,3 +193,7 @@ editor-attribution-marked-edits = 已按词对比并标记 AI 改写部分
 editor-attribution-marked-human = 已将所选范围恢复为人类撰写
 editor-attribution-needs-selection = 请先选中文字或刚粘贴一段文本
 editor-attribution-paste-hint = 检测到可能来自 { $origin } 的粘贴，可在命令面板或右键「AI 归属」中标记
+editor-new-tab-new-note = 新建笔记
+editor-new-tab-open-file = 打开文件
+editor-new-tab-quick-open = 快速打开
+editor-new-tab-library = 浏览主页

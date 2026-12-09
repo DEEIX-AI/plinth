@@ -1,14 +1,11 @@
 //! Markdown 中输入 `/` 呼出的命令列表（见 `paragraph::slash`）：插入标题、列表、媒体附件、
 //! 引用、代码块、表格、提示块、图表等，写入的都是 Markdown 原文。
 
-use plinth_preview::markdown::paragraph::Kind;
+use plinth_richtext::commands::ParagraphKind as Kind;
 
 use super::writing::line_text;
 use super::*;
 use crate::keymap::Action;
-
-/// 光标位置的标记，写入前从块中移除。
-const CARET: char = '\u{1}';
 
 /// 一条 `/` 斜杠命令。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +255,7 @@ impl App {
     }
 
     /// 插入扩展 `/` 片段 `body`（支持 `$0` 或 `\u{1}` 光标占位），作为单步撤销事务执行。
-    pub(super) fn apply_snippet(&mut self, body: &str, inline: bool, start: usize) -> bool {
+    pub(in crate::app) fn apply_snippet(&mut self, body: &str, inline: bool, start: usize) -> bool {
         let Some(doc) = self.editor.active_mut() else {
             return false;
         };
@@ -268,36 +265,22 @@ impl App {
         doc.selection = plinth_core::Selection::new(start, caret);
         self.run_source_edit(plinth_editor::Command::Insert(String::new()));
 
-        let text = if body.contains(CARET) {
-            body.to_owned()
-        } else if let Some(pos) = body.find("$0") {
-            let mut replaced = String::with_capacity(body.len());
-            replaced.push_str(&body[..pos]);
-            replaced.push(CARET);
-            replaced.push_str(&body[pos + 2..]);
-            replaced
-        } else {
-            body.to_owned()
-        };
-
-        let at = text.find(CARET).unwrap_or(text.len());
-        let plain = text.replace(CARET, "");
-        let caret_offset = text[..at].chars().count();
-
+        let expanded = plinth_richtext::expand_snippet(body);
         let applied = if inline {
             let cur = self.editor.active().map_or(0, |d| d.selection.head);
-            self.run(plinth_editor::Command::Insert(plain));
+            self.run(plinth_editor::Command::Insert(expanded.text));
             if let Some(doc) = self.editor.active_mut() {
-                doc.selection = plinth_core::Selection::point(cur + caret_offset);
+                doc.selection = plinth_core::Selection::point(cur + expanded.caret_chars);
             }
             true
         } else if let Some((line, _, _)) = self.selected_lines()
             && let Some(rope) = self.editor.active().and_then(|d| d.text().rope())
         {
             let content = line_text(rope, line);
+            let at = expanded.caret_byte;
             match content.trim().is_empty() {
-                true => self.replace_lines(line, line, &plain, caret_offset..caret_offset),
-                false => self.insert_below(line, &plain, caret_offset),
+                true => self.replace_lines(line, line, &expanded.text, at..at),
+                false => self.insert_below(line, &expanded.text, at),
             }
             true
         } else {
@@ -333,21 +316,20 @@ impl App {
             return true;
         }
         if let Some(text) = command.inline() {
-            let at = text.find(CARET).unwrap_or(text.len());
+            let expanded = plinth_richtext::expand_snippet(&text);
             let caret = self.editor.active().map_or(0, |d| d.selection.head);
-            self.run(plinth_editor::Command::Insert(text.replace(CARET, "")));
+            self.run(plinth_editor::Command::Insert(expanded.text));
             if let Some(doc) = self.editor.active_mut() {
-                let pos = caret + text[..at].chars().count();
-                doc.selection = plinth_core::Selection::point(pos);
+                doc.selection = plinth_core::Selection::point(caret + expanded.caret_chars);
             }
             return true;
         }
         if let Some(block) = command.block() {
-            let at = block.find(CARET).unwrap_or(block.len());
-            let block = block.replace(CARET, "");
+            let expanded = plinth_richtext::expand_snippet(&block);
+            let at = expanded.caret_byte;
             match content.trim().is_empty() {
-                true => self.replace_lines(line, line, &block, at..at),
-                false => self.insert_below(line, &block, at),
+                true => self.replace_lines(line, line, &expanded.text, at..at),
+                false => self.insert_below(line, &expanded.text, at),
             }
             return true;
         }
@@ -360,5 +342,45 @@ impl App {
             _ => {}
         }
         true
+    }
+
+    /// 可编辑预览中当前聚焦的空正文行是否应显示 `Type [/] for commands...` 占位提示。
+    pub(crate) fn slash_hint_visible(&self) -> bool {
+        if !self.window.focused
+            || !self.markdown_live()
+            || !self.live_caret_shown()
+            || self.focus != Focus::Editor
+            || !self.preview.markdown.session.overlays.is_none()
+            || self.preview.markdown.suggest.at.is_some()
+            || !self.preedit_at(Focus::Editor).is_empty()
+        {
+            return false;
+        }
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if doc.readonly_reason().is_some()
+            || !doc.selection.is_empty()
+            || !doc.extra_selections().is_empty()
+        {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let caret = doc.selection.head.min(rope.len_chars());
+        if let Some(body_start) = self.property_body_start()
+            && caret < body_start
+        {
+            return false;
+        }
+        let line = rope.char_to_line(caret);
+        if rope.line(line).chars().any(|c| c != '\n' && c != '\r') {
+            return false;
+        }
+        self.live_fenced().is_none()
+            && self
+                .live_leaf()
+                .is_none_or(|leaf| leaf.prose && !leaf.table)
     }
 }

@@ -6,7 +6,6 @@
 //! - AWS `SigV4` 请求签名头生成器
 
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 const ENVELOPE_MAGIC: &[u8; 8] = b"PLINTH1\0";
 const NONCE_LEN: usize = 12;
@@ -14,12 +13,6 @@ const TAG_LEN: usize = 16;
 
 /// 默认 PBKDF2-HMAC-SHA256 迭代次数（平衡桌面与无原生加速端派生耗时）。
 pub const DEFAULT_KDF_ITERATIONS: u32 = 100_000;
-
-static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
-
-pub(crate) fn next_nonce_seq() -> u64 {
-    NONCE_COUNTER.fetch_add(1, Ordering::Relaxed)
-}
 
 /// 将字节切片格式化为小写十六进制字符串。
 pub fn hex_encode(bytes: &[u8]) -> String {
@@ -457,15 +450,18 @@ pub fn chacha20_poly1305_open(
 }
 
 /// 使用 256 位密钥加密数据封装为自包含信封（`PLINTH1\0` || 12B nonce || ciphertext || 16B tag）。
-pub fn encrypt_blob(key: &[u8; 32], plaintext: &[u8]) -> Vec<u8> {
-    let nonce = fresh_nonce();
+///
+/// # Errors
+/// 系统密码学随机数生成器不可用时返回错误。
+pub fn encrypt_blob(key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    let nonce = fresh_nonce()?;
     let (ciphertext, tag) = chacha20_poly1305_seal(key, &nonce, ENVELOPE_MAGIC, plaintext);
     let mut out = Vec::with_capacity(ENVELOPE_MAGIC.len() + NONCE_LEN + ciphertext.len() + TAG_LEN);
     out.extend_from_slice(ENVELOPE_MAGIC);
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ciphertext);
     out.extend_from_slice(&tag);
-    out
+    Ok(out)
 }
 
 /// 解密并认证 [`encrypt_blob`] 产生的密文信封。
@@ -493,30 +489,11 @@ pub fn decrypt_blob(key: &[u8; 32], envelope: &[u8]) -> Result<Vec<u8>, String> 
     )
 }
 
-fn fresh_nonce() -> [u8; NONCE_LEN] {
-    #[cfg(unix)]
-    {
-        use std::io::Read;
-        if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-            let mut buf = [0u8; NONCE_LEN];
-            if f.read_exact(&mut buf).is_ok() {
-                return buf;
-            }
-        }
-    }
-    let mut seed = Vec::with_capacity(24);
-    #[cfg(not(target_arch = "wasm32"))]
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    #[cfg(target_arch = "wasm32")]
-    let nanos = 0u128;
-    seed.extend_from_slice(&nanos.to_le_bytes());
-    seed.extend_from_slice(&next_nonce_seq().to_le_bytes());
-    let hash = sha256(&seed);
-    let mut nonce = [0u8; NONCE_LEN];
-    nonce.copy_from_slice(&hash[..NONCE_LEN]);
-    nonce
+fn fresh_nonce() -> Result<[u8; NONCE_LEN], String> {
+    let mut buf = [0u8; NONCE_LEN];
+    getrandom::getrandom(&mut buf)
+        .map_err(|e| format!("OS CSPRNG unavailable for E2EE nonce: {e}"))?;
+    Ok(buf)
 }
 
 /// 为 S3 兼容请求生成 AWS `SigV4` 认证请求头。

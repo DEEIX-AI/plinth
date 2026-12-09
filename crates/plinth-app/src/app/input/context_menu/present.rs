@@ -26,6 +26,7 @@ impl Prepared {
     fn item(&self) -> crate::macos::MenuItem<'_> {
         crate::macos::MenuItem {
             title: &self.label.title,
+            detail: self.label.detail.as_deref(),
             subtitle: self.label.subtitle.as_deref(),
             tooltip: self.label.tooltip.as_deref(),
             icon: self.icon.as_ref().map(|image| crate::macos::MenuIcon {
@@ -333,19 +334,9 @@ impl App {
             }
             MenuTarget::BodyFont => body_font_menu(),
             MenuTarget::CodeFont => code_font_menu(self.config.editor_font.as_deref()),
+            MenuTarget::MarkdownFontSize => markdown_font_size_menu(),
             MenuTarget::LineHeight => line_height_menu(),
-            MenuTarget::LetterSpacing => {
-                std::iter::once(MenuEntry::Item(MenuCommand::LetterSpacing(None), true))
-                    .chain(
-                        crate::layout::LETTER_SPACING_OPTIONS
-                            .iter()
-                            .enumerate()
-                            .map(|(i, _)| {
-                                MenuEntry::Item(MenuCommand::LetterSpacing(Some(i)), true)
-                            }),
-                    )
-                    .collect()
-            }
+            MenuTarget::LetterSpacing => letter_spacing_menu(),
             MenuTarget::ContentWidth => content_width_menu(),
             MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
             MenuTarget::Whitespace => whitespace_menu(),
@@ -440,6 +431,7 @@ impl App {
                 ]);
                 menu
             }
+            MenuTarget::AppMenu => self.app_menu_entries(),
             MenuTarget::Tree(path) => self.tree_menu_entries(path.as_deref()),
             MenuTarget::Picture(_) => vec![MenuEntry::Item(MenuCommand::CopyImagePixels, true)],
             MenuTarget::Editor(id) => {
@@ -555,7 +547,7 @@ impl App {
                 }
                 menu.extend([
                     MenuEntry::Separator,
-                    MenuEntry::Submenu(t!("menu-text-width").into(), text_width_menu()),
+                    MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
                 ]);
                 menu
@@ -577,13 +569,22 @@ impl App {
                 }
                 menu.extend([
                     MenuEntry::Separator,
-                    MenuEntry::Submenu(t!("menu-text-width").into(), text_width_menu()),
+                    MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
                 ]);
                 menu
             }
-            MenuTarget::TableHandle { block, kind, .. } => {
-                table_handle_menu(*kind, self.table_has_custom_widths(*block))
+            MenuTarget::TableHandle {
+                doc,
+                revision,
+                block,
+                kind,
+                ..
+            } => {
+                let readonly = self.editor.active().is_none_or(|d| {
+                    d.id != *doc || d.revision != *revision || d.readonly_reason().is_some()
+                });
+                table_handle_menu(*kind, self.table_has_custom_widths(*block), readonly)
             }
             MenuTarget::TerminalTab(id) => vec![
                 MenuEntry::Item(MenuCommand::RenameTerminal, true),
@@ -613,10 +614,14 @@ impl App {
                 diff_menu(right)
             }
             MenuTarget::Tab(id) => {
-                let Some(index) = self.editor.index_of(*id) else {
+                let Some(index) = self
+                    .editor
+                    .index_of(*id)
+                    .filter(|&i| i < self.editor.tab_count())
+                else {
                     return;
                 };
-                let docs = &self.editor.documents;
+                let docs = self.editor.tabs();
                 let path = docs[index].path.as_deref();
                 let span = self.tab_span(*id, index);
                 let selection = self.tab_selection();
@@ -626,26 +631,14 @@ impl App {
                     1
                 };
                 let relative = path.is_some_and(|p| self.relative_path(p).is_some());
-                let mut menu = if self.writing_workspace() && docs.len() == 1 {
-                    vec![
-                        MenuEntry::Item(MenuCommand::Close, true),
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::CopyPath, path.is_some()),
-                        MenuEntry::Item(MenuCommand::CopyRelativePath, relative),
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::Reveal, path.is_some()),
-                        MenuEntry::Item(MenuCommand::RevealInTree, relative),
-                    ]
-                } else {
-                    tab_menu(
-                        span,
-                        selected,
-                        docs.len(),
-                        path.is_some(),
-                        relative,
-                        docs.iter().any(|d| !d.is_dirty()),
-                    )
-                };
+                let mut menu = tab_menu(
+                    span,
+                    selected,
+                    docs.len(),
+                    path.is_some(),
+                    relative,
+                    docs.iter().any(|d| !d.is_dirty()),
+                );
                 let doc = &docs[index];
                 if doc.can_lock() && doc.shows_text() {
                     let command = MenuCommand::ReadOnly(!doc.is_locked());
@@ -724,7 +717,9 @@ impl App {
         };
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
+        let app_menu = matches!(target, MenuTarget::AppMenu);
         let context = match &target {
+            MenuTarget::AppMenu => self.key_context(),
             MenuTarget::Tree(_) => Context::Tree,
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
@@ -744,6 +739,7 @@ impl App {
                 | MenuTarget::DarkTheme
                 | MenuTarget::BodyFont
                 | MenuTarget::CodeFont
+                | MenuTarget::MarkdownFontSize
                 | MenuTarget::LineHeight
                 | MenuTarget::LetterSpacing
                 | MenuTarget::ContentWidth
@@ -763,6 +759,7 @@ impl App {
             MenuTarget::DarkTheme => Some(Setting::DarkTheme),
             MenuTarget::BodyFont => Some(Setting::BodyFont),
             MenuTarget::CodeFont => Some(Setting::CodeFont),
+            MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
             MenuTarget::LineHeight => Some(Setting::LineHeight),
             MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
             MenuTarget::ContentWidth => Some(Setting::ContentWidth),
@@ -810,7 +807,8 @@ impl App {
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if workspace_menu
+        if app_menu
+            || workspace_menu
             || matches!(
                 self.overlays.context_menu.as_ref().map(|menu| &menu.target),
                 Some(MenuTarget::BlockHandle { .. })
@@ -819,7 +817,9 @@ impl App {
             || self.window.handle.is_none()
         {
             let mut rows = self.popup_rows(&entries, context, &mut 0);
-            if workspace_menu {
+            if app_menu {
+                rows.insert(0, PopupRow::Query(String::new()));
+            } else if workspace_menu {
                 rows.insert(
                     0,
                     PopupRow::Heading(t!("workspace-work-directory").to_owned()),
@@ -827,7 +827,10 @@ impl App {
             }
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, (at_checked, right_aligned));
-                popup.min_width = min_width;
+                popup.min_width = if app_menu { 236.0 } else { min_width };
+                if app_menu {
+                    popup.search_placeholder = Some(t!("menu-search-commands").to_owned());
+                }
                 menu.popup = Some(popup);
             }
             self.request_redraw();
@@ -1066,56 +1069,61 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
     ]
 }
 
-fn table_handle_menu(kind: TableMenuKind, has_custom_widths: bool) -> Vec<MenuEntry> {
+fn table_handle_menu(
+    kind: TableMenuKind,
+    has_custom_widths: bool,
+    readonly: bool,
+) -> Vec<MenuEntry> {
     let item = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled);
+    let edit = |op, enabled| MenuEntry::Item(MenuCommand::Table(op), enabled && !readonly);
     match kind {
         TableMenuKind::Table => vec![
             item("copy-table", true),
             item("select-table", true),
             item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
-            item("delete", true),
+            edit("delete", true),
         ],
         TableMenuKind::Column { col, cols, .. } => vec![
-            item("sort-asc", true),
-            item("sort-desc", true),
+            edit("sort-asc", true),
+            edit("sort-desc", true),
             MenuEntry::Separator,
             item("copy-column", true),
-            item("cut-column", cols > 1),
+            edit("cut-column", cols > 1),
             MenuEntry::Separator,
-            item("column-left", true),
-            item("column", true),
+            edit("column-left", true),
+            edit("column", true),
             MenuEntry::Separator,
-            item("move-col-left", col > 0),
-            item("move-col-right", col + 1 < cols),
+            edit("move-col-left", col > 0),
+            edit("move-col-right", col + 1 < cols),
             MenuEntry::Separator,
             MenuEntry::Submenu(
                 t!("menu-table-align").into(),
                 vec![
-                    item("left", true),
-                    item("center", true),
-                    item("right", true),
+                    edit("left", true),
+                    edit("center", true),
+                    edit("right", true),
                 ],
             ),
             item("reset-widths", has_custom_widths),
             MenuEntry::Separator,
-            item("delete-column", cols > 1),
+            edit("delete-column", cols > 1),
         ],
         TableMenuKind::Row { row, rows } => vec![
-            item("row-above", row > 0),
-            item("row", true),
+            edit("row-above", row > 0),
+            edit("row", true),
             MenuEntry::Separator,
-            item("move-row-up", row > 1),
-            item("move-row-down", row > 0 && row + 1 < rows),
+            edit("move-row-up", row > 1),
+            edit("move-row-down", row > 0 && row + 1 < rows),
             MenuEntry::Separator,
             item("copy-row", true),
-            item("cut-row", row > 0 && rows > 2),
+            edit("cut-row", row > 0 && rows > 2),
             MenuEntry::Separator,
-            item("delete-row", row > 0 && rows > 2),
+            edit("delete-row", row > 0 && rows > 2),
             MenuEntry::Separator,
             item("copy-table", true),
             item("select-table", true),
-            item("delete", true),
+            edit("delete", true),
         ],
     }
 }

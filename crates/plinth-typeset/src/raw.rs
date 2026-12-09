@@ -28,6 +28,8 @@ pub struct Raw {
     /// The quote container being laid out and the origin of the active blank quote row.
     pub(crate) quote_depth: usize,
     pub(crate) blank_quote_x: Option<f32>,
+    /// Whether ordinary single newlines render as visible breaks when revealing prose.
+    pub preserve_line_breaks: bool,
 }
 
 /// 显示原文的叶子块的种类。
@@ -67,6 +69,7 @@ impl Raw {
             preedit,
             quote_depth: 0,
             blank_quote_x: None,
+            preserve_line_breaks: false,
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
@@ -75,6 +78,12 @@ impl Raw {
     /// Set the actual source shift when the live leaf also covers an adjacent blank row.
     pub fn with_source_delta(mut self, delta: isize) -> Self {
         self.source_delta = delta;
+        self
+    }
+
+    /// Whether ordinary single newlines render as visible breaks when revealing prose.
+    pub fn with_preserve_line_breaks(mut self, preserve: bool) -> Self {
+        self.preserve_line_breaks = preserve;
         self
     }
 
@@ -116,7 +125,7 @@ impl Raw {
     }
 }
 
-fn quote_blank_prefix(line: &str) -> Option<usize> {
+pub(super) fn quote_blank_prefix(line: &str) -> Option<usize> {
     let (quote, _) = plinth_markdown::enter::margins(line);
     (quote > 0 && line[quote..].trim().is_empty()).then_some(quote)
 }
@@ -175,8 +184,13 @@ pub(super) enum RawState {
     /// 光标所在的段落、标题：按排版显示，只显示光标接触到的标记。
     ///
     /// 规则见 `plinth_markdown::reveal`。当编辑期间拆出多个块时逐块保持排版；
-    /// 光标位于段落之后的空行上时，这些空行（原文起点，相对顶层块）各排一行，供光标定位。
-    Reveal(Vec<Block>, Vec<usize>),
+    /// 引用首行前留下的空引用行在 `leading_blanks` 中占位；光标位于段落之后的空行上时，
+    /// 这些空行（原文起点，相对顶层块）在 `blanks` 中排一行，供光标定位。
+    Reveal {
+        leading_blanks: Vec<usize>,
+        blocks: Vec<Block>,
+        blanks: Vec<usize>,
+    },
     /// 光标所在的分隔线，见 [`Cx::raw_rule`]。
     Rule,
 }
@@ -213,8 +227,8 @@ fn content_end(text: &str) -> usize {
 }
 
 /// 返回光标所在的段落、标题按当前原文生成的块列表（见 `plinth_markdown::reveal`）、
-/// 光标位于其后的空行上时需要排版的空行（原文起点，相对顶层块），以及组字是否已排入该块。
-pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
+/// 引用首行之前的空引用行起点、段落之后的空行起点，以及组字是否已排入该块。
+pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
     let before = &raw.block[..raw.leaf.start];
     let prefix = before
         .rsplit(['\n', '\r'])
@@ -231,7 +245,20 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
             .is_empty();
     let start = raw.leaf.start - if before_quote { prefix.len() } else { 0 };
     let text = raw.block.get(start..raw.leaf.end).unwrap_or_default();
-    let quote_body = text.trim_start_matches([' ', '\t', '>']);
+    let mut leading_blanks = Vec::new();
+    let mut body_rel = 0;
+    while let Some(nl) = text[body_rel..].find('\n') {
+        let line = text[body_rel..body_rel + nl].trim_end_matches('\r');
+        let next_rel = body_rel + nl + 1;
+        if quote_blank_prefix(line).is_none() || text[next_rel..].trim().is_empty() {
+            break;
+        }
+        leading_blanks.push(start + body_rel);
+        body_rel = next_rel;
+    }
+    let body_start = start + body_rel;
+    let body_text = &text[body_rel..];
+    let quote_body = body_text.trim_start_matches([' ', '\t', '>']);
     // A callout opener displayed at its own source position must keep its line.
     let alert = quote_body.lines().next().is_some_and(|line| {
         [
@@ -244,14 +271,13 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
         .iter()
         .any(|kind| line.trim_end().eq_ignore_ascii_case(kind))
     });
-    let leading_quote = text.trim_start_matches([' ', '\t']).starts_with('>')
+    let leading_quote = body_text.trim_start_matches([' ', '\t']).starts_with('>')
         && !quote_body.trim().is_empty()
         && !alert;
-    let caret = raw.caret.saturating_sub(start).min(text.len());
     let (content, blanks) = if let Some((row, _, _)) = raw.active_quote_blank() {
         let mut rows = vec![row];
         let mut first = row;
-        for previous in raw.block[start..row].rsplit_terminator('\n') {
+        for previous in raw.block[body_start..row].rsplit_terminator('\n') {
             if quote_blank_prefix(previous).is_none() {
                 break;
             }
@@ -259,20 +285,25 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<Block>, Vec<usize>, bool) {
             rows.push(first);
         }
         rows.reverse();
-        (content_end(&raw.block[start..first]), rows)
+        (content_end(&raw.block[body_start..first]), rows)
     } else {
-        (content_end(text), blanks(raw))
+        (content_end(body_text), blanks(raw))
     };
-    let at = (caret <= content).then_some(caret);
+    let at = raw.caret.checked_sub(body_start).filter(|&c| c <= content);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut blocks =
-        plinth_markdown::reveal::reveal_blocks(&text[..content], at, preedit, leading_quote);
+    let mut blocks = plinth_markdown::reveal::reveal_blocks_with_line_breaks(
+        &body_text[..content],
+        at,
+        preedit,
+        leading_quote,
+        raw.preserve_line_breaks,
+    );
     for block in &mut blocks {
         if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
-            inline.source = start;
+            inline.source = body_start;
         }
     }
-    (blocks, blanks, preedit.is_some())
+    (leading_blanks, blocks, blanks, preedit.is_some())
 }
 
 impl Cx<'_, '_> {
@@ -282,9 +313,8 @@ impl Cx<'_, '_> {
             return RawState::Laid;
         };
         let start = match block {
-            Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                (!inline.map.is_empty()).then_some(inline.source)
-            }
+            Block::Paragraph(inline) => (!inline.map.is_empty()).then_some(inline.source),
+            Block::Heading(_, inline) => Some(inline.source),
             Block::Code { map, .. } => map.source(0),
             Block::Rule(at) => *at,
             Block::Table(_, rows, _) => rows
@@ -313,9 +343,13 @@ impl Cx<'_, '_> {
                 if matches!(block, Block::Paragraph(_) | Block::Heading(..))
                     && let Some(raw) = self.raw.as_ref().filter(|r| r.kind == RawKind::Prose)
                 {
-                    let (revealed, blanks, placed) = reveal(raw);
+                    let (leading_blanks, blocks, blanks, placed) = reveal(raw);
                     self.preedit |= placed;
-                    return RawState::Reveal(revealed, blanks);
+                    return RawState::Reveal {
+                        leading_blanks,
+                        blocks,
+                        blanks,
+                    };
                 }
                 if matches!(block, Block::Rule(_)) {
                     return RawState::Rule;
@@ -323,6 +357,66 @@ impl Cx<'_, '_> {
                 RawState::Show
             }
             _ => RawState::Laid,
+        }
+    }
+
+    /// 排一个引用块开头留出的空 `> ` 行列表，保持每行的正文高度与基线以便光标落位。
+    pub(super) fn leading_quote_blanks(
+        &mut self,
+        leading: &[usize],
+        x: f32,
+        y: f32,
+        env: Env,
+        out: &mut Out,
+    ) -> Flow {
+        let Some(raw) = self.raw.as_ref() else {
+            return Flow::default();
+        };
+        let size = self.base;
+        let line_h = (size * self.line_height).round();
+        let m = self.frame.metrics(FontKind::Body, size);
+        let color = env.color;
+        let mut top = y;
+        let mut first_baseline = None;
+        for &row_start in leading {
+            let line = raw
+                .block
+                .get(row_start..)
+                .and_then(|rest| rest.split('\n').next())
+                .map(|s| s.trim_end_matches('\r'))
+                .unwrap_or("");
+            let prefix = quote_blank_prefix(line).unwrap_or(0);
+            let source = u32::try_from(row_start + prefix).unwrap_or(0);
+            let baseline = top + (line_h - m.ascent - m.descent) / 2.0 + m.ascent;
+            if first_baseline.is_none() {
+                first_baseline = Some(baseline);
+            }
+            out.items.push(Item::Text {
+                x,
+                baseline,
+                text: "".into(),
+                font: FontKind::Body,
+                faux: Faux::default(),
+                size,
+                color,
+                span: Some(Span {
+                    preedit: false,
+                    start: self.chars,
+                    advances: Arc::new([]),
+                    lead_shift: 0.0,
+                    rtl: false,
+                    source: Some(source),
+                    jumps: None,
+                }),
+            });
+            self.text.push('\n');
+            self.chars += 1;
+            top += line_h;
+        }
+        Flow {
+            height: top - y,
+            first_baseline,
+            first_marker_baseline: None,
         }
     }
 
@@ -528,7 +622,7 @@ impl Cx<'_, '_> {
     ///
     /// 高度与排版后的分隔线相同，原文的一行在分隔线上下的外边距中垂直居中：光标移入、移出
     /// 分隔线时其下方的内容不移动，修改原文时仍可看出这是一条分隔线。
-    pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, out: &mut Out) -> Flow {
+    pub(super) fn raw_rule(&mut self, x: f32, y: f32, width: f32, env: Env, out: &mut Out) -> Flow {
         let h = self.style.hr_height;
         let flow = Flow {
             height: h,
@@ -539,8 +633,28 @@ impl Cx<'_, '_> {
         };
         let (block, leaf) = (Arc::clone(&raw.block), raw.leaf.clone());
         let text = block.get(leaf.clone()).unwrap_or_default();
-        let line = text.split('\n').next().unwrap_or_default();
-        let line = line.trim_end_matches('\r');
+        let mut leading = Vec::new();
+        let mut body_rel = 0;
+        while let Some(nl) = text[body_rel..].find('\n') {
+            let candidate = text[body_rel..body_rel + nl].trim_end_matches('\r');
+            let next_rel = body_rel + nl + 1;
+            if quote_blank_prefix(candidate).is_none() || text[next_rel..].trim().is_empty() {
+                break;
+            }
+            leading.push(leaf.start + body_rel);
+            body_rel = next_rel;
+        }
+        let lead = if leading.is_empty() {
+            Flow::default()
+        } else {
+            self.leading_quote_blanks(&leading, x, y, env, out)
+        };
+        let rule_y = y + lead.height;
+        let line = text[body_rel..]
+            .split('\n')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('\r');
         let size = self.base * self.style.code_scale;
         let m = self.frame.metrics(FontKind::Mono, size);
         let row = Row {
@@ -552,13 +666,13 @@ impl Cx<'_, '_> {
         };
         let language = plinth_syntax::find("markdown");
         let mut state = plinth_syntax::LineState::default();
-        let source = u32::try_from(leaf.start).unwrap_or(0);
+        let source = u32::try_from(leaf.start + body_rel).unwrap_or(0);
         let piece = self.code_piece(line, source, "markdown", language, &mut state, row);
         let first = out.items.len();
         self.paste(
             &piece,
             x,
-            y + (h - piece.height) / 2.0,
+            rule_y + (h - piece.height) / 2.0,
             source,
             &mut out.items,
         );
@@ -572,12 +686,16 @@ impl Cx<'_, '_> {
         let gap = (self.base * 0.6).round();
         if right + gap < x + width {
             out.items.push(Item::Fill {
-                rect: Rect::new(right + gap, y, x + width - right - gap, h),
+                rect: Rect::new(right + gap, rule_y, x + width - right - gap, h),
                 color: self.colors.border,
                 radius: 0.0,
             });
         }
-        flow
+        Flow {
+            height: lead.height + h,
+            first_baseline: lead.first_baseline,
+            first_marker_baseline: None,
+        }
     }
 
     /// 将光标所在的代码、公式或 HTML 块的原文放入代码框，内容按 `lang` 着色。

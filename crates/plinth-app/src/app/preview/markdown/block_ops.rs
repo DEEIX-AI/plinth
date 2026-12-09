@@ -277,6 +277,17 @@ impl App {
         self.preview.markdown.blocks.drag = None;
         self.preview.markdown.blocks.marquee = None;
         self.pointer.drag = Drag::None;
+        if self.active_block_selection().is_none()
+            && matches!(
+                self.preview.markdown.session.overlays.active,
+                plinth_richtext::overlay::ActiveOverlay::BlockSelection(_)
+            )
+        {
+            self.preview
+                .markdown
+                .session
+                .dispatch(plinth_richtext::SessionInput::DismissOverlay);
+        }
         self.refresh_pointer_hover();
         self.update_cursor_icon();
         self.request_redraw();
@@ -613,9 +624,15 @@ impl App {
 
     /// 在内容区外侧空白边距单击或按下时清理旧选区，并尝试启动多块框选。
     pub(in crate::app) fn click_live_margin(&mut self, x: f32, y: f32) {
-        let cleared = self.preview.markdown.table_selection.take().is_some()
-            || self.preview.markdown.blocks.selection.take().is_some();
-        if !self.try_start_margin_marquee(x, y) && cleared {
+        let had_table = self.preview.markdown.table_selection.is_some();
+        let had_block = self.preview.markdown.blocks.selection.is_some();
+        if had_table {
+            self.clear_table_selection_overlay();
+        }
+        if had_block {
+            self.clear_block_selection_overlay();
+        }
+        if !self.try_start_margin_marquee(x, y) && (had_table || had_block) {
             self.request_redraw();
         }
     }
@@ -637,16 +654,16 @@ impl App {
         {
             return false;
         }
-        let Some(doc) = self.editor.active() else {
+        let Some((doc_id, doc_rev)) = self.editor.active().map(|d| (d.id, d.revision)) else {
             return false;
         };
         self.focus = Focus::Editor;
-        self.preview.markdown.table_selection = None;
+        self.clear_table_selection_overlay();
+        self.clear_block_selection_overlay();
         self.preview.markdown.selection = None;
-        self.preview.markdown.blocks.clear_selection();
         self.preview.markdown.blocks.marquee = Some(MarginMarquee {
-            doc: doc.id,
-            revision: doc.revision,
+            doc: doc_id,
+            revision: doc_rev,
             start: (x, y),
             current: (x, y),
             active: false,
@@ -700,7 +717,11 @@ impl App {
             return;
         };
         if !marquee.active {
-            if self.preview.markdown.in_content(marquee.start.0) {
+            if self
+                .preview
+                .markdown
+                .in_content_at(marquee.start.0, marquee.start.1)
+            {
                 self.click_live_inner(marquee.start.0, marquee.start.1, Some(1), false);
                 self.finish_markdown_drag();
                 self.pointer.drag = Drag::None;

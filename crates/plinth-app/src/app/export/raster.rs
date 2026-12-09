@@ -213,7 +213,7 @@ fn layout_offscreen(
     doc_path: Option<&Path>,
     width: f32,
 ) -> Result<OffscreenDoc, String> {
-    let parsed = markdown::parse(source);
+    let parsed = markdown::parse_with_line_breaks(source, app.markdown_preserve_line_breaks());
     let p = app.palette;
     let variant = app.theme_variant();
     let style = variant.style;

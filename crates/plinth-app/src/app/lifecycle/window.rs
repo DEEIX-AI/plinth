@@ -1,13 +1,6 @@
-//! 窗口：标题栏、前后台、显示和隐藏，各区域的排布，以及每帧的绘制。
+//! 窗口：状态、句柄、前后台、显示和隐藏。
 
 use super::*;
-
-use crate::app::scroll::set_scroll_line;
-
-/// 预览滚动测量中每帧滚动的距离（逻辑像素）。
-///
-/// 取默认字号下约三行的高度：文本的滚动测量每帧滚动三行。
-const BENCH_PREVIEW_STEP: f32 = 60.0;
 
 impl App {
     /// 是否为光标所在位置最上层的窗口。
@@ -90,10 +83,32 @@ impl App {
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
     /// 窗口切到前台。
     pub(crate) fn open_files(&mut self, targets: &[crate::cli::Target]) {
+        if !targets.iter().any(|t| self.is_folder(&t.path))
+            && let Some(first_file) = targets.first().map(|t| t.path.as_path())
+        {
+            let canon = plinth_config::files::canonicalize(first_file)
+                .unwrap_or_else(|_| first_file.to_path_buf());
+            if self
+                .editor
+                .root()
+                .is_none_or(|root| !canon.starts_with(root))
+                && let Some(ws_root) = self.state.recorded_workspace_for(first_file)
+                && self.writing_workspace()
+                && self
+                    .link
+                    .shared
+                    .window_with(&ws_root, self.link.key)
+                    .is_none()
+            {
+                self.switch_folder(&ws_root);
+            }
+        }
+        let mut opened_file = false;
         for target in targets {
             if self.is_folder(&target.path) {
                 continue;
             }
+            opened_file = true;
             self.open_path(&target.path);
             if self.writing_workspace() && target.line.is_none() {
                 self.when_loaded(|app| {
@@ -110,7 +125,17 @@ impl App {
                 self.jump_to(line, target.col.unwrap_or(0), 0);
             }
         }
-        if self.editor.workspace.is_none() && self.panels.sidebar.visible {
+        if opened_file && self.active_is_markdown() && self.outline_view_available() {
+            self.open_sidebar_outline_for_markdown();
+            self.panels.sidebar.motion = None;
+        } else if self.state.sidebar_outline && self.outline_view_available() {
+            if self.panels.sidebar.view == crate::layout::SidebarView::Files {
+                self.restore_sidebar_view();
+            }
+            if self.editor.workspace.is_none() && self.active_is_markdown() {
+                self.set_sidebar(true);
+            }
+        } else if self.editor.workspace.is_none() && self.panels.sidebar.visible {
             self.set_sidebar(false);
         }
         self.raise();
@@ -162,6 +187,49 @@ impl App {
         self.request_redraw();
     }
 
+    /// 当前窗口是否运行在 Wayland 后端上。
+    pub(crate) fn is_wayland_window(&self) -> bool {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            self.window
+                .handle
+                .as_ref()
+                .is_some_and(|window| crate::wayland::is_wayland(window))
+        }
+        #[cfg(not(all(unix, not(target_os = "macos"))))]
+        {
+            false
+        }
+    }
+
+    /// 在 Wayland 上从当前窗口请求激活令牌，用于随后把另一个窗口切到前台。
+    #[cfg(all(unix, not(target_os = "macos")))]
+    pub(crate) fn request_wayland_activation_token(
+        &self,
+    ) -> Option<winit::event_loop::AsyncRequestSerial> {
+        use winit::platform::startup_notify::WindowExtStartupNotify;
+        let window = self
+            .window
+            .handle
+            .as_ref()
+            .filter(|window| crate::wayland::is_wayland(window))?;
+        window.request_activation_token().ok()
+    }
+
+    /// 释放系统窗口句柄与渲染表面，但保留 `App` 内部界面状态（用于 Wayland 下重建设置窗口并置顶）。
+    pub(crate) fn detach_window(&mut self) {
+        if self.opening.glyphs_from.is_none() {
+            self.opening.glyphs_from = self.shared_glyphs();
+        }
+        self.window.handle = None;
+        self.frame.renderer = None;
+        self.window.focused = false;
+        self.window.hidden = false;
+        self.window.occluded = false;
+        self.ime.last_area = None;
+        self.settings.scroll_base = None;
+    }
+
     /// 记下新启动的 plinth 交来的激活令牌 `token`（见 [`crate::instance::launch_token`]），在下一次
     /// 建系统窗口或切到前台时使用一次。不使用 X11、Wayland 的平台上忽略。
     pub(crate) fn set_activation(&mut self, token: Option<String>) {
@@ -180,6 +248,11 @@ impl App {
             return self.config.status_bar != Some(false);
         }
         self.config.status_bar == Some(true)
+    }
+
+    /// 配置是否允许显示左上角主菜单按钮（`ui.menuButton`，默认显示）。
+    pub(crate) fn app_menu_button_shown(&self) -> bool {
+        self.config.ui_menu_button != Some(false)
     }
 
     /// 返回从本窗口打开的新窗口的位置（外框左上角，物理像素）和本窗口的缩放比例：比本窗口往
@@ -227,6 +300,17 @@ impl App {
         }
     }
 
+    /// 切换无边框全屏状态（非 macOS 桌面端菜单与全屏命令共用）。
+    pub(in crate::app) fn toggle_fullscreen(&mut self) {
+        let next = (!self.is_fullscreen()).then_some(winit::window::Fullscreen::Borderless(None));
+        if let Some(window) = &self.window.handle {
+            window.set_fullscreen(next);
+        }
+        self.sync_window_corners();
+        self.relayout();
+        self.request_redraw();
+    }
+
     /// 重新显示隐藏的窗口，并让它成为前台窗口；窗口没有隐藏时不做任何事。
     ///
     /// 先在隐藏的窗口上画好一帧（开始页）再显示，不会先显示关闭前的画面。
@@ -261,770 +345,6 @@ impl App {
             window.request_redraw();
         }
     }
-
-    /// 重新计算各区域的矩形。
-    ///
-    /// 窗口尺寸、面板宽度、标签或预览状态变化后调用；面板跟着焦点关闭也在这一步完成。
-    pub(crate) fn relayout(&mut self) {
-        if self.settings.standalone {
-            if let Some(renderer) = &self.frame.renderer {
-                let (w, h) = renderer.logical_size();
-                let window = Rect::new(0.0, 0.0, w, h);
-                if window != self.layout.window {
-                    self.layout = Layout {
-                        window,
-                        editor: window,
-                        ..Layout::default()
-                    };
-                    self.settings.scroll = self
-                        .settings
-                        .scroll
-                        .clamp(0.0, self.settings_scroll_area().1);
-                }
-            }
-            return;
-        }
-        self.note_terminal_tab_position();
-        // 面板打开以后换了标签（⌘W、切换标签、后退前进、新建文件）：面板里的符号、书签、用法
-        // 都属于原来的文档，回车会在新标签里跳到错误的位置，所以关掉。`close_picker` 会再次
-        // 调用本函数，那时面板已经关了。
-        if self.overlays.picker.open
-            && self.editor.active().map(|d| d.id) != self.overlays.picker.doc
-        {
-            self.close_picker();
-            return;
-        }
-        // 浮层和焦点不分家：快捷键、点击把焦点挪到了其他位置（⌘F、⇧⌘F、⌃G、⌃Tab、点编辑区……）
-        // 时面板、输入条跟着关掉。否则 Esc 和回车都到不了面板，面板会一直留在屏幕上。
-        if self.overlays.picker.open && self.focus != Focus::Picker {
-            self.close_picker();
-            return;
-        }
-        if self.bars.goto_input.is_some() && self.focus != Focus::Prompt {
-            self.bars.goto_input = None;
-        }
-        // 切换到不能替换的标签时收起替换。
-        if self.bars.find.replace_open && !self.can_replace() {
-            self.bars.find.replace_open = false;
-            if self.focus == Focus::Replace {
-                self.focus = Focus::Search;
-            }
-        }
-        let Some(renderer) = &self.frame.renderer else {
-            return;
-        };
-        let (w, h) = renderer.logical_size();
-        let prev_w = self.layout.window.w;
-        self.sync_sidebar_for_width(prev_w, w);
-
-        // 隐藏状态栏时留下和窗口其他三边一样的边距，卡片不贴着窗口底边。
-        let status_height = if self.status_bar_shown() {
-            STATUS_HEIGHT
-        } else {
-            ISLAND_MARGIN
-        };
-        let rows = match (
-            self.bars.find.open && self.editor.active.is_some(),
-            self.bars.find.replace_open,
-        ) {
-            (false, _) => 0,
-            (true, false) => 1,
-            (true, true) => 2,
-        };
-        // ⌘P 面板高度随结果数变化：至少一行（显示「正在整理文件…」「没有匹配」），最多
-        // `PICKER_MAX_ROWS` 行，且不能延伸到状态栏。
-        let picker_rows = if self.overlays.picker.open {
-            let room =
-                (h - status_height - TOP_BAR_END - BAR_HEIGHT - 2.0 * PICKER_PAD - 16.0).max(0.0);
-            let most = ((room / PICKER_ROW).floor() as usize).clamp(1, PICKER_MAX_ROWS);
-            self.overlays.picker.hits.len().clamp(1, most)
-        } else {
-            0
-        };
-        let (panel, shown) = (self.panels.sidebar.width, self.sidebar_shown());
-        self.layout = Layout::compute(
-            w,
-            h,
-            panel,
-            shown,
-            rows,
-            picker_rows,
-            self.gutter_width(),
-            status_height,
-        );
-        let lights = crate::layout::traffic_lights_end();
-        if self.writing_workspace() && lights > 0.0 {
-            // Keep an 8 px outer margin from the native window buttons outside the button's
-            // inner padding in both sidebar states.
-            let l = &mut self.layout;
-            l.sidebar_button.x = lights + 8.0;
-            let right = l.tabs.right();
-            l.tabs.x = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
-            l.tabs.w = (right - l.tabs.x).max(0.0);
-        }
-        // 差异标签：查找条放在差异的标题栏下面，不盖住标题栏右端的按钮。
-        if self.layout.search.h > 0.0 && self.editor.active().is_some_and(|d| d.diff.is_some()) {
-            self.layout.search.y += crate::app::diff::DIFF_HEADER;
-        }
-
-        self.place_terminal();
-        self.place_window_controls();
-        self.place_settings_button();
-        let single_doc = self.writing_workspace()
-            && !self.persistent_tabs()
-            && self.editor.documents.len() <= 1
-            && !self.editor.panes.is_split();
-        if !single_doc {
-            self.place_terminal_button();
-        }
-        self.place_panes();
-        self.place_editor_parts();
-        if single_doc {
-            self.place_single_doc_terminal_button();
-        }
-        // 依附于触发位置的浮层在终端、窗格都排好以后再放。
-        self.place_places();
-        self.place_property_picker();
-        self.animate_picker((w, h));
-        if let Some(bottom) = self.overlays.picker.places_bottom {
-            self.layout.picker.y = bottom - self.layout.picker.h;
-        }
-
-        self.place_notebook_search((w, h));
-        self.place_notebook_sidebar();
-        self.place_outline();
-        self.sync_sidebar_footer();
-        self.clamp_flat_scroll();
-        self.sync_library();
-        // 搜索有自己的列表，不能命中工作区文件树原来的区域。
-        if self.panels.sidebar.view == SidebarView::Search {
-            let tree = self.layout.tree;
-            self.layout.tree = Rect::new(tree.x, tree.y, 0.0, 0.0);
-        }
-        self.sync_wrap();
-        self.sync_terminal();
-    }
-
-    /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
-    pub(in crate::app) fn place_editor_parts(&mut self) {
-        self.place_preview_button();
-        self.place_browser_button();
-        self.place_split();
-        self.place_minimap();
-    }
-
-    /// 写作窗口在顶栏右端留出常驻设置入口按钮，标签栏与其它右端按钮让出这一块。
-    fn place_settings_button(&mut self) {
-        let show = self.writing_workspace() && !self.settings.standalone;
-        let l = &mut self.layout;
-        l.settings_button = Rect::default();
-        if !show || l.tabs.w < BUTTON * 2.0 {
-            return;
-        }
-        let tabs = l.tabs;
-        l.settings_button = Rect::new(
-            tabs.right() - BUTTON,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
-    }
-
-    /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
-    fn place_terminal_button(&mut self) {
-        let enabled = self.terminal_enabled();
-        let share = self.motion.module_fx.terminal.share(enabled);
-        let l = &mut self.layout;
-        l.terminal_button = Rect::default();
-        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 {
-            return;
-        }
-        let (tabs, w) = (l.tabs, BUTTON * share);
-        l.terminal_button = Rect::new(
-            tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            w,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
-    }
-
-    /// 单文档写作模式下，把终端面板开关按钮放在顶栏右端「+」新建按钮左侧。
-    fn place_single_doc_terminal_button(&mut self) {
-        let enabled = self.terminal_enabled();
-        let share = self.motion.module_fx.terminal.share(enabled);
-        let l = &mut self.layout;
-        l.terminal_button = Rect::default();
-        if share <= 0.0 || l.tabs.w < BUTTON * 2.0 + BUTTON_GAP + 8.0 {
-            return;
-        }
-        let tabs = l.tabs;
-        let new_tab_x = tabs.right() - BUTTON;
-        let slot = (BUTTON + BUTTON_GAP) * share;
-        let w = BUTTON * share;
-        l.terminal_button = Rect::new(
-            new_tab_x - slot,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            w,
-            BUTTON,
-        );
-    }
-
-    /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏
-    /// 让出这一块。
-    ///
-    /// 在可预览与不可预览的文件之间切换时，按钮组按比例从右侧展开或收起，标签栏随之让出或
-    /// 收回空间。
-    fn place_preview_button(&mut self) {
-        let present = self.preview_switch_available();
-        let share = self.motion.module_fx.preview.share(present);
-        let l = &mut self.layout;
-        l.preview = Rect::default();
-        let full = crate::layout::PREVIEW_GROUP_W;
-        if share <= 0.0 || l.tabs.w < full * 2.0 {
-            return;
-        }
-        let (tabs, w) = (l.tabs, full * share);
-        l.preview = Rect::new(
-            tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            w,
-            BUTTON,
-        );
-        l.tabs.w -= (full + TAB_GAP) * share;
-    }
-
-    /// 当前文件是网页（`App::browser_page`）时，在标签栏右端留出「在浏览器中打开」按钮，标签栏
-    /// 让出该处；出现、消失的动画同预览切换。
-    fn place_browser_button(&mut self) {
-        let share = self
-            .motion
-            .module_fx
-            .browser
-            .share(self.browser_page().is_some());
-        let l = &mut self.layout;
-        l.browser = Rect::default();
-        if share <= 0.0 || l.tabs.w < BUTTON * 4.0 {
-            return;
-        }
-        let (tabs, w) = (l.tabs, BUTTON * share);
-        l.browser = Rect::new(
-            tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            w,
-            BUTTON,
-        );
-        l.tabs.w -= (BUTTON + TAB_GAP) * share;
-    }
-
-    /// 分栏预览中间的分隔线是否正被悬停或拖动。
-    pub(crate) fn split_divider_active(&self) -> bool {
-        self.pointer.hover == Hover::SplitDivider
-            || matches!(self.pointer.drag, Drag::SplitDivider { .. })
-    }
-
-    /// 分栏预览：编辑区左右分开，左边是行号栏和文字，右边画预览，中间一道分隔线。
-    ///
-    /// 左边占的比例按 `split_share`（默认各占一半），两边都至少留 `SPLIT_MIN`；编辑区太窄、
-    /// 两边都放不下 `SPLIT_MIN` 时不分，只显示源代码。
-    fn place_minimap(&mut self) {
-        // 编辑区窄于该宽度时不显示（逻辑像素，经验值）：优先留给代码。
-        const MINIMAP_MIN: f32 = 480.0;
-        // 缩略图占的宽度（逻辑像素，经验值），右边一段让给滚动条。
-        const MINIMAP_W: f32 = 84.0;
-        self.layout.minimap = Rect::default();
-        let shows_code = self.editor.active().is_some_and(|doc| {
-            doc.shows_text()
-                && doc.diff.is_none()
-                && doc.preview_mode() != plinth_editor::PreviewMode::Preview
-        });
-        let l = &mut self.layout;
-        if self.config.minimap != Some(true) || !shows_code || l.editor.w < MINIMAP_MIN {
-            return;
-        }
-        l.text.w = (l.text.w - MINIMAP_W).max(0.0);
-        l.minimap = Rect::new(
-            l.text.right(),
-            l.editor.y,
-            MINIMAP_W - SCROLLBAR_HIT,
-            l.editor.h,
-        );
-    }
-
-    fn place_split(&mut self) {
-        // 分栏时每一半的最小宽度（逻辑像素，经验值）。
-        const SPLIT_MIN: f32 = 240.0;
-        // 分隔线两侧各放宽的可拖动范围（逻辑像素，经验值）。
-        const GRIP: f32 = 4.0;
-        let share = self.preview.split_share.unwrap_or(0.5);
-        let l = &mut self.layout;
-        l.split = Rect::default();
-        l.split_divider = Rect::default();
-        let split = self.editor.active().map(|d| d.preview_mode());
-        if split != Some(plinth_editor::PreviewMode::Split) || l.editor.w < SPLIT_MIN * 2.0 {
-            return;
-        }
-        let left = (l.editor.w * share)
-            .round()
-            .clamp(SPLIT_MIN, l.editor.w - SPLIT_MIN);
-        l.split_divider = Rect::new(
-            l.editor.x + left - GRIP,
-            l.editor.y,
-            2.0 * GRIP + 1.0,
-            l.editor.h,
-        );
-        let shrink = l.editor.w - left;
-        l.split = Rect::new(
-            l.editor.x + left + 1.0,
-            l.editor.y,
-            shrink - 1.0,
-            l.editor.h,
-        );
-        l.editor.w = left;
-        l.text.w = (l.text.w - shrink).max(0.0);
-        // 查找条贴着编辑区右边。
-        l.search.x -= shrink;
-    }
-
-    /// 终端面板开着时从编辑区卡片下面切出一张卡片：编辑区变矮，两张卡片之间留间距，间距里
-    /// 可以上下拖动改面板高度。
-    ///
-    /// 放在右边时（`terminal.position`）从编辑区右边切出整个一栏，间距里左右拖动改面板宽度；
-    /// 窗口放不下最小尺寸时面板不显示。动画里面板只露出一部分，这时间距不能拖。最大化时两种
-    /// 位置相同：面板铺满编辑区一栏（连同顶栏那一行），编辑区不占地方，见
-    /// [`Self::place_full_terminal`]。
-    fn place_terminal(&mut self) {
-        let (shown, right) = self.terminal_shown();
-        let full = self.terminal_fill();
-        let l = &mut self.layout;
-        l.terminal = Rect::default();
-        l.terminal_divider = Rect::default();
-        l.column = Rect::default();
-        if shown <= 0.0 {
-            self.terminal.drawn_right = right;
-            return;
-        }
-        // 编辑区一栏：顶栏那一行连同下面的编辑区。
-        let column = Rect::new(
-            l.top_bar.x,
-            l.top_bar.y,
-            l.top_bar.w,
-            l.editor.bottom() - l.top_bar.y,
-        );
-        l.column = column;
-        if full >= 1.0 {
-            self.terminal.drawn_right = right;
-            self.place_full_terminal(column, shown, right);
-            return;
-        }
-        let fits_right = column.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP >= terminal::MIN_WIDTH;
-        let fits_bottom = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP >= terminal::MIN_HEIGHT;
-        let drawn_right = match (right, fits_right, fits_bottom) {
-            (true, true, _) | (false, true, false) => true,
-            (true, false, true) | (false, _, true) => false,
-            _ => {
-                self.terminal.drawn_right = right;
-                self.place_full_terminal(column, shown, right);
-                return;
-            }
-        };
-        self.terminal.drawn_right = drawn_right;
-        let gap = if shown < 1.0 { 0.0 } else { ISLAND_GAP };
-        if drawn_right {
-            let l = &mut self.layout;
-            let room = l.editor.w - terminal::EDITOR_MIN_WIDTH - ISLAND_GAP;
-            let w = match self.terminal.width {
-                w if w > 0.0 => w,
-                _ => terminal::DEFAULT_WIDTH,
-            };
-            let w = w.clamp(terminal::MIN_WIDTH, room);
-            let shrink = ((w + ISLAND_GAP) * shown).round();
-            for rect in [&mut l.top_bar, &mut l.tabs, &mut l.editor, &mut l.text] {
-                rect.w = (rect.w - shrink).max(0.0);
-            }
-            // 查找条贴着编辑区右边；⌘P 面板在编辑区里居中，放不下时变窄。
-            l.search.x -= shrink;
-            if l.picker.w > 0.0 {
-                l.picker.w = l.picker.w.min(l.editor.w - 48.0).max(0.0);
-                l.picker.x = (l.editor.x + (l.editor.w - l.picker.w) / 2.0).round();
-            }
-            let top = l.top_bar.y;
-            let h = l.editor.bottom() - top;
-            l.terminal = Rect::new(l.editor.right() + ISLAND_GAP, top, w, h);
-            l.terminal_divider = Rect::new(l.editor.right(), top, gap, h);
-        } else {
-            let l = &mut self.layout;
-            let room = l.editor.h - terminal::EDITOR_MIN - ISLAND_GAP;
-            let h = match self.terminal.height {
-                h if h > 0.0 => h,
-                _ => terminal::DEFAULT_HEIGHT,
-            };
-            let h = h.clamp(terminal::MIN_HEIGHT, room);
-            let shrink = ((h + ISLAND_GAP) * shown).round();
-            for rect in [&mut l.editor, &mut l.gutter, &mut l.text] {
-                rect.h = (rect.h - shrink).max(0.0);
-            }
-            l.terminal = Rect::new(l.editor.x, l.editor.bottom() + ISLAND_GAP, l.editor.w, h);
-            l.terminal_divider = Rect::new(l.editor.x, l.editor.bottom(), l.editor.w, gap);
-        }
-        let l = &mut self.layout;
-        // 最大化、还原途中：编辑区按平常的大小排好不动，面板在平常的位置和整栏之间伸缩，
-        // 盖在编辑区上面；途中分隔条不能拖。
-        if full > 0.0 {
-            let from = l.terminal;
-            let mix = |a: f32, b: f32| (a + (b - a) * full).round();
-            l.terminal = Rect::new(
-                mix(from.x, column.x),
-                mix(from.y, column.y),
-                mix(from.w, column.w),
-                mix(from.h, column.h),
-            );
-            l.terminal_divider = Rect::default();
-        }
-    }
-
-    /// 最大化的面板：铺满编辑区一栏 `column`，编辑区、标签栏都不占地方；⌘P 面板仍在这一栏
-    /// 中间，浮在面板上。
-    ///
-    /// 打开、收起的动画里面板整个从窗口边上滑进滑出（下面的滑到状态栏后面，右边的滑出窗口），
-    /// 这时编辑区照常显示在它后面。
-    fn place_full_terminal(&mut self, column: Rect, shown: f32, right: bool) {
-        let l = &mut self.layout;
-        let slide = 1.0 - shown;
-        l.terminal = if right {
-            let dx = ((column.w + ISLAND_GAP) * slide).round();
-            Rect::new(column.x + dx, column.y, column.w, column.h)
-        } else {
-            let dy = ((column.h + ISLAND_GAP) * slide).round();
-            Rect::new(column.x, column.y + dy, column.w, column.h)
-        };
-        if shown < 1.0 {
-            return;
-        }
-        for rect in [
-            &mut l.top_bar,
-            &mut l.tabs,
-            &mut l.editor,
-            &mut l.gutter,
-            &mut l.text,
-        ] {
-            rect.w = 0.0;
-        }
-        l.search = Rect::default();
-    }
-
-    /// 终端面板铺满编辑区一栏的程度：0 是平常的大小，1 是铺满；最大化、还原时随时钟过渡。
-    pub(in crate::app) fn terminal_fill(&self) -> f32 {
-        match self.terminal.grow {
-            Some(clock) if self.terminal.maximized => clock.progress(),
-            Some(clock) => 1.0 - clock.progress(),
-            None if self.terminal.maximized => 1.0,
-            None => 0.0,
-        }
-    }
-
-    /// 右上角的提示、冲突卡片和输入条所在的区域：平常是编辑区；面板铺满编辑区一栏时是面板
-    /// 标签栏以下的内容区域。最大化、还原途中按同一进度在两者之间过渡，不随面板的边移动。
-    pub(crate) fn overlay_area(&self) -> Rect {
-        if self.settings.standalone {
-            return self.layout.window;
-        }
-        if self.settings.open {
-            return self.settings_layout().card;
-        }
-        let editor = self.layout.editor;
-        let fill = match self.terminal.grow {
-            Some(_) => self.terminal_fill(),
-            None if editor.w <= 0.0 => 1.0,
-            None => 0.0,
-        };
-        let card = self.terminal_content_card_in(self.layout.column);
-        if fill <= 0.0 || self.layout.terminal.w <= 0.0 || card.w <= 0.0 || card.h <= 0.0 {
-            return editor;
-        }
-        let top = card.y + terminal::header_height(card);
-        let full = Rect::new(card.x, top, card.w, card.bottom() - top);
-        if fill >= 1.0 {
-            return full;
-        }
-        let mix = |a: f32, b: f32| (a + (b - a) * fill).round();
-        let (x, y) = (mix(editor.x, full.x), mix(editor.y, full.y));
-        let (right, bottom) = (
-            mix(editor.right(), full.right()),
-            mix(editor.bottom(), full.bottom()),
-        );
-        Rect::new(x, y, right - x, bottom - y)
-    }
-
-    /// 右上角浮层的上边界（不含留白）：编辑区或面板的查找条打开时是查找条的下边；最大化、
-    /// 还原途中是区域的上边。
-    pub(crate) fn overlay_top(&self) -> f32 {
-        if self.settings.standalone {
-            return self.layout.window.y;
-        }
-        if self.settings.open {
-            return self.settings_layout().header.bottom();
-        }
-        let area = self.overlay_area();
-        if area != self.layout.editor {
-            if self.terminal.grow.is_some() {
-                return area.y;
-            }
-            return self.terminal_find_bar().map_or(area.y, |bar| bar.bottom());
-        }
-        if self.layout.search.h > 0.0 {
-            self.layout.search.bottom()
-        } else {
-            area.y
-        }
-    }
-
-    /// 向渲染器声明下一帧的底色矩形（`view::base`），使其随窗口背景色一趟绘制。
-    pub(in crate::app) fn declare_base(&mut self, renderer: &mut plinth_render::Renderer) {
-        if self.settings.standalone {
-            renderer.cover_next_frame(self.layout.window);
-            return;
-        }
-        let (window, scale) = (self.layout.window, renderer.scale_factor());
-        if self.settings_reuses_base(window, scale) {
-            // 滚动设置页时由保存的快照覆盖整个窗口，无需先填充背景。
-            renderer.cover_next_frame(window);
-        } else {
-            renderer.base_next_frame(&view::base(self));
-        }
-    }
-
-    /// 绘制一帧并提交。
-    ///
-    /// 窗口看不见时跳过绘制；当前标签还在后台读取时保留上一帧；绘制后重新判断悬停目标，
-    /// 并安排下一帧。
-    pub(in crate::app) fn redraw(&mut self) {
-        // 看不见时不画（`dirty` 留着），又看得见时再画。
-        if self.unseen() {
-            return;
-        }
-        // 切换标签的路径很多，个别没经过 `activate_tab` 的也在绘制之前开始读（见
-        // `Document::pending`）。
-        self.load_active_in_background();
-        // 当前标签已读好但尚未拿到首次预览结果时，立即同步解析（常规文档）或发起后台任务；
-        // 若进入后台加载，下方的 `holding_frame` 会继续保留上一帧，避免切页闪出一帧空白。
-        self.prepare_previews_after_switch(None);
-        // 当前标签在读或等待首次预览就绪：先不画，屏幕上留着上一帧，就绪或到时再画
-        // （见 `App::holding_frame`）。
-        if self.holding_frame(Instant::now()).is_some() {
-            self.disk.loads.held = true;
-            self.frame.dirty = false;
-            return;
-        }
-        self.disk.loads.held = false;
-        self.settle_animations();
-        self.advance_wheel_glide();
-        self.advance_fling(Instant::now());
-        self.continue_drag_scroll();
-        self.track_modules();
-        self.track_search_rows();
-        self.track_words();
-        self.track_suggest();
-        let timed = self.frame.frame_log.enabled() || self.frame.bench.silent();
-        crate::frame_log::begin_frame(timed);
-        crate::frame_log::time_layout(|| self.relayout());
-        self.run_when_loaded();
-        self.advance_search();
-        self.advance_images();
-
-        self.caches.highlight_pending = false;
-        self.ime.cursor = None;
-        // 此前的重画请求由这一帧满足；绘制之后（例如 `refresh_hover`）再提出的请求留到下一帧。
-        self.frame.dirty = false;
-
-        let Some(mut renderer) = self.frame.renderer.take() else {
-            crate::frame_log::cancel_frame();
-            return;
-        };
-        let started = Instant::now();
-        self.declare_base(&mut renderer);
-        renderer.prepare_hardware_caret_visible(self.blink.visible);
-        // Wayland 上随本帧向合成器请求帧回调：之后的重画在合成器发出帧回调后进行，动画跟随
-        // 合成器的刷新，而不是计时器。本帧在 `renderer.draw` 中绘制并提交，因此在调用它之前请求。
-        #[cfg(all(unix, not(target_os = "macos")))]
-        if let Some(window) = &self.window.handle {
-            window.pre_present_notify();
-        }
-        let scrolled = self.begin_scroll_frame();
-        let present = if timed {
-            crate::frame_log::in_draw_phase(|| {
-                renderer.draw_timed(|frame| {
-                    view::draw(self, frame);
-                    view::draw_window_frame(self, frame);
-                })
-            })
-        } else {
-            renderer
-                .draw(|frame| {
-                    view::draw(self, frame);
-                    view::draw_window_frame(self, frame);
-                })
-                .then_some(Duration::ZERO)
-        };
-        self.end_scroll_frame(scrolled);
-        let elapsed = started.elapsed();
-        self.frame.renderer = Some(renderer);
-        let Some(present) = present else {
-            crate::frame_log::cancel_frame();
-            self.frame.frame_log.frame_skipped();
-            self.retry_frame(started);
-            return;
-        };
-        let phases = crate::frame_log::finish_frame(elapsed, present);
-        if self.frame.frame_log.enabled()
-            && let Some(window) = &self.window.handle
-        {
-            let size = window.inner_size();
-            let refresh = frame_interval(window);
-            let reclaimed = (self.frame.renderer.as_mut()).map_or(0, Renderer::take_reclaimed);
-            let size = (size.width, size.height);
-            (self.frame.frame_log).record(phases, refresh, size, reclaimed);
-        }
-        self.refresh_hover();
-        // 命中测试区域随本帧的布局更新；两帧之间的落指与抬手由 `on_touch` 另行同步。
-        #[cfg(windows)]
-        self.sync_window_input();
-
-        // 高亮状态尚未推算完、大文件尚未搜完时，马上绘制下一帧，不按刷新率等：每帧本身有预算
-        // （高亮 `HIGHLIGHT_BUDGET` 行、查找一个 8 ms 的时间片），已经不比刷新间隔短，按刷新率
-        // 等反而常常错过一次刷新。
-        let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
-        self.frame.dirty |=
-            self.caches.highlight_pending || (searching && !self.bars.search.is_complete());
-        // 终端查找同样按时间片进行：这一帧之后再找一个时间片，没找完就马上绘制下一帧。
-        self.frame.dirty |= self.terminal_find_tick();
-        // 动画帧按显示器的刷新率安排。winit 在 macOS 上请求重画后立即绘制，不等待屏幕刷新，
-        // 因此不能直接置 `dirty`，否则绘制频率会远高于刷新率。
-        self.schedule_frame(started);
-        self.update_ime_area();
-        self.after_terminal_frame();
-        self.frame.presented += 1;
-
-        match self.frame.bench.on_present(self.frame.presented, phases) {
-            Next::Continue => {}
-            // 应用层看到以后结束事件循环（测量时只有一个窗口）。
-            Next::Exit => self.closing.quit_requested = true,
-            // 当前显示 Markdown 预览时滚动预览，到达末尾后回到开头。
-            Next::Scroll if self.preview.markdown.area.h > 0.0 => {
-                let before = self.preview.markdown.scroll();
-                self.scroll_markdown(-BENCH_PREVIEW_STEP);
-                if self.preview.markdown.scroll() == before {
-                    self.scroll_markdown_to(0.0);
-                }
-                self.request_redraw();
-            }
-            Next::Scroll => {
-                let max = self.max_scroll_line();
-
-                if let Some(doc) = self.editor.active_mut() {
-                    let row = if doc.scroll_line + 3.0 > max {
-                        0.0
-                    } else {
-                        doc.scroll_line + 3.0
-                    };
-                    set_scroll_line(doc, row);
-                }
-
-                self.request_redraw();
-            }
-            Next::Key { step, list_item } => {
-                if list_item
-                    && step == 0
-                    && let Some(doc) = self.editor.active_mut()
-                    && let Some(rope) = doc.text().rope()
-                {
-                    let middle = rope.len_lines() / 2;
-                    let at = plinth_richtext::line_end(rope, middle);
-                    doc.selection = plinth_core::Selection::point(at);
-                }
-                let started = Instant::now();
-                if self.markdown_live() {
-                    self.start_live_editing();
-                }
-                if !list_item && step % 40 == 39 {
-                    self.run(Command::Newline);
-                } else {
-                    self.run(Command::Insert("x".into()));
-                }
-                self.frame.bench.key_handled(started.elapsed());
-                self.request_redraw();
-            }
-            Next::Move { step } => {
-                // 每 10 帧按一次方向键：先向下 8 次，再向上 8 次。
-                let started = Instant::now();
-                if step % 10 == 0 {
-                    self.start_live_editing();
-                    let down = (step / 10 / 8) % 2 == 0;
-                    let key = match down {
-                        true => winit::keyboard::NamedKey::ArrowDown,
-                        false => winit::keyboard::NamedKey::ArrowUp,
-                    };
-                    self.markdown_key(&winit::keyboard::Key::Named(key), false);
-                }
-                self.frame.bench.key_handled(started.elapsed());
-                self.request_redraw();
-            }
-            Next::Preview => {
-                self.set_preview_mode(plinth_editor::PreviewMode::Preview);
-                self.request_redraw();
-            }
-            Next::Terminal => self.toggle_terminal(),
-            Next::Search(query) => {
-                self.open_global_search(false);
-                self.panels.global.query.set_text(&query);
-                self.global_changed(true);
-            }
-            Next::QuickOpen => self.open_picker(),
-            Next::Find(query) => {
-                self.open_search(false);
-                self.bars.find.input.set_text(&query);
-                self.bars.search.set_query(query);
-                self.search_changed();
-            }
-            Next::Highlight => {
-                let max = self.max_scroll_line();
-                if let Some(doc) = self.editor.active_mut() {
-                    set_scroll_line(doc, max);
-                }
-                self.request_redraw();
-            }
-        }
-        let ready = self.terminal_ready();
-        if let Some(command) = self.frame.bench.terminal_command(ready) {
-            self.terminal_input(format!("{command}\n").into_bytes());
-        }
-        let searching = self.bars.find.open || self.bars.find.pending_jump.is_some();
-        let done = !self.caches.highlight_pending && (!searching || self.bars.search.is_complete());
-        if self.frame.bench.on_progress(done) {
-            self.closing.quit_requested = true;
-        }
-        let scroll = self.editor.active().map_or(0.0, |doc| doc.scroll_line);
-        if self.frame.bench.on_wheel_frame(scroll) {
-            self.closing.quit_requested = true;
-        }
-    }
-
-    /// 滚轮测量：到达送出时刻时，在编辑区上送出一格向下的鼠标滚轮滚动；返回之后需要唤醒的时刻。
-    ///
-    /// 文件尚未读完时不送出：总行数未定，滚动会停在已读到的末尾。
-    pub(in crate::app) fn bench_wheel_tick(&mut self, now: Instant) -> Option<Instant> {
-        let (send, next) = self.frame.bench.wheel_due(now);
-        let loading = self.editor.active().is_some_and(|doc| doc.is_pending());
-        if send && !loading {
-            let text = self.layout.text;
-            self.pointer.mouse = (text.x + text.w / 2.0, text.y + text.h / 2.0);
-            let lines = self.wheel_step().1 / self.fonts.line_height;
-            self.frame.bench.wheel_sent(lines);
-            self.on_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
-        }
-        next
-    }
 }
 
 /// 返回窗口所在显示器相邻两帧的间隔。
@@ -1045,6 +365,8 @@ pub struct WindowState {
     pub(in crate::app) always_on_top: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
+    /// 非 macOS 桌面端是否显示左上角主菜单按钮并响应单按 `Alt` 呼出。
+    pub(crate) app_menu: bool,
     pub(crate) focused: bool,
     /// 窗口是否已关闭（隐藏）而应用仍在运行。
     ///
@@ -1068,6 +390,7 @@ impl Default for WindowState {
             handle: None,
             always_on_top: false,
             controls: false,
+            app_menu: false,
             focused: true,
             hidden: false,
             frame: None,

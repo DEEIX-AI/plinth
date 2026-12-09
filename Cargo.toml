@@ -91,6 +91,7 @@ taffy = { version = "0.16", default-features = false, features = ["std", "taffy_
 # 跨原生与 wasm32 的 Instant / SystemTime 实现（原生上直接重导出 std::time）。
 web-time = "1.1"
 wasm-bindgen = "=0.2.130"
+getrandom = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -91,6 +91,11 @@ impl App {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
                 }
+                Focus::Dialog => {
+                    if let Some(dialog) = &mut self.overlays.form_dialog {
+                        dialog.error = None;
+                    }
+                }
                 _ => {}
             }
         }

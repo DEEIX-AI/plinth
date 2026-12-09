@@ -4,10 +4,14 @@
 //! 焦点和这些表找到目标。拖动包括标签排序、文件树拖动、滚动条和文本选区。
 
 mod click;
+mod cursor;
 mod drag;
 mod regions;
+mod scrollbar_hit;
 mod target;
+mod window_hit;
 
+use scrollbar_hit::thumb_grab;
 use target::*;
 
 use web_time::Instant;
@@ -222,7 +226,6 @@ impl App {
         if self.scroll.wheel.zoom.abs() >= 1.0 {
             let up = self.scroll.wheel.zoom > 0.0;
             self.scroll.wheel.zoom = 0.0;
-            self.dismiss_hint();
             // PDF 和图片缩放时鼠标处的内容保持在原位。
             match zoomed {
                 Zoomed::Pdf => drop(self.zoom_pdf(Some(up), Some(self.pointer.mouse))),

@@ -116,6 +116,9 @@ impl App {
         }
 
         match command {
+            MenuCommand::OpenInNewTab => {
+                self.open_file_with(&target, false, true);
+            }
             MenuCommand::NewFile | MenuCommand::NewFolder => {
                 // 右键时已选中了那一行（空白处则取消选中），新建的位置由选中的行决定。
                 self.start_new_entry(command == MenuCommand::NewFolder);
@@ -167,7 +170,11 @@ fn notebook_tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
-    let mut menu = vec![Item(NewFile, true), Item(NewFolder, true), Separator];
+    let mut menu = Vec::new();
+    if kind == Some(EntryKind::File) {
+        menu.extend([Item(OpenInNewTab, true), Separator]);
+    }
+    menu.extend([Item(NewFile, true), Item(NewFolder, true), Separator]);
     if can_paste {
         menu.extend([Item(Paste, true), Separator]);
     }

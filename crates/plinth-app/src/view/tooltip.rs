@@ -1,16 +1,12 @@
-//! 悬停提示与文件预览卡片绘制。
-
-use std::borrow::Cow;
+//! 悬停提示绘制。
 
 use plinth_i18n::t;
-use plinth_render::{Faux, FontKind, Frame, Rect};
-use unicode_segmentation::UnicodeSegmentation;
+use plinth_render::{FontKind, Frame, Rect};
 
 use super::{
-    App, Hover, RADIUS_POPUP, RADIUS_ROW, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, draw_card, ellipsize,
-    label, ui_baseline, ui_text_small, workspace,
+    App, Hover, RADIUS_ROW, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, draw_card, ui_text_small, workspace,
 };
-use crate::app::animation::{FilePreviewTip, LinkTooltip, TipContent};
+use crate::app::animation::LinkTooltip;
 use crate::keymap::Action;
 use crate::layout::SearchParts;
 
@@ -19,8 +15,8 @@ use crate::layout::SearchParts;
 pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
     let previous_link = app.overlays.tooltip.link.take();
     // 鼠标刚离开的提示在原处淡出。
-    if let Some((button, content, beside, clock)) = &app.overlays.tooltip.leaving {
-        draw_tip(app, frame, (*button, content, *beside), clock.fade_out());
+    if let Some((button, label, beside, clock)) = &app.overlays.tooltip.leaving {
+        draw_tip(app, frame, (*button, label, *beside), clock.fade_out());
     }
     // 停留时间不足时直接返回，不拼接提示文字，也不查找命中框。
     let rested = app
@@ -29,13 +25,6 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
         .since
         .is_some_and(|since| since.elapsed() >= TOOLTIP_DELAY);
     if !rested {
-        return;
-    }
-    if let Some((button, preview)) = workspace::panel::file_preview_tooltip(app) {
-        let content = TipContent::FilePreview(preview);
-        let opacity = app.tooltip_opacity();
-        draw_tip(app, frame, (button, &content, false), opacity);
-        *app.overlays.tooltip.last.borrow_mut() = Some((button, content, false));
         return;
     }
     let mut link_target = None;
@@ -63,6 +52,10 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 };
                 (badge, status.label().to_owned())
             }
+            Hover::AppMenuButton => (
+                app.layout.app_menu_button,
+                format!("{}{}Alt", t!("menu-app-menu"), crate::layout::TIP_KEY),
+            ),
             Hover::SidebarButton => (
                 app.layout.sidebar_button,
                 crate::layout::with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar)),
@@ -236,9 +229,8 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             _ => return,
         },
     };
-    let content = TipContent::Text(label);
     let opacity = app.tooltip_opacity();
-    let card = draw_tip(app, frame, (button, &content, false), opacity);
+    let card = draw_tip(app, frame, (button, &label, false), opacity);
     if let Some((source, target)) = link_target.filter(|_| opacity > 0.0) {
         *app.overlays.tooltip.link.borrow_mut() = Some(LinkTooltip {
             card,
@@ -248,226 +240,21 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             target: target.clone(),
         });
     }
-    *app.overlays.tooltip.last.borrow_mut() = Some((button, content, false));
+    *app.overlays.tooltip.last.borrow_mut() = Some((button, label, false));
 }
 
-/// 画一条提示：对着 `button`，内容 `content`；`beside` 时放在按钮左侧（概览标尺紧靠窗口右边缘），
+/// 画一条提示：对着 `button`，内容 `label`；`beside` 时放在按钮左侧（概览标尺紧靠窗口右边缘），
 /// 否则放在按钮下方。整条按 `opacity` 变淡，用于淡入淡出。
 pub(super) fn draw_tip(
     app: &App,
     frame: &mut Frame<'_>,
-    tip: (Rect, &TipContent, bool),
+    tip: (Rect, &str, bool),
     opacity: f32,
 ) -> Rect {
-    let (button, content, beside) = tip;
-    frame.with_opacity(opacity, |frame| match content {
-        TipContent::Text(label) => draw_tip_card(app, frame, button, label, beside),
-        TipContent::FilePreview(preview) => draw_file_preview_card(app, frame, button, preview),
+    let (button, label, beside) = tip;
+    frame.with_opacity(opacity, |frame| {
+        draw_tip_card(app, frame, button, label, beside)
     })
-}
-
-fn draw_file_preview_card(
-    app: &App,
-    frame: &mut Frame<'_>,
-    anchor: Rect,
-    tip: &FilePreviewTip,
-) -> Rect {
-    const CARD_W: f32 = 320.0;
-    const PAD_X: f32 = 16.0;
-    const TOP_PAD: f32 = 14.0;
-    const BOTTOM_PAD: f32 = 12.0;
-    const TITLE_LINE: f32 = 20.0;
-    const BODY_LINE: f32 = 19.0;
-    const MAX_BODY_LINES: usize = 5;
-    const FOOTER_H: f32 = 16.0;
-
-    let p = &app.palette;
-    let width = CARD_W.min((app.layout.window.w - 8.0).max(160.0));
-    let inner_w = (width - PAD_X * 2.0).max(1.0);
-    let bold = Faux {
-        bold: true,
-        italic: false,
-        weight: None,
-    };
-    let title_size = app.fonts.ui + 0.5;
-    let body_size = (app.fonts.ui - 0.5).max(app.fonts.ui_small);
-    let small_size = app.fonts.ui_small;
-
-    let wrapped_title = crate::layout::wrap_text(&tip.title, inner_w, |piece| {
-        frame.measure_faux(FontKind::Ui, bold, title_size, piece)
-    });
-    let mut title_lines: Vec<String> = Vec::with_capacity(2);
-    if wrapped_title.len() <= 2 {
-        title_lines.extend(wrapped_title.into_iter().map(str::to_owned));
-    } else {
-        title_lines.push(wrapped_title[0].to_owned());
-        let start = wrapped_title[1].as_ptr() as usize - tip.title.as_ptr() as usize;
-        let tail = crate::layout::fit_text(&tip.title[start..], inner_w, false, |piece| {
-            frame.measure_faux(FontKind::Ui, bold, title_size, piece)
-        });
-        title_lines.push(tail.into_owned());
-    }
-    if title_lines.is_empty() {
-        title_lines.push(String::new());
-    }
-
-    let mut body_lines: Vec<String> = Vec::with_capacity(MAX_BODY_LINES);
-    let mut wrapped_exceeded = false;
-    for (p_idx, paragraph) in tip.paragraphs.iter().enumerate() {
-        let wrapped = crate::layout::wrap_text(paragraph, inner_w, |piece| {
-            frame.measure(FontKind::Ui, body_size, piece)
-        });
-        for (l_idx, line) in wrapped.iter().enumerate() {
-            if body_lines.len() >= MAX_BODY_LINES {
-                wrapped_exceeded = true;
-                break;
-            }
-            body_lines.push((*line).to_owned());
-            if body_lines.len() == MAX_BODY_LINES
-                && (l_idx + 1 < wrapped.len() || p_idx + 1 < tip.paragraphs.len())
-            {
-                wrapped_exceeded = true;
-                break;
-            }
-        }
-        if wrapped_exceeded {
-            break;
-        }
-    }
-    if (tip.truncated || wrapped_exceeded)
-        && let Some(last) = body_lines.last_mut()
-    {
-        let suffix = " ...";
-        let mut trimmed = last.trim_end().to_owned();
-        while !trimmed.is_empty()
-            && frame.measure(FontKind::Ui, body_size, &format!("{trimmed}{suffix}")) > inner_w
-        {
-            if let Some((idx, _)) = trimmed.grapheme_indices(true).next_back() {
-                trimmed.truncate(idx);
-                trimmed = trimmed.trim_end().to_owned();
-            } else {
-                trimmed.clear();
-            }
-        }
-        if trimmed.is_empty() {
-            *last = "...".to_owned();
-        } else {
-            trimmed.push_str(suffix);
-            *last = trimmed;
-        }
-    }
-
-    let has_footer = !tip.modified.is_empty() || !tip.metric.is_empty();
-    let mut height = TOP_PAD + title_lines.len() as f32 * TITLE_LINE;
-    if !body_lines.is_empty() {
-        height += 8.0 + body_lines.len() as f32 * BODY_LINE;
-    }
-    if has_footer {
-        height += if body_lines.is_empty() { 8.0 } else { 10.0 } + 1.0 + 9.0 + FOOTER_H;
-    }
-    height += BOTTOM_PAD;
-
-    let below = anchor.bottom() + 6.0;
-    let y = if below + height > app.layout.window.bottom() {
-        (anchor.y - 6.0 - height).max(4.0)
-    } else {
-        below
-    };
-    let x = anchor
-        .x
-        .clamp(4.0, (app.layout.window.right() - width - 4.0).max(4.0));
-    let rect = Rect::new(x, y, width, height);
-
-    draw_card(frame, p, rect, RADIUS_POPUP, p.popup_bg);
-
-    let mut cursor_y = rect.y + TOP_PAD;
-    for line in &title_lines {
-        let row = Rect::new(rect.x, cursor_y, rect.w, TITLE_LINE);
-        let baseline = ui_baseline(app, row, title_size);
-        frame.text_faux(
-            FontKind::Ui,
-            bold,
-            title_size,
-            rect.x + PAD_X,
-            baseline,
-            line,
-            p.text,
-            rect,
-        );
-        cursor_y += TITLE_LINE;
-    }
-
-    if !body_lines.is_empty() {
-        cursor_y += 8.0;
-        for line in &body_lines {
-            let row = Rect::new(rect.x, cursor_y, rect.w, BODY_LINE);
-            label(
-                frame,
-                app,
-                body_size,
-                (rect.x + PAD_X, row),
-                line,
-                p.text_muted,
-                rect,
-            );
-            cursor_y += BODY_LINE;
-        }
-    }
-
-    if has_footer {
-        cursor_y += if body_lines.is_empty() { 8.0 } else { 10.0 };
-        frame.rect_clipped(
-            Rect::new(rect.x + PAD_X, cursor_y, inner_w, 1.0),
-            p.separator,
-            0.0,
-            rect,
-        );
-        cursor_y += 1.0 + 9.0;
-        let footer_row = Rect::new(rect.x, cursor_y, rect.w, FOOTER_H);
-
-        let metric = if tip.metric.is_empty() {
-            Cow::Borrowed("")
-        } else {
-            ellipsize(frame, &tip.metric, small_size, inner_w)
-        };
-        let metric_w = if metric.is_empty() {
-            0.0
-        } else {
-            frame.measure(FontKind::Ui, small_size, &metric)
-        };
-        if !tip.modified.is_empty() {
-            let mod_room = if metric_w > 0.0 {
-                (inner_w - metric_w - 12.0).max(0.0)
-            } else {
-                inner_w
-            };
-            if mod_room > 0.0 {
-                let modified = ellipsize(frame, &tip.modified, small_size, mod_room);
-                ui_text_small(
-                    frame,
-                    app,
-                    rect.x + PAD_X,
-                    footer_row,
-                    &modified,
-                    p.text_dim,
-                    rect,
-                );
-            }
-        }
-        if metric_w > 0.0 {
-            ui_text_small(
-                frame,
-                app,
-                rect.right() - PAD_X - metric_w,
-                footer_row,
-                &metric,
-                p.text_dim,
-                rect,
-            );
-        }
-    }
-
-    rect
 }
 
 fn draw_tip_card(

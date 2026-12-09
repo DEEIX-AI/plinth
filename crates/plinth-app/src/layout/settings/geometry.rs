@@ -1,0 +1,572 @@
+//! 设置卡片与原生设置窗口的几何排布、滚动条计算及点击命中。
+
+use super::*;
+use plinth_i18n::t;
+
+/// 设置页滚动条的轨道：贴着滚动区域 `area`（正文或快捷键列表）的右边，宽 4，上下各让出 4。
+pub fn settings_track(area: Rect) -> Rect {
+    Rect::new(area.right() - 7.0, area.y + 4.0, 4.0, area.h - 8.0)
+}
+
+/// 设置页滚动条的滑块：`area` 为滚动区域，`scroll`、`max` 为滚动量和最大滚动量；内容放得下时
+/// 返回 `None`。
+///
+/// 绘制、点击和拖动都用这份几何。滑块的长度和位置按轨道折算，滚到底时滑块到达轨道末端。
+pub fn settings_thumb(area: Rect, scroll: f32, max: f32) -> Option<Rect> {
+    if max <= 0.0 {
+        return None;
+    }
+    let track = settings_track(area);
+    let thumb = scrollbar_thumb(track, scroll, max + track.h)?;
+    Some(Rect::new(track.x, thumb.y, track.w, thumb.h))
+}
+
+/// 设置浮层中可以单独悬停和点击的部件。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPart {
+    /// 右上角的关闭按钮。
+    Close,
+    /// 分类栏顶部的搜索框。
+    SearchField,
+    /// 分类栏中的一项。
+    Page(SettingsPage),
+    /// The name on a search result opens its section.
+    Result(Setting),
+    /// 字体名、格式化命令的输入框。
+    Field(Setting),
+    /// 字体输入框右端的下拉按钮。
+    FontMenu(Setting),
+    /// 开关。
+    Switch(Setting),
+    /// 整行是按钮的一行，或点击后弹出菜单的值。
+    Action(Setting),
+    /// 点击后复制到剪贴板的值（版本号）。
+    Copy(Setting),
+    /// 点击后在浏览器中打开的链接。
+    Link(Setting),
+    /// 「快捷键」页的搜索框。
+    KeySearch,
+    /// 搜索框右端的「录制按键」。
+    Record,
+    /// 「快捷键」页「键位方案」一行的值：点击后弹出方案和导入的菜单。
+    Keymap,
+    /// 「快捷键」页列表中的一行，参数是该行的命令：点击后修改该命令的快捷键。
+    KeyRow(keymap::Action),
+    /// 悬停在一行上时出现的「编辑」。
+    KeyEdit(keymap::Action),
+    /// 悬停在改过的一行上时出现的「恢复默认」。
+    KeyReset(keymap::Action),
+    /// 修改快捷键时第几个已有的键上的 ×。
+    KeyRemove(usize),
+    /// 修改快捷键时的「保存」。
+    KeySave,
+    /// 修改快捷键时的「取消」。
+    KeyCancel,
+    /// 数值的减号。
+    Decrease(Setting),
+    /// 数值的加号。
+    Increase(Setting),
+    /// 外观分段控件中的一段（自动、浅色、深色）。
+    Theme(ThemeChoice),
+    /// 顶部主题操作条：一键随机主题。
+    ThemeMixShuffle,
+    /// 顶部主题操作条：保存当前随机主题为本地主题。
+    ThemeMixSave,
+    /// 顶部主题操作条：还原到已选主题。
+    ThemeMixReset,
+    /// 「文件与同步」常用文件夹：点击行直接打开该目录。
+    SyncFolderOpen(usize),
+    /// 「文件与同步」常用文件夹：切换置顶状态。
+    SyncFolderPin(usize),
+    /// 「文件与同步」常用文件夹：从常用列表移除（不删文件）。
+    SyncFolderRemove(usize),
+    /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
+    ExtensionToggle(usize),
+}
+
+/// 计算设置浮层布局所需的界面状态。
+#[derive(Debug, Clone, Copy)]
+pub struct SettingsView<'a> {
+    /// 当前页。
+    pub page: SettingsPage,
+    /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
+    pub query: &'a str,
+    /// 分类栏中「终端」一项的显示比例（0 到 1，开关终端模块时渐变，见
+    /// [`SettingsPage::listed`]）。
+    pub terminal: f32,
+    /// 分类栏中「连接 Agent」一项的显示比例（0 到 1，开关实验性 Agent 模块时渐变，见
+    /// [`SettingsPage::listed`]）。
+    pub agent: f32,
+    /// 分类栏中「扩展」一项的显示比例（0 到 1，开关实验性扩展模块时渐变，见
+    /// [`SettingsPage::listed`]）。
+    pub extensions: f32,
+    pub modules: Modules,
+    /// 正在输入的设置项。
+    pub editing: Option<Setting>,
+    /// 正文的滚动量（像素）。
+    pub scroll: f32,
+    /// 卡片相对窗口中央的偏移（逻辑像素），见 [`settings_card`]。
+    pub offset: (f32, f32),
+    /// 随机主题当前是否处于未保存的实时预览状态。
+    pub theme_mixer_active: bool,
+    /// 「文件与同步」页要展示的常用文件夹列表。
+    pub sync_folders: &'a [SyncFolderItem],
+}
+
+/// 设置浮层的整套几何。
+///
+/// 绘制、悬停和点击都从这里取位置，保证三者一致。
+///
+/// 卡片在整个窗口中居中（它覆盖侧栏和编辑区），大小固定，换页时不变化；窗口放不下时缩小到窗口以内。
+/// 左侧是分类栏，右侧上方是标题和关闭按钮，下方是这一页的各组设置项，放不下时滚动。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SettingsLayout {
+    /// 设置卡片。
+    pub card: Rect,
+    /// 左侧的分类栏。
+    pub nav: Rect,
+    /// 分类栏顶部的搜索框。
+    pub search: Rect,
+    /// 分类栏中的每一项及其位置。
+    pub pages: Vec<(SettingsPage, Rect)>,
+    pub nav_row_height: f32,
+    /// 正在显示的页。
+    pub page: SettingsPage,
+    /// 是否在显示搜索结果（搜索框不为空白）：此时正文是 [`search_sections`] 的各组，分类栏中
+    /// 不标出当前页。
+    pub searching: bool,
+    /// 右侧顶部：「设置 › 外观」和关闭按钮。
+    pub header: Rect,
+    /// 关闭按钮。
+    pub close: Rect,
+    /// 标题下方可以滚动的区域。
+    pub body: Rect,
+    /// 「快捷键」页顶部的固定控件。
+    pub keys_header: KeysHeader,
+    /// 每组的底色区域。
+    pub groups: Vec<Rect>,
+    /// 组上方的标题：标题所在行的位置和标题文字。
+    pub headings: Vec<(Rect, String)>,
+    /// 组内行与行之间的细线。
+    pub separators: Vec<Rect>,
+    /// 各设置行。
+    pub rows: Vec<SettingRow>,
+    /// 外观页「主题」顶栏操作按钮的布局。
+    pub theme_bar: themes::ThemeBarLayout,
+    /// 「文件与同步」页常用文件夹列表卡片的布局。
+    pub sync_folders: SyncFoldersLayout,
+    /// 内容的总高度（像素），用于计算最大滚动量。
+    pub content_h: f32,
+}
+
+/// 一行设置：名称在左，控件靠右。
+///
+/// `row` 是整行，选中时的圆角底色铺满整行。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingRow {
+    /// 这一行对应的设置项。
+    pub setting: Setting,
+    /// 整行的矩形。
+    pub row: Rect,
+    /// 控件的矩形。
+    pub control: Rect,
+}
+
+/// 要测量的设置页文字，包括当前选中的下拉值。
+pub(crate) enum SettingsMeasure<'a> {
+    SmallText(&'a str),
+    UiText(&'a str),
+    Popup(Setting),
+}
+
+impl SettingsLayout {
+    /// 计算设置浮层的几何。
+    ///
+    /// `window` 是窗口矩形，`view` 是当前的界面状态，`measure` 返回文字的宽度（逻辑像素）。
+    pub fn compute(
+        window: Rect,
+        view: &SettingsView<'_>,
+        measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+    ) -> Self {
+        Self::compute_at(settings_card(window, view.offset), view, measure, None)
+    }
+
+    /// Lay out the native settings window without a card margin or a second close button.
+    pub(crate) fn compute_window(
+        window: Rect,
+        chrome: f32,
+        view: &SettingsView<'_>,
+        measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+    ) -> Self {
+        Self::compute_at(window, view, measure, Some(chrome))
+    }
+
+    fn compute_at(
+        card: Rect,
+        view: &SettingsView<'_>,
+        measure: &mut dyn FnMut(SettingsMeasure<'_>) -> f32,
+        chrome: Option<f32>,
+    ) -> Self {
+        let &SettingsView {
+            page,
+            query,
+            terminal,
+            agent,
+            extensions,
+            modules,
+            editing,
+            scroll,
+            offset: _,
+            theme_mixer_active,
+            sync_folders: sync_items,
+        } = view;
+        let searching = !query.trim().is_empty();
+
+        let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w * 0.38), card.h);
+        let top = card.y + chrome.unwrap_or_default().min(card.h);
+        // 搜索框与右侧标题行垂直居中对齐，各页列在其下。「终端」一项的高度按显示比例收放，
+        // 下方各项随之滑动。
+        let search = Rect::new(
+            nav.x + 8.0,
+            top + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
+            (nav.w - 16.0).max(0.0),
+            SETTINGS_CONTROL_H,
+        );
+        let mut y = search.bottom() + 8.0;
+        let nav_items = (SettingsPage::ALL.len() - 3) as f32 + terminal + agent + extensions;
+        let nav_row_height =
+            ((nav.bottom() - y - 6.0) / nav_items - 2.0).clamp(0.0, SETTINGS_NAV_ROW);
+        let pages = SettingsPage::ALL
+            .into_iter()
+            .filter_map(|page| {
+                let share = match page {
+                    SettingsPage::Terminal => terminal,
+                    SettingsPage::Agent => agent,
+                    SettingsPage::Extensions => extensions,
+                    _ => 1.0,
+                };
+                let h = nav_row_height * share;
+                let row = Rect::new(nav.x + 8.0, y, (nav.w - 16.0).max(0.0), h);
+                y += (nav_row_height + 2.0) * share;
+                (h > 0.0).then_some((page, row))
+            })
+            .collect();
+
+        let right = Rect::new(
+            nav.right(),
+            top,
+            (card.w - nav.w).max(0.0),
+            card.bottom() - top,
+        );
+        let header = Rect::new(right.x, right.y, right.w, SETTINGS_HEADER.min(right.h));
+        let close = if chrome.is_some() {
+            Rect::default()
+        } else {
+            Rect::new(
+                header.right() - 12.0 - BUTTON,
+                header.y + (header.h - BUTTON) / 2.0,
+                BUTTON,
+                BUTTON,
+            )
+        };
+        let body = Rect::new(
+            right.x,
+            header.bottom(),
+            right.w,
+            (right.bottom() - header.bottom()).max(0.0),
+        );
+        let keys_header = if page == SettingsPage::Keys {
+            let preset_title = keymap::current_keymap_title();
+            let value_w = measure(SettingsMeasure::UiText(&preset_title));
+            let label_w = measure(SettingsMeasure::UiText(t!("settings-keys-keymap")));
+            KeysLayout::header(body, value_w, label_w)
+        } else {
+            KeysLayout::header(body, 0.0, 0.0)
+        };
+
+        let (x, group_w) = (
+            body.x + SETTINGS_PAD,
+            (body.w - SETTINGS_PAD * 2.0).max(0.0),
+        );
+        let mut y = body.y - super::super::drawn_scroll(scroll);
+        let mut groups = Vec::new();
+        let mut headings = Vec::new();
+        let mut separators = Vec::new();
+        let mut rows = Vec::new();
+        let mut theme_bar = themes::ThemeBarLayout::default();
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut sync_folders = SyncFoldersLayout::default();
+
+        let sections = if searching {
+            search_sections(query, modules)
+        } else {
+            page.sections()
+                .into_iter()
+                .map(|section| (page, section))
+                .collect()
+        };
+        for (i, (source, section)) in sections.into_iter().enumerate() {
+            if i > 0 {
+                y += SETTINGS_GROUP_GAP;
+            }
+            let heading = match (searching, section.title) {
+                (true, Some(title)) => Some(format!("{} › {title}", source.title())),
+                (true, None) => Some(source.title().to_owned()),
+                (false, title) => title.map(str::to_owned),
+            };
+            if let Some(title) = heading {
+                let line = Rect::new(
+                    x + SETTINGS_INSET,
+                    y,
+                    (group_w - SETTINGS_INSET).max(0.0),
+                    SETTINGS_TITLE,
+                );
+                headings.push((line, title));
+                y += SETTINGS_TITLE;
+            }
+            let (theme_actions, items): (Vec<_>, Vec<_>) = section
+                .items
+                .into_iter()
+                .partition(|setting| !searching && setting.is_theme_action());
+            let has_theme_bar = !searching && items.contains(&Setting::Theme);
+            #[cfg(not(target_arch = "wasm32"))]
+            let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
+            let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
+                .into_iter()
+                .partition(|s| s.control() != SettingControl::Action);
+
+            if has_theme_bar {
+                theme_bar = themes::compute(
+                    x,
+                    &mut y,
+                    group_w,
+                    theme_mixer_active,
+                    !cfg!(target_arch = "wasm32"),
+                    &mut |text| measure(SettingsMeasure::SmallText(text)),
+                );
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if has_sync_folders {
+                sync_folders = sync::compute(x, &mut y, group_w, sync_items, &mut |text| {
+                    measure(SettingsMeasure::SmallText(text))
+                });
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = sync_items;
+
+            let top = y;
+            for (n, setting) in in_group.into_iter().enumerate() {
+                if n > 0 {
+                    let inner = group_w - SETTINGS_INSET * 2.0;
+                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
+                }
+                let editing = editing == Some(setting);
+                let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
+                let mut control = control_rect(setting, row, editing, measure);
+                row.h = row_height(setting, row, control, &mut |text| {
+                    measure(SettingsMeasure::SmallText(text))
+                });
+                control.y += (row.h - SETTINGS_ROW) / 2.0;
+                rows.push(SettingRow {
+                    setting,
+                    row,
+                    control,
+                });
+                y += row.h;
+            }
+            if y > top {
+                groups.push(Rect::new(x, top, group_w, y - top));
+            }
+            for setting in theme_actions {
+                let button = match setting {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Setting::InstallTheme => theme_bar.install,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    Setting::ThemesDirectory => theme_bar.open_dir,
+                    _ => None,
+                };
+                if let Some(button) = button {
+                    rows.push(SettingRow {
+                        setting,
+                        row: button,
+                        control: button,
+                    });
+                }
+            }
+
+            // 组下方的文字按钮：左边与组对齐，悬停底色只覆盖按钮自身的大小。
+            for setting in below {
+                y += 8.0;
+                let row = Rect::new(x, y, SETTINGS_LINK_W.min(group_w), SETTINGS_LINK_H);
+                rows.push(SettingRow {
+                    setting,
+                    row,
+                    control: row,
+                });
+                y += SETTINGS_LINK_H;
+            }
+        }
+
+        SettingsLayout {
+            card,
+            nav,
+            search,
+            pages,
+            nav_row_height,
+            page,
+            searching,
+            header,
+            close,
+            body,
+            keys_header,
+            groups,
+            headings,
+            separators,
+            rows,
+            theme_bar,
+            sync_folders,
+            content_h: y + scroll - body.y + SETTINGS_BOTTOM,
+        }
+    }
+
+    /// 返回 `setting` 所在的行；没有时返回 `None`。
+    pub fn row(&self, setting: Setting) -> Option<&SettingRow> {
+        self.rows.iter().find(|r| r.setting == setting)
+    }
+
+    /// 返回正文的最大滚动量（像素）。
+    pub fn max_scroll(&self) -> f32 {
+        (self.content_h - self.body.h).max(0.0)
+    }
+
+    /// 卡片顶部与标题行同高的一条，横跨两栏：其中没有部件的地方可以拖动卡片。
+    pub fn title_strip(&self) -> Rect {
+        Rect::new(self.card.x, self.card.y, self.card.w, self.header.h)
+    }
+
+    /// 返回 `(x, y)` 处可点击的部件；落在控件之外时返回 `None`。
+    pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
+        if self.close.contains(x, y) {
+            return Some(SettingsPart::Close);
+        }
+        if self.search.contains(x, y) {
+            return Some(SettingsPart::SearchField);
+        }
+
+        if let Some(&(page, _)) = self.pages.iter().find(|(_, r)| r.contains(x, y)) {
+            return Some(SettingsPart::Page(page));
+        }
+
+        if !self.body.contains(x, y) {
+            return None;
+        }
+
+        let bar = &self.theme_bar;
+        if bar.shuffle.contains(x, y) {
+            return Some(SettingsPart::ThemeMixShuffle);
+        }
+        if bar.save.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::ThemeMixSave);
+        }
+        if bar.reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::ThemeMixReset);
+        }
+        for (i, row) in self.sync_folders.rows.iter().enumerate() {
+            if row.pin.contains(x, y) {
+                return Some(SettingsPart::SyncFolderPin(i));
+            }
+            if row.remove.contains(x, y) {
+                return Some(SettingsPart::SyncFolderRemove(i));
+            }
+            if row.row.contains(x, y) {
+                return Some(SettingsPart::SyncFolderOpen(i));
+            }
+        }
+
+        let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
+        if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
+            return Some(SettingsPart::Result(row.setting));
+        }
+        if !row.control.contains(x, y) {
+            return None;
+        }
+
+        match row.setting.control() {
+            SettingControl::Font if font_menu_button(row.control).contains(x, y) => {
+                Some(SettingsPart::FontMenu(row.setting))
+            }
+            SettingControl::Font | SettingControl::Text | SettingControl::Command => {
+                Some(SettingsPart::Field(row.setting))
+            }
+            SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
+            SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
+                Some(SettingsPart::Action(row.setting))
+            }
+            SettingControl::Stepper => {
+                let parts = StepperParts::new(row.control);
+                if parts.minus.contains(x, y) {
+                    Some(SettingsPart::Decrease(row.setting))
+                } else if parts.plus.contains(x, y) {
+                    Some(SettingsPart::Increase(row.setting))
+                } else {
+                    None
+                }
+            }
+            SettingControl::Themes => (0..THEME_CHOICES.len())
+                .find(|&i| theme_segment(row.control, i).contains(x, y))
+                .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
+            SettingControl::CopyValue => Some(SettingsPart::Copy(row.setting)),
+            SettingControl::Link => Some(SettingsPart::Link(row.setting)),
+            SettingControl::Search => None,
+        }
+    }
+}
+
+/// 返回宽 `width` 的组里一行的高度。
+///
+/// 有说明的行按说明折成的行数加高（见 [`description_lines`]）。
+///
+/// `measure` 量说明文字的宽度。
+fn row_height(
+    setting: Setting,
+    row: Rect,
+    control: Rect,
+    measure: &mut dyn FnMut(&str) -> f32,
+) -> f32 {
+    match setting.description() {
+        Some(text) => {
+            let room = description_room(row, control);
+            let lines = description_lines(setting, text, room, measure).len();
+            SETTINGS_ROW_TALL + lines.saturating_sub(1) as f32 * SETTINGS_DESC_LINE
+        }
+        None => SETTINGS_ROW,
+    }
+}
+
+/// 返回一行中说明文字可用的宽度（逻辑像素）：从名称的左缘到控件左侧，留出 16 的间隔。
+pub fn description_room(row: Rect, control: Rect) -> f32 {
+    (control.x - row.x - SETTINGS_INSET - 16.0).max(0.0)
+}
+
+/// 把 `setting` 的说明 `text` 按宽度 `room` 折成多行，最多 [`SETTINGS_DESC_LINES`] 行；
+/// 放不下时最后一行是剩下的全部文字，由绘制时在末尾截短。
+///
+/// 「软件更新」一行下方是单行的更新状态，不折行。
+pub fn description_lines<'a>(
+    setting: Setting,
+    text: &'a str,
+    room: f32,
+    measure: &mut dyn FnMut(&str) -> f32,
+) -> Vec<&'a str> {
+    if setting == Setting::Updates {
+        return vec![text];
+    }
+    let mut lines = crate::layout::wrap_text(text, room, measure);
+    if lines.len() > SETTINGS_DESC_LINES {
+        // 各行都是 `text` 的子串：最后一行从它在 `text` 中的位置一直取到末尾。
+        let start = lines[SETTINGS_DESC_LINES - 1].as_ptr() as usize - text.as_ptr() as usize;
+        lines.truncate(SETTINGS_DESC_LINES - 1);
+        lines.push(&text[start..]);
+    }
+    lines
+}

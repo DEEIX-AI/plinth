@@ -1,6 +1,7 @@
 //! 用源字符区间保存整形结果。字形顺序只用于绘制，源码、选择与搜索保持逻辑顺序。
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use swash::shape::Direction;
 use swash::text::{Category, Codepoint, LineBreak, Script, analyze, cluster::Boundary};
@@ -8,6 +9,7 @@ use unicode_bidi::{BidiClass, BidiInfo, bidi_class};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::text::glyphs::{VISUAL_CLUSTER_MAX_TEXT, VisualClusterStyle};
 use crate::{Faux, FontKind, GlyphCache, Resolved};
 
 #[cfg(target_os = "macos")]
@@ -353,6 +355,29 @@ impl GlyphCache {
     }
 
     pub(crate) fn visual_clusters(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        text: &str,
+    ) -> Rc<[Cluster]> {
+        if text.len() > VISUAL_CLUSTER_MAX_TEXT {
+            return Rc::from(self.compute_visual_clusters(kind, faux, size, text));
+        }
+        let Some(style) = VisualClusterStyle::new(kind, faux, size) else {
+            return Rc::from(self.compute_visual_clusters(kind, faux, size, text));
+        };
+        if let Some(cached) = self.visual_clusters_cache.get(style, text) {
+            return cached;
+        }
+        let clusters: Rc<[Cluster]> =
+            Rc::from(self.compute_visual_clusters(kind, faux, size, text));
+        self.visual_clusters_cache
+            .insert(style, text, Rc::clone(&clusters));
+        clusters
+    }
+
+    fn compute_visual_clusters(
         &mut self,
         kind: FontKind,
         faux: Faux,

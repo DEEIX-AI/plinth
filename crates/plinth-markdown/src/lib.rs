@@ -275,6 +275,8 @@ struct Builder<'s> {
     cell_style: bool,
     /// 正在收集的代码块是文件开头的 YAML front matter。
     front: bool,
+    /// `pulldown-cmark` 实际解析出了文档开头的元数据块。
+    has_metadata_block: bool,
     /// 当前顶层块在原文里的起点（字节偏移）。
     start_at: usize,
     /// 各顶层块在原文中的范围，与 `root` 一一对应。
@@ -704,7 +706,14 @@ impl Builder<'_> {
                 }
                 _ if matches!(level, 1 | 2)
                     && self.split_transient_setext_heading(level, &mut inline) => {}
-                _ => self.push_block(Block::Heading(level, inline)),
+                _ => {
+                    if inline.map.is_empty()
+                        && let Some(range) = &self.leaf
+                    {
+                        inline.source = range.start;
+                    }
+                    self.push_block(Block::Heading(level, inline));
+                }
             },
             Leaf::Summary => match self.stack.last_mut() {
                 Some(Container::Details(_, summary, _)) => *summary = Some(inline),
@@ -836,6 +845,9 @@ impl Builder<'_> {
                 self.code = Some(("yaml".to_owned(), String::new(), None));
                 self.code_map = SourceMap::default();
                 self.front = true;
+                if self.root.is_empty() && self.stack.is_empty() {
+                    self.has_metadata_block = true;
+                }
             }
             Tag::HtmlBlock => {
                 // HTML 表格的单元格可以跨几个 HTML 块（中间空一行写 Markdown），不在这里结束。
@@ -905,26 +917,29 @@ impl Builder<'_> {
             TagEnd::BlockQuote(_) => {
                 self.finish_inline();
                 let bare = self.bare_marks(b'>');
-                let empty = matches!(
-                    self.stack.last(),
-                    Some(Container::Quote(None, blocks)) if blocks.is_empty()
-                );
-                // 没有内容的引用（`> `）中放一个空段落，位于第一行的末尾，光标据此定位。
-                if empty && bare.is_none() && !self.in_html {
-                    let block = &self.source[self.start..self.end.max(self.start)];
-                    let line = block.lines().next().unwrap_or_default();
-                    self.anchor(self.start + line.len());
-                }
-                if let Some(Container::Quote(mut kind, mut blocks)) = self.stack.pop() {
-                    // 只有 `>`、后面没有空格：按文字显示，输入空格后才成为引用。
-                    match bare {
-                        Some(range) if empty => self.literal(range),
-                        _ => {
-                            if kind.is_none() {
-                                kind = extract_callout(&mut blocks);
-                            }
-                            self.push_container(Block::Quote(kind, blocks));
+                let rel = self.stack.last_mut().and_then(|top| match top {
+                    Container::Quote(kind, blocks) if !self.in_html => {
+                        if kind.is_none() && blocks.is_empty() && bare.is_some() {
+                            return None;
                         }
+                        if kind.is_none() {
+                            *kind = extract_callout(blocks);
+                        }
+                        let block = &self.source[self.start..self.end.max(self.start)];
+                        blocks
+                            .is_empty()
+                            .then(|| enter::empty_quote_anchor(block, kind.is_some()))
+                            .flatten()
+                    }
+                    _ => None,
+                });
+                if let Some(rel) = rel {
+                    self.anchor(self.start + rel);
+                }
+                if let Some(Container::Quote(kind, blocks)) = self.stack.pop() {
+                    match bare {
+                        Some(range) if kind.is_none() && blocks.is_empty() => self.literal(range),
+                        _ => self.push_container(Block::Quote(kind, blocks)),
                     }
                 }
             }
@@ -1100,6 +1115,7 @@ impl Builder<'_> {
                 self.ranges.push(range);
             }
         }
+        let has_metadata_block = self.has_metadata_block;
         let has_toc = contents(&mut self.root[..main]);
         for (block, range) in self.root.iter_mut().zip(&self.ranges) {
             rebase(block, range.start);
@@ -1146,10 +1162,11 @@ impl Builder<'_> {
         let blank_rows = blank_rows(source, &self.ranges, main, &intra_gaps);
         let properties = match properties::header(source) {
             properties::Header::Valid { end, fields }
-                if self
-                    .ranges
-                    .first()
-                    .is_some_and(|r| r.start <= 3 && r.end <= end) =>
+                if has_metadata_block
+                    && self
+                        .ranges
+                        .first()
+                        .is_some_and(|r| r.start <= 3 && r.end <= end) =>
             {
                 Some((end, fields))
             }
@@ -1208,7 +1225,7 @@ fn contents(blocks: &mut [Block]) -> bool {
         })
         .collect();
     if headings.is_empty() {
-        return false;
+        return true;
     }
     let list = Block::List(None, contents_items(&headings));
     for block in blocks.iter_mut().filter(|block| is_marker(block)) {

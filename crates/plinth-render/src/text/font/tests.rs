@@ -687,3 +687,95 @@ fn cjk_script_routing_prefers_cjk_slots_without_displacing_latin() {
     assert!(fonts.cjk_listed[0].contains(&cjk_slot));
     assert_ne!(cjk_glyph, 0);
 }
+
+#[test]
+fn system_fallback_negative_cache_throttles_misses_and_dedups_files() {
+    let mut fonts = Fonts::load(&[], &[], &[], &[], 400).unwrap();
+    let missing_a = '\u{E000}';
+    let missing_b = '\u{E001}';
+    let missing_c = '\u{E002}';
+    let missing_d = '\u{E003}';
+    let other_block = '\u{E100}';
+    let unopenable = FontFile::first("/no/such/plinth-nonexistent-font.ttf");
+
+    let mut queries = 0usize;
+    let first = fonts.system_fallback_with(missing_a, |_| {
+        queries += 1;
+        vec![unopenable.clone()]
+    });
+    assert!(first.is_none());
+    assert_eq!(queries, 1);
+    assert!(fonts.fallback_unopenable_files.contains(&unopenable));
+
+    // Repeat query for the exact same missing codepoint hits `fallback_misses`.
+    let second = fonts.system_fallback_with(missing_a, |_| {
+        queries += 1;
+        vec![unopenable.clone()]
+    });
+    assert!(second.is_none());
+    assert_eq!(queries, 1);
+
+    // Next two misses in the same 256-codepoint block run the query, hitting the block limit of 3.
+    assert!(
+        fonts
+            .system_fallback_with(missing_b, |_| {
+                queries += 1;
+                vec![unopenable.clone()]
+            })
+            .is_none()
+    );
+    assert!(
+        fonts
+            .system_fallback_with(missing_c, |_| {
+                queries += 1;
+                Vec::new()
+            })
+            .is_none()
+    );
+    assert_eq!(queries, 3);
+
+    // Fourth codepoint in the same block is throttled before invoking `query`.
+    assert!(
+        fonts
+            .system_fallback_with(missing_d, |_| {
+                queries += 1;
+                Vec::new()
+            })
+            .is_none()
+    );
+    assert_eq!(queries, 3);
+
+    // Another 256-codepoint block is still allowed to query.
+    assert!(
+        fonts
+            .system_fallback_with(other_block, |_| {
+                queries += 1;
+                Vec::new()
+            })
+            .is_none()
+    );
+    assert_eq!(queries, 4);
+
+    // Cross-FontKind resolution populates the shared negative cache for an unmapped PUA codepoint.
+    let pua_probe = '\u{F8FF}';
+    fonts.fallback_misses.clear();
+    fonts.fallback_miss_blocks.clear();
+    let mono_res = fonts.resolve(FontKind::Mono, pua_probe);
+    let ui_res = fonts.resolve(FontKind::Ui, pua_probe);
+    assert_eq!(mono_res.1 == 0, ui_res.1 == 0);
+    if mono_res.1 == 0 {
+        assert!(fonts.fallback_misses.contains(&(pua_probe as u32)));
+    }
+
+    // Loading a real font via `system_fallback_with` caches both its slot and `FontFile`.
+    let mut fresh_fonts = Fonts::load(&[], &[], &[], &[], 400).unwrap();
+    let valid_file = FontFile::first(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testdata/fonts/Inter-Regular.ttf"),
+    );
+    let loaded =
+        fresh_fonts.system_fallback_with('A', |_| vec![unopenable.clone(), valid_file.clone()]);
+    assert!(loaded.is_some());
+    assert_eq!(fresh_fonts.system_fallbacks.len(), 1);
+    assert!(fresh_fonts.fallback_loaded_files.contains(&valid_file));
+}

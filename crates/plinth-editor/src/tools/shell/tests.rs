@@ -3,8 +3,22 @@
 use super::*;
 #[cfg(unix)]
 use crate::test_util::scratch;
+
+/// 不测试超时的地方给模拟外部命令的时间（60 秒）。
+///
+/// 新生成的脚本第一次运行时 macOS 要先检查一遍，空闲时约 0.5 秒，同时运行多套测试时排队会超过
+/// 10 秒，因此留出足够的余量。
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(super) const TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// 在 `dir` 里写一个模拟外部命令的 `#!/bin/sh` 脚本。
 #[cfg(unix)]
-use crate::tools::format::tests::fake_tool;
+pub(super) fn fake_tool(dir: &Path, name: &str, body: &str) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    plinth_backend::testing::write_script(&path, &format!("#!/bin/sh\n{body}\n"));
+    path
+}
 
 #[cfg(unix)] // 用不带扩展名的脚本冒充工具；Windows 上程序要带 PATHEXT 中的扩展名
 #[test]

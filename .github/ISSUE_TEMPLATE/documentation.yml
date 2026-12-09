@@ -11,7 +11,7 @@ body:
       description: >-
         Link to the page or file (README, release notes), or name the screen where the
         text appears.
-      placeholder: "README.md#building-from-source, Settings → Editor, Release Notes 0.1.688"
+      placeholder: "README.md#building-from-source, Settings → Appearance, Release Notes 0.0.6"
     validations:
       required: true
   - type: textarea

@@ -59,10 +59,6 @@ fn menus_show_the_key_for_where_they_open() {
             text(MenuCommand::Copy, Context::Editor).as_deref(),
             Some("⌘C")
         );
-        assert_eq!(
-            text(MenuCommand::FindReferences, Context::Editor).as_deref(),
-            Some("⇧F12")
-        );
     }
     // 右键菜单中的「新建文件…」不是 `⌘N`，也不显示。
     assert_eq!(text(MenuCommand::NewFile, Context::Tree), None);
@@ -140,12 +136,10 @@ fn menus_depend_on_what_was_clicked() {
     assert!(commands(tab_menu((0, 2), 3, 3, true, true, true)).contains(&(CloseOthers, false)));
     assert!(commands(tab_menu((0, 2), 2, 3, true, true, true)).contains(&(CloseOthers, true)));
 
-    // 可编辑的文件菜单项全部可用；只读的文件只能复制、复制代码引用，以及转到定义、查找引用。
+    // 可编辑的文件菜单项全部可用；只读的文件只能复制、复制代码引用和查看书签。
     assert_eq!(
         commands(editor_menu(true, false, false)),
         [
-            (GoToDefinition, true),
-            (FindReferences, true),
             (AddBookmark, true),
             (RemoveBookmark, false),
             (ListBookmarks, true),
@@ -158,8 +152,6 @@ fn menus_depend_on_what_was_clicked() {
     assert_eq!(
         commands(editor_menu(false, false, false)),
         [
-            (GoToDefinition, true),
-            (FindReferences, true),
             (AddBookmark, true),
             (RemoveBookmark, false),
             (ListBookmarks, true),

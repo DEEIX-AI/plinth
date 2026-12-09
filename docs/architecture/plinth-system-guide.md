@@ -4,7 +4,7 @@
 
 本文面向核心开发者、架构评审者与扩展作者，系统阐述 **Plinth** 富文本编辑器内核与原生渲染管线的设计哲学、文档模型、增量机制、坐标映射、会话协议与明确边界。
 
-> 阅读本文前建议对照产品边界总览 [`PRODUCT.zh-CN.md`](../../PRODUCT.zh-CN.md) 与行为回归契约 [`richtext-matrix.md`](../specs/richtext-matrix.md)。本文只描述长期架构与不变量，不承载阶段排期。
+> 阅读本文前建议对照行为回归契约 [`richtext-matrix.md`](../specs/richtext-matrix.md)。本文只描述长期架构与不变量，不承载阶段排期。
 
 ---
 

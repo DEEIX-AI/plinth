@@ -425,10 +425,11 @@ fn renaming_a_merged_folder_changes_only_that_level() {
     let main = root.join("src/main");
 
     app.start_rename(&main);
-    let entry = app.panels.name_input.as_mut().unwrap();
-    assert_eq!(entry.field.text(), "main");
-    entry.field.set_text("core");
-    app.submit_name_input();
+    let dialog = app.overlays.form_dialog.as_mut().unwrap();
+    assert_eq!(dialog.name.text(), "main");
+    dialog.name.set_text("core");
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.is_none());
     assert!(root.join("src/core/java/a").is_dir());
     assert_eq!(
         app.editor.workspace.as_ref().unwrap().rows()[row].label(),
@@ -1016,55 +1017,29 @@ fn symbolic_links_carry_a_badge_on_the_icon() {
 }
 
 #[test]
-fn hovering_tree_file_builds_preview_card_with_word_count_and_paints() {
+fn hovering_tree_rows_does_not_show_preview_tooltip() {
     let dir = sample_folder("tree-file-preview");
     let md = dir.join("随笔.md");
-    let content = "---\ntags: [demo]\n---\n\n第一段正文。\n\n第二段内容。\n";
-    std::fs::write(&md, content).unwrap();
-    let expected_words = plinth_preview::markdown::words::count([content]);
-    let expected_metric = plinth_i18n::t!("workspace-status-words", count = expected_words);
+    std::fs::write(&md, "---\ntags: [demo]\n---\n\n第一段正文。\n").unwrap();
 
     let mut app = app_with(&dir.join("a.txt"), false);
     paint(&mut app);
 
-    let md_row = row_of(&app, "随笔.md");
-    hover_tree_row(&mut app, md_row, 80.0);
-    let (_, tip) = crate::view::tests::file_preview_tooltip(&app).unwrap();
-    assert_eq!(tip.title, "随笔.md");
-    assert_eq!(
-        tip.paragraphs,
-        vec!["第一段正文。".to_owned(), "第二段内容。".to_owned()]
-    );
-    assert!(!tip.truncated);
-    assert!(!tip.modified.is_empty());
-    assert_eq!(tip.metric, expected_metric);
-    assert_eq!(crate::view::tests::tooltip(&app), None);
+    for target in ["随笔.md", "src"] {
+        let row = row_of(&app, target);
+        hover_tree_row(&mut app, row, 80.0);
+        assert_eq!(app.pointer.hover, Hover::TreeRow(row));
+        assert!(!app.pointer.hover.has_tooltip());
+        assert_eq!(crate::view::tests::tooltip(&app), None);
 
-    // 悬停超过延迟后绘制一帧，生成 FilePreview 提示卡片并写入缓存。
-    app.overlays.tooltip.since = Some(
-        web_time::Instant::now()
-            - crate::theme::TOOLTIP_DELAY
-            - crate::app::animation::TOOLTIP_FADE,
-    );
-    paint(&mut app);
-    assert!(matches!(
-        app.overlays.tooltip.last.borrow().as_ref().map(|(_, c, _)| c),
-        Some(crate::app::animation::TipContent::FilePreview(card)) if card.metric == expected_metric
-    ));
-
-    // 二进制文件回退为文件大小且无正文摘要。
-    let bin_row = row_of(&app, "data.bin");
-    hover_tree_row(&mut app, bin_row, 80.0);
-    let (_, bin_tip) = crate::view::tests::file_preview_tooltip(&app).unwrap();
-    let bin_len = std::fs::metadata(dir.join("data.bin")).unwrap().len();
-    assert!(bin_tip.paragraphs.is_empty());
-    assert_eq!(bin_tip.metric, plinth_editor::size_text(bin_len));
-
-    // 目录仍使用文本提示，不触发文件预览卡片。
-    let src_row = row_of(&app, "src");
-    hover_tree_row(&mut app, src_row, 80.0);
-    assert_eq!(crate::view::tests::file_preview_tooltip(&app), None);
-    assert!(crate::view::tests::tooltip(&app).is_some());
+        app.overlays.tooltip.since = Some(
+            web_time::Instant::now()
+                - crate::theme::TOOLTIP_DELAY
+                - crate::app::animation::TOOLTIP_FADE,
+        );
+        paint(&mut app);
+        assert!(app.overlays.tooltip.last.borrow().is_none());
+    }
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
