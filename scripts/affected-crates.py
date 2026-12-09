@@ -27,8 +27,8 @@ IGNORED_FILES = {
 IGNORED_PREFIXES = (".github/ISSUE_TEMPLATE/",)
 
 
-def load_members(root: Path) -> list[tuple[str, str, set[str]]]:
-    """Return `(name, dir_prefix, internal_deps)` for every workspace crate."""
+def load_members(root: Path) -> list[tuple[str, str, set[str], bool]]:
+    """Return `(name, dir_prefix, internal_deps, has_lib)` for every workspace crate."""
     dirs: list[Path] = []
     crates_dir = root / "crates"
     if crates_dir.is_dir():
@@ -38,7 +38,7 @@ def load_members(root: Path) -> list[tuple[str, str, set[str]]]:
     if (root / "xtask" / "Cargo.toml").is_file():
         dirs.append(Path("xtask"))
 
-    members: list[tuple[str, str, set[str]]] = []
+    members: list[tuple[str, str, set[str], bool]] = []
     for rel_dir in dirs:
         manifest = (root / rel_dir / "Cargo.toml").read_text(encoding="utf-8")
         name: str | None = None
@@ -55,7 +55,8 @@ def load_members(root: Path) -> list[tuple[str, str, set[str]]]:
                 deps.add(key)
         if not name:
             raise RuntimeError(f"Missing package name in {rel_dir}/Cargo.toml")
-        members.append((name, rel_dir.as_posix() + "/", deps))
+        has_lib = (root / rel_dir / "src" / "lib.rs").is_file() or "[lib]" in manifest
+        members.append((name, rel_dir.as_posix() + "/", deps, has_lib))
     return members
 
 
@@ -70,7 +71,11 @@ def is_doc_only_file(path: str) -> bool:
     return False
 
 
-def compute_test_args(members: list[tuple[str, str, set[str]]], files: list[str]) -> str:
+def compute_test_args(
+    members: list[tuple[str, str, set[str], bool]],
+    files: list[str],
+    doc_only: bool = False,
+) -> str:
     """Return `--workspace` or `-p <crate> ...` for `files`."""
     code_files = [f for f in files if f and not is_doc_only_file(f)]
     if not code_files:
@@ -79,7 +84,7 @@ def compute_test_args(members: list[tuple[str, str, set[str]]], files: list[str]
     chosen: set[str] = set()
     for path in code_files:
         matched = False
-        for name, prefix, _ in members:
+        for name, prefix, _, _ in members:
             if path.startswith(prefix):
                 chosen.add(name)
                 matched = True
@@ -90,11 +95,15 @@ def compute_test_args(members: list[tuple[str, str, set[str]]], files: list[str]
     # Expand transitive reverse dependencies so downstream crates are also tested.
     while True:
         before = len(chosen)
-        for name, _, deps in members:
+        for name, _, deps, _ in members:
             if deps & chosen:
                 chosen.add(name)
         if len(chosen) == before:
             break
+
+    if doc_only:
+        lib_by_name = {name: has_lib for name, _, _, has_lib in members}
+        chosen = {name for name in chosen if lib_by_name.get(name, False)}
 
     return " ".join(f"-p {name}" for name in sorted(chosen))
 
@@ -133,6 +142,11 @@ def run_self_test() -> None:
     assert compute_test_args(members, [".github/workflows/ci.yml"]) == "--workspace"
     assert compute_test_args(members, ["crates/plinth-cli/src/main.rs", "README.md"]) == "-p plinth-cli"
     assert compute_test_args(members, ["README.md"]) == "--workspace"
+    assert compute_test_args(members, ["xtask/src/sparkle.rs"], doc_only=True) == ""
+    assert compute_test_args(members, ["crates/plinth-cli/src/main.rs"], doc_only=True) == ""
+    render_doc = compute_test_args(members, ["crates/plinth-render/src/lib.rs"], doc_only=True).split()
+    assert "plinth-render" in render_doc and "plinth-app" in render_doc
+    assert "xtask" not in render_doc and "plinth" not in render_doc
     print("Self-test passed.")
 
 
@@ -141,6 +155,7 @@ def main() -> int:
     parser.add_argument("--base", help="Base git ref/SHA")
     parser.add_argument("--head", help="Head git ref/SHA")
     parser.add_argument("--files", nargs="*", help="Explicit changed file paths")
+    parser.add_argument("--doc", action="store_true", help="Filter affected crates to library targets")
     parser.add_argument("--self-test", action="store_true", help="Run built-in unit checks")
     args = parser.parse_args()
 
@@ -157,7 +172,7 @@ def main() -> int:
         return 2
 
     members = load_members(ROOT)
-    print(compute_test_args(members, files))
+    print(compute_test_args(members, files, doc_only=args.doc))
     return 0
 
 

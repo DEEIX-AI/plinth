@@ -55,6 +55,7 @@ jobs:
       code: ${{ steps.diff.outputs.code }}
       platform: ${{ steps.diff.outputs.platform }}
       test_args: ${{ steps.diff.outputs.test_args }}
+      doc_args: ${{ steps.diff.outputs.doc_args }}
       test_matrix: ${{ steps.diff.outputs.test_matrix }}
     steps:
       - if: github.event_name == 'pull_request'
@@ -80,6 +81,7 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             echo "platform=true" >> "$GITHUB_OUTPUT"
             echo "test_args=--workspace" >> "$GITHUB_OUTPUT"
+            echo "doc_args=--workspace" >> "$GITHUB_OUTPUT"
             echo "test_matrix=${FULL_MATRIX}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -88,6 +90,7 @@ jobs:
             echo "code=false" >> "$GITHUB_OUTPUT"
             echo "platform=false" >> "$GITHUB_OUTPUT"
             echo "test_args=--workspace" >> "$GITHUB_OUTPUT"
+            echo "doc_args=--workspace" >> "$GITHUB_OUTPUT"
             echo "test_matrix=${FAST_MATRIX}" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -124,10 +127,13 @@ jobs:
 
           if [[ "${has_code}" == "true" ]]; then
             test_args="$(python3 scripts/affected-crates.py --base "${BASE}" --head "${HEAD}")"
+            doc_args="$(python3 scripts/affected-crates.py --base "${BASE}" --head "${HEAD}" --doc)"
           else
             test_args="--workspace"
+            doc_args="--workspace"
           fi
           echo "test_args=${test_args}" >> "$GITHUB_OUTPUT"
+          echo "doc_args=${doc_args}" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint (${{ matrix.name }})
@@ -282,18 +288,18 @@ jobs:
           cargo nextest run @argsList --locked --no-fail-fast
 
       - name: Doc tests
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && needs.changes.outputs.doc_args != ''
         env:
-          TEST_ARGS: ${{ needs.changes.outputs.test_args }}
-        run: cargo test ${TEST_ARGS} --locked --doc
+          DOC_ARGS: ${{ needs.changes.outputs.doc_args }}
+        run: cargo test ${DOC_ARGS} --locked --doc
 
       - name: Doc tests
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.changes.outputs.doc_args != ''
         shell: pwsh
         env:
-          TEST_ARGS: ${{ needs.changes.outputs.test_args }}
+          DOC_ARGS: ${{ needs.changes.outputs.doc_args }}
         run: |
-          $argsList = $env:TEST_ARGS.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+          $argsList = $env:DOC_ARGS.Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
           cargo test @argsList --locked --doc
 
       # The step above runs on the system's ConPTY; this one repeats the end-to-end tests on the

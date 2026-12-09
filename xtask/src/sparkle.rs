@@ -15,7 +15,33 @@ pub const VERSION: &str = "2.10.1";
 /// `Sparkle-<版本>.tar.xz` 的 SHA-256。
 const SHA256: &str = "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27";
 
-/// 返回解压好的发布包目录；目录不存在时先下载、校验并解压。
+fn unpacked_intact(unpacked: &Path) -> bool {
+    let framework = unpacked.join("Sparkle.framework");
+    if !(framework.join("Versions/Current").is_symlink()
+        && framework.join("Sparkle").is_symlink()
+        && framework.join("Versions/Current/Sparkle").is_file()
+        && framework
+            .join("Versions/Current/Resources/Info.plist")
+            .is_file()
+        && unpacked.join("bin/sign_update").is_file())
+    {
+        return false;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("codesign")
+            .args(["--verify", "--strict"])
+            .arg(&framework)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
+}
+
+/// 返回解压好的发布包目录；目录不存在或不完整时先下载、校验并解压。
 ///
 /// 目录中有 `Sparkle.framework` 和 `bin/` 下的 `generate_keys`、`sign_update`、
 /// `generate_appcast`。
@@ -26,7 +52,7 @@ const SHA256: &str = "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b142
 pub fn unpacked() -> Result<PathBuf, String> {
     let dir = root().join("target/sparkle").join(VERSION);
     let unpacked = dir.join("x");
-    if unpacked.join("Sparkle.framework").is_dir() {
+    if unpacked_intact(&unpacked) {
         return Ok(unpacked);
     }
     let io = |e: std::io::Error| e.to_string();

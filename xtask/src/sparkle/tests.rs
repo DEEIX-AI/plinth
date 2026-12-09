@@ -66,3 +66,15 @@ fn info_plist_gets_update_keys_only_when_configured() {
             .contains("a=1&amp;b=2/appcast-macos-arm64.xml")
     );
 }
+
+#[test]
+fn incomplete_cached_sparkle_directory_is_not_intact() {
+    let dir = std::env::temp_dir().join(format!(
+        "plinth-xtask-sparkle-incomplete-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Sparkle.framework")).unwrap();
+    assert!(!unpacked_intact(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
