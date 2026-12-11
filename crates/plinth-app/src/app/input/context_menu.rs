@@ -105,6 +105,7 @@ pub enum MenuButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuCommand {
     NewFile,
+    NewBase,
     NewFolder,
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
@@ -413,6 +414,20 @@ pub enum MenuCommand {
     OpenLink(&'static str, &'static str),
     /// 桌面主菜单里的全屏切换。
     ToggleFullscreen,
+    /// `.base` 数据库表头菜单：升序排序。
+    BaseSortAsc,
+    /// `.base` 数据库表头菜单：降序排序。
+    BaseSortDesc,
+    /// `.base` 数据库表头菜单：清除排序。
+    BaseSortClear,
+    /// `.base` 数据库表头菜单：按当前列分组。
+    BaseGroupColumn,
+    /// `.base` 数据库菜单：不分组。
+    BaseGroupClear,
+    /// `.base` 数据库「分组」菜单中第 `i` 个属性。
+    BaseGroupProperty(usize),
+    /// `.base` 数据库表头「汇总」子菜单选项。
+    BaseSummary(Option<plinth_preview::base::SummaryOp>),
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -426,6 +441,7 @@ impl MenuCommand {
     pub fn label(self) -> &'static str {
         match self {
             MenuCommand::NewFile => t!("menu-new-file"),
+            MenuCommand::NewBase => t!("menu-new-base"),
             MenuCommand::NewFolder => t!("menu-new-folder"),
             MenuCommand::AddFolder => t!("cmd-add-folder"),
             MenuCommand::AddNotebookWorkspace => t!("workspace-add-notebook"),
@@ -687,6 +703,30 @@ impl MenuCommand {
             MenuCommand::UseLanguage(i) => plinth_syntax::languages().get(i).map_or("", |l| l.name),
             MenuCommand::UsePlainText => plinth_syntax::detect("").name,
             MenuCommand::DetectLanguage => t!("menu-detect-language"),
+            MenuCommand::BaseSortAsc => t!("base-sort-asc"),
+            MenuCommand::BaseSortDesc => t!("base-sort-desc"),
+            MenuCommand::BaseSortClear => t!("base-sort-clear"),
+            MenuCommand::BaseGroupColumn => t!("base-group-by"),
+            MenuCommand::BaseGroupClear => t!("base-group-none"),
+            MenuCommand::BaseGroupProperty(_) => "",
+            MenuCommand::BaseSummary(None) => t!("base-summary-none"),
+            MenuCommand::BaseSummary(Some(op)) => {
+                use plinth_preview::base::SummaryOp;
+                match op {
+                    SummaryOp::Count => t!("base-summary-count"),
+                    SummaryOp::Empty => t!("base-summary-empty"),
+                    SummaryOp::Filled => t!("base-summary-filled"),
+                    SummaryOp::Unique => t!("base-summary-unique"),
+                    SummaryOp::Sum => t!("base-summary-sum"),
+                    SummaryOp::Average => t!("base-summary-average"),
+                    SummaryOp::Min => t!("base-summary-min"),
+                    SummaryOp::Max => t!("base-summary-max"),
+                    SummaryOp::Median => t!("base-summary-median"),
+                    SummaryOp::Range => t!("base-summary-range"),
+                    SummaryOp::Checked => t!("base-summary-checked"),
+                    SummaryOp::Unchecked => t!("base-summary-unchecked"),
+                }
+            }
         }
     }
 
@@ -755,7 +795,7 @@ impl MenuCommand {
     pub fn shortcut(self, context: Context) -> Option<Stroke> {
         // 右键菜单中的「新建文件…」是在点中的目录里新建，与 `⌘N` 新建未命名文档不同，
         // 因此不显示快捷键。
-        if self == MenuCommand::NewFile {
+        if matches!(self, MenuCommand::NewFile | MenuCommand::NewBase) {
             return None;
         }
         // 终端里的复制、粘贴与查找另有终端的命令和键。
@@ -913,6 +953,8 @@ pub enum MenuTarget {
     SearchResult(PathBuf, Option<usize>),
     /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
+    /// Obsidian Bases (`.base`) 列标题或分组菜单。
+    Base(crate::app::preview::base::BaseMenu),
 }
 
 /// 菜单中的一行：一条命令（带是否可用），分隔线，或悬停时展开的子菜单。

@@ -138,3 +138,5 @@ menu-paste-edits-from-ai = Paste Edits From AI
 menu-mark-as-ai = Mark as AI
 menu-mark-as-human = Mark as Human
 menu-toggle-attribution = Toggle Attribution Highlights
+
+menu-new-base = New Base

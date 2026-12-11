@@ -244,9 +244,9 @@ impl App {
         let (tabs, w) = (l.tabs, full * share);
         l.preview = Rect::new(
             tabs.right() - w,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
+            tabs.y + (tabs.h - TAB_HEIGHT) / 2.0,
             w,
-            BUTTON,
+            TAB_HEIGHT,
         );
         l.tabs.w -= (full + TAB_GAP) * share;
     }

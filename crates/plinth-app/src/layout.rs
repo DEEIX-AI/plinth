@@ -257,17 +257,17 @@ pub fn scroll_to_show(scroll: f32, top: f32, bottom: f32, view: f32) -> f32 {
     }
 }
 
-/// 三段切换的总宽度（逻辑像素）：三个按钮之间相隔 `TAB_GAP`，
-/// 与左侧新建按钮到三段切换的间距相同。
-pub const PREVIEW_GROUP_W: f32 = BUTTON * 3.0 + TAB_GAP * 2.0;
+/// 三段切换的总宽度（逻辑像素）：含两侧底槽留白 2 像素及三段之间的间隔。
+pub const PREVIEW_GROUP_W: f32 = SEGMENT_W * 3.0 + SEGMENT_SPACING * 2.0 + 4.0;
 
-/// 返回三段切换 `group` 中的三个按钮，依次为源代码、分栏、预览，彼此相隔 `TAB_GAP`。
+/// 返回三段切换 `group` 中的三个按钮，依次为源代码、分栏、预览，排在同一分段控件底槽内。
 ///
 /// 出现、消失的动画中 `group` 比 [`PREVIEW_GROUP_W`] 窄，按钮宽度和间隔按同一比例缩小。
 pub fn preview_segments(group: Rect) -> [Rect; 3] {
     let k = group.w / PREVIEW_GROUP_W;
-    let (w, gap) = (BUTTON * k, TAB_GAP * k);
-    [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + (w + gap) * i, group.y, w, group.h))
+    let (pad, w, gap) = (2.0 * k, SEGMENT_W * k, SEGMENT_SPACING * k);
+    let h = (group.h - 4.0).max(0.0);
+    [0.0, 1.0, 2.0].map(|i| Rect::new(group.x + pad + (w + gap) * i, group.y + 2.0, w, h))
 }
 
 /// 绘制用的滚动位置（逻辑像素）：取整到整像素，使按整像素取整的文字与底色、选区一起移动。
@@ -521,6 +521,10 @@ pub enum Scrollbar {
     Table,
     /// 表格预览的水平滚动条。
     TableHorizontal,
+    /// `.base` 数据库预览的竖直滚动条。
+    Base,
+    /// `.base` 数据库预览的水平滚动条。
+    BaseHorizontal,
     /// 设置页（含快捷键列表）的竖直滚动条。
     Settings,
 }

@@ -893,6 +893,25 @@ impl App {
                 |d| self.attribution_highlights_visible(d.id),
             );
         }
+        if let Some(MenuTarget::Base(menu)) = self.overlays.context_menu.as_ref().map(|m| &m.target)
+        {
+            use plinth_preview::base::SortDir;
+            return match command {
+                MenuCommand::BaseSortAsc => menu.active_sort == Some(SortDir::Asc),
+                MenuCommand::BaseSortDesc => menu.active_sort == Some(SortDir::Desc),
+                MenuCommand::BaseGroupClear => menu.active_group.is_none(),
+                MenuCommand::BaseGroupColumn => {
+                    !menu.col_key.is_empty()
+                        && menu.active_group.as_deref() == Some(menu.col_key.as_str())
+                }
+                MenuCommand::BaseGroupProperty(i) => {
+                    menu.note_keys.get(i).is_some()
+                        && menu.note_keys.get(i) == menu.active_group.as_ref()
+                }
+                MenuCommand::BaseSummary(op) => menu.active_summary == op,
+                _ => false,
+            };
+        }
 
         // 状态栏的缩进、行尾、编码、语言菜单：当前使用的那一种。
         let status_doc = match &self.overlays.context_menu {

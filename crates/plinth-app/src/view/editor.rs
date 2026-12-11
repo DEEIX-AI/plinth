@@ -83,6 +83,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
     // Markdown、PDF 预览与占位页按钮绘制时重新填充；不显示时清除旧命中。
     app.preview.markdown.area = Rect::default();
     app.preview.json.clear_hits();
+    app.preview.base.clear_hits();
     app.preview.pdf.area = Rect::default();
     app.preview.pdf.page = None;
     app.preview.pdf.strip = Rect::default();
@@ -118,6 +119,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
         MarkdownPreview,
         JsonPreview,
         MermaidPreview,
+        BasePreview,
         Diff,
         Loading,
         Unsupported(Unsupported),
@@ -135,6 +137,7 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
         TabSurface::MarkdownPreview => DrawPlan::MarkdownPreview,
         TabSurface::JsonPreview => DrawPlan::JsonPreview,
         TabSurface::MermaidPreview => DrawPlan::MermaidPreview,
+        TabSurface::BasePreview => DrawPlan::BasePreview,
         TabSurface::Diff => DrawPlan::Diff,
         TabSurface::Loading => DrawPlan::Loading,
         TabSurface::Unsupported(reason) => DrawPlan::Unsupported(reason.clone()),
@@ -276,6 +279,10 @@ pub(super) fn draw_editor(app: &mut App, frame: &mut Frame<'_>) -> PaneView {
                 }
                 DrawPlan::JsonPreview => {
                     super::preview::json::draw(app, frame, app.layout.editor);
+                    return PaneView::Drawn;
+                }
+                DrawPlan::BasePreview => {
+                    super::preview::base::draw(app, frame, app.layout.editor);
                     return PaneView::Drawn;
                 }
                 DrawPlan::Diff => return PaneView::Diff(index),

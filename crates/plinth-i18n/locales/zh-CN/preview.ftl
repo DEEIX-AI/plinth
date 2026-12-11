@@ -169,3 +169,33 @@ preview-tool-highlight = 高亮
 preview-tool-link = 链接
 
 preview-mermaid-unsupported = 无法绘制这张 Mermaid 图
+
+
+## Obsidian Bases（.base 数据库）
+
+base-new-note = + 新建
+base-filter-placeholder = 筛选记录…
+base-group-by = 分组
+base-group-none = 不分组
+base-group-empty = （空）
+base-sort-asc = 升序排列
+base-sort-desc = 降序排列
+base-sort-clear = 恢复默认排序
+base-summary = 汇总
+base-summary-none = 无
+base-summary-count = 计数
+base-summary-empty = 空值数
+base-summary-filled = 非空数
+base-summary-unique = 唯一值数
+base-summary-sum = 求和
+base-summary-average = 平均值
+base-summary-min = 最小值
+base-summary-max = 最大值
+base-summary-median = 中位数
+base-summary-range = 极差
+base-summary-checked = 已勾选
+base-summary-unchecked = 未勾选
+base-item-count = { $count } 项
+base-empty = 没有匹配的笔记
+base-parse-error = 无法解析数据库文件
+base-untitled = 未命名

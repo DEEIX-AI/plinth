@@ -15,7 +15,9 @@ impl App {
             MenuCommand::Reveal if workspace_menu && cfg!(target_os = "macos") => {
                 MenuLabel::plain(t!("workspace-show-in-finder"))
             }
-            MenuCommand::NewFolder | MenuCommand::NewFile if workspace_menu => {
+            MenuCommand::NewFolder | MenuCommand::NewFile | MenuCommand::NewBase
+                if workspace_menu =>
+            {
                 MenuLabel::plain(command.label().trim_end_matches('…'))
             }
             MenuCommand::CopyPath
@@ -268,6 +270,15 @@ impl App {
                     title: t!("menu-open-recent-in-new-window", name = &label.title),
                     ..label
                 }
+            }
+            MenuCommand::BaseGroupProperty(i) => {
+                let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::Base(menu)) => {
+                        menu.note_keys.get(i).map_or("", String::as_str)
+                    }
+                    _ => "",
+                };
+                MenuLabel::plain(value)
             }
             _ => MenuLabel::plain(command.label()),
         }

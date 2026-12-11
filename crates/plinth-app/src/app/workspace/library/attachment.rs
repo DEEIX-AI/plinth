@@ -29,7 +29,7 @@ impl AttachmentKind {
             Some(Self::Svg)
         } else if path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("base"))
         {
             Some(Self::Json)
         } else {

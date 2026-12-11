@@ -46,6 +46,8 @@ pub(crate) enum ScrollTarget {
     Table,
     /// JSON 结构图（记下当前文档，防止惯性滚动影响其他标签）。
     Json(DocumentId),
+    /// Obsidian Bases 数据库预览（记下当前文档，防止惯性滚动影响其他标签）。
+    Base(DocumentId),
     /// 编辑区中显示的文档。
     Editor(DocumentId),
     /// 不在任何可滚动的区域上。
@@ -63,6 +65,7 @@ impl ScrollTarget {
                 | Self::Results
                 | Self::Tree
                 | Self::Library
+                | Self::Base(_)
                 | Self::TerminalStrip
         )
     }
@@ -136,6 +139,10 @@ impl App {
             && let Some(doc) = self.editor.active()
         {
             ScrollTarget::Json(doc.id)
+        } else if self.base_at(x, y).is_some()
+            && let Some(target) = self.base_scroll_target()
+        {
+            target
         } else if l.editor.contains(x, y)
             && let Some(doc) = self.editor.active()
         {
@@ -210,6 +217,11 @@ impl App {
             ScrollTarget::Picture => self.scroll_picture_by(sx, sy),
             ScrollTarget::Table => self.scroll_table(sx, sy, origin),
             ScrollTarget::Json(id) => self.pan_json(id, sx, sy),
+            ScrollTarget::Base(id) => {
+                if self.preview.base.doc == Some(id) {
+                    self.scroll_base(sx, sy);
+                }
+            }
             ScrollTarget::Editor(id) => self.scroll_editor_by_pixels(id, sx, sy),
             ScrollTarget::Library
             | ScrollTarget::Picker
@@ -325,6 +337,7 @@ impl App {
                 .doc
                 .map(|_| self.preview.markdown.scroll()),
             ScrollTarget::Pdf => Some(self.preview.pdf.scroll),
+            ScrollTarget::Base(id) if self.preview.base.doc == Some(id) => self.base_pane_scroll(),
             _ => None,
         }
     }
@@ -357,6 +370,7 @@ impl App {
             }
             ScrollTarget::Markdown => self.preview.markdown.max_scroll(),
             ScrollTarget::Pdf => self.preview.pdf.max_scroll(),
+            ScrollTarget::Base(id) if self.preview.base.doc == Some(id) => self.base_pane_max(),
             _ => 0.0,
         };
         max.max(0.0)
@@ -393,6 +407,9 @@ impl App {
             ScrollTarget::Library => self.library.scroll = scroll,
             ScrollTarget::Markdown => self.preview.markdown.set_scroll(scroll),
             ScrollTarget::Pdf => self.preview.pdf.scroll = scroll,
+            ScrollTarget::Base(id) if self.preview.base.doc == Some(id) => {
+                self.set_base_pane_scroll(scroll);
+            }
             _ => {}
         }
     }

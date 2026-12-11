@@ -189,7 +189,7 @@ impl App {
         self.markdown_live()
     }
 
-    fn property_scope(&self) -> String {
+    pub(in crate::app) fn property_scope(&self) -> String {
         self.library_root()
             .or_else(|| {
                 self.editor
@@ -208,7 +208,7 @@ impl App {
             .get(name)
     }
 
-    fn imported_property_types(&self) -> Option<Arc<Json>> {
+    pub(in crate::app) fn imported_property_types(&self) -> Option<Arc<Json>> {
         let root = self.library_root()?;
         let mut cache = self.preview.markdown.imported_property_types.0.borrow_mut();
         let entry = cache.get_or_insert_with(|| CachedTypes {
@@ -256,7 +256,7 @@ impl App {
         }
     }
 
-    fn configured_property_kind(&self, name: &str) -> Option<Kind> {
+    pub(in crate::app) fn configured_property_kind(&self, name: &str) -> Option<Kind> {
         Kind::from_id(
             self.property_spec(name)?
                 .as_object()?
@@ -265,7 +265,7 @@ impl App {
         )
     }
 
-    fn imported_property_kind(types: Option<&Json>, name: &str) -> Option<Kind> {
+    pub(in crate::app) fn imported_property_kind(types: Option<&Json>, name: &str) -> Option<Kind> {
         Kind::from_id(
             types?
                 .as_object()?
