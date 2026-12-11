@@ -8,12 +8,15 @@
 //! 图标以左上角定位，具体见各函数的参数说明。
 
 mod files;
+mod lucide;
 mod search;
 mod settings;
+mod svg;
 mod symbols;
 mod writing;
 
 pub use files::*;
+pub use lucide::{LucideIcon, draw as lucide};
 pub use search::*;
 pub use settings::*;
 pub use symbols::*;
@@ -181,14 +184,9 @@ pub fn warning(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: 
     frame.rect_clipped(Rect::new(cx - 0.75, cy + 2.25, 1.5, 1.5), color, 0.75, clip);
 }
 
-/// 绘制信息图标，11×11：圆圈内一个「i」，与 [`warning`] 同一大小。
-pub fn info(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let shapes = [
-        Stroke::Circle(cx, cy, RING),
-        Stroke::Line(cx, cy - 0.5, cx, cy + 2.75),
-    ];
-    frame.stroke(&shapes, GLYPH_STROKE, color, clip);
-    frame.rect_clipped(Rect::new(cx - 0.75, cy - 3.0, 1.5, 1.5), color, 0.75, clip);
+/// 绘制信息图标（Lucide `info`），与 [`warning`] 同列使用。
+pub fn info(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Info, center, 13.5, color, clip);
 }
 
 /// 绘制完成图标，11×11：圆圈内一个勾。
@@ -213,12 +211,7 @@ pub fn error(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Re
 
 /// 绘制关闭图标（×），`size` 是叉的边长。
 pub fn close(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
-    let h = size / 2.0;
-    let lines = [
-        Stroke::Line(cx - h, cy - h, cx + h, cy + h),
-        Stroke::Line(cx - h, cy + h, cx + h, cy - h),
-    ];
-    frame.stroke(&lines, STROKE, color, clip);
+    lucide(frame, LucideIcon::X, (cx, cy), size * 1.3, color, clip);
 }
 
 /// 绘制窗口的最小化图标：一条横线，`size` 是线长。
@@ -264,12 +257,7 @@ pub fn maximize(
 
 /// 绘制加号，`size` 是边长。
 pub fn plus(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
-    let h = size / 2.0;
-    let lines = [
-        Stroke::Line(cx - h, cy, cx + h, cy),
-        Stroke::Line(cx, cy - h, cx, cy + h),
-    ];
-    frame.stroke(&lines, STROKE, color, clip);
+    lucide(frame, LucideIcon::Plus, (cx, cy), size * 1.4, color, clip);
 }
 
 /// 绘制减号，笔宽和长度与加号相同。
@@ -332,60 +320,26 @@ const RING_STROKE: f32 = STROKE;
 const RING: f32 = 5.5;
 
 /// 返回以 `(cx, cy)` 为中心、单臂长 `h`（逻辑像素）的加号笔画，用于图标的内部记号。
-fn small_plus(cx: f32, cy: f32, h: f32) -> [Stroke; 2] {
+pub(super) fn small_plus(cx: f32, cy: f32, h: f32) -> [Stroke; 2] {
     [
         Stroke::Line(cx - h, cy, cx + h, cy),
         Stroke::Line(cx, cy - h, cx, cy + h),
     ]
 }
 
-/// 绘制「新建文件」图标，10×12：右上角折起的纸，纸上一个加号。
-pub fn add_file(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (left, top, right, bottom) = (cx - 5.0, cy - 6.0, cx + 5.0, cy + 6.0);
-    let (r, fold) = (1.5, 3.5);
-    let [h, v] = small_plus(cx, cy + 1.0, 2.25);
-    let shapes = [
-        Stroke::Line(left + r, top, right - fold, top),
-        Stroke::Line(right - fold, top, right, top + fold),
-        Stroke::Line(right, top + fold, right, bottom - r),
-        Stroke::Arc(right - r, bottom - r, r, 0.0, FRAC_PI_2),
-        Stroke::Line(right - r, bottom, left + r, bottom),
-        Stroke::Arc(left + r, bottom - r, r, FRAC_PI_2, PI),
-        Stroke::Line(left, bottom - r, left, top + r),
-        Stroke::Arc(left + r, top + r, r, -PI, -FRAC_PI_2),
-        h,
-        v,
-    ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
+/// 绘制「新建文件」图标（Lucide `file-plus`）。
+pub fn add_file(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::FilePlus, center, 14.5, color, clip);
 }
 
-/// 绘制「新建目录」图标，13×11：左上角带标签的目录，中部一个加号。
-pub fn add_folder(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (left, top, right, bottom) = (cx - 6.5, cy - 5.5, cx + 6.5, cy + 5.5);
-    let (r, shoulder) = (1.5, top + 2.0);
-    let [h, v] = small_plus(cx, cy + 1.0, 2.25);
-    let shapes = [
-        // 目录标签的轮廓：沿顶边画到一半，斜向下落到肩线上，再向右延伸。
-        Stroke::Arc(left + r, top + r, r, -PI, -FRAC_PI_2),
-        Stroke::Line(left + r, top, left + 4.5, top),
-        Stroke::Line(left + 4.5, top, left + 6.5, shoulder),
-        Stroke::Line(left + 6.5, shoulder, right - r, shoulder),
-        Stroke::Arc(right - r, shoulder + r, r, -FRAC_PI_2, 0.0),
-        Stroke::Line(right, shoulder + r, right, bottom - r),
-        Stroke::Arc(right - r, bottom - r, r, 0.0, FRAC_PI_2),
-        Stroke::Line(right - r, bottom, left + r, bottom),
-        Stroke::Arc(left + r, bottom - r, r, FRAC_PI_2, PI),
-        Stroke::Line(left, bottom - r, left, top + r),
-        h,
-        v,
-    ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
+/// 绘制「新建目录」图标（Lucide `folder-plus`）。
+pub fn add_folder(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::FolderPlus, center, 15.0, color, clip);
 }
 
-/// 绘制「刷新」图标，约 13×13：从 3 点钟方向起顺时针绘制 7/8 圆周，在右上方收尾，末端为直角
-/// 箭头。
+/// 绘制「刷新」图标（Lucide `refresh-cw`）。
 pub fn refresh(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    refresh_turned(frame, center, 0.0, color, clip);
+    lucide(frame, LucideIcon::RefreshCw, center, 14.0, color, clip);
 }
 
 /// 回车图标的宽度（逻辑像素）。
@@ -487,30 +441,14 @@ pub fn refresh_turned(
     frame.stroke(&shapes, RING_STROKE, color, clip);
 }
 
-/// 绘制「全部折叠」图标，11×12：圆角卡片内一道横线，卡片上方露出后面一张较窄卡片的上沿，表示
-/// 卡片叠放。
-pub fn collapse_all(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let card = rounded_outline(cx - 5.5, cy - 3.0, 11.0, 9.0, 2.0);
-    let (back, mid) = (cy - 6.0, cy + 1.5);
-    let marks = [
-        Stroke::Line(cx - 3.5, back, cx + 3.5, back),
-        Stroke::Line(cx - 2.5, mid, cx + 2.5, mid),
-    ];
-    frame.stroke(&card, RING_STROKE, color, clip);
-    frame.stroke(&marks, RING_STROKE, color, clip);
+/// 绘制「全部折叠」图标（Lucide `chevrons-down-up`）。
+pub fn collapse_all(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::ChevronsDownUp, center, 14.5, color, clip);
 }
 
-/// 绘制「定位当前文件」图标，13×13：一个圆加四条由圆周向内伸出的刻度，中心留空。
-pub fn locate(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (r, inner) = (RING, RING - 3.0);
-    let shapes = [
-        Stroke::Circle(cx, cy, r),
-        Stroke::Line(cx, cy - r, cx, cy - inner),
-        Stroke::Line(cx, cy + r, cx, cy + inner),
-        Stroke::Line(cx - r, cy, cx - inner, cy),
-        Stroke::Line(cx + r, cy, cx + inner, cy),
-    ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
+/// 绘制「定位当前文件」图标（Lucide `crosshair`）。
+pub fn locate(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Crosshair, center, 14.5, color, clip);
 }
 
 /// 绘制「以列表显示」图标，约 12×10：左侧三个圆点，右侧三道等长的横线，表示平铺的各行。
@@ -523,40 +461,9 @@ pub fn list_view(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip
     frame.stroke(&lines, RING_STROKE, color, clip);
 }
 
-/// 绘制「大纲视图」图标，约 11×9（含描边约 12×10）：树形层级目录（ListTree）——左侧竖干线
-/// 带出两条圆角分支，右侧顶部为主标题长横线、下方为两条明显向右缩进的子标题短横线，
-/// 与左上角主菜单 `☰` 清晰区分，并与相邻放大镜、筛选图标尺寸均衡。
-pub fn outline_view(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let left = cx - 5.25;
-    let right = cx + 5.75;
-    let top = cy - 4.5;
-    let mid = cy;
-    let bot = cy + 4.5;
-    let r = 1.75;
-    let branch_end = cx - 2.25;
-    let child_start = cx + 0.25;
-    let shapes = [
-        // 左侧竖向干线（从顶部延伸至底行圆角起点）。
-        Stroke::Line(left, top, left, bot - r),
-        // 中行圆角分支。
-        Stroke::Arc(left + r, mid - r, r, FRAC_PI_2, PI),
-        Stroke::Line(left + r, mid, branch_end, mid),
-        // 底行圆角分支。
-        Stroke::Arc(left + r, bot - r, r, FRAC_PI_2, PI),
-        Stroke::Line(left + r, bot, branch_end, bot),
-        // 顶部主标题长横线，以及下方两条显著缩进的子标题短横线。
-        Stroke::Line(branch_end, top, right, top),
-        Stroke::Line(child_start, mid, right, mid),
-        Stroke::Line(child_start, bot, right, bot),
-    ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
-}
-
-/// 绘制「更多操作」图标，12×2：横排三个圆点，相邻圆心间距 4.5 逻辑像素，点径 2 逻辑像素。
-pub fn more(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    // 零长度的线段描边后呈圆点，直径等于笔宽。
-    let dots = [-4.5, 0.0, 4.5].map(|dx| Stroke::Line(cx + dx, cy, cx + dx, cy));
-    frame.stroke(&dots, 2.0, color, clip);
+/// 绘制「更多操作」图标（Lucide `ellipsis`）。
+pub fn more(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Ellipsis, center, 15.0, color, clip);
 }
 
 /// 绘制侧栏「文件」视图图标，约 13×14：线条风格（笔宽 `STROKE`，与顶栏其他图标一致），图形为
@@ -590,19 +497,9 @@ pub fn files(frame: &mut Frame<'_>, (cx, cy): (f32, f32), scale: f32, color: Col
     frame.stroke(shapes.as_slice(), STROKE, color, clip);
 }
 
-/// 绘制放大镜图标，约 13×13：线条风格，一个圆框加右下的手柄，笔宽 `STROKE`。
-///
-/// 顶栏的查找按钮、空编辑区的「在文件中查找」与侧栏的「搜索」切换都使用该图标。`scale` 是相对
-/// 原大小的缩放倍数，笔宽不变。
-pub fn search(frame: &mut Frame<'_>, (cx, cy): (f32, f32), scale: f32, color: Color, clip: Rect) {
-    let s = scale;
-    let (ox, oy, r) = (cx - s, cy - s, 4.75 * s);
-    let k = r * FRAC_1_SQRT_2;
-    let shapes = [
-        Stroke::Circle(ox, oy, r),
-        Stroke::Line(ox + k + 0.5, oy + k + 0.5, cx + 5.75 * s, cy + 5.75 * s),
-    ];
-    frame.stroke(&shapes, STROKE, color, clip);
+/// 绘制放大镜图标（Lucide `search`）。
+pub fn search(frame: &mut Frame<'_>, center: (f32, f32), scale: f32, color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Search, center, 15.0 * scale, color, clip);
 }
 
 /// 绘制对勾图标，约 `size` 宽：短的一笔向右下，长的一笔向右上，两笔比例与勾选框内的勾一致。
@@ -615,35 +512,15 @@ pub fn check(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
     frame.stroke(&lines, STROKE, color, clip);
 }
 
-/// 绘制侧栏开关图标，16×14：线条风格，一个圆角窗框，左侧一道短竖线表示侧栏。
-///
-/// `open` 为 `true`（侧栏显示）时竖线自上而下贯通，把窗框分成左右两栏；为 `false` 时竖线只剩中
-/// 间一段。
-///
-/// 高度取 14 逻辑像素，与窗口按钮、`files`、`search` 图标的高度一致；该值为偶数，坐标取整后
-/// 正好以 `cy` 为中心。
-pub fn sidebar(frame: &mut Frame<'_>, (cx, cy): (f32, f32), open: bool, color: Color, clip: Rect) {
-    let (x, y) = (
-        (cx - SIDEBAR_WIDTH / 2.0).round() + 0.75,
-        (cy - 7.0).round() + 1.0,
-    );
-    let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
-    let bar = x + 5.0;
-    if open {
-        frame.rect_clipped(
-            Rect::new(x + 0.75, y + 0.75, 4.0, h - 1.5),
-            color.alpha(0.24),
-            1.5,
-            clip,
-        );
-    }
-    let bar = if open {
-        Stroke::Line(bar, y, bar, y + h)
-    } else {
-        Stroke::Line(bar - 1.0, y + 3.5, bar - 1.0, y + h - 3.5)
-    };
-    let shapes: Strokes<9> = joined(&[&rounded_outline(x, y, w, h, 3.0), &[bar]]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+/// 绘制侧栏开关图标（Lucide `panel-left`）。
+pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Color, clip: Rect) {
+    let tint = if open { color } else { color.alpha(0.88) };
+    lucide(frame, LucideIcon::PanelLeft, center, 16.0, tint, clip);
+}
+
+/// 绘制大纲视图图标（Lucide `list-tree`）。
+pub fn outline_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::ListTree, center, 15.0, color, clip);
 }
 
 /// 绘制终端面板位置按钮的图标：与侧栏开关尺寸相同的圆角框；`right` 为 `true` 时在右侧隔出一
@@ -713,20 +590,9 @@ pub fn split_scaled(frame: &mut Frame<'_>, (cx, cy): (f32, f32), k: f32, color: 
     frame.stroke(shapes.as_slice(), STROKE, color, clip);
 }
 
-/// 绘制终端图标：与侧栏开关尺寸相同的圆角框，内部为提示符 `>_`。
-pub fn terminal(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (x, y) = (
-        (cx - SIDEBAR_WIDTH / 2.0).round() + 0.75,
-        (cy - 7.0).round() + 1.0,
-    );
-    let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
-    let prompt = [
-        Stroke::Line(x + 3.5, y + 3.5, x + 6.0, y + 6.0),
-        Stroke::Line(x + 6.0, y + 6.0, x + 3.5, y + 8.5),
-        Stroke::Line(x + 7.5, y + 8.5, x + 11.0, y + 8.5),
-    ];
-    let shapes: Strokes<11> = joined(&[&rounded_outline(x, y, w, h, 3.0), &prompt]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+/// 绘制终端图标（Lucide `terminal`）。
+pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Terminal, center, 15.5, color, clip);
 }
 
 /// 绘制书签图标，7×11：实心竖条，下端中央有一个宽 2、高 3 逻辑像素的缺口。
@@ -844,13 +710,7 @@ pub fn trash(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Re
     frame.stroke(&strokes, STROKE, color, clip);
 }
 
-/// 绘制「主菜单」图标（三条水平横线 `☰`，约 13×8）。
-pub fn menu(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let half = 6.5;
-    let strokes = [
-        Stroke::Line(cx - half, cy - 4.0, cx + half, cy - 4.0),
-        Stroke::Line(cx - half, cy, cx + half, cy),
-        Stroke::Line(cx - half, cy + 4.0, cx + half, cy + 4.0),
-    ];
-    frame.stroke(&strokes, STROKE, color, clip);
+/// 绘制「主菜单」图标（Lucide `menu`）。
+pub fn menu(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Menu, center, 15.0, color, clip);
 }

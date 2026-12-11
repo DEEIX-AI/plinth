@@ -2,15 +2,9 @@
 
 use super::*;
 
-/// 绘制快速打开面板中的放大镜图标：线条版本，不带实心底色。
+/// 绘制快速打开面板中的放大镜图标（Lucide `search`）。
 pub fn magnifier(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    let (ox, oy, r) = (center.0 - 1.5, center.1 - 1.5, 4.75);
-    let k = (r + 1.0) * FRAC_1_SQRT_2;
-    let shapes = [
-        Stroke::Circle(ox, oy, r),
-        Stroke::Line(ox + k, oy + k, center.0 + 6.0, center.1 + 6.0),
-    ];
-    frame.stroke(&shapes, 1.5, color, clip);
+    lucide(frame, LucideIcon::Search, center, 15.0, color, clip);
 }
 
 /// 绘制「清除搜索结果」图标，12×12：三行文字，右下角叠着一个叉。

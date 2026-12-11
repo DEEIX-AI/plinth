@@ -171,16 +171,8 @@ pub fn cloud(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect
     frame.rect_clipped(Rect::new(x + 4.0, y + 2.0, 7.0, 7.0), color, 3.5, clip);
 }
 
-pub fn cloud_outline(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let x = cx - 7.5;
-    let bottom = cy + 4.0;
-    let strokes = [
-        Stroke::Arc(x + 3.7, cy + 0.8, 3.2, FRAC_PI_2, 3.0 * FRAC_PI_2),
-        Stroke::Arc(x + 7.2, cy - 0.6, 4.0, -2.68, -0.1),
-        Stroke::Arc(x + 11.2, cy + 1.5, 2.5, -FRAC_PI_2, FRAC_PI_2),
-        Stroke::Line(x + 3.7, bottom, x + 11.2, bottom),
-    ];
-    frame.stroke(&strokes, 1.2, color, clip);
+pub fn cloud_outline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Cloud, center, 14.0, color, clip);
 }
 
 /// 绘制一组目录的图标，15×12，左上角在 `(x, y)`：下面一个圆角矩形，上面两道逐渐变短的横线，
@@ -216,28 +208,9 @@ pub fn link_badge(
     frame.stroke(&shapes, STROKE, color, clip);
 }
 
-/// 绘制小号目录图标，12×10，以 `(cx, cy)` 为中心：形状和合上的 [`folder`] 相同，线条和小号分支
-/// 图标一样细，用于侧栏小号文字旁。
-pub fn folder_small(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    const WIDTH: f32 = 1.25;
-    let h = WIDTH / 2.0;
-    let (l, t, r, b) = (cx - 6.0 + h, cy - 5.0 + h, cx + 6.0 - h, cy + 5.0 - h);
-    let c = 1.5;
-    let tab_end = l + 4.0;
-    let lid = t + 1.5;
-    let shapes = [
-        Stroke::Line(l, b - c, l, t + c),
-        Stroke::Arc(l + c, t + c, c, -PI, -FRAC_PI_2),
-        Stroke::Line(l + c, t, tab_end, t),
-        Stroke::Line(tab_end, t, tab_end + 1.25, lid),
-        Stroke::Line(tab_end + 1.25, lid, r - c, lid),
-        Stroke::Arc(r - c, lid + c, c, -FRAC_PI_2, 0.0),
-        Stroke::Line(r, lid + c, r, b - c),
-        Stroke::Arc(r - c, b - c, c, 0.0, FRAC_PI_2),
-        Stroke::Line(r - c, b, l + c, b),
-        Stroke::Arc(l + c, b - c, c, FRAC_PI_2, PI),
-    ];
-    frame.stroke(&shapes, WIDTH, color, clip);
+/// 绘制小号目录图标（Lucide `folder`）。
+pub fn folder_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Folder, center, 14.0, color, clip);
 }
 
 /// 绘制「新建文件」图标，占 12×15 的位置（左上角 `(x, y)`）：和文件树工具栏的 [`add_file`] 是
