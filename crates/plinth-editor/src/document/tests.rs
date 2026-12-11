@@ -1404,3 +1404,35 @@ fn byte_changes_since_tracks_single_multi_cursor_undo_and_redo() {
     doc.execute(Command::Redo, 10, 4);
     assert_eq!(doc.byte_changes_since(rev3).unwrap().len(), 2);
 }
+
+#[test]
+fn keep_mine_refreshes_disk_base_and_revision() {
+    let dir = scratch("keep-mine-base");
+    let path = dir.join("note.txt");
+    fs::write(&path, "one\ntwo\nthree\n").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+
+    // 本地修改第 1 行；外部修改第 1 行与第 3 行触发冲突。
+    doc.selection = Selection::point(0);
+    doc.execute(Command::Insert("local-".to_owned()), 10, 4);
+    fs::write(&path, "disk-one\ntwo\ndisk-three\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    let rev_before = doc.revision;
+
+    // KeepMine 后应递增 revision，并把当前磁盘文本记为新的三方合并基线。
+    doc.keep_mine();
+    assert!(!doc.in_conflict());
+    assert!(doc.revision > rev_before);
+
+    // 之后外部仅追加第 4 行时，基于新的 disk_base 能无冲突自动合并。
+    fs::write(&path, "disk-one\ntwo\ndisk-three\nfour\n").unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Conflict);
+    assert_eq!(
+        doc.try_auto_merge_disk().unwrap(),
+        crate::AutoMergeOutcome::Merged
+    );
+    let text = doc.text().rope().unwrap().to_string();
+    assert!(text.contains("local-one\n"), "{text}");
+    assert!(text.contains("four\n"), "{text}");
+    fs::remove_dir_all(dir).unwrap();
+}

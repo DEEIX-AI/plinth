@@ -550,6 +550,10 @@ impl Document {
         {
             (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
         }
+        if let Ok(disk) = self.disk_text() {
+            self.disk_base = Some(disk);
+        }
+        self.revision += 1;
         self.conflict = false;
     }
 

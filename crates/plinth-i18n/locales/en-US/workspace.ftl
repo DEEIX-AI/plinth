@@ -476,6 +476,7 @@ workspace-deleted-tabs = { $names } were deleted from disk
 workspace-save-as-dirty-elsewhere = Couldn’t save as “{ $name }”: that file has unsaved changes in another tab
 workspace-save-conflict = Couldn’t save “{ $name }”: the file was changed by another app; choose which version to keep first
 workspace-save-failed = Couldn’t save “{ $name }”: { $error }
+workspace-notice-save-as = Save As…
 workspace-save-locked = Another save is in progress in this workspace. Try saving again in a moment.
 workspace-saved = Saved { $name }
 workspace-drop-to-open = Drag a file or folder into the window to open it

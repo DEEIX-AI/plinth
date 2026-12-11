@@ -378,6 +378,7 @@ workspace-deleted-tabs = { $names } 已从磁盘删除
 workspace-save-as-dirty-elsewhere = 无法另存为「{ $name }」：该文件在另一个标签页中有未保存的修改
 workspace-save-conflict = 无法保存「{ $name }」：文件已被其他程序修改，请先选择要保留的版本
 workspace-save-failed = 无法保存「{ $name }」：{ $error }
+workspace-notice-save-as = 另存为…
 workspace-save-locked = 该工作区正在进行另一次保存，请稍后重试。
 workspace-saved = 已保存 { $name }
 workspace-drop-to-open = 将文件或目录拖到窗口中即可打开
