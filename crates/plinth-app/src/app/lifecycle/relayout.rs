@@ -118,8 +118,6 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
-        self.place_doc_inspector();
-        self.place_inspector_button();
         self.place_terminal_button();
         self.place_panes();
         self.place_editor_parts();
@@ -178,36 +176,6 @@ impl App {
         l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 
-    /// 当右侧文档信息栏未停靠展开时，在顶栏右端放置右侧栏开关按钮（`◨`）。
-    fn place_inspector_button(&mut self) {
-        let show = self.writing_workspace()
-            && !self.window.standalone_doc
-            && !self.settings.standalone
-            && !self.library_shown()
-            && self.editor.active().is_some_and(|d| d.reading.is_none())
-            && !self.doc_inspector_is_docked();
-        let l = &mut self.layout;
-        l.inspector_button = Rect::default();
-        if !show {
-            return;
-        }
-        let right = if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
-            l.controls.x - BUTTON_GAP
-        } else {
-            l.top_bar.right() - 8.0
-        };
-        let x = right - BUTTON;
-        if x < l.tabs.x + BUTTON {
-            return;
-        }
-        let y = l.top_bar.y + (l.top_bar.h - BUTTON) / 2.0;
-        l.inspector_button = Rect::new(x, y, BUTTON, BUTTON);
-        let max_tabs_right = x - TAB_GAP;
-        if l.tabs.right() > max_tabs_right {
-            l.tabs.w = (max_tabs_right - l.tabs.x).max(0.0);
-        }
-    }
-
     /// 写作工作区打开文档且处于标签页模式时，在编辑区上方划出 36 px 二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；
     /// 单文档极简模式下将 `doc_actions` 退回顶栏右端。
     fn place_view_header(&mut self) {
@@ -247,9 +215,7 @@ impl App {
             }
             return;
         }
-        let right = if l.inspector_button.w > 0.0 {
-            l.inspector_button.x - BUTTON_GAP
-        } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
+        let right = if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
             l.controls.x - BUTTON_GAP
         } else {
             l.top_bar.right() - 8.0
@@ -281,43 +247,6 @@ impl App {
             BUTTON,
         );
         l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
-    }
-
-    /// 当信息栏已打开且启用了右侧固定停靠时，从窗口右侧划出全高（含顶栏）固定栏位。
-    fn place_doc_inspector(&mut self) {
-        use crate::app::workspace::doc_chrome::POPOVER_W;
-
-        self.layout.inspector = Rect::default();
-        let has_doc = self.writing_workspace()
-            && !self.settings.standalone
-            && !self.library_shown()
-            && self.editor.active().is_some_and(|d| d.reading.is_none());
-        let dock = has_doc
-            && self.panels.doc_chrome.info_open
-            && self.doc_inspector_docked_pref()
-            && !self.window.standalone_doc
-            && self.layout.editor.w >= POPOVER_W + 360.0;
-        if !dock {
-            return;
-        }
-        let w = POPOVER_W;
-        let l = &mut self.layout;
-        let top = l.top_bar.y;
-        l.inspector = Rect::new(
-            l.editor.right() - w,
-            top,
-            w,
-            (l.editor.bottom() - top).max(0.0),
-        );
-        l.editor.w = (l.editor.w - w).max(0.0);
-        l.text.w = (l.text.w - w).max(0.0);
-        l.top_bar.w = (l.top_bar.w - w).max(0.0);
-        l.tabs.w = (l.top_bar.right() - 8.0 - l.tabs.x).max(0.0);
-        if l.search.w > 0.0 {
-            let max_search_x =
-                (l.editor.right() - SCROLLBAR_HIT - 8.0 - l.search.w).max(l.editor.x + 8.0);
-            l.search.x = l.search.x.min(max_search_x);
-        }
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏

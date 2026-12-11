@@ -61,7 +61,6 @@ impl App {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::StatusBar => self.status_bar_shown(),
-            Setting::InspectorDocked => self.doc_inspector_docked_pref(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
@@ -130,20 +129,7 @@ impl App {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();
             }
-            Setting::StatusBar => {
-                self.config.status_bar = Some(on);
-                self.config.ui_status_bar_style = Some(if on {
-                    plinth_config::StatusBarStyle::Full
-                } else {
-                    plinth_config::StatusBarStyle::Hidden
-                });
-            }
-            Setting::InspectorDocked => {
-                self.config.ui_inspector_docked = Some(on);
-                if on && !self.window.standalone_doc && !self.library_shown() {
-                    self.panels.doc_chrome.info_open = true;
-                }
-            }
+            Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::HideMarkdownExt => {
                 self.config.ui_hide_markdown_extension = Some(on);
             }
@@ -245,7 +231,6 @@ impl App {
                 | Setting::LineNumbers
                 | Setting::Outline
                 | Setting::StatusBar
-                | Setting::InspectorDocked
                 | Setting::AppMenuButton
                 | Setting::TerminalModule
         ) {

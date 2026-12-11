@@ -139,7 +139,6 @@ menu-mark-as-human = 标为人类撰写
 menu-toggle-attribution = 切换 AI 归属显示
 menu-doc-info = 文档信息与统计
 menu-open-in-standalone-window = 在独立窗口中打开
-menu-doc-format-bar = 显示格式工具栏
 
 ## 桌面菜单 P0 扩展与待实现占位
 menu-planned-item = { $label }（待实现）
@@ -186,12 +185,6 @@ menu-layout-preset-group = 布局预设
 menu-layout-preset-minimal = 极简沉浸
 menu-layout-preset-document = 清透文档
 menu-layout-preset-workbench = 全面工作台
-menu-layout-columns-group = 栏位视图
-menu-layout-columns-1 = 仅编辑区（1 栏）
-menu-layout-columns-2 = 边栏 + 编辑区（2 栏）
-menu-layout-columns-3 = 三栏（+ 固定信息栏）
-menu-doc-dock-inspector = 固定右侧信息栏
-menu-doc-undock-inspector = 取消固定（悬浮显示）
 menu-tree-pin-note = 置顶笔记
 menu-tree-open-split-right = 在右侧分栏打开
 menu-tree-copy-note-link = 拷贝笔记链接

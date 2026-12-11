@@ -308,7 +308,6 @@ cmd-markdown-preserve-line-breaks = Markdown: Toggle Visible Line Breaks
 cmd-move-tab-to-window = Move Tab to New Window
 cmd-open-in-new-tab = Open in New Tab
 cmd-toggle-doc-info = Toggle Document Info
-cmd-doc-format-bar = Toggle Formatting Bar
 cmd-doc-more = More Document Actions
 cmd-reopen-with-encoding = Reopen with Encoding
 cmd-save-with-encoding = Save with Encoding

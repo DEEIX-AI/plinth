@@ -28,31 +28,13 @@ impl App {
             return Target::WindowControl(control);
         }
         if self.panels.doc_chrome.info_open && self.doc_popover_rect().contains(x, y) {
-            if self
-                .hits
-                .doc_popover_pin
-                .is_some_and(|rect| rect.contains(x, y))
-            {
-                return Target::DocPopoverPin;
-            }
             if let Some(tab) = hit(&self.hits.doc_popover_tabs, x, y) {
                 return Target::DocPopoverTab(tab);
             }
             if let Some(target) = hit(&self.hits.doc_popover_outline, x, y) {
                 return Target::DocPopoverOutline(target);
             }
-            if !self.doc_inspector_is_docked() || y >= TOP_BAR_END {
-                return Target::Blocked;
-            }
-        }
-        if self.panels.doc_chrome.format_bar_open && self.doc_format_bar_rect().contains(x, y) {
-            if let Some(tool) = hit(&self.hits.doc_format_tools, x, y) {
-                return Target::DocFormatTool(tool);
-            }
             return Target::Blocked;
-        }
-        if let Some(part) = hit(&self.hits.status_pill, x, y) {
-            return Target::StatusPill(part);
         }
         // 链接地址的补全列表浮在文字上。
         if let Some(card) = self.hits.suggest_card
@@ -160,9 +142,6 @@ impl App {
                 .position(|r| r.contains(x, y))
         {
             return Target::WorkspaceHistory(index == 1);
-        }
-        if l.inspector_button.contains(x, y) {
-            return Target::InspectorButton;
         }
         if self.hits.document_title.contains(x, y) {
             return Target::Blocked;
@@ -542,20 +521,12 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端右侧栏开关按钮（`◨`）。
-    InspectorButton,
-    /// 文档操作胶囊中的一个按钮（`BIU` · `ⓘ` · `⋯`）。
+    /// 文档操作胶囊中的一个按钮（`ⓘ` · `⋯`）。
     DocAction(crate::app::workspace::doc_chrome::DocActionButton),
     /// 浮动文档信息卡顶部标签按钮。
     DocPopoverTab(crate::app::workspace::doc_chrome::DocPopoverTab),
-    /// 文档信息卡顶部固定切换按钮。
-    DocPopoverPin,
     /// 浮动文档信息卡「大纲」列表行。
     DocPopoverOutline(crate::app::OutlineTarget),
-    /// 底部浮动格式栏中的格式工具按钮。
-    DocFormatTool(crate::app::workspace::doc_chrome::FormatTool),
-    /// 右下角紧凑状态胶囊中的可点击片段。
-    StatusPill(crate::app::StatusPillPart),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。

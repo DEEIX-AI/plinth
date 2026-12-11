@@ -46,7 +46,13 @@ fn top_bar_doc_actions_replace_settings_button_and_respect_windows_chrome() {
     paint(&mut ws);
     assert!(ws.layout.doc_actions.w > 0.0);
     assert!(ws.layout.doc_actions.right() <= ws.layout.view_header.right());
-    assert!(ws.layout.inspector_button.right() <= ws.layout.controls.x);
+    assert!(ws.layout.tabs.right() <= ws.layout.controls.x);
+
+    ws.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::MultiOnly);
+    ws.relayout();
+    paint(&mut ws);
+    assert!(ws.layout.doc_actions.w > 0.0);
+    assert!(ws.layout.doc_actions.right() <= ws.layout.controls.x);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

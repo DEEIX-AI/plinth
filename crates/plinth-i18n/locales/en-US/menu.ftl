@@ -139,7 +139,6 @@ menu-mark-as-human = Mark as Human
 menu-toggle-attribution = Toggle Attribution Highlights
 menu-doc-info = Document Info
 menu-open-in-standalone-window = Open in Standalone Window
-menu-doc-format-bar = Show Formatting Bar
 
 ## Desktop menu P0 expansion and planned placeholders
 menu-planned-item = { $label } (Planned)
@@ -186,12 +185,6 @@ menu-layout-preset-group = Layout Preset
 menu-layout-preset-minimal = Minimal
 menu-layout-preset-document = Document
 menu-layout-preset-workbench = Workbench
-menu-layout-columns-group = Columns
-menu-layout-columns-1 = Editor Only (1 Column)
-menu-layout-columns-2 = Sidebar + Editor (2 Columns)
-menu-layout-columns-3 = 3 Columns (+ Inspector)
-menu-doc-dock-inspector = Dock Inspector
-menu-doc-undock-inspector = Float Inspector
 menu-tree-pin-note = Pin Note
 menu-tree-open-split-right = Open to the Right
 menu-tree-copy-note-link = Copy Note Link

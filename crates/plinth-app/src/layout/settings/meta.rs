@@ -15,8 +15,6 @@ impl Setting {
             Setting::StatusBar => t!("settings-status-bar"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
-            Setting::InspectorDocked => t!("settings-inspector-docked"),
-            Setting::StatusBarStyle => t!("settings-status-bar-style"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
@@ -206,8 +204,6 @@ impl Setting {
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
-            Setting::InspectorDocked => Some(t!("settings-inspector-docked-desc")),
-            Setting::StatusBarStyle => Some(t!("settings-status-bar-style-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
@@ -325,7 +321,6 @@ impl Setting {
             | Setting::RemoteImages
             | Setting::StatusBar
             | Setting::AppMenuButton
-            | Setting::InspectorDocked
             | Setting::HideMarkdownExt
             | Setting::SelectionToolbar
             | Setting::MarkdownAutoPair
@@ -385,7 +380,6 @@ impl Setting {
             | Setting::FilesVisibility
             | Setting::LayoutPreset
             | Setting::TabBarMode
-            | Setting::StatusBarStyle
             | Setting::TreeMenuStyle
             | Setting::Language
             | Setting::OpenFolder
@@ -575,16 +569,6 @@ pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
     match choice {
         MultiOnly => t!("settings-tab-bar-mode-multi-only"),
         Always => t!("settings-tab-bar-mode-always"),
-    }
-}
-
-/// 返回「状态信息样式」选项 `choice` 的显示文字。
-pub fn status_bar_style_label(choice: plinth_config::StatusBarStyle) -> &'static str {
-    use plinth_config::StatusBarStyle::{Full, Hidden, Pill};
-    match choice {
-        Hidden => t!("settings-status-bar-style-hidden"),
-        Pill => t!("settings-status-bar-style-pill"),
-        Full => t!("settings-status-bar-style-full"),
     }
 }
 

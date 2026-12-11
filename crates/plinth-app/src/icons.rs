@@ -646,37 +646,6 @@ pub fn sidebar(frame: &mut Frame<'_>, (cx, cy): (f32, f32), open: bool, color: C
     frame.stroke(shapes.as_slice(), STROKE, color, clip);
 }
 
-/// 右侧栏开关图标（`◨`，[`sidebar`] 的右栏镜像）。
-pub fn sidebar_right(
-    frame: &mut Frame<'_>,
-    (cx, cy): (f32, f32),
-    open: bool,
-    color: Color,
-    clip: Rect,
-) {
-    let (x, y) = (
-        (cx - SIDEBAR_WIDTH / 2.0).round() + 0.75,
-        (cy - 7.0).round() + 1.0,
-    );
-    let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
-    let bar = x + w - 5.0;
-    if open {
-        frame.rect_clipped(
-            Rect::new(x + w - 4.75, y + 0.75, 4.0, h - 1.5),
-            color.alpha(0.24),
-            1.5,
-            clip,
-        );
-    }
-    let bar = if open {
-        Stroke::Line(bar, y, bar, y + h)
-    } else {
-        Stroke::Line(bar + 1.0, y + 3.5, bar + 1.0, y + h - 3.5)
-    };
-    let shapes: Strokes<9> = joined(&[&rounded_outline(x, y, w, h, 3.0), &[bar]]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
-}
-
 /// 绘制终端面板位置按钮的图标：与侧栏开关尺寸相同的圆角框；`right` 为 `true` 时在右侧隔出一
 /// 栏，否则在下方隔出一条。
 ///

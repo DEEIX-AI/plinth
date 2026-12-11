@@ -1,4 +1,4 @@
-//! 文档右上角浮动操作胶囊（`BIU` · `ⓘ` · `⋮`）、浮动信息弹出卡与底部格式工具栏绘制。
+//! 文档右上角浮动操作胶囊（`ⓘ` · `⋮`）与浮动信息弹出卡绘制。
 
 use std::borrow::Cow;
 
@@ -7,7 +7,7 @@ use plinth_render::{FontKind, Stroke};
 
 use super::*;
 use crate::app::workspace::doc_chrome::{
-    DocActionButton, DocPopoverTab, FormatTool, POPOVER_HEADER_H, POPOVER_TAB_H,
+    DocActionButton, DocPopoverTab, POPOVER_HEADER_H, POPOVER_TAB_H,
 };
 use crate::app::workspace::outline::{OutlineEmpty, OutlineTarget};
 use crate::layout::scrollbar_thumb;
@@ -77,7 +77,6 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
         for (rect, button) in app.doc_action_rects() {
             let hovered = app.pointer.hover == Hover::DocAction(button);
             let active = match button {
-                DocActionButton::FormatBar => app.panels.doc_chrome.format_bar_open,
                 DocActionButton::Info => app.panels.doc_chrome.info_open,
                 DocActionButton::More => app.overlays.menu_button == Some(MenuButton::DocMore),
             };
@@ -88,19 +87,14 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
                 p.text_muted
             };
             match button {
-                DocActionButton::FormatBar => {
-                    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, "BIU");
-                    let x = rect.x + ((rect.w - w) / 2.0).max(0.0);
-                    ui_text_small(frame, app, x, rect, "BIU", color, clip);
-                }
                 DocActionButton::Info => {
                     let (cx, cy) = center(rect);
                     let strokes = [
-                        Stroke::Circle(cx, cy, 6.2),
-                        Stroke::Circle(cx, cy - 3.0, 0.7),
-                        Stroke::Line(cx, cy - 0.8, cx, cy + 3.4),
+                        Stroke::Circle(cx, cy, 6.6),
+                        Stroke::Line(cx, cy - 0.35, cx, cy + 3.05),
                     ];
-                    frame.stroke(&strokes, 1.25, color, clip);
+                    frame.stroke(&strokes, 1.3, color, clip);
+                    frame.rect_clipped(Rect::new(cx - 0.8, cy - 3.7, 1.6, 1.6), color, 0.8, clip);
                 }
                 DocActionButton::More => {
                     icons::more(frame, center(rect), color, clip);
@@ -110,7 +104,7 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
     });
 }
 
-/// 绘制右上角「ⓘ」点击后展开的信息卡（悬浮卡或右侧固定停靠栏：统计 / 大纲 / 反向链接）。
+/// 绘制右上角「ⓘ」点击后展开的 Bear 风格浮动信息卡（统计 / 大纲 / 反向链接）。
 pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     if !app.panels.doc_chrome.info_open {
         return;
@@ -119,111 +113,54 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     if card.w <= 0.0 || card.h <= 0.0 {
         return;
     }
-    let docked = app.doc_inspector_is_docked();
     let p = &app.palette;
-    if docked {
-        let top_h = (TOP_BAR_END - card.y).max(0.0);
-        let top_strip = Rect::new(card.x, card.y, card.w, (top_h - 1.0).max(0.0));
-        let body_bg = Rect::new(card.x, card.y + top_h, card.w, (card.h - top_h).max(0.0));
-        let border = p.chrome_border();
-        frame.rect(top_strip, p.tab_strip_bg());
-        frame.rect(body_bg, p.secondary_bg());
-        frame.rect(Rect::new(card.x, card.y, 1.0, card.h), border);
-        if top_h >= 1.0 {
-            frame.rect(Rect::new(card.x, card.y + top_h - 1.0, card.w, 1.0), border);
-        }
+    draw_card(frame, p, card, 12.0, p.popup_bg);
 
-        let btn_y = card.y + (top_h - BUTTON_SMALL) * 0.5;
-        let mut bx = card.x + 10.0;
-        for &tab in &DocPopoverTab::ALL {
-            let slot = Rect::new(bx, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-            let active = app.panels.doc_chrome.info_tab == tab;
-            let hovered = app.pointer.hover == Hover::DocPopoverTab(tab);
-            draw_button(frame, p, slot, card, hovered, active);
-            let color = if active || hovered {
-                p.text
-            } else {
-                p.text_muted
-            };
-            draw_popover_tab_icon(frame, tab, center(slot), color, slot);
-            app.hits.doc_popover_tabs.push((slot, tab));
-            bx += BUTTON_SMALL + BUTTON_GAP;
-        }
+    // 1. 顶部居中标题。
+    let header = Rect::new(
+        card.x + 12.0,
+        card.y,
+        (card.w - 24.0).max(0.0),
+        POPOVER_HEADER_H,
+    );
+    let title = app.panels.doc_chrome.info_tab.title();
+    let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
+    let title_x = header.x + ((header.w - title_w) / 2.0).max(0.0);
+    ui_text(frame, app, title_x, header, title, p.text, card);
 
-        let right_edge = if app.layout.controls.w > 0.0 && app.layout.controls.x > card.x {
-            app.layout.controls.x - BUTTON_GAP
+    // 2. 三段图标切换条（统计 | 大纲 | 反向链接）。
+    let track = Rect::new(
+        card.x + 12.0,
+        card.y + POPOVER_HEADER_H + 2.0,
+        (card.w - 24.0).max(40.0),
+        POPOVER_TAB_H - 6.0,
+    );
+    frame.rect_clipped(track, p.group_bg, 8.0, card);
+    let slot_w = track.w / DocPopoverTab::ALL.len() as f32;
+    let (raised, edge) = segment_colors(p, p.group_bg);
+    for (idx, &tab) in DocPopoverTab::ALL.iter().enumerate() {
+        let slot = Rect::new(
+            track.x + idx as f32 * slot_w,
+            track.y + 2.0,
+            slot_w,
+            track.h - 4.0,
+        )
+        .inset(2.0, 0.0);
+        let active = app.panels.doc_chrome.info_tab == tab;
+        let hovered = app.pointer.hover == Hover::DocPopoverTab(tab);
+        if active {
+            frame.rect_clipped(slot, edge, 6.0, card);
+            frame.rect_clipped(slot.inset(0.5, 0.5), raised, 5.5, card);
+        } else if hovered {
+            frame.rect_clipped(slot, p.hover, 6.0, card);
+        }
+        let color = if active || hovered {
+            p.text
         } else {
-            card.right() - 8.0
+            p.text_muted
         };
-        let pin = Rect::new(right_edge - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
-        let pin_hovered = app.pointer.hover == Hover::DocPopoverPin;
-        draw_button(frame, p, pin, card, pin_hovered, false);
-        let pin_color = if pin_hovered { p.text } else { p.text_muted };
-        icons::sidebar_right(frame, center(pin), true, pin_color, pin);
-        app.hits.doc_popover_pin = Some(pin);
-    } else {
-        draw_card(frame, p, card, 12.0, p.popup_bg);
-
-        // 1. 顶部居中标题 + 右侧固定/悬浮切换按钮。
-        let header = Rect::new(
-            card.x + 12.0,
-            card.y,
-            (card.w - 24.0).max(0.0),
-            POPOVER_HEADER_H,
-        );
-        let title = app.panels.doc_chrome.info_tab.title();
-        let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
-        let title_x = header.x + ((header.w - title_w) / 2.0).max(0.0);
-        ui_text(frame, app, title_x, header, title, p.text, card);
-
-        if !app.window.standalone_doc {
-            let pin = Rect::new(
-                card.right() - 32.0,
-                card.y + (POPOVER_HEADER_H - 22.0) / 2.0,
-                22.0,
-                22.0,
-            );
-            let pin_hovered = app.pointer.hover == Hover::DocPopoverPin;
-            draw_button(frame, p, pin, card, pin_hovered, false);
-            let pin_color = if pin_hovered { p.text } else { p.text_muted };
-            draw_inspector_dock_icon(frame, pin, false, pin_color);
-            app.hits.doc_popover_pin = Some(pin);
-        }
-
-        // 2. 三段图标切换条（统计 | 大纲 | 反向链接）。
-        let track = Rect::new(
-            card.x + 12.0,
-            card.y + POPOVER_HEADER_H + 2.0,
-            (card.w - 24.0).max(40.0),
-            POPOVER_TAB_H - 6.0,
-        );
-        frame.rect_clipped(track, p.group_bg, 8.0, card);
-        let slot_w = track.w / DocPopoverTab::ALL.len() as f32;
-        let (raised, edge) = segment_colors(p, p.group_bg);
-        for (idx, &tab) in DocPopoverTab::ALL.iter().enumerate() {
-            let slot = Rect::new(
-                track.x + idx as f32 * slot_w,
-                track.y + 2.0,
-                slot_w,
-                track.h - 4.0,
-            )
-            .inset(2.0, 0.0);
-            let active = app.panels.doc_chrome.info_tab == tab;
-            let hovered = app.pointer.hover == Hover::DocPopoverTab(tab);
-            if active {
-                frame.rect_clipped(slot, edge, 6.0, card);
-                frame.rect_clipped(slot.inset(0.5, 0.5), raised, 5.5, card);
-            } else if hovered {
-                frame.rect_clipped(slot, p.hover, 6.0, card);
-            }
-            let color = if active || hovered {
-                p.text
-            } else {
-                p.text_muted
-            };
-            draw_popover_tab_icon(frame, tab, center(slot), color, slot);
-            app.hits.doc_popover_tabs.push((slot, tab));
-        }
+        draw_popover_tab_icon(frame, tab, center(slot), color, slot);
+        app.hits.doc_popover_tabs.push((slot, tab));
     }
 
     let body = app.doc_popover_body_rect();
@@ -246,59 +183,44 @@ fn draw_popover_tab_icon(
 ) {
     match tab {
         DocPopoverTab::Stats => {
-            let strokes = [
-                Stroke::Line(cx - 4.0, cy + 4.5, cx - 4.0, cy - 1.5),
-                Stroke::Line(cx, cy + 4.5, cx, cy - 4.5),
-                Stroke::Line(cx + 4.0, cy + 4.5, cx + 4.0, cy + 0.5),
-            ];
-            frame.stroke(&strokes, 1.5, color, clip);
+            let y_base = cy + 4.5;
+            for (x, h) in [(cx - 5.1, 5.5), (cx - 1.1, 9.0), (cx + 2.9, 7.0)] {
+                frame.rect_clipped(Rect::new(x, y_base - h, 2.2, h), color, 0.9, clip);
+            }
         }
         DocPopoverTab::Outline => {
-            let strokes = [
-                Stroke::Line(cx - 5.0, cy - 3.5, cx + 5.0, cy - 3.5),
-                Stroke::Line(cx - 5.0, cy, cx + 3.0, cy),
-                Stroke::Line(cx - 5.0, cy + 3.5, cx + 1.0, cy + 3.5),
+            let rows = [
+                (cy - 3.6, cx - 2.1, cx + 5.2),
+                (cy, cx - 0.9, cx + 5.2),
+                (cy + 3.6, cx - 0.9, cx + 4.0),
             ];
-            frame.stroke(&strokes, 1.35, color, clip);
+            for (y, _, _) in rows {
+                frame.rect_clipped(Rect::new(cx - 5.65, y - 0.85, 1.7, 1.7), color, 0.85, clip);
+            }
+            let strokes = [
+                Stroke::Line(rows[0].1, rows[0].0, rows[0].2, rows[0].0),
+                Stroke::Line(rows[1].1, rows[1].0, rows[1].2, rows[1].0),
+                Stroke::Line(rows[2].1, rows[2].0, rows[2].2, rows[2].0),
+            ];
+            frame.stroke(&strokes, 1.3, color, clip);
         }
         DocPopoverTab::Backlinks => {
             let strokes = [
-                Stroke::Line(cx + 4.5, cy - 3.5, cx + 4.5, cy + 1.5),
-                Stroke::Line(cx + 4.5, cy + 1.5, cx - 4.5, cy + 1.5),
-                Stroke::Line(cx - 1.5, cy - 1.5, cx - 4.5, cy + 1.5),
-                Stroke::Line(cx - 1.5, cy + 4.5, cx - 4.5, cy + 1.5),
+                Stroke::Line(cx - 0.5, cy + 4.0, cx + 1.8, cy + 4.0),
+                Stroke::Arc(
+                    cx + 1.8,
+                    cy + 1.0,
+                    3.0,
+                    -std::f32::consts::FRAC_PI_2,
+                    std::f32::consts::FRAC_PI_2,
+                ),
+                Stroke::Line(cx + 1.8, cy - 2.0, cx - 4.6, cy - 2.0),
+                Stroke::Line(cx - 2.1, cy - 4.4, cx - 4.6, cy - 2.0),
+                Stroke::Line(cx - 2.1, cy + 0.4, cx - 4.6, cy - 2.0),
             ];
             frame.stroke(&strokes, 1.3, color, clip);
         }
     }
-}
-
-/// 右侧停靠栏切换图标（矩形窗口 + 右侧栏分割线，停靠态填充右侧块）。
-fn draw_inspector_dock_icon(frame: &mut Frame<'_>, rect: Rect, docked: bool, color: Color) {
-    let (cx, cy) = center(rect);
-    let box_rect = Rect::new(cx - 6.0, cy - 5.0, 12.0, 10.0);
-    if docked {
-        let filled = Rect::new(cx + 1.5, cy - 4.5, 4.0, 9.0);
-        frame.rect_clipped(filled, color.alpha(0.35), 1.0, rect);
-    }
-    let strokes = [
-        Stroke::Line(box_rect.x, box_rect.y, box_rect.right(), box_rect.y),
-        Stroke::Line(
-            box_rect.right(),
-            box_rect.y,
-            box_rect.right(),
-            box_rect.bottom(),
-        ),
-        Stroke::Line(
-            box_rect.right(),
-            box_rect.bottom(),
-            box_rect.x,
-            box_rect.bottom(),
-        ),
-        Stroke::Line(box_rect.x, box_rect.bottom(), box_rect.x, box_rect.y),
-        Stroke::Line(cx + 1.5, box_rect.y, cx + 1.5, box_rect.bottom()),
-    ];
-    frame.stroke(&strokes, 1.2, color, rect);
 }
 
 fn draw_stats_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
@@ -539,45 +461,7 @@ fn draw_backlinks_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
     }
 }
 
-/// 绘制底部居中浮动格式工具栏。
-pub(in crate::view) fn draw_format_bar(app: &mut App, frame: &mut Frame<'_>) {
-    if !app.panels.doc_chrome.format_bar_open {
-        return;
-    }
-    let bar = app.doc_format_bar_rect();
-    if bar.w <= 0.0 || bar.h <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    draw_card(frame, p, bar, 10.0, p.popup_bg);
-
-    let pad_x = 6.0;
-    let gap = 2.0;
-    let count = FormatTool::ALL.len() as f32;
-    let step = ((bar.w - pad_x * 2.0 + gap) / count).max(16.0);
-    let btn_w = (step - gap).max(14.0);
-    let btn_h = (bar.h - 8.0).max(18.0);
-    let btn_y = bar.y + (bar.h - btn_h) / 2.0;
-
-    for (idx, &tool) in FormatTool::ALL.iter().enumerate() {
-        let rect = Rect::new(bar.x + pad_x + idx as f32 * step, btn_y, btn_w, btn_h);
-        if rect.right() > bar.right() - pad_x + 1.0 {
-            break;
-        }
-        let hovered = app.pointer.hover == Hover::DocFormatTool(tool);
-        if hovered {
-            frame.rect_clipped(rect, p.hover, 6.0, bar);
-        }
-        let sym = tool.symbol();
-        let sw = frame.measure(FontKind::Ui, app.fonts.ui_small, sym);
-        let sx = rect.x + ((rect.w - sw) / 2.0).max(0.0);
-        let color = if hovered { p.text } else { p.text_muted };
-        ui_text_small(frame, app, sx, rect, sym, color, rect);
-        app.hits.doc_format_tools.push((rect, tool));
-    }
-}
-
-/// 绘制编辑区上方的 Obsidian 风格二级导航条（`←` `→` · 相对路径面包屑 · `BIU · ⓘ · ⋯`）。
+/// 绘制编辑区上方的 Obsidian 风格二级导航条（`←` `→` · 相对路径面包屑 · `ⓘ · ⋯`）。
 pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     let vh = app.layout.view_header;
     if vh.w <= 0.0 || vh.h <= 0.0 {

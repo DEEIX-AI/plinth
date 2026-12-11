@@ -208,7 +208,6 @@ impl App {
         // 全屏查看的图位于编辑区上层，落在其范围内的点击只由查看器处理；侧栏分隔条跨越边界，优先于灯箱。
         let target = self.target_at(x, y);
         if self.panels.doc_chrome.info_open
-            && !self.doc_inspector_is_docked()
             && !self.doc_popover_rect().contains(x, y)
             && !matches!(
                 target,
@@ -297,16 +296,9 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::TerminalButton => self.click_terminal_button(),
-            Target::InspectorButton => self.open_docked_inspector(),
             Target::DocAction(button) => self.click_doc_action(button),
             Target::DocPopoverTab(tab) => self.set_doc_popover_tab(tab),
-            Target::DocPopoverPin => self.toggle_doc_inspector_dock(),
             Target::DocPopoverOutline(target) => self.doc_popover_outline_click(target),
-            Target::DocFormatTool(tool) => self.run_format_tool(tool),
-            Target::StatusPill(crate::app::StatusPillPart::Stats) => self.toggle_doc_info(),
-            Target::StatusPill(crate::app::StatusPillPart::Mode) => {
-                let _ = self.run_action(crate::keymap::Action::MarkdownSourceMode);
-            }
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
                 self.open_markdown_link(link);

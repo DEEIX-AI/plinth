@@ -252,10 +252,6 @@ pub enum Setting {
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
     TabBarMode,
-    /// 是否将右侧文档信息栏固定停靠为独立栏位。
-    InspectorDocked,
-    /// 底部状态信息样式（隐藏 / 右下角胶囊 / 完整状态栏）。
-    StatusBarStyle,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。

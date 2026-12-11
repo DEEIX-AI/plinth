@@ -70,9 +70,7 @@ use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
 };
-use workspace::top_bar::{
-    draw_inspector_button, draw_terminal_button, draw_top_bar, draw_window_controls,
-};
+use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
 
 fn tab_strip_shown(app: &App) -> bool {
     app.tab_strip_shown()
@@ -308,7 +306,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.track_library_motion();
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
-    draw_inspector_button(app, frame);
     draw_terminal_button(app, frame);
     if app.layout.doc_actions.w > 0.0 && app.layout.doc_actions.y < TOP_BAR_END {
         workspace::doc_chrome::draw_doc_actions(app, frame);
@@ -380,8 +377,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.deleted_card = draw_deleted(app, frame);
     if !app.settings.open {
         draw_notices(app, frame);
-        status::draw_status_pill(app, frame);
-        workspace::doc_chrome::draw_format_bar(app, frame);
         workspace::doc_chrome::draw_doc_popover(app, frame);
     }
 

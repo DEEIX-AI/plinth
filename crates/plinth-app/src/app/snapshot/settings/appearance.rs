@@ -319,8 +319,6 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         Setting::ParagraphSpacing,
         Setting::LayoutPreset,
         Setting::TabBarMode,
-        Setting::InspectorDocked,
-        Setting::StatusBarStyle,
         Setting::HideMarkdownExt,
         Setting::TreeMenuStyle,
         Setting::UiZoom,

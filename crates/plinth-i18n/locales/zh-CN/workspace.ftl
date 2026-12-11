@@ -503,8 +503,3 @@ workspace-unused-images-detail = 共计 { $size }：
 
     { $list }
 workspace-unused-images-more = 另有 { $count } 张
-status-pill-words = { $count } 词
-status-pill-live-preview = 实时预览
-status-pill-source = 源码
-doc-inspector-pin = 固定右侧栏
-doc-inspector-unpin = 取消固定（悬浮）

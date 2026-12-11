@@ -3,9 +3,7 @@
 use std::borrow::Cow;
 
 use super::*;
-use crate::layout::{
-    layout_preset_label, status_bar_style_label, tab_bar_mode_label, tree_menu_style_label,
-};
+use crate::layout::{layout_preset_label, tab_bar_mode_label, tree_menu_style_label};
 
 impl App {
     pub(in crate::app) fn set_settings_language(&mut self, choice: plinth_i18n::LocaleChoice) {
@@ -131,7 +129,6 @@ impl App {
             }
             Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
-            Setting::StatusBarStyle => status_bar_style_label(self.effective_status_bar_style()),
             Setting::TreeMenuStyle => tree_menu_style_label(self.effective_tree_menu_style()),
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())
@@ -358,7 +355,6 @@ impl App {
             Setting::FilesVisibility => MenuTarget::FilesVisibility,
             Setting::LayoutPreset => MenuTarget::LayoutPreset,
             Setting::TabBarMode => MenuTarget::TabBarMode,
-            Setting::StatusBarStyle => MenuTarget::StatusBarStyle,
             Setting::TreeMenuStyle => MenuTarget::TreeMenuStyle,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,

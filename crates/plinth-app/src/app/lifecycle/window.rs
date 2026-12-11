@@ -341,45 +341,22 @@ impl App {
             .unwrap_or(plinth_config::TreeMenuStyle::NoteFirst)
     }
 
-    /// 当前生效的状态栏呈现样式。
-    pub(crate) fn effective_status_bar_style(&self) -> plinth_config::StatusBarStyle {
-        use plinth_config::StatusBarStyle;
+    /// 是否显示完整底部状态栏。
+    pub(crate) fn status_bar_shown(&self) -> bool {
         if self.window.standalone_doc {
-            return StatusBarStyle::Hidden;
+            return false;
         }
         #[cfg(test)]
         if self.panels.sidebar.legacy_chrome {
-            return if self.config.status_bar != Some(false) {
-                StatusBarStyle::Full
-            } else {
-                StatusBarStyle::Hidden
-            };
+            return self.config.status_bar != Some(false);
         }
-        if let Some(style) = self.config.ui_status_bar_style {
-            return style;
+        if let Some(on) = self.config.status_bar {
+            return on;
         }
-        if self.config.status_bar == Some(true) {
-            return StatusBarStyle::Full;
-        }
-        match self.effective_layout_preset() {
-            plinth_config::LayoutPreset::Minimal => StatusBarStyle::Hidden,
-            plinth_config::LayoutPreset::Document => StatusBarStyle::Pill,
-            plinth_config::LayoutPreset::Workbench => StatusBarStyle::Full,
-        }
-    }
-
-    /// 是否显示完整底部状态栏。
-    pub(crate) fn status_bar_shown(&self) -> bool {
-        self.effective_status_bar_style() == plinth_config::StatusBarStyle::Full
-    }
-
-    /// 是否在编辑区右下角显示 Obsidian 风格紧凑状态胶囊。
-    pub(crate) fn status_pill_shown(&self) -> bool {
-        self.effective_status_bar_style() == plinth_config::StatusBarStyle::Pill
-            && !self.window.standalone_doc
-            && !self.library_shown()
-            && !self.settings.open
-            && self.editor.active().is_some_and(|d| d.reading.is_none())
+        matches!(
+            self.effective_layout_preset(),
+            plinth_config::LayoutPreset::Workbench
+        )
     }
 
     /// 配置是否允许显示左上角主菜单按钮（`ui.menuButton`，默认显示）。

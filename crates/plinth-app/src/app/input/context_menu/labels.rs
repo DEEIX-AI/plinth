@@ -188,14 +188,6 @@ impl App {
                     tooltip: None,
                 }
             }
-            MenuCommand::ToggleDocInspectorDock => {
-                let title = if self.doc_inspector_docked_pref() {
-                    t!("menu-doc-undock-inspector")
-                } else {
-                    t!("menu-doc-dock-inspector")
-                };
-                MenuLabel::plain(title)
-            }
             MenuCommand::NewTerminalShell(i) => {
                 let shell = self.terminal_shell_list().into_iter().nth(i);
                 MenuLabel {

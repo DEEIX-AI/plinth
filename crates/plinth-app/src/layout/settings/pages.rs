@@ -181,8 +181,6 @@ impl SettingsPage {
                         items: vec![
                             Setting::LayoutPreset,
                             Setting::TabBarMode,
-                            Setting::InspectorDocked,
-                            Setting::StatusBarStyle,
                             Setting::HideMarkdownExt,
                             Setting::TreeMenuStyle,
                         ],

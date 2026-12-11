@@ -59,10 +59,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
-    /// 顶栏右端的浮动文档操作胶囊（`BIU` · `ⓘ` · `⋯`）；在写作双行顶栏中放入 `view_header`。
+    /// 顶栏右端的浮动文档操作胶囊（`ⓘ` · `⋯`）；在写作双行顶栏中放入 `view_header`。
     pub doc_actions: Rect,
-    /// 顶栏右端右侧栏开关（`◨`）；关闭右栏时显示，由 `App::relayout` 放置。
-    pub inspector_button: Rect,
     /// 编辑区上方的二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；仅写作工作区启用。
     pub view_header: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
@@ -79,8 +77,6 @@ pub struct Layout {
     pub split_divider: Rect,
     /// 编辑区，包含行号栏和文本区。
     pub editor: Rect,
-    /// 右侧停靠的文档信息与大纲栏；浮动或关闭时为空矩形。
-    pub inspector: Rect,
     /// 编辑区左侧的行号栏。
     pub gutter: Rect,
     /// 编辑区中行号栏右侧的文本区。
@@ -218,7 +214,6 @@ impl Layout {
             controls: Rect::default(),
             terminal_button: Rect::default(),
             doc_actions: Rect::default(),
-            inspector_button: Rect::default(),
             view_header: Rect::default(),
             tabs,
             preview: Rect::default(),
@@ -226,7 +221,6 @@ impl Layout {
             split: Rect::default(),
             split_divider: Rect::default(),
             editor,
-            inspector: Rect::default(),
             gutter,
             text,
             minimap: Rect::default(),

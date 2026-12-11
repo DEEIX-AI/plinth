@@ -1347,9 +1347,8 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }),
         Hover::DocAction(button) => (app.layout.doc_actions.w > 0.0).then(|| {
             use crate::app::workspace::doc_chrome::DocActionButton;
-            let [(fmt, _), (info, _), (more, _)] = app.doc_action_rects();
+            let [(info, _), (more, _)] = app.doc_action_rects();
             match button {
-                DocActionButton::FormatBar => (fmt, t!("cmd-doc-format-bar").to_owned()),
                 DocActionButton::Info => (
                     info,
                     with_key(t!("cmd-toggle-doc-info"), Some(Action::ToggleDocumentInfo)),
@@ -1357,24 +1356,6 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 DocActionButton::More => (more, t!("cmd-doc-more").to_owned()),
             }
         }),
-        Hover::DocPopoverPin => app.hits.doc_popover_pin.map(|rect| {
-            let label = if app.doc_inspector_is_docked() {
-                t!("doc-inspector-unpin")
-            } else {
-                t!("doc-inspector-pin")
-            };
-            (rect, label.to_owned())
-        }),
-        Hover::DocFormatTool(tool) => {
-            let rect = app
-                .hits
-                .doc_format_tools
-                .iter()
-                .find(|(_, item)| *item == tool)?
-                .0;
-            let action = tool.action();
-            Some((rect, with_key(action.title(), Some(action))))
-        }
         Hover::ViewTab(view) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
             Some((rect, view.label()))

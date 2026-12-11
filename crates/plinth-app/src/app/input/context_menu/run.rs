@@ -47,10 +47,7 @@ impl App {
             },
             MenuTarget::DocumentMore => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
-                MenuCommand::ToggleFormatBar => self.toggle_format_bar(),
                 MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
-                MenuCommand::LayoutColumns(cols) => self.set_column_layout(cols),
-                MenuCommand::ToggleDocInspectorDock => self.toggle_doc_inspector_dock(),
                 MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
                 MenuCommand::ContentWidth(Some(i)) => {
                     if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
@@ -356,17 +353,6 @@ impl App {
                     self.config.ui_tab_bar_mode = Some(choice);
                     self.config.ui_persistent_tabs =
                         Some(choice == plinth_config::TabBarMode::Always);
-                    self.save_config();
-                    self.relayout();
-                    self.request_redraw();
-                }
-            }
-            MenuTarget::StatusBarStyle => {
-                if let MenuCommand::StatusBarStyle(i) = command
-                    && let Some(&choice) = plinth_config::StatusBarStyle::ALL.get(i)
-                {
-                    self.config.ui_status_bar_style = Some(choice);
-                    self.config.status_bar = Some(choice == plinth_config::StatusBarStyle::Full);
                     self.save_config();
                     self.relayout();
                     self.request_redraw();

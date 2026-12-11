@@ -1,7 +1,7 @@
-//! 浮动文档操作胶囊（`BIU` · `ⓘ` · `⋮`）、信息弹出卡、底部格式栏、无抬升悬停与独立文档窗口测试。
+//! 浮动文档操作胶囊（`ⓘ` · `⋮`）、浮动信息弹出卡、无抬升悬停与独立文档窗口测试。
 
 use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-use crate::app::workspace::doc_chrome::{DocPopoverTab, FormatTool};
+use crate::app::workspace::doc_chrome::DocPopoverTab;
 use crate::app::workspace::library::{Grid, LibraryTarget};
 use crate::keymap::Action;
 use crate::plinth::Request;
@@ -65,7 +65,7 @@ fn library_file_card_has_no_hover_lift_and_hides_doc_actions() {
 }
 
 #[test]
-fn doc_actions_popover_tabs_and_bottom_format_bar_work() {
+fn doc_actions_popover_tabs_and_more_menu_work() {
     let dir = sample_folder("doc-chrome-popover");
     let file = dir.join("note.md");
     std::fs::write(
@@ -80,8 +80,7 @@ fn doc_actions_popover_tabs_and_bottom_format_bar_work() {
     paint(&mut app);
 
     assert!(app.layout.doc_actions.w > 0.0);
-    let [fmt_btn, info_btn, more_btn] = app.doc_action_rects().map(|(r, _)| r);
-    assert!(fmt_btn.right() < info_btn.x);
+    let [info_btn, more_btn] = app.doc_action_rects().map(|(r, _)| r);
     assert!(info_btn.right() < more_btn.x);
 
     // 1. 点击 `ⓘ` 展开浮动信息卡，统计卡片字段完整。
@@ -138,32 +137,7 @@ fn doc_actions_popover_tabs_and_bottom_format_bar_work() {
     assert!(!app.panels.doc_chrome.info_open);
     assert!(!app.desktop_menu_state(Action::ToggleDocumentInfo).checked);
 
-    // 4. 点击 `BIU` 展开底部浮动格式栏，点击工具按钮生效。
-    click(&mut app, center(fmt_btn));
-    paint(&mut app);
-    assert!(app.panels.doc_chrome.format_bar_open);
-    assert_eq!(app.hits.doc_format_tools.len(), FormatTool::ALL.len());
-    let bold_btn = app
-        .hits
-        .doc_format_tools
-        .iter()
-        .find(|(_, tool)| *tool == FormatTool::Bold)
-        .unwrap()
-        .0;
-    app.run(plinth_editor::Command::Insert("word".into()));
-    app.run(plinth_editor::Command::SelectAll);
-    click(&mut app, center(bold_btn));
-    let text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
-    assert!(text.contains("**"));
-
-    // 5. 点击 `⋮` 弹出文档更多操作下拉菜单。
+    // 4. 点击 `⋮` 弹出文档更多操作下拉菜单。
     click(&mut app, center(more_btn));
     let menu = app
         .overlays
@@ -236,7 +210,7 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
     assert!(solo.layout.doc_actions.w > 0.0);
 
     // 验证 `DocActionButton::Info` 在独立窗口照常可用。
-    let info_btn = solo.doc_action_rects()[1].0;
+    let info_btn = solo.doc_action_rects()[0].0;
     click(&mut solo, center(info_btn));
     paint(&mut solo);
     assert!(solo.panels.doc_chrome.info_open);
@@ -246,10 +220,9 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
 }
 
 #[test]
-fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_work() {
-    use crate::app::StatusPillPart;
+fn layout_overhaul_adaptive_topbar_popover_and_note_menu_work() {
     use crate::app::input::context_menu::{MenuCommand, MenuEntry};
-    use plinth_config::{LayoutPreset, StatusBarStyle, TabBarMode, TreeMenuStyle};
+    use plinth_config::{LayoutPreset, TabBarMode, TreeMenuStyle};
 
     let dir = plinth_config::files::canonicalize(sample_folder("layout-overhaul-v1")).unwrap();
     let note = dir.join("welcome.md");
@@ -262,15 +235,15 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     app.relayout();
     paint(&mut app);
 
-    // 1. Document preset default: always-connected tabs + Row 2 `.view-header` + `◨` button,
+    // 1. Document preset default: always-connected tabs + Row 2 `.view-header` + `[ⓘ ⋯]`,
     // strips `.md` extension, places view tabs left-aligned in top bar and 5 explorer actions right below,
-    // and shows bottom-right status shelf instead of full bottom bar.
+    // and keeps bottom bar & bottom-right pill hidden.
     assert_eq!(app.effective_layout_preset(), LayoutPreset::Document);
     assert_eq!(app.effective_tab_bar_mode(), TabBarMode::Always);
     assert!(app.tab_strip_shown());
     assert_eq!(app.hits.tabs.len(), 1);
     assert!(app.layout.view_header.h > 0.0);
-    assert!(app.layout.inspector_button.w > 0.0);
+    assert!(app.layout.doc_actions.w > 0.0);
     assert!(app.panels.sidebar.navigation.files_tab.y < crate::theme::TOP_BAR_END);
     assert!(app.panels.sidebar.navigation.search.y < crate::theme::TOP_BAR_END);
     assert!(app.panels.sidebar.navigation.outline.y < crate::theme::TOP_BAR_END);
@@ -285,19 +258,6 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     assert_eq!(app.note_display_name("文档.MARKDOWN"), "文档");
     assert_eq!(app.note_display_name(".md"), ".md");
     assert!(!app.status_bar_shown());
-    assert!(app.status_pill_shown());
-    assert!(
-        app.hits
-            .status_pill
-            .iter()
-            .any(|(_, part)| *part == StatusPillPart::Stats)
-    );
-    assert!(
-        app.hits
-            .status_pill
-            .iter()
-            .any(|(_, part)| *part == StatusPillPart::Mode)
-    );
 
     // Switching to MultiOnly hides tab strip on 1 doc, and clicking `+` opens tab 2 and expands tabs.
     app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
@@ -320,47 +280,30 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     app.relayout();
     paint(&mut app);
 
-    // 2. Clicking status pill Stats toggles inspector; docking pins it as a right column and
-    // persists across editor clicks.
-    let stats_rect = app
-        .hits
-        .status_pill
-        .iter()
-        .find(|(_, part)| *part == StatusPillPart::Stats)
-        .unwrap()
-        .0;
-    click(&mut app, center(stats_rect));
+    // 2. Clicking `ⓘ` opens the Bear-style floating popover; clicking outside closes it.
+    let info_btn = app.doc_action_rects()[0].0;
+    click(&mut app, center(info_btn));
     paint(&mut app);
     assert!(app.panels.doc_chrome.info_open);
-    assert!(!app.doc_inspector_is_docked());
+    let pop = app.doc_popover_rect();
+    assert!(pop.w > 0.0);
 
-    let pin_rect = app.hits.doc_popover_pin.expect("pin button rect");
-    click(&mut app, center(pin_rect));
+    let editor_outside = (app.layout.editor.x + 24.0, app.layout.editor.y + 40.0);
+    click(&mut app, editor_outside);
     paint(&mut app);
-    assert!(app.doc_inspector_is_docked());
-    assert!(app.layout.inspector.w > 0.0);
-    assert_eq!(app.layout.inspector.y, 0.0);
+    assert!(!app.panels.doc_chrome.info_open);
 
-    // Outside click in the editor keeps a docked inspector open.
-    let editor_center = center(app.layout.editor);
-    click(&mut app, editor_center);
-    paint(&mut app);
-    assert!(app.panels.doc_chrome.info_open);
-    assert!(app.doc_inspector_is_docked());
-
-    // 3. Layout presets switch cleanly across Minimal, Workbench, and back to Document.
+    // 3. Layout presets switch cleanly across Workbench, Minimal, and back to Document.
     app.apply_layout_preset(LayoutPreset::Workbench);
     paint(&mut app);
     assert!(app.tab_strip_shown());
     assert!(app.status_bar_shown());
-    assert!(!app.status_pill_shown());
-    assert!(app.doc_inspector_is_docked());
+    assert!(app.sidebar_open());
+    assert!(!app.panels.doc_chrome.info_open);
 
     app.apply_layout_preset(LayoutPreset::Minimal);
     paint(&mut app);
-    assert_eq!(app.effective_status_bar_style(), StatusBarStyle::Hidden);
     assert!(!app.status_bar_shown());
-    assert!(!app.status_pill_shown());
     assert!(!app.sidebar_open());
     assert!(!app.panels.doc_chrome.info_open);
 

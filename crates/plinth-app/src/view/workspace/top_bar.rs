@@ -497,23 +497,6 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.tabs = hits;
 }
 
-/// 绘制顶栏右端的右侧栏开关按钮（`Layout::inspector_button`，`◨`）。
-pub(in crate::view) fn draw_inspector_button(app: &App, frame: &mut Frame<'_>) {
-    let button = app.layout.inspector_button;
-    if button.w <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
-    let hovered = app.pointer.hover == Hover::InspectorButton;
-    frame.with_opacity(dim, |frame| {
-        draw_button(frame, p, button, app.layout.window, hovered, false);
-        let color = if hovered { p.text } else { p.text_muted };
-        let clip = button.intersect(app.layout.window);
-        icons::sidebar_right(frame, center(button), false, color, clip);
-    });
-}
-
 /// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
 /// 开关模块时随按钮宽度淡入淡出；面板收着且后台有命令结束时右上角显示圆点。
 pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {

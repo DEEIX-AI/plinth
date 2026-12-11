@@ -388,15 +388,6 @@ impl Focus {
     }
 }
 
-/// 右下角紧凑状态胶囊中的可点击片段。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusPillPart {
-    /// 字数与阅读时间段，点击打开/关闭文档信息卡。
-    Stats,
-    /// Markdown 预览 / 源码切换段。
-    Mode,
-}
-
 /// 鼠标悬停的目标，用于绘制悬停效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hover {
@@ -428,20 +419,12 @@ pub enum Hover {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端右侧栏开关按钮（`◨`）。
-    InspectorButton,
-    /// 浮动/编辑区导航栏中的文档操作胶囊按钮（`BIU` · `ⓘ` · `⋯`）。
+    /// 浮动/编辑区导航栏中的文档操作胶囊按钮（`ⓘ` · `⋯`）。
     DocAction(workspace::doc_chrome::DocActionButton),
     /// 浮动文档信息卡顶部的标签切换。
     DocPopoverTab(workspace::doc_chrome::DocPopoverTab),
-    /// 浮动/停靠文档信息卡顶部的固定切换按钮。
-    DocPopoverPin,
     /// 浮动文档信息卡「大纲」中的一行。
     DocPopoverOutline(OutlineTarget),
-    /// 底部浮动格式栏中的一个工具按钮。
-    DocFormatTool(workspace::doc_chrome::FormatTool),
-    /// 右下角紧凑状态胶囊中的可点击片段。
-    StatusPill(StatusPillPart),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -546,9 +529,6 @@ impl Hover {
                 | Hover::Browser
                 | Hover::TerminalButton
                 | Hover::DocAction(_)
-                | Hover::DocPopoverPin
-                | Hover::DocFormatTool(_)
-                | Hover::StatusPill(_)
                 | Hover::ViewTab(_)
                 | Hover::NotebookNav(
                     workspace::notebook::SidebarTarget::FilesTab

@@ -19,8 +19,8 @@ pub use attribution::AttributionDocument;
 pub use config::{
     AutoSave, Backup, Config, DefaultEol, DropFileAction, FileTreeVisibility, FolderDrop,
     FrontMatterExport, LayoutPreset, OptionAsMeta, PdfPageSize, RenderWhitespace, Saved,
-    StartupBehavior, StatusBarStyle, SyncConflictPolicy, TabBarMode, TextWidth, ThemeChoice,
-    TreeMenuStyle, config_path,
+    StartupBehavior, SyncConflictPolicy, TabBarMode, TextWidth, ThemeChoice, TreeMenuStyle,
+    config_path,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};

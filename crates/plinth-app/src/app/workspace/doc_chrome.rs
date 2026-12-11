@@ -1,4 +1,4 @@
-//! 文档右上角浮动操作胶囊（`BIU` · `ⓘ` · `⋮`）、浮动信息弹出卡与底部格式工具栏状态。
+//! 文档右上角浮动操作胶囊（`ⓘ` · `⋮`）与浮动信息弹出卡状态。
 
 use std::path::Path;
 
@@ -10,15 +10,14 @@ use crate::app::workspace::outline::OutlineTarget;
 use crate::keymap::Action;
 
 /// 右上角浮动操作胶囊的总宽度（逻辑像素）。
-pub(crate) const DOC_ACTIONS_W: f32 = 100.0;
+pub(crate) const DOC_ACTIONS_W: f32 = 62.0;
 /// 右上角浮动操作胶囊的高度（逻辑像素）。
 pub(crate) const DOC_ACTIONS_H: f32 = 28.0;
 /// 写作工作区编辑区上方二级导航条高度（逻辑像素，`.view-header`）。
 pub(crate) const VIEW_HEADER_H: f32 = 36.0;
 
-const DOC_ACTIONS_PAD_X: f32 = 5.0;
+const DOC_ACTIONS_PAD_X: f32 = 4.0;
 const DOC_ACTIONS_GAP: f32 = 2.0;
-const DOC_BIU_W: f32 = 34.0;
 const DOC_ICON_W: f32 = 26.0;
 
 /// 浮动信息卡尺寸常量（逻辑像素）。
@@ -29,17 +28,9 @@ const POPOVER_STATS_H: f32 = 304.0;
 const POPOVER_OUTLINE_H: f32 = 320.0;
 const POPOVER_BACKLINKS_H: f32 = 196.0;
 
-/// 底部浮动格式栏尺寸常量（逻辑像素）。
-pub(crate) const FORMAT_BAR_H: f32 = 36.0;
-const FORMAT_BAR_PAD_X: f32 = 6.0;
-const FORMAT_TOOL_W: f32 = 26.0;
-const FORMAT_TOOL_GAP: f32 = 2.0;
-
-/// 右上角浮动操作胶囊中的三个按钮。
+/// 右上角浮动操作胶囊中的两个按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocActionButton {
-    /// 切换底部格式工具栏（`BIU`）。
-    FormatBar,
     /// 打开或关闭浮动信息弹出卡（`ⓘ`）。
     Info,
     /// 打开更多操作菜单（`⋮`）。
@@ -72,86 +63,13 @@ impl DocPopoverTab {
     }
 }
 
-/// 底部浮动格式栏中的工具按钮。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FormatTool {
-    Heading,
-    Task,
-    BulletList,
-    Bold,
-    Italic,
-    Highlight,
-    Code,
-    Quote,
-    Link,
-    Table,
-    Image,
-    CodeBlock,
-}
-
-impl FormatTool {
-    /// 从左到右展示的全部工具项。
-    pub const ALL: [Self; 12] = [
-        Self::Heading,
-        Self::Task,
-        Self::BulletList,
-        Self::Bold,
-        Self::Italic,
-        Self::Highlight,
-        Self::Code,
-        Self::Quote,
-        Self::Link,
-        Self::Table,
-        Self::Image,
-        Self::CodeBlock,
-    ];
-
-    /// 对应的快捷键命令。
-    pub fn action(self) -> Action {
-        match self {
-            Self::Heading => Action::MarkdownHeading2,
-            Self::Task => Action::MarkdownToggleTask,
-            Self::BulletList => Action::MarkdownBulletList,
-            Self::Bold => Action::MarkdownBold,
-            Self::Italic => Action::MarkdownItalic,
-            Self::Highlight => Action::MarkdownHighlight,
-            Self::Code => Action::MarkdownCode,
-            Self::Quote => Action::MarkdownQuote,
-            Self::Link => Action::MarkdownLink,
-            Self::Table => Action::MarkdownTable,
-            Self::Image => Action::MarkdownImage,
-            Self::CodeBlock => Action::MarkdownCodeBlock,
-        }
-    }
-
-    /// 按钮上绘制的简短文本标识。
-    pub fn symbol(self) -> &'static str {
-        match self {
-            Self::Heading => "H",
-            Self::Task => "☑",
-            Self::BulletList => "•",
-            Self::Bold => "B",
-            Self::Italic => "I",
-            Self::Highlight => "==",
-            Self::Code => "`",
-            Self::Quote => "❝",
-            Self::Link => "↗",
-            Self::Table => "⊞",
-            Self::Image => "▣",
-            Self::CodeBlock => "</>",
-        }
-    }
-}
-
-/// 文档右上角胶囊、浮动信息弹出卡及底部格式栏的状态。
+/// 文档右上角胶囊与浮动信息弹出卡的状态。
 #[derive(Default)]
 pub struct DocChromeState {
     /// 浮动信息弹出卡是否展开。
     pub(crate) info_open: bool,
     /// 当前激活的弹出卡标签页。
     pub(crate) info_tab: DocPopoverTab,
-    /// 底部格式工具栏是否展开。
-    pub(crate) format_bar_open: bool,
     /// 弹出卡「大纲」标签页的竖直滚动位置（逻辑像素）。
     pub(crate) outline_scroll: f32,
     /// 绘制期间记录的大纲内容高度（逻辑像素）。
@@ -236,9 +154,6 @@ impl App {
                 self.sync_outline(Instant::now());
             }
         }
-        if self.doc_inspector_docked_pref() || self.doc_inspector_is_docked() {
-            self.relayout();
-        }
         self.request_redraw();
     }
 
@@ -246,56 +161,8 @@ impl App {
     pub(crate) fn close_doc_info(&mut self) {
         if self.panels.doc_chrome.info_open {
             self.panels.doc_chrome.info_open = false;
-            if self.doc_inspector_is_docked() {
-                self.relayout();
-            }
             self.request_redraw();
         }
-    }
-
-    /// 是否偏好将右侧文档信息栏固定停靠为独立栏。
-    pub(crate) fn doc_inspector_docked_pref(&self) -> bool {
-        self.config.ui_inspector_docked.unwrap_or_else(|| {
-            self.effective_layout_preset() == plinth_config::LayoutPreset::Workbench
-        })
-    }
-
-    /// 当前帧右侧文档信息栏是否实际以停靠模式显示。
-    pub(crate) fn doc_inspector_is_docked(&self) -> bool {
-        self.panels.doc_chrome.info_open && self.layout.inspector.w > 0.0
-    }
-
-    /// 点击顶栏右端 `◨` 开关，打开并右侧固定停靠文档信息栏。
-    pub(crate) fn open_docked_inspector(&mut self) {
-        self.config.ui_inspector_docked = Some(true);
-        self.panels.doc_chrome.info_open = true;
-        if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
-            self.sync_outline(Instant::now());
-        }
-        self.save_config();
-        self.relayout();
-        self.request_redraw();
-    }
-
-    /// 在悬浮弹出卡与右侧固定栏之间切换文档信息栏（已停靠时点击顶部 `◨` 则收起右栏）。
-    pub(crate) fn toggle_doc_inspector_dock(&mut self) {
-        if self.doc_inspector_is_docked() {
-            self.panels.doc_chrome.info_open = false;
-            self.relayout();
-            self.request_redraw();
-            return;
-        }
-        let docked = !self.doc_inspector_docked_pref();
-        self.config.ui_inspector_docked = Some(docked);
-        if docked {
-            self.panels.doc_chrome.info_open = true;
-            if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
-                self.sync_outline(Instant::now());
-            }
-        }
-        self.save_config();
-        self.relayout();
-        self.request_redraw();
     }
 
     /// 一键应用界面布局预设，重置单项覆盖并立即重新排布界面。
@@ -303,52 +170,13 @@ impl App {
         use plinth_config::LayoutPreset;
         self.config.ui_layout_preset = Some(preset);
         self.config.ui_tab_bar_mode = None;
-        self.config.ui_inspector_docked = None;
-        self.config.ui_status_bar_style = None;
         self.config.status_bar = None;
+        self.panels.doc_chrome.info_open = false;
         match preset {
-            LayoutPreset::Minimal => {
-                self.set_sidebar(false);
-                self.panels.doc_chrome.info_open = false;
-            }
-            LayoutPreset::Document => {
-                self.set_sidebar(true);
-                self.panels.doc_chrome.info_open = false;
-            }
-            LayoutPreset::Workbench => {
-                self.set_sidebar(true);
-                self.panels.doc_chrome.info_open = true;
-                if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
-                    self.sync_outline(Instant::now());
-                }
-            }
+            LayoutPreset::Minimal => self.set_sidebar(false),
+            LayoutPreset::Document | LayoutPreset::Workbench => self.set_sidebar(true),
         }
         self.save_config();
-        self.relayout();
-        self.request_redraw();
-    }
-
-    /// 按 Bear 风格 1 / 2 / 3 栏快速切换可见工作栏组合。
-    pub(crate) fn set_column_layout(&mut self, columns: u8) {
-        match columns {
-            1 => {
-                self.set_sidebar(false);
-                self.panels.doc_chrome.info_open = false;
-            }
-            2 => {
-                self.set_sidebar(true);
-                self.panels.doc_chrome.info_open = false;
-            }
-            _ => {
-                self.set_sidebar(true);
-                self.config.ui_inspector_docked = Some(true);
-                self.panels.doc_chrome.info_open = true;
-                if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
-                    self.sync_outline(Instant::now());
-                }
-                self.save_config();
-            }
-        }
         self.relayout();
         self.request_redraw();
     }
@@ -366,34 +194,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 切换底部浮动格式栏。
-    pub(crate) fn toggle_format_bar(&mut self) {
-        if self.layout.doc_actions.w <= 0.0 && !self.panels.doc_chrome.format_bar_open {
-            return;
-        }
-        self.panels.doc_chrome.format_bar_open = !self.panels.doc_chrome.format_bar_open;
-        self.request_redraw();
-    }
-
-    /// 关闭底部浮动格式栏。
-    pub(crate) fn close_format_bar(&mut self) {
-        if self.panels.doc_chrome.format_bar_open {
-            self.panels.doc_chrome.format_bar_open = false;
-            self.request_redraw();
-        }
-    }
-
     /// 点击弹出卡内的大纲行跳转到对应位置。
     pub(in crate::app) fn doc_popover_outline_click(&mut self, target: OutlineTarget) {
         if let OutlineTarget::Row(i) = target {
             self.jump_to_outline(i);
         }
-    }
-
-    /// 执行底部格式栏中的一个格式按钮。
-    pub(in crate::app) fn run_format_tool(&mut self, tool: FormatTool) {
-        let _ = self.run_action(tool.action());
-        self.request_redraw();
     }
 
     /// 弹出卡「大纲」标签页的最大滚动量（逻辑像素）。
@@ -407,12 +212,11 @@ impl App {
         (self.panels.doc_chrome.outline_content_h - body.h).max(0.0)
     }
 
-    /// 右上角胶囊内 3 个按钮（`BIU`、`ⓘ`、`⋮`）各自的命中矩形。
-    pub(crate) fn doc_action_rects(&self) -> [(Rect, DocActionButton); 3] {
+    /// 右上角胶囊内 2 个按钮（`ⓘ`、`⋮`）各自的命中矩形。
+    pub(crate) fn doc_action_rects(&self) -> [(Rect, DocActionButton); 2] {
         let capsule = self.layout.doc_actions;
         if capsule.w <= 0.0 || capsule.h <= 0.0 {
             return [
-                (Rect::default(), DocActionButton::FormatBar),
                 (Rect::default(), DocActionButton::Info),
                 (Rect::default(), DocActionButton::More),
             ];
@@ -420,24 +224,16 @@ impl App {
         let h = (capsule.h - 4.0).max(16.0);
         let y = capsule.y + (capsule.h - h) / 2.0;
         let x0 = capsule.x + DOC_ACTIONS_PAD_X;
-        let x1 = x0 + DOC_BIU_W + DOC_ACTIONS_GAP;
-        let x2 = x1 + DOC_ICON_W + DOC_ACTIONS_GAP;
+        let x1 = x0 + DOC_ICON_W + DOC_ACTIONS_GAP;
         [
-            (Rect::new(x0, y, DOC_BIU_W, h), DocActionButton::FormatBar),
-            (Rect::new(x1, y, DOC_ICON_W, h), DocActionButton::Info),
-            (Rect::new(x2, y, DOC_ICON_W, h), DocActionButton::More),
+            (Rect::new(x0, y, DOC_ICON_W, h), DocActionButton::Info),
+            (Rect::new(x1, y, DOC_ICON_W, h), DocActionButton::More),
         ]
     }
 
-    /// 右上角「ⓘ」点击后展开的信息卡矩形（停靠时占右侧固定栏，否则悬浮在右上角）。
+    /// 右上角「ⓘ」点击后展开的浮动信息卡矩形。
     pub(crate) fn doc_popover_rect(&self) -> Rect {
-        if !self.panels.doc_chrome.info_open {
-            return Rect::default();
-        }
-        if self.layout.inspector.w > 0.0 && self.layout.inspector.h > 0.0 {
-            return self.layout.inspector;
-        }
-        if self.layout.doc_actions.w <= 0.0 {
+        if !self.panels.doc_chrome.info_open || self.layout.doc_actions.w <= 0.0 {
             return Rect::default();
         }
         let win = self.layout.window;
@@ -457,45 +253,19 @@ impl App {
         Rect::new(x, top, w, h)
     }
 
-    /// 浮动/停靠信息卡内容区（停靠态从 38 px 顶栏以下开始，悬浮卡从标题与 3 段切换条以下开始）。
+    /// 浮动信息卡内容区（从标题与 3 段切换条以下开始）。
     pub(crate) fn doc_popover_body_rect(&self) -> Rect {
         let card = self.doc_popover_rect();
         if card.w <= 0.0 || card.h <= 0.0 {
             return Rect::default();
         }
-        let top = if self.doc_inspector_is_docked() {
-            crate::theme::TOP_BAR_END
-        } else {
-            card.y + POPOVER_HEADER_H + POPOVER_TAB_H
-        };
+        let top = card.y + POPOVER_HEADER_H + POPOVER_TAB_H;
         Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0))
     }
 
-    /// 底部居中浮动格式工具栏的矩形。
-    pub(crate) fn doc_format_bar_rect(&self) -> Rect {
-        if !self.panels.doc_chrome.format_bar_open
-            || self.layout.doc_actions.w <= 0.0
-            || self.layout.editor.w <= 0.0
-            || self.layout.editor.h < FORMAT_BAR_H + 24.0
-        {
-            return Rect::default();
-        }
-        let tools = FormatTool::ALL.len() as f32;
-        let full_w =
-            FORMAT_BAR_PAD_X * 2.0 + tools * FORMAT_TOOL_W + (tools - 1.0) * FORMAT_TOOL_GAP;
-        let w = full_w.min((self.layout.editor.w - 24.0).max(0.0));
-        if w <= 48.0 {
-            return Rect::default();
-        }
-        let x = (self.layout.editor.x + (self.layout.editor.w - w) / 2.0).round();
-        let y = (self.layout.editor.bottom() - FORMAT_BAR_H - 16.0).round();
-        Rect::new(x, y, w, FORMAT_BAR_H)
-    }
-
-    /// 处理点击右上角胶囊 3 个按钮之一的动作。
+    /// 处理点击右上角胶囊按钮之一的动作。
     pub(in crate::app) fn click_doc_action(&mut self, button: DocActionButton) {
         match button {
-            DocActionButton::FormatBar => self.toggle_format_bar(),
             DocActionButton::Info => self.toggle_doc_info(),
             DocActionButton::More => self.open_doc_more_menu(),
         }
@@ -504,10 +274,8 @@ impl App {
     /// 打开右上角「⋮」更多操作下拉菜单。
     pub(in crate::app) fn open_doc_more_menu(&mut self) {
         use crate::app::input::context_menu::{MenuButton, MenuTarget};
-        if !self.doc_inspector_is_docked() {
-            self.close_doc_info();
-        }
-        let more_rect = self.doc_action_rects()[2].0;
+        self.close_doc_info();
+        let more_rect = self.doc_action_rects()[1].0;
         if more_rect.w <= 0.0 {
             return;
         }
@@ -534,11 +302,6 @@ impl App {
             MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Document), true),
             MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Workbench), true),
         ];
-        let columns = vec![
-            MenuEntry::Item(MenuCommand::LayoutColumns(1), true),
-            MenuEntry::Item(MenuCommand::LayoutColumns(2), true),
-            MenuEntry::Item(MenuCommand::LayoutColumns(3), true),
-        ];
         let export = vec![
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::ExportMarkdown),
@@ -549,11 +312,6 @@ impl App {
         ];
         let mut items = vec![
             MenuEntry::Submenu(t!("menu-layout-preset-group").to_owned(), presets),
-            MenuEntry::Submenu(t!("menu-layout-columns-group").to_owned(), columns),
-            MenuEntry::Item(
-                MenuCommand::ToggleDocInspectorDock,
-                has_doc && !self.window.standalone_doc,
-            ),
             MenuEntry::Separator,
             MenuEntry::Submenu(
                 t!("menu-text-width").to_owned(),
@@ -568,7 +326,6 @@ impl App {
                 self.desktop_menu_state(Action::MarkdownTypewriterMode)
                     .enabled,
             ),
-            MenuEntry::Item(MenuCommand::ToggleFormatBar, has_doc),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::AlwaysOnTop),
                 self.desktop_menu_state(Action::AlwaysOnTop).enabled,

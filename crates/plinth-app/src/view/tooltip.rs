@@ -60,13 +60,6 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 app.layout.sidebar_button,
                 crate::layout::with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar)),
             ),
-            Hover::InspectorButton => (
-                app.layout.inspector_button,
-                crate::layout::with_key(
-                    t!("cmd-toggle-doc-info"),
-                    Some(Action::ToggleDocumentInfo),
-                ),
-            ),
             Hover::WorkspaceHistory(forward) => (
                 app.hits.workspace_history[usize::from(forward)],
                 if forward {

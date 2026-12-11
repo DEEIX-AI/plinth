@@ -314,7 +314,7 @@ pub enum LayoutPreset {
     /// 清透文档（QuietMD 风格，默认）：单文件面包屑，多文件自动切换标签栏，隐藏 `.md` 扩展名。
     #[default]
     Document,
-    /// 全面工作台（Obsidian / IDE 风格）：常驻多标签、固定右侧信息栏与完整状态栏。
+    /// 全面工作台（Obsidian / IDE 风格）：常驻多标签与完整底部状态栏。
     Workbench,
 }
 
@@ -351,32 +351,6 @@ impl TabBarMode {
         match self {
             Self::MultiOnly => "multi-only",
             Self::Always => "always",
-        }
-    }
-}
-
-/// 底部状态信息样式。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum StatusBarStyle {
-    /// 隐藏底部状态栏与右下角胶囊。
-    Hidden,
-    /// 仅在编辑器右下角显示紧凑胶囊（字数、阅读时间与模式切换）。
-    #[default]
-    Pill,
-    /// 显示完整底部状态栏。
-    Full,
-}
-
-impl StatusBarStyle {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [Self; 3] = [Self::Hidden, Self::Pill, Self::Full];
-
-    /// 返回该变体在配置文件里的写法。
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Hidden => "hidden",
-            Self::Pill => "pill",
-            Self::Full => "full",
         }
     }
 }

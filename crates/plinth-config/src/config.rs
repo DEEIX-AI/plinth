@@ -58,10 +58,6 @@ pub struct Config {
     pub ui_layout_preset: Option<LayoutPreset>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
-    /// 是否将文档信息与大纲面板固定停靠为右侧边栏。
-    pub ui_inspector_docked: Option<bool>,
-    /// 状态信息呈现方式：隐藏、右下角紧凑胶囊或完整底部状态栏。
-    pub ui_status_bar_style: Option<StatusBarStyle>,
     /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
     pub ui_hide_markdown_extension: Option<bool>,
     /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。
@@ -882,26 +878,6 @@ impl Config {
             write: |config| {
                 config
                     .ui_tab_bar_mode
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
-        bool_field!("inspectorDocked", ui_inspector_docked),
-        Field {
-            key: "statusBarStyle",
-            read: |config, value, name, problems| {
-                config.ui_status_bar_style = match value.as_str() {
-                    Some("hidden") => Some(StatusBarStyle::Hidden),
-                    Some("pill") => Some(StatusBarStyle::Pill),
-                    Some("full") => Some(StatusBarStyle::Full),
-                    _ => {
-                        problems.push(t!("config-status-bar-style-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .ui_status_bar_style
                     .map(|choice| Json::String(choice.name().into()))
             },
         },

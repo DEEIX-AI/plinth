@@ -399,9 +399,6 @@ impl App {
             MenuTarget::TabBarMode => (0..plinth_config::TabBarMode::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::TabBarMode(i), true))
                 .collect(),
-            MenuTarget::StatusBarStyle => (0..plinth_config::StatusBarStyle::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::StatusBarStyle(i), true))
-                .collect(),
             MenuTarget::TreeMenuStyle => (0..plinth_config::TreeMenuStyle::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::TreeMenuStyle(i), true))
                 .collect(),
@@ -869,7 +866,6 @@ impl App {
                 | MenuTarget::FilesVisibility
                 | MenuTarget::LayoutPreset
                 | MenuTarget::TabBarMode
-                | MenuTarget::StatusBarStyle
                 | MenuTarget::TreeMenuStyle
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
@@ -899,7 +895,6 @@ impl App {
             MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
             MenuTarget::LayoutPreset => Some(Setting::LayoutPreset),
             MenuTarget::TabBarMode => Some(Setting::TabBarMode),
-            MenuTarget::StatusBarStyle => Some(Setting::StatusBarStyle),
             MenuTarget::TreeMenuStyle => Some(Setting::TreeMenuStyle),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
