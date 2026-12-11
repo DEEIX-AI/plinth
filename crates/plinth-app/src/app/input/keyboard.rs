@@ -157,6 +157,9 @@ impl App {
             if self.focus != Focus::TerminalRename {
                 self.finish_terminal_rename(true);
             }
+            if self.focus != Focus::BaseCell && self.preview.base.cell_edit.is_some() {
+                let _ = self.commit_base_cell();
+            }
             return;
         }
 
@@ -187,6 +190,9 @@ impl App {
             Focus::TerminalFind | Focus::TerminalRename if cmd && base == "v" => self.paste(),
             Focus::TerminalFind => self.on_key_terminal_find(event, base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, base, cmd),
+            Focus::BaseSearch | Focus::BaseCell => {
+                self.base_key(event, base, cmd);
+            }
         }
     }
 

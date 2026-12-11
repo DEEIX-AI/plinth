@@ -145,7 +145,12 @@ pub fn tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry> {
     } else if kind == Some(EntryKind::Dir) {
         menu.extend([Item(OpenInNewWindow, true), Separator]);
     }
-    menu.extend([Item(NewFile, true), Item(NewFolder, true), Separator]);
+    menu.extend([
+        Item(NewFile, true),
+        Item(NewBase, true),
+        Item(NewFolder, true),
+        Separator,
+    ]);
     menu.push(Item(Reveal, true));
     menu.push(Item(OpenInTerminal, true));
     if kind != Some(EntryKind::File) {

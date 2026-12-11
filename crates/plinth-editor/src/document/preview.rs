@@ -27,6 +27,8 @@ pub enum TabSurface<'a> {
     JsonPreview,
     /// Standalone Mermaid diagram preview.
     MermaidPreview,
+    /// Interactive Obsidian Bases database view (`.base`).
+    BasePreview,
     /// 并排或单栏差异视图。
     Diff,
     /// 正在后台读取中的占位标签。
@@ -71,6 +73,7 @@ impl Document {
             match self.preview_kind() {
                 Some(PreviewKind::Json) => return TabSurface::JsonPreview,
                 Some(PreviewKind::Mermaid) => return TabSurface::MermaidPreview,
+                Some(PreviewKind::Base) => return TabSurface::BasePreview,
                 _ => {}
             }
         }
@@ -195,7 +198,9 @@ impl Document {
                 PreviewKind::Svg => self.picture = Some(PictureState::Loading),
                 PreviewKind::Markdown => self.rendered = true,
                 PreviewKind::Table => self.table = Some(TableView::loading(self.revision)),
-                PreviewKind::Json | PreviewKind::Mermaid => self.diagram_preview = true,
+                PreviewKind::Json | PreviewKind::Mermaid | PreviewKind::Base => {
+                    self.diagram_preview = true
+                }
             }
         }
         true

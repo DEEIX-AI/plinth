@@ -570,15 +570,30 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let opacity = app.motion.module_fx.preview.opacity(present);
     let segments = crate::layout::preview_segments(group);
     let hover = app.pointer.hover;
-    // 按下底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
+    let under =
+        if !app.window.standalone_doc && app.tab_strip_shown() && !app.editor.tabs().is_empty() {
+            p.tab_strip_bg()
+        } else {
+            p.editor_bg
+        };
+    let modes = [Source, Split, Preview];
+    let active_slot = modes
+        .into_iter()
+        .zip(segments)
+        .find_map(|(m, rect)| (m == current).then_some(rect));
+    // 分段底槽、选中凸起段与图标一同淡入淡出，风格与侧栏视图切换控件一致。
     frame.with_opacity(opacity, |frame| {
-        for (mode, button) in [Source, Split, Preview].into_iter().zip(segments) {
+        let bar_clip = app.layout.top_bar;
+        crate::view::controls::segment_track(frame, p, group, under, active_slot, bar_clip);
+        for (mode, button) in modes.into_iter().zip(segments) {
             let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;
-            draw_button(frame, p, button, app.layout.top_bar, hovered, on);
-            let color = if on || hovered { p.text } else { p.text_muted };
-            let k = 0.6 + 0.4 * share;
-            let clip = button.intersect(app.layout.top_bar);
+            if !on && hovered {
+                frame.rect_clipped(button, p.hover, RADIUS_ROW, bar_clip);
+            }
+            let color = if hovered { p.text } else { p.text_muted };
+            let k = 0.93 * (0.6 + 0.4 * share);
+            let clip = button.intersect(bar_clip);
             match mode {
                 Source => icons::code_scaled(frame, center(button), k, color, clip),
                 Split => icons::split_scaled(frame, center(button), k, color, clip),

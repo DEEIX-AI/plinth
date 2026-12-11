@@ -169,3 +169,33 @@ preview-tool-highlight = Highlight
 preview-tool-link = Link
 
 preview-mermaid-unsupported = This Mermaid diagram could not be rendered
+
+
+## Obsidian Bases (.base)
+
+base-new-note = + New
+base-filter-placeholder = Filter rows…
+base-group-by = Group
+base-group-none = No grouping
+base-group-empty = (Empty)
+base-sort-asc = Sort ascending
+base-sort-desc = Sort descending
+base-sort-clear = Reset sort
+base-summary = Summary
+base-summary-none = None
+base-summary-count = Count
+base-summary-empty = Empty
+base-summary-filled = Filled
+base-summary-unique = Unique
+base-summary-sum = Sum
+base-summary-average = Average
+base-summary-min = Min
+base-summary-max = Max
+base-summary-median = Median
+base-summary-range = Range
+base-summary-checked = Checked
+base-summary-unchecked = Unchecked
+base-item-count = { $count } items
+base-empty = No matching notes
+base-parse-error = Cannot parse Base file
+base-untitled = Untitled

@@ -270,6 +270,7 @@ fn by_extension(ext: &str) -> Option<(FileGlyph, [u32; 2])> {
         "keep" => (Data, DIM),
         _ if ext.ends_with("ignore") => (Data, DIM),
         "csv" | "tsv" | "psv" => (Table, GREEN),
+        "base" => (Table, TEAL),
         "xls" | "xlsx" | "numbers" | "ods" => (Table, GREEN),
         "sqlite" | "sqlite3" | "db" | "mdb" | "duckdb" => (Database, YELLOW),
         "parquet" | "arrow" | "feather" | "avro" | "orc" | "h5" | "hdf5" | "npy" | "npz"

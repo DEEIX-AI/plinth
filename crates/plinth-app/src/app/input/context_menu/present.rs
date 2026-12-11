@@ -206,6 +206,8 @@ impl App {
             && let Some(path) = self.editor.active().and_then(|doc| doc.path.clone())
         {
             MenuTarget::Picture(path)
+        } else if let Some(menu) = self.base_context_menu(x, y) {
+            MenuTarget::Base(menu)
         } else if let Some(id) = self.editor_context_target(x, y) {
             MenuTarget::Editor(id)
         } else {
@@ -501,6 +503,7 @@ impl App {
                     MenuEntry::Item(MenuCommand::NotebookSearch, true),
                     MenuEntry::Item(MenuCommand::NewFolder, true),
                     MenuEntry::Item(MenuCommand::NewFile, true),
+                    MenuEntry::Item(MenuCommand::NewBase, true),
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::NotebookSettings, true),
                     MenuEntry::Item(MenuCommand::NotebookCloseWindow, true),
@@ -827,6 +830,7 @@ impl App {
             // 目录菜单不经过这里（`App::open_crumb_menu`）。
             MenuTarget::Folder => return,
             MenuTarget::DocumentMore => self.doc_more_menu_entries(),
+            MenuTarget::Base(menu) => self.base_menu_entries(menu),
         };
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。

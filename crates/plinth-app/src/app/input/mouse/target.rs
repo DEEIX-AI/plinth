@@ -271,6 +271,9 @@ impl App {
         if let Some(target) = self.json_at(x, y) {
             return Target::Json(target);
         }
+        if let Some(target) = self.base_at(x, y) {
+            return Target::Base(target);
+        }
         if let Some(action) = hit(&self.hits.placeholder, x, y) {
             return Target::Placeholder(action);
         }
@@ -469,11 +472,25 @@ impl App {
             (Focus::GlobalExclude, shown && g.details_open, &g.exclude),
         ];
 
+        let base_cell = self
+            .preview
+            .base
+            .cell_edit
+            .as_ref()
+            .map(|e| (Focus::BaseCell, true, &e.field));
+        let base_search = self
+            .preview
+            .base
+            .active_search_field_ref()
+            .map(|f| (Focus::BaseSearch, self.base_visible(), f));
+
         visible
             .into_iter()
             .chain(prompt)
             .chain(rename)
             .chain(terminal_find)
+            .chain(base_cell)
+            .chain(base_search)
             .chain(panel)
             .find(|(_, shown, f)| *shown && f.view.area.contains(x, y))
             .map(|(focus, ..)| focus)
@@ -512,6 +529,7 @@ pub(super) enum Target {
     WorkspaceHistory(bool),
     Library(crate::app::workspace::library::LibraryTarget),
     Json(crate::app::preview::json::Target),
+    Base(crate::app::preview::base::Target),
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」。
     TabList,

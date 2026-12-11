@@ -217,6 +217,7 @@ fn notebook_sidebar_context_menu_creates_markdown_and_only_offers_available_past
         items(&app),
         [
             Some(MenuCommand::NewFile),
+            Some(MenuCommand::NewBase),
             Some(MenuCommand::NewFolder),
             None,
             Some(MenuCommand::OpenDefaultApp),
@@ -251,6 +252,7 @@ fn notebook_sidebar_context_menu_creates_markdown_and_only_offers_available_past
         items(&app),
         [
             Some(MenuCommand::NewFile),
+            Some(MenuCommand::NewBase),
             Some(MenuCommand::NewFolder),
             None,
             Some(MenuCommand::OpenDefaultApp),

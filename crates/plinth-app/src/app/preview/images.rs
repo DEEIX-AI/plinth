@@ -152,6 +152,7 @@ impl App {
         }
         self.prepare_markdown_after_switch(hold_since);
         self.advance_json_with_since(hold_since);
+        self.advance_base();
         self.poll_tables();
         self.advance_tables_with_since(hold_since);
         self.poll_pdf();
@@ -166,6 +167,7 @@ impl App {
         self.poll_markdown();
         self.poll_pdf();
         self.advance_json();
+        self.advance_base();
         self.advance_split();
         self.advance_markdown();
         self.advance_pdf();
@@ -479,7 +481,9 @@ impl App {
         };
         self.editor.set_preview_default(kind, mode);
         let saved = match mode {
-            PreviewMode::Source if kind == PreviewKind::Mermaid => Some("source"),
+            PreviewMode::Source if matches!(kind, PreviewKind::Mermaid | PreviewKind::Base) => {
+                Some("source")
+            }
             PreviewMode::Source => None,
             PreviewMode::Split => Some("split"),
             PreviewMode::Preview => Some("preview"),
@@ -497,7 +501,7 @@ impl App {
             let saved = state.preview_modes.get(preview_key(kind));
             match (kind, saved.map(String::as_str)) {
                 (PreviewKind::Markdown, _)
-                | (PreviewKind::Mermaid, None)
+                | (PreviewKind::Mermaid | PreviewKind::Base, None)
                 | (_, Some("preview")) => PreviewMode::Preview,
                 (_, Some("split")) => PreviewMode::Split,
                 _ => PreviewMode::Source,
@@ -541,6 +545,7 @@ fn preview_key(kind: PreviewKind) -> &'static str {
         PreviewKind::Table => "table",
         PreviewKind::Json => "json",
         PreviewKind::Mermaid => "mermaid",
+        PreviewKind::Base => "base",
     }
 }
 

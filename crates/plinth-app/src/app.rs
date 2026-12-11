@@ -352,6 +352,10 @@ pub enum Focus {
     Outline,
     /// 表单对话框里的输入框。
     Dialog,
+    /// `.base` 数据库工具栏上的快速筛选输入框。
+    BaseSearch,
+    /// `.base` 数据库表格或卡片中正在内联编辑的单元格。
+    BaseCell,
 }
 
 impl Focus {
@@ -407,6 +411,8 @@ pub enum Hover {
     Library(workspace::library::LibraryTarget),
     /// JSON 结构图的画布或按钮。
     Json(preview::json::Target),
+    /// Obsidian Bases 数据库预览中的交互部件。
+    Base(preview::base::Target),
     PickerPart(PickerPart),
     NotebookNav(workspace::notebook::SidebarTarget),
     WorkspaceHistory(bool),

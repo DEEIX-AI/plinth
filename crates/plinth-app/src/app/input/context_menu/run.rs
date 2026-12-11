@@ -126,12 +126,16 @@ impl App {
                     }
                 }
                 MenuCommand::NewFile
+                | MenuCommand::NewBase
                 | MenuCommand::NewFolder
                 | MenuCommand::Reveal
                 | MenuCommand::CopyPath
                     if self.library_root() == roots.first().map(PathBuf::as_path) =>
                 {
-                    if matches!(command, MenuCommand::NewFile | MenuCommand::NewFolder) {
+                    if matches!(
+                        command,
+                        MenuCommand::NewFile | MenuCommand::NewBase | MenuCommand::NewFolder
+                    ) {
                         self.show_files();
                         if let Some(ws) = &mut self.editor.workspace {
                             ws.select(None);
@@ -618,6 +622,7 @@ impl App {
             },
             // 目录菜单没有命令，选中的文件直接打开（`PopupRow::Entry`）。
             MenuTarget::Folder => {}
+            MenuTarget::Base(menu) => self.run_base_menu(menu, command),
         }
 
         self.request_redraw();

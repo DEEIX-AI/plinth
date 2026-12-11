@@ -80,6 +80,7 @@ impl App {
             Target::WorkspaceHistory(forward) => Hover::WorkspaceHistory(forward),
             Target::Library(target) => Hover::Library(target),
             Target::Json(target) => Hover::Json(target),
+            Target::Base(target) => Hover::Base(target),
             Target::NewTab => Hover::NewTab,
             Target::TabList => Hover::TabList,
             Target::Preview(mode) => Hover::Preview(mode),
@@ -327,6 +328,13 @@ impl App {
             match hit {
                 Target::Blank => CursorIcon::Default,
                 Target::Canvas => CursorIcon::Grab,
+                _ => CursorIcon::Pointer,
+            }
+        } else if let Hover::Base(hit) = self.pointer.hover {
+            use crate::app::preview::base::Target;
+            match hit {
+                Target::Body => CursorIcon::Default,
+                Target::Search | Target::CellEdit(..) => CursorIcon::Text,
                 _ => CursorIcon::Pointer,
             }
         } else if in_property_field {

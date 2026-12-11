@@ -54,6 +54,10 @@ pub(in crate::view) fn draw_split(app: &mut App, frame: &mut Frame<'_>) {
         crate::view::preview::json::draw(app, frame, area);
         return;
     }
+    if kind == Some(plinth_editor::PreviewKind::Base) && !doc.is_pending() {
+        crate::view::preview::base::draw(app, frame, area);
+        return;
+    }
     if app.preview.split.doc != Some(id) {
         return;
     }

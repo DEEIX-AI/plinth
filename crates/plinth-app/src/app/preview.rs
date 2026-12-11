@@ -12,6 +12,7 @@ use plinth_preview::svg;
 
 use crate::app::App;
 
+pub(crate) mod base;
 pub(crate) mod images;
 pub(crate) mod json;
 pub(crate) mod markdown;
@@ -139,6 +140,8 @@ pub(crate) struct PreviewState {
     pub(crate) split: images::SplitPreview,
     /// JSON 结构图（分栏右侧或仅预览模式）。
     pub(crate) json: json::JsonView,
+    /// Obsidian Bases (`.base`) interactive database view.
+    pub(crate) base: base::BaseView,
     /// Markdown 预览（分栏右侧或仅预览模式）。
     pub(crate) markdown: markdown::MarkdownPreview,
     /// 当前标签的 PDF 预览。
@@ -157,6 +160,7 @@ pub(crate) struct PanePreview {
     table_layout: tables::TableLayout,
     split: images::SplitPreview,
     json: json::JsonView,
+    base: base::BaseView,
     markdown: markdown::MarkdownPreview,
     pdf: pdf::PdfPreview,
 }
@@ -182,6 +186,7 @@ impl PreviewState {
         std::mem::swap(&mut self.table_layout, &mut other.table_layout);
         std::mem::swap(&mut self.split, &mut other.split);
         std::mem::swap(&mut self.json, &mut other.json);
+        std::mem::swap(&mut self.base, &mut other.base);
         std::mem::swap(&mut self.markdown, &mut other.markdown);
         std::mem::swap(&mut self.pdf, &mut other.pdf);
         self.markdown.trade_places(&mut other.markdown);

@@ -235,6 +235,15 @@ pub(super) static YAML: Language = Language {
     ..CODE
 };
 
+/// Obsidian Bases 数据库配置文件（YAML 语法）。
+pub(super) static OBSIDIAN_BASE: Language = Language {
+    id: "base",
+    name: "Base",
+    extensions: &["base"],
+    file_names: &[],
+    ..YAML
+};
+
 /// INI 的规则，其余字段沿用 TOML。
 pub(super) static INI: Language = Language {
     id: "ini",

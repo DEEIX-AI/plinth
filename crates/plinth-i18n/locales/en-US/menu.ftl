@@ -139,6 +139,7 @@ menu-mark-as-human = Mark as Human
 menu-toggle-attribution = Toggle Attribution Highlights
 menu-doc-info = Document Info
 menu-open-in-standalone-window = Open in Standalone Window
+menu-new-base = New Base
 
 ## Desktop menu P0 expansion and planned placeholders
 menu-planned-item = { $label } (Planned)

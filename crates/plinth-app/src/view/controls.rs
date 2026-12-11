@@ -29,6 +29,25 @@ pub(in crate::view) fn segment_colors(p: &Palette, track: Color) -> (Color, Colo
     }
 }
 
+/// 绘制分段控件的底槽 `track` 和其中凸起的一段 `slot`（没有选中项时为 `None`），各段的文字由
+/// 调用方压在上面。`under` 是控件下面的底色，凸起段的颜色据此算出。
+pub(in crate::view) fn segment_track(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    track: Rect,
+    under: Color,
+    slot: Option<Rect>,
+    clip: Rect,
+) {
+    frame.rect_clipped(track, p.hover, RADIUS_ROW + 2.0, clip);
+    let track_bg = over(under, p.hover);
+    let (raised, edge) = segment_colors(p, track_bg);
+    if let Some(slot) = slot {
+        frame.rect_clipped(slot, edge, RADIUS_ROW, clip);
+        frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
+    }
+}
+
 /// 侧栏列表、文件树与 Git 视图共用的行外观常量与辅助函数。
 pub(in crate::view) mod list {
     use crate::view::*;

@@ -355,7 +355,7 @@ fn draw_mask(frame: &mut Frame<'_>, x: f32, area: Rect, count: usize, color: Col
     x + count as f32 * MASK_W
 }
 
-pub(super) fn draw_bar_field(
+pub(in crate::view) fn draw_bar_field(
     app: &App,
     frame: &mut Frame<'_>,
     area: Rect,

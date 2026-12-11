@@ -187,16 +187,19 @@ pub enum PreviewKind {
     Json,
     /// Mermaid diagram.
     Mermaid,
+    /// Obsidian Bases database view (`.base`).
+    Base,
 }
 
 impl PreviewKind {
     /// 全部种类。
-    pub const ALL: [PreviewKind; 5] = [
+    pub const ALL: [PreviewKind; 6] = [
         Self::Svg,
         Self::Markdown,
         Self::Table,
         Self::Json,
         Self::Mermaid,
+        Self::Base,
     ];
 
     /// 返回语言 `language` 的文本可以预览成哪一种；不能预览的语言返回 `None`。
@@ -207,6 +210,7 @@ impl PreviewKind {
             "csv" | "tsv" => Some(PreviewKind::Table),
             "json" => Some(PreviewKind::Json),
             "mermaid" => Some(PreviewKind::Mermaid),
+            "base" => Some(PreviewKind::Base),
             _ => None,
         }
     }

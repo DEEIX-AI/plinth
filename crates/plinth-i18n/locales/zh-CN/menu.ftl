@@ -139,6 +139,7 @@ menu-mark-as-human = 标为人类撰写
 menu-toggle-attribution = 切换 AI 归属显示
 menu-doc-info = 文档信息与统计
 menu-open-in-standalone-window = 在独立窗口中打开
+menu-new-base = 新建数据库
 
 ## 桌面菜单 P0 扩展与待实现占位
 menu-planned-item = { $label }（待实现）

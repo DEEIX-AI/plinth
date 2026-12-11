@@ -15,6 +15,7 @@ fn detects_by_name_and_extension() {
     assert_eq!(detect("Cargo.lock").name, "TOML");
     assert_eq!(detect("rustfmt.toml").name, "TOML");
     assert_eq!(detect("ci.yml").name, "YAML");
+    assert_eq!(detect("阅读与书单.base").id, "base");
     assert_eq!(detect("setup.cfg").name, "INI");
     assert_eq!(detect(".env").name, "Dotenv");
     assert_eq!(detect(".gitignore").name, "Ignore");
