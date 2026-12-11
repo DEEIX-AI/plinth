@@ -209,7 +209,7 @@ impl App {
         if self.is_folder(&path) || !self.may_be_file(&path) {
             return;
         }
-        self.update_state(|state| state.remember_file(&path));
+        self.remember_recent_file(&path);
     }
 
     /// 在预览标签中打开文件 `path`。

@@ -339,8 +339,11 @@ impl App {
         // 退出时会再记录一次；此处先设置 `last`，使进程异常中止后下次启动仍能回到该目录，
         // 并找回未保存的内容。还没有现场的目录先记一个空现场：`last` 只认有现场的目录。
         let notebook = self.notebook_sidebar();
+        let remember = self.config.remember_recent_files != Some(false);
         self.update_state(|state| {
-            state.remember(&root);
+            if remember {
+                state.remember(&root);
+            }
             if notebook {
                 state.register_notebook(&root);
             }

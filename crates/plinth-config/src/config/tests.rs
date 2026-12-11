@@ -335,6 +335,7 @@ fn round_trips_through_json() {
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         files_exclude: vec!["**/generated".to_owned(), "*.trace".to_owned()],
+        remember_recent_files: Some(false),
         files_visibility: Some(FileTreeVisibility::SupportedOnly),
         default_line_ending: Some(DefaultEol::CrLf),
         insert_final_newline: Some(true),

@@ -66,6 +66,7 @@ impl Setting {
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
+            Setting::RememberRecentFiles => t!("settings-remember-recent-files"),
             Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
@@ -176,6 +177,7 @@ impl Setting {
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
+            Setting::RememberRecentFiles => Some(t!("settings-remember-recent-files-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
@@ -260,6 +262,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::HotExit
             | Setting::ConfirmClose
+            | Setting::RememberRecentFiles
             | Setting::InsertFinalNewline
             | Setting::CompactFolders
             | Setting::PreviewOnClick

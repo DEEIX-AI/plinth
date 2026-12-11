@@ -21,6 +21,7 @@ pub(super) mod global;
 pub(super) mod history;
 pub(crate) mod library;
 pub(super) mod loading;
+pub(crate) mod local_history;
 pub(crate) mod note_links;
 pub(crate) mod note_search;
 pub(crate) mod notebook;
@@ -160,6 +161,8 @@ pub(crate) struct History {
     pub(in crate::app) commands: Vec<crate::keymap::Action>,
     /// 最近关闭的标签，⇧⌘T 按关闭的相反顺序重新打开。
     pub(in crate::app) closed: Vec<ClosedTab>,
+    /// 测试覆盖本地版本历史目录时使用的临时根目录；运行时为 `None`。
+    pub(crate) local_history_root: Option<PathBuf>,
 }
 
 /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。

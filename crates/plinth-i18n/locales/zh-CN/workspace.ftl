@@ -465,6 +465,12 @@ workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达�
 workspace-tree-modified-order = 按修改时间从新到旧
 workspace-tree-manual-order = 手动排序
 workspace-new-tab = 新标签页
+workspace-recent-cleared = 已清空最近打开的文件与目录
+workspace-local-history-placeholder = 按时间或内容片段筛选本地版本快照…
+workspace-local-history-empty = 当前文档暂无本地历史版本（每次保存时自动记录）
+workspace-local-history-no-file = 请先保存文档，再查看本地版本历史
+workspace-local-history-restored = 已恢复到 { $time } 的本地快照
+workspace-local-history-count = { $count } 个版本
 
 workspace-drop-file-ask = 要将「{ $name }」作为相对链接插入还是直接打开？
 workspace-drop-file-ask-detail = 可在「设置 → 工作区 → 向正文拖入普通文件」中修改默认行为。

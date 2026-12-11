@@ -330,6 +330,8 @@ pub enum Setting {
     HotExit,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
+    /// 是否将打开过的文件夹与外部文件记入最近列表。
+    RememberRecentFiles,
     /// 打开放弃（不保存）草稿的临时恢复目录。
     #[cfg(not(target_arch = "wasm32"))]
     DiscardedDraftsFolder,

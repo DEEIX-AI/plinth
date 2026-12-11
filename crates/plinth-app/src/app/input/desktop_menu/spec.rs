@@ -69,10 +69,12 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         OpenFolder.into(),
         AddFolder.into(),
         OpenRecent.into(),
+        ClearRecent.into(),
         QuickOpen.into(),
         Divider,
         Save.into(),
         SaveAs.into(),
+        LocalHistory.into(),
         ReopenWithEncoding.into(),
         SaveWithEncoding.into(),
         ReloadAll.into(),
@@ -238,6 +240,8 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ZoomIn.into(),
         ZoomOut.into(),
         ResetZoom.into(),
+        Divider,
+        AlwaysOnTop.into(),
     ];
     if include_window_items {
         items.push(Divider);

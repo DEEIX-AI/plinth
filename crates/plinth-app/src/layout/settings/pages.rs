@@ -211,6 +211,7 @@ impl SettingsPage {
                             Setting::AutoSave,
                             Setting::HotExit,
                             Setting::ConfirmClose,
+                            Setting::RememberRecentFiles,
                             Setting::InsertFinalNewline,
                         ];
                         #[cfg(not(target_arch = "wasm32"))]

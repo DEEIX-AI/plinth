@@ -55,7 +55,6 @@ impl App {
         self.save_config();
         self.request_redraw();
     }
-
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
@@ -70,6 +69,7 @@ impl App {
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
+            Setting::RememberRecentFiles => self.config.remember_recent_files != Some(false),
             Setting::InsertFinalNewline => self.config.insert_final_newline == Some(true),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
             Setting::WordWrap => self.config.word_wrap == Some(true),
@@ -143,6 +143,7 @@ impl App {
             }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
+            Setting::RememberRecentFiles => self.config.remember_recent_files = Some(on),
             Setting::InsertFinalNewline => self.config.insert_final_newline = Some(on),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
             Setting::WordWrap => self.config.word_wrap = Some(on),
@@ -211,6 +212,7 @@ impl App {
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
             _ => return,
         }
+        // 由命令切换（如 ⌥Z 自动换行）时只在设置可见时播放开关动画。
         let visible = self.settings.open && setting.page().is_some();
         self.settings.switch_slide = self
             .clock(super::animation::SWITCH_SLIDE)
@@ -236,12 +238,14 @@ impl App {
         if setting == Setting::DiffInline {
             self.apply_diff_layout();
         }
+        // 关闭预览标签时，现有的预览标签成为普通标签。
         if setting == Setting::PreviewOnClick && !on {
             self.preview_tab = None;
         }
         if setting == Setting::CompactFolders {
             self.apply_compact_folders();
         }
+        // 关闭终端模块时辅助进程和里面的 shell 一起结束；开着时等用户按 ⌃` 再启动。
         if setting == Setting::TerminalModule && !on {
             self.stop_terminal();
         }

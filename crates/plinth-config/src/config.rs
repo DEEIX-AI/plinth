@@ -223,6 +223,8 @@ pub struct Config {
     pub format_on_save_exclude: Vec<String>,
     /// Glob patterns excluded from workspace browsing and search.
     pub files_exclude: Vec<String>,
+    /// 是否将打开过的文件夹与外部文件记入最近列表，默认为是。
+    pub remember_recent_files: Option<bool>,
     /// 文件树可见性预设（全部文件 / 仅受支持格式 / 自定义排除规则）。
     pub files_visibility: Option<FileTreeVisibility>,
     /// 新建文档与默认保存使用的行尾风格（LF 或 CRLF）。
@@ -611,6 +613,7 @@ impl Config {
                 })
             },
         },
+        bool_field!("rememberRecent", remember_recent_files),
         Field {
             key: "visibility",
             read: |config, value, name, problems| {

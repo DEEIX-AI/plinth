@@ -30,8 +30,10 @@ pub enum Action {
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     OpenRecent,
+    ClearRecent,
     Save,
     SaveAs,
+    LocalHistory,
     SaveAll,
     MoveTabToWindow,
     ReopenWithEncoding,
@@ -377,8 +379,10 @@ impl Action {
             OpenFolder => t!("cmd-open-folder"),
             AddFolder => t!("cmd-add-folder"),
             OpenRecent => t!("cmd-open-recent"),
+            ClearRecent => t!("cmd-clear-recent"),
             Save => t!("cmd-save"),
             SaveAs => t!("cmd-save-as"),
+            LocalHistory => t!("cmd-local-history"),
             SaveAll => t!("cmd-save-all"),
             MoveTabToWindow => t!("cmd-move-tab-to-window"),
             ReopenWithEncoding => t!("cmd-reopen-with-encoding"),
@@ -647,13 +651,13 @@ impl Action {
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
-            NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | SaveAll
-            | MoveTabToWindow | ReopenWithEncoding | SaveWithEncoding | ReloadAll | AlwaysOnTop
-            | ImportAuto | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder
-            | ExportPdf | ExportHtml | ExportImage | ExportMarkdown | ExportDocx
-            | SyncWorkspace | CleanUnusedImages | CloseTab | CloseOtherTabs | CloseAllTabs
-            | ReopenClosed | NextTab | PreviousTab | CloseFolder | CloseWindow | CopyPath
-            | CopyRelativePath | RevealInFinder | CopyActivePath | CopyKeyPath
+            NewFile | OpenFile | OpenFolder | AddFolder | ClearRecent | Save | SaveAs
+            | LocalHistory | SaveAll | MoveTabToWindow | ReopenWithEncoding | SaveWithEncoding
+            | ReloadAll | AlwaysOnTop | ImportAuto | ImportNotion | ImportFeishu | ImportDocx
+            | ImportMarkdownFolder | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
+            | ExportDocx | SyncWorkspace | CleanUnusedImages | CloseTab | CloseOtherTabs
+            | CloseAllTabs | ReopenClosed | NextTab | PreviousTab | CloseFolder | CloseWindow
+            | CopyPath | CopyRelativePath | RevealInFinder | CopyActivePath | CopyKeyPath
             | RevealActiveFile | OpenInTerminal | Quit => Group::File,
             NewWindow | OpenRecent | CopyReference | CopyAbsoluteReference => Group::File,
             Undo
@@ -1107,8 +1111,10 @@ pub const ACTIONS: &[Action] = {
         OpenFolder,
         AddFolder,
         OpenRecent,
+        ClearRecent,
         Save,
         SaveAs,
+        LocalHistory,
         SaveAll,
         MoveTabToWindow,
         ReopenWithEncoding,

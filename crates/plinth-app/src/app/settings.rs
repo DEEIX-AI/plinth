@@ -856,7 +856,7 @@ impl App {
         }
     }
 
-    fn apply_markdown_focus(&mut self, on: bool) {
+    pub(super) fn apply_markdown_focus(&mut self, on: bool) {
         if self.settings.standalone {
             return;
         }
