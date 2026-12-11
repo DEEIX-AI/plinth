@@ -528,7 +528,12 @@ impl App {
             content.push_str(doc.line_ending.as_str());
         }
 
+        let mark_md = self.focus == Focus::Editor;
+        let snapshot = mark_md.then(|| content.clone());
         self.set_clipboard(content, whole_line);
+        if let Some(key) = snapshot {
+            self.sync_markdown_copy_source(&[&key]);
+        }
 
         if cut {
             self.run(if whole_line {
@@ -583,7 +588,12 @@ impl App {
 
         // 整行各自带有行尾换行符，直接相连；选中的文字之间补充换行符。
         let content = parts.join(if whole_line { "" } else { ending });
+        let mark_md = self.focus == Focus::Editor;
+        let snapshot = mark_md.then(|| content.clone());
         self.set_clipboard(content, whole_line);
+        if let Some(key) = snapshot {
+            self.sync_markdown_copy_source(&[&key]);
+        }
 
         if cut {
             // 剪切只删除选中的文字：空选区（光标）替换为空串不算修改。

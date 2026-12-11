@@ -47,7 +47,9 @@ impl App {
         let stop_preview_tabs =
             old.preview_on_click != new.preview_on_click && new.preview_on_click == Some(false);
         let compact = old.compact_folders != new.compact_folders;
-        let file_excludes = old.files_exclude != new.files_exclude;
+        let file_excludes =
+            old.files_exclude != new.files_exclude || old.files_visibility != new.files_visibility;
+        let default_eol_changed = old.default_line_ending != new.default_line_ending;
         let diff_layout = old.diff_inline != new.diff_inline;
         // 窗口字体同步。
         let language = old.language != new.language;
@@ -96,16 +98,14 @@ impl App {
         if compact {
             self.apply_compact_folders();
         }
+        if default_eol_changed {
+            self.editor.default_line_ending = self
+                .config
+                .default_line_ending
+                .map(plinth_config::DefaultEol::to_line_ending);
+        }
         if file_excludes {
-            if let Some(ws) = &mut self.editor.workspace {
-                ws.set_excludes(&self.config.files_exclude);
-            }
-            if self.overlays.picker.open {
-                self.picker_refresh();
-            }
-            if !self.panels.global.query.text().is_empty() {
-                self.run_global_search();
-            }
+            self.apply_file_filters();
         }
         if diff_layout {
             self.apply_diff_layout();

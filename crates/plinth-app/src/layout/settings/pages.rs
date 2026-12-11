@@ -176,6 +176,7 @@ impl SettingsPage {
                     vec![
                         Setting::SelectionToolbar,
                         Setting::MarkdownShortcuts,
+                        Setting::MarkdownTabEscape,
                         Setting::MarkdownLineNumbers,
                         Setting::MarkdownCodeLineNumbers,
                         Setting::MarkdownPreserveLineBreaks,
@@ -195,33 +196,39 @@ impl SettingsPage {
                         Setting::StickyScroll,
                         Setting::Minimap,
                         Setting::RenderWhitespace,
+                        Setting::DefaultLineEnding,
                     ],
                 ),
                 group(t!("settings-section-diff"), vec![Setting::DiffInline]),
             ],
             SettingsPage::Workspace => {
                 let mut sections = vec![
-                    group(
-                        t!("settings-section-save-restore"),
-                        vec![
+                    group(t!("settings-section-save-restore"), {
+                        let mut items = vec![
                             Setting::StartupBehavior,
                             Setting::DefaultFileLocation,
                             Setting::AutoSave,
                             Setting::HotExit,
                             Setting::ConfirmClose,
-                        ],
-                    ),
+                            Setting::InsertFinalNewline,
+                        ];
+                        #[cfg(not(target_arch = "wasm32"))]
+                        items.push(Setting::DiscardedDraftsFolder);
+                        items
+                    }),
                     group(
                         t!("settings-section-folders-tabs"),
-                        vec![
-                            Setting::OpenFolder,
-                            Setting::DropFolder,
-                            Setting::PreviewOnClick,
-                        ],
+                        // 写作窗口没有附加目录和预览标签：只列出仍然生效的「打开目录」。
+                        vec![Setting::OpenFolder],
                     ),
                     group(
                         t!("settings-section-tree-outline"),
-                        vec![Setting::CompactFolders, Setting::Outline],
+                        vec![
+                            Setting::CompactFolders,
+                            Setting::Outline,
+                            Setting::FilesVisibility,
+                            Setting::FilesExclude,
+                        ],
                     ),
                     group(
                         t!("settings-section-attachments"),

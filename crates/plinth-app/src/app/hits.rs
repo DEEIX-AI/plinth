@@ -24,6 +24,8 @@ pub struct Hits {
     pub(crate) long_lines: Vec<(Rect, usize)>,
     /// 冲突卡片及其按钮的位置，绘制时记录；当前文档没有冲突时为 `None`。
     pub(crate) conflict_card: Option<(Rect, Vec<(Rect, ConflictAction)>)>,
+    /// 磁盘已删除提示卡片及其按钮的位置，绘制时记录；未显示时为 `None`。
+    pub(crate) deleted_card: Option<(Rect, Vec<(Rect, DeletedAction)>)>,
     /// 侧栏标题行项目名的可点击区域，绘制时填入。
     pub(crate) project: Rect,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
@@ -159,6 +161,7 @@ impl Hits {
             folded,
             long_lines,
             conflict_card,
+            deleted_card,
             project,
             diff,
             status,
@@ -211,6 +214,7 @@ impl Hits {
         folded.clear();
         long_lines.clear();
         *conflict_card = None;
+        *deleted_card = None;
         *project = Rect::default();
         diff.clear();
         status.clear();

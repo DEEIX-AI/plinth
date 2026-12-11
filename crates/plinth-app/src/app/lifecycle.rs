@@ -9,6 +9,7 @@ pub(crate) mod appearance;
 pub(super) mod backup;
 pub(super) mod closing;
 pub(super) mod corners;
+pub(super) mod discarded;
 pub(super) mod events;
 #[cfg(target_os = "macos")]
 mod install;
@@ -92,4 +93,16 @@ pub(crate) struct AppLink {
     pub(crate) key: Option<crate::plinth::WindowKey>,
     /// 各窗口共用的状态：其他窗口打开的内容、剪切的文件，以及请求应用层执行的操作。
     pub(crate) shared: std::rc::Rc<crate::plinth::Shared>,
+}
+
+/// 防止耗时后台任务（同步、导入、导出、删除）在界面线程重复触发的在途状态标记。
+#[derive(Default)]
+pub(crate) struct BackgroundTasks {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) syncing: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) importing: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) exporting: bool,
+    pub(crate) deleting: bool,
 }

@@ -58,6 +58,14 @@ impl App {
                 .find(|(rect, _)| rect.contains(x, y))
                 .map_or(Target::Blocked, |&(_, action)| Target::Conflict(action));
         }
+        if let Some((card, buttons)) = &self.hits.deleted_card
+            && card.contains(x, y)
+        {
+            return buttons
+                .iter()
+                .find(|(rect, _)| rect.contains(x, y))
+                .map_or(Target::Blocked, |&(_, action)| Target::Deleted(action));
+        }
         // 快速打开面板位于编辑区和侧栏之上。
         if self.overlays.picker.open && (l.picker.contains(x, y) || self.property_input_at(x, y)) {
             if let Some((list, content)) = self.picker_scrollbar()
@@ -456,6 +464,7 @@ pub(super) enum Target {
     Blocked,
     NoticeButton,
     Conflict(crate::app::editor::conflict::ConflictAction),
+    Deleted(crate::app::editor::conflict::DeletedAction),
     /// 快速打开面板内。
     Picker,
     TreeMore,

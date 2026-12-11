@@ -13,8 +13,7 @@ use plinth_render::{Color, FontKind, Frame, Rect, Renderer, Stroke};
 use plinth_richtext::layout::{Key, Laid, LayoutInput};
 use plinth_typeset::{Colors, ImageStatus, Item, LaidBlock, Memo};
 
-use crate::app::App;
-use crate::app::export::EffectiveExportOptions;
+use crate::app::export::ExportSnapshot;
 use crate::theme::Palette;
 
 const PNG_HORIZONTAL_PAD: f32 = 36.0;
@@ -40,24 +39,18 @@ struct PageBand {
     y_end: f32,
 }
 
-/// 将当前文档渲染为高清 PNG 长图并写入 `target`。
+/// 将当前文档渲染为高清 PNG 长图并写入 `snapshot.target`。
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn export_png(
-    app: &App,
-    source: &str,
-    doc_path: Option<&Path>,
-    target: &Path,
-    options: &EffectiveExportOptions,
-) -> Result<(), String> {
-    let layout_w = app.markdown_content_width().clamp(360.0, 960.0);
-    let doc = layout_offscreen(app, source, doc_path, layout_w)?;
-    let scale = options.image_scale.clamp(1.0, 3.0);
+pub(super) fn export_png(snapshot: &ExportSnapshot) -> Result<(), String> {
+    let layout_w = snapshot.content_width.clamp(360.0, 960.0);
+    let doc = layout_offscreen(snapshot, layout_w)?;
+    let scale = snapshot.options.image_scale.clamp(1.0, 3.0);
     let logical_w = layout_w + PNG_HORIZONTAL_PAD * 2.0;
     let raw_logical_h = (doc.height + PNG_VERTICAL_PAD * 2.0).max(240.0);
     let max_logical_h = (MAX_PNG_PHYSICAL_HEIGHT as f32 / scale).floor().max(240.0);
     let logical_h = raw_logical_h.min(max_logical_h);
 
-    let bg = app.palette.editor_bg;
+    let bg = snapshot.palette.editor_bg;
     let mut renderer = Renderer::offscreen(logical_w, logical_h, scale, bg, None, None)
         .map_err(|e| format!("offscreen renderer failed: {e}"))?;
     renderer.use_glyphs(doc.glyphs.clone());
@@ -67,7 +60,7 @@ pub(super) fn export_png(
         draw_slice(
             frame,
             &doc,
-            &app.palette,
+            &snapshot.palette,
             PNG_HORIZONTAL_PAD,
             PNG_VERTICAL_PAD,
             0.0,
@@ -83,25 +76,19 @@ pub(super) fn export_png(
     image.write_rgba(&mut rgba);
     let encoded = encode_png(image.width as usize, image.height as usize, &rgba)
         .ok_or_else(|| "failed to encode PNG output".to_owned())?;
-    write_output_file(target, &encoded)
+    write_output_file(&snapshot.target, &encoded)
 }
 
-/// 将当前文档分页渲染为标准 PDF 1.4（含 `/Outlines` 书签大纲与可选页脚页码）并写入 `target`。
+/// 将当前文档分页渲染为标准 PDF 1.4（含 `/Outlines` 书签大纲与可选页脚页码）并写入 `snapshot.target`。
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn export_pdf(
-    app: &App,
-    source: &str,
-    doc_path: Option<&Path>,
-    title: &str,
-    target: &Path,
-    options: &EffectiveExportOptions,
-) -> Result<(), String> {
+pub(super) fn export_pdf(snapshot: &ExportSnapshot) -> Result<(), String> {
+    let options = &snapshot.options;
     let (page_w_pt, page_h_pt) = page_dimensions_pt(options.pdf_page_size);
     let margin_pt = PDF_MARGIN_MM * 72.0 / 25.4;
     let content_w_pt = (page_w_pt - margin_pt * 2.0).max(120.0);
     let content_h_pt = (page_h_pt - margin_pt * 2.0).max(120.0);
 
-    let doc = layout_offscreen(app, source, doc_path, PDF_LAYOUT_WIDTH)?;
+    let doc = layout_offscreen(snapshot, PDF_LAYOUT_WIDTH)?;
     let logical_per_pt = PDF_LAYOUT_WIDTH / content_w_pt;
     let margin_logical = margin_pt * logical_per_pt;
     let page_logical_w = page_w_pt * logical_per_pt;
@@ -121,7 +108,7 @@ pub(super) fn export_pdf(
         Vec::new()
     };
 
-    let bg = app.palette.editor_bg;
+    let bg = snapshot.palette.editor_bg;
     let total_pages = bands.len();
     let mut pages = Vec::with_capacity(total_pages);
 
@@ -139,7 +126,7 @@ pub(super) fn export_pdf(
             draw_slice(
                 frame,
                 &doc,
-                &app.palette,
+                &snapshot.palette,
                 margin_logical,
                 margin_logical - band.y_start,
                 band.y_start,
@@ -159,7 +146,7 @@ pub(super) fn export_pdf(
                     x,
                     y,
                     &label,
-                    app.palette.text_muted,
+                    snapshot.palette.text_muted,
                     full,
                 );
             }
@@ -176,8 +163,8 @@ pub(super) fn export_pdf(
         });
     }
 
-    let bytes = write_pdf(title, &pages, &outlines);
-    write_output_file(target, &bytes)
+    let bytes = write_pdf(&snapshot.default_title, &pages, &outlines);
+    write_output_file(&snapshot.target, &bytes)
 }
 
 fn page_dimensions_pt(size: PdfPageSize) -> (f32, f32) {
@@ -207,43 +194,35 @@ fn write_output_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
     plinth_backend::fs::write(target, bytes).map_err(|e| e.to_string())
 }
 
-fn layout_offscreen(
-    app: &App,
-    source: &str,
-    doc_path: Option<&Path>,
-    width: f32,
-) -> Result<OffscreenDoc, String> {
-    let parsed = markdown::parse_with_line_breaks(source, app.markdown_preserve_line_breaks());
-    let p = app.palette;
-    let variant = app.theme_variant();
+fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDoc, String> {
+    let parsed = markdown::parse_with_line_breaks(&snapshot.source, snapshot.preserve_line_breaks);
+    let p = snapshot.palette;
+    let variant = &snapshot.theme_variant;
     let style = variant.style;
     let colors = Colors::from_theme(variant);
-    let base = app.markdown_base_size();
-    let line_height = app.markdown_line_height();
-    let paragraph_gap = app.markdown_paragraph_gap();
-    let letter_spacing = app.markdown_letter_spacing();
-    let numbers = app.markdown_code_line_numbers_on();
+    let base = snapshot.base_size;
+    let line_height = snapshot.line_height;
+    let paragraph_gap = snapshot.paragraph_gap;
+    let letter_spacing = snapshot.letter_spacing;
+    let numbers = snapshot.code_line_numbers;
 
     let mut measure = Renderer::offscreen(width.max(64.0), 64.0, 2.0, p.editor_bg, None, None)
         .map_err(|e| format!("offscreen measurement renderer failed: {e}"))?;
-    if let Some(main) = app.frame.renderer.as_ref() {
-        measure.use_glyphs(main.shared_glyphs());
-    }
 
     let mut images: HashMap<PathBuf, ImageStatus> = HashMap::new();
     let mut pictures: HashMap<PathBuf, Arc<Picture>> = HashMap::new();
     let mut memo = Memo::default();
     let toggled = HashSet::new();
-    let doc_path_owned = doc_path.map(Path::to_path_buf);
+    let doc_path_owned = snapshot.doc_path.clone();
 
     let key = |version: u64| Key {
-        theme_rev: app.theme_rev,
+        theme_rev: snapshot.theme_rev,
         width,
         base,
         line_height,
         paragraph_gap,
         letter_spacing,
-        fonts: app.font_rev,
+        fonts: snapshot.font_rev,
         text: p.text,
         background: p.editor_bg,
         images: version,
