@@ -174,13 +174,12 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
     let toggle = app.layout.sidebar_button;
     let nav = &app.panels.sidebar.navigation;
     let lights = crate::layout::traffic_lights_end();
-    assert_eq!(toggle.right(), app.layout.sidebar.right() - 8.0);
     if lights > 0.0 {
-        assert_eq!(nav.files_tab.x, lights + 10.0);
+        assert_eq!(toggle.x, lights + 8.0);
     }
-    assert_eq!(nav.files_tab.right() + 4.0, nav.search.x);
-    assert_eq!(nav.search.right() + 4.0, nav.outline.x);
-    assert!(nav.outline.right() + 4.0 <= toggle.x);
+    assert!(toggle.right() + crate::layout::SEGMENT_GAP <= nav.files_tab.x - 2.0);
+    assert!(nav.files_tab.right() < nav.search.x && nav.search.right() < nav.outline.x);
+    assert!(nav.outline.right() <= app.layout.sidebar.right() - 10.0);
     assert_eq!(
         nav.files_tab.y,
         (crate::theme::TOP_BAR - nav.files_tab.h) * 0.5
@@ -203,21 +202,17 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
         paint(&mut app);
         assert!((0.0..1.0).contains(&app.sidebar_shown()));
         if lights > 0.0 {
-            assert!(app.layout.sidebar_button.x >= lights + 8.0);
+            assert_eq!(app.layout.sidebar_button.x, lights + 8.0);
         }
 
         app.panels.sidebar.motion = None;
         paint(&mut app);
+        if lights > 0.0 {
+            assert_eq!(app.layout.sidebar_button.x, lights + 8.0);
+        }
         if open {
-            assert_eq!(
-                app.layout.sidebar_button.right(),
-                app.layout.sidebar.right() - 8.0
-            );
-            assert!(app.layout.tabs.x >= app.layout.sidebar_button.right() + 6.0);
+            assert!(app.layout.tabs.x >= app.layout.sidebar.right() + 6.0);
         } else {
-            if lights > 0.0 {
-                assert_eq!(app.layout.sidebar_button.x, lights + 8.0);
-            }
             app.on_mouse_move(
                 app.layout.sidebar_button.x + app.layout.sidebar_button.w * 0.5,
                 app.layout.sidebar_button.y + app.layout.sidebar_button.h * 0.5,
@@ -233,10 +228,10 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
     click(&mut app, at);
     click(&mut app, at);
     assert_eq!(app.panels.sidebar.width, crate::theme::MIN_PANEL_WIDTH);
-    assert_eq!(
-        app.layout.sidebar_button.right(),
-        app.layout.sidebar.right() - 8.0
-    );
+    if lights > 0.0 {
+        assert_eq!(app.layout.sidebar_button.x, lights + 8.0);
+    }
+    assert!(app.layout.sidebar_button.right() < app.layout.sidebar.right());
 
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
@@ -363,15 +358,18 @@ fn notebook_menu_has_a_full_width_trigger_and_a_single_workspace_path_row() {
             ..
         }
     ));
-    assert!(super::menu_commands(&app).contains(&(MenuCommand::NotebookSettings, true)));
+    assert!(
+        !super::menu_commands(&app)
+            .iter()
+            .any(|(cmd, _)| matches!(cmd, MenuCommand::NewFile | MenuCommand::NewFolder))
+    );
     assert!(super::menu_commands(&app).contains(&(MenuCommand::NotebookTypora, true)));
     app.run_menu_command(MenuCommand::NotebookTypora);
     assert_eq!(app.library_root(), Some(root.as_path()));
-    app.open_context_menu(root_menu(), (heading.x, heading.y - 4.0));
-    app.run_menu_command(MenuCommand::NotebookSettings);
+    app.dismiss_popup();
+    press(&mut app, settings);
     assert!(app.settings.open);
     app.close_settings();
-    app.dismiss_popup();
     paint(&mut app);
     assert!(
         !app.frame.backdrop.is_valid(),
@@ -421,7 +419,7 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
     assert_eq!(nav.explorer_bar.y, TOP_BAR_END);
     assert_eq!(app.layout.tree.y, nav.explorer_bar.bottom() + 2.0);
     assert!(nav.footer.bottom() <= app.layout.sidebar.bottom());
-    assert!(nav.files_tab.right() < nav.search.x && nav.search.right() < nav.outline.x);
+    assert!(nav.files_tab.right() <= nav.search.x && nav.search.right() <= nav.outline.x);
     assert!(nav.new_note.right() < nav.new_folder.x && nav.new_folder.right() < nav.tree_menu.x);
     assert!(nav.tree_menu.right() < nav.view_mode.x && nav.view_mode.right() < nav.collapse_all.x);
     let search = nav.search;
@@ -651,7 +649,7 @@ fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
     paint(&mut app);
-    assert!(app.tab_strip_shown());
+    assert!(!app.tab_strip_shown());
     assert!(app.tabs.new_tab.w > 0.0);
     assert!(!app.editor.active().unwrap().is_dirty());
     app.run(Command::Insert("manual edit\n".into()));

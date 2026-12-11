@@ -235,14 +235,14 @@ fn layout_overhaul_adaptive_topbar_popover_and_note_menu_work() {
     app.relayout();
     paint(&mut app);
 
-    // 1. Document preset default: always-connected tabs + Row 2 `.view-header` + `[ⓘ ⋯]`,
-    // strips `.md` extension, places view tabs left-aligned in top bar and 5 explorer actions right below,
+    // 1. Document preset default: MultiOnly hides tab strip on 1 doc (breadcrumb + `+` + `[ⓘ ⋯]` in top bar),
+    // strips `.md` extension, places view tabs in top bar and 5 explorer actions right below,
     // and keeps bottom bar & bottom-right pill hidden.
     assert_eq!(app.effective_layout_preset(), LayoutPreset::Document);
-    assert_eq!(app.effective_tab_bar_mode(), TabBarMode::Always);
-    assert!(app.tab_strip_shown());
-    assert_eq!(app.hits.tabs.len(), 1);
-    assert!(app.layout.view_header.h > 0.0);
+    assert_eq!(app.effective_tab_bar_mode(), TabBarMode::MultiOnly);
+    assert!(!app.tab_strip_shown());
+    assert!(app.hits.tabs.is_empty());
+    assert_eq!(app.layout.view_header.h, 0.0);
     assert!(app.layout.doc_actions.w > 0.0);
     assert!(app.panels.sidebar.navigation.files_tab.y < crate::theme::TOP_BAR_END);
     assert!(app.panels.sidebar.navigation.search.y < crate::theme::TOP_BAR_END);
@@ -259,23 +259,28 @@ fn layout_overhaul_adaptive_topbar_popover_and_note_menu_work() {
     assert_eq!(app.note_display_name(".md"), ".md");
     assert!(!app.status_bar_shown());
 
-    // Switching to MultiOnly hides tab strip on 1 doc, and clicking `+` opens tab 2 and expands tabs.
-    app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
-    app.relayout();
-    paint(&mut app);
-    assert!(!app.tab_strip_shown());
-    assert!(app.hits.tabs.is_empty());
-
+    // Clicking `+` opens tab 2 and automatically expands MultiOnly into connected tab strip + Row 2 `.view-header`.
     let plus = app.tabs.new_tab;
     click(&mut app, center(plus));
     paint(&mut app);
     assert_eq!(app.editor.tab_count(), 2);
     assert!(app.tab_strip_shown());
     assert_eq!(app.hits.tabs.len(), 2);
+    app.activate_tab(0);
+    paint(&mut app);
+    assert!(app.layout.view_header.h > 0.0);
     app.close_tab(1);
     app.open_path(&note);
     paint(&mut app);
     assert!(!app.tab_strip_shown());
+
+    // Switching to Always keeps connected tab strip visible even for 1 doc.
+    app.config.ui_tab_bar_mode = Some(TabBarMode::Always);
+    app.relayout();
+    paint(&mut app);
+    assert!(app.tab_strip_shown());
+    assert_eq!(app.hits.tabs.len(), 1);
+    assert!(app.layout.view_header.h > 0.0);
     app.config.ui_tab_bar_mode = None;
     app.relayout();
     paint(&mut app);

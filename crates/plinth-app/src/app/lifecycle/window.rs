@@ -279,7 +279,7 @@ impl App {
         self.config.ui_layout_preset.unwrap_or_default()
     }
 
-    /// 顶栏标签页显示模式；传统测试与极简模式为 `MultiOnly`，其余写作者模式默认恒为 `Always`。
+    /// 顶栏标签页显示模式；传统测试模式恒为 `Always`，其余写作者模式默认只在多标签或分屏时展开标签栏。
     pub(crate) fn effective_tab_bar_mode(&self) -> plinth_config::TabBarMode {
         #[cfg(test)]
         if self.panels.sidebar.legacy_chrome {
@@ -288,12 +288,12 @@ impl App {
         if let Some(mode) = self.config.ui_tab_bar_mode {
             return mode;
         }
-        if self.config.ui_persistent_tabs == Some(false)
-            || self.effective_layout_preset() == plinth_config::LayoutPreset::Minimal
+        if self.config.ui_persistent_tabs == Some(true)
+            || self.effective_layout_preset() == plinth_config::LayoutPreset::Workbench
         {
-            return plinth_config::TabBarMode::MultiOnly;
+            return plinth_config::TabBarMode::Always;
         }
-        plinth_config::TabBarMode::Always
+        plinth_config::TabBarMode::MultiOnly
     }
 
     /// 当前是否展示完整标签条（否则在单文档模式下展示路径面包屑）。

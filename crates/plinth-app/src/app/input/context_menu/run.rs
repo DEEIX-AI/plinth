@@ -114,9 +114,6 @@ impl App {
                         ));
                     }
                 }
-                MenuCommand::NotebookSearch => self.focus_global_search(false, None),
-                MenuCommand::NotebookSettings => self.open_settings(),
-                MenuCommand::NotebookCloseWindow => self.request_close_window(),
                 MenuCommand::NotebookCloud => {
                     if self.library_root() == roots.first().map(PathBuf::as_path)
                         && let Err(error) =
@@ -125,22 +122,9 @@ impl App {
                         self.flash(error.to_string());
                     }
                 }
-                MenuCommand::NewFile
-                | MenuCommand::NewBase
-                | MenuCommand::NewFolder
-                | MenuCommand::Reveal
-                | MenuCommand::CopyPath
+                MenuCommand::Reveal | MenuCommand::CopyPath
                     if self.library_root() == roots.first().map(PathBuf::as_path) =>
                 {
-                    if matches!(
-                        command,
-                        MenuCommand::NewFile | MenuCommand::NewBase | MenuCommand::NewFolder
-                    ) {
-                        self.show_files();
-                        if let Some(ws) = &mut self.editor.workspace {
-                            ws.select(None);
-                        }
-                    }
                     self.run_tree_command(command, None);
                 }
                 _ => {}

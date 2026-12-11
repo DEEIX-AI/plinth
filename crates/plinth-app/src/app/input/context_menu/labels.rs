@@ -15,11 +15,6 @@ impl App {
             MenuCommand::Reveal if workspace_menu && cfg!(target_os = "macos") => {
                 MenuLabel::plain(t!("workspace-show-in-finder"))
             }
-            MenuCommand::NewFolder | MenuCommand::NewFile | MenuCommand::NewBase
-                if workspace_menu =>
-            {
-                MenuLabel::plain(command.label().trim_end_matches('…'))
-            }
             MenuCommand::CopyPath
                 if matches!(
                     self.overlays.context_menu.as_ref().map(|m| &m.target),

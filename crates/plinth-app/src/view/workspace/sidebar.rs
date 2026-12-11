@@ -600,7 +600,7 @@ fn draw_tree_entry(
                 (row.w - 12.0).max(0.0),
                 (row.h - 2.0).max(0.0),
             ),
-            [4.0; 4],
+            [5.0; 4],
         )
     } else {
         tree_row_pill(row, overflows)
@@ -614,7 +614,17 @@ fn draw_tree_entry(
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
     } else if notebook {
-        (active_file || selected || hovered).then(|| p.tab_strip_hover())
+        if active_file {
+            Some(if p.dark {
+                p.text.alpha(0.11)
+            } else {
+                p.popup_bg
+            })
+        } else if selected || hovered {
+            Some(p.tab_strip_hover())
+        } else {
+            None
+        }
     } else {
         row_color(p, selected, focused, hovered)
     };
@@ -636,6 +646,15 @@ fn draw_tree_entry(
 
     if let Some(color) = background {
         frame.rect_corners(pill.0, color, pill.1, clip);
+        if active_file && !retracting {
+            let outline = icons::rounded_outline(pill.0.x, pill.0.y, pill.0.w, pill.0.h, 5.0);
+            let rim = if p.dark {
+                Color::hex(0xFFFFFF).alpha(0.09)
+            } else {
+                Color::hex(0x000000).alpha(0.07)
+            };
+            frame.stroke(&outline, 1.0, rim, clip);
+        }
     }
 
     let mut x = if notebook {
@@ -708,20 +727,30 @@ fn draw_tree_entry(
         };
         if notebook && entry.kind == EntryKind::File {
             let (stem, ext_badge) = split_notebook_file_badge(app.hide_markdown_ext(), &entry.name);
-            let badge_font = 9.5_f32;
+            let badge_font = 9.0_f32;
+            let badge_pad_x = 4.0_f32;
             let badge_metrics = ext_badge.as_ref().map(|ext| {
                 let tw = frame.measure(FontKind::Ui, badge_font, ext);
                 (ext.as_str(), tw)
             });
-            let reserve = badge_metrics.map_or(0.0, |(_, tw)| tw + 10.0);
+            let reserve = badge_metrics.map_or(0.0, |(_, tw)| tw + badge_pad_x * 2.0 + 10.0);
             let stem_room = (room - reserve).max(16.0);
             let stem_text = truncate_end(frame, stem, app.fonts.ui, stem_room);
             ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
             if let Some((ext, tw)) = badge_metrics {
-                let bx = (tree.right() - 14.0 - tw).max(label_x);
-                let tag_rect = Rect::new(bx, row.y, tw, row.h);
-                if tag_rect.right() <= text_clip.right() + 1.0 && bx > label_x {
-                    let baseline = ui_baseline(app, row, badge_font);
+                let chip_w = tw + badge_pad_x * 2.0;
+                let chip_h = 15.0_f32;
+                let chip_x = (tree.right() - 12.0 - chip_w).max(label_x);
+                let chip_y = row.y + (row.h - chip_h) * 0.5;
+                let chip_rect = Rect::new(chip_x, chip_y, chip_w, chip_h);
+                if chip_rect.right() <= text_clip.right() + 1.0 && chip_x > label_x {
+                    let chip_fill = p.text.alpha(if active_file || selected || hovered {
+                        0.065
+                    } else {
+                        0.045
+                    });
+                    frame.rect_clipped(chip_rect, chip_fill, 3.0, clip);
+                    let baseline = ui_baseline(app, chip_rect, badge_font);
                     let tag_color = if active_file || selected || hovered {
                         p.text_muted
                     } else {
@@ -730,11 +759,11 @@ fn draw_tree_entry(
                     frame.text(
                         FontKind::Ui,
                         badge_font,
-                        bx,
+                        chip_x + badge_pad_x,
                         baseline,
                         ext,
                         tag_color,
-                        tag_rect.intersect(text_clip),
+                        chip_rect.intersect(text_clip),
                     );
                 }
             }

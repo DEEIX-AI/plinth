@@ -16,7 +16,7 @@ fn top_bar_doc_actions_replace_settings_button_and_respect_windows_chrome() {
     paint(&mut single);
     let capsule = single.layout.doc_actions;
     assert!(capsule.w > 0.0);
-    assert!(capsule.right() <= single.layout.view_header.right());
+    assert!(capsule.right() <= single.layout.top_bar.right());
 
     // 从命令打开设置页后胶囊依然不阻塞窗口控制或设置操作。
     assert!(single.run_action(crate::keymap::Action::Settings));
@@ -45,14 +45,14 @@ fn top_bar_doc_actions_replace_settings_button_and_respect_windows_chrome() {
     ws.relayout();
     paint(&mut ws);
     assert!(ws.layout.doc_actions.w > 0.0);
-    assert!(ws.layout.doc_actions.right() <= ws.layout.view_header.right());
-    assert!(ws.layout.tabs.right() <= ws.layout.controls.x);
+    assert!(ws.layout.doc_actions.right() <= ws.layout.controls.x);
 
-    ws.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::MultiOnly);
+    ws.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     ws.relayout();
     paint(&mut ws);
     assert!(ws.layout.doc_actions.w > 0.0);
-    assert!(ws.layout.doc_actions.right() <= ws.layout.controls.x);
+    assert!(ws.layout.doc_actions.right() <= ws.layout.view_header.right());
+    assert!(ws.layout.tabs.right() <= ws.layout.controls.x);
 
     let mut solo = blank_app(false);
     solo.panels.sidebar.legacy_chrome = false;

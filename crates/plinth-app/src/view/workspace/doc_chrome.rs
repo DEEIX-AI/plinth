@@ -86,20 +86,11 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
             } else {
                 p.text_muted
             };
-            match button {
-                DocActionButton::Info => {
-                    let (cx, cy) = center(rect);
-                    let strokes = [
-                        Stroke::Circle(cx, cy, 6.6),
-                        Stroke::Line(cx, cy - 0.35, cx, cy + 3.05),
-                    ];
-                    frame.stroke(&strokes, 1.3, color, clip);
-                    frame.rect_clipped(Rect::new(cx - 0.8, cy - 3.7, 1.6, 1.6), color, 0.8, clip);
-                }
-                DocActionButton::More => {
-                    icons::more(frame, center(rect), color, clip);
-                }
-            }
+            let icon = match button {
+                DocActionButton::Info => icons::LucideIcon::Info,
+                DocActionButton::More => icons::LucideIcon::Ellipsis,
+            };
+            icons::lucide(frame, icon, center(rect), 15.0, color, clip);
         }
     });
 }
@@ -519,9 +510,21 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
                 };
                 let room = (remaining - reserve).max(24.0).min(remaining);
                 let text = ellipsize(frame, seg, app.fonts.ui, room);
-                x = ui_text(frame, app, x, row, &text, p.text_muted, row);
+                let seg_color = if is_last && front {
+                    p.text
+                } else {
+                    p.text_muted
+                };
+                x = ui_text(frame, app, x, row, &text, seg_color, row);
                 if !is_last && x + sep_w < row.right() {
-                    ui_text(frame, app, x + 5.0, row, "/", p.text_dim, row);
+                    icons::chevron(
+                        frame,
+                        (x + sep_w * 0.5, row.y + row.h * 0.5 + 0.5),
+                        4.5,
+                        icons::Direction::Right,
+                        p.text_dim,
+                        row,
+                    );
                     x += sep_w;
                 }
             }
@@ -535,6 +538,15 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
                 let cy = row.y + row.h * 0.5;
                 frame.rect_clipped(Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0), dot_color, 3.0, row);
             }
+        }
+        let rule_w = (vh.w - 36.0).max(0.0);
+        if rule_w > 0.0 {
+            frame.rect_clipped(
+                Rect::new(vh.x + 18.0, (vh.bottom() - 1.0).max(vh.y), rule_w, 1.0),
+                p.text.alpha(if p.dark { 0.06 } else { 0.055 }),
+                0.0,
+                vh,
+            );
         }
     });
 

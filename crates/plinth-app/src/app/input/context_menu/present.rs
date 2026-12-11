@@ -498,16 +498,6 @@ impl App {
                         new_window_items,
                     ));
                 }
-                menu.extend([
-                    MenuEntry::Separator,
-                    MenuEntry::Item(MenuCommand::NotebookSearch, true),
-                    MenuEntry::Item(MenuCommand::NewFolder, true),
-                    MenuEntry::Item(MenuCommand::NewFile, true),
-                    MenuEntry::Item(MenuCommand::NewBase, true),
-                    MenuEntry::Separator,
-                    MenuEntry::Item(MenuCommand::NotebookSettings, true),
-                    MenuEntry::Item(MenuCommand::NotebookCloseWindow, true),
-                ]);
                 menu
             }
             MenuTarget::AppMenu => self.app_menu_entries(),

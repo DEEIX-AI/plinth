@@ -114,30 +114,18 @@ impl App {
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Outline | SidebarView::Search) => {
-                use crate::theme::TOP_BAR;
-                let toggle = self.layout.sidebar_button;
-                let btn_size = 26.0_f32;
-                let btn_y = (TOP_BAR - btn_size) * 0.5;
-                let step = btn_size + 4.0;
-                let lights = crate::layout::traffic_lights_end();
-                let start_x = if self.layout.app_menu_button.w > 0.0 {
-                    self.layout.app_menu_button.right() + 6.0
-                } else if lights > 0.0 {
-                    lights + 10.0
-                } else {
-                    10.0
-                };
-                let tab_slot = |idx: usize| {
-                    let x = start_x + idx as f32 * step;
-                    if x + btn_size + 4.0 <= toggle.x {
-                        Rect::new(x, btn_y, btn_size, btn_size).intersect(side)
-                    } else {
-                        Rect::default()
-                    }
-                };
-                nav.files_tab = tab_slot(0);
-                nav.search = tab_slot(1);
-                nav.outline = tab_slot(2);
+                let slots = crate::layout::view_tabs(
+                    self.layout.sidebar_button,
+                    side,
+                    &[
+                        (SidebarView::Files, 1.0),
+                        (SidebarView::Search, 1.0),
+                        (SidebarView::Outline, 1.0),
+                    ],
+                );
+                nav.files_tab = slots[0].0.intersect(side);
+                nav.search = slots[1].0.intersect(side);
+                nav.outline = slots[2].0.intersect(side);
                 let footer = Rect::new(
                     side.x,
                     (side.bottom() - FOOTER).max(side.y),
@@ -167,8 +155,9 @@ impl App {
                         Rect::new(side.x, TOP_BAR_END, side.w, EXPLORER_BAR_H).intersect(side);
                     nav.explorer_bar = exp;
                     let exp_btn = 26.0_f32;
-                    let btn_step = exp_btn + 4.0;
-                    let exp_start = exp.x + 12.0;
+                    let gap = ((exp.w - 20.0 - 5.0 * exp_btn) / 4.0).clamp(2.0, 6.0);
+                    let btn_step = exp_btn + gap;
+                    let exp_start = exp.x + 10.0;
                     let exp_y = exp.y + (exp.h - exp_btn) * 0.5;
                     let exp_slot = |idx: usize| {
                         Rect::new(exp_start + idx as f32 * btn_step, exp_y, exp_btn, exp_btn)
@@ -187,15 +176,11 @@ impl App {
             (false, SidebarView::Files | SidebarView::Outline) => {
                 use crate::theme::BUTTON_GAP;
                 let toggle = self.layout.sidebar_button;
-                let lights = crate::layout::traffic_lights_end();
-                let x = if self.layout.app_menu_button.w > 0.0 {
-                    self.layout.app_menu_button.right() + 6.0
-                } else if lights > 0.0 {
-                    lights + 10.0
-                } else {
-                    10.0
-                };
-                if self.config.outline != Some(false) && x + toggle.w + BUTTON_GAP <= toggle.x {
+                let x = (side.right() - 10.0 - toggle.w).max(toggle.right() + BUTTON_GAP);
+                if self.config.outline != Some(false)
+                    && x >= toggle.right() + BUTTON_GAP
+                    && x + toggle.w + 8.0 <= side.right()
+                {
                     nav.outline = Rect::new(x, toggle.y, toggle.w, toggle.h).intersect(side);
                 }
                 if self.panels.sidebar.view == SidebarView::Files {

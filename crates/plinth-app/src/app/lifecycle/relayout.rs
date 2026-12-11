@@ -106,7 +106,7 @@ impl App {
                 8.0
             };
             l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-            l.sidebar_button.x = (l.sidebar.right() - 8.0 - BUTTON).max(closed_x);
+            l.sidebar_button.x = closed_x;
             let right = l.tabs.right();
             l.tabs.x = (l.top_bar.x + 8.0).max(l.sidebar_button.right() + 6.0);
             l.tabs.w = (right - l.tabs.x).max(0.0);

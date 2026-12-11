@@ -1170,6 +1170,20 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
         );
         assert_eq!(pixel(active.x - 2.0, active.bottom() - 6.0), strip_bg);
         assert_eq!(pixel(active.right() + 2.0, active.bottom() - 6.0), strip_bg);
+
+        // 最左端第一个标签的左下外翻弧线也不应被 `view.x` 裁掉。
+        app.activate_tab(0);
+        paint(&mut app);
+        let image0 = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let pixel0 = |x: f32, y: f32| {
+            let px = (x * scale) as usize;
+            let py = (y * scale) as usize;
+            image0.pixels[py * image0.width as usize + px]
+        };
+        let tab0 = tab_rect(&app, 0);
+        assert_eq!(pixel0(tab0.x - 1.5, tab0.bottom() - 1.0), editor_bg);
+        assert_eq!(pixel0(tab0.right() + 1.5, tab0.bottom() - 1.0), editor_bg);
+        assert_eq!(pixel0(tab0.x - 2.0, tab0.bottom() - 6.0), strip_bg);
     }
 
     let _ = std::fs::remove_dir_all(&dir);

@@ -308,11 +308,14 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let mut x = view.x - scroll;
     let mut lifted = None;
     let mut active_draw = None;
-    let left_pad = if scroll > 0.0 { 0.0 } else { TAB_FLARE_RADIUS };
-    let right_pad = if max_scroll - scroll > 0.0 {
-        0.0
+    let left_pad = (TAB_FLARE_RADIUS - scroll).clamp(0.0, (view.x - app.layout.top_bar.x).max(0.0));
+    let right_limit = list
+        .map(|l| (l.x - TAB_LIST_GAP - BUTTON - 6.0).max(view.right()))
+        .unwrap_or_else(|| app.layout.top_bar.right());
+    let right_pad = if overflow {
+        (TAB_FLARE_RADIUS - (max_scroll - scroll)).clamp(0.0, (right_limit - view.right()).max(0.0))
     } else {
-        TAB_FLARE_RADIUS
+        TAB_FLARE_RADIUS.min((app.layout.top_bar.right() - view.right()).max(0.0))
     };
     let flare_clip = Rect::new(
         view.x - left_pad,
@@ -398,7 +401,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
             let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
             frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, clip);
+                let mut hit = draw_tab(app, frame, index, full, label, clip, flare_clip);
                 hit.tab = tab;
                 hits.push(hit);
             });
@@ -428,7 +431,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
             let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
             frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, clip);
+                let mut hit = draw_tab(app, frame, index, full, label, clip, flare_clip);
                 hit.tab = tab;
                 hits.push(hit);
             });
@@ -735,6 +738,13 @@ fn draw_connected_tab_fill(
         if left_clip.w > 0.0 && left_clip.h > 0.0 {
             let left_box = Rect::new(tab.x - 2.0 * r, tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
             frame.within(left_clip, |frame| frame.round_corners(left_box, r, fill));
+            let stroke_clip = Rect::new(
+                (left_clip.x - 1.0).max(0.0),
+                (left_clip.y - 1.0).max(0.0),
+                left_clip.w + 1.5,
+                left_clip.h + 1.0,
+            )
+            .intersect(flare_clip);
             frame.stroke(
                 &[Stroke::Arc(
                     tab.x - r,
@@ -745,13 +755,20 @@ fn draw_connected_tab_fill(
                 )],
                 1.0,
                 border,
-                left_clip,
+                stroke_clip,
             );
         }
         let right_clip = Rect::new(tab.right(), tab.bottom() - r, r, r).intersect(flare_clip);
         if right_clip.w > 0.0 && right_clip.h > 0.0 {
             let right_box = Rect::new(tab.right(), tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
             frame.within(right_clip, |frame| frame.round_corners(right_box, r, fill));
+            let stroke_clip = Rect::new(
+                (right_clip.x - 0.5).max(0.0),
+                (right_clip.y - 1.0).max(0.0),
+                right_clip.w + 1.5,
+                right_clip.h + 1.0,
+            )
+            .intersect(flare_clip);
             frame.stroke(
                 &[Stroke::Arc(
                     tab.right() + r,
@@ -762,7 +779,7 @@ fn draw_connected_tab_fill(
                 )],
                 1.0,
                 border,
-                right_clip,
+                stroke_clip,
             );
         }
     }
@@ -871,9 +888,8 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.tabs.clear();
 
     let area = app.layout.tabs;
-    let top = area.y + TAB_TOP_INSET;
-    let tab_h = (area.h - TAB_TOP_INSET).max(0.0);
-    let button_y = top + (tab_h - BUTTON) / 2.0;
+    let tab_h = area.h;
+    let button_y = area.y + (area.h - BUTTON) * 0.5;
     if area.w <= BUTTON + 8.0 {
         app.tabs.new_tab = Rect::default();
         return;
@@ -883,7 +899,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let max_text_right = (area.right() - BUTTON - 8.0).max(area.x + 8.0);
     let row = Rect::new(
         area.x + 6.0,
-        top,
+        area.y,
         (max_text_right - (area.x + 6.0)).max(0.0),
         tab_h,
     );
@@ -910,7 +926,14 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         let next_x = ui_text(frame, app, x, row, &text, color, row);
         x = next_x;
         if !is_last && x + sep_w < row.right() {
-            ui_text(frame, app, x + 5.0, row, "/", p.text_dim, row);
+            icons::chevron(
+                frame,
+                (x + sep_w * 0.5, cy + 0.5),
+                4.5,
+                icons::Direction::Right,
+                p.text_dim,
+                row,
+            );
             x += sep_w;
         }
     }
