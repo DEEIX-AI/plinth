@@ -517,7 +517,7 @@ impl SettingsLayout {
                 .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
             SettingControl::CopyValue => Some(SettingsPart::Copy(row.setting)),
             SettingControl::Link => Some(SettingsPart::Link(row.setting)),
-            SettingControl::Search => None,
+            SettingControl::Search | SettingControl::Planned => None,
         }
     }
 }

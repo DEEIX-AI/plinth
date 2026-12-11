@@ -27,6 +27,10 @@ fn settings_pages_map_to_expected_domains() {
     assert_eq!(Setting::Repository.page(), Some(SettingsPage::About));
     assert_eq!(Setting::License.page(), Some(SettingsPage::About));
 
+    assert!(Setting::MarkdownCodeWordWrap.is_planned());
+    assert!(Setting::ImageRelativePath.is_planned());
+    assert!(!Setting::Language.is_planned());
+
     assert_eq!(
         SettingsPage::ImportExport.title(),
         plinth_i18n::t!("settings-page-import-export")
@@ -35,6 +39,51 @@ fn settings_pages_map_to_expected_domains() {
     assert!(SettingsPage::Extensions.is_beta());
     assert!(!SettingsPage::Sync.is_beta());
     assert!(!SettingsPage::About.is_beta());
+}
+
+#[test]
+fn planned_settings_render_as_non_interactive_placeholders() {
+    use crate::layout::SettingControl;
+
+    let mut app = blank_app(false);
+    let initial_config = app.config.clone();
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Markdown);
+    paint(&mut app);
+
+    let planned = Setting::MarkdownCodeWordWrap;
+    assert_eq!(planned.control(), SettingControl::Planned);
+    assert!(planned.is_planned());
+    assert_eq!(planned.page(), Some(SettingsPage::Markdown));
+
+    let layout = app.settings_layout();
+    let row = layout
+        .row(planned)
+        .expect("planned setting should lay out on Markdown page");
+    let control = row.control;
+    assert!(control.w > 0.0 && control.h > 0.0);
+
+    // Clicking or hovering a planned row's badge is non-interactive and mutates nothing.
+    let cx = control.x + control.w / 2.0;
+    let cy = control.y + control.h / 2.0;
+    assert_eq!(app.settings_part_at(cx, cy), None);
+    click(&mut app, (cx, cy));
+    assert_eq!(app.config, initial_config);
+
+    // Keyboard activation and stepping on a planned item also leave config untouched.
+    app.settings_open_result(planned);
+    assert_eq!(app.settings.selected, planned);
+    app.settings_activate();
+    app.settings_step(true);
+    app.settings_step(false);
+    assert_eq!(app.config, initial_config);
+
+    // Search surfaces planned items and jumping selects them on their target page.
+    let found = Setting::found("折行", app.settings_modules());
+    assert!(found.contains(&planned));
+    app.settings_open_result(Setting::ImageRelativePath);
+    assert_eq!(app.settings_layout().page, SettingsPage::Images);
+    assert_eq!(app.settings.selected, Setting::ImageRelativePath);
 }
 
 #[cfg(not(feature = "experimental-modules"))]
@@ -94,6 +143,8 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
             Setting::ExportPdfPageSize,
             Setting::ExportHtmlInlineAssets,
             Setting::ExportMarkdownFrontMatter,
+            Setting::ExportPdfLayout,
+            Setting::ExportPresetsManager,
         ]
     );
 
@@ -127,6 +178,8 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
                             | Setting::ExportPdfPageSize
                             | Setting::ExportHtmlInlineAssets
                             | Setting::ExportMarkdownFrontMatter
+                            | Setting::ExportPdfLayout
+                            | Setting::ExportPresetsManager
                     )
             }),
         "unexpected import hits: {import_hits:?}"

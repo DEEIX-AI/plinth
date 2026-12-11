@@ -433,9 +433,70 @@ pub enum Setting {
     ///
     /// 该页没有设置项，选中这一项即表示停留在该页。
     KeySearch,
+    /// 通用页规划占位：外部传入文件打开方式。
+    ExternalFileOpen,
+    /// 通用页规划占位：关闭最后一个窗口时退出应用。
+    QuitOnLastWindowClose,
+    /// 外观页规划占位：标题独立字体。
+    HeadingFont,
+    /// 外观页规划占位：界面字体与字号。
+    UiFont,
+    /// 外观页规划占位：字数统计单位（中文字数 / 英文单词 / 字符数）。
+    WordCountUnit,
+    /// 编辑与写作页规划占位：括号与 Markdown 符号自动配对。
+    AutoPairBrackets,
+    /// 编辑与写作页规划占位：智能 Tab 跳出与列表缩进。
+    SmartTabNavigation,
+    /// 编辑与写作页规划占位：中文与英文数字间自动加空格。
+    AutoSpaceCjk,
+    /// 编辑与写作页规划占位：拼写检查与词典。
+    SpellCheck,
+    /// 编辑与写作页规划占位：默认换行符（LF / CRLF）。
+    DefaultLineEnding,
+    /// Markdown 页规划占位：扩展行内语法开关（高亮、上下标、脚注、双链等）。
+    MarkdownExtendedSyntax,
+    /// Markdown 页规划占位：YAML Front Matter 展示模式。
+    MarkdownFrontMatterView,
+    /// Markdown 页规划占位：标题与无序列表默认生成格式。
+    MarkdownSerializationStyle,
+    /// Markdown 页规划占位：代码块长行自动折行。
+    MarkdownCodeWordWrap,
+    /// Markdown 页规划占位：数学公式开关与分隔符风格。
+    MarkdownMathDelimiters,
+    /// 文件与工作区页规划占位：删除文件确认与回收站策略。
+    DeleteTrashPolicy,
+    /// 文件与工作区页规划占位：新建文档默认扩展名。
+    DefaultFileExtension,
+    /// 文件与工作区页规划占位：文件树排序规则。
+    FileTreeSortOrder,
+    /// 文件与工作区页规划占位：移动或重命名文档时自动更新内部链接。
+    AutoUpdateLinksOnRename,
+    /// 图像与附件页规划占位：拖入或粘贴图片时的默认处理操作。
+    ImageInsertAction,
+    /// 图像与附件页规划占位：优先使用相对路径及 `./` 前缀。
+    ImageRelativePath,
+    /// 图像与附件页规划占位：本地与远程图片自动收集策略。
+    ImageLocalizeRemote,
+    /// 同步页规划占位：图形化同步通道配置。
+    SyncProfileForm,
+    /// 同步页规划占位：最近同步状态与冲突摘要。
+    SyncStatusOverview,
+    /// 导入与导出页规划占位：PDF 页边距、页眉页脚与目录排版。
+    ExportPdfLayout,
+    /// 导入与导出页规划占位：图形化导出预设管理。
+    ExportPresetsManager,
+    /// 关于页规划占位：一键复制环境与版本诊断信息。
+    CopyDiagnostics,
+    /// 关于页规划占位：打开本地日志与崩溃记录目录。
+    OpenLogsDirectory,
 }
 
 impl Setting {
+    /// 返回当前设置项是否为尚未接通实现的规划占位行。
+    pub fn is_planned(self) -> bool {
+        self.control() == SettingControl::Planned
+    }
+
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
@@ -519,6 +580,8 @@ pub enum SettingControl {
     Link,
     /// 右侧的按钮（「检查更新」）。
     Button,
+    /// 尚未实现的规划项占位：右侧显示「计划中」徽标，不可点击或修改。
+    Planned,
 }
 
 /// 返回一段界面文字的函数；文字随当前界面语言变化，常量表中以此代替字符串。

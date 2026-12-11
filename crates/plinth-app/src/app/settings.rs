@@ -875,7 +875,8 @@ impl App {
             | SettingControl::Search
             | SettingControl::CopyValue
             | SettingControl::Link
-            | SettingControl::Button => {}
+            | SettingControl::Button
+            | SettingControl::Planned => {}
         }
     }
 
@@ -951,6 +952,7 @@ impl App {
             SettingControl::Link => self.settings_open_link(setting),
             SettingControl::Stepper | SettingControl::Themes => self.settings_step(true),
             SettingControl::Search => self.focus = Focus::KeySearch,
+            SettingControl::Planned => {}
         }
     }
 

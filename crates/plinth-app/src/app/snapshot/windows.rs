@@ -850,6 +850,7 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
     {
         let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
         settings.frame.renderer = blank_app(false).frame.renderer.take();
+        settings.settings_scroll_setting_into_view(Setting::StatusBar);
         paint(settings);
         assert!(!settings.switch_on(Setting::StatusBar));
         click_part(settings, SettingsPart::Switch(Setting::StatusBar));
@@ -885,6 +886,7 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
     // 再次关闭开关，主窗口状态栏应恢复隐藏。
     {
         let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
+        settings.settings_scroll_setting_into_view(Setting::StatusBar);
         paint(settings);
         assert!(settings.switch_on(Setting::StatusBar));
         click_part(settings, SettingsPart::Switch(Setting::StatusBar));

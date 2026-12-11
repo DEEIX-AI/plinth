@@ -112,7 +112,12 @@ impl SettingsPage {
         };
         match self {
             SettingsPage::General => {
-                let mut system = vec![Setting::Language, Setting::RestoreWindow];
+                let mut system = vec![
+                    Setting::Language,
+                    Setting::RestoreWindow,
+                    Setting::ExternalFileOpen,
+                    Setting::QuitOnLastWindowClose,
+                ];
                 if macos {
                     system.push(Setting::DefaultMarkdownApp);
                 }
@@ -140,7 +145,9 @@ impl SettingsPage {
             SettingsPage::Appearance => {
                 let fonts = vec![
                     Setting::BodyFont,
+                    Setting::HeadingFont,
                     Setting::CodeFont,
+                    Setting::UiFont,
                     Setting::MarkdownFontSize,
                 ];
                 vec![
@@ -170,7 +177,8 @@ impl SettingsPage {
                         ],
                     },
                     {
-                        let mut interface = vec![Setting::UiZoom, Setting::StatusBar];
+                        let mut interface =
+                            vec![Setting::UiZoom, Setting::StatusBar, Setting::WordCountUnit];
                         #[cfg(not(target_arch = "wasm32"))]
                         if !macos {
                             interface.push(Setting::AppMenuButton);
@@ -188,6 +196,11 @@ impl SettingsPage {
                         Setting::MarkdownLineNumbers,
                         Setting::MarkdownFocus,
                         Setting::MarkdownTypewriter,
+                        Setting::AutoPairBrackets,
+                        Setting::SmartTabNavigation,
+                        Setting::AutoSpaceCjk,
+                        Setting::SpellCheck,
+                        Setting::DefaultLineEnding,
                     ],
                 ),
                 group(
@@ -209,11 +222,23 @@ impl SettingsPage {
             SettingsPage::Markdown => vec![
                 group(
                     t!("settings-section-markdown-syntax"),
-                    vec![Setting::MarkdownPreserveLineBreaks],
+                    vec![
+                        Setting::MarkdownPreserveLineBreaks,
+                        Setting::MarkdownExtendedSyntax,
+                        Setting::MarkdownFrontMatterView,
+                        Setting::MarkdownSerializationStyle,
+                    ],
                 ),
                 group(
                     t!("settings-section-markdown-code-blocks"),
-                    vec![Setting::MarkdownCodeLineNumbers],
+                    vec![
+                        Setting::MarkdownCodeLineNumbers,
+                        Setting::MarkdownCodeWordWrap,
+                    ],
+                ),
+                group(
+                    t!("settings-section-markdown-math"),
+                    vec![Setting::MarkdownMathDelimiters],
                 ),
             ],
             SettingsPage::Workspace => vec![
@@ -225,6 +250,8 @@ impl SettingsPage {
                         Setting::AutoSave,
                         Setting::HotExit,
                         Setting::ConfirmClose,
+                        Setting::DeleteTrashPolicy,
+                        Setting::DefaultFileExtension,
                     ],
                 ),
                 group(
@@ -237,7 +264,12 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-section-tree-outline"),
-                    vec![Setting::CompactFolders, Setting::Outline],
+                    vec![
+                        Setting::CompactFolders,
+                        Setting::Outline,
+                        Setting::FileTreeSortOrder,
+                        Setting::AutoUpdateLinksOnRename,
+                    ],
                 ),
                 group(
                     t!("settings-section-workspace-config"),
@@ -251,6 +283,9 @@ impl SettingsPage {
                         Setting::WorkspaceImageFolder,
                         Setting::ImageFolder,
                         Setting::ImageName,
+                        Setting::ImageInsertAction,
+                        Setting::ImageRelativePath,
+                        Setting::ImageLocalizeRemote,
                     ],
                 ),
                 group(
@@ -273,7 +308,13 @@ impl SettingsPage {
                     }
                 }
                 sync_items.push(Setting::SyncConflictPolicy);
-                vec![group(t!("settings-section-sync-folders"), sync_items)]
+                vec![
+                    group(t!("settings-section-sync-folders"), sync_items),
+                    group(
+                        t!("settings-section-sync-status"),
+                        vec![Setting::SyncProfileForm, Setting::SyncStatusOverview],
+                    ),
+                ]
             }
             SettingsPage::ImportExport => {
                 #[cfg_attr(
@@ -294,6 +335,8 @@ impl SettingsPage {
                             Setting::ExportPdfPageSize,
                             Setting::ExportHtmlInlineAssets,
                             Setting::ExportMarkdownFrontMatter,
+                            Setting::ExportPdfLayout,
+                            Setting::ExportPresetsManager,
                         ]);
                         items
                     }),
@@ -362,7 +405,12 @@ impl SettingsPage {
             SettingsPage::About => vec![
                 group(
                     t!("settings-section-diagnostics"),
-                    vec![Setting::Version, Setting::ReleaseNotes],
+                    vec![
+                        Setting::Version,
+                        Setting::ReleaseNotes,
+                        Setting::CopyDiagnostics,
+                        Setting::OpenLogsDirectory,
+                    ],
                 ),
                 group(
                     t!("settings-section-resources"),

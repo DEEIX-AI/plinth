@@ -31,13 +31,23 @@ fn search_finds_settings_on_every_page() {
     app.config.terminal_enabled = Some(true);
     app.open_settings();
 
-    // 名称含「字号」的设置项分布在编辑器、终端两页：按页分组，以页名为标题，选中第一条。
+    // 名称含「字号」的设置项分布在外观、编辑与写作、终端三页：按页分组，以页名为标题，选中第一条。
     search(&mut app, "字号");
     assert!(app.settings_layout().searching);
     let (rows, titles) = listed(&app);
-    assert_eq!(rows, [Setting::EditorSize, Setting::TerminalSize]);
-    assert_eq!(titles, ["编辑与写作 › 源码与纯文本", "终端 › 布局与字体"]);
-    assert_eq!(app.settings.selected, Setting::EditorSize);
+    assert_eq!(
+        rows,
+        [Setting::UiFont, Setting::EditorSize, Setting::TerminalSize]
+    );
+    assert_eq!(
+        titles,
+        [
+            "外观 › Markdown 字体",
+            "编辑与写作 › 源码与纯文本",
+            "终端 › 布局与字体"
+        ]
+    );
+    assert_eq!(app.settings.selected, Setting::UiFont);
 
     // 说明也参与匹配，不区分大小写：「导出」出现在外观页「内容宽度」的说明中。
     search(&mut app, "导出");
@@ -54,7 +64,7 @@ fn search_finds_settings_on_every_page() {
     assert!(titles.iter().any(|title| title == "外观 › 主题"));
 
     // 已撤下的设置页也不参与搜索。
-    for query in ["拼写检查", "严格模式", "SSH 远程"] {
+    for query in ["严格模式", "SSH 远程"] {
         search(&mut app, query);
         assert!(listed(&app).0.is_empty(), "{query}");
     }
@@ -67,7 +77,7 @@ fn search_finds_settings_on_every_page() {
     // 终端模块关闭时不列出终端页的设置项。
     app.config.terminal_enabled = Some(false);
     search(&mut app, "字号");
-    assert_eq!(listed(&app).0, [Setting::EditorSize]);
+    assert_eq!(listed(&app).0, [Setting::UiFont, Setting::EditorSize]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

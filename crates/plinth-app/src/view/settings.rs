@@ -209,8 +209,24 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
 }
 
-fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Rect) {
+fn draw_pill(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    text_color: Color,
+    clip: Rect,
+) {
     let p = &app.palette;
+    let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+    frame.rect_clipped(rect, p.group_bg, rect.h / 2.0, clip);
+    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0);
+    frame.stroke(&outline, 1.0, p.border, clip);
+    let x = rect.x + ((rect.w - text_w) / 2.0).max(0.0);
+    ui_text_small(frame, app, x, rect, label, text_color, clip);
+}
+
+fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Rect) {
     let label = t!("settings-badge-beta");
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
     let h = 18.0_f32.min((row.h - 4.0).max(14.0));
@@ -219,10 +235,18 @@ fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Re
     if rect.right() > clip.right() {
         return;
     }
-    frame.rect_clipped(rect, p.group_bg, h / 2.0, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, h / 2.0);
-    frame.stroke(&outline, 1.0, p.border, clip);
-    ui_text_small(frame, app, rect.x + 6.0, rect, label, p.text_muted, clip);
+    draw_pill(app, frame, rect, label, app.palette.text_muted, clip);
+}
+
+fn draw_planned_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
+    draw_pill(
+        app,
+        frame,
+        rect,
+        t!("settings-badge-planned"),
+        app.palette.text_dim,
+        clip,
+    );
 }
 
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（图标、文字）。
@@ -454,8 +478,11 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     }
 
     let x = row.row.x + SETTINGS_INSET;
+    let planned = row.setting.is_planned();
     let label_color = if app.settings.hover == Some(SettingsPart::Result(row.setting)) {
         p.accent
+    } else if planned {
+        p.text_muted
     } else {
         p.text
     };
@@ -542,7 +569,8 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                         };
                         let at =
                             Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
-                        ui_text_small(frame, app, x, at, &line, p.text_muted, clip);
+                        let desc_color = if planned { p.text_dim } else { p.text_muted };
+                        ui_text_small(frame, app, x, at, &line, desc_color, clip);
                     }
                 }
             }
@@ -740,6 +768,10 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         }
         SettingControl::Themes => {
             draw_mode(app, frame, row, clip);
+            None
+        }
+        SettingControl::Planned => {
+            draw_planned_badge(app, frame, row.control, clip);
             None
         }
     }

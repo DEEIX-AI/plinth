@@ -320,7 +320,7 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
     assert_eq!(app.settings.selected, Setting::ExportPandocPath);
     #[cfg(any(target_arch = "wasm32", not(feature = "experimental-modules")))]
-    assert_eq!(app.settings.selected, Setting::ExportMarkdownFrontMatter);
+    assert_eq!(app.settings.selected, Setting::ExportPresetsManager);
 
     // 主题：← → 在三个选项之间切换，到头后不再变化。
     app.settings_show_page(SettingsPage::Appearance);

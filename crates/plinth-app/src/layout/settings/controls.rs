@@ -109,6 +109,11 @@ pub(super) fn control_rect(
             (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H)
         }
         (SettingControl::Themes, _) => (segmented_width(), SETTINGS_CONTROL_H),
+        (SettingControl::Planned, _) => {
+            let label = plinth_i18n::t!("settings-badge-planned");
+            let w = (measure(SettingsMeasure::SmallText(label)) + 16.0).ceil();
+            (w, 20.0)
+        }
     };
     // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
     let w = w.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));

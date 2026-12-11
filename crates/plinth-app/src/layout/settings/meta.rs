@@ -112,6 +112,34 @@ impl Setting {
             Setting::SystemProxy => t!("settings-system-proxy"),
             Setting::TerminalModule => t!("settings-enable-terminal-module"),
             Setting::KeySearch => t!("settings-key-search"),
+            Setting::ExternalFileOpen => t!("settings-planned-external-file-open"),
+            Setting::QuitOnLastWindowClose => t!("settings-planned-quit-on-last-window"),
+            Setting::HeadingFont => t!("settings-planned-heading-font"),
+            Setting::UiFont => t!("settings-planned-ui-font"),
+            Setting::WordCountUnit => t!("settings-planned-word-count-unit"),
+            Setting::AutoPairBrackets => t!("settings-planned-auto-pair-brackets"),
+            Setting::SmartTabNavigation => t!("settings-planned-smart-tab"),
+            Setting::AutoSpaceCjk => t!("settings-planned-auto-space-cjk"),
+            Setting::SpellCheck => t!("settings-planned-spell-check"),
+            Setting::DefaultLineEnding => t!("settings-planned-line-ending"),
+            Setting::MarkdownExtendedSyntax => t!("settings-planned-md-extended-syntax"),
+            Setting::MarkdownFrontMatterView => t!("settings-planned-md-front-matter-view"),
+            Setting::MarkdownSerializationStyle => t!("settings-planned-md-serialization-style"),
+            Setting::MarkdownCodeWordWrap => t!("settings-planned-md-code-word-wrap"),
+            Setting::MarkdownMathDelimiters => t!("settings-planned-md-math-delimiters"),
+            Setting::DeleteTrashPolicy => t!("settings-planned-delete-trash-policy"),
+            Setting::DefaultFileExtension => t!("settings-planned-default-file-extension"),
+            Setting::FileTreeSortOrder => t!("settings-planned-tree-sort-order"),
+            Setting::AutoUpdateLinksOnRename => t!("settings-planned-auto-update-links"),
+            Setting::ImageInsertAction => t!("settings-planned-image-insert-action"),
+            Setting::ImageRelativePath => t!("settings-planned-image-relative-path"),
+            Setting::ImageLocalizeRemote => t!("settings-planned-image-localize-remote"),
+            Setting::SyncProfileForm => t!("settings-planned-sync-profile-form"),
+            Setting::SyncStatusOverview => t!("settings-planned-sync-status-overview"),
+            Setting::ExportPdfLayout => t!("settings-planned-export-pdf-layout"),
+            Setting::ExportPresetsManager => t!("settings-planned-export-presets-manager"),
+            Setting::CopyDiagnostics => t!("settings-planned-copy-diagnostics"),
+            Setting::OpenLogsDirectory => t!("settings-planned-open-logs-dir"),
         }
     }
 
@@ -204,6 +232,42 @@ impl Setting {
             Setting::TerminalApplicationPriority => {
                 Some(t!("settings-terminal-application-priority-desc"))
             }
+            Setting::ExternalFileOpen => Some(t!("settings-planned-external-file-open-desc")),
+            Setting::QuitOnLastWindowClose => Some(t!("settings-planned-quit-on-last-window-desc")),
+            Setting::HeadingFont => Some(t!("settings-planned-heading-font-desc")),
+            Setting::UiFont => Some(t!("settings-planned-ui-font-desc")),
+            Setting::WordCountUnit => Some(t!("settings-planned-word-count-unit-desc")),
+            Setting::AutoPairBrackets => Some(t!("settings-planned-auto-pair-brackets-desc")),
+            Setting::SmartTabNavigation => Some(t!("settings-planned-smart-tab-desc")),
+            Setting::AutoSpaceCjk => Some(t!("settings-planned-auto-space-cjk-desc")),
+            Setting::SpellCheck => Some(t!("settings-planned-spell-check-desc")),
+            Setting::DefaultLineEnding => Some(t!("settings-planned-line-ending-desc")),
+            Setting::MarkdownExtendedSyntax => Some(t!("settings-planned-md-extended-syntax-desc")),
+            Setting::MarkdownFrontMatterView => {
+                Some(t!("settings-planned-md-front-matter-view-desc"))
+            }
+            Setting::MarkdownSerializationStyle => {
+                Some(t!("settings-planned-md-serialization-style-desc"))
+            }
+            Setting::MarkdownCodeWordWrap => Some(t!("settings-planned-md-code-word-wrap-desc")),
+            Setting::MarkdownMathDelimiters => Some(t!("settings-planned-md-math-delimiters-desc")),
+            Setting::DeleteTrashPolicy => Some(t!("settings-planned-delete-trash-policy-desc")),
+            Setting::DefaultFileExtension => {
+                Some(t!("settings-planned-default-file-extension-desc"))
+            }
+            Setting::FileTreeSortOrder => Some(t!("settings-planned-tree-sort-order-desc")),
+            Setting::AutoUpdateLinksOnRename => Some(t!("settings-planned-auto-update-links-desc")),
+            Setting::ImageInsertAction => Some(t!("settings-planned-image-insert-action-desc")),
+            Setting::ImageRelativePath => Some(t!("settings-planned-image-relative-path-desc")),
+            Setting::ImageLocalizeRemote => Some(t!("settings-planned-image-localize-remote-desc")),
+            Setting::SyncProfileForm => Some(t!("settings-planned-sync-profile-form-desc")),
+            Setting::SyncStatusOverview => Some(t!("settings-planned-sync-status-overview-desc")),
+            Setting::ExportPdfLayout => Some(t!("settings-planned-export-pdf-layout-desc")),
+            Setting::ExportPresetsManager => {
+                Some(t!("settings-planned-export-presets-manager-desc"))
+            }
+            Setting::CopyDiagnostics => Some(t!("settings-planned-copy-diagnostics-desc")),
+            Setting::OpenLogsDirectory => Some(t!("settings-planned-open-logs-dir-desc")),
             _ => None,
         }
     }
@@ -314,6 +378,34 @@ impl Setting {
             | Setting::AgentHookCommand
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
+            Setting::ExternalFileOpen
+            | Setting::QuitOnLastWindowClose
+            | Setting::HeadingFont
+            | Setting::UiFont
+            | Setting::WordCountUnit
+            | Setting::AutoPairBrackets
+            | Setting::SmartTabNavigation
+            | Setting::AutoSpaceCjk
+            | Setting::SpellCheck
+            | Setting::DefaultLineEnding
+            | Setting::MarkdownExtendedSyntax
+            | Setting::MarkdownFrontMatterView
+            | Setting::MarkdownSerializationStyle
+            | Setting::MarkdownCodeWordWrap
+            | Setting::MarkdownMathDelimiters
+            | Setting::DeleteTrashPolicy
+            | Setting::DefaultFileExtension
+            | Setting::FileTreeSortOrder
+            | Setting::AutoUpdateLinksOnRename
+            | Setting::ImageInsertAction
+            | Setting::ImageRelativePath
+            | Setting::ImageLocalizeRemote
+            | Setting::SyncProfileForm
+            | Setting::SyncStatusOverview
+            | Setting::ExportPdfLayout
+            | Setting::ExportPresetsManager
+            | Setting::CopyDiagnostics
+            | Setting::OpenLogsDirectory => SettingControl::Planned,
         }
     }
 }

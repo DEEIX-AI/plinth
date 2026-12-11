@@ -162,6 +162,7 @@ fn a_font_can_be_chosen_from_the_menu() {
     let mut app = app_with(&dir, false);
     app.open_settings();
     app.settings_show_page(Setting::EditorFont.page().unwrap());
+    app.settings_scroll_setting_into_view(Setting::EditorFont);
     paint(&mut app);
 
     // 点输入框右端的按钮弹出字体菜单；点其余位置仍是输入框。
@@ -308,7 +309,9 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         Setting::InstallTheme,
         Setting::ThemesDirectory,
         Setting::BodyFont,
+        Setting::HeadingFont,
         Setting::CodeFont,
+        Setting::UiFont,
         Setting::MarkdownFontSize,
         Setting::LineHeight,
         Setting::LetterSpacing,
@@ -316,6 +319,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         Setting::ParagraphSpacing,
         Setting::UiZoom,
         Setting::StatusBar,
+        Setting::WordCountUnit,
     ];
     if !cfg!(any(target_os = "macos", target_arch = "wasm32")) {
         expected.push(Setting::AppMenuButton);
