@@ -192,9 +192,8 @@ impl App {
         let Some(path) = doc.path.clone() else {
             return;
         };
-        let mine = doc.text_range(0, usize::MAX).unwrap_or_default();
         let copy_path = conflict_copy_path(&path, crate::system::local_time());
-        if let Err(error) = plinth_backend::fs::write(&copy_path, mine.as_bytes()) {
+        if let Err(error) = doc.write_copy(&copy_path) {
             let error = error.to_string();
             self.notify(
                 NoticeKind::Error,
@@ -202,15 +201,12 @@ impl App {
             );
             return;
         }
-        let copy_name = plinth_editor::display_name(&copy_path);
-        self.take_disk_version(id);
+        let copy_name = plinth_editor::display_name(&copy_path).into_owned();
+        self.files_created(vec![copy_path]);
         if self.library_shown() {
             self.refresh_library();
         }
-        self.flash(t!(
-            "editor-disk-conflict-kept-both",
-            name = copy_name.as_ref()
-        ));
+        self.take_disk_version_with(id, Some(copy_name));
     }
 
     /// 打开（或刷新）一个并排差异的标签：左边是磁盘上的版本，右边是未保存的内容。
@@ -308,6 +304,10 @@ impl App {
     /// 读取和比较在后台进行（大文件需要重新建索引，普通文件需要逐行比较），完成后由
     /// [`App::finish_take_disk_version`] 换上。
     fn take_disk_version(&mut self, id: DocumentId) {
+        self.take_disk_version_with(id, None);
+    }
+
+    fn take_disk_version_with(&mut self, id: DocumentId, kept_copy: Option<String>) {
         let Some(take) = self
             .editor
             .document(id)
@@ -318,12 +318,17 @@ impl App {
         let ticket = self.disk.rereads.reencodes.issue(id);
         let sender = self.disk.rereads.results.0.clone();
         self.spawn_then(UserEvent::Reread, move || {
-            let _ = sender.send((id, ticket, DiskBack::Taken(take.read())));
+            let _ = sender.send((id, ticket, DiskBack::Taken(take.read(), kept_copy)));
         });
     }
 
     /// 换上后台读好的磁盘版本 `read`；读取期间文档被编辑过时不换，冲突仍然保留。
-    pub(in crate::app) fn finish_take_disk_version(&mut self, id: DocumentId, read: DiskTaken) {
+    pub(in crate::app) fn finish_take_disk_version(
+        &mut self,
+        id: DocumentId,
+        read: DiskTaken,
+        kept_copy: Option<String>,
+    ) {
         let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
@@ -331,18 +336,27 @@ impl App {
         match doc.finish_take_disk_version(read) {
             Ok(None) => {}
             Ok(Some(undoable)) => {
-                let undo = crate::keymap::shortcut(crate::keymap::Action::Undo);
-                self.flash(match undo {
-                    Some(key) if undoable => {
-                        t!(
-                            "editor-disk-conflict-took-disk-key",
-                            name = name.as_str(),
-                            key = key
-                        )
-                    }
-                    None if undoable => t!("editor-disk-conflict-took-disk", name = name.as_str()),
-                    _ => t!("editor-disk-conflict-reloaded", name = name.as_str()),
-                });
+                if let Some(copy_name) = kept_copy {
+                    self.flash(t!(
+                        "editor-disk-conflict-kept-both",
+                        name = copy_name.as_str()
+                    ));
+                } else {
+                    let undo = crate::keymap::shortcut(crate::keymap::Action::Undo);
+                    self.flash(match undo {
+                        Some(key) if undoable => {
+                            t!(
+                                "editor-disk-conflict-took-disk-key",
+                                name = name.as_str(),
+                                key = key
+                            )
+                        }
+                        None if undoable => {
+                            t!("editor-disk-conflict-took-disk", name = name.as_str())
+                        }
+                        _ => t!("editor-disk-conflict-reloaded", name = name.as_str()),
+                    });
+                }
                 self.load_document_attribution(id);
                 self.relayout();
                 self.ensure_caret_visible();

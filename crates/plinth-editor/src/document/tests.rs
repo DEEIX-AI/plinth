@@ -527,6 +527,30 @@ fn saving_markdown_preserves_hard_breaks_when_trimming() {
 }
 
 #[test]
+fn saving_applies_default_final_newline_unless_overridden_by_editorconfig() {
+    let dir = scratch("tidy-default-final-newline");
+    let path = dir.join("plain.txt");
+    fs::write(&path, "hello").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+
+    assert!(doc.tidy_for_save_with_defaults(None, false, Some(true)));
+    assert_eq!(doc.text_range(0, 100).unwrap(), "hello\n");
+
+    // `.editorconfig` explicitly disables `insert_final_newline`: takes precedence over global setting.
+    fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*]\ninsert_final_newline = false\n",
+    )
+    .unwrap();
+    let mut doc2 = Document::from_text(DocumentId(2), "world");
+    doc2.path = Some(path.clone());
+    assert!(!doc2.tidy_for_save_with_defaults(None, false, Some(true)));
+    assert_eq!(doc2.text_range(0, 100).unwrap(), "world");
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn deleting_an_untitled_draft_back_to_empty_clears_the_dirty_state() {
     let mut doc = Document::empty(DocumentId(1));
     doc.execute(Command::Insert("draft".into()), 10, 4);

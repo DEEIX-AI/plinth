@@ -69,6 +69,36 @@ impl FolderDrop {
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
 }
 
+/// 启动时加载的工作区或文件行为。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartupBehavior {
+    /// 启动时直接打开新建空白草稿文档（若配置了默认文件位置，同时打开该文件夹）。
+    NewFile,
+    /// 只恢复上次打开的文件夹（及未保存草稿），不自动打开已保存文件标签。
+    RestoreFolders,
+    /// 恢复上次打开的文件夹和文件标签。
+    #[default]
+    RestoreFilesAndFolders,
+}
+
+impl StartupBehavior {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [
+        Self::NewFile,
+        Self::RestoreFolders,
+        Self::RestoreFilesAndFolders,
+    ];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NewFile => "new-file",
+            Self::RestoreFolders => "restore-folders",
+            Self::RestoreFilesAndFolders => "restore-files-and-folders",
+        }
+    }
+}
+
 /// 何时显示空格和制表符。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RenderWhitespace {
@@ -189,6 +219,63 @@ impl SyncConflictPolicy {
         match self {
             Self::AutoMerge => "auto-merge",
             Self::AlwaysAsk => "always-ask",
+        }
+    }
+}
+
+/// 新建或统一行尾时的默认换行符风格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefaultEol {
+    /// Unix / macOS 行尾（`\n`）。
+    #[default]
+    Lf,
+    /// Windows 行尾（`\r\n`）。
+    CrLf,
+}
+
+impl DefaultEol {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::Lf, Self::CrLf];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lf => "lf",
+            Self::CrLf => "crlf",
+        }
+    }
+
+    /// 转换为核心文本模块使用的行尾枚举。
+    pub fn to_line_ending(self) -> plinth_core::text::LineEnding {
+        match self {
+            Self::Lf => plinth_core::text::LineEnding::Lf,
+            Self::CrLf => plinth_core::text::LineEnding::CrLf,
+        }
+    }
+}
+
+/// 文件树默认展示的文件范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileTreeVisibility {
+    /// 展示工作区中的全部文件（忽略 `files.exclude`）。
+    All,
+    /// 只展示受支持（可编辑/可预览）的文件，并结合 `files.exclude` 过滤。
+    SupportedOnly,
+    /// 按 `files.exclude` 自定义 glob 规则过滤。
+    #[default]
+    Custom,
+}
+
+impl FileTreeVisibility {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 3] = [Self::All, Self::SupportedOnly, Self::Custom];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::SupportedOnly => "supported",
+            Self::Custom => "custom",
         }
     }
 }

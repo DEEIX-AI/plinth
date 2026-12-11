@@ -133,6 +133,18 @@ impl App {
                 let title = self.export_preset_label(index);
                 MenuLabel::plain(title.as_ref())
             }
+            MenuCommand::DefaultFileLocationPreset(index) => {
+                if let Some((name, path)) = self.default_file_location_options().get(index) {
+                    MenuLabel {
+                        title: name.clone(),
+                        detail: None,
+                        subtitle: None,
+                        tooltip: Some(crate::system::abbreviate_home(path)),
+                    }
+                } else {
+                    MenuLabel::plain("")
+                }
+            }
             MenuCommand::SettingsExternalLocale(index) => {
                 let title = self
                     .extensions

@@ -9,7 +9,7 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::{
     ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
-    PICKER_ROW, PICKER_TEXT_X, PickerPart, Recent,
+    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
@@ -332,7 +332,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     let parts = PickerParts::new(rect);
     let (bar, list) = (parts.bar, parts.list);
 
-    let hint_x = {
+    let (hint_x, filter_hits) = {
         let app_mut = &mut *app;
         let p = &app_mut.palette;
 
@@ -359,6 +359,16 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-symbols",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if app_mut.picker_lists_headings() {
+            t!(
+                "workspace-picker-headings",
+                count = app_mut.overlays.picker.heading_hits.len()
+            )
+        } else if app_mut.overlays.picker.filter == PickerFilter::Folders {
+            t!(
+                "workspace-picker-folder-count",
+                count = app_mut.overlays.picker.folder_hits.len()
+            )
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.len();
@@ -370,8 +380,41 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let hint_w = frame.measure(FontKind::Ui, app_mut.fonts.ui_small, &total);
         let hint_x = bar.right() - 14.0 - hint_w;
         ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
-        hint_x
+
+        let mut filter_hits = Vec::new();
+        let mut right_edge = hint_x;
+        if app_mut.picker_shows_filters() && bar.w >= 380.0 {
+            let mut x_cursor = hint_x - 10.0;
+            let chip_h = 20.0;
+            let chip_y = bar.y + (bar.h - chip_h) / 2.0;
+            let active_filter = app_mut.overlays.picker.filter;
+            for filter in PickerFilter::ALL.into_iter().rev() {
+                let label = filter.label();
+                let label_w = frame.measure(FontKind::Ui, app_mut.fonts.ui_small, label);
+                let chip_w = label_w + 12.0;
+                x_cursor -= chip_w;
+                if x_cursor < bar.x + PICKER_TEXT_X + 120.0 {
+                    break;
+                }
+                let chip = Rect::new(x_cursor, chip_y, chip_w, chip_h);
+                let part = PickerPart::Filter(filter);
+                let selected = filter == active_filter;
+                let hovered = app_mut.pointer.hover == Hover::PickerPart(part);
+                if selected {
+                    frame.rect_clipped(chip, p.selection, 5.0, bar);
+                } else if hovered {
+                    frame.rect_clipped(chip, p.hover, 5.0, bar);
+                }
+                let color = if selected { p.text } else { p.text_dim };
+                ui_text_small(frame, app_mut, chip.x + 6.0, chip, label, color, bar);
+                filter_hits.push((chip, part));
+                x_cursor -= 4.0;
+            }
+            right_edge = x_cursor;
+        }
+        (right_edge, filter_hits)
     };
+    app.hits.picker_parts = filter_hits;
 
     // 输入文本与下方各行的名称从同一个 x 位置开始，右端不伸到输入框右端的文字下面。
     let text_x = bar.x + PICKER_TEXT_X;
@@ -489,6 +532,81 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
+
+    if app.picker_lists_headings() {
+        for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+            let index = app.overlays.picker.hits[i];
+            let Some(hit) = app.overlays.picker.heading_hits.get(index) else {
+                continue;
+            };
+            let row = parts.row(i, scroll);
+            let clip = row.intersect(list);
+            draw_pick_row(app, frame, row, i, clip);
+
+            let badge = format!("H{}", hit.level.clamp(1, 6));
+            ui_text_small(
+                frame,
+                app,
+                row.x + PICKER_ICON_X,
+                row,
+                &badge,
+                p.accent,
+                clip,
+            );
+
+            let right = row.right() - 12.0;
+            let room = (right - row.x - PICKER_TEXT_X - 8.0).max(0.0);
+            let title = ellipsize(frame, &hit.heading, app.fonts.ui, room * 0.65);
+            let x = ui_text(frame, app, row.x + PICKER_TEXT_X, row, &title, p.text, clip);
+            let rel_room = (right - x - 8.0).max(0.0);
+            if rel_room > 20.0 {
+                let rel = ellipsize(frame, &hit.relative, app.fonts.ui_small, rel_room);
+                ui_text_small(frame, app, x + 8.0, row, &rel, p.text_muted, clip);
+            }
+        }
+        if let Some((track, content)) = app.picker_scrollbar() {
+            super::draw_scrollbar(
+                app,
+                frame,
+                crate::app::ScrollArea::Picker,
+                0,
+                track,
+                app.overlays.picker.scroll,
+                content,
+            );
+        }
+        return;
+    }
+
+    if app.overlays.picker.filter == PickerFilter::Folders {
+        for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+            let index = app.overlays.picker.hits[i];
+            let Some((_, rel)) = app.overlays.picker.folder_hits.get(index) else {
+                continue;
+            };
+            let row = parts.row(i, scroll);
+            let clip = row.intersect(list);
+            draw_pick_row(app, frame, row, i, clip);
+            let cy = icon_center_y(app, row, app.fonts.ui);
+            let icon_x = row.x + PICKER_ICON_X + (icons::FILE_WIDTH - icons::FOLDER_WIDTH) / 2.0;
+            icons::folder(frame, (icon_x, cy - 6.0), false, p.folder, clip);
+            let room = (row.right() - 12.0 - row.x - PICKER_TEXT_X).max(0.0);
+            let shown = ellipsize(frame, rel, app.fonts.ui, room);
+            ui_text(frame, app, row.x + PICKER_TEXT_X, row, &shown, p.text, clip);
+        }
+        if let Some((track, content)) = app.picker_scrollbar() {
+            super::draw_scrollbar(
+                app,
+                frame,
+                crate::app::ScrollArea::Picker,
+                0,
+                track,
+                app.overlays.picker.scroll,
+                content,
+            );
+        }
+        return;
+    }
 
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];

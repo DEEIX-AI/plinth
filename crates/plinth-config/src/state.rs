@@ -101,6 +101,8 @@ pub struct State {
     pub markdown_toc_pinned: bool,
     /// 写作工作区侧栏是否默认显示大纲视图；`false`（默认）时显示目录视图。所有窗口共用，下次启动沿用。
     pub sidebar_outline: bool,
+    /// 无文件夹（草稿）模式下侧栏是否展开；`None` 表示尚未手动切换，按默认规则决定。
+    pub draft_sidebar_open: Option<bool>,
     /// 侧栏宽度（逻辑像素）；`None` 表示没有调整过。所有视图、窗口和仓库共用，下次启动沿用。
     pub panel_width: Option<f32>,
     /// 各类能预览的文件打开时的显示方式：键为种类（`markdown`、`svg`、`table`、`json`），值为
@@ -636,6 +638,7 @@ impl State {
         state.markdown_toc_pinned =
             root.get("markdownTocPinned").and_then(Json::as_bool) == Some(true);
         state.sidebar_outline = root.get("sidebarOutline").and_then(Json::as_bool) == Some(true);
+        state.draft_sidebar_open = root.get("draftSidebarOpen").and_then(Json::as_bool);
         state.stay_outside_applications = root
             .get("stayOutsideApplications")
             .and_then(Json::as_bool)
@@ -877,6 +880,9 @@ impl State {
         }
         if self.sidebar_outline {
             fields.push(("sidebarOutline", Json::Bool(true)));
+        }
+        if let Some(open) = self.draft_sidebar_open {
+            fields.push(("draftSidebarOpen", Json::Bool(open)));
         }
         if self.stay_outside_applications {
             fields.push(("stayOutsideApplications", Json::Bool(true)));

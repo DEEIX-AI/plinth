@@ -3,6 +3,7 @@
 mod appearance;
 mod search;
 mod shortcuts;
+mod startup;
 #[cfg(feature = "experimental-modules")]
 mod terminal;
 

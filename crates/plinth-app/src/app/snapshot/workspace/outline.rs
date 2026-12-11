@@ -617,7 +617,13 @@ fn cold_launch_recorded_workspace_opens_workspace_and_outline_for_markdown() {
 
     let args = crate::cli::parse([target.clone().into_os_string()]).unwrap();
     let mut editor = Editor::default();
-    let (problems, _restored) = crate::open_launch_targets(&mut editor, &args, &state, None);
+    let (problems, _restored) = crate::open_launch_targets(
+        &mut editor,
+        &args,
+        &plinth_config::Config::default(),
+        &state,
+        None,
+    );
     assert!(problems.is_empty(), "{problems:?}");
 
     let canon_vault = plinth_config::files::canonicalize(&vault).unwrap();

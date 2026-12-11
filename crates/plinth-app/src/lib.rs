@@ -149,7 +149,7 @@ pub fn run() {
 
     App::apply_preview_state(&mut editor, &state);
     let (problems, restored) =
-        open_launch_targets(&mut editor, &args, &state, backup_root.as_deref());
+        open_launch_targets(&mut editor, &args, &config, &state, backup_root.as_deref());
     for problem in problems {
         eprintln!("plinth: {problem}");
     }
@@ -163,8 +163,11 @@ pub fn run() {
         std::process::exit(1);
     }
     let silent = bench.silent();
-    // 上次退出时其他窗口开着的目录：没有命令行目标时与恢复上次的现场一样全部打开，各占一个窗口。
-    let others = if args.targets.is_empty() && !args.one_off() {
+    // 上次退出时其他窗口开着的目录：仅在启动行为为恢复文件夹（或文件和文件夹）且无命令行目标时恢复，各占一个窗口。
+    let others = if args.targets.is_empty()
+        && !args.one_off()
+        && config.effective_startup_behavior() != plinth_config::StartupBehavior::NewFile
+    {
         state.others.clone()
     } else {
         Vec::new()
@@ -266,6 +269,7 @@ pub fn run() {
 pub(crate) fn open_launch_targets(
     editor: &mut Editor,
     args: &cli::Args,
+    config: &Config,
     state: &State,
     backup_root: Option<&Path>,
 ) -> (Vec<String>, app::Restored) {
@@ -290,7 +294,8 @@ pub(crate) fn open_launch_targets(
             editor.open_folder(&ws_root).is_ok()
         };
         if opened_ws {
-            let restored = app::restore_at_launch(editor, session, backup_root);
+            // 点击文件启动时只打开这个文件：不重新打开上次已保存的标签，只恢复未保存的内容。
+            let restored = app::restore_at_launch_with(editor, session, backup_root, false);
             let problems = open_targets(editor, args);
             if let (Some(file), Some(ws)) = (
                 editor.active().and_then(|d| d.path.clone()),
@@ -302,13 +307,36 @@ pub(crate) fn open_launch_targets(
         }
     }
     let problems = open_targets(editor, args);
-    let session = args
-        .targets
-        .is_empty()
-        .then(|| state.last_session())
-        .flatten()
-        .filter(|session| open_session_folder(editor, session));
-    let restored = app::restore_at_launch(editor, session, backup_root);
+    if args.targets.is_empty() {
+        let restored = match config.effective_startup_behavior() {
+            plinth_config::StartupBehavior::RestoreFilesAndFolders => {
+                let session = state
+                    .last_session()
+                    .filter(|session| open_session_folder(editor, session));
+                app::restore_at_launch(editor, session, backup_root)
+            }
+            plinth_config::StartupBehavior::RestoreFolders => {
+                let session = state
+                    .last_session()
+                    .filter(|session| open_session_folder(editor, session));
+                app::restore_at_launch_with(editor, session, backup_root, false)
+            }
+            plinth_config::StartupBehavior::NewFile => {
+                if let Some(dir) = config.default_file_location.as_deref()
+                    && plinth_backend::fs::is_dir(Path::new(dir))
+                {
+                    let _ = editor.open_folder(Path::new(dir));
+                }
+                let restored = app::restore_at_launch_with(editor, None, backup_root, false);
+                if editor.documents.is_empty() {
+                    editor.new_untitled_note();
+                }
+                restored
+            }
+        };
+        return (problems, restored);
+    }
+    let restored = app::restore_at_launch(editor, None, backup_root);
     (problems, restored)
 }
 
@@ -397,7 +425,7 @@ fn set_encoding_region() {
 
 /// 打开上次退出时的项目目录，返回是否打开成功。
 ///
-/// 目录已不存在时不做任何事，开始页的最近列表仍保留该条目。标签由 `app::restore_tabs`
+/// 目录已不存在时不做任何事，开始页的最近列表仍保留该条目。标签由 `app::restore_tabs_with`
 /// 按现场恢复。
 pub(crate) fn open_session_folder(editor: &mut Editor, session: &Session) -> bool {
     plinth_backend::fs::is_dir(&session.folder) && editor.open_folder(&session.folder).is_ok()

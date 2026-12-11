@@ -34,7 +34,7 @@ pub(crate) enum DiskBack {
     /// 按用户选择的编码读到的文件内容，交给 `Document::finish_reopen_with_encoding`。
     Reencoded(EncodingRead),
     /// 「使用磁盘版本」读到的内容和比较结果，交给 `Document::finish_take_disk_version`。
-    Taken(DiskTaken),
+    Taken(DiskTaken, Option<String>),
 }
 
 /// 在后台检查、重读被其他程序修改过的文件。
@@ -334,7 +334,7 @@ impl App {
 
         while let Ok((id, ticket, back)) = self.disk.rereads.results.1.try_recv() {
             let tickets = match back {
-                DiskBack::Reencoded(_) | DiskBack::Taken(_) => &mut self.disk.rereads.reencodes,
+                DiskBack::Reencoded(_) | DiskBack::Taken(..) => &mut self.disk.rereads.reencodes,
                 _ => &mut self.disk.rereads.tickets,
             };
             if !tickets.redeem(&id, ticket) || self.disk.saves.running.contains(&id) {
@@ -379,8 +379,8 @@ impl App {
                     reencoded.push((id, read));
                     continue;
                 }
-                DiskBack::Taken(read) => {
-                    taken.push((id, read));
+                DiskBack::Taken(read, kept_copy) => {
+                    taken.push((id, read, kept_copy));
                     continue;
                 }
             };
@@ -419,8 +419,8 @@ impl App {
         for (id, read) in reencoded {
             self.finish_reopen_with_encoding(id, read);
         }
-        for (id, read) in taken {
-            self.finish_take_disk_version(id, read);
+        for (id, read, kept_copy) in taken {
+            self.finish_take_disk_version(id, read, kept_copy);
         }
         for id in attr_reload_ids {
             self.load_document_attribution(id);

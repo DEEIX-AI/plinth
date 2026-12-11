@@ -59,4 +59,12 @@ impl Plinth {
     pub(crate) fn remember_windows_for_test(&mut self) {
         self.remember_windows();
     }
+
+    /// 测试用：在新窗口打开文件 `file` 时选的窗口，语义见 `file_window_plan`。
+    pub(crate) fn file_window_plan_for_test(
+        &self,
+        file: &Path,
+    ) -> Result<WindowKey, Option<PathBuf>> {
+        self.file_window_plan(file)
+    }
 }

@@ -5,6 +5,14 @@ use plinth_i18n::t;
 
 use super::*;
 
+/// 后台删除或移入废纸篓完成后的结果。
+#[derive(Debug)]
+pub(crate) struct TrashOutcome {
+    targets: Vec<(PathBuf, PathBuf)>,
+    results: Vec<std::io::Result<()>>,
+    permanent: bool,
+}
+
 impl App {
     /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
     pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
@@ -236,11 +244,46 @@ impl App {
                     self.set_render_whitespace(choice);
                 }
             }
+            MenuTarget::StartupBehavior => {
+                if let MenuCommand::StartupBehavior(i) = command
+                    && let Some(&choice) = plinth_config::StartupBehavior::ALL.get(i)
+                {
+                    self.set_startup_behavior(choice);
+                }
+            }
+            MenuTarget::DefaultFileLocation => match command {
+                MenuCommand::DefaultFileLocationNone => self.set_default_file_location(None),
+                MenuCommand::DefaultFileLocationPreset(i) => {
+                    if let Some((_, path)) = self.default_file_location_options().into_iter().nth(i)
+                    {
+                        self.set_default_file_location(Some(path));
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                MenuCommand::DefaultFileLocationChoose => {
+                    self.pick(crate::app::Pick::DefaultFileLocation);
+                }
+                _ => {}
+            },
             MenuTarget::DropFolder => {
                 if let MenuCommand::DropFolder(i) = command
                     && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
                 {
                     self.set_drop_folder(choice);
+                }
+            }
+            MenuTarget::DefaultLineEnding => {
+                if let MenuCommand::DefaultLineEnding(i) = command
+                    && let Some(&choice) = plinth_config::DefaultEol::ALL.get(i)
+                {
+                    self.set_default_line_ending(choice);
+                }
+            }
+            MenuTarget::FilesVisibility => {
+                if let MenuCommand::FilesVisibility(i) = command
+                    && let Some(&choice) = plinth_config::FileTreeVisibility::ALL.get(i)
+                {
+                    self.set_files_visibility(choice);
                 }
             }
             MenuTarget::SettingsLanguage => match command {
@@ -929,6 +972,10 @@ impl App {
     /// 其中文件对应的标签：没有修改的关闭，有修改的保留，内容仍在，保存时会重新创建文件。
     /// 某一项删除失败时提示原因，其余各项仍然删除。
     pub(in crate::app) fn delete_entries(&mut self, paths: &[PathBuf], permanent: bool) {
+        if self.tasks.deleting {
+            self.flash(t!("common-trash-in-progress"));
+            return;
+        }
         // 先等待后台保存完成，否则已删除的文件会被保存重新写出。
         self.wait_for_saves();
         if paths.is_empty() {
@@ -940,12 +987,35 @@ impl App {
             .map(|p| (p.clone(), plinth_editor::canonical_path(p)))
             .collect();
         let trash = self.trash;
-        let remove = |path: &PathBuf| match permanent {
-            true => plinth_backend::fs::remove_all(path),
-            false => trash(path),
+        let run = move || {
+            let results: Vec<std::io::Result<()>> = targets
+                .iter()
+                .map(|(path, _)| match permanent {
+                    true => plinth_backend::fs::remove_all(path),
+                    false => trash(path),
+                })
+                .collect();
+            TrashOutcome {
+                targets,
+                results,
+                permanent,
+            }
         };
-        let results: Vec<std::io::Result<()>> = paths.iter().map(remove).collect();
-        self.entries_deleted(targets, results, permanent);
+        if let Some(proxy) = self.link.proxy.clone() {
+            self.tasks.deleting = true;
+            plinth_editor::background::spawn_blocking(move || {
+                let outcome = run();
+                let _ = proxy.send_event(crate::app::UserEvent::TrashDone(Box::new(outcome)));
+            });
+        } else {
+            let outcome = run();
+            self.finish_delete_entries(outcome);
+        }
+    }
+
+    pub(in crate::app) fn finish_delete_entries(&mut self, outcome: TrashOutcome) {
+        self.tasks.deleting = false;
+        self.entries_deleted(outcome.targets, outcome.results, outcome.permanent);
     }
 
     /// 删除完成：关闭对应的标签，更新文件树并提示；`results` 是 `paths` 中各项的结果，

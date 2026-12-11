@@ -149,10 +149,21 @@ fn restore_panes(
 /// 标签按原来的顺序重新打开，激活当时的标签，文件树展开到该文件所在的层级；现场中没有记录
 /// 的备份（进程中止前来不及记录现场）也会恢复，排在已记录的标签之后。`root` 为备份目录，
 /// 为 `None` 时只打开标签；现场中已不存在的文件跳过，除非它还有未保存的内容。
+#[cfg(test)]
 pub(crate) fn restore_tabs(
     editor: &mut Editor,
     session: Option<&Session>,
     root: Option<&Path>,
+) -> Restored {
+    restore_tabs_with(editor, session, root, true)
+}
+
+/// 按上次的现场恢复标签；`restore_saved_files` 为 `false` 时只恢复存在未保存备份的文档与无路径草稿。
+pub(crate) fn restore_tabs_with(
+    editor: &mut Editor,
+    session: Option<&Session>,
+    root: Option<&Path>,
+    restore_saved_files: bool,
 ) -> Restored {
     let backups = root.map(|root| Backups::new(root, editor.root()));
     let lock = backups
@@ -163,6 +174,17 @@ pub(crate) fn restore_tabs(
         (Some(backups), Some((_, Some(_)))) => backups.read_all(),
         _ => Vec::new(),
     };
+    // 没打开目录时，其他无目录窗口槽位里没有人占用的备份（上次异常中止时留下的）一并恢复。
+    if editor.root().is_none()
+        && let (Some(root), Some((_, Some(_)))) = (root, &lock)
+    {
+        for slot in 1..backup::FOLDERLESS_SLOTS {
+            let orphan = Backups::folderless(root, slot);
+            if let Some(_held) = orphan.lock() {
+                saved.extend(orphan.read_all());
+            }
+        }
+    }
     let mut restored = Restored {
         lock,
         ..Default::default()
@@ -196,7 +218,10 @@ pub(crate) fn restore_tabs(
         let index = match tab {
             Tab::File(path) => take(&mut saved, |b| b.path.as_deref() == Some(path.as_path()))
                 .and_then(|backup| put_back(editor, backup))
-                .or_else(|| plinth_backend::fs::is_file(path).then(|| editor.open_pending(path))),
+                .or_else(|| {
+                    (restore_saved_files && plinth_backend::fs::is_file(path))
+                        .then(|| editor.open_pending(path))
+                }),
             Tab::Untitled(name) => take(&mut saved, |b| {
                 b.path.is_none() && b.file.file_name().is_some_and(|n| *n == **name)
             })
@@ -247,7 +272,7 @@ pub(crate) fn restore_tabs(
     editor.active = active
         .and_then(|id| editor.index_of(id))
         .or(editor.documents.len().checked_sub(1));
-    if let Some(panes) = session.and_then(|s| s.panes.as_ref()) {
+    if restore_saved_files && let Some(panes) = session.and_then(|s| s.panes.as_ref()) {
         restore_panes(editor, panes, &opened);
     }
     let current = editor.active().and_then(|d| d.path.clone());
@@ -257,13 +282,23 @@ pub(crate) fn restore_tabs(
     restored
 }
 
-/// 启动时恢复上次的现场：同 [`restore_tabs`]，并立即读取当前标签，使第一帧即显示其内容。
+/// 启动时恢复上次的现场：同 [`restore_tabs_with`]，并立即读取当前标签，使第一帧即显示其内容。
 pub(crate) fn restore_at_launch(
     editor: &mut Editor,
     session: Option<&Session>,
     root: Option<&Path>,
 ) -> Restored {
-    let restored = restore_tabs(editor, session, root);
+    restore_at_launch_with(editor, session, root, true)
+}
+
+/// 启动时恢复现场，并按 `restore_saved_files` 控制是否重新打开已保存的文件标签。
+pub(crate) fn restore_at_launch_with(
+    editor: &mut Editor,
+    session: Option<&Session>,
+    root: Option<&Path>,
+    restore_saved_files: bool,
+) -> Restored {
+    let restored = restore_tabs_with(editor, session, root, restore_saved_files);
     editor.load_active();
     restored
 }
@@ -288,7 +323,11 @@ impl App {
     /// `None`，该目录暂不备份；之后每次到写备份的时刻再试一次，对方退出后由本进程接手。
     /// 加锁要建目录、打开锁文件，只在真正要写备份时调用。
     fn backups(&mut self) -> Option<Backups> {
-        let backups = Backups::new(self.backup.root.as_deref()?, self.editor.root());
+        let root = self.backup.root.clone()?;
+        if self.editor.root().is_none() {
+            return self.folderless_backups(&root);
+        }
+        let backups = Backups::new(&root, self.editor.root());
         match &self.backup.lock {
             Some((dir, held)) if dir == backups.dir() => {
                 if held.is_none()
@@ -306,10 +345,45 @@ impl App {
         Some(backups)
     }
 
+    /// 没有打开目录时的备份位置：沿用已占用的槽位，否则取第一个能加锁的槽位（见
+    /// [`Backups::folderless`]）。同时开着的几个无目录窗口各用各的，槽位全被占用时返回 `None`。
+    fn folderless_backups(&mut self, root: &Path) -> Option<Backups> {
+        if let Some(slot) = self.held_folderless_slot(root) {
+            return Some(Backups::folderless(root, slot));
+        }
+        for slot in 0..backup::FOLDERLESS_SLOTS {
+            let backups = Backups::folderless(root, slot);
+            if let Some(lock) = backups.lock() {
+                self.adopt_lock((backups.dir().to_owned(), Some(lock)));
+                return Some(backups);
+            }
+        }
+        self.adopt_lock((Backups::folderless(root, 0).dir().to_owned(), None));
+        None
+    }
+
+    /// 本窗口已经持有锁的无目录备份槽位。
+    fn held_folderless_slot(&self, root: &Path) -> Option<usize> {
+        let (dir, Some(_)) = self.backup.lock.as_ref()? else {
+            return None;
+        };
+        (0..backup::FOLDERLESS_SLOTS).find(|&slot| Backups::folderless(root, slot).dir() == dir)
+    }
+
+    /// 当前写备份用的目录：没打开目录时是已占用的槽位，其余同 [`Backups::new`]。
+    fn backup_dir(&self, root: &Path) -> PathBuf {
+        if self.editor.root().is_none()
+            && let Some(slot) = self.held_folderless_slot(root)
+        {
+            return Backups::folderless(root, slot).dir().to_owned();
+        }
+        Backups::new(root, self.editor.root()).dir().to_owned()
+    }
+
     /// 记录占用备份目录的锁；打开的目录没有取到锁（`lock.1` 为 `None`）时提示用户。
     ///
-    /// 没打开目录的窗口共用一个「空窗口」的备份目录，那里取不到锁只是不备份未命名的新文件，
-    /// 不提示：「目录已在另一个窗口中打开」的提示是错误的。
+    /// 没打开目录的窗口各用一个槽位（见 [`App::folderless_backups`]），槽位都被占用时只是不备份
+    /// 未命名的新文件，不提示：「目录已在另一个窗口中打开」的提示是错误的。
     fn adopt_lock(&mut self, lock: (PathBuf, Option<backup::Lock>)) {
         if lock.1.is_none() && self.editor.root().is_some() {
             self.notify(
@@ -473,7 +547,7 @@ impl App {
         let Some(root) = self.backup.root.as_deref() else {
             return false;
         };
-        let backups = Backups::new(root, self.editor.root());
+        let backups = self.backup_dir(root);
         let mut tracked = 0;
         let changed = self.editor.documents.iter().any(|doc| {
             let wanted = Backups::wanted(doc);
@@ -481,7 +555,7 @@ impl App {
                 None => wanted,
                 Some(written) => {
                     tracked += 1;
-                    !wanted || !written.current(doc, backups.dir())
+                    !wanted || !written.current(doc, &backups)
                 }
             }
         });
@@ -663,6 +737,18 @@ impl App {
         self.backup.kept = None;
         self.backup.due = None;
         self.release_folder_lock();
+    }
+
+    /// 关闭目录（询问过的文档都已保存或放弃）、放开备份锁之前调用：在仍持有锁时删除该目录
+    /// 已写的全部备份，并清掉备份记录。
+    ///
+    /// 不清的话，之后的 `backup_tick` 会在不持有锁时去删旧目录的备份；在这之前退出的话，下次
+    /// 打开该目录还会把选了「不保存」的内容恢复出来。
+    pub(super) fn discard_folder_backups(&mut self) {
+        self.collect_backups(true);
+        self.backup.kept = None;
+        self.quit_backups();
+        self.leave_backups_on_disk();
     }
 
     /// 放开目录的备份锁。

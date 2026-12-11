@@ -16,6 +16,7 @@ impl Setting {
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
+            Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
             Setting::OpenFolder => t!("settings-open-folder"),
             Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
             Setting::ImageFolder => t!("settings-image-folder"),
@@ -57,10 +58,13 @@ impl Setting {
             Setting::EditorFont => t!("settings-editor-font"),
             Setting::EditorSize => t!("settings-editor-size"),
             Setting::TabWidth => t!("settings-tab-width"),
+            Setting::DefaultLineEnding => t!("settings-default-eol"),
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
-            Setting::RestoreFolder => t!("settings-restore-folder"),
+            Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
+            Setting::StartupBehavior => t!("settings-startup-behavior"),
+            Setting::DefaultFileLocation => t!("settings-default-file-location"),
             Setting::DropFolder => t!("settings-drop-folder"),
             Setting::StickyScroll => t!("settings-sticky-scroll"),
             Setting::WordWrap => t!("settings-word-wrap"),
@@ -83,6 +87,8 @@ impl Setting {
             Setting::RenderWhitespace => t!("settings-render-whitespace"),
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
+            Setting::FilesVisibility => t!("settings-files-visibility"),
+            Setting::FilesExclude => t!("settings-files-exclude"),
             Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
@@ -125,6 +131,7 @@ impl Setting {
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
+            Setting::MarkdownTabEscape => Some(t!("settings-markdown-tab-escape-desc")),
             Setting::MarkdownCodeLineNumbers => {
                 Some(t!("settings-markdown-code-line-numbers-desc"))
             }
@@ -163,13 +170,18 @@ impl Setting {
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
-            Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
+            Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
+            Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
+            Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
+            Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::StickyScroll => Some(t!("settings-sticky-scroll-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
             Setting::WholeLines => Some(t!("settings-whole-lines-desc")),
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
+            Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
+            Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
             Setting::Minimap => Some(t!("settings-minimap-desc")),
@@ -221,9 +233,10 @@ impl Setting {
             Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
                 SettingControl::Stepper
             }
-            Setting::WorkspaceImageFolder | Setting::ImageFolder | Setting::ImageName => {
-                SettingControl::Text
-            }
+            Setting::WorkspaceImageFolder
+            | Setting::ImageFolder
+            | Setting::ImageName
+            | Setting::FilesExclude => SettingControl::Text,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme => SettingControl::Themes,
@@ -234,10 +247,11 @@ impl Setting {
             | Setting::AppMenuButton
             | Setting::SelectionToolbar
             | Setting::MarkdownShortcuts
+            | Setting::MarkdownTabEscape
             | Setting::AutoSave
             | Setting::HotExit
             | Setting::ConfirmClose
-            | Setting::RestoreFolder
+            | Setting::InsertFinalNewline
             | Setting::CompactFolders
             | Setting::PreviewOnClick
             | Setting::StickyScroll
@@ -279,7 +293,11 @@ impl Setting {
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
+            | Setting::StartupBehavior
+            | Setting::DefaultFileLocation
             | Setting::DropFolder
+            | Setting::DefaultLineEnding
+            | Setting::FilesVisibility
             | Setting::Language
             | Setting::OpenFolder
             | Setting::SyncConflictPolicy
@@ -322,6 +340,16 @@ pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
         Standard => t!("settings-text-width-standard"),
         Wide => t!("settings-text-width-wide"),
         Full => t!("settings-text-width-full"),
+    }
+}
+
+/// 返回「启动选项」设置中选项 `choice` 的名字。
+pub fn startup_behavior_label(choice: plinth_config::StartupBehavior) -> &'static str {
+    use plinth_config::StartupBehavior::{NewFile, RestoreFilesAndFolders, RestoreFolders};
+    match choice {
+        NewFile => t!("settings-startup-behavior-new-file"),
+        RestoreFolders => t!("settings-startup-behavior-restore-folders"),
+        RestoreFilesAndFolders => t!("settings-startup-behavior-restore-files-and-folders"),
     }
 }
 
@@ -383,5 +411,24 @@ pub fn sync_conflict_policy_label(choice: plinth_config::SyncConflictPolicy) -> 
     match choice {
         AutoMerge => t!("settings-sync-conflict-auto"),
         AlwaysAsk => t!("settings-sync-conflict-ask"),
+    }
+}
+
+/// 返回「默认换行符」选项 `choice` 的显示文字。
+pub fn default_eol_label(choice: plinth_config::DefaultEol) -> &'static str {
+    use plinth_config::DefaultEol::{CrLf, Lf};
+    match choice {
+        Lf => t!("settings-default-eol-lf"),
+        CrLf => t!("settings-default-eol-crlf"),
+    }
+}
+
+/// 返回「文件树可见性」选项 `choice` 的显示文字。
+pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'static str {
+    use plinth_config::FileTreeVisibility::{All, Custom, SupportedOnly};
+    match choice {
+        All => t!("settings-files-visibility-all"),
+        SupportedOnly => t!("settings-files-visibility-supported"),
+        Custom => t!("settings-files-visibility-custom"),
     }
 }

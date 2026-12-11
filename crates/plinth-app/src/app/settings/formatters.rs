@@ -64,10 +64,11 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            content_width_label, drop_folder_label, font_size_label, front_matter_export_label,
-            language_label, letter_spacing_label, line_height_label, open_folder_label,
-            option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
-            sync_conflict_policy_label, whitespace_label,
+            content_width_label, default_eol_label, drop_folder_label, files_visibility_label,
+            font_size_label, front_matter_export_label, language_label, letter_spacing_label,
+            line_height_label, open_folder_label, option_as_meta_label, paragraph_spacing_label,
+            pdf_page_size_label, startup_behavior_label, sync_conflict_policy_label,
+            whitespace_label,
         };
 
         let label = match setting {
@@ -118,6 +119,28 @@ impl App {
             }
             Setting::RenderWhitespace => {
                 whitespace_label(self.config.render_whitespace.unwrap_or_default())
+            }
+            Setting::DefaultLineEnding => {
+                default_eol_label(self.config.default_line_ending.unwrap_or_default())
+            }
+            Setting::FilesVisibility => {
+                files_visibility_label(self.config.files_visibility.unwrap_or_default())
+            }
+            Setting::StartupBehavior => {
+                startup_behavior_label(self.config.effective_startup_behavior())
+            }
+            Setting::DefaultFileLocation => {
+                if let Some(path) = self
+                    .config
+                    .default_file_location
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                {
+                    return Cow::Owned(
+                        plinth_editor::display_name(std::path::Path::new(path)).into_owned(),
+                    );
+                }
+                t!("settings-default-file-location-none")
             }
             Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
             Setting::ExportPreset => {
@@ -315,6 +338,10 @@ impl App {
             Setting::ContentWidth => MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
             Setting::RenderWhitespace => MenuTarget::Whitespace,
+            Setting::DefaultLineEnding => MenuTarget::DefaultLineEnding,
+            Setting::FilesVisibility => MenuTarget::FilesVisibility,
+            Setting::StartupBehavior => MenuTarget::StartupBehavior,
+            Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
             Setting::DropFolder => MenuTarget::DropFolder,
             Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => MenuTarget::ExportPreset,

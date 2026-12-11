@@ -631,3 +631,72 @@ fn tree_delete_symlink_closes_canonical_tab_and_restores_home() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&external);
 }
+
+#[test]
+fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reload() {
+    use plinth_editor::Encoding;
+
+    let dir = sample_folder("watch-keep-both-encoding");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let note = dir.join("utf16.txt");
+    let encode_utf16_le = |s: &str| {
+        let mut out = vec![0xFFu8, 0xFE];
+        for unit in s.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out
+    };
+    std::fs::write(&note, encode_utf16_le("初始\n")).unwrap();
+    let mut app = app_with(&note, false);
+    assert_eq!(app.editor.active().unwrap().encoding, Encoding::Utf16Le);
+
+    app.run(Command::Insert("本地 ".into()));
+    std::fs::write(&note, encode_utf16_le("磁盘新版\n")).unwrap();
+    touch_later(&note);
+    app.apply_changes(changes(&dir, &["utf16.txt"]));
+    assert_eq!(app.active_conflict().as_deref(), Some("utf16.txt"));
+
+    app.resolve_conflict(ConflictAction::KeepBoth);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "磁盘新版\n");
+    assert_eq!(doc.encoding, Encoding::Utf16Le);
+
+    let copies: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("utf16.conflict-") && n.ends_with(".txt"))
+        })
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        std::fs::read(&copies[0]).unwrap(),
+        encode_utf16_le("本地 初始\n")
+    );
+
+    // Verify stale DiskBack::Taken after a newer revision does not flash "kept-both" or clear conflict.
+    let mut doc_id = app.editor.active().unwrap().id;
+    let take = app
+        .editor
+        .document(doc_id)
+        .unwrap()
+        .begin_take_disk_version()
+        .unwrap();
+    app.run(Command::Insert("newer".into()));
+    std::fs::write(&note, encode_utf16_le("第三次\n")).unwrap();
+    touch_later(&note);
+    app.apply_changes(changes(&dir, &["utf16.txt"]));
+    doc_id = app.editor.active().unwrap().id;
+    app.status.message = None;
+    app.finish_take_disk_version(doc_id, take.read(), Some("stale.conflict.txt".into()));
+    assert!(app.editor.active().unwrap().in_conflict());
+    assert!(
+        app.status.message.is_none(),
+        "stale KeepBoth reload must not flash kept-both notice"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
