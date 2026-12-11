@@ -155,6 +155,35 @@ pub fn extract(text: &str) -> impl Iterator<Item = NoteLink> + '_ {
     })
 }
 
+/// 提取正文中所有 Markdown 链接、图片与 HTML 原始块片段，供附件引用扫描复用。
+pub fn extract_raw_targets(text: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    for (event, _) in events(text, crate::options()) {
+        match event {
+            Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) => {
+                targets.push(dest_url.into_string());
+            }
+            Event::Html(raw) | Event::InlineHtml(raw) => {
+                let lower = raw.to_ascii_lowercase();
+                let mut offset = 0;
+                while let Some(pos) = lower[offset..].find("<img") {
+                    let start = offset + pos;
+                    let Some(rel_end) = raw[start..].find('>') else {
+                        break;
+                    };
+                    let tag = &raw[start..=start + rel_end];
+                    if let Some(src) = crate::html::attribute(tag, "src") {
+                        targets.push(src);
+                    }
+                    offset = start + rel_end + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    targets
+}
+
 /// Share the Markdown event stream with the renderer, including its legacy standalone `[[TOC]]` marker.
 pub(crate) fn events(
     text: &str,

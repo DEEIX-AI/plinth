@@ -143,6 +143,9 @@ impl App {
                 t!("settings-default-file-location-none")
             }
             Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
+            Setting::MarkdownDropFileAction => crate::layout::drop_file_action_label(
+                self.config.markdown_drop_file_action.unwrap_or_default(),
+            ),
             Setting::ExportPreset => {
                 let idx = self
                     .export_presets
@@ -349,6 +352,7 @@ impl App {
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
             Setting::DropFolder => MenuTarget::DropFolder,
+            Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportPdfPageSize => MenuTarget::ExportPdfPageSize,

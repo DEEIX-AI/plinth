@@ -22,6 +22,7 @@ impl Setting {
             Setting::WorkspaceImageFolder => t!("settings-workspace-image-folder"),
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
+            Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -146,6 +147,7 @@ impl Setting {
             Setting::ImageFolder => Some(t!("settings-image-folder-desc")),
             Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
+            Setting::MarkdownDropFileAction => Some(t!("settings-drop-file-action-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => Some(t!("settings-sync-add-icloud-desc")),
             #[cfg(not(target_arch = "wasm32"))]
@@ -303,6 +305,7 @@ impl Setting {
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
             | Setting::DropFolder
+            | Setting::MarkdownDropFileAction
             | Setting::DefaultLineEnding
             | Setting::FilesVisibility
             | Setting::Language
@@ -369,6 +372,17 @@ pub fn drop_folder_label(choice: plinth_config::FolderDrop) -> &'static str {
         Ask => t!("settings-drop-folder-ask"),
         Add => t!("settings-drop-folder-add"),
         Open => t!("settings-drop-folder-open"),
+    }
+}
+
+/// 返回「拖入普通文件到正文」设置中选项 `choice` 的显示文字。
+pub fn drop_file_action_label(choice: plinth_config::DropFileAction) -> &'static str {
+    use plinth_config::DropFileAction::{Ask, InsertLink, Open};
+
+    match choice {
+        Open => t!("settings-drop-file-action-open"),
+        InsertLink => t!("settings-drop-file-action-insert-link"),
+        Ask => t!("settings-drop-file-action-ask"),
     }
 }
 

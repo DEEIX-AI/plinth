@@ -302,6 +302,7 @@ impl App {
             ExportMarkdown => self.start_export(crate::app::export::ExportFormat::Markdown),
             ExportDocx => self.start_export(crate::app::export::ExportFormat::Docx),
             SyncWorkspace => self.sync_active_workspace(),
+            CleanUnusedImages => self.clean_unused_images(),
             CloseTab => {
                 if let Some(index) = self.editor.active {
                     self.close_tab(index);

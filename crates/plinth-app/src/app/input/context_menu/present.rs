@@ -383,6 +383,9 @@ impl App {
             MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
+            MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
+                .collect(),
             MenuTarget::DefaultLineEnding => (0..plinth_config::DefaultEol::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DefaultLineEnding(i), true))
                 .collect(),
@@ -847,6 +850,7 @@ impl App {
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::DropFolder
+                | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::DefaultLineEnding
                 | MenuTarget::FilesVisibility
                 | MenuTarget::SettingsLanguage
@@ -871,6 +875,7 @@ impl App {
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
+            MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::DefaultLineEnding => Some(Setting::DefaultLineEnding),
             MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
             MenuTarget::SettingsLanguage => Some(Setting::Language),

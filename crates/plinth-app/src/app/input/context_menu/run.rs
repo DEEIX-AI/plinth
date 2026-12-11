@@ -287,6 +287,15 @@ impl App {
                     self.set_drop_folder(choice);
                 }
             }
+            MenuTarget::MarkdownDropFileAction => {
+                if let MenuCommand::MarkdownDropFileAction(i) = command
+                    && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
+                {
+                    self.config.markdown_drop_file_action = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::DefaultLineEnding => {
                 if let MenuCommand::DefaultLineEnding(i) = command
                     && let Some(&choice) = plinth_config::DefaultEol::ALL.get(i)

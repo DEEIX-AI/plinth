@@ -69,6 +69,32 @@ impl FolderDrop {
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
 }
 
+/// 将非图片文件拖入 Markdown 正文编辑区时的默认动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DropFileAction {
+    /// 直接打开该文件。
+    #[default]
+    Open,
+    /// 作为相对路径 Markdown 链接插入到当前文档光标处。
+    InsertLink,
+    /// 每次弹出提示框询问是插入链接还是打开。
+    Ask,
+}
+
+impl DropFileAction {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Open, Self::InsertLink, Self::Ask];
+
+    /// 返回写入配置文件的值。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::InsertLink => "insertLink",
+            Self::Ask => "ask",
+        }
+    }
+}
+
 /// 启动时加载的工作区或文件行为。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StartupBehavior {

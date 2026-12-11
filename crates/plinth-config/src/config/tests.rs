@@ -303,6 +303,7 @@ fn round_trips_through_json() {
         markdown_tab_escape: Some(false),
         markdown_image_folder: Some("${filename}.assets".to_string()),
         markdown_image_name: Some("${date}".to_string()),
+        markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
         confirm_drag_and_drop: Some(false),
         compact_folders: Some(false),

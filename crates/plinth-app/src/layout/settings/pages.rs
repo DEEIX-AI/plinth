@@ -237,6 +237,7 @@ impl SettingsPage {
                             Setting::WorkspaceImageFolder,
                             Setting::ImageFolder,
                             Setting::ImageName,
+                            Setting::MarkdownDropFileAction,
                         ],
                     ),
                 ];

@@ -258,6 +258,7 @@ pub enum Setting {
     WorkspaceImageFolder,
     ImageFolder,
     ImageName,
+    MarkdownDropFileAction,
     /// 一键创建或打开 iCloud 云盘中的 Plinth 常用目录。
     #[cfg(not(target_arch = "wasm32"))]
     SyncAddICloudFolder,

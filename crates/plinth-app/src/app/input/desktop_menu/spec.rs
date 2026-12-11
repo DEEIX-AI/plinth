@@ -101,6 +101,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
             &[ExportPdf, ExportHtml, ExportImage, ExportMarkdown],
         ),
         Divider,
+        CleanUnusedImages.into(),
         CloseTab.into(),
         ReopenClosed.into(),
         CloseFolder.into(),

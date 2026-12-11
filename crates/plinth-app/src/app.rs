@@ -189,6 +189,8 @@ pub enum UserEvent {
     Move(Vec<PathBuf>, PathBuf, bool),
     /// 「要在哪里打开」提示框中做了选择：目录、是否在新窗口打开、是否勾选了「不再询问」。
     OpenFolderIn(PathBuf, bool, bool),
+    /// 向正文拖入普通文件询问框中做了选择：文件、`true` 插入相对链接 / `false` 直接打开、是否勾选「不再询问」。
+    DropFileChoice(PathBuf, bool, bool),
     /// 已打开目录中有文件被外部修改。
     FilesChanged,
     /// 后台读到一段标准输入（`plinth -`）。

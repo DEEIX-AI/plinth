@@ -51,3 +51,4 @@ config-label-content-width = 内容宽度
 config-label-paragraph-spacing = 段落间距
 
 config-label-letter-spacing = 字间距
+config-drop-file-action-invalid = { $name } 应为 "open"、"insertLink" 或 "ask"

@@ -51,3 +51,4 @@ config-label-content-width = content width
 config-label-paragraph-spacing = paragraph spacing
 
 config-label-letter-spacing = letter spacing
+config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"

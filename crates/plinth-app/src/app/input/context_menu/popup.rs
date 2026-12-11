@@ -964,6 +964,10 @@ impl App {
                 plinth_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())
             }
+            MenuCommand::MarkdownDropFileAction(i) => {
+                plinth_config::DropFileAction::ALL.get(i)
+                    == Some(&self.config.markdown_drop_file_action.unwrap_or_default())
+            }
             MenuCommand::DefaultLineEnding(i) => {
                 plinth_config::DefaultEol::ALL.get(i)
                     == Some(&self.config.default_line_ending.unwrap_or_default())

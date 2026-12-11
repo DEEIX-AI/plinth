@@ -225,6 +225,9 @@ pub enum MenuCommand {
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](plinth_config::FolderDrop::ALL) 中的序号（从 0 起）。
     DropFolder(usize),
+    /// 设置中「向正文拖入普通文件」菜单的一项，参数为
+    /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
+    MarkdownDropFileAction(usize),
     /// 设置中「默认换行符」菜单的一项，参数为
     /// [`DefaultEol::ALL`](plinth_config::DefaultEol::ALL) 中的序号（从 0 起）。
     DefaultLineEnding(usize),
@@ -555,6 +558,9 @@ impl MenuCommand {
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
+            MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
             MenuCommand::DefaultLineEnding(i) => plinth_config::DefaultEol::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::default_eol_label(choice)),
@@ -824,6 +830,8 @@ pub enum MenuTarget {
     DefaultFileLocation,
     /// 设置的工作区页中的「拖入目录」。
     DropFolder,
+    /// 设置的工作区页中的「向正文拖入文件」。
+    MarkdownDropFileAction,
     /// 设置的编辑器页中的「默认换行符」。
     DefaultLineEnding,
     /// 设置的工作区页中的「文件树可见性」。
