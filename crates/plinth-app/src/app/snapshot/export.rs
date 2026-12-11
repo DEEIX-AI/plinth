@@ -99,7 +99,7 @@ fn export_png_renders_valid_hidpi_image() {
     let note = dir.join("poster.md");
     std::fs::write(
         &note,
-        "# Poster Title\n\n- Bullet one\n- Bullet two\n\n![logo](logo.png)\n",
+        "# Poster Title\n\n- Bullet one\n- Bullet two\n\n![logo](logo.png)\n\n```rust\nfn main() {}\n```\n",
     )
     .unwrap();
 
@@ -116,6 +116,14 @@ fn export_png_renders_valid_hidpi_image() {
     let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
     let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
     assert!(width >= 600 && height >= 400, "got {width}x{height}");
+
+    app.settings_toggle(crate::layout::Setting::MarkdownCodeLineNumbers);
+    app.finish_export(ExportFormat::Png, doc_id, out_png.clone());
+    let numbered = std::fs::read(&out_png).unwrap();
+    assert_ne!(
+        numbered, bytes,
+        "export reflects the code block line number setting"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

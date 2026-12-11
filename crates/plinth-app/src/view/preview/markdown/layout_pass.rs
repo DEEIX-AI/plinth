@@ -140,8 +140,7 @@ pub(super) fn resolve_layout(
         text: p.text,
         background: p.editor_bg,
         images: images_version,
-        // 可编辑的预览在左侧按原文编行号，代码块里不再另编。
-        numbers: app.markdown_line_numbers_on() && !app.markdown_live(),
+        numbers: app.markdown_code_line_numbers_on(),
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         horizontal_scroll: true,
     };

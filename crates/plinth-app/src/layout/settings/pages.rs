@@ -177,6 +177,7 @@ impl SettingsPage {
                         Setting::SelectionToolbar,
                         Setting::MarkdownShortcuts,
                         Setting::MarkdownLineNumbers,
+                        Setting::MarkdownCodeLineNumbers,
                         Setting::MarkdownPreserveLineBreaks,
                         Setting::MarkdownFocus,
                         Setting::MarkdownTypewriter,

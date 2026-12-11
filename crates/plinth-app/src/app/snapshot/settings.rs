@@ -360,6 +360,7 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
     // 点击分类栏切换到编辑器。
     click_part(&mut app, SettingsPart::Page(SettingsPage::Editor));
     assert_eq!(app.settings_layout().page, SettingsPage::Editor);
+    app.settings_scroll_setting_into_view(Setting::EditorSize);
     let before = app.fonts.code;
     click_part(&mut app, SettingsPart::Increase(Setting::EditorSize));
     assert_eq!(app.fonts.code, before + 1.0);

@@ -84,6 +84,7 @@ menu-tree-locate = Reveal Active File
 menu-filter-no-match = No matches
 menu-text-width = Text Width
 menu-markdown-line-numbers = Show Line Numbers
+menu-markdown-code-line-numbers = Show Code Block Line Numbers
 menu-add-bookmark = Add Bookmark
 menu-remove-bookmark = Remove Bookmark
 menu-detect-language = Detect from File Name

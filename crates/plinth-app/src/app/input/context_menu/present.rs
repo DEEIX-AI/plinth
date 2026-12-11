@@ -546,6 +546,7 @@ impl App {
                     MenuEntry::Separator,
                     MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
                     MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
+                    MenuEntry::Item(MenuCommand::MarkdownCodeLineNumbers, true),
                 ]);
                 menu
             }
@@ -567,7 +568,7 @@ impl App {
                 menu.extend([
                     MenuEntry::Separator,
                     MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
-                    MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
+                    MenuEntry::Item(MenuCommand::MarkdownCodeLineNumbers, true),
                 ]);
                 menu
             }

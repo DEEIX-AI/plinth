@@ -113,6 +113,9 @@ impl App {
                 MenuCommand::MarkdownLineNumbers => {
                     self.settings_toggle(crate::layout::Setting::MarkdownLineNumbers);
                 }
+                MenuCommand::MarkdownCodeLineNumbers => {
+                    self.settings_toggle(crate::layout::Setting::MarkdownCodeLineNumbers);
+                }
                 MenuCommand::Table(op) => {
                     self.live_table_tool(op);
                 }

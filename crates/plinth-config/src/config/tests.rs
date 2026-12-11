@@ -291,6 +291,7 @@ fn round_trips_through_json() {
         markdown_paragraph_spacing: Some(1.25),
         markdown_letter_spacing: Some(-0.02),
         markdown_line_numbers: Some(false),
+        markdown_code_line_numbers: Some(true),
         markdown_shortcuts: Some(false),
         markdown_focus: Some(true),
         markdown_typewriter: Some(true),

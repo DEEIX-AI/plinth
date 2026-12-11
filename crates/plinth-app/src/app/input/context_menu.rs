@@ -308,6 +308,8 @@ pub enum MenuCommand {
     /// Markdown 预览：把光标放到右键点中的字在原文中的位置，切回文字（只看预览时改为分栏）。
     /// Markdown 预览：显示行号（显示时打勾）。
     MarkdownLineNumbers,
+    /// Markdown 代码块：显示行号和分隔线（显示时打勾）。
+    MarkdownCodeLineNumbers,
     /// 终端：查找。
     TerminalFind,
     /// 终端：清屏和回滚缓冲。
@@ -470,6 +472,7 @@ impl MenuCommand {
             MenuCommand::TreeLocate => t!("menu-tree-locate"),
             MenuCommand::SelectAll => t!("cmd-select-all"),
             MenuCommand::MarkdownLineNumbers => t!("menu-markdown-line-numbers"),
+            MenuCommand::MarkdownCodeLineNumbers => t!("menu-markdown-code-line-numbers"),
             MenuCommand::TerminalFind => t!("cmd-find"),
             MenuCommand::TerminalClear => t!("menu-terminal-clear"),
             MenuCommand::TerminalMaximize => t!("menu-terminal-maximize"),

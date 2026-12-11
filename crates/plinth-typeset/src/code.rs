@@ -76,6 +76,14 @@ impl Cx<'_, '_> {
                 radius: self.style.code_radius,
             },
         );
+        if self.line_numbers {
+            let divider = x + pad + gutter - m.cell * 0.5;
+            out.push(Item::path(
+                vec![Stroke::Line(divider, y + pad, divider, top)],
+                1.0,
+                self.colors.border,
+            ));
+        }
         self.code_border(rect, out);
         // 放在代码后面：按钮盖在文字上。
         out.push(Item::Code {

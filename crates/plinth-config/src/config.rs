@@ -125,9 +125,10 @@ pub struct Config {
     pub markdown_paragraph_spacing: Option<f32>,
     /// Markdown 正文的附加字间距（em）。
     pub markdown_letter_spacing: Option<f32>,
-    /// Markdown 预览是否显示行号，默认为是：可编辑的预览在左侧写原文行号，其余预览在代码块中
-    /// 写从 1 起的行号。
+    /// Markdown 可编辑预览是否在左侧显示原文行号，默认为否。
     pub markdown_line_numbers: Option<bool>,
+    /// Markdown 代码块是否显示行号与分隔竖线，默认为否。
+    pub markdown_code_line_numbers: Option<bool>,
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
     /// 预览总是使用。
     pub markdown_shortcuts: Option<bool>,
@@ -869,6 +870,7 @@ impl Config {
         },
         bool_field!("remoteImages", markdown_remote_images),
         bool_field!("lineNumbers", markdown_line_numbers),
+        bool_field!("codeLineNumbers", markdown_code_line_numbers),
         bool_field!("shortcuts", markdown_shortcuts),
         bool_field!("focusMode", markdown_focus),
         bool_field!("typewriterMode", markdown_typewriter),

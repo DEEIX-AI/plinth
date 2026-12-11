@@ -938,6 +938,7 @@ impl App {
             Setting::CompactFolders => self.config.compact_folders != Some(false),
             Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
+            Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
@@ -1034,6 +1035,7 @@ impl App {
             Setting::CompactFolders => self.config.compact_folders = Some(on),
             Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
+            Setting::MarkdownCodeLineNumbers => self.config.markdown_code_line_numbers = Some(on),
             Setting::MarkdownPreserveLineBreaks => {
                 self.config.markdown_preserve_line_breaks = Some(on);
                 self.advance_markdown();

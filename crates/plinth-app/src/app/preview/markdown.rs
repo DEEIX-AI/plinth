@@ -565,6 +565,11 @@ impl App {
         self.config.markdown_line_numbers == Some(true)
     }
 
+    /// 代码块行号独立于预览左侧的原文行号，默认关闭。
+    pub(crate) fn markdown_code_line_numbers_on(&self) -> bool {
+        self.config.markdown_code_line_numbers == Some(true)
+    }
+
     /// 当前标签是否为可直接编辑的 Markdown 预览（只看预览）。
     pub(crate) fn markdown_live(&self) -> bool {
         self.markdown_shown_area()

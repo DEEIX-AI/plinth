@@ -137,13 +137,13 @@ fn the_editable_preview_numbers_source_lines() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 只读的预览（分栏的右侧）中代码块从 1 起编行号；行号不是正文的一部分，全选复制时不带出。
-/// 行号由单独的设置控制：编辑区的行号设置不影响预览；在预览的右键菜单中关闭后不再编号，菜单项
-/// 随之取消打勾。
+/// 两种预览中的代码块从 1 起编行号，带分隔竖线；行号不属于正文，不随复制带出。
+/// 代码块开关独立于原文行号，在右键菜单中关闭后不再编号。
 #[test]
-fn code_blocks_are_numbered_in_the_read_only_preview() {
-    let (mut app, dir) = notes("md-code-numbers", PreviewMode::Split);
-    assert!(!app.markdown_live());
+fn code_blocks_have_independent_line_numbers() {
+    use plinth_render::Stroke;
+    use plinth_typeset::Item;
+
     let key = |app: &App| {
         app.preview
             .markdown
@@ -154,28 +154,53 @@ fn code_blocks_are_numbered_in_the_read_only_preview() {
             .key
             .numbers
     };
-    assert!(!key(&app));
-    assert!(!app.menu_checked(MenuCommand::MarkdownLineNumbers));
-    app.settings_toggle(Setting::MarkdownLineNumbers);
-    settle(&mut app);
-    assert_eq!(app.config.markdown_line_numbers, Some(true));
-    assert!(key(&app));
-    let text = app.preview.markdown.full_text().unwrap();
-    assert!(text.contains("fn a() {}\nlet b = 1;\nlet c = 2;"), "{text}");
-    assert!(!text.contains("1fn") && !text.contains("2let"));
+    for (name, mode) in [
+        ("md-code-numbers-live", PreviewMode::Preview),
+        ("md-code-numbers-split", PreviewMode::Split),
+    ] {
+        let (mut app, dir) = notes(name, mode);
+        assert!(!key(&app));
+        app.settings_toggle(Setting::MarkdownCodeLineNumbers);
+        settle(&mut app);
+        assert_eq!(app.config.markdown_code_line_numbers, Some(true));
+        assert!(key(&app));
+        let laid = app.preview.markdown.session.layout.as_ref().unwrap();
+        let code = laid.block_at(3).unwrap();
+        let numbers: Vec<_> = code
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text {
+                    text, span: None, ..
+                } => Some(text.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(numbers, ["1", "2", "3"]);
+        assert!(code.items().iter().any(|item| matches!(item,
+            Item::Path { strokes, .. } if matches!(strokes.as_ref(),
+                [Stroke::Line(x1, y1, x2, y2)] if x1 == x2 && y2 > y1))));
+        let text = app.preview.markdown.full_text().unwrap();
+        assert!(text.contains("fn a() {}\nlet b = 1;\nlet c = 2;"), "{text}");
+        assert!(!text.contains("1fn") && !text.contains("2let"));
+        if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+            shoot(&mut app, name);
+        }
 
-    app.settings_toggle(Setting::LineNumbers);
-    settle(&mut app);
-    assert!(key(&app));
-    assert!(app.menu_checked(MenuCommand::MarkdownLineNumbers));
-    let area = app.preview.markdown.area;
-    right_click(&mut app, (area.x + area.w / 2.0, area.y + 40.0));
-    assert!(menu_commands(&app).contains(&(MenuCommand::MarkdownLineNumbers, true)));
-    app.run_menu_command(MenuCommand::MarkdownLineNumbers);
-    settle(&mut app);
-    assert_eq!(app.config.markdown_line_numbers, Some(false));
-    assert!(!key(&app) && !app.menu_checked(MenuCommand::MarkdownLineNumbers));
-    let _ = std::fs::remove_dir_all(&dir);
+        app.settings_toggle(Setting::LineNumbers);
+        app.settings_toggle(Setting::MarkdownLineNumbers);
+        settle(&mut app);
+        assert!(key(&app));
+        assert!(app.menu_checked(MenuCommand::MarkdownCodeLineNumbers));
+        let area = app.preview.markdown.area;
+        right_click(&mut app, (area.x + area.w / 2.0, area.y + 40.0));
+        assert!(menu_commands(&app).contains(&(MenuCommand::MarkdownCodeLineNumbers, true)));
+        app.run_menu_command(MenuCommand::MarkdownCodeLineNumbers);
+        settle(&mut app);
+        assert_eq!(app.config.markdown_code_line_numbers, Some(false));
+        assert!(!key(&app) && !app.menu_checked(MenuCommand::MarkdownCodeLineNumbers));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// 截图：可编辑预览的原文行号与钉住的标题列表；分栏右侧代码块的行号；正文铺满。
@@ -184,6 +209,7 @@ fn code_blocks_are_numbered_in_the_read_only_preview() {
 fn shoot_preview_options() {
     let (mut app, dir) = notes("md-options-shot", PreviewMode::Preview);
     app.settings_toggle(Setting::MarkdownLineNumbers);
+    app.settings_toggle(Setting::MarkdownCodeLineNumbers);
     app.toggle_sidebar();
     settle(&mut app);
     shoot(&mut app, "md-options-live");

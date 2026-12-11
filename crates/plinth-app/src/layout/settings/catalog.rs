@@ -353,6 +353,8 @@ pub enum Setting {
     DefaultMarkdownApp,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
     MarkdownLineNumbers,
+    /// Markdown 代码块显示行号和分隔线（`markdown.codeLineNumbers`）。
+    MarkdownCodeLineNumbers,
     /// Render ordinary single newlines as visible breaks in Markdown (`markdown.preserveLineBreaks`).
     MarkdownPreserveLineBreaks,
     /// 编辑 Markdown 时淡化光标所在段落以外的文字（`markdown.focusMode`）。

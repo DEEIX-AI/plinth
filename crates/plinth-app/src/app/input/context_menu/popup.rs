@@ -884,6 +884,9 @@ impl App {
         if command == MenuCommand::MarkdownLineNumbers {
             return self.markdown_line_numbers_on();
         }
+        if command == MenuCommand::MarkdownCodeLineNumbers {
+            return self.markdown_code_line_numbers_on();
+        }
         if command == MenuCommand::ToggleAttribution {
             return self.editor.active().map_or_else(
                 || self.attribution_enabled(),

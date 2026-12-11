@@ -222,7 +222,7 @@ fn layout_offscreen(
     let line_height = app.markdown_line_height();
     let paragraph_gap = app.markdown_paragraph_gap();
     let letter_spacing = app.markdown_letter_spacing();
-    let numbers = app.markdown_line_numbers_on();
+    let numbers = app.markdown_code_line_numbers_on();
 
     let mut measure = Renderer::offscreen(width.max(64.0), 64.0, 2.0, p.editor_bg, None, None)
         .map_err(|e| format!("offscreen measurement renderer failed: {e}"))?;
