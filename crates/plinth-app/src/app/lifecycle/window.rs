@@ -71,6 +71,19 @@ impl App {
         self.place_traffic_lights();
     }
 
+    /// 点击程序坞图标重新显示关掉的窗口（`UserEvent::Reopen`）：关掉时开着目录的，重新打开该目录，
+    /// 标签和未保存的内容都恢复；目录已不存在或开在别的窗口里时只显示开始页。
+    pub(in crate::app) fn reopen_window(&mut self) {
+        let folder = self.window.reopen_folder.take();
+        self.show_window();
+        if let Some(folder) = folder
+            && self.editor.root().is_none()
+            && plinth_backend::fs::is_dir(&folder)
+        {
+            self.switch_folder(&folder);
+        }
+    }
+
     /// 隐藏窗口（macOS 上关闭窗口时）：应用留在程序坞中，点击图标时由 [`App::show_window`]
     /// 重新显示。
     pub(in crate::app) fn hide_window(&mut self) {
@@ -99,8 +112,10 @@ impl App {
                     .shared
                     .window_with(&ws_root, self.link.key)
                     .is_none()
+                && self.switch_folder_for(&ws_root, targets)
             {
-                self.switch_folder(&ws_root);
+                self.raise();
+                return;
             }
         }
         let mut opened_file = false;
@@ -109,7 +124,12 @@ impl App {
                 continue;
             }
             opened_file = true;
-            self.open_path(&target.path);
+            // 从窗口外打开的文件总在新标签里打开，不替换正在看的文件。
+            if self.writing_workspace() {
+                self.open_file_with(&target.path, false, true);
+            } else {
+                self.open_path(&target.path);
+            }
             if self.writing_workspace() && target.line.is_none() {
                 self.when_loaded(|app| {
                     if app.editor.active().is_some_and(|doc| {
@@ -388,6 +408,7 @@ impl App {
             return;
         }
         self.window.hidden = false;
+        self.window.reopen_folder = None;
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();
@@ -454,6 +475,9 @@ pub struct WindowState {
     /// 测试中显式设置的窗口左上角物理屏幕坐标。
     #[cfg(test)]
     pub(crate) test_origin: Option<(f64, f64)>,
+    /// macOS 上关掉（隐藏）窗口时开着的目录：点击程序坞图标重新显示窗口时重新打开它，退出时
+    /// 记为下次启动打开的目录；窗口以其他方式显示或打开了别的目录后清除。
+    pub(in crate::app) reopen_folder: Option<PathBuf>,
 }
 
 impl Default for WindowState {
@@ -471,6 +495,7 @@ impl Default for WindowState {
             occluded: false,
             #[cfg(test)]
             test_origin: None,
+            reopen_folder: None,
         }
     }
 }

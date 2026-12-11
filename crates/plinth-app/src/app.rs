@@ -79,7 +79,7 @@ pub(crate) use workspace::outline::{
 pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineState, OutlineTarget};
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
-    PickerPart, PlacesGhost,
+    PickerFilter, PickerPart, PlacesGhost,
 };
 pub(crate) use workspace::recent::{Parent, Recent, parents};
 pub use workspace::session::StartAction;
@@ -258,6 +258,17 @@ pub enum UserEvent {
     TreeScanned,
     /// 本地笔记库的卡片读取完成。
     LibraryScanned,
+    /// 后台工作区同步完成。
+    #[cfg(not(target_arch = "wasm32"))]
+    SyncDone(Box<crate::app::sync::SyncOutcome>),
+    /// 后台批量导入完成。
+    #[cfg(not(target_arch = "wasm32"))]
+    ImportDone(Box<crate::app::import::ImportOutcome>),
+    /// 后台文档导出完成。
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportDone(Box<crate::app::export::ExportOutcome>),
+    /// 后台删除或移入废纸篓完成。
+    TrashDone(Box<crate::app::input::context_menu::TrashOutcome>),
     #[cfg(target_os = "macos")]
     CloudRows,
     NotebookSearchScanned,
@@ -866,6 +877,8 @@ pub struct App {
     pub(crate) link: lifecycle::AppLink,
     /// 创建窗口时使用一次的参数：位置、是否全屏、共用的字形缓存和激活令牌。
     pub(crate) opening: lifecycle::Opening,
+    /// 在途的耗时后台任务状态，防止重复并发触发。
+    pub(crate) tasks: lifecycle::BackgroundTasks,
 }
 
 impl App {

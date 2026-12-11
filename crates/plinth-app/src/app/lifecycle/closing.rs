@@ -58,6 +58,36 @@ pub struct SavePrompt {
 }
 
 impl App {
+    /// 切换到目录 `folder` 后再打开 `targets` 里的文件，返回文件是否已交给别处打开。
+    ///
+    /// 切换立即完成时返回假，由调用方接着打开；目录开在另一个窗口里时交给那个窗口；还在询问
+    /// （旧目录有未保存的修改、终端里有程序在运行）时记入 [`Closing::pending_open`]，切换完成后再打开。
+    pub(in crate::app) fn switch_folder_for(
+        &mut self,
+        folder: &Path,
+        targets: &[crate::cli::Target],
+    ) -> bool {
+        let folder =
+            plinth_config::files::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        self.closing.pending_open = None;
+        self.switch_folder(&folder);
+        if self.editor.root() == Some(folder.as_path()) {
+            return false;
+        }
+        if let Some(key) = self.link.shared.window_with(&folder, self.link.key) {
+            for target in targets {
+                let open = crate::plinth::Request::OpenFileIn(key, target.path.clone());
+                self.link.shared.request(open);
+            }
+            return true;
+        }
+        if self.closing_pending() {
+            self.closing.pending_open = Some((folder, targets.to_vec()));
+            return true;
+        }
+        false
+    }
+
     /// 关闭第 `index` 个标签；有未保存的修改时先询问。
     pub(in crate::app) fn close_tab(&mut self, index: usize) {
         if let Some(doc) = self.editor.documents.get(index) {
@@ -344,7 +374,7 @@ impl App {
         };
 
         match choice {
-            SaveChoice::Cancel => {}
+            SaveChoice::Cancel => self.closing.pending_open = None,
             SaveChoice::Discard => self.finish_close(prompt.request),
             SaveChoice::Save => self.save_then_close(prompt),
         }
@@ -409,11 +439,19 @@ impl App {
                 self.remove_all_tabs();
                 self.close_all_terminal_tabs();
                 self.open_folder_now(&folder);
+                if let Some((to, targets)) = self.closing.pending_open.take()
+                    && to == folder
+                    && self.editor.root() == Some(folder.as_path())
+                {
+                    self.open_files(&targets);
+                }
             }
             CloseRequest::CloseFolder => {
                 self.remove_all_tabs();
                 self.close_all_terminal_tabs();
                 self.set_terminal_open(false);
+                // 放开备份锁之前删掉已写的备份：询问过的文档都已保存或放弃。
+                self.discard_folder_backups();
                 self.close_folder_now();
             }
         }
@@ -424,19 +462,21 @@ impl App {
     /// 关闭窗口而不退出应用（macOS）；询问过的文档都已保存或放弃。
     ///
     /// 与退出时一样留下已备份的内容，并记下目录的现场；再把这些备份交给磁盘保管（不随标签
-    /// 关闭而删除），关闭所有标签和目录，隐藏窗口。以后从最近列表打开该目录时，标签和未保存的
-    /// 内容都恢复。
+    /// 关闭而删除），关闭所有标签和目录，隐藏窗口。`state.last` 保留，窗口记住这个目录：点击
+    /// 程序坞图标重新打开窗口、或下次启动时，标签和未保存的内容都恢复。
     fn close_window_now(&mut self) {
         self.remember_window();
         self.quit_backups();
         self.remember_session();
         self.leave_backups_on_disk();
         self.remove_all_tabs();
-        if self.editor.workspace.is_some() {
-            self.close_folder_now();
+        let folder = self.editor.root().map(Path::to_path_buf);
+        if folder.is_some() {
+            self.close_folder_keeping_last();
         }
         self.close_settings();
         self.hide_window();
+        self.window.reopen_folder = folder;
     }
 
     fn remove_all_tabs(&mut self) {
@@ -825,6 +865,11 @@ pub struct Closing {
     pub(crate) confirming: Option<CloseRequest>,
     /// 退出前的处理均已完成；当前一轮事件处理结束后退出。
     pub(crate) quit_requested: bool,
+    /// 切换到目录 `.0` 还在询问中（要不要保存、要不要结束终端里的程序）时，切换完成后要打开的文件
+    /// `.1`；没有待打开的文件时为 `None`。
+    ///
+    /// 先打开的话，文件会打开在旧目录里，确认切换时又随旧目录的标签一起关掉。
+    pub(crate) pending_open: Option<(PathBuf, Vec<crate::cli::Target>)>,
 }
 
 #[cfg(test)]

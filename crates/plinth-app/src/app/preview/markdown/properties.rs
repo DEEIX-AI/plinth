@@ -653,7 +653,25 @@ impl App {
         let anchor = self
             .property_control_rect(&plinth_richtext::overlay::PropertyControl::Add)
             .unwrap_or_else(|| {
-                plinth_render::Rect::new(self.pointer.mouse.0, self.pointer.mouse.1, 120.0, 24.0)
+                let area = if self.preview.markdown.area.w > 0.0 {
+                    self.preview.markdown.area
+                } else {
+                    self.layout.editor
+                };
+                let bounds = area.inset(12.0, 8.0);
+                let w = 180.0_f32.min(bounds.w.max(60.0));
+                let h = 28.0;
+                let x = self
+                    .pointer
+                    .mouse
+                    .0
+                    .clamp(bounds.x, (bounds.right() - w).max(bounds.x));
+                let y = self
+                    .pointer
+                    .mouse
+                    .1
+                    .clamp(bounds.y, (bounds.bottom() - h).max(bounds.y));
+                plinth_render::Rect::new(x, y, w, h)
             });
         self.open_nested_property_input(&[], anchor, popup::PropertyInput::NestedAddTop(kind));
     }
