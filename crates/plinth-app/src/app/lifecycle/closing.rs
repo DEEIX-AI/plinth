@@ -450,6 +450,8 @@ impl App {
                 self.remove_all_tabs();
                 self.close_all_terminal_tabs();
                 self.set_terminal_open(false);
+                // 放开备份锁之前删掉已写的备份：询问过的文档都已保存或放弃。
+                self.discard_folder_backups();
                 self.close_folder_now();
             }
         }
@@ -460,19 +462,21 @@ impl App {
     /// 关闭窗口而不退出应用（macOS）；询问过的文档都已保存或放弃。
     ///
     /// 与退出时一样留下已备份的内容，并记下目录的现场；再把这些备份交给磁盘保管（不随标签
-    /// 关闭而删除），关闭所有标签和目录，隐藏窗口。以后从最近列表打开该目录时，标签和未保存的
-    /// 内容都恢复。
+    /// 关闭而删除），关闭所有标签和目录，隐藏窗口。`state.last` 保留，窗口记住这个目录：点击
+    /// 程序坞图标重新打开窗口、或下次启动时，标签和未保存的内容都恢复。
     fn close_window_now(&mut self) {
         self.remember_window();
         self.quit_backups();
         self.remember_session();
         self.leave_backups_on_disk();
         self.remove_all_tabs();
-        if self.editor.workspace.is_some() {
-            self.close_folder_now();
+        let folder = self.editor.root().map(Path::to_path_buf);
+        if folder.is_some() {
+            self.close_folder_keeping_last();
         }
         self.close_settings();
         self.hide_window();
+        self.window.reopen_folder = folder;
     }
 
     fn remove_all_tabs(&mut self) {

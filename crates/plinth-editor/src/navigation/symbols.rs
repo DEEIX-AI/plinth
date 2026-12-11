@@ -259,6 +259,81 @@ struct CContext {
     typedef_block: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FrontMatter {
+    Start,
+    Inside,
+    Done,
+}
+
+fn setext_level(content: &str) -> Option<usize> {
+    let leading = content.bytes().take_while(|&b| b == b' ').count();
+    if leading > 3 {
+        return None;
+    }
+    let trimmed = content[leading..].trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.bytes().all(|b| b == b'=') {
+        Some(1)
+    } else if trimmed.bytes().all(|b| b == b'-') {
+        Some(2)
+    } else {
+        None
+    }
+}
+
+fn is_thematic_break(trimmed: &str) -> bool {
+    let mut marker = None;
+    let mut count = 0usize;
+    for b in trimmed.bytes() {
+        if b == b' ' || b == b'\t' {
+            continue;
+        }
+        if !matches!(b, b'-' | b'*' | b'_') {
+            return false;
+        }
+        match marker {
+            None => marker = Some(b),
+            Some(m) if m != b => return false,
+            _ => {}
+        }
+        count += 1;
+    }
+    count >= 3
+}
+
+fn setext_candidate(content: &str) -> Option<(String, usize)> {
+    let leading_spaces = content.bytes().take_while(|&b| b == b' ').count();
+    if leading_spaces > 3 || content.starts_with('\t') {
+        return None;
+    }
+    let trimmed = content[leading_spaces..].trim_end();
+    if trimmed.is_empty()
+        || trimmed.starts_with('>')
+        || is_thematic_break(trimmed)
+        || HEADING.is_match(content)
+    {
+        return None;
+    }
+    if trimmed
+        .strip_prefix(['-', '*', '+'])
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+    {
+        return None;
+    }
+    let digits = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 0
+        && trimmed[digits..]
+            .strip_prefix(['.', ')'])
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t']))
+    {
+        return None;
+    }
+    Some((trimmed.to_owned(), leading_spaces))
+}
+
 /// 返回 `text` 中的符号，按行号从小到大排列。
 ///
 /// `language` 决定按哪种语言的写法识别。
@@ -270,33 +345,79 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
     let mut line = String::new();
     let mut c = CContext::default();
     let c_family = is_c_family(language);
+    let is_markdown = language.id == "markdown";
+    let mut front_matter = if is_markdown {
+        FrontMatter::Start
+    } else {
+        FrontMatter::Done
+    };
+    let mut pending_setext: Option<(usize, String, usize)> = None;
 
     for (i, slice) in text.lines().enumerate() {
         line.clear();
         line.extend(slice.chunks());
         let content = line.trim_end_matches(['\n', '\r']);
 
+        if is_markdown {
+            match front_matter {
+                FrontMatter::Start => {
+                    if content.trim() == "---" {
+                        front_matter = FrontMatter::Inside;
+                        continue;
+                    }
+                    front_matter = FrontMatter::Done;
+                }
+                FrontMatter::Inside => {
+                    if matches!(content.trim(), "---" | "...") {
+                        front_matter = FrontMatter::Done;
+                    }
+                    continue;
+                }
+                FrontMatter::Done => {}
+            }
+        }
+
         if skip.line(content, language) {
+            pending_setext = None;
             continue;
         }
-        let recognized = if c_family {
+
+        let (sym_line, recognized) = if is_markdown
+            && let Some(level) = setext_level(content)
+            && let Some((prev_line, prev_name, prev_col)) = pending_setext.take()
+        {
+            (
+                prev_line,
+                Some((prev_name, SymbolKind::Heading, prev_col, level, None)),
+            )
+        } else if c_family {
             let recognized = recognize_c(content, &c);
             c.advance(content);
-            recognized
-                .or_else(|| recognize(content, language))
-                .or_else(|| {
-                    let indent = indent_width(content);
-                    let parent = parents.iter().rev().find(|(level, ..)| *level < indent)?;
-                    let owner = match parent {
-                        (_, name, SymbolKind::Type) => Some(name.as_str()),
-                        (_, _, SymbolKind::Module) => None,
-                        _ => return None,
-                    };
-                    recognize_c_member(text, i, content, indent, owner)
-                })
+            (
+                i,
+                recognized
+                    .or_else(|| recognize(content, language))
+                    .or_else(|| {
+                        let indent = indent_width(content);
+                        let parent = parents.iter().rev().find(|(level, ..)| *level < indent)?;
+                        let owner = match parent {
+                            (_, name, SymbolKind::Type) => Some(name.as_str()),
+                            (_, _, SymbolKind::Module) => None,
+                            _ => return None,
+                        };
+                        recognize_c_member(text, i, content, indent, owner)
+                    }),
+            )
         } else {
-            recognize(content, language)
+            (i, recognize(content, language))
         };
+
+        if is_markdown && recognized.is_none() && sym_line == i {
+            pending_setext = setext_candidate(content).map(|(name, col)| (i, name, col));
+        } else {
+            pending_setext = None;
+        }
+
         let Some((name, kind, col, level, container)) = recognized else {
             continue;
         };
@@ -331,7 +452,7 @@ pub fn symbols(text: &Rope, language: &Language) -> Vec<Symbol> {
         found.push(Symbol {
             name,
             kind,
-            line: i,
+            line: sym_line,
             col,
             container,
             depth,

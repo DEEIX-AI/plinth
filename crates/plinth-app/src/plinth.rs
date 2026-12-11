@@ -88,6 +88,8 @@ impl WindowProxy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
+    ///
+    /// 带的是文件时，在开着它所属目录的窗口或新窗口里打开该文件，不当作目录打开。
     NewWindow(Option<PathBuf>),
     /// Move a document into an empty window, with its undo history.
     MoveTabToWindow(WindowKey, DocumentId),
@@ -101,6 +103,8 @@ pub enum Request {
     RestoreWindow(PathBuf),
     /// 把这个窗口切到前台（它开着要打开的目录）。
     Focus(WindowKey),
+    /// 要打开的目录 `.1` 与窗口 `.0` 开着的目录互相包含：把该窗口切到前台并在其中说明。
+    Overlapping(WindowKey, PathBuf),
     /// 把外部或拖入的文件交由已开着其所属工作区的窗口打开并切到前台。
     OpenFileIn(WindowKey, PathBuf),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
@@ -165,6 +169,8 @@ pub struct Shared {
     pub update: RefCell<Option<String>>,
     /// 应用内更新的状态。
     pub update_state: RefCell<UpdateState>,
+    /// 最近一次从应用内 Markdown 文档复制到剪贴板的文本及源文件路径，用于跨文档粘贴时重算相对路径。
+    pub copied_markdown_source: RefCell<Option<(Vec<String>, PathBuf)>>,
 }
 
 impl Shared {
@@ -180,6 +186,26 @@ impl Shared {
         let found = roots
             .iter()
             .find(|(key, root)| Some(*key) != except && same(root));
+        found.map(|(key, _)| *key)
+    }
+
+    /// 除 `except` 以外、打开的目录与 `folder`（规范化过的路径）互相包含而又不相同的窗口：
+    /// 一个是另一个的上级目录。
+    ///
+    /// 两个窗口各开嵌套的目录时，两套文件监视、索引、现场和自动保存会互相覆盖。
+    pub fn window_overlapping(
+        &self,
+        folder: &Path,
+        except: Option<WindowKey>,
+    ) -> Option<WindowKey> {
+        let roots = self.roots.borrow();
+        let nested = |root: &Path| {
+            let root = plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.into());
+            root != folder && (folder.starts_with(&root) || root.starts_with(folder))
+        };
+        let found = roots
+            .iter()
+            .find(|(key, root)| Some(*key) != except && nested(root));
         found.map(|(key, _)| *key)
     }
 
@@ -642,6 +668,9 @@ impl Plinth {
             }
             for request in requests {
                 match request {
+                    Request::NewWindow(Some(file)) if !plinth_backend::fs::is_dir(&file) => {
+                        self.new_window_for_file(event_loop, &file);
+                    }
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
                     }
@@ -699,6 +728,13 @@ impl Plinth {
                         }
                         if let Some(app) = self.by_key(key) {
                             app.raise();
+                        }
+                        self.active = Some(key);
+                    }
+                    Request::Overlapping(key, folder) => {
+                        if let Some(app) = self.by_key(key) {
+                            app.raise();
+                            app.warn_overlapping_folder(&folder);
                         }
                         self.active = Some(key);
                     }
@@ -839,7 +875,14 @@ impl Plinth {
             .find(|t| !plinth_backend::fs::is_dir(&t.path))
             .map(|t| t.path.clone());
         let key = match (&folder, &file) {
-            (Some(folder), _) => self.shared.window_with(folder, None),
+            (Some(folder), _) => self.shared.window_with(folder, None).or_else(|| {
+                let canon = plinth_config::files::canonicalize(folder).unwrap_or(folder.clone());
+                let key = self.shared.window_overlapping(&canon, None)?;
+                if let Some(app) = self.by_key(key) {
+                    app.warn_overlapping_folder(&canon);
+                }
+                Some(key)
+            }),
             (None, Some(file)) => {
                 if let Some(key) = self.shared.window_containing(file) {
                     Some(key)
@@ -870,6 +913,46 @@ impl Plinth {
             return Ok(key);
         }
         Err(folder)
+    }
+
+    /// 在新窗口里打开文件 `file` 时用哪个窗口：开着包含它的目录的窗口直接用（`Ok`）；否则
+    /// 返回 `Err(目录)`，新建窗口并打开该文件所属的已记录工作区（没有时不开目录）。
+    fn file_window_plan(&self, file: &Path) -> Result<WindowKey, Option<PathBuf>> {
+        if let Some(key) = self.shared.window_containing(file) {
+            return Ok(key);
+        }
+        let folder = self.recorded_workspace_for(file);
+        match folder
+            .as_deref()
+            .and_then(|f| self.shared.window_with(f, None))
+        {
+            Some(key) => Ok(key),
+            None => Err(folder),
+        }
+    }
+
+    /// 「在新窗口打开」的目标是文件（如 `Ctrl+R` 里按 `Alt+Enter`）：按 [`Self::file_window_plan`]
+    /// 选窗口，再在其中打开该文件，不把文件当作目录打开。
+    fn new_window_for_file(&mut self, event_loop: &ActiveEventLoop, file: &Path) {
+        let key = match self.file_window_plan(file) {
+            Ok(key) => key,
+            Err(folder) => {
+                self.new_window(event_loop, folder, None, true);
+                let Some(key) = self.active_key() else {
+                    return;
+                };
+                key
+            }
+        };
+        self.active = Some(key);
+        let target = Target {
+            path: file.to_path_buf(),
+            line: None,
+            col: None,
+        };
+        if let Some(app) = self.by_key(key) {
+            app.open_files(&[target]);
+        }
     }
 
     /// 停在开始页上、什么都没开（没有目录也没有标签）的窗口，当前窗口优先；没有时返回 `None`。
@@ -915,6 +998,17 @@ impl Plinth {
                 app.set_activation(token);
                 app.raise();
             }
+            return Some(key);
+        }
+        if let Some(folder) = &folder
+            && let Some(key) = self.shared.window_overlapping(folder, None)
+        {
+            if let Some(app) = self.by_key(key) {
+                app.set_activation(token);
+                app.raise();
+                app.warn_overlapping_folder(folder);
+            }
+            self.active = Some(key);
             return Some(key);
         }
         let Some(template) = self.template.clone() else {

@@ -137,6 +137,7 @@ impl App {
 
     /// 立即打开目录 `path`，并按 `restore_saved_files` 决定是否重新打开上次已保存的标签。
     pub(crate) fn open_folder_now_with(&mut self, path: &Path, restore_saved_files: bool) {
+        self.window.reopen_folder = None;
         if let Err(e) = self.editor.open_folder(path) {
             let name = plinth_editor::display_name(path);
             self.notify(
@@ -263,6 +264,12 @@ impl App {
                 }
             });
         }
+        self.close_folder_keeping_last();
+    }
+
+    /// 同 [`Self::close_folder_now`]，但不清除 `state.last`：macOS 上关闭窗口（应用留在程序坞里）
+    /// 时用，之后退出仍要在下次启动时回到该目录。
+    pub(in crate::app) fn close_folder_keeping_last(&mut self) {
         let library_tabs: Vec<_> = self
             .editor
             .documents
@@ -348,12 +355,36 @@ impl App {
     }
 
     /// 目录 `folder` 开在另一个窗口里时请应用层切到该窗口，返回是否存在已打开 `folder` 的窗口。
+    ///
+    /// 另一个窗口开着的目录与 `folder` 互相包含（一个是另一个的上级）时同样不在此窗口打开：
+    /// 切到那个窗口并在其中说明，与附加目录的重叠检查一致。
     pub(in crate::app) fn focus_window_with(&self, folder: &Path) -> bool {
-        let key = self.link.shared.window_with(folder, self.link.key);
-        if let Some(key) = key {
-            self.link.shared.request(crate::plinth::Request::Focus(key));
+        use crate::plinth::Request;
+        let shared = &self.link.shared;
+        if let Some(key) = shared.window_with(folder, self.link.key) {
+            shared.request(Request::Focus(key));
+            return true;
         }
-        key.is_some()
+        if let Some(key) = shared.window_overlapping(folder, self.link.key) {
+            shared.request(Request::Overlapping(key, folder.to_path_buf()));
+            return true;
+        }
+        false
+    }
+
+    /// 在此窗口说明：要打开的目录 `folder` 与此窗口开着的目录互相包含，没有另开一份。
+    pub(crate) fn warn_overlapping_folder(&mut self, folder: &Path) {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            return;
+        };
+        self.notify(
+            NoticeKind::Warning,
+            plinth_i18n::t!(
+                "workspace-open-overlaps-window",
+                name = plinth_editor::display_name(folder),
+                other = plinth_editor::display_name(&root)
+            ),
+        );
     }
 
     /// 退出前调用：记录当前目录的现场，以及下次启动时要打开的目录。
@@ -364,7 +395,13 @@ impl App {
     pub(in crate::app) fn save_session(&mut self) {
         let reopen =
             self.config.effective_startup_behavior() != plinth_config::StartupBehavior::NewFile;
-        let root = self.editor.root().map(Path::to_path_buf);
+        let root = self.editor.root().map(Path::to_path_buf).or_else(|| {
+            // macOS 上关掉的窗口记着关闭前开着的目录，退出时仍以它为下次启动打开的目录。
+            self.window
+                .reopen_folder
+                .clone()
+                .filter(|_| self.window.hidden)
+        });
         let shared = self.link.shared.clone();
         self.update_state(|state| match root {
             Some(root) if reopen => state.last = Some(root),

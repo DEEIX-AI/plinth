@@ -129,9 +129,12 @@ fn opening_a_folder_that_another_window_has_open_switches_to_that_window() {
     assert!(plinth.app(b).focus_window_with(&src));
     let (requests, _) = plinth.settle_for_test();
     assert_eq!(requests, [Request::Focus(a)]);
-    assert!(!plinth.app(b).focus_window_with(&dir));
+    let unrelated = search_folder("windows-focus-unrelated");
+    let unrelated = plinth_config::files::canonicalize(&unrelated).unwrap();
+    assert!(!plinth.app(b).focus_window_with(&unrelated));
     let (requests, _) = plinth.settle_for_test();
     assert!(requests.is_empty());
+    let _ = std::fs::remove_dir_all(&unrelated);
 
     // 新建窗口的请求交给应用层。
     plinth.app(b).run_action(crate::keymap::Action::NewWindow);
@@ -430,7 +433,8 @@ fn files_cut_in_one_window_are_moved_when_pasted_in_another() {
 #[test]
 fn files_go_to_the_innermost_window_that_contains_them() {
     let (mut plinth, a, b, dir) = two_windows("windows-containing");
-    plinth.app(b).open_path(&dir);
+    // 正常路径不允许嵌套的目录同时开在两个窗口；这里直接打开，只检查取最里面的一个。
+    plinth.app(b).open_folder_now(&dir);
     plinth.settle_for_test();
     let shared = std::rc::Rc::clone(&plinth.app(a).link.shared);
     let src = plinth_config::files::canonicalize(dir.join("src")).unwrap();
@@ -1113,6 +1117,81 @@ fn a_dropped_file_waits_for_the_workspace_switch_before_opening() {
     }
 
     for path in [ws, vault] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+#[test]
+fn nested_folders_are_not_opened_in_two_windows_at_once() {
+    let (mut plinth, a, b, dir) = two_windows("windows-nested");
+    plinth.settle_for_test();
+    let src = plinth_config::files::canonicalize(dir.join("src")).unwrap();
+    let parent = plinth_config::files::canonicalize(&dir).unwrap();
+    let child = src.join("nested");
+    std::fs::create_dir_all(&child).unwrap();
+
+    // 上级目录、下级目录都不在第二个窗口里另开：切到开着 `src` 的窗口并在那里说明。
+    for folder in [&parent, &child] {
+        plinth.app(b).switch_folder(folder);
+        let (requests, _) = plinth.settle_for_test();
+        assert_eq!(requests, [Request::Overlapping(a, folder.to_path_buf())]);
+        assert!(plinth.app(b).editor.root().is_none(), "不在这里再开一份");
+    }
+
+    // 应用层处理该请求：切到那个窗口，并在其中提示。
+    plinth.app(a).warn_overlapping_folder(&parent);
+    assert!(
+        plinth
+            .app(a)
+            .notice
+            .text
+            .as_deref()
+            .is_some_and(|text| !text.is_empty())
+    );
+
+    // 同级的其他目录不受影响。
+    let sibling = search_folder("windows-nested-sibling");
+    let sibling = plinth_config::files::canonicalize(&sibling).unwrap();
+    assert!(!plinth.app(b).focus_window_with(&sibling));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&sibling);
+}
+
+#[test]
+fn opening_a_recent_file_in_a_new_window_never_opens_the_file_as_a_folder() {
+    let (mut plinth, a, b, dir) = two_windows("windows-new-window-file");
+    plinth.settle_for_test();
+    let src = plinth_config::files::canonicalize(dir.join("src")).unwrap();
+
+    // 文件在已开着的目录里：交给那个窗口，不新建。
+    assert_eq!(
+        plinth.file_window_plan_for_test(&src.join("main.rs")),
+        Ok(a)
+    );
+
+    // 文件属于已记录、但没开着的工作区：新建窗口并打开该工作区（不是文件本身）。
+    let vault = plinth_config::files::canonicalize(sample_folder("new-window-file-vault")).unwrap();
+    let note = vault.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    plinth.app(b).state.register_notebook(&vault);
+    plinth.set_active(b);
+    assert_eq!(
+        plinth.file_window_plan_for_test(&note),
+        Err(Some(vault.clone()))
+    );
+
+    // 不属于任何已记录工作区的文件：新建不带目录的窗口。
+    let loose = plinth_config::files::canonicalize(sample_folder("new-window-file-loose")).unwrap();
+    let file = loose.join("loose.txt");
+    std::fs::write(&file, "x").unwrap();
+    assert_eq!(plinth.file_window_plan_for_test(&file), Err(None));
+
+    // `Alt+Enter` 发出的请求仍带文件路径，由应用层按上面的方式处理。
+    plinth.app(b).open_in_new_window(&file);
+    let (requests, _) = plinth.settle_for_test();
+    assert_eq!(requests, [Request::NewWindow(Some(file.clone()))]);
+
+    for path in [dir, vault, loose] {
         let _ = std::fs::remove_dir_all(path);
     }
 }
