@@ -70,10 +70,33 @@ use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
 };
-use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
+use workspace::top_bar::{
+    draw_inspector_button, draw_terminal_button, draw_top_bar, draw_window_controls,
+};
 
 fn tab_strip_shown(app: &App) -> bool {
     app.tab_strip_shown()
+}
+
+pub(in crate::view) fn workspace_sidebar_bg(app: &App) -> Color {
+    if app.writing_workspace() {
+        app.palette.secondary_bg()
+    } else {
+        app.palette.sidebar_bg
+    }
+}
+
+fn editor_sheet(l: &crate::layout::Layout) -> Rect {
+    if l.view_header.h > 0.0 {
+        Rect::new(
+            l.editor.x,
+            l.view_header.y,
+            l.editor.w,
+            (l.editor.bottom() - l.view_header.y).max(0.0),
+        )
+    } else {
+        l.editor
+    }
 }
 
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
@@ -82,6 +105,7 @@ fn tab_strip_shown(app: &App) -> bool {
 /// 侧栏收起时其矩形位于窗口之外。
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &app.palette);
+    let side_bg = workspace_sidebar_bg(app);
     let top_bg = if tab_strip_shown(app) || app.panes.card.is_some() {
         p.tab_strip_bg()
     } else {
@@ -95,17 +119,20 @@ pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
         None => l.top_bar,
     };
     [
-        (l.sidebar, p.sidebar_bg),
+        (l.sidebar, side_bg),
         (top_bar, top_bg),
-        // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片。
-        (app.panes.card.unwrap_or(l.editor), p.editor_bg),
+        // 拆分后编辑区只是前台窗格的那一块：底色铺满整个卡片（含二级导航条 `view_header`）。
+        (
+            app.panes.card.unwrap_or_else(|| editor_sheet(l)),
+            p.editor_bg,
+        ),
     ]
 }
 
-/// 绘制一个窗格：标签栏和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。`front` 为假
-/// 时是前台以外的窗格：合并的冲突只由前台窗格折叠、展开。
-fn draw_pane(app: &mut App, frame: &mut Frame<'_>, _front: bool) {
+/// 绘制一个窗格：标签栏、可选二级导航条和编辑区，以及分栏预览、合并的两侧等随标签变化的部分。
+fn draw_pane(app: &mut App, frame: &mut Frame<'_>, front: bool) {
     draw_top_bar(app, frame);
+    workspace::doc_chrome::draw_view_header(app, frame, front);
     match draw_editor(app, frame) {
         editor::PaneView::Drawn => {}
         editor::PaneView::Library => workspace::library::draw(app, frame),
@@ -122,9 +149,10 @@ fn draw_pane(app: &mut App, frame: &mut Frame<'_>, _front: bool) {
 /// 绘制单个窗格编辑区上沿的极淡 `1 px` 轮廓线，绕开该窗格当前活页标签的底部外翻反圆角接缝。
 fn draw_pane_top_border(app: &App, frame: &mut Frame<'_>) {
     let l = &app.layout;
+    let sheet = editor_sheet(l);
     let border = app.palette.chrome_border();
-    let top_start = l.editor.x;
-    let top_y = (l.editor.y - 1.0).max(0.0);
+    let top_start = sheet.x;
+    let top_y = (sheet.y - 1.0).max(0.0);
     let active_tab = app
         .editor
         .active
@@ -132,23 +160,23 @@ fn draw_pane_top_border(app: &App, frame: &mut Frame<'_>) {
         .map(|h| h.tab);
     if let Some(tab) = active_tab {
         let r = 7.0_f32.min(tab.h * 0.5).min(tab.w * 0.5);
-        let gap_left = (tab.x - r).clamp(top_start, l.editor.right());
-        let gap_right = (tab.right() + r).clamp(top_start, l.editor.right());
+        let gap_left = (tab.x - r).clamp(top_start, sheet.right());
+        let gap_right = (tab.right() + r).clamp(top_start, sheet.right());
         if gap_left > top_start {
             frame.rect(
                 Rect::new(top_start, top_y, gap_left - top_start, 1.0),
                 border,
             );
         }
-        if l.editor.right() > gap_right {
+        if sheet.right() > gap_right {
             frame.rect(
-                Rect::new(gap_right, top_y, l.editor.right() - gap_right, 1.0),
+                Rect::new(gap_right, top_y, sheet.right() - gap_right, 1.0),
                 border,
             );
         }
-    } else if l.editor.right() > top_start {
+    } else if sheet.right() > top_start {
         frame.rect(
-            Rect::new(top_start, top_y, l.editor.right() - top_start, 1.0),
+            Rect::new(top_start, top_y, sheet.right() - top_start, 1.0),
             border,
         );
     }
@@ -280,8 +308,11 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.track_library_motion();
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
+    draw_inspector_button(app, frame);
     draw_terminal_button(app, frame);
-    workspace::doc_chrome::draw_doc_actions(app, frame);
+    if app.layout.doc_actions.w > 0.0 && app.layout.doc_actions.y < TOP_BAR_END {
+        workspace::doc_chrome::draw_doc_actions(app, frame);
+    }
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
     let covered = app.terminal.grow.is_some();
@@ -461,15 +492,16 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     if !tab_strip_shown(app) {
+        let sheet = editor_sheet(l);
         if l.top_bar.x >= 1.0 {
             frame.rect(
                 Rect::new(l.top_bar.x - 1.0, 0.0, 1.0, l.window.bottom()),
                 border,
             );
         }
-        if l.editor.y >= 1.0 {
+        if sheet.y >= 1.0 {
             frame.rect(
-                Rect::new(l.top_bar.x, l.editor.y - 1.0, l.top_bar.w, 1.0),
+                Rect::new(l.top_bar.x, sheet.y - 1.0, l.top_bar.w, 1.0),
                 border,
             );
         }
@@ -480,12 +512,12 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
         .active
         .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
         .map(|h| h.tab);
-    let sheet = l.editor;
+    let sheet = editor_sheet(l);
     let tl = 0.0_f32;
     round_rect_corners(frame, sheet, [tl, 0.0, 0.0, 0.0], app.palette.frame_bg);
 
     if sheet.x >= 1.0 {
-        let left_top = sheet.y + tl;
+        let left_top = if tl <= 0.5 { 0.0 } else { sheet.y + tl };
         frame.rect(
             Rect::new(
                 sheet.x - 1.0,

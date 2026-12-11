@@ -94,13 +94,13 @@ pub(in crate::view) use crate::view::controls::list::TAB_FADE;
 const TAB_DIVIDER: f32 = 15.0;
 
 /// 标签顶边在顶栏内的下沉留白（逻辑像素）；当前标签底边贴齐顶栏下沿以接入编辑区。
-const TAB_TOP_INSET: f32 = 4.0;
+const TAB_TOP_INSET: f32 = 5.0;
 
 /// 连通型标签顶部的圆角半径（逻辑像素）。
-const TAB_TOP_RADIUS: f32 = 6.0;
+const TAB_TOP_RADIUS: f32 = 8.0;
 
-/// 连通型当前标签底部外翻反圆角半径；线性框模式下取 0 保持直边分割。
-const TAB_FLARE_RADIUS: f32 = 0.0;
+/// 连通型当前标签底部外翻反圆角半径（与编辑区边框留缝协调一致）。
+const TAB_FLARE_RADIUS: f32 = 7.0;
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///
@@ -407,7 +407,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         hits.push(draw_tab(app, frame, index, tab, label, view, flare_clip));
     }
 
-    if !overflow && !labels.is_empty() && plain(labels.len() - 1) {
+    if !overflow && !labels.is_empty() && plain(labels.len() - 1) && !app.writing_workspace() {
         let trailing_div_x = view.x - scroll + content + trailing - TAB_GAP / 2.0 - 0.5;
         frame.rect_clipped(
             Rect::new(
@@ -495,6 +495,23 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         );
     }
     app.hits.tabs = hits;
+}
+
+/// 绘制顶栏右端的右侧栏开关按钮（`Layout::inspector_button`，`◨`）。
+pub(in crate::view) fn draw_inspector_button(app: &App, frame: &mut Frame<'_>) {
+    let button = app.layout.inspector_button;
+    if button.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
+    let hovered = app.pointer.hover == Hover::InspectorButton;
+    frame.with_opacity(dim, |frame| {
+        draw_button(frame, p, button, app.layout.window, hovered, false);
+        let color = if hovered { p.text } else { p.text_muted };
+        let clip = button.intersect(app.layout.window);
+        icons::sidebar_right(frame, center(button), false, color, clip);
+    });
 }
 
 /// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
@@ -864,7 +881,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let segments = breadcrumb_segments(app);
+    let segments = writing_breadcrumb_segments(app);
     let max_text_right = (area.right() - BUTTON - 8.0).max(area.x + 8.0);
     let row = Rect::new(
         area.x + 6.0,
@@ -925,7 +942,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     icons::plus(frame, center(new_tab), 9.0, p.text_muted, area);
 }
 
-fn breadcrumb_segments(app: &App) -> Vec<String> {
+pub(in crate::view) fn writing_breadcrumb_segments(app: &App) -> Vec<String> {
     let Some(doc) = app.editor.active() else {
         return Vec::new();
     };
@@ -940,14 +957,11 @@ fn breadcrumb_segments(app: &App) -> Vec<String> {
         return vec![title];
     };
     let mut parts = Vec::new();
-    if let Some((root, rel)) = app
+    if let Some((_root, rel)) = app
         .editor
         .root()
         .and_then(|r| path.strip_prefix(r).ok().map(|rel| (r, rel)))
     {
-        if let Some(root_name) = root.file_name().and_then(|n| n.to_str()) {
-            parts.push(root_name.to_owned());
-        }
         if let Some(parent) = rel.parent() {
             let dirs: Vec<String> = parent
                 .components()

@@ -9,7 +9,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
     let top_bar = Rect::new(clip.x, 0.0, clip.w, (TOP_BAR_END - 1.0).max(0.0));
-    frame.rect_clipped(top_bar, p.tab_strip_bg(), 0.0, clip);
+    frame.rect_clipped(top_bar, p.secondary_bg(), 0.0, clip);
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
     let files_active = app.panels.sidebar.view == crate::layout::SidebarView::Files;
     let outline_active = app.panels.sidebar.view == crate::layout::SidebarView::Outline;
@@ -73,8 +73,8 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
     let items = [
         (nav.new_note, SidebarTarget::NewNote, false),
         (nav.new_folder, SidebarTarget::NewFolder, false),
-        (nav.view_mode, SidebarTarget::ViewModeToggle, flat),
         (nav.tree_menu, SidebarTarget::TreeMenu, tools_open),
+        (nav.view_mode, SidebarTarget::ViewModeToggle, flat),
         (nav.collapse_all, SidebarTarget::CollapseAll, false),
     ];
     for (rect, target, pressed) in items {
@@ -89,17 +89,17 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             p.text_muted
         };
         match target {
-            SidebarTarget::NewNote => icons::add_file(frame, center(rect), color, rect),
-            SidebarTarget::NewFolder => icons::add_folder(frame, center(rect), color, rect),
-            SidebarTarget::ViewModeToggle => {
-                if flat {
-                    icons::file_tree(frame, center(rect), color, rect);
-                } else {
-                    icons::flat_list(frame, center(rect), color, rect);
-                }
+            SidebarTarget::NewNote => icons::explorer_new_note(frame, center(rect), color, rect),
+            SidebarTarget::NewFolder => {
+                icons::explorer_new_folder(frame, center(rect), color, rect)
             }
-            SidebarTarget::TreeMenu => icons::filter(frame, center(rect), color, rect),
-            SidebarTarget::CollapseAll => icons::collapse_all(frame, center(rect), color, rect),
+            SidebarTarget::ViewModeToggle => {
+                icons::explorer_view_mode(frame, center(rect), flat, color, rect);
+            }
+            SidebarTarget::TreeMenu => icons::explorer_sort(frame, center(rect), color, rect),
+            SidebarTarget::CollapseAll => {
+                icons::explorer_collapse_all(frame, center(rect), color, rect);
+            }
             _ => {}
         }
     }
@@ -124,7 +124,7 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let folders_open = app.notebook_menu_open(SidebarTarget::FolderMenu);
     let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
 
-    frame.rect_clipped(footer, p.sidebar_bg, 0.0, clip);
+    frame.rect_clipped(footer, p.secondary_bg(), 0.0, clip);
     frame.with_opacity(opacity, |frame| {
         frame.rect_clipped(
             Rect::new(footer.x, footer.y, footer.w, 1.0),
@@ -136,14 +136,14 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         let title = nav.folder_menu;
         if title.w > 0.0 {
             if hot(SidebarTarget::FolderMenu) || folders_open {
-                frame.rect_clipped(title, p.hover, 0.0, clip);
+                frame.rect_clipped(title, p.tab_strip_hover(), 4.0, clip);
             }
             if switching {
-                frame.rect_clipped(title, p.accent.alpha(0.13), 0.0, clip);
+                frame.rect_clipped(title, p.accent.alpha(0.13), 4.0, clip);
             }
             let name = plinth_editor::display_name(root);
             let size = app.fonts.ui;
-            let arrow_x = title.x + 14.0;
+            let arrow_x = title.x + 12.0;
             let arrow_y = center(title).1;
             for (dy, direction) in [(-2.5, icons::Direction::Up), (2.5, icons::Direction::Down)] {
                 icons::chevron(
@@ -155,7 +155,7 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
                     title,
                 );
             }
-            let name_x = title.x + 25.0;
+            let name_x = title.x + 22.0;
             let max_w = (title.right() - 8.0 - name_x).max(0.0);
             let name = crate::layout::fit_text(&name, max_w, false, |text| {
                 frame.measure(FontKind::Ui, size, text)

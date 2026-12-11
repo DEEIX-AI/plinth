@@ -60,7 +60,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.reveal_outline_current();
     // 文件树滚到底时最后几行延伸到大纲下方：先铺侧栏底色遮住它们，再画分隔线。
-    frame.rect_clipped(section, p.sidebar_bg, 0.0, clip);
+    frame.rect_clipped(section, crate::view::workspace_sidebar_bg(app), 0.0, clip);
     frame.rect_clipped(
         Rect::new(section.x, section.y, section.w, 1.0),
         p.separator,

@@ -103,11 +103,7 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
                     frame.stroke(&strokes, 1.25, color, clip);
                 }
                 DocActionButton::More => {
-                    let (cx, cy) = center(rect);
-                    for dy in [-3.5_f32, 0.0, 3.5] {
-                        let dot = Rect::new(cx - 1.0, cy + dy - 1.0, 2.0, 2.0);
-                        frame.rect_clipped(dot, color, 1.0, clip);
-                    }
+                    icons::more(frame, center(rect), color, clip);
                 }
             }
         }
@@ -131,7 +127,7 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
         let body_bg = Rect::new(card.x, card.y + top_h, card.w, (card.h - top_h).max(0.0));
         let border = p.chrome_border();
         frame.rect(top_strip, p.tab_strip_bg());
-        frame.rect(body_bg, p.sidebar_bg);
+        frame.rect(body_bg, p.secondary_bg());
         frame.rect(Rect::new(card.x, card.y, 1.0, card.h), border);
         if top_h >= 1.0 {
             frame.rect(Rect::new(card.x, card.y + top_h - 1.0, card.w, 1.0), border);
@@ -161,8 +157,9 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
         };
         let pin = Rect::new(right_edge - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
         let pin_hovered = app.pointer.hover == Hover::DocPopoverPin;
-        draw_button(frame, p, pin, card, pin_hovered, true);
-        draw_inspector_dock_icon(frame, pin, true, p.accent);
+        draw_button(frame, p, pin, card, pin_hovered, false);
+        let pin_color = if pin_hovered { p.text } else { p.text_muted };
+        icons::sidebar_right(frame, center(pin), true, pin_color, pin);
         app.hits.doc_popover_pin = Some(pin);
     } else {
         draw_card(frame, p, card, 12.0, p.popup_bg);
@@ -359,7 +356,7 @@ fn draw_stats_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
     }
 
     let meta_top = body.y + 6.0 + tile_h * 2.0 + gap + 10.0;
-    let meta_h = (body.bottom() - meta_top - 10.0).max(0.0);
+    let meta_h = (body.bottom() - meta_top - 10.0).clamp(0.0, 96.0);
     if meta_h < 42.0 {
         return;
     }
@@ -380,6 +377,14 @@ fn draw_stats_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
     let row_h = (meta.h - 12.0) / 2.0;
     for (idx, (primary, secondary)) in rows.into_iter().enumerate() {
         let y = meta.y + 6.0 + idx as f32 * row_h;
+        if idx == 1 {
+            frame.rect_clipped(
+                Rect::new(meta.x + 10.0, y - 0.5, (meta.w - 20.0).max(0.0), 1.0),
+                p.chrome_border(),
+                0.0,
+                body,
+            );
+        }
         let top_row = Rect::new(meta.x + 10.0, y, (meta.w - 20.0).max(0.0), row_h * 0.52);
         let bot_row = Rect::new(
             meta.x + 10.0,
@@ -569,5 +574,90 @@ pub(in crate::view) fn draw_format_bar(app: &mut App, frame: &mut Frame<'_>) {
         let color = if hovered { p.text } else { p.text_muted };
         ui_text_small(frame, app, sx, rect, sym, color, rect);
         app.hits.doc_format_tools.push((rect, tool));
+    }
+}
+
+/// 绘制编辑区上方的 Obsidian 风格二级导航条（`←` `→` · 相对路径面包屑 · `BIU · ⓘ · ⋯`）。
+pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, front: bool) {
+    let vh = app.layout.view_header;
+    if vh.w <= 0.0 || vh.h <= 0.0 {
+        return;
+    }
+    let p = &{ app.palette };
+    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
+    let btn_y = vh.y + (vh.h - BUTTON_SMALL) * 0.5;
+    let back_rect = Rect::new(vh.x + 12.0, btn_y, BUTTON_SMALL, BUTTON_SMALL).intersect(vh);
+    let fwd_rect = Rect::new(vh.x + 38.0, btn_y, BUTTON_SMALL, BUTTON_SMALL).intersect(vh);
+    if front {
+        app.hits.workspace_history = [back_rect, fwd_rect];
+    }
+
+    frame.with_opacity(dim, |frame| {
+        for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
+            if rect.w <= 0.0 {
+                continue;
+            }
+            let enabled = app.can_step_workspace_path(forward);
+            let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
+            draw_button(frame, p, rect, vh, hovered, false);
+            let color = if !enabled {
+                p.text_dim.alpha(0.45)
+            } else if hovered {
+                p.text
+            } else {
+                p.text_muted
+            };
+            icons::nav_arrow(frame, center(rect), forward, color, rect);
+        }
+
+        let actions_left = if front && app.layout.doc_actions.w > 0.0 {
+            app.layout.doc_actions.x - 10.0
+        } else {
+            vh.right() - 12.0
+        };
+        let crumb_x = vh.x + 70.0;
+        let row = Rect::new(crumb_x, vh.y, (actions_left - crumb_x).max(0.0), vh.h);
+        if row.w > 24.0 {
+            let segments = super::top_bar::writing_breadcrumb_segments(app);
+            let sep_w: f32 = 16.0;
+            let mut x = row.x;
+            let last_idx = segments.len().saturating_sub(1);
+            for (idx, seg) in segments.iter().enumerate() {
+                if x >= row.right() {
+                    break;
+                }
+                let is_last = idx == last_idx;
+                let remaining = (row.right() - x).max(0.0);
+                let reserve = if is_last {
+                    0.0
+                } else {
+                    (sep_w + 48.0).min(remaining * 0.6)
+                };
+                let room = (remaining - reserve).max(24.0).min(remaining);
+                let text = ellipsize(frame, seg, app.fonts.ui, room);
+                x = ui_text(frame, app, x, row, &text, p.text_muted, row);
+                if !is_last && x + sep_w < row.right() {
+                    ui_text(frame, app, x + 5.0, row, "/", p.text_dim, row);
+                    x += sep_w;
+                }
+            }
+            if front && app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right()
+            {
+                let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+                    p.modified_dot
+                } else {
+                    p.text_dim.alpha(0.6)
+                };
+                let cy = row.y + row.h * 0.5;
+                frame.rect_clipped(Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0), dot_color, 3.0, row);
+            }
+        }
+    });
+
+    if front
+        && app.layout.view_header.h > 0.0
+        && app.layout.doc_actions.y >= app.layout.view_header.y
+    {
+        draw_doc_actions(app, frame);
     }
 }

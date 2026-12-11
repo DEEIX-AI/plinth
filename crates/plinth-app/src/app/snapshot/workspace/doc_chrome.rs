@@ -262,11 +262,15 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     app.relayout();
     paint(&mut app);
 
-    // 1. Document preset default: single doc shows breadcrumb (no tab pills) + `+` button,
-    // strips `.md` extension, places view tabs in top bar and 5 explorer actions right below,
+    // 1. Document preset default: always-connected tabs + Row 2 `.view-header` + `◨` button,
+    // strips `.md` extension, places view tabs left-aligned in top bar and 5 explorer actions right below,
     // and shows bottom-right status shelf instead of full bottom bar.
     assert_eq!(app.effective_layout_preset(), LayoutPreset::Document);
-    assert_eq!(app.effective_tab_bar_mode(), TabBarMode::MultiOnly);
+    assert_eq!(app.effective_tab_bar_mode(), TabBarMode::Always);
+    assert!(app.tab_strip_shown());
+    assert_eq!(app.hits.tabs.len(), 1);
+    assert!(app.layout.view_header.h > 0.0);
+    assert!(app.layout.inspector_button.w > 0.0);
     assert!(app.panels.sidebar.navigation.files_tab.y < crate::theme::TOP_BAR_END);
     assert!(app.panels.sidebar.navigation.search.y < crate::theme::TOP_BAR_END);
     assert!(app.panels.sidebar.navigation.outline.y < crate::theme::TOP_BAR_END);
@@ -274,8 +278,6 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     assert!(app.panels.sidebar.navigation.view_mode.y < app.layout.tree.y);
     assert!(app.panels.sidebar.navigation.settings.y >= app.panels.sidebar.navigation.footer.y);
     assert!(app.panels.tree.overflow.is_none());
-    assert!(!app.tab_strip_shown());
-    assert!(app.hits.tabs.is_empty());
     assert!(app.tabs.new_tab.w > 0.0);
     assert_eq!(app.note_display_name("welcome.md"), "welcome");
     assert_eq!(app.note_display_name("自定义笔记.txt"), "自定义笔记.txt");
@@ -297,7 +299,13 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
             .any(|(_, part)| *part == StatusPillPart::Mode)
     );
 
-    // Clicking `+` opens tab 2 and automatically expands MultiOnly into connected tab strip.
+    // Switching to MultiOnly hides tab strip on 1 doc, and clicking `+` opens tab 2 and expands tabs.
+    app.config.ui_tab_bar_mode = Some(TabBarMode::MultiOnly);
+    app.relayout();
+    paint(&mut app);
+    assert!(!app.tab_strip_shown());
+    assert!(app.hits.tabs.is_empty());
+
     let plus = app.tabs.new_tab;
     click(&mut app, center(plus));
     paint(&mut app);
@@ -308,6 +316,9 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     app.open_path(&note);
     paint(&mut app);
     assert!(!app.tab_strip_shown());
+    app.config.ui_tab_bar_mode = None;
+    app.relayout();
+    paint(&mut app);
 
     // 2. Clicking status pill Stats toggles inspector; docking pins it as a right column and
     // persists across editor clicks.

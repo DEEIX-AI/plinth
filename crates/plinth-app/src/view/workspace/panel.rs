@@ -49,7 +49,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         first.0.h + 4.0,
     );
     frame.rect_clipped(track, p.hover, RADIUS_TAB, clip);
-    let track_bg = over(p.sidebar_bg, p.hover);
+    let track_bg = over(crate::view::workspace_sidebar_bg(app), p.hover);
     let (raised, edge) = segment_colors(p, track_bg);
 
     // 凸起的那一段：切换视图时从上一个视图的位置滑过来（`Sidebar::view_slide`），先绘制，图标压在上面。
@@ -754,7 +754,7 @@ fn draw_result_row(
     {
         let left = replace_rect.map_or(dismiss_rect.x, |r| r.x) - 4.0;
         if moved.is_none() {
-            let solid = over(p.sidebar_bg, background);
+            let solid = over(crate::view::workspace_sidebar_bg(app), background);
             let cover = Rect::new(left, pill.y, pill.right() - left, pill.h);
             let r = RADIUS_ROW;
             frame.rect_corners(cover, solid, [0.0, r, r, 0.0], area);

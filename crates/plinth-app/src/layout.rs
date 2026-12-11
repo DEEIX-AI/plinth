@@ -59,8 +59,12 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
-    /// 顶栏右端的浮动文档操作胶囊（`BIU` · `ⓘ` · `⋮`）；由 `App::relayout` 放置。
+    /// 顶栏右端的浮动文档操作胶囊（`BIU` · `ⓘ` · `⋯`）；在写作双行顶栏中放入 `view_header`。
     pub doc_actions: Rect,
+    /// 顶栏右端右侧栏开关（`◨`）；关闭右栏时显示，由 `App::relayout` 放置。
+    pub inspector_button: Rect,
+    /// 编辑区上方的二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；仅写作工作区启用。
+    pub view_header: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -214,6 +218,8 @@ impl Layout {
             controls: Rect::default(),
             terminal_button: Rect::default(),
             doc_actions: Rect::default(),
+            inspector_button: Rect::default(),
+            view_header: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),

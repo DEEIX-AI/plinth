@@ -92,6 +92,11 @@ impl Palette {
         }
     }
 
+    /// 返回写作者次级边栏 / 标签条轨道的底色（对齐 Obsidian `--background-secondary`）。
+    pub(crate) fn secondary_bg(&self) -> Color {
+        self.tab_strip_bg()
+    }
+
     /// 返回标签栏轨道的底色：与窗口底色 `frame_bg` 一致，使侧栏、顶栏与未选中标签融为同一底面；
     /// 若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
     pub(crate) fn tab_strip_bg(&self) -> Color {
@@ -311,8 +316,8 @@ impl Default for ViewFonts {
 }
 
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
-/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行。
-pub const TOP_BAR: f32 = 38.0;
+/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行（对齐 Obsidian `--header-height: 40px`）。
+pub const TOP_BAR: f32 = 40.0;
 /// 窗口边缘到侧栏、编辑区的留白；采用贴边紧凑线框布局。
 pub const ISLAND_MARGIN: f32 = 0.0;
 /// 贴边模式下编辑区与终端面板之间的 `1 px` 分隔缝。

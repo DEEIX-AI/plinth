@@ -552,39 +552,6 @@ pub fn outline_view(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, c
     frame.stroke(&shapes, RING_STROKE, color, clip);
 }
 
-/// 绘制「平铺列表视图」图标，约 10.5×12：三层百叶窗分隔框，对应连续平铺卡片。
-pub fn flat_list(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let box_outline = rounded_outline(cx - 5.25, cy - 6.0, 10.5, 12.0, 1.5);
-    let dividers = [
-        Stroke::Line(cx - 5.25, cy - 2.0, cx + 5.25, cy - 2.0),
-        Stroke::Line(cx - 5.25, cy + 2.0, cx + 5.25, cy + 2.0),
-    ];
-    frame.stroke(&box_outline, RING_STROKE, color, clip);
-    frame.stroke(&dividers, RING_STROKE, color, clip);
-}
-
-/// 绘制「文件树视图」图标，约 11.5×9.5：简洁的文件夹轮廓，表示按目录树浏览。
-pub fn file_tree(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let h = RING_STROKE / 2.0;
-    let (l, t, r, b) = (cx - 5.75 + h, cy - 4.75 + h, cx + 5.75 - h, cy + 4.75 - h);
-    let c = 1.5;
-    let tab_end = l + 3.75;
-    let lid = t + 1.5;
-    let shapes = [
-        Stroke::Line(l, b - c, l, t + c),
-        Stroke::Arc(l + c, t + c, c, -PI, -FRAC_PI_2),
-        Stroke::Line(l + c, t, tab_end, t),
-        Stroke::Line(tab_end, t, tab_end + 1.25, lid),
-        Stroke::Line(tab_end + 1.25, lid, r - c, lid),
-        Stroke::Arc(r - c, lid + c, c, -FRAC_PI_2, 0.0),
-        Stroke::Line(r, lid + c, r, b - c),
-        Stroke::Arc(r - c, b - c, c, 0.0, FRAC_PI_2),
-        Stroke::Line(r - c, b, l + c, b),
-        Stroke::Arc(l + c, b - c, c, FRAC_PI_2, PI),
-    ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
-}
-
 /// 绘制「更多操作」图标，12×2：横排三个圆点，相邻圆心间距 4.5 逻辑像素，点径 2 逻辑像素。
 pub fn more(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
     // 零长度的线段描边后呈圆点，直径等于笔宽。
@@ -662,10 +629,49 @@ pub fn sidebar(frame: &mut Frame<'_>, (cx, cy): (f32, f32), open: bool, color: C
     );
     let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
     let bar = x + 5.0;
+    if open {
+        frame.rect_clipped(
+            Rect::new(x + 0.75, y + 0.75, 4.0, h - 1.5),
+            color.alpha(0.24),
+            1.5,
+            clip,
+        );
+    }
     let bar = if open {
         Stroke::Line(bar, y, bar, y + h)
     } else {
         Stroke::Line(bar - 1.0, y + 3.5, bar - 1.0, y + h - 3.5)
+    };
+    let shapes: Strokes<9> = joined(&[&rounded_outline(x, y, w, h, 3.0), &[bar]]);
+    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+}
+
+/// 右侧栏开关图标（`◨`，[`sidebar`] 的右栏镜像）。
+pub fn sidebar_right(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    open: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let (x, y) = (
+        (cx - SIDEBAR_WIDTH / 2.0).round() + 0.75,
+        (cy - 7.0).round() + 1.0,
+    );
+    let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
+    let bar = x + w - 5.0;
+    if open {
+        frame.rect_clipped(
+            Rect::new(x + w - 4.75, y + 0.75, 4.0, h - 1.5),
+            color.alpha(0.24),
+            1.5,
+            clip,
+        );
+    }
+    let bar = if open {
+        Stroke::Line(bar, y, bar, y + h)
+    } else {
+        Stroke::Line(bar + 1.0, y + 3.5, bar + 1.0, y + h - 3.5)
     };
     let shapes: Strokes<9> = joined(&[&rounded_outline(x, y, w, h, 3.0), &[bar]]);
     frame.stroke(shapes.as_slice(), STROKE, color, clip);

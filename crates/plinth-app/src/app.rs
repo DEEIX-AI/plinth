@@ -428,7 +428,9 @@ pub enum Hover {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端浮动文档操作胶囊中的一个按钮（`BIU` · `ⓘ` · `⋮`）。
+    /// 顶栏右端右侧栏开关按钮（`◨`）。
+    InspectorButton,
+    /// 浮动/编辑区导航栏中的文档操作胶囊按钮（`BIU` · `ⓘ` · `⋯`）。
     DocAction(workspace::doc_chrome::DocActionButton),
     /// 浮动文档信息卡顶部的标签切换。
     DocPopoverTab(workspace::doc_chrome::DocPopoverTab),
@@ -1100,10 +1102,15 @@ impl App {
 
     /// 专注写作模式下鼠标不在顶部栏附近时，自动淡化顶部 chrome 以减少视觉干扰。
     pub(crate) fn focus_chrome_dimmed(&self) -> bool {
+        let chrome_bottom = if self.layout.view_header.h > 0.0 {
+            self.layout.view_header.bottom()
+        } else {
+            TOP_BAR_END + 12.0
+        };
         self.markdown_focus()
             && !self.settings.open
             && self.overlays.context_menu.is_none()
-            && self.pointer.mouse.1 > TOP_BAR_END + 12.0
+            && self.pointer.mouse.1 > chrome_bottom + 2.0
     }
 
     /// 在每帧绘制之前推进搜索：继续搜索一个时间片；等待中的跳转已有结果时执行跳转，并按

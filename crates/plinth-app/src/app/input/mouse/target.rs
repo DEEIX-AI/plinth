@@ -41,7 +41,9 @@ impl App {
             if let Some(target) = hit(&self.hits.doc_popover_outline, x, y) {
                 return Target::DocPopoverOutline(target);
             }
-            return Target::Blocked;
+            if !self.doc_inspector_is_docked() || y >= TOP_BAR_END {
+                return Target::Blocked;
+            }
         }
         if self.panels.doc_chrome.format_bar_open && self.doc_format_bar_rect().contains(x, y) {
             if let Some(tool) = hit(&self.hits.doc_format_tools, x, y) {
@@ -150,13 +152,17 @@ impl App {
         if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
-        if let Some(index) = self
-            .hits
-            .workspace_history
-            .iter()
-            .position(|r| r.contains(x, y))
+        if self.hits.workspace_history.iter().any(|r| r.contains(x, y))
+            && let Some(index) = self
+                .hits
+                .workspace_history
+                .iter()
+                .position(|r| r.contains(x, y))
         {
             return Target::WorkspaceHistory(index == 1);
+        }
+        if l.inspector_button.contains(x, y) {
+            return Target::InspectorButton;
         }
         if self.hits.document_title.contains(x, y) {
             return Target::Blocked;
@@ -194,6 +200,9 @@ impl App {
             {
                 return Target::DocAction(button);
             }
+            return Target::Blocked;
+        }
+        if l.view_header.contains(x, y) {
             return Target::Blocked;
         }
         if let Some((index, on_close)) = self.tab_at(x, y) {
@@ -271,7 +280,7 @@ impl App {
                         self.panels.tree.scroll_x,
                     )
                 };
-                if (left - 4.0..left + 18.0).contains(&x) {
+                if (left..left + 16.0).contains(&x) {
                     return Target::TreeDisclosure(row);
                 }
             }
@@ -533,7 +542,9 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端浮动文档操作胶囊中的一个按钮（`BIU` · `ⓘ` · `⋮`）。
+    /// 顶栏右端右侧栏开关按钮（`◨`）。
+    InspectorButton,
+    /// 文档操作胶囊中的一个按钮（`BIU` · `ⓘ` · `⋯`）。
     DocAction(crate::app::workspace::doc_chrome::DocActionButton),
     /// 浮动文档信息卡顶部标签按钮。
     DocPopoverTab(crate::app::workspace::doc_chrome::DocPopoverTab),

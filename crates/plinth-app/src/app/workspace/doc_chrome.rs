@@ -13,6 +13,8 @@ use crate::keymap::Action;
 pub(crate) const DOC_ACTIONS_W: f32 = 100.0;
 /// 右上角浮动操作胶囊的高度（逻辑像素）。
 pub(crate) const DOC_ACTIONS_H: f32 = 28.0;
+/// 写作工作区编辑区上方二级导航条高度（逻辑像素，`.view-header`）。
+pub(crate) const VIEW_HEADER_H: f32 = 36.0;
 
 const DOC_ACTIONS_PAD_X: f32 = 5.0;
 const DOC_ACTIONS_GAP: f32 = 2.0;
@@ -263,8 +265,26 @@ impl App {
         self.panels.doc_chrome.info_open && self.layout.inspector.w > 0.0
     }
 
-    /// 在悬浮弹出卡与右侧固定栏之间切换文档信息栏。
+    /// 点击顶栏右端 `◨` 开关，打开并右侧固定停靠文档信息栏。
+    pub(crate) fn open_docked_inspector(&mut self) {
+        self.config.ui_inspector_docked = Some(true);
+        self.panels.doc_chrome.info_open = true;
+        if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
+            self.sync_outline(Instant::now());
+        }
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 在悬浮弹出卡与右侧固定栏之间切换文档信息栏（已停靠时点击顶部 `◨` 则收起右栏）。
     pub(crate) fn toggle_doc_inspector_dock(&mut self) {
+        if self.doc_inspector_is_docked() {
+            self.panels.doc_chrome.info_open = false;
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         let docked = !self.doc_inspector_docked_pref();
         self.config.ui_inspector_docked = Some(docked);
         if docked {
@@ -427,7 +447,9 @@ impl App {
             DocPopoverTab::Outline => POPOVER_OUTLINE_H,
             DocPopoverTab::Backlinks => POPOVER_BACKLINKS_H,
         };
-        let top = (self.layout.doc_actions.bottom() + 8.0).max(win.y + 10.0);
+        let top = (self.layout.doc_actions.bottom() + 4.0)
+            .max(crate::theme::TOP_BAR_END + 6.0)
+            .max(win.y + 10.0);
         let max_h = (win.bottom() - top - 12.0).max(80.0);
         let h = target_h.min(max_h);
         let x = (self.layout.doc_actions.right() - w)

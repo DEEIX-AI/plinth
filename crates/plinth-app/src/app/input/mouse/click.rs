@@ -297,6 +297,7 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::TerminalButton => self.click_terminal_button(),
+            Target::InspectorButton => self.open_docked_inspector(),
             Target::DocAction(button) => self.click_doc_action(button),
             Target::DocPopoverTab(tab) => self.set_doc_popover_tab(tab),
             Target::DocPopoverPin => self.toggle_doc_inspector_dock(),

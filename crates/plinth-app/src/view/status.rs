@@ -844,11 +844,12 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
     };
 
     let pad_x = 10.0;
-    let gap = 8.0;
-    let pill_h = 24.0;
-    let stats_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &stats_text);
+    let gap = 7.0;
+    let pill_h = 22.0;
+    let font_size = (app.fonts.ui_small - 0.5).max(11.0);
+    let stats_w = frame.measure(FontKind::Ui, font_size, &stats_text);
     let mode_w = if is_markdown {
-        frame.measure(FontKind::Ui, app.fonts.ui_small, mode_text)
+        frame.measure(FontKind::Ui, font_size, mode_text)
     } else {
         0.0
     };
@@ -878,7 +879,7 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
     let border = p.chrome_border();
     let flush = (y + pill_h - editor.bottom()).abs() < 1.5;
     if flush {
-        frame.rect_corners(pill, border, [6.0, 0.0, 0.0, 0.0], editor);
+        frame.rect_corners(pill, border, [8.0, 0.0, 0.0, 0.0], editor);
         frame.rect_corners(
             Rect::new(
                 pill.x + 1.0,
@@ -886,13 +887,13 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
                 (pill.w - 1.0).max(0.0),
                 (pill.h - 1.0).max(0.0),
             ),
-            p.tab_strip_bg(),
-            [5.0, 0.0, 0.0, 0.0],
+            p.secondary_bg(),
+            [7.0, 0.0, 0.0, 0.0],
             editor,
         );
     } else {
-        frame.rect_clipped(pill, border, 12.0, editor);
-        frame.rect_clipped(pill.inset(1.0, 1.0), p.tab_strip_bg(), 11.0, editor);
+        frame.rect_clipped(pill, border, 11.0, editor);
+        frame.rect_clipped(pill.inset(1.0, 1.0), p.secondary_bg(), 10.0, editor);
     }
 
     let stats_hit = Rect::new(
@@ -906,11 +907,12 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
         frame.rect_clipped(stats_hit, p.hover, 10.0, pill);
     }
     let stats_color = if stats_hovered { p.text } else { p.text_muted };
-    ui_text_small(
-        frame,
-        app,
+    let stats_base = ui_baseline(app, pill, font_size);
+    frame.text(
+        FontKind::Ui,
+        font_size,
         pill.x + pad_x,
-        pill,
+        stats_base,
         &stats_text,
         stats_color,
         pill,
@@ -923,7 +925,7 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
         let div_x = pill.x + pad_x + stats_w + gap;
         frame.rect_clipped(
             Rect::new(div_x, pill.y + 6.0, 1.0, pill.h - 12.0),
-            p.chrome_border(),
+            p.chrome_border().alpha(0.6),
             0.0,
             pill,
         );
@@ -939,7 +941,15 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
             frame.rect_clipped(mode_hit, p.hover, 10.0, pill);
         }
         let mode_color = if mode_hovered { p.text } else { p.text_muted };
-        ui_text_small(frame, app, mode_x, pill, mode_text, mode_color, pill);
+        frame.text(
+            FontKind::Ui,
+            font_size,
+            mode_x,
+            stats_base,
+            mode_text,
+            mode_color,
+            pill,
+        );
         app.hits.status_pill.push((mode_hit, StatusPillPart::Mode));
     }
 }

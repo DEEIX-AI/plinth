@@ -85,6 +85,7 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::TerminalButton => Hover::TerminalButton,
+            Target::InspectorButton => Hover::InspectorButton,
             Target::DocAction(button) => Hover::DocAction(button),
             Target::DocPopoverTab(tab) => Hover::DocPopoverTab(tab),
             Target::DocPopoverPin => Hover::DocPopoverPin,

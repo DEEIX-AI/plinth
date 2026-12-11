@@ -33,6 +33,13 @@ use crate::view::controls::list::{
 ///   面板或提交视图。
 pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     panel::draw_view_tabs(app, frame);
+    if app.writing_workspace() {
+        let top_y = (TOP_BAR_END - 1.0).max(0.0);
+        frame.rect(
+            Rect::new(app.layout.sidebar.x, top_y, app.layout.sidebar.w, 1.0),
+            app.palette.chrome_border(),
+        );
+    }
 
     if app.panels.sidebar.view == SidebarView::Search {
         if app.notebook_sidebar() {
@@ -45,6 +52,9 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         if let Some(caret) = panel::draw_panel(app, frame) {
             app.ime.cursor = Some(caret);
         }
+        if app.notebook_sidebar() {
+            super::notebook::draw_footer(app, frame);
+        }
 
         return;
     }
@@ -56,11 +66,6 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     if app.writing_workspace() {
-        let top_y = (TOP_BAR_END - 1.0).max(0.0);
-        frame.rect(
-            Rect::new(app.layout.sidebar.x, top_y, app.layout.sidebar.w, 1.0),
-            app.palette.chrome_border(),
-        );
         if app.library_root().is_none() {
             super::notebook::draw_top_tools(app, frame);
             super::notebook::draw_empty_sidebar(app, frame);
@@ -544,11 +549,14 @@ fn draw_tree_entry(
     let label_x = tree_label_x(app, row, depth, shift);
     let notebook = app.notebook_sidebar();
     // 合并显示的一行放不下时折叠中间的各级；鼠标在这一行上时展开完整路径，任意一级都点得到。
+    let side_bg = crate::view::workspace_sidebar_bg(app);
     let badge = app
         .cloud_status(&entry.path)
         .map(|_| cloud_badge_rect(tree, row));
     let room = if let Some(badge) = badge {
         badge.x - 6.0
+    } else if notebook {
+        tree.right() - 14.0
     } else {
         tree.right() - 12.0
     } - label_x;
@@ -605,8 +613,8 @@ fn draw_tree_entry(
         && app.editor.active().and_then(|d| d.path.as_deref()) == Some(entry.path.as_path());
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
-    } else if active_file && !selected && !hovered {
-        Some(p.sidebar_selected().alpha(0.55))
+    } else if notebook {
+        (active_file || selected || hovered).then(|| p.tab_strip_hover())
     } else {
         row_color(p, selected, focused, hovered)
     };
@@ -618,8 +626,8 @@ fn draw_tree_entry(
         let depth_offset = app.tree_depth_offset();
         let guide_color = p.chrome_border();
         for level in 0..entry.depth {
-            let gx = (row.x + 10.0 + (level + depth_offset) as f32 * TREE_INDENT - scroll_x + 5.0)
-                .round();
+            let gx =
+                (row.x + 18.0 + (level + depth_offset) as f32 * TREE_INDENT - scroll_x).round();
             if gx >= clip.x && gx < clip.right() {
                 frame.rect_clipped(Rect::new(gx, row.y, 1.0, row.h), guide_color, 0.0, clip);
             }
@@ -631,7 +639,7 @@ fn draw_tree_entry(
     }
 
     let mut x = if notebook {
-        row.x + 10.0 + (depth as f32 * TREE_INDENT) - scroll_x
+        row.x + 13.0 + (depth as f32 * TREE_INDENT) - scroll_x
     } else {
         tree_indent_x(row.x, depth, scroll_x)
     };
@@ -643,7 +651,7 @@ fn draw_tree_entry(
             let chevron_color = if is_drop_target {
                 p.accent
             } else if hovered {
-                p.text
+                p.text_muted
             } else {
                 p.text_dim
             };
@@ -666,7 +674,7 @@ fn draw_tree_entry(
         }
     }
     if entry.symlink {
-        let bg = background.map_or(p.sidebar_bg, |c| over(p.sidebar_bg, c));
+        let bg = background.map_or(side_bg, |c| over(side_bg, c));
         icons::link_badge(frame, (x + 2.5, cy + 4.0), bg, p.text_muted, clip);
     }
 
@@ -681,7 +689,7 @@ fn draw_tree_entry(
         (tree.right(), overflows)
     };
 
-    let color = tree_entry_color(app, entry, selected);
+    let color = tree_entry_color(app, entry, selected, hovered);
     let text_clip = Rect::new(clip.x, clip.y, (text_right - clip.x).max(0.0), clip.h);
     let text_clip = text_clip.intersect(clip);
     // 内容变化途中，名字只露出到当前宽度。
@@ -700,39 +708,39 @@ fn draw_tree_entry(
         };
         if notebook && entry.kind == EntryKind::File {
             let (stem, ext_badge) = split_notebook_file_badge(app.hide_markdown_ext(), &entry.name);
-            let badge_font = (app.fonts.ui_small - 1.5).max(8.5);
+            let badge_font = 9.5_f32;
             let badge_metrics = ext_badge.as_ref().map(|ext| {
                 let tw = frame.measure(FontKind::Ui, badge_font, ext);
-                let bw = (tw + 8.0).ceil();
-                (ext.as_str(), bw)
+                (ext.as_str(), tw)
             });
-            let reserve = badge_metrics.map_or(0.0, |(_, bw)| bw + 6.0);
+            let reserve = badge_metrics.map_or(0.0, |(_, tw)| tw + 10.0);
             let stem_room = (room - reserve).max(16.0);
-            let stem_text = ellipsize(frame, stem, app.fonts.ui, stem_room);
-            let stem_end = ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
-            if let Some((ext, bw)) = badge_metrics {
-                let bx = (stem_end + 6.0).min(text_right - bw).max(label_x);
-                let bh = 15.0;
-                let badge_rect = Rect::new(bx, (cy - bh * 0.5).round(), bw, bh);
-                if badge_rect.right() <= text_right + 1.0 && badge_rect.w >= 14.0 {
-                    frame.rect_clipped(badge_rect, p.group_bg, 3.0, text_clip);
-                    let baseline = ui_baseline(app, badge_rect, badge_font);
+            let stem_text = truncate_end(frame, stem, app.fonts.ui, stem_room);
+            ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
+            if let Some((ext, tw)) = badge_metrics {
+                let bx = (tree.right() - 14.0 - tw).max(label_x);
+                let tag_rect = Rect::new(bx, row.y, tw, row.h);
+                if tag_rect.right() <= text_clip.right() + 1.0 && bx > label_x {
+                    let baseline = ui_baseline(app, row, badge_font);
+                    let tag_color = if active_file || selected || hovered {
+                        p.text_muted
+                    } else {
+                        p.text_dim
+                    };
                     frame.text(
                         FontKind::Ui,
                         badge_font,
-                        bx + 4.0,
+                        bx,
                         baseline,
                         ext,
-                        p.text_muted,
-                        badge_rect,
+                        tag_color,
+                        tag_rect.intersect(text_clip),
                     );
                 }
             }
         } else {
             let label = entry_display_label(app, entry);
-            let text = if notebook {
-                ellipsize(frame, &label, app.fonts.ui, room.max(0.0))
-            } else if badge.is_some() {
+            let text = if notebook || badge.is_some() {
                 truncate_end(frame, &label, app.fonts.ui, room.max(0.0))
             } else {
                 Cow::Borrowed(label.as_ref())
@@ -765,7 +773,7 @@ fn draw_tree_entry(
     // 收回途中名字还连着编辑区上方那一段，到最后才淡出，名字不会先变暗、再缩回来。
     let reach = NAME_FADE * stage(view.progress, FADE_FROM, 1.0);
     if !notebook && cut && (!hovered || folder_actions) && reach > 0.0 {
-        let solid = background.map_or(p.sidebar_bg, |c| over(p.sidebar_bg, c));
+        let solid = background.map_or(side_bg, |c| over(side_bg, c));
         let edge = Rect::new(text_right - reach, row.y, reach, row.h);
         frame.within(clip, |frame| fade(frame, edge, solid, false));
     }
@@ -837,7 +845,7 @@ fn draw_sticky(
         frame.shadow(header, 0.0, 6.0, 0.0, p.shadow, Some(covered));
 
         for s in sticky.iter().rev() {
-            frame.rect_clipped(s.rect, p.sidebar_bg, 0.0, tree);
+            frame.rect_clipped(s.rect, crate::view::workspace_sidebar_bg(app), 0.0, tree);
             draw_tree_entry(
                 app,
                 frame,
@@ -879,11 +887,11 @@ fn draw_name_input(
     }
     // 用悬停的浅色而不是选中色：重命名时文件名主干是选中的，选中色底上看不出文字的选区。
     // 先和侧栏底色混合成不透明的颜色，盖住底下的红线。
-    let fill = over(p.sidebar_bg, p.hover);
+    let fill = over(crate::view::workspace_sidebar_bg(app), p.hover);
     frame.rect_corners(pill, fill, radii, row_clip);
 
     // 缩进和图标按普通行的位置放置，与上下相邻的条目对齐。
-    let indent = row.x + 14.0 + shift;
+    let indent = row.x + if app.notebook_sidebar() { 13.0 } else { 14.0 } + shift;
     let x = indent + depth as f32 * TREE_INDENT + if app.notebook_sidebar() { 0.0 } else { 14.0 };
 
     if app.notebook_sidebar() {
@@ -927,7 +935,7 @@ const CHAIN_DIM: f32 = 0.6;
 ///
 /// 目录和文件的图标同宽。
 fn tree_label_x(app: &App, row: Rect, depth: usize, shift: f32) -> f32 {
-    let base = if app.notebook_sidebar() { 26.0 } else { 48.0 };
+    let base = if app.notebook_sidebar() { 28.0 } else { 48.0 };
     row.x + base + depth as f32 * TREE_INDENT + shift
 }
 
@@ -957,11 +965,17 @@ fn tree_row_pill(row: Rect, overflows: bool) -> (Rect, [f32; 4]) {
 /// 打开，其间若改用强调色，该文件会在按下与松开之间多一次颜色变化。
 ///
 /// 文件树中的行与放不下时在编辑区上方继续绘制的部分共用该颜色，使两段颜色连续。
-fn tree_entry_color(app: &App, entry: &Entry, selected: bool) -> Color {
+fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered: bool) -> Color {
     let p = &app.palette;
     let active = app.editor.active().and_then(|d| d.path.as_deref());
     let is_active = !app.tree_open_pending() && active == Some(entry.path.as_path());
-    let color = if is_active && !selected {
+    let color = if app.notebook_sidebar() {
+        if is_active || selected || hovered {
+            p.text
+        } else {
+            p.text_muted
+        }
+    } else if is_active && !selected {
         p.accent
     } else {
         p.text
@@ -1111,7 +1125,7 @@ fn draw_overflow_band(
     let focused = app.focus == Focus::Tree;
 
     // 底层先垫一层侧栏底色，再叠半透明的选中色，使颜色与文件树中的那一段一致。
-    frame.rect_corners(rect, p.sidebar_bg, radii, clip);
+    frame.rect_corners(rect, crate::view::workspace_sidebar_bg(app), radii, clip);
 
     // 收回时与侧栏内的那一段用同一个底色，一起淡出，两段不割裂。
     let tint = match view.filter(|_| closing) {
@@ -1130,7 +1144,7 @@ fn draw_overflow_band(
     );
     frame.stroke(&outline, 1.0, p.chrome_border(), clip);
 
-    let color = tree_entry_color(app, entry, selected);
+    let color = tree_entry_color(app, entry, selected, true);
     if let Some(view) = view.filter(|view| closing && !view.old.is_empty()) {
         // 收回中的内容：相同的前缀不淡，其余随过渡淡出。
         let step = chain_step(app, frame);

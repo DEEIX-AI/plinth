@@ -237,3 +237,111 @@ fn digit(x: f32, bottom: f32, n: u8, h: f32) -> Vec<Stroke> {
         ],
     }
 }
+
+/// Obsidian 资源管理器「新建笔记」图标（Lucide `square-pen` 风格）。
+pub fn explorer_new_note(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let (left, top, right, bottom) = (cx - 5.5, cy - 4.5, cx + 4.5, cy + 5.5);
+    let r = 1.8;
+    let shapes = [
+        Stroke::Line(cx + 1.0, top, left + r, top),
+        Stroke::Arc(left + r, top + r, r, -PI, -FRAC_PI_2),
+        Stroke::Line(left, top + r, left, bottom - r),
+        Stroke::Arc(left + r, bottom - r, r, FRAC_PI_2, PI),
+        Stroke::Line(left + r, bottom, right - r, bottom),
+        Stroke::Arc(right - r, bottom - r, r, 0.0, FRAC_PI_2),
+        Stroke::Line(right, bottom - r, right, cy - 1.0),
+        Stroke::Line(cx - 1.2, cy + 2.2, cx + 5.5, cy - 4.5),
+        Stroke::Line(cx - 1.2, cy + 2.2, cx - 2.0, cy + 0.8),
+        Stroke::Line(cx - 1.2, cy + 2.2, cx + 0.2, cy + 2.9),
+    ];
+    frame.stroke(&shapes, STROKE, color, clip);
+}
+
+/// Obsidian 资源管理器「新建文件夹」图标。
+pub fn explorer_new_folder(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let (left, top, right, bottom) = (cx - 6.5, cy - 5.25, cx + 6.5, cy + 5.25);
+    let (r, shoulder) = (1.5, top + 2.0);
+    let shapes = [
+        Stroke::Arc(left + r, top + r, r, -PI, -FRAC_PI_2),
+        Stroke::Line(left + r, top, left + 4.5, top),
+        Stroke::Line(left + 4.5, top, left + 6.2, shoulder),
+        Stroke::Line(left + 6.2, shoulder, right - r, shoulder),
+        Stroke::Arc(right - r, shoulder + r, r, -FRAC_PI_2, 0.0),
+        Stroke::Line(right, shoulder + r, right, bottom - r),
+        Stroke::Arc(right - r, bottom - r, r, 0.0, FRAC_PI_2),
+        Stroke::Line(right - r, bottom, left + r, bottom),
+        Stroke::Arc(left + r, bottom - r, r, FRAC_PI_2, PI),
+        Stroke::Line(left, bottom - r, left, top + r),
+        Stroke::Line(cx - 1.8, cy + 0.8, cx + 1.8, cy + 0.8),
+        Stroke::Line(cx, cy - 1.0, cx, cy + 2.6),
+    ];
+    frame.stroke(&shapes, STROKE, color, clip);
+}
+
+/// Obsidian 资源管理器「排序方式」图标（Lucide `arrow-up-narrow-wide`）。
+pub fn explorer_sort(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let sx = cx - 3.5;
+    let shapes = [
+        Stroke::Line(sx, cy - 4.5, sx, cy + 4.5),
+        Stroke::Line(sx - 2.0, cy - 2.5, sx, cy - 4.5),
+        Stroke::Line(sx, cy - 4.5, sx + 2.0, cy - 2.5),
+        Stroke::Line(cx - 0.2, cy - 3.5, cx + 2.8, cy - 3.5),
+        Stroke::Line(cx - 0.2, cy, cx + 4.3, cy),
+        Stroke::Line(cx - 0.2, cy + 3.5, cx + 5.8, cy + 3.5),
+    ];
+    frame.stroke(&shapes, STROKE, color, clip);
+}
+
+/// Obsidian 资源管理器「视图切换」（树状 / 平铺列表）图标（Lucide `gallery-vertical`）。
+pub fn explorer_view_mode(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    flat: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let box_rect = Rect::new(cx - 5.5, cy - 2.8, 11.0, 5.6);
+    if flat {
+        frame.rect_clipped(box_rect, color.alpha(0.20), 1.4, clip);
+    }
+    let mut shapes = rounded_outline(box_rect.x, box_rect.y, box_rect.w, box_rect.h, 1.4).to_vec();
+    shapes.extend([
+        Stroke::Line(cx - 5.5, cy - 5.2, cx + 5.5, cy - 5.2),
+        Stroke::Line(cx - 5.5, cy + 5.2, cx + 5.5, cy + 5.2),
+    ]);
+    frame.stroke(&shapes, STROKE, color, clip);
+}
+
+/// Obsidian 资源管理器「全部折叠」图标（Lucide `chevrons-down-up`）。
+pub fn explorer_collapse_all(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    color: Color,
+    clip: Rect,
+) {
+    let shapes = [
+        Stroke::Line(cx - 3.2, cy - 4.8, cx, cy - 1.6),
+        Stroke::Line(cx, cy - 1.6, cx + 3.2, cy - 4.8),
+        Stroke::Line(cx - 3.2, cy + 4.8, cx, cy + 1.6),
+        Stroke::Line(cx, cy + 1.6, cx + 3.2, cy + 4.8),
+    ];
+    frame.stroke(&shapes, STROKE, color, clip);
+}
+
+/// 前进 / 后退导航箭头（`forward == false` 为 `←`，`true` 为 `→`）。
+pub fn nav_arrow(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    forward: bool,
+    color: Color,
+    clip: Rect,
+) {
+    let tip = if forward { cx + 5.2 } else { cx - 5.2 };
+    let back = if forward { cx + 1.6 } else { cx - 1.6 };
+    let shapes = [
+        Stroke::Line(cx - 5.2, cy, cx + 5.2, cy),
+        Stroke::Line(back, cy - 3.6, tip, cy),
+        Stroke::Line(tip, cy, back, cy + 3.6),
+    ];
+    frame.stroke(&shapes, STROKE, color, clip);
+}

@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 const ROW: f32 = 30.0;
 pub(crate) const FOOTER: f32 = 34.0;
-pub(crate) const EXPLORER_BAR_H: f32 = 32.0;
-pub(crate) const FOOTER_IDLE_OPACITY: f32 = 0.90;
+pub(crate) const EXPLORER_BAR_H: f32 = 34.0;
+pub(crate) const FOOTER_IDLE_OPACITY: f32 = 1.0;
 const RECENT_LIMIT: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,22 +114,30 @@ impl App {
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Outline | SidebarView::Search) => {
-                use crate::theme::{BUTTON_GAP, BUTTON_SMALL};
+                use crate::theme::TOP_BAR;
                 let toggle = self.layout.sidebar_button;
-                let btn_y = toggle.y + (toggle.h - BUTTON_SMALL) / 2.0;
-                let step = BUTTON_SMALL + BUTTON_GAP;
-                let right = side.right() - 10.0;
-                let tool = |offset| {
-                    let x = right - offset;
-                    if x >= toggle.right() + BUTTON_GAP {
-                        Rect::new(x, btn_y, BUTTON_SMALL, BUTTON_SMALL)
+                let btn_size = 26.0_f32;
+                let btn_y = (TOP_BAR - btn_size) * 0.5;
+                let step = btn_size + 4.0;
+                let lights = crate::layout::traffic_lights_end();
+                let start_x = if self.layout.app_menu_button.w > 0.0 {
+                    self.layout.app_menu_button.right() + 6.0
+                } else if lights > 0.0 {
+                    lights + 10.0
+                } else {
+                    10.0
+                };
+                let tab_slot = |idx: usize| {
+                    let x = start_x + idx as f32 * step;
+                    if x + btn_size + 4.0 <= toggle.x {
+                        Rect::new(x, btn_y, btn_size, btn_size).intersect(side)
                     } else {
                         Rect::default()
                     }
                 };
-                nav.outline = tool(BUTTON_SMALL);
-                nav.search = tool(BUTTON_SMALL + step);
-                nav.files_tab = tool(BUTTON_SMALL + step * 2.0);
+                nav.files_tab = tab_slot(0);
+                nav.search = tab_slot(1);
+                nav.outline = tab_slot(2);
                 let footer = Rect::new(
                     side.x,
                     (side.bottom() - FOOTER).max(side.y),
@@ -142,37 +150,35 @@ impl App {
                 let body_h = (footer.bottom() - body_y).max(0.0);
                 let settings_size = 26.0_f32.min(body_h).min(footer.w);
                 let settings_btn = Rect::new(
-                    (footer.right() - 6.0 - settings_size).max(footer.x),
+                    (footer.right() - 8.0 - settings_size).max(footer.x),
                     body_y + (body_h - settings_size) / 2.0,
                     settings_size,
                     settings_size,
                 )
                 .intersect(side);
                 nav.settings = settings_btn;
-                let folder_w = (settings_btn.x - 4.0 - footer.x).max(0.0);
-                nav.folder_menu = Rect::new(footer.x, body_y, folder_w, body_h).intersect(side);
+                let folder_x = footer.x + 6.0;
+                let folder_w = (settings_btn.x - 4.0 - folder_x).max(0.0);
+                nav.folder_menu =
+                    Rect::new(folder_x, body_y + 3.0, folder_w, (body_h - 6.0).max(0.0))
+                        .intersect(side);
                 if self.panels.sidebar.view == SidebarView::Files {
                     let exp =
                         Rect::new(side.x, TOP_BAR_END, side.w, EXPLORER_BAR_H).intersect(side);
                     nav.explorer_bar = exp;
-                    let btn_step = BUTTON_SMALL + 6.0;
-                    let total_w = 5.0 * BUTTON_SMALL + 4.0 * 6.0;
-                    let start_x = exp.x + ((exp.w - total_w) * 0.5).max(8.0);
-                    let exp_y = exp.y + (exp.h - BUTTON_SMALL) * 0.5;
-                    nav.new_note =
-                        Rect::new(start_x, exp_y, BUTTON_SMALL, BUTTON_SMALL).intersect(exp);
-                    nav.new_folder =
-                        Rect::new(start_x + btn_step, exp_y, BUTTON_SMALL, BUTTON_SMALL)
-                            .intersect(exp);
-                    nav.view_mode =
-                        Rect::new(start_x + btn_step * 2.0, exp_y, BUTTON_SMALL, BUTTON_SMALL)
-                            .intersect(exp);
-                    nav.tree_menu =
-                        Rect::new(start_x + btn_step * 3.0, exp_y, BUTTON_SMALL, BUTTON_SMALL)
-                            .intersect(exp);
-                    nav.collapse_all =
-                        Rect::new(start_x + btn_step * 4.0, exp_y, BUTTON_SMALL, BUTTON_SMALL)
-                            .intersect(exp);
+                    let exp_btn = 26.0_f32;
+                    let btn_step = exp_btn + 4.0;
+                    let exp_start = exp.x + 12.0;
+                    let exp_y = exp.y + (exp.h - exp_btn) * 0.5;
+                    let exp_slot = |idx: usize| {
+                        Rect::new(exp_start + idx as f32 * btn_step, exp_y, exp_btn, exp_btn)
+                            .intersect(exp)
+                    };
+                    nav.new_note = exp_slot(0);
+                    nav.new_folder = exp_slot(1);
+                    nav.tree_menu = exp_slot(2);
+                    nav.view_mode = exp_slot(3);
+                    nav.collapse_all = exp_slot(4);
                     let tree_top = exp.bottom() + 2.0;
                     self.layout.tree =
                         Rect::new(side.x, tree_top, side.w, (footer.y - tree_top).max(0.0));
@@ -181,9 +187,16 @@ impl App {
             (false, SidebarView::Files | SidebarView::Outline) => {
                 use crate::theme::BUTTON_GAP;
                 let toggle = self.layout.sidebar_button;
-                let x = side.right() - 12.0 - toggle.w;
-                if self.config.outline != Some(false) && x >= toggle.right() + BUTTON_GAP {
-                    nav.outline = Rect::new(x, toggle.y, toggle.w, toggle.h);
+                let lights = crate::layout::traffic_lights_end();
+                let x = if self.layout.app_menu_button.w > 0.0 {
+                    self.layout.app_menu_button.right() + 6.0
+                } else if lights > 0.0 {
+                    lights + 10.0
+                } else {
+                    10.0
+                };
+                if self.config.outline != Some(false) && x + toggle.w + BUTTON_GAP <= toggle.x {
+                    nav.outline = Rect::new(x, toggle.y, toggle.w, toggle.h).intersect(side);
                 }
                 if self.panels.sidebar.view == SidebarView::Files {
                     let width = (side.w - 44.0).clamp(0.0, 212.0);
