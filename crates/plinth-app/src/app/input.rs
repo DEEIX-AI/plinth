@@ -234,6 +234,7 @@ impl App {
                     && !self.picker_lists_symbols()
                     && !self.overlays.picker.folders
                     && !self.overlays.picker.languages
+                    && !self.overlays.picker.local_history
                 {
                     self.close_picker();
                 } else if self.notebook_sidebar() {
@@ -263,25 +264,26 @@ impl App {
             OpenFolder => self.pick(Pick::OpenFolder),
             AddFolder => self.ask_add_folder(),
             OpenRecent => self.open_recent_folders(),
+            ClearRecent => self.clear_recent(),
             Save => self.save_active(),
             SaveAll => self.save_all(),
             ReloadAll => self.reload_all(),
             AlwaysOnTop => {
-                let Some(window) = self.window.handle.as_ref() else {
-                    return false;
-                };
                 self.window.always_on_top = !self.window.always_on_top;
-                window.set_window_level(if self.window.always_on_top {
-                    winit::window::WindowLevel::AlwaysOnTop
-                } else {
-                    winit::window::WindowLevel::Normal
-                });
+                if let Some(window) = self.window.handle.as_ref() {
+                    window.set_window_level(if self.window.always_on_top {
+                        winit::window::WindowLevel::AlwaysOnTop
+                    } else {
+                        winit::window::WindowLevel::Normal
+                    });
+                }
             }
             SaveAs => {
                 if let Some(id) = self.editor.active().map(|d| d.id) {
                     self.pick(Pick::SaveAs(id));
                 }
             }
+            LocalHistory => self.open_local_history(),
             ImportAuto => self.start_import(crate::app::import::ImportFormat::Auto),
             ImportNotion => self.start_import(crate::app::import::ImportFormat::Notion),
             ImportFeishu => self.start_import(crate::app::import::ImportFormat::Feishu),

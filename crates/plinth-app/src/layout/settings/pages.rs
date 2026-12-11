@@ -209,6 +209,7 @@ impl SettingsPage {
                             Setting::AutoSave,
                             Setting::HotExit,
                             Setting::ConfirmClose,
+                            Setting::RememberRecentFiles,
                         ],
                     ),
                     group(

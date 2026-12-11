@@ -66,6 +66,10 @@ impl App {
                 SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
                 Save | SaveAs | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
                 | ExportDocx | MarkdownCopyRich | CloseTab => doc.is_some(),
+                ClearRecent => !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
+                LocalHistory => {
+                    !cfg!(target_arch = "wasm32") && doc.is_some_and(|d| d.path.is_some())
+                }
                 ReopenClosed => !self.history.closed.is_empty(),
                 CloseFolder => self.editor.root().is_some(),
                 RevealActiveFile | CopyActivePath | CopyRelativePath | CopyReference => {
@@ -103,6 +107,7 @@ impl App {
             MarkdownSourceMode => doc.is_some_and(|doc| doc.preview_mode() == PreviewMode::Source),
             MarkdownFocusMode => self.config.markdown_focus.unwrap_or(false),
             MarkdownTypewriterMode => self.config.markdown_typewriter.unwrap_or(false),
+            AlwaysOnTop => self.window.always_on_top,
             ToggleAttribution => doc.is_some_and(|doc| self.attribution_highlights_visible(doc.id)),
             _ => false,
         };

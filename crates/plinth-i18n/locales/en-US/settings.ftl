@@ -461,3 +461,5 @@ import-done = Imported { $docs } notes, { $assets } assets, { $links } rewritten
 import-done-warnings = Imported { $docs } notes, { $assets } assets ({ $warnings } items need review in import-report.md)
 import-failed = Import failed: { $error }
 import-web-unsupported = Batch import is not available in the web preview
+settings-remember-recent-files = Remember Recent Files and Folders
+settings-remember-recent-files-desc = Keep newly opened folders and external files in the Open Recent list

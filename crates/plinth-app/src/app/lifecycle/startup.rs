@@ -212,6 +212,7 @@ impl App {
                 files: recent_files,
                 commands: Vec::new(),
                 closed: Vec::new(),
+                local_history_root: None,
             },
             pending_chord: None,
             taps: Default::default(),

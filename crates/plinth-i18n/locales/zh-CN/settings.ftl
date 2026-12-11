@@ -461,3 +461,5 @@ import-done = 已导入 { $docs } 篇文档、{ $assets } 个资源，重写 { $
 import-done-warnings = 已导入 { $docs } 篇文档、{ $assets } 个资源（有 { $warnings } 项请在 import-report.md 核对）
 import-failed = 导入失败：{ $error }
 import-web-unsupported = 网页版暂不支持本地批量导入
+settings-remember-recent-files = 记录最近打开的文件和目录
+settings-remember-recent-files-desc = 自动将打开过的目录与外部文件保存到「打开最近的项目」列表中

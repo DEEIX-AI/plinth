@@ -551,3 +551,13 @@ workspace-prompt-copied-limited = Copied { $count } text files and reached the c
 workspace-tree-modified-order = Modified Time (Newest First)
 workspace-tree-manual-order = Manual Order
 workspace-new-tab = New tab
+workspace-recent-cleared = Cleared recent files and folders
+workspace-local-history-placeholder = Filter local snapshots by time or snippet…
+workspace-local-history-empty = No local snapshots for this file yet (created on save)
+workspace-local-history-no-file = Save the document before viewing local version history
+workspace-local-history-restored = Restored local snapshot from { $time }
+workspace-local-history-count =
+    { $count ->
+        [1] 1 version
+       *[other] { $count } versions
+    }

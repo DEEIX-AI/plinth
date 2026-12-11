@@ -60,6 +60,7 @@ impl Setting {
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
+            Setting::RememberRecentFiles => t!("settings-remember-recent-files"),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
             Setting::DropFolder => t!("settings-drop-folder"),
@@ -164,6 +165,7 @@ impl Setting {
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
+            Setting::RememberRecentFiles => Some(t!("settings-remember-recent-files-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
             Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
@@ -239,6 +241,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::HotExit
             | Setting::ConfirmClose
+            | Setting::RememberRecentFiles
             | Setting::CompactFolders
             | Setting::PreviewOnClick
             | Setting::StickyScroll

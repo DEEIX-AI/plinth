@@ -207,6 +207,8 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
         self.overlays.picker.recent_only = false;
+        self.overlays.picker.local_history = false;
+        self.overlays.picker.history_entries.clear();
         self.overlays.picker.notebook = notebook;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
@@ -251,6 +253,8 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
         self.overlays.picker.recent_only = false;
+        self.overlays.picker.local_history = false;
+        self.overlays.picker.history_entries.clear();
         self.hits.picker_parts.clear();
         self.overlays.picker.places_in = None;
         if let Some(places) = self.overlays.picker.places.take()
@@ -450,6 +454,12 @@ impl App {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.folder_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.local_history {
+            self.overlays.picker.goto = None;
+            self.drop_symbols();
+            self.local_history_picker_refresh();
             return;
         }
         if self.overlays.picker.languages {
@@ -694,6 +704,10 @@ impl App {
             self.folder_picker_accept();
             return;
         }
+        if self.overlays.picker.local_history {
+            self.local_history_picker_accept();
+            return;
+        }
         if self.overlays.picker.languages {
             self.language_picker_accept();
             return;
@@ -868,7 +882,7 @@ pub struct Picker {
     pub(crate) default: Option<usize>,
     /// 结果开头属于「最近打开」的条数（未输入查询时列在最前面）。
     pub(crate) recent: usize,
-    recent_only: bool,
+    pub(crate) recent_only: bool,
     /// 查询末尾的 `:行` 或 `:行:列`，打开文件后跳转到该位置。
     pub(crate) goto: Option<String>,
     /// 是否需要在下次打开 ⌘P 时于后台重新扫描文件表。
@@ -886,6 +900,10 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// 面板是否列出当前文档的本地版本历史快照。
+    pub(crate) local_history: bool,
+    /// 当前加载的本地版本历史条目，`Picker::hits` 保存筛选后的下标。
+    pub(crate) history_entries: Vec<super::local_history::HistorySnapshot>,
     /// ⌘P 面板上次排版时的高度，以及当时的窗口大小。
     pub(crate) height: Option<(f32, (f32, f32))>,
     pub(in crate::app) motion: Option<PickerMotion>,
@@ -925,6 +943,8 @@ impl Default for Picker {
             places: None,
             folders: false,
             languages: false,
+            local_history: false,
+            history_entries: Vec::new(),
             height: None,
             motion: None,
             card: Default::default(),

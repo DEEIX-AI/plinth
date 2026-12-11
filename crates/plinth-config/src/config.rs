@@ -217,6 +217,8 @@ pub struct Config {
     pub format_on_save_exclude: Vec<String>,
     /// Glob patterns excluded from workspace browsing and search.
     pub files_exclude: Vec<String>,
+    /// 是否将打开过的文件夹与外部文件记入最近列表，默认为是。
+    pub remember_recent_files: Option<bool>,
     /// 各语言的格式化命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具。
@@ -570,34 +572,37 @@ impl Config {
         ("experimental", Self::EXPERIMENTAL),
     ];
 
-    const FILES: &[Field<Self>] = &[Field {
-        key: "exclude",
-        read: |config, value, name, problems| {
-            let Some(items) = value.as_array() else {
-                problems.push(t!("config-not-array", name = name));
-                return;
-            };
-            for item in items {
-                if let Some(pattern) = item.as_str() {
-                    config.files_exclude.push(pattern.to_owned());
-                } else {
-                    problems.push(t!("config-item-not-string", name = name));
+    const FILES: &[Field<Self>] = &[
+        Field {
+            key: "exclude",
+            read: |config, value, name, problems| {
+                let Some(items) = value.as_array() else {
+                    problems.push(t!("config-not-array", name = name));
+                    return;
+                };
+                for item in items {
+                    if let Some(pattern) = item.as_str() {
+                        config.files_exclude.push(pattern.to_owned());
+                    } else {
+                        problems.push(t!("config-item-not-string", name = name));
+                    }
                 }
-            }
+            },
+            write: |config| {
+                (!config.files_exclude.is_empty()).then(|| {
+                    Json::Array(
+                        config
+                            .files_exclude
+                            .iter()
+                            .cloned()
+                            .map(Json::String)
+                            .collect(),
+                    )
+                })
+            },
         },
-        write: |config| {
-            (!config.files_exclude.is_empty()).then(|| {
-                Json::Array(
-                    config
-                        .files_exclude
-                        .iter()
-                        .cloned()
-                        .map(Json::String)
-                        .collect(),
-                )
-            })
-        },
-    }];
+        bool_field!("rememberRecent", remember_recent_files),
+    ];
 
     /// 顶层的单值设置，写在各节之后。
     const TOP_LEVEL: &[Field<Self>] = &[

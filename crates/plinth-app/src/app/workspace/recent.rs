@@ -132,6 +132,8 @@ impl App {
         self.finish_name_input();
         self.overlays.picker.places = None;
         self.overlays.picker.languages = false;
+        self.overlays.picker.local_history = false;
+        self.overlays.picker.history_entries.clear();
         self.overlays.picker.folders = true;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
@@ -245,6 +247,28 @@ impl App {
         self.overlays.picker.selected =
             selected.min(self.overlays.picker.hits.len().saturating_sub(1));
         self.relayout();
+        self.request_redraw();
+    }
+
+    /// 按配置决定是否把外部打开的文件记入最近列表。
+    pub(in crate::app) fn remember_recent_file(&mut self, path: &Path) {
+        if self.config.remember_recent_files == Some(false) {
+            return;
+        }
+        self.update_state(|state| state.remember_file(path));
+    }
+
+    /// 一键清空最近打开的文件夹和外部文件记录，并在状态栏提示。
+    pub(in crate::app) fn clear_recent(&mut self) {
+        self.history.files.clear();
+        self.update_state(|state| {
+            state.recent.clear();
+            state.recent_files.clear();
+        });
+        if self.overlays.picker.open && self.overlays.picker.folders {
+            self.close_picker();
+        }
+        self.flash(plinth_i18n::t!("workspace-recent-cleared"));
         self.request_redraw();
     }
 }

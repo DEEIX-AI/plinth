@@ -346,6 +346,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
         let total = if app_mut.overlays.picker.folders {
             t!("workspace-picker-folders-new-window").to_owned()
+        } else if app_mut.overlays.picker.local_history {
+            t!(
+                "workspace-local-history-count",
+                count = app_mut.overlays.picker.hits.len()
+            )
         } else if app_mut.overlays.picker.languages {
             let count = plinth_syntax::languages().len();
             t!("workspace-picker-languages", count = count)
@@ -380,6 +385,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     let placeholder = if app.overlays.picker.folders {
         t!("workspace-picker-folders-placeholder")
+    } else if app.overlays.picker.local_history {
+        t!("workspace-local-history-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
     } else {
@@ -412,6 +419,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     if app.overlays.picker.folders {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.local_history {
+        draw_local_history_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.languages {
@@ -753,6 +764,78 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         {
             let container = ellipsize(frame, container, app.fonts.ui_small, room);
             ui_text_small(frame, app, x + 8.0, row, &container, p.text_dim, clip);
+        }
+    }
+}
+
+/// 绘制单文档本地版本历史列表：快照时间，其后是淡色的首行内容预览，右端显示快照大小。
+fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &app.palette;
+    let list = parts.list;
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = t!("workspace-local-history-empty");
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(entry) = app
+            .overlays
+            .picker
+            .hits
+            .get(i)
+            .and_then(|&idx| app.overlays.picker.history_entries.get(idx))
+        else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+
+        let right =
+            row.right() - 14.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, &entry.size_label);
+        ui_text_small(frame, app, right, row, &entry.size_label, p.text_dim, clip);
+
+        let (in_time, in_preview) = app.local_history_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let x = marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            &entry.time_label,
+            &in_time,
+            p.text,
+            clip,
+        );
+        let room = (right - x - 10.0).max(0.0);
+        if !entry.preview.is_empty() && room > 20.0 {
+            let shown = ellipsize(frame, &entry.preview, app.fonts.ui_small, room);
+            let marked = if shown.len() == entry.preview.len() {
+                in_preview
+            } else {
+                Vec::new()
+            };
+            marked_label(
+                frame,
+                app,
+                app.fonts.ui_small,
+                (x + 10.0, row),
+                &shown,
+                &marked,
+                p.text_muted,
+                clip,
+            );
         }
     }
 }

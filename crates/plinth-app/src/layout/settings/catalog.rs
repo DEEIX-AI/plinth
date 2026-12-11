@@ -327,6 +327,8 @@ pub enum Setting {
     HotExit,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
+    /// 是否将打开过的文件夹与外部文件记入最近列表。
+    RememberRecentFiles,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
     StartupBehavior,
     /// 默认文件位置。

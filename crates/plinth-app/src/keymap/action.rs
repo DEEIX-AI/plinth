@@ -30,8 +30,10 @@ pub enum Action {
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     OpenRecent,
+    ClearRecent,
     Save,
     SaveAs,
+    LocalHistory,
     SaveAll,
     MoveTabToWindow,
     ReloadAll,
@@ -369,8 +371,10 @@ impl Action {
             OpenFolder => t!("cmd-open-folder"),
             AddFolder => t!("cmd-add-folder"),
             OpenRecent => t!("cmd-open-recent"),
+            ClearRecent => t!("cmd-clear-recent"),
             Save => t!("cmd-save"),
             SaveAs => t!("cmd-save-as"),
+            LocalHistory => t!("cmd-local-history"),
             SaveAll => t!("cmd-save-all"),
             MoveTabToWindow => t!("cmd-move-tab-to-window"),
             ReloadAll => t!("cmd-reload-all"),
@@ -634,10 +638,10 @@ impl Action {
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
-            NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | SaveAll
-            | MoveTabToWindow | ReloadAll | AlwaysOnTop | ImportAuto | ImportNotion
-            | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf | ExportHtml
-            | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
+            NewFile | OpenFile | OpenFolder | AddFolder | ClearRecent | Save | SaveAs
+            | LocalHistory | SaveAll | MoveTabToWindow | ReloadAll | AlwaysOnTop | ImportAuto
+            | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf
+            | ExportHtml | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
             | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab
             | CloseFolder | CloseWindow | CopyPath | CopyRelativePath | RevealInFinder
             | CopyActivePath | CopyKeyPath | RevealActiveFile | OpenInTerminal | Quit => {
@@ -1091,8 +1095,10 @@ pub const ACTIONS: &[Action] = {
         OpenFolder,
         AddFolder,
         OpenRecent,
+        ClearRecent,
         Save,
         SaveAs,
+        LocalHistory,
         SaveAll,
         MoveTabToWindow,
         ReloadAll,

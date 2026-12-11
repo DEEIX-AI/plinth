@@ -332,6 +332,7 @@ fn round_trips_through_json() {
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         files_exclude: vec!["**/generated".to_owned(), "*.trace".to_owned()],
+        remember_recent_files: Some(false),
         format_commands: BTreeMap::from([(
             "python".to_string(),
             "sh -c 'ruff format - | cat'".to_string(),
