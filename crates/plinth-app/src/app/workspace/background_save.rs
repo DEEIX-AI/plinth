@@ -39,6 +39,16 @@ impl Default for BackgroundSaves {
     }
 }
 
+impl BackgroundSaves {
+    /// Queues a follow-up background save while preserving any non-quiet manual save feedback.
+    pub(in crate::app) fn queue(&mut self, id: DocumentId, quiet: bool) {
+        self.again
+            .entry(id)
+            .and_modify(|prev| *prev &= quiet)
+            .or_insert(quiet);
+    }
+}
+
 impl App {
     /// 文档 `id` 是否正在后台保存。
     pub(crate) fn saving(&self, id: DocumentId) -> bool {
@@ -112,7 +122,7 @@ impl App {
         };
         let name = doc.name().into_owned();
         let path = doc.path.clone();
-        match doc.finish_save(saved) {
+        let ok = match doc.finish_save(saved) {
             Ok(()) => {
                 self.mark_document_saved(id);
                 if !quiet && !self.writing_workspace() {
@@ -120,14 +130,19 @@ impl App {
                 }
                 self.note_edit_saved(id, edited);
                 self.request_redraw();
+                true
             }
-            Err(e) => self.save_failed(id, &name, &e),
-        }
+            Err(e) => {
+                self.save_failed(id, &name, &e);
+                false
+            }
+        };
         // 后台保存期间没有同步磁盘：现在补一次，期间其他程序确实修改过就报冲突。
         if let Some(path) = path {
             self.sync_documents(|p| p == path);
         }
         if let Some(quiet) = self.disk.saves.again.remove(&id)
+            && ok
             && self.editor.document(id).is_some_and(|d| d.is_dirty())
         {
             self.write_document_with(id, None, quiet, true);
@@ -137,7 +152,7 @@ impl App {
     /// 保存文档 `id`（名为 `name`）失败，原因为 `error`：在提示条中说明原因。
     pub(in crate::app) fn save_failed(
         &mut self,
-        _id: DocumentId,
+        id: DocumentId,
         name: &str,
         error: &std::io::Error,
     ) {
@@ -146,6 +161,15 @@ impl App {
             name = name,
             error = error.to_string()
         );
-        self.notify(NoticeKind::Error, message);
+        let can_save_as = error.kind() == std::io::ErrorKind::PermissionDenied
+            && self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.unwritable_reason().is_none());
+        if can_save_as {
+            self.notify_with(NoticeKind::Error, message, NoticeAction::SaveAs(id));
+        } else {
+            self.notify(NoticeKind::Error, message);
+        }
     }
 }

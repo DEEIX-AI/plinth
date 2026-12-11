@@ -551,3 +551,120 @@ fn conflict_keep_both_saves_unsaved_copy_and_reloads_disk() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn closing_tabs_does_not_steal_focus_for_conflicting_background_tab() {
+    let dir = sample_folder("watch-close-conflict-focus");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let a = dir.join("a.txt");
+    let b = dir.join("short.rs");
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.open_path(&a);
+    app.run(Command::Insert("dirty-a\n".into()));
+    let id_a = app.editor.active().unwrap().id;
+    app.open_path(&b);
+    let id_b = app.editor.active().unwrap().id;
+    app.config.auto_save = None;
+
+    // 让后台标签 `a.txt` 进入磁盘冲突状态，同时保持 `short.rs` 为当前激活标签。
+    std::fs::write(&a, "external-a\n").unwrap();
+    touch_later(&a);
+    app.apply_changes(changes(&dir, &["a.txt"]));
+    assert!(app.editor.document(id_a).unwrap().in_conflict());
+    assert_eq!(app.editor.active().unwrap().id, id_b);
+
+    app.close_tabs(vec![id_a]);
+    assert!(app.closing.prompt.is_some());
+    assert_eq!(app.editor.active().unwrap().id, id_b);
+
+    // 验证 KeepMine 后会清理 auto_save_watch.tried。
+    app.closing.prompt = None;
+    let idx_a = app.editor.index_of(id_a).unwrap();
+    app.activate_tab(idx_a);
+    app.auto_save_watch
+        .tried
+        .push((id_a, app.editor.document(id_a).unwrap().revision));
+    paint(&mut app);
+    let (_, buttons) = app.hits.conflict_card.clone().unwrap();
+    let keep_mine = buttons
+        .iter()
+        .find(|(_, a)| *a == ConflictAction::KeepMine)
+        .unwrap()
+        .0;
+    app.on_mouse_move(keep_mine.x + 4.0, keep_mine.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(!app.auto_save_watch.tried.iter().any(|(d, _)| *d == id_a));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn take_disk_refreshes_live_preview_and_clears_table_transients() {
+    use plinth_editor::PreviewMode;
+
+    let dir = sample_folder("watch-take-disk-preview");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let note = dir.join("table.md");
+    std::fs::write(&note, "| A | B |\n| --- | --- |\n| 1 | 2 |\n").unwrap();
+    let mut app = app_with(&note, false);
+    if let Some(doc) = app.editor.active_mut() {
+        doc.set_preview_mode(PreviewMode::Preview);
+    }
+    paint(&mut app);
+
+    let doc_id = app.editor.active().unwrap().id;
+    app.preview
+        .markdown
+        .table_col_widths
+        .entry(doc_id)
+        .or_default()
+        .insert(0, vec![120.0, 120.0]);
+
+    app.run(Command::Insert("mine\n".into()));
+    std::fs::write(&note, "# Fresh Disk Heading\n").unwrap();
+    touch_later(&note);
+    app.apply_changes(changes(&dir, &["table.md"]));
+
+    paint(&mut app);
+    let (_, buttons) = app.hits.conflict_card.clone().unwrap();
+    let take_disk = buttons
+        .iter()
+        .find(|(_, a)| *a == ConflictAction::TakeDisk)
+        .unwrap()
+        .0;
+    app.on_mouse_move(take_disk.x + 4.0, take_disk.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+
+    let doc = app.editor.active().unwrap();
+    assert!(!app.preview.markdown.table_col_widths.contains_key(&doc_id));
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert!(app.preview.markdown.is_checked(doc.revision));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn readonly_save_failure_offers_save_as_and_clears_retry_queue() {
+    let dir = sample_folder("watch-readonly-save-as");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let a = dir.join("a.txt");
+    let mut app = app_with(&a, false);
+    let id = app.editor.active().unwrap().id;
+
+    app.disk.saves.again.insert(id, false);
+    assert!(!app.write_document_with(id, None, true, true) || !app.disk.saves.again[&id]);
+    app.disk.saves.running.insert(id);
+    // 后台保存过程中若同时有自动保存（quiet=true）与手动保存（quiet=false），保留 non-quiet。
+    app.write_document_with(id, None, true, true);
+    assert_eq!(app.disk.saves.again.get(&id), Some(&false));
+    app.disk.saves.running.remove(&id);
+    app.disk.saves.again.clear();
+
+    let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "read-only");
+    app.save_failed(id, "a.txt", &err);
+    assert_eq!(app.notice.action, Some(NoticeAction::SaveAs(id)));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

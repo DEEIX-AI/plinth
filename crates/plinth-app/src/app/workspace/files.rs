@@ -27,7 +27,7 @@ pub(crate) struct AutoSaveWatch {
     /// 等待保存的文档（标识和版本号）和到期时刻。
     due: Option<(Vec<(DocumentId, u64)>, Instant)>,
     /// 上次保存时的文档和版本号。
-    tried: Vec<(DocumentId, u64)>,
+    pub(in crate::app) tried: Vec<(DocumentId, u64)>,
 }
 
 /// A batch keeps the workspace's saves in sequence until background writes release the lock.
@@ -447,9 +447,12 @@ impl App {
 
     pub(in crate::app) fn flush_writing_document(&mut self, id: DocumentId) -> bool {
         self.wait_for_save(id);
-        let Some(doc) = self.editor.document(id) else {
+        let Some(doc) = self.editor.document_mut(id) else {
             return true;
         };
+        if doc.is_dirty() && (doc.in_conflict() || doc.check_overwrite()) {
+            return false;
+        }
         if doc.is_dirty() && (doc.path.is_none() || doc.deleted_on_disk()) {
             let name = doc.name().into_owned();
             self.notify(
@@ -458,7 +461,7 @@ impl App {
             );
             return false;
         }
-        // The regular save path checks for outside changes and reports I/O errors.
+        // The regular save path reports I/O errors without stealing focus on conflicts.
         !doc.is_dirty() || self.write_document(id, None, true)
     }
 
@@ -1213,7 +1216,7 @@ impl App {
         // 两次写入不会先后颠倒。
         if self.saving(id) {
             if background && to.is_none() {
-                self.disk.saves.again.insert(id, quiet);
+                self.disk.saves.queue(id, quiet);
                 return true;
             }
             self.wait_for_save(id);
@@ -1298,10 +1301,7 @@ impl App {
                 Ok(None) => {}
                 Err(e) => {
                     let name = doc.name().into_owned();
-                    self.notify(
-                        NoticeKind::Error,
-                        t!("workspace-save-failed", name = name, error = e.to_string()),
-                    );
+                    self.save_failed(id, &name, &e);
                     return false;
                 }
             }

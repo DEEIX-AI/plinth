@@ -198,7 +198,7 @@ impl App {
                 .editor
                 .documents
                 .iter()
-                .filter(|doc| doc.is_dirty() && doc.path.is_some())
+                .filter(|doc| doc.is_dirty() && doc.path.is_some() && !doc.in_conflict())
                 .filter(|doc| match &request {
                     CloseRequest::Tabs(ids) => ids.contains(&doc.id),
                     _ => true,

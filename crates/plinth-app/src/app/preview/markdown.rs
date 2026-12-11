@@ -369,6 +369,37 @@ impl MarkdownPreview {
         }
     }
 
+    /// 整篇替换或重新载入磁盘版本后，重置文档 `id` 的块级排版缓存与瞬时交互状态。
+    pub(crate) fn reset_doc_transients(&mut self, id: DocumentId) {
+        self.session.live.forget_doc(id);
+        if self.table_col_widths.remove(&id).is_some() {
+            self.table_widths_rev = self.table_widths_rev.wrapping_add(1);
+        }
+        if self.doc == Some(id) {
+            self.table_hover = None;
+            self.table_selection = None;
+            self.table_drag = None;
+            self.table_col_resize = None;
+            self.blocks.clear();
+            self.last_table = None;
+            self.toggled.clear();
+            self.toggled_now = None;
+            self.memo = Default::default();
+            if let Some(path) = self.doc_path.as_ref() {
+                self.recent_memos.retain(|(p, _)| p != path);
+            }
+            self.selection = None;
+            self.toolbar = None;
+            self.toolbar_left = None;
+            self.find_doc = None;
+            self.motion = None;
+            self.decorations_revision = None;
+            self.search_deco_key = None;
+            self.diag_deco_key = None;
+            self.attribution_deco_key = None;
+        }
+    }
+
     /// 和 `other` 交换各本书的阅读位置。
     pub(super) fn trade_places(&mut self, other: &mut MarkdownPreview) {
         std::mem::swap(&mut self.book, &mut other.book);

@@ -75,6 +75,7 @@ impl App {
             ConflictAction::KeepMine => {
                 if let Some(doc) = self.editor.document_mut(id) {
                     doc.keep_mine();
+                    self.auto_save_watch.tried.retain(|(d, _)| *d != id);
                     self.flash(t!("editor-disk-conflict-kept-mine"));
                 }
             }
@@ -243,9 +244,13 @@ impl App {
                     None if undoable => t!("editor-disk-conflict-took-disk", name = name.as_str()),
                     _ => t!("editor-disk-conflict-reloaded", name = name.as_str()),
                 });
+                self.preview.markdown.reset_doc_transients(id);
+                self.caches.sticky_cache = None;
                 self.load_document_attribution(id);
+                self.advance_markdown();
                 self.relayout();
                 self.ensure_caret_visible();
+                self.request_redraw();
             }
             Err(e) => {
                 let error = e.to_string();
@@ -314,6 +319,7 @@ impl App {
             OverwriteChoice::Overwrite => {
                 if let Some(doc) = self.editor.document_mut(id) {
                     doc.keep_mine();
+                    self.auto_save_watch.tried.retain(|(d, _)| *d != id);
                 }
                 self.save_by_id(id);
             }
