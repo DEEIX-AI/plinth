@@ -264,6 +264,15 @@ impl App {
                     self.set_drop_folder(choice);
                 }
             }
+            MenuTarget::MarkdownDropFileAction => {
+                if let MenuCommand::MarkdownDropFileAction(i) = command
+                    && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
+                {
+                    self.config.markdown_drop_file_action = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             MenuTarget::SettingsLanguage => match command {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),

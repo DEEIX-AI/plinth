@@ -35,6 +35,7 @@ pub(super) mod tool_fold;
 pub(super) mod tree;
 pub(super) mod tree_drag;
 pub(super) mod tree_label;
+pub(crate) mod unused_images;
 pub(super) mod watch;
 
 /// 侧栏文件区域的展示模式：层级目录树或按时间排序的平铺笔记列表。

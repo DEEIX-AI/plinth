@@ -41,6 +41,7 @@ impl Action {
             ExportMarkdown => "Export as Standard Markdown",
             ExportDocx => "Export as DOCX (Pandoc)",
             SyncWorkspace => "Sync Workspace Now",
+            CleanUnusedImages => "Clean Up Unused Local Images",
             CloseTab => "Close Editor",
             CloseOtherTabs => "Close Other Editors",
             CloseAllTabs => "Close All Editors",

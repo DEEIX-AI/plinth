@@ -365,6 +365,9 @@ impl App {
             MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
+            MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
+                .collect(),
             MenuTarget::SettingsLanguage => {
                 let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
                     .into_iter()
@@ -770,6 +773,7 @@ impl App {
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::DropFolder
+                | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
                 | MenuTarget::TerminalPosition
@@ -792,6 +796,7 @@ impl App {
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
+            MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),

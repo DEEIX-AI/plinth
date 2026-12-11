@@ -551,3 +551,19 @@ workspace-prompt-copied-limited = Copied { $count } text files and reached the c
 workspace-tree-modified-order = Modified Time (Newest First)
 workspace-tree-manual-order = Manual Order
 workspace-new-tab = New tab
+
+workspace-drop-file-ask = Insert “{ $name }” as a link or open it?
+workspace-drop-file-ask-detail = You can change the default behavior in Settings → Workspace → Dropping Files Into Prose.
+workspace-drop-file-insert-link = Insert Relative Link
+workspace-drop-file-open = Open File
+
+workspace-unused-images-no-scope = Open a workspace folder or saved Markdown note first
+workspace-unused-images-none = No unused local images found
+workspace-unused-images-confirm = Move { $count ->
+        [one] { $count } unused image
+       *[other] { $count } unused images
+    } to Trash?
+workspace-unused-images-detail = Total size: { $size }
+
+    { $list }
+workspace-unused-images-more = and { $count } more

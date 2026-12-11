@@ -64,6 +64,10 @@ impl App {
                     !cfg!(target_arch = "wasm32")
                 }
                 SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
+                CleanUnusedImages => {
+                    !cfg!(target_arch = "wasm32")
+                        && (self.editor.root().is_some() || doc.is_some_and(|d| d.path.is_some()))
+                }
                 Save | SaveAs | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
                 | ExportDocx | MarkdownCopyRich | CloseTab => doc.is_some(),
                 ReopenClosed => !self.history.closed.is_empty(),

@@ -962,6 +962,10 @@ impl App {
                 plinth_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())
             }
+            MenuCommand::MarkdownDropFileAction(i) => {
+                plinth_config::DropFileAction::ALL.get(i)
+                    == Some(&self.config.markdown_drop_file_action.unwrap_or_default())
+            }
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()
                     || self.extensions.active_localization_index().is_none())

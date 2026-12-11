@@ -612,6 +612,9 @@ impl App {
                 }
             }
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::DropFileChoice(path, insert_link, remember) => {
+                self.finish_drop_file_choice(&path, insert_link, remember);
+            }
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
             UserEvent::ImageReady => self.poll_images(),

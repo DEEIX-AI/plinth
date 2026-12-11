@@ -218,6 +218,9 @@ pub enum MenuCommand {
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](plinth_config::FolderDrop::ALL) 中的序号（从 0 起）。
     DropFolder(usize),
+    /// 设置中「向正文拖入普通文件」菜单的一项，参数为
+    /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
+    MarkdownDropFileAction(usize),
     /// 设置中「同步冲突策略」菜单的一项，参数为
     /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
     SyncConflictPolicy(usize),
@@ -536,6 +539,9 @@ impl MenuCommand {
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
+            MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             MenuCommand::SettingsExternalLocale(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
@@ -790,8 +796,10 @@ pub enum MenuTarget {
     StartupBehavior,
     /// 设置的工作区页中的「默认文件位置」。
     DefaultFileLocation,
-    /// 设置的编辑器页中的「拖入目录」。
+    /// 设置的工作区页中的「拖入目录」。
     DropFolder,
+    /// 设置的工作区页中的「向正文拖入文件」。
+    MarkdownDropFileAction,
     /// 设置的「文件与同步」页中的「同步冲突策略」。
     SyncConflictPolicy,
     /// Active export preset dropdown in Import & Export settings.

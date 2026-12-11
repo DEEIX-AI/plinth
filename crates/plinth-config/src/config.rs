@@ -150,6 +150,8 @@ pub struct Config {
     /// 粘贴图片的文件名（不含扩展名），`${filename}` 表示文档主名，`${date}` 表示粘贴时刻，
     /// 未设置时为 `image`。
     pub markdown_image_name: Option<String>,
+    /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。
+    pub markdown_drop_file_action: Option<DropFileAction>,
     /// 是否定时检查更新（启动后 5 秒、之后每天一次），默认为是。
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
@@ -918,6 +920,25 @@ impl Config {
         string_field!("imageFolder", markdown_image_folder),
         string_field!("imageName", markdown_image_name),
         Field {
+            key: "dropFileAction",
+            read: |config, value, name, problems| {
+                config.markdown_drop_file_action = match value.as_str() {
+                    Some("open") => Some(DropFileAction::Open),
+                    Some("insertLink") => Some(DropFileAction::InsertLink),
+                    Some("ask") => Some(DropFileAction::Ask),
+                    _ => {
+                        problems.push(t!("config-drop-file-action-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_drop_file_action
+                    .map(|choice| Json::String(choice.name().into()))
+            },
+        },
+        Field {
             key: "textWidth",
             read: |config, value, name, problems| {
                 config.markdown_text_width = match value.as_str() {
@@ -1138,6 +1159,25 @@ impl Config {
     const PROJECT_MARKDOWN: &[Field<Self>] = &[
         string_field!("imageFolder", markdown_image_folder),
         string_field!("imageName", markdown_image_name),
+        Field {
+            key: "dropFileAction",
+            read: |config, value, name, problems| {
+                config.markdown_drop_file_action = match value.as_str() {
+                    Some("open") => Some(DropFileAction::Open),
+                    Some("insertLink") => Some(DropFileAction::InsertLink),
+                    Some("ask") => Some(DropFileAction::Ask),
+                    _ => {
+                        problems.push(t!("config-drop-file-action-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_drop_file_action
+                    .map(|choice| Json::String(choice.name().into()))
+            },
+        },
     ];
 
     /// `import` 一节：导入默认策略。

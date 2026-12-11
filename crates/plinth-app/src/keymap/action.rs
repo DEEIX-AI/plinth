@@ -58,6 +58,8 @@ pub enum Action {
     ExportDocx,
     /// Synchronize the active workspace with its configured Git/BYOS remote.
     SyncWorkspace,
+    /// Clean up local images unreferenced by any Markdown note in the workspace.
+    CleanUnusedImages,
     CloseTab,
     CloseOtherTabs,
     CloseAllTabs,
@@ -386,6 +388,7 @@ impl Action {
             ExportMarkdown => t!("cmd-export-markdown"),
             ExportDocx => t!("cmd-export-docx"),
             SyncWorkspace => t!("cmd-sync-workspace"),
+            CleanUnusedImages => t!("cmd-clean-unused-images"),
             CloseTab => t!("cmd-close-tab"),
             CloseOtherTabs => t!("cmd-close-other-tabs"),
             CloseAllTabs => t!("cmd-close-all-tabs"),
@@ -637,8 +640,8 @@ impl Action {
             NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | SaveAll
             | MoveTabToWindow | ReloadAll | AlwaysOnTop | ImportAuto | ImportNotion
             | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf | ExportHtml
-            | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
-            | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab
+            | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CleanUnusedImages
+            | CloseTab | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab
             | CloseFolder | CloseWindow | CopyPath | CopyRelativePath | RevealInFinder
             | CopyActivePath | CopyKeyPath | RevealActiveFile | OpenInTerminal | Quit => {
                 Group::File
@@ -1108,6 +1111,7 @@ pub const ACTIONS: &[Action] = {
         ExportMarkdown,
         ExportDocx,
         SyncWorkspace,
+        CleanUnusedImages,
         CloseTab,
         CloseOtherTabs,
         CloseAllTabs,

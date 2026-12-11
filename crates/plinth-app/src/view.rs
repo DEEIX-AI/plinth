@@ -587,7 +587,7 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
             };
             area
         }
-        Some(DropZone::EmbedImage) => l.editor,
+        Some(DropZone::EmbedImage | DropZone::InsertLink) => l.editor,
         Some(DropZone::Open(None)) => Rect::new(
             l.top_bar.x,
             l.top_bar.y,

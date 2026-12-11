@@ -449,3 +449,16 @@ workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达�
 workspace-tree-modified-order = 按修改时间从新到旧
 workspace-tree-manual-order = 手动排序
 workspace-new-tab = 新标签页
+
+workspace-drop-file-ask = 要将「{ $name }」作为相对链接插入还是直接打开？
+workspace-drop-file-ask-detail = 可在「设置 → 工作区 → 向正文拖入普通文件」中修改默认行为。
+workspace-drop-file-insert-link = 插入相对链接
+workspace-drop-file-open = 直接打开
+
+workspace-unused-images-no-scope = 请先打开工作区文件夹或已保存的 Markdown 笔记
+workspace-unused-images-none = 未发现未被引用的本地图片
+workspace-unused-images-confirm = 要将 { $count } 张未使用的本地图片移到废纸篓吗？
+workspace-unused-images-detail = 共计 { $size }：
+
+    { $list }
+workspace-unused-images-more = 另有 { $count } 张
