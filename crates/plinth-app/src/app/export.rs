@@ -401,11 +401,15 @@ impl App {
             &style,
             self.markdown_preserve_line_breaks(),
         );
+        let plain_key = plain.clone();
+        let html_key = html.clone();
         let copied = self.clipboard.set_formatted(html, plain.clone())
             || self.clipboard.set_text(plain, false);
         if copied {
+            self.sync_markdown_copy_source(&[&plain_key, &html_key]);
             self.flash_done(t!("export-copied-rich"));
         } else {
+            self.link.shared.copied_markdown_source.borrow_mut().take();
             self.flash(t!("editor-paste-clipboard-unavailable"));
         }
     }
