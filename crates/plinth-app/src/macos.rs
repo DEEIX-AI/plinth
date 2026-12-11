@@ -28,8 +28,8 @@ mod window;
 mod window_menu;
 
 pub use app_menu::{
-    add_settings_menu, intercept_quit, on_menu_command, on_open_files, on_reopen,
-    suspend_menu_shortcuts,
+    add_check_updates_menu, add_settings_menu, intercept_quit, on_menu_command, on_open_files,
+    on_reopen, suspend_menu_shortcuts,
 };
 pub use default_app::DefaultMarkdownStatus;
 #[cfg_attr(test, allow(unused_imports))]

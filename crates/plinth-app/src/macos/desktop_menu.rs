@@ -33,6 +33,8 @@ use crate::app::desktop_menu::DesktopMenuState as MenuState;
 enum Entry {
     Command(Action),
     Group(&'static str, &'static [Action]),
+    Submenu(&'static str, Vec<Entry>),
+    Planned(&'static str),
     System(&'static str, Sel),
     Link(&'static str, &'static str),
     Divider,
@@ -43,6 +45,10 @@ impl From<DesktopEntry> for Entry {
         match entry {
             DesktopEntry::Command(action) => Self::Command(action),
             DesktopEntry::Group(title, actions) => Self::Group(title, actions),
+            DesktopEntry::Submenu(title, children) => {
+                Self::Submenu(title, children.into_iter().map(Into::into).collect())
+            }
+            DesktopEntry::Planned(title) => Self::Planned(title),
             DesktopEntry::Link(title, url) => Self::Link(title, url),
             DesktopEntry::ToggleFullscreen | DesktopEntry::Divider => Self::Divider,
         }
@@ -291,6 +297,13 @@ unsafe fn append(menu: &AnyObject, entry: &Entry, target: &AnyObject) {
                     item
                 })
             }
+            Entry::Submenu(title, children) => {
+                submenu(title, children, target).map(|(item, _)| item)
+            }
+            Entry::Planned(title) => native_item(&spec::planned_title(title), None).map(|item| {
+                let () = msg_send![&*item, setEnabled: Bool::NO];
+                item
+            }),
             Entry::System(title, selector) => native_item(title, Some(*selector)),
             Entry::Link(title, url) => native_item(title, Some(sel!(plinthOpenHelpLink:)))
                 .and_then(|item| {

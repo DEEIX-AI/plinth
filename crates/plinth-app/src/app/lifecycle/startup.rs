@@ -306,6 +306,10 @@ impl App {
             crate::macos::add_settings_menu(move || {
                 let _ = settings.send_event(UserEvent::OpenSettings);
             });
+            let updates = proxy.clone();
+            crate::macos::add_check_updates_menu(move || {
+                let _ = updates.send_event(UserEvent::CheckForUpdates);
+            });
             // 菜单在事件回调中弹出，选中结果不能在该回调内直接处理，因此转成用户事件。
             let menu = proxy.clone();
             crate::macos::on_menu_command(move |tag| {

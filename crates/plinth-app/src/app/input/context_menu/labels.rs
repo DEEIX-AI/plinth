@@ -252,6 +252,9 @@ impl App {
                     ..label
                 }
             }
+            MenuCommand::Planned(title) => {
+                MenuLabel::plain(&crate::app::input::desktop_menu::spec::planned_title(title))
+            }
             _ => MenuLabel::plain(command.label()),
         }
     }

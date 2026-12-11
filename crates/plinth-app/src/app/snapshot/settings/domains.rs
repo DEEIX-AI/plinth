@@ -194,15 +194,19 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
     assert!(all_settings.contains(&Setting::SyncAddFolder));
 
     // 4. 桌面菜单、命令可用性与快捷键列表同样屏蔽延期入口，保留原生导出。
-    let collect_actions = |entries: Vec<DesktopEntry>| -> Vec<Action> {
-        let mut out = Vec::new();
+    fn walk_entries(entries: &[DesktopEntry], out: &mut Vec<Action>) {
         for entry in entries {
             match entry {
-                DesktopEntry::Command(a) => out.push(a),
+                DesktopEntry::Command(a) => out.push(*a),
                 DesktopEntry::Group(_, actions) => out.extend_from_slice(actions),
+                DesktopEntry::Submenu(_, children) => walk_entries(children, out),
                 _ => {}
             }
         }
+    }
+    let collect_actions = |entries: Vec<DesktopEntry>| -> Vec<Action> {
+        let mut out = Vec::new();
+        walk_entries(&entries, &mut out);
         out
     };
     let file_actions = collect_actions(file_entries(true));

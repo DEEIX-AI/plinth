@@ -392,6 +392,10 @@ pub enum MenuCommand {
     ToggleAttribution,
     /// 桌面主菜单里的编辑器/应用命令。
     DesktopAction(Action),
+    /// 桌面主菜单里的「待实现」占位项（始终禁用）。
+    Planned(&'static str),
+    /// 桌面主菜单里的「检查更新…」。
+    CheckForUpdates,
     /// 桌面主菜单里的帮助链接（标题与网址）。
     OpenLink(&'static str, &'static str),
     /// 桌面主菜单里的全屏切换。
@@ -601,6 +605,8 @@ impl MenuCommand {
             MenuCommand::DesktopAction(action) => {
                 crate::app::input::desktop_menu::spec::action_title(action)
             }
+            MenuCommand::Planned(_) => "",
+            MenuCommand::CheckForUpdates => t!("menu-check-updates"),
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),
@@ -919,7 +925,7 @@ impl MenuEntry {
     }
 
     /// `entries`（含子菜单）中是否包含可用的 `command`。
-    fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
+    pub(crate) fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
         entries.iter().any(|entry| match entry {
             MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
                 *c == command && *enabled

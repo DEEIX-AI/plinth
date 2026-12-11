@@ -115,7 +115,6 @@ pub fn start(
         ];
         (controller, delegate)
     };
-    add_menu_item(&delegate);
     HOOKS.set(Some(Hooks {
         found: Box::new(found),
         state: Box::new(state),
@@ -389,7 +388,6 @@ fn delegate_class() -> Option<&'static AnyClass> {
         builder.add_method(sel!(updaterDidNotFindUpdate:), no_update as One);
         builder.add_method(sel!(updater:didAbortWithError:), aborted as Two);
         builder.add_method(sel!(plinthTick:), tick as One);
-        builder.add_method(sel!(plinthCheck:), check_from_menu as One);
         builder.add_method(sel!(plinthRaced:), raced as One);
     }
     Some(builder.register())
@@ -492,48 +490,6 @@ extern "C-unwind" fn aborted(
     let code = unsafe { error.as_ref().map(|e| -> isize { msg_send![e, code] }) };
     if !matches!(code, Some(1001 | 4007)) {
         report(UpdateState::Failed(None));
-    }
-}
-
-/// 菜单项「检查更新」：用户要求的检查。
-extern "C-unwind" fn check_from_menu(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
-    check(true);
-}
-
-/// 在「帮助」菜单的更新日志后添加「检查更新」，动作交给委托（`plinthCheck:`）。
-fn add_menu_item(delegate: &AnyObject) {
-    let Some(title) = ns_string(plinth_i18n::t!("menu-check-updates")) else {
-        return;
-    };
-    let Some(key) = ns_string("") else {
-        return;
-    };
-    // SAFETY: `NSApplication`、`NSMenu`、`NSMenuItem` 的公开 API，在主线程调用；指针先判空再用。
-    // 菜单项 `alloc` 后 +1，插入菜单后由菜单持有，`release` 抵消；委托活到进程结束。
-    unsafe {
-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        let Some(app) = app.as_ref() else {
-            return;
-        };
-        let menu: *mut AnyObject = msg_send![app, helpMenu];
-        let Some(menu) = menu.as_ref() else {
-            return;
-        };
-        let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
-        let item: *mut AnyObject = msg_send![
-            item,
-            initWithTitle: &*title,
-            action: sel!(plinthCheck:),
-            keyEquivalent: &*key
-        ];
-        let Some(item) = item.as_ref() else {
-            return;
-        };
-        let () = msg_send![item, setTarget: delegate];
-        // 帮助菜单以快速入门和更新日志开头。
-        let count: isize = msg_send![menu, numberOfItems];
-        let () = msg_send![menu, insertItem: item, atIndex: count.min(2)];
-        let () = msg_send![item, release];
     }
 }
 

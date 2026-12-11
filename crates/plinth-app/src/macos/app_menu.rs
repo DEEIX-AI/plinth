@@ -406,6 +406,80 @@ pub fn add_settings_menu(open: impl Fn() + Send + Sync + 'static) {
 /// 菜单项「设置…」的动作名，添加在 `winit` 的应用委托上。
 const SETTINGS_ACTION: &CStr = c"plinthOpenSettings:";
 
+/// 菜单栏「检查更新…」被选中时调用的回调；只在主线程上设置和调用。
+type CheckUpdatesHandler = Box<dyn Fn() + Send + Sync>;
+
+static CHECK_UPDATES_HANDLER: OnceLock<CheckUpdatesHandler> = OnceLock::new();
+
+/// 在应用菜单中添加一项「检查更新…」，放在「关于」下面、「设置…」前面，选中时调用 `check`。
+///
+/// 必须在事件循环开始之后、[`add_settings_menu`] 之后调用；只有第一次调用生效。
+pub fn add_check_updates_menu(check: impl Fn() + Send + Sync + 'static) {
+    if CHECK_UPDATES_HANDLER.set(Box::new(check)).is_err() {
+        return;
+    }
+
+    extern "C-unwind" fn check_updates(_this: *mut AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
+        if let Some(check) = CHECK_UPDATES_HANDLER.get() {
+            check();
+        }
+    }
+
+    let Some(delegate) = AnyClass::get(DELEGATE) else {
+        return;
+    };
+    add_method(delegate, CHECK_UPDATES_ACTION, check_updates);
+
+    // SAFETY: 用到的 `NSApplication`、`NSMenu`、`NSMenuItem`、`NSString` 是公开 API，只在主线程调用；
+    // 指针先判空再使用，`alloc` 产生的菜单项交给菜单持有后 `release`。
+    unsafe {
+        let selector = sel!(plinthCheckUpdates:);
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let Some(app) = app.as_ref() else {
+            return;
+        };
+        let target: *mut AnyObject = msg_send![app, delegate];
+        let main_menu: *mut AnyObject = msg_send![app, mainMenu];
+        let Some(main_menu) = main_menu.as_ref() else {
+            return;
+        };
+        let app_item: *mut AnyObject = msg_send![main_menu, itemAtIndex: 0isize];
+        let Some(app_item) = app_item.as_ref() else {
+            return;
+        };
+        let app_menu: *mut AnyObject = msg_send![app_item, submenu];
+        let Some(app_menu) = app_menu.as_ref() else {
+            return;
+        };
+        let Some(title) = ns_string(plinth_i18n::t!("menu-check-updates")) else {
+            return;
+        };
+        let Some(key) = ns_string("") else {
+            return;
+        };
+        let item: *mut AnyObject = msg_send![class!(NSMenuItem), alloc];
+        let item: *mut AnyObject = msg_send![
+            item,
+            initWithTitle: &*title,
+            action: selector,
+            keyEquivalent: &*key
+        ];
+        let Some(item) = item.as_ref() else {
+            return;
+        };
+        let () = msg_send![item, setTarget: target];
+
+        // 「关于」是第 0 项，在其后、分隔线与「设置…」之前插入「检查更新…」。
+        let count: isize = msg_send![app_menu, numberOfItems];
+        let index = count.min(1);
+        let () = msg_send![app_menu, insertItem: item, atIndex: index];
+        let () = msg_send![item, release];
+    }
+}
+
+/// 菜单项「检查更新…」的动作名，添加在 `winit` 的应用委托上。
+const CHECK_UPDATES_ACTION: &CStr = c"plinthCheckUpdates:";
+
 /// 按应用语言翻译应用菜单里的系统命令。
 ///
 /// # Safety
