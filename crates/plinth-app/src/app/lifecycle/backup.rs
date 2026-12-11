@@ -149,10 +149,21 @@ fn restore_panes(
 /// 标签按原来的顺序重新打开，激活当时的标签，文件树展开到该文件所在的层级；现场中没有记录
 /// 的备份（进程中止前来不及记录现场）也会恢复，排在已记录的标签之后。`root` 为备份目录，
 /// 为 `None` 时只打开标签；现场中已不存在的文件跳过，除非它还有未保存的内容。
+#[cfg(test)]
 pub(crate) fn restore_tabs(
     editor: &mut Editor,
     session: Option<&Session>,
     root: Option<&Path>,
+) -> Restored {
+    restore_tabs_with(editor, session, root, true)
+}
+
+/// 按上次的现场恢复标签；`restore_saved_files` 为 `false` 时只恢复存在未保存备份的文档与无路径草稿。
+pub(crate) fn restore_tabs_with(
+    editor: &mut Editor,
+    session: Option<&Session>,
+    root: Option<&Path>,
+    restore_saved_files: bool,
 ) -> Restored {
     let backups = root.map(|root| Backups::new(root, editor.root()));
     let lock = backups
@@ -196,7 +207,10 @@ pub(crate) fn restore_tabs(
         let index = match tab {
             Tab::File(path) => take(&mut saved, |b| b.path.as_deref() == Some(path.as_path()))
                 .and_then(|backup| put_back(editor, backup))
-                .or_else(|| plinth_backend::fs::is_file(path).then(|| editor.open_pending(path))),
+                .or_else(|| {
+                    (restore_saved_files && plinth_backend::fs::is_file(path))
+                        .then(|| editor.open_pending(path))
+                }),
             Tab::Untitled(name) => take(&mut saved, |b| {
                 b.path.is_none() && b.file.file_name().is_some_and(|n| *n == **name)
             })
@@ -247,7 +261,7 @@ pub(crate) fn restore_tabs(
     editor.active = active
         .and_then(|id| editor.index_of(id))
         .or(editor.documents.len().checked_sub(1));
-    if let Some(panes) = session.and_then(|s| s.panes.as_ref()) {
+    if restore_saved_files && let Some(panes) = session.and_then(|s| s.panes.as_ref()) {
         restore_panes(editor, panes, &opened);
     }
     let current = editor.active().and_then(|d| d.path.clone());
@@ -257,13 +271,23 @@ pub(crate) fn restore_tabs(
     restored
 }
 
-/// 启动时恢复上次的现场：同 [`restore_tabs`]，并立即读取当前标签，使第一帧即显示其内容。
+/// 启动时恢复上次的现场：同 [`restore_tabs_with`]，并立即读取当前标签，使第一帧即显示其内容。
 pub(crate) fn restore_at_launch(
     editor: &mut Editor,
     session: Option<&Session>,
     root: Option<&Path>,
 ) -> Restored {
-    let restored = restore_tabs(editor, session, root);
+    restore_at_launch_with(editor, session, root, true)
+}
+
+/// 启动时恢复现场，并按 `restore_saved_files` 控制是否重新打开已保存的文件标签。
+pub(crate) fn restore_at_launch_with(
+    editor: &mut Editor,
+    session: Option<&Session>,
+    root: Option<&Path>,
+    restore_saved_files: bool,
+) -> Restored {
+    let restored = restore_tabs_with(editor, session, root, restore_saved_files);
     editor.load_active();
     restored
 }

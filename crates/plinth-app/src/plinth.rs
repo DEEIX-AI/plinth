@@ -339,7 +339,9 @@ impl Plinth {
         if root.is_none()
             && let Some(folder) = folders.next()
         {
-            slot.app.open_folder_now(folder);
+            let restore_files = slot.app.config.effective_startup_behavior()
+                == plinth_config::StartupBehavior::RestoreFilesAndFolders;
+            slot.app.open_folder_now_with(folder, restore_files);
         }
         if folders.peek().is_none() {
             return;
@@ -674,7 +676,11 @@ impl Plinth {
                         }
                     }
                     Request::RestoreWindow(folder) => {
-                        self.new_window(event_loop, Some(folder), None, false);
+                        let restore_files = self.windows.first().is_none_or(|slot| {
+                            slot.app.config.effective_startup_behavior()
+                                == plinth_config::StartupBehavior::RestoreFilesAndFolders
+                        });
+                        self.new_window_with(event_loop, Some(folder), None, false, restore_files);
                     }
                     Request::Focus(key) => {
                         let need_activation = self
@@ -903,6 +909,17 @@ impl Plinth {
         token: Option<String>,
         cascade: bool,
     ) -> Option<WindowKey> {
+        self.new_window_with(event_loop, folder, token, cascade, true)
+    }
+
+    fn new_window_with(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        folder: Option<PathBuf>,
+        token: Option<String>,
+        cascade: bool,
+        restore_saved_files: bool,
+    ) -> Option<WindowKey> {
         let folder = folder.map(|f| plinth_config::files::canonicalize(&f).unwrap_or(f));
         if let Some(key) = folder
             .as_ref()
@@ -933,7 +950,7 @@ impl Plinth {
         if let Some(key) = hidden {
             if let Some(app) = self.by_key(key) {
                 if let Some(folder) = &folder {
-                    app.open_folder_now(folder);
+                    app.open_folder_now_with(folder, restore_saved_files);
                 }
                 app.set_activation(token);
                 app.raise();
@@ -974,7 +991,7 @@ impl Plinth {
         self.active = Some(key);
         let app = self.by_key(key)?;
         if let Some(folder) = &folder {
-            app.open_folder_now(folder);
+            app.open_folder_now_with(folder, restore_saved_files);
         }
         app.set_activation(token);
         app.resumed(event_loop);
@@ -1024,7 +1041,10 @@ impl Plinth {
         let active = self.active_key();
         let reopen = (self.windows.iter())
             .find(|slot| Some(slot.key) == active)
-            .is_none_or(|slot| slot.app.config.restore_folder != Some(false));
+            .is_none_or(|slot| {
+                slot.app.config.effective_startup_behavior()
+                    != plinth_config::StartupBehavior::NewFile
+            });
         let others: Vec<PathBuf> = (self.windows.iter())
             .filter(|slot| reopen && Some(slot.key) != active)
             .filter_map(|slot| slot.app.editor.root().map(Path::to_path_buf))

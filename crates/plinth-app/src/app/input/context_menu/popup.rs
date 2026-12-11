@@ -935,6 +935,29 @@ impl App {
                 plinth_config::RenderWhitespace::ALL.get(i)
                     == Some(&self.config.render_whitespace.unwrap_or_default())
             }
+            MenuCommand::StartupBehavior(i) => {
+                plinth_config::StartupBehavior::ALL.get(i)
+                    == Some(&self.config.effective_startup_behavior())
+            }
+            MenuCommand::DefaultFileLocationNone => self
+                .config
+                .default_file_location
+                .as_deref()
+                .is_none_or(|p| p.trim().is_empty()),
+            MenuCommand::DefaultFileLocationPreset(i) => self
+                .config
+                .default_file_location
+                .as_deref()
+                .filter(|p| !p.trim().is_empty())
+                .zip(self.default_file_location_options().get(i))
+                .is_some_and(|(current, (_, option_path))| {
+                    let current_path = Path::new(current);
+                    current_path == option_path.as_path()
+                        || plinth_config::files::canonicalize(current_path)
+                            .ok()
+                            .zip(plinth_config::files::canonicalize(option_path).ok())
+                            .is_some_and(|(a, b)| a == b)
+                }),
             MenuCommand::DropFolder(i) => {
                 plinth_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())

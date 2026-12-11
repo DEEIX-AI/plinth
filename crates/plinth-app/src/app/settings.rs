@@ -467,7 +467,7 @@ impl App {
         self.request_redraw();
     }
 
-    pub(in crate::app) fn open_sync_folder(&mut self, index: usize) {
+    pub(crate) fn open_sync_folder(&mut self, index: usize) {
         let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
             return;
         };
@@ -500,6 +500,51 @@ impl App {
         let name = item.name;
         self.update_state(|state| state.remove_sync_folder(&path));
         self.flash(t!("settings-sync-folder-removed", name = name.as_str()));
+        self.request_redraw();
+    }
+
+    /// 返回「默认文件位置」设置菜单中列出的候选目录（常用文件夹 + 当前配置但未在列表中的目录）。
+    pub(crate) fn default_file_location_options(&self) -> Vec<(String, PathBuf)> {
+        let mut options = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let push_unique = |options: &mut Vec<(String, PathBuf)>,
+                           seen: &mut std::collections::HashSet<PathBuf>,
+                           name: String,
+                           path: PathBuf| {
+            let key = plinth_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if seen.insert(key) {
+                options.push((name, path));
+            }
+        };
+        for item in self.sync_folder_items() {
+            push_unique(&mut options, &mut seen, item.name, item.path);
+        }
+        if let Some(raw) = self
+            .config
+            .default_file_location
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+        {
+            let path = PathBuf::from(raw);
+            let name = plinth_editor::display_name(&path).into_owned();
+            push_unique(&mut options, &mut seen, name, path);
+        }
+        options
+    }
+
+    pub(in crate::app) fn set_startup_behavior(&mut self, choice: plinth_config::StartupBehavior) {
+        self.config.startup_behavior = Some(choice);
+        self.config.restore_folder = None;
+        self.save_config();
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn set_default_file_location(&mut self, path: Option<PathBuf>) {
+        self.config.default_file_location = path.map(|path| {
+            let path = plinth_config::files::canonicalize(&path).unwrap_or(path);
+            path.to_string_lossy().into_owned()
+        });
+        self.save_config();
         self.request_redraw();
     }
 
@@ -921,7 +966,6 @@ impl App {
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
-            Setting::RestoreFolder => self.config.restore_folder != Some(false),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
             Setting::WordWrap => self.config.word_wrap == Some(true),
             Setting::WholeLines => self.config.whole_lines == Some(true),
@@ -992,7 +1036,6 @@ impl App {
             }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
-            Setting::RestoreFolder => self.config.restore_folder = Some(on),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
             Setting::WordWrap => self.config.word_wrap = Some(on),
             Setting::WholeLines => self.config.whole_lines = Some(on),

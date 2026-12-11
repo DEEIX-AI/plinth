@@ -182,6 +182,7 @@ fn sample() -> State {
         pdf_thumbnails_hidden: true,
         markdown_toc_pinned: true,
         sidebar_outline: true,
+        draft_sidebar_open: Some(false),
         stay_outside_applications: true,
         panel_width: Some(360.0),
         preview_modes: [
@@ -214,6 +215,12 @@ fn round_trips_through_json() {
     let before = State::parse(r#"{"setupPending": true, "version": "0.1.626"}"#);
     assert_eq!(before.version.as_deref(), Some("0.1.626"));
     assert!(!before.to_json().contains("setupPending"));
+    let false_draft = State::parse(r#"{"draftSidebarOpen": false}"#);
+    assert_eq!(false_draft.draft_sidebar_open, Some(false));
+    assert!(false_draft.to_json().contains("draftSidebarOpen"));
+    let true_draft = State::parse(r#"{"draftSidebarOpen": true}"#);
+    assert_eq!(true_draft.draft_sidebar_open, Some(true));
+    assert_eq!(State::default().draft_sidebar_open, None);
 }
 
 #[test]

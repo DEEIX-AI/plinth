@@ -51,7 +51,11 @@ pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
 use lifecycle::appearance::{forced_theme, unusable_font};
-pub(crate) use lifecycle::backup::{Restored, restore_at_launch, restore_tabs};
+#[cfg(test)]
+pub(crate) use lifecycle::backup::restore_tabs;
+pub(crate) use lifecycle::backup::{
+    Restored, restore_at_launch, restore_at_launch_with, restore_tabs_with,
+};
 pub use lifecycle::closing::{CloseRequest, SaveChoice};
 pub use lifecycle::notice::{NoticeAction, NoticeGhost, NoticeKind};
 pub use lifecycle::title_bar::WindowControl;

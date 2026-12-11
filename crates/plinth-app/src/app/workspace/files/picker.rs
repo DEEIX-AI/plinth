@@ -17,6 +17,16 @@ const IMAGE_EXTENSIONS: &[&str] = &[
 ];
 
 impl App {
+    /// 返回配置了且在磁盘上存在的「默认文件位置」，未配置或目录已不存在时返回 `None`。
+    pub(in crate::app) fn default_file_location_dir(&self) -> Option<PathBuf> {
+        self.config
+            .default_file_location
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from)
+            .filter(|p| plinth_backend::fs::is_dir(p))
+    }
+
     /// 弹出系统的打开或另存为面板，选择完成后经事件循环回到 `on_picked`。
     ///
     /// macOS 上是系统的面板；Windows 上是系统的文件对话框；其他 Unix 平台通过 XDG 桌面门户由
@@ -36,7 +46,8 @@ impl App {
                 let name = self.save_as_name(*id);
                 let dir = doc
                     .and_then(|d| d.path.as_ref()?.parent().map(Path::to_path_buf))
-                    .or_else(|| self.editor.root().map(Path::to_path_buf));
+                    .or_else(|| self.editor.root().map(Path::to_path_buf))
+                    .or_else(|| self.default_file_location_dir());
                 (name, dir)
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -58,7 +69,10 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Pick::InstallTheme | Pick::AddSyncFolder | Pick::Import(_) => (String::new(), None),
-            Pick::Open | Pick::OpenFolder | Pick::AddFolder => (String::new(), None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::DefaultFileLocation => (String::new(), self.default_file_location_dir()),
+            Pick::Open | Pick::OpenFolder => (String::new(), self.default_file_location_dir()),
+            Pick::AddFolder => (String::new(), None),
         };
 
         let dir = directory.or(dir);
@@ -74,7 +88,7 @@ impl App {
                 Pick::Open => Panel::Open {
                     files: true,
                     directories: true,
-                    dir: None,
+                    dir: dir.as_deref(),
                     extensions: None,
                 },
                 Pick::InstallTheme => Panel::Open {
@@ -83,10 +97,13 @@ impl App {
                     dir: None,
                     extensions: Some(&["toml"]),
                 },
-                Pick::OpenFolder | Pick::AddFolder | Pick::AddSyncFolder => Panel::Open {
+                Pick::OpenFolder
+                | Pick::AddFolder
+                | Pick::AddSyncFolder
+                | Pick::DefaultFileLocation => Panel::Open {
                     files: false,
                     directories: true,
-                    dir: None,
+                    dir: dir.as_deref(),
                     extensions: None,
                 },
                 Pick::Import(format) => match format {
@@ -147,7 +164,7 @@ impl App {
                 Pick::Open => {
                     let choose = Choose::Open {
                         directory: false,
-                        dir: None,
+                        dir: dir.as_deref(),
                     };
                     (choose, t!("cmd-open-file"))
                 }
@@ -182,7 +199,7 @@ impl App {
                 Pick::OpenFolder | Pick::AddFolder => {
                     let choose = Choose::Open {
                         directory: true,
-                        dir: None,
+                        dir: dir.as_deref(),
                     };
                     (choose, t!("cmd-open-folder"))
                 }
@@ -192,6 +209,13 @@ impl App {
                         dir: None,
                     };
                     (choose, t!("settings-sync-add-folder-btn"))
+                }
+                Pick::DefaultFileLocation => {
+                    let choose = Choose::Open {
+                        directory: true,
+                        dir: dir.as_deref(),
+                    };
+                    (choose, t!("settings-default-file-location-choose"))
                 }
                 Pick::Import(format) => {
                     let directory =
@@ -239,6 +263,7 @@ impl App {
                 Pick::InstallTheme => t!("settings-install-theme"),
                 Pick::AddFolder => t!("cmd-add-folder"),
                 Pick::AddSyncFolder => t!("settings-sync-add-folder-btn"),
+                Pick::DefaultFileLocation => t!("settings-default-file-location-choose"),
                 Pick::Import(..) => t!("menu-import-group"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
                 Pick::Export(..) => t!("menu-export-group"),
@@ -293,6 +318,7 @@ impl App {
                     Pick::OpenFolder
                     | Pick::AddFolder
                     | Pick::AddSyncFolder
+                    | Pick::DefaultFileLocation
                     | Pick::Import(crate::app::import::ImportFormat::MarkdownFolder) => {
                         dialog.pick_folder()
                     }

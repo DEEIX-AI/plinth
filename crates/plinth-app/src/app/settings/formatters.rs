@@ -67,7 +67,7 @@ impl App {
             content_width_label, drop_folder_label, font_size_label, front_matter_export_label,
             language_label, letter_spacing_label, line_height_label, open_folder_label,
             option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
-            sync_conflict_policy_label, whitespace_label,
+            startup_behavior_label, sync_conflict_policy_label, whitespace_label,
         };
 
         let label = match setting {
@@ -118,6 +118,22 @@ impl App {
             }
             Setting::RenderWhitespace => {
                 whitespace_label(self.config.render_whitespace.unwrap_or_default())
+            }
+            Setting::StartupBehavior => {
+                startup_behavior_label(self.config.effective_startup_behavior())
+            }
+            Setting::DefaultFileLocation => {
+                if let Some(path) = self
+                    .config
+                    .default_file_location
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                {
+                    return Cow::Owned(
+                        plinth_editor::display_name(std::path::Path::new(path)).into_owned(),
+                    );
+                }
+                t!("settings-default-file-location-none")
             }
             Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
             Setting::ExportPreset => {
@@ -315,6 +331,8 @@ impl App {
             Setting::ContentWidth => MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
             Setting::RenderWhitespace => MenuTarget::Whitespace,
+            Setting::StartupBehavior => MenuTarget::StartupBehavior,
+            Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
             Setting::DropFolder => MenuTarget::DropFolder,
             Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => MenuTarget::ExportPreset,

@@ -60,7 +60,8 @@ impl Setting {
             Setting::AutoSave => t!("settings-auto-save"),
             Setting::HotExit => t!("settings-hot-exit"),
             Setting::ConfirmClose => t!("settings-confirm-close"),
-            Setting::RestoreFolder => t!("settings-restore-folder"),
+            Setting::StartupBehavior => t!("settings-startup-behavior"),
+            Setting::DefaultFileLocation => t!("settings-default-file-location"),
             Setting::DropFolder => t!("settings-drop-folder"),
             Setting::StickyScroll => t!("settings-sticky-scroll"),
             Setting::WordWrap => t!("settings-word-wrap"),
@@ -163,7 +164,8 @@ impl Setting {
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
-            Setting::RestoreFolder => Some(t!("settings-restore-folder-desc")),
+            Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
+            Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::StickyScroll => Some(t!("settings-sticky-scroll-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
@@ -237,7 +239,6 @@ impl Setting {
             | Setting::AutoSave
             | Setting::HotExit
             | Setting::ConfirmClose
-            | Setting::RestoreFolder
             | Setting::CompactFolders
             | Setting::PreviewOnClick
             | Setting::StickyScroll
@@ -279,6 +280,8 @@ impl Setting {
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
+            | Setting::StartupBehavior
+            | Setting::DefaultFileLocation
             | Setting::DropFolder
             | Setting::Language
             | Setting::OpenFolder
@@ -322,6 +325,16 @@ pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
         Standard => t!("settings-text-width-standard"),
         Wide => t!("settings-text-width-wide"),
         Full => t!("settings-text-width-full"),
+    }
+}
+
+/// 返回「启动选项」设置中选项 `choice` 的名字。
+pub fn startup_behavior_label(choice: plinth_config::StartupBehavior) -> &'static str {
+    use plinth_config::StartupBehavior::{NewFile, RestoreFilesAndFolders, RestoreFolders};
+    match choice {
+        NewFile => t!("settings-startup-behavior-new-file"),
+        RestoreFolders => t!("settings-startup-behavior-restore-folders"),
+        RestoreFilesAndFolders => t!("settings-startup-behavior-restore-files-and-folders"),
     }
 }
 

@@ -338,6 +338,30 @@ impl App {
             MenuTarget::ContentWidth => content_width_menu(),
             MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
             MenuTarget::Whitespace => whitespace_menu(),
+            MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
+                .collect(),
+            MenuTarget::DefaultFileLocation => {
+                let mut entries = vec![MenuEntry::Item(MenuCommand::DefaultFileLocationNone, true)];
+                let options = self.default_file_location_options();
+                if !options.is_empty() {
+                    entries.push(MenuEntry::Separator);
+                    entries.extend(
+                        (0..options.len()).map(|i| {
+                            MenuEntry::Item(MenuCommand::DefaultFileLocationPreset(i), true)
+                        }),
+                    );
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    entries.push(MenuEntry::Separator);
+                    entries.push(MenuEntry::Item(
+                        MenuCommand::DefaultFileLocationChoose,
+                        true,
+                    ));
+                }
+                entries
+            }
             MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
@@ -743,6 +767,8 @@ impl App {
                 | MenuTarget::ContentWidth
                 | MenuTarget::ParagraphSpacing
                 | MenuTarget::Whitespace
+                | MenuTarget::StartupBehavior
+                | MenuTarget::DefaultFileLocation
                 | MenuTarget::DropFolder
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
@@ -763,6 +789,8 @@ impl App {
             MenuTarget::ContentWidth => Some(Setting::ContentWidth),
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
             MenuTarget::Whitespace => Some(Setting::RenderWhitespace),
+            MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
+            MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),

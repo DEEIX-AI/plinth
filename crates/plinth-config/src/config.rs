@@ -66,10 +66,14 @@ pub struct Config {
     pub hot_exit: Option<bool>,
     /// 关闭窗口或退出前是否先确认，默认为否。
     pub confirm_close: Option<bool>,
-    /// 启动时打开上次退出时打开的目录和标签，默认为开。
+    /// 兼容旧版配置：`startup_behavior` 未设置且本项为 `false` 时，等同于 [`StartupBehavior::NewFile`]。
     ///
-    /// 关闭后每次启动都显示开始页；命令行指定了目录或文件时仍然打开。
+    /// 启动行为现在由 [`Config::startup_behavior`] 控制；命令行指定了目录或文件时仍然直接打开目标。
     pub restore_folder: Option<bool>,
+    /// 启动时的默认行为：打开新文件、恢复上次的文件夹，或恢复上次的文件和文件夹。
+    pub startup_behavior: Option<StartupBehavior>,
+    /// 默认文件位置：在「打开新文件」启动或对话框无当前工作目录时用作默认文件夹，未设置时为空。
+    pub default_file_location: Option<String>,
     /// 把目录拖进已打开目录的窗口时怎样处理，默认每次询问。
     pub drop_folder: Option<FolderDrop>,
     /// 已经打开了目录的窗口里再打开另一个目录时，`true` 在新窗口打开，`false` 在此窗口打开
@@ -289,6 +293,19 @@ impl Config {
     pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
     /// Markdown 正文字间距的合法范围（em）。
     pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.25;
+
+    /// 返回生效的启动行为：优先读取 [`Config::startup_behavior`]；若未设置且存在旧版
+    /// `restoreFolder: false`，映射为 [`StartupBehavior::NewFile`]；否则默认为
+    /// [`StartupBehavior::RestoreFilesAndFolders`]。
+    pub fn effective_startup_behavior(&self) -> StartupBehavior {
+        if let Some(behavior) = self.startup_behavior {
+            return behavior;
+        }
+        if self.restore_folder == Some(false) {
+            return StartupBehavior::NewFile;
+        }
+        StartupBehavior::RestoreFilesAndFolders
+    }
 
     /// 读取用户级配置，返回配置和读取过程中发现的问题（可能有多条）。
     ///
@@ -678,6 +695,28 @@ impl Config {
         bool_field!("hotExit", hot_exit),
         bool_field!("confirmClose", confirm_close),
         bool_field!("restoreFolder", restore_folder),
+        Field {
+            key: "startupBehavior",
+            read: |config, value, name, problems| {
+                config.startup_behavior = match value.as_str() {
+                    Some("new-file") => Some(StartupBehavior::NewFile),
+                    Some("restore-folders") => Some(StartupBehavior::RestoreFolders),
+                    Some("restore-files-and-folders") => {
+                        Some(StartupBehavior::RestoreFilesAndFolders)
+                    }
+                    _ => {
+                        problems.push(t!("config-startup-behavior-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .startup_behavior
+                    .map(|behavior| Json::String(behavior.name().into()))
+            },
+        },
+        string_field!("defaultFileLocation", default_file_location),
         bool_field!("openFolderInNewWindow", open_folder_in_new_window),
         Field {
             key: "dropFolder",
