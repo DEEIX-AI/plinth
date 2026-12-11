@@ -6,7 +6,9 @@ use super::*;
 pub(crate) fn strip_markdown_ext(name: &str) -> &str {
     let bytes = name.as_bytes();
     for ext in [".markdown", ".md"] {
-        if bytes.len() > ext.len() && name[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext) {
+        if bytes.len() > ext.len()
+            && bytes[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext.as_bytes())
+        {
             return &name[..bytes.len() - ext.len()];
         }
     }

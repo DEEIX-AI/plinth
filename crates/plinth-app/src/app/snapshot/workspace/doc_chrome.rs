@@ -270,6 +270,10 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     assert!(app.hits.tabs.is_empty());
     assert!(app.tabs.new_tab.w > 0.0);
     assert_eq!(app.note_display_name("welcome.md"), "welcome");
+    assert_eq!(app.note_display_name("自定义笔记.txt"), "自定义笔记.txt");
+    assert_eq!(app.note_display_name("自定义.md"), "自定义");
+    assert_eq!(app.note_display_name("文档.MARKDOWN"), "文档");
+    assert_eq!(app.note_display_name(".md"), ".md");
     assert!(!app.status_bar_shown());
     assert!(app.status_pill_shown());
     assert!(
