@@ -129,6 +129,25 @@ pub(crate) struct DiskState {
     pub(in crate::app) save_all_drafts: std::collections::VecDeque<DocumentId>,
 }
 
+/// 已关闭标签中保存的正文或文件路径。
+#[derive(Debug, Clone)]
+pub(in crate::app) enum ClosedTabContent {
+    File(PathBuf),
+    Untitled {
+        text: String,
+        language: &'static plinth_syntax::Language,
+        preview_mode: plinth_editor::PreviewMode,
+    },
+}
+
+/// 最近关闭的一条标签记录：文件或非空未命名草稿、光标位置及所在窗格。
+#[derive(Debug, Clone)]
+pub(in crate::app) struct ClosedTab {
+    pub content: ClosedTabContent,
+    pub caret: usize,
+    pub pane: Option<plinth_editor::PaneId>,
+}
+
 /// 本窗口最近关闭的标签、最近切换到的文件和最近使用的命令。
 pub(crate) struct History {
     /// 最近切换到的文件，最近的在前。
@@ -137,8 +156,8 @@ pub(crate) struct History {
     pub(in crate::app) files: Vec<PathBuf>,
     /// 命令面板中最近使用的命令，最近的在前；未输入查询时先列出这些命令。
     pub(in crate::app) commands: Vec<crate::keymap::Action>,
-    /// 最近关闭的标签（路径和光标位置），⇧⌘T 按关闭的相反顺序重新打开。
-    pub(in crate::app) closed: Vec<(PathBuf, usize)>,
+    /// 最近关闭的标签，⇧⌘T 按关闭的相反顺序重新打开。
+    pub(in crate::app) closed: Vec<ClosedTab>,
 }
 
 /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。

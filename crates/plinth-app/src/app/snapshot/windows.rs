@@ -1013,6 +1013,100 @@ fn quick_open_and_drop_markdown_locate_recorded_workspace_and_open_outline() {
 }
 
 #[test]
+fn dragging_tabs_outside_window_detaches_to_new_window_or_transfers_to_other_window() {
+    let (mut plinth, a, b, dir) = two_windows("windows-tab-drag-out");
+    {
+        let src = plinth.app(a);
+        src.window.test_origin = Some((0.0, 0.0));
+        src.new_file();
+        src.run(Command::Insert("detached note".into()));
+        paint(src);
+    }
+    let scale = plinth.app(a).window_bounds().unwrap().scale;
+    {
+        let dst = plinth.app(b);
+        dst.window.test_origin = Some((3000.0 * scale, 0.0));
+        paint(dst);
+    }
+    plinth.settle_for_test();
+
+    // 1. 拖出窗口到空白桌面区域 -> 请求拆分为独立新窗口，位置落在释放坐标。
+    let doc_id = plinth.app(a).editor.active().unwrap().id;
+    {
+        let src = plinth.app(a);
+        let tab = src.hits.tabs.last().unwrap().tab;
+        let sx = tab.x + tab.w / 2.0;
+        let sy = tab.y + tab.h / 2.0;
+        src.on_mouse_move(sx, sy);
+        src.on_mouse_down(MouseButton::Left);
+        src.on_mouse_move(-180.0, -40.0);
+        src.on_mouse_up(MouseButton::Left);
+    }
+    let (requests, _) = plinth.settle_for_test();
+    assert_eq!(
+        requests,
+        vec![Request::DetachTabsToWindow {
+            from: a,
+            docs: vec![doc_id],
+            active: doc_id,
+            position: Some((
+                (-180.0 * scale).round() as i32,
+                (-40.0 * scale).round() as i32
+            )),
+            copy: false,
+        }]
+    );
+
+    // 2. 拖入另一窗口的外框区域 -> 请求跨窗口合并到目标窗口 b。
+    {
+        let src = plinth.app(a);
+        let tab = src.hits.tabs.last().unwrap().tab;
+        let sx = tab.x + tab.w / 2.0;
+        let sy = tab.y + tab.h / 2.0;
+        src.on_mouse_move(sx, sy);
+        src.on_mouse_down(MouseButton::Left);
+        src.on_mouse_move(3050.0, 40.0);
+        src.on_mouse_up(MouseButton::Left);
+    }
+    let (requests, _) = plinth.settle_for_test();
+    assert_eq!(
+        requests,
+        vec![Request::TransferTabsToWindow {
+            from: a,
+            to: b,
+            docs: vec![doc_id],
+            active: doc_id,
+            copy: false,
+        }]
+    );
+
+    // 3. 实际执行跨窗口转移并保留未保存文本和撤销历史；按住 Option 复制则保留原标签。
+    plinth.transfer_tabs_between_windows(a, b, &[doc_id], doc_id, true);
+    assert!(plinth.app(a).editor.index_of(doc_id).is_some());
+    assert_eq!(
+        plinth
+            .app(b)
+            .editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .to_string(),
+        "detached note"
+    );
+
+    plinth.transfer_tabs_between_windows(a, b, &[doc_id], doc_id, false);
+    assert!(plinth.app(a).editor.index_of(doc_id).is_none());
+    let dst = plinth.app(b);
+    assert_eq!(dst.editor.tabs().len(), 2);
+    dst.run(Command::Undo);
+    assert_eq!(dst.editor.active().unwrap().text().end_pos(), 0);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn files_opened_from_outside_get_their_own_tab_and_never_replace_the_workspace() {
     let ws = plinth_config::files::canonicalize(sample_folder("external-open-ws")).unwrap();
     let vault = plinth_config::files::canonicalize(sample_folder("external-open-vault")).unwrap();
