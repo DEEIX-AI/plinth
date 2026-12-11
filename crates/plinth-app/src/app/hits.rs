@@ -34,7 +34,6 @@ pub struct Hits {
     pub(crate) crumbs: Vec<(Rect, usize)>,
     pub(crate) workspace_history: [Rect; 2],
     pub(crate) document_title: Rect,
-    pub(crate) focus_mode: Rect,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
     pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
     /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
@@ -50,10 +49,12 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
-    /// 右侧检查器顶部标签切换按钮的可点击位置。
-    pub(crate) inspector_tabs: Vec<(Rect, workspace::inspector::InspectorTab)>,
-    /// 右侧检查器「大纲」标签页各行的可点击位置。
-    pub(crate) inspector_outline: Vec<(Rect, OutlineTarget)>,
+    /// 浮动文档信息卡顶部标签切换按钮的可点击位置。
+    pub(crate) doc_popover_tabs: Vec<(Rect, workspace::doc_chrome::DocPopoverTab)>,
+    /// 浮动文档信息卡「大纲」标签页各行的可点击位置。
+    pub(crate) doc_popover_outline: Vec<(Rect, OutlineTarget)>,
+    /// 底部浮动格式工具栏中各按钮的可点击位置。
+    pub(crate) doc_format_tools: Vec<(Rect, workspace::doc_chrome::FormatTool)>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
     /// 提示条的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键都不穿透到下方的文字。
@@ -169,7 +170,6 @@ impl Hits {
             crumbs,
             workspace_history,
             document_title,
-            focus_mode,
             tree_tools,
             tree_more,
             tree_segments,
@@ -177,8 +177,9 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
-            inspector_tabs,
-            inspector_outline,
+            doc_popover_tabs,
+            doc_popover_outline,
+            doc_format_tools,
             terminal,
             notice_card,
             notice_button,
@@ -223,7 +224,6 @@ impl Hits {
         crumbs.clear();
         *workspace_history = Default::default();
         *document_title = Rect::default();
-        *focus_mode = Rect::default();
         tree_tools.clear();
         *tree_more = None;
         tree_segments.clear();
@@ -231,8 +231,9 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
-        inspector_tabs.clear();
-        inspector_outline.clear();
+        doc_popover_tabs.clear();
+        doc_popover_outline.clear();
+        doc_format_tools.clear();
         terminal.clear();
         *notice_card = None;
         *notice_button = None;

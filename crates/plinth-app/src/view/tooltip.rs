@@ -69,13 +69,6 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 }
                 .to_owned(),
             ),
-            Hover::FocusMode => (
-                app.hits.focus_mode,
-                crate::layout::with_key(
-                    t!("cmd-markdown-focus-mode"),
-                    Some(Action::MarkdownFocusMode),
-                ),
-            ),
             Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
             Hover::TerminalButton => {
                 let label = if app.terminal.open {

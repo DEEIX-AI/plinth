@@ -238,8 +238,8 @@ pub enum Action {
     FindInFolder,
 
     ToggleSidebar,
-    /// 展开或收起右侧检查器面板。
-    ToggleInspector,
+    /// 打开或关闭右上角浮动文档信息卡。
+    ToggleDocumentInfo,
     FocusSidebar,
     ShowFiles,
     ShowOutline,
@@ -540,7 +540,7 @@ impl Action {
             PreviewSelected => t!("cmd-preview-selected"),
             FindInFolder => t!("cmd-find-in-folder"),
             ToggleSidebar => t!("cmd-toggle-sidebar"),
-            ToggleInspector => t!("cmd-toggle-inspector"),
+            ToggleDocumentInfo => t!("cmd-toggle-doc-info"),
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),
             ShowOutline => t!("cmd-show-outline"),
@@ -754,7 +754,7 @@ impl Action {
             | PreviewSelected
             | FindInFolder => Group::Tree,
             ToggleSidebar
-            | ToggleInspector
+            | ToggleDocumentInfo
             | FocusSidebar
             | ShowFiles
             | ShowOutline
@@ -1240,7 +1240,7 @@ pub const ACTIONS: &[Action] = {
         PreviewSelected,
         FindInFolder,
         ToggleSidebar,
-        ToggleInspector,
+        ToggleDocumentInfo,
         FocusSidebar,
         ShowFiles,
         ShowOutline,

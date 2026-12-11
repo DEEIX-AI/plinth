@@ -207,6 +207,15 @@ impl App {
 
         // 全屏查看的图位于编辑区上层，落在其范围内的点击只由查看器处理；侧栏分隔条跨越边界，优先于灯箱。
         let target = self.target_at(x, y);
+        if self.panels.doc_chrome.info_open
+            && !self.doc_popover_rect().contains(x, y)
+            && !matches!(
+                target,
+                Target::DocAction(crate::app::workspace::doc_chrome::DocActionButton::Info)
+            )
+        {
+            self.close_doc_info();
+        }
         if !matches!(target, Target::Splitter) && self.diagram_view_mouse_down(x, y) {
             return;
         }
@@ -286,11 +295,10 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::TerminalButton => self.click_terminal_button(),
-            Target::InspectorButton => self.toggle_inspector(),
-            Target::InspectorSplitter => self.pointer.drag = Drag::InspectorSplitter,
-            Target::InspectorTab(tab) => self.set_inspector_tab(tab),
-            Target::InspectorOutline(target) => self.inspector_outline_click(target),
-            Target::SettingsButton => self.open_settings(),
+            Target::DocAction(button) => self.click_doc_action(button),
+            Target::DocPopoverTab(tab) => self.set_doc_popover_tab(tab),
+            Target::DocPopoverOutline(target) => self.doc_popover_outline_click(target),
+            Target::DocFormatTool(tool) => self.run_format_tool(tool),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
                 self.open_markdown_link(link);
@@ -353,9 +361,6 @@ impl App {
             Target::Minimap => self.press_minimap(y),
             Target::Crumb(index) => self.open_crumb_menu(index),
             Target::WorkspaceHistory(forward) => self.step_workspace_path(forward),
-            Target::FocusMode => {
-                let _ = self.run_action(crate::keymap::Action::MarkdownFocusMode);
-            }
             Target::Status(item) => self.open_status_menu(item),
             Target::TitleBar => self.click_title_bar(x, y),
             Target::WindowControl(control) => self.pointer.control_pressed = Some(control),

@@ -25,25 +25,39 @@ impl ApplicationHandler<UserEvent> for App {
         }
 
         let settings = self.settings.standalone;
+        let standalone_doc = self.window.standalone_doc;
         let title = if settings {
             plinth_i18n::t!("settings-title")
+        } else if standalone_doc {
+            self.editor
+                .active()
+                .and_then(|d| d.path.as_deref()?.file_name()?.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(crate::layout::PRODUCT_NAME)
         } else {
             self.editor
                 .workspace
                 .as_ref()
                 .map_or(crate::layout::PRODUCT_NAME, |w| w.name.as_str())
         };
-        let saved = (!settings).then(|| self.saved_window_frame()).flatten();
+        let saved = (!(settings || standalone_doc))
+            .then(|| self.saved_window_frame())
+            .flatten();
         // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
         // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
+        let (default_w, default_h) = if standalone_doc {
+            (780.0, 680.0)
+        } else {
+            (DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        };
         let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
             position: Some(at),
             scale,
             maximized: false,
             ..saved.unwrap_or(WindowFrame {
                 position: None,
-                width: DEFAULT_WIDTH,
-                height: DEFAULT_HEIGHT,
+                width: default_w,
+                height: default_h,
                 scale,
                 maximized: false,
             })
@@ -53,7 +67,7 @@ impl ApplicationHandler<UserEvent> for App {
         let (width, height) = if settings {
             (800.0, 600.0)
         } else {
-            placed.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |p| (p.width, p.height))
+            placed.map_or((default_w, default_h), |p| (p.width, p.height))
         };
         let min = if settings {
             (620.0, 410.0)

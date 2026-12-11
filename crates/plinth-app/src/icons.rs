@@ -820,20 +820,6 @@ pub fn copy(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rec
     frame.stroke(&back, STROKE, color, clip);
 }
 
-/// 绘制「专注模式」图标，13×8：极简单眼，由上下两道对称圆弧眼眶与中心圆环瞳孔组成。
-pub fn focus_mode(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (hw, hh) = (6.5_f32, 4.0_f32);
-    let r = (hw * hw + hh * hh) / (2.0 * hh);
-    let d = r - hh;
-    let corner = d.atan2(hw);
-    let strokes = [
-        Stroke::Arc(cx, cy + d, r, -PI + corner, -corner),
-        Stroke::Arc(cx, cy - d, r, corner, PI - corner),
-        Stroke::Circle(cx, cy, 1.9),
-    ];
-    frame.stroke(&strokes, STROKE, color, clip);
-}
-
 /// 绘制「编辑」铅笔图标，约 12×12：斜向笔身与笔尖。
 pub fn pencil(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
     let strokes = [

@@ -30,6 +30,23 @@ impl App {
                 MenuCommand::ToggleFullscreen => self.toggle_fullscreen(),
                 _ => {}
             },
+            MenuTarget::DocumentMore => match command {
+                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::ToggleFormatBar => self.toggle_format_bar(),
+                MenuCommand::OpenInStandaloneWindow => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.link
+                            .shared
+                            .request(crate::plinth::Request::OpenStandaloneFile(path));
+                    }
+                }
+                MenuCommand::CopyPath => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.copy_path(&path, false);
+                    }
+                }
+                _ => {}
+            },
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
             MenuTarget::Picture(path) => {
                 if command == MenuCommand::CopyImagePixels {

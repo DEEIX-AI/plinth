@@ -92,7 +92,7 @@ impl App {
             ThemeLight => self.theme_choice == ThemeChoice::Light,
             ThemeDark => self.theme_choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
-            ToggleInspector => self.panels.inspector.visible,
+            ToggleDocumentInfo => self.panels.doc_chrome.info_open,
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,
             ToggleLineNumbers => self.config.line_numbers.unwrap_or(true),
@@ -105,6 +105,7 @@ impl App {
             MarkdownFocusMode => self.config.markdown_focus.unwrap_or(false),
             MarkdownTypewriterMode => self.config.markdown_typewriter.unwrap_or(false),
             ToggleAttribution => doc.is_some_and(|doc| self.attribution_highlights_visible(doc.id)),
+            AlwaysOnTop => self.window.always_on_top,
             _ => false,
         };
         DesktopMenuState {

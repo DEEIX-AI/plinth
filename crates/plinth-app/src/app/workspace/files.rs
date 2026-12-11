@@ -706,6 +706,7 @@ impl App {
 
         if self.editor.active != Some(index) {
             self.auto_save_active();
+            self.close_doc_info();
         }
         self.editor.active = Some(index);
         self.load_active_in_background();

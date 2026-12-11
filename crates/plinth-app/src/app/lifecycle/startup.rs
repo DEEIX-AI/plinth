@@ -159,7 +159,7 @@ impl App {
                 name_input: None,
                 global: GlobalSearch::default(),
                 outline: OutlineState::default(),
-                inspector: Default::default(),
+                doc_chrome: Default::default(),
             },
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),

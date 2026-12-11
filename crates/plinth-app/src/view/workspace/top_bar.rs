@@ -11,7 +11,6 @@ use crate::app::TabHit;
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
         draw_tabs(app, frame);
-        draw_focus_mode_button(app, frame);
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
     };
@@ -178,6 +177,13 @@ const TAB_LIST_GAP: f32 = 2.0;
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
+    if app.window.standalone_doc {
+        frame.rect(app.layout.top_bar, p.editor_bg);
+        app.tabs.new_tab = Rect::default();
+        app.tabs.list = None;
+        app.hits.tabs.clear();
+        return;
+    }
     let area = app.layout.tabs;
     let top = area.y + TAB_TOP_INSET;
     let tab_h = (area.h - TAB_TOP_INSET).max(0.0);
@@ -509,73 +515,6 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
             frame.rect_clipped(at, dot, 2.5, clip);
         }
     });
-}
-
-/// 绘制顶栏右端的常驻设置入口按钮（`Layout::settings_button`）。
-pub(in crate::view) fn draw_settings_button(app: &App, frame: &mut Frame<'_>) {
-    let button = app.layout.settings_button;
-    if button.w <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
-    let hovered = app.pointer.hover == Hover::SettingsButton;
-    let pressed = app.settings.open;
-    frame.with_opacity(dim, |frame| {
-        draw_button(frame, p, button, app.layout.window, hovered, pressed);
-        let color = if pressed || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let clip = button.intersect(app.layout.window);
-        icons::gear(frame, center(button), color, clip);
-    });
-}
-
-/// 绘制顶栏右端的右侧检查器开关按钮（`Layout::inspector_button`）。
-pub(in crate::view) fn draw_inspector_button(app: &App, frame: &mut Frame<'_>) {
-    let button = app.layout.inspector_button;
-    if button.w <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
-    let hovered = app.pointer.hover == Hover::InspectorButton;
-    let pressed = app.panels.inspector.visible;
-    frame.with_opacity(dim, |frame| {
-        draw_button(frame, p, button, app.layout.window, hovered, pressed);
-        let color = if pressed || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let clip = button.intersect(app.layout.window);
-        icons::panel(frame, center(button), true, color, clip);
-    });
-}
-
-/// 绘制顶栏右端（设置与终端按钮左侧）的 Markdown 专注模式切换按钮（`Layout::focus_mode_button`）。
-fn draw_focus_mode_button(app: &mut App, frame: &mut Frame<'_>) {
-    let rect = app.layout.focus_mode_button;
-    if rect.w <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    let bar = app.layout.top_bar;
-    let hovered = app.pointer.hover == Hover::FocusMode;
-    let active = app.markdown_focus();
-    draw_button(frame, p, rect, bar, hovered, active);
-    let color = if active {
-        p.accent
-    } else if hovered {
-        p.text
-    } else {
-        p.text_muted
-    };
-    let clip = rect.intersect(bar);
-    icons::focus_mode(frame, center(rect), color, clip);
-    app.hits.focus_mode = clip;
 }
 
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入

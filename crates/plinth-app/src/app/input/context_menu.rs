@@ -98,6 +98,8 @@ pub enum MenuButton {
     Crumb(usize),
     /// 状态栏右侧的缩进、行尾等项。
     Status(StatusItem),
+    /// 文档右上角胶囊中的更多操作按钮（`⋮`）。
+    DocMore,
 }
 
 /// 菜单中的一条命令。
@@ -394,6 +396,10 @@ pub enum MenuCommand {
     OpenLink(&'static str, &'static str),
     /// 桌面主菜单里的全屏切换。
     ToggleFullscreen,
+    /// 在无侧栏、无标签栏的独立文档窗口中打开文件。
+    OpenInStandaloneWindow,
+    /// 切换底部浮动格式栏。
+    ToggleFormatBar,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -597,6 +603,8 @@ impl MenuCommand {
             }
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
+            MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),
+            MenuCommand::ToggleFormatBar => t!("menu-doc-format-bar"),
             MenuCommand::EditProperty => t!("properties-edit"),
             MenuCommand::PropertyType(kind) => {
                 crate::app::preview::markdown::properties::kind_label(kind)
@@ -861,6 +869,8 @@ pub enum MenuTarget {
     SearchResult(PathBuf, Option<usize>),
     /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
+    /// 文档右上角「⋮」更多操作下拉菜单。
+    DocumentMore,
 }
 
 /// 菜单中的一行：一条命令（带是否可用），分隔线，或悬停时展开的子菜单。

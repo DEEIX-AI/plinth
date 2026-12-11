@@ -241,8 +241,11 @@ impl App {
         let _ = token;
     }
 
-    /// The status bar is opt-in, regardless of the current page.
+    /// The status bar is opt-in, regardless of the current page; hidden in standalone doc windows.
     pub(crate) fn status_bar_shown(&self) -> bool {
+        if self.window.standalone_doc {
+            return false;
+        }
         #[cfg(test)]
         if self.panels.sidebar.legacy_chrome {
             return self.config.status_bar != Some(false);
@@ -363,6 +366,8 @@ pub(in crate::app) fn frame_interval(window: &Window) -> Duration {
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
     pub(in crate::app) always_on_top: bool,
+    /// 是否为双击单篇文档打开的纯净独立文档窗口（隐藏侧栏、标签栏与状态栏）。
+    pub(crate) standalone_doc: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     /// 非 macOS 桌面端是否显示左上角主菜单按钮并响应单按 `Alt` 呼出。
@@ -389,6 +394,7 @@ impl Default for WindowState {
         Self {
             handle: None,
             always_on_top: false,
+            standalone_doc: false,
             controls: false,
             app_menu: false,
             focused: true,

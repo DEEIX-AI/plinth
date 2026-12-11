@@ -13,13 +13,13 @@ pub(super) mod background_save;
 pub(crate) mod cloud;
 pub(super) mod compare;
 pub(super) mod copying;
+pub(crate) mod doc_chrome;
 pub(super) mod file_drop;
 pub(super) mod files;
 pub(crate) mod flat_list;
 pub(super) mod folders;
 pub(super) mod global;
 pub(super) mod history;
-pub(crate) mod inspector;
 pub(crate) mod library;
 pub(super) mod loading;
 pub(crate) mod note_links;
@@ -160,6 +160,6 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
-    /// 右侧检查器面板的状态。
-    pub inspector: workspace::inspector::InspectorState,
+    /// 右上角文档操作胶囊、浮动信息卡与底部格式栏的状态。
+    pub doc_chrome: workspace::doc_chrome::DocChromeState,
 }

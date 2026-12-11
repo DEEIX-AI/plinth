@@ -137,4 +137,6 @@ menu-paste-edits-from-ai = Paste Edits From AI
 menu-mark-as-ai = Mark as AI
 menu-mark-as-human = Mark as Human
 menu-toggle-attribution = Toggle Attribution Highlights
-menu-inspector = Right Inspector
+menu-doc-info = Document Info
+menu-open-in-standalone-window = Open in Standalone Window
+menu-doc-format-bar = Show Formatting Bar

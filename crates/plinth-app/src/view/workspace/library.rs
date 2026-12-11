@@ -296,17 +296,7 @@ fn draw_live_grid(
                 continue;
             }
             let [ox, oy] = app.library.card_offset(index);
-            let hover_lift = if is_folder || !show_hover {
-                0.0
-            } else {
-                -2.5 * app.library.card_hover_unit(index)
-            };
-            let rect = Rect::new(
-                base_rect.x + ox,
-                base_rect.y + oy + hover_lift,
-                base_rect.w,
-                base_rect.h,
-            );
+            let rect = Rect::new(base_rect.x + ox, base_rect.y + oy, base_rect.w, base_rect.h);
             let clip = rect.intersect(grid.body);
             if clip.w <= 0.0 || clip.h <= 0.0 {
                 continue;
@@ -323,19 +313,6 @@ fn draw_live_grid(
             } else {
                 clip
             };
-            if !is_folder && hover_lift.abs() > 0.05 {
-                let k = (-hover_lift / 2.5).clamp(0.0, 1.0);
-                frame.within(folder_clip, |frame| {
-                    frame.shadow(
-                        rect,
-                        16.0,
-                        12.0 * k,
-                        4.0 * k,
-                        Color::hex(0).alpha(if p.dark { 0.25 * k } else { 0.08 * k }),
-                        Some(frame.covered(rect, 16.0)),
-                    );
-                });
-            }
             let brush = CardBrush {
                 p,
                 clip: paint_clip,

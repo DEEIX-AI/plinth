@@ -392,7 +392,6 @@ pub enum Hover {
     PickerPart(PickerPart),
     NotebookNav(workspace::notebook::SidebarTarget),
     WorkspaceHistory(bool),
-    FocusMode,
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
     TabList,
@@ -402,16 +401,14 @@ pub enum Hover {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端的右侧检查器开关按钮。
-    InspectorButton,
-    /// 右侧检查器分隔条。
-    InspectorSplitter,
-    /// 右侧检查器顶部标签页。
-    InspectorTab(workspace::inspector::InspectorTab),
-    /// 右侧检查器大纲列表行。
-    InspectorOutline(OutlineTarget),
-    /// 顶栏右端的设置入口按钮。
-    SettingsButton,
+    /// 顶栏右端浮动文档操作胶囊中的一个按钮（`BIU` · `ⓘ` · `⋮`）。
+    DocAction(workspace::doc_chrome::DocActionButton),
+    /// 浮动文档信息卡顶部的标签切换。
+    DocPopoverTab(workspace::doc_chrome::DocPopoverTab),
+    /// 浮动文档信息卡「大纲」中的一行。
+    DocPopoverOutline(OutlineTarget),
+    /// 底部浮动格式栏中的一个工具按钮。
+    DocFormatTool(workspace::doc_chrome::FormatTool),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -509,13 +506,12 @@ impl Hover {
                 | Hover::SidebarButton
                 | Hover::Tab(..)
                 | Hover::TabList
-                | Hover::FocusMode
                 | Hover::NewTab
                 | Hover::Preview(_)
                 | Hover::Browser
                 | Hover::TerminalButton
-                | Hover::InspectorButton
-                | Hover::SettingsButton
+                | Hover::DocAction(_)
+                | Hover::DocFormatTool(_)
                 | Hover::ViewTab(_)
                 | Hover::NotebookNav(
                     workspace::notebook::SidebarTarget::Search
@@ -579,8 +575,6 @@ enum Drag {
         start_x: f32,
         start_width: f32,
     },
-    /// 拖动右侧检查器与编辑区之间的分隔条。
-    InspectorSplitter,
     /// 在 Markdown 预览中拖选文字（`App::drag_markdown`）。
     MarkdownText,
     /// 按下可跳转链接，抬手时触发跳转；移动超过阈值则转为文字拖选。

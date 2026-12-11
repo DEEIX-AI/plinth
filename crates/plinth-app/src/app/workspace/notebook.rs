@@ -473,8 +473,14 @@ impl App {
                 else {
                     return;
                 };
-                self.open_path(&path);
-                self.focus = Focus::Editor;
+                if self.click_count(self.pointer.mouse.0, self.pointer.mouse.1) == 2 {
+                    self.link
+                        .shared
+                        .request(crate::plinth::Request::OpenStandaloneFile(path));
+                } else {
+                    self.open_path(&path);
+                    self.focus = Focus::Editor;
+                }
             }
             SidebarTarget::TreeMenu => {
                 let menu = self.panels.sidebar.navigation.tree_menu;

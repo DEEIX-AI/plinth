@@ -161,6 +161,9 @@ impl TreeMotion {
 impl App {
     /// 返回侧栏露出的比例：0 为隐藏，1 为完全展开，动画中介于两者之间。
     pub(in crate::app) fn sidebar_shown(&self) -> f32 {
+        if self.window.standalone_doc {
+            return 0.0;
+        }
         let target = if self.panels.sidebar.visible {
             1.0
         } else {
@@ -224,9 +227,15 @@ impl App {
             && self.editor.documents.is_empty()
     }
 
-    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页无侧栏，隐藏该按钮）。
+    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页与独立文档窗口无侧栏，隐藏该按钮）。
     pub(crate) fn sidebar_button_shown(&self) -> bool {
-        !self.is_start_home()
+        !self.is_start_home() && !self.window.standalone_doc
+    }
+
+    /// 将当前窗口标记为无侧栏、无标签栏的独立文档窗口。
+    pub(crate) fn init_standalone_doc(&mut self) {
+        self.window.standalone_doc = true;
+        self.panels.sidebar.visible = false;
     }
 
     /// 侧栏是否处于显示状态（动画的目标状态）。
@@ -485,7 +494,7 @@ impl App {
     ///
     /// 显示时焦点交给文件树或搜索输入框，隐藏时还给编辑区；焦点在终端里时保持不变。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
-        if self.is_start_home() {
+        if self.is_start_home() || self.window.standalone_doc {
             return;
         }
         self.set_sidebar(!self.panels.sidebar.visible);

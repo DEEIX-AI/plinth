@@ -55,6 +55,12 @@ impl App {
             menu.push(MenuEntry::Item(MenuCommand::CopyFolderPrompt, true));
         }
         if !cfg!(target_arch = "wasm32") {
+            if kind == Some(EntryKind::File) {
+                menu.insert(
+                    1.min(menu.len()),
+                    MenuEntry::Item(MenuCommand::OpenInStandaloneWindow, true),
+                );
+            }
             if kind == Some(EntryKind::File)
                 && path.is_some_and(|p| {
                     plinth_preview::image::is_image(p) || plinth_preview::image::is_svg(p)
@@ -118,6 +124,11 @@ impl App {
         match command {
             MenuCommand::OpenInNewTab => {
                 self.open_file_with(&target, false, true);
+            }
+            MenuCommand::OpenInStandaloneWindow => {
+                self.link
+                    .shared
+                    .request(crate::plinth::Request::OpenStandaloneFile(target));
             }
             MenuCommand::NewFile | MenuCommand::NewFolder => {
                 // 右键时已选中了那一行（空白处则取消选中），新建的位置由选中的行决定。

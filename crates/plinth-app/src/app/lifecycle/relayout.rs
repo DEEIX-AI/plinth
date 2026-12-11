@@ -109,11 +109,9 @@ impl App {
             self.layout.search.y += crate::app::diff::DIFF_HEADER;
         }
 
-        self.place_inspector();
         self.place_terminal();
         self.place_window_controls();
-        self.place_settings_button();
-        self.place_inspector_button();
+        self.place_doc_actions();
         self.place_terminal_button();
         self.place_panes();
         self.place_editor_parts();
@@ -142,7 +140,6 @@ impl App {
 
     /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
-        self.place_focus_mode_button();
         self.place_preview_button();
         self.place_browser_button();
         self.place_split();
@@ -171,76 +168,33 @@ impl App {
         l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 
-    /// 写作窗口在顶栏右端留出常驻设置入口按钮，标签栏与其它右端按钮让出这一块。
-    fn place_settings_button(&mut self) {
-        let show = self.writing_workspace() && !self.settings.standalone;
+    /// 写作窗口打开文档时，在顶栏右端放置浮动操作胶囊（`BIU` · `ⓘ` · `⋮`），
+    /// 标签栏与右侧其它按钮让出这一块；处于笔记库卡片主页或独立设置窗口时不显示。
+    fn place_doc_actions(&mut self) {
+        use crate::app::workspace::doc_chrome::{DOC_ACTIONS_H, DOC_ACTIONS_W};
+
+        let show = self.writing_workspace()
+            && !self.settings.standalone
+            && !self.library_shown()
+            && self.editor.active().is_some_and(|d| d.reading.is_none());
         let l = &mut self.layout;
-        l.settings_button = Rect::default();
-        if !show || l.tabs.w < BUTTON * 2.0 {
+        l.doc_actions = Rect::default();
+        let right = if l.controls.w > 0.0 {
+            l.controls.x - BUTTON_GAP
+        } else {
+            l.top_bar.right() - 10.0
+        };
+        let available = right - l.tabs.x;
+        if !show || available < DOC_ACTIONS_W + BUTTON {
             return;
         }
-        let tabs = l.tabs;
-        l.settings_button = Rect::new(
-            tabs.right() - BUTTON,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
-    }
-
-    /// 写作窗口打开右侧检查器时，从窗口右侧切出固定宽度的一栏，顶栏、编辑区、状态栏与浮层让出这一段。
-    fn place_inspector(&mut self) {
-        use crate::app::workspace::inspector::MIN_INSPECTOR_WIDTH;
-
-        let show =
-            self.panels.inspector.visible && !self.settings.standalone && self.writing_workspace();
-        let inspector_w = self.panels.inspector.width;
-        let l = &mut self.layout;
-        l.inspector = Rect::default();
-        l.inspector_splitter = Rect::default();
-        if !show {
-            return;
+        let x = right - DOC_ACTIONS_W;
+        let y = l.top_bar.y + (l.top_bar.h - DOC_ACTIONS_H) / 2.0;
+        l.doc_actions = Rect::new(x, y, DOC_ACTIONS_W, DOC_ACTIONS_H);
+        let max_tabs_right = x - BUTTON_GAP;
+        if l.tabs.right() > max_tabs_right {
+            l.tabs.w = (max_tabs_right - l.tabs.x).max(0.0);
         }
-        // 窄窗口下优先保留编辑区（至少 320 逻辑像素）。
-        if l.editor.w < 320.0 + MIN_INSPECTOR_WIDTH {
-            return;
-        }
-        let max_w = (l.editor.w - 320.0).max(MIN_INSPECTOR_WIDTH);
-        let w = inspector_w.clamp(MIN_INSPECTOR_WIDTH, max_w).round();
-        l.inspector = Rect::new(l.window.right() - w, 0.0, w, l.window.h);
-        l.inspector_splitter = Rect::new(l.inspector.x - 2.0, 0.0, 4.0, l.window.h);
-
-        l.top_bar.w = (l.top_bar.w - w).max(0.0);
-        l.tabs.w = (l.top_bar.right() - 8.0 - l.tabs.x).max(0.0);
-        l.editor.w = (l.editor.w - w).max(0.0);
-        l.text.w = (l.editor.w - l.gutter.w).max(0.0);
-        l.status.w = (l.status.w - w).max(0.0);
-        if l.search.w > 0.0 {
-            l.search.x = l.editor.right() - SCROLLBAR_HIT - 8.0 - l.search.w;
-        }
-        if l.picker.w > 0.0 {
-            l.picker.w = PICKER_WIDTH.min(l.editor.w - 48.0).max(0.0);
-            l.picker.x = (l.editor.x + (l.editor.w - l.picker.w) / 2.0).round();
-        }
-    }
-
-    /// 写作窗口在顶栏右端（设置按钮左侧）放置右侧检查器开关按钮，标签栏让出这一块。
-    fn place_inspector_button(&mut self) {
-        let show = self.writing_workspace() && !self.settings.standalone;
-        let l = &mut self.layout;
-        l.inspector_button = Rect::default();
-        if !show || l.tabs.w < BUTTON * 2.0 {
-            return;
-        }
-        let tabs = l.tabs;
-        l.inspector_button = Rect::new(
-            tabs.right() - BUTTON,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
     }
 
     /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
@@ -260,27 +214,6 @@ impl App {
             BUTTON,
         );
         l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
-    }
-
-    /// 写作窗口编辑 Markdown 文档时，在顶栏右端（设置与终端按钮左侧）放置专注模式开关按钮。
-    fn place_focus_mode_button(&mut self) {
-        let show = self.writing_workspace()
-            && !self.settings.standalone
-            && self.markdown_writing()
-            && !self.library_shown();
-        let l = &mut self.layout;
-        l.focus_mode_button = Rect::default();
-        if !show || l.tabs.w < BUTTON * 2.0 {
-            return;
-        }
-        let tabs = l.tabs;
-        l.focus_mode_button = Rect::new(
-            tabs.right() - BUTTON,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏

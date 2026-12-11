@@ -89,6 +89,8 @@ impl WindowProxy {
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
     NewWindow(Option<PathBuf>),
+    /// 在无侧栏、无标签栏的纯净独立窗口中打开单个文件（双击文件时触发）。
+    OpenStandaloneFile(PathBuf),
     /// Move a document into an empty window, with its undo history.
     MoveTabToWindow(WindowKey, DocumentId),
     /// Open or raise the app-wide settings window, optionally on a specific page.
@@ -645,6 +647,9 @@ impl Plinth {
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
                     }
+                    Request::OpenStandaloneFile(path) => {
+                        self.open_standalone_file(event_loop, path);
+                    }
                     Request::MoveTabToWindow(from, id) => {
                         self.move_tab_to_new_window(event_loop, from, id);
                     }
@@ -1028,6 +1033,70 @@ impl Plinth {
         {
             app.receive_tab_from_window(doc);
         }
+    }
+
+    /// 在无侧栏、无标签栏、无状态栏的纯净独立窗口中打开单个文件；已打开同一文件的独立窗口直接聚焦。
+    fn open_standalone_file(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        path: PathBuf,
+    ) -> Option<WindowKey> {
+        let path = plinth_config::files::canonicalize(&path).unwrap_or(path);
+        if let Some(existing) = self.windows.iter().find(|slot| {
+            slot.app.window.standalone_doc
+                && !slot.app.window.hidden
+                && slot
+                    .app
+                    .editor
+                    .active()
+                    .is_some_and(|doc| doc.path.as_deref() == Some(path.as_path()))
+        }) {
+            let key = existing.key;
+            if let Some(app) = self.by_key(key) {
+                app.raise();
+            }
+            self.active = Some(key);
+            return Some(key);
+        }
+
+        let template = self.template.clone();
+        let from = self.active_key().and_then(|key| {
+            let slot = self.windows.iter().find(|s| s.key == key)?;
+            Some((
+                slot.app.config.clone(),
+                slot.app.cascade_from(),
+                slot.app.shared_glyphs(),
+            ))
+        });
+        let (config, cascade, glyphs) = from.unwrap_or_default();
+        let mut editor = Editor::default();
+        editor.tab_width = config.tab_width.unwrap_or(editor.tab_width);
+        let (key, proxy) = self.reserve();
+        let mut app = App::new(editor, proxy, Bench::off(), config);
+        app.init_standalone_doc();
+        if let Some(t) = &template {
+            app.store.config_path = t.config_path.clone();
+            app.state = (t.state_path.as_deref())
+                .map(State::load_from)
+                .unwrap_or_default();
+            app.store.state_path = t.state_path.clone();
+            app.backup.root = t.backup_root.clone();
+        }
+        app.editor.diff_unified = app.config.diff_inline == Some(true);
+        App::apply_preview_state(&mut app.editor, &app.state);
+        app.opening.cascade = cascade;
+        app.opening.glyphs_from = glyphs;
+        self.add(key, app);
+        self.active = Some(key);
+        let app = self.by_key(key)?;
+        app.open_path(&path);
+        app.resumed(event_loop);
+        let created = app.window_id().is_some();
+        if created {
+            app.raise();
+        }
+        self.refresh_shared();
+        created.then_some(key)
     }
 
     /// 退出时记下其他窗口开着的目录（`State::others`），下次启动时各开一个窗口；当前窗口的是

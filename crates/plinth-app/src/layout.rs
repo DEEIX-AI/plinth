@@ -59,12 +59,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
-    /// 顶栏右端的右侧检查器面板开关按钮；由 `App::relayout` 放置。
-    pub inspector_button: Rect,
-    /// 顶栏右端的设置入口按钮；由 `App::relayout` 放置。
-    pub settings_button: Rect,
-    /// 顶栏右端的 Markdown 专注模式切换按钮；由 `App::relayout` 放置。
-    pub focus_mode_button: Rect,
+    /// 顶栏右端的浮动文档操作胶囊（`BIU` · `ⓘ` · `⋮`）；由 `App::relayout` 放置。
+    pub doc_actions: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -101,10 +97,6 @@ pub struct Layout {
     /// 编辑区一栏（顶栏那一行连同下面的编辑区），终端面板最大化时铺满这一栏；面板关闭时尺寸
     /// 为 0。
     pub column: Rect,
-    /// 右侧检查器面板；收起时宽度为 0。
-    pub inspector: Rect,
-    /// 右侧检查器与编辑区之间可拖动的分隔条。
-    pub inspector_splitter: Rect,
 }
 
 impl Layout {
@@ -219,9 +211,7 @@ impl Layout {
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
-            inspector_button: Rect::default(),
-            settings_button: Rect::default(),
-            focus_mode_button: Rect::default(),
+            doc_actions: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),
@@ -237,8 +227,6 @@ impl Layout {
             terminal: Rect::default(),
             terminal_divider: Rect::default(),
             column: Rect::default(),
-            inspector: Rect::default(),
-            inspector_splitter: Rect::default(),
         }
     }
 }

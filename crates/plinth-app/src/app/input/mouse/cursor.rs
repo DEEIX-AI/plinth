@@ -77,7 +77,6 @@ impl App {
             Target::AppMenuButton => Hover::AppMenuButton,
             Target::SidebarButton => Hover::SidebarButton,
             Target::WorkspaceHistory(forward) => Hover::WorkspaceHistory(forward),
-            Target::FocusMode => Hover::FocusMode,
             Target::Library(target) => Hover::Library(target),
             Target::Json(target) => Hover::Json(target),
             Target::NewTab => Hover::NewTab,
@@ -85,11 +84,10 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::TerminalButton => Hover::TerminalButton,
-            Target::InspectorButton => Hover::InspectorButton,
-            Target::InspectorSplitter => Hover::InspectorSplitter,
-            Target::InspectorTab(tab) => Hover::InspectorTab(tab),
-            Target::InspectorOutline(target) => Hover::InspectorOutline(target),
-            Target::SettingsButton => Hover::SettingsButton,
+            Target::DocAction(button) => Hover::DocAction(button),
+            Target::DocPopoverTab(tab) => Hover::DocPopoverTab(tab),
+            Target::DocPopoverOutline(target) => Hover::DocPopoverOutline(target),
+            Target::DocFormatTool(tool) => Hover::DocFormatTool(tool),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -298,11 +296,9 @@ impl App {
             }
         } else if matches!(
             self.pointer.drag,
-            Drag::Splitter { .. } | Drag::SplitDivider { .. } | Drag::InspectorSplitter
-        ) || matches!(
-            self.pointer.hover,
-            Hover::Splitter | Hover::SplitDivider | Hover::InspectorSplitter
-        ) {
+            Drag::Splitter { .. } | Drag::SplitDivider { .. }
+        ) || matches!(self.pointer.hover, Hover::Splitter | Hover::SplitDivider)
+        {
             CursorIcon::ColResize
         } else if matches!(self.pointer.drag, Drag::Json { .. }) {
             CursorIcon::Grabbing
@@ -340,8 +336,10 @@ impl App {
                 | Hover::ImageAction(_)
                 | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
                 | Hover::Library(_)
-                | Hover::InspectorTab(_)
-                | Hover::InspectorOutline(_)
+                | Hover::DocAction(_)
+                | Hover::DocPopoverTab(_)
+                | Hover::DocPopoverOutline(_)
+                | Hover::DocFormatTool(_)
         ) || self.terminal.link.is_some()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。

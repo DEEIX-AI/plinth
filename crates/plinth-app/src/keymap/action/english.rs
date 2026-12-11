@@ -187,7 +187,7 @@ impl Action {
             PreviewSelected => "Open and Keep Focus",
             FindInFolder => "Find in Folder",
             ToggleSidebar => "Toggle Sidebar",
-            ToggleInspector => "Toggle Right Inspector",
+            ToggleDocumentInfo => "Toggle Document Info",
             FocusSidebar => "Focus Sidebar",
             ShowFiles => "Show Explorer",
             ShowOutline => "Show Outline",

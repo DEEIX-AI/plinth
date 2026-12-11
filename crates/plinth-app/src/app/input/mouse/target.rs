@@ -27,6 +27,21 @@ impl App {
         if let Some(control) = self.window_control_at(x, y) {
             return Target::WindowControl(control);
         }
+        if self.panels.doc_chrome.info_open && self.doc_popover_rect().contains(x, y) {
+            if let Some(tab) = hit(&self.hits.doc_popover_tabs, x, y) {
+                return Target::DocPopoverTab(tab);
+            }
+            if let Some(target) = hit(&self.hits.doc_popover_outline, x, y) {
+                return Target::DocPopoverOutline(target);
+            }
+            return Target::Blocked;
+        }
+        if self.panels.doc_chrome.format_bar_open && self.doc_format_bar_rect().contains(x, y) {
+            if let Some(tool) = hit(&self.hits.doc_format_tools, x, y) {
+                return Target::DocFormatTool(tool);
+            }
+            return Target::Blocked;
+        }
         // 链接地址的补全列表浮在文字上。
         if let Some(card) = self.hits.suggest_card
             && card.contains(x, y)
@@ -105,12 +120,6 @@ impl App {
         if self.panels.sidebar.visible && !over_any && l.splitter.contains(x, y) {
             return Target::Splitter;
         }
-        if self.panels.inspector.visible
-            && l.inspector_splitter.w > 0.0
-            && l.inspector_splitter.contains(x, y)
-        {
-            return Target::InspectorSplitter;
-        }
         if let Some(tool) = hit(&self.hits.tree_tools, x, y) {
             return Target::TreeTool(tool);
         }
@@ -133,9 +142,6 @@ impl App {
         }
         if self.hits.document_title.contains(x, y) {
             return Target::Blocked;
-        }
-        if self.hits.focus_mode.contains(x, y) {
-            return Target::FocusMode;
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -162,21 +168,13 @@ impl App {
         if l.terminal_button.contains(x, y) && self.terminal_enabled() {
             return Target::TerminalButton;
         }
-        if l.settings_button.contains(x, y) {
-            return Target::SettingsButton;
-        }
-        if l.inspector_button.contains(x, y) {
-            return Target::InspectorButton;
-        }
-        if l.inspector.w > 0.0 && l.inspector.contains(x, y) {
-            if let Some(tab) = hit(&self.hits.inspector_tabs, x, y) {
-                return Target::InspectorTab(tab);
-            }
-            if let Some(target) = hit(&self.hits.inspector_outline, x, y) {
-                return Target::InspectorOutline(target);
-            }
-            if y < TOP_BAR_END {
-                return Target::TitleBar;
+        if l.doc_actions.contains(x, y) {
+            if let Some((_, button)) = self
+                .doc_action_rects()
+                .into_iter()
+                .find(|(rect, _)| rect.contains(x, y))
+            {
+                return Target::DocAction(button);
             }
             return Target::Blocked;
         }
@@ -497,7 +495,6 @@ pub(super) enum Target {
     AppMenuButton,
     SidebarButton,
     WorkspaceHistory(bool),
-    FocusMode,
     Library(crate::app::workspace::library::LibraryTarget),
     Json(crate::app::preview::json::Target),
     NewTab,
@@ -509,16 +506,14 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端的右侧检查器开关按钮。
-    InspectorButton,
-    /// 右侧检查器分隔条。
-    InspectorSplitter,
-    /// 右侧检查器顶部标签按钮。
-    InspectorTab(crate::app::workspace::inspector::InspectorTab),
-    /// 右侧检查器「大纲」列表中的可点击目标。
-    InspectorOutline(crate::app::OutlineTarget),
-    /// 顶栏右端的设置入口按钮。
-    SettingsButton,
+    /// 顶栏右端浮动文档操作胶囊中的一个按钮（`BIU` · `ⓘ` · `⋮`）。
+    DocAction(crate::app::workspace::doc_chrome::DocActionButton),
+    /// 浮动文档信息卡顶部标签按钮。
+    DocPopoverTab(crate::app::workspace::doc_chrome::DocPopoverTab),
+    /// 浮动文档信息卡「大纲」列表行。
+    DocPopoverOutline(crate::app::OutlineTarget),
+    /// 底部浮动格式栏中的格式工具按钮。
+    DocFormatTool(crate::app::workspace::doc_chrome::FormatTool),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。

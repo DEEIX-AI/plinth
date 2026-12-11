@@ -69,7 +69,6 @@ impl App {
             nav.outline,
             nav.tree_menu,
             self.hits.document_title,
-            self.hits.focus_mode,
             self.tabs.new_tab,
             l.terminal_divider,
             l.split_divider,
@@ -122,17 +121,8 @@ impl App {
         if self.terminal_enabled() {
             client.push(l.terminal_button);
         }
-        if l.settings_button.w > 0.0 {
-            client.push(l.settings_button);
-        }
-        if l.inspector_button.w > 0.0 {
-            client.push(l.inspector_button);
-        }
-        if self.panels.inspector.visible && l.inspector_splitter.w > 0.0 {
-            client.push(l.inspector_splitter);
-        }
-        if l.inspector.w > 0.0 {
-            client.extend(self.hits.inspector_tabs.iter().map(|(r, _)| *r));
+        if l.doc_actions.w > 0.0 {
+            client.push(l.doc_actions);
         }
         client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
         client
@@ -193,7 +183,6 @@ impl App {
             Target::Scrollbar(..)
                 | Target::Minimap
                 | Target::Splitter
-                | Target::InspectorSplitter
                 | Target::TerminalDivider
                 | Target::OutlineDivider
                 | Target::SplitDivider

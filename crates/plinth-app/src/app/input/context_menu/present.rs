@@ -736,6 +736,7 @@ impl App {
                 .collect(),
             // 目录菜单不经过这里（`App::open_crumb_menu`）。
             MenuTarget::Folder => return,
+            MenuTarget::DocumentMore => self.doc_more_menu_entries(),
         };
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
@@ -776,6 +777,7 @@ impl App {
                 | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
                 | MenuTarget::Font(_)
+                | MenuTarget::DocumentMore
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = match target {

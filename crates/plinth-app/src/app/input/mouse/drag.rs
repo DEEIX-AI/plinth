@@ -202,7 +202,6 @@ impl App {
                     self.set_sidebar(true);
                 }
             }
-            Drag::InspectorSplitter => self.set_inspector_width(self.layout.window.right() - x),
             Drag::OutlineDivider { start, size } => self.drag_outline_divider(start, size, y),
             Drag::TerminalDivider { start, size } => {
                 // 向上（面板在右侧时向左）拖动使面板变大；按排版允许的范围限制后再记录，

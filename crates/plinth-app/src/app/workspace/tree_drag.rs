@@ -751,7 +751,15 @@ impl App {
             }
         } else {
             if keep || !self.preview_on_click() {
-                self.open_path(path);
+                if keep && self.writing_workspace() {
+                    self.link
+                        .shared
+                        .request(crate::plinth::Request::OpenStandaloneFile(
+                            path.to_path_buf(),
+                        ));
+                } else {
+                    self.open_path(path);
+                }
             } else {
                 self.preview_path(path);
             }

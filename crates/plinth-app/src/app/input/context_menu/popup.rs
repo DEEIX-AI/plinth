@@ -869,6 +869,9 @@ impl App {
         if command == MenuCommand::ToggleFullscreen {
             return self.is_fullscreen();
         }
+        if command == MenuCommand::ToggleFormatBar {
+            return self.panels.doc_chrome.format_bar_open;
+        }
         if let MenuCommand::Table(op) = command
             && let Some(MenuTarget::TableHandle {
                 kind: TableMenuKind::Column { align, .. },

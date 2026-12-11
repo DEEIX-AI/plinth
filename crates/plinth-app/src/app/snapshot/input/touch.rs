@@ -183,8 +183,8 @@ fn caption_controls_cover_top_bar_targets() {
     paint(&mut writing);
     verify(&writing);
 
-    // 写作模式下的 Markdown 文档额外包含专注模式按钮，同样必须列入客户区。
-    let dir = sample_folder("caption-controls-focus-mode");
+    // 写作模式下的 Markdown 文档包含右上角文档操作胶囊，同样必须列入客户区。
+    let dir = sample_folder("caption-controls-doc-actions");
     let note = dir.join("note.md");
     std::fs::write(&note, "# Note\n\nBody.\n").unwrap();
     let mut md = blank_app(false);
@@ -194,8 +194,8 @@ fn caption_controls_cover_top_bar_targets() {
     md.open_path(&note);
     md.relayout();
     paint(&mut md);
-    assert!(md.hits.focus_mode.w > 0.0);
-    assert!(md.caption_controls().contains(&md.hits.focus_mode));
+    assert!(md.layout.doc_actions.w > 0.0);
+    assert!(md.caption_controls().contains(&md.layout.doc_actions));
     verify(&md);
     let _ = std::fs::remove_dir_all(&dir);
 }
