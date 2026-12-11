@@ -241,6 +241,7 @@ impl Document {
             _ => None,
         };
         self.conflict = false;
+        self.disk_deleted = false;
         Ok(())
     }
 
@@ -294,6 +295,7 @@ impl Document {
         self.set_path(path);
         let result = self.save();
         if result.is_ok() {
+            self.disk_deleted = false;
             self.show_markdown_after_path_change();
         } else {
             (self.path, self.highlighter, self.editorconfig) = before;
@@ -325,14 +327,24 @@ impl Document {
     /// 文件在最近一次读写时还在，现在磁盘上没有了（被其他程序删除、移动、重命名，或切换分支）。
     ///
     /// 这时自动保存不写（[`Document::can_save_quietly`]）：自动保存写回后，删掉的文件重新出现在
-    /// 磁盘上，用户无从得知原因。用户自己按保存时仍然新建。从来没在磁盘上的（新建还没保存的、
-    /// 另存为的目标）不算。
+    /// 磁盘上，用户无从得知原因。用户自己按保存时先由界面确认后再重建。从来没在磁盘上的
+    /// （新建还没保存的、另存为的目标）不算。
     pub fn deleted_on_disk(&self) -> bool {
         let Some(path) = &self.path else {
             return false;
         };
         self.disk_mtime.is_some()
             && plinth_backend::fs::metadata(path).is_err_and(|e| plinth_backend::fs::is_absent(&e))
+    }
+
+    /// 最近一次同步磁盘时是否确认该文件已从磁盘删除。
+    pub fn is_deleted_on_disk(&self) -> bool {
+        self.disk_deleted
+    }
+
+    /// 更新「文件已从磁盘删除」状态标记（由保存或同步状态更新）。
+    pub fn set_disk_deleted(&mut self, deleted: bool) {
+        self.disk_deleted = deleted;
     }
 
     /// 磁盘文件是否与最近一次读写时不同：修改时间或大小变了。
@@ -473,6 +485,7 @@ impl Document {
         };
         self.history.mark_saved();
         self.conflict = false;
+        self.disk_deleted = false;
         Ok(Some(true))
     }
 
@@ -537,6 +550,10 @@ impl Document {
         {
             (self.disk_mtime, self.disk_len) = (metadata.modified, metadata.len);
         }
+        if let Ok(disk) = self.disk_text() {
+            self.disk_base = Some(disk);
+        }
+        self.revision += 1;
         self.conflict = false;
     }
 
@@ -571,6 +588,18 @@ impl Document {
         let Some(path) = self.path.clone() else {
             return DiskSync::Done(DiskChange::Unchanged);
         };
+        if self.pending {
+            return DiskSync::Done(DiskChange::Unchanged);
+        }
+
+        let Some(metadata) = metadata else {
+            if self.disk_mtime.is_some() && !self.disk_deleted {
+                self.disk_deleted = true;
+                return DiskSync::Done(DiskChange::Deleted);
+            }
+            return DiskSync::Done(DiskChange::Unchanged);
+        };
+        self.disk_deleted = false;
 
         // 图片、工作簿、docx、EPUB、PDF 被其他程序修改：重新读取。递增 `revision` 使正在进行的
         // 那次读取结果被丢弃（见 `set_picture`、`set_table`），工作簿随后按新版本重新读
@@ -586,7 +615,7 @@ impl Document {
                     | Unsupported::Pdf
             )
         ) {
-            let mtime = metadata.and_then(|m| m.modified);
+            let mtime = metadata.modified;
             if mtime.is_none() || mtime == self.disk_mtime {
                 return DiskSync::Done(DiskChange::Unchanged);
             }
@@ -597,15 +626,10 @@ impl Document {
             }
             return DiskSync::Done(DiskChange::Reloaded);
         }
-        // 无法打开的文件在用户点「重试」后才读取；尚未读取的文档在切换到对应标签时才读取。
-        if self.unsupported.is_some() || self.pending {
+        // 无法打开的文件在用户点「重试」后才读取。
+        if self.unsupported.is_some() {
             return DiskSync::Done(DiskChange::Unchanged);
         }
-
-        // 文件被删除或暂时无法访问时保留文档，不当作修改。
-        let Some(metadata) = metadata else {
-            return DiskSync::Done(DiskChange::Unchanged);
-        };
 
         if !self.disk_differs(metadata) {
             return DiskSync::Done(DiskChange::Unchanged);
@@ -740,6 +764,7 @@ impl Document {
     ///
     /// 按新文件名重新识别语言，内容、撤销记录和修改状态保持不变。
     pub fn moved_to(&mut self, path: PathBuf) {
+        self.disk_deleted = false;
         self.set_path(path);
         self.show_markdown_after_path_change();
     }
@@ -950,6 +975,7 @@ impl Document {
             _ => None,
         };
         self.conflict = false;
+        self.disk_deleted = false;
         self.detected_indent = indent::detect(&self.text);
         // 尚不含换行符的文件（例如新建的空文件）使用 `.editorconfig` 指定的换行风格。
         if let Some(eol) = self.editorconfig.end_of_line

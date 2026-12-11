@@ -23,8 +23,12 @@ use plinth_preview::export::rich_html::{RichStyle, render_rich_html_with_line_br
 use plinth_theme::Rgba;
 
 #[cfg(not(target_arch = "wasm32"))]
+use crate::app::UserEvent;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::app::workspace::files::Pick;
 use crate::app::{App, NoticeKind};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::theme::Palette;
 
 const DEFAULT_BODY_FONT_STACK: &str = "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif";
 const DEFAULT_CODE_FONT_STACK: &str =
@@ -81,6 +85,62 @@ pub(crate) struct EffectiveExportOptions {
     pub(crate) image_scale: f32,
     pub(crate) markdown_front_matter: FrontMatterExport,
     pub(crate) markdown_wikilinks_to_relative: bool,
+}
+
+/// 后台导出完成后的结果。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub(crate) struct ExportOutcome {
+    target: PathBuf,
+    pub(in crate::app) result: Result<(), String>,
+}
+
+/// 界面线程为后台导出采集的纯数据快照（不含任何 `!Send` 的渲染器句柄）。
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) struct ExportSnapshot {
+    pub(super) format: ExportFormat,
+    pub(super) source: String,
+    pub(super) doc_path: Option<PathBuf>,
+    pub(super) default_title: String,
+    pub(super) target: PathBuf,
+    pub(super) options: EffectiveExportOptions,
+    pub(super) pandoc_path: Option<String>,
+    pub(super) palette: Palette,
+    pub(super) theme_variant: plinth_theme::ThemeVariant,
+    pub(super) theme_rev: u64,
+    pub(super) font_rev: u64,
+    pub(super) base_size: f32,
+    pub(super) line_height: f32,
+    pub(super) paragraph_gap: f32,
+    pub(super) letter_spacing: f32,
+    pub(super) content_width: f32,
+    pub(super) code_line_numbers: bool,
+    pub(super) preserve_line_breaks: bool,
+    pub(super) body_font_stack: String,
+    pub(super) code_font_stack: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::app) fn run_export_job(snapshot: ExportSnapshot) -> ExportOutcome {
+    let target = snapshot.target.clone();
+    let result = match snapshot.format {
+        ExportFormat::Html => export_html(&snapshot),
+        ExportFormat::Markdown => export_markdown_file(
+            &snapshot.source,
+            snapshot.doc_path.as_deref(),
+            &target,
+            &snapshot.options,
+        ),
+        ExportFormat::Png => raster::export_png(&snapshot),
+        ExportFormat::Pdf => raster::export_pdf(&snapshot),
+        ExportFormat::Docx => pandoc::export_docx(
+            &snapshot.source,
+            snapshot.doc_path.as_deref(),
+            &target,
+            snapshot.pandoc_path.as_deref(),
+        ),
+    };
+    ExportOutcome { target, result }
 }
 
 impl App {
@@ -194,7 +254,7 @@ impl App {
         }
     }
 
-    /// 在保存对话框选定目标路径后完成导出写入。
+    /// 在保存对话框选定目标路径后完成导出写入（桌面端交由后台阻塞线程池执行，避免阻塞界面）。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn finish_export(
         &mut self,
@@ -202,6 +262,10 @@ impl App {
         doc_id: DocumentId,
         target: PathBuf,
     ) {
+        if self.tasks.exporting {
+            self.flash(t!("export-in-progress"));
+            return;
+        }
         let Some(doc) = self.editor.document(doc_id) else {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
@@ -219,102 +283,76 @@ impl App {
             .filter(|s| !s.is_empty())
             .unwrap_or("Untitled")
             .to_owned();
-        let options = self.effective_export_options();
+        let snapshot =
+            self.export_snapshot(format, source, doc_path, default_title, target.clone());
 
-        let result: Result<(), String> = match format {
-            ExportFormat::Html => self.export_html(
-                &source,
-                doc_path.as_deref(),
-                &default_title,
-                &target,
-                &options,
-            ),
-            ExportFormat::Markdown => {
-                export_markdown_file(&source, doc_path.as_deref(), &target, &options)
-            }
-            ExportFormat::Png => {
-                raster::export_png(self, &source, doc_path.as_deref(), &target, &options)
-            }
-            ExportFormat::Pdf => raster::export_pdf(
-                self,
-                &source,
-                doc_path.as_deref(),
-                &default_title,
-                &target,
-                &options,
-            ),
-            ExportFormat::Docx => pandoc::export_docx(
-                &source,
-                doc_path.as_deref(),
-                &target,
-                self.config.export_pandoc_path.as_deref(),
-            ),
-        };
+        if let Some(proxy) = self.link.proxy.clone() {
+            let name = target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| target.display().to_string());
+            self.tasks.exporting = true;
+            self.flash(t!("export-started", name = name));
+            plinth_editor::background::spawn_blocking(move || {
+                let outcome = run_export_job(snapshot);
+                let _ = proxy.send_event(UserEvent::ExportDone(Box::new(outcome)));
+            });
+        } else {
+            self.finish_export_done(run_export_job(snapshot));
+        }
+    }
 
-        match result {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn export_snapshot(
+        &self,
+        format: ExportFormat,
+        source: String,
+        doc_path: Option<PathBuf>,
+        default_title: String,
+        target: PathBuf,
+    ) -> ExportSnapshot {
+        ExportSnapshot {
+            format,
+            source,
+            doc_path,
+            default_title,
+            target,
+            options: self.effective_export_options(),
+            pandoc_path: self.config.export_pandoc_path.clone(),
+            palette: self.palette,
+            theme_variant: self.theme_variant().clone(),
+            theme_rev: self.theme_rev,
+            font_rev: self.font_rev,
+            base_size: self.markdown_base_size(),
+            line_height: self.markdown_line_height(),
+            paragraph_gap: self.markdown_paragraph_gap(),
+            letter_spacing: self.markdown_letter_spacing(),
+            content_width: self.markdown_content_width(),
+            code_line_numbers: self.markdown_code_line_numbers_on(),
+            preserve_line_breaks: self.markdown_preserve_line_breaks(),
+            body_font_stack: self.export_body_font_stack(),
+            code_font_stack: self.export_code_font_stack(),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_export_done(&mut self, outcome: ExportOutcome) {
+        self.tasks.exporting = false;
+        match outcome.result {
             Ok(()) => {
-                let name = target
+                let name = outcome
+                    .target
                     .file_name()
                     .and_then(|n| n.to_str())
                     .map(ToString::to_string)
-                    .unwrap_or_else(|| target.display().to_string());
+                    .unwrap_or_else(|| outcome.target.display().to_string());
                 self.flash_done(t!("export-done", name = name));
             }
             Err(error) => {
                 self.notify(NoticeKind::Error, t!("export-failed", error = error));
             }
         }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn export_html(
-        &self,
-        source: &str,
-        doc_path: Option<&Path>,
-        title: &str,
-        target: &Path,
-        options: &EffectiveExportOptions,
-    ) -> Result<(), String> {
-        let p = self.palette;
-        let bg = rgba_hex(p.editor_bg);
-        let fg = rgba_hex(p.text);
-        let muted = rgba_hex(p.text_muted);
-        let accent = rgba_hex(p.accent);
-        let border = rgba_hex(p.border);
-        let code_bg = rgba_hex(p.group_bg);
-        let quote_bg = rgba_hex(p.group_bg);
-        let body_font = self.export_body_font_stack();
-        let code_font = self.export_code_font_stack();
-        let page_size_css = match options.pdf_page_size {
-            PdfPageSize::A4 => "A4",
-            PdfPageSize::Letter => "Letter",
-            PdfPageSize::A5 => "A5",
-        };
-        let html_options = HtmlExportOptions {
-            title,
-            source_dir: doc_path.and_then(Path::parent),
-            inline_assets: options.html_inline_assets,
-            preserve_line_breaks: self.markdown_preserve_line_breaks(),
-            theme: HtmlTheme {
-                bg: &bg,
-                fg: &fg,
-                muted: &muted,
-                accent: &accent,
-                border: &border,
-                code_bg: &code_bg,
-                quote_bg: &quote_bg,
-                body_font: &body_font,
-                code_font: &code_font,
-                base_size: self.markdown_base_size(),
-                line_height: self.markdown_line_height(),
-                letter_spacing: self.markdown_letter_spacing(),
-                content_width: self.markdown_content_width(),
-                page_size_css,
-            },
-        };
-        write_html_export(source, target, &html_options)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
     }
 
     fn active_markdown_copy_source(&mut self) -> Option<String> {
@@ -372,11 +410,15 @@ impl App {
             &style,
             self.markdown_preserve_line_breaks(),
         );
+        let plain_key = plain.clone();
+        let html_key = html.clone();
         let copied = self.clipboard.set_formatted(html, plain.clone())
             || self.clipboard.set_text(plain, false);
         if copied {
+            self.sync_markdown_copy_source(&[&plain_key, &html_key]);
             self.flash_done(t!("export-copied-rich"));
         } else {
+            self.link.shared.copied_markdown_source.borrow_mut().take();
             self.flash(t!("editor-paste-clipboard-unavailable"));
         }
     }
@@ -433,6 +475,48 @@ impl App {
             None => DEFAULT_CODE_FONT_STACK.to_owned(),
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
+    let p = snapshot.palette;
+    let bg = rgba_hex(p.editor_bg);
+    let fg = rgba_hex(p.text);
+    let muted = rgba_hex(p.text_muted);
+    let accent = rgba_hex(p.accent);
+    let border = rgba_hex(p.border);
+    let code_bg = rgba_hex(p.group_bg);
+    let quote_bg = rgba_hex(p.group_bg);
+    let page_size_css = match snapshot.options.pdf_page_size {
+        PdfPageSize::A4 => "A4",
+        PdfPageSize::Letter => "Letter",
+        PdfPageSize::A5 => "A5",
+    };
+    let html_options = HtmlExportOptions {
+        title: &snapshot.default_title,
+        source_dir: snapshot.doc_path.as_deref().and_then(Path::parent),
+        inline_assets: snapshot.options.html_inline_assets,
+        preserve_line_breaks: snapshot.preserve_line_breaks,
+        theme: HtmlTheme {
+            bg: &bg,
+            fg: &fg,
+            muted: &muted,
+            accent: &accent,
+            border: &border,
+            code_bg: &code_bg,
+            quote_bg: &quote_bg,
+            body_font: &snapshot.body_font_stack,
+            code_font: &snapshot.code_font_stack,
+            base_size: snapshot.base_size,
+            line_height: snapshot.line_height,
+            letter_spacing: snapshot.letter_spacing,
+            content_width: snapshot.content_width,
+            page_size_css,
+        },
+    };
+    write_html_export(&snapshot.source, &snapshot.target, &html_options)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 fn sanitize_custom_font_name(raw: &str) -> Option<String> {

@@ -491,3 +491,62 @@ fn live_inline_pair_completes_skips_backspaces_and_respects_setting() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cross_doc_copy_paste_recalculates_relative_links_and_copies_per_doc_assets() {
+    let root = sample_folder("cross-doc-paste");
+    std::fs::create_dir_all(root.join("a/sub/img")).unwrap();
+    std::fs::create_dir_all(root.join("b")).unwrap();
+    std::fs::write(root.join("a/sub/img/shot.png"), b"pngdata").unwrap();
+    std::fs::write(root.join("shared.md"), "# shared\n").unwrap();
+    let src_content = "![截屏](img/shot.png) [指南](../../shared.md)\n";
+    std::fs::write(root.join("a/sub/src.md"), src_content).unwrap();
+    std::fs::write(root.join("b/dst.md"), "").unwrap();
+
+    let mut app = blank_app(false);
+    app.open_path(&root);
+    app.open_path(&root.join("a/sub/src.md"));
+    settle(&mut app);
+
+    // Source mode copy -> live mode paste across folders.
+    app.set_preview_mode(PreviewMode::Source);
+    settle(&mut app);
+    app.focus = Focus::Editor;
+    app.select(0, doc_text(&app).chars().count());
+    app.copy(false);
+
+    app.open_path(&root.join("b/dst.md"));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    assert!(app.markdown_live());
+    app.paste();
+    settle(&mut app);
+    assert_eq!(
+        doc_text(&app),
+        "![截屏](../a/sub/img/shot.png) [指南](../shared.md)\n"
+    );
+
+    // Per-document `${filename}.assets` setting copies the referenced image into dst.assets.
+    std::fs::create_dir_all(root.join("b/other")).unwrap();
+    std::fs::write(root.join("b/other/target.md"), "").unwrap();
+    app.config.markdown_image_folder = Some("${filename}.assets".into());
+    app.open_path(&root.join("a/sub/src.md"));
+    settle(&mut app);
+    app.focus = Focus::Editor;
+    app.select(0, doc_text(&app).chars().count());
+    app.copy(false);
+
+    app.open_path(&root.join("b/other/target.md"));
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+    app.paste();
+    settle(&mut app);
+    assert!(
+        doc_text(&app).contains("![截屏](target.assets/shot.png)"),
+        "{:?}",
+        doc_text(&app)
+    );
+    assert!(root.join("b/other/target.assets/shot.png").is_file());
+
+    std::fs::remove_dir_all(root).unwrap();
+}

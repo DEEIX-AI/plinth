@@ -94,6 +94,10 @@ pub(super) fn control_rect(
                     "settings-sync-profiles-file-btn"
                 ))) + 24.0)
                     .ceil(),
+                Setting::DiscardedDraftsFolder => (measure(SettingsMeasure::UiText(
+                    plinth_i18n::t!("settings-discarded-drafts-folder-btn"),
+                )) + 24.0)
+                    .ceil(),
                 Setting::ExportPresetsFile => (measure(SettingsMeasure::UiText(plinth_i18n::t!(
                     "settings-export-presets-file-btn"
                 ))) + 24.0)

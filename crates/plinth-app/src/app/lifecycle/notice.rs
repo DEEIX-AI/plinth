@@ -12,6 +12,8 @@ pub enum NoticeAction {
     CancelCopy,
     /// 「查看更新日志」：在阅读标签中打开上次运行的版本（没有记录时为 `None`）之后的各版。
     ReleaseNotes(Option<String>),
+    /// 「另存为…」：只读或无写入权限导致保存失败时引导另存到新位置。
+    SaveAs(DocumentId),
 }
 
 /// 提示的种类，决定提示条左侧的图标和颜色。
@@ -51,6 +53,7 @@ impl NoticeAction {
         match self {
             NoticeAction::CancelCopy => t!("workspace-notice-cancel"),
             NoticeAction::ReleaseNotes(_) => t!("workspace-notice-release-notes"),
+            NoticeAction::SaveAs(_) => t!("workspace-notice-save-as"),
         }
     }
 }
@@ -188,6 +191,7 @@ impl App {
             NoticeAction::ReleaseNotes(previous) => {
                 self.open_release_notes(crate::release_notes::Scope::Since(previous));
             }
+            NoticeAction::SaveAs(id) => self.pick(crate::app::Pick::SaveAs(id)),
         }
         self.request_redraw();
     }

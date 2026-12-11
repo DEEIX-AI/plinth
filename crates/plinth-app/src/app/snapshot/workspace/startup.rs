@@ -265,3 +265,42 @@ fn draft_sidebar_open_memory_persists_across_launches() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn folderless_session_persists_and_restores_standalone_files_at_launch() {
+    use plinth_config::{Config, State};
+    use plinth_editor::Editor;
+
+    let base = search_folder("folderless-session-restore");
+    std::fs::create_dir_all(&base).unwrap();
+    let note = base.join("standalone.md");
+    std::fs::write(&note, "# Standalone\n").unwrap();
+    let canon_note = plinth_config::files::canonicalize(&note).unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&canon_note);
+    app.save_session();
+
+    let saved = app.state.clone();
+    let serialized = State::parse(&saved.to_json());
+    assert!(serialized.last.is_none());
+    assert!(serialized.folderless_session.is_some());
+
+    let mut editor = Editor::default();
+    let (problems, _) = crate::open_launch_targets(
+        &mut editor,
+        &crate::cli::Args::default(),
+        &Config::default(),
+        &serialized,
+        None,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(editor.root().is_none());
+    assert_eq!(
+        editor.documents.first().and_then(|d| d.path.as_deref()),
+        Some(canon_note.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}

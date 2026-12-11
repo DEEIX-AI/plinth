@@ -110,6 +110,7 @@ impl App {
             self.notify(NoticeKind::Error, t!("editor-paste-clipboard-unavailable"));
             return false;
         }
+        self.link.shared.copied_markdown_source.borrow_mut().take();
         self.link.shared.cut_files.borrow_mut().clear();
         self.flash(match paths {
             [path] => t!("editor-paste-copied-item", name = display_name(path)),
@@ -184,6 +185,9 @@ impl App {
         {
             return;
         }
+        let has_copy_source = self.link.shared.copied_markdown_source.borrow().is_some();
+        let html_snapshot = has_copy_source.then(|| self.clipboard.html()).flatten();
+        let copy_src = self.markdown_copy_source_for(&[text.as_deref(), html_snapshot.as_deref()]);
         let markdown = url_paste
             .map(|text| plinth_richtext::clipboard::PastePlan {
                 replace_before: 0,
@@ -196,9 +200,12 @@ impl App {
                 self.markdown_html_paste_plan(text.as_deref().is_some_and(|text| !text.is_empty()))
             });
         let doc_before = self.editor.active().map(|d| (d.id, d.selection.from()));
-        let hint_meta = self
-            .attribution_enabled()
-            .then(|| (self.clipboard.source_bundle(), self.clipboard.html()));
+        let hint_meta = self.attribution_enabled().then(|| {
+            (
+                self.clipboard.source_bundle(),
+                html_snapshot.or_else(|| self.clipboard.html()),
+            )
+        });
         let adjusted_start = |app: &App, replace_before: usize| {
             let (doc_id, before_start) = doc_before?;
             if replace_before == 0 {
@@ -214,7 +221,10 @@ impl App {
                 });
             Some((doc_id, start))
         };
-        if let Some(plan) = markdown {
+        if let Some(mut plan) = markdown {
+            if let Some(src) = copy_src.as_deref() {
+                plan.text = self.rewrite_cross_doc_paste(src, plan.text);
+            }
             let inserted = plan.text.clone();
             let before = adjusted_start(self, plan.replace_before);
             self.apply_paste_plan(plan);
@@ -228,7 +238,10 @@ impl App {
                     &inserted,
                 );
             }
-        } else if let Some(text) = text.filter(|text| !text.is_empty()) {
+        } else if let Some(mut text) = text.filter(|text| !text.is_empty()) {
+            if let Some(src) = copy_src.as_deref() {
+                text = self.rewrite_cross_doc_paste(src, text);
+            }
             let mut inserted = text.clone();
             let mut before = doc_before;
             if raw_markdown {
@@ -430,6 +443,33 @@ impl App {
         }
         self.picker_touched(paths);
         self.relayout();
+    }
+
+    fn rewrite_cross_doc_paste(&mut self, src: &Path, text: String) -> String {
+        let Some(dst_doc) = self.editor.active().and_then(|doc| {
+            (doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown))
+                .then(|| doc.path.clone())
+                .flatten()
+        }) else {
+            return text;
+        };
+        let setting = self.effective_image_folder_setting().unwrap_or("");
+        let copy_images_to_folder = setting.contains("${filename}")
+            || setting.starts_with("./")
+            || setting.starts_with(".\\");
+        let dst_image_folder = self.markdown_image_folder();
+        let (rewritten, created) = paste::rewrite_cross_doc_markdown(
+            &text,
+            src,
+            &dst_doc,
+            dst_image_folder.as_deref(),
+            copy_images_to_folder,
+            self.editor.root(),
+        );
+        if !created.is_empty() {
+            self.files_created(created);
+        }
+        rewritten
     }
 
     /// 粘贴到文件树中选中的目录（选中文件时为其所在的目录，没有选中时为根目录）。

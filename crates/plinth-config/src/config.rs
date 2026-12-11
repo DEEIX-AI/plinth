@@ -146,6 +146,8 @@ pub struct Config {
     pub markdown_selection_toolbar: Option<bool>,
     /// 实时编辑 Markdown 时是否自动配对行内成对符号（`*`、`_`、`` ` ``、`~`、`$`），默认为是。
     pub markdown_auto_pair: Option<bool>,
+    /// 在 Markdown 实时排版中是否支持按 Tab / Shift+Tab 跳出行内格式或配对符号，默认为是。
+    pub markdown_tab_escape: Option<bool>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
     /// 时为文档所在的目录。
     pub markdown_image_folder: Option<String>,
@@ -219,6 +221,12 @@ pub struct Config {
     pub format_on_save_exclude: Vec<String>,
     /// Glob patterns excluded from workspace browsing and search.
     pub files_exclude: Vec<String>,
+    /// 文件树可见性预设（全部文件 / 仅受支持格式 / 自定义排除规则）。
+    pub files_visibility: Option<FileTreeVisibility>,
+    /// 新建文档与默认保存使用的行尾风格（LF 或 CRLF）。
+    pub default_line_ending: Option<DefaultEol>,
+    /// 保存时是否在文件末尾补充换行（`.editorconfig` 优先级更高）。
+    pub insert_final_newline: Option<bool>,
     /// 各语言的格式化命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具。
@@ -572,34 +580,74 @@ impl Config {
         ("experimental", Self::EXPERIMENTAL),
     ];
 
-    const FILES: &[Field<Self>] = &[Field {
-        key: "exclude",
-        read: |config, value, name, problems| {
-            let Some(items) = value.as_array() else {
-                problems.push(t!("config-not-array", name = name));
-                return;
-            };
-            for item in items {
-                if let Some(pattern) = item.as_str() {
-                    config.files_exclude.push(pattern.to_owned());
-                } else {
-                    problems.push(t!("config-item-not-string", name = name));
+    const FILES: &[Field<Self>] = &[
+        Field {
+            key: "exclude",
+            read: |config, value, name, problems| {
+                let Some(items) = value.as_array() else {
+                    problems.push(t!("config-not-array", name = name));
+                    return;
+                };
+                for item in items {
+                    if let Some(pattern) = item.as_str() {
+                        config.files_exclude.push(pattern.to_owned());
+                    } else {
+                        problems.push(t!("config-item-not-string", name = name));
+                    }
                 }
-            }
+            },
+            write: |config| {
+                (!config.files_exclude.is_empty()).then(|| {
+                    Json::Array(
+                        config
+                            .files_exclude
+                            .iter()
+                            .cloned()
+                            .map(Json::String)
+                            .collect(),
+                    )
+                })
+            },
         },
-        write: |config| {
-            (!config.files_exclude.is_empty()).then(|| {
-                Json::Array(
-                    config
-                        .files_exclude
-                        .iter()
-                        .cloned()
-                        .map(Json::String)
-                        .collect(),
-                )
-            })
+        Field {
+            key: "visibility",
+            read: |config, value, name, problems| {
+                config.files_visibility = match value.as_str() {
+                    Some("all") => Some(FileTreeVisibility::All),
+                    Some("supported") => Some(FileTreeVisibility::SupportedOnly),
+                    Some("custom") => Some(FileTreeVisibility::Custom),
+                    _ => {
+                        problems.push(t!("config-files-visibility-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .files_visibility
+                    .map(|v| Json::String(v.name().into()))
+            },
         },
-    }];
+        Field {
+            key: "eol",
+            read: |config, value, name, problems| {
+                config.default_line_ending = match value.as_str() {
+                    Some("lf") => Some(DefaultEol::Lf),
+                    Some("crlf") => Some(DefaultEol::CrLf),
+                    _ => {
+                        problems.push(t!("config-eol-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .default_line_ending
+                    .map(|eol| Json::String(eol.name().into()))
+            },
+        },
+        bool_field!("insertFinalNewline", insert_final_newline),
+    ];
 
     /// 顶层的单值设置，写在各节之后。
     const TOP_LEVEL: &[Field<Self>] = &[
@@ -918,6 +966,7 @@ impl Config {
         bool_field!("preserveLineBreaks", markdown_preserve_line_breaks),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
         bool_field!("autoPair", markdown_auto_pair),
+        bool_field!("tabEscape", markdown_tab_escape),
         string_field!("imageFolder", markdown_image_folder),
         string_field!("imageName", markdown_image_name),
         Field {

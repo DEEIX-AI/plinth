@@ -551,3 +551,393 @@ fn conflict_keep_both_saves_unsaved_copy_and_reloads_disk() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn case_only_rename_updates_tab_preview_scroll_and_attribution() {
+    let dir = sample_folder("watch-case-only-rename");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let old = dir.join("note.md");
+    let content: String = (0..80).map(|i| format!("Paragraph line {i}\n\n")).collect();
+    std::fs::write(&old, &content).unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.editor
+        .apply_preview_defaults(|_| plinth_editor::PreviewMode::Preview);
+    app.open_path(&old);
+    let id = app.editor.active().unwrap().id;
+    paint(&mut app);
+    app.preview.markdown.set_scroll(140.0);
+
+    // 切到另一个文件以使 `path_scrolls` 与 `recent_memos` 落入按路径记忆表，随后关闭原标签验证按路径恢复。
+    app.open_path(&dir.join("short.rs"));
+    paint(&mut app);
+    app.close_tabs(vec![id]);
+
+    // 写入归属 sidecar 并通过 submit_rename 执行仅改大小写重命名。
+    let layout = plinth_config::WorkspaceLayout::new(&dir);
+    let map = plinth_core::attribution::AttributionMap::new(vec![
+        plinth_core::attribution::AttributionSpan {
+            start: 0,
+            end: 9,
+            contributor: plinth_core::attribution::Contributor::new(
+                plinth_core::attribution::ContributorKind::Ai,
+            ),
+            quote: None,
+            conversation_id: None,
+            updated_at: None,
+        },
+    ]);
+    plinth_config::AttributionDocument::save_for_file(&layout, "note.md", &content, &map).unwrap();
+
+    // 再重新打开并检查标签路径与滚动/归属迁移。
+    app.open_path(&old);
+    let id = app.editor.active().unwrap().id;
+    app.submit_rename(&old, "Note.md");
+    let renamed = dir.join("Note.md");
+    assert_eq!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.path.as_deref()),
+        Some(renamed.as_path())
+    );
+
+    app.close_tabs(vec![id]);
+    app.open_path(&renamed);
+    paint(&mut app);
+    let actual_scroll = app.preview.markdown.scroll();
+    assert!(
+        (actual_scroll - 140.0).abs() < 0.5,
+        "expected restored scroll 140.0, got {actual_scroll}"
+    );
+    assert!(
+        plinth_config::AttributionDocument::load_for_file(&layout, "Note.md", &content).is_some()
+    );
+    assert!(
+        plinth_config::AttributionDocument::load_for_file(&layout, "note.md", &content).is_none()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn closing_tabs_does_not_steal_focus_for_conflicting_background_tab() {
+    let dir = sample_folder("watch-close-conflict-focus");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let a = dir.join("a.txt");
+    let b = dir.join("short.rs");
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.open_path(&a);
+    app.run(Command::Insert("dirty-a\n".into()));
+    let id_a = app.editor.active().unwrap().id;
+    app.open_path(&b);
+    let id_b = app.editor.active().unwrap().id;
+    app.config.auto_save = None;
+
+    // 让后台标签 `a.txt` 进入磁盘冲突状态，同时保持 `short.rs` 为当前激活标签。
+    std::fs::write(&a, "external-a\n").unwrap();
+    touch_later(&a);
+    app.apply_changes(changes(&dir, &["a.txt"]));
+    assert!(app.editor.document(id_a).unwrap().in_conflict());
+    assert_eq!(app.editor.active().unwrap().id, id_b);
+
+    app.close_tabs(vec![id_a]);
+    assert!(app.closing.prompt.is_some());
+    assert_eq!(app.editor.active().unwrap().id, id_b);
+
+    // 验证 KeepMine 后会清理 auto_save_watch.tried。
+    app.closing.prompt = None;
+    let idx_a = app.editor.index_of(id_a).unwrap();
+    app.activate_tab(idx_a);
+    app.auto_save_watch
+        .tried
+        .push((id_a, app.editor.document(id_a).unwrap().revision));
+    paint(&mut app);
+    let (_, buttons) = app.hits.conflict_card.clone().unwrap();
+    let keep_mine = buttons
+        .iter()
+        .find(|(_, a)| *a == ConflictAction::KeepMine)
+        .unwrap()
+        .0;
+    app.on_mouse_move(keep_mine.x + 4.0, keep_mine.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(!app.auto_save_watch.tried.iter().any(|(d, _)| *d == id_a));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rename_and_move_sync_wikilinks_relative_images_and_skip_code() {
+    let dir = sample_folder("watch-relocate-links");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let old_note = dir.join("old.md");
+    let index_note = dir.join("index.md");
+    let assets_dir = dir.join("assets");
+    let sub_dir = dir.join("sub");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(assets_dir.join("pic.png"), b"png").unwrap();
+    std::fs::write(&old_note, "# Old\n\n![](assets/pic.png)\n").unwrap();
+    std::fs::write(
+        &index_note,
+        "See [[old]] and [[old#sec|alias]] and [doc](old.md#sec).\n\nInline `[[old]]` stays.\n\n```md\n[[old]] [doc](old.md)\n```\n",
+    )
+    .unwrap();
+
+    let mut app = app_with(&index_note, false);
+    // 1. 重命名笔记 `old.md` -> `new.md`，仅改写正文双链与相对链接，保留代码块/行内代码。
+    app.submit_rename(&old_note, "new.md");
+    let updated_index = app
+        .editor
+        .active()
+        .unwrap()
+        .text_range(0, usize::MAX)
+        .unwrap();
+    assert!(updated_index.contains("[[new]]"), "{updated_index}");
+    assert!(
+        updated_index.contains("[[new#sec|alias]]"),
+        "{updated_index}"
+    );
+    assert!(
+        updated_index.contains("[doc](new.md#sec)"),
+        "{updated_index}"
+    );
+    assert!(updated_index.contains("Inline `[[old]]` stays."));
+    assert!(updated_index.contains("```md\n[[old]] [doc](old.md)\n```"));
+
+    // 2. 重命名附件目录 `assets` -> `media`，以及移动笔记 `new.md` -> `sub/new.md`。
+    app.submit_rename(&assets_dir, "media");
+    let new_note = dir.join("new.md");
+    assert_eq!(
+        std::fs::read_to_string(&new_note).unwrap(),
+        "# Old\n\n![](media/pic.png)\n"
+    );
+    app.move_entries(std::slice::from_ref(&new_note), &sub_dir);
+    assert_eq!(
+        std::fs::read_to_string(sub_dir.join("new.md")).unwrap(),
+        "# Old\n\n![](../media/pic.png)\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn take_disk_refreshes_live_preview_and_clears_table_transients() {
+    use plinth_editor::PreviewMode;
+
+    let dir = sample_folder("watch-take-disk-preview");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let note = dir.join("table.md");
+    std::fs::write(&note, "| A | B |\n| --- | --- |\n| 1 | 2 |\n").unwrap();
+    let mut app = app_with(&note, false);
+    if let Some(doc) = app.editor.active_mut() {
+        doc.set_preview_mode(PreviewMode::Preview);
+    }
+    paint(&mut app);
+
+    let doc_id = app.editor.active().unwrap().id;
+    app.preview
+        .markdown
+        .table_col_widths
+        .entry(doc_id)
+        .or_default()
+        .insert(0, vec![120.0, 120.0]);
+
+    app.run(Command::Insert("mine\n".into()));
+    std::fs::write(&note, "# Fresh Disk Heading\n").unwrap();
+    touch_later(&note);
+    app.apply_changes(changes(&dir, &["table.md"]));
+
+    paint(&mut app);
+    let (_, buttons) = app.hits.conflict_card.clone().unwrap();
+    let take_disk = buttons
+        .iter()
+        .find(|(_, a)| *a == ConflictAction::TakeDisk)
+        .unwrap()
+        .0;
+    app.on_mouse_move(take_disk.x + 4.0, take_disk.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+
+    let doc = app.editor.active().unwrap();
+    assert!(!app.preview.markdown.table_col_widths.contains_key(&doc_id));
+    assert!(app.preview.markdown.table_selection.is_none());
+    assert!(app.preview.markdown.is_checked(doc.revision));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
+    let dir = sample_folder("watch-external-delete");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let sub = dir.join("nested");
+    std::fs::create_dir_all(&sub).unwrap();
+    let note = sub.join("note.md");
+    std::fs::write(&note, "hello\n").unwrap();
+    let mut app = app_with(&note, false);
+
+    // 外部删除父目录后同步：标签被标记为已删除、右上角显示提示卡片，且手动保存不会静默重建。
+    std::fs::remove_dir_all(&sub).unwrap();
+    app.apply_changes(changes(&dir, &["nested/note.md"]));
+
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_deleted_on_disk());
+    assert_eq!(app.active_deleted().as_deref(), Some("note.md"));
+
+    app.save_active();
+    assert!(!note.exists(), "manual save must confirm before recreating");
+
+    paint(&mut app);
+    let (_, buttons) = app.hits.deleted_card.clone().unwrap();
+    let recreate = buttons
+        .iter()
+        .find(|(_, a)| *a == DeletedAction::Recreate)
+        .unwrap()
+        .0;
+    app.on_mouse_move(recreate.x + 4.0, recreate.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+
+    assert!(note.exists(), "Recreate action should recreate file");
+    assert!(!app.editor.active().unwrap().is_deleted_on_disk());
+
+    // 再次外部删除并点击「关闭标签」，标签应关闭。
+    std::fs::remove_file(&note).unwrap();
+    app.apply_changes(changes(&dir, &["nested/note.md"]));
+    paint(&mut app);
+    let (_, buttons) = app.hits.deleted_card.clone().unwrap();
+    let close = buttons
+        .iter()
+        .find(|(_, a)| *a == DeletedAction::Close)
+        .unwrap()
+        .0;
+    app.on_mouse_move(close.x + 4.0, close.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.editor.documents.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn readonly_save_failure_offers_save_as_and_clears_retry_queue() {
+    let dir = sample_folder("watch-readonly-save-as");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let a = dir.join("a.txt");
+    let mut app = app_with(&a, false);
+    let id = app.editor.active().unwrap().id;
+
+    app.disk.saves.again.insert(id, false);
+    assert!(!app.write_document_with(id, None, true, true) || !app.disk.saves.again[&id]);
+    app.disk.saves.running.insert(id);
+    // 后台保存过程中若同时有自动保存（quiet=true）与手动保存（quiet=false），保留 non-quiet。
+    app.write_document_with(id, None, true, true);
+    assert_eq!(app.disk.saves.again.get(&id), Some(&false));
+    app.disk.saves.running.remove(&id);
+    app.disk.saves.again.clear();
+
+    let err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "read-only");
+    app.save_failed(id, "a.txt", &err);
+    assert_eq!(app.notice.action, Some(NoticeAction::SaveAs(id)));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn tree_delete_symlink_closes_canonical_tab_and_restores_home() {
+    let dir = sample_folder("watch-symlink-delete");
+    let external = sample_folder("watch-symlink-external");
+    let ext_note = external.join("linked.md");
+    std::fs::write(&ext_note, "# Linked\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_folder_now(&dir);
+    let symlink_path = dir.join("linked.md");
+    std::os::unix::fs::symlink(&ext_note, &symlink_path).unwrap();
+
+    // 通过符号链接打开文件，再在写作工作区从文件树删除该符号链接：应关闭干净标签并回到主页。
+    app.open_path(&symlink_path);
+    assert_eq!(app.editor.documents.len(), 1);
+    app.delete_entries(std::slice::from_ref(&symlink_path), true);
+
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(
+        app.editor.documents[0].reading.as_ref(),
+        Some(&plinth_editor::Reading::Library)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&external);
+}
+
+#[test]
+fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reload() {
+    use plinth_editor::Encoding;
+
+    let dir = sample_folder("watch-keep-both-encoding");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let note = dir.join("utf16.txt");
+    let encode_utf16_le = |s: &str| {
+        let mut out = vec![0xFFu8, 0xFE];
+        for unit in s.encode_utf16() {
+            out.extend_from_slice(&unit.to_le_bytes());
+        }
+        out
+    };
+    std::fs::write(&note, encode_utf16_le("初始\n")).unwrap();
+    let mut app = app_with(&note, false);
+    assert_eq!(app.editor.active().unwrap().encoding, Encoding::Utf16Le);
+
+    app.run(Command::Insert("本地 ".into()));
+    std::fs::write(&note, encode_utf16_le("磁盘新版\n")).unwrap();
+    touch_later(&note);
+    app.apply_changes(changes(&dir, &["utf16.txt"]));
+    assert_eq!(app.active_conflict().as_deref(), Some("utf16.txt"));
+
+    app.resolve_conflict(ConflictAction::KeepBoth);
+    let doc = app.editor.active().unwrap();
+    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), "磁盘新版\n");
+    assert_eq!(doc.encoding, Encoding::Utf16Le);
+
+    let copies: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("utf16.conflict-") && n.ends_with(".txt"))
+        })
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(
+        std::fs::read(&copies[0]).unwrap(),
+        encode_utf16_le("本地 初始\n")
+    );
+
+    // Verify stale DiskBack::Taken after a newer revision does not flash "kept-both" or clear conflict.
+    let mut doc_id = app.editor.active().unwrap().id;
+    let take = app
+        .editor
+        .document(doc_id)
+        .unwrap()
+        .begin_take_disk_version()
+        .unwrap();
+    app.run(Command::Insert("newer".into()));
+    std::fs::write(&note, encode_utf16_le("第三次\n")).unwrap();
+    touch_later(&note);
+    app.apply_changes(changes(&dir, &["utf16.txt"]));
+    doc_id = app.editor.active().unwrap().id;
+    app.status.message = None;
+    app.finish_take_disk_version(doc_id, take.read(), Some("stale.conflict.txt".into()));
+    assert!(app.editor.active().unwrap().in_conflict());
+    assert!(
+        app.status.message.is_none(),
+        "stale KeepBoth reload must not flash kept-both notice"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

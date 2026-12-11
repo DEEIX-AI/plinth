@@ -543,8 +543,10 @@ fn a_dropped_folder_is_added_or_opened_as_configured() {
     assert_eq!(app.editor.root(), Some(third.as_path()));
     assert!(app.extra_folders().is_empty());
 
-    // 设置页的编辑器一页列出这一项，菜单里打勾的是当前的取值。
-    assert_eq!(Setting::DropFolder.page(), Some(SettingsPage::Workspace));
+    // 写作窗口没有附加目录：设置页不再列出这一项（只在旧版标签窗口里生效），菜单文字仍然可用。
+    assert_eq!(Setting::DropFolder.page(), None);
+    assert_eq!(Setting::PreviewOnClick.page(), None);
+    assert_eq!(Setting::OpenFolder.page(), Some(SettingsPage::Workspace));
     assert_eq!(
         crate::layout::drop_folder_label(FolderDrop::Open),
         plinth_i18n::t!("settings-drop-folder-open")

@@ -121,3 +121,41 @@ fn load_for_file_ignores_oversized_or_corrupt_sidecars() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn relocate_path_migrates_single_file_and_folder_sidecars() {
+    let dir = temp_dir("attr-relocate");
+    let layout = WorkspaceLayout::new(&dir);
+
+    let single = AttributionMap::new(vec![AttributionSpan {
+        start: 0,
+        end: 2,
+        contributor: Contributor::new(ContributorKind::Ai),
+        quote: None,
+        conversation_id: None,
+        updated_at: None,
+    }]);
+    AttributionDocument::save_for_file(&layout, "note.md", "ab", &single).unwrap();
+    AttributionDocument::save_for_file(&layout, "docs/sub.md", "ab", &single).unwrap();
+
+    assert_eq!(
+        AttributionDocument::relocate_path(&layout, "note.md", "Note.md").unwrap(),
+        1
+    );
+    assert!(AttributionDocument::load_for_file(&layout, "note.md", "ab").is_none());
+    let moved_single = AttributionDocument::load_for_file(&layout, "Note.md", "ab").unwrap();
+    assert_eq!(moved_single.file, "Note.md");
+    assert!(AttributionDocument::load_baseline(&layout, "Note.md").is_some());
+    assert!(AttributionDocument::load_baseline(&layout, "note.md").is_none());
+
+    assert_eq!(
+        AttributionDocument::relocate_path(&layout, "docs", "archive/docs").unwrap(),
+        1
+    );
+    assert!(AttributionDocument::load_for_file(&layout, "docs/sub.md", "ab").is_none());
+    let moved_sub =
+        AttributionDocument::load_for_file(&layout, "archive/docs/sub.md", "ab").unwrap();
+    assert_eq!(moved_sub.file, "archive/docs/sub.md");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

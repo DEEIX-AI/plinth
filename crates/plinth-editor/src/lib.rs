@@ -106,6 +106,8 @@ pub struct Editor {
     /// 只作用于未设置制表符宽度的文档；文档可经状态栏或 `.editorconfig` 覆盖，见
     /// [`Self::active_tab_width`]。
     pub tab_width: usize,
+    /// 新建未命名文档使用的默认换行风格；为 `None` 时跟随系统默认值。
+    pub default_line_ending: Option<plinth_core::text::LineEnding>,
     /// 新打开的差异是否单栏显示。
     pub diff_unified: bool,
     /// 未打开文件的书签，键为文件的规范路径。
@@ -130,6 +132,7 @@ impl Default for Editor {
             workspace: None,
             all_locked: false,
             tab_width: 4,
+            default_line_ending: None,
             diff_unified: false,
             bookmarks: BookmarkMap::new(),
             folds: FoldMap::new(),
@@ -506,7 +509,11 @@ impl Editor {
     /// 新建一个未命名的空文档并切换到对应标签，返回标签序号（从 0 起）。
     pub fn new_untitled(&mut self) -> usize {
         let id = self.allocate_id();
-        let index = self.insert_tab(Document::empty(id));
+        let mut doc = Document::empty(id);
+        if let Some(eol) = self.default_line_ending {
+            doc.line_ending = eol;
+        }
+        let index = self.insert_tab(doc);
         self.active = Some(index);
         index
     }
@@ -614,9 +621,10 @@ impl Editor {
     /// 路径位于 `from` 之下的已打开文档，以及未打开文件的书签，都改用 `to` 之下的新路径。
     pub fn moved(&mut self, from: &Path, to: &Path) {
         // 文件树中的路径不解析符号链接，已打开文档的路径是解析后的规范路径（例如 `docs` 是
-        // 符号链接时，文档路径位于链接目标目录内）。因此把 `from`、`to` 都规范化之后再做前缀比较。
-        // `from` 在磁盘上已不存在，`canonical_path` 会改为规范化 `from` 所在的目录。
-        let (from, to) = (canonical_path(from), canonical_path(to));
+        // 符号链接时，文档路径位于链接目标目录内）。而在大小写不敏感磁盘上仅修改大小写重命名时，
+        // `from` 在磁盘上已被改成 `to`，直接规范化 `from` 会得到新大小写，因此优先规范化其父目录。
+        let to = canonical_path(to);
+        let from = canonical_source(from, &to);
         for doc in &mut self.documents {
             if let Some(path) = doc.path.as_deref().and_then(|p| rebase(p, &from, &to)) {
                 doc.moved_to(path);
@@ -844,6 +852,20 @@ pub fn canonical_path(path: &Path) -> PathBuf {
             .map_or_else(|_| path.to_path_buf(), |parent| parent.join(name)),
         _ => path.to_path_buf(),
     }
+}
+
+/// Canonicalizes a pre-rename source path without letting a case-insensitive filesystem resolve
+/// it to the post-rename target entry.
+pub fn canonical_source(from: &Path, to_canon: &Path) -> PathBuf {
+    if let (Some(parent), Some(name)) = (from.parent(), from.file_name())
+        && let Ok(parent_canon) = plinth_config::files::canonicalize(parent)
+    {
+        let joined = parent_canon.join(name);
+        if joined != to_canon {
+            return joined;
+        }
+    }
+    canonical_path(from)
 }
 
 #[cfg(test)]

@@ -73,6 +73,9 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         Divider,
         Save.into(),
         SaveAs.into(),
+        ReopenWithEncoding.into(),
+        SaveWithEncoding.into(),
+        ReloadAll.into(),
         #[cfg(feature = "experimental-modules")]
         Group(
             t!("menu-import-group"),
@@ -251,6 +254,7 @@ pub(crate) fn window_tab_actions() -> &'static [Action] {
     &[
         PreviousTab,
         NextTab,
+        MoveTabToWindow,
         SplitRight,
         SplitDown,
         MoveToSplitRight,

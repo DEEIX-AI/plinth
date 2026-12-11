@@ -1,11 +1,10 @@
-//! 常用文件夹与云盘工作区同步目录的设置页辅助操作。
-
-use plinth_i18n::t;
+//! 设置页「常用文件夹与同步」列表的数据组装、置顶、移除与打开操作。
 
 use super::*;
+use plinth_i18n::t;
 
 impl App {
-    /// 顶部主题操作区和快捷键页的其余动作之外，「文件与同步」常用文件夹列表的数据与动作。
+    /// 「文件与同步」常用文件夹列表的数据。
     pub(crate) fn sync_folder_items(&self) -> Vec<crate::layout::SyncFolderItem> {
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();
@@ -69,6 +68,7 @@ impl App {
         self.request_redraw();
     }
 
+    /// 在当前所属工作区窗口打开第 `index` 个常用文件夹。
     pub(crate) fn open_sync_folder(&mut self, index: usize) {
         let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
             return;
@@ -81,6 +81,17 @@ impl App {
             self.close_settings();
             self.switch_folder(&item.path);
         }
+    }
+
+    /// 在新窗口中打开第 `index` 个常用文件夹。
+    pub(crate) fn open_sync_folder_in_new_window(&mut self, index: usize) {
+        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+            return;
+        };
+        if !self.settings.standalone {
+            self.close_settings();
+        }
+        self.new_window(Some(item.path));
     }
 
     pub(in crate::app) fn toggle_pin_sync_folder(&mut self, index: usize) {

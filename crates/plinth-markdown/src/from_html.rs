@@ -291,7 +291,7 @@ impl Writer {
             "br" => self.inline.push_str("\\\n"),
             "img" => {
                 let alt = attr(attrs, "alt").unwrap_or_default();
-                match attr(attrs, "src").filter(|s| absolute(s)) {
+                match attr(attrs, "src").filter(|s| usable_url(s)) {
                     Some(src) => self.image(&alt, &src),
                     None => self.inline.push_str(&escape(&alt)),
                 }
@@ -494,7 +494,7 @@ impl Writer {
                     self.wrap(&inner, &ticks, &ticks);
                 }
                 Span::Link(href) => {
-                    let usable = absolute(&href);
+                    let usable = usable_url(&href);
                     if usable && !inner.trim().is_empty() {
                         let close = format!("]({})", destination(&href));
                         self.wrap(&inner, "[", &close);
@@ -693,10 +693,20 @@ fn is_skipped(name: &str) -> bool {
     matches!(name, "script" | "style" | "head" | "title" | "template")
 }
 
-/// 地址 `url` 是否为绝对地址（带协议或 `mailto:`）；相对地址不写成链接和图片。
-fn absolute(url: &str) -> bool {
-    let url = url.trim().to_ascii_lowercase();
-    url.contains("://") || url.starts_with("mailto:")
+/// 地址 `url` 是否安全且可用于链接/图片（允许安全绝对协议与文档内相对路径，拒绝脚本/`data:`/页内锚点及根路径）。
+fn usable_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    let before_sep = trimmed.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some((scheme, _)) = before_sep.split_once(':') {
+        let scheme = scheme.trim();
+        return ["http", "https", "ftp", "file", "mailto"]
+            .iter()
+            .any(|allowed| scheme.eq_ignore_ascii_case(allowed));
+    }
+    !trimmed.starts_with('/')
 }
 
 fn span_name(span: &Span) -> &str {

@@ -152,6 +152,11 @@ impl App {
                 .conflict_card
                 .as_ref()
                 .is_some_and(|(card, _)| card.contains(x, y))
+            || self
+                .hits
+                .deleted_card
+                .as_ref()
+                .is_some_and(|(card, _)| card.contains(x, y))
     }
 }
 
@@ -265,6 +270,8 @@ impl App {
             OpenRecent => self.open_recent_folders(),
             Save => self.save_active(),
             SaveAll => self.save_all(),
+            ReopenWithEncoding => self.open_encoding_action_menu(true),
+            SaveWithEncoding => self.open_encoding_action_menu(false),
             ReloadAll => self.reload_all(),
             AlwaysOnTop => {
                 let Some(window) = self.window.handle.as_ref() else {

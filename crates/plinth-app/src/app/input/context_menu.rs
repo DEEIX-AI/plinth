@@ -30,6 +30,7 @@ pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupLevel, PopupMenu, PopupRow,
     folder_rows,
 };
+pub(crate) use run::TrashOutcome;
 
 const NOTEBOOK_MENU_WIDTH: f32 = 268.0;
 
@@ -118,6 +119,8 @@ pub enum MenuCommand {
     TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
+    /// 工作区切换菜单：在新窗口中打开第 `.0` 个工作区。
+    OpenNotebookWorkspaceInNewWindow(usize),
     NotebookTypora,
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
     RemoveFolder,
@@ -143,6 +146,10 @@ pub enum MenuCommand {
     OpenFiles,
     /// 在新标签页中打开文件树中的选中文件。
     OpenInNewTab,
+    /// 在新窗口中打开文件或目录。
+    OpenInNewWindow,
+    /// 将当前或选中的标签移到新窗口。
+    MoveTabToWindow,
     /// 文件树里正好选中两个文件时：并排比较它们。
     CompareFiles,
     Close,
@@ -218,6 +225,12 @@ pub enum MenuCommand {
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](plinth_config::FolderDrop::ALL) 中的序号（从 0 起）。
     DropFolder(usize),
+    /// 设置中「默认换行符」菜单的一项，参数为
+    /// [`DefaultEol::ALL`](plinth_config::DefaultEol::ALL) 中的序号（从 0 起）。
+    DefaultLineEnding(usize),
+    /// 设置中「文件树可见性」菜单的一项，参数为
+    /// [`FileTreeVisibility::ALL`](plinth_config::FileTreeVisibility::ALL) 中的序号（从 0 起）。
+    FilesVisibility(usize),
     /// 设置中「同步冲突策略」菜单的一项，参数为
     /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
     SyncConflictPolicy(usize),
@@ -423,7 +436,8 @@ impl MenuCommand {
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
             MenuCommand::TreeManualOrder => t!("workspace-tree-manual-order"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
-            MenuCommand::SwitchNotebookWorkspace(_) => "",
+            MenuCommand::SwitchNotebookWorkspace(_)
+            | MenuCommand::OpenNotebookWorkspaceInNewWindow(_) => "",
             MenuCommand::NotebookTypora => t!("workspace-open-in-typora"),
             MenuCommand::RemoveFolder => t!("menu-remove-folder"),
             MenuCommand::RenameGroup => t!("menu-rename-group"),
@@ -450,6 +464,8 @@ impl MenuCommand {
             MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
             MenuCommand::OpenFiles => t!("cmd-open-selected"),
             MenuCommand::OpenInNewTab => t!("cmd-open-in-new-tab"),
+            MenuCommand::OpenInNewWindow => t!("menu-open-in-new-window"),
+            MenuCommand::MoveTabToWindow => t!("cmd-move-tab-to-window"),
             MenuCommand::CompareFiles => t!("menu-compare-selected"),
             MenuCommand::CloseSaved => t!("menu-close-saved-tabs"),
             MenuCommand::ReadOnly(true) => t!("menu-set-read-only"),
@@ -539,6 +555,12 @@ impl MenuCommand {
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
+            MenuCommand::DefaultLineEnding(i) => plinth_config::DefaultEol::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::default_eol_label(choice)),
+            MenuCommand::FilesVisibility(i) => plinth_config::FileTreeVisibility::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::files_visibility_label(choice)),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             MenuCommand::SettingsExternalLocale(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
@@ -683,6 +705,7 @@ impl MenuCommand {
             MenuCommand::SplitDown => Action::SplitDown,
             MenuCommand::MoveToSplitRight => Action::MoveToSplitRight,
             MenuCommand::MoveToSplitDown => Action::MoveToSplitDown,
+            MenuCommand::MoveTabToWindow => Action::MoveTabToWindow,
             MenuCommand::ReadOnly(_) => Action::ToggleReadOnly,
             MenuCommand::ReadOnlyAll(_) => Action::ToggleReadOnlyAll,
             MenuCommand::CloseAll => Action::CloseAllTabs,
@@ -799,8 +822,12 @@ pub enum MenuTarget {
     StartupBehavior,
     /// 设置的工作区页中的「默认文件位置」。
     DefaultFileLocation,
-    /// 设置的编辑器页中的「拖入目录」。
+    /// 设置的工作区页中的「拖入目录」。
     DropFolder,
+    /// 设置的编辑器页中的「默认换行符」。
+    DefaultLineEnding,
+    /// 设置的工作区页中的「文件树可见性」。
+    FilesVisibility,
     /// 设置的「文件与同步」页中的「同步冲突策略」。
     SyncConflictPolicy,
     /// Active export preset dropdown in Import & Export settings.
@@ -847,6 +874,14 @@ pub enum MenuTarget {
     LineEnding(DocumentId),
     /// 状态栏中一个文档的编码。
     Encoding(DocumentId),
+    /// 命令/文件菜单触发：按指定编码重新打开文档。
+    ReopenEncoding(DocumentId),
+    /// 命令/文件菜单触发：按指定编码保存文档。
+    SaveEncoding(DocumentId),
+    /// 无工作区侧栏「最近打开」的一行右键菜单。
+    RecentFolder(usize),
+    /// 设置页「常用文件夹与同步」的一行右键菜单。
+    SyncFolder(usize),
     /// 状态栏中一个文档的只读标记。
     ReadOnly(DocumentId),
     /// 「快捷键」页中一个命令的一行。

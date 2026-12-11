@@ -28,6 +28,8 @@ impl Action {
             SaveAs => "Save As",
             SaveAll => "Save All",
             MoveTabToWindow => "Move Tab to New Window",
+            ReopenWithEncoding => "Reopen with Encoding",
+            SaveWithEncoding => "Save with Encoding",
             ReloadAll => "Reload All Files from Disk",
             AlwaysOnTop => "Toggle Always on Top",
             ImportAuto => "Import from File or Archive",

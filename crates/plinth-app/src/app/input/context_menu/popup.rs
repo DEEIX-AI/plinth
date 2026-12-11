@@ -901,6 +901,8 @@ impl App {
                     MenuTarget::Indent(id)
                     | MenuTarget::LineEnding(id)
                     | MenuTarget::Encoding(id)
+                    | MenuTarget::ReopenEncoding(id)
+                    | MenuTarget::SaveEncoding(id)
                     | MenuTarget::Language(id),
                 ..
             }) => self.editor.document(*id),
@@ -961,6 +963,14 @@ impl App {
             MenuCommand::DropFolder(i) => {
                 plinth_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())
+            }
+            MenuCommand::DefaultLineEnding(i) => {
+                plinth_config::DefaultEol::ALL.get(i)
+                    == Some(&self.config.default_line_ending.unwrap_or_default())
+            }
+            MenuCommand::FilesVisibility(i) => {
+                plinth_config::FileTreeVisibility::ALL.get(i)
+                    == Some(&self.config.files_visibility.unwrap_or_default())
             }
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()
@@ -1181,7 +1191,8 @@ impl App {
             }
             MenuCommand::OpenGroup(_) => Some(MenuIcon::Folders),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
-            MenuCommand::SwitchNotebookWorkspace(i) => {
+            MenuCommand::SwitchNotebookWorkspace(i)
+            | MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
                 Some(MenuIcon::NotebookFolder { current: i == 0 })
             }
             MenuCommand::NotebookCloud => Some(MenuIcon::ICloud),
