@@ -142,6 +142,7 @@ impl App {
                 table_layout: Default::default(),
                 split: preview::images::SplitPreview::default(),
                 json: Default::default(),
+                base: preview::base::BaseView::default(),
                 markdown: preview::markdown::MarkdownPreview::default(),
                 pdf: preview::pdf::PdfPreview::default(),
                 split_share: None,

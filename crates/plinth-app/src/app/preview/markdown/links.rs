@@ -214,7 +214,7 @@ impl App {
         }
     }
 
-    pub(super) fn open_markdown_link_target(&mut self, url: &str) {
+    pub(in crate::app) fn open_markdown_link_target(&mut self, url: &str) {
         if let Some(target) = url.strip_prefix(WIKI_TARGET) {
             self.open_wiki(target);
             return;

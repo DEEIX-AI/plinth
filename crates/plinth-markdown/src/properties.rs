@@ -927,6 +927,17 @@ pub fn patch(
         .then_some((body.start + span.start..body.start + span.end, replacement))
 }
 
+/// Update an existing front matter field in place, or insert it if absent (creating a header
+/// block when the note has none).
+pub fn upsert_patch(
+    source: &str,
+    name: &str,
+    kind: Kind,
+    value: &str,
+) -> Option<(Range<usize>, String)> {
+    patch(source, name, kind, value, false).or_else(|| patch(source, name, kind, value, true))
+}
+
 /// Read the string items of a list field.
 pub fn list_items(input: &str) -> Option<Vec<String>> {
     if input.is_empty() {

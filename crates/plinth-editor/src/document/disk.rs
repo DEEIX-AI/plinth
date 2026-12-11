@@ -951,7 +951,7 @@ impl Document {
         if matches!(&loaded.text, Content::Large(_))
             && matches!(
                 PreviewKind::of(self.highlighter.language()),
-                Some(PreviewKind::Json | PreviewKind::Mermaid)
+                Some(PreviewKind::Json | PreviewKind::Mermaid | PreviewKind::Base)
             )
         {
             // 重载成分段读取的大文件后，不再提供 JSON 结构图。

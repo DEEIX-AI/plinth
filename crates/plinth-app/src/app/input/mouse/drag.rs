@@ -381,6 +381,10 @@ impl App {
                 grab,
             } => self.drag_table_scrollbar(bar == Scrollbar::TableHorizontal, (x, y), grab),
             Drag::Scrollbar {
+                bar: bar @ (Scrollbar::Base | Scrollbar::BaseHorizontal),
+                grab,
+            } => self.drag_base_scrollbar(bar == Scrollbar::BaseHorizontal, (x, y), grab),
+            Drag::Scrollbar {
                 bar: Scrollbar::PdfStrip,
                 grab,
             } => {

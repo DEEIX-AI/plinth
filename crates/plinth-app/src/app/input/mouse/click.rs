@@ -232,6 +232,20 @@ impl App {
             self.clear_table_selection_overlay();
             self.request_redraw();
         }
+        if self.preview.base.cell_edit.is_some() && !matches!(target, Target::Base(_)) {
+            let _ = self.commit_base_cell();
+        }
+        if self.focus == Focus::BaseSearch
+            && !matches!(
+                target,
+                Target::Base(
+                    crate::app::preview::base::Target::Search
+                        | crate::app::preview::base::Target::SearchClear
+                )
+            )
+        {
+            self.focus = Focus::Editor;
+        }
 
         // 点击的目标由 `target_at` 决定（与悬停同一个顺序）；只有点击才有的规则写成前面的
         // 分支：快速打开面板开着时点其他位置关掉快速打开面板，正在输入名字时点其他位置
@@ -282,6 +296,7 @@ impl App {
             Target::SidebarButton => self.toggle_sidebar(),
             Target::Library(target) => self.press_library(target),
             Target::Json(target) => self.click_json(target, x, y),
+            Target::Base(target) => self.click_base(target, x, y),
             Target::NewTab => self.new_tab(),
             Target::TabList => self.open_tab_list_menu(),
             Target::Preview(mode) => self.choose_preview_mode(mode),

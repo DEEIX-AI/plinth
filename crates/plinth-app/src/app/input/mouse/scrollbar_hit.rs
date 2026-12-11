@@ -120,6 +120,10 @@ impl App {
             return None;
         }
 
+        if let Some(hit) = self.base_scrollbar_at(x, y) {
+            return Some(hit);
+        }
+
         let strip = self.preview.pdf.strip;
         if strip.contains(x, y) {
             if x < strip.right() - SCROLLBAR_HIT {

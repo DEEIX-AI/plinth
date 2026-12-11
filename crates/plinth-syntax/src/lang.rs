@@ -586,6 +586,7 @@ static ALL: &[&Language] = &[
     &NIX,
     &TOML,
     &YAML,
+    &data::OBSIDIAN_BASE,
     &INI,
     &PROPERTIES,
     &DOTENV,

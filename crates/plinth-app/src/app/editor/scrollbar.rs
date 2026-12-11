@@ -57,13 +57,17 @@ pub(crate) enum ScrollArea {
     Table,
     /// 表格预览的水平滚动条。
     TableHorizontal,
+    /// `.base` 数据库预览的竖直滚动条。
+    Base,
+    /// `.base` 数据库预览的水平滚动条。
+    BaseHorizontal,
     /// 链接地址和写作命令的补全列表。
     Suggest,
 }
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 18] = [
+    const ALL: [ScrollArea; 20] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -81,6 +85,8 @@ impl ScrollArea {
         ScrollArea::PdfStrip,
         ScrollArea::Table,
         ScrollArea::TableHorizontal,
+        ScrollArea::Base,
+        ScrollArea::BaseHorizontal,
         ScrollArea::Suggest,
     ];
 
@@ -104,6 +110,8 @@ impl ScrollArea {
             ScrollArea::PdfStrip => Some(Scrollbar::PdfStrip),
             ScrollArea::Table => Some(Scrollbar::Table),
             ScrollArea::TableHorizontal => Some(Scrollbar::TableHorizontal),
+            ScrollArea::Base => Some(Scrollbar::Base),
+            ScrollArea::BaseHorizontal => Some(Scrollbar::BaseHorizontal),
             ScrollArea::Suggest => None,
         }
     }
@@ -116,6 +124,7 @@ impl ScrollArea {
                 | ScrollArea::DiffRightHorizontal
                 | ScrollArea::MarkdownTable
                 | ScrollArea::TableHorizontal
+                | ScrollArea::BaseHorizontal
         )
     }
 }
@@ -160,7 +169,7 @@ struct Reveal {
 }
 
 /// 编辑区窗格里的滚动条：拆分后每个窗格各有一份显示状态。
-pub(crate) const PANE_AREAS: [ScrollArea; 11] = [
+pub(crate) const PANE_AREAS: [ScrollArea; 13] = [
     ScrollArea::Editor,
     ScrollArea::EditorHorizontal,
     ScrollArea::DiffLeftHorizontal,
@@ -172,6 +181,8 @@ pub(crate) const PANE_AREAS: [ScrollArea; 11] = [
     ScrollArea::PdfStrip,
     ScrollArea::Table,
     ScrollArea::TableHorizontal,
+    ScrollArea::Base,
+    ScrollArea::BaseHorizontal,
 ];
 
 /// 各区域滚动条的显示状态，以及鼠标所在的滚动条。
