@@ -489,6 +489,13 @@ mod imp {
         u32::try_from(ms).unwrap_or(u32::MAX.saturating_sub(1))
     }
 
+    fn overlapped_with_event(event: HANDLE) -> OVERLAPPED {
+        // SAFETY: `OVERLAPPED` 为纯 C ABI POD 结构，零初始化所有偏移和内部字段后写入 `hEvent`。
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.hEvent = event;
+        overlapped
+    }
+
     fn cancel_and_drain(handle: HANDLE, overlapped: &OVERLAPPED) {
         // SAFETY: 句柄与 `overlapped` 在返回前仍保持有效；`bWait = 1` 确保内核彻底完成或
         // 撤销该请求后才释放栈上的 `OVERLAPPED` 与读写缓冲区，避免悬垂写。
@@ -542,10 +549,7 @@ mod imp {
         }
         let handle = pipe.as_raw_handle() as HANDLE;
         let event = EventHandle::new()?;
-        let mut overlapped = OVERLAPPED {
-            hEvent: event.raw(),
-            ..Default::default()
-        };
+        let mut overlapped = overlapped_with_event(event.raw());
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
         let mut read = 0;
         // SAFETY: `buf` 在本函数返回前保持有效，且挂起时若超时会先 `CancelIoEx` 并等待撤销完成。
@@ -596,10 +600,7 @@ mod imp {
         }
         let handle = pipe.as_raw_handle() as HANDLE;
         let event = EventHandle::new()?;
-        let mut overlapped = OVERLAPPED {
-            hEvent: event.raw(),
-            ..Default::default()
-        };
+        let mut overlapped = overlapped_with_event(event.raw());
         let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
         let mut written = 0;
         // SAFETY: `buf` 在本函数返回前保持有效，超时时先取消并等待内核撤回再返回。
@@ -762,10 +763,7 @@ mod imp {
             return ConnectStatus::Failed;
         };
         let handle = pipe.as_raw_handle() as HANDLE;
-        let mut overlapped = OVERLAPPED {
-            hEvent: io_event.raw(),
-            ..Default::default()
-        };
+        let mut overlapped = overlapped_with_event(io_event.raw());
         // SAFETY: `handle` 由存活的 `pipe` 拥有，`overlapped` 在返回前有效并在取消时排干。
         let ok = unsafe { ConnectNamedPipe(handle, &mut overlapped) };
         if ok != 0 {
@@ -866,7 +864,7 @@ mod imp {
                         active_workers.fetch_add(1, Ordering::Relaxed);
                         let guard = WorkerGuard(active_workers.clone());
                         let open = open.clone();
-                        let spawned = std::thread::Builder::new()
+                        let _ = std::thread::Builder::new()
                             .name("plinth-instance-conn".into())
                             .spawn(move || {
                                 let _guard = guard;
@@ -884,9 +882,6 @@ mod imp {
                                 let deadline = Instant::now() + IO_TIMEOUT;
                                 let _ = write_all_timeout(&stream, reply, deadline);
                             });
-                        if spawned.is_err() {
-                            drop(stream);
-                        }
                     }
                 })
                 .ok()?;
