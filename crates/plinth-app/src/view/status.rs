@@ -863,10 +863,8 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    let x = (editor.right() - 16.0 - pill_w)
-        .max(editor.x + 12.0)
-        .round();
-    let mut y = (editor.bottom() - 12.0 - pill_h).round();
+    let x = (editor.right() - pill_w).max(editor.x + 12.0).round();
+    let mut y = (editor.bottom() - pill_h).round();
     let fmt = app.doc_format_bar_rect();
     if fmt.w > 0.0 && x < fmt.right() + 8.0 && y < fmt.bottom() + 4.0 {
         y = (fmt.y - 8.0 - pill_h).round();
@@ -878,9 +876,24 @@ pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
     let pill = Rect::new(x, y, pill_w, pill_h);
     let p = &{ app.palette };
     let border = p.chrome_border();
-    let card_bg = p.popup_bg;
-    frame.rect_clipped(pill, border, 12.0, editor);
-    frame.rect_clipped(pill.inset(1.0, 1.0), card_bg, 11.0, editor);
+    let flush = (y + pill_h - editor.bottom()).abs() < 1.5;
+    if flush {
+        frame.rect_corners(pill, border, [6.0, 0.0, 0.0, 0.0], editor);
+        frame.rect_corners(
+            Rect::new(
+                pill.x + 1.0,
+                pill.y + 1.0,
+                (pill.w - 1.0).max(0.0),
+                (pill.h - 1.0).max(0.0),
+            ),
+            p.tab_strip_bg(),
+            [5.0, 0.0, 0.0, 0.0],
+            editor,
+        );
+    } else {
+        frame.rect_clipped(pill, border, 12.0, editor);
+        frame.rect_clipped(pill.inset(1.0, 1.0), p.tab_strip_bg(), 11.0, editor);
+    }
 
     let stats_hit = Rect::new(
         pill.x + 2.0,

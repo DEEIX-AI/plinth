@@ -5,13 +5,18 @@ use std::path::{Path, PathBuf};
 
 const ROW: f32 = 30.0;
 pub(crate) const FOOTER: f32 = 34.0;
-pub(crate) const FOOTER_IDLE_OPACITY: f32 = 0.85;
+pub(crate) const EXPLORER_BAR_H: f32 = 32.0;
+pub(crate) const FOOTER_IDLE_OPACITY: f32 = 0.90;
 const RECENT_LIMIT: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarTarget {
+    FilesTab,
     Search,
     OutlineToggle,
+    NewNote,
+    NewFolder,
+    CollapseAll,
     TreeMenu,
     RootRow,
     FolderMenu,
@@ -28,8 +33,13 @@ pub(crate) enum SidebarTarget {
 
 #[derive(Default)]
 pub(crate) struct Navigation {
+    pub(crate) files_tab: Rect,
     pub(crate) search: Rect,
     pub(crate) outline: Rect,
+    pub(crate) explorer_bar: Rect,
+    pub(crate) new_note: Rect,
+    pub(crate) new_folder: Rect,
+    pub(crate) collapse_all: Rect,
     pub(crate) tree_menu: Rect,
     pub(crate) root_row: Rect,
     pub(crate) folder_menu: Rect,
@@ -70,7 +80,7 @@ impl App {
     }
 
     pub(crate) fn tree_depth_offset(&self) -> usize {
-        usize::from(self.notebook_sidebar() && !self.sidebar_flat_list())
+        0
     }
 
     pub(crate) fn place_notebook_sidebar(&mut self) {
@@ -100,8 +110,6 @@ impl App {
         let side = self.layout.sidebar;
         let bar = self.layout.sidebar_header;
         let header = Rect::new(bar.x + 8.0, bar.y, (bar.w - 20.0).max(0.0), 25.0);
-        let flat_list = self.sidebar_flat_list();
-        let row_h = self.tree_row_height();
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
@@ -119,10 +127,9 @@ impl App {
                         Rect::default()
                     }
                 };
-                nav.tree_menu = tool(BUTTON_SMALL);
-                nav.outline = tool(BUTTON_SMALL + step);
-                nav.view_mode = tool(BUTTON_SMALL + step * 2.0);
-                nav.search = tool(BUTTON_SMALL + step * 3.0);
+                nav.outline = tool(BUTTON_SMALL);
+                nav.search = tool(BUTTON_SMALL + step);
+                nav.files_tab = tool(BUTTON_SMALL + step * 2.0);
                 let footer = Rect::new(
                     side.x,
                     (side.bottom() - FOOTER).max(side.y),
@@ -145,13 +152,28 @@ impl App {
                 let folder_w = (settings_btn.x - 4.0 - footer.x).max(0.0);
                 nav.folder_menu = Rect::new(footer.x, body_y, folder_w, body_h).intersect(side);
                 if self.panels.sidebar.view == SidebarView::Files {
-                    let top = TOP_BAR_END + 4.0;
-                    let tree_top = if !flat_list {
-                        nav.root_row = Rect::new(side.x, top, side.w, row_h).intersect(side);
-                        top + row_h
-                    } else {
-                        top
-                    };
+                    let exp =
+                        Rect::new(side.x, TOP_BAR_END, side.w, EXPLORER_BAR_H).intersect(side);
+                    nav.explorer_bar = exp;
+                    let btn_step = BUTTON_SMALL + 6.0;
+                    let total_w = 5.0 * BUTTON_SMALL + 4.0 * 6.0;
+                    let start_x = exp.x + ((exp.w - total_w) * 0.5).max(8.0);
+                    let exp_y = exp.y + (exp.h - BUTTON_SMALL) * 0.5;
+                    nav.new_note =
+                        Rect::new(start_x, exp_y, BUTTON_SMALL, BUTTON_SMALL).intersect(exp);
+                    nav.new_folder =
+                        Rect::new(start_x + btn_step, exp_y, BUTTON_SMALL, BUTTON_SMALL)
+                            .intersect(exp);
+                    nav.view_mode =
+                        Rect::new(start_x + btn_step * 2.0, exp_y, BUTTON_SMALL, BUTTON_SMALL)
+                            .intersect(exp);
+                    nav.tree_menu =
+                        Rect::new(start_x + btn_step * 3.0, exp_y, BUTTON_SMALL, BUTTON_SMALL)
+                            .intersect(exp);
+                    nav.collapse_all =
+                        Rect::new(start_x + btn_step * 4.0, exp_y, BUTTON_SMALL, BUTTON_SMALL)
+                            .intersect(exp);
+                    let tree_top = exp.bottom() + 2.0;
                     self.layout.tree =
                         Rect::new(side.x, tree_top, side.w, (footer.y - tree_top).max(0.0));
                 }
@@ -347,41 +369,8 @@ impl App {
             self.panels.sidebar.flat_notes.scroll.clamp(0.0, max);
     }
 
-    pub(crate) fn notebook_folder_actions(&self, x: f32, y: f32) -> Option<(usize, Rect, Rect)> {
-        let tree = self.layout.tree;
-        if !self.notebook_sidebar()
-            || self.sidebar_flat_list()
-            || self.panels.sidebar.view != SidebarView::Files
-            || !tree.contains(x, y)
-            || !matches!(self.pointer.drag, Drag::None)
-            || self.panels.name_input.is_some()
-        {
-            return None;
-        }
-        if self.sidebar_footer_present() && self.panels.sidebar.navigation.footer.contains(x, y) {
-            return None;
-        }
-        let index = self.tree_row_at(y)?;
-        let workspace = self.editor.workspace.as_ref()?;
-        let entry = workspace.rows().get(index)?;
-        if entry.kind != plinth_editor::EntryKind::Dir {
-            return None;
-        }
-        let top = self
-            .tree_sticky_at(y)
-            .map_or_else(|| self.tree_row_top(index), |row| row.rect.y);
-        let button = |right| {
-            Rect::new(
-                right - 20.0,
-                top + (self.tree_row_height() - 20.0) / 2.0,
-                20.0,
-                20.0,
-            )
-            .intersect(tree)
-        };
-        let more = button(tree.right() - 14.0);
-        let add = button(more.x - 1.0);
-        Some((index, add, more))
+    pub(crate) fn notebook_folder_actions(&self, _x: f32, _y: f32) -> Option<(usize, Rect, Rect)> {
+        None
     }
 
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {
@@ -398,10 +387,14 @@ impl App {
             }
         }
         [
+            (nav.files_tab, SidebarTarget::FilesTab),
             (nav.search, SidebarTarget::Search),
-            (nav.view_mode, SidebarTarget::ViewModeToggle),
             (nav.outline, SidebarTarget::OutlineToggle),
+            (nav.new_note, SidebarTarget::NewNote),
+            (nav.new_folder, SidebarTarget::NewFolder),
+            (nav.view_mode, SidebarTarget::ViewModeToggle),
             (nav.tree_menu, SidebarTarget::TreeMenu),
+            (nav.collapse_all, SidebarTarget::CollapseAll),
             (nav.root_row, SidebarTarget::RootRow),
             (nav.open_folder, SidebarTarget::OpenFolder),
             (nav.more, SidebarTarget::MoreFolders),
@@ -437,6 +430,13 @@ impl App {
     pub(in crate::app) fn press_notebook_sidebar(&mut self, target: SidebarTarget) {
         use crate::app::input::context_menu::{MenuTarget, menu_below};
         match target {
+            SidebarTarget::FilesTab => {
+                if self.panels.sidebar.view != SidebarView::Files {
+                    self.show_files();
+                } else if self.editor.documents.is_empty() {
+                    self.browse_library();
+                }
+            }
             SidebarTarget::Search => {
                 if self.panels.sidebar.view == SidebarView::Search {
                     if self.state.sidebar_outline && self.outline_view_available() {
@@ -454,6 +454,11 @@ impl App {
                 } else {
                     self.show_outline();
                 }
+            }
+            SidebarTarget::NewNote => self.new_file(),
+            SidebarTarget::NewFolder => self.start_new_entry(true),
+            SidebarTarget::CollapseAll => {
+                self.run_tree_tool(crate::layout::TreeTool::CollapseAll);
             }
             SidebarTarget::FolderMenu => {
                 let menu = self.panels.sidebar.navigation.folder_menu;

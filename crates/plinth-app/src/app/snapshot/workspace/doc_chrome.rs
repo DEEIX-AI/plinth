@@ -263,10 +263,15 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     paint(&mut app);
 
     // 1. Document preset default: single doc shows breadcrumb (no tab pills) + `+` button,
-    // strips `.md` extension, and shows bottom-right status pill instead of full bottom bar.
+    // strips `.md` extension, places view tabs in top bar and 5 explorer actions right below,
+    // and shows bottom-right status shelf instead of full bottom bar.
     assert_eq!(app.effective_layout_preset(), LayoutPreset::Document);
     assert_eq!(app.effective_tab_bar_mode(), TabBarMode::MultiOnly);
-    assert!(app.panels.sidebar.navigation.view_mode.y < crate::theme::TOP_BAR_END);
+    assert!(app.panels.sidebar.navigation.files_tab.y < crate::theme::TOP_BAR_END);
+    assert!(app.panels.sidebar.navigation.search.y < crate::theme::TOP_BAR_END);
+    assert!(app.panels.sidebar.navigation.outline.y < crate::theme::TOP_BAR_END);
+    assert!(app.panels.sidebar.navigation.view_mode.y >= crate::theme::TOP_BAR_END);
+    assert!(app.panels.sidebar.navigation.view_mode.y < app.layout.tree.y);
     assert!(app.panels.sidebar.navigation.settings.y >= app.panels.sidebar.navigation.footer.y);
     assert!(app.panels.tree.overflow.is_none());
     assert!(!app.tab_strip_shown());
@@ -323,6 +328,7 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     paint(&mut app);
     assert!(app.doc_inspector_is_docked());
     assert!(app.layout.inspector.w > 0.0);
+    assert_eq!(app.layout.inspector.y, 0.0);
 
     // Outside click in the editor keeps a docked inspector open.
     let editor_center = center(app.layout.editor);

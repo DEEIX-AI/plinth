@@ -8,10 +8,26 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
+    let top_bar = Rect::new(clip.x, 0.0, clip.w, (TOP_BAR_END - 1.0).max(0.0));
+    frame.rect_clipped(top_bar, p.tab_strip_bg(), 0.0, clip);
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
-    let tools_open = app.notebook_menu_open(SidebarTarget::TreeMenu);
+    let files_active = app.panels.sidebar.view == crate::layout::SidebarView::Files;
     let outline_active = app.panels.sidebar.view == crate::layout::SidebarView::Outline;
     let search_active = app.panels.sidebar.view == crate::layout::SidebarView::Search;
+
+    let files = nav.files_tab;
+    if files.w > 0.0 {
+        draw_button(
+            frame,
+            p,
+            files,
+            clip,
+            hot(SidebarTarget::FilesTab),
+            files_active,
+        );
+        let color = if files_active { p.text } else { p.text_muted };
+        icons::folder_small(frame, center(files), color, files);
+    }
 
     let search = nav.search;
     if search.w > 0.0 {
@@ -27,23 +43,6 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         icons::magnifier(frame, center(search), color, search);
     }
 
-    let mode = nav.view_mode;
-    if mode.w > 0.0 {
-        let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
-        let hovered = hot(SidebarTarget::ViewModeToggle);
-        draw_button(frame, p, mode, clip, hovered, flat);
-        let color = if flat || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        if flat {
-            icons::file_tree(frame, center(mode), color, mode);
-        } else {
-            icons::flat_list(frame, center(mode), color, mode);
-        }
-    }
-
     let outline = nav.outline;
     if outline.w > 0.0 {
         draw_button(
@@ -57,68 +56,53 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         let color = if outline_active { p.text } else { p.text_muted };
         icons::outline_view(frame, center(outline), color, outline);
     }
-
-    let menu = nav.tree_menu;
-    if menu.w > 0.0 {
-        draw_button(
-            frame,
-            p,
-            menu,
-            clip,
-            hot(SidebarTarget::TreeMenu),
-            tools_open,
-        );
-        icons::filter(frame, center(menu), p.text_muted, menu);
-    }
 }
 
-pub(super) fn draw_root_row(app: &App, frame: &mut Frame<'_>) {
-    let Some(root) = app.library_root() else {
-        return;
-    };
-    let row = app.panels.sidebar.navigation.root_row;
-    if row.w <= 0.0 || row.h <= 0.0 {
-        return;
-    }
+pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
+    let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
-    let active = app.library_shown() && app.library.folder.as_deref() == Some(root);
-    let hovered = app.pointer.hover == Hover::NotebookNav(SidebarTarget::RootRow);
-    let pill = Rect::new(
-        row.x + 8.0,
-        row.y + 1.0,
-        (row.w - 16.0).max(0.0),
-        (row.h - 2.0).max(0.0),
-    );
-    if active {
-        frame.rect_clipped(pill, p.sidebar_selected(), RADIUS_ROW, clip);
-    } else if hovered {
-        frame.rect_clipped(pill, p.hover, RADIUS_ROW, clip);
+    let exp = nav.explorer_bar;
+    if exp.w <= 0.0 || exp.h <= 0.0 {
+        return;
     }
-    let cy = icon_center_y(app, row, app.fonts.ui);
-    let x = row.x + 14.0;
-    let expanded = app
-        .editor
-        .workspace
-        .as_ref()
-        .is_some_and(plinth_editor::Workspace::has_expanded_subfolders);
-    icons::chevron(
-        frame,
-        (x + 5.0, cy),
-        5.5,
-        if expanded {
-            icons::Direction::Down
+    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
+    let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
+    let tools_open = app.notebook_menu_open(SidebarTarget::TreeMenu);
+
+    let items = [
+        (nav.new_note, SidebarTarget::NewNote, false),
+        (nav.new_folder, SidebarTarget::NewFolder, false),
+        (nav.view_mode, SidebarTarget::ViewModeToggle, flat),
+        (nav.tree_menu, SidebarTarget::TreeMenu, tools_open),
+        (nav.collapse_all, SidebarTarget::CollapseAll, false),
+    ];
+    for (rect, target, pressed) in items {
+        if rect.w <= 0.0 {
+            continue;
+        }
+        let hovered = hot(target);
+        draw_button(frame, p, rect, clip, hovered, pressed);
+        let color = if pressed || hovered {
+            p.text
         } else {
-            icons::Direction::Right
-        },
-        if hovered { p.text } else { p.text_dim },
-        clip,
-    );
-    let label_x = row.x + 26.0;
-    let max_w = (row.right() - 12.0 - label_x).max(0.0);
-    let name = plinth_editor::display_name(root);
-    let label = ellipsize(frame, &name, app.fonts.ui, max_w);
-    ui_text(frame, app, label_x, row, &label, p.text, clip);
+            p.text_muted
+        };
+        match target {
+            SidebarTarget::NewNote => icons::add_file(frame, center(rect), color, rect),
+            SidebarTarget::NewFolder => icons::add_folder(frame, center(rect), color, rect),
+            SidebarTarget::ViewModeToggle => {
+                if flat {
+                    icons::file_tree(frame, center(rect), color, rect);
+                } else {
+                    icons::flat_list(frame, center(rect), color, rect);
+                }
+            }
+            SidebarTarget::TreeMenu => icons::filter(frame, center(rect), color, rect),
+            SidebarTarget::CollapseAll => icons::collapse_all(frame, center(rect), color, rect),
+            _ => {}
+        }
+    }
 }
 
 pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
@@ -268,28 +252,4 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         if more_hovered { p.text } else { p.text_muted },
         more,
     );
-}
-
-pub(super) fn draw_folder_actions(app: &App, frame: &mut Frame<'_>) {
-    let (x, y) = app.mouse();
-    let Some((index, add, more)) = app.notebook_folder_actions(x, y) else {
-        return;
-    };
-    let p = &app.palette;
-    let clip = app.layout.tree;
-    for (r, target) in [
-        (add, SidebarTarget::FolderNew(index)),
-        (more, SidebarTarget::FolderContext(index)),
-    ] {
-        draw_button(
-            frame,
-            p,
-            r,
-            clip,
-            app.pointer.hover == Hover::NotebookNav(target),
-            false,
-        );
-    }
-    icons::plus(frame, center(add), 8.0, p.text_muted, add);
-    icons::more(frame, center(more), p.text_muted, more);
 }

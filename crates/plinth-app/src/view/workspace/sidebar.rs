@@ -67,13 +67,12 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
             return;
         }
         super::notebook::draw_top_tools(app, frame);
+        super::notebook::draw_explorer_bar(app, frame);
         if app.layout.tree.h > 0.0 {
             if app.sidebar_flat_list() {
                 super::flat_list::draw_flat_list(app, frame);
             } else {
-                super::notebook::draw_root_row(app, frame);
                 draw_tree(app, frame);
-                super::notebook::draw_folder_actions(app, frame);
             }
         }
         super::notebook::draw_footer(app, frame);
@@ -585,18 +584,32 @@ fn draw_tree_entry(
         _ => label_x + view.width,
     };
     let overflows = !notebook && badge.is_none() && label_overflows(tree, label_end);
-    let pill = tree_row_pill(row, overflows);
+    let pill = if notebook {
+        (
+            Rect::new(
+                row.x + 6.0,
+                row.y + 1.0,
+                (row.w - 12.0).max(0.0),
+                (row.h - 2.0).max(0.0),
+            ),
+            [4.0; 4],
+        )
+    } else {
+        tree_row_pill(row, overflows)
+    };
 
     let focused = app.focus == Focus::Tree;
     let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
+    let active_file = notebook
+        && !app.tree_open_pending()
+        && app.editor.active().and_then(|d| d.path.as_deref()) == Some(entry.path.as_path());
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
+    } else if active_file && !selected && !hovered {
+        Some(p.sidebar_selected().alpha(0.55))
     } else {
         row_color(p, selected, focused, hovered)
     };
-    if let Some(color) = background {
-        frame.rect_corners(pill.0, color, pill.1, clip);
-    }
 
     let scroll_x = app.panels.tree.scroll_x;
     let cy = icon_center_y(app, row, app.fonts.ui);
@@ -605,14 +618,23 @@ fn draw_tree_entry(
         let depth_offset = app.tree_depth_offset();
         let guide_color = p.chrome_border();
         for level in 0..entry.depth {
-            let gx = (tree_indent_x(row.x, level + depth_offset, scroll_x) + 5.0).round();
+            let gx = (row.x + 10.0 + (level + depth_offset) as f32 * TREE_INDENT - scroll_x + 5.0)
+                .round();
             if gx >= clip.x && gx < clip.right() {
                 frame.rect_clipped(Rect::new(gx, row.y, 1.0, row.h), guide_color, 0.0, clip);
             }
         }
     }
 
-    let mut x = tree_indent_x(row.x, depth, scroll_x);
+    if let Some(color) = background {
+        frame.rect_corners(pill.0, color, pill.1, clip);
+    }
+
+    let mut x = if notebook {
+        row.x + 10.0 + (depth as f32 * TREE_INDENT) - scroll_x
+    } else {
+        tree_indent_x(row.x, depth, scroll_x)
+    };
 
     if notebook {
         let is_drop_target = app.file_hover() == Some(&DropZone::Tree(entry.path.clone()))

@@ -258,12 +258,20 @@ impl App {
                     .and_then(|ws| ws.rows().get(row))
                 && entry.kind == plinth_editor::EntryKind::Dir
             {
-                let left = crate::layout::tree_indent_x(
-                    l.tree.x,
-                    entry.depth + self.tree_depth_offset(),
-                    self.panels.tree.scroll_x,
-                );
-                if (left - 2.0..left + 18.0).contains(&x) {
+                let left = if self.notebook_sidebar() {
+                    l.tree.x
+                        + 10.0
+                        + (entry.depth + self.tree_depth_offset()) as f32
+                            * crate::theme::TREE_INDENT
+                        - self.panels.tree.scroll_x
+                } else {
+                    crate::layout::tree_indent_x(
+                        l.tree.x,
+                        entry.depth + self.tree_depth_offset(),
+                        self.panels.tree.scroll_x,
+                    )
+                };
+                if (left - 4.0..left + 18.0).contains(&x) {
                     return Target::TreeDisclosure(row);
                 }
             }

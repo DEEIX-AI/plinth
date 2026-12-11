@@ -65,10 +65,9 @@ impl App {
         let l = &self.layout;
         let nav = &self.panels.sidebar.navigation;
         let mut client = vec![
+            nav.files_tab,
             nav.search,
-            nav.view_mode,
             nav.outline,
-            nav.tree_menu,
             self.hits.document_title,
             self.tabs.new_tab,
             l.terminal_divider,

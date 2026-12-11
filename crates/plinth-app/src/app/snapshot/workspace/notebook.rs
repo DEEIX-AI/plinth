@@ -80,7 +80,19 @@ fn notebook_folder_arrow_toggles_without_opening_the_folder() {
     }
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
 
-    // 点中目录名：在保留未保存标签的同时打开笔记库。
+    // 点中目录行：在文档视图下直接原地展开/收起文件夹，保留未保存标签不打断写作；
+    // 进入笔记库浏览视图后再点中目录行，则会切换库视图并保留未保存标签。
+    let at = tree_row_center(&app, row_of(&app, "Recipes"));
+    click(&mut app, at);
+    paint(&mut app);
+    assert!(app.closing.prompt.is_none());
+    assert!(!app.library_shown());
+    assert!(app.editor.workspace.as_ref().unwrap().rows()[row_of(&app, "Recipes")].expanded);
+    assert_eq!(app.editor.documents.len(), 1);
+    assert!(app.editor.documents[0].is_dirty());
+
+    app.browse_library();
+    paint(&mut app);
     let at = tree_row_center(&app, row_of(&app, "Recipes"));
     click(&mut app, at);
     paint(&mut app);
@@ -171,21 +183,19 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
             lights + 8.0 + (toggle.w - crate::icons::SIDEBAR_WIDTH) / 2.0
         );
     }
-    assert_eq!(nav.tree_menu.right(), app.layout.sidebar.right() - 10.0);
-    assert_eq!(nav.outline.right() + BUTTON_GAP, nav.tree_menu.x);
-    assert_eq!(nav.view_mode.right() + BUTTON_GAP, nav.outline.x);
-    assert_eq!(nav.search.right() + BUTTON_GAP, nav.view_mode.x);
-    assert!(nav.search.x >= toggle.right() + BUTTON_GAP);
+    assert_eq!(nav.outline.right(), app.layout.sidebar.right() - 10.0);
+    assert_eq!(nav.search.right() + BUTTON_GAP, nav.outline.x);
+    assert_eq!(nav.files_tab.right() + BUTTON_GAP, nav.search.x);
+    assert!(nav.files_tab.x >= toggle.right() + BUTTON_GAP);
     assert_eq!(
-        nav.tree_menu.y,
+        nav.outline.y,
         toggle.y + (toggle.h - crate::theme::BUTTON_SMALL) / 2.0
     );
     let controls = app.caption_controls();
     assert!(
-        controls.contains(&nav.tree_menu)
-            && controls.contains(&nav.outline)
-            && controls.contains(&nav.view_mode)
+        controls.contains(&nav.files_tab)
             && controls.contains(&nav.search)
+            && controls.contains(&nav.outline)
     );
 
     for open in [false, true] {
@@ -239,13 +249,19 @@ fn notebook_menu_has_a_full_width_trigger_and_a_single_workspace_path_row() {
     let heading = app.panels.sidebar.navigation.folder_menu;
     let footer = app.panels.sidebar.navigation.footer;
     let settings = app.panels.sidebar.navigation.settings;
+    let files_tab = app.panels.sidebar.navigation.files_tab;
+    let explorer_bar = app.panels.sidebar.navigation.explorer_bar;
     let view_mode = app.panels.sidebar.navigation.view_mode;
     assert_eq!(heading.x, footer.x);
     assert_eq!(heading.y, footer.y + 1.0);
     assert_eq!(heading.bottom(), footer.bottom());
     assert!(heading.right() < settings.x);
     assert!(settings.bottom() <= footer.bottom());
-    assert!(view_mode.y < crate::theme::TOP_BAR_END);
+    assert!(files_tab.y < crate::theme::TOP_BAR_END);
+    assert_eq!(explorer_bar.y, crate::theme::TOP_BAR_END);
+    assert!(
+        view_mode.y >= crate::theme::TOP_BAR_END && view_mode.bottom() <= explorer_bar.bottom()
+    );
     let corner_pixel = |app: &App| {
         let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
         let x = ((footer.x + 1.0) * SCALE) as usize;
@@ -389,10 +405,12 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
     assert!(app.layout.outline.h == 0.0);
     assert!(app.sidebar_tabs().is_empty());
     let nav = &app.panels.sidebar.navigation;
-    assert_eq!(nav.root_row.y, TOP_BAR_END + 4.0);
-    assert_eq!(app.layout.tree.y, TOP_BAR_END + 4.0 + app.tree_row_height());
+    assert_eq!(nav.explorer_bar.y, TOP_BAR_END);
+    assert_eq!(app.layout.tree.y, nav.explorer_bar.bottom() + 2.0);
     assert!(nav.footer.bottom() <= app.layout.sidebar.bottom());
-    assert!(nav.search.right() < nav.outline.x && nav.outline.right() < nav.tree_menu.x);
+    assert!(nav.files_tab.right() < nav.search.x && nav.search.right() < nav.outline.x);
+    assert!(nav.new_note.right() < nav.new_folder.x && nav.new_folder.right() < nav.view_mode.x);
+    assert!(nav.view_mode.right() < nav.tree_menu.x && nav.tree_menu.right() < nav.collapse_all.x);
     let search = nav.search;
     let menu = nav.tree_menu;
     assert_eq!(
@@ -464,15 +482,15 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
         .row_of(&folder)
         .unwrap();
     let (x, y) = tree_row_center(&app, row);
-    app.on_mouse_move(x, y);
-    let (_, add, more) = app.notebook_folder_actions(x, y).unwrap();
-    press(&mut app, more);
+    right_click(&mut app, (x, y));
+    paint(&mut app);
     assert_eq!(
         app.overlays.context_menu.as_ref().unwrap().target,
         MenuTarget::Tree(Some(folder.clone()))
     );
     app.dismiss_popup();
-    press(&mut app, add);
+    let new_folder_btn = app.panels.sidebar.navigation.new_folder;
+    press(&mut app, new_folder_btn);
     assert_eq!(app.panels.name_input.as_ref().unwrap().dir, folder);
     app.close_name_input();
 
@@ -721,7 +739,9 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
         "An external process replaced this note.\n"
     );
 
-    // 再次从文件树切换到目录：不丢失冲突中的标签。
+    // 进入库浏览页后再从文件树切换到目录：不丢失冲突中的标签。
+    app.browse_library();
+    paint(&mut app);
     let recipes = root.join("Recipes");
     let row = app
         .editor
@@ -878,12 +898,17 @@ fn shoot_notebook_navigation() {
 #[test]
 fn clicking_blank_sidebar_area_returns_to_library_home() {
     let (mut app, root) = note_app("minc-sidebar-blank-home");
-    let folder = root.join("Recipes");
     let note = root.join("薄荷.md");
 
     app.open_path(&note);
     paint(&mut app);
     assert!(!app.library_shown());
+
+    let row = row_of(&app, "Recipes");
+    let at = tree_row_center(&app, row);
+    click(&mut app, at);
+    paint(&mut app);
+    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, Some(row));
 
     let tree = app.layout.tree;
     let blank = (
@@ -892,26 +917,17 @@ fn clicking_blank_sidebar_area_returns_to_library_home() {
     );
     assert!(app.tree_blank_at(blank.1));
 
-    // 从笔记点击侧栏空白处：回到笔记库主页并取消文件树选中。
+    // 点击侧栏空白处：仅取消文件树选中，不跳回笔记库主页、双击也不弹出新建输入框。
     click(&mut app, blank);
     paint(&mut app);
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_ref(), Some(&root));
+    assert!(!app.library_shown());
     assert_eq!(app.editor.workspace.as_ref().unwrap().selected, None);
-
-    // 从子目录点击侧栏空白处：同样回到笔记库根目录主页，双击不弹出新建输入框。
-    let row = row_of(&app, "Recipes");
-    let at = tree_row_center(&app, row);
-    click(&mut app, at);
-    paint(&mut app);
-    assert_eq!(app.library.folder.as_ref(), Some(&folder));
 
     app.pointer.last_click = None;
     click(&mut app, blank);
     click(&mut app, blank);
     paint(&mut app);
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_ref(), Some(&root));
+    assert!(!app.library_shown());
     assert_eq!(app.editor.workspace.as_ref().unwrap().selected, None);
     assert!(app.panels.name_input.is_none());
 
@@ -1170,36 +1186,37 @@ fn notebook_root_row_returns_home_and_collapses_all_subfolders() {
     paint(&mut app);
     assert!(!app.library_shown());
 
-    let root_row = app.panels.sidebar.navigation.root_row;
-    assert!(root_row.h > 0.0 && root_row.w > 0.0);
-    assert!(app.layout.tree.y >= root_row.bottom());
+    let collapse_all = app.panels.sidebar.navigation.collapse_all;
+    assert!(collapse_all.h > 0.0 && collapse_all.w > 0.0);
+    assert!(app.layout.tree.y >= app.panels.sidebar.navigation.explorer_bar.bottom());
 
     let ws = app.editor.workspace.as_ref().unwrap();
     for directory in [&folder, &nested, &other] {
         assert!(ws.rows()[ws.row_of(directory).unwrap()].expanded);
     }
 
-    // 点击根级目录行：主区域返回库主页，侧栏只显示顶层目录和文件。
-    click(&mut app, (root_row.x + 18.0, root_row.y + root_row.h / 2.0));
-    paint(&mut app);
+    // 点击资源管理器工具条的“全部折叠”按钮：保持当前文档打开，并收起所有展开的子目录。
+    press(&mut app, collapse_all);
 
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_deref(), Some(root.as_path()));
+    assert!(!app.library_shown());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
     let ws = app.editor.workspace.as_ref().unwrap();
+    assert!(!ws.has_expanded_subfolders());
     assert!(ws.rows().iter().all(|row| row.depth == 0 && !row.expanded));
     assert!(ws.row_of(&folder).is_some());
     assert!(ws.row_of(&other).is_some());
     assert!(ws.row_of(&nested).is_none());
     assert!(ws.row_of(&idea).is_none());
 
-    // 目录已收起时，从子目录再点根级目录行也能回到根目录主页。
+    // 在库浏览页下点击“全部折叠”同样只收起目录树，保持当前库浏览状态与无展开目录。
     app.browse_library_folder(folder.clone(), crate::app::Focus::Editor);
     paint(&mut app);
     assert_eq!(app.library.folder.as_deref(), Some(folder.as_path()));
-    press(&mut app, root_row);
-    paint(&mut app);
+    press(&mut app, collapse_all);
     assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_deref(), Some(root.as_path()));
     assert!(
         !app.editor
             .workspace

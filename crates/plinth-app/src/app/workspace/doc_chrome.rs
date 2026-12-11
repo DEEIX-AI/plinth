@@ -435,13 +435,17 @@ impl App {
         Rect::new(x, top, w, h)
     }
 
-    /// 浮动信息卡内容区（顶部标题与 3 段切换条以下）。
+    /// 浮动/停靠信息卡内容区（停靠态从 38 px 顶栏以下开始，悬浮卡从标题与 3 段切换条以下开始）。
     pub(crate) fn doc_popover_body_rect(&self) -> Rect {
         let card = self.doc_popover_rect();
         if card.w <= 0.0 || card.h <= 0.0 {
             return Rect::default();
         }
-        let top = card.y + POPOVER_HEADER_H + POPOVER_TAB_H;
+        let top = if self.doc_inspector_is_docked() {
+            crate::theme::TOP_BAR_END
+        } else {
+            card.y + POPOVER_HEADER_H + POPOVER_TAB_H
+        };
         Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0))
     }
 

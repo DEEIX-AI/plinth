@@ -1160,6 +1160,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             use crate::app::workspace::notebook::SidebarTarget::*;
             let nav = &app.panels.sidebar.navigation;
             match target {
+                FilesTab => Some((
+                    nav.files_tab,
+                    with_key(t!("cmd-show-files"), Some(Action::ShowFiles)),
+                )),
                 Search => {
                     let tip = if app.panels.sidebar.view == SidebarView::Search {
                         with_key(t!("cmd-show-files"), Some(Action::ShowFiles))
@@ -1176,6 +1180,15 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                     };
                     Some((nav.outline, key))
                 }
+                NewNote => Some((nav.new_note, t!("workspace-tree-tool-new-file").to_owned())),
+                NewFolder => Some((
+                    nav.new_folder,
+                    t!("workspace-tree-tool-new-folder").to_owned(),
+                )),
+                CollapseAll => Some((
+                    nav.collapse_all,
+                    t!("workspace-tree-tool-collapse-all").to_owned(),
+                )),
                 TreeMenu => Some((nav.tree_menu, t!("workspace-notebook-tree-menu").to_owned())),
                 ViewModeToggle => {
                     let label = if app.panels.sidebar.file_mode

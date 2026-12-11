@@ -1162,12 +1162,9 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
             editor_bg
         );
 
-        // 当前标签左下角与右下角外翻的反圆角贴近底边处呈现编辑区底色，而其上方同一列仍为标签条底色。
-        assert_eq!(pixel(active.x - 1.5, active.bottom() - 1.0), editor_bg);
-        assert_eq!(
-            pixel(active.right() + 1.5, active.bottom() - 1.0),
-            editor_bg
-        );
+        // Obsidian 线框式标签在底边保持利落直角切分：相邻外侧仍为标签条底色。
+        assert_eq!(pixel(active.x - 2.0, active.bottom() - 2.0), strip_bg);
+        assert_eq!(pixel(active.right() + 2.0, active.bottom() - 2.0), strip_bg);
         assert_eq!(pixel(active.x - 2.0, active.bottom() - 6.0), strip_bg);
         assert_eq!(pixel(active.right() + 2.0, active.bottom() - 6.0), strip_bg);
     }

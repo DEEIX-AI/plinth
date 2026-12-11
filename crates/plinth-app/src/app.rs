@@ -549,8 +549,12 @@ impl Hover {
                 | Hover::StatusPill(_)
                 | Hover::ViewTab(_)
                 | Hover::NotebookNav(
-                    workspace::notebook::SidebarTarget::Search
+                    workspace::notebook::SidebarTarget::FilesTab
+                        | workspace::notebook::SidebarTarget::Search
                         | workspace::notebook::SidebarTarget::OutlineToggle
+                        | workspace::notebook::SidebarTarget::NewNote
+                        | workspace::notebook::SidebarTarget::NewFolder
+                        | workspace::notebook::SidebarTarget::CollapseAll
                         | workspace::notebook::SidebarTarget::TreeMenu
                         | workspace::notebook::SidebarTarget::ViewModeToggle
                         | workspace::notebook::SidebarTarget::Settings

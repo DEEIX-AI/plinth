@@ -96,13 +96,13 @@ fn notebook_defaults_to_home_tab_and_returns_to_home_tab_on_last_doc_close() {
     assert_eq!(app.hits.tabs.len(), 0);
     assert!(app.tabs.new_tab.w > 0.0);
 
-    // 4. Explicitly closing the sole Home tab closes it cleanly, and clicking the root row recreates it.
+    // 4. Explicitly closing the sole Home tab closes it cleanly, and clicking the Files view tab recreates it.
     app.close_tab(0);
     paint(&mut app);
     assert!(app.editor.documents.is_empty());
 
-    let root_row = app.panels.sidebar.navigation.root_row;
-    press(&mut app, root_row);
+    let files_tab = app.panels.sidebar.navigation.files_tab;
+    press(&mut app, files_tab);
     assert_eq!(app.editor.documents.len(), 1);
     assert_eq!(
         app.editor.active().and_then(|d| d.reading.as_ref()),

@@ -328,7 +328,6 @@ impl App {
                 }
                 ws.select(None);
                 if self.notebook_sidebar() {
-                    self.browse_library();
                     return;
                 }
                 if count == 2 {

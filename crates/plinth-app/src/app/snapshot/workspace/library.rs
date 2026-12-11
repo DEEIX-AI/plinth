@@ -339,6 +339,23 @@ fn notebook_main_area_browses_all_visible_files_and_follows_the_sidebar() {
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&config));
     app.run(Command::Insert("kept dirty when browsing\n".into()));
 
+    // 在文档视图中单击侧栏文件夹仅展开/收起，不打断当前文档；进入库浏览页后单击侧栏文件夹才会切换库视图。
+    let row = app
+        .editor
+        .workspace
+        .as_ref()
+        .unwrap()
+        .row_of(&recipes)
+        .unwrap();
+    let at = tree_row_center(&app, row);
+    click(&mut app, at);
+    paint(&mut app);
+    assert_eq!(app.focus, Focus::Tree);
+    assert!(!app.library_shown());
+    assert!(app.editor.workspace.as_ref().unwrap().rows()[row].expanded);
+
+    app.browse_library();
+    paint(&mut app);
     let row = app
         .editor
         .workspace

@@ -63,7 +63,7 @@ fn format_number(n: usize) -> String {
     out
 }
 
-/// 绘制右上角浮动文档操作胶囊（`BIU` · `ⓘ` · `⋮`）。
+/// 绘制右上角平坦式文档操作按钮（`BIU` · `ⓘ` · `⋮`）。
 pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
     let capsule = app.layout.doc_actions;
     if capsule.w <= 0.0 || capsule.h <= 0.0 {
@@ -72,13 +72,8 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
     let clip = capsule.intersect(app.layout.window);
-    let radius = capsule.h / 2.0;
 
     frame.with_opacity(dim, |frame| {
-        frame.rect_clipped(capsule, p.group_bg, radius, clip);
-        let border = icons::rounded_outline(capsule.x, capsule.y, capsule.w, capsule.h, radius);
-        frame.stroke(&border, 1.0, p.border, clip);
-
         for (rect, button) in app.doc_action_rects() {
             let hovered = app.pointer.hover == Hover::DocAction(button);
             let active = match button {
@@ -86,12 +81,7 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
                 DocActionButton::Info => app.panels.doc_chrome.info_open,
                 DocActionButton::More => app.overlays.menu_button == Some(MenuButton::DocMore),
             };
-            let btn_radius = rect.h / 2.0;
-            if active {
-                frame.rect_clipped(rect, p.selection, btn_radius, clip);
-            } else if hovered {
-                frame.rect_clipped(rect, p.hover, btn_radius, clip);
-            }
+            draw_button(frame, p, rect, clip, hovered, active);
             let color = if active || hovered {
                 p.text
             } else {
@@ -136,79 +126,107 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     let docked = app.doc_inspector_is_docked();
     let p = &app.palette;
     if docked {
-        frame.rect(card, p.sidebar_bg);
+        let top_h = (TOP_BAR_END - card.y).max(0.0);
+        let top_strip = Rect::new(card.x, card.y, card.w, (top_h - 1.0).max(0.0));
+        let body_bg = Rect::new(card.x, card.y + top_h, card.w, (card.h - top_h).max(0.0));
         let border = p.chrome_border();
+        frame.rect(top_strip, p.tab_strip_bg());
+        frame.rect(body_bg, p.sidebar_bg);
         frame.rect(Rect::new(card.x, card.y, 1.0, card.h), border);
-        frame.rect(Rect::new(card.x, card.y, card.w, 1.0), border);
+        if top_h >= 1.0 {
+            frame.rect(Rect::new(card.x, card.y + top_h - 1.0, card.w, 1.0), border);
+        }
+
+        let btn_y = card.y + (top_h - BUTTON_SMALL) * 0.5;
+        let mut bx = card.x + 10.0;
+        for &tab in &DocPopoverTab::ALL {
+            let slot = Rect::new(bx, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+            let active = app.panels.doc_chrome.info_tab == tab;
+            let hovered = app.pointer.hover == Hover::DocPopoverTab(tab);
+            draw_button(frame, p, slot, card, hovered, active);
+            let color = if active || hovered {
+                p.text
+            } else {
+                p.text_muted
+            };
+            draw_popover_tab_icon(frame, tab, center(slot), color, slot);
+            app.hits.doc_popover_tabs.push((slot, tab));
+            bx += BUTTON_SMALL + BUTTON_GAP;
+        }
+
+        let right_edge = if app.layout.controls.w > 0.0 && app.layout.controls.x > card.x {
+            app.layout.controls.x - BUTTON_GAP
+        } else {
+            card.right() - 8.0
+        };
+        let pin = Rect::new(right_edge - BUTTON_SMALL, btn_y, BUTTON_SMALL, BUTTON_SMALL);
+        let pin_hovered = app.pointer.hover == Hover::DocPopoverPin;
+        draw_button(frame, p, pin, card, pin_hovered, true);
+        draw_inspector_dock_icon(frame, pin, true, p.accent);
+        app.hits.doc_popover_pin = Some(pin);
     } else {
         draw_card(frame, p, card, 12.0, p.popup_bg);
-    }
 
-    // 1. 顶部居中标题 + 右侧固定/悬浮切换按钮。
-    let header = Rect::new(
-        card.x + 12.0,
-        card.y,
-        (card.w - 24.0).max(0.0),
-        POPOVER_HEADER_H,
-    );
-    let title = app.panels.doc_chrome.info_tab.title();
-    let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
-    let title_x = header.x + ((header.w - title_w) / 2.0).max(0.0);
-    ui_text(frame, app, title_x, header, title, p.text, card);
-
-    if !app.window.standalone_doc {
-        let pin = Rect::new(
-            card.right() - 32.0,
-            card.y + (POPOVER_HEADER_H - 22.0) / 2.0,
-            22.0,
-            22.0,
+        // 1. 顶部居中标题 + 右侧固定/悬浮切换按钮。
+        let header = Rect::new(
+            card.x + 12.0,
+            card.y,
+            (card.w - 24.0).max(0.0),
+            POPOVER_HEADER_H,
         );
-        let pin_hovered = app.pointer.hover == Hover::DocPopoverPin;
-        draw_button(frame, p, pin, card, pin_hovered, docked);
-        let pin_color = if docked {
-            p.accent
-        } else if pin_hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        draw_inspector_dock_icon(frame, pin, docked, pin_color);
-        app.hits.doc_popover_pin = Some(pin);
-    }
+        let title = app.panels.doc_chrome.info_tab.title();
+        let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
+        let title_x = header.x + ((header.w - title_w) / 2.0).max(0.0);
+        ui_text(frame, app, title_x, header, title, p.text, card);
 
-    // 2. 三段图标切换条（统计 | 大纲 | 反向链接）。
-    let track = Rect::new(
-        card.x + 12.0,
-        card.y + POPOVER_HEADER_H + 2.0,
-        (card.w - 24.0).max(40.0),
-        POPOVER_TAB_H - 6.0,
-    );
-    frame.rect_clipped(track, p.group_bg, 8.0, card);
-    let slot_w = track.w / DocPopoverTab::ALL.len() as f32;
-    let (raised, edge) = segment_colors(p, p.group_bg);
-    for (idx, &tab) in DocPopoverTab::ALL.iter().enumerate() {
-        let slot = Rect::new(
-            track.x + idx as f32 * slot_w,
-            track.y + 2.0,
-            slot_w,
-            track.h - 4.0,
-        )
-        .inset(2.0, 0.0);
-        let active = app.panels.doc_chrome.info_tab == tab;
-        let hovered = app.pointer.hover == Hover::DocPopoverTab(tab);
-        if active {
-            frame.rect_clipped(slot, edge, 6.0, card);
-            frame.rect_clipped(slot.inset(0.5, 0.5), raised, 5.5, card);
-        } else if hovered {
-            frame.rect_clipped(slot, p.hover, 6.0, card);
+        if !app.window.standalone_doc {
+            let pin = Rect::new(
+                card.right() - 32.0,
+                card.y + (POPOVER_HEADER_H - 22.0) / 2.0,
+                22.0,
+                22.0,
+            );
+            let pin_hovered = app.pointer.hover == Hover::DocPopoverPin;
+            draw_button(frame, p, pin, card, pin_hovered, false);
+            let pin_color = if pin_hovered { p.text } else { p.text_muted };
+            draw_inspector_dock_icon(frame, pin, false, pin_color);
+            app.hits.doc_popover_pin = Some(pin);
         }
-        let color = if active || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        draw_popover_tab_icon(frame, tab, center(slot), color, slot);
-        app.hits.doc_popover_tabs.push((slot, tab));
+
+        // 2. 三段图标切换条（统计 | 大纲 | 反向链接）。
+        let track = Rect::new(
+            card.x + 12.0,
+            card.y + POPOVER_HEADER_H + 2.0,
+            (card.w - 24.0).max(40.0),
+            POPOVER_TAB_H - 6.0,
+        );
+        frame.rect_clipped(track, p.group_bg, 8.0, card);
+        let slot_w = track.w / DocPopoverTab::ALL.len() as f32;
+        let (raised, edge) = segment_colors(p, p.group_bg);
+        for (idx, &tab) in DocPopoverTab::ALL.iter().enumerate() {
+            let slot = Rect::new(
+                track.x + idx as f32 * slot_w,
+                track.y + 2.0,
+                slot_w,
+                track.h - 4.0,
+            )
+            .inset(2.0, 0.0);
+            let active = app.panels.doc_chrome.info_tab == tab;
+            let hovered = app.pointer.hover == Hover::DocPopoverTab(tab);
+            if active {
+                frame.rect_clipped(slot, edge, 6.0, card);
+                frame.rect_clipped(slot.inset(0.5, 0.5), raised, 5.5, card);
+            } else if hovered {
+                frame.rect_clipped(slot, p.hover, 6.0, card);
+            }
+            let color = if active || hovered {
+                p.text
+            } else {
+                p.text_muted
+            };
+            draw_popover_tab_icon(frame, tab, center(slot), color, slot);
+            app.hits.doc_popover_tabs.push((slot, tab));
+        }
     }
 
     let body = app.doc_popover_body_rect();

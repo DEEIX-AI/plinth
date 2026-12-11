@@ -78,9 +78,9 @@ struct TabLabel {
     elided: bool,
 }
 
-/// 标签中除文本以外的部分的宽度（逻辑像素）：左内边距 10、文件图标、间隔 7，文本后的间隔 6、
-/// 关闭按钮 16、右内边距 6。
+/// 标签中除文本以外的部分的宽度（逻辑像素）：含文件图标（传统布局）与不带图标（写作布局）。
 const TAB_CHROME: f32 = 10.0 + icons::FILE_WIDTH + 7.0 + 6.0 + 16.0 + 6.0;
+const TAB_CHROME_COMPACT: f32 = 12.0 + 6.0 + 16.0 + 6.0;
 
 /// 上级目录名最多占文本区宽度的比例，文件名优先显示。
 const TAB_FOLDER_SHARE: f32 = 0.4;
@@ -99,8 +99,8 @@ const TAB_TOP_INSET: f32 = 4.0;
 /// 连通型标签顶部的圆角半径（逻辑像素）。
 const TAB_TOP_RADIUS: f32 = 6.0;
 
-/// 连通型当前标签底部外翻反圆角半径（逻辑像素），与 `TAB_INSET` 对齐以避免首标签左侧溢出。
-const TAB_FLARE_RADIUS: f32 = 5.0;
+/// 连通型当前标签底部外翻反圆角半径；线性框模式下取 0 保持直边分割。
+const TAB_FLARE_RADIUS: f32 = 0.0;
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///
@@ -117,13 +117,20 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
         *counts.entry(display).or_default() += 1;
     }
 
+    let compact = app.writing_workspace();
     docs.iter()
         .enumerate()
-        .map(|(index, _)| {
+        .map(|(index, doc)| {
             let name: &str = app.note_display_name(&names[index]);
             let folder = (counts[name] > 1)
                 .then(|| tab_folder(docs, index))
                 .flatten();
+            let has_icon = !compact || doc.reading.is_some();
+            let chrome = if has_icon {
+                TAB_CHROME
+            } else {
+                TAB_CHROME_COMPACT
+            };
 
             let mut text = frame.measure(FontKind::Ui, app.fonts.ui, name);
             if let Some(folder) = &folder {
@@ -131,10 +138,10 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
             }
             let width = match app.tabs.width_lock {
                 Some((locked, width)) if locked == index => width,
-                _ => ((f64::from(TAB_CHROME) + f64::from(text)).ceil() as f32)
+                _ => ((f64::from(chrome) + f64::from(text)).ceil() as f32)
                     .clamp(TAB_WIDTH_MIN, TAB_WIDTH_MAX),
             };
-            let room = width - TAB_CHROME;
+            let room = width - chrome;
 
             let Some(folder) = folder else {
                 let shown = ellipsize(frame, name, app.fonts.ui, room).into_owned();
@@ -615,7 +622,7 @@ fn draw_tab(
         frame.rect_clipped(pill, p.tab_strip_hover(), RADIUS_TAB, view);
     }
 
-    // 图标按 `tab_icon_name` 取。
+    // 图标按 `tab_icon_name` 取；写作工作区中的普通文档标签省略文件图标。
     let icon_name = tab_icon_name(doc);
     let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
     let cx = if doc.reading == Some(plinth_editor::Reading::Library) {
@@ -634,6 +641,8 @@ fn draw_tab(
             view,
         );
         icon.0 + icons::FILE_WIDTH + 7.0
+    } else if app.writing_workspace() {
+        tab.x + 12.0
     } else {
         draw_file_icon(frame, p, icon, &icon_name, view) + 7.0
     };
@@ -886,14 +895,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         let next_x = ui_text(frame, app, x, row, &text, color, row);
         x = next_x;
         if !is_last && x + sep_w < row.right() {
-            icons::chevron(
-                frame,
-                (x + sep_w * 0.5, cy),
-                7.0,
-                icons::Direction::Right,
-                p.text_dim,
-                row,
-            );
+            ui_text(frame, app, x + 5.0, row, "/", p.text_dim, row);
             x += sep_w;
         }
     }

@@ -619,8 +619,12 @@ impl App {
             .segment()
             .filter(|_| ws.selected == Some(index))
             .unwrap_or(&entry.path);
-        let browsing = self.library_shown();
         let notebook = self.notebook_sidebar();
+        if notebook && !self.library_shown() {
+            self.set_dir_expanded(index, None);
+            return;
+        }
+        let browsing = self.library_shown();
         let can_browse = (notebook || browsing)
             && self
                 .library_root()
