@@ -614,6 +614,13 @@ impl App {
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ExportDone(outcome) => self.finish_export_done(*outcome),
+            UserEvent::TrashDone(outcome) => self.finish_delete_entries(*outcome),
             UserEvent::ImageReady => self.poll_images(),
             UserEvent::Terminal => self.poll_terminal(),
         }

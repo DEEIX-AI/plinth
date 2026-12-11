@@ -249,6 +249,7 @@ impl App {
                 #[cfg(all(unix, not(target_os = "macos")))]
                 activation: None,
             },
+            tasks: Default::default(),
         };
         app.refresh_project_attribution();
         if app.extensions_enabled() {
