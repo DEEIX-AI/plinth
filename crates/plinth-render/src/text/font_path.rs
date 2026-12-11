@@ -108,14 +108,41 @@ pub(super) fn font_index() -> &'static [(String, PathBuf)] {
     })
 }
 
-/// 返回文件名以字体名 `name` 开头的字体文件；找不到时返回 `None`。
+/// 返回文件名匹配字体名 `name` 的字体文件；精确名字与常规体优先于其他前缀匹配。
 #[cfg(not(target_os = "macos"))]
 pub(super) fn resolve_file_name(name: &str) -> Option<FontFile> {
+    matching_file_name(name, font_index()).map(|path| FontFile::first(path.clone()))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn matching_file_name<'a>(name: &str, files: &'a [(String, PathBuf)]) -> Option<&'a PathBuf> {
     let target = normalize(name);
-    font_index()
+    if target.is_empty() {
+        return None;
+    }
+    let regular = format!("{target}regular");
+    files
         .iter()
-        .find(|(stem, _)| stem.starts_with(&target))
-        .map(|(_, path)| FontFile::first(path.clone()))
+        .filter(|(stem, _)| stem.starts_with(&target))
+        .min_by_key(|(stem, _)| {
+            if stem == &target {
+                0
+            } else if stem == &regular
+                || stem
+                    .strip_prefix(&regular)
+                    .is_some_and(|s| s.starts_with('['))
+            {
+                1
+            } else if stem
+                .strip_prefix(&target)
+                .is_some_and(|s| s.starts_with('['))
+            {
+                2
+            } else {
+                3
+            }
+        })
+        .map(|(_, path)| path)
 }
 
 /// 返回 Windows 的系统字体目录，即系统目录（`%SystemRoot%`，不一定在 C 盘）下的 `Fonts`。

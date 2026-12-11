@@ -3,6 +3,44 @@
 use super::*;
 use crate::text::font_list::{FontError, FontSpec};
 
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn family_file_names_prefer_regular_to_alphabetically_earlier_weights() {
+    let files: Vec<_> = [
+        "NotoSans-Black",
+        "NotoSans-Bold",
+        "NotoSans-Italic",
+        "NotoSans-Regular",
+    ]
+    .map(|name| (normalize(name), PathBuf::from(format!("{name}.ttf"))))
+    .into();
+    for (name, expected) in [
+        ("Noto Sans", "NotoSans-Regular.ttf"),
+        ("Noto Sans Regular", "NotoSans-Regular.ttf"),
+        ("Noto Sans Bold", "NotoSans-Bold.ttf"),
+        ("Noto Sans Italic", "NotoSans-Italic.ttf"),
+    ] {
+        assert_eq!(
+            matching_file_name(name, &files),
+            Some(&PathBuf::from(expected))
+        );
+    }
+    assert_eq!(matching_file_name("", &files), None);
+    assert_eq!(matching_file_name("unknown", &files), None);
+
+    let files = [
+        (normalize("NotoSans-Bold"), PathBuf::from("bold.ttf")),
+        (
+            normalize("NotoSans[wdth,wght]"),
+            PathBuf::from("variable.ttf"),
+        ),
+    ];
+    assert_eq!(
+        matching_file_name("Noto Sans", &files),
+        Some(&PathBuf::from("variable.ttf"))
+    );
+}
+
 #[test]
 fn path_spec_requires_an_existing_file() {
     let existing = std::env::current_exe().expect("测试进程自己的路径总是存在");
