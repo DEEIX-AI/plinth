@@ -73,7 +73,46 @@ impl App {
     ///
     /// `whole_line` 为 `true` 表示复制的是整行，粘贴到编辑区时插入当前行上方。
     pub(in crate::app) fn set_clipboard(&mut self, text: String, whole_line: bool) {
+        self.link.shared.copied_markdown_source.borrow_mut().take();
         self.clipboard.set_text(text, whole_line);
+    }
+
+    /// 记录当前正在从应用内已保存 Markdown 文档复制出去的剪贴板内容及其源文件路径。
+    pub(in crate::app) fn sync_markdown_copy_source(&self, keys: &[&str]) {
+        let entry = self.editor.active().and_then(|doc| {
+            let path = doc.path.as_deref()?;
+            if doc.preview_kind() != Some(plinth_editor::PreviewKind::Markdown) {
+                return None;
+            }
+            let stored: Vec<String> = keys
+                .iter()
+                .filter(|k| !k.is_empty())
+                .map(|k| (*k).to_owned())
+                .collect();
+            (!stored.is_empty()).then(|| (stored, path.to_path_buf()))
+        });
+        *self.link.shared.copied_markdown_source.borrow_mut() = entry;
+    }
+
+    /// 若 `candidates` 中任一剪贴板表示匹配最近一次应用内 Markdown 复制，返回其源文件路径。
+    pub(in crate::app) fn markdown_copy_source_for(
+        &self,
+        candidates: &[Option<&str>],
+    ) -> Option<PathBuf> {
+        let guard = self.link.shared.copied_markdown_source.borrow();
+        let (keys, path) = guard.as_ref()?;
+        let matches_key = |candidate: &str| {
+            let normalized = candidate.replace("\r\n", "\n");
+            keys.iter().any(|k| {
+                k == candidate || k == &normalized || k.replace("\r\n", "\n") == normalized
+            })
+        };
+        candidates
+            .iter()
+            .flatten()
+            .filter(|c| !c.is_empty())
+            .any(|c| matches_key(c))
+            .then(|| path.clone())
     }
 
     /// 返回剪贴板中的文本；没有时返回 `None`。

@@ -165,6 +165,8 @@ pub struct Shared {
     pub update: RefCell<Option<String>>,
     /// 应用内更新的状态。
     pub update_state: RefCell<UpdateState>,
+    /// 最近一次从应用内 Markdown 文档复制到剪贴板的文本及源文件路径，用于跨文档粘贴时重算相对路径。
+    pub copied_markdown_source: RefCell<Option<(Vec<String>, PathBuf)>>,
 }
 
 impl Shared {

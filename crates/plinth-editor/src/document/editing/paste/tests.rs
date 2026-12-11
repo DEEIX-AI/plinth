@@ -306,3 +306,98 @@ fn workspace_image_folder_resolves_workspace_and_doc_relative_paths() {
         PathBuf::from("/tmp/ws/sub")
     );
 }
+
+#[test]
+fn cross_doc_markdown_rewrites_relative_links_and_preserves_code_and_urls() {
+    let dir = std::env::temp_dir().join(format!("plinth-cross-doc-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("a/sub/assets")).unwrap();
+    fs::create_dir_all(dir.join("b")).unwrap();
+    fs::create_dir_all(dir.join("docs")).unwrap();
+    fs::write(dir.join("a/sub/assets/fig.png"), b"png").unwrap();
+    fs::write(dir.join("docs/ref note.md"), b"# ref").unwrap();
+
+    let src = dir.join("a/sub/src.md");
+    let dst = dir.join("b/dst.md");
+    let input = concat!(
+        "![图](assets/fig.png)\n",
+        "![带锚点](./assets/fig.png#zoom=50)\n",
+        "[参考](../../docs/ref%20note.md#sec)\n",
+        "[定义]: ../../docs/ref%20note.md\n",
+        "<img src=\"assets/fig.png\" width=\"100\">\n",
+        "<a href=\"../../docs/ref%20note.md\">html</a>\n",
+        "[外链](https://example.com/a/b.png) `![行内代码](assets/fig.png)`\n",
+        "```markdown\n",
+        "![围栏内](assets/fig.png)\n",
+        "```\n",
+    );
+    let (rewritten, created) =
+        rewrite_cross_doc_markdown(input, &src, &dst, None, false, Some(&dir));
+    assert!(created.is_empty());
+    assert!(
+        rewritten.contains("![图](../a/sub/assets/fig.png)"),
+        "{rewritten}"
+    );
+    assert!(
+        rewritten.contains("![带锚点](../a/sub/assets/fig.png#zoom=50)"),
+        "{rewritten}"
+    );
+    assert!(
+        rewritten.contains("[参考](<../docs/ref note.md#sec>)"),
+        "{rewritten}"
+    );
+    assert!(
+        rewritten.contains("[定义]: <../docs/ref note.md>"),
+        "{rewritten}"
+    );
+    assert!(
+        rewritten.contains("<img src=\"../a/sub/assets/fig.png\" width=\"100\">"),
+        "{rewritten}"
+    );
+    assert!(
+        rewritten.contains("<a href=\"../docs/ref%20note.md\">html</a>"),
+        "{rewritten}"
+    );
+    assert!(rewritten.contains("[外链](https://example.com/a/b.png)"));
+    assert!(rewritten.contains("`![行内代码](assets/fig.png)`"));
+    assert!(rewritten.contains("```markdown\n![围栏内](assets/fig.png)\n```"));
+
+    // 同一文档内粘贴直接原样返回，不复制也不改写。
+    let (same_doc_out, same_doc_created) = rewrite_cross_doc_markdown(
+        "![图](assets/fig.png)",
+        &src,
+        &src,
+        Some(&dir.join("a/sub/src.assets")),
+        true,
+        Some(&dir),
+    );
+    assert_eq!(same_doc_out, "![图](assets/fig.png)");
+    assert!(same_doc_created.is_empty());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cross_doc_markdown_copies_images_into_per_doc_asset_folder_even_for_siblings() {
+    let dir = std::env::temp_dir().join(format!("plinth-cross-doc-assets-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("notes/a.assets")).unwrap();
+    fs::write(dir.join("notes/a.assets/pic.png"), b"img-bytes").unwrap();
+    let src = dir.join("notes/a.md");
+    let dst = dir.join("notes/b.md");
+    let dst_assets = dir.join("notes/b.assets");
+
+    let (rewritten, created) = rewrite_cross_doc_markdown(
+        "![图](a.assets/pic.png) 和 [链接](other.md)",
+        &src,
+        &dst,
+        Some(&dst_assets),
+        true,
+        Some(&dir),
+    );
+    assert_eq!(rewritten, "![图](b.assets/pic.png) 和 [链接](other.md)");
+    assert_eq!(created.len(), 1);
+    assert!(dst_assets.join("pic.png").is_file());
+
+    let _ = fs::remove_dir_all(&dir);
+}
