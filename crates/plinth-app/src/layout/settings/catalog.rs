@@ -327,6 +327,9 @@ pub enum Setting {
     HotExit,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
+    /// 打开放弃（不保存）草稿的临时恢复目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    DiscardedDraftsFolder,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
     StartupBehavior,
     /// 默认文件位置。

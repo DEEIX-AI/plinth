@@ -201,16 +201,18 @@ impl SettingsPage {
             ],
             SettingsPage::Workspace => {
                 let mut sections = vec![
-                    group(
-                        t!("settings-section-save-restore"),
-                        vec![
+                    group(t!("settings-section-save-restore"), {
+                        let mut items = vec![
                             Setting::StartupBehavior,
                             Setting::DefaultFileLocation,
                             Setting::AutoSave,
                             Setting::HotExit,
                             Setting::ConfirmClose,
-                        ],
-                    ),
+                        ];
+                        #[cfg(not(target_arch = "wasm32"))]
+                        items.push(Setting::DiscardedDraftsFolder);
+                        items
+                    }),
                     group(
                         t!("settings-section-folders-tabs"),
                         vec![

@@ -690,11 +690,15 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 | Setting::SyncAddFolder
                 | Setting::SyncNow
                 | Setting::SyncProfilesFile
+                | Setting::DiscardedDraftsFolder
                 | Setting::ExportPresetsFile => {
                     let label = match row.setting {
                         Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud-btn"),
                         Setting::SyncNow => t!("settings-sync-now-btn"),
                         Setting::SyncProfilesFile => t!("settings-sync-profiles-file-btn"),
+                        Setting::DiscardedDraftsFolder => {
+                            t!("settings-discarded-drafts-folder-btn")
+                        }
                         Setting::ExportPresetsFile => t!("settings-export-presets-file-btn"),
                         _ => t!("settings-sync-add-folder-btn"),
                     };
