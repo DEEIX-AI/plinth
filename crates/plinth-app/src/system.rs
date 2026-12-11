@@ -567,13 +567,13 @@ pub fn local_time() -> (i32, i32, i32, i32, i32, i32) {
     local_time_from_secs(secs)
 }
 
-/// 将 Unix 秒时间戳换算为日期时间：年、月、日、时、分、秒（`wasm32` 使用 UTC）。
-#[cfg(target_arch = "wasm32")]
-fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
+/// 将 Unix 秒时间戳换算为日期时间：年、月、日、时、分、秒（`wasm32` / Windows 使用 UTC）。
+#[cfg(not(unix))]
+pub fn local_time_from_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     civil_from_unix_secs(secs)
 }
 
-#[cfg(any(unix, target_arch = "wasm32"))]
+#[allow(dead_code)]
 fn civil_from_unix_secs(secs: i64) -> (i32, i32, i32, i32, i32, i32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);

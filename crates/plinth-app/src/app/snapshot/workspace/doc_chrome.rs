@@ -98,6 +98,8 @@ fn doc_actions_popover_tabs_and_bottom_format_bar_work() {
     assert_eq!(stats.paragraphs, 4);
     assert!(stats.chars > 0);
     assert_eq!(stats.read_minutes, 1);
+    assert!(stats.modified.is_some());
+    assert!(stats.created.is_some());
 
     // 2. 切到「大纲」：左侧栏关闭时仍可同步标题并支持点击跳转。
     let outline_tab = app

@@ -110,6 +110,8 @@ pub struct Metadata {
     pub len: u64,
     /// 修改时间；文件系统不提供时为 `None`。
     pub modified: Option<Stamp>,
+    /// 创建时间；文件系统不提供时为 `None`。
+    pub created: Option<Stamp>,
     /// 是否只读：Unix 上所有写权限位均未设置，Windows 上设置了只读属性。
     pub readonly: bool,
     /// 是否为云盘仅在线占位文件（macOS `SF_DATALESS` 或 Windows Cloud Files 占位属性）。
@@ -185,6 +187,7 @@ impl From<&std::fs::Metadata> for Metadata {
             kind,
             len: metadata.len(),
             modified: metadata.modified().ok().map(Stamp::from),
+            created: metadata.created().ok().map(Stamp::from),
             readonly: metadata.permissions().readonly(),
             cloud_placeholder: is_cloud_placeholder(metadata),
             unix,

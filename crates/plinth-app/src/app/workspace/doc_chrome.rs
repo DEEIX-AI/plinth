@@ -163,36 +163,27 @@ pub(crate) struct DocumentStats {
     pub chars: usize,
     pub paragraphs: usize,
     pub read_minutes: usize,
-    pub bytes: usize,
     pub modified: Option<String>,
+    pub created: Option<String>,
 }
 
-/// 将 Unix 时间戳秒数格式化为 `YYYY-MM-DD HH:MM`（UTC）。
-fn format_utc_minutes(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let hour = rem / 3600;
-    let minute = (rem % 3600) / 60;
-
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = mp + if mp < 10 { 3 } else { -9 };
-    if month <= 2 {
-        year += 1;
-    }
+/// 将时间戳格式化为本地时间的 `YYYY-MM-DD HH:MM`。
+fn format_minutes(secs: i64) -> String {
+    let (year, month, day, hour, minute, _) = crate::system::local_time_from_secs(secs);
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
 }
 
-fn file_modified(path: Option<&Path>) -> Option<String> {
-    let path = path?;
-    let meta = plinth_backend::fs::metadata(path).ok()?;
-    meta.modified.map(|stamp| format_utc_minutes(stamp.secs))
+fn file_timestamps(path: Option<&Path>) -> (Option<String>, Option<String>) {
+    let Some(path) = path else {
+        return (None, None);
+    };
+    let Ok(meta) = plinth_backend::fs::metadata(path) else {
+        return (None, None);
+    };
+    (
+        meta.modified.map(|s| format_minutes(s.secs)),
+        meta.created.map(|s| format_minutes(s.secs)),
+    )
 }
 
 fn count_paragraphs<'a>(chunks: impl Iterator<Item = &'a str>) -> usize {
@@ -479,17 +470,16 @@ impl App {
             .unwrap_or_else(|| plinth_preview::markdown::words::count(rope.chunks()));
         let chars = rope.len_chars();
         let paragraphs = count_paragraphs(rope.chunks());
-        let bytes = rope.len_bytes();
         let read_minutes = (words / 220).max(1);
-        let modified = file_modified(doc.path.as_deref());
+        let (modified, created) = file_timestamps(doc.path.as_deref());
         Some(DocumentStats {
             status,
             words,
             chars,
             paragraphs,
             read_minutes,
-            bytes,
             modified,
+            created,
         })
     }
 }

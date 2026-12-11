@@ -63,16 +63,6 @@ fn format_number(n: usize) -> String {
     out
 }
 
-fn format_bytes(bytes: usize) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
 /// 绘制右上角浮动文档操作胶囊（`BIU` · `ⓘ` · `⋮`）。
 pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
     let capsule = app.layout.doc_actions;
@@ -307,11 +297,11 @@ fn draw_stats_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
     );
     frame.rect_clipped(meta, p.group_bg, 8.0, body);
 
-    let modified_value = stats.modified.unwrap_or_else(|| stats.status.to_owned());
-    let size_value = format!("{} · {}", format_bytes(stats.bytes), stats.status);
+    let modified_value = stats.modified.as_deref().unwrap_or(stats.status);
+    let created_value = stats.created.as_deref().unwrap_or("—");
     let rows = [
-        (modified_value.as_str(), t!("doc-stats-modified")),
-        (size_value.as_str(), t!("doc-stats-size")),
+        (modified_value, t!("doc-stats-modified")),
+        (created_value, t!("doc-stats-created")),
     ];
     let row_h = (meta.h - 12.0) / 2.0;
     for (idx, (primary, secondary)) in rows.into_iter().enumerate() {
