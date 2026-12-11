@@ -813,3 +813,26 @@ fn manual_sort_orders_per_directory_and_appends_new_entries() {
     ws.set_manual_sort(false);
     assert_eq!(names(&ws), ["alpha", "beta", "middle.md", "zeta.md"]);
 }
+
+#[test]
+fn supported_only_hides_unsupported_binary_files_while_keeping_dirs_and_code() {
+    let root = crate::test_util::scratch("ws-supported-only");
+    fs::write(root.join("note.md"), "# hi\n").unwrap();
+    fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+    fs::write(root.join("archive.bin"), [0u8, 1, 2]).unwrap();
+    fs::write(root.join("cover.png"), [0u8, 1, 2]).unwrap();
+    let mut ws = Workspace::open(&root).unwrap();
+    let names =
+        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|e| e.name.clone()).collect() };
+    assert_eq!(
+        names(&ws),
+        ["archive.bin", "cover.png", "main.rs", "note.md"]
+    );
+    ws.set_supported_only(true);
+    assert_eq!(names(&ws), ["cover.png", "main.rs", "note.md"]);
+    ws.set_supported_only(false);
+    assert_eq!(
+        names(&ws),
+        ["archive.bin", "cover.png", "main.rs", "note.md"]
+    );
+}

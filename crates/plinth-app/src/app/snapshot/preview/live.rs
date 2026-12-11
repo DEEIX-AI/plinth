@@ -1368,3 +1368,69 @@ fn inline_format_word_caret_partial_split_and_cjk_punct_in_live_preview() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn tab_escapes_inline_formatting_and_paired_delimiters_in_live_preview() {
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+    let (mut app, dir) = live_doc(
+        "md-tab-escape",
+        "text **bold** and `code` and $x$ and [link](https://a.dev) end\n",
+    );
+    let press_tab = |app: &mut App, shift: bool| -> bool {
+        app.pointer.modifiers = if shift {
+            ModifiersState::SHIFT
+        } else {
+            ModifiersState::empty()
+        };
+        let handled = app.markdown_key(&Key::Named(NamedKey::Tab), false);
+        app.pointer.modifiers = ModifiersState::empty();
+        handled
+    };
+
+    // Bold: Tab jumps past closing `**`, Shift+Tab right after opening `**` jumps before it.
+    put_caret(&mut app, "bold", true);
+    assert!(press_tab(&mut app, false));
+    assert_eq!(
+        with_caret(&app),
+        "text **bold**| and `code` and $x$ and [link](https://a.dev) end\n"
+    );
+    put_caret(&mut app, "**bold", false);
+    if let Some(doc) = app.editor.active_mut() {
+        doc.selection = plinth_core::Selection::point(doc.selection.head + 2);
+    }
+    assert!(press_tab(&mut app, true));
+    assert_eq!(
+        with_caret(&app),
+        "text |**bold** and `code` and $x$ and [link](https://a.dev) end\n"
+    );
+
+    // Inline code & math & Markdown link label `[link|](url)`.
+    put_caret(&mut app, "code", true);
+    assert!(press_tab(&mut app, false));
+    assert_eq!(
+        with_caret(&app),
+        "text **bold** and `code`| and $x$ and [link](https://a.dev) end\n"
+    );
+
+    put_caret(&mut app, "$x", true);
+    assert!(press_tab(&mut app, false));
+    assert_eq!(
+        with_caret(&app),
+        "text **bold** and `code` and $x$| and [link](https://a.dev) end\n"
+    );
+
+    put_caret(&mut app, "link", true);
+    assert!(press_tab(&mut app, false));
+    assert_eq!(
+        with_caret(&app),
+        "text **bold** and `code` and $x$ and [link](https://a.dev)| end\n"
+    );
+
+    // Setting `markdown_tab_escape = Some(false)` disables inline escape.
+    app.config.markdown_tab_escape = Some(false);
+    put_caret(&mut app, "bold", true);
+    assert!(!press_tab(&mut app, false));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

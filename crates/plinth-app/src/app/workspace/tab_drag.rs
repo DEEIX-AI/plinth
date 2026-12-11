@@ -144,14 +144,22 @@ impl App {
         self.request_redraw();
     }
 
-    /// `(x, y)` 是否离开了前台窗格的标签栏那一行：上下离开，或进了另一个窗格。左右拖过两端仍算
-    /// 在标签栏里。
+    /// `(x, y)` 是否离开了前台窗格的标签栏那一行：上下离开、进到另一个窗格，或在横向越出
+    /// 窗口外并命中另一个窗口时视为拖出；仅在同一窗口内横向拖过两端仍用于重排到最左/最右端。
     fn outside_tab_bar(&self, (x, y): (f32, f32)) -> bool {
         let bar = self.layout.tabs;
+        let win = self.layout.window;
         let other = self.pane_at(x, y).map(|r| r.id);
+        let hits_other_window = (x < -OUTSIDE || x > win.w + OUTSIDE)
+            && self
+                .link
+                .key
+                .zip(self.screen_point((x, y)))
+                .is_some_and(|(from, pos)| self.link.shared.window_at_screen(pos, from).is_some());
         y < bar.y - OUTSIDE
             || y > bar.bottom() + OUTSIDE
             || other.is_some_and(|id| id != self.editor.panes.focused)
+            || hits_other_window
     }
 
     /// 是否正在拖动标签（已超过 [`THRESHOLD`]）。
@@ -211,6 +219,45 @@ impl App {
                     self.pick_in_directory(crate::app::Pick::SaveAs(drag.id), Some(dir));
                 } else if let Some((drop, _)) = self.tab_drop_at(&docs, self.pointer.mouse, copy) {
                     self.drop_tabs(&docs, drag.id, drop, copy);
+                } else if let Some(from) = self.link.key {
+                    let screen = self.screen_point((x, y));
+                    if let Some(pos) = screen
+                        && let Some((to, _)) = self.link.shared.window_at_screen(pos, from)
+                    {
+                        self.link
+                            .shared
+                            .request(crate::plinth::Request::TransferTabsToWindow {
+                                from,
+                                to,
+                                docs,
+                                active: drag.id,
+                                copy,
+                            });
+                    } else if x < -OUTSIDE
+                        || y < -OUTSIDE
+                        || x > self.layout.window.w + OUTSIDE
+                        || y > self.layout.window.h + OUTSIDE
+                    {
+                        let allow_detach = copy
+                            || self.editor.documents.len() > docs.len()
+                            || self.editor.root().is_some()
+                            || docs.iter().any(|id| {
+                                self.editor.document(*id).is_some_and(|d| d.path.is_some())
+                            });
+                        if allow_detach {
+                            let position =
+                                screen.map(|(sx, sy)| (sx.round() as i32, sy.round() as i32));
+                            self.link
+                                .shared
+                                .request(crate::plinth::Request::DetachTabsToWindow {
+                                    from,
+                                    docs,
+                                    active: drag.id,
+                                    position,
+                                    copy,
+                                });
+                        }
+                    }
                 }
             }
             self.request_redraw();

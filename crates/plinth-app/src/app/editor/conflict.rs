@@ -44,6 +44,28 @@ impl ConflictAction {
     }
 }
 
+/// 磁盘已删除文件提醒卡片上的按钮。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeletedAction {
+    /// 按当前缓冲内容重新在磁盘创建文件（必要时一并创建父目录）。
+    Recreate,
+    /// 关闭该标签。
+    Close,
+}
+
+impl DeletedAction {
+    /// 删除提示卡片上从左到右的按钮。
+    pub const ALL: [DeletedAction; 2] = [DeletedAction::Recreate, DeletedAction::Close];
+
+    /// 按钮上的文字。
+    pub fn label(self) -> &'static str {
+        match self {
+            DeletedAction::Recreate => t!("workspace-deleted-recreate"),
+            DeletedAction::Close => t!("workspace-deleted-close"),
+        }
+    }
+}
+
 /// `⌘S` 保存冲突的文档时，提示框上的选择。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverwriteChoice {
@@ -64,6 +86,84 @@ impl App {
             .map(|doc| doc.name().into_owned())
     }
 
+    /// 当前文档已在磁盘被外部删除（且未处于冲突中）时返回它的名字，删除提示卡片据此显示。
+    pub(crate) fn active_deleted(&self) -> Option<String> {
+        self.editor
+            .active()
+            .filter(|doc| !doc.in_conflict() && doc.is_deleted_on_disk())
+            .map(|doc| doc.name().into_owned())
+    }
+
+    /// 对当前已从磁盘删除的文档执行提示卡片上的操作 `action`。
+    pub(in crate::app) fn resolve_deleted(&mut self, action: DeletedAction) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let id = doc.id;
+        let dirty = doc.is_dirty();
+        match action {
+            DeletedAction::Recreate => {
+                self.save_by_id(id);
+            }
+            DeletedAction::Close => {
+                if dirty {
+                    self.request_close(crate::app::CloseRequest::Tabs(vec![id]));
+                } else {
+                    let reopen_home = self.writing_workspace()
+                        && self.library_root().is_some()
+                        && self
+                            .editor
+                            .document(id)
+                            .is_some_and(|d| d.reading != Some(plinth_editor::Reading::Library));
+                    self.close_documents(&[id]);
+                    if reopen_home && self.editor.documents.is_empty() {
+                        self.ensure_default_home_tab();
+                        self.relayout();
+                    }
+                }
+            }
+        }
+        self.set_hover(Hover::None);
+        self.request_redraw();
+    }
+
+    /// 手动保存已在磁盘被删除的文档前确认是否重新创建文件（及已删除的父目录）。
+    pub(in crate::app) fn confirm_recreate_deleted(&mut self, id: DocumentId) -> bool {
+        let Some(doc) = self.editor.document_mut(id) else {
+            return false;
+        };
+        if !doc.deleted_on_disk() {
+            return false;
+        }
+        doc.set_disk_deleted(true);
+        let name = doc.name().into_owned();
+        let missing_parent = doc
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .is_some_and(|parent| !plinth_backend::fs::is_dir(parent));
+        self.request_redraw();
+
+        if self.window.handle.is_some() {
+            self.show_confirm(
+                &t!("workspace-deleted-recreate-title", name = name.as_str()),
+                t!("workspace-deleted-recreate-detail"),
+                t!("workspace-deleted-recreate-confirm"),
+                move |yes| yes.then_some(UserEvent::RecreateDeleted(id)),
+            );
+            return true;
+        }
+
+        if missing_parent {
+            self.notify(
+                NoticeKind::Warning,
+                t!("workspace-deleted-recreate-title", name = name.as_str()),
+            );
+            return true;
+        }
+        false
+    }
+
     /// 对当前文档执行冲突卡片上的操作 `action`。
     pub(in crate::app) fn resolve_conflict(&mut self, action: ConflictAction) {
         let Some(id) = self.editor.active().map(|d| d.id) else {
@@ -75,6 +175,7 @@ impl App {
             ConflictAction::KeepMine => {
                 if let Some(doc) = self.editor.document_mut(id) {
                     doc.keep_mine();
+                    self.auto_save_watch.tried.retain(|(d, _)| *d != id);
                     self.flash(t!("editor-disk-conflict-kept-mine"));
                 }
             }
@@ -92,9 +193,8 @@ impl App {
         let Some(path) = doc.path.clone() else {
             return;
         };
-        let mine = doc.text_range(0, usize::MAX).unwrap_or_default();
         let copy_path = conflict_copy_path(&path, crate::system::local_time());
-        if let Err(error) = plinth_backend::fs::write(&copy_path, mine.as_bytes()) {
+        if let Err(error) = doc.write_copy(&copy_path) {
             let error = error.to_string();
             self.notify(
                 NoticeKind::Error,
@@ -102,15 +202,12 @@ impl App {
             );
             return;
         }
-        let copy_name = plinth_editor::display_name(&copy_path);
-        self.take_disk_version(id);
+        let copy_name = plinth_editor::display_name(&copy_path).into_owned();
+        self.files_created(vec![copy_path]);
         if self.library_shown() {
             self.refresh_library();
         }
-        self.flash(t!(
-            "editor-disk-conflict-kept-both",
-            name = copy_name.as_ref()
-        ));
+        self.take_disk_version_with(id, Some(copy_name));
     }
 
     /// 打开（或刷新）一个并排差异的标签：左边是磁盘上的版本，右边是未保存的内容。
@@ -208,6 +305,10 @@ impl App {
     /// 读取和比较在后台进行（大文件需要重新建索引，普通文件需要逐行比较），完成后由
     /// [`App::finish_take_disk_version`] 换上。
     fn take_disk_version(&mut self, id: DocumentId) {
+        self.take_disk_version_with(id, None);
+    }
+
+    fn take_disk_version_with(&mut self, id: DocumentId, kept_copy: Option<String>) {
         let Some(take) = self
             .editor
             .document(id)
@@ -218,12 +319,17 @@ impl App {
         let ticket = self.disk.rereads.reencodes.issue(id);
         let sender = self.disk.rereads.results.0.clone();
         self.spawn_then(UserEvent::Reread, move || {
-            let _ = sender.send((id, ticket, DiskBack::Taken(take.read())));
+            let _ = sender.send((id, ticket, DiskBack::Taken(take.read(), kept_copy)));
         });
     }
 
     /// 换上后台读好的磁盘版本 `read`；读取期间文档被编辑过时不换，冲突仍然保留。
-    pub(in crate::app) fn finish_take_disk_version(&mut self, id: DocumentId, read: DiskTaken) {
+    pub(in crate::app) fn finish_take_disk_version(
+        &mut self,
+        id: DocumentId,
+        read: DiskTaken,
+        kept_copy: Option<String>,
+    ) {
         let Some(doc) = self.editor.document_mut(id) else {
             return;
         };
@@ -231,21 +337,34 @@ impl App {
         match doc.finish_take_disk_version(read) {
             Ok(None) => {}
             Ok(Some(undoable)) => {
-                let undo = crate::keymap::shortcut(crate::keymap::Action::Undo);
-                self.flash(match undo {
-                    Some(key) if undoable => {
-                        t!(
-                            "editor-disk-conflict-took-disk-key",
-                            name = name.as_str(),
-                            key = key
-                        )
-                    }
-                    None if undoable => t!("editor-disk-conflict-took-disk", name = name.as_str()),
-                    _ => t!("editor-disk-conflict-reloaded", name = name.as_str()),
-                });
+                if let Some(copy_name) = kept_copy {
+                    self.flash(t!(
+                        "editor-disk-conflict-kept-both",
+                        name = copy_name.as_str()
+                    ));
+                } else {
+                    let undo = crate::keymap::shortcut(crate::keymap::Action::Undo);
+                    self.flash(match undo {
+                        Some(key) if undoable => {
+                            t!(
+                                "editor-disk-conflict-took-disk-key",
+                                name = name.as_str(),
+                                key = key
+                            )
+                        }
+                        None if undoable => {
+                            t!("editor-disk-conflict-took-disk", name = name.as_str())
+                        }
+                        _ => t!("editor-disk-conflict-reloaded", name = name.as_str()),
+                    });
+                }
+                self.preview.markdown.reset_doc_transients(id);
+                self.caches.sticky_cache = None;
                 self.load_document_attribution(id);
+                self.advance_markdown();
                 self.relayout();
                 self.ensure_caret_visible();
+                self.request_redraw();
             }
             Err(e) => {
                 let error = e.to_string();
@@ -314,6 +433,7 @@ impl App {
             OverwriteChoice::Overwrite => {
                 if let Some(doc) = self.editor.document_mut(id) {
                     doc.keep_mine();
+                    self.auto_save_watch.tried.retain(|(d, _)| *d != id);
                 }
                 self.save_by_id(id);
             }

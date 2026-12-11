@@ -486,6 +486,69 @@ fn writing_workspace_split_panes_render_both_tab_bars_and_navigate_independently
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn reopening_closed_tab_restores_untitled_draft_and_origin_pane() {
+    let dir = sample_folder("panes-reopen-closed");
+    let mut app = app_with(&dir.join("short.rs"), false);
+    app.open_path(&dir.join("src/main.rs"));
+    let left_pane = app.editor.panes.focused;
+
+    // 左边保留 short.rs，右边拆出一个窗格并新建带内容的未命名草稿和已保存文件。
+    app.run_action(Action::SplitRight);
+    let right_pane = app.editor.panes.focused;
+    assert_ne!(left_pane, right_pane);
+    app.open_path(&dir.join("a.txt"));
+
+    // 切回左窗格并在其中新建一个带文本的未命名草稿，随后直接移除（模拟不保存或关闭）。
+    app.focus_pane(left_pane);
+    app.new_file();
+    app.run(Command::Insert("left draft text".into()));
+    let draft_index = app.editor.active.unwrap();
+    if let Some(doc) = app.editor.active_mut() {
+        doc.selection = plinth_core::Selection::point(5);
+    }
+    app.close_tab(draft_index);
+    app.answer_save_prompt(crate::app::SaveChoice::Discard);
+
+    // 空白未命名草稿不应计入关闭历史。
+    app.new_file();
+    let empty_index = app.editor.active.unwrap();
+    app.close_tab(empty_index);
+
+    // 在右侧窗格聚焦的情况下执行「重新打开已关闭标签」：应自动切回左侧来源窗格并恢复草稿文本和光标。
+    app.focus_pane(right_pane);
+    assert_eq!(app.editor.panes.focused, right_pane);
+    app.reopen_closed();
+    assert_eq!(app.editor.panes.focused, left_pane);
+    let reopened = app.editor.active().unwrap();
+    assert!(reopened.path.is_none());
+    assert_eq!(
+        reopened.text().rope().unwrap().to_string(),
+        "left draft text"
+    );
+    assert_eq!(reopened.selection.head, 5);
+
+    // 若来源窗格已不存在，则优雅回退到当前激活窗格重新打开，不会崩溃。
+    let a_path = plinth_editor::canonical_path(&dir.join("a.txt"));
+    app.focus_pane(right_pane);
+    let a_idx = app
+        .editor
+        .tabs()
+        .iter()
+        .position(|d| d.path.as_deref() == Some(a_path.as_path()))
+        .unwrap();
+    app.close_tab(a_idx);
+    app.run_action(Action::Unsplit);
+    assert!(!app.editor.panes.is_split());
+    app.reopen_closed();
+    assert_eq!(
+        app.editor.active().unwrap().path.as_deref(),
+        Some(a_path.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 手动运行：截一张三个窗格（右边再上下拆）加上拆分过的终端的图。
 #[cfg(all(unix, feature = "experimental-modules"))]
 #[test]

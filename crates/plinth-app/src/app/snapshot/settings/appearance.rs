@@ -162,6 +162,12 @@ fn a_font_can_be_chosen_from_the_menu() {
     let mut app = app_with(&dir, false);
     app.open_settings();
     app.settings_show_page(Setting::EditorFont.page().unwrap());
+    let layout = app.settings_layout();
+    let initial_row = layout.row(Setting::EditorFont).unwrap().row;
+    if initial_row.bottom() > layout.body.bottom() {
+        app.settings.scroll =
+            (initial_row.bottom() - layout.body.bottom() + 8.0).min(layout.max_scroll());
+    }
     paint(&mut app);
 
     // 点输入框右端的按钮弹出字体菜单；点其余位置仍是输入框。
