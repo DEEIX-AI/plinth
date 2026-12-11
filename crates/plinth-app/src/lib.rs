@@ -311,13 +311,15 @@ pub(crate) fn open_launch_targets(
             plinth_config::StartupBehavior::RestoreFilesAndFolders => {
                 let session = state
                     .last_session()
-                    .filter(|session| open_session_folder(editor, session));
+                    .filter(|session| open_session_folder(editor, session))
+                    .or(state.folderless_session.as_ref());
                 app::restore_at_launch(editor, session, backup_root)
             }
             plinth_config::StartupBehavior::RestoreFolders => {
                 let session = state
                     .last_session()
-                    .filter(|session| open_session_folder(editor, session));
+                    .filter(|session| open_session_folder(editor, session))
+                    .or(state.folderless_session.as_ref());
                 app::restore_at_launch_with(editor, session, backup_root, false)
             }
             plinth_config::StartupBehavior::NewFile => {

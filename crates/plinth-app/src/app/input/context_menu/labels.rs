@@ -57,7 +57,8 @@ impl App {
                 };
                 MenuLabel::plain(label)
             }
-            MenuCommand::SwitchNotebookWorkspace(i) => {
+            MenuCommand::SwitchNotebookWorkspace(i)
+            | MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
                 let Some(MenuTarget::NotebookWorkspaces { roots, .. }) =
                     self.overlays.context_menu.as_ref().map(|menu| &menu.target)
                 else {
@@ -164,6 +165,14 @@ impl App {
                 MenuLabel::plain(title)
             }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
+            MenuCommand::OpenFiles
+                if matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::RecentFolder(_) | MenuTarget::SyncFolder(_))
+                ) =>
+            {
+                MenuLabel::plain(t!("cmd-open-selected"))
+            }
             MenuCommand::GroupFolder(i, j) => self.group_folder_label(i, j),
             MenuCommand::ShowTab(i) => self.tab_list_label(i),
             MenuCommand::TerminalDock => {
@@ -244,6 +253,14 @@ impl App {
                     subtitle: None,
                     tooltip: None,
                 }
+            }
+            MenuCommand::OpenRecentInNewWindow(_)
+                if matches!(
+                    self.overlays.context_menu.as_ref().map(|m| &m.target),
+                    Some(MenuTarget::RecentFolder(_))
+                ) =>
+            {
+                MenuLabel::plain(t!("menu-open-in-new-window"))
             }
             MenuCommand::OpenRecentInNewWindow(i) => {
                 let label = self.recent_label(i);

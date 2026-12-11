@@ -52,6 +52,18 @@ impl App {
                         }
                     }
                 }
+                MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
+                    if let Some(path) = roots.get(i) {
+                        if plinth_backend::fs::is_dir(path) {
+                            self.open_in_new_window(path);
+                        } else {
+                            self.flash(t!(
+                                "workspace-folder-missing",
+                                path = path.display().to_string()
+                            ));
+                        }
+                    }
+                }
                 MenuCommand::NotebookTypora => {
                     if let (Some(root), Some(app)) = (roots.first(), typora)
                         && self.library_root() == Some(root.as_path())
@@ -460,8 +472,20 @@ impl App {
             MenuTarget::Indent(id)
             | MenuTarget::LineEnding(id)
             | MenuTarget::Encoding(id)
+            | MenuTarget::ReopenEncoding(id)
+            | MenuTarget::SaveEncoding(id)
             | MenuTarget::ReadOnly(id)
             | MenuTarget::Language(id) => self.run_status_command(command, id),
+            MenuTarget::RecentFolder(_) => match command {
+                MenuCommand::OpenRecent(i) => self.run_start_action(StartAction::Recent(i)),
+                MenuCommand::OpenRecentInNewWindow(i) => self.open_recent_in_new_window(i),
+                _ => {}
+            },
+            MenuTarget::SyncFolder(index) => match command {
+                MenuCommand::OpenFiles => self.open_sync_folder(index),
+                MenuCommand::OpenInNewWindow => self.open_sync_folder_in_new_window(index),
+                _ => {}
+            },
             MenuTarget::TabList => {
                 if let MenuCommand::ShowTab(i) = command {
                     self.activate_tab(i);
@@ -607,6 +631,10 @@ impl App {
                 self.activate_tab(index);
                 let down = command == MenuCommand::MoveToSplitDown;
                 self.move_to_split(if down { Axis::Column } else { Axis::Row });
+            }
+            MenuCommand::MoveTabToWindow => {
+                self.activate_tab(index);
+                self.move_active_to_new_window();
             }
             MenuCommand::ReadOnly(on) => self.set_read_only(id, on),
             MenuCommand::CloseOthers => {

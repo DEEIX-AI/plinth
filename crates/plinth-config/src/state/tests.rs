@@ -79,6 +79,7 @@ fn sample() -> State {
         note_property_schema: BTreeMap::from([("/b".into(), Json::Object(BTreeMap::new()))]),
         notebook_workspaces: Vec::new(),
         pinned_folders: vec![std::env::temp_dir().join("项目")],
+        folderless_session: None,
         sessions: vec![
             Session {
                 folder: PathBuf::from("/a/项目"),
@@ -625,4 +626,22 @@ fn manual_sort_and_orders_roundtrip_and_default_when_missing() {
     let legacy_session = legacy.session_for(Path::new("/legacy")).unwrap();
     assert!(!legacy_session.manual_sort);
     assert!(legacy_session.manual_orders.is_empty());
+}
+
+#[test]
+fn folderless_session_roundtrips_through_state_json() {
+    let mut state = State::default();
+    let note = PathBuf::from("/tmp/standalone/note.md");
+    state.folderless_session = Some(Session {
+        tabs: vec![Tab::File(note.clone())],
+        active: Some(0),
+        sidebar_hidden: true,
+        ..Session::default()
+    });
+    let parsed = State::parse(&state.to_json());
+    let session = parsed.folderless_session.as_ref().unwrap();
+    assert!(session.folder.as_os_str().is_empty());
+    assert_eq!(session.tabs, [Tab::File(note)]);
+    assert_eq!(session.active, Some(0));
+    assert!(session.sidebar_hidden);
 }

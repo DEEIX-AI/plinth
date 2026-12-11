@@ -319,6 +319,21 @@ impl App {
             return;
         }
         self.window.hidden = false;
+        if self.editor.root().is_none()
+            && self.editor.documents.is_empty()
+            && self.config.effective_startup_behavior()
+                == plinth_config::StartupBehavior::RestoreFilesAndFolders
+            && let Some(session) = self.state.folderless_session.clone()
+        {
+            let restored = crate::app::restore_tabs_with(
+                &mut self.editor,
+                Some(&session),
+                self.backup.root.as_deref(),
+                true,
+            );
+            self.adopt_restored(restored);
+            self.load_active_in_background();
+        }
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();

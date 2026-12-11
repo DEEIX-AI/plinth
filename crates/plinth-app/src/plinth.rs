@@ -103,6 +103,8 @@ pub enum Request {
     Focus(WindowKey),
     /// 把外部或拖入的文件交由已开着其所属工作区的窗口打开并切到前台。
     OpenFileIn(WindowKey, PathBuf),
+    /// 在新建的无工作区窗口里打开文件（文件树右键「在新窗口打开」）。
+    OpenFileInNewWindow(PathBuf),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
     /// 文件、最近的文件、文件树跟着更新。
     Moved(PathBuf, PathBuf),
@@ -701,6 +703,18 @@ impl Plinth {
                             app.raise();
                         }
                         self.active = Some(key);
+                    }
+                    Request::OpenFileInNewWindow(path) => {
+                        if let Some(key) = self.new_window(event_loop, None, None, true)
+                            && let Some(app) = self.by_key(key)
+                        {
+                            let target = Target {
+                                path,
+                                line: None,
+                                col: None,
+                            };
+                            app.open_files(&[target]);
+                        }
                     }
                     Request::OpenFileIn(key, path) => {
                         let need_activation = self

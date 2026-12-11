@@ -118,6 +118,8 @@ pub enum MenuCommand {
     TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
+    /// 工作区切换菜单：在新窗口中打开第 `.0` 个工作区。
+    OpenNotebookWorkspaceInNewWindow(usize),
     NotebookTypora,
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
     RemoveFolder,
@@ -143,6 +145,10 @@ pub enum MenuCommand {
     OpenFiles,
     /// 在新标签页中打开文件树中的选中文件。
     OpenInNewTab,
+    /// 在新窗口中打开文件或目录。
+    OpenInNewWindow,
+    /// 将当前或选中的标签移到新窗口。
+    MoveTabToWindow,
     /// 文件树里正好选中两个文件时：并排比较它们。
     CompareFiles,
     Close,
@@ -420,7 +426,8 @@ impl MenuCommand {
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
             MenuCommand::TreeManualOrder => t!("workspace-tree-manual-order"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
-            MenuCommand::SwitchNotebookWorkspace(_) => "",
+            MenuCommand::SwitchNotebookWorkspace(_)
+            | MenuCommand::OpenNotebookWorkspaceInNewWindow(_) => "",
             MenuCommand::NotebookTypora => t!("workspace-open-in-typora"),
             MenuCommand::RemoveFolder => t!("menu-remove-folder"),
             MenuCommand::RenameGroup => t!("menu-rename-group"),
@@ -447,6 +454,8 @@ impl MenuCommand {
             MenuCommand::CloseLeft => t!("menu-close-tabs-left"),
             MenuCommand::OpenFiles => t!("cmd-open-selected"),
             MenuCommand::OpenInNewTab => t!("cmd-open-in-new-tab"),
+            MenuCommand::OpenInNewWindow => t!("menu-open-in-new-window"),
+            MenuCommand::MoveTabToWindow => t!("cmd-move-tab-to-window"),
             MenuCommand::CompareFiles => t!("menu-compare-selected"),
             MenuCommand::CloseSaved => t!("menu-close-saved-tabs"),
             MenuCommand::ReadOnly(true) => t!("menu-set-read-only"),
@@ -674,6 +683,7 @@ impl MenuCommand {
             MenuCommand::SplitDown => Action::SplitDown,
             MenuCommand::MoveToSplitRight => Action::MoveToSplitRight,
             MenuCommand::MoveToSplitDown => Action::MoveToSplitDown,
+            MenuCommand::MoveTabToWindow => Action::MoveTabToWindow,
             MenuCommand::ReadOnly(_) => Action::ToggleReadOnly,
             MenuCommand::ReadOnlyAll(_) => Action::ToggleReadOnlyAll,
             MenuCommand::CloseAll => Action::CloseAllTabs,
@@ -838,6 +848,14 @@ pub enum MenuTarget {
     LineEnding(DocumentId),
     /// 状态栏中一个文档的编码。
     Encoding(DocumentId),
+    /// 命令/文件菜单触发：按指定编码重新打开文档。
+    ReopenEncoding(DocumentId),
+    /// 命令/文件菜单触发：按指定编码保存文档。
+    SaveEncoding(DocumentId),
+    /// 无工作区侧栏「最近打开」的一行右键菜单。
+    RecentFolder(usize),
+    /// 设置页「常用文件夹与同步」的一行右键菜单。
+    SyncFolder(usize),
     /// 状态栏中一个文档的只读标记。
     ReadOnly(DocumentId),
     /// 「快捷键」页中一个命令的一行。

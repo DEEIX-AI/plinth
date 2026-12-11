@@ -901,6 +901,8 @@ impl App {
                     MenuTarget::Indent(id)
                     | MenuTarget::LineEnding(id)
                     | MenuTarget::Encoding(id)
+                    | MenuTarget::ReopenEncoding(id)
+                    | MenuTarget::SaveEncoding(id)
                     | MenuTarget::Language(id),
                 ..
             }) => self.editor.document(*id),
@@ -1181,7 +1183,8 @@ impl App {
             }
             MenuCommand::OpenGroup(_) => Some(MenuIcon::Folders),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
-            MenuCommand::SwitchNotebookWorkspace(i) => {
+            MenuCommand::SwitchNotebookWorkspace(i)
+            | MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
                 Some(MenuIcon::NotebookFolder { current: i == 0 })
             }
             MenuCommand::NotebookCloud => Some(MenuIcon::ICloud),

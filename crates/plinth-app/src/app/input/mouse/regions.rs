@@ -87,7 +87,13 @@ impl App {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.reset_theme_mix();
             }
-            Some(SettingsPart::SyncFolderOpen(i)) => self.open_sync_folder(i),
+            Some(SettingsPart::SyncFolderOpen(i)) => {
+                if self.pointer.modifiers.alt_key() {
+                    self.open_sync_folder_in_new_window(i);
+                } else {
+                    self.open_sync_folder(i);
+                }
+            }
             Some(SettingsPart::SyncFolderPin(i)) => self.toggle_pin_sync_folder(i),
             Some(SettingsPart::SyncFolderRemove(i)) => self.remove_sync_folder(i),
             Some(SettingsPart::ExtensionToggle(i)) => self.toggle_extension(i),

@@ -34,6 +34,8 @@ pub enum Action {
     SaveAs,
     SaveAll,
     MoveTabToWindow,
+    ReopenWithEncoding,
+    SaveWithEncoding,
     ReloadAll,
     AlwaysOnTop,
     /// Import notes from a file, archive, or folder with automatic source detection.
@@ -373,6 +375,8 @@ impl Action {
             SaveAs => t!("cmd-save-as"),
             SaveAll => t!("cmd-save-all"),
             MoveTabToWindow => t!("cmd-move-tab-to-window"),
+            ReopenWithEncoding => t!("cmd-reopen-with-encoding"),
+            SaveWithEncoding => t!("cmd-save-with-encoding"),
             ReloadAll => t!("cmd-reload-all"),
             AlwaysOnTop => t!("cmd-always-on-top"),
             ImportAuto => t!("cmd-import-auto"),
@@ -635,14 +639,13 @@ impl Action {
             | InstallShellCommand
             | UninstallShellCommand => Group::General,
             NewFile | OpenFile | OpenFolder | AddFolder | Save | SaveAs | SaveAll
-            | MoveTabToWindow | ReloadAll | AlwaysOnTop | ImportAuto | ImportNotion
-            | ImportFeishu | ImportDocx | ImportMarkdownFolder | ExportPdf | ExportHtml
-            | ExportImage | ExportMarkdown | ExportDocx | SyncWorkspace | CloseTab
-            | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab | PreviousTab
-            | CloseFolder | CloseWindow | CopyPath | CopyRelativePath | RevealInFinder
-            | CopyActivePath | CopyKeyPath | RevealActiveFile | OpenInTerminal | Quit => {
-                Group::File
-            }
+            | MoveTabToWindow | ReopenWithEncoding | SaveWithEncoding | ReloadAll | AlwaysOnTop
+            | ImportAuto | ImportNotion | ImportFeishu | ImportDocx | ImportMarkdownFolder
+            | ExportPdf | ExportHtml | ExportImage | ExportMarkdown | ExportDocx
+            | SyncWorkspace | CloseTab | CloseOtherTabs | CloseAllTabs | ReopenClosed | NextTab
+            | PreviousTab | CloseFolder | CloseWindow | CopyPath | CopyRelativePath
+            | RevealInFinder | CopyActivePath | CopyKeyPath | RevealActiveFile | OpenInTerminal
+            | Quit => Group::File,
             NewWindow | OpenRecent | CopyReference | CopyAbsoluteReference => Group::File,
             Undo
             | Redo
@@ -1095,6 +1098,8 @@ pub const ACTIONS: &[Action] = {
         SaveAs,
         SaveAll,
         MoveTabToWindow,
+        ReopenWithEncoding,
+        SaveWithEncoding,
         ReloadAll,
         AlwaysOnTop,
         ImportAuto,
