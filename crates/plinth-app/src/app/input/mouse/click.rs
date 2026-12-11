@@ -286,6 +286,10 @@ impl App {
             Target::Preview(mode) => self.choose_preview_mode(mode),
             Target::Browser => self.open_in_browser(),
             Target::TerminalButton => self.click_terminal_button(),
+            Target::InspectorButton => self.toggle_inspector(),
+            Target::InspectorSplitter => self.pointer.drag = Drag::InspectorSplitter,
+            Target::InspectorTab(tab) => self.set_inspector_tab(tab),
+            Target::InspectorOutline(target) => self.inspector_outline_click(target),
             Target::SettingsButton => self.open_settings(),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {

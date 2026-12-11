@@ -551,3 +551,32 @@ workspace-prompt-copied-limited = Copied { $count } text files and reached the c
 workspace-tree-modified-order = Modified Time (Newest First)
 workspace-tree-manual-order = Manual Order
 workspace-new-tab = New tab
+
+## Right inspector panel.
+
+inspector-tab-outline = Outline
+inspector-tab-info = Info
+inspector-tab-backlinks = Backlinks
+inspector-tab-properties = Properties
+inspector-tab-attachments = Attachments
+inspector-tab-attribution = Attribution
+inspector-info-empty = Open a document to view its details
+inspector-info-file = Document
+inspector-info-path = Path
+inspector-info-unsaved = Unsaved draft
+inspector-info-status = Status
+inspector-info-status-saved = Saved
+inspector-info-status-modified = Unsaved changes
+inspector-info-status-readonly = Read-only
+inspector-info-stats = Statistics
+inspector-info-words = Words
+inspector-info-chars = Characters
+inspector-info-lines = Lines
+inspector-info-headings = Headings
+inspector-info-read-time = Read Time
+inspector-info-read-minutes = { $minutes } min
+inspector-info-size = Size
+inspector-planned-backlinks = Incoming links with context snippets and outgoing links for the active note will appear here.
+inspector-planned-properties = Structured YAML Front Matter fields and quick property editing will appear here.
+inspector-planned-attachments = Images and binary attachments referenced by this document, including missing-link checks, will appear here.
+inspector-planned-attribution = Authorship breakdown across human and AI edits with quick jump to review spans will appear here.

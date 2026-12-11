@@ -48,6 +48,8 @@ pub(crate) enum ScrollTarget {
     Json(DocumentId),
     /// 编辑区中显示的文档。
     Editor(DocumentId),
+    /// 右侧检查器内容区。
+    Inspector,
     /// 不在任何可滚动的区域上。
     Nothing,
 }
@@ -64,6 +66,7 @@ impl ScrollTarget {
                 | Self::Tree
                 | Self::Library
                 | Self::TerminalStrip
+                | Self::Inspector
         )
     }
 }
@@ -140,6 +143,8 @@ impl App {
             && let Some(doc) = self.editor.active()
         {
             ScrollTarget::Editor(doc.id)
+        } else if l.inspector.contains(x, y) {
+            ScrollTarget::Inspector
         } else {
             ScrollTarget::Nothing
         }
@@ -214,7 +219,8 @@ impl App {
             ScrollTarget::Library
             | ScrollTarget::Picker
             | ScrollTarget::Outline
-            | ScrollTarget::Results => self.scroll_pane_by(target, dy),
+            | ScrollTarget::Results
+            | ScrollTarget::Inspector => self.scroll_pane_by(target, dy),
         }
         if target.moves_rows() {
             self.set_hover(self.hover_at(self.pointer.mouse.0, self.pointer.mouse.1));
@@ -312,6 +318,9 @@ impl App {
             ScrollTarget::Picker => Some(self.overlays.picker.scroll),
             ScrollTarget::Tabs => Some(self.tabs.scroll),
             ScrollTarget::Outline => Some(self.panels.outline.scroll),
+            ScrollTarget::Inspector => (self.panels.inspector.tab
+                == crate::app::workspace::inspector::InspectorTab::Outline)
+                .then_some(self.panels.inspector.outline_scroll),
             ScrollTarget::Results => Some(self.panels.global.scroll),
             ScrollTarget::Tree => Some(if self.sidebar_flat_list() {
                 self.panels.sidebar.flat_notes.scroll
@@ -339,6 +348,7 @@ impl App {
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
             ScrollTarget::Outline => self.outline_max_scroll(),
+            ScrollTarget::Inspector => self.inspector_outline_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {
@@ -382,6 +392,7 @@ impl App {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
             ScrollTarget::Tabs => self.tabs.scroll = scroll,
             ScrollTarget::Outline => self.panels.outline.scroll = scroll,
+            ScrollTarget::Inspector => self.panels.inspector.outline_scroll = scroll,
             ScrollTarget::Results => self.panels.global.scroll = scroll,
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {

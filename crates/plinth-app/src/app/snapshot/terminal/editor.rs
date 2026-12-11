@@ -1350,7 +1350,7 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     paint(&mut app);
     assert!(!app.terminal.open);
 
-    // 写作模式下按从左到右依次为：专注模式 -> 终端 -> 设置。
+    // 写作模式下按从左到右依次为：专注模式 -> 终端 -> 检查器 -> 设置。
     let mut md_app = app_with(&note, false);
     md_app.panels.sidebar.legacy_chrome = false;
     md_app.config.terminal_enabled = Some(true);
@@ -1358,22 +1358,29 @@ fn top_bar_terminal_button_appears_when_enabled_even_without_status_bar() {
     assert!(md_app.markdown_writing());
     assert!(md_app.hits.focus_mode.w > 0.0);
     assert!(md_app.layout.terminal_button.w > 0.0);
+    assert!(md_app.layout.inspector_button.w > 0.0);
     assert!(md_app.layout.settings_button.w > 0.0);
     assert!(md_app.hits.focus_mode.right() <= md_app.layout.terminal_button.x);
-    assert!(md_app.layout.terminal_button.right() <= md_app.layout.settings_button.x);
+    assert!(md_app.layout.terminal_button.right() <= md_app.layout.inspector_button.x);
+    assert!(md_app.layout.inspector_button.right() <= md_app.layout.settings_button.x);
 
     md_app.relayout();
     paint(&mut md_app);
     assert!(md_app.tabs.new_tab.w > 0.0);
     assert!(md_app.hits.focus_mode.right() <= md_app.layout.terminal_button.x);
-    assert!(md_app.layout.terminal_button.right() <= md_app.layout.settings_button.x);
+    assert!(md_app.layout.terminal_button.right() <= md_app.layout.inspector_button.x);
+    assert!(md_app.layout.inspector_button.right() <= md_app.layout.settings_button.x);
 
     md_app.settings_toggle(crate::layout::Setting::TerminalModule);
     paint(&mut md_app);
     assert_eq!(md_app.layout.terminal_button, Rect::default());
-    assert!(md_app.hits.focus_mode.right() <= md_app.layout.settings_button.x);
+    assert!(md_app.hits.focus_mode.right() <= md_app.layout.inspector_button.x);
     assert_eq!(
-        md_app.layout.settings_button.x - md_app.hits.focus_mode.right(),
+        md_app.layout.inspector_button.x - md_app.hits.focus_mode.right(),
+        crate::theme::BUTTON_GAP
+    );
+    assert_eq!(
+        md_app.layout.settings_button.x - md_app.layout.inspector_button.right(),
         crate::theme::BUTTON_GAP
     );
 

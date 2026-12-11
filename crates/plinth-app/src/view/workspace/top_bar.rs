@@ -533,6 +533,28 @@ pub(in crate::view) fn draw_settings_button(app: &App, frame: &mut Frame<'_>) {
     });
 }
 
+/// 绘制顶栏右端的右侧检查器开关按钮（`Layout::inspector_button`）。
+pub(in crate::view) fn draw_inspector_button(app: &App, frame: &mut Frame<'_>) {
+    let button = app.layout.inspector_button;
+    if button.w <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
+    let hovered = app.pointer.hover == Hover::InspectorButton;
+    let pressed = app.panels.inspector.visible;
+    frame.with_opacity(dim, |frame| {
+        draw_button(frame, p, button, app.layout.window, hovered, pressed);
+        let color = if pressed || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        let clip = button.intersect(app.layout.window);
+        icons::panel(frame, center(button), true, color, clip);
+    });
+}
+
 /// 绘制顶栏右端（设置与终端按钮左侧）的 Markdown 专注模式切换按钮（`Layout::focus_mode_button`）。
 fn draw_focus_mode_button(app: &mut App, frame: &mut Frame<'_>) {
     let rect = app.layout.focus_mode_button;

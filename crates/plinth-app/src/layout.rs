@@ -59,6 +59,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
+    /// 顶栏右端的右侧检查器面板开关按钮；由 `App::relayout` 放置。
+    pub inspector_button: Rect,
     /// 顶栏右端的设置入口按钮；由 `App::relayout` 放置。
     pub settings_button: Rect,
     /// 顶栏右端的 Markdown 专注模式切换按钮；由 `App::relayout` 放置。
@@ -99,6 +101,10 @@ pub struct Layout {
     /// 编辑区一栏（顶栏那一行连同下面的编辑区），终端面板最大化时铺满这一栏；面板关闭时尺寸
     /// 为 0。
     pub column: Rect,
+    /// 右侧检查器面板；收起时宽度为 0。
+    pub inspector: Rect,
+    /// 右侧检查器与编辑区之间可拖动的分隔条。
+    pub inspector_splitter: Rect,
 }
 
 impl Layout {
@@ -213,6 +219,7 @@ impl Layout {
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
+            inspector_button: Rect::default(),
             settings_button: Rect::default(),
             focus_mode_button: Rect::default(),
             tabs,
@@ -230,6 +237,8 @@ impl Layout {
             terminal: Rect::default(),
             terminal_divider: Rect::default(),
             column: Rect::default(),
+            inspector: Rect::default(),
+            inspector_splitter: Rect::default(),
         }
     }
 }

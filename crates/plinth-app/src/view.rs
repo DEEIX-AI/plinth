@@ -70,7 +70,8 @@ use workspace::sidebar::{
     draw_tree_overflow_closing, tree_overflow,
 };
 use workspace::top_bar::{
-    draw_settings_button, draw_terminal_button, draw_top_bar, draw_window_controls,
+    draw_inspector_button, draw_settings_button, draw_terminal_button, draw_top_bar,
+    draw_window_controls,
 };
 
 fn tab_strip_shown(app: &App) -> bool {
@@ -282,6 +283,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
     draw_terminal_button(app, frame);
+    draw_inspector_button(app, frame);
     draw_settings_button(app, frame);
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
@@ -301,6 +303,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_app_menu_button(app, frame);
         draw_sidebar_button(app, frame);
     }
+    workspace::inspector::draw_inspector(app, frame);
     draw_window_controls(app, frame);
     draw_status(app, frame);
     draw_island_corners(app, frame, !covered);

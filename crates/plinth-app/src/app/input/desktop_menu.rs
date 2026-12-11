@@ -92,6 +92,7 @@ impl App {
             ThemeLight => self.theme_choice == ThemeChoice::Light,
             ThemeDark => self.theme_choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
+            ToggleInspector => self.panels.inspector.visible,
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,
             ToggleLineNumbers => self.config.line_numbers.unwrap_or(true),

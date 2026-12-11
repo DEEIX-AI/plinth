@@ -137,3 +137,4 @@ menu-paste-edits-from-ai = 粘贴自 AI 的修改
 menu-mark-as-ai = 标为 AI 生成
 menu-mark-as-human = 标为人类撰写
 menu-toggle-attribution = 切换 AI 归属显示
+menu-inspector = 右侧检查器

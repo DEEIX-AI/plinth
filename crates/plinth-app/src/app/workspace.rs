@@ -19,6 +19,7 @@ pub(crate) mod flat_list;
 pub(super) mod folders;
 pub(super) mod global;
 pub(super) mod history;
+pub(crate) mod inspector;
 pub(crate) mod library;
 pub(super) mod loading;
 pub(crate) mod note_links;
@@ -159,4 +160,6 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
+    /// 右侧检查器面板的状态。
+    pub inspector: workspace::inspector::InspectorState,
 }

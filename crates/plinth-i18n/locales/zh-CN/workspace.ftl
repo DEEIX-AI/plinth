@@ -449,3 +449,32 @@ workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达�
 workspace-tree-modified-order = 按修改时间从新到旧
 workspace-tree-manual-order = 手动排序
 workspace-new-tab = 新标签页
+
+## 右侧检查器面板。
+
+inspector-tab-outline = 大纲
+inspector-tab-info = 信息
+inspector-tab-backlinks = 反链
+inspector-tab-properties = 属性
+inspector-tab-attachments = 附件
+inspector-tab-attribution = 归属
+inspector-info-empty = 打开文档后查看详情
+inspector-info-file = 文档
+inspector-info-path = 路径
+inspector-info-unsaved = 未保存草稿
+inspector-info-status = 状态
+inspector-info-status-saved = 已保存
+inspector-info-status-modified = 有未保存更改
+inspector-info-status-readonly = 只读
+inspector-info-stats = 统计
+inspector-info-words = 字数
+inspector-info-chars = 字符数
+inspector-info-lines = 行数
+inspector-info-headings = 标题数
+inspector-info-read-time = 预计阅读
+inspector-info-read-minutes = { $minutes } 分钟
+inspector-info-size = 大小
+inspector-planned-backlinks = 这里将展示指向当前笔记的反向链接与上下文片段，以及当前文档的出链列表。
+inspector-planned-properties = 这里将提供文档 YAML Front Matter 结构化字段视图与快捷编辑。
+inspector-planned-attachments = 这里将列出当前文档引用的图片与附件清单，并标出缺失或未使用资源。
+inspector-planned-attribution = 这里将汇总人类与外部 Agent 的编辑归属占比，并支持快速跳转到待审阅段落。

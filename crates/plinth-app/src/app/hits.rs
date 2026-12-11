@@ -50,6 +50,10 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
+    /// 右侧检查器顶部标签切换按钮的可点击位置。
+    pub(crate) inspector_tabs: Vec<(Rect, workspace::inspector::InspectorTab)>,
+    /// 右侧检查器「大纲」标签页各行的可点击位置。
+    pub(crate) inspector_outline: Vec<(Rect, OutlineTarget)>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
     /// 提示条的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键都不穿透到下方的文字。
@@ -173,6 +177,8 @@ impl Hits {
             picker_parts,
             tabs,
             outline,
+            inspector_tabs,
+            inspector_outline,
             terminal,
             notice_card,
             notice_button,
@@ -225,6 +231,8 @@ impl Hits {
         picker_parts.clear();
         tabs.clear();
         outline.clear();
+        inspector_tabs.clear();
+        inspector_outline.clear();
         terminal.clear();
         *notice_card = None;
         *notice_button = None;

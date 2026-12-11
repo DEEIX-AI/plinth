@@ -1334,6 +1334,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 with_key(t!("cmd-settings"), Some(Action::Settings)),
             )
         }),
+        Hover::InspectorButton => (app.layout.inspector_button.w > 0.0).then(|| {
+            (
+                app.layout.inspector_button,
+                with_key(t!("cmd-toggle-inspector"), Some(Action::ToggleInspector)),
+            )
+        }),
         Hover::ViewTab(view) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
             Some((rect, view.label()))

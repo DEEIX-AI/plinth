@@ -105,6 +105,12 @@ impl App {
         if self.panels.sidebar.visible && !over_any && l.splitter.contains(x, y) {
             return Target::Splitter;
         }
+        if self.panels.inspector.visible
+            && l.inspector_splitter.w > 0.0
+            && l.inspector_splitter.contains(x, y)
+        {
+            return Target::InspectorSplitter;
+        }
         if let Some(tool) = hit(&self.hits.tree_tools, x, y) {
             return Target::TreeTool(tool);
         }
@@ -158,6 +164,21 @@ impl App {
         }
         if l.settings_button.contains(x, y) {
             return Target::SettingsButton;
+        }
+        if l.inspector_button.contains(x, y) {
+            return Target::InspectorButton;
+        }
+        if l.inspector.w > 0.0 && l.inspector.contains(x, y) {
+            if let Some(tab) = hit(&self.hits.inspector_tabs, x, y) {
+                return Target::InspectorTab(tab);
+            }
+            if let Some(target) = hit(&self.hits.inspector_outline, x, y) {
+                return Target::InspectorOutline(target);
+            }
+            if y < TOP_BAR_END {
+                return Target::TitleBar;
+            }
+            return Target::Blocked;
         }
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
@@ -488,6 +509,14 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
+    /// 顶栏右端的右侧检查器开关按钮。
+    InspectorButton,
+    /// 右侧检查器分隔条。
+    InspectorSplitter,
+    /// 右侧检查器顶部标签按钮。
+    InspectorTab(crate::app::workspace::inspector::InspectorTab),
+    /// 右侧检查器「大纲」列表中的可点击目标。
+    InspectorOutline(crate::app::OutlineTarget),
     /// 顶栏右端的设置入口按钮。
     SettingsButton,
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。

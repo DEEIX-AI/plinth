@@ -125,6 +125,15 @@ impl App {
         if l.settings_button.w > 0.0 {
             client.push(l.settings_button);
         }
+        if l.inspector_button.w > 0.0 {
+            client.push(l.inspector_button);
+        }
+        if self.panels.inspector.visible && l.inspector_splitter.w > 0.0 {
+            client.push(l.inspector_splitter);
+        }
+        if l.inspector.w > 0.0 {
+            client.extend(self.hits.inspector_tabs.iter().map(|(r, _)| *r));
+        }
         client.retain(|r| r.w > 0.0 && r.h > 0.0 && r.y < TOP_BAR_END && r.bottom() > 0.0);
         client
     }
@@ -184,6 +193,7 @@ impl App {
             Target::Scrollbar(..)
                 | Target::Minimap
                 | Target::Splitter
+                | Target::InspectorSplitter
                 | Target::TerminalDivider
                 | Target::OutlineDivider
                 | Target::SplitDivider

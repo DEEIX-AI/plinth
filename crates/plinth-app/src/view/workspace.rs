@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) mod flat_list;
+pub(super) mod inspector;
 pub(super) mod library;
 pub(super) mod note_search;
 mod notebook;

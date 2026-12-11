@@ -109,9 +109,11 @@ impl App {
             self.layout.search.y += crate::app::diff::DIFF_HEADER;
         }
 
+        self.place_inspector();
         self.place_terminal();
         self.place_window_controls();
         self.place_settings_button();
+        self.place_inspector_button();
         self.place_terminal_button();
         self.place_panes();
         self.place_editor_parts();
@@ -179,6 +181,60 @@ impl App {
         }
         let tabs = l.tabs;
         l.settings_button = Rect::new(
+            tabs.right() - BUTTON,
+            tabs.y + (tabs.h - BUTTON) / 2.0,
+            BUTTON,
+            BUTTON,
+        );
+        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
+    }
+
+    /// 写作窗口打开右侧检查器时，从窗口右侧切出固定宽度的一栏，顶栏、编辑区、状态栏与浮层让出这一段。
+    fn place_inspector(&mut self) {
+        use crate::app::workspace::inspector::MIN_INSPECTOR_WIDTH;
+
+        let show =
+            self.panels.inspector.visible && !self.settings.standalone && self.writing_workspace();
+        let inspector_w = self.panels.inspector.width;
+        let l = &mut self.layout;
+        l.inspector = Rect::default();
+        l.inspector_splitter = Rect::default();
+        if !show {
+            return;
+        }
+        // 窄窗口下优先保留编辑区（至少 320 逻辑像素）。
+        if l.editor.w < 320.0 + MIN_INSPECTOR_WIDTH {
+            return;
+        }
+        let max_w = (l.editor.w - 320.0).max(MIN_INSPECTOR_WIDTH);
+        let w = inspector_w.clamp(MIN_INSPECTOR_WIDTH, max_w).round();
+        l.inspector = Rect::new(l.window.right() - w, 0.0, w, l.window.h);
+        l.inspector_splitter = Rect::new(l.inspector.x - 2.0, 0.0, 4.0, l.window.h);
+
+        l.top_bar.w = (l.top_bar.w - w).max(0.0);
+        l.tabs.w = (l.top_bar.right() - 8.0 - l.tabs.x).max(0.0);
+        l.editor.w = (l.editor.w - w).max(0.0);
+        l.text.w = (l.editor.w - l.gutter.w).max(0.0);
+        l.status.w = (l.status.w - w).max(0.0);
+        if l.search.w > 0.0 {
+            l.search.x = l.editor.right() - SCROLLBAR_HIT - 8.0 - l.search.w;
+        }
+        if l.picker.w > 0.0 {
+            l.picker.w = PICKER_WIDTH.min(l.editor.w - 48.0).max(0.0);
+            l.picker.x = (l.editor.x + (l.editor.w - l.picker.w) / 2.0).round();
+        }
+    }
+
+    /// 写作窗口在顶栏右端（设置按钮左侧）放置右侧检查器开关按钮，标签栏让出这一块。
+    fn place_inspector_button(&mut self) {
+        let show = self.writing_workspace() && !self.settings.standalone;
+        let l = &mut self.layout;
+        l.inspector_button = Rect::default();
+        if !show || l.tabs.w < BUTTON * 2.0 {
+            return;
+        }
+        let tabs = l.tabs;
+        l.inspector_button = Rect::new(
             tabs.right() - BUTTON,
             tabs.y + (tabs.h - BUTTON) / 2.0,
             BUTTON,

@@ -85,6 +85,10 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::TerminalButton => Hover::TerminalButton,
+            Target::InspectorButton => Hover::InspectorButton,
+            Target::InspectorSplitter => Hover::InspectorSplitter,
+            Target::InspectorTab(tab) => Hover::InspectorTab(tab),
+            Target::InspectorOutline(target) => Hover::InspectorOutline(target),
             Target::SettingsButton => Hover::SettingsButton,
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
@@ -294,9 +298,11 @@ impl App {
             }
         } else if matches!(
             self.pointer.drag,
-            Drag::Splitter { .. } | Drag::SplitDivider { .. }
-        ) || matches!(self.pointer.hover, Hover::Splitter | Hover::SplitDivider)
-        {
+            Drag::Splitter { .. } | Drag::SplitDivider { .. } | Drag::InspectorSplitter
+        ) || matches!(
+            self.pointer.hover,
+            Hover::Splitter | Hover::SplitDivider | Hover::InspectorSplitter
+        ) {
             CursorIcon::ColResize
         } else if matches!(self.pointer.drag, Drag::Json { .. }) {
             CursorIcon::Grabbing
@@ -334,6 +340,8 @@ impl App {
                 | Hover::ImageAction(_)
                 | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
                 | Hover::Library(_)
+                | Hover::InspectorTab(_)
+                | Hover::InspectorOutline(_)
         ) || self.terminal.link.is_some()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。
