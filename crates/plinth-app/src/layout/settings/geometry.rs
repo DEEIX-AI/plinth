@@ -74,11 +74,11 @@ pub enum SettingsPart {
     ThemeMixSave,
     /// 顶部主题操作条：还原到已选主题。
     ThemeMixReset,
-    /// 「文件与同步」常用文件夹：点击行直接打开该目录。
+    /// 「同步」常用文件夹：点击行直接打开该目录。
     SyncFolderOpen(usize),
-    /// 「文件与同步」常用文件夹：切换置顶状态。
+    /// 「同步」常用文件夹：切换置顶状态。
     SyncFolderPin(usize),
-    /// 「文件与同步」常用文件夹：从常用列表移除（不删文件）。
+    /// 「同步」常用文件夹：从常用列表移除（不删文件）。
     SyncFolderRemove(usize),
     /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
     ExtensionToggle(usize),
@@ -109,7 +109,7 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
     pub theme_mixer_active: bool,
-    /// 「文件与同步」页要展示的常用文件夹列表。
+    /// 「同步」页要展示的常用文件夹列表。
     pub sync_folders: &'a [SyncFolderItem],
 }
 
@@ -153,7 +153,7 @@ pub struct SettingsLayout {
     pub rows: Vec<SettingRow>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
-    /// 「文件与同步」页常用文件夹列表卡片的布局。
+    /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,

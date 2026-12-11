@@ -10,7 +10,13 @@ pub enum SettingsPage {
     General,
     Appearance,
     Editor,
+    /// Markdown 语法、换行、代码块与数学图表设置。
+    Markdown,
     Workspace,
+    /// 图像与附件：目录、命名规则与网络图片加载策略。
+    Images,
+    /// 同步：常用云盘文件夹、同步通道与冲突处理策略。
+    Sync,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
     /// 连接 Agent：Skill 安装、CLI 工具与 AI 内容归属配置。
@@ -21,6 +27,8 @@ pub enum SettingsPage {
     Terminal,
     /// 快捷键：只列出键位，不含设置项，整页由 [`KeysLayout`] 单独布局。
     Keys,
+    /// 关于：版本号、更新日志与产品资源链接。
+    About,
 }
 
 /// 各可选模块是否开启：决定分类栏列出哪些页。
@@ -42,17 +50,26 @@ pub struct Section {
 
 impl SettingsPage {
     /// 全部分类，顺序与分类栏从上到下的顺序一致。
-    pub const ALL: [SettingsPage; 9] = [
+    pub const ALL: [SettingsPage; 13] = [
         SettingsPage::General,
         SettingsPage::Appearance,
         SettingsPage::Editor,
+        SettingsPage::Markdown,
         SettingsPage::Workspace,
+        SettingsPage::Images,
+        SettingsPage::Sync,
         SettingsPage::ImportExport,
         SettingsPage::Keys,
-        SettingsPage::Terminal,
         SettingsPage::Agent,
         SettingsPage::Extensions,
+        SettingsPage::Terminal,
+        SettingsPage::About,
     ];
+
+    /// 返回该分页是否显示 Beta 徽标。
+    pub fn is_beta(self) -> bool {
+        matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
+    }
 
     /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；模块关闭时不列出它的那一页。
     pub fn listed(modules: Modules) -> impl Iterator<Item = SettingsPage> {
@@ -69,16 +86,17 @@ impl SettingsPage {
         match self {
             SettingsPage::Appearance => t!("settings-page-appearance"),
             SettingsPage::Editor => t!("settings-page-editor"),
+            SettingsPage::Markdown => t!("settings-page-markdown"),
             SettingsPage::Agent => t!("settings-page-agent"),
             SettingsPage::Extensions => t!("settings-page-extensions"),
             SettingsPage::Terminal => t!("settings-page-terminal"),
             SettingsPage::Keys => t!("settings-page-keys"),
             SettingsPage::General => t!("settings-page-general"),
             SettingsPage::Workspace => t!("settings-page-workspace"),
-            #[cfg(feature = "experimental-modules")]
+            SettingsPage::Images => t!("settings-page-images"),
+            SettingsPage::Sync => t!("settings-page-sync"),
             SettingsPage::ImportExport => t!("settings-page-import-export"),
-            #[cfg(not(feature = "experimental-modules"))]
-            SettingsPage::ImportExport => t!("settings-page-export"),
+            SettingsPage::About => t!("settings-page-about"),
         }
     }
 
@@ -115,16 +133,7 @@ impl SettingsPage {
                             Setting::CheckUpdates,
                             Setting::Updates,
                             Setting::SystemProxy,
-                            Setting::RemoteImages,
                         ],
-                    ),
-                    group(
-                        t!("settings-section-diagnostics"),
-                        vec![Setting::Version, Setting::ReleaseNotes],
-                    ),
-                    group(
-                        t!("settings-section-resources"),
-                        vec![Setting::Website, Setting::Repository, Setting::License],
                     ),
                 ]
             }
@@ -177,8 +186,6 @@ impl SettingsPage {
                         Setting::SelectionToolbar,
                         Setting::MarkdownShortcuts,
                         Setting::MarkdownLineNumbers,
-                        Setting::MarkdownCodeLineNumbers,
-                        Setting::MarkdownPreserveLineBreaks,
                         Setting::MarkdownFocus,
                         Setting::MarkdownTypewriter,
                     ],
@@ -199,61 +206,74 @@ impl SettingsPage {
                 ),
                 group(t!("settings-section-diff"), vec![Setting::DiffInline]),
             ],
-            SettingsPage::Workspace => {
-                let mut sections = vec![
-                    group(
-                        t!("settings-section-save-restore"),
-                        vec![
-                            Setting::StartupBehavior,
-                            Setting::DefaultFileLocation,
-                            Setting::AutoSave,
-                            Setting::HotExit,
-                            Setting::ConfirmClose,
-                        ],
-                    ),
-                    group(
-                        t!("settings-section-folders-tabs"),
-                        vec![
-                            Setting::OpenFolder,
-                            Setting::DropFolder,
-                            Setting::PreviewOnClick,
-                        ],
-                    ),
-                    group(
-                        t!("settings-section-tree-outline"),
-                        vec![Setting::CompactFolders, Setting::Outline],
-                    ),
-                    group(
-                        t!("settings-section-attachments"),
-                        vec![
-                            Setting::WorkspaceImageFolder,
-                            Setting::ImageFolder,
-                            Setting::ImageName,
-                        ],
-                    ),
-                ];
-                {
-                    let mut sync_items = Vec::new();
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        if macos || cfg!(windows) {
-                            sync_items.push(Setting::SyncAddICloudFolder);
-                        }
-                        sync_items.push(Setting::SyncAddFolder);
-                        #[cfg(feature = "experimental-modules")]
-                        {
-                            sync_items.push(Setting::SyncNow);
-                            sync_items.push(Setting::SyncProfilesFile);
-                        }
-                    }
-                    sync_items.push(Setting::SyncConflictPolicy);
-                    sections.push(group(t!("settings-section-sync-folders"), sync_items));
-                }
-                sections.push(group(
+            SettingsPage::Markdown => vec![
+                group(
+                    t!("settings-section-markdown-syntax"),
+                    vec![Setting::MarkdownPreserveLineBreaks],
+                ),
+                group(
+                    t!("settings-section-markdown-code-blocks"),
+                    vec![Setting::MarkdownCodeLineNumbers],
+                ),
+            ],
+            SettingsPage::Workspace => vec![
+                group(
+                    t!("settings-section-save-restore"),
+                    vec![
+                        Setting::StartupBehavior,
+                        Setting::DefaultFileLocation,
+                        Setting::AutoSave,
+                        Setting::HotExit,
+                        Setting::ConfirmClose,
+                    ],
+                ),
+                group(
+                    t!("settings-section-folders-tabs"),
+                    vec![
+                        Setting::OpenFolder,
+                        Setting::DropFolder,
+                        Setting::PreviewOnClick,
+                    ],
+                ),
+                group(
+                    t!("settings-section-tree-outline"),
+                    vec![Setting::CompactFolders, Setting::Outline],
+                ),
+                group(
                     t!("settings-section-workspace-config"),
                     vec![Setting::WorkspaceConfig],
-                ));
-                sections
+                ),
+            ],
+            SettingsPage::Images => vec![
+                group(
+                    t!("settings-section-attachments"),
+                    vec![
+                        Setting::WorkspaceImageFolder,
+                        Setting::ImageFolder,
+                        Setting::ImageName,
+                    ],
+                ),
+                group(
+                    t!("settings-section-remote-images"),
+                    vec![Setting::RemoteImages],
+                ),
+            ],
+            SettingsPage::Sync => {
+                let mut sync_items = Vec::new();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    if macos || cfg!(windows) {
+                        sync_items.push(Setting::SyncAddICloudFolder);
+                    }
+                    sync_items.push(Setting::SyncAddFolder);
+                    #[cfg(feature = "experimental-modules")]
+                    {
+                        sync_items.push(Setting::SyncNow);
+                        sync_items.push(Setting::SyncProfilesFile);
+                    }
+                }
+                sync_items.push(Setting::SyncConflictPolicy);
+                vec![group(t!("settings-section-sync-folders"), sync_items)]
             }
             SettingsPage::ImportExport => {
                 #[cfg_attr(
@@ -339,6 +359,16 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::Keys => Vec::new(),
+            SettingsPage::About => vec![
+                group(
+                    t!("settings-section-diagnostics"),
+                    vec![Setting::Version, Setting::ReleaseNotes],
+                ),
+                group(
+                    t!("settings-section-resources"),
+                    vec![Setting::Website, Setting::Repository, Setting::License],
+                ),
+            ],
         }
     }
 

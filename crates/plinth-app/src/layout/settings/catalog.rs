@@ -367,17 +367,17 @@ pub enum Setting {
     CheckUpdates,
     /// 联网的命令跟随系统的代理设置（`network.systemProxy`）。
     SystemProxy,
-    /// 「通用」页的版本号，只读。
+    /// 「关于」页的版本号，只读。
     Version,
     /// 「通用」页的更新状态和「检查更新」按钮。
     Updates,
-    /// 「通用」页的「更新日志」：在阅读标签中打开，列出各版的更改。
+    /// 「关于」页的「更新日志」：在阅读标签中打开，列出各版的更改。
     ReleaseNotes,
-    /// 「通用」页的官网链接。
+    /// 「关于」页的官网链接。
     Website,
-    /// 「通用」页的源代码仓库（GitHub）链接。
+    /// 「关于」页的源代码仓库（GitHub）链接。
     Repository,
-    /// 「通用」页的开源许可：许可证名称，链接到许可证全文。
+    /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
     License,
     /// 新建终端时运行的 shell（`terminal.shell`）。
     TerminalShell,

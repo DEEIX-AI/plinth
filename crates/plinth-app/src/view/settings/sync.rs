@@ -1,4 +1,4 @@
-//! 「文件与同步」设置页中「常用文件夹与同步」列表的绘制。
+//! 「同步」设置页中「常用文件夹与同步」列表的绘制。
 
 use plinth_render::{FontKind, Frame, Rect};
 
@@ -6,9 +6,9 @@ use super::*;
 use crate::layout::{SettingsLayout, SettingsPage, SettingsPart};
 use plinth_i18n::t;
 
-/// 绘制常用文件夹列表卡片；非「文件与同步」页或处于搜索态时不绘制。
+/// 绘制常用文件夹列表卡片；非「同步」页或处于搜索态时不绘制。
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    if layout.page != SettingsPage::Workspace || layout.searching {
+    if layout.page != SettingsPage::Sync || layout.searching {
         return;
     }
     let sync = &layout.sync_folders;

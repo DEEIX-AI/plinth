@@ -250,18 +250,22 @@ fn draw_nav_row(
 
     let icon = (full.x + 16.0, full.y + full.h / 2.0);
     match page {
+        SettingsPage::General => icons::gear(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Appearance => icons::appearance(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Editor => icons::code(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Editor => icons::pencil(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Markdown => icons::markdown(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Workspace => icons::folder_small(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Images => icons::image(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Sync => icons::cloud_outline(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::ImportExport => icons::import_export(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::Keys => icons::keyboard(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Agent => icons::brackets(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Extensions => icons::code(frame, icon, p.text_muted, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Keys => icons::keyboard(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::General => icons::gear(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Workspace => icons::folder_small(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::ImportExport => icons::import_export(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::About => icons::info(frame, icon, p.text_muted, layout.nav),
     }
     let color = if current { p.text } else { p.text_muted };
-    let beta_reserve = if page == SettingsPage::Agent {
+    let beta_reserve = if page.is_beta() {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
     } else {
         0.0
@@ -273,7 +277,7 @@ fn draw_nav_row(
         (full.w - 38.0 - beta_reserve).max(0.0),
     );
     let end = ui_text(frame, app, full.x + 32.0, full, &title, color, layout.nav);
-    if page == SettingsPage::Agent {
+    if page.is_beta() {
         draw_beta_badge(app, frame, end + 6.0, full, layout.nav);
     }
 }
@@ -308,7 +312,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             p.text,
             header,
         );
-        if !layout.searching && layout.page == SettingsPage::Agent {
+        if !layout.searching && layout.page.is_beta() {
             let page_w = frame.measure(FontKind::Ui, size, page);
             draw_beta_badge(app, frame, x + page_w + 10.0, header, header);
         }
@@ -319,7 +323,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let arrow = (x + 10.0, header.y + header.h / 2.0);
     icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
     let end = ui_text(frame, app, x + 20.0, header, page, p.text, header);
-    if !layout.searching && layout.page == SettingsPage::Agent {
+    if !layout.searching && layout.page.is_beta() {
         draw_beta_badge(app, frame, end + 8.0, header, header);
     }
 
@@ -456,7 +460,11 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         p.text
     };
     let room = crate::layout::description_room(row.row, row.control);
-    let badge_reserve = if row.setting == Setting::ExperimentalAgent {
+    let is_beta_setting = matches!(
+        row.setting,
+        Setting::ExperimentalAgent | Setting::ExperimentalExtensions
+    );
+    let badge_reserve = if is_beta_setting {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
     } else {
         0.0
@@ -478,7 +486,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
             let end = ui_text(frame, app, x, top, &label, label_color, clip);
-            if row.setting == Setting::ExperimentalAgent {
+            if is_beta_setting {
                 draw_beta_badge(app, frame, end + 8.0, top, clip);
             }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);

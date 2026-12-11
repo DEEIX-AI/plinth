@@ -208,3 +208,46 @@ pub fn import_export(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, 
     ];
     frame.stroke(&strokes, RING_STROKE, color, clip);
 }
+
+/// 绘制「Markdown」图标，15×11：圆角框内左侧为「M」，右侧为向下箭头。
+///
+/// 用于设置的分类栏。
+pub fn markdown(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let (w, h) = (15.0, 11.0);
+    let (x, y) = (cx - w / 2.0, cy - h / 2.0);
+    let glyphs = [
+        // 左侧 M 折线
+        Stroke::Line(x + 3.0, y + 8.0, x + 3.0, y + 3.0),
+        Stroke::Line(x + 3.0, y + 3.0, x + 5.25, y + 5.5),
+        Stroke::Line(x + 5.25, y + 5.5, x + 7.5, y + 3.0),
+        Stroke::Line(x + 7.5, y + 3.0, x + 7.5, y + 8.0),
+        // 右侧向下箭头
+        Stroke::Line(x + 10.75, y + 3.0, x + 10.75, y + 8.0),
+        Stroke::Line(x + 9.25, y + 6.5, x + 10.75, y + 8.0),
+        Stroke::Line(x + 12.25, y + 6.5, x + 10.75, y + 8.0),
+    ];
+    let shapes: Strokes<15> = joined(&[&rounded_outline(x, y, w, h, 2.5), &glyphs]);
+    frame.stroke(shapes.as_slice(), RING_STROKE, color, clip);
+}
+
+/// 绘制「图像与附件」图标，15×11：圆角框内一道山峰折线和右上角太阳圆点。
+///
+/// 用于设置的分类栏。
+pub fn image(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let (w, h) = (15.0, 11.0);
+    let (x, y) = (cx - w / 2.0, cy - h / 2.0);
+    let mountain = [
+        Stroke::Line(x + 2.5, y + 8.5, x + 6.0, y + 5.0),
+        Stroke::Line(x + 6.0, y + 5.0, x + 8.5, y + 7.25),
+        Stroke::Line(x + 8.5, y + 7.25, x + 10.25, y + 5.75),
+        Stroke::Line(x + 10.25, y + 5.75, x + 12.5, y + 8.5),
+    ];
+    let shapes: Strokes<12> = joined(&[&rounded_outline(x, y, w, h, 2.5), &mountain]);
+    frame.stroke(shapes.as_slice(), RING_STROKE, color, clip);
+    frame.rect_clipped(
+        Rect::new(x + 10.25, y + 2.5, 1.75, 1.75),
+        color,
+        0.875,
+        clip,
+    );
+}

@@ -36,7 +36,7 @@ fn search_finds_settings_on_every_page() {
     assert!(app.settings_layout().searching);
     let (rows, titles) = listed(&app);
     assert_eq!(rows, [Setting::EditorSize, Setting::TerminalSize]);
-    assert_eq!(titles, ["编辑器 › 源码与纯文本", "终端 › 布局与字体"]);
+    assert_eq!(titles, ["编辑与写作 › 源码与纯文本", "终端 › 布局与字体"]);
     assert_eq!(app.settings.selected, Setting::EditorSize);
 
     // 说明也参与匹配，不区分大小写：「导出」出现在外观页「内容宽度」的说明中。
@@ -126,17 +126,17 @@ fn keyboard_and_clicks_move_in_and_out_of_search() {
 fn search_matches_sections_and_opens_the_selected_row() {
     let mut app = blank_app(false);
     app.open_settings();
-    search(&mut app, "文件与同步 图片命名");
+    search(&mut app, "图像与附件 图片命名");
     assert_eq!(
         listed(&app),
         (
             vec![Setting::ImageName],
-            vec!["文件与同步 › 图片与附件".to_owned()]
+            vec!["图像与附件 › 图片与附件".to_owned()]
         )
     );
     click_part(&mut app, SettingsPart::Result(Setting::ImageName));
     let layout = app.settings_layout();
-    assert_eq!(layout.page, SettingsPage::Workspace);
+    assert_eq!(layout.page, SettingsPage::Images);
     assert_eq!(app.settings.selected, Setting::ImageName);
     assert!(!layout.searching);
     let row = layout.row(Setting::ImageName).unwrap().row;

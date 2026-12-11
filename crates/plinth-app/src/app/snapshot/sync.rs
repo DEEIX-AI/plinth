@@ -187,7 +187,7 @@ fn settings_sync_controls_and_conflict_policy_persist() {
     assert!(app.desktop_menu_state(Action::SyncWorkspace).enabled);
 
     app.open_settings();
-    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_show_page(SettingsPage::Sync);
     paint(&mut app);
 
     let layout = app.settings_layout();

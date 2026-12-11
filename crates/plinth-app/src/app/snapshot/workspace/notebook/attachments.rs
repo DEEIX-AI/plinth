@@ -26,7 +26,7 @@ fn workspace_image_folder_and_image_drag_drop_embed_preserve_sources() {
 
     // Set workspace attachments folder in .plinth/config.json via settings.
     app.open_settings();
-    app.settings_show_page(crate::layout::SettingsPage::Workspace);
+    app.settings_show_page(crate::layout::SettingsPage::Images);
     paint(&mut app);
     let settings_layout = app.settings_layout();
     let row_y = settings_layout

@@ -267,7 +267,6 @@ fn freeze_terminal_page(app: &mut App, on: bool, at: std::time::Duration) {
 #[test]
 fn the_terminal_page_slides_in_and_out_with_the_module() {
     use crate::app::animation::{EXIT_FADE, MODULE_FADE};
-    use crate::theme::SETTINGS_NAV_ROW;
 
     let dir = search_folder("settings-terminal-slide");
     let mut app = app_with(&dir, false);
@@ -279,30 +278,27 @@ fn the_terminal_page_slides_in_and_out_with_the_module() {
     app.config.experimental_agent = Some(true);
     let keys = row(&app, SettingsPage::Keys).unwrap();
     let agent = row(&app, SettingsPage::Agent).unwrap();
+    let about = row(&app, SettingsPage::About).unwrap();
+    let step = agent.h + 2.0;
     assert!(row(&app, SettingsPage::Terminal).is_none());
 
-    // 终端从零高度展开，下面的 Agent 随之下移，快捷键位置保持不变。
+    // 终端从零高度展开，上方的快捷键与 Agent 保持不动，下方的「关于」随之下移。
     app.settings_toggle(Setting::TerminalModule);
     freeze_terminal_page(&mut app, true, MODULE_FADE / 2);
     let terminal = row(&app, SettingsPage::Terminal).unwrap();
-    assert!(terminal.h > 0.0 && terminal.h < SETTINGS_NAV_ROW);
+    assert!(terminal.h > 0.0 && terminal.h < agent.h);
     assert_eq!(row(&app, SettingsPage::Keys), Some(keys));
-    let moved = row(&app, SettingsPage::Agent).unwrap();
-    assert!(moved.y > agent.y && moved.y < agent.y + SETTINGS_NAV_ROW + 2.0);
+    assert_eq!(row(&app, SettingsPage::Agent), Some(agent));
+    let moved = row(&app, SettingsPage::About).unwrap();
+    assert!(moved.y > about.y && moved.y < about.y + step);
     assert!(app.motion.module_fx.terminal.opacity(true) < 1.0);
     freeze_terminal_page(&mut app, true, MODULE_FADE);
-    assert_eq!(
-        row(&app, SettingsPage::Terminal).unwrap().h,
-        SETTINGS_NAV_ROW
-    );
+    assert_eq!(row(&app, SettingsPage::Terminal).unwrap().h, agent.h);
 
     // 关闭：内容先在整行高度内淡出，之后高度收起；淡出途中点击该项不切换过去。
     app.settings_toggle(Setting::TerminalModule);
     freeze_terminal_page(&mut app, false, EXIT_FADE / 2);
-    assert_eq!(
-        row(&app, SettingsPage::Terminal).unwrap().h,
-        SETTINGS_NAV_ROW
-    );
+    assert_eq!(row(&app, SettingsPage::Terminal).unwrap().h, agent.h);
     let opacity = app.motion.module_fx.terminal.opacity(false);
     assert!(opacity > 0.0 && opacity < 1.0);
     app.settings_show_page(SettingsPage::Terminal);
@@ -310,6 +306,7 @@ fn the_terminal_page_slides_in_and_out_with_the_module() {
     freeze_terminal_page(&mut app, false, EXIT_FADE + MODULE_FADE);
     assert!(row(&app, SettingsPage::Terminal).is_none());
     assert_eq!(row(&app, SettingsPage::Agent), Some(agent));
+    assert_eq!(row(&app, SettingsPage::About), Some(about));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

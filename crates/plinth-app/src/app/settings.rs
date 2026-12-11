@@ -301,7 +301,7 @@ impl App {
         }
     }
 
-    /// 返回「通用」页中版本号或链接 `setting` 实际占的区域（悬停底色和点击范围）；不在布局
+    /// 返回「关于」页中版本号或链接 `setting` 实际占的区域（悬停底色和点击范围）；不在布局
     /// `layout` 中时返回 `None`。
     pub(in crate::app) fn settings_value_area(
         &self,
@@ -324,7 +324,7 @@ impl App {
         !matches!(*self.link.shared.update_state.borrow(), UpdateState::Off)
     }
 
-    /// 打开「通用」页的链接 `setting`：更新日志在阅读标签中打开，其余的在浏览器中打开，打不开
+    /// 打开「关于」页的链接 `setting`：更新日志在阅读标签中打开，其余的在浏览器中打开，打不开
     /// 时在状态栏说明原因。
     pub(in crate::app) fn settings_open_link(&mut self, setting: Setting) {
         self.settings.selected = setting;
@@ -403,7 +403,7 @@ impl App {
         !self.settings.search.text().trim().is_empty()
     }
 
-    /// 顶部主题操作区和快捷键页的其余动作之外，「文件与同步」常用文件夹列表的数据与动作。
+    /// 顶部主题操作区和快捷键页的其余动作之外，「同步」常用文件夹列表的数据与动作。
     pub(crate) fn sync_folder_items(&self) -> Vec<crate::layout::SyncFolderItem> {
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();

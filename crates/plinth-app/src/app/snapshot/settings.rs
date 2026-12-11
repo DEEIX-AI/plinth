@@ -1,6 +1,7 @@
 //! 设置浮层与字号缩放的测试：模态行为、键盘遍历、鼠标命中、字体名校验、滚动、拖动、动画。
 
 mod appearance;
+mod domains;
 mod search;
 mod shortcuts;
 mod startup;
@@ -282,12 +283,29 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     assert_eq!(seen, Setting::all(app.settings_modules()));
     #[cfg(feature = "experimental-modules")]
     {
-        assert_eq!(app.settings.selected, Setting::AgentHookCommand);
-        assert_eq!(app.settings_layout().page, SettingsPage::Agent);
-        // 快捷键排在终端和 Agent 之前，向上走过两页后聚焦其搜索框。
-        let trailing_items: usize = [SettingsPage::Terminal, SettingsPage::Agent]
+        assert_eq!(app.settings.selected, Setting::License);
+        assert_eq!(app.settings_layout().page, SettingsPage::About);
+        // 快捷键排在 Agent、终端与关于之前，向上走过这几页后聚焦其搜索框。
+        let trailing_items: usize = [
+            SettingsPage::Agent,
+            SettingsPage::Terminal,
+            SettingsPage::About,
+        ]
+        .into_iter()
+        .flat_map(|page| page.sections())
+        .map(|section| section.items.len())
+        .sum();
+        for _ in 0..trailing_items {
+            app.settings_move(false);
+        }
+    }
+    #[cfg(not(feature = "experimental-modules"))]
+    {
+        assert_eq!(app.settings.selected, Setting::License);
+        assert_eq!(app.settings_layout().page, SettingsPage::About);
+        let trailing_items: usize = SettingsPage::About
+            .sections()
             .into_iter()
-            .flat_map(|page| page.sections())
             .map(|section| section.items.len())
             .sum();
         for _ in 0..trailing_items {
@@ -451,9 +469,13 @@ fn settings_pages_are_listed_on_the_left() {
             SettingsPage::General,
             SettingsPage::Appearance,
             SettingsPage::Editor,
+            SettingsPage::Markdown,
             SettingsPage::Workspace,
+            SettingsPage::Images,
+            SettingsPage::Sync,
             SettingsPage::ImportExport,
             SettingsPage::Keys,
+            SettingsPage::About,
         ]
     );
 
@@ -858,11 +880,13 @@ fn general_settings_shows_the_version_and_the_update_state() {
     assert_eq!(app.settings_layout().page, SettingsPage::General);
     paint(&mut app);
     let layout = app.settings_layout();
-    for setting in [Setting::Version, Setting::Updates, Setting::CheckUpdates] {
+    for setting in [Setting::Updates, Setting::CheckUpdates] {
         assert!(layout.row(setting).is_some(), "{setting:?}");
     }
     assert_eq!(Setting::CheckUpdates.page(), Some(SettingsPage::General));
+    assert_eq!(Setting::Version.page(), Some(SettingsPage::About));
     app.settings_open_result(Setting::Version);
+    assert_eq!(app.settings_layout().page, SettingsPage::About);
     let (x, y) = settings_point(&app, SettingsPart::Copy(Setting::Version));
     assert_eq!(
         app.settings_part_at(x, y),
@@ -989,7 +1013,7 @@ fn line_numbers_and_the_status_bar_can_be_hidden() {
 fn general_settings_opens_the_release_notes() {
     let mut app = blank_app(false);
     app.open_settings();
-    app.settings_show_page(SettingsPage::General);
+    app.settings_show_page(SettingsPage::About);
     paint(&mut app);
     assert!(!app.updates_supported());
     app.settings_open_result(Setting::ReleaseNotes);
@@ -1256,7 +1280,7 @@ fn files_and_sync_folder_list_supports_pin_open_and_remove() {
     app.add_sync_folder(&first);
     app.add_sync_folder(&second);
     app.open_settings();
-    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_show_page(SettingsPage::Sync);
     let layout = app.settings_layout();
     let row_y = layout.sync_folders.rows.first().map_or(0.0, |r| r.pin.y);
     app.settings.scroll = (row_y - layout.body.y - 40.0).clamp(0.0, layout.max_scroll());
@@ -1287,7 +1311,7 @@ fn files_and_sync_folder_list_supports_pin_open_and_remove() {
 
     // 重新打开设置移除目录：列表删除但磁盘目录仍保留。
     app.open_settings();
-    app.settings_show_page(SettingsPage::Workspace);
+    app.settings_show_page(SettingsPage::Sync);
     let layout = app.settings_layout();
     let row_y = layout.sync_folders.rows.first().map_or(0.0, |r| r.pin.y);
     app.settings.scroll = (row_y - layout.body.y - 40.0).clamp(0.0, layout.max_scroll());
@@ -1303,147 +1327,4 @@ fn files_and_sync_folder_list_supports_pin_open_and_remove() {
     assert!(first.is_dir());
 
     let _ = std::fs::remove_dir_all(&root);
-}
-
-#[cfg(not(feature = "experimental-modules"))]
-#[test]
-fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
-    use crate::app::input::desktop_menu::spec::{
-        DesktopEntry, edit_entries, file_entries, view_entries,
-    };
-    use crate::keymap::Action;
-
-    // 1. 0.0.6 旧配置即使打开了终端、Agent、扩展开关，默认构建仍关闭它们，只露出 6 个正式设置分页。
-    let dir = search_folder("v010-scope-pruning");
-    let note = dir.join("note.md");
-    std::fs::write(&note, "# Title\n\nBody\n").unwrap();
-    let mut app = app_with(&note, false);
-    app.config.terminal_enabled = Some(true);
-    app.config.experimental_agent = Some(true);
-    app.config.experimental_extensions = Some(true);
-
-    assert!(!app.terminal_enabled());
-    assert!(!app.agent_enabled());
-    assert!(!app.extensions_enabled());
-
-    app.open_settings();
-    paint(&mut app);
-    let listed_pages: Vec<SettingsPage> = SettingsPage::listed(app.settings_modules()).collect();
-    assert_eq!(
-        listed_pages,
-        [
-            SettingsPage::General,
-            SettingsPage::Appearance,
-            SettingsPage::Editor,
-            SettingsPage::Workspace,
-            SettingsPage::ImportExport,
-            SettingsPage::Keys,
-        ]
-    );
-
-    // 2. 导出页标题在 0.1.0 默认构建为「导出」/「Export」，仅保留零依赖原生导出设置。
-    assert_eq!(
-        SettingsPage::ImportExport.title(),
-        plinth_i18n::t!("settings-page-export")
-    );
-    let export_settings: Vec<Setting> = SettingsPage::ImportExport
-        .sections()
-        .into_iter()
-        .flat_map(|s| s.items)
-        .collect();
-    assert_eq!(
-        export_settings,
-        [
-            Setting::ExportPreset,
-            Setting::ExportPdfPageSize,
-            Setting::ExportHtmlInlineAssets,
-            Setting::ExportMarkdownFrontMatter,
-        ]
-    );
-
-    // 3. 所有列出的设置与搜索结果均排除已裁剪模块和入口，系统云盘入口仍然保留。
-    let all_settings = Setting::all(app.settings_modules());
-    for hidden in [
-        Setting::TerminalModule,
-        Setting::ExperimentalAgent,
-        Setting::ExperimentalExtensions,
-        Setting::SyncNow,
-        Setting::SyncProfilesFile,
-        Setting::ImportLocalizeImages,
-        Setting::ImportOpenAfter,
-        Setting::ExportPresetsFile,
-        Setting::ExportPandocPath,
-    ] {
-        assert!(!all_settings.contains(&hidden), "{hidden:?} must be hidden");
-    }
-    assert!(Setting::found("终端", app.settings_modules()).is_empty());
-    assert!(Setting::found("pandoc", app.settings_modules()).is_empty());
-    assert!(Setting::found("Agent", app.settings_modules()).is_empty());
-    let import_hits = Setting::found("导入", app.settings_modules());
-    assert!(
-        import_hits.iter().all(|s| *s == Setting::InstallTheme),
-        "unexpected import hits: {import_hits:?}"
-    );
-    let sync_hits = Setting::found("同步", app.settings_modules());
-    assert!(
-        !sync_hits.contains(&Setting::SyncNow) && !sync_hits.contains(&Setting::SyncProfilesFile),
-        "unexpected sync hits: {sync_hits:?}"
-    );
-    assert!(all_settings.contains(&Setting::SyncConflictPolicy));
-    #[cfg(not(target_arch = "wasm32"))]
-    assert!(all_settings.contains(&Setting::SyncAddFolder));
-
-    // 4. 桌面菜单、命令可用性与快捷键列表同样屏蔽延期入口，保留原生导出。
-    let collect_actions = |entries: Vec<DesktopEntry>| -> Vec<Action> {
-        let mut out = Vec::new();
-        for entry in entries {
-            match entry {
-                DesktopEntry::Command(a) => out.push(a),
-                DesktopEntry::Group(_, actions) => out.extend_from_slice(actions),
-                _ => {}
-            }
-        }
-        out
-    };
-    let file_actions = collect_actions(file_entries(true));
-    let edit_actions = collect_actions(edit_entries());
-    let view_actions = collect_actions(view_entries(true));
-    let key_actions: Vec<Action> = app
-        .keys_layout()
-        .rows()
-        .map(|(_, row)| row.action)
-        .collect();
-
-    for hidden_action in [
-        Action::EnableTerminal,
-        Action::ToggleTerminalPanel,
-        Action::NewTerminal,
-        Action::ImportAuto,
-        Action::ImportNotion,
-        Action::ImportFeishu,
-        Action::ImportDocx,
-        Action::ImportMarkdownFolder,
-        Action::ExportDocx,
-        Action::SyncWorkspace,
-        Action::PasteAsAi,
-        Action::MarkSelectionAsAi,
-        Action::ToggleAttribution,
-    ] {
-        assert!(!app.action_available(hidden_action), "{hidden_action:?}");
-        assert!(!file_actions.contains(&hidden_action), "{hidden_action:?}");
-        assert!(!edit_actions.contains(&hidden_action), "{hidden_action:?}");
-        assert!(!view_actions.contains(&hidden_action), "{hidden_action:?}");
-        assert!(!key_actions.contains(&hidden_action), "{hidden_action:?}");
-    }
-    for kept_export in [
-        Action::ExportPdf,
-        Action::ExportHtml,
-        Action::ExportImage,
-        Action::ExportMarkdown,
-    ] {
-        assert!(app.action_available(kept_export), "{kept_export:?}");
-        assert!(file_actions.contains(&kept_export), "{kept_export:?}");
-    }
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
