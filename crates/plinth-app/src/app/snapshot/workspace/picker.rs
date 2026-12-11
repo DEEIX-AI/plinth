@@ -399,3 +399,79 @@ fn workspace_excludes_update_the_tree_picker_and_search() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn picker_searches_cross_file_headings_and_switches_filter_chips() {
+    let dir = sample_folder("picker-headings-filters");
+    std::fs::create_dir_all(dir.join("notes/sub")).unwrap();
+    let alpha = dir.join("notes/alpha.md");
+    let beta = dir.join("notes/sub/beta.md");
+    std::fs::write(&alpha, "# Alpha Overview\n\nBody\n").unwrap();
+    std::fs::write(&beta, "Setext Main\n===\n\n## Deep Target Heading\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_path(&alpha);
+    app.open_picker();
+    app.picker_refresh();
+    paint(&mut app);
+
+    // Clicking the `Open` filter chip narrows results to open tabs (`alpha.md`).
+    let open_chip = app
+        .hits
+        .picker_parts
+        .iter()
+        .find(|(_, part)| *part == PickerPart::Filter(PickerFilter::Open))
+        .expect("Open filter chip")
+        .0;
+    click(&mut app, (open_chip.x + 6.0, open_chip.y + 6.0));
+    assert_eq!(app.overlays.picker.filter, PickerFilter::Open);
+    assert_eq!(app.overlays.picker.hits.len(), 1);
+
+    // Switching to `Folders` filter chip lists workspace folders (`notes`, `notes/sub`) and reveals selection.
+    paint(&mut app);
+    let folders_chip = app
+        .hits
+        .picker_parts
+        .iter()
+        .find(|(_, part)| *part == PickerPart::Filter(PickerFilter::Folders))
+        .expect("Folders filter chip")
+        .0;
+    click(&mut app, (folders_chip.x + 6.0, folders_chip.y + 6.0));
+    assert_eq!(app.overlays.picker.filter, PickerFilter::Folders);
+    assert!(
+        app.overlays
+            .picker
+            .folder_hits
+            .iter()
+            .any(|(_, rel)| rel == "notes/sub")
+    );
+
+    // Cross-file `#heading` search finds headings across unopened files including Setext headings.
+    app.overlays.picker.input.set_text("#Deep Target");
+    app.picker_refresh();
+    assert!(app.picker_lists_headings());
+    assert_eq!(app.overlays.picker.heading_hits.len(), 1);
+    assert_eq!(
+        app.overlays.picker.heading_hits[0].heading,
+        "Deep Target Heading"
+    );
+    app.picker_accept();
+    app.editor.load_active();
+    app.poll_loads();
+    let active = app.editor.active().unwrap();
+    assert_eq!(
+        active.path.as_deref(),
+        Some(plinth_editor::canonical_path(&beta).as_path())
+    );
+    assert_eq!(active.text().pos_to_line_col(active.selection.head).0, 3);
+
+    // Setext heading in unopened file also matches `#`.
+    app.open_picker();
+    app.overlays.picker.input.set_text("beta#Setext");
+    app.picker_refresh();
+    assert_eq!(app.overlays.picker.heading_hits.len(), 1);
+    assert_eq!(app.overlays.picker.heading_hits[0].heading, "Setext Main");
+    assert_eq!(app.overlays.picker.heading_hits[0].level, 1);
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -297,9 +297,14 @@ impl App {
         let Some(popup) = &self.overlays.picker.property else {
             return;
         };
-        let mut anchor = self
-            .property_control_rect(&popup.target)
-            .unwrap_or_default();
+        let found = self.property_control_rect(&popup.target);
+        let mut anchor = if let Some(rect) = found {
+            rect
+        } else if matches!(popup.input, PropertyInput::NestedAddTop(_)) {
+            popup.anchor
+        } else {
+            Rect::default()
+        };
         if let PropertyControl::Row(index, RowAction::AddItem) = popup.target
             && anchor.w > 0.0
             && let Some(cell) =

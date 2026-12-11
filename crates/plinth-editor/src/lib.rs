@@ -106,6 +106,8 @@ pub struct Editor {
     /// 只作用于未设置制表符宽度的文档；文档可经状态栏或 `.editorconfig` 覆盖，见
     /// [`Self::active_tab_width`]。
     pub tab_width: usize,
+    /// 新建未命名文档使用的默认换行风格；为 `None` 时跟随系统默认值。
+    pub default_line_ending: Option<plinth_core::text::LineEnding>,
     /// 新打开的差异是否单栏显示。
     pub diff_unified: bool,
     /// 未打开文件的书签，键为文件的规范路径。
@@ -130,6 +132,7 @@ impl Default for Editor {
             workspace: None,
             all_locked: false,
             tab_width: 4,
+            default_line_ending: None,
             diff_unified: false,
             bookmarks: BookmarkMap::new(),
             folds: FoldMap::new(),
@@ -506,7 +509,11 @@ impl Editor {
     /// 新建一个未命名的空文档并切换到对应标签，返回标签序号（从 0 起）。
     pub fn new_untitled(&mut self) -> usize {
         let id = self.allocate_id();
-        let index = self.insert_tab(Document::empty(id));
+        let mut doc = Document::empty(id);
+        if let Some(eol) = self.default_line_ending {
+            doc.line_ending = eol;
+        }
+        let index = self.insert_tab(doc);
         self.active = Some(index);
         index
     }

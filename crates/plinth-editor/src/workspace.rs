@@ -10,4 +10,5 @@ pub(crate) mod project_search;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod prompt;
 pub(crate) mod tree;
+pub(crate) mod visibility;
 pub(crate) mod watch;

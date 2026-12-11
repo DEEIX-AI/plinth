@@ -243,14 +243,16 @@ fn a_file_deleted_on_disk_is_not_saved_quietly() {
     let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
     assert!(!doc.deleted_on_disk() && doc.can_save_quietly());
 
-    // 其他程序删除了文件：不视为修改，文档保留；自动保存不写入，用户手动保存时重新创建。
+    // 其他程序删除了文件：首次同步标记为已删除，文档保留；自动保存不写入，用户确认后重新创建。
     fs::remove_file(&path).unwrap();
+    assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Deleted);
+    assert!(doc.is_deleted_on_disk());
     assert_eq!(doc.sync_with_disk().unwrap(), DiskChange::Unchanged);
     assert!(doc.deleted_on_disk() && !doc.can_save_quietly());
     assert!(!doc.check_overwrite());
     doc.save().unwrap();
     assert!(path.exists());
-    assert!(!doc.deleted_on_disk() && doc.can_save_quietly());
+    assert!(!doc.deleted_on_disk() && !doc.is_deleted_on_disk() && doc.can_save_quietly());
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -521,6 +523,30 @@ fn saving_markdown_preserves_hard_breaks_when_trimming() {
 
     assert!(doc.tidy_for_save(None, false));
     assert_eq!(doc.text_range(0, 100).unwrap(), "hard  \nsoft\n\nlast");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn saving_applies_default_final_newline_unless_overridden_by_editorconfig() {
+    let dir = scratch("tidy-default-final-newline");
+    let path = dir.join("plain.txt");
+    fs::write(&path, "hello").unwrap();
+    let mut doc = Document::open(DocumentId(1), path.clone()).unwrap();
+
+    assert!(doc.tidy_for_save_with_defaults(None, false, Some(true)));
+    assert_eq!(doc.text_range(0, 100).unwrap(), "hello\n");
+
+    // `.editorconfig` explicitly disables `insert_final_newline`: takes precedence over global setting.
+    fs::write(
+        dir.join(".editorconfig"),
+        "root = true\n[*]\ninsert_final_newline = false\n",
+    )
+    .unwrap();
+    let mut doc2 = Document::from_text(DocumentId(2), "world");
+    doc2.path = Some(path.clone());
+    assert!(!doc2.tidy_for_save_with_defaults(None, false, Some(true)));
+    assert_eq!(doc2.text_range(0, 100).unwrap(), "world");
+
     fs::remove_dir_all(dir).unwrap();
 }
 

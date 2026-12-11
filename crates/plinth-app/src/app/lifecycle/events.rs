@@ -562,6 +562,9 @@ impl App {
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
             UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
+            UserEvent::RecreateDeleted(id) => {
+                self.save_by_id(id);
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             UserEvent::NewWindow => self.new_window(None),
             // 应用层在将事件分发给窗口之前已处理。
@@ -584,7 +587,7 @@ impl App {
                 self.copy_finished(&copying);
                 self.copied_into_tree(copies, failures);
             }
-            UserEvent::Reopen => self.show_window(),
+            UserEvent::Reopen => self.reopen_window(),
             #[cfg(target_os = "macos")]
             UserEvent::OfferMoveToApplications => self.offer_move_to_applications(),
             #[cfg(target_os = "macos")]
@@ -614,6 +617,13 @@ impl App {
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
             UserEvent::StdinRead => self.poll_stdin(),
             UserEvent::ReopenEncoding(id, encoding) => self.reopen_with_encoding(id, encoding),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::SyncDone(outcome) => self.finish_sync_workspace(*outcome),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ExportDone(outcome) => self.finish_export_done(*outcome),
+            UserEvent::TrashDone(outcome) => self.finish_delete_entries(*outcome),
             UserEvent::ImageReady => self.poll_images(),
             UserEvent::Terminal => self.poll_terminal(),
         }

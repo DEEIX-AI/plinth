@@ -505,10 +505,11 @@ impl App {
         {
             self.update_state(|state| state.recent_files.iter_mut().for_each(relocate));
         }
-        self.history
-            .closed
-            .iter_mut()
-            .for_each(|(path, _)| relocate(path));
+        self.history.closed.iter_mut().for_each(|entry| {
+            if let super::ClosedTabContent::File(path) = &mut entry.content {
+                relocate(path);
+            }
+        });
         self.jumps.navigation.relocate(from, to);
         self.jumps.paths.relocate(from, to);
         let moved = vec![from.to_path_buf(), to.to_path_buf()];
@@ -986,7 +987,7 @@ impl App {
             }
         } else if doc.path.is_none() {
             self.pick(Pick::SaveAs(id));
-        } else if !self.confirm_overwrite(id) {
+        } else if !self.confirm_overwrite(id) && !self.confirm_recreate_deleted(id) {
             self.save_by_id(id);
         }
     }
@@ -1287,7 +1288,7 @@ impl App {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        doc.tidy_for_save(to.as_deref(), quiet);
+        doc.tidy_for_save_with_defaults(to.as_deref(), quiet, self.config.insert_final_newline);
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };

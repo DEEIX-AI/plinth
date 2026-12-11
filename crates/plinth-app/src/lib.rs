@@ -294,7 +294,8 @@ pub(crate) fn open_launch_targets(
             editor.open_folder(&ws_root).is_ok()
         };
         if opened_ws {
-            let restored = app::restore_at_launch(editor, session, backup_root);
+            // 点击文件启动时只打开这个文件：不重新打开上次已保存的标签，只恢复未保存的内容。
+            let restored = app::restore_at_launch_with(editor, session, backup_root, false);
             let problems = open_targets(editor, args);
             if let (Some(file), Some(ws)) = (
                 editor.active().and_then(|d| d.path.clone()),

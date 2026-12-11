@@ -5,13 +5,49 @@ use std::path::{Path, PathBuf};
 
 use plinth_i18n::t;
 #[cfg(not(target_arch = "wasm32"))]
-use plinth_preview::import::{ImportOptions, ImportSource, import_path};
+use plinth_preview::import::{ImportOptions, ImportReport, ImportSource, import_path};
 
 use crate::app::App;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::app::NoticeKind;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::app::UserEvent;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::app::workspace::files::Pick;
+
+/// 后台批量导入完成后的结果。
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub(crate) struct ImportOutcome {
+    open_after: bool,
+    result: Result<ImportReport, String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_import_job(
+    source: &Path,
+    dest: &Path,
+    format: ImportFormat,
+    assets_dir: String,
+    localize_images: bool,
+    open_after: bool,
+) -> ImportOutcome {
+    let options = ImportOptions {
+        source: format.to_source(),
+        assets_dir,
+        localize_images,
+        normalize_wikilinks: false,
+    };
+    #[cfg(not(test))]
+    let fetcher =
+        localize_images.then_some(&curl_fetch_image as &dyn Fn(&str) -> Result<Vec<u8>, String>);
+    #[cfg(test)]
+    let fetcher: Option<plinth_preview::import::ImageFetcher<'_>> = None;
+    ImportOutcome {
+        open_after,
+        result: import_path(source, dest, &options, fetcher),
+    }
+}
 
 /// 界面触发的导入来源类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +94,10 @@ impl App {
     /// 执行多源非破坏性导入：写入新目录、按需本地化图片并打开入口文档或报告。
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn finish_import(&mut self, format: ImportFormat, source: PathBuf) {
+        if self.tasks.importing {
+            self.flash(t!("import-in-progress"));
+            return;
+        }
         let stem = source
             .file_stem()
             .and_then(|s| s.to_str())
@@ -74,20 +114,40 @@ impl App {
 
         let localize_images = self.config.import_localize_images.unwrap_or(true);
         let open_after = self.config.import_open_after.unwrap_or(true);
-        let options = ImportOptions {
-            source: format.to_source(),
-            assets_dir: resolve_import_assets_dir(self.effective_image_folder_setting()),
-            localize_images,
-            normalize_wikilinks: false,
-        };
+        let assets_dir = resolve_import_assets_dir(self.effective_image_folder_setting());
 
-        #[cfg(not(test))]
-        let fetcher = localize_images
-            .then_some(&curl_fetch_image as &dyn Fn(&str) -> Result<Vec<u8>, String>);
-        #[cfg(test)]
-        let fetcher: Option<plinth_preview::import::ImageFetcher<'_>> = None;
+        if let Some(proxy) = self.link.proxy.clone() {
+            self.tasks.importing = true;
+            self.flash(t!("import-started"));
+            plinth_editor::background::spawn_blocking(move || {
+                let outcome = run_import_job(
+                    &source,
+                    &dest,
+                    format,
+                    assets_dir,
+                    localize_images,
+                    open_after,
+                );
+                let _ = proxy.send_event(UserEvent::ImportDone(Box::new(outcome)));
+            });
+        } else {
+            let outcome = run_import_job(
+                &source,
+                &dest,
+                format,
+                assets_dir,
+                localize_images,
+                open_after,
+            );
+            self.finish_import_done(outcome);
+        }
+    }
 
-        let report = match import_path(&source, &dest, &options, fetcher) {
+    /// 吸收后台导入完成的结果：提示统计、刷新工作区与库，按需打开主文档。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_import_done(&mut self, outcome: ImportOutcome) {
+        self.tasks.importing = false;
+        let report = match outcome.result {
             Ok(report) => report,
             Err(error) => {
                 self.notify(NoticeKind::Error, t!("import-failed", error = error));
@@ -125,7 +185,7 @@ impl App {
             self.refresh_library();
         }
 
-        if open_after {
+        if outcome.open_after {
             if let Some(entry) = &report.entry_document {
                 self.open_path(entry);
             } else if self.editor.root().is_none() {

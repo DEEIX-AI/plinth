@@ -185,7 +185,7 @@ impl App {
             && plinth_editor::paste::is_markdown_image(path);
         let into = match self.path_drop_zone(x, y, self.writing_workspace() && is_dir, is_image) {
             DropZone::NotebookSwitch => {
-                self.switch_folder(path);
+                self.open_folder(path);
                 return;
             }
             DropZone::EmbedImage => {
@@ -247,7 +247,14 @@ impl App {
                         return;
                     }
                     if self.writing_workspace() {
-                        self.switch_folder(&ws_root);
+                        let target = crate::cli::Target {
+                            path: path.to_path_buf(),
+                            line: None,
+                            col: None,
+                        };
+                        if self.switch_folder_for(&ws_root, &[target]) {
+                            return;
+                        }
                     }
                 }
             }
