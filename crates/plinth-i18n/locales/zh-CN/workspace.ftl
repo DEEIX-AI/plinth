@@ -375,6 +375,7 @@ workspace-folder-missing = 未找到「{ $path }」
 workspace-jump-list-recent = 最近打开的目录
 workspace-jump-list-recent-files = 最近打开的文件
 workspace-reloaded = 已重新加载 { $names }
+workspace-links-updated = 已同步更新 { $files } 篇笔记中的 { $links } 处链接
 workspace-disk-conflicts = { $names } 已被其他程序修改，与未保存的修改冲突，请切换到对应的标签页选择要保留的版本
 
 ## 关闭

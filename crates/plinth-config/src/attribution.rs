@@ -178,6 +178,86 @@ impl AttributionDocument {
         layout.ensure_initialized()?;
         write_atomic(&baseline_path, text)
     }
+
+    /// Migrates AI attribution sidecars and cached baselines when `from_rel` (file or folder)
+    /// moves or is renamed to `to_rel`. Returns the number of migrated sidecar records.
+    ///
+    /// # Errors
+    ///
+    /// Returns an `std::io::Error` if writing the relocated sidecar or baseline fails.
+    pub fn relocate_path(
+        layout: &WorkspaceLayout,
+        from_rel: &str,
+        to_rel: &str,
+    ) -> std::io::Result<usize> {
+        let Some(from_norm) = layout.normalize_relative(Path::new(from_rel)) else {
+            return Ok(0);
+        };
+        let Some(to_norm) = layout.normalize_relative(Path::new(to_rel)) else {
+            return Ok(0);
+        };
+        if from_norm == to_norm {
+            return Ok(0);
+        }
+        let attr_dir = layout.attribution_dir();
+        let Ok(entries) = plinth_backend::fs::read_dir(&attr_dir) else {
+            return Ok(0);
+        };
+        let from_prefix = format!("{from_norm}/");
+        let mut migrated = 0usize;
+
+        for entry in entries.flatten() {
+            let old_sidecar = entry.path();
+            if old_sidecar.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(raw) = read_bounded_text(&old_sidecar) else {
+                continue;
+            };
+            let Some(json) = Json::parse(&raw) else {
+                continue;
+            };
+            let Some(mut doc) = Self::from_json(&json) else {
+                continue;
+            };
+            let Some(old_rel) = layout.normalize_relative(Path::new(&doc.file)) else {
+                continue;
+            };
+            let new_rel = if old_rel == from_norm {
+                to_norm.clone()
+            } else if let Some(rest) = old_rel.strip_prefix(&from_prefix) {
+                format!("{to_norm}/{rest}")
+            } else {
+                continue;
+            };
+
+            let Some(new_sidecar) = layout.attribution_path(&new_rel) else {
+                continue;
+            };
+            doc.file = new_rel.clone();
+            let mut encoded = doc.to_json().write(0);
+            encoded.push('\n');
+            layout.ensure_initialized()?;
+            write_atomic(&new_sidecar, &encoded)?;
+            if old_sidecar != new_sidecar {
+                remove_if_exists(&old_sidecar)?;
+            }
+
+            if let (Some(old_base), Some(new_base)) = (
+                layout.baseline_path(&old_rel),
+                layout.baseline_path(&new_rel),
+            ) && let Some(text) = read_bounded_text(&old_base)
+            {
+                write_atomic(&new_base, &text)?;
+                if old_base != new_base {
+                    remove_if_exists(&old_base)?;
+                }
+            }
+            migrated += 1;
+        }
+
+        Ok(migrated)
+    }
 }
 
 fn span_to_json(span: &AttributionSpan) -> Json {

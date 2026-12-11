@@ -551,3 +551,127 @@ fn conflict_keep_both_saves_unsaved_copy_and_reloads_disk() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn case_only_rename_updates_tab_preview_scroll_and_attribution() {
+    let dir = sample_folder("watch-case-only-rename");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let old = dir.join("note.md");
+    let content: String = (0..80).map(|i| format!("Paragraph line {i}\n\n")).collect();
+    std::fs::write(&old, &content).unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.editor
+        .apply_preview_defaults(|_| plinth_editor::PreviewMode::Preview);
+    app.open_path(&old);
+    let id = app.editor.active().unwrap().id;
+    paint(&mut app);
+    app.preview.markdown.set_scroll(140.0);
+
+    // 切到另一个文件以使 `path_scrolls` 与 `recent_memos` 落入按路径记忆表，随后关闭原标签验证按路径恢复。
+    app.open_path(&dir.join("short.rs"));
+    paint(&mut app);
+    app.close_tabs(vec![id]);
+
+    // 写入归属 sidecar 并通过 submit_rename 执行仅改大小写重命名。
+    let layout = plinth_config::WorkspaceLayout::new(&dir);
+    let map = plinth_core::attribution::AttributionMap::new(vec![
+        plinth_core::attribution::AttributionSpan {
+            start: 0,
+            end: 9,
+            contributor: plinth_core::attribution::Contributor::new(
+                plinth_core::attribution::ContributorKind::Ai,
+            ),
+            quote: None,
+            conversation_id: None,
+            updated_at: None,
+        },
+    ]);
+    plinth_config::AttributionDocument::save_for_file(&layout, "note.md", &content, &map).unwrap();
+
+    // 再重新打开并检查标签路径与滚动/归属迁移。
+    app.open_path(&old);
+    let id = app.editor.active().unwrap().id;
+    app.submit_rename(&old, "Note.md");
+    let renamed = dir.join("Note.md");
+    assert_eq!(
+        app.editor
+            .documents
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.path.as_deref()),
+        Some(renamed.as_path())
+    );
+
+    app.close_tabs(vec![id]);
+    app.open_path(&renamed);
+    paint(&mut app);
+    let actual_scroll = app.preview.markdown.scroll();
+    assert!(
+        (actual_scroll - 140.0).abs() < 0.5,
+        "expected restored scroll 140.0, got {actual_scroll}"
+    );
+    assert!(
+        plinth_config::AttributionDocument::load_for_file(&layout, "Note.md", &content).is_some()
+    );
+    assert!(
+        plinth_config::AttributionDocument::load_for_file(&layout, "note.md", &content).is_none()
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rename_and_move_sync_wikilinks_relative_images_and_skip_code() {
+    let dir = sample_folder("watch-relocate-links");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let old_note = dir.join("old.md");
+    let index_note = dir.join("index.md");
+    let assets_dir = dir.join("assets");
+    let sub_dir = dir.join("sub");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+    std::fs::create_dir_all(&sub_dir).unwrap();
+    std::fs::write(assets_dir.join("pic.png"), b"png").unwrap();
+    std::fs::write(&old_note, "# Old\n\n![](assets/pic.png)\n").unwrap();
+    std::fs::write(
+        &index_note,
+        "See [[old]] and [[old#sec|alias]] and [doc](old.md#sec).\n\nInline `[[old]]` stays.\n\n```md\n[[old]] [doc](old.md)\n```\n",
+    )
+    .unwrap();
+
+    let mut app = app_with(&index_note, false);
+    // 1. 重命名笔记 `old.md` -> `new.md`，仅改写正文双链与相对链接，保留代码块/行内代码。
+    app.submit_rename(&old_note, "new.md");
+    let updated_index = app
+        .editor
+        .active()
+        .unwrap()
+        .text_range(0, usize::MAX)
+        .unwrap();
+    assert!(updated_index.contains("[[new]]"), "{updated_index}");
+    assert!(
+        updated_index.contains("[[new#sec|alias]]"),
+        "{updated_index}"
+    );
+    assert!(
+        updated_index.contains("[doc](new.md#sec)"),
+        "{updated_index}"
+    );
+    assert!(updated_index.contains("Inline `[[old]]` stays."));
+    assert!(updated_index.contains("```md\n[[old]] [doc](old.md)\n```"));
+
+    // 2. 重命名附件目录 `assets` -> `media`，以及移动笔记 `new.md` -> `sub/new.md`。
+    app.submit_rename(&assets_dir, "media");
+    let new_note = dir.join("new.md");
+    assert_eq!(
+        std::fs::read_to_string(&new_note).unwrap(),
+        "# Old\n\n![](media/pic.png)\n"
+    );
+    app.move_entries(std::slice::from_ref(&new_note), &sub_dir);
+    assert_eq!(
+        std::fs::read_to_string(sub_dir.join("new.md")).unwrap(),
+        "# Old\n\n![](../media/pic.png)\n"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
