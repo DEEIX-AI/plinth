@@ -251,6 +251,7 @@ pub enum Setting {
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     SelectionToolbar,
+    MarkdownAutoPair,
     MarkdownShortcuts,
     MarkdownTabEscape,
     OpenFolder,

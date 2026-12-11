@@ -184,6 +184,37 @@ fn copy_as_rich_text_populates_inline_html_clipboard() {
     assert!(html.contains("<code"));
     assert!(plain.contains("Hello world with code."));
 
+    // Copy as Plain Text strips Markdown syntax markers.
+    assert!(app.run_action(Action::MarkdownCopyPlain));
+    let plain_copy = app.clipboard.copied.as_deref().unwrap();
+    assert_eq!(plain_copy, "Title\nHello world with code.");
+    assert!(app.clipboard.copied_html.is_none());
+
+    // Copy as HTML places semantic HTML markup on the text clipboard.
+    assert!(app.run_action(Action::MarkdownCopyHtml));
+    let html_copy = app.clipboard.copied.as_deref().unwrap();
+    assert!(html_copy.contains("<h1>Title</h1>"), "{html_copy}");
+    assert!(html_copy.contains("<strong>world</strong>"), "{html_copy}");
+
+    // Context menu includes Markdown copy variants in both source and live Markdown modes.
+    app.open_context_menu(
+        crate::app::input::context_menu::MenuTarget::Editor(app.editor.active().unwrap().id),
+        (20.0, 20.0),
+    );
+    let menu = app.overlays.context_menu.take().unwrap();
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        &menu.entries,
+        MenuCommand::CopyRichText
+    ));
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        &menu.entries,
+        MenuCommand::CopyPlainText
+    ));
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        &menu.entries,
+        MenuCommand::CopyHtml
+    ));
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -224,6 +255,8 @@ fn desktop_menu_and_export_preset_switching_work() {
             Action::ExportMarkdown,
             #[cfg(feature = "experimental-modules")]
             Action::ExportDocx,
+            Action::MarkdownCopyPlain,
+            Action::MarkdownCopyHtml,
             Action::MarkdownCopyRich,
         ] {
             assert!(
@@ -245,6 +278,8 @@ fn desktop_menu_and_export_preset_switching_work() {
         Action::ExportMarkdown,
         #[cfg(feature = "experimental-modules")]
         Action::ExportDocx,
+        Action::MarkdownCopyPlain,
+        Action::MarkdownCopyHtml,
         Action::MarkdownCopyRich,
     ] {
         assert!(

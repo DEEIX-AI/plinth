@@ -103,3 +103,17 @@ fn plain_text_stays_plain() {
         "1. a\n2. b\n"
     );
 }
+
+#[test]
+fn html_table_tsv_extracts_structured_tables_and_ignores_single_cell() {
+    let html = "<table><tr><th>名称</th><th>说明</th></tr><tr><td><strong>重点</strong></td><td>甲<br>乙</td></tr></table>";
+    assert_eq!(
+        html_table_tsv(html).as_deref(),
+        Some("名称\t说明\n**重点**\t甲<br>乙")
+    );
+    assert_eq!(
+        html_table_tsv("<table><tr><td>唯一</td></tr></table>"),
+        None
+    );
+    assert_eq!(html_table_tsv("<p>普通段落</p>"), None);
+}

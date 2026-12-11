@@ -176,9 +176,14 @@ impl App {
         true
     }
 
-    /// 原样插入剪贴板中的文字，不改写为 Markdown 的写法。
+    /// 原样插入剪贴板中的文字，并对 Markdown 正文语法字符进行转义以保持字面排版。
     pub(in crate::app) fn paste_plain(&mut self) {
         if let Some(text) = self.clipboard_text() {
+            let text = if self.prose_spot().is_some() {
+                clipboard::escape_markdown_plain(&text)
+            } else {
+                text
+            };
             self.run(plinth_editor::Command::Paste(text));
         }
     }

@@ -101,6 +101,8 @@ impl Action {
             MarkdownTypewriterMode => "Markdown: Toggle Typewriter Mode",
             MarkdownPastePlain => "Markdown: Paste as Plain Text",
             MarkdownCopy => "Copy as Markdown",
+            MarkdownCopyPlain => "Copy as Plain Text",
+            MarkdownCopyHtml => "Copy as HTML",
             MarkdownCopyRich => "Copy as Rich Text",
             ToggleAttribution => "AI Attribution: Toggle Highlights",
             PasteAsAi => "AI Attribution: Paste as AI",

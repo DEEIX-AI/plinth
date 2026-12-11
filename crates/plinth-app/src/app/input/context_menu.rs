@@ -371,6 +371,9 @@ pub enum MenuCommand {
     /// 可编辑的预览：粘贴为纯文本。
     PastePlain,
     CopyMarkdown,
+    CopyRichText,
+    CopyPlainText,
+    CopyHtml,
     EditProperty,
     PropertyExportYaml,
     PropertyImportYaml,
@@ -609,6 +612,9 @@ impl MenuCommand {
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::CopyMarkdown => t!("cmd-markdown-copy"),
+            MenuCommand::CopyRichText => t!("cmd-markdown-copy-rich"),
+            MenuCommand::CopyPlainText => t!("cmd-markdown-copy-plain"),
+            MenuCommand::CopyHtml => t!("cmd-markdown-copy-html"),
             MenuCommand::PasteAsAi => t!("menu-paste-as-ai"),
             MenuCommand::PasteEditsFromAi => t!("menu-paste-edits-from-ai"),
             MenuCommand::MarkSelectionAsAi => t!("menu-mark-as-ai"),
@@ -689,6 +695,9 @@ impl MenuCommand {
             MenuCommand::CopyReference => Action::CopyReference,
             MenuCommand::Rename => Action::RenameFile,
             MenuCommand::CopyMarkdown => Action::MarkdownCopy,
+            MenuCommand::CopyRichText => Action::MarkdownCopyRich,
+            MenuCommand::CopyPlainText => Action::MarkdownCopyPlain,
+            MenuCommand::CopyHtml => Action::MarkdownCopyHtml,
             MenuCommand::Delete => Action::DeleteFile,
             MenuCommand::Close => Action::CloseTab,
             MenuCommand::CloseOthers => Action::CloseOtherTabs,
@@ -944,7 +953,7 @@ impl MenuEntry {
     }
 
     /// `entries`（含子菜单）中是否包含可用的 `command`。
-    fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
+    pub(in crate::app) fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
         entries.iter().any(|entry| match entry {
             MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
                 *c == command && *enabled

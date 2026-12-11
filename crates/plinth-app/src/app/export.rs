@@ -355,28 +355,37 @@ impl App {
         }
     }
 
-    /// 将当前选区（未选中时取整篇文档）渲染为便携内联样式 HTML 写入系统剪贴板。
-    pub(crate) fn copy_as_rich_text(&mut self) {
-        let Some(doc) = self.editor.active() else {
-            self.notify(NoticeKind::Warning, t!("export-no-document"));
-            return;
-        };
-        let Some(rope) = doc.text().rope() else {
-            self.notify(NoticeKind::Warning, t!("export-no-document"));
-            return;
-        };
+    fn active_markdown_copy_source(&mut self) -> Option<String> {
+        let doc = self.editor.active()?;
+        let rope = doc.text().rope()?;
         let sel = doc.selection;
         let source = if sel.is_empty() {
             rope.to_string()
         } else {
-            let from = sel.from().min(rope.len_chars());
-            let to = sel.to().min(rope.len_chars());
+            let range = if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+                && !doc.has_cursors()
+            {
+                self.markdown_operation_range()
+                    .unwrap_or_else(|| sel.range())
+            } else {
+                sel.range()
+            };
+            let from = range.start.min(rope.len_chars());
+            let to = range.end.min(rope.len_chars());
             rope.slice(from..to).to_string()
         };
         if source.trim().is_empty() {
+            return None;
+        }
+        Some(source)
+    }
+
+    /// 将当前选区（未选中时取整篇文档）渲染为便携内联样式 HTML 写入系统剪贴板。
+    pub(crate) fn copy_as_rich_text(&mut self) {
+        let Some(source) = self.active_markdown_copy_source() else {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
-        }
+        };
         let p = self.palette;
         let fg = rgba_hex(p.text);
         let muted = rgba_hex(p.text_muted);
@@ -410,6 +419,35 @@ impl App {
             self.flash_done(t!("export-copied-rich"));
         } else {
             self.link.shared.copied_markdown_source.borrow_mut().take();
+            self.flash(t!("editor-paste-clipboard-unavailable"));
+        }
+    }
+
+    /// 将当前选区（未选中时取整篇文档）去除 Markdown 语法标记后以纯文本复制到剪贴板。
+    pub(crate) fn copy_as_plain_text(&mut self) {
+        let Some(source) = self.active_markdown_copy_source() else {
+            self.notify(NoticeKind::Warning, t!("export-no-document"));
+            return;
+        };
+        let (plain, _) = plinth_preview::markdown::clipboard::formatted(&source);
+        let text = if plain.is_empty() { source } else { plain };
+        if self.clipboard.set_text(text, false) {
+            self.flash_done(t!("export-copied-plain"));
+        } else {
+            self.flash(t!("editor-paste-clipboard-unavailable"));
+        }
+    }
+
+    /// 将当前选区（未选中时取整篇文档）渲染为干净 HTML 源码并以文本形式复制到剪贴板。
+    pub(crate) fn copy_as_html(&mut self) {
+        let Some(source) = self.active_markdown_copy_source() else {
+            self.notify(NoticeKind::Warning, t!("export-no-document"));
+            return;
+        };
+        let (_, html) = plinth_preview::markdown::clipboard::formatted(&source);
+        if self.clipboard.set_text(html, false) {
+            self.flash_done(t!("export-copied-html"));
+        } else {
             self.flash(t!("editor-paste-clipboard-unavailable"));
         }
     }

@@ -153,6 +153,9 @@ impl App {
         if let Some(done) = self.live_fenced_backspace() {
             return done;
         }
+        if self.live_inline_pair_backspace() {
+            return true;
+        }
         let leaf = self.live_leaf();
         let Some(doc) = self.editor.active() else {
             return false;
@@ -325,6 +328,73 @@ impl App {
             return false;
         };
         self.apply_input_rule(rule)
+    }
+
+    /// 处理行内定界符（`*` / `_` / `` ` `` / `~` / `$`）的跳过或自动配对。
+    pub(super) fn live_inline_pair(&mut self, ch: char) -> bool {
+        if !self.markdown_auto_pair() || !self.preedit_at(Focus::Editor).is_empty() {
+            return false;
+        }
+        let leaf = self.live_leaf();
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if let Some(next_sel) =
+            input_rules::plan_inline_pair_skip(rope, doc.selection, leaf.as_ref(), ch, true)
+        {
+            if let Some(doc) = self.editor.active_mut() {
+                doc.selection = next_sel;
+            }
+            self.finish_live_edit();
+            self.reset_blink();
+            self.request_redraw();
+            return true;
+        }
+        let Some(rule) =
+            input_rules::plan_inline_pair_rule(rope, doc.selection, leaf.as_ref(), ch, true)
+        else {
+            return false;
+        };
+        self.apply_input_rule(rule)
+    }
+
+    /// 当光标位于空的自动配对定界符之间（如 `*|`*）按退格时，成对删除左右符号。
+    fn live_inline_pair_backspace(&mut self) -> bool {
+        if !self.markdown_auto_pair() || !self.preedit_at(Focus::Editor).is_empty() {
+            return false;
+        }
+        let leaf = self.live_leaf();
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        let Some(tx) =
+            input_rules::plan_inline_pair_backspace(rope, doc.selection, leaf.as_ref(), true)
+        else {
+            return false;
+        };
+        let Some(change) = tx.changes.first() else {
+            return false;
+        };
+        if !doc.fits_edit(change.start, change.start + change.removed.chars().count()) {
+            return true;
+        }
+        self.commit_live_transaction(tx, false);
+        self.finish_live_edit();
+        self.reset_blink();
+        self.request_redraw();
+        true
     }
 
     /// 行内格式只作用于正文或表格的单个单元格内，不改动代码块等非正文块。

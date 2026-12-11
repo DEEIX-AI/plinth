@@ -65,7 +65,8 @@ impl App {
                 }
                 SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
                 Save | SaveAs | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
-                | ExportDocx | MarkdownCopyRich | CloseTab => doc.is_some(),
+                | ExportDocx | MarkdownCopyPlain | MarkdownCopyHtml | MarkdownCopyRich
+                | CloseTab => doc.is_some(),
                 SaveWithEncoding => doc.is_some_and(|d| d.encoding.writable()),
                 ReopenWithEncoding => doc.is_some_and(|d| d.path.is_some()),
                 ReloadAll => self.editor.documents.iter().any(|d| d.path.is_some()),

@@ -64,6 +64,7 @@ impl App {
             Setting::StatusBar => self.status_bar_shown(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
+            Setting::MarkdownAutoPair => self.markdown_auto_pair(),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape != Some(false),
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
@@ -130,6 +131,7 @@ impl App {
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
+            Setting::MarkdownAutoPair => self.config.markdown_auto_pair = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape = Some(on),
             Setting::AutoSave => {

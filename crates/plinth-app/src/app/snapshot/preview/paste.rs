@@ -402,6 +402,97 @@ fn pasting_multiline_plain_text_preserves_visible_line_breaks_while_focused_and_
 }
 
 #[test]
+fn paste_plain_escapes_markdown_in_prose_only() {
+    let (mut app, dir) = live_doc("md-paste-plain-escape", "正文 \n\n```\ninside\n```\n");
+    put_caret(&mut app, "正文 ", true);
+    app.clipboard.copied = Some("# Title *em* [link](https://a.dev)".into());
+    app.clipboard.copied_html = Some("<h1>Title</h1>".into());
+    assert!(app.run_action(crate::keymap::Action::MarkdownPastePlain));
+    assert!(
+        doc_text(&app).starts_with("正文 \\# Title \\*em\\* \\[link\\](https://a.dev)\n"),
+        "{}",
+        doc_text(&app)
+    );
+
+    // Inside fenced code block: plain paste stays literal without backslash escapes.
+    put_caret(&mut app, "inside", true);
+    app.clipboard.copied = Some(" # Title *em*".into());
+    assert!(app.run_action(crate::keymap::Action::MarkdownPastePlain));
+    assert!(
+        doc_text(&app).contains("```\ninside # Title *em*\n```"),
+        "{}",
+        doc_text(&app)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn table_selection_paste_parses_html_table_even_without_tabs_in_plain_text() {
+    let (mut app, dir) = live_doc(
+        "md-table-html-paste",
+        "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n",
+    );
+    let doc = app.editor.active().unwrap();
+    let table_range = app.preview.markdown.session.parsed.as_ref().unwrap().leaves[0]
+        .range
+        .clone();
+    app.set_table_selection_overlay(crate::app::preview::markdown::TableSelection {
+        doc: doc.id,
+        revision: doc.revision,
+        block: 0,
+        range: table_range,
+        anchor: (1, 0),
+        focus: (2, 1),
+    });
+    app.clipboard.copied = Some("H1 H2 X Y".into());
+    app.clipboard.copied_html = Some(
+        "<table><tr><td><strong>H1</strong></td><td>H2</td></tr><tr><td>X</td><td>Y</td></tr></table>"
+            .into(),
+    );
+    app.paste();
+    let text = doc_text(&app);
+    assert!(text.contains("**H1**"), "{text}");
+    assert!(text.contains("| X"), "{text}");
+    assert!(text.contains("| **H1**"), "{text}");
+    assert!(!text.contains("H1 H2 X Y"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_inline_pair_completes_skips_backspaces_and_respects_setting() {
+    use winit::keyboard::{Key, NamedKey};
+    let star = Key::Character("*".into());
+    let under = Key::Character("_".into());
+    let back = Key::Named(NamedKey::Backspace);
+
+    let (mut app, dir) = live_doc("md-live-inline-pair", "前 \n");
+    put_caret(&mut app, "前 ", true);
+    assert!(app.markdown_key(&star, false));
+    assert_eq!(with_caret(&app), "前 *|*\n");
+
+    // Empty pair backspace removes both delimiters in one step.
+    assert!(app.markdown_key(&back, false));
+    assert_eq!(with_caret(&app), "前 |\n");
+
+    // Typing opening pair, inner content, and closing delimiter skips over right delimiter.
+    assert!(app.markdown_key(&under, false));
+    assert_eq!(with_caret(&app), "前 _|_\n");
+    app.run(plinth_editor::Command::Insert("ok".into()));
+    paint(&mut app);
+    assert!(app.markdown_key(&under, false));
+    assert_eq!(with_caret(&app), "前 _ok_|\n");
+
+    // Turning setting off disables auto-pairing.
+    app.settings_toggle(crate::layout::Setting::MarkdownAutoPair);
+    assert!(!app.markdown_auto_pair());
+    assert!(!app.markdown_key(&star, false));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn cross_doc_copy_paste_recalculates_relative_links_and_copies_per_doc_assets() {
     let root = sample_folder("cross-doc-paste");
     std::fs::create_dir_all(root.join("a/sub/img")).unwrap();

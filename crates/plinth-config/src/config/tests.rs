@@ -299,6 +299,7 @@ fn round_trips_through_json() {
         markdown_typewriter: Some(true),
         markdown_preserve_line_breaks: Some(true),
         markdown_selection_toolbar: Some(false),
+        markdown_auto_pair: Some(false),
         markdown_tab_escape: Some(false),
         markdown_image_folder: Some("${filename}.assets".to_string()),
         markdown_image_name: Some("${date}".to_string()),

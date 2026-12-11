@@ -133,6 +133,8 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
         SelectAll.into(),
         Divider,
         MarkdownCopy.into(),
+        MarkdownCopyPlain.into(),
+        MarkdownCopyHtml.into(),
         MarkdownCopyRich.into(),
         MarkdownPastePlain.into(),
         Divider,

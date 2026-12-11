@@ -15,6 +15,7 @@ impl Setting {
             Setting::StatusBar => t!("settings-status-bar"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
+            Setting::MarkdownAutoPair => t!("settings-markdown-auto-pair"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
             Setting::OpenFolder => t!("settings-open-folder"),
@@ -132,6 +133,7 @@ impl Setting {
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
+            Setting::MarkdownAutoPair => Some(t!("settings-markdown-auto-pair-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::MarkdownTabEscape => Some(t!("settings-markdown-tab-escape-desc")),
             Setting::MarkdownCodeLineNumbers => {
@@ -250,6 +252,7 @@ impl Setting {
             | Setting::StatusBar
             | Setting::AppMenuButton
             | Setting::SelectionToolbar
+            | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
             | Setting::MarkdownTabEscape
             | Setting::AutoSave

@@ -147,9 +147,15 @@ impl App {
         let text = self.clipboard_text();
         let raw_markdown = text.as_ref().is_some_and(|text| !text.is_empty())
             && self.clipboard.has_markdown_source();
+        let html_table_tsv = (!raw_markdown)
+            .then(|| self.clipboard.html())
+            .flatten()
+            .and_then(|html| plinth_preview::markdown::from_html::html_table_tsv(&html));
         if let Some(sel) = table_sel {
             if !raw_markdown
-                && let Some(tsv) = text.as_deref().filter(|t| !t.is_empty())
+                && let Some(tsv) = html_table_tsv
+                    .as_deref()
+                    .or_else(|| text.as_deref().filter(|t| !t.is_empty()))
                 && self.paste_into_table_selection(sel.clone(), tsv)
             {
                 return;
@@ -169,8 +175,13 @@ impl App {
         if !raw_markdown
             && url_paste.is_none()
             && self.markdown_live()
-            && let Some(tsv) = text.as_deref().filter(|t| t.contains('\t'))
-            && self.paste_tsv_at_table_caret(tsv)
+            && (html_table_tsv
+                .as_deref()
+                .is_some_and(|grid| self.paste_grid_at_table_caret(grid))
+                || text
+                    .as_deref()
+                    .filter(|t| t.contains('\t'))
+                    .is_some_and(|tsv| self.paste_tsv_at_table_caret(tsv)))
         {
             return;
         }
