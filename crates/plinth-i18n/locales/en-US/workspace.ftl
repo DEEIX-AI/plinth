@@ -434,6 +434,7 @@ workspace-reveal-failed = { $action } failed: { $error }
 workspace-add-folder-none = Open a folder first
 workspace-add-folder-remote = Adding folders isn’t supported for remote folders yet
 workspace-add-folder-overlaps = That folder is already in the window, or contains a folder that is
+workspace-open-overlaps-window = { $name } overlaps { $other }, which is open in this window; it was not opened again
 workspace-add-folder-failed = Couldn’t add “{ $name }”: { $error }
 workspace-add-folder-skipped = These folders are no longer available and were not restored: { $names }
 workspace-group-rename-title = Rename This Folder Group

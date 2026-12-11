@@ -342,6 +342,7 @@ workspace-reveal-failed = 无法{ $action }：{ $error }
 workspace-add-folder-none = 请先打开目录
 workspace-add-folder-remote = 远端目录暂不支持添加目录
 workspace-add-folder-overlaps = 该目录已在窗口中，或包含窗口中的目录
+workspace-open-overlaps-window = { $name } 与此窗口打开的 { $other } 互相包含，未再另外打开
 workspace-add-folder-failed = 无法添加「{ $name }」：{ $error }
 workspace-add-folder-skipped = 以下目录已不可用，未恢复：{ $names }
 workspace-group-rename-title = 重命名此目录组

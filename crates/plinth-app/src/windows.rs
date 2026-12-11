@@ -21,8 +21,8 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::UI::Shell::{
-    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
-    SHFILEOPSTRUCTW, SHFileOperationW,
+    FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW,
+    SHFileOperationW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SystemParametersInfoW,
@@ -51,7 +51,8 @@ pub fn wheel_scroll_amounts() -> (Option<u32>, u32) {
 /// 把文件或目录 `path` 移到回收站。
 ///
 /// 放不进回收站的项（太大、在网络位置上）由系统先询问是否彻底删除，不会直接删除；用户在询问时
-/// 取消也算失败。
+/// 取消也算失败。只省掉普通的「移到回收站」确认（`FOF_NOCONFIRMATION`）；不再同时传
+/// `FOF_SILENT`、`FOF_NOERRORUI`，它们与 `FOF_WANTNUKEWARNING` 冲突，可能吞掉彻底删除的警告。
 ///
 /// # Errors
 ///
@@ -66,11 +67,7 @@ pub fn move_to_recycle_bin(path: &Path) -> io::Result<()> {
         wFunc: FO_DELETE,
         pFrom: from.as_ptr(),
         pTo: std::ptr::null(),
-        fFlags: (FOF_ALLOWUNDO
-            | FOF_NOCONFIRMATION
-            | FOF_NOERRORUI
-            | FOF_SILENT
-            | FOF_WANTNUKEWARNING) as u16,
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING) as u16,
         fAnyOperationsAborted: 0,
         hNameMappings: std::ptr::null_mut(),
         lpszProgressTitle: std::ptr::null(),

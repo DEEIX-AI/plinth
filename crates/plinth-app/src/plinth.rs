@@ -101,6 +101,8 @@ pub enum Request {
     RestoreWindow(PathBuf),
     /// 把这个窗口切到前台（它开着要打开的目录）。
     Focus(WindowKey),
+    /// 要打开的目录 `.1` 与窗口 `.0` 开着的目录互相包含：把该窗口切到前台并在其中说明。
+    Overlapping(WindowKey, PathBuf),
     /// 把外部或拖入的文件交由已开着其所属工作区的窗口打开并切到前台。
     OpenFileIn(WindowKey, PathBuf),
     /// 文件或目录从 `.0` 移到了 `.1`（在一个窗口剪切、到另一个窗口粘贴）：各窗口里打开的
@@ -180,6 +182,26 @@ impl Shared {
         let found = roots
             .iter()
             .find(|(key, root)| Some(*key) != except && same(root));
+        found.map(|(key, _)| *key)
+    }
+
+    /// 除 `except` 以外、打开的目录与 `folder`（规范化过的路径）互相包含而又不相同的窗口：
+    /// 一个是另一个的上级目录。
+    ///
+    /// 两个窗口各开嵌套的目录时，两套文件监视、索引、现场和自动保存会互相覆盖。
+    pub fn window_overlapping(
+        &self,
+        folder: &Path,
+        except: Option<WindowKey>,
+    ) -> Option<WindowKey> {
+        let roots = self.roots.borrow();
+        let nested = |root: &Path| {
+            let root = plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.into());
+            root != folder && (folder.starts_with(&root) || root.starts_with(folder))
+        };
+        let found = roots
+            .iter()
+            .find(|(key, root)| Some(*key) != except && nested(root));
         found.map(|(key, _)| *key)
     }
 
@@ -702,6 +724,13 @@ impl Plinth {
                         }
                         self.active = Some(key);
                     }
+                    Request::Overlapping(key, folder) => {
+                        if let Some(app) = self.by_key(key) {
+                            app.raise();
+                            app.warn_overlapping_folder(&folder);
+                        }
+                        self.active = Some(key);
+                    }
                     Request::OpenFileIn(key, path) => {
                         let need_activation = self
                             .by_key(key)
@@ -838,7 +867,14 @@ impl Plinth {
             .find(|t| !plinth_backend::fs::is_dir(&t.path))
             .map(|t| t.path.clone());
         let key = match (&folder, &file) {
-            (Some(folder), _) => self.shared.window_with(folder, None),
+            (Some(folder), _) => self.shared.window_with(folder, None).or_else(|| {
+                let canon = plinth_config::files::canonicalize(folder).unwrap_or(folder.clone());
+                let key = self.shared.window_overlapping(&canon, None)?;
+                if let Some(app) = self.by_key(key) {
+                    app.warn_overlapping_folder(&canon);
+                }
+                Some(key)
+            }),
             (None, Some(file)) => {
                 if let Some(key) = self.shared.window_containing(file) {
                     Some(key)
@@ -929,6 +965,17 @@ impl Plinth {
                 app.set_activation(token);
                 app.raise();
             }
+            return Some(key);
+        }
+        if let Some(folder) = &folder
+            && let Some(key) = self.shared.window_overlapping(folder, None)
+        {
+            if let Some(app) = self.by_key(key) {
+                app.set_activation(token);
+                app.raise();
+                app.warn_overlapping_folder(folder);
+            }
+            self.active = Some(key);
             return Some(key);
         }
         let Some(template) = self.template.clone() else {
