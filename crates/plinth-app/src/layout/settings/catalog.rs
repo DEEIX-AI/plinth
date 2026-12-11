@@ -328,6 +328,9 @@ pub enum Setting {
     HotExit,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
+    /// 打开放弃（不保存）草稿的临时恢复目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    DiscardedDraftsFolder,
     /// 保存时自动在末尾补充换行符。
     InsertFinalNewline,
     /// 新建文档默认使用的换行符风格。

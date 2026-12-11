@@ -1250,6 +1250,67 @@ fn save_all_resumes_after_the_active_background_save_releases_the_workspace_lock
 }
 
 #[test]
+fn discarding_dirty_drafts_archives_snapshots_and_renders_settings_entry() {
+    let dir = search_folder("discarded-drafts-archive");
+    let root = backup_root("discarded-drafts-archive");
+    let _ = std::fs::remove_dir_all(&root);
+    let note = dir.join("saved.md");
+    std::fs::write(&note, "original\n").unwrap();
+
+    let mut app = app_with(&note, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.backup.root = Some(root.join("backups"));
+
+    // 1. 修改有路径文件与新建未命名笔记，点击「不保存」关闭后均归档至恢复目录。
+    app.run(Command::Insert("edited ".into()));
+    let saved_id = app.editor.active().unwrap().id;
+    app.new_file();
+    app.run(Command::Insert("# Unsaved Draft\nBody".into()));
+    let untitled_id = app.editor.active().unwrap().id;
+
+    app.close_tabs(vec![saved_id, untitled_id]);
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Discard);
+
+    let discarded_dir = app.discarded_drafts_dir().unwrap();
+    let files: Vec<PathBuf> = std::fs::read_dir(&discarded_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    assert_eq!(files.len(), 2, "expected 2 archived drafts, got {files:?}");
+    let contents: Vec<String> = files
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    assert!(contents.iter().any(|c| c == "edited original\n"));
+    assert!(contents.iter().any(|c| c == "# Unsaved Draft\nBody"));
+
+    // 2. 空未命名草稿不产生空快照文件。
+    let before = std::fs::read_dir(&discarded_dir).unwrap().count();
+    app.new_file();
+    let empty_id = app.editor.active().unwrap().id;
+    app.archive_discarded_drafts(&[empty_id]);
+    assert_eq!(std::fs::read_dir(&discarded_dir).unwrap().count(), before);
+
+    // 3. 验证「文件与同步」设置页渲染恢复目录入口。
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        app.open_settings();
+        app.settings_show_page(SettingsPage::Workspace);
+        paint(&mut app);
+        assert!(
+            app.settings_layout()
+                .row(Setting::DiscardedDraftsFolder)
+                .is_some()
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn closing_a_folder_deletes_its_backups_while_it_still_holds_the_lock() {
     let dir = search_folder("close-folder-backups");
     let root = backup_root("close-folder-backups");

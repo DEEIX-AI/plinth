@@ -203,17 +203,19 @@ impl SettingsPage {
             ],
             SettingsPage::Workspace => {
                 let mut sections = vec![
-                    group(
-                        t!("settings-section-save-restore"),
-                        vec![
+                    group(t!("settings-section-save-restore"), {
+                        let mut items = vec![
                             Setting::StartupBehavior,
                             Setting::DefaultFileLocation,
                             Setting::AutoSave,
                             Setting::HotExit,
                             Setting::ConfirmClose,
                             Setting::InsertFinalNewline,
-                        ],
-                    ),
+                        ];
+                        #[cfg(not(target_arch = "wasm32"))]
+                        items.push(Setting::DiscardedDraftsFolder);
+                        items
+                    }),
                     group(
                         t!("settings-section-folders-tabs"),
                         // 写作窗口没有附加目录和预览标签：只列出仍然生效的「打开目录」。

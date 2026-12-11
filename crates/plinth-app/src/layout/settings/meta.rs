@@ -29,6 +29,8 @@ impl Setting {
             Setting::SyncNow => t!("settings-sync-now"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncProfilesFile => t!("settings-sync-profiles-file"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::DiscardedDraftsFolder => t!("settings-discarded-drafts-folder"),
             Setting::SyncConflictPolicy => t!("settings-sync-conflict-policy"),
             Setting::WorkspaceConfig => t!("settings-workspace-config"),
             Setting::ImportLocalizeImages => t!("settings-import-localize-images"),
@@ -170,6 +172,8 @@ impl Setting {
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
             Setting::ConfirmClose => Some(t!("settings-confirm-close-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::DiscardedDraftsFolder => Some(t!("settings-discarded-drafts-folder-desc")),
             Setting::DefaultLineEnding => Some(t!("settings-default-eol-desc")),
             Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
@@ -318,6 +322,7 @@ impl Setting {
             | Setting::SyncAddFolder
             | Setting::SyncNow
             | Setting::SyncProfilesFile
+            | Setting::DiscardedDraftsFolder
             | Setting::ExportPresetsFile => SettingControl::Button,
             Setting::Updates
             | Setting::DefaultMarkdownApp

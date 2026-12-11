@@ -375,7 +375,10 @@ impl App {
 
         match choice {
             SaveChoice::Cancel => self.closing.pending_open = None,
-            SaveChoice::Discard => self.finish_close(prompt.request),
+            SaveChoice::Discard => {
+                self.archive_discarded_drafts(&prompt.dirty);
+                self.finish_close(prompt.request);
+            }
             SaveChoice::Save => self.save_then_close(prompt),
         }
 

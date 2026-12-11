@@ -282,6 +282,12 @@ impl App {
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
+            Setting::DiscardedDraftsFolder => {
+                self.settings.selected = setting;
+                self.open_discarded_drafts_dir();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => {
                 self.settings.selected = setting;
                 self.open_export_presets_file();
