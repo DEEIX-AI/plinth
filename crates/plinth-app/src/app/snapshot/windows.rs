@@ -1002,3 +1002,42 @@ fn quick_open_and_drop_markdown_locate_recorded_workspace_and_open_outline() {
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn opening_a_recent_file_in_a_new_window_never_opens_the_file_as_a_folder() {
+    let (mut plinth, a, b, dir) = two_windows("windows-new-window-file");
+    plinth.settle_for_test();
+    let src = plinth_config::files::canonicalize(dir.join("src")).unwrap();
+
+    // 文件在已开着的目录里：交给那个窗口，不新建。
+    assert_eq!(
+        plinth.file_window_plan_for_test(&src.join("main.rs")),
+        Ok(a)
+    );
+
+    // 文件属于已记录、但没开着的工作区：新建窗口并打开该工作区（不是文件本身）。
+    let vault = plinth_config::files::canonicalize(sample_folder("new-window-file-vault")).unwrap();
+    let note = vault.join("note.md");
+    std::fs::write(&note, "# Note\n").unwrap();
+    plinth.app(b).state.register_notebook(&vault);
+    plinth.set_active(b);
+    assert_eq!(
+        plinth.file_window_plan_for_test(&note),
+        Err(Some(vault.clone()))
+    );
+
+    // 不属于任何已记录工作区的文件：新建不带目录的窗口。
+    let loose = plinth_config::files::canonicalize(sample_folder("new-window-file-loose")).unwrap();
+    let file = loose.join("loose.txt");
+    std::fs::write(&file, "x").unwrap();
+    assert_eq!(plinth.file_window_plan_for_test(&file), Err(None));
+
+    // `Alt+Enter` 发出的请求仍带文件路径，由应用层按上面的方式处理。
+    plinth.app(b).open_in_new_window(&file);
+    let (requests, _) = plinth.settle_for_test();
+    assert_eq!(requests, [Request::NewWindow(Some(file.clone()))]);
+
+    for path in [dir, vault, loose] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
