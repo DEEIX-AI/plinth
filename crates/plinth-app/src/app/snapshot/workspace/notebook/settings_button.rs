@@ -54,5 +54,26 @@ fn top_bar_doc_actions_replace_settings_button_and_respect_windows_chrome() {
     assert!(ws.layout.doc_actions.w > 0.0);
     assert!(ws.layout.doc_actions.right() <= ws.layout.controls.x);
 
+    let mut solo = blank_app(false);
+    solo.panels.sidebar.legacy_chrome = false;
+    solo.window.standalone_doc = true;
+    solo.panels.sidebar.visible = false;
+    solo.open_path(&note);
+    solo.relayout();
+    paint(&mut solo);
+    let renderer = solo.frame.renderer.as_ref().unwrap();
+    let image = renderer.image().unwrap();
+    let scale = renderer.scale_factor();
+    let sample = |x: f32, y: f32| {
+        let px = (x * scale) as usize;
+        let py = (y * scale) as usize;
+        image.pixels[py * image.width as usize + px]
+    };
+    let top_bg = sample(200.0, 18.0);
+    let body_bg = sample(20.0, crate::theme::TOP_BAR_END + 80.0);
+    assert_eq!(top_bg, body_bg);
+    assert_eq!(sample(20.0, crate::theme::TOP_BAR_END - 1.0), body_bg);
+    assert_eq!(sample(200.0, crate::theme::TOP_BAR_END - 1.0), body_bg);
+
     let _ = std::fs::remove_dir_all(&dir);
 }

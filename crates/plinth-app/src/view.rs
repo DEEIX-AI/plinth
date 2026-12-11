@@ -487,16 +487,9 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     if !tab_strip_shown(app) {
-        let sheet = editor_sheet(l);
         if l.top_bar.x >= 1.0 {
             frame.rect(
                 Rect::new(l.top_bar.x - 1.0, 0.0, 1.0, l.window.bottom()),
-                border,
-            );
-        }
-        if sheet.y >= 1.0 {
-            frame.rect(
-                Rect::new(l.top_bar.x, sheet.y - 1.0, l.top_bar.w, 1.0),
                 border,
             );
         }
