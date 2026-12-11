@@ -3,7 +3,7 @@
 use web_time::{Duration, Instant};
 
 use plinth_config::WindowFrame;
-use winit::dpi::{LogicalPosition, PhysicalPosition, Position};
+use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize, Position};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::app::App;
@@ -122,6 +122,60 @@ pub(super) fn window_position((x, y): (f64, f64), scale: f64) -> Position {
     }
 }
 
+/// 新建的设置窗口按来源窗口的外框居中，并限制在来源显示器内。
+///
+/// 物理像素的外框包含原生标题栏与边框，不受界面缩放影响。Wayland 等不支持窗口坐标的平台
+/// 继续由系统定位；最小化的来源窗口也不用于定位。
+pub(super) fn center_settings(window: &winit::window::Window, owner: &winit::window::Window) {
+    if owner.is_minimized() == Some(true) {
+        return;
+    }
+    let Ok(at) = owner.outer_position() else {
+        return;
+    };
+    let screen = owner.current_monitor().map(|m| (m.position(), m.size()));
+    window.set_outer_position(centered(
+        at,
+        owner.outer_size(),
+        window.outer_size(),
+        screen,
+    ));
+}
+
+/// 按外框计算居中位置；超过显示器边界时移到边界内，放不下的方向贴着显示器起点。
+fn centered(
+    at: PhysicalPosition<i32>,
+    owner: PhysicalSize<u32>,
+    size: PhysicalSize<u32>,
+    screen: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>,
+) -> PhysicalPosition<i32> {
+    let axis = |at: i32, owner: u32, size: u32, screen: Option<(i32, u32)>| {
+        let center = (f64::from(at) + (f64::from(owner) - f64::from(size)) / 2.0).round();
+        let value = screen.map_or(center, |(start, span)| {
+            let start = f64::from(start);
+            center.clamp(
+                start,
+                (start + f64::from(span) - f64::from(size)).max(start),
+            )
+        });
+        value as i32
+    };
+    PhysicalPosition::new(
+        axis(
+            at.x,
+            owner.width,
+            size.width,
+            screen.map(|(at, s)| (at.x, s.width)),
+        ),
+        axis(
+            at.y,
+            owner.height,
+            size.height,
+            screen.map(|(at, s)| (at.y, s.height)),
+        ),
+    )
+}
+
 /// 返回显示器 `monitor` 可用区域的宽度和高度（物理像素）；只在 Windows 上读取。
 fn work_size(monitor: &winit::monitor::MonitorHandle) -> Option<(f64, f64)> {
     #[cfg(windows)]
@@ -155,6 +209,11 @@ pub(super) fn screens(event_loop: &ActiveEventLoop) -> Vec<Screen> {
 }
 
 impl App {
+    /// 用于新建设置窗口居中的来源句柄；窗口隐藏或尚未创建时为 `None`。
+    pub(crate) fn settings_window_owner(&self) -> Option<std::sync::Arc<winit::window::Window>> {
+        self.window.handle.clone().filter(|_| !self.window.hidden)
+    }
+
     /// 安排在 [`FRAME_SETTLE`] 之后记录窗口的大小和位置；在此之前再次调用时推迟到新的时刻。
     pub(in crate::app) fn window_frame_changed(&mut self) {
         if !self.settings.standalone {

@@ -66,6 +66,20 @@ impl ApplicationHandler<UserEvent> for App {
             .with_min_inner_size(LogicalSize::new(min.0, min.1))
             .with_theme(forced_theme(&self.theme_choice))
             .with_visible(false);
+        let settings_owner = self.opening.settings_owner.take();
+        // 先在来源窗口所在的显示器上创建，原生边框与缩放比例确定后再按实际外框居中。
+        if let Some(owner) = &settings_owner
+            && owner.is_minimized() != Some(true)
+            && let Ok(at) = owner.outer_position()
+        {
+            let (at, scale) = owner
+                .current_monitor()
+                .map_or((at, owner.scale_factor()), |m| {
+                    (m.position(), m.scale_factor())
+                });
+            attributes = attributes
+                .with_position(window_position((f64::from(at.x), f64::from(at.y)), scale));
+        }
         if let (Some(frame), Some(placed)) = (frame, placed) {
             attributes = attributes.with_maximized(frame.maximized);
             if let Some(at) = placed.position {
@@ -121,6 +135,10 @@ impl ApplicationHandler<UserEvent> for App {
                 return;
             }
         };
+
+        if let Some(owner) = settings_owner {
+            super::placement::center_settings(&window, &owner);
+        }
 
         #[cfg(target_os = "macos")]
         {

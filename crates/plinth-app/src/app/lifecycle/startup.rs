@@ -242,6 +242,7 @@ impl App {
                 shared: Default::default(),
             },
             opening: crate::app::lifecycle::Opening {
+                settings_owner: None,
                 cascade: None,
                 fullscreen: false,
                 glyphs_from: None,

@@ -95,6 +95,36 @@ fn a_new_window_cascades_from_the_one_that_opened_it() {
     assert_eq!(placed.position, Some(at));
 }
 
+#[test]
+fn settings_center_on_the_source_window_in_physical_pixels() {
+    // 150% 缩放下的实测窗口尺寸包含原生装饰；移动来源窗口后，设置的中心随之移动。
+    for (at, owner, expected) in [
+        ((400, 150), (1800, 1100), (689, 222)),
+        ((750, 280), (1500, 950), (889, 277)),
+        ((-1800, 100), (1600, 1000), (-1611, 122)),
+    ] {
+        assert_eq!(
+            centered(at.into(), owner.into(), (1222, 956).into(), None),
+            expected.into(),
+        );
+    }
+}
+
+#[test]
+fn settings_stay_on_the_source_monitor_when_centering_crosses_its_edges() {
+    let screen = Some(((-1920, 0).into(), (1920, 1080).into()));
+    for (at, size, expected) in [
+        ((-1920, 0), (1222, 956), (-1920, 0)),
+        ((-500, 700), (1222, 956), (-1222, 124)),
+        ((-1920, 0), (2200, 1200), (-1920, 0)),
+    ] {
+        assert_eq!(
+            centered(at.into(), (900, 700).into(), size.into(), screen),
+            expected.into(),
+        );
+    }
+}
+
 /// 回归 #95：从已最小化的窗口打开新窗口时，Windows 报告的位置为 (-32000, -32000)，错开后的位置
 /// 不在任何显示器上，校验时不予采用，由系统决定。
 #[test]

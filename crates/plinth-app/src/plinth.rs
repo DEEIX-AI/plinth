@@ -1069,9 +1069,10 @@ impl Plinth {
                 source.store.config_path.clone(),
                 source.store.state_path.clone(),
                 source.shared_glyphs(),
+                source.settings_window_owner(),
             )
         });
-        if let Some((config, saved, path, state, glyphs)) = initial {
+        if let Some((config, saved, path, state, glyphs, owner)) = initial {
             let (key, proxy) = self.reserve();
             let mut app = App::new(Editor::default(), proxy, Bench::off(), config);
             app.link.key = Some(key);
@@ -1080,6 +1081,7 @@ impl Plinth {
             app.store.config_path = path;
             app.store.state_path = state;
             app.opening.glyphs_from = glyphs;
+            app.opening.settings_owner = owner;
             app.settings.standalone = true;
             self.settings = Some(Slot {
                 key,
