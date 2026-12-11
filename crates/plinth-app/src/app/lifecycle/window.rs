@@ -112,8 +112,10 @@ impl App {
                     .shared
                     .window_with(&ws_root, self.link.key)
                     .is_none()
+                && self.switch_folder_for(&ws_root, targets)
             {
-                self.switch_folder(&ws_root);
+                self.raise();
+                return;
             }
         }
         let mut opened_file = false;
@@ -122,7 +124,12 @@ impl App {
                 continue;
             }
             opened_file = true;
-            self.open_path(&target.path);
+            // 从窗口外打开的文件总在新标签里打开，不替换正在看的文件。
+            if self.writing_workspace() {
+                self.open_file_with(&target.path, false, true);
+            } else {
+                self.open_path(&target.path);
+            }
             if self.writing_workspace() && target.line.is_none() {
                 self.when_loaded(|app| {
                     if app.editor.active().is_some_and(|doc| {

@@ -25,10 +25,6 @@ impl App {
     /// 窗口里已经开着另一个目录时，按 `editor.openFolderInNewWindow` 在新窗口或此窗口打开；
     /// 没有设置时弹出提示框询问。其余情况同 [`Self::switch_folder`]。
     pub(in crate::app) fn open_folder(&mut self, path: &Path) {
-        if self.writing_workspace() {
-            self.switch_folder(path);
-            return;
-        }
         let target =
             plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let other = self.editor.root().is_some_and(|root| root != target);

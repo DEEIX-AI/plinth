@@ -235,9 +235,14 @@ fn dock_drop_in_writing_window_switches_workspace_and_renders_markdown() {
         col: None,
     };
 
-    // 拖入文件夹到 Dock：在当前写作窗口切换并录入工作区，不另开新窗口。
-    assert_eq!(plinth.window_for_test(&[target(&second)]), Ok(key));
-    plinth.app(key).open_files(&[target(&second)]);
+    // 拖入文件夹到 Dock：当前写作窗口开着别的工作区，不替换它，交给新窗口打开。
+    assert_eq!(
+        plinth.window_for_test(&[target(&second)]),
+        Err(Some(second.clone()))
+    );
+    assert_eq!(plinth.app(key).editor.root(), Some(first.as_path()));
+    // 在窗口里切换工作区仍然可以（例如从工作区菜单）。
+    plinth.app(key).switch_folder(&second);
     plinth.settle_for_test();
     assert_eq!(plinth.app(key).editor.root(), Some(second.as_path()));
     assert_eq!(
@@ -1005,6 +1010,115 @@ fn quick_open_and_drop_markdown_locate_recorded_workspace_and_open_outline() {
     );
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn files_opened_from_outside_get_their_own_tab_and_never_replace_the_workspace() {
+    let ws = plinth_config::files::canonicalize(sample_folder("external-open-ws")).unwrap();
+    let vault = plinth_config::files::canonicalize(sample_folder("external-open-vault")).unwrap();
+    let loose = plinth_config::files::canonicalize(sample_folder("external-open-loose")).unwrap();
+    let current = ws.join("current.md");
+    let outside = loose.join("outside.md");
+    let note = vault.join("note.md");
+    for (path, text) in [
+        (&current, "# Current\n"),
+        (&outside, "# Outside\n"),
+        (&note, "# Vault\n"),
+    ] {
+        std::fs::write(path, text).unwrap();
+    }
+    let target = |path: &Path| crate::cli::Target {
+        path: path.to_path_buf(),
+        line: None,
+        col: None,
+    };
+
+    let mut plinth = Plinth::new(None, None);
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.open_folder_now(&ws);
+    app.open_path(&current);
+    app.state.register_notebook(&vault);
+    let key = plinth.add_detached(app);
+    plinth.set_active(key);
+    plinth.settle_for_test();
+
+    // 不属于任何工作区的文件：在当前窗口新开一个标签，原来的文件仍然开着。
+    assert_eq!(plinth.window_for_test(&[target(&outside)]), Ok(key));
+    plinth.app(key).open_files(&[target(&outside)]);
+    let paths: Vec<_> = (plinth.app(key).editor.tabs().iter())
+        .filter_map(|d| d.path.clone())
+        .collect();
+    assert!(
+        paths.contains(&current) && paths.contains(&outside),
+        "{paths:?}"
+    );
+    assert_eq!(plinth.app(key).editor.root(), Some(ws.as_path()));
+
+    // 属于另一个已记录工作区的文件：不替换当前窗口的工作区，交给新窗口。
+    assert_eq!(
+        plinth.window_for_test(&[target(&note)]),
+        Err(Some(vault.clone()))
+    );
+    assert_eq!(plinth.app(key).editor.root(), Some(ws.as_path()));
+
+    for path in [ws, vault, loose] {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
+#[test]
+fn a_dropped_file_waits_for_the_workspace_switch_before_opening() {
+    let ws = plinth_config::files::canonicalize(sample_folder("deferred-open-ws")).unwrap();
+    let vault = plinth_config::files::canonicalize(sample_folder("deferred-open-vault")).unwrap();
+    let draft = ws.join("draft.md");
+    let note = vault.join("note.md");
+    std::fs::write(&draft, "# Draft\n").unwrap();
+    std::fs::write(&note, "# Vault\n").unwrap();
+
+    let mut plinth = Plinth::new(None, None);
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.open_folder_now(&ws);
+    app.open_path(&draft);
+    app.editor.load_active();
+    app.poll_loads();
+    app.run(Command::Insert("未保存 ".into()));
+    app.state.register_notebook(&vault);
+    let key = plinth.add_detached(app);
+    plinth.set_active(key);
+    plinth.settle_for_test();
+
+    // 旧工作区有未保存的修改：先问，问完之前不在旧工作区里打开目标文件。
+    plinth.app(key).drop_plain(&note, None);
+    assert!(plinth.app(key).closing.prompt.is_some());
+    assert_eq!(plinth.app(key).editor.root(), Some(ws.as_path()));
+    assert!(
+        (plinth.app(key).editor.documents.iter()).all(|d| d.path.as_deref() != Some(&note)),
+        "目标文件没有提前开在旧工作区里"
+    );
+
+    // 选了不保存：切换完成后目标文件才打开，不会被切换关掉。
+    plinth.app(key).answer_save_prompt(SaveChoice::Discard);
+    assert_eq!(plinth.app(key).editor.root(), Some(vault.as_path()));
+    assert_eq!(
+        plinth.app(key).editor.active().and_then(|d| d.path.clone()),
+        Some(note.clone())
+    );
+
+    // 取消时不留下待打开的文件。
+    plinth.app(key).run(Command::Insert("x".into()));
+    plinth.app(key).drop_plain(&draft, None);
+    if plinth.app(key).closing.prompt.is_some() {
+        plinth.app(key).answer_save_prompt(SaveChoice::Cancel);
+        assert!(plinth.app(key).closing.pending_open.is_none());
+    }
+
+    for path in [ws, vault] {
+        let _ = std::fs::remove_dir_all(path);
+    }
 }
 
 #[test]

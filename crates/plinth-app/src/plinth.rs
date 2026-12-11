@@ -860,10 +860,11 @@ impl Plinth {
     }
 
     /// 选出打开 `targets` 的窗口：有目录的切到开着它的窗口；只有文件的，交给开着它所在目录的
-    /// 窗口，否则查找是否属于已记录的工作区；没有时交给当前窗口，不打开文件所在的目录；没有目标时是当前窗口。
+    /// 窗口，否则查找是否属于已记录的工作区；没有时交给当前窗口（在新标签里打开），不打开文件
+    /// 所在的目录；没有目标时是当前窗口。
     ///
     /// 都没有时，有停在开始页上的空窗口就用它，在里面打开目录；否则返回 `Err(目录)`，由调用方
-    /// 新建窗口。
+    /// 新建窗口。外部唤起从不替换用户正在用的窗口里开着的目录。
     fn window_for(&mut self, targets: &[Target]) -> Result<WindowKey, Option<PathBuf>> {
         let folder = targets
             .iter()
@@ -893,13 +894,6 @@ impl Plinth {
                             app.open_folder_now(&ws_root);
                         }
                         Some(key)
-                    } else if let Some(key) = self.active_key()
-                        && self.by_key(key).is_some_and(|app| app.writing_workspace())
-                    {
-                        if let Some(app) = self.by_key(key) {
-                            app.switch_folder(&ws_root);
-                        }
-                        Some(key)
                     } else {
                         return Err(Some(ws_root));
                     }
@@ -916,14 +910,6 @@ impl Plinth {
             if let (Some(folder), Some(app)) = (&folder, self.by_key(key)) {
                 app.open_folder_now(folder);
             }
-            return Ok(key);
-        }
-        if let Some(folder) = &folder
-            && let Some(key) = self.active_key()
-            && let Some(app) = self.by_key(key)
-            && app.writing_workspace()
-        {
-            app.switch_folder(folder);
             return Ok(key);
         }
         Err(folder)
