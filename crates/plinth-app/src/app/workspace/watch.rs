@@ -364,6 +364,12 @@ impl App {
                                 }
                             }
                         }
+                        DiskSync::Done(DiskChange::Deleted) => {
+                            report.marked = true;
+                            if active != Some(id) {
+                                report.deleted.push(doc.name().into_owned());
+                            }
+                        }
                         DiskSync::Done(_) => {}
                     }
                     continue;
@@ -460,6 +466,17 @@ impl App {
                 NoticeKind::Warning,
                 plinth_i18n::t!("workspace-disk-conflicts", names = names),
             );
+        } else if !report.deleted.is_empty() {
+            let names: Vec<String> = report
+                .deleted
+                .iter()
+                .map(|n| plinth_i18n::t!("workspace-quoted-name", name = n.as_str()))
+                .collect();
+            let names = names.join(plinth_i18n::t!("workspace-list-separator"));
+            self.notify(
+                NoticeKind::Warning,
+                plinth_i18n::t!("workspace-deleted-tabs", names = names),
+            );
         } else if !report.auto_merged.is_empty() {
             let names = report
                 .auto_merged
@@ -486,7 +503,9 @@ struct DiskReport {
     auto_merged: Vec<String>,
     /// 标记为冲突的非当前文档名。
     conflicts: Vec<String>,
-    /// 有文档标记为冲突（包括当前文档）。
+    /// 外部已从磁盘删除的非当前文档名。
+    deleted: Vec<String>,
+    /// 有文档标记为冲突或已删除（包括当前文档）。
     marked: bool,
     /// 有文档末尾接上了内容。
     changed: bool,

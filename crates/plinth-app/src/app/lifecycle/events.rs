@@ -562,6 +562,9 @@ impl App {
             UserEvent::QuitRequested => self.ask_quit(),
             UserEvent::SaveChoice(choice) => self.answer_save_prompt(choice),
             UserEvent::Overwrite(id, choice) => self.answer_overwrite(id, choice),
+            UserEvent::RecreateDeleted(id) => {
+                self.save_by_id(id);
+            }
             UserEvent::FolderItem(path) => self.open_path(&path),
             UserEvent::NewWindow => self.new_window(None),
             // 应用层在将事件分发给窗口之前已处理。

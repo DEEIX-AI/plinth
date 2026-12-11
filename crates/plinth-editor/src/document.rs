@@ -330,6 +330,8 @@ pub enum DiskChange {
     Appended,
     /// 磁盘文件和文档都有修改，保留文档中的内容。
     Conflict,
+    /// 磁盘文件已被外部程序删除或移走。
+    Deleted,
 }
 
 /// 按（版本、Tab 宽度）缓存的列对齐结果；`None` 表示不对齐。
@@ -587,6 +589,8 @@ pub struct Document {
     ///
     /// 保存或重新加载后清除。
     conflict: bool,
+    /// 最近一次检查磁盘时文件已从磁盘删除或移走。
+    disk_deleted: bool,
     /// 是否为恢复会话时尚未读取的标签（见 `Document::pending`）：文本为空、只读，切换到该标签
     /// 时由 `crate::Editor::load` 替换为已读取的文档。
     pending: bool,
@@ -680,6 +684,7 @@ impl Document {
             disk_len: 0,
             disk_base: None,
             conflict: false,
+            disk_deleted: false,
             pending: false,
             pending_as_text: false,
             chosen: None,

@@ -34,7 +34,7 @@ use animation::{
     TREE_ANIMATION,
 };
 pub(crate) use diff::{DIFF_TEXT_PAD, DiffParts, DiffTarget, HunkKind, diff_parts};
-pub use editor::conflict::{ConflictAction, OverwriteChoice};
+pub use editor::conflict::{ConflictAction, DeletedAction, OverwriteChoice};
 pub use editor::editing::BraceKey;
 pub use editor::folding::FoldMotion;
 pub(crate) use editor::folding::fold_column;
@@ -208,6 +208,8 @@ pub enum UserEvent {
     NewWindow,
     /// 保存磁盘上已被修改的文档时，提示框上选择了是否覆盖。
     Overwrite(DocumentId, OverwriteChoice),
+    /// 确认重建已从磁盘删除的文件。
+    RecreateDeleted(DocumentId),
     /// 用户确认放弃未保存的修改，按指定编码重新打开文档。
     ReopenEncoding(DocumentId, plinth_editor::Encoding),
     /// 后台完成了一张图片的解码，或一个 SVG 的绘制。
@@ -488,6 +490,8 @@ pub enum Hover {
     NoticeButton,
     /// 冲突卡片上的按钮。
     ConflictButton(ConflictAction),
+    /// 磁盘已删除提示卡片上的按钮。
+    DeletedButton(DeletedAction),
     /// 差异标签中的可点击目标。
     Diff(DiffTarget),
 }

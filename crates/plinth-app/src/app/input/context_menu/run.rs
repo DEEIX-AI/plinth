@@ -8,7 +8,7 @@ use super::*;
 /// 后台删除或移入废纸篓完成后的结果。
 #[derive(Debug)]
 pub(crate) struct TrashOutcome {
-    paths: Vec<PathBuf>,
+    targets: Vec<(PathBuf, PathBuf)>,
     results: Vec<std::io::Result<()>>,
     permanent: bool,
 }
@@ -981,18 +981,22 @@ impl App {
         if paths.is_empty() {
             return;
         }
+        // 删除前解析规范路径：删除符号链接本身之后磁盘条目已不在，无法再解析其原目标。
+        let targets: Vec<(PathBuf, PathBuf)> = paths
+            .iter()
+            .map(|p| (p.clone(), plinth_editor::canonical_path(p)))
+            .collect();
         let trash = self.trash;
-        let paths_vec = paths.to_vec();
         let run = move || {
-            let results: Vec<std::io::Result<()>> = paths_vec
+            let results: Vec<std::io::Result<()>> = targets
                 .iter()
-                .map(|path| match permanent {
+                .map(|(path, _)| match permanent {
                     true => plinth_backend::fs::remove_all(path),
                     false => trash(path),
                 })
                 .collect();
             TrashOutcome {
-                paths: paths_vec,
+                targets,
                 results,
                 permanent,
             }
@@ -1011,21 +1015,25 @@ impl App {
 
     pub(in crate::app) fn finish_delete_entries(&mut self, outcome: TrashOutcome) {
         self.tasks.deleting = false;
-        self.entries_deleted(outcome.paths, outcome.results, outcome.permanent);
+        self.entries_deleted(outcome.targets, outcome.results, outcome.permanent);
     }
 
     /// 删除完成：关闭对应的标签，更新文件树并提示；`results` 是 `paths` 中各项的结果，
     /// `permanent` 表示没有经过废纸篓。
     fn entries_deleted(
         &mut self,
-        paths: Vec<PathBuf>,
+        paths: Vec<(PathBuf, PathBuf)>,
         results: Vec<std::io::Result<()>>,
         permanent: bool,
     ) {
         let mut deleted = Vec::new();
-        for (path, result) in paths.into_iter().zip(results) {
+        let mut deleted_orig = Vec::new();
+        for ((path, canonical), result) in paths.into_iter().zip(results) {
             match result {
-                Ok(()) => deleted.push(path),
+                Ok(()) => {
+                    deleted_orig.push(path.clone());
+                    deleted.push((path, canonical));
+                }
                 Err(e) => {
                     let name = plinth_editor::display_name(&path);
                     let error = e.to_string();
@@ -1040,24 +1048,40 @@ impl App {
             return;
         }
 
+        let reopen_home = self.writing_workspace()
+            && self.library_root().is_some()
+            && self.editor.documents.iter().any(|d| {
+                !d.is_dirty()
+                    && d.reading != Some(plinth_editor::Reading::Library)
+                    && d.path.as_ref().is_some_and(|p| {
+                        deleted
+                            .iter()
+                            .any(|(q, c)| p.starts_with(q) || p.starts_with(c))
+                    })
+            });
         let ids: Vec<DocumentId> = self
             .editor
             .documents
             .iter()
             .filter(|d| {
                 !d.is_dirty()
-                    && d.path
-                        .as_ref()
-                        .is_some_and(|p| deleted.iter().any(|q| p.starts_with(q)))
+                    && d.path.as_ref().is_some_and(|p| {
+                        deleted
+                            .iter()
+                            .any(|(q, c)| p.starts_with(q) || p.starts_with(c))
+                    })
             })
             .map(|d| d.id)
             .collect();
         self.close_documents(&ids);
+        if reopen_home && self.editor.documents.is_empty() {
+            self.ensure_default_home_tab();
+        }
 
         // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
         if let Some(ws) = &mut self.editor.workspace {
             let was = ws.rows().iter().position(|e| {
-                deleted.contains(&e.path) || e.chain().iter().any(|p| deleted.contains(p))
+                deleted_orig.contains(&e.path) || e.chain().iter().any(|p| deleted_orig.contains(p))
             });
             ws.refresh();
             let count = ws.rows().len();
@@ -1066,7 +1090,7 @@ impl App {
             self.clamp_tree_scroll();
         }
 
-        let message = match deleted.as_slice() {
+        let message = match deleted_orig.as_slice() {
             [path] if permanent => t!(
                 "common-deleted-item",
                 name = plinth_editor::display_name(path)
@@ -1078,7 +1102,7 @@ impl App {
             many if permanent => t!("common-deleted-items", count = many.len()),
             many => t!("common-trash-moved-items", count = many.len()),
         };
-        self.picker_touched(deleted);
+        self.picker_touched(deleted_orig);
         self.files_changed_under_results();
         self.flash(message);
         self.relayout();

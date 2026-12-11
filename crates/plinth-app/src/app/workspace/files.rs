@@ -984,7 +984,7 @@ impl App {
             }
         } else if doc.path.is_none() {
             self.pick(Pick::SaveAs(id));
-        } else if !self.confirm_overwrite(id) {
+        } else if !self.confirm_overwrite(id) && !self.confirm_recreate_deleted(id) {
             self.save_by_id(id);
         }
     }

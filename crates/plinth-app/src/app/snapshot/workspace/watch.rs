@@ -553,6 +553,86 @@ fn conflict_keep_both_saves_unsaved_copy_and_reloads_disk() {
 }
 
 #[test]
+fn external_delete_marks_tab_shows_banner_and_confirms_recreate() {
+    let dir = sample_folder("watch-external-delete");
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let sub = dir.join("nested");
+    std::fs::create_dir_all(&sub).unwrap();
+    let note = sub.join("note.md");
+    std::fs::write(&note, "hello\n").unwrap();
+    let mut app = app_with(&note, false);
+
+    // 外部删除父目录后同步：标签被标记为已删除、右上角显示提示卡片，且手动保存不会静默重建。
+    std::fs::remove_dir_all(&sub).unwrap();
+    app.apply_changes(changes(&dir, &["nested/note.md"]));
+
+    let doc = app.editor.active().unwrap();
+    assert!(doc.is_deleted_on_disk());
+    assert_eq!(app.active_deleted().as_deref(), Some("note.md"));
+
+    app.save_active();
+    assert!(!note.exists(), "manual save must confirm before recreating");
+
+    paint(&mut app);
+    let (_, buttons) = app.hits.deleted_card.clone().unwrap();
+    let recreate = buttons
+        .iter()
+        .find(|(_, a)| *a == DeletedAction::Recreate)
+        .unwrap()
+        .0;
+    app.on_mouse_move(recreate.x + 4.0, recreate.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+
+    assert!(note.exists(), "Recreate action should recreate file");
+    assert!(!app.editor.active().unwrap().is_deleted_on_disk());
+
+    // 再次外部删除并点击「关闭标签」，标签应关闭。
+    std::fs::remove_file(&note).unwrap();
+    app.apply_changes(changes(&dir, &["nested/note.md"]));
+    paint(&mut app);
+    let (_, buttons) = app.hits.deleted_card.clone().unwrap();
+    let close = buttons
+        .iter()
+        .find(|(_, a)| *a == DeletedAction::Close)
+        .unwrap()
+        .0;
+    app.on_mouse_move(close.x + 4.0, close.y + 4.0);
+    app.on_mouse_down(MouseButton::Left);
+    assert!(app.editor.documents.is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn tree_delete_symlink_closes_canonical_tab_and_restores_home() {
+    let dir = sample_folder("watch-symlink-delete");
+    let external = sample_folder("watch-symlink-external");
+    let ext_note = external.join("linked.md");
+    std::fs::write(&ext_note, "# Linked\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_folder_now(&dir);
+    let symlink_path = dir.join("linked.md");
+    std::os::unix::fs::symlink(&ext_note, &symlink_path).unwrap();
+
+    // 通过符号链接打开文件，再在写作工作区从文件树删除该符号链接：应关闭干净标签并回到主页。
+    app.open_path(&symlink_path);
+    assert_eq!(app.editor.documents.len(), 1);
+    app.delete_entries(std::slice::from_ref(&symlink_path), true);
+
+    assert_eq!(app.editor.documents.len(), 1);
+    assert_eq!(
+        app.editor.documents[0].reading.as_ref(),
+        Some(&plinth_editor::Reading::Library)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&external);
+}
+
+#[test]
 fn conflict_keep_both_preserves_original_encoding_and_aborts_if_edited_mid_reload() {
     use plinth_editor::Encoding;
 

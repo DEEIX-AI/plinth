@@ -42,6 +42,7 @@ impl App {
             Target::ResizeEdge(direction) => Hover::ResizeEdge(direction),
             Target::NoticeButton => Hover::NoticeButton,
             Target::Conflict(action) => Hover::ConflictButton(action),
+            Target::Deleted(action) => Hover::DeletedButton(action),
             Target::Picker
                 if let Some(&(_, part)) =
                     (self.hits.picker_parts.iter()).find(|(rect, _)| rect.contains(x, y)) =>
