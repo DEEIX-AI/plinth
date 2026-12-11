@@ -36,7 +36,6 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         [
             t!("menu-file"),
             t!("menu-edit"),
-            t!("menu-paragraph"),
             t!("menu-format"),
             t!("menu-view"),
             t!("menu-help"),
@@ -44,11 +43,44 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
     );
     assert!(MenuEntry::offers(&entries, MenuCommand::CheckForUpdates));
 
+    // Verify top-level Bear-style restraint across menus (File <= 26, other sections <= 20).
+    for entry in &entries {
+        if let MenuEntry::Submenu(title, children) = entry {
+            let direct_items = children
+                .iter()
+                .filter(|child| !matches!(child, MenuEntry::Separator))
+                .count();
+            let limit = if title == t!("menu-file") { 26 } else { 20 };
+            assert!(
+                direct_items <= limit,
+                "section {title} has too many direct items ({direct_items} > {limit})"
+            );
+        }
+    }
+
+    // Verify Plan A grouped submenus exist cleanly under their expected parents.
+    let find_submenu = |entries: &[MenuEntry], title: &str| -> bool {
+        entries.iter().any(|e| match e {
+            MenuEntry::Submenu(name, children) => {
+                name == title
+                    || children
+                        .iter()
+                        .any(|c| matches!(c, MenuEntry::Submenu(n, _) if n == title))
+            }
+            _ => false,
+        })
+    };
+    assert!(find_submenu(&entries, t!("menu-copy-as-group")));
+    assert!(find_submenu(&entries, t!("menu-find-and-jump-group")));
+    assert!(find_submenu(&entries, t!("menu-editor-options-group")));
+    assert!(find_submenu(&entries, t!("menu-heading-group")));
+    assert!(find_submenu(&entries, t!("menu-image-group")));
+
     let mut planned = Vec::new();
     collect_planned(&entries, &mut planned);
     assert!(
-        planned.len() >= 20,
-        "expected >= 20 planned items, got {}",
+        planned.len() >= 25,
+        "expected >= 25 planned items, got {}",
         planned.len()
     );
     assert!(!MenuEntry::offers(&entries, planned[0]));
@@ -69,6 +101,8 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         Action::DeleteFile,
         Action::TransformToUppercase,
         Action::ChangeEndOfLine,
+        Action::GoBack,
+        Action::FoldAll,
     ] {
         assert!(
             !app.desktop_menu_state(action).enabled,
@@ -93,6 +127,8 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         Action::TransformToUppercase,
         Action::ChangeEndOfLine,
         Action::AlwaysOnTop,
+        Action::GoBack,
+        Action::FoldAll,
     ] {
         assert!(
             app.desktop_menu_state(action).enabled,
@@ -104,6 +140,11 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
             .checked
     );
     assert!(app.desktop_menu_state(Action::AlwaysOnTop).checked);
+    let active_entries = app.app_menu_entries();
+    assert!(MenuEntry::offers(
+        &active_entries,
+        MenuCommand::DesktopAction(Action::CleanUnusedImages)
+    ));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

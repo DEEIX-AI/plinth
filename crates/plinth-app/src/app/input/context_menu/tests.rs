@@ -187,14 +187,22 @@ fn new_window_move_tab_and_encoding_entries_are_unified_across_menus() {
     let dir_tree = tree_menu(Some(EntryKind::Dir), false);
     assert!(dir_tree.contains(&MenuEntry::Item(MenuCommand::OpenInNewWindow, true)));
 
-    // 文件菜单与命令面板暴露编码重开、编码保存与从磁盘重新加载。
-    let file_actions: Vec<Action> = file_entries(true)
-        .into_iter()
-        .filter_map(|e| match e {
-            DesktopEntry::Command(a) => Some(a),
-            _ => None,
-        })
-        .collect();
+    // 文件菜单与命令面板暴露编码重开、编码保存与从磁盘重新加载（支持位于「文件编码」子菜单内）。
+    fn collect_actions(entries: &[DesktopEntry], out: &mut Vec<Action>) {
+        for entry in entries {
+            match entry {
+                DesktopEntry::Command(a) => out.push(*a),
+                DesktopEntry::Group(_, actions) => out.extend_from_slice(actions),
+                DesktopEntry::Submenu(_, children) => collect_actions(children, out),
+                DesktopEntry::Planned(_)
+                | DesktopEntry::Link(_, _)
+                | DesktopEntry::ToggleFullscreen
+                | DesktopEntry::Divider => {}
+            }
+        }
+    }
+    let mut file_actions = Vec::new();
+    collect_actions(&file_entries(true), &mut file_actions);
     for action in [
         Action::ReopenWithEncoding,
         Action::SaveWithEncoding,

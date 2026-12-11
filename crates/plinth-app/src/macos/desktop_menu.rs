@@ -199,18 +199,11 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
         {
             file.insert(pos + 1, System(t!("cmd-close-window"), sel!(performClose:)));
         }
-        let menus: [(&str, Vec<Entry>); 5] = [
+        let menus: [(&str, Vec<Entry>); 4] = [
             (t!("menu-file"), file),
             (
                 t!("menu-edit"),
                 spec::edit_entries().into_iter().map(Into::into).collect(),
-            ),
-            (
-                t!("menu-paragraph"),
-                spec::paragraph_entries()
-                    .into_iter()
-                    .map(Into::into)
-                    .collect(),
             ),
             (
                 t!("menu-format"),

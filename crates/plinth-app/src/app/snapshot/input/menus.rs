@@ -1205,7 +1205,6 @@ fn desktop_app_menu_layout_submenus_search_and_quit() {
         [
             t!("menu-file"),
             t!("menu-edit"),
-            t!("menu-paragraph"),
             t!("menu-format"),
             t!("menu-view"),
             t!("menu-help"),

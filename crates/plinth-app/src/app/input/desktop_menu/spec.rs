@@ -72,32 +72,58 @@ pub(crate) fn action_title(action: Action) -> &'static str {
 
 pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Group, Planned};
+    use DesktopEntry::{Divider, Planned, Submenu};
+
+    let mut export_items = vec![
+        ExportPdf.into(),
+        ExportHtml.into(),
+        ExportImage.into(),
+        ExportMarkdown.into(),
+    ];
+    #[cfg(feature = "experimental-modules")]
+    export_items.push(ExportDocx.into());
+    export_items.extend([
+        Divider,
+        Planned(t!("menu-export-last")),
+        Planned(t!("menu-export-settings")),
+    ]);
 
     let mut items = vec![
         NewFile.into(),
         NewWindow.into(),
+        Planned(t!("menu-new-from-template")),
+        Divider,
         OpenFile.into(),
         OpenFolder.into(),
         AddFolder.into(),
-        OpenRecent.into(),
-        ClearRecent.into(),
         QuickOpen.into(),
+        Submenu(
+            t!("menu-recent-group"),
+            vec![
+                OpenRecent.into(),
+                ReopenClosed.into(),
+                Divider,
+                ClearRecent.into(),
+            ],
+        ),
         Divider,
         Save.into(),
+        Planned(t!("menu-duplicate")),
         SaveAs.into(),
         SaveAll.into(),
         LocalHistory.into(),
-        ReopenWithEncoding.into(),
-        SaveWithEncoding.into(),
         ReloadAll.into(),
+        Submenu(
+            t!("menu-encoding-group"),
+            vec![ReopenWithEncoding.into(), SaveWithEncoding.into()],
+        ),
         Divider,
         RenameFile.into(),
         Planned(t!("menu-move-to")),
         DeleteFile.into(),
         Divider,
         #[cfg(feature = "experimental-modules")]
-        Group(
+        DesktopEntry::Group(
             t!("menu-import-group"),
             &[
                 ImportAuto,
@@ -107,40 +133,28 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
                 ImportMarkdownFolder,
             ],
         ),
-        Group(
-            t!("menu-export-group"),
-            #[cfg(feature = "experimental-modules")]
-            &[
-                ExportPdf,
-                ExportHtml,
-                ExportImage,
-                ExportMarkdown,
-                ExportDocx,
+        Submenu(t!("menu-export-group"), export_items),
+        Submenu(
+            t!("menu-file-location-group"),
+            vec![
+                RevealActiveFile.into(),
+                CopyActivePath.into(),
+                CopyRelativePath.into(),
+                CopyReference.into(),
+                Divider,
+                OpenInTerminal.into(),
             ],
-            #[cfg(not(feature = "experimental-modules"))]
-            &[ExportPdf, ExportHtml, ExportImage, ExportMarkdown],
         ),
-        Divider,
-        CleanUnusedImages.into(),
         Divider,
         Planned(t!("menu-page-setup")),
         Planned(t!("menu-print")),
         Divider,
         CloseTab.into(),
-        ReopenClosed.into(),
         CloseFolder.into(),
     ];
     if include_close_window {
         items.push(CloseWindow.into());
     }
-    items.extend([
-        Divider,
-        RevealActiveFile.into(),
-        CopyActivePath.into(),
-        CopyRelativePath.into(),
-        CopyReference.into(),
-        OpenInTerminal.into(),
-    ]);
     items
 }
 
@@ -155,28 +169,46 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
         Cut.into(),
         Copy.into(),
         Paste.into(),
+        Submenu(
+            t!("menu-copy-as-group"),
+            vec![
+                MarkdownCopy.into(),
+                MarkdownCopyPlain.into(),
+                MarkdownCopyHtml.into(),
+                MarkdownCopyRich.into(),
+            ],
+        ),
+        Submenu(t!("menu-paste-from-group"), vec![MarkdownPastePlain.into()]),
         SelectAll.into(),
         Divider,
-        MarkdownCopy.into(),
-        MarkdownCopyPlain.into(),
-        MarkdownCopyHtml.into(),
-        MarkdownCopyRich.into(),
-        MarkdownPastePlain.into(),
-        Divider,
-        Find.into(),
-        Replace.into(),
-        FindNext.into(),
-        FindPrevious.into(),
-        GoToLine.into(),
-        GoToSymbol.into(),
-        FindInFiles.into(),
-        ReplaceInFiles.into(),
-        Divider,
-        ToggleComment.into(),
-        IndentLines.into(),
-        OutdentLines.into(),
-        MoveLinesUp.into(),
-        MoveLinesDown.into(),
+        Submenu(
+            t!("menu-find-and-jump-group"),
+            vec![
+                Find.into(),
+                Replace.into(),
+                FindNext.into(),
+                FindPrevious.into(),
+                Divider,
+                FindInFiles.into(),
+                ReplaceInFiles.into(),
+                Divider,
+                GoToLine.into(),
+                GoToSymbol.into(),
+            ],
+        ),
+        Submenu(
+            t!("menu-line-ops-group"),
+            vec![
+                MoveLinesUp.into(),
+                MoveLinesDown.into(),
+                Divider,
+                IndentLines.into(),
+                OutdentLines.into(),
+                ToggleComment.into(),
+                Divider,
+                Planned(t!("menu-new-note-from-selection")),
+            ],
+        ),
         Divider,
         Submenu(
             t!("menu-transform-text-group"),
@@ -242,34 +274,70 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
     ]
 }
 
-pub(crate) fn paragraph_entries() -> Vec<DesktopEntry> {
+pub(crate) fn format_entries() -> Vec<DesktopEntry> {
     use Action::*;
     use DesktopEntry::{Divider, Planned, Submenu};
 
     vec![
-        MarkdownParagraph.into(),
-        MarkdownHeading1.into(),
-        MarkdownHeading2.into(),
-        MarkdownHeading3.into(),
-        MarkdownHeading4.into(),
-        MarkdownHeading5.into(),
-        MarkdownHeading6.into(),
-        Planned(t!("menu-promote-heading")),
-        Planned(t!("menu-demote-heading")),
-        Divider,
-        MarkdownBulletList.into(),
-        MarkdownOrderedList.into(),
-        Planned(t!("menu-task-list")),
-        MarkdownToggleTask.into(),
-        MarkdownQuote.into(),
         Submenu(
-            t!("menu-list-indent-group"),
-            vec![IndentLines.into(), OutdentLines.into()],
+            t!("menu-heading-group"),
+            vec![
+                MarkdownParagraph.into(),
+                Divider,
+                MarkdownHeading1.into(),
+                MarkdownHeading2.into(),
+                MarkdownHeading3.into(),
+                MarkdownHeading4.into(),
+                MarkdownHeading5.into(),
+                MarkdownHeading6.into(),
+                Divider,
+                Planned(t!("menu-promote-heading")),
+                Planned(t!("menu-demote-heading")),
+            ],
         ),
         Divider,
-        Planned(t!("menu-insert-paragraph-above")),
-        Planned(t!("menu-insert-paragraph-below")),
+        MarkdownBold.into(),
+        MarkdownItalic.into(),
+        Planned(t!("menu-underline")),
+        MarkdownStrikethrough.into(),
+        MarkdownHighlight.into(),
         Divider,
+        Submenu(
+            t!("menu-code-and-math-group"),
+            vec![
+                MarkdownCode.into(),
+                MarkdownCodeBlock.into(),
+                Divider,
+                Planned(t!("menu-inline-math")),
+                MarkdownMathBlock.into(),
+                Divider,
+                Planned(t!("menu-yaml-front-matter")),
+            ],
+        ),
+        Submenu(
+            t!("menu-list-and-task-group"),
+            vec![
+                MarkdownBulletList.into(),
+                MarkdownOrderedList.into(),
+                Planned(t!("menu-task-list")),
+                Divider,
+                MarkdownToggleTask.into(),
+                Divider,
+                IndentLines.into(),
+                OutdentLines.into(),
+            ],
+        ),
+        MarkdownQuote.into(),
+        Submenu(
+            t!("menu-callout-group"),
+            vec![
+                Planned(t!("menu-callout-note")),
+                Planned(t!("menu-callout-tip")),
+                Planned(t!("menu-callout-important")),
+                Planned(t!("menu-callout-warning")),
+                Planned(t!("menu-callout-caution")),
+            ],
+        ),
         Submenu(
             t!("menu-table"),
             vec![
@@ -285,35 +353,42 @@ pub(crate) fn paragraph_entries() -> Vec<DesktopEntry> {
                 Planned(t!("preview-table-delete")),
             ],
         ),
-        MarkdownCodeBlock.into(),
-        MarkdownMathBlock.into(),
-        Planned(t!("menu-horizontal-rule")),
-        Planned(t!("menu-yaml-front-matter")),
-    ]
-}
-
-pub(crate) fn format_entries() -> Vec<DesktopEntry> {
-    use Action::*;
-    use DesktopEntry::{Divider, Planned, Submenu};
-
-    vec![
-        MarkdownBold.into(),
-        MarkdownItalic.into(),
-        Planned(t!("menu-underline")),
-        MarkdownCode.into(),
-        Planned(t!("menu-inline-math")),
-        MarkdownStrikethrough.into(),
-        MarkdownHighlight.into(),
         Divider,
-        MarkdownLink.into(),
         Submenu(
-            t!("menu-link-actions-group"),
+            t!("menu-link-group"),
             vec![
+                MarkdownLink.into(),
+                Divider,
                 Planned(t!("menu-open-link")),
                 Planned(t!("menu-copy-link-address")),
             ],
         ),
-        MarkdownImage.into(),
+        Submenu(
+            t!("menu-image-group"),
+            vec![
+                MarkdownImage.into(),
+                Divider,
+                CleanUnusedImages.into(),
+                Divider,
+                Planned(t!("menu-image-global-settings")),
+            ],
+        ),
+        Submenu(
+            t!("menu-insert-group"),
+            vec![
+                Planned(t!("menu-insert-paragraph-above")),
+                Planned(t!("menu-insert-paragraph-below")),
+                Divider,
+                Planned(t!("menu-horizontal-rule")),
+                Planned(t!("menu-footnote")),
+                Planned(t!("menu-toc")),
+                Planned(t!("menu-current-date")),
+            ],
+        ),
+        Submenu(
+            t!("menu-fold-group"),
+            vec![ToggleFold.into(), Divider, FoldAll.into(), UnfoldAll.into()],
+        ),
         Divider,
         Planned(t!("menu-clear-formatting")),
     ]
@@ -323,7 +398,34 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
     use Action::*;
     use DesktopEntry::{Divider, Group, Planned, Submenu, ToggleFullscreen};
 
+    let editor_options = vec![
+        ToggleLineNumbers.into(),
+        ToggleWordWrap.into(),
+        ToggleStickyScroll.into(),
+        ToggleMinimap.into(),
+        ToggleDiffLayout.into(),
+        #[cfg(feature = "experimental-modules")]
+        Divider,
+        #[cfg(feature = "experimental-modules")]
+        ToggleTerminalPanel.into(),
+        #[cfg(feature = "experimental-modules")]
+        EnableTerminal.into(),
+        #[cfg(feature = "experimental-modules")]
+        ToggleAttribution.into(),
+    ];
+
     let mut items = vec![
+        Submenu(
+            t!("menu-theme-group"),
+            vec![
+                ThemeAuto.into(),
+                ThemeLight.into(),
+                ThemeDark.into(),
+                Divider,
+                Planned(t!("menu-switch-installed-theme")),
+            ],
+        ),
+        Divider,
         MarkdownSourceMode.into(),
         ToggleReadOnly.into(),
         Submenu(
@@ -342,29 +444,12 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ShowFiles.into(),
         ShowOutline.into(),
         ToggleStatusBar.into(),
-        #[cfg(feature = "experimental-modules")]
-        ToggleTerminalPanel.into(),
-        #[cfg(feature = "experimental-modules")]
-        EnableTerminal.into(),
         Divider,
-        ToggleLineNumbers.into(),
-        ToggleWordWrap.into(),
-        ToggleStickyScroll.into(),
-        ToggleMinimap.into(),
-        ToggleDiffLayout.into(),
-        #[cfg(feature = "experimental-modules")]
-        ToggleAttribution.into(),
+        GoBack.into(),
+        GoForward.into(),
         Divider,
-        Submenu(
-            t!("menu-theme-group"),
-            vec![
-                ThemeAuto.into(),
-                ThemeLight.into(),
-                ThemeDark.into(),
-                Divider,
-                Planned(t!("menu-switch-installed-theme")),
-            ],
-        ),
+        Submenu(t!("menu-editor-options-group"), editor_options),
+        Divider,
         ZoomIn.into(),
         ZoomOut.into(),
         ResetZoom.into(),
@@ -400,13 +485,14 @@ pub(crate) fn window_tab_actions() -> &'static [Action] {
 
 pub(crate) fn help_entries() -> Vec<DesktopEntry> {
     use Action::ReleaseNotes;
-    use DesktopEntry::{Divider, Link};
+    use DesktopEntry::{Divider, Link, Planned};
 
     vec![
         Link(
             t!("menu-quick-start"),
             concat!(env!("CARGO_PKG_REPOSITORY"), "#get-started"),
         ),
+        Planned(t!("menu-markdown-reference")),
         ReleaseNotes.into(),
         Link(t!("settings-website"), env!("CARGO_PKG_HOMEPAGE")),
         Link(

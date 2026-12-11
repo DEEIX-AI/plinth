@@ -92,7 +92,8 @@ impl App {
                 ToggleDiffLayout => doc.is_some_and(|doc| doc.diff.is_some()),
                 Find if self.focus.in_terminal() => self.terminal.tab().is_some(),
                 FindNext | FindPrevious if self.focus.in_terminal() => self.terminal.find.is_some(),
-                Find | FindNext | FindPrevious | GoToLine | GoToSymbol => doc.is_some(),
+                Find | FindNext | FindPrevious | GoToLine | GoToSymbol | GoBack | GoForward
+                | ToggleFold | FoldAll | UnfoldAll => doc.is_some(),
                 Replace => !self.focus.in_terminal() && doc.is_some(),
                 FindInFiles | ReplaceInFiles => self.editor.root().is_some(),
                 ToggleReadOnly => doc.is_some(),
@@ -180,7 +181,6 @@ impl App {
         let sections = [
             (t!("menu-file"), spec::file_entries(true)),
             (t!("menu-edit"), spec::edit_entries()),
-            (t!("menu-paragraph"), spec::paragraph_entries()),
             (t!("menu-format"), spec::format_entries()),
             (t!("menu-view"), spec::view_entries(true)),
             (t!("menu-help"), spec::help_entries()),
