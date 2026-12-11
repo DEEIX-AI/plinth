@@ -251,11 +251,14 @@ pub enum Setting {
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     SelectionToolbar,
+    MarkdownAutoPair,
     MarkdownShortcuts,
+    MarkdownTabEscape,
     OpenFolder,
     WorkspaceImageFolder,
     ImageFolder,
     ImageName,
+    MarkdownDropFileAction,
     /// 一键创建或打开 iCloud 云盘中的 Plinth 常用目录。
     #[cfg(not(target_arch = "wasm32"))]
     SyncAddICloudFolder,
@@ -327,10 +330,23 @@ pub enum Setting {
     HotExit,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
+    /// 是否将打开过的文件夹与外部文件记入最近列表。
+    RememberRecentFiles,
+    /// 打开放弃（不保存）草稿的临时恢复目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    DiscardedDraftsFolder,
+    /// 保存时自动在末尾补充换行符。
+    InsertFinalNewline,
+    /// 新建文档默认使用的换行符风格。
+    DefaultLineEnding,
     /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
     StartupBehavior,
     /// 默认文件位置。
     DefaultFileLocation,
+    /// 文件树显示的文件范围。
+    FilesVisibility,
+    /// 工作区排除匹配模式（逗号分隔）。
+    FilesExclude,
     /// 粘滞滚动：滚动时在编辑区顶部钉住当前所在的函数、类和标题。
     StickyScroll,
     /// 自动换行。
@@ -443,16 +459,10 @@ pub enum Setting {
     UiFont,
     /// 外观页规划占位：字数统计单位（中文字数 / 英文单词 / 字符数）。
     WordCountUnit,
-    /// 编辑与写作页规划占位：括号与 Markdown 符号自动配对。
-    AutoPairBrackets,
-    /// 编辑与写作页规划占位：智能 Tab 跳出与列表缩进。
-    SmartTabNavigation,
     /// 编辑与写作页规划占位：中文与英文数字间自动加空格。
     AutoSpaceCjk,
     /// 编辑与写作页规划占位：拼写检查与词典。
     SpellCheck,
-    /// 编辑与写作页规划占位：默认换行符（LF / CRLF）。
-    DefaultLineEnding,
     /// Markdown 页规划占位：扩展行内语法开关（高亮、上下标、脚注、双链等）。
     MarkdownExtendedSyntax,
     /// Markdown 页规划占位：YAML Front Matter 展示模式。

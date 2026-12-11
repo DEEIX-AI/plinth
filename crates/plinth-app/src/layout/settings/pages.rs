@@ -192,12 +192,12 @@ impl SettingsPage {
                     t!("settings-section-markdown-writing"),
                     vec![
                         Setting::SelectionToolbar,
+                        Setting::MarkdownAutoPair,
                         Setting::MarkdownShortcuts,
+                        Setting::MarkdownTabEscape,
                         Setting::MarkdownLineNumbers,
                         Setting::MarkdownFocus,
                         Setting::MarkdownTypewriter,
-                        Setting::AutoPairBrackets,
-                        Setting::SmartTabNavigation,
                         Setting::AutoSpaceCjk,
                         Setting::SpellCheck,
                         Setting::DefaultLineEnding,
@@ -242,31 +242,33 @@ impl SettingsPage {
                 ),
             ],
             SettingsPage::Workspace => vec![
-                group(
-                    t!("settings-section-save-restore"),
-                    vec![
+                group(t!("settings-section-save-restore"), {
+                    let mut items = vec![
                         Setting::StartupBehavior,
                         Setting::DefaultFileLocation,
                         Setting::AutoSave,
                         Setting::HotExit,
                         Setting::ConfirmClose,
-                        Setting::DeleteTrashPolicy,
-                        Setting::DefaultFileExtension,
-                    ],
-                ),
+                        Setting::RememberRecentFiles,
+                        Setting::InsertFinalNewline,
+                    ];
+                    #[cfg(not(target_arch = "wasm32"))]
+                    items.push(Setting::DiscardedDraftsFolder);
+                    items.extend([Setting::DeleteTrashPolicy, Setting::DefaultFileExtension]);
+                    items
+                }),
                 group(
                     t!("settings-section-folders-tabs"),
-                    vec![
-                        Setting::OpenFolder,
-                        Setting::DropFolder,
-                        Setting::PreviewOnClick,
-                    ],
+                    // 写作窗口没有附加目录和预览标签：保留仍生效的目录与正文中文件拖入设置。
+                    vec![Setting::OpenFolder, Setting::MarkdownDropFileAction],
                 ),
                 group(
                     t!("settings-section-tree-outline"),
                     vec![
                         Setting::CompactFolders,
                         Setting::Outline,
+                        Setting::FilesVisibility,
+                        Setting::FilesExclude,
                         Setting::FileTreeSortOrder,
                         Setting::AutoUpdateLinksOnRename,
                     ],

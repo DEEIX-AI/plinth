@@ -7,6 +7,7 @@ pub(super) mod doc_chrome;
 pub(super) mod folders;
 mod library;
 pub(super) mod loading;
+mod local_history;
 mod note_search;
 mod notebook;
 pub(super) mod outline;

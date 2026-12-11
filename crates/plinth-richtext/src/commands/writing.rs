@@ -520,7 +520,9 @@ pub fn route_virtual_tail_key(action: super::LiveKeyAction) -> VirtualTailKeyAct
         LiveKeyAction::Horizontal { right: true }
         | LiveKeyAction::Vertical { down: true, .. }
         | LiveKeyAction::Delete => VirtualTailKeyAction::Consume,
-        LiveKeyAction::SpaceRule | LiveKeyAction::FenceChar(_) => VirtualTailKeyAction::PassThrough,
+        LiveKeyAction::SpaceRule | LiveKeyAction::FenceChar(_) | LiveKeyAction::InlinePair(_) => {
+            VirtualTailKeyAction::PassThrough
+        }
         LiveKeyAction::Enter { .. } => VirtualTailKeyAction::InsertNewline,
         _ => VirtualTailKeyAction::ClearAndFallback,
     }

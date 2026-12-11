@@ -310,6 +310,18 @@ workspace-picker-symbols = { $count ->
         [one] { $count } symbol
        *[other] { $count } symbols
     }
+workspace-picker-headings = { $count ->
+        [one] { $count } heading
+       *[other] { $count } headings
+    }
+workspace-picker-folder-count = { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
+workspace-picker-filter-all = All
+workspace-picker-filter-open = Open
+workspace-picker-filter-recent = Recent
+workspace-picker-filter-folders = Folders
 workspace-picker-files-matched = { $total ->
         [one] { $matched } / { $total } file
        *[other] { $matched } / { $total } files
@@ -434,6 +446,7 @@ workspace-reveal-failed = { $action } failed: { $error }
 workspace-add-folder-none = Open a folder first
 workspace-add-folder-remote = Adding folders isn’t supported for remote folders yet
 workspace-add-folder-overlaps = That folder is already in the window, or contains a folder that is
+workspace-open-overlaps-window = { $name } overlaps { $other }, which is open in this window; it was not opened again
 workspace-add-folder-failed = Couldn’t add “{ $name }”: { $error }
 workspace-add-folder-skipped = These folders are no longer available and were not restored: { $names }
 workspace-group-rename-title = Rename This Folder Group
@@ -453,9 +466,17 @@ workspace-open-app-failed = Couldn’t open “{ $app }”: { $error }
 workspace-deleted-on-disk-key = “{ $name }” was deleted from disk and wasn’t auto-saved; press { $key } to recreate it
 workspace-watch-limit = “{ $name }” has too many folders to watch live and updates when you return to the window; raise fs.inotify.max_user_watches in the distribution
 workspace-deleted-on-disk = “{ $name }” was deleted from disk and wasn’t auto-saved; save it to recreate it
+workspace-deleted-banner = “{ $name }” was deleted on disk
+workspace-deleted-recreate = Recreate
+workspace-deleted-close = Close Tab
+workspace-deleted-recreate-title = Recreate “{ $name }”?
+workspace-deleted-recreate-detail = This file and any removed parent folders no longer exist on disk. Recreate them with the contents of this tab?
+workspace-deleted-recreate-confirm = Recreate File
+workspace-deleted-tabs = { $names } were deleted from disk
 workspace-save-as-dirty-elsewhere = Couldn’t save as “{ $name }”: that file has unsaved changes in another tab
 workspace-save-conflict = Couldn’t save “{ $name }”: the file was changed by another app; choose which version to keep first
 workspace-save-failed = Couldn’t save “{ $name }”: { $error }
+workspace-notice-save-as = Save As…
 workspace-save-locked = Another save is in progress in this workspace. Try saving again in a moment.
 workspace-saved = Saved { $name }
 workspace-drop-to-open = Drag a file or folder into the window to open it
@@ -467,6 +488,7 @@ workspace-folder-missing = Couldn’t find “{ $path }”
 workspace-jump-list-recent = Recent Folders
 workspace-jump-list-recent-files = Recent Files
 workspace-reloaded = Reloaded { $names }
+workspace-links-updated = Updated { $links } links in { $files } notes
 workspace-disk-conflicts = { $names } changed on disk and conflict with unsaved changes; switch to each tab to choose which version to keep
 
 ## Closing
@@ -570,3 +592,29 @@ doc-stats-status-modified = Unsaved changes
 doc-stats-status-readonly = Read-only
 doc-backlinks-empty = No backlinks
 doc-backlinks-planned-desc = Incoming links and context snippets pointing to this document will appear here.
+workspace-recent-cleared = Cleared recent files and folders
+workspace-local-history-placeholder = Filter local snapshots by time or snippet…
+workspace-local-history-empty = No local snapshots for this file yet (created on save)
+workspace-local-history-no-file = Save the document before viewing local version history
+workspace-local-history-restored = Restored local snapshot from { $time }
+workspace-local-history-count =
+    { $count ->
+        [1] 1 version
+       *[other] { $count } versions
+    }
+
+workspace-drop-file-ask = Insert “{ $name }” as a link or open it?
+workspace-drop-file-ask-detail = You can change the default behavior in Settings → Workspace → Dropping Files Into Prose.
+workspace-drop-file-insert-link = Insert Relative Link
+workspace-drop-file-open = Open File
+
+workspace-unused-images-no-scope = Open a workspace folder or saved Markdown note first
+workspace-unused-images-none = No unused local images found
+workspace-unused-images-confirm = Move { $count ->
+        [one] { $count } unused image
+       *[other] { $count } unused images
+    } to Trash?
+workspace-unused-images-detail = Total size: { $size }
+
+    { $list }
+workspace-unused-images-more = and { $count } more

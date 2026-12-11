@@ -153,24 +153,37 @@ impl App {
             ));
             return true;
         };
-        let written = match payload {
-            CopyPayload::Plain(text) => self.clipboard.set_text(text, false),
+        let (written, copy_keys) = match payload {
+            CopyPayload::Plain(text) => {
+                let keys = vec![text.clone()];
+                (self.clipboard.set_text(text, false), keys)
+            }
             CopyPayload::Formatted { html, plain } => {
-                self.clipboard.set_formatted(html, plain.clone())
-                    || self.clipboard.set_text(plain, false)
+                let keys = vec![plain.clone(), html.clone()];
+                let ok = self.clipboard.set_formatted(html, plain.clone())
+                    || self.clipboard.set_text(plain, false);
+                (ok, keys)
             }
         };
         if written {
+            let refs: Vec<&str> = copy_keys.iter().map(String::as_str).collect();
+            self.sync_markdown_copy_source(&refs);
             self.flash(plinth_i18n::t!("editor-selection-copied"));
         } else {
+            self.link.shared.copied_markdown_source.borrow_mut().take();
             self.flash(plinth_i18n::t!("editor-paste-clipboard-unavailable"));
         }
         true
     }
 
-    /// 原样插入剪贴板中的文字，不改写为 Markdown 的写法。
+    /// 原样插入剪贴板中的文字，并对 Markdown 正文语法字符进行转义以保持字面排版。
     pub(in crate::app) fn paste_plain(&mut self) {
         if let Some(text) = self.clipboard_text() {
+            let text = if self.prose_spot().is_some() {
+                clipboard::escape_markdown_plain(&text)
+            } else {
+                text
+            };
             self.run(plinth_editor::Command::Paste(text));
         }
     }

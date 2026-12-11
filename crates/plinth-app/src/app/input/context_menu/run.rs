@@ -5,6 +5,14 @@ use plinth_i18n::t;
 
 use super::*;
 
+/// 后台删除或移入废纸篓完成后的结果。
+#[derive(Debug)]
+pub(crate) struct TrashOutcome {
+    targets: Vec<(PathBuf, PathBuf)>,
+    results: Vec<std::io::Result<()>>,
+    permanent: bool,
+}
+
 impl App {
     /// 处理菜单中选中的命令 `command`：作用于弹出菜单时记录的目标。
     pub(in crate::app) fn run_menu_command(&mut self, command: MenuCommand) {
@@ -68,6 +76,18 @@ impl App {
                             self.browse_library();
                         } else if plinth_backend::fs::is_dir(path) {
                             self.switch_folder(path);
+                        } else {
+                            self.flash(t!(
+                                "workspace-folder-missing",
+                                path = path.display().to_string()
+                            ));
+                        }
+                    }
+                }
+                MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
+                    if let Some(path) = roots.get(i) {
+                        if plinth_backend::fs::is_dir(path) {
+                            self.open_in_new_window(path);
                         } else {
                             self.flash(t!(
                                 "workspace-folder-missing",
@@ -155,6 +175,9 @@ impl App {
                 MenuCommand::CopyMarkdown => {
                     self.copy_note_selection(true);
                 }
+                MenuCommand::CopyRichText => self.copy_as_rich_text(),
+                MenuCommand::CopyPlainText => self.copy_as_plain_text(),
+                MenuCommand::CopyHtml => self.copy_as_html(),
                 MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
                     if let Some((target, label)) = self.preview.markdown.menu_link.take() {
                         let text = if command == MenuCommand::CopyLinkText {
@@ -286,6 +309,29 @@ impl App {
                     && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
                 {
                     self.set_drop_folder(choice);
+                }
+            }
+            MenuTarget::MarkdownDropFileAction => {
+                if let MenuCommand::MarkdownDropFileAction(i) = command
+                    && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
+                {
+                    self.config.markdown_drop_file_action = Some(choice);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::DefaultLineEnding => {
+                if let MenuCommand::DefaultLineEnding(i) = command
+                    && let Some(&choice) = plinth_config::DefaultEol::ALL.get(i)
+                {
+                    self.set_default_line_ending(choice);
+                }
+            }
+            MenuTarget::FilesVisibility => {
+                if let MenuCommand::FilesVisibility(i) = command
+                    && let Some(&choice) = plinth_config::FileTreeVisibility::ALL.get(i)
+                {
+                    self.set_files_visibility(choice);
                 }
             }
             MenuTarget::SettingsLanguage => match command {
@@ -484,8 +530,20 @@ impl App {
             MenuTarget::Indent(id)
             | MenuTarget::LineEnding(id)
             | MenuTarget::Encoding(id)
+            | MenuTarget::ReopenEncoding(id)
+            | MenuTarget::SaveEncoding(id)
             | MenuTarget::ReadOnly(id)
             | MenuTarget::Language(id) => self.run_status_command(command, id),
+            MenuTarget::RecentFolder(_) => match command {
+                MenuCommand::OpenRecent(i) => self.run_start_action(StartAction::Recent(i)),
+                MenuCommand::OpenRecentInNewWindow(i) => self.open_recent_in_new_window(i),
+                _ => {}
+            },
+            MenuTarget::SyncFolder(index) => match command {
+                MenuCommand::OpenFiles => self.open_sync_folder(index),
+                MenuCommand::OpenInNewWindow => self.open_sync_folder_in_new_window(index),
+                _ => {}
+            },
             MenuTarget::TabList => {
                 if let MenuCommand::ShowTab(i) = command {
                     self.activate_tab(i);
@@ -577,6 +635,9 @@ impl App {
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
             MenuCommand::CopyReference => self.copy_reference(false),
+            MenuCommand::CopyRichText => self.copy_as_rich_text(),
+            MenuCommand::CopyPlainText => self.copy_as_plain_text(),
+            MenuCommand::CopyHtml => self.copy_as_html(),
             MenuCommand::PasteAsAi => self.paste_as_ai(),
             MenuCommand::PasteEditsFromAi => self.paste_edits_from_ai(),
             MenuCommand::MarkSelectionAsAi => {
@@ -631,6 +692,10 @@ impl App {
                 self.activate_tab(index);
                 let down = command == MenuCommand::MoveToSplitDown;
                 self.move_to_split(if down { Axis::Column } else { Axis::Row });
+            }
+            MenuCommand::MoveTabToWindow => {
+                self.activate_tab(index);
+                self.move_active_to_new_window();
             }
             MenuCommand::ReadOnly(on) => self.set_read_only(id, on),
             MenuCommand::CloseOthers => {
@@ -974,32 +1039,68 @@ impl App {
     /// 其中文件对应的标签：没有修改的关闭，有修改的保留，内容仍在，保存时会重新创建文件。
     /// 某一项删除失败时提示原因，其余各项仍然删除。
     pub(in crate::app) fn delete_entries(&mut self, paths: &[PathBuf], permanent: bool) {
+        if self.tasks.deleting {
+            self.flash(t!("common-trash-in-progress"));
+            return;
+        }
         // 先等待后台保存完成，否则已删除的文件会被保存重新写出。
         self.wait_for_saves();
         if paths.is_empty() {
             return;
         }
+        // 删除前解析规范路径：删除符号链接本身之后磁盘条目已不在，无法再解析其原目标。
+        let targets: Vec<(PathBuf, PathBuf)> = paths
+            .iter()
+            .map(|p| (p.clone(), plinth_editor::canonical_path(p)))
+            .collect();
         let trash = self.trash;
-        let remove = |path: &PathBuf| match permanent {
-            true => plinth_backend::fs::remove_all(path),
-            false => trash(path),
+        let run = move || {
+            let results: Vec<std::io::Result<()>> = targets
+                .iter()
+                .map(|(path, _)| match permanent {
+                    true => plinth_backend::fs::remove_all(path),
+                    false => trash(path),
+                })
+                .collect();
+            TrashOutcome {
+                targets,
+                results,
+                permanent,
+            }
         };
-        let results: Vec<std::io::Result<()>> = paths.iter().map(remove).collect();
-        self.entries_deleted(paths.to_vec(), results, permanent);
+        if let Some(proxy) = self.link.proxy.clone() {
+            self.tasks.deleting = true;
+            plinth_editor::background::spawn_blocking(move || {
+                let outcome = run();
+                let _ = proxy.send_event(crate::app::UserEvent::TrashDone(Box::new(outcome)));
+            });
+        } else {
+            let outcome = run();
+            self.finish_delete_entries(outcome);
+        }
+    }
+
+    pub(in crate::app) fn finish_delete_entries(&mut self, outcome: TrashOutcome) {
+        self.tasks.deleting = false;
+        self.entries_deleted(outcome.targets, outcome.results, outcome.permanent);
     }
 
     /// 删除完成：关闭对应的标签，更新文件树并提示；`results` 是 `paths` 中各项的结果，
     /// `permanent` 表示没有经过废纸篓。
     fn entries_deleted(
         &mut self,
-        paths: Vec<PathBuf>,
+        paths: Vec<(PathBuf, PathBuf)>,
         results: Vec<std::io::Result<()>>,
         permanent: bool,
     ) {
         let mut deleted = Vec::new();
-        for (path, result) in paths.into_iter().zip(results) {
+        let mut deleted_orig = Vec::new();
+        for ((path, canonical), result) in paths.into_iter().zip(results) {
             match result {
-                Ok(()) => deleted.push(path),
+                Ok(()) => {
+                    deleted_orig.push(path.clone());
+                    deleted.push((path, canonical));
+                }
                 Err(e) => {
                     let name = plinth_editor::display_name(&path);
                     let error = e.to_string();
@@ -1014,24 +1115,40 @@ impl App {
             return;
         }
 
+        let reopen_home = self.writing_workspace()
+            && self.library_root().is_some()
+            && self.editor.documents.iter().any(|d| {
+                !d.is_dirty()
+                    && d.reading != Some(plinth_editor::Reading::Library)
+                    && d.path.as_ref().is_some_and(|p| {
+                        deleted
+                            .iter()
+                            .any(|(q, c)| p.starts_with(q) || p.starts_with(c))
+                    })
+            });
         let ids: Vec<DocumentId> = self
             .editor
             .documents
             .iter()
             .filter(|d| {
                 !d.is_dirty()
-                    && d.path
-                        .as_ref()
-                        .is_some_and(|p| deleted.iter().any(|q| p.starts_with(q)))
+                    && d.path.as_ref().is_some_and(|p| {
+                        deleted
+                            .iter()
+                            .any(|(q, c)| p.starts_with(q) || p.starts_with(c))
+                    })
             })
             .map(|d| d.id)
             .collect();
         self.close_documents(&ids);
+        if reopen_home && self.editor.documents.is_empty() {
+            self.ensure_default_home_tab();
+        }
 
         // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
         if let Some(ws) = &mut self.editor.workspace {
             let was = ws.rows().iter().position(|e| {
-                deleted.contains(&e.path) || e.chain().iter().any(|p| deleted.contains(p))
+                deleted_orig.contains(&e.path) || e.chain().iter().any(|p| deleted_orig.contains(p))
             });
             ws.refresh();
             let count = ws.rows().len();
@@ -1040,7 +1157,7 @@ impl App {
             self.clamp_tree_scroll();
         }
 
-        let message = match deleted.as_slice() {
+        let message = match deleted_orig.as_slice() {
             [path] if permanent => t!(
                 "common-deleted-item",
                 name = plinth_editor::display_name(path)
@@ -1052,7 +1169,7 @@ impl App {
             many if permanent => t!("common-deleted-items", count = many.len()),
             many => t!("common-trash-moved-items", count = many.len()),
         };
-        self.picker_touched(deleted);
+        self.picker_touched(deleted_orig);
         self.files_changed_under_results();
         self.flash(message);
         self.relayout();

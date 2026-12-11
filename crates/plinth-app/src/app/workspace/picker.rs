@@ -6,6 +6,32 @@ use super::*;
 use crate::app::preview::markdown::properties::popup::PropertyPopup;
 use crate::layout::PickerParts;
 
+mod headings;
+pub(crate) use headings::HeadingHit;
+
+/// 快速打开面板顶部切换结果筛选的标签。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PickerFilter {
+    #[default]
+    All,
+    Open,
+    Recent,
+    Folders,
+}
+
+impl PickerFilter {
+    pub const ALL: [Self; 4] = [Self::All, Self::Open, Self::Recent, Self::Folders];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => plinth_i18n::t!("workspace-picker-filter-all"),
+            Self::Open => plinth_i18n::t!("workspace-picker-filter-open"),
+            Self::Recent => plinth_i18n::t!("workspace-picker-filter-recent"),
+            Self::Folders => plinth_i18n::t!("workspace-picker-filter-folders"),
+        }
+    }
+}
+
 /// 结果列表中一行的高度（逻辑像素）。
 ///
 /// 取 24：容纳一行正文文字并留出上下留白，与文件树的行高相同。
@@ -41,6 +67,8 @@ pub enum PickerPart {
     NoteTitles,
     /// 笔记属性日历控件中的部件。
     PropertyCalendar(crate::app::preview::markdown::properties::popup::CalendarPart),
+    /// 快速打开顶部切换筛选范围的标签。
+    Filter(PickerFilter),
 }
 const PLACES_WIDTH: f32 = 720.0;
 /// 位置浮窗与名字所在行之间的间距（逻辑像素）。
@@ -177,6 +205,7 @@ impl App {
         }
         self.start_picker(None, None);
         self.overlays.picker.recent_only = true;
+        self.overlays.picker.filter = PickerFilter::Recent;
         self.picker_refresh();
     }
 
@@ -207,6 +236,11 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
         self.overlays.picker.recent_only = false;
+        self.overlays.picker.local_history = false;
+        self.overlays.picker.history_entries.clear();
+        self.overlays.picker.filter = PickerFilter::All;
+        self.overlays.picker.heading_hits.clear();
+        self.overlays.picker.folder_hits.clear();
         self.overlays.picker.notebook = notebook;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
@@ -251,6 +285,11 @@ impl App {
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
         self.overlays.picker.recent_only = false;
+        self.overlays.picker.local_history = false;
+        self.overlays.picker.history_entries.clear();
+        self.overlays.picker.filter = PickerFilter::All;
+        self.overlays.picker.heading_hits.clear();
+        self.overlays.picker.folder_hits.clear();
         self.hits.picker_parts.clear();
         self.overlays.picker.places_in = None;
         if let Some(places) = self.overlays.picker.places.take()
@@ -378,8 +417,46 @@ impl App {
             PickerPart::CloseNoteSearch => self.close_picker(),
             PickerPart::PropertyCalendar(part) => self.press_property_calendar(part),
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
+            PickerPart::Filter(filter) => {
+                self.overlays.picker.filter = filter;
+                self.overlays.picker.recent_only = filter == PickerFilter::Recent;
+                self.picker_refresh();
+                self.relayout();
+            }
         }
         self.request_redraw();
+    }
+
+    /// 快速打开输入含 `#` 且不在命令/当前文件符号/跳转行模式下，检索工作区及已打开 Markdown 的标题。
+    pub(crate) fn picker_lists_headings(&self) -> bool {
+        let p = &self.overlays.picker;
+        let text = p.input.text();
+        p.open
+            && self.editor.root().is_some()
+            && !p.folders
+            && !p.languages
+            && p.places.is_none()
+            && p.notebook.is_none()
+            && p.property.is_none()
+            && !self.picker_lists_commands()
+            && !self.picker_lists_symbols()
+            && !text.trim_start().starts_with(':')
+            && text.contains('#')
+    }
+
+    /// 文件快速打开栏是否显示「全部 / 已打开 / 最近 / 文件夹」筛选芯片。
+    pub(crate) fn picker_shows_filters(&self) -> bool {
+        let p = &self.overlays.picker;
+        p.open
+            && self.editor.root().is_some()
+            && !p.folders
+            && !p.languages
+            && p.places.is_none()
+            && p.notebook.is_none()
+            && p.property.is_none()
+            && !self.picker_lists_commands()
+            && !self.picker_lists_symbols()
+            && !self.picker_lists_headings()
     }
 
     /// 位置浮窗是否在名字上方。
@@ -452,6 +529,12 @@ impl App {
             self.folder_picker_refresh();
             return;
         }
+        if self.overlays.picker.local_history {
+            self.overlays.picker.goto = None;
+            self.drop_symbols();
+            self.local_history_picker_refresh();
+            return;
+        }
         if self.overlays.picker.languages {
             self.overlays.picker.goto = None;
             self.drop_symbols();
@@ -469,6 +552,8 @@ impl App {
             self.palette_refresh();
             return;
         }
+        self.overlays.picker.heading_hits.clear();
+        self.overlays.picker.folder_hits.clear();
 
         // 没有打开目录（已关闭）时，文件表仍属于旧目录，不能列出。
         if self.editor.root().is_none() {
@@ -477,6 +562,15 @@ impl App {
             return;
         }
         self.prepare_index();
+        if self.picker_lists_headings() {
+            self.overlays.picker.goto = None;
+            let headings =
+                headings::search_workspace_headings(self, self.overlays.picker.input.text());
+            let len = headings.len();
+            self.overlays.picker.heading_hits = headings;
+            self.overlays.picker.hits = (0..len).collect();
+            return;
+        }
         let (query, goto) = split_goto(self.overlays.picker.input.text());
         self.overlays.picker.goto = goto.map(str::to_owned);
 
@@ -488,12 +582,30 @@ impl App {
             return;
         }
 
-        self.overlays
-            .picker
-            .index
-            .set_excludes(&self.config.files_exclude);
+        let excludes = self.effective_file_filters().1.to_vec();
+        self.overlays.picker.index.set_excludes(&excludes);
+        if self.overlays.picker.filter == PickerFilter::Folders {
+            let folders = headings::collect_workspace_folders(self, query);
+            let len = folders.len();
+            self.overlays.picker.folder_hits = folders;
+            self.overlays.picker.hits = (0..len).collect();
+            return;
+        }
         self.overlays.picker.hits = self.overlays.picker.index.search(query);
-        if self.overlays.picker.recent_only {
+        if self.overlays.picker.filter == PickerFilter::Open {
+            let index = &self.overlays.picker.index;
+            let hits = &self.overlays.picker.hits;
+            let open_indices: Vec<usize> = self
+                .editor
+                .documents
+                .iter()
+                .filter_map(|doc| doc.path.as_deref().and_then(|p| index.position_of(p)))
+                .filter(|i| query.trim().is_empty() || hits.contains(i))
+                .collect();
+            self.overlays.picker.hits = open_indices;
+            return;
+        }
+        if self.overlays.picker.recent_only || self.overlays.picker.filter == PickerFilter::Recent {
             let index = &self.overlays.picker.index;
             let hits = &self.overlays.picker.hits;
             self.overlays.picker.hits = self
@@ -694,6 +806,10 @@ impl App {
             self.folder_picker_accept();
             return;
         }
+        if self.overlays.picker.local_history {
+            self.local_history_picker_accept();
+            return;
+        }
         if self.overlays.picker.languages {
             self.language_picker_accept();
             return;
@@ -704,6 +820,36 @@ impl App {
         }
         if self.picker_lists_symbols() {
             self.symbols_accept();
+            return;
+        }
+        if self.picker_lists_headings() {
+            if let Some(&idx) = self.overlays.picker.hits.get(self.overlays.picker.selected)
+                && let Some(hit) = self.overlays.picker.heading_hits.get(idx).cloned()
+            {
+                self.close_picker();
+                self.open_path_then(&hit.path, move |app| {
+                    app.goto_line(&format!("{}:{}", hit.line + 1, hit.col + 1));
+                });
+            }
+            self.request_redraw();
+            return;
+        }
+        if self.overlays.picker.filter == PickerFilter::Folders {
+            if let Some(&idx) = self.overlays.picker.hits.get(self.overlays.picker.selected)
+                && let Some((dir, _)) = self.overlays.picker.folder_hits.get(idx).cloned()
+            {
+                self.close_picker();
+                if self.notebook_sidebar() {
+                    self.browse_library_folder(dir, Focus::Editor);
+                } else {
+                    self.set_sidebar(true);
+                    if let Some(ws) = &mut self.editor.workspace {
+                        ws.reveal(&dir);
+                    }
+                    self.relayout();
+                    self.request_redraw();
+                }
+            }
             return;
         }
         let input = self.overlays.picker.input.text().trim();
@@ -868,7 +1014,10 @@ pub struct Picker {
     pub(crate) default: Option<usize>,
     /// 结果开头属于「最近打开」的条数（未输入查询时列在最前面）。
     pub(crate) recent: usize,
-    recent_only: bool,
+    pub(crate) recent_only: bool,
+    pub(crate) filter: PickerFilter,
+    pub(crate) heading_hits: Vec<HeadingHit>,
+    pub(crate) folder_hits: Vec<(PathBuf, String)>,
     /// 查询末尾的 `:行` 或 `:行:列`，打开文件后跳转到该位置。
     pub(crate) goto: Option<String>,
     /// 是否需要在下次打开 ⌘P 时于后台重新扫描文件表。
@@ -886,6 +1035,10 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// 面板是否列出当前文档的本地版本历史快照。
+    pub(crate) local_history: bool,
+    /// 当前加载的本地版本历史条目，`Picker::hits` 保存筛选后的下标。
+    pub(crate) history_entries: Vec<super::local_history::HistorySnapshot>,
     /// ⌘P 面板上次排版时的高度，以及当时的窗口大小。
     pub(crate) height: Option<(f32, (f32, f32))>,
     pub(in crate::app) motion: Option<PickerMotion>,
@@ -918,6 +1071,9 @@ impl Default for Picker {
             default: None,
             recent: 0,
             recent_only: false,
+            filter: PickerFilter::All,
+            heading_hits: Vec::new(),
+            folder_hits: Vec::new(),
             goto: None,
             stale: false,
             scroll: 0.0,
@@ -925,6 +1081,8 @@ impl Default for Picker {
             places: None,
             folders: false,
             languages: false,
+            local_history: false,
+            history_entries: Vec::new(),
             height: None,
             motion: None,
             card: Default::default(),

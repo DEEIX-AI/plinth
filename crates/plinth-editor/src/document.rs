@@ -330,6 +330,8 @@ pub enum DiskChange {
     Appended,
     /// 磁盘文件和文档都有修改，保留文档中的内容。
     Conflict,
+    /// 磁盘文件已被外部程序删除或移走。
+    Deleted,
 }
 
 /// 按（版本、Tab 宽度）缓存的列对齐结果；`None` 表示不对齐。
@@ -587,6 +589,8 @@ pub struct Document {
     ///
     /// 保存或重新加载后清除。
     conflict: bool,
+    /// 最近一次检查磁盘时文件已从磁盘删除或移走。
+    disk_deleted: bool,
     /// 是否为恢复会话时尚未读取的标签（见 `Document::pending`）：文本为空、只读，切换到该标签
     /// 时由 `crate::Editor::load` 替换为已读取的文档。
     pending: bool,
@@ -680,6 +684,7 @@ impl Document {
             disk_len: 0,
             disk_base: None,
             conflict: false,
+            disk_deleted: false,
             pending: false,
             pending_as_text: false,
             chosen: None,
@@ -1349,16 +1354,25 @@ impl Document {
         }
     }
 
-    /// 保存前按 `.editorconfig` 清理文本，返回是否有改动。
-    ///
-    /// 清理包括删除行尾空白、统一换行符、末尾补换行，算一次修改，⌘Z 可以还原。`to` 是另存为
-    /// 的新路径；`keep_caret` 为 `true` 时每个光标（选区）所在的行都不删除行尾空白，以免
-    /// 自动保存时删掉用户正在输入的空格。多光标在清理后保留，撤销时也一并还原。
+    /// 保存前按 `.editorconfig`（及全局默认项 `default_final_newline`）清理文本，返回是否有改动。
     pub fn tidy_for_save(&mut self, to: Option<&Path>, keep_caret: bool) -> bool {
+        self.tidy_for_save_with_defaults(to, keep_caret, None)
+    }
+
+    /// 保存前按 `.editorconfig` 与默认末尾空行设置清理文本，返回是否有改动。
+    pub fn tidy_for_save_with_defaults(
+        &mut self,
+        to: Option<&Path>,
+        keep_caret: bool,
+        default_final_newline: Option<bool>,
+    ) -> bool {
         let Some(path) = to.or(self.path.as_deref()) else {
             return false;
         };
-        let config = editorconfig::lookup(path);
+        let mut config = editorconfig::lookup(path);
+        if config.insert_final_newline.is_none() {
+            config.insert_final_newline = default_final_newline;
+        }
         let markdown = plinth_preview::markdown::is_markdown(path);
         if to.is_none() {
             self.editorconfig = config.clone();

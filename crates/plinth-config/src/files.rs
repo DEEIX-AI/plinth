@@ -102,9 +102,14 @@ pub fn extensions_state_path() -> Option<PathBuf> {
     config_dir().map(|dir| dir.join("extensions-state.json"))
 }
 
-/// 返回 plinth 的本机状态目录：便携版为便携数据目录（见 [`portable_dir`]），否则为用户目录中的状态
-/// 目录（[`user_state_dir`]）；无法确定用户目录时返回 `None`。
-pub(crate) fn state_dir() -> Option<PathBuf> {
+/// 返回单文档本地版本历史快照的存放目录。
+pub fn local_history_dir() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("local-history"))
+}
+
+/// 返回 plinth 的本机状态目录：便携版为便携数据目录（见 `portable_dir`），否则为用户目录中的状态
+/// 目录（`user_state_dir`）；无法确定用户目录时返回 `None`。
+pub fn state_dir() -> Option<PathBuf> {
     portable_dir().or_else(user_state_dir)
 }
 

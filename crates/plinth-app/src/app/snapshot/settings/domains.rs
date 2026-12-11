@@ -31,6 +31,30 @@ fn settings_pages_map_to_expected_domains() {
     assert!(Setting::ImageRelativePath.is_planned());
     assert!(!Setting::Language.is_planned());
 
+    // Graduated dev settings live in their semantic domains with real controls.
+    for editor_real in [
+        Setting::MarkdownAutoPair,
+        Setting::MarkdownTabEscape,
+        Setting::DefaultLineEnding,
+    ] {
+        assert_eq!(editor_real.page(), Some(SettingsPage::Editor));
+        assert!(!editor_real.is_planned());
+    }
+    for workspace_real in [
+        Setting::RememberRecentFiles,
+        Setting::InsertFinalNewline,
+        Setting::FilesVisibility,
+        Setting::FilesExclude,
+        Setting::MarkdownDropFileAction,
+    ] {
+        assert_eq!(workspace_real.page(), Some(SettingsPage::Workspace));
+        assert!(!workspace_real.is_planned());
+    }
+    assert_eq!(
+        Setting::DefaultLineEnding.control(),
+        crate::layout::SettingControl::Choice
+    );
+
     assert_eq!(
         SettingsPage::ImportExport.title(),
         plinth_i18n::t!("settings-page-import-export")

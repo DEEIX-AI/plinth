@@ -249,6 +249,7 @@ impl App {
             Target::Blocked | Target::None => {}
             Target::NoticeButton => self.run_notice_action(),
             Target::Conflict(action) => self.resolve_conflict(action),
+            Target::Deleted(action) => self.resolve_deleted(action),
             Target::Picker => {
                 self.click_picker(x, y);
             }

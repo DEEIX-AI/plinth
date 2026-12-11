@@ -26,6 +26,8 @@ pub enum DropZone {
     NotebookSwitch,
     /// 将图片嵌入当前正在编辑的 Markdown 笔记中。
     EmbedImage,
+    /// 将非图片文件作为相对路径 Markdown 链接插入当前编辑中的笔记。
+    InsertLink,
     /// 终端：输入转义过的路径。
     Terminal,
     /// 其他位置：文件在编辑区打开，目录切换为工作区。落在编辑区里时记着落点所在的窗格，
@@ -70,6 +72,13 @@ impl App {
         }
     }
 
+    fn should_insert_dropped_file_link(&self) -> bool {
+        self.pointer.modifiers.alt_key()
+            || self.pointer.modifiers.shift_key()
+            || self.config.markdown_drop_file_action
+                == Some(plinth_config::DropFileAction::InsertLink)
+    }
+
     fn path_drop_zone(&self, x: f32, y: f32, directory: bool, image: bool) -> DropZone {
         if self.terminal_takes_drop(x, y) {
             return DropZone::Terminal;
@@ -78,21 +87,30 @@ impl App {
             if directory {
                 return DropZone::NotebookSwitch;
             }
-            if image && self.can_embed_dropped_image() {
-                return DropZone::EmbedImage;
+            if self.can_embed_dropped_image() {
+                if image {
+                    return DropZone::EmbedImage;
+                }
+                if self.should_insert_dropped_file_link() {
+                    return DropZone::InsertLink;
+                }
             }
             return DropZone::Open(None);
         }
         let zone = self.drop_zone(x, y);
         if !directory
-            && image
             && self.can_embed_dropped_image()
             && matches!(
                 zone,
                 DropZone::Open(Some(PaneDrop { edge: None, .. })) | DropZone::Open(None)
             )
         {
-            return DropZone::EmbedImage;
+            if image {
+                return DropZone::EmbedImage;
+            }
+            if self.should_insert_dropped_file_link() {
+                return DropZone::InsertLink;
+            }
         }
         zone
     }
@@ -173,6 +191,59 @@ impl App {
         self.drop_file_at(path, x, y);
     }
 
+    /// 将拖入的图片或文件以相对链接形式插入当前编辑中的 Markdown 笔记。
+    pub(in crate::app) fn insert_dropped_file_link(&mut self, path: &Path) {
+        self.focus = Focus::Editor;
+        self.paste_files(&[path.to_path_buf()]);
+        if self.markdown_live() {
+            self.finish_live_edit();
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 配置为「每次询问」且向 Markdown 正文拖入普通文件时，弹窗让用户选择插入相对链接或打开文件。
+    fn ask_drop_file_action(&mut self, path: &Path) {
+        use crate::app::lifecycle::alert::AlertButton;
+        use plinth_i18n::t;
+
+        let name = plinth_editor::display_name(path);
+        let message = t!("workspace-drop-file-ask", name = name.as_ref());
+        let detail = t!("workspace-drop-file-ask-detail");
+        let buttons = vec![
+            AlertButton::new(t!("workspace-drop-file-insert-link")),
+            AlertButton::new(t!("workspace-drop-file-open")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        let asked = Some((t!("workspace-tree-dont-ask"), false));
+        let target = path.to_path_buf();
+        self.show_alert(&message, detail, buttons, asked, move |index, never| {
+            (index < 2).then(|| UserEvent::DropFileChoice(target.clone(), index == 0, never))
+        });
+    }
+
+    /// 处理用户对拖入普通文件询问框做出的选择。
+    pub(in crate::app) fn finish_drop_file_choice(
+        &mut self,
+        path: &Path,
+        insert_link: bool,
+        remember: bool,
+    ) {
+        if remember {
+            self.config.markdown_drop_file_action = Some(if insert_link {
+                plinth_config::DropFileAction::InsertLink
+            } else {
+                plinth_config::DropFileAction::Open
+            });
+            self.save_config();
+        }
+        if insert_link {
+            self.insert_dropped_file_link(path);
+        } else {
+            self.drop_plain(path, None);
+        }
+    }
+
     /// 处理在 (`x`, `y`) 处放下的外部文件或目录 `path`，按 [`Self::drop_zone`] 的结果选择处理方式。
     ///
     /// 可以加为附加目录的目录先按设置询问或添加（见 [`App::drop_folder`]）。
@@ -185,17 +256,11 @@ impl App {
             && plinth_editor::paste::is_markdown_image(path);
         let into = match self.path_drop_zone(x, y, self.writing_workspace() && is_dir, is_image) {
             DropZone::NotebookSwitch => {
-                self.switch_folder(path);
+                self.open_folder(path);
                 return;
             }
-            DropZone::EmbedImage => {
-                self.focus = Focus::Editor;
-                self.paste_files(&[path.to_path_buf()]);
-                if self.markdown_live() {
-                    self.finish_live_edit();
-                }
-                self.relayout();
-                self.request_redraw();
+            DropZone::EmbedImage | DropZone::InsertLink => {
+                self.insert_dropped_file_link(path);
                 return;
             }
             DropZone::Tree(dir) => Some(dir),
@@ -217,6 +282,17 @@ impl App {
             DropZone::Open(drop) => {
                 if let Some(drop) = drop {
                     self.focus_pane(drop.pane);
+                }
+                if !is_dir
+                    && !is_image
+                    && plinth_backend::fs::is_file(path)
+                    && drop.is_none_or(|d| d.edge.is_none())
+                    && self.can_embed_dropped_image()
+                    && self.config.markdown_drop_file_action
+                        == Some(plinth_config::DropFileAction::Ask)
+                {
+                    self.ask_drop_file_action(path);
+                    return;
                 }
                 None
             }
@@ -247,7 +323,14 @@ impl App {
                         return;
                     }
                     if self.writing_workspace() {
-                        self.switch_folder(&ws_root);
+                        let target = crate::cli::Target {
+                            path: path.to_path_buf(),
+                            line: None,
+                            col: None,
+                        };
+                        if self.switch_folder_for(&ws_root, &[target]) {
+                            return;
+                        }
                     }
                 }
             }

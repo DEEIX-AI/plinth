@@ -8,8 +8,8 @@ use plinth_i18n::t;
 
 use super::*;
 use crate::app::{
-    ConflictAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X, PICKER_ROW,
-    PICKER_TEXT_X, PickerPart, Recent,
+    ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
+    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
@@ -332,7 +332,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     let parts = PickerParts::new(rect);
     let (bar, list) = (parts.bar, parts.list);
 
-    let hint_x = {
+    let (hint_x, filter_hits) = {
         let app_mut = &mut *app;
         let p = &app_mut.palette;
 
@@ -346,6 +346,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
         let total = if app_mut.overlays.picker.folders {
             t!("workspace-picker-folders-new-window").to_owned()
+        } else if app_mut.overlays.picker.local_history {
+            t!(
+                "workspace-local-history-count",
+                count = app_mut.overlays.picker.hits.len()
+            )
         } else if app_mut.overlays.picker.languages {
             let count = plinth_syntax::languages().len();
             t!("workspace-picker-languages", count = count)
@@ -359,6 +364,16 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-symbols",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if app_mut.picker_lists_headings() {
+            t!(
+                "workspace-picker-headings",
+                count = app_mut.overlays.picker.heading_hits.len()
+            )
+        } else if app_mut.overlays.picker.filter == PickerFilter::Folders {
+            t!(
+                "workspace-picker-folder-count",
+                count = app_mut.overlays.picker.folder_hits.len()
+            )
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.len();
@@ -370,8 +385,41 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let hint_w = frame.measure(FontKind::Ui, app_mut.fonts.ui_small, &total);
         let hint_x = bar.right() - 14.0 - hint_w;
         ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
-        hint_x
+
+        let mut filter_hits = Vec::new();
+        let mut right_edge = hint_x;
+        if app_mut.picker_shows_filters() && bar.w >= 380.0 {
+            let mut x_cursor = hint_x - 10.0;
+            let chip_h = 20.0;
+            let chip_y = bar.y + (bar.h - chip_h) / 2.0;
+            let active_filter = app_mut.overlays.picker.filter;
+            for filter in PickerFilter::ALL.into_iter().rev() {
+                let label = filter.label();
+                let label_w = frame.measure(FontKind::Ui, app_mut.fonts.ui_small, label);
+                let chip_w = label_w + 12.0;
+                x_cursor -= chip_w;
+                if x_cursor < bar.x + PICKER_TEXT_X + 120.0 {
+                    break;
+                }
+                let chip = Rect::new(x_cursor, chip_y, chip_w, chip_h);
+                let part = PickerPart::Filter(filter);
+                let selected = filter == active_filter;
+                let hovered = app_mut.pointer.hover == Hover::PickerPart(part);
+                if selected {
+                    frame.rect_clipped(chip, p.selection, 5.0, bar);
+                } else if hovered {
+                    frame.rect_clipped(chip, p.hover, 5.0, bar);
+                }
+                let color = if selected { p.text } else { p.text_dim };
+                ui_text_small(frame, app_mut, chip.x + 6.0, chip, label, color, bar);
+                filter_hits.push((chip, part));
+                x_cursor -= 4.0;
+            }
+            right_edge = x_cursor;
+        }
+        (right_edge, filter_hits)
     };
+    app.hits.picker_parts = filter_hits;
 
     // 输入文本与下方各行的名称从同一个 x 位置开始，右端不伸到输入框右端的文字下面。
     let text_x = bar.x + PICKER_TEXT_X;
@@ -380,6 +428,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     let placeholder = if app.overlays.picker.folders {
         t!("workspace-picker-folders-placeholder")
+    } else if app.overlays.picker.local_history {
+        t!("workspace-local-history-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
     } else {
@@ -412,6 +462,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
 
     if app.overlays.picker.folders {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.local_history {
+        draw_local_history_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.languages {
@@ -489,6 +543,81 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     let scroll = drawn_scroll(app.overlays.picker.scroll);
+
+    if app.picker_lists_headings() {
+        for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+            let index = app.overlays.picker.hits[i];
+            let Some(hit) = app.overlays.picker.heading_hits.get(index) else {
+                continue;
+            };
+            let row = parts.row(i, scroll);
+            let clip = row.intersect(list);
+            draw_pick_row(app, frame, row, i, clip);
+
+            let badge = format!("H{}", hit.level.clamp(1, 6));
+            ui_text_small(
+                frame,
+                app,
+                row.x + PICKER_ICON_X,
+                row,
+                &badge,
+                p.accent,
+                clip,
+            );
+
+            let right = row.right() - 12.0;
+            let room = (right - row.x - PICKER_TEXT_X - 8.0).max(0.0);
+            let title = ellipsize(frame, &hit.heading, app.fonts.ui, room * 0.65);
+            let x = ui_text(frame, app, row.x + PICKER_TEXT_X, row, &title, p.text, clip);
+            let rel_room = (right - x - 8.0).max(0.0);
+            if rel_room > 20.0 {
+                let rel = ellipsize(frame, &hit.relative, app.fonts.ui_small, rel_room);
+                ui_text_small(frame, app, x + 8.0, row, &rel, p.text_muted, clip);
+            }
+        }
+        if let Some((track, content)) = app.picker_scrollbar() {
+            super::draw_scrollbar(
+                app,
+                frame,
+                crate::app::ScrollArea::Picker,
+                0,
+                track,
+                app.overlays.picker.scroll,
+                content,
+            );
+        }
+        return;
+    }
+
+    if app.overlays.picker.filter == PickerFilter::Folders {
+        for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+            let index = app.overlays.picker.hits[i];
+            let Some((_, rel)) = app.overlays.picker.folder_hits.get(index) else {
+                continue;
+            };
+            let row = parts.row(i, scroll);
+            let clip = row.intersect(list);
+            draw_pick_row(app, frame, row, i, clip);
+            let cy = icon_center_y(app, row, app.fonts.ui);
+            let icon_x = row.x + PICKER_ICON_X + (icons::FILE_WIDTH - icons::FOLDER_WIDTH) / 2.0;
+            icons::folder(frame, (icon_x, cy - 6.0), false, p.folder, clip);
+            let room = (row.right() - 12.0 - row.x - PICKER_TEXT_X).max(0.0);
+            let shown = ellipsize(frame, rel, app.fonts.ui, room);
+            ui_text(frame, app, row.x + PICKER_TEXT_X, row, &shown, p.text, clip);
+        }
+        if let Some((track, content)) = app.picker_scrollbar() {
+            super::draw_scrollbar(
+                app,
+                frame,
+                crate::app::ScrollArea::Picker,
+                0,
+                track,
+                app.overlays.picker.scroll,
+                content,
+            );
+        }
+        return;
+    }
 
     for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
         let index = app.overlays.picker.hits[i];
@@ -757,6 +886,78 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
 }
 
+/// 绘制单文档本地版本历史列表：快照时间，其后是淡色的首行内容预览，右端显示快照大小。
+fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &app.palette;
+    let list = parts.list;
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = t!("workspace-local-history-empty");
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(entry) = app
+            .overlays
+            .picker
+            .hits
+            .get(i)
+            .and_then(|&idx| app.overlays.picker.history_entries.get(idx))
+        else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+
+        let right =
+            row.right() - 14.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, &entry.size_label);
+        ui_text_small(frame, app, right, row, &entry.size_label, p.text_dim, clip);
+
+        let (in_time, in_preview) = app.local_history_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let x = marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            &entry.time_label,
+            &in_time,
+            p.text,
+            clip,
+        );
+        let room = (right - x - 10.0).max(0.0);
+        if !entry.preview.is_empty() && room > 20.0 {
+            let shown = ellipsize(frame, &entry.preview, app.fonts.ui_small, room);
+            let marked = if shown.len() == entry.preview.len() {
+                in_preview
+            } else {
+                Vec::new()
+            };
+            marked_label(
+                frame,
+                app,
+                app.fonts.ui_small,
+                (x + 10.0, row),
+                &shown,
+                &marked,
+                p.text_muted,
+                clip,
+            );
+        }
+    }
+}
+
 /// 绘制最近打开的目录和文件：图标、名字，其后是淡色的上级目录；选中或悬停的那一行右端有
 /// 「✕」，点击后从最近列表中移除这一项。返回画出的「✕」，点击和悬停按它们判断。
 fn draw_folder_rows(
@@ -995,6 +1196,94 @@ pub(super) fn draw_conflict(
     Some((card, hits.into_entries()))
 }
 
+/// 绘制当前文档「已从磁盘删除」的提示卡片：靠在右上角（无冲突卡片时显示），
+/// 提供「重新创建」与「关闭标签」两个操作按钮。
+pub(super) fn draw_deleted(
+    app: &App,
+    frame: &mut Frame<'_>,
+) -> Option<(Rect, Vec<(Rect, DeletedAction)>)> {
+    if app.hits.conflict_card.is_some() {
+        return None;
+    }
+    let name = app.active_deleted()?;
+    let p = &app.palette;
+    let area = app.overlay_area();
+    let font = app.fonts.ui;
+
+    let labels: Vec<f32> = DeletedAction::ALL
+        .iter()
+        .map(|a| frame.measure(FontKind::Ui, font, a.label()) + 16.0)
+        .collect();
+    let buttons_w: f32 = labels.iter().sum::<f32>() + BUTTON_GAP * (labels.len() - 1) as f32;
+    let fixed = frame.measure(
+        FontKind::Ui,
+        font,
+        &t!("workspace-deleted-banner", name = ""),
+    );
+    let room =
+        (area.w - 2.0 * NOTICE_MARGIN - 20.0 - NOTICE_TEXT_X - 16.0 - buttons_w - 8.0 - fixed)
+            .max(24.0);
+    let name = ellipsize(frame, &name, font, room).into_owned();
+    let message = t!("workspace-deleted-banner", name = name);
+    let text_w = frame.measure(FontKind::Ui, font, &message);
+    let width = NOTICE_TEXT_X + text_w + 16.0 + buttons_w + 8.0;
+    let top = app.overlay_top() + NOTICE_MARGIN;
+    let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
+    let icon_cy = text_icon_center_y(app, card, font, &message);
+    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+
+    let button_nodes = DeletedAction::ALL.iter().map(|&action| {
+        let hovered = app.pointer.hover == Hover::DeletedButton(action);
+        let mut button = ui::hstack()
+            .h(BUTTON_SMALL)
+            .px(8.0)
+            .items_center()
+            .rounded(RADIUS_ROW)
+            .hit(action)
+            .child(
+                ui::text(action.label())
+                    .text_size(font)
+                    .color(p.accent)
+                    .flex_shrink(0.0),
+            );
+        if hovered {
+            button = button.bg(p.hover);
+        }
+        button
+    });
+
+    let tree = ui::hstack()
+        .w(card.w)
+        .h(card.h)
+        .pr(8.0)
+        .items_center()
+        .bg(p.popup_bg)
+        .rounded(RADIUS_BAR)
+        .card_frame(p.card_frame())
+        .child(ui::custom(
+            (NOTICE_TEXT_X, card.h),
+            move |frame, slot, clip| {
+                icons::warning(frame, (slot.x + NOTICE_ICON_X, icon_cy), p.warning, clip);
+            },
+        ))
+        .child(
+            ui::text(message)
+                .text_size(font)
+                .color(p.text)
+                .flex_shrink(0.0),
+        )
+        .child(ui::spacer())
+        .child(
+            ui::hstack()
+                .gap(BUTTON_GAP)
+                .items_center()
+                .flex_shrink(0.0)
+                .children(button_nodes),
+        );
+    let hits = ui::render(frame, basis, card, tree);
+    Some((card, hits.into_entries()))
+}
+
 /// 绘制到期后正在原地淡出的提示条。
 pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &NoticeGhost) {
     let t = ghost.clock.linear();
@@ -1037,10 +1326,10 @@ fn draw_notice(
     let room = (area.w - 2.0 * NOTICE_MARGIN - 20.0 - pad - button_w).max(0.0);
     let message = ellipsize(frame, message, app.fonts.ui, room);
     let width = frame.measure(FontKind::Ui, app.fonts.ui, &message) + pad + button_w;
-    // 冲突卡片打开时排在其下方。
-    let top = match &app.hits.conflict_card {
-        Some((card, _)) => card.bottom(),
-        None => app.overlay_top(),
+    // 冲突卡片或已删除卡片打开时排在其下方。
+    let top = match (&app.hits.conflict_card, &app.hits.deleted_card) {
+        (Some((card, _)), _) | (_, Some((card, _))) => card.bottom(),
+        (None, None) => app.overlay_top(),
     } + NOTICE_MARGIN;
     let x = area.right() - NOTICE_MARGIN - width;
     let rect = Rect::new(x, (top + dy).round(), width, 36.0);

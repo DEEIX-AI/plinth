@@ -151,6 +151,7 @@ pub struct Workspace {
     compact: bool,
     /// Hide dot-prefixed entries in the notebook tree without changing the filesystem.
     hide_dot_entries: bool,
+    supported_only: bool,
     excludes: Excludes,
     reverse_name_order: bool,
     sort_by_modified: bool,
@@ -284,6 +285,7 @@ impl Workspace {
             segment: None,
             compact: true,
             hide_dot_entries: false,
+            supported_only: false,
             excludes: Excludes::default(),
             reverse_name_order: false,
             sort_by_modified: false,
@@ -309,6 +311,14 @@ impl Workspace {
     /// Hides matching relative paths without changing the cached directory listings.
     pub fn set_excludes(&mut self, patterns: &[String]) {
         if self.excludes.set(patterns) {
+            self.rebuild();
+        }
+    }
+
+    /// 仅在文件树显示受支持（可编辑或可预览）的文件；变化时重建可见行。
+    pub fn set_supported_only(&mut self, supported_only: bool) {
+        if self.supported_only != supported_only {
+            self.supported_only = supported_only;
             self.rebuild();
         }
     }
@@ -882,9 +892,10 @@ impl Workspace {
     }
 
     fn entry_visible(&self, entry: &DirEntry) -> bool {
-        visible_entry(
+        super::visibility::visible_entry(
             entry,
             self.hide_dot_entries,
+            self.supported_only,
             &self.excludes,
             &self.root,
             &self.extra,
@@ -921,9 +932,10 @@ impl Workspace {
                 modified: self.sort_by_modified,
                 manual: self.manual_sort.then_some(&self.manual_orders),
                 visible: &|entry| {
-                    visible_entry(
+                    super::visibility::visible_entry(
                         entry,
                         self.hide_dot_entries,
+                        self.supported_only,
                         &self.excludes,
                         &self.root,
                         &self.extra,
@@ -981,29 +993,6 @@ fn cached_children(
 /// 返回可以和所在目录合并显示的子目录：目录的内容 `children` 只有一项，且是目录。
 ///
 /// 指向目录的符号链接不合并，避免链接成环时无限展开。
-fn visible_entry(
-    entry: &DirEntry,
-    hide_dot_entries: bool,
-    excludes: &Excludes,
-    root: &Path,
-    extra: &[PathBuf],
-) -> bool {
-    if hide_dot_entries && entry.name.starts_with('.') {
-        return false;
-    }
-    if excludes.patterns.is_empty() {
-        return true;
-    }
-    let relative = extra
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(std::iter::once(root))
-        .find_map(|dir| entry.path.strip_prefix(dir).ok());
-    !relative.is_some_and(|p| {
-        !p.as_os_str().is_empty() && excludes.matches(p, entry.kind == EntryKind::Dir)
-    })
-}
-
 fn sole_folder(children: &[DirEntry], visible: &dyn Fn(&DirEntry) -> bool) -> Option<usize> {
     let mut visible = children
         .iter()

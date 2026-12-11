@@ -57,7 +57,7 @@ impl App {
         if !cfg!(target_arch = "wasm32") {
             if kind == Some(EntryKind::File) {
                 menu.insert(
-                    1.min(menu.len()),
+                    2.min(menu.len()),
                     MenuEntry::Item(MenuCommand::OpenInStandaloneWindow, true),
                 );
             }
@@ -68,8 +68,9 @@ impl App {
             {
                 menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
             }
+            let default_pos = if kind == Some(EntryKind::File) { 4 } else { 3 };
             menu.insert(
-                3.min(menu.len()),
+                default_pos.min(menu.len()),
                 MenuEntry::Item(MenuCommand::OpenDefaultApp, true),
             );
         }
@@ -130,6 +131,15 @@ impl App {
                     .shared
                     .request(crate::plinth::Request::OpenStandaloneFile(target));
             }
+            MenuCommand::OpenInNewWindow => {
+                if self.is_folder(&target) {
+                    self.open_in_new_window(&target);
+                } else {
+                    self.link
+                        .shared
+                        .request(crate::plinth::Request::OpenFileInNewWindow(target));
+                }
+            }
             MenuCommand::NewFile | MenuCommand::NewFolder => {
                 // 右键时已选中了那一行（空白处则取消选中），新建的位置由选中的行决定。
                 self.start_new_entry(command == MenuCommand::NewFolder);
@@ -183,7 +193,13 @@ fn notebook_tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry
 
     let mut menu = Vec::new();
     if kind == Some(EntryKind::File) {
-        menu.extend([Item(OpenInNewTab, true), Separator]);
+        menu.extend([
+            Item(OpenInNewTab, true),
+            Item(OpenInNewWindow, true),
+            Separator,
+        ]);
+    } else if kind == Some(EntryKind::Dir) {
+        menu.extend([Item(OpenInNewWindow, true), Separator]);
     }
     menu.extend([Item(NewFile, true), Item(NewFolder, true), Separator]);
     if can_paste {

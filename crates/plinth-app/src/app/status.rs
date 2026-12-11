@@ -27,6 +27,7 @@ pub struct StatusState {
 impl App {
     pub(in crate::app) fn mark_document_saved(&mut self, id: DocumentId) {
         self.status.saved_notice = Some((id, Instant::now()));
+        self.record_local_history(id);
     }
 
     pub(crate) fn saved_notice_visible(&self, id: DocumentId) -> bool {

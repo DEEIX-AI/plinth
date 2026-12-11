@@ -303,3 +303,24 @@ fn pending_tabs_read_the_file_only_when_loaded() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn moved_updates_open_tab_path_on_case_only_rename() {
+    let dir = crate::test_util::scratch("case-rename");
+    let root = canonical_path(&dir);
+    let old = root.join("note.md");
+    std::fs::write(&old, "hello\n").unwrap();
+
+    let mut editor = Editor::default();
+    let idx = editor.open(&old);
+    assert_eq!(editor.documents[idx].path.as_deref(), Some(old.as_path()));
+
+    let target = rename_at(&root, &old, "Note.md").unwrap();
+    editor.moved(&old, &target);
+    assert_eq!(
+        editor.documents[idx].path.as_deref(),
+        Some(target.as_path())
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
