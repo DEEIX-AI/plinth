@@ -365,6 +365,12 @@ impl App {
             MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
                 .collect(),
+            MenuTarget::DefaultLineEnding => (0..plinth_config::DefaultEol::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::DefaultLineEnding(i), true))
+                .collect(),
+            MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
+                .collect(),
             MenuTarget::SettingsLanguage => {
                 let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
                     .into_iter()
@@ -770,6 +776,8 @@ impl App {
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::DropFolder
+                | MenuTarget::DefaultLineEnding
+                | MenuTarget::FilesVisibility
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
                 | MenuTarget::TerminalPosition
@@ -792,6 +800,8 @@ impl App {
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
+            MenuTarget::DefaultLineEnding => Some(Setting::DefaultLineEnding),
+            MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),

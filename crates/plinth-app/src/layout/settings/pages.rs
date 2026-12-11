@@ -176,6 +176,7 @@ impl SettingsPage {
                     vec![
                         Setting::SelectionToolbar,
                         Setting::MarkdownShortcuts,
+                        Setting::MarkdownTabEscape,
                         Setting::MarkdownLineNumbers,
                         Setting::MarkdownCodeLineNumbers,
                         Setting::MarkdownPreserveLineBreaks,
@@ -195,6 +196,7 @@ impl SettingsPage {
                         Setting::StickyScroll,
                         Setting::Minimap,
                         Setting::RenderWhitespace,
+                        Setting::DefaultLineEnding,
                     ],
                 ),
                 group(t!("settings-section-diff"), vec![Setting::DiffInline]),
@@ -209,6 +211,7 @@ impl SettingsPage {
                             Setting::AutoSave,
                             Setting::HotExit,
                             Setting::ConfirmClose,
+                            Setting::InsertFinalNewline,
                         ],
                     ),
                     group(
@@ -221,7 +224,12 @@ impl SettingsPage {
                     ),
                     group(
                         t!("settings-section-tree-outline"),
-                        vec![Setting::CompactFolders, Setting::Outline],
+                        vec![
+                            Setting::CompactFolders,
+                            Setting::Outline,
+                            Setting::FilesVisibility,
+                            Setting::FilesExclude,
+                        ],
                     ),
                     group(
                         t!("settings-section-attachments"),

@@ -806,6 +806,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         ),
         Setting::ImageFolder => (app.config.markdown_image_folder.clone(), "."),
         Setting::ImageName => (app.config.markdown_image_name.clone(), "image"),
+        Setting::FilesExclude => (
+            (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
+            t!("settings-files-exclude-placeholder"),
+        ),
         #[cfg(not(target_arch = "wasm32"))]
         Setting::ExportPandocPath => (
             app.config.export_pandoc_path.clone(),
