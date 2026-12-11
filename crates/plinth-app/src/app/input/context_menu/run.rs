@@ -236,6 +236,27 @@ impl App {
                     self.set_render_whitespace(choice);
                 }
             }
+            MenuTarget::StartupBehavior => {
+                if let MenuCommand::StartupBehavior(i) = command
+                    && let Some(&choice) = plinth_config::StartupBehavior::ALL.get(i)
+                {
+                    self.set_startup_behavior(choice);
+                }
+            }
+            MenuTarget::DefaultFileLocation => match command {
+                MenuCommand::DefaultFileLocationNone => self.set_default_file_location(None),
+                MenuCommand::DefaultFileLocationPreset(i) => {
+                    if let Some((_, path)) = self.default_file_location_options().into_iter().nth(i)
+                    {
+                        self.set_default_file_location(Some(path));
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                MenuCommand::DefaultFileLocationChoose => {
+                    self.pick(crate::app::Pick::DefaultFileLocation);
+                }
+                _ => {}
+            },
             MenuTarget::DropFolder => {
                 if let MenuCommand::DropFolder(i) = command
                     && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)

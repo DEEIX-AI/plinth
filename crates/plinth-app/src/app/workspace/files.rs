@@ -60,6 +60,9 @@ pub enum Pick {
     /// 选择要加入「常用文件夹与同步」列表的目录。
     #[cfg(not(target_arch = "wasm32"))]
     AddSyncFolder,
+    /// 选择「默认文件位置」设置项指向的目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    DefaultFileLocation,
     /// 在 Markdown 文档中插入图片或媒体文件。
     InsertImage(DocumentId),
     /// 替换 Markdown 文档中指定范围内的图片（文档、版本号、所在块字节起止）。
@@ -1382,7 +1385,11 @@ impl App {
         let continuation = match kind {
             Pick::SaveAs(_) => self.closing.continuation.take(),
             #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme | Pick::AddSyncFolder | Pick::Export(..) | Pick::Import(..) => None,
+            Pick::InstallTheme
+            | Pick::AddSyncFolder
+            | Pick::DefaultFileLocation
+            | Pick::Export(..)
+            | Pick::Import(..) => None,
             Pick::Open
             | Pick::OpenFolder
             | Pick::AddFolder
@@ -1410,6 +1417,8 @@ impl App {
             Pick::InstallTheme => self.install_theme_file(&path),
             #[cfg(not(target_arch = "wasm32"))]
             Pick::AddSyncFolder => self.add_sync_folder(&path),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::DefaultFileLocation => self.set_default_file_location(Some(path)),
             Pick::AddFolder => self.add_folder(&path),
             Pick::InsertImage(id) | Pick::AttachFile(id) => {
                 if self.editor.active().is_none_or(|d| d.id != id) {

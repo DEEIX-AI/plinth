@@ -205,6 +205,16 @@ pub enum MenuCommand {
     /// 设置中「空白符」菜单的一项，参数为
     /// [`RenderWhitespace::ALL`](plinth_config::RenderWhitespace::ALL) 中的序号（从 0 起）。
     Whitespace(usize),
+    /// 设置中「启动选项」菜单的一项，参数为
+    /// [`StartupBehavior::ALL`](plinth_config::StartupBehavior::ALL) 中的序号（从 0 起）。
+    StartupBehavior(usize),
+    /// 设置中「默认文件位置」菜单的「无」。
+    DefaultFileLocationNone,
+    /// 设置中「默认文件位置」菜单中的预设目录（下标指向 `App::default_file_location_options`）。
+    DefaultFileLocationPreset(usize),
+    /// 设置中「默认文件位置」菜单的「选择文件夹…」。
+    #[cfg(not(target_arch = "wasm32"))]
+    DefaultFileLocationChoose,
     /// 设置中「拖入目录」菜单的一项，参数为
     /// [`FolderDrop::ALL`](plinth_config::FolderDrop::ALL) 中的序号（从 0 起）。
     DropFolder(usize),
@@ -516,6 +526,13 @@ impl MenuCommand {
             MenuCommand::Whitespace(i) => plinth_config::RenderWhitespace::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::whitespace_label(choice)),
+            MenuCommand::StartupBehavior(i) => plinth_config::StartupBehavior::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::startup_behavior_label(choice)),
+            MenuCommand::DefaultFileLocationNone => t!("settings-default-file-location-none"),
+            MenuCommand::DefaultFileLocationPreset(_) => "",
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::DefaultFileLocationChoose => t!("settings-default-file-location-choose"),
             MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
@@ -769,6 +786,10 @@ pub enum MenuTarget {
     Project,
     /// 设置的编辑器页中的「空白符」。
     Whitespace,
+    /// 设置的工作区页中的「启动选项」。
+    StartupBehavior,
+    /// 设置的工作区页中的「默认文件位置」。
+    DefaultFileLocation,
     /// 设置的编辑器页中的「拖入目录」。
     DropFolder,
     /// 设置的「文件与同步」页中的「同步冲突策略」。

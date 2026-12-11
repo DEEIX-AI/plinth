@@ -645,8 +645,18 @@ fn closing_the_window_closes_the_folder_but_keeps_its_tabs_and_changes() {
     app.save_session();
     assert_eq!(app.state.last.as_deref(), Some(folder.as_path()));
 
-    // 设置中关掉「启动时打开上次的目录」：⌘Q 退出后也是开始页，现场仍然记下。
+    // 设置设为「打开新文件」（或兼容旧配置 `restoreFolder: false`）：⌘Q 退出后清除 last，但保留目录现场。
     app.config.restore_folder = Some(false);
+    app.save_session();
+    assert!(app.state.last.is_none());
+    assert!(app.state.session_for(&folder).is_some());
+
+    app.config.restore_folder = None;
+    app.config.startup_behavior = Some(plinth_config::StartupBehavior::RestoreFolders);
+    app.save_session();
+    assert_eq!(app.state.last.as_deref(), Some(folder.as_path()));
+
+    app.config.startup_behavior = Some(plinth_config::StartupBehavior::NewFile);
     app.save_session();
     assert!(app.state.last.is_none());
     assert!(app.state.session_for(&folder).is_some());

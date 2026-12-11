@@ -204,10 +204,11 @@ impl SettingsPage {
                     group(
                         t!("settings-section-save-restore"),
                         vec![
+                            Setting::StartupBehavior,
+                            Setting::DefaultFileLocation,
                             Setting::AutoSave,
                             Setting::HotExit,
                             Setting::ConfirmClose,
-                            Setting::RestoreFolder,
                         ],
                     ),
                     group(

@@ -13,6 +13,7 @@ config-project-unsupported-key = Project settings support only format and attrib
 config-theme-invalid = { $name } must be auto, dark, or light; ignored
 config-render-whitespace-invalid = { $name } must be none, selection, trailing, or all; ignored
 config-auto-save-invalid = { $name } must be off, onFocusChange, or afterDelay; ignored
+config-startup-behavior-invalid = { $name } must be "new-file", "restore-folders", or "restore-files-and-folders"; ignored
 config-drop-folder-invalid = { $name } must be ask, add, or open; ignored
 config-keymap-invalid = { $name } must be idea or vscode; ignored
 config-shortcuts-invalid = { $name } should be an object whose values are arrays of keys; ignored

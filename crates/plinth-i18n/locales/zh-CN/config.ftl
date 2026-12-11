@@ -13,6 +13,7 @@ config-project-unsupported-key = 项目设置仅支持 format 和 attribution，
 config-theme-invalid = { $name } 的值只能是 auto、dark 或 light，已忽略
 config-render-whitespace-invalid = { $name } 的值只能是 none、selection、trailing 或 all，已忽略
 config-auto-save-invalid = { $name } 的值只能是 off、onFocusChange 或 afterDelay，已忽略
+config-startup-behavior-invalid = { $name } 的值只能是 "new-file"、"restore-folders" 或 "restore-files-and-folders"，已忽略
 config-drop-folder-invalid = { $name } 的值只能是 ask、add 或 open，已忽略
 config-keymap-invalid = { $name } 的值只能是 idea 或 vscode，已忽略
 config-shortcuts-invalid = { $name } 应为对象，各项的值为按键写法的数组，已忽略

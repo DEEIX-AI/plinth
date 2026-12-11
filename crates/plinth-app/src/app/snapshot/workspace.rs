@@ -15,6 +15,7 @@ pub(super) mod recent;
 pub(super) mod search;
 pub(super) mod selection;
 pub(super) mod session;
+mod startup;
 pub(super) mod tab_selection;
 pub(super) mod tabs;
 pub(super) mod tree;

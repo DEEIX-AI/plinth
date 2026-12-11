@@ -327,8 +327,10 @@ pub enum Setting {
     HotExit,
     /// 关闭窗口或退出前先确认。
     ConfirmClose,
-    /// 启动时打开上次退出时打开的目录和标签。
-    RestoreFolder,
+    /// 启动行为（打开新文件、恢复文件夹、恢复文件和文件夹）。
+    StartupBehavior,
+    /// 默认文件位置。
+    DefaultFileLocation,
     /// 粘滞滚动：滚动时在编辑区顶部钉住当前所在的函数、类和标题。
     StickyScroll,
     /// 自动换行。

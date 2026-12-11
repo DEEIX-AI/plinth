@@ -136,6 +136,11 @@ impl App {
     ///
     /// 不处理当前已打开的目录和标签，调用方须先完成这些处理。
     pub(crate) fn open_folder_now(&mut self, path: &Path) {
+        self.open_folder_now_with(path, true);
+    }
+
+    /// 立即打开目录 `path`，并按 `restore_saved_files` 决定是否重新打开上次已保存的标签。
+    pub(crate) fn open_folder_now_with(&mut self, path: &Path, restore_saved_files: bool) {
         if let Err(e) = self.editor.open_folder(path) {
             let name = plinth_editor::display_name(path);
             self.notify(
@@ -196,10 +201,11 @@ impl App {
         if !library_tabs.is_empty() {
             self.close_documents(&library_tabs);
         }
-        let restored = restore_tabs(
+        let restored = restore_tabs_with(
             &mut self.editor,
             session.as_ref(),
             self.backup.root.as_deref(),
+            restore_saved_files,
         );
         self.adopt_restored(restored);
         if session
@@ -360,7 +366,8 @@ impl App {
     /// 下次启动显示开始页；只是 `last` 指向的目录正开在另一个窗口里时不清，那是它记下的。
     /// 目录的现场仍然记下，以后打开它时恢复标签和未保存的内容。
     pub(in crate::app) fn save_session(&mut self) {
-        let reopen = self.config.restore_folder != Some(false);
+        let reopen =
+            self.config.effective_startup_behavior() != plinth_config::StartupBehavior::NewFile;
         let root = self.editor.root().map(Path::to_path_buf);
         let shared = self.link.shared.clone();
         self.update_state(|state| match root {
