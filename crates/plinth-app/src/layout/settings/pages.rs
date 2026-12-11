@@ -213,11 +213,8 @@ impl SettingsPage {
                     ),
                     group(
                         t!("settings-section-folders-tabs"),
-                        vec![
-                            Setting::OpenFolder,
-                            Setting::DropFolder,
-                            Setting::PreviewOnClick,
-                        ],
+                        // 写作窗口没有附加目录和预览标签：只列出仍然生效的「打开目录」。
+                        vec![Setting::OpenFolder],
                     ),
                     group(
                         t!("settings-section-tree-outline"),
