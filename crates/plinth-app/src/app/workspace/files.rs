@@ -1284,7 +1284,7 @@ impl App {
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };
-        doc.tidy_for_save(to.as_deref(), quiet);
+        doc.tidy_for_save_with_defaults(to.as_deref(), quiet, self.config.insert_final_newline);
         let Some(doc) = self.editor.document_mut(id) else {
             return false;
         };

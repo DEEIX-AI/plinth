@@ -267,7 +267,7 @@ impl Clipboard {
     pub(in crate::app) fn files(&mut self) -> Vec<PathBuf> {
         #[cfg(test)]
         {
-            self.copied_files.clone()
+            sanitize_clipboard_files(self.copied_files.clone())
         }
         #[cfg(all(not(test), target_arch = "wasm32"))]
         {
@@ -275,9 +275,11 @@ impl Clipboard {
         }
         #[cfg(all(not(test), not(target_arch = "wasm32")))]
         {
-            self.system()
+            let raw = self
+                .system()
                 .and_then(|system| system.get().file_list().ok())
-                .unwrap_or_default()
+                .unwrap_or_default();
+            sanitize_clipboard_files(raw)
         }
     }
 
@@ -373,5 +375,130 @@ impl Clipboard {
             self.system = arboard::Clipboard::new().ok();
         }
         self.system.as_mut()
+    }
+}
+
+#[cfg(any(test, not(target_arch = "wasm32")))]
+fn sanitize_clipboard_files(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths
+        .into_iter()
+        .filter_map(sanitize_clipboard_file)
+        .collect()
+}
+
+#[cfg(all(unix, any(test, not(target_arch = "wasm32"))))]
+fn sanitize_clipboard_file(path: PathBuf) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let bytes = path.into_os_string().into_vec();
+    let trimmed = trim_edge_bytes(&bytes);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let decoded = if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"file://"))
+    {
+        let decoded = decode_file_uri_bytes(trimmed)?;
+        let clean = trim_edge_bytes(&decoded);
+        if clean.is_empty() {
+            return None;
+        }
+        clean.to_vec()
+    } else {
+        trimmed.to_vec()
+    };
+    Some(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
+}
+
+#[cfg(all(not(unix), any(test, not(target_arch = "wasm32"))))]
+fn sanitize_clipboard_file(path: PathBuf) -> Option<PathBuf> {
+    let raw = path.to_string_lossy();
+    let trimmed = raw.trim_matches(['\r', '\n', '\0']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("file://"))
+    {
+        let decoded = decode_file_uri_bytes(trimmed.as_bytes())?;
+        let text = String::from_utf8(decoded).ok()?;
+        let clean = text.trim_matches(['\r', '\n', '\0']);
+        let normalized = clean
+            .strip_prefix('/')
+            .filter(|s| s.as_bytes().get(1) == Some(&b':'))
+            .unwrap_or(clean);
+        if normalized.is_empty() {
+            return None;
+        }
+        return Some(PathBuf::from(normalized));
+    }
+    Some(PathBuf::from(trimmed))
+}
+
+#[cfg(all(unix, any(test, not(target_arch = "wasm32"))))]
+fn trim_edge_bytes(mut bytes: &[u8]) -> &[u8] {
+    while let Some(&first) = bytes.first() {
+        if matches!(first, b'\r' | b'\n' | b'\0') {
+            bytes = &bytes[1..];
+        } else {
+            break;
+        }
+    }
+    while let Some(&last) = bytes.last() {
+        if matches!(last, b'\r' | b'\n' | b'\0') {
+            bytes = &bytes[..bytes.len() - 1];
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+#[cfg(any(test, not(target_arch = "wasm32")))]
+fn decode_file_uri_bytes(uri: &[u8]) -> Option<Vec<u8>> {
+    let rest = uri.get(7..)?;
+    let slash = rest.iter().position(|&b| b == b'/')?;
+    let path = &rest[slash..];
+    let mut out = Vec::with_capacity(path.len());
+    let mut i = 0;
+    while i < path.len() {
+        if path[i] == b'%' {
+            let hi = *path.get(i + 1)?;
+            let lo = *path.get(i + 2)?;
+            let hex = [hi, lo];
+            let hex = std::str::from_utf8(&hex).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(path[i]);
+            i += 1;
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_clipboard_files_strips_newlines_and_decodes_uris() {
+        let input = vec![
+            PathBuf::from("/home/wang/图片/壁纸/thinkpad230.jpg\n"),
+            PathBuf::from("/tmp/windows-line.png\r\n"),
+            PathBuf::from("file:///home/wang/%E5%9B%BE%E7%89%87/thinkpad230.jpg\r\n"),
+            PathBuf::from("\n\r\0"),
+            PathBuf::from(""),
+        ];
+        assert_eq!(
+            sanitize_clipboard_files(input),
+            vec![
+                PathBuf::from("/home/wang/图片/壁纸/thinkpad230.jpg"),
+                PathBuf::from("/tmp/windows-line.png"),
+                PathBuf::from("/home/wang/图片/thinkpad230.jpg"),
+            ]
+        );
     }
 }

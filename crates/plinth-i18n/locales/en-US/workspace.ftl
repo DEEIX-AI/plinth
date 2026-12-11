@@ -310,6 +310,18 @@ workspace-picker-symbols = { $count ->
         [one] { $count } symbol
        *[other] { $count } symbols
     }
+workspace-picker-headings = { $count ->
+        [one] { $count } heading
+       *[other] { $count } headings
+    }
+workspace-picker-folder-count = { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
+workspace-picker-filter-all = All
+workspace-picker-filter-open = Open
+workspace-picker-filter-recent = Recent
+workspace-picker-filter-folders = Folders
 workspace-picker-files-matched = { $total ->
         [one] { $matched } / { $total } file
        *[other] { $matched } / { $total } files

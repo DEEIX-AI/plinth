@@ -276,3 +276,46 @@ fn desktop_menu_and_export_preset_switching_work() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn export_snapshot_runs_html_png_and_pdf_on_a_background_thread() {
+    use crate::app::export::run_export_job;
+
+    let dir = temp_dir("off-thread-export");
+    let note = dir.join("thread.md");
+    std::fs::write(&note, "# Background Export\n\nRendered off UI thread.\n").unwrap();
+
+    let mut app = app_with(&note, false);
+    let doc = app.editor.active().unwrap();
+    let doc_id = doc.id;
+    let source = doc.text().rope().unwrap().to_string();
+
+    for (format, name) in [
+        (ExportFormat::Html, "out.html"),
+        (ExportFormat::Png, "out.png"),
+        (ExportFormat::Pdf, "out.pdf"),
+    ] {
+        let out = dir.join(name);
+        let snapshot = app.export_snapshot(
+            format,
+            source.clone(),
+            Some(note.clone()),
+            "thread".into(),
+            out.clone(),
+        );
+        let outcome = std::thread::spawn(move || run_export_job(snapshot))
+            .join()
+            .expect("worker thread panicked");
+        assert!(outcome.result.is_ok(), "{name}: {:?}", outcome.result);
+        assert!(out.exists(), "{name} not created");
+    }
+
+    // 在途导出不重复重入。
+    app.tasks.exporting = true;
+    let ignored = dir.join("ignored.html");
+    app.finish_export(ExportFormat::Html, doc_id, ignored.clone());
+    assert!(!ignored.exists());
+    assert!(app.tasks.exporting);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

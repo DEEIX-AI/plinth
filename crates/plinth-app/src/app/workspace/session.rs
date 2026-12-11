@@ -141,6 +141,7 @@ impl App {
 
     /// 立即打开目录 `path`，并按 `restore_saved_files` 决定是否重新打开上次已保存的标签。
     pub(crate) fn open_folder_now_with(&mut self, path: &Path, restore_saved_files: bool) {
+        self.window.reopen_folder = None;
         if let Err(e) = self.editor.open_folder(path) {
             let name = plinth_editor::display_name(path);
             self.notify(
@@ -267,6 +268,12 @@ impl App {
                 }
             });
         }
+        self.close_folder_keeping_last();
+    }
+
+    /// 同 [`Self::close_folder_now`]，但不清除 `state.last`：macOS 上关闭窗口（应用留在程序坞里）
+    /// 时用，之后退出仍要在下次启动时回到该目录。
+    pub(in crate::app) fn close_folder_keeping_last(&mut self) {
         let library_tabs: Vec<_> = self
             .editor
             .documents
@@ -392,7 +399,13 @@ impl App {
     pub(in crate::app) fn save_session(&mut self) {
         let reopen =
             self.config.effective_startup_behavior() != plinth_config::StartupBehavior::NewFile;
-        let root = self.editor.root().map(Path::to_path_buf);
+        let root = self.editor.root().map(Path::to_path_buf).or_else(|| {
+            // macOS 上关掉的窗口记着关闭前开着的目录，退出时仍以它为下次启动打开的目录。
+            self.window
+                .reopen_folder
+                .clone()
+                .filter(|_| self.window.hidden)
+        });
         let shared = self.link.shared.clone();
         self.update_state(|state| match root {
             Some(root) if reopen => state.last = Some(root),

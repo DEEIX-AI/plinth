@@ -88,6 +88,8 @@ impl WindowProxy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// 新建一个窗口；带目录时在里面打开它，目录已经开在某个窗口里时切到那个窗口。
+    ///
+    /// 带的是文件时，在开着它所属目录的窗口或新窗口里打开该文件，不当作目录打开。
     NewWindow(Option<PathBuf>),
     /// Move a document into an empty window, with its undo history.
     MoveTabToWindow(WindowKey, DocumentId),
@@ -664,6 +666,9 @@ impl Plinth {
             }
             for request in requests {
                 match request {
+                    Request::NewWindow(Some(file)) if !plinth_backend::fs::is_dir(&file) => {
+                        self.new_window_for_file(event_loop, &file);
+                    }
                     Request::NewWindow(folder) => {
                         self.new_window(event_loop, folder, None, true);
                     }
@@ -920,6 +925,46 @@ impl Plinth {
             return Ok(key);
         }
         Err(folder)
+    }
+
+    /// 在新窗口里打开文件 `file` 时用哪个窗口：开着包含它的目录的窗口直接用（`Ok`）；否则
+    /// 返回 `Err(目录)`，新建窗口并打开该文件所属的已记录工作区（没有时不开目录）。
+    fn file_window_plan(&self, file: &Path) -> Result<WindowKey, Option<PathBuf>> {
+        if let Some(key) = self.shared.window_containing(file) {
+            return Ok(key);
+        }
+        let folder = self.recorded_workspace_for(file);
+        match folder
+            .as_deref()
+            .and_then(|f| self.shared.window_with(f, None))
+        {
+            Some(key) => Ok(key),
+            None => Err(folder),
+        }
+    }
+
+    /// 「在新窗口打开」的目标是文件（如 `Ctrl+R` 里按 `Alt+Enter`）：按 [`Self::file_window_plan`]
+    /// 选窗口，再在其中打开该文件，不把文件当作目录打开。
+    fn new_window_for_file(&mut self, event_loop: &ActiveEventLoop, file: &Path) {
+        let key = match self.file_window_plan(file) {
+            Ok(key) => key,
+            Err(folder) => {
+                self.new_window(event_loop, folder, None, true);
+                let Some(key) = self.active_key() else {
+                    return;
+                };
+                key
+            }
+        };
+        self.active = Some(key);
+        let target = Target {
+            path: file.to_path_buf(),
+            line: None,
+            col: None,
+        };
+        if let Some(app) = self.by_key(key) {
+            app.open_files(&[target]);
+        }
     }
 
     /// 停在开始页上、什么都没开（没有目录也没有标签）的窗口，当前窗口优先；没有时返回 `None`。

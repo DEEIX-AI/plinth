@@ -45,6 +45,7 @@ common-trash-failed = 无法移到{ common-trash }
 common-trash-failed-code = 无法移到{ common-trash }（错误代码 { $code }）
 common-trash-cancelled = 已取消，未移到{ common-trash }
 common-trash-unsupported = 此平台不支持移到回收站
+common-trash-in-progress = 正在删除文件，请稍候
 
 ## 打开链接（终端、Markdown 预览）
 common-link-scheme-not-allowed = 仅支持 http、https 和 mailto 链接
