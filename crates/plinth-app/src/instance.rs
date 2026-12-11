@@ -832,13 +832,13 @@ mod imp {
             pipe: PathBuf,
             open: impl Fn(Launch, Sender<bool>) + Send + 'static,
         ) -> Option<Listener> {
+            type OpenHandler = Arc<Mutex<dyn Fn(Launch, Sender<bool>) + Send + 'static>>;
             let name: Vec<u16> = pipe.as_os_str().encode_wide().chain([0]).collect();
             let mut next = create(&name, true)?;
             let stop = Arc::new(EventHandle::new().ok()?);
             let stopped = stop.clone();
             let active_workers = Arc::new(AtomicUsize::new(0));
-            let open: Arc<Mutex<dyn Fn(Launch, Sender<bool>) + Send + 'static>> =
-                Arc::new(Mutex::new(open));
+            let open: OpenHandler = Arc::new(Mutex::new(open));
             let thread = std::thread::Builder::new()
                 .name("plinth-instance".into())
                 .spawn(move || {
