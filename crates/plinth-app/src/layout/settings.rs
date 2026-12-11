@@ -26,12 +26,16 @@ pub use catalog::{
 pub(crate) use catalog::{OPEN_FOLDER_OPTIONS, language_label, open_folder_label};
 pub use controls::*;
 pub(crate) use geometry::SettingsMeasure;
+#[allow(unused_imports)]
 pub use geometry::{
-    SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines, description_room,
-    settings_thumb, settings_track,
+    SettingDemoSlot, SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines,
+    description_room, settings_thumb, settings_track,
 };
 pub use keys::*;
 pub use meta::*;
 #[allow(unused_imports)]
-pub use pages::{Modules, Section, SettingsPage, search_sections};
+pub use pages::{
+    DEMO_CYCLE_MS, DEMO_FADE_IN_MS, DEMO_FADE_OUT_START_MS, Modules, Section, SettingDemo,
+    SettingsPage, demo_next_tick_delay_ms, search_sections,
+};
 pub use sync::{SyncFolderItem, SyncFoldersLayout};

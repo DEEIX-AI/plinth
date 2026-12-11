@@ -33,6 +33,9 @@ impl App {
         y: f32,
     ) -> Option<SettingsPart> {
         let header = layout.keys_header;
+        if header.clear.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::KeySearchClear);
+        }
         if header.record.contains(x, y) {
             return Some(SettingsPart::Record);
         }

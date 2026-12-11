@@ -147,41 +147,31 @@ fn the_terminal_font_size_and_switches_write_the_config() {
 fn the_position_and_meta_key_are_chosen_from_menus() {
     let (mut app, dir) = terminal_settings("settings-terminal-choices");
     assert_eq!(
+        Setting::TerminalPosition.control(),
+        SettingControl::Segmented
+    );
+    assert_eq!(
         Setting::TerminalTabPosition.control(),
-        SettingControl::Choice
+        SettingControl::Segmented
     );
 
-    app.settings_open_menu(Setting::TerminalPosition);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(&MenuTarget::TerminalPosition)
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::TerminalPosition, 1),
     );
-    assert!(app.menu_checked(MenuCommand::TerminalPosition(false)));
-    app.run_menu_command(MenuCommand::TerminalPosition(true));
     assert_eq!(app.config.terminal_right, Some(true));
     assert!(app.terminal_right());
 
-    app.settings_open_menu(Setting::TerminalTabPosition);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(&MenuTarget::TerminalTabPosition)
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::TerminalTabPosition, 1),
     );
-    assert_eq!(
-        app.menu_label(MenuCommand::TerminalTabPosition(false))
-            .title,
-        "顶部"
-    );
-    assert_eq!(
-        app.menu_label(MenuCommand::TerminalTabPosition(true)).title,
-        "右侧"
-    );
-    assert!(app.menu_checked(MenuCommand::TerminalTabPosition(false)));
-    app.run_menu_command(MenuCommand::TerminalTabPosition(true));
     assert_eq!(app.config.terminal_vertical_tabs, Some(true));
-    assert!(app.menu_checked(MenuCommand::TerminalTabPosition(true)));
     assert!(app.terminal_right());
-    app.settings_open_menu(Setting::TerminalTabPosition);
-    app.run_menu_command(MenuCommand::TerminalTabPosition(false));
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::TerminalTabPosition, 0),
+    );
     assert_eq!(app.config.terminal_vertical_tabs, Some(false));
     assert!(app.terminal_right());
 

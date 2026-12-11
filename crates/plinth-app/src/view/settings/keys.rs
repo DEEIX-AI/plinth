@@ -38,21 +38,32 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
 /// 样式与分类栏顶部的搜索框相同，右端是「录制按键」按钮。录制时按钮铺强调色底色，占位文本
 /// 换成录制提示。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Option<Rect> {
-    let p = &app.palette;
     let search = keys.header.search;
     let focused = app.focus == Focus::KeySearch;
-    if focused {
-        frame.rounded(search.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5);
-    }
-    frame.rounded(search, p.editor_bg, RADIUS_ROW);
-    if !focused {
-        outline(frame, p.border, search);
-    }
-    let cy = search.y + search.h / 2.0;
-    icons::magnifier(frame, (search.x + 14.0, cy), p.text_dim, search);
-
     let recording = app.settings.recording;
     let record = keys.header.record;
+    let clear = keys.header.clear;
+    let clear_hovered = app.settings.hover == Some(SettingsPart::KeySearchClear);
+    let placeholder = if recording {
+        t!("settings-keys-recording")
+    } else {
+        t!("settings-keys-search")
+    };
+    let mut field = std::mem::take(&mut app.settings.keys_query);
+    let caret = super::widgets::search_field(
+        app,
+        frame,
+        search,
+        &mut field,
+        placeholder,
+        focused,
+        clear,
+        clear_hovered,
+        record.x - 4.0,
+    );
+    app.settings.keys_query = field;
+
+    let p = &app.palette;
     let hovered = app.settings.hover == Some(SettingsPart::Record);
     if recording {
         frame.rounded(record, p.accent.alpha(0.18), RADIUS_ROW);
@@ -62,16 +73,6 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Optio
     let color = if recording { p.accent } else { p.text_muted };
     icons::keyboard(frame, center(record), color, record);
 
-    let x = search.x + 26.0;
-    let area = Rect::new(x, search.y, (record.x - 4.0 - x).max(0.0), search.h);
-    let placeholder = if recording {
-        t!("settings-keys-recording")
-    } else {
-        t!("settings-keys-search")
-    };
-    let mut field = std::mem::take(&mut app.settings.keys_query);
-    let caret = crate::view::draw_bar_field(app, frame, area, &mut field, placeholder, focused);
-    app.settings.keys_query = field;
     caret
 }
 
@@ -80,7 +81,7 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Optio
 fn draw_keymap_row(app: &App, frame: &mut Frame<'_>, header: &KeysHeader) {
     let p = &app.palette;
     let row = header.keymap;
-    frame.rect_clipped(row, p.group_bg, RADIUS_BAR, row);
+    super::widgets::card_surface(frame, p, row, row);
     let x = row.x + SETTINGS_INSET;
     let (top, bottom) = super::two_lines(row);
     ui_text(frame, app, x, top, t!("settings-keys-keymap"), p.text, row);
@@ -95,13 +96,16 @@ fn draw_keymap_row(app: &App, frame: &mut Frame<'_>, header: &KeysHeader) {
     ui_text_small(frame, app, x, bottom, &description, p.text_muted, row);
     let hovered = app.settings.hover == Some(SettingsPart::Keymap);
     let preset = crate::keymap::current_keymap_title();
-    super::controls::popup_value(app, frame, header.value, &preset, false, hovered, row);
-}
-
-/// 绘制输入框外沿 1 逻辑像素的细边。
-pub(super) fn outline(frame: &mut Frame<'_>, color: Color, rect: Rect) {
-    let shapes = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
-    frame.stroke(&shapes, 1.0, color, rect.inset(-1.0, -1.0));
+    super::widgets::select(
+        app,
+        frame,
+        header.value,
+        &preset,
+        true,
+        hovered,
+        app.keymap_menu_open(),
+        row,
+    );
 }
 
 /// 绘制快捷键的分组列表：每组上方有小标题，组内一行一个命令，名称之后以淡色说明在哪种上下文
@@ -134,10 +138,10 @@ fn draw_list(
     }
 
     for &(rect, title) in &keys.headings {
-        ui_text_small(frame, app, rect.x, rect, title, p.text_dim, list);
+        super::widgets::section_heading(app, frame, rect, title, list);
     }
     for &group in &keys.groups {
-        frame.rect_clipped(group, p.group_bg, RADIUS_BAR, list);
+        super::widgets::card_surface(frame, p, group, list);
     }
     for &line in &keys.separators {
         frame.rect_clipped(line, p.separator, 0.0, list);
@@ -390,7 +394,7 @@ fn draw_edit_controls(
         let w = (frame.measure(FontKind::Ui, app.fonts.ui, label) + 24.0).round();
         let button = Rect::new(right - w, y, w, KEYS_FIELD_H);
         let hovered = app.settings.hover == Some(part);
-        draw_action_button(app, frame, button, label, role, true, hovered);
+        super::widgets::button(app, frame, button, label, role, true, hovered, clip);
         parts.push((button, part));
         right = button.x - 8.0;
     }

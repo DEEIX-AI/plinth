@@ -204,7 +204,7 @@ impl App {
         }
         if self.settings.open {
             // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
-            // 链接上显示手形，其余位置显示箭头。
+            // 可点击控件上显示手形，其余位置显示箭头。
             let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
             let icon = match self.settings_part_at(x, y) {
                 Some(SettingsPart::Field(s))
@@ -215,8 +215,28 @@ impl App {
                 }
                 Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
                 Some(
-                    SettingsPart::Link(_)
+                    SettingsPart::Close
+                    | SettingsPart::SearchClear
+                    | SettingsPart::KeySearchClear
+                    | SettingsPart::Page(_)
                     | SettingsPart::Result(_)
+                    | SettingsPart::Switch(_)
+                    | SettingsPart::Action(_)
+                    | SettingsPart::FontMenu(_)
+                    | SettingsPart::Field(_)
+                    | SettingsPart::Segment(..)
+                    | SettingsPart::Decrease(_)
+                    | SettingsPart::Increase(_)
+                    | SettingsPart::Copy(_)
+                    | SettingsPart::Link(_)
+                    | SettingsPart::Record
+                    | SettingsPart::Keymap
+                    | SettingsPart::KeyRow(_)
+                    | SettingsPart::KeyEdit(_)
+                    | SettingsPart::KeyReset(_)
+                    | SettingsPart::KeyRemove(_)
+                    | SettingsPart::KeySave
+                    | SettingsPart::KeyCancel
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
@@ -225,7 +245,7 @@ impl App {
                     | SettingsPart::SyncFolderRemove(_)
                     | SettingsPart::ExtensionToggle(_),
                 ) => CursorIcon::Pointer,
-                _ => CursorIcon::Default,
+                None => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);
             return;

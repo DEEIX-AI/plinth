@@ -216,6 +216,12 @@ impl App {
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
             _ => return,
         }
+        if matches!(
+            setting,
+            Setting::MarkdownAutoPair | Setting::MarkdownTabEscape
+        ) {
+            self.reset_settings_demos();
+        }
         // 由命令切换（如 ⌥Z 自动换行）时只在设置可见时播放开关动画。
         let visible = self.settings.open && setting.page().is_some();
         self.settings.switch_slide = self

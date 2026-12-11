@@ -315,7 +315,15 @@ impl Setting {
             | Setting::FilesExclude => SettingControl::Text,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
-            Setting::Theme => SettingControl::Themes,
+            Setting::Theme
+            | Setting::LayoutPreset
+            | Setting::TabBarMode
+            | Setting::TreeMenuStyle
+            | Setting::DefaultLineEnding
+            | Setting::ExportPdfPageSize
+            | Setting::ExportMarkdownFrontMatter
+            | Setting::TerminalPosition
+            | Setting::TerminalTabPosition => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
             Setting::RestoreWindow
             | Setting::RemoteImages
@@ -369,24 +377,16 @@ impl Setting {
             Setting::BodyFont
             | Setting::CodeFont
             | Setting::RenderWhitespace
-            | Setting::TerminalPosition
-            | Setting::TerminalTabPosition
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
             | Setting::DropFolder
             | Setting::MarkdownDropFileAction
-            | Setting::DefaultLineEnding
             | Setting::FilesVisibility
-            | Setting::LayoutPreset
-            | Setting::TabBarMode
-            | Setting::TreeMenuStyle
             | Setting::Language
             | Setting::OpenFolder
             | Setting::SyncConflictPolicy
-            | Setting::ExportPreset
-            | Setting::ExportPdfPageSize
-            | Setting::ExportMarkdownFrontMatter => SettingControl::Choice,
+            | Setting::ExportPreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
             Setting::Version => SettingControl::CopyValue,
             Setting::ReleaseNotes
@@ -550,16 +550,6 @@ pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'st
         All => t!("settings-files-visibility-all"),
         SupportedOnly => t!("settings-files-visibility-supported"),
         Custom => t!("settings-files-visibility-custom"),
-    }
-}
-
-/// 返回「布局预设」选项 `choice` 的显示文字。
-pub fn layout_preset_label(choice: plinth_config::LayoutPreset) -> &'static str {
-    use plinth_config::LayoutPreset::{Document, Minimal, Workbench};
-    match choice {
-        Minimal => t!("settings-layout-preset-minimal"),
-        Document => t!("settings-layout-preset-document"),
-        Workbench => t!("settings-layout-preset-workbench"),
     }
 }
 

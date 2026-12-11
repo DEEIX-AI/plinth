@@ -71,10 +71,6 @@ impl App {
                 self.settings.selected = setting;
                 self.settings_adjust(setting, true);
             }
-            Some(SettingsPart::Theme(choice)) => {
-                self.settings.selected = crate::layout::Setting::Theme;
-                self.set_theme_choice(choice);
-            }
             Some(SettingsPart::ThemeMixShuffle) => {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.shuffle_theme_mix();
@@ -86,6 +82,10 @@ impl App {
             Some(SettingsPart::ThemeMixReset) => {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.reset_theme_mix();
+            }
+            Some(SettingsPart::Segment(setting, index)) => {
+                self.settings.selected = setting;
+                self.set_segmented_choice(setting, index);
             }
             Some(SettingsPart::SyncFolderOpen(i)) => {
                 if self.pointer.modifiers.alt_key() {
@@ -117,11 +117,27 @@ impl App {
                 self.focus = Focus::KeySearch;
                 self.click_field(x, y);
             }
+            Some(SettingsPart::KeySearchClear) => {
+                self.settings.keys_query.set_text("");
+                self.settings.keys_recorded = false;
+                self.settings.scroll = 0.0;
+                self.set_recording(false);
+                self.focus = Focus::KeySearch;
+                self.reset_blink();
+            }
             Some(SettingsPart::SearchField) => {
                 self.settings_leave_field();
                 self.set_recording(false);
                 self.focus = Focus::SettingsSearch;
                 self.click_field(x, y);
+            }
+            Some(SettingsPart::SearchClear) => {
+                self.settings_leave_field();
+                self.set_recording(false);
+                self.settings.search.set_text("");
+                self.settings_search_changed();
+                self.focus = Focus::SettingsSearch;
+                self.reset_blink();
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),

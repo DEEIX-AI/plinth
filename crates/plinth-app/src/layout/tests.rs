@@ -362,7 +362,7 @@ fn search_floats_inside_editor() {
 #[test]
 fn keys_layout_keeps_the_header_fixed_while_scrolling() {
     let body = Rect::new(200.0, 60.0, 640.0, 500.0);
-    let header = KeysLayout::header(body, 90.0, 60.0);
+    let header = KeysLayout::header(body, 90.0, 60.0, false, false);
     let keys = KeysLayout::compute(
         body,
         header,

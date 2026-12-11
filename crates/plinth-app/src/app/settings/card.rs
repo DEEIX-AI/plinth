@@ -49,4 +49,50 @@ impl App {
         self.request_redraw();
         None
     }
+
+    /// 当前是否有交互演示横幅处于开启、非搜索、可见且允许动态效果的状态。
+    pub(crate) fn settings_demos_active(&self) -> bool {
+        if !self.settings.open
+            || self.settings_searching()
+            || self.unseen()
+            || !self.animations_on()
+        {
+            return false;
+        }
+        if self.settings.selected.page() != Some(SettingsPage::Editor) {
+            return false;
+        }
+        let layout = self.settings_layout();
+        layout
+            .demos
+            .iter()
+            .any(|slot| slot.rect.bottom() > layout.body.y && slot.rect.y < layout.body.bottom())
+    }
+
+    /// 推进交互演示的阶段性刷新计时器：只在可见且处于活动动画或关键帧切换时刻触发重绘。
+    pub(crate) fn settings_demo_tick(&mut self, now: Instant) -> Option<Instant> {
+        if !self.settings_demos_active() {
+            self.settings.demo_next_wake = None;
+            return None;
+        }
+        if let Some(due) = self.settings.demo_next_wake {
+            if now < due {
+                return Some(due);
+            }
+            let epoch = *self.settings.demo_epoch.get_or_insert(now);
+            let elapsed_ms = now.saturating_duration_since(epoch).as_millis() as u64;
+            let delay_ms = crate::layout::demo_next_tick_delay_ms(elapsed_ms);
+            let next = now + Duration::from_millis(delay_ms);
+            self.settings.demo_next_wake = Some(next);
+            self.request_redraw();
+            Some(next)
+        } else {
+            let epoch = *self.settings.demo_epoch.get_or_insert(now);
+            let elapsed_ms = now.saturating_duration_since(epoch).as_millis() as u64;
+            let delay_ms = crate::layout::demo_next_tick_delay_ms(elapsed_ms);
+            let next = now + Duration::from_millis(delay_ms);
+            self.settings.demo_next_wake = Some(next);
+            Some(next)
+        }
+    }
 }

@@ -702,10 +702,27 @@ fn theme_dropdowns_select_light_and_dark_themes_independently() {
     assert!(!app.palette.dark);
 
     // 切到固定深色后立即生效，且此时浅色主题下拉处于禁用状态。
-    click_part(&mut app, SettingsPart::Theme(ThemeChoice::Dark));
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 2));
     assert!(app.palette.dark);
     assert_eq!(app.active_theme.meta.id, "plinth.ink");
-    click_part(&mut app, SettingsPart::Action(Setting::LightTheme));
+    assert_eq!(
+        app.settings_part_at(
+            app.settings_layout()
+                .row(Setting::LightTheme)
+                .unwrap()
+                .control
+                .x
+                + 8.0,
+            app.settings_layout()
+                .row(Setting::LightTheme)
+                .unwrap()
+                .control
+                .y
+                + 8.0,
+        ),
+        None
+    );
+    app.settings_open_menu(Setting::LightTheme);
     assert!(app.overlays.context_menu.is_none());
     paint(&mut app);
 

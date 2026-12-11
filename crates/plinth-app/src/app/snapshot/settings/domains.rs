@@ -52,7 +52,7 @@ fn settings_pages_map_to_expected_domains() {
     }
     assert_eq!(
         Setting::DefaultLineEnding.control(),
-        crate::layout::SettingControl::Choice
+        crate::layout::SettingControl::Segmented
     );
 
     assert_eq!(

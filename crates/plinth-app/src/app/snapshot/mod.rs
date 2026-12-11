@@ -14,8 +14,8 @@ use crate::app::StartAction;
 use crate::app::workspace::picker::PickerMotion;
 use crate::layout::{
     PanelButton, PickerParts, RowAction, Scrollbar, SearchParts, Setting, SettingsPage,
-    SettingsPart, SidebarView, StepperParts, THEME_CHOICES, TREE_NAME_MIN, hscrollbar_thumb,
-    row_actions, scrollbar_thumb,
+    SettingsPart, SidebarView, StepperParts, TREE_NAME_MIN, hscrollbar_thumb, row_actions,
+    scrollbar_thumb,
 };
 
 mod animation;
@@ -349,16 +349,10 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::FontMenu(s) => {
             crate::layout::font_menu_button(layout.row(s).unwrap().control)
         }
+        SettingsPart::SearchClear => layout.search_clear.unwrap(),
         SettingsPart::Decrease(s) => StepperParts::new(layout.row(s).unwrap().control).minus,
         SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
-        SettingsPart::Theme(choice) => {
-            let control = layout.row(Setting::Theme).unwrap().control;
-            let i = THEME_CHOICES
-                .iter()
-                .position(|(c, _)| *c == choice)
-                .unwrap();
-            crate::layout::theme_segment(control, i)
-        }
+        SettingsPart::Segment(s, i) => layout.segment_rects(s).unwrap()[i],
         SettingsPart::ThemeMixShuffle => layout.theme_bar.shuffle,
         SettingsPart::ThemeMixSave => layout.theme_bar.save.unwrap(),
         SettingsPart::ThemeMixReset => layout.theme_bar.reset.unwrap(),
@@ -374,6 +368,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
                 .0
         }
         SettingsPart::KeySearch => app.keys_layout().header.search,
+        SettingsPart::KeySearchClear => app.keys_layout().header.clear.unwrap(),
         SettingsPart::Record => app.keys_layout().header.record,
         SettingsPart::Keymap => app.keys_layout().header.value,
         // 取一行左端名称前的空白，右侧的键帽和悬停时的链接不会挡住。

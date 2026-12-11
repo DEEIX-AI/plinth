@@ -101,19 +101,19 @@ fn editor_and_workspace_filter_settings_update_config_and_workspace() {
     let mut app = app_with(&dir, false);
     app.open_settings();
 
-    // Editor toggles & choice: MarkdownTabEscape + DefaultLineEnding
+    // Editor toggles & segmented: MarkdownTabEscape + DefaultLineEnding
     app.settings_show_page(SettingsPage::Editor);
     assert!(app.switch_on(Setting::MarkdownTabEscape));
     app.settings_toggle(Setting::MarkdownTabEscape);
     assert_eq!(app.config.markdown_tab_escape, Some(false));
     assert!(!app.switch_on(Setting::MarkdownTabEscape));
 
-    app.settings_open_menu(Setting::DefaultLineEnding);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().unwrap().target,
-        MenuTarget::DefaultLineEnding
+    app.settings_scroll_setting_into_view(Setting::DefaultLineEnding);
+    paint(&mut app);
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::DefaultLineEnding, 1),
     );
-    app.run_menu_command(MenuCommand::DefaultLineEnding(1));
     assert_eq!(app.config.default_line_ending, Some(DefaultEol::CrLf));
     assert_eq!(app.editor.default_line_ending, Some(LineEnding::CrLf));
     app.editor.new_untitled();

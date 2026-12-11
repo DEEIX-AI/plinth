@@ -13,6 +13,8 @@ pub struct KeysHeader {
     pub value: Rect,
     /// 标题行右侧的搜索框。
     pub search: Rect,
+    /// 搜索框内的清除（`×`）按钮（有输入时才显示）。
+    pub clear: Option<Rect>,
     /// 搜索框右端的「录制按键」按钮。
     pub record: Rect,
 }
@@ -126,16 +128,26 @@ impl KeysLayout {
     /// 返回 `body` 中顶部固定部分的位置。
     ///
     /// 这部分与列表内容和滚动无关；悬停、点击只需这几个矩形，不必筛选整张键位表。
-    pub fn header(body: Rect, value_w: f32, label_w: f32) -> KeysHeader {
+    pub fn header(
+        body: Rect,
+        value_w: f32,
+        label_w: f32,
+        standalone: bool,
+        has_query: bool,
+    ) -> KeysHeader {
         let x = body.x + SETTINGS_PAD;
         let w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
         let keymap = Rect::new(x, body.y + 4.0, w, SETTINGS_ROW_TALL);
         let value = popup_rect(keymap, value_w, label_w);
-        // 与分类栏顶部的搜索框同高、在同一行上，右端在关闭按钮左边。
-        let close = body.right() - 12.0 - BUTTON;
+        // 独立窗口没有关闭按钮，搜索框右缘与正文卡片右缘对齐；浮层模式下放在关闭按钮左侧。
+        let right_edge = if standalone {
+            body.right() - SETTINGS_PAD
+        } else {
+            body.right() - 12.0 - BUTTON - 8.0
+        };
         let search_w = KEYS_SEARCH_W.min((body.w / 2.0).max(0.0));
         let search = Rect::new(
-            close - 8.0 - search_w,
+            right_edge - search_w,
             body.y - SETTINGS_HEADER + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
             search_w,
             SETTINGS_CONTROL_H,
@@ -146,10 +158,12 @@ impl KeysLayout {
             KEYS_RECORD,
             KEYS_RECORD,
         );
+        let clear = has_query.then(|| search_clear_button(search, record.x));
         KeysHeader {
             keymap,
             value,
             search,
+            clear,
             record,
         }
     }

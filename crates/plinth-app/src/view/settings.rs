@@ -4,22 +4,23 @@
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
 pub(crate) mod agent;
+pub(crate) mod demo;
 mod extensions;
 mod keys;
 mod sync;
 mod themes;
+mod widgets;
 
 use std::borrow::Cow;
 
-use plinth_render::{Color, FontKind, Frame, Rect};
+use plinth_render::{FontKind, Frame, Rect};
 
 use super::*;
 use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, SettingsPart, StepperParts,
-    THEME_CHOICES, settings_thumb, theme_segment,
+    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, SettingsPart, settings_thumb,
 };
 use plinth_config::ThemeChoice;
 use plinth_i18n::t;
@@ -162,23 +163,22 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 /// 样式与「快捷键」页的搜索框相同：编辑区底色，有焦点时外圈为强调色，没有焦点时一圈细边，
 /// 左侧是放大镜图标。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
-    let p = &app.palette;
-    let search = layout.search;
     let focused = app.focus == Focus::SettingsSearch;
-    if focused {
-        frame.rounded(search.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5);
-    }
-    frame.rounded(search, p.editor_bg, RADIUS_ROW);
-    if !focused {
-        keys::outline(frame, p.border, search);
-    }
-    let cy = search.y + search.h / 2.0;
-    icons::magnifier(frame, (search.x + 14.0, cy), p.text_dim, search);
-    let x = search.x + 26.0;
-    let area = Rect::new(x, search.y, (search.right() - 8.0 - x).max(0.0), search.h);
+    let clear = layout.search_clear;
+    let clear_hovered = app.settings.hover == Some(SettingsPart::SearchClear);
     let placeholder = t!("settings-search-placeholder");
     let mut field = std::mem::take(&mut app.settings.search);
-    let caret = crate::view::draw_bar_field(app, frame, area, &mut field, placeholder, focused);
+    let caret = widgets::search_field(
+        app,
+        frame,
+        layout.search,
+        &mut field,
+        placeholder,
+        focused,
+        clear,
+        clear_hovered,
+        layout.search.right() - 8.0,
+    );
     app.settings.search = field;
     caret
 }
@@ -194,12 +194,6 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 .module_fx
                 .terminal
                 .opacity(app.terminal_enabled()),
-            SettingsPage::Agent => app.motion.module_fx.agent.opacity(app.agent_enabled()),
-            SettingsPage::Extensions => app
-                .motion
-                .module_fx
-                .extensions
-                .opacity(app.extensions_enabled()),
             _ => 1.0,
         };
         let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
@@ -207,23 +201,6 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             draw_nav_row(app, frame, layout, page, row, full);
         });
     }
-}
-
-fn draw_pill(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    label: &str,
-    text_color: Color,
-    clip: Rect,
-) {
-    let p = &app.palette;
-    let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-    frame.rect_clipped(rect, p.group_bg, rect.h / 2.0, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0);
-    frame.stroke(&outline, 1.0, p.border, clip);
-    let x = rect.x + ((rect.w - text_w) / 2.0).max(0.0);
-    ui_text_small(frame, app, x, rect, label, text_color, clip);
 }
 
 fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Rect) {
@@ -235,16 +212,16 @@ fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Re
     if rect.right() > clip.right() {
         return;
     }
-    draw_pill(app, frame, rect, label, app.palette.text_muted, clip);
+    widgets::badge(app, frame, rect, label, widgets::BadgeTone::Neutral, clip);
 }
 
 fn draw_planned_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
-    draw_pill(
+    widgets::badge(
         app,
         frame,
         rect,
         t!("settings-badge-planned"),
-        app.palette.text_dim,
+        widgets::BadgeTone::Planned,
         clip,
     );
 }
@@ -375,11 +352,10 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 
     // 组标题使用小字号和淡色，避免与设置项争夺视觉重心。
     for (rect, title) in &layout.headings {
-        let label = truncate_end(frame, title, app.fonts.ui_small, rect.w);
-        ui_text_small(frame, app, rect.x, *rect, &label, p.text_muted, body);
+        widgets::section_heading(app, frame, *rect, title, body);
     }
     for &group in &layout.groups {
-        frame.rect_clipped(group, p.group_bg, RADIUS_BAR, body);
+        widgets::card_surface(frame, p, group, body);
     }
     for &line in &layout.separators {
         frame.rect_clipped(line, p.separator, 0.0, body);
@@ -390,10 +366,19 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        caret = caret.or(draw_row(app, frame, row, body));
+        caret = caret.or(draw_row(app, frame, layout, row, body));
     }
     themes::draw(app, frame, layout);
     sync::draw(app, frame, layout);
+    demo::draw(app, frame, layout);
+    if app.settings.scroll > 0.5 {
+        frame.rect_clipped(
+            Rect::new(body.x, body.y, body.w, 1.0),
+            p.chrome_border(),
+            0.0,
+            body,
+        );
+    }
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -426,7 +411,13 @@ fn matches_theme_directory(_: Setting) -> bool {
     false
 }
 
-fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
+fn draw_row(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    row: &SettingRow,
+    clip: Rect,
+) -> Option<Rect> {
     let p = &app.palette;
     let selected = app.settings.keyboard
         && app.settings.selected == row.setting
@@ -439,17 +430,16 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         } else {
             row.setting.label()
         };
-        frame.within(clip, |frame| {
-            draw_action_button(
-                app,
-                frame,
-                row.control,
-                label,
-                ButtonRole::Normal,
-                true,
-                hovered || selected,
-            );
-        });
+        widgets::button(
+            app,
+            frame,
+            row.control,
+            label,
+            ButtonRole::Normal,
+            true,
+            hovered || selected,
+            clip,
+        );
         return None;
     }
     if action && (hovered || selected) {
@@ -515,6 +505,12 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             let end = ui_text(frame, app, x, top, &label, label_color, clip);
             if is_beta_setting {
                 draw_beta_badge(app, frame, end + 8.0, top, clip);
+            } else if let Some(error) = error {
+                let err_room = (row.control.x - 12.0 - end - 16.0).max(0.0);
+                let error = ellipsize(frame, &error, app.fonts.ui_small, err_room);
+                let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &error);
+                let at = row.control.x - 12.0 - w;
+                ui_text_small(frame, app, at, top, &error, p.error, clip);
             }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
@@ -526,24 +522,23 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 }
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
-                    let text = if setting == Setting::AgentInstallCli {
-                        if crate::shell_command::agent_cli_installed() {
-                            t!("settings-agent-install-cli-done")
-                        } else if crate::shell_command::bundled_agent_cli().is_some() {
-                            t!("settings-agent-install-cli-desc")
-                        } else {
-                            t!("settings-agent-install-cli-missing")
+                    let text = match setting {
+                        Setting::AgentInstallCli => {
+                            if crate::shell_command::agent_cli_installed() {
+                                t!("settings-agent-install-cli-done")
+                            } else if crate::shell_command::bundled_agent_cli().is_some() {
+                                t!("settings-agent-install-cli-desc")
+                            } else {
+                                t!("settings-agent-install-cli-missing")
+                            }
                         }
-                    } else if setting == Setting::WorkspaceImageFolder
-                        && app.workspace_config_root().is_none()
-                    {
-                        t!("settings-workspace-image-folder-no-workspace")
-                    } else if setting == Setting::WorkspaceConfig
-                        && app.settings_workspace_config().is_none()
-                    {
-                        t!("settings-workspace-config-no-folder")
-                    } else if setting == Setting::DefaultMarkdownApp {
-                        match app.settings.default_markdown_status {
+                        Setting::WorkspaceImageFolder if app.workspace_config_root().is_none() => {
+                            t!("settings-workspace-image-folder-no-workspace")
+                        }
+                        Setting::WorkspaceConfig if app.settings_workspace_config().is_none() => {
+                            t!("settings-workspace-config-no-folder")
+                        }
+                        Setting::DefaultMarkdownApp => match app.settings.default_markdown_status {
                             crate::app::DefaultMarkdownStatus::Default => {
                                 t!("settings-default-markdown-app-done")
                             }
@@ -553,9 +548,8 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                             crate::app::DefaultMarkdownStatus::Unavailable => {
                                 t!("settings-default-markdown-app-missing")
                             }
-                        }
-                    } else {
-                        setting.description().unwrap_or_default()
+                        },
+                        _ => setting.description().unwrap_or_default(),
                     };
                     let size = app.fonts.ui_small;
                     let mut measure = |s: &str| frame.measure(FontKind::Ui, size, s);
@@ -592,24 +586,28 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
         SettingControl::Command | SettingControl::Choice => {
             let text = app.settings_popup_label(row.setting);
-            let dim = matches!(
+            let enabled = !matches!(
                 (row.setting, app.theme_choice),
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
             let hovered = hovered || app.settings.hover == Some(SettingsPart::Field(row.setting));
-            super::controls::popup_value(
-                app,
-                frame,
-                row.control,
-                &text,
-                dim,
-                hovered && !dim,
-                clip,
-            );
+            let open = app.settings_menu_open(row.setting);
+            widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
             None
         }
         SettingControl::Switch => {
-            draw_switch(app, frame, row, clip);
+            let hovered = app.settings.hover == Some(SettingsPart::Switch(row.setting));
+            let on = app.switch_on(row.setting);
+            widgets::switch(
+                app,
+                frame,
+                row.control,
+                Some(row.setting),
+                on,
+                hovered,
+                true,
+                clip,
+            );
             None
         }
         SettingControl::Search => {
@@ -623,155 +621,26 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             None
         }
         SettingControl::Button => {
-            match row.setting {
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::ThemesDirectory | Setting::InstallTheme => {
-                    let label = match row.setting {
-                        Setting::InstallTheme => t!("settings-install-theme"),
-                        _ => t!("settings-themes-open"),
-                    };
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。
-                Setting::Updates => {
-                    if app.updates_supported() {
-                        let update = app.settings_update_action();
-                        let enabled = update.is_some() || app.can_check_updates();
-                        let label = update.unwrap_or_else(|| t!("settings-check-now"));
-                        let role = ButtonRole::Normal;
-                        draw_action_button(app, frame, row.control, label, role, enabled, hovered);
-                    }
-                }
-                Setting::AgentInstallCli => {
-                    let installed = crate::shell_command::agent_cli_installed();
-                    let bundled = crate::shell_command::bundled_agent_cli().is_some();
-                    let label = if installed {
-                        t!("settings-cli-installed")
-                    } else {
-                        t!("settings-install-cli")
-                    };
-                    let enabled = !installed && bundled;
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        enabled,
-                        hovered,
-                    );
-                }
-                Setting::ExtensionsDirectory => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-extensions-open-dir"),
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                Setting::ExtensionsReload => {
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-extensions-reload"),
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                Setting::WorkspaceConfig => {
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-workspace-config-open"),
-                        ButtonRole::Normal,
-                        app.settings_workspace_config().is_some(),
-                        hovered,
-                    );
-                }
-                Setting::DefaultMarkdownApp => {
-                    let status = app.settings.default_markdown_status;
-                    let label = if status == crate::app::DefaultMarkdownStatus::Default {
-                        t!("settings-is-default")
-                    } else {
-                        t!("settings-set-default")
-                    };
-                    let enabled = status == crate::app::DefaultMarkdownStatus::Available;
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        enabled,
-                        hovered,
-                    );
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::SyncAddICloudFolder
-                | Setting::SyncAddFolder
-                | Setting::SyncNow
-                | Setting::SyncProfilesFile
-                | Setting::DiscardedDraftsFolder
-                | Setting::ExportPresetsFile => {
-                    let label = match row.setting {
-                        Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud-btn"),
-                        Setting::SyncNow => t!("settings-sync-now-btn"),
-                        Setting::SyncProfilesFile => t!("settings-sync-profiles-file-btn"),
-                        Setting::DiscardedDraftsFolder => {
-                            t!("settings-discarded-drafts-folder-btn")
-                        }
-                        Setting::ExportPresetsFile => t!("settings-export-presets-file-btn"),
-                        _ => t!("settings-sync-add-folder-btn"),
-                    };
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                Setting::AgentInstallSkill
-                | Setting::AgentSetupPrompt
-                | Setting::AgentCliExamples
-                | Setting::AgentHookCommand => {
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-copy"),
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                _ => {}
+            if let Some(spec) = app.settings_button_spec(row.setting) {
+                widgets::button(
+                    app,
+                    frame,
+                    row.control,
+                    spec.label,
+                    spec.role,
+                    spec.enabled,
+                    hovered,
+                    clip,
+                );
             }
             None
         }
         SettingControl::Stepper => {
-            draw_stepper(app, frame, row, clip);
+            widgets::stepper(app, frame, row.control, row.setting, clip);
             None
         }
-        SettingControl::Themes => {
-            draw_mode(app, frame, row, clip);
+        SettingControl::Segmented => {
+            widgets::segmented(app, frame, row.setting, row.control, layout, clip);
             None
         }
         SettingControl::Planned => {
@@ -821,18 +690,17 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
     (top, bottom)
 }
 
-/// 绘制字体名和正在输入的命令：平时是右对齐的一段文本（未设置时显示「系统默认」），
-/// 悬停时铺输入框底色，点击后变成输入框，外圈为强调色（字体名无效时为错误色）。
-///
-/// 正在编辑时返回光标矩形，否则返回 `None`。
 fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
-    let p = &app.palette;
-    let rect = row.control;
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
-    let font = row.setting.control() == SettingControl::Font;
-    let on_menu = font && app.settings.hover == Some(SettingsPart::FontMenu(row.setting));
-    let hovered = hovered || on_menu;
+    let font_combo = row.setting.control() == SettingControl::Font;
+    let menu_hovered =
+        font_combo && app.settings.hover == Some(SettingsPart::FontMenu(row.setting));
+    let enabled =
+        !(row.setting == Setting::WorkspaceImageFolder && app.workspace_config_root().is_none());
+    let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
+    let menu_open = app.settings_menu_open(row.setting);
+
     let (configured, placeholder) = match row.setting {
         Setting::TerminalFont => (
             app.config.terminal_font.clone(),
@@ -861,185 +729,22 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         ),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
-    // 字体输入框的文字不进入右端的下拉按钮。
-    let area = if font {
-        let button = crate::layout::font_menu_button(rect);
-        Rect::new(
-            rect.x + 10.0,
-            rect.y,
-            (button.x - rect.x - 10.0).max(0.0),
-            rect.h,
-        )
-    } else {
-        rect.inset(10.0, 0.0)
-    };
-    let draw_arrows = |app: &App, frame: &mut Frame<'_>| {
-        if font {
-            let arrows = (
-                rect.right() - SETTINGS_GLYPH_PAD - 3.0,
-                rect.y + rect.h / 2.0,
-            );
-            icons::up_down(frame, arrows, app.palette.text_dim, clip);
-        }
-    };
 
-    if editing {
-        let ring = if matches!(&app.settings.error, Some((s, _)) if *s == row.setting) {
-            p.error
-        } else {
-            p.accent
-        };
-        frame.rect_clipped(rect.inset(-1.5, -1.5), ring, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.editor_bg, RADIUS_ROW, clip);
-
-        let focused = app.focus == Focus::Setting;
-        let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
-        let caret = draw_bar_field(app, frame, area, &mut field, placeholder, focused);
-        app.settings.editing = Some((setting, field));
-        if on_menu {
-            let button = crate::layout::font_menu_button(rect);
-            frame.rect_clipped(button, p.hover, RADIUS_ROW, clip);
-        }
-        draw_arrows(app, frame);
-        return caret;
-    }
-
-    if hovered {
-        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
-    }
-
-    // 未设置时显示的「系统默认」「跟随编辑器」是菜单中的一项，与其他取值同色。
-    let text = configured.map_or(Cow::Borrowed(placeholder), Cow::Owned);
-    let color = p.text_muted;
-    let size = app.fonts.ui;
-    // 字体列表只写第一个字体，其后的后备字体以淡色的「+N」计数；字体名放不下时截去末尾，文件
-    // 路径从中间截短以保留文件名。
-    let list = if font {
-        plinth_config::font_list(Some(&text))
-    } else {
-        Vec::new()
-    };
-    let (main, more) = match list.split_first() {
-        Some((first, rest)) if !rest.is_empty() => (*first, format!(" +{}", rest.len())),
-        Some((first, _)) => (*first, String::new()),
-        None => (text.as_ref(), String::new()),
-    };
-    let more_w = frame.measure(FontKind::Ui, size, &more);
-    let room = (area.w - more_w).max(0.0);
-    let path = main.contains(['/', '\\']);
-    let main = if font && !path {
-        truncate_end(frame, main, size, room)
-    } else {
-        ellipsize(frame, main, size, room)
-    };
-    let w = frame.measure(FontKind::Ui, size, &main) + more_w;
-    // 没有下拉按钮时文字的右缘与组内分隔线的右端对齐。
-    let (right, area) = if font {
-        (area.right(), area)
-    } else {
-        (rect.right() - SETTINGS_GLYPH_PAD, rect)
-    };
-    let x = right - w;
-    let end = ui_text(frame, app, x, area, &main, color, area);
-    if !more.is_empty() {
-        ui_text(frame, app, end, area, &more, p.text_dim, area);
-    }
-    draw_arrows(app, frame);
-    None
-}
-
-/// 绘制开关：圆角底色，开启时为强调色、圆钮在右侧，关闭时为灰色、圆钮在左侧。
-///
-/// 刚切换时圆钮滑到另一侧，强调色随之淡入或淡出。
-fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = &app.palette;
-    let track = row.control;
-    let on = if app.switch_on(row.setting) { 1.0 } else { 0.0 };
-    // 开启程度：0 为关闭，1 为开启，切换途中从原状态过渡到新状态。
-    let t = match app.settings.switch_slide {
-        Some((setting, clock)) if setting == row.setting => clock.between(1.0 - on, on),
-        _ => on,
-    };
-    super::controls::switch(frame, p, track, t, clip);
-}
-
-/// 绘制数值步进控件：「− 13 ＋」。
-///
-/// 按钮平时没有底色，悬停时才有；到达可调范围的上下限时，对应一侧的按钮变淡。
-fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = &app.palette;
-    let parts = StepperParts::new(row.control);
-    let (value, at_min, at_max) = app.setting_value(row.setting);
-
-    for (button, part, enabled) in [
-        (parts.minus, SettingsPart::Decrease(row.setting), !at_min),
-        (parts.plus, SettingsPart::Increase(row.setting), !at_max),
-    ] {
-        let hovered = enabled && app.settings.hover == Some(part);
-        draw_button(frame, p, button, clip, hovered, false);
-
-        let color = if enabled {
-            p.text_muted
-        } else {
-            p.text_dim.alpha(p.text_dim.a * 0.5)
-        };
-        let c = center(button);
-        match part {
-            SettingsPart::Decrease(_) => icons::minus(frame, c, 8.0, color, clip),
-            _ => icons::plus(frame, c, 8.0, color, clip),
-        }
-    }
-
-    let w = frame.measure(FontKind::Ui, app.fonts.ui, &value);
-    let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
-    caps_label(
-        frame,
+    widgets::text_input(
         app,
-        app.fonts.ui,
-        (x, parts.value),
-        &value,
-        p.text,
+        frame,
+        row.control,
+        widgets::InputState {
+            placeholder,
+            configured,
+            font_combo,
+            enabled,
+            editing,
+            hovered,
+            menu_hovered,
+            menu_open,
+            has_error,
+        },
         clip,
-    );
-}
-
-/// 绘制「模式」：跟随系统、浅色、深色三段的分段控件，样式与顶栏的视图切换相同——一条底槽，
-/// 选中的那一段凸起，悬停的那一段铺浅色。
-fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = &app.palette;
-    let track = row.control;
-    // 凸起的那一段：换了模式时从原来那一段滑过来（宽度也跟着变），先绘制，字压在上面。
-    let index = |choice: ThemeChoice| THEME_CHOICES.iter().position(|c| c.0 == choice);
-    let slot = index(app.theme_choice)
-        .map(|i| theme_segment(track, i))
-        .map(|to| match app.settings.mode_slide {
-            Some((from, clock)) => match index(from).map(|i| theme_segment(track, i)) {
-                Some(from) => Rect::new(
-                    clock.between(from.x, to.x),
-                    to.y,
-                    clock.between(from.w, to.w),
-                    to.h,
-                ),
-                None => to,
-            },
-            None => to,
-        });
-    super::controls::segment_track(frame, p, track, p.group_bg, slot, clip);
-    for (i, &(choice, label)) in THEME_CHOICES.iter().enumerate() {
-        let label = label();
-        let segment = theme_segment(track, i);
-        let selected = app.theme_choice == choice;
-        let hovered = app.settings.hover == Some(SettingsPart::Theme(choice));
-        if hovered && !selected {
-            frame.rect_clipped(segment, p.hover, RADIUS_ROW, clip);
-        }
-        let color = if selected || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-        let x = (segment.x + (segment.w - w) / 2.0).round();
-        ui_text_small(frame, app, x, segment, label, color, clip);
-    }
+    )
 }

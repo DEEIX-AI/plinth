@@ -580,8 +580,8 @@ pub enum SettingControl {
     Text,
     /// 加减数值。
     Stepper,
-    /// 外观（自动、浅色、深色）分段控件。
-    Themes,
+    /// 多项横向分段切换控件（支持 2–3 个紧凑短选项）。
+    Segmented,
     /// 开关。
     Switch,
     /// 默认 shell、Git 程序：点击后弹出菜单或直接输入的值。
@@ -611,3 +611,69 @@ pub const THEME_CHOICES: [(ThemeChoice, Label); 3] = [
     (ThemeChoice::Light, || t!("settings-theme-light")),
     (ThemeChoice::Dark, || t!("settings-theme-dark")),
 ];
+
+const THEME_SEGMENT_LABELS: [Label; 3] = [
+    || t!("settings-theme-auto"),
+    || t!("settings-theme-light"),
+    || t!("settings-theme-dark"),
+];
+
+const LAYOUT_PRESET_LABELS: [Label; 3] = [
+    || t!("settings-layout-preset-minimal"),
+    || t!("settings-layout-preset-document"),
+    || t!("settings-layout-preset-workbench"),
+];
+
+const TAB_BAR_MODE_LABELS: [Label; 2] = [
+    || t!("settings-tab-bar-mode-multi-only-short"),
+    || t!("settings-tab-bar-mode-always-short"),
+];
+
+const TREE_MENU_STYLE_LABELS: [Label; 2] = [
+    || t!("settings-tree-menu-style-note-first"),
+    || t!("settings-tree-menu-style-file-explorer"),
+];
+
+const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
+    || t!("settings-default-eol-lf"),
+    || t!("settings-default-eol-crlf"),
+];
+
+const EXPORT_PDF_PAGE_SIZE_LABELS: [Label; 3] = [
+    || t!("settings-export-pdf-a4"),
+    || t!("settings-export-pdf-letter"),
+    || t!("settings-export-pdf-a5"),
+];
+
+const EXPORT_FRONT_MATTER_LABELS: [Label; 2] = [
+    || t!("settings-export-front-matter-keep"),
+    || t!("settings-export-front-matter-strip"),
+];
+
+const TERMINAL_POSITION_LABELS: [Label; 2] = [
+    || t!("settings-terminal-position-bottom"),
+    || t!("settings-terminal-position-right"),
+];
+
+const TERMINAL_TAB_POSITION_LABELS: [Label; 2] = [
+    || t!("settings-terminal-tab-position-top"),
+    || t!("settings-terminal-tab-position-right"),
+];
+
+impl Setting {
+    /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
+    pub fn segmented_labels(self) -> Option<&'static [Label]> {
+        match self {
+            Setting::Theme => Some(&THEME_SEGMENT_LABELS),
+            Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
+            Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
+            Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
+            Setting::ExportPdfPageSize => Some(&EXPORT_PDF_PAGE_SIZE_LABELS),
+            Setting::ExportMarkdownFrontMatter => Some(&EXPORT_FRONT_MATTER_LABELS),
+            Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
+            Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
+            _ => None,
+        }
+    }
+}

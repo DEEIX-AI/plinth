@@ -28,6 +28,8 @@ pub enum SettingsPart {
     Close,
     /// 分类栏顶部的搜索框。
     SearchField,
+    /// 分类栏顶部搜索框中的清除按钮（`×`）。
+    SearchClear,
     /// 分类栏中的一项。
     Page(SettingsPage),
     /// The name on a search result opens its section.
@@ -46,6 +48,8 @@ pub enum SettingsPart {
     Link(Setting),
     /// 「快捷键」页的搜索框。
     KeySearch,
+    /// 「快捷键」页搜索框中的清除按钮（`×`）。
+    KeySearchClear,
     /// 搜索框右端的「录制按键」。
     Record,
     /// 「快捷键」页「键位方案」一行的值：点击后弹出方案和导入的菜单。
@@ -66,8 +70,8 @@ pub enum SettingsPart {
     Decrease(Setting),
     /// 数值的加号。
     Increase(Setting),
-    /// 外观分段控件中的一段（自动、浅色、深色）。
-    Theme(ThemeChoice),
+    /// 分段控件中的一段（按设置项和段序号标识）。
+    Segment(Setting, usize),
     /// 顶部主题操作条：一键随机主题。
     ThemeMixShuffle,
     /// 顶部主题操作条：保存当前随机主题为本地主题。
@@ -91,6 +95,8 @@ pub struct SettingsView<'a> {
     pub page: SettingsPage,
     /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
     pub query: &'a str,
+    /// 「快捷键」页搜索框是否非空（决定是否显示清除钮）。
+    pub keys_query_non_empty: bool,
     /// 分类栏中「终端」一项的显示比例（0 到 1，开关终端模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub terminal: f32,
@@ -127,6 +133,8 @@ pub struct SettingsLayout {
     pub nav: Rect,
     /// 分类栏顶部的搜索框。
     pub search: Rect,
+    /// 搜索框内的清除（`×`）按钮（有输入时才显示）。
+    pub search_clear: Option<Rect>,
     /// 分类栏中的每一项及其位置。
     pub pages: Vec<(SettingsPage, Rect)>,
     pub nav_row_height: f32,
@@ -149,14 +157,27 @@ pub struct SettingsLayout {
     pub headings: Vec<(Rect, String)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
+    /// 卡片顶部的交互演示横幅区域。
+    pub demos: Vec<SettingDemoSlot>,
     /// 各设置行。
     pub rows: Vec<SettingRow>,
+    /// 各分段控件中每一段的矩形，顺序与 `Setting::segmented_labels` 一致。
+    pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
+}
+
+/// 一组设置行之外的演示横幅定位。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingDemoSlot {
+    /// 演示动画类型。
+    pub kind: SettingDemo,
+    /// 横幅占据的逻辑矩形（与所在分组卡片同宽，位于设置行上方）。
+    pub rect: Rect,
 }
 
 /// 一行设置：名称在左，控件靠右。
@@ -172,11 +193,12 @@ pub struct SettingRow {
     pub control: Rect,
 }
 
-/// 要测量的设置页文字，包括当前选中的下拉值。
+/// 要测量的设置页文字，包括当前选中的下拉值和按钮文字。
 pub(crate) enum SettingsMeasure<'a> {
     SmallText(&'a str),
     UiText(&'a str),
     Popup(Setting),
+    Button(Setting),
 }
 
 impl SettingsLayout {
@@ -210,6 +232,7 @@ impl SettingsLayout {
         let &SettingsView {
             page,
             query,
+            keys_query_non_empty,
             terminal,
             agent,
             extensions,
@@ -221,6 +244,7 @@ impl SettingsLayout {
             sync_folders: sync_items,
         } = view;
         let searching = !query.trim().is_empty();
+        let standalone = chrome.is_some();
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
@@ -232,6 +256,7 @@ impl SettingsLayout {
             (nav.w - 16.0).max(0.0),
             SETTINGS_CONTROL_H,
         );
+        let search_clear = (!query.is_empty()).then(|| search_clear_button(search, search.right()));
         let mut y = search.bottom() + 8.0;
         let nav_items = (SettingsPage::ALL.len() - 3) as f32 + terminal + agent + extensions;
         let nav_row_height =
@@ -279,9 +304,9 @@ impl SettingsLayout {
             let preset_title = keymap::current_keymap_title();
             let value_w = measure(SettingsMeasure::UiText(&preset_title));
             let label_w = measure(SettingsMeasure::UiText(t!("settings-keys-keymap")));
-            KeysLayout::header(body, value_w, label_w)
+            KeysLayout::header(body, value_w, label_w, standalone, keys_query_non_empty)
         } else {
-            KeysLayout::header(body, 0.0, 0.0)
+            KeysLayout::header(body, 0.0, 0.0, standalone, false)
         };
 
         let (x, group_w) = (
@@ -292,7 +317,9 @@ impl SettingsLayout {
         let mut groups = Vec::new();
         let mut headings = Vec::new();
         let mut separators = Vec::new();
+        let mut demos = Vec::new();
         let mut rows = Vec::new();
+        let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
@@ -355,6 +382,18 @@ impl SettingsLayout {
             let _ = sync_items;
 
             let top = y;
+            if !searching
+                && !in_group.is_empty()
+                && let Some(kind) = section.demo
+            {
+                demos.push(SettingDemoSlot {
+                    kind,
+                    rect: Rect::new(x, y, group_w, SETTINGS_DEMO_H),
+                });
+                y += SETTINGS_DEMO_H;
+                let inner = group_w - SETTINGS_INSET * 2.0;
+                separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
+            }
             for (n, setting) in in_group.into_iter().enumerate() {
                 if n > 0 {
                     let inner = group_w - SETTINGS_INSET * 2.0;
@@ -362,11 +401,27 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
-                let mut control = control_rect(setting, row, editing, measure);
+                let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
+                    && let Some(labels) = setting.segmented_labels()
+                {
+                    let (track, segs) = compute_segments(row, labels, &mut |text| {
+                        measure(SettingsMeasure::SmallText(text))
+                    });
+                    (track, Some(segs))
+                } else {
+                    (control_rect(setting, row, editing, measure), None)
+                };
                 row.h = row_height(setting, row, control, &mut |text| {
                     measure(SettingsMeasure::SmallText(text))
                 });
-                control.y += (row.h - SETTINGS_ROW) / 2.0;
+                let dy = (row.h - SETTINGS_ROW) / 2.0;
+                control.y += dy;
+                if let Some(mut segs) = seg_rects.take() {
+                    for seg in &mut segs {
+                        seg.y += dy;
+                    }
+                    segments.push((setting, segs));
+                }
                 rows.push(SettingRow {
                     setting,
                     row,
@@ -411,6 +466,7 @@ impl SettingsLayout {
             card,
             nav,
             search,
+            search_clear,
             pages,
             nav_row_height,
             page,
@@ -422,7 +478,9 @@ impl SettingsLayout {
             groups,
             headings,
             separators,
+            demos,
             rows,
+            segments,
             theme_bar,
             sync_folders,
             content_h: y + scroll - body.y + SETTINGS_BOTTOM,
@@ -432,6 +490,14 @@ impl SettingsLayout {
     /// 返回 `setting` 所在的行；没有时返回 `None`。
     pub fn row(&self, setting: Setting) -> Option<&SettingRow> {
         self.rows.iter().find(|r| r.setting == setting)
+    }
+
+    /// 返回分段控件 `setting` 各段的矩形列表。
+    pub fn segment_rects(&self, setting: Setting) -> Option<&[Rect]> {
+        self.segments
+            .iter()
+            .find(|(s, _)| *s == setting)
+            .map(|(_, rects)| rects.as_slice())
     }
 
     /// 返回正文的最大滚动量（像素）。
@@ -448,6 +514,9 @@ impl SettingsLayout {
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
+        }
+        if self.search_clear.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::SearchClear);
         }
         if self.search.contains(x, y) {
             return Some(SettingsPart::SearchField);
@@ -512,9 +581,10 @@ impl SettingsLayout {
                     None
                 }
             }
-            SettingControl::Themes => (0..THEME_CHOICES.len())
-                .find(|&i| theme_segment(row.control, i).contains(x, y))
-                .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
+            SettingControl::Segmented => self
+                .segment_rects(row.setting)
+                .and_then(|segs| segs.iter().position(|r| r.contains(x, y)))
+                .map(|i| SettingsPart::Segment(row.setting, i)),
             SettingControl::CopyValue => Some(SettingsPart::Copy(row.setting)),
             SettingControl::Link => Some(SettingsPart::Link(row.setting)),
             SettingControl::Search | SettingControl::Planned => None,

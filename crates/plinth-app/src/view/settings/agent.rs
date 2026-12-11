@@ -5,10 +5,11 @@ use web_time::Instant;
 
 use plinth_render::{Faux, FontKind, Frame, Rect};
 
+use super::widgets::{self, BadgeTone};
 use super::*;
 use crate::layout::settings::agent::{
-    BetaBanner, CARD_PAD_X, CARD_PAD_Y, CARD_RADIUS, CardGeom, HeaderAction, SNIPPET_LINE_H,
-    SNIPPET_PAD_X, SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H, compute,
+    BetaBanner, CARD_PAD_X, CARD_PAD_Y, CardGeom, HeaderAction, SNIPPET_LINE_H, SNIPPET_PAD_X,
+    SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H, compute,
 };
 use crate::layout::{Setting, SettingsPage, SettingsPart, settings_thumb};
 
@@ -59,15 +60,7 @@ fn draw_beta_banner(app: &App, frame: &mut Frame<'_>, banner: &BetaBanner, clip:
         return;
     }
     let p = &app.palette;
-    frame.rect_clipped(banner.rect, p.editor_bg, CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(
-        banner.rect.x,
-        banner.rect.y,
-        banner.rect.w,
-        banner.rect.h,
-        CARD_RADIUS,
-    );
-    frame.stroke(&outline, 1.0, p.border, clip);
+    widgets::card_surface(frame, p, banner.rect, clip);
 
     let title_row = Rect::new(
         banner.rect.x + CARD_PAD_X,
@@ -89,12 +82,7 @@ fn draw_beta_banner(app: &App, frame: &mut Frame<'_>, banner: &BetaBanner, clip:
     );
 
     let (badge, rect) = banner.badge;
-    frame.rect_clipped(rect, p.group_bg, rect.h / 2.0, clip);
-    let pill_outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0);
-    frame.stroke(&pill_outline, 1.0, p.border, clip);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, badge);
-    let x = rect.x + (rect.w - w) / 2.0;
-    ui_text_small(frame, app, x, rect, badge, p.text_muted, clip);
+    widgets::badge(app, frame, rect, badge, BadgeTone::Neutral, clip);
 
     for (i, line) in banner.desc_lines.iter().enumerate() {
         let row = Rect::new(
@@ -118,15 +106,7 @@ fn draw_card(
         return;
     }
     let p = &app.palette;
-    frame.rect_clipped(card.rect, p.editor_bg, CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(
-        card.rect.x,
-        card.rect.y,
-        card.rect.w,
-        card.rect.h,
-        CARD_RADIUS,
-    );
-    frame.stroke(&outline, 1.0, p.border, clip);
+    widgets::card_surface(frame, p, card.rect, clip);
 
     let title_y = card.rect.y + CARD_PAD_Y;
     let title_row = Rect::new(card.rect.x + CARD_PAD_X, title_y, card.rect.w, 22.0);
@@ -144,12 +124,7 @@ fn draw_card(
     );
 
     if let Some((badge, rect)) = card.badge {
-        frame.rect_clipped(rect, p.group_bg, rect.h / 2.0, clip);
-        let pill_outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0);
-        frame.stroke(&pill_outline, 1.0, p.border, clip);
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, badge);
-        let x = rect.x + (rect.w - w) / 2.0;
-        ui_text_small(frame, app, x, rect, badge, p.text_muted, clip);
+        widgets::badge(app, frame, rect, badge, BadgeTone::Neutral, clip);
     }
 
     if let Some(action) = &card.action {
@@ -167,7 +142,7 @@ fn draw_card(
     }
 
     if let Some(group) = card.toggle_group {
-        frame.rect_clipped(group, p.group_bg, SNIPPET_RADIUS, clip);
+        widgets::inset_surface(frame, p, group, SNIPPET_RADIUS, clip);
         let sep_y = group.y + TOGGLE_ROW_H;
         frame.rect_clipped(
             Rect::new(
@@ -190,16 +165,17 @@ fn draw_card(
                 p.text,
                 clip,
             );
-            let on = if app.switch_on(toggle.setting) {
-                1.0
-            } else {
-                0.0
-            };
-            let t = match app.settings.switch_slide {
-                Some((setting, clock)) if setting == toggle.setting => clock.between(1.0 - on, on),
-                _ => on,
-            };
-            super::controls::switch(frame, p, toggle.track, t, clip);
+            let hovered = app.settings.hover == Some(SettingsPart::Switch(toggle.setting));
+            widgets::switch(
+                app,
+                frame,
+                toggle.track,
+                Some(toggle.setting),
+                app.switch_on(toggle.setting),
+                hovered,
+                true,
+                clip,
+            );
         }
     }
 
@@ -242,40 +218,34 @@ fn draw_header_action(app: &App, frame: &mut Frame<'_>, action: &HeaderAction, c
     }
 
     if action.installed_badge {
-        frame.rect_clipped(
+        widgets::badge(
+            app,
+            frame,
             action.rect,
-            p.git_added.alpha(0.12),
-            action.rect.h / 2.0,
+            action.label,
+            BadgeTone::Success,
             clip,
         );
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, action.label);
-        let x = action.rect.x + (action.rect.w - w) / 2.0;
-        ui_text_small(frame, app, x, action.rect, action.label, p.git_added, clip);
         return;
     }
 
-    if hovered {
-        frame.rect_clipped(action.rect, p.hover, RADIUS_ROW, clip);
-    } else {
-        frame.rect_clipped(action.rect, p.editor_bg, RADIUS_ROW, clip);
-    }
-    let border = icons::rounded_outline(
-        action.rect.x,
-        action.rect.y,
-        action.rect.w,
-        action.rect.h,
-        RADIUS_ROW,
+    widgets::button_sized(
+        app,
+        frame,
+        action.rect,
+        action.label,
+        app.fonts.ui_small,
+        ButtonRole::Normal,
+        true,
+        hovered,
+        clip,
     );
-    frame.stroke(&border, 1.0, p.border, clip);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, action.label);
-    let x = action.rect.x + (action.rect.w - w) / 2.0;
-    ui_text_small(frame, app, x, action.rect, action.label, p.text, clip);
 }
 
 fn draw_snippet(app: &App, frame: &mut Frame<'_>, snippet: &SnippetBox, clip: Rect, copied: bool) {
     let p = &app.palette;
     let hovered = app.settings.hover == Some(SettingsPart::Action(snippet.setting));
-    frame.rect_clipped(snippet.rect, p.group_bg, SNIPPET_RADIUS, clip);
+    widgets::inset_surface(frame, p, snippet.rect, SNIPPET_RADIUS, clip);
     if hovered {
         frame.rect_clipped(
             snippet.rect,

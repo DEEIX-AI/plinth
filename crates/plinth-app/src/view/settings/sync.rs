@@ -25,7 +25,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let items = app.sync_folder_items();
 
     frame.within(clip, |frame| {
-        frame.rect_clipped(sync.card, p.group_bg, RADIUS_BAR, clip);
+        super::widgets::card_surface(frame, p, sync.card, clip);
         for &sep in &sync.separators {
             frame.rect_clipped(sep, p.separator, 0.0, clip);
         }
@@ -72,23 +72,34 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             let badge_x = name_end + 8.0;
             if badge_x + badge_w <= right_limit {
                 let badge_rect = Rect::new(badge_x, top.y + 2.0, badge_w, top.h - 4.0);
-                let badge_bg = if item.system_managed {
-                    p.hover
-                } else {
-                    p.editor_bg
-                };
-                frame.rect_clipped(badge_rect, badge_bg, RADIUS_ROW, clip);
-                let mut tx = badge_rect.x + 7.0;
                 if item.system_managed {
+                    frame.rect_clipped(badge_rect, p.hover, RADIUS_ROW, clip);
+                    let tx = badge_rect.x + 7.0;
                     icons::cloud_outline(
                         frame,
                         (tx + 5.0, badge_rect.y + badge_rect.h / 2.0),
                         p.text_muted,
                         clip,
                     );
-                    tx += badge_icon_w;
+                    ui_text_small(
+                        frame,
+                        app,
+                        tx + badge_icon_w,
+                        badge_rect,
+                        badge,
+                        p.text_muted,
+                        clip,
+                    );
+                } else {
+                    super::widgets::badge(
+                        app,
+                        frame,
+                        badge_rect,
+                        badge,
+                        super::widgets::BadgeTone::Neutral,
+                        clip,
+                    );
                 }
-                ui_text_small(frame, app, tx, badge_rect, badge, p.text_muted, clip);
             }
 
             let path_text = ellipsize(
@@ -104,7 +115,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             } else {
                 t!("settings-sync-pin-label")
             };
-            draw_action_button(
+            super::widgets::button(
                 app,
                 frame,
                 row.pin,
@@ -116,8 +127,9 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 },
                 true,
                 app.settings.hover == Some(SettingsPart::SyncFolderPin(i)),
+                clip,
             );
-            draw_action_button(
+            super::widgets::button(
                 app,
                 frame,
                 row.remove,
@@ -125,6 +137,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 ButtonRole::Normal,
                 true,
                 app.settings.hover == Some(SettingsPart::SyncFolderRemove(i)),
+                clip,
             );
         }
     });

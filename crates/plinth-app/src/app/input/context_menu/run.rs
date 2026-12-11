@@ -350,21 +350,14 @@ impl App {
                 if let MenuCommand::TabBarMode(i) = command
                     && let Some(&choice) = plinth_config::TabBarMode::ALL.get(i)
                 {
-                    self.config.ui_tab_bar_mode = Some(choice);
-                    self.config.ui_persistent_tabs =
-                        Some(choice == plinth_config::TabBarMode::Always);
-                    self.save_config();
-                    self.relayout();
-                    self.request_redraw();
+                    self.set_tab_bar_mode(choice);
                 }
             }
             MenuTarget::TreeMenuStyle => {
                 if let MenuCommand::TreeMenuStyle(i) = command
                     && let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(i)
                 {
-                    self.config.ui_tree_menu_style = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
+                    self.set_tree_menu_style(choice);
                 }
             }
             MenuTarget::SettingsLanguage => match command {
@@ -397,18 +390,14 @@ impl App {
                 if let MenuCommand::ExportPdfPageSize(i) = command
                     && let Some(&choice) = plinth_config::PdfPageSize::ALL.get(i)
                 {
-                    self.config.export_pdf_page_size = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
+                    self.set_export_pdf_page_size(choice);
                 }
             }
             MenuTarget::ExportMarkdownFrontMatter => {
                 if let MenuCommand::ExportMarkdownFrontMatter(i) = command
                     && let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(i)
                 {
-                    self.config.export_markdown_front_matter = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
+                    self.set_export_markdown_front_matter(choice);
                 }
             }
             MenuTarget::DefaultShell => match command {

@@ -7,6 +7,7 @@ use plinth_i18n::t;
 
 use super::{Setting, ZOOM_STEPS, step};
 use crate::app::{App, CODE_FONT, NoticeKind};
+use crate::layout::THEME_CHOICES;
 use crate::theme::ViewFonts;
 
 impl App {
@@ -83,12 +84,45 @@ impl App {
     pub(in crate::app) fn set_theme_choice(&mut self, choice: ThemeChoice) {
         self.clear_theme_preview();
         if choice != self.theme_choice {
-            self.settings.mode_slide = self
+            let prev = THEME_CHOICES
+                .iter()
+                .position(|(c, _)| *c == self.theme_choice)
+                .unwrap_or(0);
+            self.settings.segment_slide = self
                 .clock(crate::app::animation::VIEW_SLIDE)
-                .map(|clock| (self.theme_choice, clock));
+                .map(|clock| (Setting::Theme, prev, clock));
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn set_tab_bar_mode(&mut self, choice: plinth_config::TabBarMode) {
+        self.config.ui_tab_bar_mode = Some(choice);
+        self.config.ui_persistent_tabs = Some(choice == plinth_config::TabBarMode::Always);
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn set_tree_menu_style(&mut self, choice: plinth_config::TreeMenuStyle) {
+        self.config.ui_tree_menu_style = Some(choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn set_export_pdf_page_size(&mut self, choice: plinth_config::PdfPageSize) {
+        self.config.export_pdf_page_size = Some(choice);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn set_export_markdown_front_matter(
+        &mut self,
+        choice: plinth_config::FrontMatterExport,
+    ) {
+        self.config.export_markdown_front_matter = Some(choice);
         self.save_config();
         self.request_redraw();
     }

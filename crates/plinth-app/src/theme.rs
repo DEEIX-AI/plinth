@@ -461,6 +461,10 @@ pub const SETTINGS_DESC_LINE: f32 = 18.0;
 /// 说明文字最多折成的行数；更窄时最后一行在末尾截短。
 pub const SETTINGS_DESC_LINES: usize = 3;
 
+/// 设置页卡片圆角半径（逻辑像素），统一普通分组、Sync、Keys、Agent 与扩展卡片。
+pub const SETTINGS_CARD_RADIUS: f32 = 10.0;
+/// 嵌在设置卡片顶部的交互演示横幅高度（逻辑像素）。
+pub const SETTINGS_DEMO_H: f32 = 64.0;
 /// 组上方标题行的高度（含与组之间的间距）。
 pub const SETTINGS_TITLE: f32 = 26.0;
 /// 组下方文字按钮（如「添加语言…」）的宽度。
@@ -475,18 +479,22 @@ pub const SETTINGS_POPUP_INSET: f32 = 10.0;
 pub const SETTINGS_POPUP_ARROW_W: f32 = 16.0;
 /// 设置行右侧的文本输入框和链接控件的宽度。
 pub const SETTINGS_FIELD_W: f32 = 172.0;
-/// 设置行右侧按钮（「检查更新」）的宽度。
+/// 设置行右侧按钮的最小宽度（按文字自适应加宽）。
+pub const SETTINGS_BUTTON_MIN_W: f32 = 68.0;
+/// 设置行右侧按钮（「检查更新」）的默认宽度。
 pub const SETTINGS_BUTTON_W: f32 = 96.0;
 /// 加减控件中单个按钮的宽度。
 pub const SETTINGS_STEP_W: f32 = 28.0;
 /// 加减控件中数值区域的宽度。
-pub const SETTINGS_VALUE_W: f32 = 36.0;
+pub const SETTINGS_VALUE_W: f32 = 44.0;
 /// 开关的宽度。
-pub const SETTINGS_SWITCH_W: f32 = 32.0;
+pub const SETTINGS_SWITCH_W: f32 = 34.0;
 /// 开关的高度。
-pub const SETTINGS_SWITCH_H: f32 = 18.0;
-/// 「外观」分段控件（自动、浅色、深色）每一段的宽度。
-pub const SETTINGS_SEGMENT_W: [f32; 3] = [48.0, 48.0, 48.0];
+pub const SETTINGS_SWITCH_H: f32 = 20.0;
+/// 分段控件每一段的最小宽度（逻辑像素）。
+pub const SETTINGS_SEGMENT_MIN_W: f32 = 44.0;
+/// 分段控件每一段的水平内边距（逻辑像素）。
+pub const SETTINGS_SEGMENT_PAD_X: f32 = 10.0;
 
 // 功能对话框（新建工作树）的尺寸（逻辑像素）：标题行、边距、按钮高度沿用设置浮层的值，
 // 下面几项是对话框自己的表单：左边是名称，右边是框。

@@ -3,9 +3,233 @@
 use std::borrow::Cow;
 
 use super::*;
-use crate::layout::{layout_preset_label, tab_bar_mode_label, tree_menu_style_label};
+use crate::ui::widgets::ButtonKind;
+
+/// 按钮类设置项的统一规格：显示文案、是否可用及按钮角色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SettingsButtonSpec {
+    pub label: &'static str,
+    pub enabled: bool,
+    pub role: ButtonKind,
+}
 
 impl App {
+    /// 返回 `SettingControl::Button` 设置项当前帧的按钮规格，供布局测量、命中过滤与绘制共用。
+    pub(crate) fn settings_button_spec(&self, setting: Setting) -> Option<SettingsButtonSpec> {
+        let normal = |label, enabled| {
+            Some(SettingsButtonSpec {
+                label,
+                enabled,
+                role: ButtonKind::Normal,
+            })
+        };
+        match setting {
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ThemesDirectory => normal(t!("settings-themes-open"), true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::InstallTheme => normal(t!("settings-install-theme"), true),
+            Setting::Updates => {
+                if !self.updates_supported() {
+                    return None;
+                }
+                let update = self.settings_update_action();
+                let enabled = update.is_some() || self.can_check_updates();
+                let label = update.unwrap_or_else(|| t!("settings-check-now"));
+                normal(label, enabled)
+            }
+            Setting::AgentInstallCli => {
+                let installed = crate::shell_command::agent_cli_installed();
+                let bundled = crate::shell_command::bundled_agent_cli().is_some();
+                let label = if installed {
+                    t!("settings-cli-installed")
+                } else {
+                    t!("settings-install-cli")
+                };
+                normal(label, !installed && bundled)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ExtensionsDirectory => normal(t!("settings-extensions-open-dir"), true),
+            Setting::ExtensionsReload => normal(t!("settings-extensions-reload"), true),
+            Setting::WorkspaceConfig => normal(
+                t!("settings-workspace-config-open"),
+                self.settings_workspace_config().is_some(),
+            ),
+            Setting::DefaultMarkdownApp => {
+                let status = self.settings.default_markdown_status;
+                let label = if status == crate::app::DefaultMarkdownStatus::Default {
+                    t!("settings-is-default")
+                } else {
+                    t!("settings-set-default")
+                };
+                normal(
+                    label,
+                    status == crate::app::DefaultMarkdownStatus::Available,
+                )
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncAddICloudFolder => normal(t!("settings-sync-add-icloud-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncAddFolder => normal(t!("settings-sync-add-folder-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncNow => normal(t!("settings-sync-now-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::SyncProfilesFile => normal(t!("settings-sync-profiles-file-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::DiscardedDraftsFolder => {
+                normal(t!("settings-discarded-drafts-folder-btn"), true)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
+            Setting::AgentInstallSkill
+            | Setting::AgentSetupPrompt
+            | Setting::AgentCliExamples
+            | Setting::AgentHookCommand => normal(t!("settings-copy"), true),
+            _ => None,
+        }
+    }
+
+    /// 返回 `setting` 当前在界面上正弹出其关联菜单。
+    pub(crate) fn settings_menu_open(&self, setting: Setting) -> bool {
+        let Some(menu) = &self.overlays.context_menu else {
+            return false;
+        };
+        let target = &menu.target;
+        match setting {
+            Setting::LightTheme => *target == MenuTarget::LightTheme,
+            Setting::DarkTheme => *target == MenuTarget::DarkTheme,
+            Setting::Language => *target == MenuTarget::SettingsLanguage,
+            Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
+            Setting::BodyFont => *target == MenuTarget::BodyFont,
+            Setting::CodeFont => *target == MenuTarget::CodeFont,
+            Setting::EditorFont | Setting::TerminalFont => *target == MenuTarget::Font(setting),
+            Setting::MarkdownFontSize => *target == MenuTarget::MarkdownFontSize,
+            Setting::LineHeight => *target == MenuTarget::LineHeight,
+            Setting::LetterSpacing => *target == MenuTarget::LetterSpacing,
+            Setting::ContentWidth => *target == MenuTarget::ContentWidth,
+            Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
+            Setting::RenderWhitespace => *target == MenuTarget::Whitespace,
+            Setting::FilesVisibility => *target == MenuTarget::FilesVisibility,
+            Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
+            Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
+            Setting::DropFolder => *target == MenuTarget::DropFolder,
+            Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
+            Setting::SyncConflictPolicy => *target == MenuTarget::SyncConflictPolicy,
+            Setting::ExportPreset => *target == MenuTarget::ExportPreset,
+            Setting::TerminalOptionAsMeta => *target == MenuTarget::OptionAsMeta,
+            Setting::TerminalShell => *target == MenuTarget::DefaultShell,
+            _ => false,
+        }
+    }
+
+    /// 返回「快捷键」页的键位方案下拉菜单当前是否正处于打开状态。
+    pub(crate) fn keymap_menu_open(&self) -> bool {
+        self.overlays
+            .context_menu
+            .as_ref()
+            .is_some_and(|m| m.target == MenuTarget::Keymap)
+    }
+
+    /// 返回分段控件 `setting` 当前选中段的下标（从 0 起）。
+    pub(crate) fn segmented_index(&self, setting: Setting) -> usize {
+        match setting {
+            Setting::Theme => THEME_CHOICES
+                .iter()
+                .position(|(c, _)| *c == self.theme_choice)
+                .unwrap_or(0),
+            Setting::LayoutPreset => match self.effective_layout_preset() {
+                plinth_config::LayoutPreset::Minimal => 0,
+                plinth_config::LayoutPreset::Document => 1,
+                plinth_config::LayoutPreset::Workbench => 2,
+            },
+            Setting::TabBarMode => match self.effective_tab_bar_mode() {
+                plinth_config::TabBarMode::MultiOnly => 0,
+                plinth_config::TabBarMode::Always => 1,
+            },
+            Setting::TreeMenuStyle => match self.effective_tree_menu_style() {
+                plinth_config::TreeMenuStyle::NoteFirst => 0,
+                plinth_config::TreeMenuStyle::FileExplorer => 1,
+            },
+            Setting::DefaultLineEnding => match self.config.default_line_ending.unwrap_or_default()
+            {
+                plinth_config::DefaultEol::Lf => 0,
+                plinth_config::DefaultEol::CrLf => 1,
+            },
+            Setting::ExportPdfPageSize => {
+                match self.config.export_pdf_page_size.unwrap_or_default() {
+                    plinth_config::PdfPageSize::A4 => 0,
+                    plinth_config::PdfPageSize::Letter => 1,
+                    plinth_config::PdfPageSize::A5 => 2,
+                }
+            }
+            Setting::ExportMarkdownFrontMatter => {
+                match self.config.export_markdown_front_matter.unwrap_or_default() {
+                    plinth_config::FrontMatterExport::Keep => 0,
+                    plinth_config::FrontMatterExport::Strip => 1,
+                }
+            }
+            Setting::TerminalPosition => usize::from(self.terminal_right()),
+            Setting::TerminalTabPosition => {
+                usize::from(self.config.terminal_vertical_tabs == Some(true))
+            }
+            _ => 0,
+        }
+    }
+
+    /// 切换分段控件 `setting` 到第 `index` 段，并播放滑块过渡动画。
+    pub(in crate::app) fn set_segmented_choice(&mut self, setting: Setting, index: usize) {
+        let prev = self.segmented_index(setting);
+        if setting == Setting::Theme {
+            if let Some(&(choice, _)) = THEME_CHOICES.get(index) {
+                self.set_theme_choice(choice);
+            }
+            return;
+        }
+        if index != prev {
+            self.settings.segment_slide = self
+                .clock(crate::app::animation::VIEW_SLIDE)
+                .map(|clock| (setting, prev, clock));
+        }
+        match setting {
+            Setting::LayoutPreset => {
+                let presets = [
+                    plinth_config::LayoutPreset::Minimal,
+                    plinth_config::LayoutPreset::Document,
+                    plinth_config::LayoutPreset::Workbench,
+                ];
+                if let Some(&preset) = presets.get(index) {
+                    self.apply_layout_preset(preset);
+                }
+            }
+            Setting::TabBarMode => {
+                if let Some(&choice) = plinth_config::TabBarMode::ALL.get(index) {
+                    self.set_tab_bar_mode(choice);
+                }
+            }
+            Setting::TreeMenuStyle => {
+                if let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(index) {
+                    self.set_tree_menu_style(choice);
+                }
+            }
+            Setting::DefaultLineEnding => {
+                if let Some(&choice) = plinth_config::DefaultEol::ALL.get(index) {
+                    self.set_default_line_ending(choice);
+                }
+            }
+            Setting::ExportPdfPageSize => {
+                if let Some(&choice) = plinth_config::PdfPageSize::ALL.get(index) {
+                    self.set_export_pdf_page_size(choice);
+                }
+            }
+            Setting::ExportMarkdownFrontMatter => {
+                if let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(index) {
+                    self.set_export_markdown_front_matter(choice);
+                }
+            }
+            Setting::TerminalPosition => self.set_terminal_position(index == 1),
+            Setting::TerminalTabPosition => self.set_terminal_tab_position(index == 1),
+            _ => {}
+        }
+    }
     pub(in crate::app) fn set_settings_language(&mut self, choice: plinth_i18n::LocaleChoice) {
         let had_external = self.extensions.state.active_locale.is_some()
             || plinth_i18n::external_locale().is_some();
@@ -65,11 +289,10 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            content_width_label, default_eol_label, drop_folder_label, files_visibility_label,
-            font_size_label, front_matter_export_label, language_label, letter_spacing_label,
-            line_height_label, open_folder_label, option_as_meta_label, paragraph_spacing_label,
-            pdf_page_size_label, startup_behavior_label, sync_conflict_policy_label,
-            whitespace_label,
+            content_width_label, drop_folder_label, files_visibility_label, font_size_label,
+            language_label, letter_spacing_label, line_height_label, open_folder_label,
+            option_as_meta_label, paragraph_spacing_label, startup_behavior_label,
+            sync_conflict_policy_label, whitespace_label,
         };
 
         let label = match setting {
@@ -121,15 +344,9 @@ impl App {
             Setting::RenderWhitespace => {
                 whitespace_label(self.config.render_whitespace.unwrap_or_default())
             }
-            Setting::DefaultLineEnding => {
-                default_eol_label(self.config.default_line_ending.unwrap_or_default())
-            }
             Setting::FilesVisibility => {
                 files_visibility_label(self.config.files_visibility.unwrap_or_default())
             }
-            Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
-            Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
-            Setting::TreeMenuStyle => tree_menu_style_label(self.effective_tree_menu_style()),
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())
             }
@@ -159,23 +376,9 @@ impl App {
                     .unwrap_or(0);
                 return self.export_preset_label(idx);
             }
-            Setting::ExportPdfPageSize => {
-                pdf_page_size_label(self.config.export_pdf_page_size.unwrap_or_default())
-            }
-            Setting::ExportMarkdownFrontMatter => front_matter_export_label(
-                self.config.export_markdown_front_matter.unwrap_or_default(),
-            ),
             Setting::SyncConflictPolicy => {
                 sync_conflict_policy_label(self.config.sync_conflict_policy.unwrap_or_default())
             }
-            Setting::TerminalPosition if self.terminal_right() => {
-                t!("settings-terminal-position-right")
-            }
-            Setting::TerminalPosition => t!("settings-terminal-position-bottom"),
-            Setting::TerminalTabPosition if self.config.terminal_vertical_tabs == Some(true) => {
-                t!("settings-terminal-tab-position-right")
-            }
-            Setting::TerminalTabPosition => t!("settings-terminal-tab-position-top"),
             Setting::TerminalOptionAsMeta => option_as_meta_label(
                 self.config
                     .option_as_meta

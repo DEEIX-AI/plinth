@@ -85,13 +85,20 @@ pub struct SettingsState {
     pub agent_content_h: f32,
     /// 「扩展 (Beta)」页最近一次绘制时的内容总高度（逻辑像素）。
     pub extensions_content_h: f32,
+    /// 设置卡片顶部交互演示动画的循环起点时刻。
+    pub demo_epoch: Option<Instant>,
+    /// 交互演示动画下次需要唤醒重绘的时刻。
+    pub demo_next_wake: Option<Instant>,
+    /// 测试中注入的演示固定时间偏移（毫秒）。
+    #[cfg(test)]
+    pub demo_elapsed_ms: Option<u64>,
     /// 浮层正在出现（`true`）或消失（`false`）的动画：出现时遮罩淡入，卡片整张淡入、从 95%
     /// 放大到原大；消失时整张淡出、略微缩小。
     ///
     /// 消失期间 `open` 已经是 `false`，键盘和鼠标已经交回主界面，此时仍需绘制最后一帧。
     pub motion: Option<(bool, super::animation::Clock)>,
-    /// 「外观」分段换了以后，凸起的那一段从原来那一段（`ThemeChoice`）滑过去。
-    pub mode_slide: Option<(ThemeChoice, super::animation::Clock)>,
+    /// 分段控件切换以后，凸起的那一段从上一个段下标（`usize`）滑过去。
+    pub segment_slide: Option<(Setting, usize, super::animation::Clock)>,
     /// 「随机主题」临时预览状态。
     pub(crate) theme_mixer: themes::ThemeMixerState,
     /// 刚切换的开关（`Setting`）：圆钮滑到另一侧，底色渐变到新状态的颜色。
@@ -189,6 +196,7 @@ impl App {
         self.settings.error = self.broken_font(SettingsPage::default());
         self.settings.keyboard = false;
         self.settings.hover = None;
+        self.reset_settings_demos();
         #[cfg(all(target_os = "macos", not(test)))]
         {
             self.settings.default_markdown_status = crate::macos::default_markdown_status();
@@ -227,11 +235,13 @@ impl App {
         self.settings.cache = None;
         self.settings.scroll_base = None;
         self.settings.scrolled_at = None;
-        self.settings.mode_slide = None;
+        self.settings.segment_slide = None;
         self.settings.switch_slide = None;
         self.settings.error = None;
         self.settings.hover = None;
         self.settings.copied = None;
+        self.settings.demo_epoch = None;
+        self.settings.demo_next_wake = None;
         self.ime.field_preedit.clear();
 
         self.set_recording(false);
@@ -299,6 +309,18 @@ impl App {
             {
                 None
             }
+            SettingsPart::Action(setting) if setting.control() == SettingControl::Button => self
+                .settings_button_spec(setting)
+                .filter(|spec| spec.enabled)
+                .map(|_| SettingsPart::Action(setting)),
+            SettingsPart::Action(Setting::LightTheme) if self.theme_choice == ThemeChoice::Dark => {
+                None
+            }
+            SettingsPart::Action(Setting::DarkTheme) if self.theme_choice == ThemeChoice::Light => {
+                None
+            }
+            SettingsPart::Decrease(setting) if self.setting_value(setting).1 => None,
+            SettingsPart::Increase(setting) if self.setting_value(setting).2 => None,
             part => Some(part),
         }
     }
@@ -361,6 +383,7 @@ impl App {
         let view = SettingsView {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
+            keys_query_non_empty: !self.settings.keys_query.text().is_empty(),
             terminal: self
                 .motion
                 .module_fx
@@ -385,6 +408,9 @@ impl App {
             SettingsMeasure::Popup(setting) => {
                 measure(self.fonts.ui, &self.settings_popup_label(setting))
             }
+            SettingsMeasure::Button(setting) => self
+                .settings_button_spec(setting)
+                .map_or(0.0, |spec| measure(self.fonts.ui, spec.label)),
         };
         if self.settings.standalone {
             // macOS draws the native buttons over the content. Keep their clearance
@@ -403,6 +429,23 @@ impl App {
     /// 是否在显示搜索结果：分类栏顶部的搜索框不为空白。
     pub(crate) fn settings_searching(&self) -> bool {
         !self.settings.search.text().trim().is_empty()
+    }
+
+    /// 返回交互演示横幅从当前循环起点起经过的毫秒数。
+    pub(crate) fn settings_demo_elapsed_ms(&self) -> u64 {
+        #[cfg(test)]
+        if let Some(ms) = self.settings.demo_elapsed_ms {
+            return ms;
+        }
+        self.settings
+            .demo_epoch
+            .map_or(0, |epoch| epoch.elapsed().as_millis() as u64)
+    }
+
+    /// 重置交互演示循环计时器（打开设置、切换分页或拨动联动开关时从第一拍重新播放）。
+    pub(in crate::app) fn reset_settings_demos(&mut self) {
+        self.settings.demo_epoch = Some(Instant::now());
+        self.settings.demo_next_wake = None;
     }
 
     /// 返回「默认文件位置」设置菜单中列出的候选目录（常用文件夹 + 当前配置但未在列表中的目录）。
@@ -532,6 +575,7 @@ impl App {
             self.settings.scroll = 0.0;
             self.settings.copied = None;
             self.settings.error = self.broken_font(page);
+            self.reset_settings_demos();
         }
         self.set_recording(false);
         self.focus = if page == SettingsPage::Keys {
@@ -747,25 +791,25 @@ impl App {
         }
     }
 
-    /// 处理 `←` `→`（`forward` 为 `true` 时为 `→`）：数值减一或加一，外观分段左右移动。
+    /// 处理 `←` `→`（`forward` 为 `true` 时为 `→`）：数值减一或加一，分段控件左右移动。
     pub(super) fn settings_step(&mut self, forward: bool) {
         let setting = self.settings.selected;
         self.settings.keyboard = true;
 
         match setting.control() {
             SettingControl::Stepper => self.settings_adjust(setting, forward),
-            SettingControl::Themes => {
-                let current = THEME_CHOICES
-                    .iter()
-                    .position(|(c, _)| *c == self.theme_choice)
-                    .unwrap_or(0);
+            SettingControl::Segmented => {
+                let Some(labels) = setting.segmented_labels() else {
+                    return;
+                };
+                let current = self.segmented_index(setting);
                 // 到两端后停止，不绕回。
                 let next = if forward {
-                    (current + 1).min(THEME_CHOICES.len() - 1)
+                    (current + 1).min(labels.len().saturating_sub(1))
                 } else {
                     current.saturating_sub(1)
                 };
-                self.set_theme_choice(THEME_CHOICES[next].0);
+                self.set_segmented_choice(setting, next);
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
@@ -852,7 +896,7 @@ impl App {
             | SettingControl::Button => self.settings_open_menu(setting),
             SettingControl::CopyValue => self.settings_copy_value(setting),
             SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper | SettingControl::Themes => self.settings_step(true),
+            SettingControl::Stepper | SettingControl::Segmented => self.settings_step(true),
             SettingControl::Search => self.focus = Focus::KeySearch,
             SettingControl::Planned => {}
         }

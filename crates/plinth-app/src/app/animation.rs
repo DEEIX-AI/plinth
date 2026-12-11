@@ -385,7 +385,7 @@ impl App {
         if self.settings.motion.is_none() {
             self.settings.cache = None;
         }
-        settle(&mut self.settings.mode_slide, |s| s.1);
+        settle(&mut self.settings.segment_slide, |s| s.2);
         settle(&mut self.overlays.tooltip.leaving, |l| l.3);
         if let Some(bar) = &mut self.disk.loads.bar {
             bar.settle();
@@ -480,7 +480,7 @@ impl App {
             || self.motion.bar_card.motion.is_some()
             || self.motion.dialog_card.motion.is_some()
             || self.motion.alert_card.motion.is_some()
-            || self.settings.mode_slide.is_some()
+            || self.settings.segment_slide.is_some()
             || self.settings.switch_slide.is_some()
             || self.settings.key_slide.is_some()
             || !self.tabs.slides.is_empty()

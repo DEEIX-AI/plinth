@@ -16,37 +16,38 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         return;
     }
 
-    frame.within(clip, |frame| {
-        draw_action_button(
+    super::widgets::button(
+        app,
+        frame,
+        bar.shuffle,
+        t!("settings-theme-mix-shuffle"),
+        ButtonRole::Normal,
+        true,
+        app.settings.hover == Some(SettingsPart::ThemeMixShuffle),
+        clip,
+    );
+    if let Some(save) = bar.save {
+        super::widgets::button(
             app,
             frame,
-            bar.shuffle,
-            t!("settings-theme-mix-shuffle"),
+            save,
+            t!("settings-theme-mix-save"),
+            ButtonRole::Primary,
+            true,
+            app.settings.hover == Some(SettingsPart::ThemeMixSave),
+            clip,
+        );
+    }
+    if let Some(reset) = bar.reset {
+        super::widgets::button(
+            app,
+            frame,
+            reset,
+            t!("settings-theme-mix-reset"),
             ButtonRole::Normal,
             true,
-            app.settings.hover == Some(SettingsPart::ThemeMixShuffle),
+            app.settings.hover == Some(SettingsPart::ThemeMixReset),
+            clip,
         );
-        if let Some(save) = bar.save {
-            draw_action_button(
-                app,
-                frame,
-                save,
-                t!("settings-theme-mix-save"),
-                ButtonRole::Primary,
-                true,
-                app.settings.hover == Some(SettingsPart::ThemeMixSave),
-            );
-        }
-        if let Some(reset) = bar.reset {
-            draw_action_button(
-                app,
-                frame,
-                reset,
-                t!("settings-theme-mix-reset"),
-                ButtonRole::Normal,
-                true,
-                app.settings.hover == Some(SettingsPart::ThemeMixReset),
-            );
-        }
-    });
+    }
 }

@@ -823,6 +823,8 @@ impl App {
 
         earliest(&mut wake, self.settings_scroll_tick(now));
 
+        earliest(&mut wake, self.settings_demo_tick(now));
+
         earliest(&mut wake, self.bench_wheel_tick(now));
 
         earliest(&mut wake, self.markdown_image_tick(now));

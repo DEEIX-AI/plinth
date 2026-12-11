@@ -7,6 +7,7 @@ mod shortcuts;
 mod startup;
 #[cfg(feature = "experimental-modules")]
 mod terminal;
+mod widgets;
 
 use super::*;
 
@@ -396,7 +397,7 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
     );
 
     click_part(&mut app, SettingsPart::Page(SettingsPage::Appearance));
-    click_part(&mut app, SettingsPart::Theme(ThemeChoice::Dark));
+    click_part(&mut app, SettingsPart::Segment(Setting::Theme, 2));
     assert_eq!(app.theme_choice, ThemeChoice::Dark);
 
     // 点击「字体大小」弹出菜单，选择「自定义…」后进入输入框。
@@ -417,7 +418,9 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
 
 #[test]
 fn settings_menu_trigger_fits_the_current_value() {
-    use crate::theme::{SETTINGS_GLYPH_PAD, SETTINGS_POPUP_ARROW_W, SETTINGS_POPUP_INSET};
+    use crate::theme::{
+        SETTINGS_GLYPH_PAD, SETTINGS_INSET, SETTINGS_POPUP_ARROW_W, SETTINGS_POPUP_INSET,
+    };
 
     let mut app = blank_app(false);
     app.open_settings();
@@ -442,6 +445,10 @@ fn settings_menu_trigger_fits_the_current_value() {
     );
     assert!(shorter.x > automatic.x);
     assert_eq!(shorter.right(), automatic.right());
+    assert_eq!(
+        shorter.right(),
+        app.settings_layout().row(setting).unwrap().row.right() - SETTINGS_INSET
+    );
     let y = shorter.y + shorter.h / 2.0;
     assert_eq!(app.settings_part_at(automatic.x + 1.0, y), None);
     assert_eq!(app.settings_part_at(shorter.x + 1.0, y), Some(part));
@@ -503,6 +510,7 @@ fn settings_pages_are_listed_on_the_left() {
         let view = crate::layout::SettingsView {
             page,
             query: "",
+            keys_query_non_empty: false,
             terminal: 1.0,
             agent: 1.0,
             extensions: 1.0,
@@ -543,7 +551,7 @@ fn settings_pages_are_listed_on_the_left() {
     );
     app.settings.scroll = 30.0;
     click_part(&mut app, SettingsPart::Page(SettingsPage::Editor));
-    assert_eq!(app.settings.selected, Setting::SelectionToolbar);
+    assert_eq!(app.settings.selected, Setting::MarkdownAutoPair);
     assert_eq!(app.settings.scroll, 0.0);
     assert!(app.settings.open);
 
@@ -836,7 +844,8 @@ fn shoot_settings_motion() {
     shoot(&mut app, "settings-opening");
     app.settings.motion = None;
     app.theme_choice = ThemeChoice::Dark;
-    app.settings.mode_slide = Some((ThemeChoice::Auto, Clock::frozen(VIEW_SLIDE / 4, VIEW_SLIDE)));
+    app.settings.segment_slide =
+        Some((Setting::Theme, 0, Clock::frozen(VIEW_SLIDE / 4, VIEW_SLIDE)));
     shoot(&mut app, "settings-mode-slide");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1227,12 +1236,10 @@ fn import_and_export_settings_persist_changes() {
     );
     assert_eq!(app.config.export_html_inline_assets, Some(false));
 
-    click_part(&mut app, SettingsPart::Action(Setting::ExportPdfPageSize));
-    assert!(matches!(
-        app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(MenuTarget::ExportPdfPageSize)
-    ));
-    app.run_menu_command(crate::app::input::context_menu::MenuCommand::ExportPdfPageSize(1));
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::ExportPdfPageSize, 1),
+    );
     assert_eq!(
         app.config.export_pdf_page_size,
         Some(plinth_config::PdfPageSize::Letter)
@@ -1240,10 +1247,7 @@ fn import_and_export_settings_persist_changes() {
 
     click_part(
         &mut app,
-        SettingsPart::Action(Setting::ExportMarkdownFrontMatter),
-    );
-    app.run_menu_command(
-        crate::app::input::context_menu::MenuCommand::ExportMarkdownFrontMatter(1),
+        SettingsPart::Segment(Setting::ExportMarkdownFrontMatter, 1),
     );
     assert_eq!(
         app.config.export_markdown_front_matter,
