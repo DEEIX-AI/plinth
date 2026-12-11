@@ -502,10 +502,11 @@ impl App {
         {
             self.update_state(|state| state.recent_files.iter_mut().for_each(relocate));
         }
-        self.history
-            .closed
-            .iter_mut()
-            .for_each(|(path, _)| relocate(path));
+        self.history.closed.iter_mut().for_each(|entry| {
+            if let super::ClosedTabContent::File(path) = &mut entry.content {
+                relocate(path);
+            }
+        });
         self.jumps.navigation.relocate(from, to);
         self.jumps.paths.relocate(from, to);
         let moved = vec![from.to_path_buf(), to.to_path_buf()];
