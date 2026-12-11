@@ -71,6 +71,19 @@ impl App {
         self.place_traffic_lights();
     }
 
+    /// 点击程序坞图标重新显示关掉的窗口（`UserEvent::Reopen`）：关掉时开着目录的，重新打开该目录，
+    /// 标签和未保存的内容都恢复；目录已不存在或开在别的窗口里时只显示开始页。
+    pub(in crate::app) fn reopen_window(&mut self) {
+        let folder = self.window.reopen_folder.take();
+        self.show_window();
+        if let Some(folder) = folder
+            && self.editor.root().is_none()
+            && plinth_backend::fs::is_dir(&folder)
+        {
+            self.switch_folder(&folder);
+        }
+    }
+
     /// 隐藏窗口（macOS 上关闭窗口时）：应用留在程序坞中，点击图标时由 [`App::show_window`]
     /// 重新显示。
     pub(in crate::app) fn hide_window(&mut self) {
@@ -319,6 +332,7 @@ impl App {
             return;
         }
         self.window.hidden = false;
+        self.window.reopen_folder = None;
         // 关着时系统当它看不见；显示之前先画好一帧，不等 `Occluded(false)`。
         self.set_occluded(false);
         self.relayout();
@@ -382,6 +396,9 @@ pub struct WindowState {
     pub(in crate::app) corner_radii: [f32; 4],
     /// 窗口是否完全不可见（被遮挡、最小化或位于其他桌面）；不可见时不绘制，窗口画面标记为可清除。
     pub(in crate::app) occluded: bool,
+    /// macOS 上关掉（隐藏）窗口时开着的目录：点击程序坞图标重新显示窗口时重新打开它，退出时
+    /// 记为下次启动打开的目录；窗口以其他方式显示或打开了别的目录后清除。
+    pub(in crate::app) reopen_folder: Option<PathBuf>,
 }
 
 impl Default for WindowState {
@@ -397,6 +414,7 @@ impl Default for WindowState {
             frame_due: None,
             corner_radii: [0.0; 4],
             occluded: false,
+            reopen_folder: None,
         }
     }
 }

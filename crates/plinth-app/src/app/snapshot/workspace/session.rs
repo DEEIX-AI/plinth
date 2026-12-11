@@ -603,11 +603,17 @@ fn closing_the_window_closes_the_folder_but_keeps_its_tabs_and_changes() {
         return;
     }
 
-    // macOS：不退出应用。窗口隐藏，目录和标签关闭，回到开始页；目录的现场和备份都留着，
-    // 之后退出时没有打开的目录，下次启动是开始页。
+    // macOS：不退出应用。窗口隐藏，目录和标签关闭；目录的现场和备份都留着，`state.last` 也留着，
+    // 之后退出时下次启动仍回到该目录。
     assert!(!app.closing.quit_requested && app.window.hidden);
     assert!(app.editor.workspace.is_none() && app.editor.documents.is_empty());
-    assert!(app.state.last.is_none());
+    assert_eq!(app.state.last.as_deref(), Some(folder.as_path()));
+    app.save_session();
+    assert_eq!(
+        app.state.last.as_deref(),
+        Some(folder.as_path()),
+        "窗口关着时退出也不丢上次的目录"
+    );
     let session = app
         .state
         .session_for(&folder)
@@ -620,8 +626,9 @@ fn closing_the_window_closes_the_folder_but_keeps_its_tabs_and_changes() {
     back_up_now(&mut app);
     assert_eq!(backups.read_all().len(), 1);
 
-    // 在同一个进程里从最近列表重新打开该目录：标签和未保存的内容都回来。
-    app.open_folder_now(&folder);
+    // 点击程序坞图标重新显示窗口：目录、标签和未保存的内容都回来。
+    app.reopen_window();
+    assert!(!app.window.hidden);
     let names: Vec<_> = app
         .editor
         .documents
@@ -1240,4 +1247,65 @@ fn save_all_resumes_after_the_active_background_save_releases_the_workspace_lock
         assert_eq!(std::fs::read_to_string(path).unwrap(), "changed original");
     }
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_a_folder_deletes_its_backups_while_it_still_holds_the_lock() {
+    let dir = search_folder("close-folder-backups");
+    let root = backup_root("close-folder-backups");
+    let mut app = app_with(&dir.join("src/main.rs"), false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.backup.root = Some(root.clone());
+    let folder = app.editor.root().unwrap().to_path_buf();
+    app.run(Command::Insert("// 不要了\n".into()));
+    back_up_now(&mut app);
+    let backups = plinth_editor::backup::Backups::new(&root, Some(&folder));
+    assert_eq!(backups.read_all().len(), 1);
+
+    // 关闭目录时选了「不保存」：放开锁之前删掉备份，下次打开该目录不会恢复放弃的内容。
+    app.close_folder();
+    assert!(app.closing.prompt.is_some());
+    app.answer_save_prompt(SaveChoice::Discard);
+    assert!(app.editor.workspace.is_none());
+    assert!(backups.read_all().is_empty(), "放弃的内容不再留在磁盘上");
+
+    // 回到开始页以后的备份不会再去碰旧目录的备份。
+    std::fs::create_dir_all(backups.dir()).unwrap();
+    let stray = backups.dir().join("stray");
+    std::fs::write(&stray, "x").unwrap();
+    back_up_now(&mut app);
+    assert!(stray.exists());
+
+    app.open_folder_now(&folder);
+    assert!(app.editor.documents.iter().all(|doc| !doc.is_dirty()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn windows_without_a_folder_back_up_into_separate_slots() {
+    use plinth_editor::backup::Backups;
+
+    let root = backup_root("folderless-slots");
+    let mut first = blank_app(false);
+    let mut second = blank_app(false);
+    for app in [&mut first, &mut second] {
+        app.backup.root = Some(root.clone());
+        app.new_file();
+    }
+    first.run(Command::Insert("第一个".into()));
+    second.run(Command::Insert("第二个".into()));
+    back_up_now(&mut first);
+    back_up_now(&mut second);
+
+    // 第二个无目录窗口不再因为取不到 `empty` 的锁而失去备份。
+    assert_eq!(Backups::folderless(&root, 0).read_all().len(), 1);
+    assert_eq!(Backups::folderless(&root, 1).read_all().len(), 1);
+    let doc = second.editor.active().unwrap();
+    assert!(second.kept_on_quit(doc), "退出时这份内容已有备份，不必询问");
+
+    // 再写一遍不会在两个槽位之间来回搬：内容没变时不重写。
+    back_up_now(&mut second);
+    assert_eq!(Backups::folderless(&root, 1).read_all().len(), 1);
+    let _ = std::fs::remove_dir_all(&root);
 }
