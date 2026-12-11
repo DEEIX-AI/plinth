@@ -930,7 +930,7 @@ fn a_long_name_is_clipped_by_the_pinned_folder_while_hovering_and_retracting() {
         std::fs::write(folder.join(format!("b-note-{i:02}.md")), "").unwrap();
     }
     let mut app = blank_app(false);
-    app.panels.sidebar.legacy_chrome = false;
+    app.panels.sidebar.legacy_chrome = true;
     app.panels.sidebar.width = 230.0;
     app.open_path(&dir);
     let shelf = row_of(&app, "Shelf");

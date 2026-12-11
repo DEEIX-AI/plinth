@@ -184,8 +184,8 @@ fn the_sidebar_toggle_stays_next_to_the_traffic_lights() {
     }
     let toggle = layouts[0].sidebar_button.x + (BUTTON - icons::SIDEBAR_WIDTH) / 2.0;
     if cfg!(target_os = "macos") {
-        assert_eq!(traffic_lights_end(), 80.0);
-        assert_eq!(toggle, 80.0 + LIGHTS_GAP);
+        assert_eq!(traffic_lights_end(), TRAFFIC_LIGHTS_END);
+        assert_eq!(toggle, TRAFFIC_LIGHTS_END + LIGHTS_GAP);
     }
 
     // 视图切换靠侧栏右端（底槽离右边 8），相邻两段隔一道缝，和开关垂直居中；收起时标签从

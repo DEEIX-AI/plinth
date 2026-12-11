@@ -553,6 +553,7 @@ impl Hover {
                         | workspace::notebook::SidebarTarget::OutlineToggle
                         | workspace::notebook::SidebarTarget::TreeMenu
                         | workspace::notebook::SidebarTarget::ViewModeToggle
+                        | workspace::notebook::SidebarTarget::Settings
                 )
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::MarkdownLink(_)

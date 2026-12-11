@@ -467,6 +467,12 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
                 border,
             );
         }
+        if l.editor.y >= 1.0 {
+            frame.rect(
+                Rect::new(l.top_bar.x, l.editor.y - 1.0, l.top_bar.w, 1.0),
+                border,
+            );
+        }
         return;
     }
     let active_tab = app
@@ -475,12 +481,7 @@ fn round_editor_corners(app: &App, frame: &mut Frame<'_>) {
         .and_then(|i| app.hits.tabs.iter().find(|h| h.index == i))
         .map(|h| h.tab);
     let sheet = l.editor;
-    let [full_tl, ..] = app.island_corners(sheet);
-    let tl = if sheet.x > 0.5 && !active_tab.is_some_and(|t| t.x - sheet.x < full_tl + 7.0) {
-        full_tl
-    } else {
-        0.0
-    };
+    let tl = 0.0_f32;
     round_rect_corners(frame, sheet, [tl, 0.0, 0.0, 0.0], app.palette.frame_bg);
 
     if sheet.x >= 1.0 {

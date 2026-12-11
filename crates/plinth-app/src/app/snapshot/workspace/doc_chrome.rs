@@ -266,6 +266,9 @@ fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_wo
     // strips `.md` extension, and shows bottom-right status pill instead of full bottom bar.
     assert_eq!(app.effective_layout_preset(), LayoutPreset::Document);
     assert_eq!(app.effective_tab_bar_mode(), TabBarMode::MultiOnly);
+    assert!(app.panels.sidebar.navigation.view_mode.y < crate::theme::TOP_BAR_END);
+    assert!(app.panels.sidebar.navigation.settings.y >= app.panels.sidebar.navigation.footer.y);
+    assert!(app.panels.tree.overflow.is_none());
     assert!(!app.tab_strip_shown());
     assert!(app.hits.tabs.is_empty());
     assert!(app.tabs.new_tab.w > 0.0);

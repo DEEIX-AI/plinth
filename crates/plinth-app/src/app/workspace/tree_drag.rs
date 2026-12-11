@@ -56,6 +56,7 @@ pub(crate) struct TreeFx {
 }
 
 impl TreeFx {
+    #[allow(dead_code)]
     pub(crate) fn row_hover(&self, path: &Path) -> f32 {
         if let Some((fade, _)) = self.row_hovers.get(path) {
             return fade.unit();

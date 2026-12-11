@@ -301,6 +301,12 @@ fn preview_and_source_point_at_each_other() {
 fn command_f_searches_the_rendered_preview() {
     // 分栏时点击了预览：查找排版后的文字。
     let (mut app, dir) = readme("md-find", false, PreviewMode::Split);
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(SIZE.0, 440.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.relayout();
+    paint(&mut app);
     let area = app.preview.markdown.area;
     super::click(&mut app, (area.x + 5.0, area.bottom() - 5.0));
     assert!(app.markdown_focused());

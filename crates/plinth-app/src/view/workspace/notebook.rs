@@ -27,6 +27,23 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         icons::magnifier(frame, center(search), color, search);
     }
 
+    let mode = nav.view_mode;
+    if mode.w > 0.0 {
+        let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
+        let hovered = hot(SidebarTarget::ViewModeToggle);
+        draw_button(frame, p, mode, clip, hovered, flat);
+        let color = if flat || hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        if flat {
+            icons::file_tree(frame, center(mode), color, mode);
+        } else {
+            icons::flat_list(frame, center(mode), color, mode);
+        }
+    }
+
     let outline = nav.outline;
     if outline.w > 0.0 {
         draw_button(
@@ -80,9 +97,24 @@ pub(super) fn draw_root_row(app: &App, frame: &mut Frame<'_>) {
     }
     let cy = icon_center_y(app, row, app.fonts.ui);
     let x = row.x + 14.0;
-    let top = (cy - 6.0).round();
-    icons::folder(frame, (x, top), true, p.folder, clip);
-    let label_x = x + 21.0;
+    let expanded = app
+        .editor
+        .workspace
+        .as_ref()
+        .is_some_and(plinth_editor::Workspace::has_expanded_subfolders);
+    icons::chevron(
+        frame,
+        (x + 5.0, cy),
+        5.5,
+        if expanded {
+            icons::Direction::Down
+        } else {
+            icons::Direction::Right
+        },
+        if hovered { p.text } else { p.text_dim },
+        clip,
+    );
+    let label_x = row.x + 26.0;
     let max_w = (row.right() - 12.0 - label_x).max(0.0);
     let name = plinth_editor::display_name(root);
     let label = ellipsize(frame, &name, app.fonts.ui, max_w);
@@ -107,13 +139,12 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
     let folders_open = app.notebook_menu_open(SidebarTarget::FolderMenu);
     let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
-    let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
 
     frame.rect_clipped(footer, p.sidebar_bg, 0.0, clip);
     frame.with_opacity(opacity, |frame| {
         frame.rect_clipped(
             Rect::new(footer.x, footer.y, footer.w, 1.0),
-            p.separator,
+            p.chrome_border(),
             0.0,
             clip,
         );
@@ -128,40 +159,32 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             }
             let name = plinth_editor::display_name(root);
             let size = app.fonts.ui;
-            let max_w = (title.w - 28.0).max(0.0);
+            let arrow_x = title.x + 14.0;
+            let arrow_y = center(title).1;
+            for (dy, direction) in [(-2.5, icons::Direction::Up), (2.5, icons::Direction::Down)] {
+                icons::chevron(
+                    frame,
+                    (arrow_x, arrow_y + dy),
+                    5.0,
+                    direction,
+                    p.text_muted,
+                    title,
+                );
+            }
+            let name_x = title.x + 25.0;
+            let max_w = (title.right() - 8.0 - name_x).max(0.0);
             let name = crate::layout::fit_text(&name, max_w, false, |text| {
                 frame.measure(FontKind::Ui, size, text)
             });
-            let text_w = frame.measure(FontKind::Ui, size, &name);
-            let group_w = text_w + 12.0;
-            let name_x = (title.x + (title.w - group_w) / 2.0).max(title.x + 12.0);
-            let (x, y) = (name_x + text_w + 8.0, center(title).1);
             ui_text(frame, app, name_x, title, &name, p.text, title);
-            for (dy, direction) in [(-2.5, icons::Direction::Up), (2.5, icons::Direction::Down)] {
-                icons::chevron(frame, (x, y + dy), 5.0, direction, p.text_muted, title);
-            }
         }
 
-        let mode = nav.view_mode;
-        if title.w > 0.0 && mode.w > 0.0 {
-            frame.rect_clipped(
-                Rect::new(mode.x - 1.0, mode.y, 1.0, mode.h),
-                p.separator,
-                0.0,
-                clip,
-            );
-        }
-        if mode.w > 0.0 {
-            let hovered = hot(SidebarTarget::ViewModeToggle);
-            if hovered {
-                frame.rect_clipped(mode, p.hover, 0.0, clip);
-            }
+        let settings = nav.settings;
+        if settings.w > 0.0 {
+            let hovered = hot(SidebarTarget::Settings);
+            draw_button(frame, p, settings, clip, hovered, false);
             let color = if hovered { p.text } else { p.text_muted };
-            if flat {
-                icons::file_tree(frame, center(mode), color, mode);
-            } else {
-                icons::flat_list(frame, center(mode), color, mode);
-            }
+            icons::gear(frame, center(settings), color, settings);
         }
     });
 }

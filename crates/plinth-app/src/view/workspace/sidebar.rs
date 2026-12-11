@@ -56,6 +56,11 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     if app.writing_workspace() {
+        let top_y = (TOP_BAR_END - 1.0).max(0.0);
+        frame.rect(
+            Rect::new(app.layout.sidebar.x, top_y, app.layout.sidebar.w, 1.0),
+            app.palette.chrome_border(),
+        );
         if app.library_root().is_none() {
             super::notebook::draw_top_tools(app, frame);
             super::notebook::draw_empty_sidebar(app, frame);
@@ -538,7 +543,7 @@ fn draw_tree_entry(
     // 鼠标移上去时在编辑区上方继续绘制完整名称（见 `draw_tree_overflow`）。
     let depth = entry.depth + app.tree_depth_offset();
     let label_x = tree_label_x(app, row, depth, shift);
-    let label = entry_display_label(app, entry);
+    let notebook = app.notebook_sidebar();
     // 合并显示的一行放不下时折叠中间的各级；鼠标在这一行上时展开完整路径，任意一级都点得到。
     let badge = app
         .cloud_status(&entry.path)
@@ -562,11 +567,11 @@ fn draw_tree_entry(
     };
     let target = match &folded {
         Some((_, width)) if !hovered => *width,
-        _ if hovered => full,
+        _ if hovered && !notebook => full,
         _ => full.min(room.max(0.0)),
     };
     let cause = LabelCause {
-        hovered,
+        hovered: hovered && !notebook,
         levels: entry.chain().len(),
         current: chain_current(app, entry),
     };
@@ -576,10 +581,10 @@ fn draw_tree_entry(
         .labels
         .sync(label_key(entry), cause, &shown, target);
     let label_end = match &folded {
-        None if !hovered => label_x + full,
+        None if !hovered || notebook => label_x + full,
         _ => label_x + view.width,
     };
-    let overflows = badge.is_none() && label_overflows(tree, label_end);
+    let overflows = !notebook && badge.is_none() && label_overflows(tree, label_end);
     let pill = tree_row_pill(row, overflows);
 
     let focused = app.focus == Focus::Tree;
@@ -596,46 +601,32 @@ fn draw_tree_entry(
     let scroll_x = app.panels.tree.scroll_x;
     let cy = icon_center_y(app, row, app.fonts.ui);
 
+    if notebook {
+        let depth_offset = app.tree_depth_offset();
+        let guide_color = p.chrome_border();
+        for level in 0..entry.depth {
+            let gx = (tree_indent_x(row.x, level + depth_offset, scroll_x) + 5.0).round();
+            if gx >= clip.x && gx < clip.right() {
+                frame.rect_clipped(Rect::new(gx, row.y, 1.0, row.h), guide_color, 0.0, clip);
+            }
+        }
+    }
+
     let mut x = tree_indent_x(row.x, depth, scroll_x);
 
-    if app.notebook_sidebar() {
+    if notebook {
         let is_drop_target = app.file_hover() == Some(&DropZone::Tree(entry.path.clone()))
             || app.tree_dragging().and_then(|d| d.target.as_ref()) == Some(&entry.path);
         if entry.kind == EntryKind::Dir {
-            let reveal = if is_drop_target || !entry.chain().is_empty() {
-                0.0
+            let chevron_color = if is_drop_target {
+                p.accent
+            } else if hovered {
+                p.text
             } else {
-                app.panels.tree.fx.row_hover(&entry.path)
+                p.text_dim
             };
-            let top = (cy - 6.0).round();
-            if 1.0 - reveal > 0.01 {
-                let folder_color = if is_drop_target { p.accent } else { p.folder };
-                frame.with_opacity(1.0 - reveal, |frame| {
-                    icons::folder(frame, (x, top), entry.expanded, folder_color, clip);
-                });
-            }
-            if reveal > 0.01 {
-                let (mx, my) = app.mouse();
-                let icon_box = Rect::new(x - 2.0, cy - 10.0, 20.0, 20.0);
-                if icon_box.contains(mx, my) && app.tree_dragging().is_none() {
-                    frame.rect_clipped(icon_box, p.hover, 5.0, clip);
-                }
-                let angle = open * FRAC_PI_2;
-                frame.with_opacity(reveal, |frame| {
-                    icons::chevron_turned(frame, (x + 8.0, cy), 6.0, angle, p.text_dim, clip);
-                });
-            }
-        } else if plinth_preview::markdown::is_markdown(&entry.path) {
-            let color = if selected { p.text } else { p.text_dim };
-            icons::file(
-                frame,
-                (x + 1.5, cy - 7.5),
-                icons::FileGlyph::Markdown,
-                color,
-                clip,
-            );
-        } else {
-            draw_file_icon(frame, p, (x + 1.5, cy), &entry.name, clip);
+            let angle = open * FRAC_PI_2;
+            icons::chevron_turned(frame, (x + 5.0, cy), 5.5, angle, chevron_color, clip);
         }
     } else {
         if entry.kind == EntryKind::Dir {
@@ -685,12 +676,47 @@ fn draw_tree_entry(
         } else {
             color.alpha(color.a * view.alpha)
         };
-        let text = if badge.is_some() {
-            truncate_end(frame, &label, app.fonts.ui, room.max(0.0))
+        if notebook && entry.kind == EntryKind::File {
+            let (stem, ext_badge) = split_notebook_file_badge(app.hide_markdown_ext(), &entry.name);
+            let badge_font = (app.fonts.ui_small - 1.5).max(8.5);
+            let badge_metrics = ext_badge.as_ref().map(|ext| {
+                let tw = frame.measure(FontKind::Ui, badge_font, ext);
+                let bw = (tw + 8.0).ceil();
+                (ext.as_str(), bw)
+            });
+            let reserve = badge_metrics.map_or(0.0, |(_, bw)| bw + 6.0);
+            let stem_room = (room - reserve).max(16.0);
+            let stem_text = ellipsize(frame, stem, app.fonts.ui, stem_room);
+            let stem_end = ui_text(frame, app, label_x, row, &stem_text, shown, text_clip);
+            if let Some((ext, bw)) = badge_metrics {
+                let bx = (stem_end + 6.0).min(text_right - bw).max(label_x);
+                let bh = 15.0;
+                let badge_rect = Rect::new(bx, (cy - bh * 0.5).round(), bw, bh);
+                if badge_rect.right() <= text_right + 1.0 && badge_rect.w >= 14.0 {
+                    frame.rect_clipped(badge_rect, p.group_bg, 3.0, text_clip);
+                    let baseline = ui_baseline(app, badge_rect, badge_font);
+                    frame.text(
+                        FontKind::Ui,
+                        badge_font,
+                        bx + 4.0,
+                        baseline,
+                        ext,
+                        p.text_muted,
+                        badge_rect,
+                    );
+                }
+            }
         } else {
-            Cow::Borrowed(label.as_ref())
-        };
-        ui_text(frame, app, label_x, row, &text, shown, text_clip);
+            let label = entry_display_label(app, entry);
+            let text = if notebook {
+                ellipsize(frame, &label, app.fonts.ui, room.max(0.0))
+            } else if badge.is_some() {
+                truncate_end(frame, &label, app.fonts.ui, room.max(0.0))
+            } else {
+                Cow::Borrowed(label.as_ref())
+            };
+            ui_text(frame, app, label_x, row, &text, shown, text_clip);
+        }
     } else {
         let style = (color, selected);
         let parts = folded
@@ -716,7 +742,7 @@ fn draw_tree_entry(
     // （[`draw_tree_overflow`]），淡出会使两段接不上。
     // 收回途中名字还连着编辑区上方那一段，到最后才淡出，名字不会先变暗、再缩回来。
     let reach = NAME_FADE * stage(view.progress, FADE_FROM, 1.0);
-    if cut && (!hovered || folder_actions) && reach > 0.0 {
+    if !notebook && cut && (!hovered || folder_actions) && reach > 0.0 {
         let solid = background.map_or(p.sidebar_bg, |c| over(p.sidebar_bg, c));
         let edge = Rect::new(text_right - reach, row.y, reach, row.h);
         frame.within(clip, |frame| fade(frame, edge, solid, false));
@@ -838,7 +864,11 @@ fn draw_name_input(
     let indent = row.x + 14.0 + shift;
     let x = indent + depth as f32 * TREE_INDENT + if app.notebook_sidebar() { 0.0 } else { 14.0 };
 
-    if kind == EntryKind::Dir {
+    if app.notebook_sidebar() {
+        if kind == EntryKind::Dir {
+            icons::chevron_turned(frame, (x + 5.0, cy), 5.5, 0.0, p.text_dim, row_clip);
+        }
+    } else if kind == EntryKind::Dir {
         icons::folder(frame, (x, (cy - 6.0).round()), true, p.folder, row_clip);
     } else {
         draw_file_icon(frame, p, (x + 1.5, cy), entry.field.text(), row_clip);
@@ -875,7 +905,7 @@ const CHAIN_DIM: f32 = 0.6;
 ///
 /// 目录和文件的图标同宽。
 fn tree_label_x(app: &App, row: Rect, depth: usize, shift: f32) -> f32 {
-    let base = if app.notebook_sidebar() { 34.0 } else { 48.0 };
+    let base = if app.notebook_sidebar() { 26.0 } else { 48.0 };
     row.x + base + depth as f32 * TREE_INDENT + shift
 }
 
@@ -926,6 +956,9 @@ fn tree_entry_color(app: &App, entry: &Entry, selected: bool) -> Color {
 ///
 /// 不需要接续绘制时返回 `None`。
 pub(in crate::view) fn tree_overflow(app: &App, frame: &mut Frame<'_>) -> Option<(Rect, usize)> {
+    if app.notebook_sidebar() {
+        return None;
+    }
     let index = app.overflow_candidate()?;
     let entry = app.editor.workspace.as_ref()?.rows().get(index)?;
     if app.cloud_status(&entry.path).is_some() {
@@ -1185,6 +1218,32 @@ fn entry_display_label<'a>(app: &App, entry: &'a Entry) -> Cow<'a, str> {
     } else {
         entry.label()
     }
+}
+
+/// 将笔记侧栏文件名拆分为「显示名主干 + 非 Markdown 大写格式角标」。
+///
+/// Markdown 文件在开启隐藏扩展名时不显示角标；非 Markdown 文件（如 PNG、WEBP、AVIF、JSON、TXT）
+/// 提取大写扩展名作为轻量格式角标。
+pub(crate) fn split_notebook_file_badge(
+    hide_markdown_ext: bool,
+    name: &str,
+) -> (&str, Option<String>) {
+    if let Some((stem, ext)) = name.rsplit_once('.')
+        && !stem.is_empty()
+        && !ext.is_empty()
+        && ext.len() <= 8
+        && ext.is_ascii()
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        if ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown") {
+            if hide_markdown_ext {
+                return (stem, None);
+            }
+            return (name, None);
+        }
+        return (stem, Some(ext.to_ascii_uppercase()));
+    }
+    (name, None)
 }
 
 /// 返回这一行名称的宽度（逻辑像素）；合并显示的目录含各级之间的分隔符和留白。

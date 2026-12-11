@@ -171,15 +171,20 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
             lights + 8.0 + (toggle.w - crate::icons::SIDEBAR_WIDTH) / 2.0
         );
     }
-    assert_eq!(nav.tree_menu.right(), app.layout.sidebar.right() - 12.0);
+    assert_eq!(nav.tree_menu.right(), app.layout.sidebar.right() - 10.0);
     assert_eq!(nav.outline.right() + BUTTON_GAP, nav.tree_menu.x);
-    assert_eq!(nav.search.right() + BUTTON_GAP, nav.outline.x);
+    assert_eq!(nav.view_mode.right() + BUTTON_GAP, nav.outline.x);
+    assert_eq!(nav.search.right() + BUTTON_GAP, nav.view_mode.x);
     assert!(nav.search.x >= toggle.right() + BUTTON_GAP);
-    assert_eq!(nav.tree_menu.y, toggle.y);
+    assert_eq!(
+        nav.tree_menu.y,
+        toggle.y + (toggle.h - crate::theme::BUTTON_SMALL) / 2.0
+    );
     let controls = app.caption_controls();
     assert!(
         controls.contains(&nav.tree_menu)
             && controls.contains(&nav.outline)
+            && controls.contains(&nav.view_mode)
             && controls.contains(&nav.search)
     );
 
@@ -233,12 +238,14 @@ fn notebook_menu_has_a_full_width_trigger_and_a_single_workspace_path_row() {
     paint(&mut app);
     let heading = app.panels.sidebar.navigation.folder_menu;
     let footer = app.panels.sidebar.navigation.footer;
+    let settings = app.panels.sidebar.navigation.settings;
     let view_mode = app.panels.sidebar.navigation.view_mode;
     assert_eq!(heading.x, footer.x);
     assert_eq!(heading.y, footer.y + 1.0);
     assert_eq!(heading.bottom(), footer.bottom());
-    assert!(heading.right() < view_mode.x);
-    assert_eq!(view_mode.bottom(), footer.bottom());
+    assert!(heading.right() < settings.x);
+    assert!(settings.bottom() <= footer.bottom());
+    assert!(view_mode.y < crate::theme::TOP_BAR_END);
     let corner_pixel = |app: &App| {
         let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
         let x = ((footer.x + 1.0) * SCALE) as usize;

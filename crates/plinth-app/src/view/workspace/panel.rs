@@ -1193,6 +1193,10 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                         plinth_editor::display_name(root).into_owned(),
                     )
                 }),
+                Settings => Some((
+                    nav.settings,
+                    with_key(t!("cmd-settings"), Some(Action::Settings)),
+                )),
                 _ => None,
             }
         }

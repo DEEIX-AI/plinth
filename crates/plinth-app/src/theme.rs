@@ -311,10 +311,10 @@ impl Default for ViewFonts {
 }
 
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
-/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行，位于两张卡片的顶部。
-pub const TOP_BAR: f32 = 40.0;
-/// 窗口边缘到侧栏、编辑区两张卡片的留白；卡片底边贴着状态栏，下方不留。
-pub const ISLAND_MARGIN: f32 = 6.0;
+/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行。
+pub const TOP_BAR: f32 = 38.0;
+/// 窗口边缘到侧栏、编辑区的留白；采用贴边紧凑线框布局。
+pub const ISLAND_MARGIN: f32 = 0.0;
 /// 贴边模式下编辑区与终端面板之间的 `1 px` 分隔缝。
 pub const TERMINAL_GAP: f32 = 1.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
@@ -334,7 +334,7 @@ pub const SIDEBAR_FIRST: f32 = SIDEBAR_GAP - (SIDEBAR_HEADER - BUTTON_SMALL) / 2
 /// 文件树紧接在第二行下方，间距也是该值。
 pub const SIDEBAR_LIST_GAP: f32 = SIDEBAR_GAP / 2.0;
 /// 侧栏的默认宽度。
-pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
+pub const DEFAULT_PANEL_WIDTH: f32 = 260.0;
 /// 侧栏的最小宽度。
 ///
 /// macOS 上要恰好放下顶部的红绿灯（右端 80）、侧栏开关和靠右的视图切换（文件、搜索、提交三段

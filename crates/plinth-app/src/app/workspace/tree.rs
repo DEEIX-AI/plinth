@@ -1117,7 +1117,7 @@ impl App {
 
     pub(crate) fn tree_row_height(&self) -> f32 {
         if self.notebook_sidebar() {
-            32.0
+            26.0
         } else {
             TREE_ROW
         }

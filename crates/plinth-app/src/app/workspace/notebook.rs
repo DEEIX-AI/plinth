@@ -4,8 +4,8 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 const ROW: f32 = 30.0;
-pub(crate) const FOOTER: f32 = 36.0;
-pub(crate) const FOOTER_IDLE_OPACITY: f32 = 0.55;
+pub(crate) const FOOTER: f32 = 34.0;
+pub(crate) const FOOTER_IDLE_OPACITY: f32 = 0.85;
 const RECENT_LIMIT: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,7 @@ pub(crate) enum SidebarTarget {
     RootRow,
     FolderMenu,
     ViewModeToggle,
+    Settings,
     FooterBg,
     FlatRow(usize),
     OpenFolder,
@@ -33,6 +34,7 @@ pub(crate) struct Navigation {
     pub(crate) root_row: Rect,
     pub(crate) folder_menu: Rect,
     pub(crate) view_mode: Rect,
+    pub(crate) settings: Rect,
     pub(crate) footer: Rect,
     pub(crate) open_folder: Rect,
     pub(crate) recent: Vec<(Rect, usize)>,
@@ -104,21 +106,23 @@ impl App {
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Outline | SidebarView::Search) => {
-                use crate::theme::BUTTON_GAP;
+                use crate::theme::{BUTTON_GAP, BUTTON_SMALL};
                 let toggle = self.layout.sidebar_button;
-                let step = toggle.w + BUTTON_GAP;
-                let right = header.right();
+                let btn_y = toggle.y + (toggle.h - BUTTON_SMALL) / 2.0;
+                let step = BUTTON_SMALL + BUTTON_GAP;
+                let right = side.right() - 10.0;
                 let tool = |offset| {
                     let x = right - offset;
                     if x >= toggle.right() + BUTTON_GAP {
-                        Rect::new(x, toggle.y, toggle.w, toggle.h)
+                        Rect::new(x, btn_y, BUTTON_SMALL, BUTTON_SMALL)
                     } else {
                         Rect::default()
                     }
                 };
-                nav.tree_menu = tool(toggle.w);
-                nav.outline = tool(toggle.w + step);
-                nav.search = tool(toggle.w + step * 2.0);
+                nav.tree_menu = tool(BUTTON_SMALL);
+                nav.outline = tool(BUTTON_SMALL + step);
+                nav.view_mode = tool(BUTTON_SMALL + step * 2.0);
+                nav.search = tool(BUTTON_SMALL + step * 3.0);
                 let footer = Rect::new(
                     side.x,
                     (side.bottom() - FOOTER).max(side.y),
@@ -129,11 +133,16 @@ impl App {
                 nav.footer = footer;
                 let body_y = (footer.y + 1.0).min(footer.bottom());
                 let body_h = (footer.bottom() - body_y).max(0.0);
-                let mode_w = FOOTER.min(footer.w);
-                let mode_btn =
-                    Rect::new(footer.right() - mode_w, body_y, mode_w, body_h).intersect(side);
-                nav.view_mode = mode_btn;
-                let folder_w = (mode_btn.x - 1.0 - footer.x).max(0.0);
+                let settings_size = 26.0_f32.min(body_h).min(footer.w);
+                let settings_btn = Rect::new(
+                    (footer.right() - 6.0 - settings_size).max(footer.x),
+                    body_y + (body_h - settings_size) / 2.0,
+                    settings_size,
+                    settings_size,
+                )
+                .intersect(side);
+                nav.settings = settings_btn;
+                let folder_w = (settings_btn.x - 4.0 - footer.x).max(0.0);
                 nav.folder_menu = Rect::new(footer.x, body_y, folder_w, body_h).intersect(side);
                 if self.panels.sidebar.view == SidebarView::Files {
                     let top = TOP_BAR_END + 4.0;
@@ -378,8 +387,8 @@ impl App {
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {
         let nav = &self.panels.sidebar.navigation;
         if self.sidebar_footer_present() {
-            if nav.view_mode.contains(x, y) {
-                return Some(SidebarTarget::ViewModeToggle);
+            if nav.settings.contains(x, y) {
+                return Some(SidebarTarget::Settings);
             }
             if nav.folder_menu.contains(x, y) {
                 return Some(SidebarTarget::FolderMenu);
@@ -390,6 +399,7 @@ impl App {
         }
         [
             (nav.search, SidebarTarget::Search),
+            (nav.view_mode, SidebarTarget::ViewModeToggle),
             (nav.outline, SidebarTarget::OutlineToggle),
             (nav.tree_menu, SidebarTarget::TreeMenu),
             (nav.root_row, SidebarTarget::RootRow),
@@ -465,6 +475,9 @@ impl App {
                 }
                 self.relayout();
                 self.request_redraw();
+            }
+            SidebarTarget::Settings => {
+                let _ = self.run_action(crate::keymap::Action::Settings);
             }
             SidebarTarget::FooterBg => {}
             SidebarTarget::FlatRow(index) => {

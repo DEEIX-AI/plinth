@@ -97,10 +97,10 @@ const TAB_DIVIDER: f32 = 15.0;
 const TAB_TOP_INSET: f32 = 4.0;
 
 /// 连通型标签顶部的圆角半径（逻辑像素）。
-const TAB_TOP_RADIUS: f32 = 9.0;
+const TAB_TOP_RADIUS: f32 = 6.0;
 
 /// 连通型当前标签底部外翻反圆角半径（逻辑像素），与 `TAB_INSET` 对齐以避免首标签左侧溢出。
-const TAB_FLARE_RADIUS: f32 = 7.0;
+const TAB_FLARE_RADIUS: f32 = 5.0;
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///

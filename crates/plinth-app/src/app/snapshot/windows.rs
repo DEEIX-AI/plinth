@@ -780,7 +780,7 @@ fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
     );
     let editor_corners = app.island_corners(editor_card);
     assert_eq!(editor_corners[0], RADIUS_ISLAND);
-    assert_eq!(editor_corners[1], 6.0);
+    assert_eq!(editor_corners[1], 12.0);
     assert_eq!(editor_corners[2], 12.0);
     assert_eq!(editor_corners[3], RADIUS_ISLAND);
 
