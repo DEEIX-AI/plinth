@@ -17,6 +17,8 @@ use super::*;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
+#[cfg(any(target_os = "macos", test))]
+mod anchors;
 mod labels;
 mod menus;
 mod popup;

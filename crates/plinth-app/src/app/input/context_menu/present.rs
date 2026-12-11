@@ -11,6 +11,8 @@ struct Prepared {
     /// 快捷键的按键字符和修饰键位。
     key: (String, usize),
     icon: Option<Image>,
+    /// 原生 SF Symbol 锚点名称（当 `icon` 为 `None` 且该菜单启用克制锚点图标时设置）。
+    sf_symbol: Option<&'static str>,
     /// 图标的逻辑尺寸（宽，高）。
     icon_size: (f32, f32),
     enabled: bool,
@@ -33,6 +35,7 @@ impl Prepared {
                 image,
                 size: self.icon_size,
             }),
+            sf_symbol: self.sf_symbol,
             key: &self.key.0,
             modifiers: self.key.1,
             enabled: self.enabled,
@@ -522,12 +525,14 @@ impl App {
                         .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
                 if is_markdown {
-                    menu.extend([
-                        MenuEntry::Separator,
-                        MenuEntry::Item(MenuCommand::CopyRichText, true),
-                        MenuEntry::Item(MenuCommand::CopyPlainText, true),
-                        MenuEntry::Item(MenuCommand::CopyHtml, true),
-                    ]);
+                    menu.push(MenuEntry::Submenu(
+                        t!("menu-copy-as-group").into(),
+                        vec![
+                            MenuEntry::Item(MenuCommand::CopyRichText, true),
+                            MenuEntry::Item(MenuCommand::CopyPlainText, true),
+                            MenuEntry::Item(MenuCommand::CopyHtml, true),
+                        ],
+                    ));
                 }
                 if is_markdown && self.agent_enabled() {
                     menu.push(MenuEntry::Separator);
@@ -567,15 +572,18 @@ impl App {
                     }
                     None => (false, false, false),
                 };
-                let mut menu = vec![
-                    MenuEntry::Item(MenuCommand::Cut, selected),
-                    MenuEntry::Item(MenuCommand::Copy, selected),
+                let copy_as = vec![
                     MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
                     MenuEntry::Item(MenuCommand::CopyRichText, selected),
                     MenuEntry::Item(MenuCommand::CopyPlainText, selected),
                     MenuEntry::Item(MenuCommand::CopyHtml, selected),
+                ];
+                let mut menu = vec![
+                    MenuEntry::Item(MenuCommand::Cut, selected),
+                    MenuEntry::Item(MenuCommand::Copy, selected),
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
+                    MenuEntry::Submenu(t!("menu-copy-as-group").into(), copy_as),
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ];
@@ -585,14 +593,6 @@ impl App {
                         t!("menu-attribution").into(),
                         attribution_submenu(editable, can_mark),
                     ));
-                }
-                if self.note_properties_available() {
-                    menu.push(MenuEntry::Separator);
-                    menu.push(MenuEntry::Submenu(
-                        t!("properties-add").into(),
-                        self.property_menu(None),
-                    ));
-                    menu.push(MenuEntry::Item(MenuCommand::PropertyImportYaml, editable));
                 }
                 // 右键点击图片时提供「在新标签中打开图片」和「图片大小」，两项同在一组。
                 self.add_link_copy_entries(&mut menu);
@@ -624,12 +624,17 @@ impl App {
                         MenuEntry::Submenu(t!("menu-table").into(), table),
                     ]);
                 }
-                menu.extend([
-                    MenuEntry::Separator,
-                    MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
-                    MenuEntry::Item(MenuCommand::MarkdownLineNumbers, true),
-                    MenuEntry::Item(MenuCommand::MarkdownCodeLineNumbers, true),
-                ]);
+                if self
+                    .editor
+                    .active()
+                    .and_then(|d| d.path.as_deref())
+                    .is_some_and(|p| self.relative_path(p).is_some())
+                {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::RevealInTree, true),
+                    ]);
+                }
                 menu
             }
             MenuTarget::Markdown => {
@@ -647,11 +652,17 @@ impl App {
                         menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
                     }
                 }
-                menu.extend([
-                    MenuEntry::Separator,
-                    MenuEntry::Submenu(t!("menu-text-width").into(), content_width_preset_menu()),
-                    MenuEntry::Item(MenuCommand::MarkdownCodeLineNumbers, true),
-                ]);
+                if self
+                    .editor
+                    .active()
+                    .and_then(|d| d.path.as_deref())
+                    .is_some_and(|p| self.relative_path(p).is_some())
+                {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::RevealInTree, true),
+                    ]);
+                }
                 menu
             }
             MenuTarget::TableHandle {
@@ -918,6 +929,8 @@ impl App {
         }
 
         // 菜单项是否打勾、显示什么取决于目标，因此先记录目标，再准备菜单项。
+        #[cfg(target_os = "macos")]
+        let allow_anchors = super::anchors::target_uses_anchor_icons(&target);
         self.overlays.context_menu = Some(ContextMenu {
             target,
             entries: entries.clone(),
@@ -952,7 +965,7 @@ impl App {
         }
 
         #[cfg(target_os = "macos")]
-        let prepared = self.prepare_menu(&entries, context, &mut 0);
+        let prepared = self.prepare_menu(&entries, context, allow_anchors, &mut 0);
 
         // 菜单打开期间系统在跟踪菜单事件，窗口不会重绘，因此先把选中的行同步绘制一次，
         // 再弹出菜单。
@@ -993,14 +1006,23 @@ impl App {
         &mut self,
         entries: &[MenuEntry],
         context: Context,
+        allow_anchors: bool,
         numbered: &mut isize,
     ) -> Vec<Option<Prepared>> {
+        use crate::app::desktop_menu::spec::{self, MenuAnchorIcon};
         use crate::macos::key_equivalent;
 
         entries
             .iter()
             .map(|entry| match entry {
                 MenuEntry::Item(command, enabled) | MenuEntry::Alternate(command, enabled) => {
+                    let icon = self.menu_icon(*command);
+                    let sf_symbol = (allow_anchors && icon.is_none())
+                        .then(|| {
+                            super::anchors::command_anchor_icon(*command)
+                                .map(MenuAnchorIcon::sf_symbol)
+                        })
+                        .flatten();
                     Some(Prepared {
                         tag: {
                             *numbered += 1;
@@ -1011,7 +1033,8 @@ impl App {
                             .shortcut(context)
                             .and_then(key_equivalent)
                             .unwrap_or_default(),
-                        icon: self.menu_icon(*command),
+                        icon,
+                        sf_symbol,
                         icon_size: menu_icon_size(*command),
                         enabled: *enabled,
                         checked: self.menu_checked(*command),
@@ -1019,21 +1042,30 @@ impl App {
                         children: Vec::new(),
                     })
                 }
-                MenuEntry::Submenu(title, items) => Some(Prepared {
-                    label: MenuLabel::plain(title),
-                    key: Default::default(),
-                    icon: super::popup::submenu_lead(items).and_then(|c| self.menu_icon(c)),
-                    icon_size: super::popup::submenu_lead(items).map_or(MENU_ICON, menu_icon_size),
-                    enabled: true,
-                    checked: false,
-                    alternate: false,
-                    tag: 0,
-                    children: self.prepare_menu(items, context, numbered),
-                }),
+                MenuEntry::Submenu(title, items) => {
+                    let icon = super::popup::submenu_lead(items).and_then(|c| self.menu_icon(c));
+                    let sf_symbol = (allow_anchors && icon.is_none())
+                        .then(|| spec::submenu_icon(title).map(MenuAnchorIcon::sf_symbol))
+                        .flatten();
+                    Some(Prepared {
+                        label: MenuLabel::plain(title),
+                        key: Default::default(),
+                        icon,
+                        sf_symbol,
+                        icon_size: super::popup::submenu_lead(items)
+                            .map_or(MENU_ICON, menu_icon_size),
+                        enabled: true,
+                        checked: false,
+                        alternate: false,
+                        tag: 0,
+                        children: self.prepare_menu(items, context, false, numbered),
+                    })
+                }
                 MenuEntry::Heading(title) => Some(Prepared {
                     label: MenuLabel::plain(title),
                     key: Default::default(),
                     icon: None,
+                    sf_symbol: None,
                     icon_size: MENU_ICON,
                     enabled: false,
                     checked: false,

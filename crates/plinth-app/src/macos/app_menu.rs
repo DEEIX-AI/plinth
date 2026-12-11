@@ -387,6 +387,11 @@ pub fn add_settings_menu(open: impl Fn() + Send + Sync + 'static) {
             return;
         };
         let () = msg_send![item, setTarget: target];
+        if let Some(image) = super::desktop_menu::sf_symbol_image(
+            crate::app::desktop_menu::spec::MenuAnchorIcon::Settings.sf_symbol(),
+        ) {
+            let () = msg_send![item, setImage: &*image];
+        }
 
         // 「关于」是第 0 项，其后是分隔线。「设置…」插在分隔线之后（下标 2），并在其后再插一条
         // 分隔线，结果为：关于 | 分隔线 | 设置… | 分隔线 | `winit` 菜单原有的其余项。

@@ -296,6 +296,7 @@ impl App {
         let doc = self.editor.active();
         let has_doc = doc.is_some();
         let has_path = doc.and_then(|d| d.path.as_deref()).is_some();
+        let editable = doc.is_some_and(|d| d.readonly_reason().is_none());
         let can_export = self.desktop_menu_state(Action::ExportPdf).enabled;
         let presets = vec![
             MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Minimal), true),
@@ -339,6 +340,17 @@ impl App {
                 MenuCommand::DesktopAction(Action::ToggleDocumentInfo),
                 has_doc,
             ),
+        ];
+        if self.note_properties_available() {
+            let mut prop_entries = self.property_menu(None);
+            prop_entries.push(MenuEntry::Separator);
+            prop_entries.push(MenuEntry::Item(MenuCommand::PropertyImportYaml, editable));
+            items.push(MenuEntry::Submenu(
+                t!("properties-add").to_owned(),
+                prop_entries,
+            ));
+        }
+        items.extend([
             MenuEntry::Item(
                 MenuCommand::OpenInStandaloneWindow,
                 !self.window.standalone_doc && has_path,
@@ -356,7 +368,7 @@ impl App {
             MenuEntry::Item(MenuCommand::CopyPath, has_path),
             MenuEntry::Separator,
             MenuEntry::Item(MenuCommand::DesktopAction(Action::Settings), true),
-        ];
+        ]);
         if self.window.standalone_doc {
             items.retain(|e| !matches!(e, MenuEntry::Item(MenuCommand::OpenInStandaloneWindow, _)));
         }

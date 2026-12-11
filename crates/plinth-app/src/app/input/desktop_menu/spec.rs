@@ -24,6 +24,238 @@ pub(crate) enum DesktopEntry {
     Divider,
 }
 
+/// Restrained semantic anchor icons shared across desktop menu renderers.
+///
+/// Only high-frequency anchor items (~25-35% of top-level commands plus concrete formatting shapes)
+/// map to an icon; abstract commands stay text-only so anchors remain scannable and unambiguous.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum MenuAnchorIcon {
+    Settings,
+    NewFile,
+    OpenFolder,
+    Save,
+    Trash,
+    Export,
+    Print,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    Search,
+    Heading,
+    Bold,
+    Italic,
+    Underline,
+    Strikethrough,
+    Highlight,
+    Code,
+    List,
+    Quote,
+    Table,
+    Link,
+    Image,
+    ClearFormatting,
+    Theme,
+    Sidebar,
+    Info,
+    Back,
+    Forward,
+    ZoomIn,
+    ZoomOut,
+    CommandPalette,
+    NewFolder,
+    Terminal,
+    Bookmark,
+    Close,
+    SplitRight,
+    SplitDown,
+}
+
+impl MenuAnchorIcon {
+    #[cfg(test)]
+    pub(crate) const ALL: &'static [Self] = &[
+        Self::Settings,
+        Self::NewFile,
+        Self::OpenFolder,
+        Self::Save,
+        Self::Trash,
+        Self::Export,
+        Self::Print,
+        Self::Undo,
+        Self::Redo,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::Search,
+        Self::Heading,
+        Self::Bold,
+        Self::Italic,
+        Self::Underline,
+        Self::Strikethrough,
+        Self::Highlight,
+        Self::Code,
+        Self::List,
+        Self::Quote,
+        Self::Table,
+        Self::Link,
+        Self::Image,
+        Self::ClearFormatting,
+        Self::Theme,
+        Self::Sidebar,
+        Self::Info,
+        Self::Back,
+        Self::Forward,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::CommandPalette,
+        Self::NewFolder,
+        Self::Terminal,
+        Self::Bookmark,
+        Self::Close,
+        Self::SplitRight,
+        Self::SplitDown,
+    ];
+
+    /// Native Apple SF Symbol name rendered on macOS top menu bar items.
+    #[cfg(target_os = "macos")]
+    pub(crate) const fn sf_symbol(self) -> &'static str {
+        match self {
+            Self::Settings => "gearshape",
+            Self::NewFile => "plus",
+            Self::OpenFolder => "folder",
+            Self::Save => "square.and.arrow.down",
+            Self::Trash => "trash",
+            Self::Export => "square.and.arrow.up",
+            Self::Print => "printer",
+            Self::Undo => "arrow.uturn.backward",
+            Self::Redo => "arrow.uturn.forward",
+            Self::Cut => "scissors",
+            Self::Copy => "doc.on.doc",
+            Self::Paste => "doc.on.clipboard",
+            Self::Search => "magnifyingglass",
+            Self::Heading => "number",
+            Self::Bold => "bold",
+            Self::Italic => "italic",
+            Self::Underline => "underline",
+            Self::Strikethrough => "strikethrough",
+            Self::Highlight => "highlighter",
+            Self::Code => "chevron.left.forwardslash.chevron.right",
+            Self::List => "list.bullet",
+            Self::Quote => "text.quote",
+            Self::Table => "tablecells",
+            Self::Link => "link",
+            Self::Image => "photo",
+            Self::ClearFormatting => "eraser",
+            Self::Theme => "circle.lefthalf.filled",
+            Self::Sidebar => "sidebar.left",
+            Self::Info => "info.circle",
+            Self::Back => "chevron.left",
+            Self::Forward => "chevron.right",
+            Self::ZoomIn => "plus.magnifyingglass",
+            Self::ZoomOut => "minus.magnifyingglass",
+            Self::CommandPalette => "command",
+            Self::NewFolder => "folder.badge.plus",
+            Self::Terminal => "terminal",
+            Self::Bookmark => "bookmark",
+            Self::Close => "xmark",
+            Self::SplitRight => "rectangle.split.2x1",
+            Self::SplitDown => "rectangle.split.1x2",
+        }
+    }
+
+    /// Matching bundled Lucide SVG icon for non-macOS menu renderers, when an exact glyph exists.
+    #[cfg(any(test, not(target_os = "macos")))]
+    #[allow(dead_code)]
+    pub(crate) const fn lucide_icon(self) -> Option<crate::icons::LucideIcon> {
+        use crate::icons::LucideIcon;
+        match self {
+            Self::Settings => Some(LucideIcon::Settings),
+            Self::NewFile => Some(LucideIcon::Plus),
+            Self::OpenFolder => Some(LucideIcon::Folder),
+            Self::Search | Self::ZoomIn | Self::ZoomOut => Some(LucideIcon::Search),
+            Self::Code => Some(LucideIcon::CodeXml),
+            Self::List => Some(LucideIcon::ListTree),
+            Self::Sidebar => Some(LucideIcon::PanelLeft),
+            Self::Info => Some(LucideIcon::Info),
+            Self::Back => Some(LucideIcon::ArrowLeft),
+            Self::Forward => Some(LucideIcon::ArrowRight),
+            Self::NewFolder => Some(LucideIcon::FolderPlus),
+            Self::Terminal => Some(LucideIcon::Terminal),
+            Self::Close => Some(LucideIcon::X),
+            _ => None,
+        }
+    }
+}
+
+/// Optional restrained anchor icon for a top-level desktop menu command.
+pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
+    use Action::*;
+    match action {
+        Settings => Some(MenuAnchorIcon::Settings),
+        NewFile => Some(MenuAnchorIcon::NewFile),
+        OpenFolder => Some(MenuAnchorIcon::OpenFolder),
+        Save => Some(MenuAnchorIcon::Save),
+        DeleteFile => Some(MenuAnchorIcon::Trash),
+        Undo => Some(MenuAnchorIcon::Undo),
+        Redo => Some(MenuAnchorIcon::Redo),
+        Cut => Some(MenuAnchorIcon::Cut),
+        Copy => Some(MenuAnchorIcon::Copy),
+        Paste => Some(MenuAnchorIcon::Paste),
+        MarkdownBold => Some(MenuAnchorIcon::Bold),
+        MarkdownItalic => Some(MenuAnchorIcon::Italic),
+        MarkdownStrikethrough => Some(MenuAnchorIcon::Strikethrough),
+        MarkdownHighlight => Some(MenuAnchorIcon::Highlight),
+        MarkdownQuote => Some(MenuAnchorIcon::Quote),
+        ToggleSidebar => Some(MenuAnchorIcon::Sidebar),
+        ToggleDocumentInfo => Some(MenuAnchorIcon::Info),
+        GoBack => Some(MenuAnchorIcon::Back),
+        GoForward => Some(MenuAnchorIcon::Forward),
+        ZoomIn => Some(MenuAnchorIcon::ZoomIn),
+        ZoomOut => Some(MenuAnchorIcon::ZoomOut),
+        ShowCommands => Some(MenuAnchorIcon::CommandPalette),
+        _ => None,
+    }
+}
+
+/// Optional restrained anchor icon for a top-level desktop submenu item.
+pub(crate) fn submenu_icon(title: &str) -> Option<MenuAnchorIcon> {
+    if title == t!("menu-export-group") {
+        Some(MenuAnchorIcon::Export)
+    } else if title == t!("menu-find-and-jump-group") {
+        Some(MenuAnchorIcon::Search)
+    } else if title == t!("menu-heading-group") {
+        Some(MenuAnchorIcon::Heading)
+    } else if title == t!("menu-code-and-math-group") {
+        Some(MenuAnchorIcon::Code)
+    } else if title == t!("menu-list-and-task-group") {
+        Some(MenuAnchorIcon::List)
+    } else if title == t!("menu-table") {
+        Some(MenuAnchorIcon::Table)
+    } else if title == t!("menu-link-group") {
+        Some(MenuAnchorIcon::Link)
+    } else if title == t!("menu-image-group") {
+        Some(MenuAnchorIcon::Image)
+    } else if title == t!("menu-theme-group") {
+        Some(MenuAnchorIcon::Theme)
+    } else {
+        None
+    }
+}
+
+/// Optional restrained anchor icon for a planned top-level menu item.
+pub(crate) fn planned_icon(title: &str) -> Option<MenuAnchorIcon> {
+    if title == t!("menu-print") {
+        Some(MenuAnchorIcon::Print)
+    } else if title == t!("menu-underline") {
+        Some(MenuAnchorIcon::Underline)
+    } else if title == t!("menu-clear-formatting") {
+        Some(MenuAnchorIcon::ClearFormatting)
+    } else {
+        None
+    }
+}
+
 impl From<Action> for DesktopEntry {
     fn from(action: Action) -> Self {
         Self::Command(action)
@@ -259,9 +491,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 Planned(t!("menu-auto-correct-spelling")),
             ],
         ),
-        #[cfg(feature = "experimental-modules")]
         Divider,
-        #[cfg(feature = "experimental-modules")]
         DesktopEntry::Group(
             t!("menu-attribution-group"),
             &[
@@ -404,13 +634,11 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ToggleStickyScroll.into(),
         ToggleMinimap.into(),
         ToggleDiffLayout.into(),
-        #[cfg(feature = "experimental-modules")]
         Divider,
-        #[cfg(feature = "experimental-modules")]
+        #[cfg(not(target_arch = "wasm32"))]
         ToggleTerminalPanel.into(),
-        #[cfg(feature = "experimental-modules")]
+        #[cfg(not(target_arch = "wasm32"))]
         EnableTerminal.into(),
-        #[cfg(feature = "experimental-modules")]
         ToggleAttribution.into(),
     ];
 
@@ -509,4 +737,68 @@ pub(crate) fn help_entries() -> Vec<DesktopEntry> {
             concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/docs/privacy.md"),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn top_level_icon_counts(entries: &[DesktopEntry]) -> (usize, usize) {
+        let mut total = 0;
+        let mut anchored = 0;
+        for entry in entries {
+            let icon = match entry {
+                DesktopEntry::Command(action) => action_icon(*action),
+                DesktopEntry::Submenu(title, _) | DesktopEntry::Group(title, _) => {
+                    submenu_icon(title)
+                }
+                DesktopEntry::Planned(title) => planned_icon(title),
+                DesktopEntry::Link(..) | DesktopEntry::ToggleFullscreen => None,
+                DesktopEntry::Divider => continue,
+            };
+            total += 1;
+            if icon.is_some() {
+                anchored += 1;
+            }
+        }
+        (anchored, total)
+    }
+
+    #[test]
+    fn menu_anchor_icons_have_unique_symbols_and_restrained_coverage() {
+        #[cfg(target_os = "macos")]
+        {
+            let mut seen = std::collections::BTreeSet::new();
+            for &icon in MenuAnchorIcon::ALL {
+                assert!(
+                    seen.insert(icon.sf_symbol()),
+                    "duplicate SF symbol {} on {icon:?}",
+                    icon.sf_symbol()
+                );
+            }
+        }
+
+        for abstract_action in [
+            Action::SelectAll,
+            Action::SaveAll,
+            Action::LocalHistory,
+            Action::ToggleReadOnly,
+            Action::AlwaysOnTop,
+        ] {
+            assert_eq!(
+                action_icon(abstract_action),
+                None,
+                "abstract action {abstract_action:?} should stay text-only"
+            );
+        }
+
+        for entries in [file_entries(true), edit_entries(), view_entries(true)] {
+            let (anchored, total) = top_level_icon_counts(&entries);
+            assert!(
+                anchored >= 5 && anchored * 2 <= total,
+                "expected restrained anchor ratio in top-level menu, got {anchored}/{total}"
+            );
+        }
+        assert!(MenuAnchorIcon::Settings.lucide_icon().is_some());
+    }
 }

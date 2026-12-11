@@ -67,6 +67,13 @@ impl App {
                         self.copy_path(&path, false);
                     }
                 }
+                MenuCommand::PropertyType(_) => {
+                    if let Some(doc) = self.editor.active() {
+                        self.run_property_menu(doc.id, doc.revision, None, command);
+                    }
+                }
+                MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
+                MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
                 _ => {}
             },
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
@@ -196,6 +203,12 @@ impl App {
                 MenuCommand::OpenImage => {
                     if let Some(path) = self.preview.markdown.menu_picture.take() {
                         self.open_path(&path);
+                    }
+                }
+                MenuCommand::RevealInTree => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.show_files();
+                        self.reveal_path(&path);
                     }
                 }
                 MenuCommand::PasteAsAi => self.paste_as_ai(),

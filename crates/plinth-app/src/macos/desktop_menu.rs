@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use objc2::runtime::Bool;
 use plinth_i18n::t;
 
-use crate::app::desktop_menu::spec::{self, DesktopEntry, action_title};
+use crate::app::desktop_menu::spec::{self, DesktopEntry, MenuAnchorIcon, action_title};
 use crate::keymap::{self, ACTIONS, Action, Context, Lookup, Stroke};
 
 use super::app_menu::{DELEGATE, add_method};
@@ -218,7 +218,7 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
             ),
         ];
         for (offset, (label, entries)) in menus.into_iter().enumerate() {
-            if let Some((root, _menu)) = submenu(label, &entries, target) {
+            if let Some((root, _menu)) = submenu(label, &entries, target, true) {
                 let count: isize = msg_send![main, numberOfItems];
                 let index = count.min(1 + offset as isize);
                 let () = msg_send![main, insertItem: &*root, atIndex: index];
@@ -228,17 +228,53 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
         let window_menu: *mut AnyObject = msg_send![app, windowsMenu];
         if let Some(window_menu) = window_menu.as_ref() {
             let fullscreen = System(t!("menu-fullscreen"), sel!(toggleFullScreen:));
-            append(window_menu, &fullscreen, target);
-            append(window_menu, &Divider, target);
+            append(window_menu, &fullscreen, target, false, None);
+            append(window_menu, &Divider, target, false, None);
             let tabs = Group(t!("menu-tabs-and-splits"), spec::window_tab_actions());
-            append(window_menu, &tabs, target);
+            append(window_menu, &tabs, target, false, None);
         }
 
         let help: Vec<Entry> = spec::help_entries().into_iter().map(Into::into).collect();
-        if let Some((root, menu)) = submenu(t!("menu-help"), &help, target) {
+        if let Some((root, menu)) = submenu(t!("menu-help"), &help, target, true) {
             let () = msg_send![main, addItem: &*root];
             let () = msg_send![app, setHelpMenu: &*menu];
         }
+    }
+}
+
+fn entry_icon(entry: &Entry) -> Option<MenuAnchorIcon> {
+    match entry {
+        Entry::Command(action) => spec::action_icon(*action),
+        Entry::Submenu(title, _) | Entry::Group(title, _) => spec::submenu_icon(title),
+        Entry::Planned(title) => spec::planned_icon(title),
+        Entry::System(..) | Entry::Link(..) | Entry::Divider => None,
+    }
+}
+
+/// Returns a native template `NSImage` backed by the named Apple SF Symbol.
+pub(super) unsafe fn sf_symbol_image(symbol: &str) -> Option<Retained<AnyObject>> {
+    let name = ns_string(symbol)?;
+    // SAFETY: 主线程由调用方保证；`NSImage +imageWithSystemSymbolName:accessibilityDescription:`
+    // 为 AppKit 公开类方法，返回自动释放的模板 NSImage 或 nil，判空后用 Retained::retain 持有。
+    unsafe {
+        let image: *mut AnyObject = msg_send![
+            class!(NSImage),
+            imageWithSystemSymbolName: &*name,
+            accessibilityDescription: std::ptr::null::<AnyObject>()
+        ];
+        Retained::retain(image)
+    }
+}
+
+/// Transparent 14x14 template image keeping iconless menu sections aligned on the same text rail.
+pub(super) unsafe fn spacer_image() -> Option<Retained<AnyObject>> {
+    // SAFETY: 主线程由调用方保证；`[[NSImage alloc] initWithSize:]` 创建空白透明模板图。
+    unsafe {
+        let image: *mut AnyObject = msg_send![class!(NSImage), alloc];
+        let image: *mut AnyObject = msg_send![image, initWithSize: CGSize::new(14.0, 14.0)];
+        let image = Retained::from_raw(image)?;
+        let () = msg_send![&*image, setTemplate: Bool::YES];
+        Some(image)
     }
 }
 
@@ -248,6 +284,7 @@ unsafe fn submenu(
     title: &str,
     entries: &[Entry],
     target: &AnyObject,
+    top_level: bool,
 ) -> Option<(Retained<AnyObject>, Retained<AnyObject>)> {
     let label = ns_string(title)?;
     // SAFETY: 主线程并且委托有效，由调用方保证。菜单与菜单项由 Retained 持有。
@@ -257,8 +294,23 @@ unsafe fn submenu(
         let menu = Retained::from_raw(menu)?;
         let () = msg_send![&*menu, setDelegate: target];
         let () = msg_send![&*menu, setAutoenablesItems: Bool::NO];
-        for entry in entries {
-            append(&menu, entry, target);
+        let align_sections = top_level && entries.iter().any(|entry| entry_icon(entry).is_some());
+        let spacer = if align_sections { spacer_image() } else { None };
+        for (section_index, section) in entries
+            .split(|entry| matches!(entry, Entry::Divider))
+            .enumerate()
+        {
+            if section_index > 0 {
+                append(&menu, &Entry::Divider, target, false, None);
+            }
+            let section_needs_spacer = align_sections
+                && !section
+                    .iter()
+                    .any(|entry| entry_icon(entry).is_some() || matches!(entry, Entry::System(..)));
+            for entry in section {
+                let row_spacer = section_needs_spacer.then_some(spacer.as_deref()).flatten();
+                append(&menu, entry, target, top_level, row_spacer);
+            }
         }
         let item = native_item(title, None)?;
         let () = msg_send![&*item, setSubmenu: &*menu];
@@ -268,14 +320,20 @@ unsafe fn submenu(
 
 /// # Safety
 /// 菜单和委托须在主线程上有效。
-unsafe fn append(menu: &AnyObject, entry: &Entry, target: &AnyObject) {
+unsafe fn append(
+    menu: &AnyObject,
+    entry: &Entry,
+    target: &AnyObject,
+    with_icon: bool,
+    spacer: Option<&AnyObject>,
+) {
     // SAFETY: 主线程且菜单、委托有效，由调用方保证。addItem 会持有插入的对象。
     unsafe {
         let item = match entry {
             Entry::Command(action) => action_item(*action, target),
             Entry::Group(title, actions) => {
                 let children: Vec<_> = actions.iter().copied().map(Entry::Command).collect();
-                submenu(title, &children, target).map(|(item, _)| {
+                submenu(title, &children, target, false).map(|(item, _)| {
                     if let Some(&action) = actions.first()
                         && action.module() == Some(crate::keymap::Module::Agent)
                     {
@@ -291,7 +349,7 @@ unsafe fn append(menu: &AnyObject, entry: &Entry, target: &AnyObject) {
                 })
             }
             Entry::Submenu(title, children) => {
-                submenu(title, children, target).map(|(item, _)| item)
+                submenu(title, children, target, false).map(|(item, _)| item)
             }
             Entry::Planned(title) => native_item(&spec::planned_title(title), None).map(|item| {
                 let () = msg_send![&*item, setEnabled: Bool::NO];
@@ -311,6 +369,15 @@ unsafe fn append(menu: &AnyObject, entry: &Entry, target: &AnyObject) {
             }
         };
         if let Some(item) = item {
+            if with_icon {
+                if let Some(icon) = entry_icon(entry) {
+                    if let Some(image) = sf_symbol_image(icon.sf_symbol()) {
+                        let () = msg_send![&*item, setImage: &*image];
+                    }
+                } else if let Some(spacer) = spacer {
+                    let () = msg_send![&*item, setImage: spacer];
+                }
+            }
             let () = msg_send![menu, addItem: &*item];
         }
     }
@@ -372,5 +439,30 @@ mod tests {
         let copy = effective_shortcut(Action::Copy, Context::Other, true).unwrap();
         assert_eq!(copy.key, KeyCode::Char('c'));
         assert_eq!(copy.mods, Mods::META);
+        keymap::install(Preset::VsCode, &Custom::default());
+    }
+
+    #[test]
+    fn every_menu_anchor_sf_symbol_resolves_to_native_nsimage() {
+        assert_eq!(
+            crate::macos::tests::method_encoding(
+                c"NSImage",
+                sel!(imageWithSystemSymbolName:accessibilityDescription:),
+                false,
+            ),
+            "@@:@@"
+        );
+        // SAFETY: `NSImage +imageWithSystemSymbolName:accessibilityDescription:` 和
+        // `initWithSize:` 为线程安全的只读图像构建 API，仅在断言后立即释放。
+        unsafe {
+            assert!(spacer_image().is_some(), "spacer image should allocate");
+            for &icon in MenuAnchorIcon::ALL {
+                assert!(
+                    sf_symbol_image(icon.sf_symbol()).is_some(),
+                    "missing SF Symbol {} for {icon:?}",
+                    icon.sf_symbol()
+                );
+            }
+        }
     }
 }
