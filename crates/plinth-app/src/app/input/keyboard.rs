@@ -111,7 +111,7 @@ impl App {
             let copying = stroke.is_some_and(|stroke| {
                 matches!(
                     self.lookup_shortcut(stroke, self.pending_chord),
-                    Lookup::Run(actions) if matches!(actions.first(), Some(Action::Copy | Action::MarkdownCopy | Action::MarkdownCopyRich))
+                    Lookup::Run(actions) if matches!(actions.first(), Some(Action::Copy | Action::MarkdownCopy | Action::MarkdownCopyPlain | Action::MarkdownCopyHtml | Action::MarkdownCopyRich))
                 )
             });
             if !copying {

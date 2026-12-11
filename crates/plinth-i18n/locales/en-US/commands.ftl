@@ -89,6 +89,8 @@ cmd-markdown-focus-mode = Markdown: Toggle Focus Mode
 cmd-markdown-typewriter-mode = Markdown: Toggle Typewriter Mode
 cmd-markdown-paste-plain = Markdown: Paste as Plain Text
 cmd-markdown-copy = Copy as Markdown
+cmd-markdown-copy-plain = Copy as Plain Text
+cmd-markdown-copy-html = Copy as HTML
 cmd-markdown-copy-rich = Copy as Rich Text
 cmd-toggle-attribution = AI Attribution: Toggle Highlights
 cmd-paste-as-ai = AI Attribution: Paste as AI
@@ -303,3 +305,5 @@ cmd-markdown-preserve-line-breaks = Markdown: Toggle Visible Line Breaks
 
 cmd-move-tab-to-window = Move Tab to New Window
 cmd-open-in-new-tab = Open in New Tab
+cmd-reopen-with-encoding = Reopen with Encoding
+cmd-save-with-encoding = Save with Encoding

@@ -76,10 +76,14 @@ fn skipped_elements_and_relative_addresses() {
     let html = "<head><base href=\"https://a.dev/\"><title>t</title></head>\
         <script>let s = \"<div>\";</script><h2>标题</h2>";
     assert_eq!(md(html), "## 标题\n");
-    // 相对地址的链接和图片只保留文字。
-    let html = "<p><a href=\"/guide\">指南</a> <a href=\"mailto:a@b.c\">信</a>\
-        <img src=\"logo.png\" alt=\"标志\"></p>";
-    assert_eq!(md(html), "指南 [信](mailto:a@b.c)标志\n");
+    // 站内根路径 `/guide` 与危险/内嵌协议保留文字；文档相对路径的链接与图片保留目标。
+    let html = "<p><a href=\"/guide\">指南</a> <a href=\"mailto:a@b.c\">信</a> \
+        <a href=\"./sub/note.md\">笔记</a> <a href=\"javascript:alert(1)\">脚本</a> \
+        <img src=\"assets/logo.png\" alt=\"标志\"></p>";
+    assert_eq!(
+        md(html),
+        "指南 [信](mailto:a@b.c) [笔记](./sub/note.md) 脚本 ![标志](assets/logo.png)\n"
+    );
 }
 
 #[test]
@@ -98,4 +102,18 @@ fn plain_text_stays_plain() {
         md("<ol start=\"4294967295\"><li>a</li><li>b</li></ol>"),
         "1. a\n2. b\n"
     );
+}
+
+#[test]
+fn html_table_tsv_extracts_structured_tables_and_ignores_single_cell() {
+    let html = "<table><tr><th>名称</th><th>说明</th></tr><tr><td><strong>重点</strong></td><td>甲<br>乙</td></tr></table>";
+    assert_eq!(
+        html_table_tsv(html).as_deref(),
+        Some("名称\t说明\n**重点**\t甲<br>乙")
+    );
+    assert_eq!(
+        html_table_tsv("<table><tr><td>唯一</td></tr></table>"),
+        None
+    );
+    assert_eq!(html_table_tsv("<p>普通段落</p>"), None);
 }

@@ -299,6 +299,8 @@ fn round_trips_through_json() {
         markdown_typewriter: Some(true),
         markdown_preserve_line_breaks: Some(true),
         markdown_selection_toolbar: Some(false),
+        markdown_auto_pair: Some(false),
+        markdown_tab_escape: Some(false),
         markdown_image_folder: Some("${filename}.assets".to_string()),
         markdown_image_name: Some("${date}".to_string()),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
@@ -333,6 +335,9 @@ fn round_trips_through_json() {
         format_on_save: Some(false),
         format_on_save_exclude: vec!["markdown".to_string(), "yaml".to_string()],
         files_exclude: vec!["**/generated".to_owned(), "*.trace".to_owned()],
+        files_visibility: Some(FileTreeVisibility::SupportedOnly),
+        default_line_ending: Some(DefaultEol::CrLf),
+        insert_final_newline: Some(true),
         format_commands: BTreeMap::from([(
             "python".to_string(),
             "sh -c 'ruff format - | cat'".to_string(),

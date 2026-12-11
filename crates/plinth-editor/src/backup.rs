@@ -30,6 +30,11 @@ const MAGIC: &str = "plinth-backup 1 ";
 /// 还没有换行的不是备份，不必把整个文件读进来。
 const HEADER_LIMIT: u64 = 64 << 10;
 
+/// 没有打开目录的窗口可用的备份槽位数（见 [`Backups::folderless`]）。
+///
+/// 取 16（经验值）：同时开着超过这么多个无目录窗口时，多出来的窗口暂不备份。
+pub const FOLDERLESS_SLOTS: usize = 16;
+
 /// 一个目录对应的备份集合，即存放这些备份的子目录。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Backups {
@@ -113,6 +118,20 @@ impl Backups {
     /// 子目录名是 `folder` 路径的 FNV-1a 哈希（16 位十六进制），空窗口使用 `empty`。
     pub fn new(root: &Path, folder: Option<&Path>) -> Backups {
         let key = folder.map_or_else(|| "empty".to_owned(), folder_key);
+        Backups {
+            dir: root.join(key),
+        }
+    }
+
+    /// 没有打开目录的窗口的第 `slot` 个备份槽位（从 0 起，小于 [`FOLDERLESS_SLOTS`]）。
+    ///
+    /// 第 0 个即 [`Self::new`] 的 `empty`，其余为 `empty-1`、`empty-2`……：同时开着的几个无目录
+    /// 窗口各占一个槽位，各自加锁、各自备份，互不干扰。
+    pub fn folderless(root: &Path, slot: usize) -> Backups {
+        let key = match slot {
+            0 => "empty".to_owned(),
+            n => format!("empty-{n}"),
+        };
         Backups {
             dir: root.join(key),
         }

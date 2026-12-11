@@ -223,6 +223,7 @@ impl Document {
         self.disk_mtime = written.mtime;
         self.disk_len = written.len;
         self.conflict = false;
+        self.disk_deleted = false;
         Ok(())
     }
 }

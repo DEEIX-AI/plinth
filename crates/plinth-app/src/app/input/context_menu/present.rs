@@ -91,6 +91,11 @@ impl App {
                     }
                     return;
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                SettingsPart::SyncFolderOpen(index) => {
+                    self.open_context_menu(MenuTarget::SyncFolder(index), (x, y));
+                    return;
+                }
                 _ => {}
             }
         }
@@ -172,6 +177,19 @@ impl App {
             MenuTarget::SearchResult(path, m)
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
             MenuTarget::Diff(id, right)
+        } else if !self.notebook_sidebar()
+            && self.panels.sidebar.visible
+            && self.panels.sidebar.view == SidebarView::Files
+            && let Some((_, index)) = self
+                .panels
+                .sidebar
+                .navigation
+                .recent
+                .iter()
+                .find(|(rect, _)| rect.contains(x, y))
+                .copied()
+        {
+            MenuTarget::RecentFolder(index)
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some(block) = self.terminal_context_target(x, y) {
@@ -368,6 +386,12 @@ impl App {
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
                 .collect(),
+            MenuTarget::DefaultLineEnding => (0..plinth_config::DefaultEol::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::DefaultLineEnding(i), true))
+                .collect(),
+            MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
+                .collect(),
             MenuTarget::SettingsLanguage => {
                 let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
                     .into_iter()
@@ -441,10 +465,27 @@ impl App {
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
                 ]);
-                menu.extend(
-                    (1..roots.len())
-                        .map(|i| MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(i), true)),
-                );
+                for i in 1..roots.len() {
+                    menu.push(MenuEntry::Item(
+                        MenuCommand::SwitchNotebookWorkspace(i),
+                        true,
+                    ));
+                    menu.push(MenuEntry::Alternate(
+                        MenuCommand::OpenNotebookWorkspaceInNewWindow(i),
+                        true,
+                    ));
+                }
+                if roots.len() > 1 {
+                    let new_window_items: Vec<MenuEntry> = (1..roots.len())
+                        .map(|i| {
+                            MenuEntry::Item(MenuCommand::OpenNotebookWorkspaceInNewWindow(i), true)
+                        })
+                        .collect();
+                    menu.push(MenuEntry::Submenu(
+                        t!("menu-open-in-new-window").to_owned(),
+                        new_window_items,
+                    ));
+                }
                 menu.extend([
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::NotebookSearch, true),
@@ -477,6 +518,14 @@ impl App {
                         .as_ref()
                         .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
+                if is_markdown {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::CopyRichText, true),
+                        MenuEntry::Item(MenuCommand::CopyPlainText, true),
+                        MenuEntry::Item(MenuCommand::CopyHtml, true),
+                    ]);
+                }
                 if is_markdown && self.agent_enabled() {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(
@@ -519,6 +568,9 @@ impl App {
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
                     MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
+                    MenuEntry::Item(MenuCommand::CopyRichText, selected),
+                    MenuEntry::Item(MenuCommand::CopyPlainText, selected),
+                    MenuEntry::Item(MenuCommand::CopyHtml, selected),
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
                     MenuEntry::Separator,
@@ -697,6 +749,31 @@ impl App {
                     doc.encoding.writable() && doc.can_save_with(encoding)
                 })
             }
+            MenuTarget::ReopenEncoding(id) => {
+                let Some(doc) = self.editor.document(*id) else {
+                    return;
+                };
+                let large = doc.is_large();
+                encoding_reopen_menu(|encoding| {
+                    doc.path.is_some() && (!large || encoding == plinth_editor::Encoding::Utf8)
+                })
+            }
+            MenuTarget::SaveEncoding(id) => {
+                let Some(doc) = self.editor.document(*id) else {
+                    return;
+                };
+                encoding_save_menu(|encoding| {
+                    doc.encoding.writable() && doc.can_save_with(encoding)
+                })
+            }
+            MenuTarget::RecentFolder(i) => vec![
+                MenuEntry::Item(MenuCommand::OpenRecent(*i), true),
+                MenuEntry::Item(MenuCommand::OpenRecentInNewWindow(*i), true),
+            ],
+            MenuTarget::SyncFolder(_) => vec![
+                MenuEntry::Item(MenuCommand::OpenFiles, true),
+                MenuEntry::Item(MenuCommand::OpenInNewWindow, true),
+            ],
             MenuTarget::Language(id) => {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
@@ -774,6 +851,8 @@ impl App {
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::DropFolder
                 | MenuTarget::MarkdownDropFileAction
+                | MenuTarget::DefaultLineEnding
+                | MenuTarget::FilesVisibility
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
                 | MenuTarget::TerminalPosition
@@ -797,6 +876,8 @@ impl App {
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
+            MenuTarget::DefaultLineEnding => Some(Setting::DefaultLineEnding),
+            MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),

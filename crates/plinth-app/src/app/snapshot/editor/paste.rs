@@ -230,3 +230,34 @@ fn the_tree_copies_files_and_pastes_text_and_images_as_new_files() {
 
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn pasted_image_path_with_trailing_newline_becomes_clean_image_link() {
+    let dir = search_folder("paste-newline-path");
+    let mut app = app_with(&dir, false);
+    open_markdown(&mut app, &dir, "");
+
+    let outside = std::env::temp_dir().join(format!("thinkpad230-{}.jpg", std::process::id()));
+    std::fs::write(&outside, b"jpg").unwrap();
+    let dirty = PathBuf::from(format!("{}\n", outside.display()));
+    app.clipboard.copied_files = vec![dirty];
+    app.paste();
+
+    let result = text(&app);
+    assert!(
+        result.starts_with(&format!("![thinkpad230-{}](", std::process::id())),
+        "expected clean markdown image syntax, got: {result:?}"
+    );
+    assert!(
+        !result.contains('\n') && !result.contains('\r'),
+        "pasted image link must not contain line breaks: {result:?}"
+    );
+    let copied_name = outside.file_name().unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("docs").join(copied_name)).unwrap(),
+        b"jpg"
+    );
+
+    let _ = std::fs::remove_file(&outside);
+    let _ = std::fs::remove_dir_all(&dir);
+}
