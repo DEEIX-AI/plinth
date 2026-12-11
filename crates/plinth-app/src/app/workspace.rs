@@ -28,6 +28,7 @@ pub(crate) mod outline;
 pub(crate) mod panes;
 pub(crate) mod picker;
 pub(super) mod recent;
+pub(super) mod relocate;
 pub(super) mod session;
 pub(super) mod tab_drag;
 pub(crate) mod tab_names;

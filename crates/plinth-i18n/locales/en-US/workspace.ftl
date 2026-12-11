@@ -488,6 +488,7 @@ workspace-folder-missing = Couldn’t find “{ $path }”
 workspace-jump-list-recent = Recent Folders
 workspace-jump-list-recent-files = Recent Files
 workspace-reloaded = Reloaded { $names }
+workspace-links-updated = Updated { $links } links in { $files } notes
 workspace-disk-conflicts = { $names } changed on disk and conflict with unsaved changes; switch to each tab to choose which version to keep
 
 ## Closing

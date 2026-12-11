@@ -369,6 +369,56 @@ impl MarkdownPreview {
         }
     }
 
+    /// 文件或目录重命名/移动后，同步迁移按路径记忆的预览滚动位置、属性折叠态和排版缓存。
+    pub(crate) fn relocate_paths(&mut self, from: &Path, to: &Path) {
+        let to_canon = plinth_editor::canonical_path(to);
+        let from_canon = plinth_editor::canonical_source(from, &to_canon);
+        let rebase_one = |path: &Path| -> Option<PathBuf> {
+            for (src, dst) in [(from, to), (&from_canon, &to_canon)] {
+                if let Ok(rest) = path.strip_prefix(src) {
+                    return Some(if rest.as_os_str().is_empty() {
+                        dst.to_path_buf()
+                    } else {
+                        dst.join(rest)
+                    });
+                }
+            }
+            None
+        };
+
+        if let Some(current) = self.doc_path.as_deref()
+            && let Some(next) = rebase_one(current)
+        {
+            self.doc_path = Some(next);
+        }
+        let scroll_keys: Vec<PathBuf> = self.path_scrolls.keys().cloned().collect();
+        for old in scroll_keys {
+            if let Some(new) = rebase_one(&old)
+                && new != old
+                && let Some(y) = self.path_scrolls.remove(&old)
+            {
+                self.path_scrolls.insert(new, y);
+            }
+        }
+        let collapsed_keys: Vec<PathBuf> = self.path_property_collapsed.iter().cloned().collect();
+        for old in collapsed_keys {
+            if let Some(new) = rebase_one(&old)
+                && new != old
+                && self.path_property_collapsed.remove(&old)
+            {
+                self.path_property_collapsed.insert(new);
+            }
+        }
+        for (path, _) in &mut self.recent_memos {
+            if let Some(new) = rebase_one(path) {
+                *path = new;
+            }
+        }
+        self.links.clear();
+        self.images
+            .evict_paths(false, &[from.to_path_buf(), to.to_path_buf()]);
+    }
+
     /// 整篇替换或重新载入磁盘版本后，重置文档 `id` 的块级排版缓存与瞬时交互状态。
     pub(crate) fn reset_doc_transients(&mut self, id: DocumentId) {
         self.session.live.forget_doc(id);

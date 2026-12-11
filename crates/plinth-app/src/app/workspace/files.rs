@@ -512,6 +512,7 @@ impl App {
         });
         self.jumps.navigation.relocate(from, to);
         self.jumps.paths.relocate(from, to);
+        self.relocate_workspace_references(from, to);
         let moved = vec![from.to_path_buf(), to.to_path_buf()];
         self.notebook_search_changed(false, &moved);
         self.picker_touched(moved);
