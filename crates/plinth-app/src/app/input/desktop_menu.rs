@@ -65,7 +65,8 @@ impl App {
                 }
                 SyncWorkspace => !cfg!(target_arch = "wasm32") && self.editor.root().is_some(),
                 Save | SaveAs | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
-                | ExportDocx | MarkdownCopyRich | CloseTab => doc.is_some(),
+                | ExportDocx | MarkdownCopyPlain | MarkdownCopyHtml | MarkdownCopyRich
+                | CloseTab => doc.is_some(),
                 ReopenClosed => !self.history.closed.is_empty(),
                 CloseFolder => self.editor.root().is_some(),
                 RevealActiveFile | CopyActivePath | CopyRelativePath | CopyReference => {

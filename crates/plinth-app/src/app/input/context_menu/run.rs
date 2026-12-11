@@ -131,6 +131,9 @@ impl App {
                 MenuCommand::CopyMarkdown => {
                     self.copy_note_selection(true);
                 }
+                MenuCommand::CopyRichText => self.copy_as_rich_text(),
+                MenuCommand::CopyPlainText => self.copy_as_plain_text(),
+                MenuCommand::CopyHtml => self.copy_as_html(),
                 MenuCommand::CopyLinkText | MenuCommand::CopyLinkAddress => {
                     if let Some((target, label)) = self.preview.markdown.menu_link.take() {
                         let text = if command == MenuCommand::CopyLinkText {
@@ -553,6 +556,9 @@ impl App {
             MenuCommand::RemoveBookmark => self.set_bookmark(false),
             MenuCommand::ListBookmarks => self.list_bookmarks(),
             MenuCommand::CopyReference => self.copy_reference(false),
+            MenuCommand::CopyRichText => self.copy_as_rich_text(),
+            MenuCommand::CopyPlainText => self.copy_as_plain_text(),
+            MenuCommand::CopyHtml => self.copy_as_html(),
             MenuCommand::PasteAsAi => self.paste_as_ai(),
             MenuCommand::PasteEditsFromAi => self.paste_edits_from_ai(),
             MenuCommand::MarkSelectionAsAi => {

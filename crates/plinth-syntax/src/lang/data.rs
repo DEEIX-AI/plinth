@@ -676,7 +676,7 @@ pub(super) static MARKDOWN: Language = Language {
     extensions: &["md", "markdown", "mdown", "mkd", "mkdn"],
     block_comments: &[("<!--", "-->")],
     markdown: true,
-    surround: &['*', '_', '~', '$'],
+    surround: &['*', '_', '~', '$', '`'],
     indent_unit: "  ",
     ..BASE
 };

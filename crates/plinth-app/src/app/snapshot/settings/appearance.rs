@@ -162,6 +162,7 @@ fn a_font_can_be_chosen_from_the_menu() {
     let mut app = app_with(&dir, false);
     app.open_settings();
     app.settings_show_page(Setting::EditorFont.page().unwrap());
+    app.settings_scroll_setting_into_view(Setting::EditorFont);
     paint(&mut app);
 
     // 点输入框右端的按钮弹出字体菜单；点其余位置仍是输入框。

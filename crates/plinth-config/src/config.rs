@@ -144,6 +144,8 @@ pub struct Config {
     pub markdown_preserve_line_breaks: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
     pub markdown_selection_toolbar: Option<bool>,
+    /// 实时编辑 Markdown 时是否自动配对行内成对符号（`*`、`_`、`` ` ``、`~`、`$`），默认为是。
+    pub markdown_auto_pair: Option<bool>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
     /// 时为文档所在的目录。
     pub markdown_image_folder: Option<String>,
@@ -915,6 +917,7 @@ impl Config {
         bool_field!("typewriterMode", markdown_typewriter),
         bool_field!("preserveLineBreaks", markdown_preserve_line_breaks),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
+        bool_field!("autoPair", markdown_auto_pair),
         string_field!("imageFolder", markdown_image_folder),
         string_field!("imageName", markdown_image_name),
         Field {

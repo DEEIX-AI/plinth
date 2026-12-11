@@ -421,6 +421,8 @@ impl App {
             MarkdownCopy => {
                 self.copy_note_selection(true);
             }
+            MarkdownCopyPlain => self.copy_as_plain_text(),
+            MarkdownCopyHtml => self.copy_as_html(),
             MarkdownCopyRich => self.copy_as_rich_text(),
             ToggleAttribution => self.toggle_attribution_display(),
             PasteAsAi => self.paste_as_ai(),

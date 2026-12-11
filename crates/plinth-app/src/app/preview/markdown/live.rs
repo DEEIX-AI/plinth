@@ -35,7 +35,7 @@ pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
 }
 
 impl App {
-    pub(super) fn set_table_selection_overlay(&mut self, sel: super::TableSelection) {
+    pub(in crate::app) fn set_table_selection_overlay(&mut self, sel: super::TableSelection) {
         let doc_id = sel.doc;
         self.preview.markdown.table_selection = Some(sel);
         self.preview.markdown.session.overlays.activate(
@@ -286,8 +286,9 @@ impl App {
             LiveKeyAction::SpaceRule => self.live_space(),
             LiveKeyAction::FenceChar(ch) => {
                 let mut buf = [0u8; 4];
-                self.live_fence_char(ch.encode_utf8(&mut buf))
+                self.live_fence_char(ch.encode_utf8(&mut buf)) || self.live_inline_pair(ch)
             }
+            LiveKeyAction::InlinePair(ch) => self.live_inline_pair(ch),
             LiveKeyAction::Vertical { down, page } => {
                 let step = page.then(|| (area.h * 0.9).max(self.fonts.line_height));
                 self.live_vertical(down, step);

@@ -474,6 +474,14 @@ impl App {
                         .as_ref()
                         .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
+                if is_markdown {
+                    menu.extend([
+                        MenuEntry::Separator,
+                        MenuEntry::Item(MenuCommand::CopyRichText, true),
+                        MenuEntry::Item(MenuCommand::CopyPlainText, true),
+                        MenuEntry::Item(MenuCommand::CopyHtml, true),
+                    ]);
+                }
                 if is_markdown && self.agent_enabled() {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(
@@ -516,6 +524,9 @@ impl App {
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
                     MenuEntry::Item(MenuCommand::CopyMarkdown, selected),
+                    MenuEntry::Item(MenuCommand::CopyRichText, selected),
+                    MenuEntry::Item(MenuCommand::CopyPlainText, selected),
+                    MenuEntry::Item(MenuCommand::CopyHtml, selected),
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
                     MenuEntry::Separator,

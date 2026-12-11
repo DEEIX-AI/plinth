@@ -175,6 +175,7 @@ impl SettingsPage {
                     t!("settings-section-markdown-writing"),
                     vec![
                         Setting::SelectionToolbar,
+                        Setting::MarkdownAutoPair,
                         Setting::MarkdownShortcuts,
                         Setting::MarkdownLineNumbers,
                         Setting::MarkdownCodeLineNumbers,

@@ -141,6 +141,10 @@ pub enum Action {
     MarkdownPastePlain,
     /// 把选区复制为 Markdown。
     MarkdownCopy,
+    /// 将选区或笔记复制为纯文本（去除 Markdown 语法标记）。
+    MarkdownCopyPlain,
+    /// 将选区或笔记渲染并复制为 HTML 源码。
+    MarkdownCopyHtml,
     /// Copy selection or note as formatted rich text (HTML).
     MarkdownCopyRich,
     /// 切换或开启 AI 内容归属高亮显示。
@@ -450,6 +454,8 @@ impl Action {
             MarkdownTypewriterMode => t!("cmd-markdown-typewriter-mode"),
             MarkdownPastePlain => t!("cmd-markdown-paste-plain"),
             MarkdownCopy => t!("cmd-markdown-copy"),
+            MarkdownCopyPlain => t!("cmd-markdown-copy-plain"),
+            MarkdownCopyHtml => t!("cmd-markdown-copy-html"),
             MarkdownCopyRich => t!("cmd-markdown-copy-rich"),
             ToggleAttribution => t!("cmd-toggle-attribution"),
             PasteAsAi => t!("cmd-paste-as-ai"),
@@ -677,6 +683,8 @@ impl Action {
             | MarkdownTypewriterMode
             | MarkdownPastePlain
             | MarkdownCopy
+            | MarkdownCopyPlain
+            | MarkdownCopyHtml
             | MarkdownCopyRich
             | ToggleAttribution
             | PasteAsAi
@@ -923,6 +931,8 @@ impl Action {
             | MarkdownTypewriterMode
             | MarkdownPastePlain
             | MarkdownCopy
+            | MarkdownCopyPlain
+            | MarkdownCopyHtml
             | MarkdownCopyRich
             | ToggleAttribution
             | PasteAsAi
@@ -1166,6 +1176,8 @@ pub const ACTIONS: &[Action] = {
         MarkdownTypewriterMode,
         MarkdownPastePlain,
         MarkdownCopy,
+        MarkdownCopyPlain,
+        MarkdownCopyHtml,
         MarkdownCopyRich,
         ToggleAttribution,
         PasteAsAi,
