@@ -433,3 +433,59 @@ namespace tools {
     );
     assert_eq!(names("hpp", &long), ["A"]);
 }
+
+#[test]
+fn markdown_recognizes_setext_headings_and_skips_front_matter_and_rules() {
+    let text = "\
+---
+title: Demo
+---
+
+Main Title
+===
+
+Subtitle Section
+---
+
+### Deep ATX
+
+---
+
+```markdown
+Ignored Heading
+===
+```
+
+> Quote line
+---
+
+- list item
+---
+
+  Indented Setext
+  ---
+";
+    let language = plinth_syntax::detect("doc.md");
+    let found = symbols(&Rope::from_str(text), language);
+    let summary: Vec<_> = found
+        .iter()
+        .map(|s| {
+            (
+                s.name.as_str(),
+                s.heading,
+                s.depth,
+                s.line,
+                s.container.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Main Title", 1, 0, 4, None),
+            ("Subtitle Section", 2, 1, 7, Some("Main Title")),
+            ("Deep ATX", 3, 2, 10, Some("Subtitle Section")),
+            ("Indented Setext", 2, 1, 25, Some("Main Title")),
+        ]
+    );
+}

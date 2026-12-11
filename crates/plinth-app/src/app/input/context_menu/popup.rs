@@ -962,6 +962,14 @@ impl App {
                 plinth_config::FolderDrop::ALL.get(i)
                     == Some(&self.config.drop_folder.unwrap_or_default())
             }
+            MenuCommand::DefaultLineEnding(i) => {
+                plinth_config::DefaultEol::ALL.get(i)
+                    == Some(&self.config.default_line_ending.unwrap_or_default())
+            }
+            MenuCommand::FilesVisibility(i) => {
+                plinth_config::FileTreeVisibility::ALL.get(i)
+                    == Some(&self.config.files_visibility.unwrap_or_default())
+            }
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()
                     || self.extensions.active_localization_index().is_none())

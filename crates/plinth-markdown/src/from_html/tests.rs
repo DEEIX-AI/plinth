@@ -76,10 +76,14 @@ fn skipped_elements_and_relative_addresses() {
     let html = "<head><base href=\"https://a.dev/\"><title>t</title></head>\
         <script>let s = \"<div>\";</script><h2>标题</h2>";
     assert_eq!(md(html), "## 标题\n");
-    // 相对地址的链接和图片只保留文字。
-    let html = "<p><a href=\"/guide\">指南</a> <a href=\"mailto:a@b.c\">信</a>\
-        <img src=\"logo.png\" alt=\"标志\"></p>";
-    assert_eq!(md(html), "指南 [信](mailto:a@b.c)标志\n");
+    // 站内根路径 `/guide` 与危险/内嵌协议保留文字；文档相对路径的链接与图片保留目标。
+    let html = "<p><a href=\"/guide\">指南</a> <a href=\"mailto:a@b.c\">信</a> \
+        <a href=\"./sub/note.md\">笔记</a> <a href=\"javascript:alert(1)\">脚本</a> \
+        <img src=\"assets/logo.png\" alt=\"标志\"></p>";
+    assert_eq!(
+        md(html),
+        "指南 [信](mailto:a@b.c) [笔记](./sub/note.md) 脚本 ![标志](assets/logo.png)\n"
+    );
 }
 
 #[test]

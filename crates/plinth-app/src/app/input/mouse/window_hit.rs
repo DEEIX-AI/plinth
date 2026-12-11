@@ -105,6 +105,7 @@ impl App {
                 self.hits.notice_card,
                 self.hits.notice_button,
                 self.hits.conflict_card.as_ref().map(|(r, _)| *r),
+                self.hits.deleted_card.as_ref().map(|(r, _)| *r),
                 self.hits.tree_more,
             ]
             .into_iter()

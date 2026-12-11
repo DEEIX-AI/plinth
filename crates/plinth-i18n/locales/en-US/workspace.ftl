@@ -310,6 +310,18 @@ workspace-picker-symbols = { $count ->
         [one] { $count } symbol
        *[other] { $count } symbols
     }
+workspace-picker-headings = { $count ->
+        [one] { $count } heading
+       *[other] { $count } headings
+    }
+workspace-picker-folder-count = { $count ->
+        [one] { $count } folder
+       *[other] { $count } folders
+    }
+workspace-picker-filter-all = All
+workspace-picker-filter-open = Open
+workspace-picker-filter-recent = Recent
+workspace-picker-filter-folders = Folders
 workspace-picker-files-matched = { $total ->
         [one] { $matched } / { $total } file
        *[other] { $matched } / { $total } files
@@ -434,6 +446,7 @@ workspace-reveal-failed = { $action } failed: { $error }
 workspace-add-folder-none = Open a folder first
 workspace-add-folder-remote = Adding folders isn’t supported for remote folders yet
 workspace-add-folder-overlaps = That folder is already in the window, or contains a folder that is
+workspace-open-overlaps-window = { $name } overlaps { $other }, which is open in this window; it was not opened again
 workspace-add-folder-failed = Couldn’t add “{ $name }”: { $error }
 workspace-add-folder-skipped = These folders are no longer available and were not restored: { $names }
 workspace-group-rename-title = Rename This Folder Group
@@ -453,9 +466,17 @@ workspace-open-app-failed = Couldn’t open “{ $app }”: { $error }
 workspace-deleted-on-disk-key = “{ $name }” was deleted from disk and wasn’t auto-saved; press { $key } to recreate it
 workspace-watch-limit = “{ $name }” has too many folders to watch live and updates when you return to the window; raise fs.inotify.max_user_watches in the distribution
 workspace-deleted-on-disk = “{ $name }” was deleted from disk and wasn’t auto-saved; save it to recreate it
+workspace-deleted-banner = “{ $name }” was deleted on disk
+workspace-deleted-recreate = Recreate
+workspace-deleted-close = Close Tab
+workspace-deleted-recreate-title = Recreate “{ $name }”?
+workspace-deleted-recreate-detail = This file and any removed parent folders no longer exist on disk. Recreate them with the contents of this tab?
+workspace-deleted-recreate-confirm = Recreate File
+workspace-deleted-tabs = { $names } were deleted from disk
 workspace-save-as-dirty-elsewhere = Couldn’t save as “{ $name }”: that file has unsaved changes in another tab
 workspace-save-conflict = Couldn’t save “{ $name }”: the file was changed by another app; choose which version to keep first
 workspace-save-failed = Couldn’t save “{ $name }”: { $error }
+workspace-notice-save-as = Save As…
 workspace-save-locked = Another save is in progress in this workspace. Try saving again in a moment.
 workspace-saved = Saved { $name }
 workspace-drop-to-open = Drag a file or folder into the window to open it
