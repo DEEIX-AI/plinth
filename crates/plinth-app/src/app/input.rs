@@ -152,6 +152,11 @@ impl App {
                 .conflict_card
                 .as_ref()
                 .is_some_and(|(card, _)| card.contains(x, y))
+            || self
+                .hits
+                .deleted_card
+                .as_ref()
+                .is_some_and(|(card, _)| card.contains(x, y))
     }
 }
 
@@ -267,6 +272,8 @@ impl App {
             ClearRecent => self.clear_recent(),
             Save => self.save_active(),
             SaveAll => self.save_all(),
+            ReopenWithEncoding => self.open_encoding_action_menu(true),
+            SaveWithEncoding => self.open_encoding_action_menu(false),
             ReloadAll => self.reload_all(),
             AlwaysOnTop => {
                 self.window.always_on_top = !self.window.always_on_top;
@@ -297,6 +304,7 @@ impl App {
             ExportMarkdown => self.start_export(crate::app::export::ExportFormat::Markdown),
             ExportDocx => self.start_export(crate::app::export::ExportFormat::Docx),
             SyncWorkspace => self.sync_active_workspace(),
+            CleanUnusedImages => self.clean_unused_images(),
             CloseTab => {
                 if let Some(index) = self.editor.active {
                     self.close_tab(index);
@@ -423,6 +431,8 @@ impl App {
             MarkdownCopy => {
                 self.copy_note_selection(true);
             }
+            MarkdownCopyPlain => self.copy_as_plain_text(),
+            MarkdownCopyHtml => self.copy_as_html(),
             MarkdownCopyRich => self.copy_as_rich_text(),
             ToggleAttribution => self.toggle_attribution_display(),
             PasteAsAi => self.paste_as_ai(),

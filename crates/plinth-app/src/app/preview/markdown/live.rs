@@ -35,7 +35,7 @@ pub(super) fn to_live_key(key: &Key) -> Option<LiveKey> {
 }
 
 impl App {
-    pub(super) fn set_table_selection_overlay(&mut self, sel: super::TableSelection) {
+    pub(in crate::app) fn set_table_selection_overlay(&mut self, sel: super::TableSelection) {
         let doc_id = sel.doc;
         self.preview.markdown.table_selection = Some(sel);
         self.preview.markdown.session.overlays.activate(
@@ -272,6 +272,7 @@ impl App {
                 self.live_table_step(if reverse { Step::Previous } else { Step::Next })
                     || self.live_fenced_indent(reverse)
                     || self.live_list_shift(reverse)
+                    || self.live_inline_tab_escape(reverse)
             }
             LiveKeyAction::Enter { shift } => {
                 if shift {
@@ -286,8 +287,9 @@ impl App {
             LiveKeyAction::SpaceRule => self.live_space(),
             LiveKeyAction::FenceChar(ch) => {
                 let mut buf = [0u8; 4];
-                self.live_fence_char(ch.encode_utf8(&mut buf))
+                self.live_fence_char(ch.encode_utf8(&mut buf)) || self.live_inline_pair(ch)
             }
+            LiveKeyAction::InlinePair(ch) => self.live_inline_pair(ch),
             LiveKeyAction::Vertical { down, page } => {
                 let step = page.then(|| (area.h * 0.9).max(self.fonts.line_height));
                 self.live_vertical(down, step);
@@ -308,6 +310,89 @@ impl App {
             return true;
         }
         self.apply_live_transactions([rule.raw, rule.transform], false);
+        self.finish_live_edit();
+        self.reset_blink();
+        self.request_redraw();
+        true
+    }
+
+    /// 在行内格式标记（`**`、`*`、`` ` ``、`$…$`、`[label](url)`）或配对符号边缘按 Tab / Shift+Tab 跳出。
+    pub(super) fn live_inline_tab_escape(&mut self, reverse: bool) -> bool {
+        const PAIRS: &[(&str, &str)] = &[
+            ("**", "**"),
+            ("__", "__"),
+            ("~~", "~~"),
+            ("==", "=="),
+            ("$$", "$$"),
+            ("*", "*"),
+            ("_", "_"),
+            ("`", "`"),
+            ("$", "$"),
+            ("(", ")"),
+            ("[", "]"),
+            ("{", "}"),
+            ("\"", "\""),
+            ("'", "'"),
+            ("“", "”"),
+            ("‘", "’"),
+            ("（", "）"),
+            ("【", "】"),
+            ("《", "》"),
+        ];
+
+        if self.config.markdown_tab_escape == Some(false) {
+            return false;
+        }
+        let next_caret = {
+            let Some(doc) = self.editor.active() else {
+                return false;
+            };
+            if !doc.selection.is_empty() {
+                return false;
+            }
+            let Some(rope) = doc.text().rope() else {
+                return false;
+            };
+            let caret = doc.selection.head;
+            let line_idx = rope.line_of(caret);
+            let line_start = rope.line_to_char(line_idx);
+            let raw_line = rope.line(line_idx).to_string();
+            let line = raw_line.trim_end_matches(['\r', '\n']);
+            let col_chars = caret.saturating_sub(line_start);
+            let col_byte = line
+                .char_indices()
+                .nth(col_chars)
+                .map_or(line.len(), |(b, _)| b);
+            let (before, after) = line.split_at(col_byte);
+
+            if !reverse {
+                if let Some(rest) = after.strip_prefix("](")
+                    && before.contains('[')
+                    && let Some(close) = rest.find(')')
+                {
+                    Some(caret + 2 + rest[..=close].chars().count())
+                } else {
+                    PAIRS
+                        .iter()
+                        .find(|&&(open, close)| after.starts_with(close) && before.contains(open))
+                        .map(|&(_, close)| caret + close.chars().count())
+                }
+            } else {
+                PAIRS
+                    .iter()
+                    .find(|&&(open, close)| before.ends_with(open) && after.contains(close))
+                    .map(|&(open, _)| caret.saturating_sub(open.chars().count()))
+            }
+        };
+
+        let Some(target) = next_caret else {
+            return false;
+        };
+        if let Some(doc) = self.editor.active_mut() {
+            doc.goal_cell = None;
+            doc.collapse_selections();
+            doc.selection = plinth_core::Selection::point(target);
+        }
         self.finish_live_edit();
         self.reset_blink();
         self.request_redraw();

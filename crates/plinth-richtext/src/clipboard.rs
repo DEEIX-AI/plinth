@@ -797,6 +797,66 @@ fn selection_renumber_changes(
         .collect()
 }
 
+/// 转义纯文本中的 Markdown 语法控制字符（供「粘贴为纯文本」保持字面排版）。
+pub fn escape_markdown_plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    for segment in text.split_inclusive('\n') {
+        let (raw_line, nl) = match segment.strip_suffix("\r\n") {
+            Some(line) => (line, "\r\n"),
+            None => match segment.strip_suffix('\n') {
+                Some(line) => (line, "\n"),
+                None => (segment, ""),
+            },
+        };
+        out.push_str(&escape_markdown_line(raw_line));
+        out.push_str(nl);
+    }
+    out
+}
+
+fn escape_markdown_line(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let indent = chars.iter().take_while(|&&c| c == ' ').count();
+    let mut ordered_sep = None;
+    let mut block_marker_at = None;
+    if indent <= 3 && indent < chars.len() {
+        let first = chars[indent];
+        let is_bullet = matches!(first, '-' | '+') && chars.get(indent + 1) == Some(&' ');
+        let is_dash_rule = first == '-'
+            && chars[indent..].iter().filter(|&&c| c == '-').count() >= 3
+            && chars[indent..].iter().all(|&c| c == '-' || c == ' ');
+        if matches!(first, '#' | '>') || is_bullet || is_dash_rule {
+            block_marker_at = Some(indent);
+        } else {
+            let digits = chars[indent..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            if (1..=9).contains(&digits)
+                && matches!(chars.get(indent + digits), Some('.' | ')'))
+                && chars.get(indent + digits + 1) == Some(&' ')
+            {
+                ordered_sep = Some(indent + digits);
+            }
+        }
+    }
+    let mut out = String::with_capacity(line.len() + 8);
+    for (i, &c) in chars.iter().enumerate() {
+        let inside_word = |k: Option<&char>| k.is_some_and(|ch| ch.is_alphanumeric());
+        let underscore = c == '_'
+            && !(inside_word(i.checked_sub(1).and_then(|k| chars.get(k)))
+                && inside_word(chars.get(i + 1)));
+        let inline_escape =
+            matches!(c, '\\' | '*' | '`' | '[' | ']' | '<' | '~' | '$') || underscore;
+        let start_escape = block_marker_at == Some(i) || ordered_sep == Some(i);
+        if inline_escape || start_escape {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1024,5 +1084,20 @@ mod tests {
             .expect("should dedent common indent");
         assert_eq!(plan.replace_before, 0);
         assert_eq!(plan.text, "- a\n  - sub\n- b");
+    }
+
+    #[test]
+    fn escape_markdown_plain_protects_block_and_inline_syntax() {
+        assert_eq!(escape_markdown_plain("# Heading"), "\\# Heading");
+        assert_eq!(escape_markdown_plain("> Quote"), "\\> Quote");
+        assert_eq!(
+            escape_markdown_plain("- Item\n1. One\n2) Two"),
+            "\\- Item\n1\\. One\n2\\) Two"
+        );
+        assert_eq!(escape_markdown_plain("---"), "\\---");
+        assert_eq!(
+            escape_markdown_plain("*italic* _under_ foo_bar [x](y) `code` $m$\r\n# H\r\n"),
+            "\\*italic\\* \\_under\\_ foo_bar \\[x\\](y) \\`code\\` \\$m\\$\r\n\\# H\r\n"
+        );
     }
 }

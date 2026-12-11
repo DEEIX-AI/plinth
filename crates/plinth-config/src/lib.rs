@@ -17,9 +17,9 @@ pub mod workspace;
 
 pub use attribution::AttributionDocument;
 pub use config::{
-    AutoSave, Backup, Config, FolderDrop, FrontMatterExport, OptionAsMeta, PdfPageSize,
-    RenderWhitespace, Saved, StartupBehavior, SyncConflictPolicy, TextWidth, ThemeChoice,
-    config_path,
+    AutoSave, Backup, Config, DefaultEol, DropFileAction, FileTreeVisibility, FolderDrop,
+    FrontMatterExport, OptionAsMeta, PdfPageSize, RenderWhitespace, Saved, StartupBehavior,
+    SyncConflictPolicy, TextWidth, ThemeChoice, config_path,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};

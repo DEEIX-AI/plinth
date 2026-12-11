@@ -62,7 +62,8 @@ use editor::draw_editor;
 pub(crate) use editor::{LineTokens, MinimapRows, RulerCache};
 use fields::*;
 use overlays::{
-    draw_conflict, draw_goto, draw_live_notice, draw_notice_ghost, draw_picker, draw_search,
+    draw_conflict, draw_deleted, draw_goto, draw_live_notice, draw_notice_ghost, draw_picker,
+    draw_search,
 };
 use status::draw_status;
 use workspace::sidebar::{
@@ -347,6 +348,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
 
     app.hits.conflict_card = draw_conflict(app, frame);
+    app.hits.deleted_card = draw_deleted(app, frame);
     if !app.settings.open {
         draw_notices(app, frame);
     }
@@ -587,7 +589,7 @@ fn draw_file_drop(app: &App, frame: &mut Frame<'_>) {
             };
             area
         }
-        Some(DropZone::EmbedImage) => l.editor,
+        Some(DropZone::EmbedImage | DropZone::InsertLink) => l.editor,
         Some(DropZone::Open(None)) => Rect::new(
             l.top_bar.x,
             l.top_bar.y,

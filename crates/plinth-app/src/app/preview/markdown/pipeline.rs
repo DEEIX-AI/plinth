@@ -97,6 +97,11 @@ impl App {
         self.config.markdown_preserve_line_breaks != Some(false)
     }
 
+    /// 实时 Markdown 编辑时是否自动配对行内成对定界符（`markdown.autoPair`，默认开启）。
+    pub(in crate::app) fn markdown_auto_pair(&self) -> bool {
+        self.config.markdown_auto_pair != Some(false)
+    }
+
     /// 当前标签显示 Markdown 预览且解析结果落后于文字时，在后台解析最新的文字。
     ///
     /// 不再显示预览时释放预览占用的内存，见 [`MarkdownPreview::reset`]。

@@ -467,7 +467,7 @@ pub fn plan_table_header_enter_rule(
     Some(InputRulePlan { raw, transform })
 }
 
-/// 可选（B-05）：行内成对定界符（`*` / `` ` `` / `~` / `$`）自动补全右侧定界符的两段式事务。
+/// 可选（B-05）：行内成对定界符（`*` / `_` / `` ` `` / `~` / `$`）自动补全右侧定界符的两段式事务。
 ///
 /// `enabled` 为假时不触发，确保不影响默认实时输入流；开启后第 1 次撤销移除自动补全的右定界符，
 /// 第 2 次撤销移除用户输入的左定界符。
@@ -480,14 +480,17 @@ pub fn plan_inline_pair_rule(
 ) -> Option<InputRulePlan> {
     if !enabled
         || !selection.is_empty()
-        || !matches!(ch, '*' | '`' | '~' | '$')
+        || !matches!(ch, '*' | '_' | '`' | '~' | '$')
         || leaf.is_some_and(|l| !l.prose && !l.table)
     {
         return None;
     }
     let caret_char = selection.head.min(rope.len_chars());
-    if caret_char > 0 && rope.char(caret_char - 1) == '\\' {
-        return None;
+    if caret_char > 0 {
+        let prev = rope.char(caret_char - 1);
+        if prev == '\\' || (ch == '_' && prev.is_alphanumeric()) {
+            return None;
+        }
     }
     if caret_char < rope.len_chars() && rope.char(caret_char) == ch {
         return None;
@@ -527,7 +530,7 @@ pub fn plan_inline_pair_skip(
 ) -> Option<Selection> {
     if !enabled
         || !selection.is_empty()
-        || !matches!(ch, '*' | '`' | '~' | '$')
+        || !matches!(ch, '*' | '_' | '`' | '~' | '$')
         || leaf.is_some_and(|l| !l.prose && !l.table)
     {
         return None;
@@ -538,6 +541,42 @@ pub fn plan_inline_pair_skip(
     } else {
         None
     }
+}
+
+/// 当光标位于空的行内定界符配对中间（`*|`、`_|_` 等）按退格时，一次删除左右两个定界符。
+pub fn plan_inline_pair_backspace(
+    rope: &Rope,
+    selection: Selection,
+    leaf: Option<&LiveLeaf>,
+    enabled: bool,
+) -> Option<Transaction> {
+    if !enabled || !selection.is_empty() || leaf.is_some_and(|l| !l.prose && !l.table) {
+        return None;
+    }
+    let caret_char = selection.head.min(rope.len_chars());
+    if caret_char == 0 || caret_char >= rope.len_chars() {
+        return None;
+    }
+    let open = rope.char(caret_char - 1);
+    let close = rope.char(caret_char);
+    if open != close || !matches!(open, '*' | '_' | '`' | '~' | '$') {
+        return None;
+    }
+    if caret_char >= 2 && rope.char(caret_char - 2) == '\\' {
+        return None;
+    }
+    let start = caret_char - 1;
+    let removed = rope.slice(start..caret_char + 1).to_string();
+    Some(Transaction::new(
+        vec![Change {
+            start,
+            removed,
+            inserted: String::new(),
+        }],
+        selection,
+        Selection::point(start),
+        EditKind::Other,
+    ))
 }
 
 #[cfg(test)]
@@ -712,5 +751,28 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn inline_pair_supports_underscore_with_word_guard_and_backspace_pair_delete() {
+        // Underscore pairs at word boundaries but stays inert inside snake_case.
+        let rope = Rope::from_str("prefix ");
+        let plan = plan_inline_pair_rule(&rope, Selection::point(7), None, '_', true)
+            .expect("underscore after space should pair");
+        let (mut buf, _hist, sel) = run_rule("prefix ", plan);
+        assert_eq!(buf.to_string(), "prefix __");
+        assert_eq!(sel, Selection::point(8));
+
+        let snake = Rope::from_str("snake");
+        assert!(plan_inline_pair_rule(&snake, Selection::point(5), None, '_', true).is_none());
+
+        let tx = plan_inline_pair_backspace(&buf, sel, None, true)
+            .expect("backspace inside empty pair should delete both delimiters");
+        tx.apply(&mut buf);
+        assert_eq!(buf.to_string(), "prefix ");
+        assert_eq!(tx.after, Selection::point(7));
+
+        let escaped = Rope::from_str("\\**");
+        assert!(plan_inline_pair_backspace(&escaped, Selection::point(2), None, true).is_none());
     }
 }

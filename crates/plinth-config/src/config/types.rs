@@ -69,6 +69,32 @@ impl FolderDrop {
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
 }
 
+/// 将非图片文件拖入 Markdown 正文编辑区时的默认动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DropFileAction {
+    /// 直接打开该文件。
+    #[default]
+    Open,
+    /// 作为相对路径 Markdown 链接插入到当前文档光标处。
+    InsertLink,
+    /// 每次弹出提示框询问是插入链接还是打开。
+    Ask,
+}
+
+impl DropFileAction {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Open, Self::InsertLink, Self::Ask];
+
+    /// 返回写入配置文件的值。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::InsertLink => "insertLink",
+            Self::Ask => "ask",
+        }
+    }
+}
+
 /// 启动时加载的工作区或文件行为。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StartupBehavior {
@@ -219,6 +245,63 @@ impl SyncConflictPolicy {
         match self {
             Self::AutoMerge => "auto-merge",
             Self::AlwaysAsk => "always-ask",
+        }
+    }
+}
+
+/// 新建或统一行尾时的默认换行符风格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefaultEol {
+    /// Unix / macOS 行尾（`\n`）。
+    #[default]
+    Lf,
+    /// Windows 行尾（`\r\n`）。
+    CrLf,
+}
+
+impl DefaultEol {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::Lf, Self::CrLf];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Lf => "lf",
+            Self::CrLf => "crlf",
+        }
+    }
+
+    /// 转换为核心文本模块使用的行尾枚举。
+    pub fn to_line_ending(self) -> plinth_core::text::LineEnding {
+        match self {
+            Self::Lf => plinth_core::text::LineEnding::Lf,
+            Self::CrLf => plinth_core::text::LineEnding::CrLf,
+        }
+    }
+}
+
+/// 文件树默认展示的文件范围。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileTreeVisibility {
+    /// 展示工作区中的全部文件（忽略 `files.exclude`）。
+    All,
+    /// 只展示受支持（可编辑/可预览）的文件，并结合 `files.exclude` 过滤。
+    SupportedOnly,
+    /// 按 `files.exclude` 自定义 glob 规则过滤。
+    #[default]
+    Custom,
+}
+
+impl FileTreeVisibility {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 3] = [Self::All, Self::SupportedOnly, Self::Custom];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::SupportedOnly => "supported",
+            Self::Custom => "custom",
         }
     }
 }

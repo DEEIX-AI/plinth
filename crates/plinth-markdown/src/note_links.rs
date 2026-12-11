@@ -37,6 +37,78 @@ pub struct NoteLink {
     pub label: String,
 }
 
+/// Whether a parsed Markdown reference is a link or an embedded image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceKind {
+    /// A Markdown or Wiki hyperlink.
+    Link,
+    /// An embedded image or Wiki media reference.
+    Image,
+}
+
+/// A parsed link or image occurrence with its source UTF-8 byte span.
+#[derive(Debug, PartialEq, Eq)]
+pub struct NoteReference {
+    /// Whether this reference is a hyperlink or an image.
+    pub kind: ReferenceKind,
+    /// Syntax family used to interpret the target.
+    pub syntax: LinkSyntax,
+    /// Destination string reported by the Markdown parser.
+    pub target: String,
+    /// UTF-8 byte span in the source document.
+    pub source: Range<usize>,
+}
+
+/// Extracts inline/wiki links and images in source order, skipping code blocks, inline code, and frontmatter.
+pub fn extract_references(text: &str) -> impl Iterator<Item = NoteReference> + '_ {
+    let mut stack: Vec<(ReferenceKind, LinkSyntax, String)> = Vec::new();
+    events(text, crate::options()).filter_map(move |(event, source)| match event {
+        Event::Start(Tag::Link {
+            link_type,
+            dest_url,
+            ..
+        }) => {
+            let syntax = match link_type {
+                LinkType::WikiLink { .. } => LinkSyntax::Wiki,
+                _ => LinkSyntax::Markdown,
+            };
+            stack.push((ReferenceKind::Link, syntax, dest_url.into_string()));
+            None
+        }
+        Event::Start(Tag::Image {
+            link_type,
+            dest_url,
+            ..
+        }) => {
+            let syntax = match link_type {
+                LinkType::WikiLink { .. } => LinkSyntax::Wiki,
+                _ => LinkSyntax::Markdown,
+            };
+            stack.push((ReferenceKind::Image, syntax, dest_url.into_string()));
+            None
+        }
+        Event::End(TagEnd::Link) => {
+            let (kind, syntax, target) = stack.pop()?;
+            Some(NoteReference {
+                kind,
+                syntax,
+                target,
+                source,
+            })
+        }
+        Event::End(TagEnd::Image) => {
+            let (kind, syntax, target) = stack.pop()?;
+            Some(NoteReference {
+                kind,
+                syntax,
+                target,
+                source,
+            })
+        }
+        _ => None,
+    })
+}
+
 /// 按源码顺序提取正文链接，排除图片、代码和文档属性。
 pub fn extract(text: &str) -> impl Iterator<Item = NoteLink> + '_ {
     let mut image_depth = 0;
@@ -81,6 +153,35 @@ pub fn extract(text: &str) -> impl Iterator<Item = NoteLink> + '_ {
         }
         _ => None,
     })
+}
+
+/// 提取正文中所有 Markdown 链接、图片与 HTML 原始块片段，供附件引用扫描复用。
+pub fn extract_raw_targets(text: &str) -> Vec<String> {
+    let mut targets = Vec::new();
+    for (event, _) in events(text, crate::options()) {
+        match event {
+            Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) => {
+                targets.push(dest_url.into_string());
+            }
+            Event::Html(raw) | Event::InlineHtml(raw) => {
+                let lower = raw.to_ascii_lowercase();
+                let mut offset = 0;
+                while let Some(pos) = lower[offset..].find("<img") {
+                    let start = offset + pos;
+                    let Some(rel_end) = raw[start..].find('>') else {
+                        break;
+                    };
+                    let tag = &raw[start..=start + rel_end];
+                    if let Some(src) = crate::html::attribute(tag, "src") {
+                        targets.push(src);
+                    }
+                    offset = start + rel_end + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    targets
 }
 
 /// Share the Markdown event stream with the renderer, including its legacy standalone `[[TOC]]` marker.

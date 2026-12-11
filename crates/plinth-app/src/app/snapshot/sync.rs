@@ -207,3 +207,37 @@ fn settings_sync_controls_and_conflict_policy_persist() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn inflight_sync_import_and_delete_guards_skip_duplicate_triggers() {
+    use crate::app::import::ImportFormat;
+
+    let dir = temp_dir("inflight-guards");
+    let target = dir.join("keep.md");
+    std::fs::write(&target, "# Keep\n").unwrap();
+    let mut app = app_with(&dir, false);
+
+    app.tasks.syncing = true;
+    app.sync_active_workspace();
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(plinth_i18n::t!("sync-in-progress"))
+    );
+
+    app.tasks.importing = true;
+    app.finish_import(ImportFormat::Auto, dir.clone());
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(plinth_i18n::t!("import-in-progress"))
+    );
+
+    app.tasks.deleting = true;
+    app.delete_entries(std::slice::from_ref(&target), true);
+    assert!(target.exists());
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(plinth_i18n::t!("common-trash-in-progress"))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

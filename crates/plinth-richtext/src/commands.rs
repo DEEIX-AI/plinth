@@ -113,6 +113,8 @@ pub enum LiveKeyAction {
     SpaceRule,
     /// 反引号或波浪号触发的围栏自动闭合规则。
     FenceChar(char),
+    /// 行内成对定界符（`*` / `_` / `$`）触发的自动配对或跳过规则。
+    InlinePair(char),
     /// 竖直方向按显示行或翻页移动。
     Vertical {
         /// 为真时向下，为假时向上。
@@ -169,6 +171,7 @@ pub fn route_live_key(
         LiveKey::ArrowRight => Some(LiveKeyAction::Horizontal { right: true }),
         LiveKey::Space | LiveKey::Char(' ') if !mods.shift => Some(LiveKeyAction::SpaceRule),
         LiveKey::Char(ch @ ('`' | '~')) => Some(LiveKeyAction::FenceChar(ch)),
+        LiveKey::Char(ch @ ('*' | '_' | '$')) => Some(LiveKeyAction::InlinePair(ch)),
         LiveKey::ArrowUp => Some(LiveKeyAction::Vertical {
             down: false,
             page: false,

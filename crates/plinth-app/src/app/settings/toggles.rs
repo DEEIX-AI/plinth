@@ -1,8 +1,60 @@
-//! 设置页的布尔开关查询与切换逻辑。
+//! 设置页的布尔开关、文件树过滤策略与行尾配置更新。
 
 use super::*;
 
 impl App {
+    /// 返回当前工作区应启用的（仅显示受支持文件，自定义排除列表）。
+    pub(crate) fn effective_file_filters(&self) -> (bool, &[String]) {
+        match self.config.files_visibility {
+            Some(plinth_config::FileTreeVisibility::All) => (false, &[]),
+            Some(plinth_config::FileTreeVisibility::SupportedOnly) => {
+                (true, &self.config.files_exclude)
+            }
+            None | Some(plinth_config::FileTreeVisibility::Custom) => {
+                (false, &self.config.files_exclude)
+            }
+        }
+    }
+
+    /// 把当前的 `files.visibility` 与 `files.exclude` 应用到工作区文件树、⌘P 索引与全局搜索。
+    pub(in crate::app) fn apply_file_filters(&mut self) {
+        let supported_only =
+            self.config.files_visibility == Some(plinth_config::FileTreeVisibility::SupportedOnly);
+        let excludes: Vec<String> = match self.config.files_visibility {
+            Some(plinth_config::FileTreeVisibility::All) => Vec::new(),
+            _ => self.config.files_exclude.clone(),
+        };
+        if let Some(ws) = &mut self.editor.workspace {
+            ws.set_supported_only(supported_only);
+            ws.set_excludes(&excludes);
+        }
+        self.overlays.picker.index.set_excludes(&excludes);
+        if self.overlays.picker.open {
+            self.picker_refresh();
+        }
+        if !self.panels.global.query.text().is_empty() {
+            self.run_global_search();
+        }
+    }
+
+    /// 设置新建文档的默认行尾风格（LF / CRLF）。
+    pub(in crate::app) fn set_default_line_ending(&mut self, eol: plinth_config::DefaultEol) {
+        self.config.default_line_ending = Some(eol);
+        self.editor.default_line_ending = Some(eol.to_line_ending());
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设置文件树的可见范围预设。
+    pub(in crate::app) fn set_files_visibility(
+        &mut self,
+        visibility: plinth_config::FileTreeVisibility,
+    ) {
+        self.config.files_visibility = Some(visibility);
+        self.apply_file_filters();
+        self.save_config();
+        self.request_redraw();
+    }
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
@@ -11,11 +63,14 @@ impl App {
             Setting::StatusBar => self.status_bar_shown(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
+            Setting::MarkdownAutoPair => self.markdown_auto_pair(),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
+            Setting::MarkdownTabEscape => self.config.markdown_tab_escape != Some(false),
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::RememberRecentFiles => self.config.remember_recent_files != Some(false),
+            Setting::InsertFinalNewline => self.config.insert_final_newline == Some(true),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
             Setting::WordWrap => self.config.word_wrap == Some(true),
             Setting::WholeLines => self.config.whole_lines == Some(true),
@@ -76,7 +131,9 @@ impl App {
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
+            Setting::MarkdownAutoPair => self.config.markdown_auto_pair = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
+            Setting::MarkdownTabEscape => self.config.markdown_tab_escape = Some(on),
             Setting::AutoSave => {
                 self.config.auto_save = Some(if on {
                     plinth_config::AutoSave::AfterDelay
@@ -87,6 +144,7 @@ impl App {
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::RememberRecentFiles => self.config.remember_recent_files = Some(on),
+            Setting::InsertFinalNewline => self.config.insert_final_newline = Some(on),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
             Setting::WordWrap => self.config.word_wrap = Some(on),
             Setting::WholeLines => self.config.whole_lines = Some(on),

@@ -5,6 +5,9 @@ use std::io;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
+mod rewrite;
+pub use rewrite::rewrite_cross_doc_markdown;
+
 use plinth_i18n::t;
 
 use crate::tools::copying::{Copying, copy_item, copy_symlink};

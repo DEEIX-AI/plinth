@@ -560,11 +560,9 @@ fn code_blocks_are_created_and_removed_as_a_whole() {
     let doc = app.editor.active_mut().unwrap();
     doc.selection = plinth_core::Selection::point(4);
     settle(&mut app);
-    for _ in 0..2 {
-        assert!(!app.markdown_key(&tick, false));
-        app.run(plinth_editor::Command::Insert("`".into()));
-        paint(&mut app);
-    }
+    assert!(app.markdown_key(&tick, false));
+    assert!(app.markdown_key(&tick, false));
+    paint(&mut app);
     app.preview.markdown.cost = Some(std::time::Duration::MAX);
     assert!(app.markdown_key(&tick, false));
     paint(&mut app);

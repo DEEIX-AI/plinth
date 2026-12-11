@@ -75,6 +75,9 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         Save.into(),
         SaveAs.into(),
         LocalHistory.into(),
+        ReopenWithEncoding.into(),
+        SaveWithEncoding.into(),
+        ReloadAll.into(),
         #[cfg(feature = "experimental-modules")]
         Group(
             t!("menu-import-group"),
@@ -100,6 +103,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
             &[ExportPdf, ExportHtml, ExportImage, ExportMarkdown],
         ),
         Divider,
+        CleanUnusedImages.into(),
         CloseTab.into(),
         ReopenClosed.into(),
         CloseFolder.into(),
@@ -132,6 +136,8 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
         SelectAll.into(),
         Divider,
         MarkdownCopy.into(),
+        MarkdownCopyPlain.into(),
+        MarkdownCopyHtml.into(),
         MarkdownCopyRich.into(),
         MarkdownPastePlain.into(),
         Divider,
@@ -253,6 +259,7 @@ pub(crate) fn window_tab_actions() -> &'static [Action] {
     &[
         PreviousTab,
         NextTab,
+        MoveTabToWindow,
         SplitRight,
         SplitDown,
         MoveToSplitRight,

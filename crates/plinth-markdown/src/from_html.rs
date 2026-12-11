@@ -27,6 +27,48 @@ pub fn from_html(html: &str) -> Converted {
     w.finish()
 }
 
+/// 从剪贴板 HTML 中提取结构化表格并序列化为制表符分隔文本（TSV）；
+/// 仅当存在至少两行或两列的 `<table>` 时返回 `Some`，供表格框选粘贴优先保持单元格结构。
+pub fn html_table_tsv(html: &str) -> Option<String> {
+    let mut w = Writer::default();
+    for token in Tokens(html) {
+        match token {
+            Token::Open(name, attrs) => w.open(&name, attrs),
+            Token::Close(name) => w.close(&name),
+            Token::Text(text) => w.text(&super::html::decode_entities(text)),
+        }
+    }
+    let rows = w.tables.into_iter().find(|rows| {
+        let non_empty: Vec<_> = rows.iter().filter(|r| !r.is_empty()).collect();
+        let cols = non_empty.iter().map(|r| r.len()).max().unwrap_or(0);
+        non_empty.len() > 1 || cols > 1
+    })?;
+    let rows: Vec<Vec<String>> = rows.into_iter().filter(|r| !r.is_empty()).collect();
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if rows.is_empty() || cols == 0 {
+        return None;
+    }
+    let mut out = String::new();
+    for (r_idx, row) in rows.iter().enumerate() {
+        if r_idx > 0 {
+            out.push('\n');
+        }
+        for c_idx in 0..cols {
+            if c_idx > 0 {
+                out.push('\t');
+            }
+            if let Some(cell) = row.get(c_idx) {
+                let sanitized = cell
+                    .replace('\t', " ")
+                    .replace("\r\n", "<br>")
+                    .replace(['\n', '\r'], "<br>");
+                out.push_str(sanitized.trim());
+            }
+        }
+    }
+    Some(out)
+}
+
 /// HTML 中的一项：开始标签（小写名字与属性原文）、结束标签或文字（实体未解码）。
 enum Token<'a> {
     Open(String, &'a str),
@@ -138,6 +180,7 @@ struct Writer {
     /// 预排版文字的内容和语言。
     pre: Option<(String, String)>,
     table: Option<Table>,
+    tables: Vec<Vec<Vec<String>>>,
     /// 位于内容不输出的元素中的层数。
     skip: usize,
 }
@@ -248,7 +291,7 @@ impl Writer {
             "br" => self.inline.push_str("\\\n"),
             "img" => {
                 let alt = attr(attrs, "alt").unwrap_or_default();
-                match attr(attrs, "src").filter(|s| absolute(s)) {
+                match attr(attrs, "src").filter(|s| usable_url(s)) {
                     Some(src) => self.image(&alt, &src),
                     None => self.inline.push_str(&escape(&alt)),
                 }
@@ -451,7 +494,7 @@ impl Writer {
                     self.wrap(&inner, &ticks, &ticks);
                 }
                 Span::Link(href) => {
-                    let usable = absolute(&href);
+                    let usable = usable_url(&href);
                     if usable && !inner.trim().is_empty() {
                         let close = format!("]({})", destination(&href));
                         self.wrap(&inner, "[", &close);
@@ -572,6 +615,7 @@ impl Writer {
         if rows.is_empty() || columns == 0 {
             return;
         }
+        self.tables.push(rows.clone());
         // 只有一格的表格作为一段文字。
         if rows.len() == 1 && columns == 1 {
             self.emit(&rows[0][0]);
@@ -649,10 +693,20 @@ fn is_skipped(name: &str) -> bool {
     matches!(name, "script" | "style" | "head" | "title" | "template")
 }
 
-/// 地址 `url` 是否为绝对地址（带协议或 `mailto:`）；相对地址不写成链接和图片。
-fn absolute(url: &str) -> bool {
-    let url = url.trim().to_ascii_lowercase();
-    url.contains("://") || url.starts_with("mailto:")
+/// 地址 `url` 是否安全且可用于链接/图片（允许安全绝对协议与文档内相对路径，拒绝脚本/`data:`/页内锚点及根路径）。
+fn usable_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    let before_sep = trimmed.split(['/', '?', '#']).next().unwrap_or_default();
+    if let Some((scheme, _)) = before_sep.split_once(':') {
+        let scheme = scheme.trim();
+        return ["http", "https", "ftp", "file", "mailto"]
+            .iter()
+            .any(|allowed| scheme.eq_ignore_ascii_case(allowed));
+    }
+    !trimmed.starts_with('/')
 }
 
 fn span_name(span: &Span) -> &str {

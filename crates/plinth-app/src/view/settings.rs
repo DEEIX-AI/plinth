@@ -690,11 +690,15 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 | Setting::SyncAddFolder
                 | Setting::SyncNow
                 | Setting::SyncProfilesFile
+                | Setting::DiscardedDraftsFolder
                 | Setting::ExportPresetsFile => {
                     let label = match row.setting {
                         Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud-btn"),
                         Setting::SyncNow => t!("settings-sync-now-btn"),
                         Setting::SyncProfilesFile => t!("settings-sync-profiles-file-btn"),
+                        Setting::DiscardedDraftsFolder => {
+                            t!("settings-discarded-drafts-folder-btn")
+                        }
                         Setting::ExportPresetsFile => t!("settings-export-presets-file-btn"),
                         _ => t!("settings-sync-add-folder-btn"),
                     };
@@ -806,6 +810,10 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         ),
         Setting::ImageFolder => (app.config.markdown_image_folder.clone(), "."),
         Setting::ImageName => (app.config.markdown_image_name.clone(), "image"),
+        Setting::FilesExclude => (
+            (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
+            t!("settings-files-exclude-placeholder"),
+        ),
         #[cfg(not(target_arch = "wasm32"))]
         Setting::ExportPandocPath => (
             app.config.export_pandoc_path.clone(),

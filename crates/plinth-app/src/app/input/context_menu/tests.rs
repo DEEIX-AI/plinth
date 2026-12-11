@@ -166,3 +166,47 @@ fn menus_depend_on_what_was_clicked() {
     assert!(marked.contains(&(AddBookmark, false)));
     assert!(marked.contains(&(RemoveBookmark, true)));
 }
+
+#[test]
+fn new_window_move_tab_and_encoding_entries_are_unified_across_menus() {
+    use crate::app::input::desktop_menu::spec::{DesktopEntry, file_entries, window_tab_actions};
+    use crate::app::input::palette::palette;
+    use crate::keymap::Action;
+
+    // 标签右键菜单与桌面窗口菜单包含「将标签移到新窗口」。
+    assert!(
+        tab_menu((0, 0), 1, 1, true, true, true)
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item(MenuCommand::MoveTabToWindow, true)))
+    );
+    assert!(window_tab_actions().contains(&Action::MoveTabToWindow));
+
+    // 文件树（普通和写作）在文件和目录项提供「在新窗口中打开」。
+    let file_tree = tree_menu(Some(EntryKind::File), false);
+    assert!(file_tree.contains(&MenuEntry::Item(MenuCommand::OpenInNewWindow, true)));
+    let dir_tree = tree_menu(Some(EntryKind::Dir), false);
+    assert!(dir_tree.contains(&MenuEntry::Item(MenuCommand::OpenInNewWindow, true)));
+
+    // 文件菜单与命令面板暴露编码重开、编码保存与从磁盘重新加载。
+    let file_actions: Vec<Action> = file_entries(true)
+        .into_iter()
+        .filter_map(|e| match e {
+            DesktopEntry::Command(a) => Some(a),
+            _ => None,
+        })
+        .collect();
+    for action in [
+        Action::ReopenWithEncoding,
+        Action::SaveWithEncoding,
+        Action::ReloadAll,
+    ] {
+        assert!(
+            file_actions.contains(&action),
+            "{action:?} missing from File menu"
+        );
+        assert!(
+            palette().contains(&action),
+            "{action:?} missing from palette"
+        );
+    }
+}

@@ -363,6 +363,11 @@ impl App {
         if !tsv.contains('\t') {
             return false;
         }
+        self.paste_grid_at_table_caret(tsv)
+    }
+
+    /// 光标位于单个表格单元格内时，将结构化多格 TSV/换行网格从当前单元格起展开粘贴。
+    pub(in crate::app) fn paste_grid_at_table_caret(&mut self, grid: &str) -> bool {
         let Some(live) = self.live_leaf().filter(|l| l.table) else {
             return false;
         };
@@ -380,7 +385,7 @@ impl App {
         let Some((r, c)) = table_cell_at(&text, caret.saturating_sub(range.start)) else {
             return false;
         };
-        let Some((plan, _, _)) = commands::plan_paste_table_tsv(rope, range, r..=r, c..=c, tsv)
+        let Some((plan, _, _)) = commands::plan_paste_table_tsv(rope, range, r..=r, c..=c, grid)
         else {
             return false;
         };
