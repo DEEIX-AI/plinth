@@ -42,6 +42,21 @@ impl App {
                 .or_else(|| self.note_in_library(p).then_some(EntryKind::File))
         });
         let can_paste = self.can_paste_into_tree();
+        if self.notebook_sidebar()
+            && self.effective_tree_menu_style() == plinth_config::TreeMenuStyle::NoteFirst
+            && kind == Some(EntryKind::File)
+        {
+            let is_image_or_svg = path.is_some_and(|p| {
+                plinth_preview::image::is_image(p) || plinth_preview::image::is_svg(p)
+            });
+            let is_active_doc =
+                path.is_some() && self.editor.active().and_then(|d| d.path.as_deref()) == path;
+            let can_export = is_active_doc
+                && self
+                    .desktop_menu_state(crate::keymap::Action::ExportPdf)
+                    .enabled;
+            return notebook_note_first_file_menu(can_paste, is_image_or_svg, can_export);
+        }
         let mut menu = if self.notebook_sidebar() {
             notebook_tree_menu(kind, can_paste)
         } else {
@@ -126,6 +141,36 @@ impl App {
             MenuCommand::OpenInNewTab => {
                 self.open_file_with(&target, false, true);
             }
+            MenuCommand::TreeOpenSplitRight => {
+                let _ = self.run_action(crate::keymap::Action::SplitRight);
+                self.open_file_with(&target, false, false);
+            }
+            MenuCommand::TreeCopyNoteLink => {
+                let name = target
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                let stem = crate::app::lifecycle::window::strip_markdown_ext(name);
+                if !stem.is_empty() {
+                    self.set_clipboard(format!("[[{stem}]]"), false);
+                }
+            }
+            MenuCommand::CopyMarkdown => {
+                let active_text = (self.editor.active().and_then(|d| d.path.as_deref())
+                    == Some(target.as_path()))
+                .then(|| {
+                    self.editor
+                        .active()
+                        .and_then(|d| d.text().rope().map(|r| r.to_string()))
+                })
+                .flatten();
+                if let Some(text) =
+                    active_text.or_else(|| plinth_backend::fs::read_to_string(&target).ok())
+                {
+                    self.set_clipboard(text, false);
+                }
+            }
+            MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
             MenuCommand::OpenInStandaloneWindow => {
                 self.link
                     .shared
@@ -216,5 +261,72 @@ fn notebook_tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry
             Item(Delete, true),
         ]);
     }
+    menu
+}
+
+/// 笔记优先（Bear 风格）单篇笔记右键菜单：高频笔记操作置顶，文件系统与路径操作折叠到最下方子菜单。
+fn notebook_note_first_file_menu(
+    can_paste: bool,
+    is_image_or_svg: bool,
+    can_export: bool,
+) -> Vec<MenuEntry> {
+    use crate::keymap::Action;
+    use MenuCommand::*;
+    use MenuEntry::{Item, Separator, Submenu};
+
+    let copy_as = vec![
+        Item(CopyMarkdown, true),
+        Item(TreeCopyAsRichTextPlanned, false),
+        Item(TreeCopyAsHtmlPlanned, false),
+        Item(TreeCopyAsPlainTextPlanned, false),
+    ];
+    let export = vec![
+        Item(DesktopAction(Action::ExportMarkdown), can_export),
+        Item(DesktopAction(Action::ExportHtml), can_export),
+        Item(DesktopAction(Action::ExportPdf), can_export),
+    ];
+    let mut file_ops = Vec::new();
+    if !cfg!(target_arch = "wasm32") {
+        file_ops.push(Item(OpenDefaultApp, true));
+    }
+    file_ops.extend([
+        Item(Reveal, true),
+        Item(CopyPath, true),
+        Item(CopyRelativePath, true),
+        Separator,
+        Item(Cut, true),
+        Item(Copy, true),
+    ]);
+    if can_paste {
+        file_ops.push(Item(Paste, true));
+    }
+    file_ops.extend([
+        Item(NewFile, true),
+        Item(NewFolder, true),
+        Item(OpenInNewWindow, true),
+    ]);
+    if is_image_or_svg && !cfg!(target_arch = "wasm32") {
+        file_ops.push(Item(CopyImagePixels, true));
+    }
+
+    let mut menu = vec![Item(TreePinNotePlanned, false)];
+    if !cfg!(target_arch = "wasm32") {
+        menu.push(Item(OpenInStandaloneWindow, true));
+    }
+    menu.extend([
+        Item(OpenInNewTab, true),
+        Item(TreeOpenSplitRight, true),
+        Separator,
+        Item(TreeCopyNoteLink, true),
+        Submenu(t!("menu-tree-copy-as-group").to_owned(), copy_as),
+        Submenu(t!("menu-export-group").to_owned(), export),
+        Separator,
+        Item(Rename, true),
+        Item(TreeDuplicateNotePlanned, false),
+        Item(TreeMoveToPlanned, false),
+        Item(Delete, true),
+        Separator,
+        Submenu(t!("menu-tree-file-ops-group").to_owned(), file_ops),
+    ]);
     menu
 }

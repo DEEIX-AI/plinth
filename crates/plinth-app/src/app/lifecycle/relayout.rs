@@ -113,6 +113,7 @@ impl App {
         self.place_window_controls();
         self.place_doc_actions();
         self.place_terminal_button();
+        self.place_doc_inspector();
         self.place_panes();
         self.place_editor_parts();
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
@@ -214,6 +215,33 @@ impl App {
             BUTTON,
         );
         l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
+    }
+
+    /// 当信息栏已打开且启用了右侧固定停靠时，从编辑区右侧划出固定栏位。
+    fn place_doc_inspector(&mut self) {
+        use crate::app::workspace::doc_chrome::POPOVER_W;
+
+        self.layout.inspector = Rect::default();
+        let dock = self.panels.doc_chrome.info_open
+            && self.doc_inspector_docked_pref()
+            && !self.window.standalone_doc
+            && !self.library_shown()
+            && !self.settings.standalone
+            && self.layout.doc_actions.w > 0.0
+            && self.layout.editor.w >= POPOVER_W + 360.0;
+        if !dock {
+            return;
+        }
+        let w = POPOVER_W;
+        let l = &mut self.layout;
+        l.inspector = Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h);
+        l.editor.w = (l.editor.w - w).max(0.0);
+        l.text.w = (l.text.w - w).max(0.0);
+        if l.search.w > 0.0 {
+            let max_search_x =
+                (l.editor.right() - SCROLLBAR_HIT - 8.0 - l.search.w).max(l.editor.x + 8.0);
+            l.search.x = l.search.x.min(max_search_x);
+        }
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏

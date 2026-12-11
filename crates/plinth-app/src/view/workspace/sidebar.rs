@@ -538,7 +538,7 @@ fn draw_tree_entry(
     // 鼠标移上去时在编辑区上方继续绘制完整名称（见 `draw_tree_overflow`）。
     let depth = entry.depth + app.tree_depth_offset();
     let label_x = tree_label_x(app, row, depth, shift);
-    let label = entry.label();
+    let label = entry_display_label(app, entry);
     // 合并显示的一行放不下时折叠中间的各级；鼠标在这一行上时展开完整路径，任意一级都点得到。
     let badge = app
         .cloud_status(&entry.path)
@@ -1105,7 +1105,8 @@ fn draw_overflow_band(
         draw_old_label(app, frame, (x, row), view, color, clip);
     }
     if entry.chain().is_empty() {
-        ui_text(frame, app, x, row, &entry.label(), color, clip);
+        let label = entry_display_label(app, entry);
+        ui_text(frame, app, x, row, &label, color, clip);
     } else {
         draw_chain(
             app,
@@ -1175,12 +1176,28 @@ fn draw_old_label(
     }
 }
 
+fn entry_display_label<'a>(app: &App, entry: &'a Entry) -> Cow<'a, str> {
+    if entry.kind == EntryKind::File && entry.chain().is_empty() {
+        match entry.label() {
+            Cow::Borrowed(s) => Cow::Borrowed(app.note_display_name(s)),
+            Cow::Owned(s) => Cow::Owned(app.note_display_name(&s).to_owned()),
+        }
+    } else {
+        entry.label()
+    }
+}
+
 /// 返回这一行名称的宽度（逻辑像素）；合并显示的目录含各级之间的分隔符和留白。
 fn label_width(app: &App, frame: &mut Frame<'_>, entry: &Entry) -> f32 {
     let size = app.fonts.ui;
     let chain = entry.chain();
     if chain.is_empty() {
-        return frame.measure(FontKind::Ui, size, &entry.name);
+        let name = if entry.kind == EntryKind::File {
+            app.note_display_name(&entry.name)
+        } else {
+            &entry.name
+        };
+        return frame.measure(FontKind::Ui, size, name);
     }
     let names: f32 = chain
         .iter()

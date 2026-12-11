@@ -306,6 +306,104 @@ impl FileTreeVisibility {
     }
 }
 
+/// 整体界面布局预设：按使用场景切换顶栏、侧栏与状态栏组合。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LayoutPreset {
+    /// 极简沉浸（Bear / iA Writer 风格）：隐藏杂项，单文件面包屑，专注正文。
+    Minimal,
+    /// 清透文档（QuietMD 风格，默认）：单文件面包屑，多文件自动切换标签栏，隐藏 `.md` 扩展名。
+    #[default]
+    Document,
+    /// 全面工作台（Obsidian / IDE 风格）：常驻多标签、固定右侧信息栏与完整状态栏。
+    Workbench,
+}
+
+impl LayoutPreset {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 3] = [Self::Minimal, Self::Document, Self::Workbench];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Document => "document",
+            Self::Workbench => "workbench",
+        }
+    }
+}
+
+/// 顶栏标签页的展示策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabBarMode {
+    /// 仅在打开多个标签或分栏时显示标签栏；单文件时展示简洁路径面包屑。
+    #[default]
+    MultiOnly,
+    /// 始终显示标签栏，并在点击侧栏文档时以新标签打开。
+    Always,
+}
+
+impl TabBarMode {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::MultiOnly, Self::Always];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MultiOnly => "multi-only",
+            Self::Always => "always",
+        }
+    }
+}
+
+/// 底部状态信息样式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusBarStyle {
+    /// 隐藏底部状态栏与右下角胶囊。
+    Hidden,
+    /// 仅在编辑器右下角显示紧凑胶囊（字数、阅读时间与模式切换）。
+    #[default]
+    Pill,
+    /// 显示完整底部状态栏。
+    Full,
+}
+
+impl StatusBarStyle {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 3] = [Self::Hidden, Self::Pill, Self::Full];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hidden => "hidden",
+            Self::Pill => "pill",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// 侧栏文件树右键菜单风格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeMenuStyle {
+    /// 笔记优先（Bear 风格）：笔记操作置顶，文件管理操作折叠到「文件与路径」子菜单。
+    #[default]
+    NoteFirst,
+    /// 传统文件树（Obsidian / IDE 风格）：直接展开文件与路径管理操作。
+    FileExplorer,
+}
+
+impl TreeMenuStyle {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::NoteFirst, Self::FileExplorer];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NoteFirst => "note-first",
+            Self::FileExplorer => "file-explorer",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

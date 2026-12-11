@@ -392,6 +392,19 @@ impl App {
             MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
                 .collect(),
+            MenuTarget::LayoutPreset => plinth_config::LayoutPreset::ALL
+                .into_iter()
+                .map(|preset| MenuEntry::Item(MenuCommand::LayoutPreset(preset), true))
+                .collect(),
+            MenuTarget::TabBarMode => (0..plinth_config::TabBarMode::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::TabBarMode(i), true))
+                .collect(),
+            MenuTarget::StatusBarStyle => (0..plinth_config::StatusBarStyle::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::StatusBarStyle(i), true))
+                .collect(),
+            MenuTarget::TreeMenuStyle => (0..plinth_config::TreeMenuStyle::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::TreeMenuStyle(i), true))
+                .collect(),
             MenuTarget::SettingsLanguage => {
                 let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
                     .into_iter()
@@ -854,6 +867,10 @@ impl App {
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::DefaultLineEnding
                 | MenuTarget::FilesVisibility
+                | MenuTarget::LayoutPreset
+                | MenuTarget::TabBarMode
+                | MenuTarget::StatusBarStyle
+                | MenuTarget::TreeMenuStyle
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
                 | MenuTarget::TerminalPosition
@@ -880,6 +897,10 @@ impl App {
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::DefaultLineEnding => Some(Setting::DefaultLineEnding),
             MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
+            MenuTarget::LayoutPreset => Some(Setting::LayoutPreset),
+            MenuTarget::TabBarMode => Some(Setting::TabBarMode),
+            MenuTarget::StatusBarStyle => Some(Setting::StatusBarStyle),
+            MenuTarget::TreeMenuStyle => Some(Setting::TreeMenuStyle),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),

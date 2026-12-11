@@ -52,3 +52,7 @@ config-label-paragraph-spacing = 段落间距
 
 config-label-letter-spacing = 字间距
 config-drop-file-action-invalid = { $name } 应为 "open"、"insertLink" 或 "ask"
+config-layout-preset-invalid = { $name } 的值只能是 "minimal"、"document" 或 "workbench"，已忽略
+config-tab-bar-mode-invalid = { $name } 的值只能是 "multi-only" 或 "always"，已忽略
+config-status-bar-style-invalid = { $name } 的值只能是 "hidden"、"pill" 或 "full"，已忽略
+config-tree-menu-style-invalid = { $name } 的值只能是 "note-first" 或 "file-explorer"，已忽略

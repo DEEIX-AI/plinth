@@ -236,6 +236,12 @@ pub enum MenuCommand {
     /// 设置中「文件树可见性」菜单的一项，参数为
     /// [`FileTreeVisibility::ALL`](plinth_config::FileTreeVisibility::ALL) 中的序号（从 0 起）。
     FilesVisibility(usize),
+    /// 设置外观页「标签栏显示模式」菜单的一项。
+    TabBarMode(usize),
+    /// 设置外观页「状态信息样式」菜单的一项。
+    StatusBarStyle(usize),
+    /// 设置外观页「侧栏右键菜单风格」菜单的一项。
+    TreeMenuStyle(usize),
     /// 设置中「同步冲突策略」菜单的一项，参数为
     /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
     SyncConflictPolicy(usize),
@@ -423,6 +429,28 @@ pub enum MenuCommand {
     OpenInStandaloneWindow,
     /// 切换底部浮动格式栏。
     ToggleFormatBar,
+    /// 一键应用界面布局预设。
+    LayoutPreset(plinth_config::LayoutPreset),
+    /// 切换 1 / 2 / 3 栏布局。
+    LayoutColumns(u8),
+    /// 切换右侧文档信息栏悬浮与固定停靠。
+    ToggleDocInspectorDock,
+    /// 在右侧分栏中打开笔记。
+    TreeOpenSplitRight,
+    /// 拷贝笔记 `[[标题]]` 双链。
+    TreeCopyNoteLink,
+    /// 置顶笔记（待实现占位）。
+    TreePinNotePlanned,
+    /// 复制为富文本（待实现占位）。
+    TreeCopyAsRichTextPlanned,
+    /// 复制为 HTML（待实现占位）。
+    TreeCopyAsHtmlPlanned,
+    /// 复制为纯文本（待实现占位）。
+    TreeCopyAsPlainTextPlanned,
+    /// 创建笔记副本（待实现占位）。
+    TreeDuplicateNotePlanned,
+    /// 移动到…（待实现占位）。
+    TreeMoveToPlanned,
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -577,6 +605,15 @@ impl MenuCommand {
             MenuCommand::FilesVisibility(i) => plinth_config::FileTreeVisibility::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::files_visibility_label(choice)),
+            MenuCommand::TabBarMode(i) => plinth_config::TabBarMode::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::tab_bar_mode_label(choice)),
+            MenuCommand::StatusBarStyle(i) => plinth_config::StatusBarStyle::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::status_bar_style_label(choice)),
+            MenuCommand::TreeMenuStyle(i) => plinth_config::TreeMenuStyle::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::tree_menu_style_label(choice)),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             MenuCommand::SettingsExternalLocale(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
@@ -645,6 +682,23 @@ impl MenuCommand {
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
             MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),
             MenuCommand::ToggleFormatBar => t!("menu-doc-format-bar"),
+            MenuCommand::LayoutPreset(preset) => match preset {
+                plinth_config::LayoutPreset::Minimal => t!("menu-layout-preset-minimal"),
+                plinth_config::LayoutPreset::Document => t!("menu-layout-preset-document"),
+                plinth_config::LayoutPreset::Workbench => t!("menu-layout-preset-workbench"),
+            },
+            MenuCommand::LayoutColumns(1) => t!("menu-layout-columns-1"),
+            MenuCommand::LayoutColumns(2) => t!("menu-layout-columns-2"),
+            MenuCommand::LayoutColumns(_) => t!("menu-layout-columns-3"),
+            MenuCommand::ToggleDocInspectorDock => t!("menu-doc-dock-inspector"),
+            MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
+            MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
+            MenuCommand::TreePinNotePlanned => t!("menu-tree-pin-note"),
+            MenuCommand::TreeCopyAsRichTextPlanned => t!("menu-tree-copy-as-rich-text"),
+            MenuCommand::TreeCopyAsHtmlPlanned => t!("menu-tree-copy-as-html"),
+            MenuCommand::TreeCopyAsPlainTextPlanned => t!("menu-tree-copy-as-plain-text"),
+            MenuCommand::TreeDuplicateNotePlanned => t!("menu-tree-duplicate-note"),
+            MenuCommand::TreeMoveToPlanned => t!("menu-move-to"),
             MenuCommand::EditProperty => t!("properties-edit"),
             MenuCommand::PropertyType(kind) => {
                 crate::app::preview::markdown::properties::kind_label(kind)
@@ -850,6 +904,14 @@ pub enum MenuTarget {
     DefaultLineEnding,
     /// 设置的工作区页中的「文件树可见性」。
     FilesVisibility,
+    /// 设置的外观页中的「布局预设」。
+    LayoutPreset,
+    /// 设置的外观页中的「标签栏显示模式」。
+    TabBarMode,
+    /// 设置的外观页中的「状态信息样式」。
+    StatusBarStyle,
+    /// 设置的外观页中的「侧栏右键菜单风格」。
+    TreeMenuStyle,
     /// 设置的「文件与同步」页中的「同步冲突策略」。
     SyncConflictPolicy,
     /// Active export preset dropdown in Import & Export settings.

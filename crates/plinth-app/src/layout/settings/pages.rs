@@ -176,6 +176,17 @@ impl SettingsPage {
                             Setting::ParagraphSpacing,
                         ],
                     },
+                    Section {
+                        title: Some(t!("settings-section-layout")),
+                        items: vec![
+                            Setting::LayoutPreset,
+                            Setting::TabBarMode,
+                            Setting::InspectorDocked,
+                            Setting::StatusBarStyle,
+                            Setting::HideMarkdownExt,
+                            Setting::TreeMenuStyle,
+                        ],
+                    },
                     {
                         let mut interface =
                             vec![Setting::UiZoom, Setting::StatusBar, Setting::WordCountUnit];

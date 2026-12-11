@@ -259,6 +259,12 @@ fn round_trips_through_json() {
         ui_menu_button: Some(false),
         ui_animations: Some(false),
         ui_persistent_tabs: Some(true),
+        ui_layout_preset: Some(LayoutPreset::Workbench),
+        ui_tab_bar_mode: Some(TabBarMode::Always),
+        ui_inspector_docked: Some(true),
+        ui_status_bar_style: Some(StatusBarStyle::Pill),
+        ui_hide_markdown_extension: Some(true),
+        ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
         smooth_scrolling: Some(false),
         ui_font_weight: Some(500),
         tab_width: Some(8),
@@ -679,6 +685,41 @@ fn legacy_perf_hud_is_ignored_silently_and_not_serialized() {
     let json = parsed.to_json();
     assert!(!json.contains("perfHud"));
     assert!(json.contains("persistentTabs"));
+}
+
+#[test]
+fn layout_ui_fields_round_trip_and_validate() {
+    let (parsed, problems) = Config::parse(
+        r#"{
+  "ui": {
+    "layoutPreset": "workbench",
+    "tabBarMode": "multi-only",
+    "inspectorDocked": true,
+    "statusBarStyle": "pill",
+    "hideMarkdownExtension": false,
+    "treeMenuStyle": "file-explorer"
+  }
+}"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.ui_layout_preset, Some(LayoutPreset::Workbench));
+    assert_eq!(parsed.ui_tab_bar_mode, Some(TabBarMode::MultiOnly));
+    assert_eq!(parsed.ui_inspector_docked, Some(true));
+    assert_eq!(parsed.ui_status_bar_style, Some(StatusBarStyle::Pill));
+    assert_eq!(parsed.ui_hide_markdown_extension, Some(false));
+    assert_eq!(parsed.ui_tree_menu_style, Some(TreeMenuStyle::FileExplorer));
+
+    let reparsed = Config::parse(&parsed.to_json()).0;
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) = Config::parse(
+        r#"{"ui": {"layoutPreset": "bad", "tabBarMode": "bad", "statusBarStyle": "bad", "treeMenuStyle": "bad"}}"#,
+    );
+    assert_eq!(invalid.ui_layout_preset, None);
+    assert_eq!(invalid.ui_tab_bar_mode, None);
+    assert_eq!(invalid.ui_status_bar_style, None);
+    assert_eq!(invalid.ui_tree_menu_style, None);
+    assert_eq!(problems.len(), 4);
 }
 
 #[test]

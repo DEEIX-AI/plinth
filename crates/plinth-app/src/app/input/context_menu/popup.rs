@@ -872,6 +872,19 @@ impl App {
         if command == MenuCommand::ToggleFormatBar {
             return self.panels.doc_chrome.format_bar_open;
         }
+        if let MenuCommand::LayoutPreset(preset) = command {
+            return self.effective_layout_preset() == preset;
+        }
+        if let MenuCommand::LayoutColumns(cols) = command {
+            return match cols {
+                1 => !self.sidebar_open() && !self.panels.doc_chrome.info_open,
+                2 => self.sidebar_open() && !self.doc_inspector_is_docked(),
+                _ => self.sidebar_open() && self.doc_inspector_is_docked(),
+            };
+        }
+        if command == MenuCommand::ToggleDocInspectorDock {
+            return self.doc_inspector_docked_pref();
+        }
         if let MenuCommand::Table(op) = command
             && let Some(MenuTarget::TableHandle {
                 kind: TableMenuKind::Column { align, .. },
@@ -978,6 +991,16 @@ impl App {
             MenuCommand::FilesVisibility(i) => {
                 plinth_config::FileTreeVisibility::ALL.get(i)
                     == Some(&self.config.files_visibility.unwrap_or_default())
+            }
+            MenuCommand::TabBarMode(i) => {
+                plinth_config::TabBarMode::ALL.get(i) == Some(&self.effective_tab_bar_mode())
+            }
+            MenuCommand::StatusBarStyle(i) => {
+                plinth_config::StatusBarStyle::ALL.get(i)
+                    == Some(&self.effective_status_bar_style())
+            }
+            MenuCommand::TreeMenuStyle(i) => {
+                plinth_config::TreeMenuStyle::ALL.get(i) == Some(&self.effective_tree_menu_style())
             }
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()

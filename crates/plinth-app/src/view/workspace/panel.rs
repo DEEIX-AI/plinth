@@ -1340,6 +1340,14 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 DocActionButton::More => (more, t!("cmd-doc-more").to_owned()),
             }
         }),
+        Hover::DocPopoverPin => app.hits.doc_popover_pin.map(|rect| {
+            let label = if app.doc_inspector_is_docked() {
+                t!("doc-inspector-unpin")
+            } else {
+                t!("doc-inspector-pin")
+            };
+            (rect, label.to_owned())
+        }),
         Hover::DocFormatTool(tool) => {
             let rect = app
                 .hits

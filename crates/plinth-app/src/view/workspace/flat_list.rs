@@ -110,11 +110,11 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             }
         }
 
-        // 第 2 行：加粗标题（文件名主干） + 非 Markdown 的淡色扩展名。
+        // 第 2 行：加粗标题（文件名主干） + 非 Markdown（或开启显示扩展名时）的淡色扩展名。
         let title_row = Rect::new(text_x, row.y + 28.0, text_w, 19.0);
-        let show_ext = !item.ext.is_empty()
-            && !item.ext.eq_ignore_ascii_case(".md")
-            && !item.ext.eq_ignore_ascii_case(".markdown");
+        let is_md =
+            item.ext.eq_ignore_ascii_case(".md") || item.ext.eq_ignore_ascii_case(".markdown");
+        let show_ext = !item.ext.is_empty() && !(app.hide_markdown_ext() && is_md);
         let ext_w = if show_ext {
             frame.measure(FontKind::Ui, size, &item.ext)
         } else {

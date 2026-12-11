@@ -124,7 +124,7 @@ pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
     });
 }
 
-/// 绘制右上角「ⓘ」点击后展开的浮动信息卡（统计 / 大纲 / 反向链接）。
+/// 绘制右上角「ⓘ」点击后展开的信息卡（悬浮卡或右侧固定停靠栏：统计 / 大纲 / 反向链接）。
 pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     if !app.panels.doc_chrome.info_open {
         return;
@@ -133,10 +133,18 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     if card.w <= 0.0 || card.h <= 0.0 {
         return;
     }
+    let docked = app.doc_inspector_is_docked();
     let p = &app.palette;
-    draw_card(frame, p, card, 12.0, p.popup_bg);
+    if docked {
+        frame.rect(card, p.sidebar_bg);
+        let border = p.chrome_border();
+        frame.rect(Rect::new(card.x, card.y, 1.0, card.h), border);
+        frame.rect(Rect::new(card.x, card.y, card.w, 1.0), border);
+    } else {
+        draw_card(frame, p, card, 12.0, p.popup_bg);
+    }
 
-    // 1. 顶部居中标题。
+    // 1. 顶部居中标题 + 右侧固定/悬浮切换按钮。
     let header = Rect::new(
         card.x + 12.0,
         card.y,
@@ -147,6 +155,26 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
     let title_x = header.x + ((header.w - title_w) / 2.0).max(0.0);
     ui_text(frame, app, title_x, header, title, p.text, card);
+
+    if !app.window.standalone_doc {
+        let pin = Rect::new(
+            card.right() - 32.0,
+            card.y + (POPOVER_HEADER_H - 22.0) / 2.0,
+            22.0,
+            22.0,
+        );
+        let pin_hovered = app.pointer.hover == Hover::DocPopoverPin;
+        draw_button(frame, p, pin, card, pin_hovered, docked);
+        let pin_color = if docked {
+            p.accent
+        } else if pin_hovered {
+            p.text
+        } else {
+            p.text_muted
+        };
+        draw_inspector_dock_icon(frame, pin, docked, pin_color);
+        app.hits.doc_popover_pin = Some(pin);
+    }
 
     // 2. 三段图标切换条（统计 | 大纲 | 反向链接）。
     let track = Rect::new(
@@ -228,6 +256,34 @@ fn draw_popover_tab_icon(
             frame.stroke(&strokes, 1.3, color, clip);
         }
     }
+}
+
+/// 右侧停靠栏切换图标（矩形窗口 + 右侧栏分割线，停靠态填充右侧块）。
+fn draw_inspector_dock_icon(frame: &mut Frame<'_>, rect: Rect, docked: bool, color: Color) {
+    let (cx, cy) = center(rect);
+    let box_rect = Rect::new(cx - 6.0, cy - 5.0, 12.0, 10.0);
+    if docked {
+        let filled = Rect::new(cx + 1.5, cy - 4.5, 4.0, 9.0);
+        frame.rect_clipped(filled, color.alpha(0.35), 1.0, rect);
+    }
+    let strokes = [
+        Stroke::Line(box_rect.x, box_rect.y, box_rect.right(), box_rect.y),
+        Stroke::Line(
+            box_rect.right(),
+            box_rect.y,
+            box_rect.right(),
+            box_rect.bottom(),
+        ),
+        Stroke::Line(
+            box_rect.right(),
+            box_rect.bottom(),
+            box_rect.x,
+            box_rect.bottom(),
+        ),
+        Stroke::Line(box_rect.x, box_rect.bottom(), box_rect.x, box_rect.y),
+        Stroke::Line(cx + 1.5, box_rect.y, cx + 1.5, box_rect.bottom()),
+    ];
+    frame.stroke(&strokes, 1.2, color, rect);
 }
 
 fn draw_stats_body(app: &App, frame: &mut Frame<'_>, body: Rect) {

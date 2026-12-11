@@ -75,6 +75,8 @@ pub struct Layout {
     pub split_divider: Rect,
     /// 编辑区，包含行号栏和文本区。
     pub editor: Rect,
+    /// 右侧停靠的文档信息与大纲栏；浮动或关闭时为空矩形。
+    pub inspector: Rect,
     /// 编辑区左侧的行号栏。
     pub gutter: Rect,
     /// 编辑区中行号栏右侧的文本区。
@@ -218,6 +220,7 @@ impl Layout {
             split: Rect::default(),
             split_divider: Rect::default(),
             editor,
+            inspector: Rect::default(),
             gutter,
             text,
             minimap: Rect::default(),

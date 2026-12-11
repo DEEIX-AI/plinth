@@ -87,8 +87,10 @@ impl App {
             Target::TerminalButton => Hover::TerminalButton,
             Target::DocAction(button) => Hover::DocAction(button),
             Target::DocPopoverTab(tab) => Hover::DocPopoverTab(tab),
+            Target::DocPopoverPin => Hover::DocPopoverPin,
             Target::DocPopoverOutline(target) => Hover::DocPopoverOutline(target),
             Target::DocFormatTool(tool) => Hover::DocFormatTool(tool),
+            Target::StatusPill(part) => Hover::StatusPill(part),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -339,8 +341,10 @@ impl App {
                 | Hover::Library(_)
                 | Hover::DocAction(_)
                 | Hover::DocPopoverTab(_)
+                | Hover::DocPopoverPin
                 | Hover::DocPopoverOutline(_)
                 | Hover::DocFormatTool(_)
+                | Hover::StatusPill(_)
         ) || self.terminal.link.is_some()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。

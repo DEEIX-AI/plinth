@@ -113,13 +113,14 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
     let names: Vec<_> = docs.iter().map(|d| d.name()).collect();
     let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for name in &names {
-        *counts.entry(name.as_ref()).or_default() += 1;
+        let display = app.note_display_name(name.as_ref());
+        *counts.entry(display).or_default() += 1;
     }
 
     docs.iter()
         .enumerate()
         .map(|(index, _)| {
-            let name: &str = &names[index];
+            let name: &str = app.note_display_name(&names[index]);
             let folder = (counts[name] > 1)
                 .then(|| tab_folder(docs, index))
                 .flatten();
@@ -177,11 +178,15 @@ const TAB_LIST_GAP: f32 = 2.0;
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
-    if app.window.standalone_doc {
+    if app.window.standalone_doc || app.editor.tabs().is_empty() {
         frame.rect(app.layout.top_bar, p.editor_bg);
         app.tabs.new_tab = Rect::default();
         app.tabs.list = None;
         app.hits.tabs.clear();
+        return;
+    }
+    if !app.tab_strip_shown() {
+        draw_breadcrumb_bar(app, frame);
         return;
     }
     let area = app.layout.tabs;
@@ -831,4 +836,135 @@ pub(in crate::view) fn draw_tab_close(
     }
     let color = if on { p.text_muted } else { p.text_dim };
     icons::close(frame, center(close), 6.5, color, clip);
+}
+
+/// 单文档模式下在顶栏左侧绘制路径面包屑，紧邻末尾保留 `+` 新建标签按钮，
+/// 点击或打开第二个文档后自动展开为完整标签栏。
+fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
+    let p = &{ app.palette };
+    frame.rect(app.layout.top_bar, p.editor_bg);
+    app.tabs.list = None;
+    app.hits.tabs.clear();
+
+    let area = app.layout.tabs;
+    let top = area.y + TAB_TOP_INSET;
+    let tab_h = (area.h - TAB_TOP_INSET).max(0.0);
+    let button_y = top + (tab_h - BUTTON) / 2.0;
+    if area.w <= BUTTON + 8.0 {
+        app.tabs.new_tab = Rect::default();
+        return;
+    }
+
+    let segments = breadcrumb_segments(app);
+    let max_text_right = (area.right() - BUTTON - 8.0).max(area.x + 8.0);
+    let row = Rect::new(
+        area.x + 6.0,
+        top,
+        (max_text_right - (area.x + 6.0)).max(0.0),
+        tab_h,
+    );
+    let mut x = row.x;
+    let sep_w: f32 = 14.0;
+    let cy = row.y + row.h * 0.5;
+    let last_idx = segments.len().saturating_sub(1);
+
+    for (idx, seg) in segments.iter().enumerate() {
+        if x >= row.right() {
+            break;
+        }
+        let is_last = idx == last_idx;
+        let remaining = (row.right() - x).max(0.0);
+        let reserve = if is_last {
+            0.0
+        } else {
+            // 至少为后续分隔符和最终标题保留 48 px。
+            (sep_w + 48.0).min(remaining * 0.6)
+        };
+        let room = (remaining - reserve).max(24.0).min(remaining);
+        let text = ellipsize(frame, seg, app.fonts.ui, room);
+        let color = if is_last { p.text } else { p.text_muted };
+        let next_x = ui_text(frame, app, x, row, &text, color, row);
+        x = next_x;
+        if !is_last && x + sep_w < row.right() {
+            icons::chevron(
+                frame,
+                (x + sep_w * 0.5, cy),
+                7.0,
+                icons::Direction::Right,
+                p.text_dim,
+                row,
+            );
+            x += sep_w;
+        }
+    }
+
+    if app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right() {
+        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+            p.modified_dot
+        } else {
+            p.text_dim.alpha(0.6)
+        };
+        let dot = Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0);
+        frame.rect_clipped(dot, dot_color, 3.0, row);
+        x += 12.0;
+    }
+
+    let plus_x = (x + 8.0).min(area.right() - BUTTON).max(area.x);
+    let new_tab = Rect::new(plus_x, button_y, BUTTON, BUTTON);
+    app.tabs.new_tab = new_tab;
+    draw_button(
+        frame,
+        p,
+        new_tab,
+        area,
+        app.pointer.hover == Hover::NewTab,
+        false,
+    );
+    icons::plus(frame, center(new_tab), 9.0, p.text_muted, area);
+}
+
+fn breadcrumb_segments(app: &App) -> Vec<String> {
+    let Some(doc) = app.editor.active() else {
+        return Vec::new();
+    };
+    if doc.reading == Some(plinth_editor::Reading::Library) {
+        return vec![t!("workspace-library-home").to_owned()];
+    }
+    if doc.reading == Some(plinth_editor::Reading::NewTab) {
+        return vec![doc.name().into_owned()];
+    }
+    let title = app.note_display_name(&doc.name()).to_owned();
+    let Some(path) = doc.path.as_deref() else {
+        return vec![title];
+    };
+    let mut parts = Vec::new();
+    if let Some((root, rel)) = app
+        .editor
+        .root()
+        .and_then(|r| path.strip_prefix(r).ok().map(|rel| (r, rel)))
+    {
+        if let Some(root_name) = root.file_name().and_then(|n| n.to_str()) {
+            parts.push(root_name.to_owned());
+        }
+        if let Some(parent) = rel.parent() {
+            let dirs: Vec<String> = parent
+                .components()
+                .filter_map(|c| c.as_os_str().to_str().map(str::to_owned))
+                .collect();
+            if dirs.len() > 2 {
+                parts.push("…".to_owned());
+                parts.push(dirs[dirs.len() - 1].clone());
+            } else {
+                parts.extend(dirs);
+            }
+        }
+    } else if let Some(parent_name) = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+    {
+        parts.push(parent_name.to_owned());
+    }
+    parts.push(title);
+    parts
 }

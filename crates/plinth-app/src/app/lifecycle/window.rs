@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// 当文件名以 `.md` 或 `.markdown`（忽略大小写）结尾且前方仍有主体名称时去掉扩展名。
+pub(crate) fn strip_markdown_ext(name: &str) -> &str {
+    let bytes = name.as_bytes();
+    for ext in [".markdown", ".md"] {
+        if bytes.len() > ext.len() && name[bytes.len() - ext.len()..].eq_ignore_ascii_case(ext) {
+            return &name[..bytes.len() - ext.len()];
+        }
+    }
+    name
+}
+
 impl App {
     /// 是否为光标所在位置最上层的窗口。
     ///
@@ -261,16 +272,112 @@ impl App {
         let _ = token;
     }
 
-    /// The status bar is opt-in, regardless of the current page; hidden in standalone doc windows.
-    pub(crate) fn status_bar_shown(&self) -> bool {
-        if self.window.standalone_doc {
+    /// 整体界面布局预设（默认为清透文档 `Document`）。
+    pub(crate) fn effective_layout_preset(&self) -> plinth_config::LayoutPreset {
+        self.config.ui_layout_preset.unwrap_or_default()
+    }
+
+    /// 顶栏标签页显示模式；传统测试模式恒为 `Always`。
+    pub(crate) fn effective_tab_bar_mode(&self) -> plinth_config::TabBarMode {
+        #[cfg(test)]
+        if self.panels.sidebar.legacy_chrome {
+            return plinth_config::TabBarMode::Always;
+        }
+        if let Some(mode) = self.config.ui_tab_bar_mode {
+            return mode;
+        }
+        if self.config.ui_persistent_tabs == Some(true)
+            || self.effective_layout_preset() == plinth_config::LayoutPreset::Workbench
+        {
+            return plinth_config::TabBarMode::Always;
+        }
+        plinth_config::TabBarMode::MultiOnly
+    }
+
+    /// 当前是否展示完整标签条（否则在单文档模式下展示路径面包屑）。
+    pub(crate) fn tab_strip_shown(&self) -> bool {
+        if self.window.standalone_doc || self.editor.tabs().is_empty() {
             return false;
+        }
+        match self.effective_tab_bar_mode() {
+            plinth_config::TabBarMode::Always => true,
+            plinth_config::TabBarMode::MultiOnly => {
+                self.editor.tab_count() > 1 || self.editor.panes.is_split()
+            }
+        }
+    }
+
+    /// 是否在写作工作区的侧栏、面包屑与标签中隐藏 `.md` / `.markdown` 扩展名。
+    pub(crate) fn hide_markdown_ext(&self) -> bool {
+        #[cfg(test)]
+        if self.panels.sidebar.legacy_chrome {
+            return false;
+        }
+        if !self.writing_workspace() {
+            return false;
+        }
+        self.config.ui_hide_markdown_extension != Some(false)
+    }
+
+    /// 按当前扩展名显示配置返回展示用文档标题。
+    pub(crate) fn note_display_name<'a>(&self, name: &'a str) -> &'a str {
+        if self.hide_markdown_ext() {
+            strip_markdown_ext(name)
+        } else {
+            name
+        }
+    }
+
+    /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。
+    pub(crate) fn effective_tree_menu_style(&self) -> plinth_config::TreeMenuStyle {
+        #[cfg(test)]
+        if self.panels.sidebar.legacy_chrome {
+            return plinth_config::TreeMenuStyle::FileExplorer;
+        }
+        self.config
+            .ui_tree_menu_style
+            .unwrap_or(plinth_config::TreeMenuStyle::NoteFirst)
+    }
+
+    /// 当前生效的状态栏呈现样式。
+    pub(crate) fn effective_status_bar_style(&self) -> plinth_config::StatusBarStyle {
+        use plinth_config::StatusBarStyle;
+        if self.window.standalone_doc {
+            return StatusBarStyle::Hidden;
         }
         #[cfg(test)]
         if self.panels.sidebar.legacy_chrome {
-            return self.config.status_bar != Some(false);
+            return if self.config.status_bar != Some(false) {
+                StatusBarStyle::Full
+            } else {
+                StatusBarStyle::Hidden
+            };
         }
-        self.config.status_bar == Some(true)
+        if let Some(style) = self.config.ui_status_bar_style {
+            return style;
+        }
+        if self.config.status_bar == Some(true) {
+            return StatusBarStyle::Full;
+        }
+        match self.effective_layout_preset() {
+            plinth_config::LayoutPreset::Minimal => StatusBarStyle::Hidden,
+            plinth_config::LayoutPreset::Document => StatusBarStyle::Pill,
+            plinth_config::LayoutPreset::Workbench => StatusBarStyle::Full,
+        }
+    }
+
+    /// 是否显示完整底部状态栏。
+    pub(crate) fn status_bar_shown(&self) -> bool {
+        self.effective_status_bar_style() == plinth_config::StatusBarStyle::Full
+    }
+
+    /// 是否在编辑区右下角显示 Obsidian 风格紧凑状态胶囊。
+    pub(crate) fn status_pill_shown(&self) -> bool {
+        self.effective_status_bar_style() == plinth_config::StatusBarStyle::Pill
+            && !self.window.standalone_doc
+            && !self.library_shown()
+            && !self.settings.open
+            && self.editor.active().is_some_and(|d| d.reading.is_none())
     }
 
     /// 配置是否允许显示左上角主菜单按钮（`ui.menuButton`，默认显示）。

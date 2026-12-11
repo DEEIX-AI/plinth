@@ -115,6 +115,7 @@ fn notebook_toolbar_steps_through_visited_files_and_folders() {
     press(&mut app, folder_card);
     app.open_path(&tea);
     app.open_path(&mint);
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     paint(&mut app);
     assert_eq!(app.hits.tabs.len(), 1);
     let tab = app.hits.tabs[0].tab;
@@ -612,7 +613,8 @@ fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
     paint(&mut app);
-    assert_eq!(app.hits.tabs.len(), 1);
+    assert!(!app.tab_strip_shown());
+    assert!(app.tabs.new_tab.w > 0.0);
     assert!(!app.editor.active().unwrap().is_dirty());
     app.run(Command::Insert("manual edit\n".into()));
     paint(&mut app);

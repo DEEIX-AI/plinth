@@ -618,3 +618,8 @@ workspace-unused-images-detail = Total size: { $size }
 
     { $list }
 workspace-unused-images-more = and { $count } more
+status-pill-words = { $count } words
+status-pill-live-preview = Live Preview
+status-pill-source = Source
+doc-inspector-pin = Dock Inspector
+doc-inspector-unpin = Float Inspector

@@ -54,6 +54,18 @@ pub struct Config {
     pub ui_animations: Option<bool>,
     /// 是否始终显示标签栏（开启后即使只打开一篇文档也显示标签栏，并在新标签页打开侧栏文档）。
     pub ui_persistent_tabs: Option<bool>,
+    /// 界面布局预设（minimal / document / workbench），控制顶栏、状态栏与检查器默认组合。
+    pub ui_layout_preset: Option<LayoutPreset>,
+    /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
+    pub ui_tab_bar_mode: Option<TabBarMode>,
+    /// 是否将文档信息与大纲面板固定停靠为右侧边栏。
+    pub ui_inspector_docked: Option<bool>,
+    /// 状态信息呈现方式：隐藏、右下角紧凑胶囊或完整底部状态栏。
+    pub ui_status_bar_style: Option<StatusBarStyle>,
+    /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
+    pub ui_hide_markdown_extension: Option<bool>,
+    /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。
+    pub ui_tree_menu_style: Option<TreeMenuStyle>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。
@@ -836,6 +848,82 @@ impl Config {
         string_field!("font", ui_font),
         bool_field!("animations", ui_animations),
         bool_field!("persistentTabs", ui_persistent_tabs),
+        Field {
+            key: "layoutPreset",
+            read: |config, value, name, problems| {
+                config.ui_layout_preset = match value.as_str() {
+                    Some("minimal") => Some(LayoutPreset::Minimal),
+                    Some("document") => Some(LayoutPreset::Document),
+                    Some("workbench") => Some(LayoutPreset::Workbench),
+                    _ => {
+                        problems.push(t!("config-layout-preset-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .ui_layout_preset
+                    .map(|choice| Json::String(choice.name().into()))
+            },
+        },
+        Field {
+            key: "tabBarMode",
+            read: |config, value, name, problems| {
+                config.ui_tab_bar_mode = match value.as_str() {
+                    Some("multi-only") => Some(TabBarMode::MultiOnly),
+                    Some("always") => Some(TabBarMode::Always),
+                    _ => {
+                        problems.push(t!("config-tab-bar-mode-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .ui_tab_bar_mode
+                    .map(|choice| Json::String(choice.name().into()))
+            },
+        },
+        bool_field!("inspectorDocked", ui_inspector_docked),
+        Field {
+            key: "statusBarStyle",
+            read: |config, value, name, problems| {
+                config.ui_status_bar_style = match value.as_str() {
+                    Some("hidden") => Some(StatusBarStyle::Hidden),
+                    Some("pill") => Some(StatusBarStyle::Pill),
+                    Some("full") => Some(StatusBarStyle::Full),
+                    _ => {
+                        problems.push(t!("config-status-bar-style-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .ui_status_bar_style
+                    .map(|choice| Json::String(choice.name().into()))
+            },
+        },
+        bool_field!("hideMarkdownExtension", ui_hide_markdown_extension),
+        Field {
+            key: "treeMenuStyle",
+            read: |config, value, name, problems| {
+                config.ui_tree_menu_style = match value.as_str() {
+                    Some("note-first") => Some(TreeMenuStyle::NoteFirst),
+                    Some("file-explorer") => Some(TreeMenuStyle::FileExplorer),
+                    _ => {
+                        problems.push(t!("config-tree-menu-style-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .ui_tree_menu_style
+                    .map(|choice| Json::String(choice.name().into()))
+            },
+        },
         bool_field!("menuButton", ui_menu_button),
         Field {
             // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。

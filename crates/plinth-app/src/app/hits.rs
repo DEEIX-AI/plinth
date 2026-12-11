@@ -53,10 +53,14 @@ pub struct Hits {
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
     /// 浮动文档信息卡顶部标签切换按钮的可点击位置。
     pub(crate) doc_popover_tabs: Vec<(Rect, workspace::doc_chrome::DocPopoverTab)>,
+    /// 浮动/停靠文档信息卡右上角固定切换按钮。
+    pub(crate) doc_popover_pin: Option<Rect>,
     /// 浮动文档信息卡「大纲」标签页各行的可点击位置。
     pub(crate) doc_popover_outline: Vec<(Rect, OutlineTarget)>,
     /// 底部浮动格式工具栏中各按钮的可点击位置。
     pub(crate) doc_format_tools: Vec<(Rect, workspace::doc_chrome::FormatTool)>,
+    /// 右下角紧凑状态胶囊的可点击段落（统计信息、编辑模式切换）。
+    pub(crate) status_pill: Vec<(Rect, StatusPillPart)>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
     /// 提示条的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键都不穿透到下方的文字。
@@ -209,6 +213,8 @@ impl Hits {
             keys_parts,
             agent_parts,
             extensions_parts,
+            doc_popover_pin,
+            status_pill,
         } = self;
         start.clear();
         library.clear();
@@ -236,8 +242,10 @@ impl Hits {
         tabs.clear();
         outline.clear();
         doc_popover_tabs.clear();
+        *doc_popover_pin = None;
         doc_popover_outline.clear();
         doc_format_tools.clear();
+        status_pill.clear();
         terminal.clear();
         *notice_card = None;
         *notice_button = None;

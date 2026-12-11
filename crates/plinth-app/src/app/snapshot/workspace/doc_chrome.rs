@@ -244,3 +244,127 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn layout_overhaul_adaptive_topbar_docked_inspector_status_pill_and_note_menu_work() {
+    use crate::app::StatusPillPart;
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use plinth_config::{LayoutPreset, StatusBarStyle, TabBarMode, TreeMenuStyle};
+
+    let dir = plinth_config::files::canonicalize(sample_folder("layout-overhaul-v1")).unwrap();
+    let note = dir.join("welcome.md");
+    std::fs::write(&note, "# Welcome\n\nBody paragraph for word stats.\n").unwrap();
+
+    let mut app = writing_app(&note);
+    app.open_folder_now(&dir);
+    app.open_path(&note);
+    app.show_files();
+    app.relayout();
+    paint(&mut app);
+
+    // 1. Document preset default: single doc shows breadcrumb (no tab pills) + `+` button,
+    // strips `.md` extension, and shows bottom-right status pill instead of full bottom bar.
+    assert_eq!(app.effective_layout_preset(), LayoutPreset::Document);
+    assert_eq!(app.effective_tab_bar_mode(), TabBarMode::MultiOnly);
+    assert!(!app.tab_strip_shown());
+    assert!(app.hits.tabs.is_empty());
+    assert!(app.tabs.new_tab.w > 0.0);
+    assert_eq!(app.note_display_name("welcome.md"), "welcome");
+    assert!(!app.status_bar_shown());
+    assert!(app.status_pill_shown());
+    assert!(
+        app.hits
+            .status_pill
+            .iter()
+            .any(|(_, part)| *part == StatusPillPart::Stats)
+    );
+    assert!(
+        app.hits
+            .status_pill
+            .iter()
+            .any(|(_, part)| *part == StatusPillPart::Mode)
+    );
+
+    // Clicking `+` opens tab 2 and automatically expands MultiOnly into connected tab strip.
+    let plus = app.tabs.new_tab;
+    click(&mut app, center(plus));
+    paint(&mut app);
+    assert_eq!(app.editor.tab_count(), 2);
+    assert!(app.tab_strip_shown());
+    assert_eq!(app.hits.tabs.len(), 2);
+    app.close_tab(1);
+    app.open_path(&note);
+    paint(&mut app);
+    assert!(!app.tab_strip_shown());
+
+    // 2. Clicking status pill Stats toggles inspector; docking pins it as a right column and
+    // persists across editor clicks.
+    let stats_rect = app
+        .hits
+        .status_pill
+        .iter()
+        .find(|(_, part)| *part == StatusPillPart::Stats)
+        .unwrap()
+        .0;
+    click(&mut app, center(stats_rect));
+    paint(&mut app);
+    assert!(app.panels.doc_chrome.info_open);
+    assert!(!app.doc_inspector_is_docked());
+
+    let pin_rect = app.hits.doc_popover_pin.expect("pin button rect");
+    click(&mut app, center(pin_rect));
+    paint(&mut app);
+    assert!(app.doc_inspector_is_docked());
+    assert!(app.layout.inspector.w > 0.0);
+
+    // Outside click in the editor keeps a docked inspector open.
+    let editor_center = center(app.layout.editor);
+    click(&mut app, editor_center);
+    paint(&mut app);
+    assert!(app.panels.doc_chrome.info_open);
+    assert!(app.doc_inspector_is_docked());
+
+    // 3. Layout presets switch cleanly across Minimal, Workbench, and back to Document.
+    app.apply_layout_preset(LayoutPreset::Workbench);
+    paint(&mut app);
+    assert!(app.tab_strip_shown());
+    assert!(app.status_bar_shown());
+    assert!(!app.status_pill_shown());
+    assert!(app.doc_inspector_is_docked());
+
+    app.apply_layout_preset(LayoutPreset::Minimal);
+    paint(&mut app);
+    assert_eq!(app.effective_status_bar_style(), StatusBarStyle::Hidden);
+    assert!(!app.status_bar_shown());
+    assert!(!app.status_pill_shown());
+    assert!(!app.sidebar_open());
+    assert!(!app.panels.doc_chrome.info_open);
+
+    // 4. Note-First vs File-Explorer sidebar context menu and `.md` hiding setting.
+    app.apply_layout_preset(LayoutPreset::Document);
+    app.show_files();
+    paint(&mut app);
+    assert_eq!(app.effective_tree_menu_style(), TreeMenuStyle::NoteFirst);
+    let note_first = app.tree_menu_entries(Some(note.as_path()));
+    assert!(note_first.iter().any(|entry| matches!(
+        entry,
+        MenuEntry::Item(MenuCommand::TreePinNotePlanned, false)
+    )));
+    assert!(
+        note_first
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::Item(MenuCommand::TreeCopyNoteLink, true)))
+    );
+
+    app.config.ui_tree_menu_style = Some(TreeMenuStyle::FileExplorer);
+    app.config.ui_hide_markdown_extension = Some(false);
+    assert_eq!(app.note_display_name("welcome.md"), "welcome.md");
+    let file_explorer = app.tree_menu_entries(Some(note.as_path()));
+    assert!(
+        !file_explorer
+            .iter()
+            .any(|entry| matches!(entry, MenuEntry::Item(MenuCommand::TreePinNotePlanned, _)))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

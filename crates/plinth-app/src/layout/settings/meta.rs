@@ -13,6 +13,12 @@ impl Setting {
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBar => t!("settings-status-bar"),
+            Setting::LayoutPreset => t!("settings-layout-preset"),
+            Setting::TabBarMode => t!("settings-tab-bar-mode"),
+            Setting::InspectorDocked => t!("settings-inspector-docked"),
+            Setting::StatusBarStyle => t!("settings-status-bar-style"),
+            Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
+            Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownAutoPair => t!("settings-markdown-auto-pair"),
@@ -198,6 +204,12 @@ impl Setting {
             Setting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
+            Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
+            Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
+            Setting::InspectorDocked => Some(t!("settings-inspector-docked-desc")),
+            Setting::StatusBarStyle => Some(t!("settings-status-bar-style-desc")),
+            Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
+            Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
@@ -313,6 +325,8 @@ impl Setting {
             | Setting::RemoteImages
             | Setting::StatusBar
             | Setting::AppMenuButton
+            | Setting::InspectorDocked
+            | Setting::HideMarkdownExt
             | Setting::SelectionToolbar
             | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
@@ -369,6 +383,10 @@ impl Setting {
             | Setting::MarkdownDropFileAction
             | Setting::DefaultLineEnding
             | Setting::FilesVisibility
+            | Setting::LayoutPreset
+            | Setting::TabBarMode
+            | Setting::StatusBarStyle
+            | Setting::TreeMenuStyle
             | Setting::Language
             | Setting::OpenFolder
             | Setting::SyncConflictPolicy
@@ -538,5 +556,43 @@ pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'st
         All => t!("settings-files-visibility-all"),
         SupportedOnly => t!("settings-files-visibility-supported"),
         Custom => t!("settings-files-visibility-custom"),
+    }
+}
+
+/// 返回「布局预设」选项 `choice` 的显示文字。
+pub fn layout_preset_label(choice: plinth_config::LayoutPreset) -> &'static str {
+    use plinth_config::LayoutPreset::{Document, Minimal, Workbench};
+    match choice {
+        Minimal => t!("settings-layout-preset-minimal"),
+        Document => t!("settings-layout-preset-document"),
+        Workbench => t!("settings-layout-preset-workbench"),
+    }
+}
+
+/// 返回「标签栏显示模式」选项 `choice` 的显示文字。
+pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
+    use plinth_config::TabBarMode::{Always, MultiOnly};
+    match choice {
+        MultiOnly => t!("settings-tab-bar-mode-multi-only"),
+        Always => t!("settings-tab-bar-mode-always"),
+    }
+}
+
+/// 返回「状态信息样式」选项 `choice` 的显示文字。
+pub fn status_bar_style_label(choice: plinth_config::StatusBarStyle) -> &'static str {
+    use plinth_config::StatusBarStyle::{Full, Hidden, Pill};
+    match choice {
+        Hidden => t!("settings-status-bar-style-hidden"),
+        Pill => t!("settings-status-bar-style-pill"),
+        Full => t!("settings-status-bar-style-full"),
+    }
+}
+
+/// 返回「侧栏右键菜单风格」选项 `choice` 的显示文字。
+pub fn tree_menu_style_label(choice: plinth_config::TreeMenuStyle) -> &'static str {
+    use plinth_config::TreeMenuStyle::{FileExplorer, NoteFirst};
+    match choice {
+        NoteFirst => t!("settings-tree-menu-style-note-first"),
+        FileExplorer => t!("settings-tree-menu-style-file-explorer"),
     }
 }

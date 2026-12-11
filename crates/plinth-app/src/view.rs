@@ -73,7 +73,7 @@ use workspace::sidebar::{
 use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
 
 fn tab_strip_shown(app: &App) -> bool {
-    !app.editor.tabs().is_empty()
+    app.tab_strip_shown()
 }
 
 /// 返回本帧的底色矩形：侧栏、顶栏、编辑区的底色，由 [`draw`] 最先绘制。
@@ -349,6 +349,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.deleted_card = draw_deleted(app, frame);
     if !app.settings.open {
         draw_notices(app, frame);
+        status::draw_status_pill(app, frame);
         workspace::doc_chrome::draw_format_bar(app, frame);
         workspace::doc_chrome::draw_doc_popover(app, frame);
     }

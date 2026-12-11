@@ -811,3 +811,122 @@ pub(super) fn draw_crumbs(app: &mut App, frame: &mut Frame<'_>, bar: Rect, path_
     app.hits.crumbs = hits;
     x
 }
+
+/// 绘制编辑区右下角的 Obsidian 风格紧凑状态胶囊（字数 · 阅读时间 | 实时预览 / 源码）。
+pub(in crate::view) fn draw_status_pill(app: &mut App, frame: &mut Frame<'_>) {
+    use crate::app::StatusPillPart;
+
+    if !app.status_pill_shown() {
+        return;
+    }
+    let editor = app.layout.editor;
+    if editor.w < 360.0 || editor.h < 180.0 {
+        return;
+    }
+    let Some(stats) = app.document_stats() else {
+        return;
+    };
+    let is_markdown = app
+        .editor
+        .active()
+        .is_some_and(|d| d.preview_kind() == Some(plinth_editor::PreviewKind::Markdown));
+    let stats_text = format!(
+        "{} · {}",
+        t!("status-pill-words", count = stats.words),
+        t!("doc-stats-read-minutes", minutes = stats.read_minutes)
+    );
+    let mode_text = if !is_markdown {
+        ""
+    } else if app.markdown_live() {
+        t!("status-pill-live-preview")
+    } else {
+        t!("status-pill-source")
+    };
+
+    let pad_x = 10.0;
+    let gap = 8.0;
+    let pill_h = 24.0;
+    let stats_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &stats_text);
+    let mode_w = if is_markdown {
+        frame.measure(FontKind::Ui, app.fonts.ui_small, mode_text)
+    } else {
+        0.0
+    };
+    let pill_w = pad_x * 2.0
+        + stats_w
+        + if is_markdown {
+            gap * 2.0 + 1.0 + mode_w
+        } else {
+            0.0
+        };
+    if pill_w >= editor.w - 32.0 {
+        return;
+    }
+
+    let x = (editor.right() - 16.0 - pill_w)
+        .max(editor.x + 12.0)
+        .round();
+    let mut y = (editor.bottom() - 12.0 - pill_h).round();
+    let fmt = app.doc_format_bar_rect();
+    if fmt.w > 0.0 && x < fmt.right() + 8.0 && y < fmt.bottom() + 4.0 {
+        y = (fmt.y - 8.0 - pill_h).round();
+    }
+    if y < editor.y + 12.0 {
+        return;
+    }
+
+    let pill = Rect::new(x, y, pill_w, pill_h);
+    let p = &{ app.palette };
+    let border = p.chrome_border();
+    let card_bg = p.popup_bg;
+    frame.rect_clipped(pill, border, 12.0, editor);
+    frame.rect_clipped(pill.inset(1.0, 1.0), card_bg, 11.0, editor);
+
+    let stats_hit = Rect::new(
+        pill.x + 2.0,
+        pill.y + 2.0,
+        (pad_x - 2.0) + stats_w + if is_markdown { gap } else { pad_x - 2.0 },
+        pill.h - 4.0,
+    );
+    let stats_hovered = app.pointer.hover == Hover::StatusPill(StatusPillPart::Stats);
+    if stats_hovered {
+        frame.rect_clipped(stats_hit, p.hover, 10.0, pill);
+    }
+    let stats_color = if stats_hovered { p.text } else { p.text_muted };
+    ui_text_small(
+        frame,
+        app,
+        pill.x + pad_x,
+        pill,
+        &stats_text,
+        stats_color,
+        pill,
+    );
+    app.hits
+        .status_pill
+        .push((stats_hit, StatusPillPart::Stats));
+
+    if is_markdown {
+        let div_x = pill.x + pad_x + stats_w + gap;
+        frame.rect_clipped(
+            Rect::new(div_x, pill.y + 6.0, 1.0, pill.h - 12.0),
+            p.chrome_border(),
+            0.0,
+            pill,
+        );
+        let mode_x = div_x + 1.0 + gap;
+        let mode_hit = Rect::new(
+            div_x + 1.0,
+            pill.y + 2.0,
+            (pill.right() - 2.0 - (div_x + 1.0)).max(0.0),
+            pill.h - 4.0,
+        );
+        let mode_hovered = app.pointer.hover == Hover::StatusPill(StatusPillPart::Mode);
+        if mode_hovered {
+            frame.rect_clipped(mode_hit, p.hover, 10.0, pill);
+        }
+        let mode_color = if mode_hovered { p.text } else { p.text_muted };
+        ui_text_small(frame, app, mode_x, pill, mode_text, mode_color, pill);
+        app.hits.status_pill.push((mode_hit, StatusPillPart::Mode));
+    }
+}

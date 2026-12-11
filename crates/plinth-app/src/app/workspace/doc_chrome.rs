@@ -234,6 +234,9 @@ impl App {
                 self.sync_outline(Instant::now());
             }
         }
+        if self.doc_inspector_docked_pref() || self.doc_inspector_is_docked() {
+            self.relayout();
+        }
         self.request_redraw();
     }
 
@@ -241,8 +244,93 @@ impl App {
     pub(crate) fn close_doc_info(&mut self) {
         if self.panels.doc_chrome.info_open {
             self.panels.doc_chrome.info_open = false;
+            if self.doc_inspector_is_docked() {
+                self.relayout();
+            }
             self.request_redraw();
         }
+    }
+
+    /// 是否偏好将右侧文档信息栏固定停靠为独立栏。
+    pub(crate) fn doc_inspector_docked_pref(&self) -> bool {
+        self.config.ui_inspector_docked.unwrap_or_else(|| {
+            self.effective_layout_preset() == plinth_config::LayoutPreset::Workbench
+        })
+    }
+
+    /// 当前帧右侧文档信息栏是否实际以停靠模式显示。
+    pub(crate) fn doc_inspector_is_docked(&self) -> bool {
+        self.panels.doc_chrome.info_open && self.layout.inspector.w > 0.0
+    }
+
+    /// 在悬浮弹出卡与右侧固定栏之间切换文档信息栏。
+    pub(crate) fn toggle_doc_inspector_dock(&mut self) {
+        let docked = !self.doc_inspector_docked_pref();
+        self.config.ui_inspector_docked = Some(docked);
+        if docked {
+            self.panels.doc_chrome.info_open = true;
+            if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
+                self.sync_outline(Instant::now());
+            }
+        }
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 一键应用界面布局预设，重置单项覆盖并立即重新排布界面。
+    pub(crate) fn apply_layout_preset(&mut self, preset: plinth_config::LayoutPreset) {
+        use plinth_config::LayoutPreset;
+        self.config.ui_layout_preset = Some(preset);
+        self.config.ui_tab_bar_mode = None;
+        self.config.ui_inspector_docked = None;
+        self.config.ui_status_bar_style = None;
+        self.config.status_bar = None;
+        match preset {
+            LayoutPreset::Minimal => {
+                self.set_sidebar(false);
+                self.panels.doc_chrome.info_open = false;
+            }
+            LayoutPreset::Document => {
+                self.set_sidebar(true);
+                self.panels.doc_chrome.info_open = false;
+            }
+            LayoutPreset::Workbench => {
+                self.set_sidebar(true);
+                self.panels.doc_chrome.info_open = true;
+                if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
+                    self.sync_outline(Instant::now());
+                }
+            }
+        }
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 按 Bear 风格 1 / 2 / 3 栏快速切换可见工作栏组合。
+    pub(crate) fn set_column_layout(&mut self, columns: u8) {
+        match columns {
+            1 => {
+                self.set_sidebar(false);
+                self.panels.doc_chrome.info_open = false;
+            }
+            2 => {
+                self.set_sidebar(true);
+                self.panels.doc_chrome.info_open = false;
+            }
+            _ => {
+                self.set_sidebar(true);
+                self.config.ui_inspector_docked = Some(true);
+                self.panels.doc_chrome.info_open = true;
+                if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
+                    self.sync_outline(Instant::now());
+                }
+                self.save_config();
+            }
+        }
+        self.relayout();
+        self.request_redraw();
     }
 
     /// 切换浮动信息弹出卡的标签页。
@@ -321,9 +409,15 @@ impl App {
         ]
     }
 
-    /// 右上角「ⓘ」点击后展开的浮动信息卡矩形。
+    /// 右上角「ⓘ」点击后展开的信息卡矩形（停靠时占右侧固定栏，否则悬浮在右上角）。
     pub(crate) fn doc_popover_rect(&self) -> Rect {
-        if !self.panels.doc_chrome.info_open || self.layout.doc_actions.w <= 0.0 {
+        if !self.panels.doc_chrome.info_open {
+            return Rect::default();
+        }
+        if self.layout.inspector.w > 0.0 && self.layout.inspector.h > 0.0 {
+            return self.layout.inspector;
+        }
+        if self.layout.doc_actions.w <= 0.0 {
             return Rect::default();
         }
         let win = self.layout.window;
@@ -384,7 +478,9 @@ impl App {
     /// 打开右上角「⋮」更多操作下拉菜单。
     pub(in crate::app) fn open_doc_more_menu(&mut self) {
         use crate::app::input::context_menu::{MenuButton, MenuTarget};
-        self.close_doc_info();
+        if !self.doc_inspector_is_docked() {
+            self.close_doc_info();
+        }
         let more_rect = self.doc_action_rects()[2].0;
         if more_rect.w <= 0.0 {
             return;
@@ -400,12 +496,23 @@ impl App {
     pub(in crate::app) fn doc_more_menu_entries(
         &self,
     ) -> Vec<crate::app::input::context_menu::MenuEntry> {
-        use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+        use crate::app::input::context_menu::{MenuCommand, MenuEntry, content_width_preset_menu};
+        use plinth_config::LayoutPreset;
 
         let doc = self.editor.active();
         let has_doc = doc.is_some();
         let has_path = doc.and_then(|d| d.path.as_deref()).is_some();
         let can_export = self.desktop_menu_state(Action::ExportPdf).enabled;
+        let presets = vec![
+            MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Minimal), true),
+            MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Document), true),
+            MenuEntry::Item(MenuCommand::LayoutPreset(LayoutPreset::Workbench), true),
+        ];
+        let columns = vec![
+            MenuEntry::Item(MenuCommand::LayoutColumns(1), true),
+            MenuEntry::Item(MenuCommand::LayoutColumns(2), true),
+            MenuEntry::Item(MenuCommand::LayoutColumns(3), true),
+        ];
         let export = vec![
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::ExportMarkdown),
@@ -414,7 +521,33 @@ impl App {
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ExportHtml), can_export),
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ExportPdf), can_export),
         ];
-        vec![
+        let mut items = vec![
+            MenuEntry::Submenu(t!("menu-layout-preset-group").to_owned(), presets),
+            MenuEntry::Submenu(t!("menu-layout-columns-group").to_owned(), columns),
+            MenuEntry::Item(
+                MenuCommand::ToggleDocInspectorDock,
+                has_doc && !self.window.standalone_doc,
+            ),
+            MenuEntry::Separator,
+            MenuEntry::Submenu(
+                t!("menu-text-width").to_owned(),
+                content_width_preset_menu(),
+            ),
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::MarkdownFocusMode),
+                self.desktop_menu_state(Action::MarkdownFocusMode).enabled,
+            ),
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::MarkdownTypewriterMode),
+                self.desktop_menu_state(Action::MarkdownTypewriterMode)
+                    .enabled,
+            ),
+            MenuEntry::Item(MenuCommand::ToggleFormatBar, has_doc),
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::AlwaysOnTop),
+                self.desktop_menu_state(Action::AlwaysOnTop).enabled,
+            ),
+            MenuEntry::Separator,
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::Find),
                 self.desktop_menu_state(Action::Find).enabled,
@@ -423,19 +556,9 @@ impl App {
                 MenuCommand::DesktopAction(Action::ToggleDocumentInfo),
                 has_doc,
             ),
-            MenuEntry::Item(MenuCommand::ToggleFormatBar, has_doc),
-            MenuEntry::Separator,
             MenuEntry::Item(
                 MenuCommand::OpenInStandaloneWindow,
                 !self.window.standalone_doc && has_path,
-            ),
-            MenuEntry::Item(
-                MenuCommand::DesktopAction(Action::AlwaysOnTop),
-                self.desktop_menu_state(Action::AlwaysOnTop).enabled,
-            ),
-            MenuEntry::Item(
-                MenuCommand::DesktopAction(Action::MarkdownFocusMode),
-                self.desktop_menu_state(Action::MarkdownFocusMode).enabled,
             ),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::ToggleReadOnly),
@@ -450,7 +573,11 @@ impl App {
             MenuEntry::Item(MenuCommand::CopyPath, has_path),
             MenuEntry::Separator,
             MenuEntry::Item(MenuCommand::DesktopAction(Action::Settings), true),
-        ]
+        ];
+        if self.window.standalone_doc {
+            items.retain(|e| !matches!(e, MenuEntry::Item(MenuCommand::OpenInStandaloneWindow, _)));
+        }
+        items
     }
 
     /// 计算当前活动文档的「统计」卡片数据。

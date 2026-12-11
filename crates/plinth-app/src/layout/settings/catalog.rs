@@ -248,6 +248,18 @@ pub enum Setting {
     RemoteImages,
     UiZoom,
     StatusBar,
+    /// 整体界面布局预设（极简沉浸 / 清透文档 / 全面工作台）。
+    LayoutPreset,
+    /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
+    TabBarMode,
+    /// 是否将右侧文档信息栏固定停靠为独立栏位。
+    InspectorDocked,
+    /// 底部状态信息样式（隐藏 / 右下角胶囊 / 完整状态栏）。
+    StatusBarStyle,
+    /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
+    HideMarkdownExt,
+    /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
+    TreeMenuStyle,
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     SelectionToolbar,
