@@ -91,6 +91,11 @@ impl App {
                     }
                     return;
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                SettingsPart::SyncFolderOpen(index) => {
+                    self.open_context_menu(MenuTarget::SyncFolder(index), (x, y));
+                    return;
+                }
                 _ => {}
             }
         }
@@ -172,6 +177,19 @@ impl App {
             MenuTarget::SearchResult(path, m)
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
             MenuTarget::Diff(id, right)
+        } else if !self.notebook_sidebar()
+            && self.panels.sidebar.visible
+            && self.panels.sidebar.view == SidebarView::Files
+            && let Some((_, index)) = self
+                .panels
+                .sidebar
+                .navigation
+                .recent
+                .iter()
+                .find(|(rect, _)| rect.contains(x, y))
+                .copied()
+        {
+            MenuTarget::RecentFolder(index)
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some(block) = self.terminal_context_target(x, y) {
@@ -444,10 +462,27 @@ impl App {
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
                 ]);
-                menu.extend(
-                    (1..roots.len())
-                        .map(|i| MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(i), true)),
-                );
+                for i in 1..roots.len() {
+                    menu.push(MenuEntry::Item(
+                        MenuCommand::SwitchNotebookWorkspace(i),
+                        true,
+                    ));
+                    menu.push(MenuEntry::Alternate(
+                        MenuCommand::OpenNotebookWorkspaceInNewWindow(i),
+                        true,
+                    ));
+                }
+                if roots.len() > 1 {
+                    let new_window_items: Vec<MenuEntry> = (1..roots.len())
+                        .map(|i| {
+                            MenuEntry::Item(MenuCommand::OpenNotebookWorkspaceInNewWindow(i), true)
+                        })
+                        .collect();
+                    menu.push(MenuEntry::Submenu(
+                        t!("menu-open-in-new-window").to_owned(),
+                        new_window_items,
+                    ));
+                }
                 menu.extend([
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::NotebookSearch, true),
@@ -700,6 +735,31 @@ impl App {
                     doc.encoding.writable() && doc.can_save_with(encoding)
                 })
             }
+            MenuTarget::ReopenEncoding(id) => {
+                let Some(doc) = self.editor.document(*id) else {
+                    return;
+                };
+                let large = doc.is_large();
+                encoding_reopen_menu(|encoding| {
+                    doc.path.is_some() && (!large || encoding == plinth_editor::Encoding::Utf8)
+                })
+            }
+            MenuTarget::SaveEncoding(id) => {
+                let Some(doc) = self.editor.document(*id) else {
+                    return;
+                };
+                encoding_save_menu(|encoding| {
+                    doc.encoding.writable() && doc.can_save_with(encoding)
+                })
+            }
+            MenuTarget::RecentFolder(i) => vec![
+                MenuEntry::Item(MenuCommand::OpenRecent(*i), true),
+                MenuEntry::Item(MenuCommand::OpenRecentInNewWindow(*i), true),
+            ],
+            MenuTarget::SyncFolder(_) => vec![
+                MenuEntry::Item(MenuCommand::OpenFiles, true),
+                MenuEntry::Item(MenuCommand::OpenInNewWindow, true),
+            ],
             MenuTarget::Language(id) => {
                 let Some(doc) = self.editor.document(*id) else {
                     return;

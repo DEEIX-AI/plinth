@@ -302,3 +302,5 @@ cmd-markdown-preserve-line-breaks = Markdown: Toggle Visible Line Breaks
 
 cmd-move-tab-to-window = Move Tab to New Window
 cmd-open-in-new-tab = Open in New Tab
+cmd-reopen-with-encoding = Reopen with Encoding
+cmd-save-with-encoding = Save with Encoding

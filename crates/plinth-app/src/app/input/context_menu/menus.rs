@@ -35,19 +35,38 @@ pub fn encoding_menu(
     reopen: impl Fn(Encoding) -> bool,
     save: impl Fn(Encoding) -> bool,
 ) -> Vec<MenuEntry> {
-    use MenuCommand::{ReopenEncoding, SaveEncoding};
-    use MenuEntry::{Item, Submenu};
+    use MenuEntry::Submenu;
 
-    let reopen = (CHOICES.iter().enumerate())
-        .map(|(i, &(encoding, _))| Item(ReopenEncoding(i), reopen(encoding)));
-    let save = CHOICES
+    vec![
+        Submenu(
+            t!("menu-reopen-with-encoding").to_owned(),
+            encoding_reopen_menu(reopen),
+        ),
+        Submenu(
+            t!("menu-save-with-encoding").to_owned(),
+            encoding_save_menu(save),
+        ),
+    ]
+}
+
+/// 返回「通过编码重新打开」菜单项列表。
+pub fn encoding_reopen_menu(reopen: impl Fn(Encoding) -> bool) -> Vec<MenuEntry> {
+    CHOICES
         .iter()
         .enumerate()
-        .map(|(i, &(encoding, _))| Item(SaveEncoding(i), save(encoding)));
-    vec![
-        Submenu(t!("menu-reopen-with-encoding").to_owned(), reopen.collect()),
-        Submenu(t!("menu-save-with-encoding").to_owned(), save.collect()),
-    ]
+        .map(|(i, &(encoding, _))| {
+            MenuEntry::Item(MenuCommand::ReopenEncoding(i), reopen(encoding))
+        })
+        .collect()
+}
+
+/// 返回「通过编码保存」菜单项列表。
+pub fn encoding_save_menu(save: impl Fn(Encoding) -> bool) -> Vec<MenuEntry> {
+    CHOICES
+        .iter()
+        .enumerate()
+        .map(|(i, &(encoding, _))| MenuEntry::Item(MenuCommand::SaveEncoding(i), save(encoding)))
+        .collect()
 }
 
 /// 返回状态栏行尾菜单的菜单项：LF、CRLF（文件当前是 CR 时还有 CR）。
@@ -118,7 +137,13 @@ pub fn tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry> {
 
     let mut menu = Vec::new();
     if kind == Some(EntryKind::File) {
-        menu.extend([Item(OpenInNewTab, true), Separator]);
+        menu.extend([
+            Item(OpenInNewTab, true),
+            Item(OpenInNewWindow, true),
+            Separator,
+        ]);
+    } else if kind == Some(EntryKind::Dir) {
+        menu.extend([Item(OpenInNewWindow, true), Separator]);
     }
     menu.extend([Item(NewFile, true), Item(NewFolder, true), Separator]);
     menu.push(Item(Reveal, true));
@@ -199,6 +224,7 @@ pub fn tab_menu(
         Item(SplitDown, true),
         Item(MoveToSplitRight, count > 1),
         Item(MoveToSplitDown, count > 1),
+        Item(MoveTabToWindow, true),
         Separator,
         Item(CopyPath, has_path),
         Item(CopyRelativePath, in_workspace),

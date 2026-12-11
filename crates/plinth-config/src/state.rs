@@ -59,6 +59,8 @@ pub struct State {
     pub pinned_folders: Vec<PathBuf>,
     /// 每个目录上次的现场，最近的在前，每个目录一条，最多 [`MAX_SESSIONS`] 条。
     pub sessions: Vec<Session>,
+    /// 没有打开目录时的现场（独立打开的文件标签、选区等）；没有时为 `None`。
+    pub folderless_session: Option<Session>,
     /// 上次退出时开着的目录；退出时没有打开目录则为 `None`，下次启动显示开始页。
     pub last: Option<PathBuf>,
     /// 上次退出时其他窗口开着的目录（`last` 是当前窗口的），下次启动时各开一个窗口；没有
@@ -304,9 +306,17 @@ impl State {
             let name = value.as_object()?.get("untitled")?.as_str()?;
             (!name.is_empty()).then(|| Tab::Untitled(name.to_owned()))
         };
-        let session = |value: &Json| -> Option<Session> {
+        let session = |value: &Json, require_folder: bool| -> Option<Session> {
             let s = value.as_object()?;
-            let folder = PathBuf::from(s.get("folder")?.as_str().filter(|f| !f.is_empty())?);
+            let folder = match s
+                .get("folder")
+                .and_then(Json::as_str)
+                .filter(|f| !f.is_empty())
+            {
+                Some(folder) => PathBuf::from(folder),
+                None if !require_folder => PathBuf::new(),
+                None => return None,
+            };
             let tabs: Vec<Tab> = s
                 .get("files")
                 .and_then(Json::as_array)
@@ -592,7 +602,7 @@ impl State {
             .and_then(Json::as_array)
             .unwrap_or_default()
             .iter()
-            .filter_map(session)
+            .filter_map(|v| session(v, true))
         {
             if !state.sessions.iter().any(|old| old.folder == s.folder)
                 && state.sessions.len() < MAX_SESSIONS
@@ -600,6 +610,9 @@ impl State {
                 state.sessions.push(s);
             }
         }
+        state.folderless_session = root
+            .get("folderlessSession")
+            .and_then(|v| session(v, false));
         state.last = root
             .get("last")
             .and_then(Json::as_str)
@@ -670,7 +683,7 @@ impl State {
         }
 
         // 旧格式只记单个 `session`，即上次退出时的目录。
-        if let Some(old) = root.get("session").and_then(session)
+        if let Some(old) = root.get("session").and_then(|v| session(v, true))
             && state.sessions.is_empty()
         {
             state.last = Some(old.folder.clone());
@@ -912,11 +925,11 @@ impl State {
             Tab::File(file) => path(file),
             Tab::Untitled(name) => Json::object(vec![("untitled", Json::String(name.clone()))]),
         };
-        let sessions = self.sessions.iter().map(|session| {
-            let mut items = vec![
-                ("folder", path(&session.folder)),
-                ("files", Json::Array(session.tabs.iter().map(tab).collect())),
-            ];
+        let session_json = |session: &Session| -> Json {
+            let mut items = vec![("files", Json::Array(session.tabs.iter().map(tab).collect()))];
+            if !session.folder.as_os_str().is_empty() {
+                items.push(("folder", path(&session.folder)));
+            }
             if let Some(active) = session.active {
                 items.push(("active", Json::Number(active as f64)));
             }
@@ -1028,8 +1041,16 @@ impl State {
                 items.push(("panes", panes_json(panes)));
             }
             Json::object(items)
-        });
+        };
+        let sessions = self.sessions.iter().map(&session_json);
         fields.push(("sessions", Json::Array(sessions.collect())));
+        if let Some(session) = self
+            .folderless_session
+            .as_ref()
+            .filter(|s| !s.tabs.is_empty())
+        {
+            fields.push(("folderlessSession", session_json(session)));
+        }
 
         if !self.tool_choices.is_empty() {
             let choices = self.tool_choices.iter().map(|(folder, run)| {

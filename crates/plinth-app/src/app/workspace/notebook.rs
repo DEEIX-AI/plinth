@@ -497,7 +497,13 @@ impl App {
                 }
             }
             SidebarTarget::OpenFolder => self.pick(Pick::OpenFolder),
-            SidebarTarget::Recent(i) => self.run_start_action(StartAction::Recent(i)),
+            SidebarTarget::Recent(i) => {
+                if self.pointer.modifiers.alt_key() {
+                    self.open_recent_in_new_window(i);
+                } else {
+                    self.run_start_action(StartAction::Recent(i));
+                }
+            }
             SidebarTarget::MoreFolders => {
                 let button = self.panels.sidebar.navigation.more;
                 self.open_context_menu(MenuTarget::Project, menu_below(button));

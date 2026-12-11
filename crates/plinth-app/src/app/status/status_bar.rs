@@ -76,6 +76,20 @@ impl App {
         );
     }
 
+    /// 打开当前文档的「通过编码重新打开」或「通过编码保存」菜单（文件菜单/命令面板触发）。
+    pub(in crate::app) fn open_encoding_action_menu(&mut self, reopen: bool) {
+        let Some(id) = self.editor.active().map(|d| d.id) else {
+            return;
+        };
+        let target = if reopen {
+            MenuTarget::ReopenEncoding(id)
+        } else {
+            MenuTarget::SaveEncoding(id)
+        };
+        let rect = self.layout.editor;
+        self.open_context_menu(target, (rect.x + 24.0, rect.y + 8.0));
+    }
+
     /// 执行状态栏菜单中选中的 `command`；`id` 不再是当前文档时忽略。
     pub(in crate::app) fn run_status_command(&mut self, command: MenuCommand, id: DocumentId) {
         if self.editor.active().map(|d| d.id) != Some(id) {
