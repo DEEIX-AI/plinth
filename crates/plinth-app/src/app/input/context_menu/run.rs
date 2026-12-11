@@ -264,6 +264,20 @@ impl App {
                     self.set_drop_folder(choice);
                 }
             }
+            MenuTarget::DefaultLineEnding => {
+                if let MenuCommand::DefaultLineEnding(i) = command
+                    && let Some(&choice) = plinth_config::DefaultEol::ALL.get(i)
+                {
+                    self.set_default_line_ending(choice);
+                }
+            }
+            MenuTarget::FilesVisibility => {
+                if let MenuCommand::FilesVisibility(i) = command
+                    && let Some(&choice) = plinth_config::FileTreeVisibility::ALL.get(i)
+                {
+                    self.set_files_visibility(choice);
+                }
+            }
             MenuTarget::SettingsLanguage => match command {
                 MenuCommand::SettingsLanguage(choice) => self.set_settings_language(choice),
                 MenuCommand::SettingsExternalLocale(i) => self.set_external_locale(i),
