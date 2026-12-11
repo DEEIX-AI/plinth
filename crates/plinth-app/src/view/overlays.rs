@@ -8,8 +8,8 @@ use plinth_i18n::t;
 
 use super::*;
 use crate::app::{
-    ConflictAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X, PICKER_ROW,
-    PICKER_TEXT_X, PickerPart, Recent,
+    ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
+    PICKER_ROW, PICKER_TEXT_X, PickerPart, Recent,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
@@ -995,6 +995,94 @@ pub(super) fn draw_conflict(
     Some((card, hits.into_entries()))
 }
 
+/// 绘制当前文档「已从磁盘删除」的提示卡片：靠在右上角（无冲突卡片时显示），
+/// 提供「重新创建」与「关闭标签」两个操作按钮。
+pub(super) fn draw_deleted(
+    app: &App,
+    frame: &mut Frame<'_>,
+) -> Option<(Rect, Vec<(Rect, DeletedAction)>)> {
+    if app.hits.conflict_card.is_some() {
+        return None;
+    }
+    let name = app.active_deleted()?;
+    let p = &app.palette;
+    let area = app.overlay_area();
+    let font = app.fonts.ui;
+
+    let labels: Vec<f32> = DeletedAction::ALL
+        .iter()
+        .map(|a| frame.measure(FontKind::Ui, font, a.label()) + 16.0)
+        .collect();
+    let buttons_w: f32 = labels.iter().sum::<f32>() + BUTTON_GAP * (labels.len() - 1) as f32;
+    let fixed = frame.measure(
+        FontKind::Ui,
+        font,
+        &t!("workspace-deleted-banner", name = ""),
+    );
+    let room =
+        (area.w - 2.0 * NOTICE_MARGIN - 20.0 - NOTICE_TEXT_X - 16.0 - buttons_w - 8.0 - fixed)
+            .max(24.0);
+    let name = ellipsize(frame, &name, font, room).into_owned();
+    let message = t!("workspace-deleted-banner", name = name);
+    let text_w = frame.measure(FontKind::Ui, font, &message);
+    let width = NOTICE_TEXT_X + text_w + 16.0 + buttons_w + 8.0;
+    let top = app.overlay_top() + NOTICE_MARGIN;
+    let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
+    let icon_cy = text_icon_center_y(app, card, font, &message);
+    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+
+    let button_nodes = DeletedAction::ALL.iter().map(|&action| {
+        let hovered = app.pointer.hover == Hover::DeletedButton(action);
+        let mut button = ui::hstack()
+            .h(BUTTON_SMALL)
+            .px(8.0)
+            .items_center()
+            .rounded(RADIUS_ROW)
+            .hit(action)
+            .child(
+                ui::text(action.label())
+                    .text_size(font)
+                    .color(p.accent)
+                    .flex_shrink(0.0),
+            );
+        if hovered {
+            button = button.bg(p.hover);
+        }
+        button
+    });
+
+    let tree = ui::hstack()
+        .w(card.w)
+        .h(card.h)
+        .pr(8.0)
+        .items_center()
+        .bg(p.popup_bg)
+        .rounded(RADIUS_BAR)
+        .card_frame(p.card_frame())
+        .child(ui::custom(
+            (NOTICE_TEXT_X, card.h),
+            move |frame, slot, clip| {
+                icons::warning(frame, (slot.x + NOTICE_ICON_X, icon_cy), p.warning, clip);
+            },
+        ))
+        .child(
+            ui::text(message)
+                .text_size(font)
+                .color(p.text)
+                .flex_shrink(0.0),
+        )
+        .child(ui::spacer())
+        .child(
+            ui::hstack()
+                .gap(BUTTON_GAP)
+                .items_center()
+                .flex_shrink(0.0)
+                .children(button_nodes),
+        );
+    let hits = ui::render(frame, basis, card, tree);
+    Some((card, hits.into_entries()))
+}
+
 /// 绘制到期后正在原地淡出的提示条。
 pub(super) fn draw_notice_ghost(app: &App, frame: &mut Frame<'_>, ghost: &NoticeGhost) {
     let t = ghost.clock.linear();
@@ -1037,10 +1125,10 @@ fn draw_notice(
     let room = (area.w - 2.0 * NOTICE_MARGIN - 20.0 - pad - button_w).max(0.0);
     let message = ellipsize(frame, message, app.fonts.ui, room);
     let width = frame.measure(FontKind::Ui, app.fonts.ui, &message) + pad + button_w;
-    // 冲突卡片打开时排在其下方。
-    let top = match &app.hits.conflict_card {
-        Some((card, _)) => card.bottom(),
-        None => app.overlay_top(),
+    // 冲突卡片或已删除卡片打开时排在其下方。
+    let top = match (&app.hits.conflict_card, &app.hits.deleted_card) {
+        (Some((card, _)), _) | (_, Some((card, _))) => card.bottom(),
+        (None, None) => app.overlay_top(),
     } + NOTICE_MARGIN;
     let x = area.right() - NOTICE_MARGIN - width;
     let rect = Rect::new(x, (top + dy).round(), width, 36.0);

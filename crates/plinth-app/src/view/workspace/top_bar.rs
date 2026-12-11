@@ -671,17 +671,30 @@ fn draw_tab(
     } else {
         draw_file_icon(frame, p, icon, &icon_name, view) + 7.0
     };
-    let color = if (active && !behind) || marked {
+    let deleted = doc.is_deleted_on_disk();
+    let color = if deleted {
+        p.warning
+    } else if (active && !behind) || marked {
         p.text
     } else {
         p.text_muted
     };
     // 预览标签（见 `App::preview_index`）的名称倾斜，与普通标签区分。
-    let cx = if app.preview_index() == Some(index) {
+    let text_right = if app.preview_index() == Some(index) {
         ui_text_italic(frame, app, cx, tab, &label.name, color, view)
     } else {
         ui_text(frame, app, cx, tab, &label.name, color, view)
     };
+    if deleted && text_right > cx {
+        let strike_y = (tab.y + tab.h * 0.5).round();
+        frame.rect_clipped(
+            Rect::new(cx, strike_y, text_right - cx, 1.0),
+            color.alpha(0.75),
+            0.0,
+            view,
+        );
+    }
+    let cx = text_right;
 
     if let Some(folder) = &label.folder {
         ui_text_small(frame, app, cx + 6.0, tab, folder, p.text_dim, view);
