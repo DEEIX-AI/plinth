@@ -265,20 +265,21 @@ fn the_terminal_page_slides_in_and_out_with_the_module() {
         let pages = app.settings_layout().pages;
         pages.into_iter().find(|&(p, _)| p == page).map(|(_, r)| r)
     };
-    app.config.experimental_agent = Some(true);
     let keys = row(&app, SettingsPage::Keys).unwrap();
     let agent = row(&app, SettingsPage::Agent).unwrap();
+    let extensions = row(&app, SettingsPage::Extensions).unwrap();
     let about = row(&app, SettingsPage::About).unwrap();
     let step = agent.h + 2.0;
     assert!(row(&app, SettingsPage::Terminal).is_none());
 
-    // 终端从零高度展开，上方的快捷键与 Agent 保持不动，下方的「关于」随之下移。
+    // 终端从零高度展开，上方的快捷键、Agent 与扩展保持不动，下方的「关于」随之下移。
     app.settings_toggle(Setting::TerminalModule);
     freeze_terminal_page(&mut app, true, MODULE_FADE / 2);
     let terminal = row(&app, SettingsPage::Terminal).unwrap();
     assert!(terminal.h > 0.0 && terminal.h < agent.h);
     assert_eq!(row(&app, SettingsPage::Keys), Some(keys));
     assert_eq!(row(&app, SettingsPage::Agent), Some(agent));
+    assert_eq!(row(&app, SettingsPage::Extensions), Some(extensions));
     let moved = row(&app, SettingsPage::About).unwrap();
     assert!(moved.y > about.y && moved.y < about.y + step);
     assert!(app.motion.module_fx.terminal.opacity(true) < 1.0);

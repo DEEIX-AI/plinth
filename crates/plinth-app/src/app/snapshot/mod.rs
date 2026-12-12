@@ -375,6 +375,46 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
     let layout = app.settings_layout();
     let rect = match part {
         SettingsPart::Close => layout.close,
+        SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
+        SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
+        SettingsPart::FontChainUp(i) => {
+            layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].up
+        }
+        SettingsPart::FontChainDown(i) => {
+            layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].down
+        }
+        SettingsPart::FontChainRemove(i) => {
+            layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].remove
+        }
+        SettingsPart::FontCatalogSearch => layout.font_subpage_layout.as_ref().unwrap().search,
+        SettingsPart::FontCatalogSearchClear => layout
+            .font_subpage_layout
+            .as_ref()
+            .unwrap()
+            .search_clear
+            .unwrap(),
+        SettingsPart::FontCatalogFilter(f) => {
+            layout
+                .font_subpage_layout
+                .as_ref()
+                .unwrap()
+                .filter_rects
+                .iter()
+                .find(|(k, _)| *k == f)
+                .unwrap()
+                .1
+        }
+        SettingsPart::FontCatalogRow(idx) => {
+            layout
+                .font_subpage_layout
+                .as_ref()
+                .unwrap()
+                .catalog_rows
+                .iter()
+                .find(|(i, _)| *i == idx)
+                .unwrap()
+                .1
+        }
         SettingsPart::SearchField => layout.search,
         SettingsPart::Page(page) => layout.pages.iter().find(|(p, _)| *p == page).unwrap().1,
         SettingsPart::Result(setting) => {

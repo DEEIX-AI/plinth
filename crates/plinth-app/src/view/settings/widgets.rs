@@ -11,12 +11,14 @@ use plinth_render::{Color, FontKind, Frame, Rect};
 use super::super::*;
 use super::controls::{over, segment_colors};
 use crate::app::Focus;
+use crate::icons::Direction;
 use crate::layout::{Setting, SettingsLayout, SettingsPart, StepperParts};
 
 /// 徽标（Pill）色调分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BadgeTone {
     Neutral,
+    Accent,
     Planned,
     Success,
 }
@@ -36,9 +38,9 @@ pub(super) fn inset_surface(
     radius: f32,
     clip: Rect,
 ) {
-    frame.rect_clipped(rect, p.editor_bg, radius, clip);
+    frame.rect_clipped(rect, p.control_bg, radius, clip);
     let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
-    frame.stroke(&outline, 1.0, p.border, clip);
+    frame.stroke(&outline, 1.0, p.control_border, clip);
 }
 
 /// 绘制设置分组上方的小标题。
@@ -72,7 +74,12 @@ pub(super) fn badge(
 ) {
     let p = &app.palette;
     let (bg, border, text_color) = match tone {
-        BadgeTone::Neutral => (p.editor_bg, Some(p.border), p.text_muted),
+        BadgeTone::Neutral => (p.control_bg, Some(p.control_border), p.text_muted),
+        BadgeTone::Accent => (
+            p.accent.alpha(if p.dark { 0.18 } else { 0.11 }),
+            Some(p.accent.alpha(0.32)),
+            p.accent,
+        ),
         BadgeTone::Planned => (p.group_bg, Some(p.border), p.text_dim),
         BadgeTone::Success => (p.git_added.alpha(0.12), None, p.git_added),
     };
@@ -147,10 +154,10 @@ pub(super) fn button_sized(
         }
         (ButtonRole::Normal, false, _) => (
             p.group_bg,
-            Some(p.border.alpha(p.border.a * 0.5)),
+            Some(p.control_border.alpha(p.control_border.a * 0.5)),
             p.text_dim,
         ),
-        (ButtonRole::Normal, true, false) => (p.editor_bg, Some(p.border), p.text),
+        (ButtonRole::Normal, true, false) => (p.control_bg, Some(p.control_border), p.text),
         (ButtonRole::Normal, true, true) => (p.hover, Some(p.text_dim), p.text),
     };
     frame.rect_clipped(rect, fill, RADIUS_ROW, clip);
@@ -241,7 +248,6 @@ pub(super) fn segmented(
     if segs.is_empty() {
         return;
     }
-    let p = &app.palette;
     let active = app.segmented_index(setting).min(segs.len() - 1);
     let slot = segs
         .get(active)
@@ -258,21 +264,62 @@ pub(super) fn segmented(
             },
             _ => to,
         });
+    let hovered = segs
+        .iter()
+        .enumerate()
+        .position(|(i, _)| app.settings.hover == Some(SettingsPart::Segment(setting, i)));
+    let resolved_labels: Vec<&'static str> = labels.iter().map(|f| f()).collect();
+    segmented_pills(
+        app,
+        frame,
+        track,
+        segs,
+        &resolved_labels,
+        active,
+        hovered,
+        slot,
+        clip,
+    );
+}
 
-    frame.rect_clipped(track, p.hover, RADIUS_ROW + 2.0, clip);
+/// 绘制通用的多段胶囊选择器（被 [`segmented`] 与字体二级页筛选条共用）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn segmented_pills(
+    app: &App,
+    frame: &mut Frame<'_>,
+    track: Rect,
+    segs: &[Rect],
+    labels: &[&str],
+    active: usize,
+    hovered_idx: Option<usize>,
+    slot_override: Option<Rect>,
+    clip: Rect,
+) {
+    if segs.is_empty() {
+        return;
+    }
+    let p = &app.palette;
+    let slot = slot_override.or_else(|| segs.get(active).copied());
+
+    let track_tint = if p.dark {
+        Color::hex(0x000000).alpha(0.24)
+    } else {
+        Color::hex(0x000000).alpha(0.055)
+    };
+    frame.rect_clipped(track, track_tint, RADIUS_ROW + 2.0, clip);
     let track_outline =
         icons::rounded_outline(track.x, track.y, track.w, track.h, RADIUS_ROW + 2.0);
     frame.stroke(&track_outline, 1.0, p.chrome_border(), clip);
-    let track_bg = over(p.group_bg, p.hover);
+    let track_bg = over(p.group_bg, track_tint);
     let (raised, edge) = segment_colors(p, track_bg);
     if let Some(slot) = slot {
         frame.rect_clipped(slot, edge, RADIUS_ROW, clip);
         frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
     }
 
-    for (i, (&label_fn, &segment)) in labels.iter().zip(segs.iter()).enumerate() {
+    for (i, (&label_text, &segment)) in labels.iter().zip(segs.iter()).enumerate() {
         let selected = i == active;
-        let hovered = app.settings.hover == Some(SettingsPart::Segment(setting, i));
+        let hovered = hovered_idx == Some(i);
         if hovered && !selected {
             frame.rect_clipped(segment, p.hover, RADIUS_ROW, clip);
         }
@@ -283,7 +330,7 @@ pub(super) fn segmented(
         };
         let label = truncate_end(
             frame,
-            label_fn(),
+            label_text,
             app.fonts.ui_small,
             (segment.w - 8.0).max(0.0),
         );
@@ -305,6 +352,35 @@ pub(super) fn select(
     open: bool,
     clip: Rect,
 ) {
+    picker_trigger(app, frame, rect, text, enabled, hovered, open, false, clip);
+}
+
+/// 绘制打开二级设置页面的触发器（与 [`select`] 共用外观，右侧使用右向箭头）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn subpage_trigger(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    enabled: bool,
+    hovered: bool,
+    clip: Rect,
+) {
+    picker_trigger(app, frame, rect, text, enabled, hovered, false, true, clip);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn picker_trigger(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    enabled: bool,
+    hovered: bool,
+    open: bool,
+    chevron_right: bool,
+    clip: Rect,
+) {
     if rect.w <= 0.0 || rect.h <= 0.0 {
         return;
     }
@@ -312,21 +388,21 @@ pub(super) fn select(
     let hovered = enabled && hovered;
     if open && enabled {
         frame.rect_clipped(rect.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.editor_bg, RADIUS_ROW, clip);
+        frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
     } else {
         let bg = if !enabled {
             p.group_bg
         } else if hovered {
-            over(p.editor_bg, p.hover)
+            over(p.control_bg, p.hover)
         } else {
-            p.editor_bg
+            p.control_bg
         };
         let border = if !enabled {
-            p.border.alpha(p.border.a * 0.5)
+            p.control_border.alpha(p.control_border.a * 0.5)
         } else if hovered {
             p.text_dim
         } else {
-            p.border
+            p.control_border
         };
         frame.rect_clipped(rect, bg, RADIUS_ROW, clip);
         let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
@@ -334,13 +410,24 @@ pub(super) fn select(
     }
 
     let right = rect.right() - SETTINGS_GLYPH_PAD;
-    let arrows = (right - 3.0, rect.y + rect.h / 2.0);
     let arrow_color = if enabled {
-        p.text_dim
+        p.text_muted
     } else {
         p.text_dim.alpha(p.text_dim.a * 0.5)
     };
-    icons::up_down(frame, arrows, arrow_color, clip);
+    if chevron_right {
+        icons::chevron(
+            frame,
+            (right - 4.0, rect.y + rect.h / 2.0),
+            6.5,
+            Direction::Right,
+            arrow_color,
+            clip,
+        );
+    } else {
+        let arrows = (right - 3.0, rect.y + rect.h / 2.0);
+        icons::up_down(frame, arrows, arrow_color, clip);
+    }
 
     let x = rect.x + SETTINGS_POPUP_INSET;
     let room = Rect::new(
@@ -382,26 +469,26 @@ pub(super) fn text_input(
     if state.editing {
         let ring = if state.has_error { p.error } else { p.accent };
         frame.rect_clipped(rect.inset(-1.5, -1.5), ring, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.editor_bg, RADIUS_ROW, clip);
+        frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
     } else if state.menu_open && state.enabled {
         frame.rect_clipped(rect.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.editor_bg, RADIUS_ROW, clip);
+        frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
     } else {
         let bg = if !state.enabled {
             p.group_bg
         } else if hovered && !menu_hovered {
-            over(p.editor_bg, p.hover)
+            over(p.control_bg, p.hover)
         } else {
-            p.editor_bg
+            p.control_bg
         };
         let border = if state.has_error {
             p.error
         } else if !state.enabled {
-            p.border.alpha(p.border.a * 0.5)
+            p.control_border.alpha(p.control_border.a * 0.5)
         } else if hovered || menu_hovered {
             p.text_dim
         } else {
-            p.border
+            p.control_border
         };
         frame.rect_clipped(rect, bg, RADIUS_ROW, clip);
         let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
@@ -492,9 +579,9 @@ pub(super) fn stepper(app: &App, frame: &mut Frame<'_>, rect: Rect, setting: Set
     let parts = StepperParts::new(rect);
     let (value, at_min, at_max) = app.setting_value(setting);
 
-    frame.rect_clipped(rect, p.editor_bg, RADIUS_ROW, clip);
+    frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
     let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
-    frame.stroke(&outline, 1.0, p.border, clip);
+    frame.stroke(&outline, 1.0, p.control_border, clip);
 
     for (button_rect, part, enabled, is_left) in [
         (parts.minus, SettingsPart::Decrease(setting), !at_min, true),
@@ -570,19 +657,19 @@ pub(super) fn search_field(
     if focused {
         frame.rounded(search.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5);
     }
-    frame.rounded(search, p.editor_bg, RADIUS_ROW);
+    frame.rounded(search, p.control_bg, RADIUS_ROW);
     if !focused {
         let shapes = icons::rounded_outline(search.x, search.y, search.w, search.h, RADIUS_ROW);
-        frame.stroke(&shapes, 1.0, p.border, search.inset(-1.0, -1.0));
+        frame.stroke(&shapes, 1.0, p.control_border, search.inset(-1.0, -1.0));
     }
     let cy = search.y + search.h / 2.0;
-    icons::magnifier(frame, (search.x + 14.0, cy), p.text_dim, search);
+    icons::magnifier(frame, (search.x + 14.0, cy), p.text_muted, search);
 
     if let Some(clear_rect) = clear {
         if clear_hovered {
             frame.rect_clipped(clear_rect, p.hover, RADIUS_ROW, search);
         }
-        let icon_color = if clear_hovered { p.text } else { p.text_dim };
+        let icon_color = if clear_hovered { p.text } else { p.text_muted };
         icons::close(frame, center(clear_rect), 6.0, icon_color, search);
     }
 

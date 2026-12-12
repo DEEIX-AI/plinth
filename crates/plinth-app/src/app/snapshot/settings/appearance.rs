@@ -274,7 +274,7 @@ fn a_font_can_be_chosen_from_the_menu() {
 
 #[test]
 fn appearance_page_has_theme_fonts_and_typography_sections() {
-    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+    use crate::app::input::context_menu::MenuCommand;
 
     let dir = sample_folder("settings-appearance-redesign");
     let md_path = dir.join("doc.md");
@@ -300,23 +300,24 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     let layout = app.settings_layout();
     assert_eq!(layout.page, SettingsPage::Appearance);
 
-    // 四个区块：主题、字体、排版、界面；「字体大小」直接列出且默认为自动（跟随主题）。
+    // 四个区块：主题、字体、排版、窗口与界面；「正文字号」直接列出且默认为自动（跟随主题）。
     let rows: Vec<Setting> = layout.rows.iter().map(|r| r.setting).collect();
     let mut expected = vec![
         Setting::Theme,
         Setting::LightTheme,
         Setting::DarkTheme,
+        Setting::AccentColor,
         Setting::InstallTheme,
         Setting::ThemesDirectory,
+        Setting::UiFont,
         Setting::BodyFont,
         Setting::HeadingFont,
         Setting::CodeFont,
-        Setting::UiFont,
         Setting::MarkdownFontSize,
         Setting::LineHeight,
+        Setting::ParagraphSpacing,
         Setting::LetterSpacing,
         Setting::ContentWidth,
-        Setting::ParagraphSpacing,
         Setting::LayoutPreset,
         Setting::TabBarMode,
         Setting::HideMarkdownExt,
@@ -324,11 +325,19 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         Setting::UiZoom,
         Setting::StatusBar,
         Setting::WordCountUnit,
+        Setting::UiAnimations,
     ];
     if !cfg!(any(target_os = "macos", target_arch = "wasm32")) {
         expected.push(Setting::AppMenuButton);
     }
     assert_eq!(rows, expected);
+    let headings: Vec<&str> = layout
+        .headings
+        .iter()
+        .map(|(_, title)| title.as_str())
+        .collect();
+    assert_eq!(headings, ["主题", "字体", "排版", "窗口与界面"]);
+    assert!(layout.typography_preview.is_some());
     assert_eq!(
         Setting::AppMenuButton.page(),
         Some(SettingsPage::Appearance)
@@ -386,21 +395,18 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     assert_eq!(app.theme_dropdown_label(false), "Plinth Day");
     assert_eq!(app.theme_dropdown_label(true), "Plinth Night");
 
-    // 字体下拉菜单：正文字体列出全部本机字体，代码字体列出本机等宽字体，首项均为「自动（跟随主题）」。
+    // 字体选择改为二级页面：正文字体和代码字体均可下钻到字体二级页，并在字库中选择、筛选与重置。
     let installed = plinth_render::installed_fonts();
     app.settings_open_menu(Setting::BodyFont);
-    let body_menu = app.overlays.context_menu.as_ref().unwrap();
-    assert_eq!(body_menu.target, MenuTarget::BodyFont);
-    assert!(matches!(
-        body_menu.entries.first(),
-        Some(MenuEntry::Item(MenuCommand::BodyFontDefault, true))
-    ));
-    assert!(app.menu_checked(MenuCommand::BodyFontDefault));
-    assert_eq!(body_menu.entries.len(), 1 + installed.len());
+    assert_eq!(app.font_subpage_setting(), Some(Setting::BodyFont));
+    assert_eq!(
+        app.settings.font_subpage.as_ref().map(|sub| sub.filter),
+        Some(crate::app::settings::FontFilter::All)
+    );
 
     let rev_before = app.font_rev;
     if let Some((idx, fam)) = installed.iter().enumerate().next() {
-        app.run_menu_command(MenuCommand::BodyFont(idx));
+        app.font_subpage_toggle_family(idx);
         assert_eq!(
             app.config.markdown_body_font.as_deref(),
             Some(fam.name.as_str())
@@ -409,28 +415,27 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         // 界面字号和界面字体保持系统默认。
         assert_eq!(app.fonts.ui, crate::theme::UI_FONT);
     }
-    app.settings_open_menu(Setting::BodyFont);
-    app.run_menu_command(MenuCommand::BodyFontDefault);
+    app.font_subpage_reset();
     assert_eq!(app.config.markdown_body_font, None);
+    assert!(app.close_font_subpage());
 
     app.settings_open_menu(Setting::CodeFont);
-    let code_menu = app.overlays.context_menu.as_ref().unwrap();
-    assert_eq!(code_menu.target, MenuTarget::CodeFont);
-    assert!(matches!(
-        code_menu.entries.first(),
-        Some(MenuEntry::Item(MenuCommand::CodeFontDefault, true))
-    ));
+    assert_eq!(app.font_subpage_setting(), Some(Setting::CodeFont));
+    assert_eq!(
+        app.settings.font_subpage.as_ref().map(|sub| sub.filter),
+        Some(crate::app::settings::FontFilter::Monospace)
+    );
     let mono_count = installed.iter().filter(|f| f.monospace).count();
-    assert_eq!(code_menu.entries.len(), 1 + mono_count);
+    assert_eq!(app.filtered_catalog_indices().len(), mono_count);
     if let Some((idx, fam)) = installed.iter().enumerate().find(|(_, f)| f.monospace) {
         let rev_before = app.font_rev;
-        app.run_menu_command(MenuCommand::CodeFont(idx));
+        app.font_subpage_toggle_family(idx);
         assert_eq!(app.config.editor_font.as_deref(), Some(fam.name.as_str()));
         assert!(app.font_rev > rev_before);
     }
-    app.settings_open_menu(Setting::CodeFont);
-    app.run_menu_command(MenuCommand::CodeFontDefault);
+    app.font_subpage_reset();
     assert_eq!(app.config.editor_font, None);
+    assert!(app.close_font_subpage());
 
     // 「字体大小」默认跟随主题，可通过下拉预设或「自定义…」输入修改并钳制。
     assert_eq!(
@@ -912,6 +917,450 @@ fn switching_font_size_to_xs_with_yaml_frontmatter_does_not_panic() {
 
     app.close_settings();
     paint(&mut app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn accent_color_preset_custom_and_reset_update_live_palette() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+
+    let dir = search_folder("settings-accent-color");
+    let mut app = app_with(&dir, false);
+    app.apply_theme(ThemeChoice::Light);
+    let baseline_accent = app.palette.accent;
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    assert_eq!(
+        app.settings_popup_label(Setting::AccentColor),
+        "自动（跟随主题）"
+    );
+    app.settings_open_menu(Setting::AccentColor);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(menu.target, MenuTarget::AccentColor);
+    assert!(matches!(
+        menu.entries.first(),
+        Some(MenuEntry::Item(MenuCommand::AccentColorDefault, true))
+    ));
+    assert!(app.menu_checked(MenuCommand::AccentColorDefault));
+
+    // 选择预置「松绿」(#285E50)：即时覆盖当前强调色并刷新调色板。
+    app.run_menu_command(MenuCommand::AccentColorPreset(2));
+    assert_eq!(app.config.ui_accent_color.as_deref(), Some("#285E50"));
+    assert_eq!(
+        Some(app.palette.accent),
+        plinth_theme::parse_hex_rgb("#285E50")
+    );
+    assert_eq!(app.settings_popup_label(Setting::AccentColor), "松绿");
+    app.settings_open_menu(Setting::AccentColor);
+    assert!(app.menu_checked(MenuCommand::AccentColorPreset(2)));
+
+    // 「自定义…」输入非法值时停留输入框并报错，合法 #RRGGBB 提交后归一化保存。
+    app.run_menu_command(MenuCommand::AccentColorCustom);
+    assert_eq!(app.focus, Focus::Setting);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("not-a-color")
+    });
+    app.settings_commit_field();
+    assert!(app.settings.editing.is_some());
+    assert_eq!(
+        app.settings.error,
+        Some((
+            Setting::AccentColor,
+            "请输入 #RRGGBB 十六进制颜色".to_owned()
+        ))
+    );
+
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("#c2410c")
+    });
+    app.settings_commit_field();
+    assert!(app.settings.editing.is_none());
+    assert_eq!(app.settings.error, None);
+    assert_eq!(app.config.ui_accent_color.as_deref(), Some("#C2410C"));
+    assert_eq!(
+        Some(app.palette.accent),
+        plinth_theme::parse_hex_rgb("#C2410C")
+    );
+    assert_eq!(app.settings_popup_label(Setting::AccentColor), "#C2410C");
+    app.settings_open_menu(Setting::AccentColor);
+    assert!(app.menu_checked(MenuCommand::AccentColorCustom));
+
+    // 切回「自动（跟随主题）」恢复主题自身强调色。
+    app.run_menu_command(MenuCommand::AccentColorDefault);
+    assert_eq!(app.config.ui_accent_color, None);
+    assert_eq!(app.palette.accent, baseline_accent);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ui_font_and_heading_font_populate_independent_font_slots() {
+    let dir = search_folder("settings-four-fonts");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    let installed = plinth_render::installed_fonts();
+    app.settings_open_menu(Setting::UiFont);
+    assert_eq!(app.font_subpage_setting(), Some(Setting::UiFont));
+
+    if let Some((idx, fam)) = installed.iter().enumerate().next() {
+        app.font_subpage_toggle_family(idx);
+        assert_eq!(app.config.ui_font.as_deref(), Some(fam.name.as_str()));
+        assert_eq!(
+            app.font_specs()[1],
+            [plinth_render::FontSpec::Name(fam.name.clone())]
+        );
+        app.font_subpage_reset();
+        assert_eq!(app.config.ui_font, None);
+    }
+    assert!(app.close_font_subpage());
+
+    app.settings_open_menu(Setting::HeadingFont);
+    assert_eq!(app.font_subpage_setting(), Some(Setting::HeadingFont));
+
+    if let Some((idx, fam)) = installed.iter().enumerate().next() {
+        app.font_subpage_toggle_family(idx);
+        assert_eq!(
+            app.config.markdown_heading_font.as_deref(),
+            Some(fam.name.as_str())
+        );
+        assert_eq!(
+            app.font_specs()[4],
+            [plinth_render::FontSpec::Name(fam.name.clone())]
+        );
+        app.font_subpage_reset();
+        assert_eq!(app.config.markdown_heading_font, None);
+    }
+    assert!(app.close_font_subpage());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn word_count_unit_and_animations_and_typography_preview_work() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use plinth_config::WordCountUnit;
+
+    let dir = search_folder("settings-word-count-preview");
+    let note = dir.join("sample.md");
+    std::fs::write(&note, "# 标题\n\nhello world 你好\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_file(&note, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    // 实时排版预览卡片紧贴在「排版」分组之后。
+    let layout = app.settings_layout();
+    let preview = layout.typography_preview.unwrap();
+    assert_eq!(preview.h, crate::layout::SETTINGS_TYPOGRAPHY_PREVIEW_H);
+    assert!((preview.y - (layout.groups[2].bottom() + 10.0)).abs() < 0.5);
+
+    // 界面动效开关直接映射 ui.animations。
+    let initial_anim = app.switch_on(Setting::UiAnimations);
+    app.settings_toggle(Setting::UiAnimations);
+    assert_eq!(app.config.ui_animations, Some(!initial_anim));
+    assert_eq!(app.switch_on(Setting::UiAnimations), !initial_anim);
+
+    // 字数统计单位下拉：默认「字词数」，切换为不含空格/含空格字符数并刷新文档统计。
+    assert_eq!(app.word_count_unit(), WordCountUnit::Words);
+    let words_stats = app.document_stats().unwrap().words;
+
+    app.settings_open_menu(Setting::WordCountUnit);
+    let unit_menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(unit_menu.target, MenuTarget::WordCountUnit);
+    assert_eq!(unit_menu.entries.len(), 3);
+    assert!(app.menu_checked(MenuCommand::WordCountUnit(0)));
+
+    app.run_menu_command(MenuCommand::WordCountUnit(1)); // Characters
+    assert_eq!(
+        app.config.ui_word_count_unit,
+        Some(WordCountUnit::Characters)
+    );
+    assert_eq!(
+        app.settings_popup_label(Setting::WordCountUnit),
+        "字符数（不含空格）"
+    );
+    let chars_no_spaces = app.document_stats().unwrap().words;
+
+    app.settings_open_menu(Setting::WordCountUnit);
+    app.run_menu_command(MenuCommand::WordCountUnit(2)); // CharactersWithSpaces
+    assert_eq!(
+        app.config.ui_word_count_unit,
+        Some(WordCountUnit::CharactersWithSpaces)
+    );
+    assert_eq!(
+        app.settings_popup_label(Setting::WordCountUnit),
+        "总字符数（含空格）"
+    );
+    let chars_with_spaces = app.document_stats().unwrap().words;
+    assert!(words_stats < chars_no_spaces);
+    assert!(chars_no_spaces < chars_with_spaces);
+
+    paint(&mut app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn font_subpage_manages_ordered_fallback_chain_filters_and_renders_live_previews() {
+    use crate::app::settings::FontFilter;
+
+    let dir = search_folder("settings-font-subpage-chain");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.settings.scroll = 48.0;
+    app.settings.selected = Setting::BodyFont;
+    paint(&mut app);
+
+    // 1. 摘要展示规则 + 入口下钻 + 保存返回状态。
+    assert_eq!(
+        app.settings_popup_label(Setting::BodyFont),
+        "自动（跟随主题）"
+    );
+    app.settings_step(true);
+    assert_eq!(app.font_subpage_setting(), Some(Setting::BodyFont));
+    assert_eq!(app.settings.scroll, 0.0);
+
+    let layout = app.settings_layout();
+    assert!(layout.subpage_back.is_some());
+    let sub_empty = layout.font_subpage_layout.as_ref().unwrap();
+    assert!(sub_empty.empty_hint.is_some());
+    assert_eq!(sub_empty.chain_card.h, 0.0);
+    paint(&mut app);
+
+    // 2. 添加主字体与多个降级字体，验证摘要与有序移动、删除、统一搜索栏回车添加自定义。
+    let installed = plinth_render::installed_fonts();
+    let idx_a = installed.iter().position(|f| f.latin && !f.cjk).unwrap();
+    let idx_b = installed.iter().position(|f| f.cjk).unwrap();
+    let idx_c = installed
+        .iter()
+        .position(|f| f.monospace)
+        .filter(|&i| i != idx_a && i != idx_b)
+        .unwrap_or_else(|| (idx_b + 1) % installed.len());
+    let name_a = installed[idx_a].name.clone();
+    let name_b = installed[idx_b].name.clone();
+    let name_c = installed[idx_c].name.clone();
+
+    app.font_subpage_toggle_family(idx_a);
+    assert_eq!(app.settings_popup_label(Setting::BodyFont), name_a);
+    let sub_active = app.settings_layout();
+    assert!(
+        sub_active
+            .font_subpage_layout
+            .as_ref()
+            .unwrap()
+            .empty_hint
+            .is_none()
+    );
+    assert!(
+        sub_active
+            .font_subpage_layout
+            .as_ref()
+            .unwrap()
+            .chain_preview
+            .h
+            > 0.0
+    );
+
+    app.font_subpage_toggle_family(idx_b);
+    assert_eq!(
+        app.settings_popup_label(Setting::BodyFont),
+        format!("{name_a} → {name_b}")
+    );
+
+    app.font_subpage_toggle_family(idx_c);
+    assert_eq!(
+        app.settings_popup_label(Setting::BodyFont),
+        format!("{name_a} → {name_b} +1")
+    );
+    assert_eq!(
+        app.font_chain_for(Setting::BodyFont),
+        vec![name_a.clone(), name_b.clone(), name_c.clone()]
+    );
+
+    // 上移第二项，降级链顺序和实际 font_specs()[2] 应同步更新。
+    app.font_subpage_move(1, -1);
+    assert_eq!(
+        app.font_chain_for(Setting::BodyFont),
+        vec![name_b.clone(), name_a.clone(), name_c.clone()]
+    );
+    assert_eq!(
+        app.font_specs()[2][0],
+        plinth_render::FontSpec::Name(name_b.clone())
+    );
+
+    // 离线渲染二级页面：展开降级链预览卡与可见字库列表均正常光栅化。
+    paint(&mut app);
+
+    // 移除中间项并通过单一搜索框测试自定义字体校验错误与回车合法添加。
+    app.font_subpage_remove(1);
+    assert_eq!(
+        app.font_chain_for(Setting::BodyFont),
+        vec![name_b.clone(), name_c.clone()]
+    );
+
+    app.settings
+        .font_subpage
+        .as_mut()
+        .unwrap()
+        .search
+        .set_text("plinth-missing-font-xyz");
+    app.font_subpage_submit_custom();
+    assert!(
+        app.settings
+            .font_subpage
+            .as_ref()
+            .unwrap()
+            .custom_error
+            .is_some()
+    );
+
+    app.settings
+        .font_subpage
+        .as_mut()
+        .unwrap()
+        .search
+        .set_text(&name_a);
+    app.font_subpage_submit_custom();
+    assert_eq!(
+        app.settings.font_subpage.as_ref().unwrap().custom_error,
+        None
+    );
+    assert_eq!(
+        app.settings.font_subpage.as_ref().unwrap().search.text(),
+        ""
+    );
+    assert_eq!(app.font_chain_for(Setting::BodyFont).len(), 3);
+
+    // 3. 三路筛选与搜索。
+    app.font_subpage_set_filter(FontFilter::Cjk);
+    assert!(
+        app.filtered_catalog_indices()
+            .iter()
+            .all(|&i| installed[i].cjk)
+    );
+    app.font_subpage_set_filter(FontFilter::Monospace);
+    assert!(
+        app.filtered_catalog_indices()
+            .iter()
+            .all(|&i| installed[i].monospace)
+    );
+    app.font_subpage_set_filter(FontFilter::All);
+    app.settings
+        .font_subpage
+        .as_mut()
+        .unwrap()
+        .search
+        .set_text(&name_b);
+    assert!(app.filtered_catalog_indices().contains(&idx_b));
+    app.font_subpage_clear_search();
+
+    // 4. 恢复默认 + Escape 返回「外观」并恢复滚动与选中项，设置浮层保持打开。
+    app.font_subpage_reset();
+    assert_eq!(app.config.markdown_body_font, None);
+
+    let esc = crate::app::input::keyboard::KeyPress {
+        state: winit::event::ElementState::Pressed,
+        logical_key: winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        physical_key: winit::keyboard::PhysicalKey::Code(winit::keyboard::KeyCode::Escape),
+        location: winit::keyboard::KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_press(&esc, "", None);
+    assert_eq!(app.focus, Focus::Settings);
+    assert_eq!(app.font_subpage_setting(), Some(Setting::BodyFont));
+
+    app.on_key_press(&esc, "", None);
+    assert!(app.settings.open);
+    assert_eq!(app.font_subpage_setting(), None);
+    assert_eq!(app.settings.selected, Setting::BodyFont);
+    assert!((app.settings.scroll - 48.0).abs() < 0.5);
+
+    // 5. SubpageBack 按钮同样可退回首页。
+    app.settings_open_menu(Setting::UiFont);
+    let back = app.settings_layout().subpage_back.unwrap();
+    click(&mut app, (back.x + back.w / 2.0, back.y + back.h / 2.0));
+    assert!(app.settings.open);
+    assert_eq!(app.font_subpage_setting(), None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn appearance_page_renders_scripted_timeline_demos_for_theme_layout_and_status() {
+    use crate::layout::{DEMO_CYCLE_MS, SettingDemo};
+    use crate::view::settings::demo::appearance::{
+        sample_appearance_layout, sample_appearance_status, sample_appearance_theme,
+    };
+    use plinth_config::{LayoutPreset, TabBarMode, ThemeChoice, WordCountUnit};
+
+    // 纯采样器验证：主题分屏、多标签展开与状态栏/动效状态反映准确。
+    let auto_start = sample_appearance_theme(0, ThemeChoice::Auto);
+    let auto_mid = sample_appearance_theme(1200, ThemeChoice::Auto);
+    assert!(auto_start.split_ratio > 0.0 && auto_start.split_ratio < 1.0);
+    assert!((auto_start.split_ratio - auto_mid.split_ratio).abs() > 0.05);
+    assert_eq!(
+        sample_appearance_theme(500, ThemeChoice::Light).split_ratio,
+        1.0
+    );
+    assert_eq!(
+        sample_appearance_theme(500, ThemeChoice::Dark).split_ratio,
+        0.0
+    );
+
+    let multi_early =
+        sample_appearance_layout(0, LayoutPreset::Workbench, TabBarMode::MultiOnly, true);
+    let multi_late =
+        sample_appearance_layout(1500, LayoutPreset::Workbench, TabBarMode::MultiOnly, true);
+    let always_early =
+        sample_appearance_layout(0, LayoutPreset::Minimal, TabBarMode::Always, false);
+    assert_eq!(multi_early.rail_frac, 1.0);
+    assert_eq!(multi_early.inspector_frac, 1.0);
+    assert_eq!(multi_early.tab_strip_frac, 0.0);
+    assert_eq!(multi_late.tab_strip_frac, 1.0);
+    assert_eq!(always_early.tab_strip_frac, 1.0);
+    assert_eq!(always_early.sidebar_frac, 0.0);
+
+    let static_status = sample_appearance_status(0, false, WordCountUnit::Characters, false);
+    assert_eq!(static_status.word_delta, 36);
+    assert_eq!(static_status.popover_t, 1.0);
+    assert!(!static_status.status_bar);
+
+    let dir = search_folder("settings-appearance-demos");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+
+    let layout = app.settings_layout();
+    assert_eq!(layout.demos.len(), 3);
+    assert_eq!(layout.demos[0].kind, SettingDemo::AppearanceTheme);
+    assert_eq!(layout.demos[1].kind, SettingDemo::AppearanceLayout);
+    assert_eq!(layout.demos[2].kind, SettingDemo::AppearanceStatus);
+
+    // 验证不同外观选项与时间轴关键帧离线渲染均正常，不崩溃、不越界。
+    for (choice, ms, animations) in [
+        (ThemeChoice::Auto, 900, true),
+        (ThemeChoice::Light, 2400 % DEMO_CYCLE_MS, true),
+        (ThemeChoice::Dark, 2400 % DEMO_CYCLE_MS, false),
+    ] {
+        app.set_theme_choice(choice);
+        app.config.ui_animations = Some(animations);
+        app.settings.demo_elapsed_ms = Some(ms);
+        app.settings_scroll_setting_into_view(Setting::StatusBar);
+        paint(&mut app);
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }

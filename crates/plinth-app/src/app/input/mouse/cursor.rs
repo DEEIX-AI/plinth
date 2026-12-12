@@ -214,9 +214,14 @@ impl App {
                 {
                     CursorIcon::Text
                 }
-                Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
+                Some(
+                    SettingsPart::KeySearch
+                    | SettingsPart::SearchField
+                    | SettingsPart::FontCatalogSearch,
+                ) => CursorIcon::Text,
                 Some(
                     SettingsPart::Close
+                    | SettingsPart::SubpageBack
                     | SettingsPart::SearchClear
                     | SettingsPart::KeySearchClear
                     | SettingsPart::Page(_)
@@ -243,7 +248,14 @@ impl App {
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
-                    | SettingsPart::ExtensionToggle(_),
+                    | SettingsPart::ExtensionToggle(_)
+                    | SettingsPart::FontChainReset
+                    | SettingsPart::FontChainUp(_)
+                    | SettingsPart::FontChainDown(_)
+                    | SettingsPart::FontChainRemove(_)
+                    | SettingsPart::FontCatalogSearchClear
+                    | SettingsPart::FontCatalogFilter(_)
+                    | SettingsPart::FontCatalogRow(_),
                 ) => CursorIcon::Pointer,
                 None => CursorIcon::Default,
             };

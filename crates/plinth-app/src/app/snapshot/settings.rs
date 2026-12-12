@@ -2,10 +2,10 @@
 
 mod appearance;
 mod domains;
+mod general;
 mod search;
 mod shortcuts;
 mod startup;
-#[cfg(feature = "experimental-modules")]
 mod terminal;
 mod widgets;
 
@@ -17,6 +17,7 @@ fn dragging_the_title_row_moves_the_card_and_keeps_it_in_the_window() {
 
     let dir = sample_folder("settings-drag");
     let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.ui_animations = Some(false);
     app.open_settings();
     app.settings.motion = None;
     paint(&mut app);
@@ -96,6 +97,7 @@ fn scrolling_settings_reuses_the_window_below_and_looks_the_same() {
 
     let dir = sample_folder("settings-scroll-base");
     let mut app = app_with(&dir.join("short.rs"), false);
+    app.config.ui_animations = Some(false);
     app.open_settings();
     app.settings.motion = None;
     paint(&mut app);
@@ -282,36 +284,21 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
         }
     }
     assert_eq!(seen, Setting::all(app.settings_modules()));
-    #[cfg(feature = "experimental-modules")]
-    {
-        assert_eq!(app.settings.selected, Setting::License);
-        assert_eq!(app.settings_layout().page, SettingsPage::About);
-        // 快捷键排在 Agent、终端与关于之前，向上走过这几页后聚焦其搜索框。
-        let trailing_items: usize = [
-            SettingsPage::Agent,
-            SettingsPage::Terminal,
-            SettingsPage::About,
-        ]
-        .into_iter()
-        .flat_map(|page| page.sections())
-        .map(|section| section.items.len())
-        .sum();
-        for _ in 0..trailing_items {
-            app.settings_move(false);
-        }
-    }
-    #[cfg(not(feature = "experimental-modules"))]
-    {
-        assert_eq!(app.settings.selected, Setting::License);
-        assert_eq!(app.settings_layout().page, SettingsPage::About);
-        let trailing_items: usize = SettingsPage::About
-            .sections()
-            .into_iter()
-            .map(|section| section.items.len())
-            .sum();
-        for _ in 0..trailing_items {
-            app.settings_move(false);
-        }
+    assert_eq!(app.settings.selected, Setting::License);
+    assert_eq!(app.settings_layout().page, SettingsPage::About);
+    // 快捷键排在 Agent、扩展、终端与关于之前，向上走过这几页后聚焦其搜索框。
+    let trailing_items: usize = [
+        SettingsPage::Agent,
+        SettingsPage::Extensions,
+        SettingsPage::Terminal,
+        SettingsPage::About,
+    ]
+    .into_iter()
+    .flat_map(|page| page.sections())
+    .map(|section| section.items.len())
+    .sum();
+    for _ in 0..trailing_items {
+        app.settings_move(false);
     }
     assert_eq!(app.settings.selected, Setting::KeySearch);
     assert_eq!(app.settings_layout().page, SettingsPage::Keys);
@@ -336,12 +323,14 @@ fn settings_keyboard_walks_every_item_and_adjusts() {
     app.settings_step(true);
     assert_eq!(app.theme_choice, ThemeChoice::Dark);
 
-    // 浅/深主题、导入与打开目录按钮：顺次经过后到达「正文字体」。
+    // 浅/深主题、强调色、导入与打开目录按钮、界面字体：顺次经过后到达「正文字体」。
     for expected in [
         Setting::LightTheme,
         Setting::DarkTheme,
+        Setting::AccentColor,
         Setting::InstallTheme,
         Setting::ThemesDirectory,
+        Setting::UiFont,
         Setting::BodyFont,
     ] {
         app.settings_move(true);
@@ -400,7 +389,8 @@ fn settings_mouse_controls_use_the_same_geometry_as_drawing() {
     click_part(&mut app, SettingsPart::Segment(Setting::Theme, 2));
     assert_eq!(app.theme_choice, ThemeChoice::Dark);
 
-    // 点击「字体大小」弹出菜单，选择「自定义…」后进入输入框。
+    // 点击「正文字号」弹出菜单，选择「自定义…」后进入输入框。
+    app.settings_scroll_setting_into_view(Setting::MarkdownFontSize);
     click_part(&mut app, SettingsPart::Field(Setting::MarkdownFontSize));
     assert!(matches!(
         app.overlays.context_menu.as_ref().map(|m| &m.target),
@@ -453,10 +443,7 @@ fn settings_menu_trigger_fits_the_current_value() {
     assert_eq!(app.settings_part_at(automatic.x + 1.0, y), None);
     assert_eq!(app.settings_part_at(shorter.x + 1.0, y), Some(part));
     click_part(&mut app, part);
-    assert!(matches!(
-        app.overlays.context_menu.as_ref().map(|menu| &menu.target),
-        Some(MenuTarget::BodyFont)
-    ));
+    assert_eq!(app.font_subpage_setting(), Some(setting));
 }
 
 #[test]
@@ -466,7 +453,7 @@ fn settings_pages_are_listed_on_the_left() {
     app.open_settings();
     paint(&mut app);
 
-    // 模块关闭时不列出它的那一页。
+    // 终端模块关闭时不列出「终端」页；Agent 与扩展常驻列出。
     let pages: Vec<SettingsPage> = (app.settings_layout().pages.iter())
         .map(|&(page, _)| page)
         .collect();
@@ -482,6 +469,8 @@ fn settings_pages_are_listed_on_the_left() {
             SettingsPage::Sync,
             SettingsPage::ImportExport,
             SettingsPage::Keys,
+            SettingsPage::Agent,
+            SettingsPage::Extensions,
             SettingsPage::About,
         ]
     );
@@ -492,7 +481,6 @@ fn settings_pages_are_listed_on_the_left() {
     app.config.experimental_extensions = Some(true);
     let layout = app.settings_layout();
     let expected_pages: Vec<SettingsPage> = SettingsPage::listed(app.settings_modules()).collect();
-    #[cfg(feature = "experimental-modules")]
     assert_eq!(expected_pages, SettingsPage::ALL);
     assert_eq!(
         layout
@@ -521,6 +509,11 @@ fn settings_pages_are_listed_on_the_left() {
             offset: (0.0, 0.0),
             theme_mixer_active: false,
             sync_folders: &[],
+            font_subpage: None,
+            font_chain_len: 0,
+            font_catalog_indices: &[],
+            font_search_non_empty: false,
+            font_custom_has_error: false,
         };
         let layout = SettingsLayout::compute(app.layout.window, &view, &mut |_| 0.0);
         for row in &layout.rows {
@@ -1028,7 +1021,6 @@ fn general_settings_opens_the_release_notes() {
     assert!(!app.settings.open);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
     let mut app = blank_app(false);
@@ -1157,39 +1149,31 @@ fn default_markdown_app_setting_is_listed_on_macos_and_becomes_default_on_click(
     assert_eq!(app.settings_part_at(x, y), None);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
-fn experimental_agent_switch_controls_agent_page_and_search() {
+fn agent_and_extensions_pages_are_permanently_listed_and_extensions_toggle_works() {
     let mut app = blank_app(false);
-    assert!(!app.agent_enabled());
+    assert!(app.agent_enabled());
+    assert!(!app.extensions_enabled());
     app.open_settings();
     paint(&mut app);
 
-    let has_agent_page = |app: &App| {
+    let has_page = |app: &App, target: SettingsPage| {
         app.settings_layout()
             .pages
             .iter()
-            .any(|&(page, _)| page == SettingsPage::Agent)
+            .any(|&(page, _)| page == target)
     };
-    assert!(!has_agent_page(&app));
+    assert!(has_page(&app, SettingsPage::Agent));
+    assert!(has_page(&app, SettingsPage::Extensions));
     assert!(
-        !crate::layout::Setting::found("cli", app.settings_modules())
+        crate::layout::Setting::found("cli", app.settings_modules())
             .contains(&Setting::AttributionEnabled)
     );
-    assert!(
-        !crate::layout::Setting::found("attribution", app.settings_modules())
-            .contains(&Setting::AttributionEnabled)
-    );
-    app.settings_show_page(SettingsPage::Agent);
-    assert_ne!(app.settings_layout().page, SettingsPage::Agent);
-
-    app.settings_toggle(Setting::ExperimentalAgent);
-    assert!(app.agent_enabled());
-    assert!(has_agent_page(&app));
     assert!(
         crate::layout::Setting::found("attribution", app.settings_modules())
             .contains(&Setting::AttributionEnabled)
     );
+
     app.settings_show_page(SettingsPage::Agent);
     assert_eq!(app.settings_layout().page, SettingsPage::Agent);
     paint(&mut app);
@@ -1202,10 +1186,16 @@ fn experimental_agent_switch_controls_agent_page_and_search() {
     assert_eq!(agent_layout.banner.badge.0, "Beta");
     assert!(agent_layout.banner.desc_lines.join("").contains("Beta"));
 
-    app.settings_toggle(Setting::ExperimentalAgent);
-    assert!(!app.agent_enabled());
-    assert!(!has_agent_page(&app));
-    assert_eq!(app.settings_layout().page, SettingsPage::General);
+    app.settings_show_page(SettingsPage::Extensions);
+    assert_eq!(app.settings_layout().page, SettingsPage::Extensions);
+    paint(&mut app);
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ExperimentalExtensions),
+    );
+    assert!(app.extensions_enabled());
+    assert_eq!(app.config.experimental_extensions, Some(true));
+    assert_eq!(app.settings_layout().page, SettingsPage::Extensions);
 }
 
 #[test]

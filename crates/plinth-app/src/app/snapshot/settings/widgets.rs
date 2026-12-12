@@ -460,17 +460,24 @@ fn procedural_demo_sampler_reflects_toggle_states() {
 
 #[test]
 fn demo_scheduler_sleeps_on_hold_and_stops_when_hidden_or_disabled() {
-    use crate::layout::demo_next_tick_delay_ms as next_tick_delay_ms;
+    use crate::layout::{
+        demo_next_tick_delay_ms as next_tick_delay_ms, demo_next_tick_delay_ms_for,
+    };
 
     // 活动窗口内按 16ms 刷新，静止保持阶段直接休眠到淡出起点，避免 CPU 空转。
     assert!(next_tick_delay_ms(400) <= 16);
     assert!(next_tick_delay_ms(2400) > 500);
+    assert!(demo_next_tick_delay_ms_for(SettingsPage::General, 600) <= 16);
+    assert!(demo_next_tick_delay_ms_for(SettingsPage::General, 2400) > 500);
 
     let mut app = blank_app(false);
     let now = web_time::Instant::now();
     app.open_settings();
-    app.settings_show_page(SettingsPage::General);
+    app.settings_show_page(SettingsPage::About);
     assert_eq!(app.settings_demo_tick(now), None);
+
+    app.settings_show_page(SettingsPage::General);
+    assert!(app.settings_demo_tick(now).is_some());
 
     app.settings_show_page(SettingsPage::Editor);
     assert!(app.settings_demo_tick(now).is_some());

@@ -306,14 +306,20 @@ pub enum Setting {
     LightTheme,
     /// 深色外观使用的主题。
     DarkTheme,
+    /// 界面与文档强调色覆盖（自动跟随主题、预设色板或自定义 #RRGGBB）。
+    AccentColor,
     /// 打开用户主题目录。
     #[cfg(not(target_arch = "wasm32"))]
     ThemesDirectory,
     /// 从本机安装主题包。
     #[cfg(not(target_arch = "wasm32"))]
     InstallTheme,
+    /// 界面字体（侧栏、标签页与菜单）。
+    UiFont,
     /// 正文字体（Markdown 正文）。
     BodyFont,
+    /// 标题字体（Markdown H1–H6）。
+    HeadingFont,
     /// 代码字体（Markdown 代码块、行内代码与源码）。
     CodeFont,
     /// 字体大小。
@@ -389,8 +395,15 @@ pub enum Setting {
     MarkdownTypewriter,
     /// 定时检查更新。
     CheckUpdates,
-    /// 联网的命令跟随系统的代理设置（`network.systemProxy`）。
-    SystemProxy,
+    /// 联网命令的代理策略（跟随系统 / 直连 / 自定义地址）。
+    NetworkProxy,
+    /// 重置所有确认弹窗的「不再询问」记录。
+    ResetWarnings,
+    /// 将 `plinth` 命令行工具安装到系统 PATH 或卸载。
+    #[cfg(not(target_arch = "wasm32"))]
+    ShellCommand,
+    /// 打开 macOS 系统设置管理「访达」服务菜单入口。
+    FinderService,
     /// 「关于」页的版本号，只读。
     Version,
     /// 「通用」页的更新状态和「检查更新」按钮。
@@ -429,9 +442,7 @@ pub enum Setting {
     DropFolder,
     /// 终端模块的开关。
     TerminalModule,
-    /// 实验性功能开关：连接 Agent 与 AI 内容归属（`experimental.agent`）。
-    ExperimentalAgent,
-    /// 实验性功能开关：扩展与插件体系 Beta（`experimental.extensions`）。
+    /// 扩展与插件体系总开关（`experimental.extensions`）。
     ExperimentalExtensions,
     /// 「扩展」页：打开本地扩展目录。
     ExtensionsDirectory,
@@ -457,16 +468,14 @@ pub enum Setting {
     ///
     /// 该页没有设置项，选中这一项即表示停留在该页。
     KeySearch,
-    /// 通用页规划占位：外部传入文件打开方式。
+    /// 通用页：外部传入文件打开方式。
     ExternalFileOpen,
-    /// 通用页规划占位：关闭最后一个窗口时退出应用。
+    /// 通用页（macOS）：关闭最后一个窗口时退出应用。
     QuitOnLastWindowClose,
-    /// 外观页规划占位：标题独立字体。
-    HeadingFont,
-    /// 外观页规划占位：界面字体与字号。
-    UiFont,
-    /// 外观页规划占位：字数统计单位（中文字数 / 英文单词 / 字符数）。
+    /// 外观页：状态栏和统计弹窗的字数统计单位。
     WordCountUnit,
+    /// 外观页：界面过渡与微交互动效开关。
+    UiAnimations,
     /// 编辑与写作页规划占位：中文与英文数字间自动加空格。
     AutoSpaceCjk,
     /// 编辑与写作页规划占位：拼写检查与词典。
@@ -580,7 +589,7 @@ pub enum SettingControl {
     Text,
     /// 加减数值。
     Stepper,
-    /// 多项横向分段切换控件（支持 2–3 个紧凑短选项）。
+    /// 分段控件（2–3 项短枚举选项）。
     Segmented,
     /// 开关。
     Switch,

@@ -64,6 +64,15 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "ui_latin_font": {
+          "$ref": "#/$defs/font_list"
+        },
+        "ui_cjk_font": {
+          "$ref": "#/$defs/font_list"
+        },
+        "ui_font": {
+          "$ref": "#/$defs/font_list"
+        },
         "body_latin_font": {
           "$ref": "#/$defs/font_list"
         },
@@ -321,16 +330,49 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "top_bar_bg": {
+          "$ref": "#/$defs/color"
+        },
         "sidebar_bg": {
           "$ref": "#/$defs/color"
         },
         "editor_bg": {
           "$ref": "#/$defs/color"
         },
+        "status_bar_bg": {
+          "$ref": "#/$defs/color"
+        },
         "tab_fill": {
           "$ref": "#/$defs/color"
         },
+        "tab_divider": {
+          "$ref": "#/$defs/color"
+        },
+        "group_bg": {
+          "$ref": "#/$defs/color"
+        },
+        "group_border": {
+          "$ref": "#/$defs/color"
+        },
+        "separator": {
+          "$ref": "#/$defs/color"
+        },
+        "control_bg": {
+          "$ref": "#/$defs/color"
+        },
+        "control_border": {
+          "$ref": "#/$defs/color"
+        },
         "border": {
+          "$ref": "#/$defs/color"
+        },
+        "popup_border": {
+          "$ref": "#/$defs/color"
+        },
+        "shadow": {
+          "$ref": "#/$defs/color"
+        },
+        "scrim": {
           "$ref": "#/$defs/color"
         },
         "hover": {
@@ -339,10 +381,46 @@
         "selected": {
           "$ref": "#/$defs/color"
         },
+        "selected_inactive": {
+          "$ref": "#/$defs/color"
+        },
+        "selected_unfocused": {
+          "$ref": "#/$defs/color"
+        },
+        "switch_off": {
+          "$ref": "#/$defs/color"
+        },
+        "switch_knob": {
+          "$ref": "#/$defs/color"
+        },
+        "folder": {
+          "$ref": "#/$defs/color"
+        },
+        "current_line": {
+          "$ref": "#/$defs/color"
+        },
+        "indent_guide": {
+          "$ref": "#/$defs/color"
+        },
+        "indent_guide_active": {
+          "$ref": "#/$defs/color"
+        },
+        "match_brace": {
+          "$ref": "#/$defs/color"
+        },
+        "search_match": {
+          "$ref": "#/$defs/color"
+        },
+        "search_current": {
+          "$ref": "#/$defs/color"
+        },
         "caret": {
           "$ref": "#/$defs/color"
         },
         "scrollbar": {
+          "$ref": "#/$defs/color"
+        },
+        "scrollbar_active": {
           "$ref": "#/$defs/color"
         }
       }

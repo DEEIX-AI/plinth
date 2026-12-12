@@ -373,6 +373,36 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::ExternalFileOpen => {
+                if let MenuCommand::ExternalFileOpen(i) = command
+                    && let Some(&choice) = plinth_config::ExternalFileOpen::ALL.get(i)
+                {
+                    self.config.external_file_open = Some(choice);
+                    self.reset_settings_demos();
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            MenuTarget::NetworkProxy => match command {
+                MenuCommand::NetworkProxySystem => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = Some(true);
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::System);
+                    self.save_config();
+                    self.request_redraw();
+                }
+                MenuCommand::NetworkProxyDirect => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = Some(false);
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::Direct);
+                    self.save_config();
+                    self.request_redraw();
+                }
+                MenuCommand::NetworkProxyCustom => {
+                    self.settings_start_editing(Setting::NetworkProxy);
+                }
+                _ => {}
+            },
             MenuTarget::SyncConflictPolicy => {
                 if let MenuCommand::SyncConflictPolicy(i) = command
                     && let Some(&choice) = plinth_config::SyncConflictPolicy::ALL.get(i)
@@ -444,24 +474,25 @@ impl App {
                     _ => {}
                 }
             }
-            MenuTarget::BodyFont => match command {
-                MenuCommand::BodyFontDefault => self.settings_choose_font(Setting::BodyFont, None),
-                MenuCommand::BodyFont(i) => {
-                    if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        self.settings_choose_font(Setting::BodyFont, Some(family.name.clone()));
+            MenuTarget::AccentColor => match command {
+                MenuCommand::AccentColorDefault => self.set_accent_color(None),
+                MenuCommand::AccentColorPreset(i) => {
+                    if let Some(&(_, hex)) = crate::app::settings::themes::ACCENT_PRESETS.get(i) {
+                        self.set_accent_color(Some(hex.to_owned()));
                     }
+                }
+                MenuCommand::AccentColorCustom => {
+                    self.settings_start_editing(Setting::AccentColor);
                 }
                 _ => {}
             },
-            MenuTarget::CodeFont => match command {
-                MenuCommand::CodeFontDefault => self.settings_choose_font(Setting::CodeFont, None),
-                MenuCommand::CodeFont(i) => {
-                    if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        self.settings_choose_font(Setting::CodeFont, Some(family.name.clone()));
-                    }
+            MenuTarget::WordCountUnit => {
+                if let MenuCommand::WordCountUnit(i) = command
+                    && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)
+                {
+                    self.set_word_count_unit(unit);
                 }
-                _ => {}
-            },
+            }
             MenuTarget::MarkdownFontSize => match command {
                 MenuCommand::MarkdownFontSize(None) => self.set_markdown_font_size(None),
                 MenuCommand::MarkdownFontSize(Some(i)) => {

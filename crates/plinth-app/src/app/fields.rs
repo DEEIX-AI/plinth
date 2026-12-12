@@ -45,6 +45,11 @@ impl App {
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
+            Focus::FontSearch => self
+                .settings
+                .font_subpage
+                .as_mut()
+                .map(|sub| &mut sub.search),
             Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
                 crate::layout::DialogPart::Second => &mut d.second,
                 crate::layout::DialogPart::Third => &mut d.third,
@@ -93,6 +98,12 @@ impl App {
                 Focus::KeySearch => {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
+                }
+                Focus::FontSearch => {
+                    self.settings.scroll = 0.0;
+                    if let Some(sub) = &mut self.settings.font_subpage {
+                        sub.custom_error = None;
+                    }
                 }
                 Focus::Dialog => {
                     if let Some(dialog) = &mut self.overlays.form_dialog {

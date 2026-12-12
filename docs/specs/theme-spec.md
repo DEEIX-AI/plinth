@@ -38,14 +38,16 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 - `light` 和 `dark` 在顶层使用 `[palette]`，`auto` 使用 `[light.palette]`
   与 `[dark.palette]`。每个配色表必填 `frame`、`card`、`text`、
   `text_muted`、`accent`，其他基础色由主题引擎推导。
-- `[chrome]` 配置侧栏和编辑区等窗口颜色，`[syntax]` 覆盖语法配色。
-  `ansi` 是顶层或变体内的 16 色数组，顺序为黑、红、绿、黄、蓝、品红、青、白，
+- `[chrome]` 配置顶栏（`top_bar_bg`）、侧栏（`sidebar_bg`）、编辑区（`editor_bg`）、
+  状态栏（`status_bar_bg`）、设置卡片与控件（`group_bg`、`group_border`、`separator`、
+  `control_bg`、`control_border`）、标签、悬停/选中状态、开关轨道以及光标/滚动条等细粒度窗口颜色，
+  `[syntax]` 覆盖语法配色。`ansi` 是顶层或变体内的 16 色数组，顺序为黑、红、绿、黄、蓝、品红、青、白，
   再按同样顺序给出亮色。
 - 颜色支持 `#RRGGBB`、`#RRGGBBAA` 和 `rgba(r, g, b, a)`。
   界面、语法和元素颜色也可引用同一变体中的 `$frame`、`$card`、`$popup`、
   `$text`、`$text_muted`、`$text_dim`、`$accent`、`$accent_fill`、`$border`。
-- `[typography]` 设置正文、标题、等宽和强调字体候选，以及字号、行高、字间距
-  （`letter_spacing`，单位 em）、段距和最大正文宽度。除 `body_font` / `heading_font` /
+- `[typography]` 设置界面、正文、标题、等宽和强调字体候选，以及字号、行高、字间距
+  （`letter_spacing`，单位 em）、段距和最大正文宽度。除 `ui_font` / `body_font` / `heading_font` /
   `mono_font` 外，也可分别声明 `*_latin_font` 与 `*_cjk_font` 显式拆分西文和中日韩文字族；
   字族可以写成一个字符串或按优先级排列的数组。外部主题的默认字号、行高、段距和内容宽度
   分别为 16、1.5、1.0 em 和 720 逻辑像素。
@@ -74,7 +76,7 @@ Plinth 用 `theme.toml` 声明窗口配色、Markdown 排版和字体。桌面�
 | 颜色组合 | 最低对比度 |
 | --- | --- |
 | 正文、次要正文、链接、非注释语法色相对编辑区背景 | 4.5:1 |
-| 文本相对侧栏背景，强调按钮文字相对强调填充 | 4.5:1 |
+| 正文相对侧栏、设置卡片底色与状态栏背景，强调按钮文字相对强调填充 | 4.5:1 |
 | 注释相对编辑区背景 | 3.5:1 |
 | 正文相对选区，ANSI 色相对编辑区背景 | 3:1 |
 

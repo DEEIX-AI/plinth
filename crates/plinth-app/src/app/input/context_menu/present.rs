@@ -353,8 +353,8 @@ impl App {
                 }
                 entries
             }
-            MenuTarget::BodyFont => body_font_menu(),
-            MenuTarget::CodeFont => code_font_menu(self.config.editor_font.as_deref()),
+            MenuTarget::AccentColor => accent_color_menu(),
+            MenuTarget::WordCountUnit => word_count_unit_menu(),
             MenuTarget::MarkdownFontSize => markdown_font_size_menu(),
             MenuTarget::LineHeight => line_height_menu(),
             MenuTarget::LetterSpacing => letter_spacing_menu(),
@@ -425,6 +425,10 @@ impl App {
                 .into_iter()
                 .map(|choice| MenuEntry::Item(MenuCommand::OpenFolderMode(choice), true))
                 .collect(),
+            MenuTarget::ExternalFileOpen => (0..plinth_config::ExternalFileOpen::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::ExternalFileOpen(i), true))
+                .collect(),
+            MenuTarget::NetworkProxy => menus::network_proxy_menu(),
             MenuTarget::SyncConflictPolicy => (0..plinth_config::SyncConflictPolicy::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SyncConflictPolicy(i), true))
                 .collect(),
@@ -839,8 +843,8 @@ impl App {
             MenuTarget::TabList
                 | MenuTarget::LightTheme
                 | MenuTarget::DarkTheme
-                | MenuTarget::BodyFont
-                | MenuTarget::CodeFont
+                | MenuTarget::AccentColor
+                | MenuTarget::WordCountUnit
                 | MenuTarget::MarkdownFontSize
                 | MenuTarget::LineHeight
                 | MenuTarget::LetterSpacing
@@ -858,6 +862,8 @@ impl App {
                 | MenuTarget::TreeMenuStyle
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
+                | MenuTarget::ExternalFileOpen
+                | MenuTarget::NetworkProxy
                 | MenuTarget::TerminalPosition
                 | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
@@ -868,8 +874,8 @@ impl App {
         let control = match target {
             MenuTarget::LightTheme => Some(Setting::LightTheme),
             MenuTarget::DarkTheme => Some(Setting::DarkTheme),
-            MenuTarget::BodyFont => Some(Setting::BodyFont),
-            MenuTarget::CodeFont => Some(Setting::CodeFont),
+            MenuTarget::AccentColor => Some(Setting::AccentColor),
+            MenuTarget::WordCountUnit => Some(Setting::WordCountUnit),
             MenuTarget::MarkdownFontSize => Some(Setting::MarkdownFontSize),
             MenuTarget::LineHeight => Some(Setting::LineHeight),
             MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
@@ -887,6 +893,8 @@ impl App {
             MenuTarget::TreeMenuStyle => Some(Setting::TreeMenuStyle),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
+            MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
+            MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),
             MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),

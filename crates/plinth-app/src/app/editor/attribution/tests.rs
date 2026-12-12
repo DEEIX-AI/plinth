@@ -1,23 +1,17 @@
 //! 编辑器 AI 内容归属生命周期、粘贴链路、高亮同步与重映射测试。
 
-#[cfg(feature = "experimental-modules")]
 use std::path::PathBuf;
 
 use plinth_config::Config;
-#[cfg(feature = "experimental-modules")]
 use plinth_config::WorkspaceLayout;
-#[cfg(feature = "experimental-modules")]
 use plinth_core::Selection;
-#[cfg(feature = "experimental-modules")]
 use plinth_editor::PreviewMode;
 use plinth_editor::{Command, Editor};
-#[cfg(feature = "experimental-modules")]
 use plinth_richtext::DecorationLayer;
 
 use super::*;
 use crate::keymap::Action;
 
-#[cfg(feature = "experimental-modules")]
 fn test_app() -> App {
     let config = Config {
         experimental_agent: Some(true),
@@ -28,7 +22,6 @@ fn test_app() -> App {
     app
 }
 
-#[cfg(feature = "experimental-modules")]
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
         .join(format!("plinth-attr-test-{}", std::process::id()))
@@ -38,7 +31,6 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn paste_as_ai_records_span_and_manual_edit_splits_into_human() {
     let mut app = test_app();
@@ -72,7 +64,6 @@ fn paste_as_ai_records_span_and_manual_edit_splits_into_human() {
     assert_eq!(spans, vec![(11, 15), (18, 22)]);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn paste_edits_from_ai_only_marks_rewritten_words() {
     let mut app = test_app();
@@ -95,7 +86,6 @@ fn paste_edits_from_ai_only_marks_rewritten_words() {
     assert_eq!(marked, vec!["fast".to_owned(), "wolf".to_owned()]);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn mark_selection_and_clear_attribution_support_selection_and_last_paste() {
     let mut app = test_app();
@@ -170,7 +160,6 @@ fn detect_clipboard_ai_hint_checks_bundle_html_and_transcript_without_guessing()
     );
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn sidecar_saves_and_remaps_after_external_edit() {
@@ -223,7 +212,6 @@ fn sidecar_saves_and_remaps_after_external_edit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn toggle_attribution_and_preview_decorations_sync_cleanly() {
@@ -300,7 +288,6 @@ fn toggle_attribution_and_preview_decorations_sync_cleanly() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn attribution_byte_ranges_refresh_on_same_char_len_utf8_edit_and_annotation_survives_undo_redo() {
     let dir = temp_dir("utf8-undo-redo-deco");
@@ -433,7 +420,6 @@ fn attribution_byte_ranges_refresh_on_same_char_len_utf8_edit_and_annotation_sur
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 #[allow(clippy::disallowed_methods)]
 fn app_new_with_preopened_workspace_loads_project_attribution_and_spans() {
@@ -489,6 +475,7 @@ fn app_new_with_preopened_workspace_loads_project_attribution_and_spans() {
 #[test]
 fn experimental_gate_disables_attribution_when_off() {
     let config = Config {
+        experimental_agent: Some(false),
         attribution_enabled: Some(true),
         ..Config::default()
     };

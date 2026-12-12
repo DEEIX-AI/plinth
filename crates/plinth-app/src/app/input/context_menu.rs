@@ -243,6 +243,14 @@ pub enum MenuCommand {
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
     OpenFolderMode(Option<bool>),
+    /// 设置通用页中「外部文件打开方式」菜单的一项。
+    ExternalFileOpen(usize),
+    /// 设置通用页中「网络代理」菜单：跟随系统。
+    NetworkProxySystem,
+    /// 设置通用页中「网络代理」菜单：直连（不使用代理）。
+    NetworkProxyDirect,
+    /// 设置通用页中「网络代理」菜单：输入自定义代理地址。
+    NetworkProxyCustom,
     /// 设置中「默认 Shell」菜单的一项：`None` 为系统默认，`Some(i)` 为检测到的第 `i` 个 shell
     /// （从 0 起）。
     DefaultShell(Option<usize>),
@@ -258,14 +266,15 @@ pub enum MenuCommand {
     ThemeBuiltin(usize),
     /// 设置外观页中「浅色/深色主题」菜单的一项自定义主题。
     ThemeCustom(usize),
-    /// 设置外观页中「正文字体」菜单的「自动（跟随主题）」。
-    BodyFontDefault,
-    /// 设置外观页中「正文字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
-    BodyFont(usize),
-    /// 设置外观页中「代码字体」菜单的「自动（跟随主题）」。
-    CodeFontDefault,
-    /// 设置外观页中「代码字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
-    CodeFont(usize),
+    /// 设置外观页中「强调色」菜单的「自动（跟随主题）」。
+    AccentColorDefault,
+    /// 设置外观页中「强调色」菜单的一项预置颜色（下标指向 `ACCENT_PRESETS`）。
+    AccentColorPreset(usize),
+    /// 设置外观页中「强调色」菜单的「自定义…」，进入输入框。
+    AccentColorCustom,
+    /// 设置外观页中「字数统计单位」菜单的一项，参数为
+    /// [`WordCountUnit::ALL`](plinth_config::WordCountUnit::ALL) 中的序号。
+    WordCountUnit(usize),
     /// 设置外观页中「字体大小」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     MarkdownFontSize(Option<usize>),
     /// 设置外观页中「字体大小」菜单的「自定义…」，进入输入框。
@@ -522,6 +531,14 @@ impl MenuCommand {
             | MenuCommand::OpenRecentInNewWindow(_) => "",
             MenuCommand::DefaultShell(None) => t!("settings-terminal-shell-default"),
             MenuCommand::DefaultShellCustom => t!("settings-terminal-shell-custom"),
+            MenuCommand::ExternalFileOpen(i) => plinth_config::ExternalFileOpen::ALL
+                .get(i)
+                .map_or("", |&choice| {
+                    crate::layout::external_file_open_label(choice)
+                }),
+            MenuCommand::NetworkProxySystem => t!("settings-network-proxy-system"),
+            MenuCommand::NetworkProxyDirect => t!("settings-network-proxy-direct"),
+            MenuCommand::NetworkProxyCustom => t!("settings-network-proxy-custom"),
             MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
             MenuCommand::TerminalPosition(true) => t!("settings-terminal-position-right"),
             MenuCommand::TerminalTabPosition(false) => t!("settings-terminal-tab-position-top"),
@@ -627,28 +644,27 @@ impl MenuCommand {
             MenuCommand::ThemeBuiltin(_)
             | MenuCommand::ThemeCustom(_)
             | MenuCommand::ExportPreset(_) => "",
-            MenuCommand::BodyFontDefault
-            | MenuCommand::CodeFontDefault
+            MenuCommand::AccentColorDefault
             | MenuCommand::MarkdownFontSize(None)
             | MenuCommand::LineHeight(None)
             | MenuCommand::LetterSpacing(None)
             | MenuCommand::ContentWidth(None)
             | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
-            MenuCommand::MarkdownFontSizeCustom
+            MenuCommand::AccentColorCustom
+            | MenuCommand::MarkdownFontSizeCustom
             | MenuCommand::LineHeightCustom
             | MenuCommand::LetterSpacingCustom
             | MenuCommand::ContentWidthCustom
             | MenuCommand::ParagraphSpacingCustom => t!("settings-custom-value"),
-            MenuCommand::MarkdownFontSize(Some(_))
+            MenuCommand::AccentColorPreset(_)
+            | MenuCommand::WordCountUnit(_)
+            | MenuCommand::MarkdownFontSize(Some(_))
             | MenuCommand::LineHeight(Some(_))
             | MenuCommand::LetterSpacing(Some(_))
             | MenuCommand::ContentWidth(Some(_))
             | MenuCommand::ContentWidthFull
             | MenuCommand::ParagraphSpacing(Some(_)) => "",
-            MenuCommand::Font(i)
-            | MenuCommand::FallbackFont(i)
-            | MenuCommand::BodyFont(i)
-            | MenuCommand::CodeFont(i) => plinth_render::installed_fonts()
+            MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => plinth_render::installed_fonts()
                 .get(i)
                 .map_or("", |family| family.name.as_str()),
             MenuCommand::NewWindow => t!("cmd-new-window"),
@@ -928,6 +944,10 @@ pub enum MenuTarget {
     ExportMarkdownFrontMatter,
     SettingsLanguage,
     OpenFolderMode,
+    /// 设置通用页中的「外部文件打开方式」。
+    ExternalFileOpen,
+    /// 设置通用页中的「网络代理」。
+    NetworkProxy,
     /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。
     #[cfg(not(target_arch = "wasm32"))]
     CustomTheme(usize),
@@ -935,10 +955,10 @@ pub enum MenuTarget {
     LightTheme,
     /// 设置外观页中的「深色主题」。
     DarkTheme,
-    /// 设置外观页中的「正文字体」。
-    BodyFont,
-    /// 设置外观页中的「代码字体」。
-    CodeFont,
+    /// 设置外观页中的「强调色」。
+    AccentColor,
+    /// 设置外观页中的「字数统计单位」。
+    WordCountUnit,
     /// 设置外观页中的「字体大小」。
     MarkdownFontSize,
     /// 设置外观页中的「行高」。

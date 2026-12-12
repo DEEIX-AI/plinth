@@ -908,7 +908,7 @@ impl Plinth {
         self.open_targets(event_loop, &targets.collect::<Vec<_>>(), None);
     }
 
-    /// 把 `targets` 开在合适的窗口里（窗口见 [`Self::window_for`]），并把它切到前台。
+    /// 把 `targets` 按 [`Self::external_open_plan`] 分发到合适窗口或纯净独立窗口并切到前台。
     ///
     /// `token` 是新启动的 plinth 交来的激活令牌（见 [`App::set_activation`]）。
     fn open_targets(
@@ -917,14 +917,30 @@ impl Plinth {
         targets: &[Target],
         mut token: Option<String>,
     ) {
-        let key = match self.window_for(targets) {
-            Ok(key) => key,
-            Err(folder) => {
+        let key = match self.external_open_plan(targets) {
+            standalone::ExternalOpenPlan::ExistingWindow(key) => key,
+            standalone::ExternalOpenPlan::NewWindow(folder) => {
                 self.new_window(event_loop, folder, token.take(), true);
                 let Some(key) = self.active_key() else {
                     return;
                 };
                 key
+            }
+            standalone::ExternalOpenPlan::Standalone => {
+                for target in targets {
+                    if let Some(key) = self.open_standalone_file(event_loop, target.path.clone()) {
+                        self.active = Some(key);
+                        if let Some(app) = self.by_key(key) {
+                            if let Some(tok) = token.take() {
+                                app.set_activation(Some(tok));
+                            }
+                            if let Some(line) = target.line {
+                                app.jump_to(line, target.col.unwrap_or(0), 0);
+                            }
+                        }
+                    }
+                }
+                return;
             }
         };
         self.active = Some(key);
@@ -1053,8 +1069,11 @@ impl Plinth {
     /// 停在开始页上、什么都没开（没有目录也没有标签）的窗口，当前窗口优先；没有时返回 `None`。
     fn blank_window(&self) -> Option<WindowKey> {
         let active = self.active_key();
-        let blank =
-            |slot: &&Slot| slot.app.editor.root().is_none() && slot.app.editor.documents.is_empty();
+        let blank = |slot: &&Slot| {
+            !slot.app.window.standalone_doc
+                && slot.app.editor.root().is_none()
+                && slot.app.editor.documents.is_empty()
+        };
         let blanks = self.windows.iter().filter(blank);
         blanks
             .min_by_key(|slot| Some(slot.key) != active)
@@ -1426,6 +1445,9 @@ impl Plinth {
 
 mod events;
 mod standalone;
+
+#[cfg(test)]
+pub(crate) use standalone::ExternalOpenPlan;
 
 #[cfg(test)]
 mod tests;

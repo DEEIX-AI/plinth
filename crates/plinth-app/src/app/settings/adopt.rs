@@ -19,14 +19,17 @@ impl App {
         let new = &self.config;
         let zoom = old.ui_zoom != new.ui_zoom;
         let fonts = old.editor_font != new.editor_font
+            || old.ui_font != new.ui_font
             || old.markdown_body_font != new.markdown_body_font
+            || old.markdown_heading_font != new.markdown_heading_font
             || old.editor_size != new.editor_size
             || old.markdown_custom_font_size != new.markdown_custom_font_size
             || old.markdown_font_size != new.markdown_font_size
             || old.terminal_font != new.terminal_font
             || old.terminal_size != new.terminal_size;
         let theme = (old.theme != new.theme || old.dark_theme != new.dark_theme)
-            || old.light_theme != new.light_theme;
+            || old.light_theme != new.light_theme
+            || old.ui_accent_color != new.ui_accent_color;
         let tab_width = (old.tab_width != new.tab_width)
             .then_some(new.tab_width)
             .flatten();
@@ -110,7 +113,10 @@ impl App {
         if diff_layout {
             self.apply_diff_layout();
         }
-        plinth_editor::proxy::follow_system_proxy(self.config.system_proxy != Some(false));
+        plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::mode_from_config(
+            self.config.system_proxy,
+            self.config.network_proxy.as_deref(),
+        ));
         if images {
             self.preview.markdown.forget_images();
         }

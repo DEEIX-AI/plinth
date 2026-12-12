@@ -184,7 +184,6 @@ fn shoot_keys_page() {
     }
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn keys_list_hides_disabled_module_commands_and_ide_remnants() {
     let mut app = keys_page();
@@ -195,7 +194,7 @@ fn keys_list_hides_disabled_module_commands_and_ide_remnants() {
     };
 
     assert!(!has_action(&app, Action::ToggleTerminal));
-    assert!(!has_action(&app, Action::PasteAsAi));
+    assert!(has_action(&app, Action::PasteAsAi));
     assert!(!has_action(&app, Action::ToggleComment));
     assert!(!has_action(&app, Action::Fold));
     assert!(!has_action(&app, Action::AddCursorBelow));
@@ -203,6 +202,6 @@ fn keys_list_hides_disabled_module_commands_and_ide_remnants() {
     app.config.terminal_enabled = Some(true);
     assert!(has_action(&app, Action::ToggleTerminal));
 
-    app.config.experimental_agent = Some(true);
-    assert!(has_action(&app, Action::PasteAsAi));
+    app.config.experimental_agent = Some(false);
+    assert!(!has_action(&app, Action::PasteAsAi));
 }

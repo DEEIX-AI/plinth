@@ -395,6 +395,12 @@ workspace-status-words =
        *[other] { $count } words
     }
 workspace-status-words-selected = { $selected } / { $count } words
+workspace-status-chars =
+    { $count ->
+        [one] { $count } char
+       *[other] { $count } chars
+    }
+workspace-status-chars-selected = { $selected } / { $count } chars
 workspace-status-lines =
     { $count ->
         [one] { $count } line

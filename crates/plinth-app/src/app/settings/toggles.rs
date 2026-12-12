@@ -62,6 +62,7 @@ impl App {
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::StatusBar => self.status_bar_shown(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
+            Setting::UiAnimations => self.animations_on(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
             Setting::MarkdownAutoPair => self.markdown_auto_pair(),
@@ -70,6 +71,7 @@ impl App {
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
+            Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::RememberRecentFiles => self.config.remember_recent_files != Some(false),
             Setting::InsertFinalNewline => self.config.insert_final_newline == Some(true),
             Setting::StickyScroll => self.config.sticky_scroll != Some(false),
@@ -79,7 +81,6 @@ impl App {
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
-            Setting::ExperimentalAgent => self.agent_enabled(),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
             Setting::AttributionEnabled => self.config.attribution_enabled == Some(true),
             Setting::AttributionShowHighlights => {
@@ -93,7 +94,6 @@ impl App {
             Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
-            Setting::SystemProxy => self.config.system_proxy != Some(false),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
@@ -133,6 +133,7 @@ impl App {
             Setting::HideMarkdownExt => {
                 self.config.ui_hide_markdown_extension = Some(on);
             }
+            Setting::UiAnimations => self.config.ui_animations = Some(on),
             Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
             Setting::MarkdownAutoPair => self.config.markdown_auto_pair = Some(on),
@@ -147,6 +148,7 @@ impl App {
             }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
+            Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
             Setting::RememberRecentFiles => self.config.remember_recent_files = Some(on),
             Setting::InsertFinalNewline => self.config.insert_final_newline = Some(on),
             Setting::StickyScroll => self.config.sticky_scroll = Some(on),
@@ -156,25 +158,6 @@ impl App {
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
-            Setting::ExperimentalAgent => {
-                self.config.experimental_agent = Some(on);
-                if on {
-                    if self.attribution_enabled() {
-                        let ids: Vec<DocumentId> =
-                            self.editor.documents.iter().map(|d| d.id).collect();
-                        for id in ids {
-                            self.load_document_attribution(id);
-                        }
-                    }
-                } else {
-                    self.attribution.last_paste = None;
-                    if self.settings.open
-                        && self.settings.selected.page() == Some(SettingsPage::Agent)
-                    {
-                        self.settings_show_page(SettingsPage::General);
-                    }
-                }
-            }
             Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
             Setting::AttributionEnabled => {
                 self.config.attribution_enabled = Some(on);
@@ -199,10 +182,6 @@ impl App {
             Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
-            Setting::SystemProxy => {
-                self.config.system_proxy = Some(on);
-                plinth_editor::proxy::follow_system_proxy(on);
-            }
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
@@ -218,7 +197,15 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::MarkdownAutoPair | Setting::MarkdownTabEscape
+            Setting::MarkdownAutoPair
+                | Setting::MarkdownTabEscape
+                | Setting::RestoreWindow
+                | Setting::QuitOnLastWindowClose
+                | Setting::TerminalModule
+                | Setting::HideMarkdownExt
+                | Setting::StatusBar
+                | Setting::UiAnimations
+                | Setting::AppMenuButton
         ) {
             self.reset_settings_demos();
         }

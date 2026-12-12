@@ -389,7 +389,12 @@ impl App {
         let words = self
             .word_count()
             .map(|(total, _)| total)
-            .unwrap_or_else(|| plinth_preview::markdown::words::count(rope.chunks()));
+            .unwrap_or_else(|| {
+                plinth_preview::markdown::words::count_unit(
+                    rope.chunks(),
+                    self.markdown_word_unit(),
+                )
+            });
         let chars = rope.len_chars();
         let paragraphs = count_paragraphs(rope.chunks());
         let read_minutes = (words / 220).max(1);

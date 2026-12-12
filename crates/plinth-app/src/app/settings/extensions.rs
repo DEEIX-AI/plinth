@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(not(target_arch = "wasm32"))]
 use plinth_i18n::t;
 
 use super::*;
@@ -14,9 +15,9 @@ use crate::extensions::Tier;
 use crate::keymap::{self, Custom};
 
 impl App {
-    /// 是否启用实验性扩展与插件体系（Beta），默认关闭。
+    /// 是否启用本地扩展与插件体系（Beta），默认关闭。
     pub(crate) fn extensions_enabled(&self) -> bool {
-        cfg!(feature = "experimental-modules") && self.config.experimental_extensions == Some(true)
+        self.config.experimental_extensions == Some(true)
     }
 
     /// 按当前开关与 `extensions-state.json` 同步扩展目录及全部 L0 能力。
@@ -148,15 +149,9 @@ impl App {
         })
     }
 
-    /// 切换 `experimental.extensions` 开关并处理停用回退与全量能力同步。
+    /// 切换 `experimental.extensions` 开关并同步全量扩展能力。
     pub(in crate::app) fn set_experimental_extensions(&mut self, on: bool) {
         self.config.experimental_extensions = Some(on);
-        if !on
-            && self.settings.open
-            && self.settings.selected.page() == Some(crate::layout::SettingsPage::Extensions)
-        {
-            self.settings_show_page(crate::layout::SettingsPage::General);
-        }
         self.sync_extensions();
     }
 }

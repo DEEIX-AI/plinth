@@ -832,18 +832,19 @@ impl Action {
         }
     }
 
-    /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时屏蔽延期模块入口）。
+    /// 该命令在当前构建配置下是否对外展示（未开启 `experimental-modules` 时仅屏蔽延期的数据通道与导入导出入口）。
     pub fn available_in_build(self) -> bool {
+        if cfg!(target_arch = "wasm32")
+            && (self.module() == Some(Module::Terminal) || self == Action::EnableTerminal)
+        {
+            return false;
+        }
         if cfg!(feature = "experimental-modules") {
             return true;
         }
-        if self.module().is_some() {
-            return false;
-        }
         !matches!(
             self,
-            Action::EnableTerminal
-                | Action::ImportAuto
+            Action::ImportAuto
                 | Action::ImportNotion
                 | Action::ImportFeishu
                 | Action::ImportDocx

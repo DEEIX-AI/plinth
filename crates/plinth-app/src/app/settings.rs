@@ -6,6 +6,7 @@
 mod adopt;
 mod card;
 pub(crate) mod extensions;
+pub(crate) mod font_subpage;
 mod formatters;
 pub(super) mod shortcuts;
 mod store;
@@ -14,6 +15,7 @@ pub(crate) mod themes;
 mod toggles;
 mod typography;
 
+pub use font_subpage::{FontFilter, FontSubpageState};
 pub(crate) use store::Store;
 
 use std::ops::RangeInclusive;
@@ -114,6 +116,8 @@ pub struct SettingsState {
     pub offset: (f32, f32),
     /// macOS 默认 Markdown 文档打开方式的当前状态。
     pub default_markdown_status: DefaultMarkdownStatus,
+    /// 「外观 → 字体」二级页面状态。
+    pub font_subpage: Option<FontSubpageState>,
 }
 
 /// 设置浮层出现、消失的动画用的两张快照：动画开头画一次，途中每帧直接拿来用。
@@ -194,6 +198,7 @@ impl App {
         self.settings.selected = Setting::default();
         self.settings.search.set_text("");
         self.settings.error = self.broken_font(SettingsPage::default());
+        self.settings.font_subpage = None;
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.reset_settings_demos();
@@ -238,6 +243,7 @@ impl App {
         self.settings.segment_slide = None;
         self.settings.switch_slide = None;
         self.settings.error = None;
+        self.settings.font_subpage = None;
         self.settings.hover = None;
         self.settings.copied = None;
         self.settings.demo_epoch = None;
@@ -247,7 +253,11 @@ impl App {
         self.set_recording(false);
         if matches!(
             self.focus,
-            Focus::Settings | Focus::Setting | Focus::KeySearch | Focus::SettingsSearch
+            Focus::Settings
+                | Focus::Setting
+                | Focus::KeySearch
+                | Focus::SettingsSearch
+                | Focus::FontSearch
         ) {
             self.focus = Focus::Editor;
         }
@@ -306,6 +316,12 @@ impl App {
             }
             SettingsPart::Action(Setting::DefaultMarkdownApp)
                 if self.settings.default_markdown_status != DefaultMarkdownStatus::Available =>
+            {
+                None
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            SettingsPart::Action(Setting::ShellCommand)
+                if crate::shell_command::placement().is_none() =>
             {
                 None
             }
@@ -380,6 +396,9 @@ impl App {
         measure: &mut dyn FnMut(f32, &str) -> f32,
     ) -> SettingsLayout {
         let sync_folders = self.sync_folder_items();
+        let font_subpage = self.settings.font_subpage.as_ref();
+        let font_catalog = self.filtered_catalog_indices();
+        let font_chain_len = font_subpage.map_or(0, |sub| self.font_chain_for(sub.setting).len());
         let view = SettingsView {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
@@ -390,18 +409,19 @@ impl App {
                 .module_fx
                 .terminal
                 .share(self.terminal_enabled()),
-            agent: self.motion.module_fx.agent.share(self.agent_enabled()),
-            extensions: self
-                .motion
-                .module_fx
-                .extensions
-                .share(self.extensions_enabled()),
+            agent: 1.0,
+            extensions: 1.0,
             modules: self.settings_modules(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
             offset: self.settings.offset,
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             sync_folders: &sync_folders,
+            font_subpage: font_subpage.map(|sub| sub.setting),
+            font_chain_len,
+            font_catalog_indices: &font_catalog,
+            font_search_non_empty: font_subpage.is_some_and(|sub| !sub.search.text().is_empty()),
+            font_custom_has_error: font_subpage.is_some_and(|sub| sub.custom_error.is_some()),
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {
             SettingsMeasure::SmallText(text) => measure(self.fonts.ui_small, text),
@@ -498,8 +518,6 @@ impl App {
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
-            agent: self.agent_enabled(),
-            extensions: self.extensions_enabled(),
         }
     }
 
@@ -516,6 +534,7 @@ impl App {
     /// 把焦点移到分类栏顶部的搜索框，全选其中的文字。
     pub(super) fn focus_settings_search(&mut self) {
         self.settings_leave_field();
+        self.settings.font_subpage = None;
         self.set_recording(false);
         self.settings.search.select_all();
         self.focus = Focus::SettingsSearch;
@@ -549,6 +568,7 @@ impl App {
 
     pub(super) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
+        self.settings.font_subpage = None;
         self.settings_show_page(page);
         self.settings.selected = setting;
         self.settings.keyboard = true;
@@ -566,6 +586,7 @@ impl App {
             return;
         }
         self.settings_leave_field();
+        self.settings.font_subpage = None;
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {
             self.settings.search.set_text("");
@@ -736,11 +757,9 @@ impl App {
             (rect, agent.max_scroll())
         } else if layout.page == SettingsPage::Extensions && !layout.searching {
             let ext = self.extensions_layout(layout.body);
-            let Some(&(rect, _)) = ext
-                .parts
-                .iter()
-                .find(|(_, part)| matches!(*part, SettingsPart::Action(s) if s == setting))
-            else {
+            let Some(&(rect, _)) = ext.parts.iter().find(|(_, part)| {
+                matches!(*part, SettingsPart::Action(s) | SettingsPart::Switch(s) if s == setting)
+            }) else {
                 return;
             };
             (rect, ext.max_scroll())
@@ -793,6 +812,9 @@ impl App {
                     self.extensions_layout(layout.body).max_scroll(),
                 );
             }
+            if let Some(sub) = &layout.font_subpage_layout {
+                return (sub.scroll_body, sub.max_scroll());
+            }
             (layout.body, layout.max_scroll())
         }
     }
@@ -819,6 +841,9 @@ impl App {
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
+            SettingControl::Choice if forward && setting.opens_font_subpage() => {
+                self.open_font_subpage(setting);
+            }
             SettingControl::Font
             | SettingControl::Text
             | SettingControl::Command
@@ -949,6 +974,8 @@ impl App {
             | Setting::ContentWidth
             | Setting::ParagraphSpacing => self.typography_field_text(setting),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
+            Setting::NetworkProxy => self.config.network_proxy.clone(),
+            Setting::AccentColor => self.config.ui_accent_color.clone(),
             Setting::WorkspaceImageFolder => {
                 if self.workspace_config_root().is_none() {
                     return;
@@ -981,7 +1008,9 @@ impl App {
     /// 这样的字体在启动时已改用默认字体，但设置中仍是原来的名字，因此在该行写明原因。
     fn broken_font(&self, page: SettingsPage) -> Option<(Setting, String)> {
         [
+            Setting::UiFont,
             Setting::BodyFont,
+            Setting::HeadingFont,
             Setting::CodeFont,
             Setting::EditorFont,
             Setting::TerminalFont,
@@ -994,7 +1023,9 @@ impl App {
     /// 字体设置项 `setting` 在配置中的值：以逗号分隔的字体列表，未设置时为 `None`。
     pub(in crate::app) fn font_value(&self, setting: Setting) -> &Option<String> {
         match setting {
+            Setting::UiFont => &self.config.ui_font,
             Setting::BodyFont => &self.config.markdown_body_font,
+            Setting::HeadingFont => &self.config.markdown_heading_font,
             Setting::TerminalFont => &self.config.terminal_font,
             _ => &self.config.editor_font,
         }
@@ -1002,7 +1033,9 @@ impl App {
 
     fn font_setting(&mut self, setting: Setting) -> &mut Option<String> {
         match setting {
+            Setting::UiFont => &mut self.config.ui_font,
             Setting::BodyFont => &mut self.config.markdown_body_font,
+            Setting::HeadingFont => &mut self.config.markdown_heading_font,
             Setting::TerminalFont => &mut self.config.terminal_font,
             _ => &mut self.config.editor_font,
         }
@@ -1133,6 +1166,45 @@ impl App {
                 self.finish_setting_edit();
                 self.set_terminal_shell(value);
             }
+            Setting::AccentColor => match value {
+                None => {
+                    self.finish_setting_edit();
+                    self.set_accent_color(None);
+                }
+                Some(raw) => {
+                    let Some(color) = plinth_theme::parse_hex_rgb(&raw) else {
+                        self.settings.error =
+                            Some((setting, t!("settings-accent-color-invalid").to_owned()));
+                        self.request_redraw();
+                        return;
+                    };
+                    self.finish_setting_edit();
+                    self.set_accent_color(Some(plinth_theme::format_hex_rgb(color)));
+                }
+            },
+            Setting::NetworkProxy => match value {
+                None => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = None;
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::System);
+                    self.finish_setting_edit();
+                    self.save_config();
+                }
+                Some(raw) => {
+                    if plinth_editor::proxy::validate_custom_proxy(&raw).is_none() {
+                        self.settings.error =
+                            Some((setting, t!("settings-network-proxy-invalid").to_owned()));
+                        self.request_redraw();
+                        return;
+                    }
+                    self.config.network_proxy = Some(raw.clone());
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::Custom(
+                        raw,
+                    ));
+                    self.finish_setting_edit();
+                    self.save_config();
+                }
+            },
             _ => self.settings_commit_font(setting, value),
         }
     }

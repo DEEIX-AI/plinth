@@ -253,7 +253,7 @@ fn draw_capsule(
     let r = KEYS_CAPSULE_RADIUS;
 
     if let Some(edit) = edit {
-        frame.rect_clipped(capsule, p.editor_bg, r, clip);
+        frame.rect_clipped(capsule, p.control_bg, r, clip);
         let ring_color = if edit.pending.is_some() {
             p.warning
         } else {
@@ -306,8 +306,12 @@ fn draw_capsule(
         return;
     }
 
-    let bg = if row_hovered { p.hover } else { p.editor_bg };
-    let border = if row_hovered { p.text_dim } else { p.border };
+    let bg = if row_hovered { p.hover } else { p.control_bg };
+    let border = if row_hovered {
+        p.text_dim
+    } else {
+        p.control_border
+    };
     frame.rect_clipped(capsule, bg, r, clip);
     let outline = icons::rounded_outline(capsule.x, capsule.y, capsule.w, capsule.h, r);
     frame.stroke(&outline, 1.0, border, clip);

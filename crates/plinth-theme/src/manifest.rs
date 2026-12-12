@@ -83,6 +83,9 @@ struct RawPalette {
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Typography {
+    ui_font: Option<Families>,
+    ui_latin_font: Option<Families>,
+    ui_cjk_font: Option<Families>,
     body_font: Option<Families>,
     body_latin_font: Option<Families>,
     body_cjk_font: Option<Families>,
@@ -275,6 +278,13 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         Ok(names)
     };
     let fonts = ThemeFonts {
+        ui: merge_latin(
+            t.ui_latin_font,
+            t.ui_font,
+            "typography.ui_latin_font",
+            "typography.ui_font",
+        )?,
+        ui_cjk: Families::names(t.ui_cjk_font, "typography.ui_cjk_font")?,
         body: merge_latin(
             t.body_latin_font,
             t.body_font,
@@ -314,6 +324,8 @@ pub(crate) fn resolve(m: Manifest) -> Result<(Theme, Vec<Font>)> {
         crate::validate::font_relative(&font.src)
             .map_err(|reason| invalid("fonts.src", &reason))?;
         if ![
+            &fonts.ui,
+            &fonts.ui_cjk,
             &fonts.body,
             &fonts.body_cjk,
             &fonts.heading,
@@ -562,14 +574,37 @@ impl Variant {
         for (key, value) in self.chrome.iter().flatten() {
             let field = format!("chrome.{key}");
             let target = match key.as_str() {
+                "top_bar_bg" => &mut palette.top_bar_bg,
                 "sidebar_bg" => &mut palette.sidebar_bg,
                 "editor_bg" => &mut palette.editor_bg,
+                "status_bar_bg" => &mut palette.status_bar_bg,
                 "tab_fill" => &mut palette.tab_fill,
+                "tab_divider" => &mut palette.tab_divider,
+                "group_bg" => &mut palette.group_bg,
+                "group_border" => &mut palette.group_border,
+                "separator" => &mut palette.separator,
+                "control_bg" => &mut palette.control_bg,
+                "control_border" => &mut palette.control_border,
                 "border" => &mut palette.border,
+                "popup_border" => &mut palette.popup_border,
+                "shadow" => &mut palette.shadow,
+                "scrim" => &mut palette.scrim,
                 "hover" => &mut palette.hover,
                 "selected" => &mut palette.selected,
+                "selected_inactive" => &mut palette.selected_inactive,
+                "selected_unfocused" => &mut palette.selected_unfocused,
+                "switch_off" => &mut palette.switch_off,
+                "switch_knob" => &mut palette.switch_knob,
+                "folder" => &mut palette.folder,
+                "current_line" => &mut palette.current_line,
+                "indent_guide" => &mut palette.indent_guide,
+                "indent_guide_active" => &mut palette.indent_guide_active,
+                "match_brace" => &mut palette.match_brace,
+                "search_match" => &mut palette.search_match,
+                "search_current" => &mut palette.search_current,
                 "caret" => &mut palette.caret,
                 "scrollbar" => &mut palette.scrollbar,
+                "scrollbar_active" => &mut palette.scrollbar_active,
                 _ => return Err(invalid(&field, "unknown field")),
             };
             *target = semantic(value, &field, &tokens, derived_border)?;

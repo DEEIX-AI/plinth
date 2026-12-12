@@ -118,17 +118,14 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
     };
     use crate::keymap::Action;
 
-    // 1. 0.0.6 旧配置即使打开了终端、Agent、扩展开关，默认构建仍关闭它们，只露出正式设置分页。
+    // 1. 默认构建已开放 Agent、扩展与终端设置入口，同时保持同步通道与 Pandoc 等延期项隔离。
     let dir = search_folder("v010-scope-pruning");
     let note = dir.join("note.md");
     std::fs::write(&note, "# Title\n\nBody\n").unwrap();
     let mut app = app_with(&note, false);
-    app.config.terminal_enabled = Some(true);
-    app.config.experimental_agent = Some(true);
-    app.config.experimental_extensions = Some(true);
 
     assert!(!app.terminal_enabled());
-    assert!(!app.agent_enabled());
+    assert!(app.agent_enabled());
     assert!(!app.extensions_enabled());
 
     app.open_settings();
@@ -146,6 +143,8 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
             SettingsPage::Sync,
             SettingsPage::ImportExport,
             SettingsPage::Keys,
+            SettingsPage::Agent,
+            SettingsPage::Extensions,
             SettingsPage::About,
         ]
     );
@@ -172,12 +171,9 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
         ]
     );
 
-    // 3. 所有列出的设置与搜索结果均排除已裁剪模块和入口，系统云盘入口仍然保留。
+    // 3. 延期数据同步通道与外部导入/Pandoc 入口仍被屏蔽，常驻的终端开关与系统云盘入口正常列出。
     let all_settings = Setting::all(app.settings_modules());
     for hidden in [
-        Setting::TerminalModule,
-        Setting::ExperimentalAgent,
-        Setting::ExperimentalExtensions,
         Setting::SyncNow,
         Setting::SyncProfilesFile,
         Setting::ImportLocalizeImages,
@@ -187,9 +183,10 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
     ] {
         assert!(!all_settings.contains(&hidden), "{hidden:?} must be hidden");
     }
-    assert!(Setting::found("终端", app.settings_modules()).is_empty());
+    assert!(all_settings.contains(&Setting::TerminalModule));
+    assert!(all_settings.contains(&Setting::ExperimentalExtensions));
     assert!(Setting::found("pandoc", app.settings_modules()).is_empty());
-    assert!(Setting::found("Agent", app.settings_modules()).is_empty());
+    assert!(!Setting::found("Agent", app.settings_modules()).is_empty());
     let import_hits = Setting::found("导入", app.settings_modules());
     assert!(
         !import_hits.contains(&Setting::ImportLocalizeImages)
@@ -217,7 +214,7 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
     #[cfg(not(target_arch = "wasm32"))]
     assert!(all_settings.contains(&Setting::SyncAddFolder));
 
-    // 4. 桌面菜单、命令可用性与快捷键列表同样屏蔽延期入口，保留原生导出。
+    // 4. 桌面菜单、命令可用性与快捷键列表同样屏蔽延期导入导出入口，常驻终端与 AI 归属命令可用。
     fn walk_entries(entries: &[DesktopEntry], out: &mut Vec<Action>) {
         for entry in entries {
             match entry {
@@ -243,9 +240,6 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
         .collect();
 
     for hidden_action in [
-        Action::EnableTerminal,
-        Action::ToggleTerminalPanel,
-        Action::NewTerminal,
         Action::ImportAuto,
         Action::ImportNotion,
         Action::ImportFeishu,
@@ -253,9 +247,6 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
         Action::ImportMarkdownFolder,
         Action::ExportDocx,
         Action::SyncWorkspace,
-        Action::PasteAsAi,
-        Action::MarkSelectionAsAi,
-        Action::ToggleAttribution,
     ] {
         assert!(!app.action_available(hidden_action), "{hidden_action:?}");
         assert!(!file_actions.contains(&hidden_action), "{hidden_action:?}");
@@ -263,6 +254,36 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
         assert!(!view_actions.contains(&hidden_action), "{hidden_action:?}");
         assert!(!key_actions.contains(&hidden_action), "{hidden_action:?}");
     }
+    for graduated_action in [
+        Action::EnableTerminal,
+        Action::ToggleTerminalPanel,
+        Action::NewTerminal,
+        Action::PasteAsAi,
+        Action::MarkSelectionAsAi,
+        Action::ToggleAttribution,
+    ] {
+        assert!(
+            graduated_action.available_in_build(),
+            "{graduated_action:?} should be available in build"
+        );
+    }
+    assert!(view_actions.contains(&Action::EnableTerminal));
+    assert!(view_actions.contains(&Action::ToggleTerminalPanel));
+    assert!(view_actions.contains(&Action::ToggleAttribution));
+    assert!(edit_actions.contains(&Action::PasteAsAi));
+    assert!(edit_actions.contains(&Action::MarkSelectionAsAi));
+    assert!(app.action_available(Action::EnableTerminal));
+    assert!(!app.action_available(Action::ToggleTerminalPanel));
+    app.config.terminal_enabled = Some(true);
+    let key_actions_with_terminal: Vec<Action> = app
+        .keys_layout()
+        .rows()
+        .map(|(_, row)| row.action)
+        .collect();
+    assert!(key_actions_with_terminal.contains(&Action::NewTerminal));
+    assert!(!app.action_available(Action::EnableTerminal));
+    assert!(app.action_available(Action::ToggleTerminalPanel));
+    assert!(app.action_available(Action::NewTerminal));
     for kept_export in [
         Action::ExportPdf,
         Action::ExportHtml,

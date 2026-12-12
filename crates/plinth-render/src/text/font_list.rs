@@ -5,11 +5,14 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use swash::FontRef;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(all(not(target_os = "macos"), not(target_arch = "wasm32")), test))]
 use swash::{Style, Weight};
 
-use super::face::{Face, load, select};
+use super::face::Face;
+#[cfg(any(not(target_arch = "wasm32"), test))]
+use super::face::{load, select};
 use super::font_path::{FontFile, normalize};
 
 /// 一次字体请求：按名字查系统，或直接使用给定的路径。
@@ -89,6 +92,10 @@ pub struct FontFamily {
     pub name: String,
     /// 是否为等宽字体。
     pub monospace: bool,
+    /// 是否包含基本拉丁字母和数字字形（可用于预览字体名本身）。
+    pub latin: bool,
+    /// 是否包含常见中文汉字字形。
+    pub cjk: bool,
     /// 字族中常规体所在的文件。
     pub(crate) file: FontFile,
 }
@@ -102,15 +109,21 @@ pub fn installed_fonts() -> &'static [FontFamily] {
     FONTS.get_or_init(|| sorted(list()))
 }
 
-/// 返回规范化后的名字（见 [`normalize`]）与 `name` 相同的字族；没有时返回 `None`。
-pub(crate) fn find_family(name: &str) -> Option<&'static FontFamily> {
+/// 返回规范化后的名字与 `name` 相同的已安装字族在
+/// [`installed_fonts`] 中的下标；没有时返回 `None`。
+pub fn find_installed_family(name: &str) -> Option<usize> {
     let target = normalize(name);
     if target.is_empty() {
         return None;
     }
     installed_fonts()
         .iter()
-        .find(|family| normalize(&family.name) == target)
+        .position(|family| normalize(&family.name) == target)
+}
+
+/// 返回规范化后的名字（见 [`normalize`]）与 `name` 相同的字族；没有时返回 `None`。
+pub(crate) fn find_family(name: &str) -> Option<&'static FontFamily> {
+    find_installed_family(name).map(|index| &installed_fonts()[index])
 }
 
 /// 按名字排序；规范化后相同的名字只留一个。
@@ -132,38 +145,44 @@ fn list() -> Vec<FontFamily> {
         .filter(|name| !name.starts_with('.'))
         .filter_map(|name| {
             let file = exact_font(&name)?;
-            let monospace = file_is_monospace(&file);
+            let (monospace, latin, cjk) = file_traits(&file);
             Some(FontFamily {
                 name,
                 monospace,
+                latin,
+                cjk,
                 file,
             })
         })
         .collect()
 }
 
-/// 返回 `file` 是否为等宽字体；无法读取时返回 `false`。
+/// 读取 `file` 的常规体字面特征：`(monospace, latin, cjk)`；无法读取时均返回 `false`。
 #[cfg(target_os = "macos")]
-fn file_is_monospace(file: &FontFile) -> bool {
+fn file_traits(file: &FontFile) -> (bool, bool, bool) {
     let Some(data) = load(&file.path) else {
-        return false;
+        return (false, false, false);
     };
-    select(&data, file.postscript.as_deref()).is_some_and(|selected| is_monospace(&selected.font))
+    select(&data, file.postscript.as_deref())
+        .map(|selected| inspect_traits(&selected.font))
+        .unwrap_or((false, false, false))
 }
 
 #[cfg(target_arch = "wasm32")]
 fn list() -> Vec<FontFamily> {
     [
-        ("Inter", false, "web-font://ui"),
-        ("JetBrains Mono", true, "web-font://mono"),
+        ("Inter", false, true, false, "web-font://ui"),
+        ("JetBrains Mono", true, true, false, "web-font://mono"),
     ]
     .into_iter()
-    .filter_map(|(name, monospace, path)| {
+    .filter_map(|(name, monospace, latin, cjk, path)| {
         let p = std::path::Path::new(path);
         super::face::web_font_data(p)?;
         Some(FontFamily {
             name: name.to_owned(),
             monospace,
+            latin,
+            cjk,
             file: FontFile::first(p),
         })
     })
@@ -180,7 +199,7 @@ fn list() -> Vec<FontFamily> {
 /// 读取 `paths` 中各字体文件的名字表，返回其中的字族；字族中有多个字体时取最接近常规体的一个。
 ///
 /// 不是字体或画不出字形的文件跳过。
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(all(not(target_os = "macos"), not(target_arch = "wasm32")), test))]
 fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFamily> {
     use std::collections::HashMap;
 
@@ -208,9 +227,12 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 continue;
             }
             let distance = distance_from_regular(&font);
+            let (monospace, latin, cjk) = inspect_traits(&font);
             let family = FontFamily {
                 name: name.clone(),
-                monospace: is_monospace(&font),
+                monospace,
+                latin,
+                cjk,
                 file: FontFile {
                     path: path.clone(),
                     postscript,
@@ -227,7 +249,7 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
 }
 
 /// 返回字体所属的字族名：优先取把各字重归为一族的排版字族名。
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(all(not(target_os = "macos"), not(target_arch = "wasm32")), test))]
 fn family_name(font: &FontRef) -> Option<String> {
     let strings = font.localized_strings();
     let name = strings
@@ -239,7 +261,7 @@ fn family_name(font: &FontRef) -> Option<String> {
 }
 
 /// 返回字体与常规体的差距，越小越接近：斜体的差距大于任何字重的差距。
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(all(not(target_os = "macos"), not(target_arch = "wasm32")), test))]
 fn distance_from_regular(font: &FontRef) -> u32 {
     let (_, weight, style) = font.attributes().parts();
     let weight = u32::from(weight.0.abs_diff(Weight::NORMAL.0));
@@ -249,15 +271,25 @@ fn distance_from_regular(font: &FontRef) -> u32 {
     }
 }
 
+/// 检测字体常规体的等宽性、拉丁覆盖与常见汉字覆盖。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn inspect_traits(font: &FontRef) -> (bool, bool, bool) {
+    let charmap = font.charmap();
+    let monospace = is_monospace(font, &charmap);
+    let latin = ['A', 'g', '0'].into_iter().all(|c| charmap.map(c) != 0);
+    let cjk = ['中', '永', '字'].into_iter().all(|c| charmap.map(c) != 0);
+    (monospace, latin, cjk)
+}
+
 /// 返回字体是否为等宽字体。
 ///
 /// 字体声明的等宽标志不可靠（含中文字形的等宽字体常常不设置），因此同时比较窄字母和宽字母的
 /// 字宽。
-fn is_monospace(font: &FontRef) -> bool {
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn is_monospace(font: &FontRef, charmap: &swash::Charmap<'_>) -> bool {
     if font.metrics(&[]).is_monospace {
         return true;
     }
-    let charmap = font.charmap();
     let glyphs = font.glyph_metrics(&[]);
     let [narrow, wide] = ['i', 'W'].map(|c| glyphs.advance_width(charmap.map(c)));
     charmap.map('i') != 0 && charmap.map('W') != 0 && narrow > 0.0 && narrow == wide

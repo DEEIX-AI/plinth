@@ -7,6 +7,7 @@ pub(crate) mod agent;
 mod catalog;
 mod controls;
 pub(crate) mod extensions;
+pub(crate) mod fonts;
 mod geometry;
 mod keys;
 mod meta;
@@ -25,17 +26,18 @@ pub use catalog::{
 };
 pub(crate) use catalog::{OPEN_FOLDER_OPTIONS, language_label, open_folder_label};
 pub use controls::*;
+pub use fonts::FontSubpageLayout;
 pub(crate) use geometry::SettingsMeasure;
 #[allow(unused_imports)]
 pub use geometry::{
-    SettingDemoSlot, SettingRow, SettingsLayout, SettingsPart, SettingsView, description_lines,
-    description_room, settings_thumb, settings_track,
+    SETTINGS_TYPOGRAPHY_PREVIEW_H, SettingDemoSlot, SettingRow, SettingsLayout, SettingsPart,
+    SettingsView, description_lines, description_room, settings_thumb, settings_track,
 };
 pub use keys::*;
 pub use meta::*;
 #[allow(unused_imports)]
 pub use pages::{
     DEMO_CYCLE_MS, DEMO_FADE_IN_MS, DEMO_FADE_OUT_START_MS, Modules, Section, SettingDemo,
-    SettingsPage, demo_next_tick_delay_ms, search_sections,
+    SettingsPage, demo_next_tick_delay_ms, demo_next_tick_delay_ms_for, search_sections,
 };
 pub use sync::{SyncFolderItem, SyncFoldersLayout};

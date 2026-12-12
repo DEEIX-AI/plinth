@@ -107,6 +107,58 @@ pub enum StartupBehavior {
     RestoreFilesAndFolders,
 }
 
+/// 外部传入单个文档（不属于当前已打开工作区）时的打开方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExternalFileOpen {
+    /// 在无侧栏、无标签栏、无状态栏的纯净独立窗口中打开（默认）。
+    #[default]
+    Standalone,
+    /// 在当前活动窗口的新标签页中打开。
+    NewTab,
+    /// 在新建的完整工作区窗口中打开。
+    NewWindow,
+}
+
+impl ExternalFileOpen {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Standalone, Self::NewTab, Self::NewWindow];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::NewTab => "new-tab",
+            Self::NewWindow => "new-window",
+        }
+    }
+}
+
+/// 状态栏与文档统计的字数计算口径（`ui.wordCountUnit`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WordCountUnit {
+    /// 中日韩按字、西文按词统计（默认）。
+    #[default]
+    Words,
+    /// 统计正文可见非空白字符数。
+    Characters,
+    /// 统计正文字符数（含行内空格，不含换行）。
+    CharactersWithSpaces,
+}
+
+impl WordCountUnit {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Words, Self::Characters, Self::CharactersWithSpaces];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Words => "words",
+            Self::Characters => "characters",
+            Self::CharactersWithSpaces => "characters-with-spaces",
+        }
+    }
+}
+
 impl StartupBehavior {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [

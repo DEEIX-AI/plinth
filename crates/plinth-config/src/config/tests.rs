@@ -263,6 +263,8 @@ fn round_trips_through_json() {
         ui_tab_bar_mode: Some(TabBarMode::Always),
         ui_hide_markdown_extension: Some(true),
         ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
+        ui_accent_color: Some("#285E50".to_string()),
+        ui_word_count_unit: Some(WordCountUnit::Characters),
         smooth_scrolling: Some(false),
         ui_font_weight: Some(500),
         tab_width: Some(8),
@@ -271,6 +273,8 @@ fn round_trips_through_json() {
         confirm_close: Some(true),
         restore_folder: Some(false),
         startup_behavior: Some(StartupBehavior::RestoreFolders),
+        external_file_open: Some(ExternalFileOpen::NewWindow),
+        quit_on_last_window_close: Some(true),
         default_file_location: Some("/tmp/notes".to_string()),
         open_folder_in_new_window: Some(true),
         sticky_scroll: Some(false),
@@ -290,6 +294,7 @@ fn round_trips_through_json() {
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),
         markdown_body_font: Some("PingFang SC".to_string()),
+        markdown_heading_font: Some("Noto Serif CJK SC".to_string()),
         markdown_custom_font_size: Some(true),
         markdown_font_size: Some(18.0),
         markdown_line_height: Some(1.7),
@@ -330,6 +335,7 @@ fn round_trips_through_json() {
         terminal_application_priority: Some(true),
         drop_folder: Some(FolderDrop::Add),
         system_proxy: Some(false),
+        network_proxy: Some("http://127.0.0.1:7890".to_owned()),
         keymap: Some("vscode".to_owned()),
         shortcuts: [
             ("quickOpen".to_owned(), vec!["cmd+p".to_owned()]),
@@ -790,4 +796,65 @@ fn startup_behavior_and_default_location_round_trip_and_fallback() {
         invalid.effective_startup_behavior(),
         StartupBehavior::RestoreFilesAndFolders
     );
+}
+
+#[test]
+fn general_window_and_proxy_fields_round_trip_and_validate() {
+    let raw = r#"{
+        "editor": {
+            "externalFileOpen": "new-tab",
+            "quitOnLastWindowClose": true
+        },
+        "network": {
+            "systemProxy": false,
+            "proxy": "127.0.0.1:7890"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.external_file_open, Some(ExternalFileOpen::NewTab));
+    assert_eq!(parsed.quit_on_last_window_close, Some(true));
+    assert_eq!(parsed.system_proxy, Some(false));
+    assert_eq!(parsed.network_proxy.as_deref(), Some("127.0.0.1:7890"));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) =
+        Config::parse(r#"{"editor": {"externalFileOpen": "popup"}, "network": {"proxy": "  "}}"#);
+    assert_eq!(invalid.external_file_open, None);
+    assert_eq!(invalid.network_proxy, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn appearance_accent_heading_font_and_word_count_unit_validate_and_round_trip() {
+    let raw = r##"{
+        "ui": {
+            "accentColor": "285e50",
+            "wordCountUnit": "characters-with-spaces"
+        },
+        "markdown": {
+            "headingFont": "Songti SC"
+        }
+    }"##;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.ui_accent_color.as_deref(), Some("#285E50"));
+    assert_eq!(
+        parsed.ui_word_count_unit,
+        Some(WordCountUnit::CharactersWithSpaces)
+    );
+    assert_eq!(parsed.markdown_heading_font.as_deref(), Some("Songti SC"));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) =
+        Config::parse(r#"{"ui": {"accentColor": "not-a-hex", "wordCountUnit": "pages"}}"#);
+    assert_eq!(invalid.ui_accent_color, None);
+    assert_eq!(invalid.ui_word_count_unit, None);
+    assert_eq!(problems.len(), 2);
 }

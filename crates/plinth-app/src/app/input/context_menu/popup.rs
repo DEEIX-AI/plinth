@@ -1006,6 +1006,37 @@ impl App {
                 self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
             MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
+            MenuCommand::ExternalFileOpen(i) => {
+                plinth_config::ExternalFileOpen::ALL.get(i)
+                    == Some(&self.config.external_file_open.unwrap_or_default())
+            }
+            MenuCommand::NetworkProxySystem => {
+                matches!(
+                    plinth_editor::proxy::mode_from_config(
+                        self.config.system_proxy,
+                        self.config.network_proxy.as_deref()
+                    ),
+                    plinth_editor::proxy::ProxyMode::System
+                )
+            }
+            MenuCommand::NetworkProxyDirect => {
+                matches!(
+                    plinth_editor::proxy::mode_from_config(
+                        self.config.system_proxy,
+                        self.config.network_proxy.as_deref()
+                    ),
+                    plinth_editor::proxy::ProxyMode::Direct
+                )
+            }
+            MenuCommand::NetworkProxyCustom => {
+                matches!(
+                    plinth_editor::proxy::mode_from_config(
+                        self.config.system_proxy,
+                        self.config.network_proxy.as_deref()
+                    ),
+                    plinth_editor::proxy::ProxyMode::Custom(_)
+                )
+            }
             MenuCommand::SyncConflictPolicy(i) => {
                 plinth_config::SyncConflictPolicy::ALL.get(i)
                     == Some(&self.config.sync_conflict_policy.unwrap_or_default())
@@ -1081,23 +1112,30 @@ impl App {
                         .custom_by_index(index)
                         .is_some_and(|theme| theme.meta.id == active_id)
             }
-            MenuCommand::BodyFontDefault => self.config.markdown_body_font.is_none(),
-            MenuCommand::BodyFont(i) => {
-                let current = plinth_config::font_list(self.config.markdown_body_font.as_deref())
-                    .first()
-                    .copied();
-                plinth_render::installed_fonts()
-                    .get(i)
-                    .is_some_and(|f| current == Some(f.name.as_str()))
-            }
-            MenuCommand::CodeFontDefault => self.config.editor_font.is_none(),
-            MenuCommand::CodeFont(i) => {
-                let current = plinth_config::font_list(self.config.editor_font.as_deref())
-                    .first()
-                    .copied();
-                plinth_render::installed_fonts()
-                    .get(i)
-                    .is_some_and(|f| current == Some(f.name.as_str()))
+            MenuCommand::AccentColorDefault => self.config.ui_accent_color.is_none(),
+            MenuCommand::AccentColorPreset(i) => self
+                .config
+                .ui_accent_color
+                .as_deref()
+                .and_then(plinth_theme::parse_hex_rgb)
+                .is_some_and(|current| {
+                    crate::app::settings::themes::ACCENT_PRESETS
+                        .get(i)
+                        .and_then(|&(_, hex)| plinth_theme::parse_hex_rgb(hex))
+                        == Some(current)
+                }),
+            MenuCommand::AccentColorCustom => self
+                .config
+                .ui_accent_color
+                .as_deref()
+                .and_then(plinth_theme::parse_hex_rgb)
+                .is_some_and(|current| {
+                    crate::app::settings::themes::ACCENT_PRESETS
+                        .iter()
+                        .all(|&(_, hex)| plinth_theme::parse_hex_rgb(hex) != Some(current))
+                }),
+            MenuCommand::WordCountUnit(i) => {
+                plinth_config::WordCountUnit::ALL.get(i) == Some(&self.word_count_unit())
             }
             MenuCommand::MarkdownFontSize(None) => {
                 self.config.markdown_custom_font_size == Some(false)

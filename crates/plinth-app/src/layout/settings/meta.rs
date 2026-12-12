@@ -52,11 +52,14 @@ impl Setting {
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
+            Setting::AccentColor => t!("settings-accent-color"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::InstallTheme => t!("settings-install-theme"),
+            Setting::UiFont => t!("settings-ui-font"),
             Setting::BodyFont => t!("settings-body-font"),
+            Setting::HeadingFont => t!("settings-heading-font"),
             Setting::CodeFont => t!("settings-code-font"),
             Setting::MarkdownFontSize => t!("settings-markdown-font-size"),
             Setting::LineHeight => t!("settings-line-height"),
@@ -81,7 +84,6 @@ impl Setting {
             Setting::Minimap => t!("settings-minimap"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
-            Setting::ExperimentalAgent => t!("settings-experimental-agent"),
             Setting::ExperimentalExtensions => t!("settings-experimental-extensions"),
             Setting::ExtensionsDirectory => t!("settings-extensions-directory"),
             Setting::ExtensionsReload => t!("settings-extensions-reload"),
@@ -123,14 +125,17 @@ impl Setting {
             Setting::TerminalShellIntegration => t!("settings-terminal-shell-integration"),
             Setting::TerminalApplicationPriority => t!("settings-terminal-application-priority"),
             Setting::TerminalOptionAsMeta => t!("settings-terminal-option-as-meta"),
-            Setting::SystemProxy => t!("settings-system-proxy"),
+            Setting::NetworkProxy => t!("settings-network-proxy"),
+            Setting::ResetWarnings => t!("settings-reset-warnings"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => t!("settings-shell-command"),
+            Setting::FinderService => t!("settings-finder-service"),
             Setting::TerminalModule => t!("settings-enable-terminal-module"),
             Setting::KeySearch => t!("settings-key-search"),
-            Setting::ExternalFileOpen => t!("settings-planned-external-file-open"),
-            Setting::QuitOnLastWindowClose => t!("settings-planned-quit-on-last-window"),
-            Setting::HeadingFont => t!("settings-planned-heading-font"),
-            Setting::UiFont => t!("settings-planned-ui-font"),
-            Setting::WordCountUnit => t!("settings-planned-word-count-unit"),
+            Setting::ExternalFileOpen => t!("settings-external-file-open"),
+            Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window"),
+            Setting::WordCountUnit => t!("settings-word-count-unit"),
+            Setting::UiAnimations => t!("settings-ui-animations"),
             Setting::AutoSpaceCjk => t!("settings-planned-auto-space-cjk"),
             Setting::SpellCheck => t!("settings-planned-spell-check"),
             Setting::MarkdownExtendedSyntax => t!("settings-planned-md-extended-syntax"),
@@ -160,7 +165,6 @@ impl Setting {
             Setting::Language if cfg!(target_os = "macos") => {
                 Some(t!("settings-language-menu-desc"))
             }
-            Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
@@ -230,8 +234,6 @@ impl Setting {
             Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
-            Setting::ExperimentalAgent => Some(t!("settings-experimental-agent-desc")),
-            Setting::ExperimentalExtensions => Some(t!("settings-experimental-extensions-desc")),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             Setting::AttributionEnabled => Some(t!("settings-attribution-enabled-desc")),
@@ -242,10 +244,13 @@ impl Setting {
             Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
             Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
-            Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
-            Setting::SystemProxy => Some(t!("settings-system-proxy-desc")),
+            Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
+            Setting::ResetWarnings => Some(t!("settings-reset-warnings-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => Some(t!("settings-shell-command-desc")),
+            Setting::FinderService => Some(t!("settings-finder-service-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
             Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),
             Setting::TerminalConfirmClose => Some(t!("settings-terminal-confirm-close-desc")),
@@ -257,11 +262,7 @@ impl Setting {
             Setting::TerminalApplicationPriority => {
                 Some(t!("settings-terminal-application-priority-desc"))
             }
-            Setting::ExternalFileOpen => Some(t!("settings-planned-external-file-open-desc")),
-            Setting::QuitOnLastWindowClose => Some(t!("settings-planned-quit-on-last-window-desc")),
-            Setting::HeadingFont => Some(t!("settings-planned-heading-font-desc")),
-            Setting::UiFont => Some(t!("settings-planned-ui-font-desc")),
-            Setting::WordCountUnit => Some(t!("settings-planned-word-count-unit-desc")),
+            Setting::ExternalFileOpen => Some(t!("settings-external-file-open-desc")),
             Setting::AutoSpaceCjk => Some(t!("settings-planned-auto-space-cjk-desc")),
             Setting::SpellCheck => Some(t!("settings-planned-spell-check-desc")),
             Setting::MarkdownExtendedSyntax => Some(t!("settings-planned-md-extended-syntax-desc")),
@@ -300,6 +301,14 @@ impl Setting {
         return matches!(self, Setting::InstallTheme | Setting::ThemesDirectory);
         #[cfg(target_arch = "wasm32")]
         false
+    }
+
+    /// 是否进入字体与降级链二级页面。
+    pub const fn opens_font_subpage(self) -> bool {
+        matches!(
+            self,
+            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont
+        )
     }
 
     /// 返回设置项右侧的控件种类。
@@ -348,8 +357,9 @@ impl Setting {
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
-            | Setting::ExperimentalAgent
+            | Setting::UiAnimations
             | Setting::ExperimentalExtensions
+            | Setting::QuitOnLastWindowClose
             | Setting::AttributionEnabled
             | Setting::AttributionShowHighlights
             | Setting::MarkdownLineNumbers
@@ -358,7 +368,6 @@ impl Setting {
             | Setting::MarkdownFocus
             | Setting::MarkdownTypewriter
             | Setting::CheckUpdates
-            | Setting::SystemProxy
             | Setting::TerminalModule
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
@@ -369,13 +378,18 @@ impl Setting {
             | Setting::ImportOpenAfter
             | Setting::ExportHtmlInlineAssets => SettingControl::Switch,
             Setting::TerminalShell
+            | Setting::NetworkProxy
+            | Setting::AccentColor
             | Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::LetterSpacing
             | Setting::ContentWidth
             | Setting::ParagraphSpacing => SettingControl::Command,
-            Setting::BodyFont
+            Setting::UiFont
+            | Setting::BodyFont
+            | Setting::HeadingFont
             | Setting::CodeFont
+            | Setting::WordCountUnit
             | Setting::RenderWhitespace
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
@@ -383,6 +397,7 @@ impl Setting {
             | Setting::DropFolder
             | Setting::MarkdownDropFileAction
             | Setting::FilesVisibility
+            | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
             | Setting::SyncConflictPolicy
@@ -403,8 +418,12 @@ impl Setting {
             | Setting::SyncProfilesFile
             | Setting::DiscardedDraftsFolder
             | Setting::ExportPresetsFile => SettingControl::Button,
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => SettingControl::Button,
             Setting::Updates
             | Setting::DefaultMarkdownApp
+            | Setting::ResetWarnings
+            | Setting::FinderService
             | Setting::WorkspaceConfig
             | Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
@@ -413,12 +432,7 @@ impl Setting {
             | Setting::AgentHookCommand
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
-            Setting::ExternalFileOpen
-            | Setting::QuitOnLastWindowClose
-            | Setting::HeadingFont
-            | Setting::UiFont
-            | Setting::WordCountUnit
-            | Setting::AutoSpaceCjk
+            Setting::AutoSpaceCjk
             | Setting::SpellCheck
             | Setting::MarkdownExtendedSyntax
             | Setting::MarkdownFrontMatterView
@@ -506,6 +520,16 @@ pub fn option_as_meta_label(choice: plinth_config::OptionAsMeta) -> &'static str
     }
 }
 
+/// 返回「字体大小 / 正文字号」中「跟随主题」以外的「字数统计单位」选项名称。
+pub fn word_count_unit_label(choice: plinth_config::WordCountUnit) -> &'static str {
+    use plinth_config::WordCountUnit::{Characters, CharactersWithSpaces, Words};
+    match choice {
+        Words => t!("settings-word-count-words"),
+        Characters => t!("settings-word-count-chars"),
+        CharactersWithSpaces => t!("settings-word-count-chars-spaces"),
+    }
+}
+
 /// 返回「PDF 默认纸张尺寸」选项 `choice` 的显示文字。
 pub fn pdf_page_size_label(choice: plinth_config::PdfPageSize) -> &'static str {
     use plinth_config::PdfPageSize::{A4, A5, Letter};
@@ -553,6 +577,16 @@ pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'st
     }
 }
 
+/// 返回「布局预设」选项 `choice` 的显示文字。
+pub fn layout_preset_label(choice: plinth_config::LayoutPreset) -> &'static str {
+    use plinth_config::LayoutPreset::{Document, Minimal, Workbench};
+    match choice {
+        Minimal => t!("settings-layout-preset-minimal"),
+        Document => t!("settings-layout-preset-document"),
+        Workbench => t!("settings-layout-preset-workbench"),
+    }
+}
+
 /// 返回「标签栏显示模式」选项 `choice` 的显示文字。
 pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
     use plinth_config::TabBarMode::{Always, MultiOnly};
@@ -568,5 +602,15 @@ pub fn tree_menu_style_label(choice: plinth_config::TreeMenuStyle) -> &'static s
     match choice {
         NoteFirst => t!("settings-tree-menu-style-note-first"),
         FileExplorer => t!("settings-tree-menu-style-file-explorer"),
+    }
+}
+
+/// 返回「外部文件打开方式」选项 `choice` 的显示文字。
+pub fn external_file_open_label(choice: plinth_config::ExternalFileOpen) -> &'static str {
+    use plinth_config::ExternalFileOpen::{NewTab, NewWindow, Standalone};
+    match choice {
+        Standalone => t!("settings-external-file-open-standalone"),
+        NewTab => t!("settings-external-file-open-new-tab"),
+        NewWindow => t!("settings-external-file-open-new-window"),
     }
 }

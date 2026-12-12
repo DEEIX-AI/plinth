@@ -3,6 +3,9 @@
 //! 演示完全由无副作用的纯采样函数 [`sample`] 驱动，直接联动下方开关状态与当前界面语言及主题色；
 //! 配合 [`next_tick_delay_ms`] 仅在按键按下/光标滑动/循环淡出窗口安排刷新，静态停留期零重绘。
 
+pub(crate) mod appearance;
+pub(crate) mod general;
+
 use plinth_i18n::t;
 use plinth_render::{FontKind, Frame, Rect};
 
@@ -61,7 +64,11 @@ fn key_press_pulse(local_ms: u64) -> f32 {
     (1.0 - u).powi(3)
 }
 
-fn cycle_opacity(t: u64) -> f32 {
+pub(super) fn ease_out_cubic(u: f32) -> f32 {
+    1.0 - (1.0 - u.clamp(0.0, 1.0)).powi(3)
+}
+
+pub(super) fn cycle_opacity(t: u64) -> f32 {
     if t < DEMO_FADE_IN_MS {
         t as f32 / DEMO_FADE_IN_MS as f32
     } else if t >= DEMO_FADE_OUT_START_MS {
@@ -80,6 +87,19 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
     match kind {
         SettingDemo::AutoPair => sample_auto_pair(t, opacity, enabled),
         SettingDemo::TabEscape => sample_tab_escape(t, opacity, enabled),
+        SettingDemo::ExternalFileOpen
+        | SettingDemo::RestoreWindow
+        | SettingDemo::QuitOnLastWindowClose
+        | SettingDemo::TerminalModule
+        | SettingDemo::AppearanceTheme
+        | SettingDemo::AppearanceLayout
+        | SettingDemo::AppearanceStatus => DemoFrame {
+            spans: Vec::new(),
+            cursor_chars: 0.0,
+            keycap: "",
+            key_press: 0.0,
+            opacity,
+        },
     }
 }
 
@@ -201,16 +221,44 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 }
 
 fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, clip: Rect) {
-    let p = &app.palette;
-    let enabled = match kind {
-        SettingDemo::AutoPair => app.switch_on(Setting::MarkdownAutoPair),
-        SettingDemo::TabEscape => app.switch_on(Setting::MarkdownTabEscape),
-    };
     let t_ms = if app.animations_on() {
         app.settings_demo_elapsed_ms()
     } else {
         STATIC_HERO_MS
     };
+    match kind {
+        SettingDemo::AutoPair | SettingDemo::TabEscape => {
+            let enabled = match kind {
+                SettingDemo::AutoPair => app.switch_on(Setting::MarkdownAutoPair),
+                SettingDemo::TabEscape => app.switch_on(Setting::MarkdownTabEscape),
+                _ => unreachable!(),
+            };
+            draw_text_slot(app, frame, kind, t_ms, enabled, rect, clip);
+        }
+        SettingDemo::ExternalFileOpen
+        | SettingDemo::RestoreWindow
+        | SettingDemo::QuitOnLastWindowClose
+        | SettingDemo::TerminalModule => {
+            general::draw_slot(app, frame, kind, t_ms, rect, clip);
+        }
+        SettingDemo::AppearanceTheme
+        | SettingDemo::AppearanceLayout
+        | SettingDemo::AppearanceStatus => {
+            appearance::draw_slot(app, frame, kind, t_ms, rect, clip);
+        }
+    }
+}
+
+fn draw_text_slot(
+    app: &App,
+    frame: &mut Frame<'_>,
+    kind: SettingDemo,
+    t_ms: u64,
+    enabled: bool,
+    rect: Rect,
+    clip: Rect,
+) {
+    let p = &app.palette;
     let sample = sample(kind, t_ms, enabled);
 
     let input_w = 176.0_f32.min((rect.w - 84.0).max(96.0));

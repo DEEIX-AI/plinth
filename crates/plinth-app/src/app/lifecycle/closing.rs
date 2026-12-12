@@ -125,6 +125,11 @@ impl App {
         }
     }
 
+    /// 关闭最后一个窗口时是否自动退出进程（macOS 取决于设置，其余平台恒为是）。
+    pub(crate) fn quits_on_last_window_close(&self) -> bool {
+        !cfg!(target_os = "macos") || self.config.quit_on_last_window_close == Some(true)
+    }
+
     /// 开了关闭前确认时弹出确认框并返回真，确认后由 [`UserEvent::CloseConfirmed`] 继续
     /// `request`；没开、窗口已隐藏时返回假。
     fn ask_before_close(&mut self, request: CloseRequest) -> bool {
@@ -134,9 +139,8 @@ impl App {
         if self.config.confirm_close != Some(true) || self.window.hidden {
             return false;
         }
-        // 关闭最后一个窗口在 macOS 以外的平台上就是退出。
         let quits = request == CloseRequest::Quit
-            || !self.link.shared.others() && !cfg!(target_os = "macos");
+            || (!self.link.shared.others() && self.quits_on_last_window_close());
         let (message, button) = if quits {
             (t!("close-confirm-quit"), t!("cmd-quit"))
         } else {
@@ -173,7 +177,7 @@ impl App {
             if !self.confirm_terminal_quit(CloseRequest::CloseWindow) {
                 self.request_close(CloseRequest::CloseWindow);
             }
-        } else if cfg!(target_os = "macos") {
+        } else if !self.quits_on_last_window_close() {
             self.request_close(CloseRequest::CloseWindow);
         } else {
             self.request_quit();

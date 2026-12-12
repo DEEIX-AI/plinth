@@ -6,7 +6,9 @@
 pub(crate) mod agent;
 pub(crate) mod demo;
 mod extensions;
+mod fonts;
 mod keys;
+mod preview_card;
 mod sync;
 mod themes;
 mod widgets;
@@ -290,6 +292,40 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
+    if let (Some(sub_setting), Some(back)) = (layout.font_subpage, layout.subpage_back)
+        && !layout.searching
+    {
+        let back_hovered = app.settings.hover == Some(SettingsPart::SubpageBack);
+        if back_hovered {
+            frame.rect_clipped(back, p.hover, RADIUS_ROW, header);
+        }
+        let icon_color = if back_hovered { p.text } else { p.text_muted };
+        icons::chevron(
+            frame,
+            (back.x + 11.0, back.y + back.h / 2.0),
+            6.5,
+            Direction::Left,
+            icon_color,
+            header,
+        );
+        ui_text(
+            frame,
+            app,
+            back.x + 22.0,
+            back,
+            sub_setting.label(),
+            p.text,
+            header,
+        );
+        if !app.settings.standalone {
+            let close = layout.close;
+            let hovered = app.settings.hover == Some(SettingsPart::Close);
+            draw_button(frame, p, close, layout.card, hovered, false);
+            icons::close(frame, center(close), 7.0, p.text_muted, close);
+        }
+        return;
+    }
+
     let page = if layout.searching {
         t!("settings-search-results")
     } else {
@@ -338,6 +374,12 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 ///
 /// 返回输入框内光标的矩形（供输入法候选框定位）。
 fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
+    if let Some(sub) = &layout.font_subpage_layout
+        && !layout.searching
+    {
+        return fonts::draw(app, frame, layout, sub);
+    }
+
     let p = &{ app.palette };
     let body = layout.body;
 
@@ -369,6 +411,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         caret = caret.or(draw_row(app, frame, layout, row, body));
     }
     themes::draw(app, frame, layout);
+    preview_card::draw(app, frame, layout);
     sync::draw(app, frame, layout);
     demo::draw(app, frame, layout);
     if app.settings.scroll > 0.5 {
@@ -476,11 +519,16 @@ fn draw_row(
     } else {
         p.text
     };
-    let room = crate::layout::description_room(row.row, row.control);
-    let is_beta_setting = matches!(
-        row.setting,
-        Setting::ExperimentalAgent | Setting::ExperimentalExtensions
-    );
+    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
+    let accent_swatch_pad = if row.setting == Setting::AccentColor && !editing {
+        18.0
+    } else if row.setting.opens_font_subpage() {
+        30.0
+    } else {
+        0.0
+    };
+    let room = (crate::layout::description_room(row.row, row.control) - accent_swatch_pad).max(0.0);
+    let is_beta_setting = row.setting == Setting::ExperimentalExtensions;
     let badge_reserve = if is_beta_setting {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
     } else {
@@ -492,7 +540,6 @@ fn draw_row(
         (room - badge_reserve).max(0.0)
     };
     let label = truncate_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -549,6 +596,17 @@ fn draw_row(
                                 t!("settings-default-markdown-app-missing")
                             }
                         },
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::ShellCommand => match crate::shell_command::placement() {
+                            Some(placement) if crate::shell_command::is_installed(&placement) => {
+                                t!("settings-shell-command-installed")
+                            }
+                            Some(_) => t!("settings-shell-command-desc"),
+                            None if cfg!(target_os = "macos") => {
+                                t!("settings-shell-command-unbundled")
+                            }
+                            None => t!("settings-shell-command-managed"),
+                        },
                         _ => setting.description().unwrap_or_default(),
                     };
                     let size = app.fonts.ui_small;
@@ -572,10 +630,11 @@ fn draw_row(
         _ => {
             let end = ui_text(frame, app, x, row.row, &label, label_color, clip);
             if let Some(error) = error {
-                let room = (row.control.x - 12.0 - end - 16.0).max(0.0);
+                let right_edge = row.control.x - 12.0 - accent_swatch_pad;
+                let room = (right_edge - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, room);
                 let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &error);
-                let at = row.control.x - 12.0 - w;
+                let at = right_edge - w;
                 ui_text_small(frame, app, at, row.row, &error, p.error, clip);
             }
         }
@@ -585,14 +644,29 @@ fn draw_row(
         SettingControl::Font | SettingControl::Text => draw_field(app, frame, row, clip),
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
         SettingControl::Command | SettingControl::Choice => {
+            if row.setting == Setting::AccentColor {
+                let swatch = Rect::new(
+                    row.control.x - 20.0,
+                    row.control.y + (row.control.h - 12.0) / 2.0,
+                    12.0,
+                    12.0,
+                );
+                frame.rect_clipped(swatch, p.control_border, 6.0, clip);
+                frame.rect_clipped(swatch.inset(1.0, 1.0), p.accent, 5.0, clip);
+            }
             let text = app.settings_popup_label(row.setting);
             let enabled = !matches!(
                 (row.setting, app.theme_choice),
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
             let hovered = hovered || app.settings.hover == Some(SettingsPart::Field(row.setting));
-            let open = app.settings_menu_open(row.setting);
-            widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
+            if row.setting.opens_font_subpage() {
+                draw_font_kind_chip(app, frame, row.setting, row.control, clip);
+                widgets::subpage_trigger(app, frame, row.control, &text, enabled, hovered, clip);
+            } else {
+                let open = app.settings_menu_open(row.setting);
+                widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
+            }
             None
         }
         SettingControl::Switch => {
@@ -712,6 +786,8 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         | Setting::ContentWidth
         | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
+        Setting::NetworkProxy => (None, t!("settings-network-proxy-placeholder")),
+        Setting::AccentColor => (None, t!("settings-accent-color-placeholder")),
         Setting::WorkspaceImageFolder => (
             app.panels.project_image_folder.clone(),
             t!("settings-workspace-image-folder-placeholder"),
@@ -747,4 +823,53 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         },
         clip,
     )
+}
+
+/// 在外观 → 字体触发器左侧绘制 24×20 实时字体字形徽标（Aa / 永 / H1 / {}）。
+fn draw_font_kind_chip(
+    app: &App,
+    frame: &mut Frame<'_>,
+    setting: Setting,
+    control: Rect,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    let chip = Rect::new(
+        control.x - 30.0,
+        control.y + (control.h - 20.0) / 2.0,
+        24.0,
+        20.0,
+    );
+    if chip.right() < clip.x || chip.x > clip.right() {
+        return;
+    }
+    frame.rect_clipped(chip, p.control_bg, RADIUS_ROW, clip);
+    let outline = icons::rounded_outline(chip.x, chip.y, chip.w, chip.h, RADIUS_ROW);
+    frame.stroke(&outline, 1.0, p.control_border, clip);
+
+    let (kind, glyph, bold) = match setting {
+        Setting::UiFont => (FontKind::Ui, "Aa", false),
+        Setting::BodyFont => (FontKind::Body, "永", false),
+        Setting::HeadingFont => (FontKind::Heading, "H1", true),
+        _ => (FontKind::Mono, "{}", false),
+    };
+    let size = app.fonts.ui_small;
+    let w = frame.measure(kind, size, glyph);
+    let metrics = frame.metrics(kind, size);
+    let x = chip.x + ((chip.w - w) / 2.0).max(0.0);
+    let y = baseline_in(chip, metrics.ascent, metrics.descent);
+    frame.text_faux(
+        kind,
+        crate::view::Faux {
+            bold,
+            italic: false,
+            weight: None,
+        },
+        size,
+        x,
+        y,
+        glyph,
+        p.text_muted,
+        chip.intersect(clip),
+    );
 }

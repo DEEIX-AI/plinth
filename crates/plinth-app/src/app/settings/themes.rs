@@ -8,6 +8,31 @@ use plinth_theme::{Scheme, ThemeLocks, ThemeRecipe};
 use super::*;
 use crate::theme::registry::ThemeRegistry;
 
+/// 外观设置页预置的高可读性强调色表。
+pub(crate) const ACCENT_PRESETS: &[(&str, &str)] = &[
+    ("steel", "#3975B1"),
+    ("cobalt", "#3B5B94"),
+    ("pine", "#285E50"),
+    ("amber", "#B45309"),
+    ("terracotta", "#B84A39"),
+    ("iris", "#6D4C9D"),
+    ("plum", "#9D3B72"),
+];
+
+/// 返回预置强调色的本地化显示名称。
+pub(crate) fn accent_preset_label(id: &str) -> &'static str {
+    match id {
+        "steel" => t!("settings-accent-color-steel"),
+        "cobalt" => t!("settings-accent-color-cobalt"),
+        "pine" => t!("settings-accent-color-pine"),
+        "amber" => t!("settings-accent-color-amber"),
+        "terracotta" => t!("settings-accent-color-terracotta"),
+        "iris" => t!("settings-accent-color-iris"),
+        "plum" => t!("settings-accent-color-plum"),
+        _ => "",
+    }
+}
+
 /// 外观设置页「随机主题」的临时预览状态。
 #[derive(Debug, Default)]
 pub(crate) struct ThemeMixerState {
@@ -16,6 +41,28 @@ pub(crate) struct ThemeMixerState {
 }
 
 impl App {
+    /// 返回用户显式覆盖的强调色；临时随机主题预览期间不覆盖主题自身的配色。
+    pub(crate) fn configured_accent_color(&self) -> Option<plinth_theme::Rgba> {
+        if self.theme_preview.is_some() {
+            return None;
+        }
+        self.config
+            .ui_accent_color
+            .as_deref()
+            .and_then(plinth_theme::parse_hex_rgb)
+    }
+
+    /// 设置自定义强调色（`None` 表示自动跟随当前主题）并写回配置。
+    pub(in crate::app) fn set_accent_color(&mut self, hex: Option<String>) {
+        self.config.ui_accent_color = hex
+            .as_deref()
+            .and_then(plinth_theme::parse_hex_rgb)
+            .map(plinth_theme::format_hex_rgb);
+        self.select_theme(self.palette.dark);
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
     pub(crate) fn theme_dropdown_label(&self, dark: bool) -> String {
         if let Some(recipe) = &self.settings.theme_mixer.recipe

@@ -3,6 +3,9 @@
 use super::*;
 use plinth_i18n::t;
 
+/// 外观页嵌入在「排版」卡片下方的实时排版预览卡片高度（逻辑像素）。
+pub const SETTINGS_TYPOGRAPHY_PREVIEW_H: f32 = 152.0;
+
 /// 设置页滚动条的轨道：贴着滚动区域 `area`（正文或快捷键列表）的右边，宽 4，上下各让出 4。
 pub fn settings_track(area: Rect) -> Rect {
     Rect::new(area.right() - 7.0, area.y + 4.0, 4.0, area.h - 8.0)
@@ -84,6 +87,24 @@ pub enum SettingsPart {
     SyncFolderRemove(usize),
     /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
     ExtensionToggle(usize),
+    /// 字体二级页面顶部标题栏中的「< 槽位名」返回按钮。
+    SubpageBack,
+    /// 字体二级页面：恢复默认（跟随主题）。
+    FontChainReset,
+    /// 字体二级页面：上移第 `usize` 项字体优先级。
+    FontChainUp(usize),
+    /// 字体二级页面：下移第 `usize` 项字体优先级。
+    FontChainDown(usize),
+    /// 字体二级页面：从降级链移除第 `usize` 项。
+    FontChainRemove(usize),
+    /// 字体二级页面：已安装字库搜索与自定义输入栏。
+    FontCatalogSearch,
+    /// 字体二级页面：清空已安装字库搜索框。
+    FontCatalogSearchClear,
+    /// 字体二级页面：切换已安装字库筛选器。
+    FontCatalogFilter(crate::app::settings::FontFilter),
+    /// 字体二级页面：点击已安装字库中的第 `usize` 个字族。
+    FontCatalogRow(usize),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -117,6 +138,16 @@ pub struct SettingsView<'a> {
     pub theme_mixer_active: bool,
     /// 「同步」页要展示的常用文件夹列表。
     pub sync_folders: &'a [SyncFolderItem],
+    /// 若已进入字体二级页面，则为对应的字体设置项。
+    pub font_subpage: Option<Setting>,
+    /// 当前字体槽位的降级链长度。
+    pub font_chain_len: usize,
+    /// 已安装字库筛选后的下标列表。
+    pub font_catalog_indices: &'a [usize],
+    /// 字体库搜索框是否非空。
+    pub font_search_non_empty: bool,
+    /// 自定义字体输入框是否存在错误提示。
+    pub font_custom_has_error: bool,
 }
 
 /// 设置浮层的整套几何。
@@ -165,8 +196,16 @@ pub struct SettingsLayout {
     pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
+    /// 外观页「排版」卡片下方的实时排版预览卡片矩形。
+    pub typography_preview: Option<Rect>,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
+    /// 若处于字体二级页面，则为对应的字体设置项。
+    pub font_subpage: Option<Setting>,
+    /// 标题栏中可点击的「← 外观」返回按钮区域。
+    pub subpage_back: Option<Rect>,
+    /// 字体二级页面正文的完整几何。
+    pub font_subpage_layout: Option<super::fonts::FontSubpageLayout>,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -243,6 +282,11 @@ impl SettingsLayout {
             offset: _,
             theme_mixer_active,
             sync_folders: sync_items,
+            font_subpage,
+            font_chain_len,
+            font_catalog_indices,
+            font_search_non_empty,
+            font_custom_has_error,
         } = view;
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
@@ -321,10 +365,44 @@ impl SettingsLayout {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
+        let mut typography_preview = None;
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
 
-        let sections = if searching {
+        let active_font_subpage = (!searching && page == SettingsPage::Appearance)
+            .then_some(font_subpage)
+            .flatten()
+            .filter(|s| s.opens_font_subpage());
+        let subpage_back = active_font_subpage.map(|sub_setting| {
+            let back_w = measure(SettingsMeasure::UiText(sub_setting.label())) + 30.0;
+            let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
+            Rect::new(
+                header.x + SETTINGS_PAD - 6.0,
+                header.y + (header.h - back_h) / 2.0,
+                back_w,
+                back_h,
+            )
+        });
+        let font_subpage_layout = active_font_subpage.map(|sub_setting| {
+            let reset_w = measure(SettingsMeasure::SmallText(t!("settings-font-reset")));
+            let filter_widths = crate::app::settings::FontFilter::ALL
+                .map(|f| measure(SettingsMeasure::SmallText(f.label())));
+            super::fonts::FontSubpageLayout::compute(
+                body,
+                sub_setting,
+                font_chain_len,
+                font_catalog_indices,
+                font_search_non_empty,
+                font_custom_has_error,
+                scroll,
+                reset_w,
+                filter_widths,
+            )
+        });
+
+        let sections = if font_subpage_layout.is_some() {
+            Vec::new()
+        } else if searching {
             search_sections(query, modules)
         } else {
             page.sections()
@@ -356,6 +434,9 @@ impl SettingsLayout {
                 .into_iter()
                 .partition(|setting| !searching && setting.is_theme_action());
             let has_theme_bar = !searching && items.contains(&Setting::Theme);
+            let has_typography_preview = !searching
+                && source == SettingsPage::Appearance
+                && items.contains(&Setting::MarkdownFontSize);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
             let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
@@ -386,11 +467,12 @@ impl SettingsLayout {
                 && !in_group.is_empty()
                 && let Some(kind) = section.demo
             {
+                let demo_h = kind.height();
                 demos.push(SettingDemoSlot {
                     kind,
-                    rect: Rect::new(x, y, group_w, SETTINGS_DEMO_H),
+                    rect: Rect::new(x, y, group_w, demo_h),
                 });
-                y += SETTINGS_DEMO_H;
+                y += demo_h;
                 let inner = group_w - SETTINGS_INSET * 2.0;
                 separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
             }
@@ -431,6 +513,11 @@ impl SettingsLayout {
             }
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
+            }
+            if has_typography_preview {
+                y += 10.0;
+                typography_preview = Some(Rect::new(x, y, group_w, SETTINGS_TYPOGRAPHY_PREVIEW_H));
+                y += SETTINGS_TYPOGRAPHY_PREVIEW_H;
             }
             for setting in theme_actions {
                 let button = match setting {
@@ -482,7 +569,11 @@ impl SettingsLayout {
             rows,
             segments,
             theme_bar,
+            typography_preview,
             sync_folders,
+            font_subpage: active_font_subpage,
+            subpage_back,
+            font_subpage_layout,
             content_h: y + scroll - body.y + SETTINGS_BOTTOM,
         }
     }
@@ -502,6 +593,9 @@ impl SettingsLayout {
 
     /// 返回正文的最大滚动量（像素）。
     pub fn max_scroll(&self) -> f32 {
+        if let Some(sub) = &self.font_subpage_layout {
+            return sub.max_scroll();
+        }
         (self.content_h - self.body.h).max(0.0)
     }
 
@@ -514,6 +608,9 @@ impl SettingsLayout {
     pub fn part_at(&self, x: f32, y: f32) -> Option<SettingsPart> {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
+        }
+        if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::SubpageBack);
         }
         if self.search_clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::SearchClear);
@@ -528,6 +625,9 @@ impl SettingsLayout {
 
         if !self.body.contains(x, y) {
             return None;
+        }
+        if let Some(sub) = &self.font_subpage_layout {
+            return sub.part_at(x, y);
         }
 
         let bar = &self.theme_bar;

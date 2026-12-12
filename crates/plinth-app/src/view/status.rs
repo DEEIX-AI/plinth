@@ -364,11 +364,25 @@ pub(in crate::view) fn update_tooltip(app: &App) -> Option<String> {
 }
 
 /// 格式化字数（有选区时包含选中字数）。
-fn word_count_label(total: usize, selected: usize) -> String {
-    match selected {
-        0 => t!("workspace-status-words", count = total),
-        n => t!(
+fn word_count_label(total: usize, selected: usize, unit: plinth_config::WordCountUnit) -> String {
+    match (unit, selected) {
+        (plinth_config::WordCountUnit::Words, 0) => t!("workspace-status-words", count = total),
+        (plinth_config::WordCountUnit::Words, n) => t!(
             "workspace-status-words-selected",
+            selected = n,
+            count = total
+        ),
+        (
+            plinth_config::WordCountUnit::Characters
+            | plinth_config::WordCountUnit::CharactersWithSpaces,
+            0,
+        ) => t!("workspace-status-chars", count = total),
+        (
+            plinth_config::WordCountUnit::Characters
+            | plinth_config::WordCountUnit::CharactersWithSpaces,
+            n,
+        ) => t!(
+            "workspace-status-chars-selected",
             selected = n,
             count = total
         ),
@@ -380,11 +394,16 @@ fn markdown_stats_entries(
     doc: &plinth_editor::Document,
     total: usize,
     selected: usize,
+    unit: plinth_config::WordCountUnit,
 ) -> [(StatusKey, String, Option<StatusItem>); 3] {
     let lines = doc.text().line_count();
     let minutes = total.div_ceil(300).max(1);
     [
-        (StatusKey::Words, word_count_label(total, selected), None),
+        (
+            StatusKey::Words,
+            word_count_label(total, selected, unit),
+            None,
+        ),
         (
             StatusKey::Lines,
             t!("workspace-status-lines", count = lines),
@@ -490,7 +509,12 @@ fn writing_status_entries(
     }
     if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
         if let Some((total, selected)) = app.word_count() {
-            items.extend(markdown_stats_entries(doc, total, selected));
+            items.extend(markdown_stats_entries(
+                doc,
+                total,
+                selected,
+                app.word_count_unit(),
+            ));
         }
         return items;
     }
@@ -525,7 +549,12 @@ fn legacy_status_entries(
         items.push((StatusKey::SaveState, state, None));
     }
     if let Some((total, selected)) = app.word_count() {
-        items.extend(markdown_stats_entries(doc, total, selected));
+        items.extend(markdown_stats_entries(
+            doc,
+            total,
+            selected,
+            app.word_count_unit(),
+        ));
     }
     items.extend([
         (StatusKey::Position, format_position(doc), None),
@@ -556,7 +585,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if !app.status_bar_shown() {
         return;
     }
-    frame.rect(bar, p.editor_bg);
+    frame.rect(bar, p.status_bar_bg);
     frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
     // 绘制各组时同时读取 `app`，因此过渡状态先移出，绘制结束后恢复。
     let animate = app.animate_status();

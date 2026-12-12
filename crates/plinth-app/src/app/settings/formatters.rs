@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use super::*;
+use crate::layout::{layout_preset_label, tab_bar_mode_label, tree_menu_style_label};
 use crate::ui::widgets::ButtonKind;
 
 /// 按钮类设置项的统一规格：显示文案、是否可用及按钮角色。
@@ -66,6 +67,23 @@ impl App {
                     status == crate::app::DefaultMarkdownStatus::Available,
                 )
             }
+            Setting::ResetWarnings => normal(t!("settings-reset-warnings-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => {
+                let (label, enabled) = match crate::shell_command::placement() {
+                    Some(placement) => {
+                        if crate::shell_command::is_installed(&placement) {
+                            (t!("settings-uninstall-cli"), true)
+                        } else {
+                            (t!("settings-install-cli"), true)
+                        }
+                    }
+                    None if cfg!(target_os = "macos") => (t!("settings-install-cli"), false),
+                    None => (t!("settings-cli-installed"), false),
+                };
+                normal(label, enabled)
+            }
+            Setting::FinderService => normal(t!("settings-finder-service-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => normal(t!("settings-sync-add-icloud-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
@@ -97,10 +115,12 @@ impl App {
         match setting {
             Setting::LightTheme => *target == MenuTarget::LightTheme,
             Setting::DarkTheme => *target == MenuTarget::DarkTheme,
+            Setting::AccentColor => *target == MenuTarget::AccentColor,
             Setting::Language => *target == MenuTarget::SettingsLanguage,
             Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
-            Setting::BodyFont => *target == MenuTarget::BodyFont,
-            Setting::CodeFont => *target == MenuTarget::CodeFont,
+            Setting::ExternalFileOpen => *target == MenuTarget::ExternalFileOpen,
+            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => false,
+            Setting::WordCountUnit => *target == MenuTarget::WordCountUnit,
             Setting::EditorFont | Setting::TerminalFont => *target == MenuTarget::Font(setting),
             Setting::MarkdownFontSize => *target == MenuTarget::MarkdownFontSize,
             Setting::LineHeight => *target == MenuTarget::LineHeight,
@@ -117,6 +137,7 @@ impl App {
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
             Setting::TerminalOptionAsMeta => *target == MenuTarget::OptionAsMeta,
             Setting::TerminalShell => *target == MenuTarget::DefaultShell,
+            Setting::NetworkProxy => *target == MenuTarget::NetworkProxy,
             _ => false,
         }
     }
@@ -221,7 +242,11 @@ impl App {
             Setting::TerminalTabPosition => self.set_terminal_tab_position(index == 1),
             _ => {}
         }
+        if setting.page() == Some(crate::layout::SettingsPage::Appearance) {
+            self.reset_settings_demos();
+        }
     }
+
     pub(in crate::app) fn set_settings_language(&mut self, choice: plinth_i18n::LocaleChoice) {
         let had_external = self.extensions.state.active_locale.is_some()
             || plinth_i18n::external_locale().is_some();
@@ -281,15 +306,29 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            content_width_label, drop_folder_label, files_visibility_label, font_size_label,
-            language_label, letter_spacing_label, line_height_label, open_folder_label,
-            option_as_meta_label, paragraph_spacing_label, startup_behavior_label,
-            sync_conflict_policy_label, whitespace_label,
+            content_width_label, default_eol_label, drop_folder_label, external_file_open_label,
+            files_visibility_label, font_size_label, front_matter_export_label, language_label,
+            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
+            paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
+            sync_conflict_policy_label, whitespace_label, word_count_unit_label,
         };
 
         let label = match setting {
             Setting::LightTheme => return Cow::Owned(self.theme_dropdown_label(false)),
             Setting::DarkTheme => return Cow::Owned(self.theme_dropdown_label(true)),
+            Setting::AccentColor => match self.configured_accent_color() {
+                Some(color) => {
+                    if let Some(&(id, _)) = crate::app::settings::themes::ACCENT_PRESETS
+                        .iter()
+                        .find(|&&(_, hex)| plinth_theme::parse_hex_rgb(hex) == Some(color))
+                    {
+                        crate::app::settings::themes::accent_preset_label(id)
+                    } else {
+                        return Cow::Owned(plinth_theme::format_hex_rgb(color));
+                    }
+                }
+                None => t!("settings-follow-theme"),
+            },
             Setting::Language => {
                 if self.extensions_enabled()
                     && let Some((_, loc)) = self.extensions.active_localization()
@@ -299,17 +338,21 @@ impl App {
                 language_label(self.config.language.unwrap_or_default())
             }
             Setting::OpenFolder => open_folder_label(self.config.open_folder_in_new_window),
-            Setting::BodyFont | Setting::CodeFont => {
-                let configured = if setting == Setting::BodyFont {
-                    &self.config.markdown_body_font
-                } else {
-                    &self.config.editor_font
-                };
-                plinth_config::font_list(configured.as_deref())
-                    .first()
-                    .copied()
-                    .unwrap_or_else(|| t!("settings-follow-theme"))
+            Setting::ExternalFileOpen => {
+                external_file_open_label(self.config.external_file_open.unwrap_or_default())
             }
+            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => {
+                let list = plinth_config::font_list(self.font_value(setting).as_deref());
+                return match list.as_slice() {
+                    [] => Cow::Borrowed(t!("settings-font-follow-theme")),
+                    [first] => Cow::Owned((*first).to_owned()),
+                    [first, second] => Cow::Owned(format!("{first} → {second}")),
+                    [first, second, rest @ ..] => {
+                        Cow::Owned(format!("{first} → {second} +{}", rest.len()))
+                    }
+                };
+            }
+            Setting::WordCountUnit => word_count_unit_label(self.word_count_unit()),
             Setting::MarkdownFontSize => {
                 let effective = (self.config.markdown_custom_font_size != Some(false))
                     .then_some(self.config.markdown_font_size)
@@ -336,9 +379,15 @@ impl App {
             Setting::RenderWhitespace => {
                 whitespace_label(self.config.render_whitespace.unwrap_or_default())
             }
+            Setting::DefaultLineEnding => {
+                default_eol_label(self.config.default_line_ending.unwrap_or_default())
+            }
             Setting::FilesVisibility => {
                 files_visibility_label(self.config.files_visibility.unwrap_or_default())
             }
+            Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
+            Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
+            Setting::TreeMenuStyle => tree_menu_style_label(self.effective_tree_menu_style()),
             Setting::StartupBehavior => {
                 startup_behavior_label(self.config.effective_startup_behavior())
             }
@@ -368,9 +417,23 @@ impl App {
                     .unwrap_or(0);
                 return self.export_preset_label(idx);
             }
+            Setting::ExportPdfPageSize => {
+                pdf_page_size_label(self.config.export_pdf_page_size.unwrap_or_default())
+            }
+            Setting::ExportMarkdownFrontMatter => front_matter_export_label(
+                self.config.export_markdown_front_matter.unwrap_or_default(),
+            ),
             Setting::SyncConflictPolicy => {
                 sync_conflict_policy_label(self.config.sync_conflict_policy.unwrap_or_default())
             }
+            Setting::TerminalPosition if self.terminal_right() => {
+                t!("settings-terminal-position-right")
+            }
+            Setting::TerminalPosition => t!("settings-terminal-position-bottom"),
+            Setting::TerminalTabPosition if self.config.terminal_vertical_tabs == Some(true) => {
+                t!("settings-terminal-tab-position-right")
+            }
+            Setting::TerminalTabPosition => t!("settings-terminal-tab-position-top"),
             Setting::TerminalOptionAsMeta => option_as_meta_label(
                 self.config
                     .option_as_meta
@@ -379,6 +442,14 @@ impl App {
             Setting::TerminalShell => match self.configured_shell() {
                 Some(shell) => return Cow::Owned(shell.name),
                 None => t!("settings-terminal-shell-default"),
+            },
+            Setting::NetworkProxy => match plinth_editor::proxy::mode_from_config(
+                self.config.system_proxy,
+                self.config.network_proxy.as_deref(),
+            ) {
+                plinth_editor::proxy::ProxyMode::System => t!("settings-network-proxy-system"),
+                plinth_editor::proxy::ProxyMode::Direct => t!("settings-network-proxy-direct"),
+                plinth_editor::proxy::ProxyMode::Custom(url) => return Cow::Owned(url),
             },
             _ => "",
         };
@@ -517,12 +588,55 @@ impl App {
                 self.request_redraw();
                 return;
             }
+            Setting::ResetWarnings => {
+                self.settings.selected = setting;
+                self.config.open_folder_in_new_window = None;
+                self.config.confirm_drag_and_drop = None;
+                self.config.drop_folder = None;
+                self.save_config();
+                self.flash_done(t!("settings-reset-warnings-toast"));
+                self.request_redraw();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => {
+                self.settings.selected = setting;
+                if let Some(placement) = crate::shell_command::placement() {
+                    if crate::shell_command::is_installed(&placement) {
+                        self.uninstall_shell_command();
+                    } else {
+                        self.install_shell_command();
+                    }
+                }
+                return;
+            }
+            Setting::FinderService => {
+                self.settings.selected = setting;
+                #[cfg(all(target_os = "macos", not(test)))]
+                {
+                    let url = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension";
+                    let res = crate::system::open_url(url).or_else(|_| {
+                        crate::system::open_with_default_app(std::path::Path::new(
+                            "/System/Applications/System Settings.app",
+                        ))
+                    });
+                    if let Err(error) = res {
+                        self.flash(t!("settings-link-open-failed", error = error.to_string()));
+                    }
+                }
+                self.request_redraw();
+                return;
+            }
             _ => {}
         }
 
         let Some(row) = self.settings_layout().row(setting).copied() else {
             return;
         };
+        if setting.opens_font_subpage() {
+            self.open_font_subpage(setting);
+            return;
+        }
         let target = match setting {
             Setting::LightTheme => {
                 if self.theme_choice == ThemeChoice::Dark {
@@ -536,10 +650,11 @@ impl App {
                 }
                 MenuTarget::DarkTheme
             }
+            Setting::AccentColor => MenuTarget::AccentColor,
             Setting::Language => MenuTarget::SettingsLanguage,
             Setting::OpenFolder => MenuTarget::OpenFolderMode,
-            Setting::BodyFont => MenuTarget::BodyFont,
-            Setting::CodeFont => MenuTarget::CodeFont,
+            Setting::ExternalFileOpen => MenuTarget::ExternalFileOpen,
+            Setting::WordCountUnit => MenuTarget::WordCountUnit,
             Setting::MarkdownFontSize => MenuTarget::MarkdownFontSize,
             Setting::LineHeight => MenuTarget::LineHeight,
             Setting::LetterSpacing => MenuTarget::LetterSpacing,
@@ -566,6 +681,10 @@ impl App {
             Setting::TerminalShell => {
                 self.settings.selected = setting;
                 return self.open_context_menu(MenuTarget::DefaultShell, menu_below(row.control));
+            }
+            Setting::NetworkProxy => {
+                self.settings.selected = setting;
+                return self.open_context_menu(MenuTarget::NetworkProxy, menu_below(row.control));
             }
             Setting::Updates => return self.settings_check_updates(),
             _ => return,

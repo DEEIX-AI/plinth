@@ -18,6 +18,8 @@ pub(crate) struct Words {
     pub(in crate::app) done: Option<Counted>,
     /// 正在数的依据。
     running: Option<Key>,
+    /// 当前计数使用的统计口径；变更时清空旧缓存。
+    unit: plinth_config::WordCountUnit,
     results: (mpsc::Sender<Counted>, mpsc::Receiver<Counted>),
 }
 
@@ -26,12 +28,43 @@ impl Default for Words {
         Self {
             done: None,
             running: None,
+            unit: plinth_config::WordCountUnit::default(),
             results: mpsc::channel(),
         }
     }
 }
 
 impl App {
+    /// 当前生效的字数统计口径。
+    pub(crate) fn word_count_unit(&self) -> plinth_config::WordCountUnit {
+        self.config.ui_word_count_unit.unwrap_or_default()
+    }
+
+    /// 将配置的统计口径转换为 Markdown 计数单元。
+    pub(crate) fn markdown_word_unit(&self) -> plinth_preview::markdown::words::Unit {
+        match self.word_count_unit() {
+            plinth_config::WordCountUnit::Words => plinth_preview::markdown::words::Unit::Words,
+            plinth_config::WordCountUnit::Characters => {
+                plinth_preview::markdown::words::Unit::Characters
+            }
+            plinth_config::WordCountUnit::CharactersWithSpaces => {
+                plinth_preview::markdown::words::Unit::CharactersWithSpaces
+            }
+        }
+    }
+
+    /// 设置状态栏和文档统计的字数统计单位并写回配置。
+    pub(in crate::app) fn set_word_count_unit(&mut self, unit: plinth_config::WordCountUnit) {
+        self.config.ui_word_count_unit = Some(unit);
+        self.status.words.unit = unit;
+        self.status.words.done = None;
+        self.status.words.running = None;
+        self.reset_settings_demos();
+        self.save_config();
+        self.track_words();
+        self.request_redraw();
+    }
+
     /// 当前文档要数字数时的依据：Markdown 文本文档，不是按需读取的大文件。
     fn words_key(&self) -> Option<Key> {
         let doc = self.editor.active()?;
@@ -50,6 +83,12 @@ impl App {
 
     /// 每帧绘制之前调用：当前文档的字数过期、又没有在数时交给后台数。
     pub(in crate::app) fn track_words(&mut self) {
+        let unit = self.word_count_unit();
+        if self.status.words.unit != unit {
+            self.status.words.unit = unit;
+            self.status.words.done = None;
+            self.status.words.running = None;
+        }
         let Some(key) = self.words_key() else {
             return;
         };
@@ -66,14 +105,16 @@ impl App {
             .map(|(_, total, _)| total);
         self.status.words.running = Some(key);
         let sender = self.status.words.results.0.clone();
+        let md_unit = self.markdown_word_unit();
         self.spawn_then(UserEvent::Counted, move || {
             let (_, _, from, to) = key;
             let len = rope.len_chars();
-            let total =
-                known.unwrap_or_else(|| plinth_preview::markdown::words::count(rope.chunks()));
+            let total = known.unwrap_or_else(|| {
+                plinth_preview::markdown::words::count_unit(rope.chunks(), md_unit)
+            });
             let selected = match (from.min(len), to.min(len)) {
                 (a, b) if a < b => {
-                    plinth_preview::markdown::words::count(rope.slice(a..b).chunks())
+                    plinth_preview::markdown::words::count_unit(rope.slice(a..b).chunks(), md_unit)
                 }
                 _ => 0,
             };

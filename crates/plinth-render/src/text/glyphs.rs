@@ -1,7 +1,7 @@
 //! 字形缓存：按字体、字号和字符缓存光栅化后的字形，以及模拟的粗体和斜体。
 
 use super::*;
-use crate::text::face::SystemFill;
+use crate::text::face::{Face, SystemFill};
 use plinth_emoji as sequence;
 use swash::FontRef;
 use swash::shape::ShapeContext;
@@ -85,6 +85,8 @@ pub(crate) struct Glyph {
 /// 缩放下微调后接近全覆盖的像素占比均高于未微调，1 倍时差别最大，因此不按缩放系数区分。
 const HINTING: bool = cfg!(not(target_os = "macos"));
 
+use super::preview_cache::PreviewFontCache;
+
 /// 字体、字形缓存和前进宽度缓存。
 pub(crate) struct GlyphCache {
     pub(crate) fonts: Fonts,
@@ -93,11 +95,13 @@ pub(crate) struct GlyphCache {
     /// 微调只移动竖直方向的坐标：横画、x 字高和大写字高对齐到像素行，笔画不再跨两行像素。
     /// 横向坐标和前进宽度不变，排版与横向亚像素定位不受影响。位图随该值不同，整个缓存只用
     /// 一个值，因此不计入 [`GlyphKey`]。
-    hinting: bool,
+    pub(crate) hinting: bool,
     /// swash 的光栅化上下文，复用以避免重复分配。
-    scaler: ScaleContext,
+    pub(crate) scaler: ScaleContext,
     /// 光栅化后的字形，每一代的上限为 [`GLYPH_CACHE_BYTES`] 字节（以 [`GlyphKey::pack`] 为键）。
     glyphs: Generations<u64, Glyph>,
+    /// 字体目录和预览行使用的按代淘汰字体缓存。
+    pub(crate) preview: PreviewFontCache,
     /// 打包后的 `（槽位，字形，字号×4）` → 前进宽度，逻辑像素。
     advances: FastMap<u64, f32>,
     /// 等宽网格单字符热缓存对应的字号（`size * 4` 取整）。
@@ -253,6 +257,7 @@ impl GlyphCache {
             hinting: HINTING,
             scaler: ScaleContext::new(),
             glyphs: Generations::per_frame(GLYPH_CACHE_BYTES),
+            preview: PreviewFontCache::new(),
             advances: FastMap::default(),
             cell_size: 0,
             cell_ascii: [[None; 128]; 2],
@@ -442,6 +447,7 @@ impl GlyphCache {
     /// 开始新的一帧：字形缓存在此换代（见 [`Generations::per_frame`]）。
     pub(crate) fn new_frame(&mut self) {
         self.glyphs.new_frame();
+        self.preview.new_frame();
     }
 
     /// 返回字体 `kind` 在字号 `size`（逻辑像素）下的度量，见 [`Renderer::metrics`]。
@@ -474,6 +480,7 @@ impl GlyphCache {
     /// 清空字形缓存（不含前进宽度缓存）。
     pub(crate) fn clear(&mut self) {
         self.glyphs.clear();
+        self.preview.clear();
     }
 
     /// 解析字符 `c` 在字体 `kind`、字号 `size`（逻辑像素）下的字体槽位、字形 id 和前进宽度。
@@ -687,24 +694,8 @@ impl GlyphCache {
         let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(u64, Glyph)>();
         // 光栅化失败的字形（如字体不含可渲染的轮廓或位图）同样记为空字形：同一个键下次仍会
         // 失败，避免每帧重试。
-        let make = || {
-            let mut glyph = rasterize(fonts, scaler, key, size_px, hinting).unwrap_or(Glyph {
-                width: 0,
-                height: 0,
-                left: 0,
-                top: 0,
-                color: false,
-                data: Box::default(),
-            });
-            // 光栅化时即按 `gamma` 换算单色字形的覆盖率，绘制时只需混色：
-            // 逐像素查表约占字形绘制一半以上的时间。
-            if !glyph.color {
-                for coverage in &mut glyph.data {
-                    *coverage = gamma[usize::from(*coverage)];
-                }
-            }
-            glyph
-        };
+        let make =
+            || rasterize_with_gamma(fonts.face(key.slot), scaler, key, size_px, hinting, gamma);
         let glyph = self.glyphs.get_or_insert_with(key.pack(), cost, make);
         (glyph.width > 0 && glyph.height > 0).then_some(&*glyph)
     }
@@ -733,17 +724,45 @@ pub(crate) fn heights(font: FontRef<'_>, coords: &[i16], size: f32) -> (f32, f32
     (top(metrics.x_height, 'x'), top(metrics.cap_height, 'H'))
 }
 
-/// 用 `fonts` 中的字体光栅化 `key` 对应的字形；字体里没有可用的轮廓或位图时返回 `None`。
+/// 用指定 `face` 光栅化 `key` 并应用 `gamma` 换算表；失败或无 `face` 时返回空字形。
+pub(super) fn rasterize_with_gamma(
+    face: Option<&Face>,
+    scaler: &mut ScaleContext,
+    key: GlyphKey,
+    size_px: f32,
+    hinting: bool,
+    gamma: &[u8; 256],
+) -> Glyph {
+    let mut glyph = face
+        .and_then(|face| rasterize_face(face, scaler, key, size_px, hinting))
+        .unwrap_or(Glyph {
+            width: 0,
+            height: 0,
+            left: 0,
+            top: 0,
+            color: false,
+            data: Box::default(),
+        });
+    // 光栅化时即按 `gamma` 换算单色字形的覆盖率，绘制时只需混色：
+    // 逐像素查表约占字形绘制一半以上的时间。
+    if !glyph.color {
+        for coverage in &mut glyph.data {
+            *coverage = gamma[usize::from(*coverage)];
+        }
+    }
+    glyph
+}
+
+/// 用单个已打开的 `face` 光栅化 `key` 对应的字形；字体里没有可用的轮廓或位图时返回 `None`。
 ///
 /// `hinting` 为是否按像素网格微调轮廓；由系统提供轮廓的字体不做微调。
-fn rasterize(
-    fonts: &Fonts,
+fn rasterize_face(
+    face: &Face,
     scaler: &mut ScaleContext,
     key: GlyphKey,
     size_px: f32,
     hinting: bool,
 ) -> Option<Glyph> {
-    let face = fonts.face(key.slot)?;
     let dx = key.subpixel as f32 / 4.0;
     // 笔画加宽的总量（物理像素）：补足字重的部分与模拟粗体之和。
     let bold = if key.bold { BOLD_RATIO } else { 0.0 };

@@ -26,7 +26,9 @@ pub use draw::frame::{CellPainter, Frame};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};
-pub use text::font_list::{FontError, FontFamily, FontSpec, installed_fonts};
+pub use text::font_list::{
+    FontError, FontFamily, FontSpec, find_installed_family, installed_fonts,
+};
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
 use cache::{FastMap, Generations};

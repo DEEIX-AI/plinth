@@ -222,7 +222,10 @@ pub fn run() {
     let mut plinth = Plinth::new(Some(event_loop.create_proxy()), template);
     let (key, proxy) = plinth.reserve();
     let mut app = App::new(editor, proxy, bench, config);
-    plinth_editor::proxy::follow_system_proxy(app.config.system_proxy != Some(false));
+    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::mode_from_config(
+        app.config.system_proxy,
+        app.config.network_proxy.as_deref(),
+    ));
     app.store.config_path = config_path;
     app.editor.diff_unified = app.config.diff_inline == Some(true);
     app.state = state;
@@ -242,7 +245,15 @@ pub fn run() {
         app.remember_workspace();
         app.ensure_default_home_tab();
     }
-    if !args.targets.is_empty()
+    let standalone_cold_launch = !args.one_off()
+        && args.targets.len() == 1
+        && !plinth_backend::fs::is_dir(&args.targets[0].path)
+        && app.editor.root().is_none()
+        && app.config.external_file_open.unwrap_or_default()
+            == plinth_config::ExternalFileOpen::Standalone;
+    if standalone_cold_launch {
+        app.init_standalone_doc();
+    } else if !args.targets.is_empty()
         && args
             .targets
             .iter()
@@ -252,7 +263,9 @@ pub fn run() {
     }
 
     plinth.add(key, app);
-    plinth.restore_windows(&others);
+    if !standalone_cold_launch {
+        plinth.restore_windows(&others);
+    }
     // 指定了 `--new-instance` 的进程不接收之后启动的 plinth 交来的目录和文件，这些仍交给原来
     // 运行着的 plinth。
     if !args.new_instance {

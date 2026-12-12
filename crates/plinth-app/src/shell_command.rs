@@ -131,6 +131,29 @@ fn is_ours(placement: &Placement, found: &std::path::Path) -> bool {
     found.is_absolute() && (found == placement.target || bundled || appimage || !found.exists())
 }
 
+/// 返回当前环境下的命令行入口链接是否已安装并指向当前程序。
+pub(crate) fn is_installed(placement: &Placement) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(meta) = std::fs::symlink_metadata(&placement.link) else {
+            return false;
+        };
+        if !meta.file_type().is_symlink() {
+            return false;
+        }
+        std::fs::read_link(&placement.link).is_ok_and(|found| {
+            found == placement.target
+                || plinth_config::files::canonicalize(&placement.link).ok()
+                    == plinth_config::files::canonicalize(&placement.target).ok()
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = placement;
+        false
+    }
+}
+
 /// 创建链接；已有 plinth 创建的链接时替换。先创建临时链接再改名，失败时原链接不受影响。
 #[cfg(unix)]
 pub(crate) fn install(placement: &Placement) -> Outcome {

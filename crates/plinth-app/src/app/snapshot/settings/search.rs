@@ -23,7 +23,6 @@ fn listed(app: &App) -> (Vec<Setting>, Vec<String>) {
     (rows, titles)
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn search_finds_settings_on_every_page() {
     let dir = search_folder("settings-search");
@@ -37,17 +36,21 @@ fn search_finds_settings_on_every_page() {
     let (rows, titles) = listed(&app);
     assert_eq!(
         rows,
-        [Setting::UiFont, Setting::EditorSize, Setting::TerminalSize]
+        [
+            Setting::MarkdownFontSize,
+            Setting::EditorSize,
+            Setting::TerminalSize
+        ]
     );
     assert_eq!(
         titles,
         [
-            "外观 › Markdown 字体",
+            "外观 › 排版",
             "编辑与写作 › 源码与纯文本",
             "终端 › 布局与字体"
         ]
     );
-    assert_eq!(app.settings.selected, Setting::UiFont);
+    assert_eq!(app.settings.selected, Setting::MarkdownFontSize);
 
     // 说明也参与匹配，不区分大小写：「导出」出现在外观页「内容宽度」的说明中。
     search(&mut app, "导出");
@@ -77,11 +80,13 @@ fn search_finds_settings_on_every_page() {
     // 终端模块关闭时不列出终端页的设置项。
     app.config.terminal_enabled = Some(false);
     search(&mut app, "字号");
-    assert_eq!(listed(&app).0, [Setting::UiFont, Setting::EditorSize]);
+    assert_eq!(
+        listed(&app).0,
+        [Setting::MarkdownFontSize, Setting::EditorSize]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn keyboard_and_clicks_move_in_and_out_of_search() {
     let dir = search_folder("settings-search-keys");

@@ -97,9 +97,12 @@ impl Palette {
         self.tab_strip_bg()
     }
 
-    /// 返回标签栏轨道的底色：与窗口底色 `frame_bg` 一致，使侧栏、顶栏与未选中标签融为同一底面；
-    /// 若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
+    /// 返回标签栏轨道的底色：若主题显式定制了 `top_bar_bg`，优先使用；否则与窗口底色 `frame_bg`
+    /// 一致，若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
     pub(crate) fn tab_strip_bg(&self) -> Color {
+        if self.top_bar_bg != self.frame_bg {
+            return self.top_bar_bg;
+        }
         let diff = (self.frame_bg.r - self.editor_bg.r).abs()
             + (self.frame_bg.g - self.editor_bg.g).abs()
             + (self.frame_bg.b - self.editor_bg.b).abs();
@@ -122,12 +125,7 @@ impl Palette {
 
     /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
     pub(crate) fn tab_strip_divider(&self) -> Color {
-        let ink = if self.dark {
-            Color::hex(0xFFFFFF)
-        } else {
-            Color::hex(0x000000)
-        };
-        ink.alpha(0.14)
+        self.tab_divider
     }
 
     /// 侧栏列表在失焦或按钮处于激活态时的克制中性底色（基于透明墨色叠加，在 `frame_bg` 上不过分抢眼）。
@@ -147,12 +145,7 @@ impl Palette {
 
     /// 贴边纸面、活页标签、状态栏分隔线与空侧栏描边使用的极淡 `1 px` 轮廓色。
     pub(crate) fn chrome_border(&self) -> Color {
-        let ink = if self.dark {
-            Color::hex(0xFFFFFF)
-        } else {
-            Color::hex(0x000000)
-        };
-        ink.alpha(if self.dark { 0.10 } else { 0.095 })
+        self.group_border
     }
 }
 
@@ -469,6 +462,8 @@ pub const SETTINGS_DESC_LINES: usize = 3;
 pub const SETTINGS_CARD_RADIUS: f32 = 10.0;
 /// 嵌在设置卡片顶部的交互演示横幅高度（逻辑像素）。
 pub const SETTINGS_DEMO_H: f32 = 64.0;
+/// 设置页中场景/窗口示意类交互演示横幅的高度（逻辑像素）。
+pub const SETTINGS_SCENE_DEMO_H: f32 = 96.0;
 /// 组上方标题行的高度（含与组之间的间距）。
 pub const SETTINGS_TITLE: f32 = 26.0;
 /// 组下方文字按钮（如「添加语言…」）的宽度。

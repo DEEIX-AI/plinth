@@ -48,6 +48,22 @@ impl App {
 
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
+            Some(SettingsPart::SubpageBack) => {
+                self.close_font_subpage();
+            }
+            Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
+            Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),
+            Some(SettingsPart::FontChainDown(i)) => self.font_subpage_move(i, 1),
+            Some(SettingsPart::FontChainRemove(i)) => self.font_subpage_remove(i),
+            Some(SettingsPart::FontCatalogSearch) => {
+                self.focus = Focus::FontSearch;
+                self.click_field(x, y);
+            }
+            Some(SettingsPart::FontCatalogSearchClear) => self.font_subpage_clear_search(),
+            Some(SettingsPart::FontCatalogFilter(filter)) => {
+                self.font_subpage_set_filter(filter);
+            }
+            Some(SettingsPart::FontCatalogRow(idx)) => self.font_subpage_toggle_family(idx),
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
             Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
@@ -145,7 +161,7 @@ impl App {
                 if let Some(row) = layout.rows.iter().find(|r| r.row.contains(x, y)) {
                     self.settings.selected = row.setting;
                 }
-                if self.focus == Focus::Setting {
+                if matches!(self.focus, Focus::Setting | Focus::FontSearch) {
                     self.focus = Focus::Settings;
                 }
             }

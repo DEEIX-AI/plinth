@@ -17,7 +17,7 @@ mod lifecycle;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod scroll;
-mod settings;
+pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot;
 mod status;
@@ -348,6 +348,8 @@ pub enum Focus {
     KeySearch,
     /// 设置浮层分类栏顶部的搜索框。
     SettingsSearch,
+    /// 外观 → 字体二级页的字体库搜索与自定义输入栏。
+    FontSearch,
     /// 文件视图底部大纲的符号列表。
     Outline,
     /// 表单对话框里的输入框。

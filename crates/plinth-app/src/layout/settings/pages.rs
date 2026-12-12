@@ -35,8 +35,6 @@ pub enum SettingsPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Modules {
     pub terminal: bool,
-    pub agent: bool,
-    pub extensions: bool,
 }
 
 /// 嵌在设置卡片顶部的交互式动画演示类型。
@@ -46,6 +44,36 @@ pub enum SettingDemo {
     AutoPair,
     /// 按 `Tab` 跳出行内格式演示。
     TabEscape,
+    /// 外部文件打开方式场景演示。
+    ExternalFileOpen,
+    /// 记住窗口大小和位置场景演示。
+    RestoreWindow,
+    /// 关闭最后一个窗口时退出（macOS Dock 指示点）演示。
+    QuitOnLastWindowClose,
+    /// 启用内置终端抽屉演示。
+    TerminalModule,
+    /// 外观 → 主题：亮暗分屏对比与强调色实时预览。
+    AppearanceTheme,
+    /// 外观 → 窗口与界面：三档预设、标签栏多标签展开、后缀显示与缩放预览。
+    AppearanceLayout,
+    /// 外观 → 状态栏与动效：状态栏字数口径与弹性浮窗动画预览。
+    AppearanceStatus,
+}
+
+impl SettingDemo {
+    /// 返回该交互演示横幅在设置卡片中的逻辑高度。
+    pub fn height(self) -> f32 {
+        match self {
+            Self::AutoPair | Self::TabEscape => SETTINGS_DEMO_H,
+            Self::ExternalFileOpen
+            | Self::RestoreWindow
+            | Self::QuitOnLastWindowClose
+            | Self::TerminalModule => SETTINGS_SCENE_DEMO_H,
+            Self::AppearanceTheme => 116.0,
+            Self::AppearanceLayout => 102.0,
+            Self::AppearanceStatus => 86.0,
+        }
+    }
 }
 
 /// 单次交互演示循环的总时长（毫秒）。
@@ -69,25 +97,46 @@ const DEMO_ACTIVE_WINDOWS_MS: [(u64, u64); 11] = [
     (DEMO_FADE_OUT_START_MS, DEMO_CYCLE_MS),
 ];
 
-/// 返回交互演示在循环时刻 `t_ms` 之后下一次需要唤醒重绘的延迟毫秒数。
-///
-/// 活动动画窗口（按键按下/回弹、光标滑动、首尾淡入淡出）内按约 60fps（16 ms）唤醒；
-/// 静止等待段落直接休眠到下一关键动作起点，实现待机零 CPU 空转。
-pub fn demo_next_tick_delay_ms(t_ms: u64) -> u64 {
+const GENERAL_DEMO_ACTIVE_WINDOWS_MS: [(u64, u64); 4] = [
+    (0, DEMO_FADE_IN_MS),
+    (450, 1450),
+    (1650, 2200),
+    (DEMO_FADE_OUT_START_MS, DEMO_CYCLE_MS),
+];
+
+fn next_tick_in_windows(windows: &[(u64, u64)], t_ms: u64) -> u64 {
     let t = t_ms % DEMO_CYCLE_MS;
-    if let Some((_, end)) = DEMO_ACTIVE_WINDOWS_MS
+    if let Some((_, end)) = windows
         .iter()
         .copied()
         .find(|&(start, end)| t >= start && t < end)
     {
         return 16.min(end - t).max(1);
     }
-    let next_start = DEMO_ACTIVE_WINDOWS_MS
+    let next_start = windows
         .iter()
         .map(|&(start, _)| start)
         .find(|&start| start > t)
         .unwrap_or(DEMO_CYCLE_MS);
     (next_start - t).max(16)
+}
+
+/// 返回交互演示在循环时刻 `t_ms` 之后下一次需要唤醒重绘的延迟毫秒数。
+///
+/// 活动动画窗口（按键按下/回弹、光标滑动、首尾淡入淡出）内按约 60fps（16 ms）唤醒；
+/// 静止等待段落直接休眠到下一关键动作起点，实现待机零 CPU 空转。
+pub fn demo_next_tick_delay_ms(t_ms: u64) -> u64 {
+    next_tick_in_windows(&DEMO_ACTIVE_WINDOWS_MS, t_ms)
+}
+
+/// 返回指定设置页下一次演示刷新唤醒的延迟毫秒数。
+pub fn demo_next_tick_delay_ms_for(page: SettingsPage, t_ms: u64) -> u64 {
+    match page {
+        SettingsPage::General | SettingsPage::Appearance => {
+            next_tick_in_windows(&GENERAL_DEMO_ACTIVE_WINDOWS_MS, t_ms)
+        }
+        _ => demo_next_tick_delay_ms(t_ms),
+    }
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -119,17 +168,23 @@ impl SettingsPage {
         SettingsPage::About,
     ];
 
+    /// 返回该分页是否包含脚本化交互演示横幅。
+    pub fn has_demos(self) -> bool {
+        matches!(
+            self,
+            SettingsPage::General | SettingsPage::Appearance | SettingsPage::Editor
+        )
+    }
+
     /// 返回该分页是否显示 Beta 徽标。
     pub fn is_beta(self) -> bool {
         matches!(self, SettingsPage::Agent | SettingsPage::Extensions)
     }
 
-    /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；模块关闭时不列出它的那一页。
+    /// 返回分类栏列出的分类，顺序同 [`Self::ALL`]；「终端」按开关动态显隐。
     pub fn listed(modules: Modules) -> impl Iterator<Item = SettingsPage> {
         Self::ALL.into_iter().filter(move |&page| match page {
             SettingsPage::Terminal => modules.terminal,
-            SettingsPage::Agent => modules.agent,
-            SettingsPage::Extensions => modules.extensions,
             _ => true,
         })
     }
@@ -171,91 +226,121 @@ impl SettingsPage {
         };
         match self {
             SettingsPage::General => {
-                let mut system = vec![
-                    Setting::Language,
-                    Setting::RestoreWindow,
-                    Setting::ExternalFileOpen,
-                    Setting::QuitOnLastWindowClose,
+                #[allow(unused_mut)]
+                let mut sections = vec![
+                    group(t!("settings-section-language"), vec![Setting::Language]),
+                    group_with_demo(
+                        t!("settings-section-application"),
+                        SettingDemo::ExternalFileOpen,
+                        vec![Setting::ExternalFileOpen],
+                    ),
+                    Section {
+                        title: None,
+                        demo: Some(SettingDemo::RestoreWindow),
+                        items: vec![Setting::RestoreWindow],
+                    },
                 ];
                 if macos {
-                    system.push(Setting::DefaultMarkdownApp);
+                    sections.push(Section {
+                        title: None,
+                        demo: Some(SettingDemo::QuitOnLastWindowClose),
+                        items: vec![Setting::QuitOnLastWindowClose],
+                    });
                 }
-                vec![
-                    group(t!("settings-section-system"), system),
-                    #[cfg(feature = "experimental-modules")]
-                    group(
-                        t!("settings-section-modules"),
-                        vec![
-                            Setting::TerminalModule,
-                            Setting::ExperimentalAgent,
-                            Setting::ExperimentalExtensions,
-                        ],
-                    ),
-                    group(
-                        t!("settings-section-updates-network"),
-                        vec![
-                            Setting::CheckUpdates,
-                            Setting::Updates,
-                            Setting::SystemProxy,
-                        ],
-                    ),
-                ]
+                #[cfg(not(target_arch = "wasm32"))]
+                sections.push(Section {
+                    title: None,
+                    demo: Some(SettingDemo::TerminalModule),
+                    items: vec![Setting::TerminalModule],
+                });
+                sections.push(Section {
+                    title: None,
+                    demo: None,
+                    items: vec![Setting::ResetWarnings],
+                });
+                sections.push(group(
+                    t!("settings-section-updates"),
+                    vec![
+                        Setting::CheckUpdates,
+                        Setting::Updates,
+                        Setting::NetworkProxy,
+                    ],
+                ));
+
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let mut os = Vec::new();
+                    if macos {
+                        os.push(Setting::DefaultMarkdownApp);
+                    }
+                    os.push(Setting::ShellCommand);
+                    if macos {
+                        os.push(Setting::FinderService);
+                    }
+                    sections.push(group(t!("settings-section-os"), os));
+                }
+
+                sections
             }
             SettingsPage::Appearance => {
-                let fonts = vec![
-                    Setting::BodyFont,
-                    Setting::HeadingFont,
-                    Setting::CodeFont,
-                    Setting::UiFont,
-                    Setting::MarkdownFontSize,
+                let mut status_items = vec![
+                    Setting::StatusBar,
+                    Setting::WordCountUnit,
+                    Setting::UiAnimations,
                 ];
+                #[cfg(not(target_arch = "wasm32"))]
+                if !macos {
+                    status_items.push(Setting::AppMenuButton);
+                }
                 vec![
-                    Section {
-                        title: Some(t!("settings-section-theme")),
-                        demo: None,
-                        items: vec![
+                    group_with_demo(
+                        t!("settings-section-theme"),
+                        SettingDemo::AppearanceTheme,
+                        vec![
                             Setting::Theme,
                             Setting::LightTheme,
                             Setting::DarkTheme,
+                            Setting::AccentColor,
                             #[cfg(not(target_arch = "wasm32"))]
                             Setting::InstallTheme,
                             #[cfg(not(target_arch = "wasm32"))]
                             Setting::ThemesDirectory,
                         ],
-                    },
-                    Section {
-                        title: Some(t!("settings-section-fonts")),
-                        demo: None,
-                        items: fonts,
-                    },
-                    Section {
-                        title: Some(t!("settings-section-typography")),
-                        demo: None,
-                        items: vec![
+                    ),
+                    group(
+                        t!("settings-section-fonts"),
+                        vec![
+                            Setting::UiFont,
+                            Setting::BodyFont,
+                            Setting::HeadingFont,
+                            Setting::CodeFont,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-typography"),
+                        vec![
+                            Setting::MarkdownFontSize,
                             Setting::LineHeight,
+                            Setting::ParagraphSpacing,
                             Setting::LetterSpacing,
                             Setting::ContentWidth,
-                            Setting::ParagraphSpacing,
                         ],
-                    },
-                    Section {
-                        title: Some(t!("settings-section-layout")),
-                        demo: None,
-                        items: vec![
+                    ),
+                    group_with_demo(
+                        t!("settings-section-interface"),
+                        SettingDemo::AppearanceLayout,
+                        vec![
                             Setting::LayoutPreset,
                             Setting::TabBarMode,
                             Setting::HideMarkdownExt,
                             Setting::TreeMenuStyle,
+                            Setting::UiZoom,
                         ],
-                    },
-                    {
-                        let mut interface =
-                            vec![Setting::UiZoom, Setting::StatusBar, Setting::WordCountUnit];
-                        #[cfg(not(target_arch = "wasm32"))]
-                        if !macos {
-                            interface.push(Setting::AppMenuButton);
-                        }
-                        group(t!("settings-section-interface"), interface)
+                    ),
+                    Section {
+                        title: None,
+                        demo: Some(SettingDemo::AppearanceStatus),
+                        items: status_items,
                     },
                 ]
             }
@@ -459,7 +544,11 @@ impl SettingsPage {
             SettingsPage::Extensions => vec![Section {
                 title: Some(t!("settings-section-extensions-manage")),
                 demo: None,
-                items: vec![Setting::ExtensionsDirectory, Setting::ExtensionsReload],
+                items: vec![
+                    Setting::ExperimentalExtensions,
+                    Setting::ExtensionsDirectory,
+                    Setting::ExtensionsReload,
+                ],
             }],
             SettingsPage::Terminal => {
                 let mut behavior = vec![Setting::TerminalApplicationPriority];
@@ -532,14 +621,20 @@ pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Sect
         } else {
             page.sections()
         };
+        let mut inherited_title: Option<&'static str> = None;
         for mut section in sections {
-            let group_name = section.title.unwrap_or_default().to_lowercase();
+            if section.title.is_some() {
+                inherited_title = section.title;
+            }
+            let effective_title = section.title.or(inherited_title);
+            let group_name = effective_title.unwrap_or_default().to_lowercase();
             section.items.retain(|setting| {
                 words.iter().all(|word| {
                     page_name.contains(word) || group_name.contains(word) || setting.matches(word)
                 })
             });
             if !section.items.is_empty() {
+                section.title = effective_title;
                 found.push((page, section));
             }
         }

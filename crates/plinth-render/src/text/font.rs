@@ -275,6 +275,10 @@ impl Fonts {
             }
             None => (Slot::Missing, Slot::Missing, None),
         };
+        let (heading_slot, heading_file) = match first_opened(&listed[4], shift) {
+            Some((face, file)) => (Slot::Ready(face, Some(file.clone())), Some(file)),
+            None => (Slot::Missing, None),
+        };
         let mut slots = vec![
             Slot::Ready(mono, Some(mono_file.clone())),
             Slot::Ready(ui, Some(ui_file.clone())),
@@ -283,7 +287,7 @@ impl Fonts {
             math,
             terminal,
             terminal_italic,
-            pending_font(&listed[4]),
+            heading_slot,
             pending_font(&listed[5]),
         ];
         let emoji = FALLBACK + candidates.emoji as u8;
@@ -296,7 +300,7 @@ impl Fonts {
             Some(&ui_file),
             body_file.as_ref(),
             terminal_file.as_ref(),
-            listed[4].first(),
+            heading_file.as_ref(),
             listed[5].first(),
         ];
         let listed = std::array::from_fn(|i| {
@@ -346,6 +350,9 @@ impl Fonts {
         }
         if fonts.face(TERMINAL).is_some() {
             fonts.fill_ascii(FontKind::Terminal);
+        }
+        if fonts.face(HEADING).is_some() {
+            fonts.fill_ascii(FontKind::Heading);
         }
 
         Ok(fonts)
