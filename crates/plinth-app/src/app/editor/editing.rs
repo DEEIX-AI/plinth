@@ -605,6 +605,168 @@ impl App {
         }
     }
 
+    /// 处理文本键入（含输入法提交），命中启用的智能标点/替换规则时拆分为两步可撤销事务。
+    pub(in crate::app) fn insert_typed_text(&mut self, text: String) {
+        use plinth_richtext::input_rules;
+
+        if self.virtual_tail_active()
+            || text.is_empty()
+            || !self.preedit_at(Focus::Editor).is_empty()
+        {
+            self.run(Command::Insert(text));
+            return;
+        }
+
+        let live = self.markdown_live();
+        if live {
+            self.parse_markdown_inline();
+        }
+        let leaf = live.then(|| self.live_leaf()).flatten();
+        let property_start = self.property_body_start();
+        let smart_quotes = self.smart_quotes();
+        let auto_pair_brackets = self.markdown_auto_pair();
+        let text_replacements = self.text_replacements();
+        let smart_dashes = self.smart_dashes();
+        let spell_auto_correct = self.spell_auto_correct();
+
+        enum TypedOutcome {
+            Skip(Selection),
+            Rule(Box<plinth_richtext::InputRulePlan>),
+            Fallback,
+        }
+
+        let outcome = if !smart_quotes && !text_replacements && !smart_dashes && !spell_auto_correct
+        {
+            TypedOutcome::Fallback
+        } else {
+            match self.editor.active() {
+                Some(doc)
+                    if doc.edits_text()
+                        && !doc.has_cursors()
+                        && doc.selection.is_empty()
+                        && doc.readonly_reason().is_none() =>
+                {
+                    let is_prose = matches!(doc.highlighter.language().id, "markdown" | "text")
+                        || doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown);
+                    if !is_prose || property_start.is_some_and(|start| doc.selection.head < start) {
+                        TypedOutcome::Fallback
+                    } else if let Some(rope) = doc.text().rope() {
+                        let sel = doc.selection;
+                        if smart_quotes
+                            && let Some(next_sel) = input_rules::plan_smart_quote_skip(
+                                rope,
+                                sel,
+                                leaf.as_ref(),
+                                &text,
+                                true,
+                                auto_pair_brackets,
+                            )
+                        {
+                            TypedOutcome::Skip(next_sel)
+                        } else if let Some(plan) = smart_quotes
+                            .then(|| {
+                                input_rules::plan_smart_quote_rule(
+                                    rope,
+                                    sel,
+                                    leaf.as_ref(),
+                                    &text,
+                                    true,
+                                    auto_pair_brackets,
+                                )
+                            })
+                            .flatten()
+                            .or_else(|| {
+                                text_replacements
+                                    .then(|| {
+                                        input_rules::plan_text_replacement_rule(
+                                            rope,
+                                            sel,
+                                            leaf.as_ref(),
+                                            &text,
+                                            true,
+                                        )
+                                    })
+                                    .flatten()
+                            })
+                            .or_else(|| {
+                                smart_dashes
+                                    .then(|| {
+                                        input_rules::plan_smart_dash_rule(
+                                            rope,
+                                            sel,
+                                            leaf.as_ref(),
+                                            &text,
+                                            true,
+                                        )
+                                    })
+                                    .flatten()
+                            })
+                            .or_else(|| {
+                                spell_auto_correct
+                                    .then(|| {
+                                        self.plan_auto_correct_rule(rope, sel, leaf.as_ref(), &text)
+                                    })
+                                    .flatten()
+                            })
+                        {
+                            TypedOutcome::Rule(Box::new(plan))
+                        } else {
+                            TypedOutcome::Fallback
+                        }
+                    } else {
+                        TypedOutcome::Fallback
+                    }
+                }
+                _ => TypedOutcome::Fallback,
+            }
+        };
+
+        match outcome {
+            TypedOutcome::Skip(next_sel) => {
+                if let Some(doc) = self.editor.active_mut() {
+                    doc.goal_cell = None;
+                    doc.collapse_selections();
+                    doc.selection = next_sel;
+                }
+                if live {
+                    self.finish_live_edit();
+                }
+                self.ensure_caret_visible();
+                self.reset_blink();
+                self.request_redraw();
+            }
+            TypedOutcome::Rule(plan) => self.apply_typing_input_rule(*plan, live),
+            TypedOutcome::Fallback => self.run(Command::Insert(text)),
+        }
+    }
+
+    fn apply_typing_input_rule(&mut self, rule: plinth_richtext::InputRulePlan, live: bool) {
+        if live {
+            self.apply_input_rule(rule);
+            return;
+        }
+        let Some((start, end)) = rule.raw_range() else {
+            return;
+        };
+        let lines_before = self.line_count();
+        let Some(doc) = self.editor.active_mut() else {
+            return;
+        };
+        if !doc.fits_edit(start, end) {
+            return;
+        }
+        doc.collapse_selections();
+        doc.goal_cell = None;
+        doc.apply(rule.raw);
+        doc.apply(rule.transform);
+        if self.line_count() != lines_before {
+            self.relayout();
+        }
+        self.ensure_caret_visible();
+        self.reset_blink();
+        self.request_redraw();
+    }
+
     /// 编辑器核心 · 界面到文档：执行 `command`，再更新布局、滚动和光标闪烁。
     ///
     /// 普通文本与排版视图都经这里改同一份原文。界面层保护 YAML 和跨格式选区，
@@ -680,10 +842,15 @@ impl App {
         let repair = (target == EditTarget::Selection && self.focus == Focus::Editor)
             .then(|| self.markdown_selection_replacement(&command, tab_width))
             .flatten();
+        let auto_pair = plinth_editor::AutoPairOptions {
+            brackets: self.markdown_auto_pair(),
+            smart_quotes: self.smart_quotes(),
+        };
 
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
+        doc.auto_pair = auto_pair;
 
         if let Some(start) = property_start
             && doc.selection.is_empty()

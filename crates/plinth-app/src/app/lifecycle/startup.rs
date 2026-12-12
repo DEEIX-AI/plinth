@@ -208,6 +208,9 @@ impl App {
             },
             word_highlights: Vec::new(),
             attribution: Default::default(),
+            source_spell: Default::default(),
+            #[cfg(test)]
+            last_print_pdf: None,
             hits: Default::default(),
             disk: crate::app::workspace::DiskState {
                 watcher: None,

@@ -276,6 +276,9 @@ pub enum UserEvent {
     /// 后台文档导出完成。
     #[cfg(not(target_arch = "wasm32"))]
     ExportDone(Box<crate::app::export::ExportOutcome>),
+    /// 后台打印 PDF 生成完成。
+    #[cfg(not(target_arch = "wasm32"))]
+    PrintDone(Box<crate::app::export::ExportOutcome>),
     /// 后台删除或移入废纸篓完成。
     TrashDone(Box<crate::app::input::context_menu::TrashOutcome>),
     #[cfg(target_os = "macos")]
@@ -890,6 +893,11 @@ pub struct App {
     pub(crate) word_highlights: Vec<(usize, WordHighlight)>,
     /// AI 内容归属的窗口级开关缓存与近期粘贴上下文。
     pub(crate) attribution: editor::attribution::AttributionState,
+    /// 源码模式下的英文拼写检查问题缓存与可见文档。
+    pub(crate) source_spell: editor::spell::SourceSpellState,
+    /// 测试中记录最近一次触发「打印…」生成的临时 PDF 路径。
+    #[cfg(test)]
+    pub(crate) last_print_pdf: Option<std::path::PathBuf>,
 
     // 快速打开
     /// 与磁盘的同步：目录的监视，以及文件在后台的读取、保存和改动。

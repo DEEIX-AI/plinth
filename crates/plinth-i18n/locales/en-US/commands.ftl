@@ -310,3 +310,7 @@ cmd-move-tab-to-window = Move Tab to New Window
 cmd-open-in-new-tab = Open in New Tab
 cmd-reopen-with-encoding = Reopen with Encoding
 cmd-save-with-encoding = Save with Encoding
+cmd-toggle-smart-quotes = Smart Punctuation: Smart Quotes
+cmd-toggle-smart-dashes = Smart Punctuation: Smart Dashes
+cmd-toggle-text-replacements = Smart Punctuation: Text Replacements
+cmd-toggle-auto-correct-spelling = Spell Check: Correct Spelling Automatically

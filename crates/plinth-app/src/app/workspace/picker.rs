@@ -240,6 +240,8 @@ impl App {
         self.overlays.picker.recent_only = false;
         self.overlays.picker.local_history = false;
         self.overlays.picker.history_entries.clear();
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.filter = PickerFilter::All;
         self.overlays.picker.heading_hits.clear();
         self.overlays.picker.folder_hits.clear();
@@ -291,6 +293,8 @@ impl App {
         self.overlays.picker.recent_only = false;
         self.overlays.picker.local_history = false;
         self.overlays.picker.history_entries.clear();
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.filter = PickerFilter::All;
         self.overlays.picker.heading_hits.clear();
         self.overlays.picker.folder_hits.clear();
@@ -540,6 +544,12 @@ impl App {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.local_history_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.templates {
+            self.overlays.picker.goto = None;
+            self.drop_symbols();
+            self.template_picker_refresh();
             return;
         }
         if self.overlays.picker.languages {
@@ -824,6 +834,10 @@ impl App {
             self.local_history_picker_accept();
             return;
         }
+        if self.overlays.picker.templates {
+            self.template_picker_accept();
+            return;
+        }
         if self.overlays.picker.languages {
             self.language_picker_accept();
             return;
@@ -1076,6 +1090,10 @@ pub struct Picker {
     pub(crate) local_history: bool,
     /// 当前加载的本地版本历史条目，`Picker::hits` 保存筛选后的下标。
     pub(crate) history_entries: Vec<super::local_history::HistorySnapshot>,
+    /// 面板是否列出新建笔记模板。
+    pub(crate) templates: bool,
+    /// 当前加载的新建笔记模板条目，`Picker::hits` 保存筛选后的下标。
+    pub(crate) template_entries: Vec<super::templates::TemplateEntry>,
     /// ⌘P 面板上次排版时的高度，以及当时的窗口大小。
     pub(crate) height: Option<(f32, (f32, f32))>,
     pub(in crate::app) motion: Option<PickerMotion>,
@@ -1122,6 +1140,8 @@ impl Default for Picker {
             theme_rows: Vec::new(),
             local_history: false,
             history_entries: Vec::new(),
+            templates: false,
+            template_entries: Vec::new(),
             height: None,
             motion: None,
             card: Default::default(),

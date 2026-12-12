@@ -310,3 +310,7 @@ cmd-move-tab-to-window = 将标签移到新窗口
 cmd-open-in-new-tab = 在新标签页中打开
 cmd-reopen-with-encoding = 通过编码重新打开
 cmd-save-with-encoding = 通过编码保存
+cmd-toggle-smart-quotes = 智能标点：智能引号
+cmd-toggle-smart-dashes = 智能标点：智能破折号
+cmd-toggle-text-replacements = 智能标点：文本替换
+cmd-toggle-auto-correct-spelling = 拼写检查：自动更正拼写

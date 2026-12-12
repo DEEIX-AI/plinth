@@ -307,10 +307,54 @@ impl App {
         true
     }
 
+    fn prepend_spell_entries(&self, editable: bool, menu: &mut Vec<MenuEntry>) {
+        if !editable {
+            return;
+        }
+        let Some(spell) = &self.preview.markdown.menu_spell else {
+            return;
+        };
+        let mut head = Vec::new();
+        if spell.suggestions.is_empty() {
+            head.push(MenuEntry::Item(MenuCommand::SpellNoSuggestions, false));
+        } else {
+            for i in 0..spell.suggestions.len() {
+                head.push(MenuEntry::Item(MenuCommand::SpellReplace(i), true));
+            }
+        }
+        head.push(MenuEntry::Item(MenuCommand::SpellAddToDictionary, true));
+        head.push(MenuEntry::Separator);
+        head.append(menu);
+        *menu = head;
+    }
+
     /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        if let MenuTarget::Editor(id) = target {
+            self.preview.markdown.menu_spell = None;
+            let editable = self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.readonly_reason().is_none() && doc.edits_text());
+            if editable && self.spell_checkable_document() {
+                if self.config.markdown_spell_check == Some(true)
+                    || self.source_spell.visible_doc == Some(id)
+                {
+                    self.refresh_source_spell_issues(self.source_spell.visible_doc == Some(id));
+                }
+                if let Some((range, word)) = self.source_spell_issue_at_caret(id) {
+                    let suggestions = self.spell_suggestions(&word);
+                    self.preview.markdown.menu_spell =
+                        Some(crate::app::preview::markdown::spell::SpellContextMenu {
+                            range,
+                            word,
+                            suggestions,
+                        });
+                }
+            }
+        }
         let markdown_control = matches!(
             target,
             MenuTarget::NoteProperty(_) | MenuTarget::TableHandle { .. }
@@ -509,6 +553,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
+                self.prepend_spell_entries(editable, &mut menu);
                 if is_markdown {
                     menu.push(MenuEntry::Submenu(
                         t!("menu-copy-as-group").into(),
@@ -566,17 +611,7 @@ impl App {
                     MenuEntry::Item(MenuCommand::CopyHtml, selected),
                 ];
                 let mut menu = Vec::new();
-                if editable && let Some(spell) = &self.preview.markdown.menu_spell {
-                    if spell.suggestions.is_empty() {
-                        menu.push(MenuEntry::Item(MenuCommand::SpellNoSuggestions, false));
-                    } else {
-                        for i in 0..spell.suggestions.len() {
-                            menu.push(MenuEntry::Item(MenuCommand::SpellReplace(i), true));
-                        }
-                    }
-                    menu.push(MenuEntry::Item(MenuCommand::SpellAddToDictionary, true));
-                    menu.push(MenuEntry::Separator);
-                }
+                self.prepend_spell_entries(editable, &mut menu);
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),

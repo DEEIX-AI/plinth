@@ -264,6 +264,7 @@ impl App {
             RecordKeys => return false,
 
             NewFile => self.new_file(),
+            NewFromTemplate => self.open_template_picker(),
             NewWindow => self.new_window(None),
             MoveTabToWindow => self.move_active_to_new_window(),
             OpenFile => self.pick(Pick::Open),
@@ -321,6 +322,8 @@ impl App {
                 self.open_settings_page(Some(crate::layout::SettingsPage::Images));
             }
             SyncWorkspace => self.sync_active_workspace(),
+            PageSetup => self.open_page_setup(),
+            Print => self.print_active_document(),
             CleanUnusedImages => self.clean_unused_images(),
             CloseTab => {
                 if let Some(index) = self.editor.active
@@ -577,10 +580,34 @@ impl App {
             ToggleAutoPairCjk => self.settings_toggle(crate::layout::Setting::AutoPairCjk),
             ToggleAutoSpaceCjk => self.settings_toggle(crate::layout::Setting::AutoSpaceCjk),
             ToggleCjkShortcuts => self.settings_toggle(crate::layout::Setting::CjkShortcuts),
+            ToggleSmartQuotes => {
+                let next = !self.smart_quotes();
+                self.config.markdown_smart_quotes = Some(next);
+                self.save_config();
+                self.request_redraw();
+            }
+            ToggleSmartDashes => {
+                let next = !self.smart_dashes();
+                self.config.markdown_smart_dashes = Some(next);
+                self.save_config();
+                self.request_redraw();
+            }
+            ToggleTextReplacements => {
+                let next = !self.text_replacements();
+                self.config.markdown_text_replacements = Some(next);
+                self.save_config();
+                self.request_redraw();
+            }
             ToggleInsertFinalNewline => {
                 self.settings_toggle(crate::layout::Setting::InsertFinalNewline);
             }
             ToggleSpellCheck => self.settings_toggle(crate::layout::Setting::SpellCheck),
+            ToggleAutoCorrectSpelling => {
+                let next = !self.spell_auto_correct();
+                self.config.markdown_spell_auto_correct = Some(next);
+                self.save_config();
+                self.request_redraw();
+            }
             CheckSpellingNow => self.check_spelling_now(),
             IndentUsingSpaces => self.use_indent(false),
             IndentUsingTabs => self.use_indent(true),
@@ -847,7 +874,7 @@ impl App {
             {
                 return false;
             }
-            Action::CheckSpellingNow if !self.markdown_live() => return false,
+            Action::CheckSpellingNow if !self.spell_checkable_document() => return false,
             Action::ExportLastSettings if self.tasks.last_export_format.is_none() => return false,
             // 窗格的命令只在有东西可拆、可换时可用，否则同一个键执行其他命令或交给终端。
             Action::SplitRight | Action::SplitDown if self.editor.active.is_none() => {

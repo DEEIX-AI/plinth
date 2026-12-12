@@ -227,6 +227,8 @@ impl App {
         self.overlays.picker.themes = false;
         self.overlays.picker.theme_rows.clear();
         self.overlays.picker.recent_only = false;
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.local_history = true;
         self.overlays.picker.history_entries = entries;
         self.overlays.picker.open = true;

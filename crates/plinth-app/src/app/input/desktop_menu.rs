@@ -57,7 +57,7 @@ impl App {
                 action if action.markdown_only() && action != ToggleAttribution => {
                     self.focus == Focus::Editor && self.markdown_writing()
                 }
-                CheckSpellingNow => self.focus == Focus::Editor && self.markdown_live(),
+                CheckSpellingNow => self.focus == Focus::Editor && self.spell_checkable_document(),
                 NewNoteFromSelection => {
                     self.focus == Focus::Editor && doc.is_some_and(|d| !d.selection.is_empty())
                 }
@@ -106,6 +106,7 @@ impl App {
                 Save | SaveAs | SaveAll | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
                 | ExportDocx | MarkdownCopyPlain | MarkdownCopyHtml | MarkdownCopyRich
                 | CloseTab => doc.is_some(),
+                Print => !cfg!(target_arch = "wasm32") && doc.is_some(),
                 ClearRecent => !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
                 LocalHistory => {
                     !cfg!(target_arch = "wasm32") && doc.is_some_and(|d| d.path.is_some())
@@ -178,8 +179,12 @@ impl App {
             ToggleAutoPairCjk => self.switch_on(crate::layout::Setting::AutoPairCjk),
             ToggleAutoSpaceCjk => self.switch_on(crate::layout::Setting::AutoSpaceCjk),
             ToggleCjkShortcuts => self.switch_on(crate::layout::Setting::CjkShortcuts),
+            ToggleSmartQuotes => self.smart_quotes(),
+            ToggleSmartDashes => self.smart_dashes(),
+            ToggleTextReplacements => self.text_replacements(),
             ToggleInsertFinalNewline => self.switch_on(crate::layout::Setting::InsertFinalNewline),
             ToggleSpellCheck => self.switch_on(crate::layout::Setting::SpellCheck),
+            ToggleAutoCorrectSpelling => self.spell_auto_correct(),
             MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             ToggleAttribution => doc.is_some_and(|doc| self.attribution_highlights_visible(doc.id)),
             AlwaysOnTop => self.window.always_on_top,

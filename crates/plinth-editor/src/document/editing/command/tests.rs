@@ -287,3 +287,26 @@ fn vertical_movement_keeps_goal() {
     );
     assert_eq!(d.goal_cell, None);
 }
+
+#[test]
+fn auto_pair_options_control_brackets_and_smart_quote_pair_backspace() {
+    let mut d = doc("a.md", "", 0);
+    d.auto_pair.brackets = false;
+    type_str(&mut d, "(hi");
+    assert_eq!(text(&d), "(hi");
+
+    let mut skip = doc("a.md", "()", 1);
+    skip.auto_pair.brackets = false;
+    type_str(&mut skip, ")");
+    assert_eq!(text(&skip), "())");
+
+    let mut del = doc("a.md", "()", 1);
+    del.auto_pair.brackets = false;
+    del.execute(Command::Backspace { word: false }, 10, 4);
+    assert_eq!(text(&del), ")");
+
+    let mut quotes = doc("a.md", "“”", 1);
+    quotes.auto_pair.smart_quotes = true;
+    quotes.execute(Command::Backspace { word: false }, 10, 4);
+    assert_eq!(text(&quotes), "");
+}

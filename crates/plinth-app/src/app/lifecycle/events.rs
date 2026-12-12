@@ -665,6 +665,8 @@ impl App {
             UserEvent::ImportDone(outcome) => self.finish_import_done(*outcome),
             #[cfg(not(target_arch = "wasm32"))]
             UserEvent::ExportDone(outcome) => self.finish_export_done(*outcome),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::PrintDone(outcome) => self.finish_print_done(*outcome),
             UserEvent::TrashDone(outcome) => self.finish_delete_entries(*outcome),
             UserEvent::ImageReady => self.poll_images(),
             UserEvent::Terminal => self.poll_terminal(),

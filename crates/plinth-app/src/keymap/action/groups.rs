@@ -62,9 +62,13 @@ impl Action {
             | ToggleAutoPairCjk
             | ToggleAutoSpaceCjk
             | ToggleCjkShortcuts
+            | ToggleSmartQuotes
+            | ToggleSmartDashes
+            | ToggleTextReplacements
             | ToggleInsertFinalNewline
             | CheckSpellingNow
             | ToggleSpellCheck
+            | ToggleAutoCorrectSpelling
             | MarkdownPastePlain
             | MarkdownCopy
             | MarkdownCopyPlain
@@ -143,6 +147,7 @@ impl Action {
             | NextResult | PreviousResult | QuickOpen | RecentFiles | GoToSymbol | GoToLine
             | GoBack | GoForward => Group::Search,
             NewFile
+            | NewFromTemplate
             | NewWindow
             | OpenFile
             | OpenFolder
@@ -173,6 +178,8 @@ impl Action {
             | ExportLastSettings
             | OpenExportSettings
             | SyncWorkspace
+            | PageSetup
+            | Print
             | CleanUnusedImages
             | CloseTab
             | CloseOtherTabs

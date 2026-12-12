@@ -94,6 +94,8 @@ impl App {
         picker.folders = false;
         picker.themes = false;
         picker.theme_rows.clear();
+        picker.templates = false;
+        picker.template_entries.clear();
         picker.languages = true;
         picker.open = true;
         picker.doc = self.editor.active().map(|d| d.id);

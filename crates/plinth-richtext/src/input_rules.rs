@@ -16,6 +16,12 @@ use ropey::Rope;
 
 use crate::mapping::{LiveLeaf, line_end, line_text};
 
+mod smart_punctuation;
+pub use smart_punctuation::{
+    is_protected_inline_prefix, plan_smart_dash_rule, plan_smart_quote_rule, plan_smart_quote_skip,
+    plan_text_replacement_rule,
+};
+
 /// 单条输入规则产出的两段式原子事务：先提交原始输入，再提交可独立撤销的结构转换。
 #[derive(Debug, Clone)]
 pub struct InputRulePlan {

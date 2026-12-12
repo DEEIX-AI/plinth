@@ -18,6 +18,7 @@ pub(crate) enum DesktopEntry {
     Command(Action),
     Group(&'static str, Option<MenuAnchorIcon>, &'static [Action]),
     Submenu(&'static str, Option<MenuAnchorIcon>, Vec<DesktopEntry>),
+    #[allow(dead_code)]
     Planned(&'static str, Option<MenuAnchorIcon>),
     Link(&'static str, &'static str),
     ToggleFullscreen,
@@ -259,6 +260,7 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
         ZoomIn => Some(MenuAnchorIcon::ZoomIn),
         ZoomOut => Some(MenuAnchorIcon::ZoomOut),
         ShowCommands => Some(MenuAnchorIcon::CommandPalette),
+        Print => Some(MenuAnchorIcon::Print),
         _ => None,
     }
 }
@@ -297,6 +299,10 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         ToggleReadOnly => t!("menu-read-only"),
         MarkdownSourceMode => t!("menu-source-mode"),
         ToggleAttribution => t!("menu-display-attribution"),
+        ToggleSmartQuotes => t!("menu-smart-quotes"),
+        ToggleSmartDashes => t!("menu-smart-dashes"),
+        ToggleTextReplacements => t!("menu-text-replacements"),
+        ToggleAutoCorrectSpelling => t!("menu-auto-correct-spelling"),
         _ => {
             let title = action.title();
             title
@@ -309,7 +315,7 @@ pub(crate) fn action_title(action: Action) -> &'static str {
 
 pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Planned, Submenu};
+    use DesktopEntry::{Divider, Submenu};
 
     let mut export_items = vec![
         ExportPdf.into(),
@@ -328,7 +334,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
     let mut items = vec![
         NewFile.into(),
         NewWindow.into(),
-        Planned(t!("menu-new-from-template"), None),
+        NewFromTemplate.into(),
         Divider,
         OpenFile.into(),
         OpenFolder.into(),
@@ -391,8 +397,8 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
             ],
         ),
         Divider,
-        Planned(t!("menu-page-setup"), None),
-        Planned(t!("menu-print"), Some(MenuAnchorIcon::Print)),
+        PageSetup.into(),
+        Print.into(),
         Divider,
         CloseTab.into(),
         CloseFolder.into(),
@@ -405,7 +411,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
 
 pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Planned, Submenu};
+    use DesktopEntry::{Divider, Submenu};
 
     vec![
         Undo.into(),
@@ -482,9 +488,9 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             t!("menu-smart-punctuation-group"),
             None,
             vec![
-                Planned(t!("menu-smart-quotes"), None),
-                Planned(t!("menu-smart-dashes"), None),
-                Planned(t!("menu-text-replacements"), None),
+                ToggleSmartQuotes.into(),
+                ToggleSmartDashes.into(),
+                ToggleTextReplacements.into(),
             ],
         ),
         Submenu(
@@ -513,7 +519,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             vec![
                 CheckSpellingNow.into(),
                 ToggleSpellCheck.into(),
-                Planned(t!("menu-auto-correct-spelling"), None),
+                ToggleAutoCorrectSpelling.into(),
             ],
         ),
         Divider,
