@@ -230,3 +230,82 @@ menu-fold-group = 折叠
 menu-editor-options-group = 编辑器与源码选项
 menu-markdown-reference = Markdown 参考
 menu-tree-merge-notes = 合并所选笔记
+
+## 模板与打印
+tpl-source-builtin = 内置模板
+tpl-source-workspace = 工作区
+tpl-daily-note = 每日笔记
+tpl-daily-note-body =
+    ---
+    date: {"{{"}date{"}}"}
+    ---
+
+    # 每日笔记 · {"{{"}date{"}}"}
+
+    ## 今日重点
+    - [ ] 
+
+    ## 随手记录
+    
+tpl-meeting-notes = 会议纪要
+tpl-meeting-notes-body =
+    # 会议纪要 · {"{{"}date{"}}"}
+
+    - **参会人：** 
+    - **议题：** 
+
+    ## 讨论要点
+
+
+    ## 待办事项
+    - [ ] 
+    
+tpl-tech-design = 技术设计文档
+tpl-tech-design-body =
+    # {"{{"}title{"}}"}
+
+    - **日期：** {"{{"}date{"}}"}
+    - **状态：** 草稿
+
+    ## 背景与问题
+
+
+    ## 方案设计
+
+
+    ## 验证计划
+    
+tpl-article-draft = 文章草稿
+tpl-article-draft-body =
+    ---
+    title: {"{{"}title{"}}"}
+    date: {"{{"}date{"}}"}
+    ---
+
+    # {"{{"}title{"}}"}
+
+    ## 导语
+
+
+    ## 正文提纲
+    
+tpl-weekly-review = 每周复盘
+tpl-weekly-review-body =
+    # 每周复盘 · {"{{"}date{"}}"}
+
+    ## 本周完成
+
+
+    ## 问题与反思
+
+
+    ## 下周计划
+    - [ ] 
+    
+workspace-template-picker-placeholder = 搜索模板以新建笔记…
+workspace-template-picker-empty = 没有匹配的模板
+workspace-template-picker-count = { $count } 个模板
+print-preparing = 正在生成用于打印的 PDF…
+print-ready = 已生成打印 PDF 并交由系统查看器打开
+print-failed = 打印失败：{ $error }
+print-web-unsupported = 网页端预览暂不支持直接打印

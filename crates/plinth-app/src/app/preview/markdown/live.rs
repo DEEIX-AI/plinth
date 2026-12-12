@@ -299,7 +299,7 @@ impl App {
     }
 
     /// 按两段式事务应用可单步撤销的输入规则（先原输入，再独立的自动结构转换事务）。
-    pub(super) fn apply_input_rule(&mut self, rule: InputRulePlan) -> bool {
+    pub(in crate::app) fn apply_input_rule(&mut self, rule: InputRulePlan) -> bool {
         let Some((start, end)) = rule.raw_range() else {
             return false;
         };

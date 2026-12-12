@@ -503,6 +503,9 @@ impl Config {
         bool_field!("autoPairCjk", markdown_auto_pair_cjk),
         bool_field!("cornerQuotes", markdown_corner_quotes),
         bool_field!("cjkShortcuts", markdown_cjk_shortcuts),
+        bool_field!("smartQuotes", markdown_smart_quotes),
+        bool_field!("smartDashes", markdown_smart_dashes),
+        bool_field!("textReplacements", markdown_text_replacements),
         enum_field!(
             "linkClick",
             markdown_link_click,
@@ -512,6 +515,7 @@ impl Config {
         bool_field!("copyAsMarkdown", markdown_copy_as_markdown),
         bool_field!("pasteHtmlAsMarkdown", markdown_paste_html_as_markdown),
         bool_field!("spellCheck", markdown_spell_check),
+        bool_field!("spellAutoCorrect", markdown_spell_auto_correct),
         Field {
             key: "spellCheckDictionary",
             read: |config, value, name, problems| {

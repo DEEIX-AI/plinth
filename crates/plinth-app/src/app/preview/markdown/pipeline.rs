@@ -217,6 +217,26 @@ impl App {
         self.config.markdown_auto_pair != Some(false)
     }
 
+    /// 是否将英文直引号自动转为弯引号（`markdown.smartQuotes`，默认关闭）。
+    pub(in crate::app) fn smart_quotes(&self) -> bool {
+        self.config.markdown_smart_quotes == Some(true)
+    }
+
+    /// 是否将 `--` / `---` 自动转为破折号（`markdown.smartDashes`，默认关闭）。
+    pub(in crate::app) fn smart_dashes(&self) -> bool {
+        self.config.markdown_smart_dashes == Some(true)
+    }
+
+    /// 是否将 `(c)`、`->` 等短序列自动替换为对应排版符号（`markdown.textReplacements`，默认关闭）。
+    pub(in crate::app) fn text_replacements(&self) -> bool {
+        self.config.markdown_text_replacements == Some(true)
+    }
+
+    /// 输入英文时是否自动更正常见拼写错误（`markdown.spellAutoCorrect`，默认关闭）。
+    pub(in crate::app) fn spell_auto_correct(&self) -> bool {
+        self.config.markdown_spell_auto_correct == Some(true)
+    }
+
     /// 当前标签显示 Markdown 预览且解析结果落后于文字时，在后台解析最新的文字。
     ///
     /// 不再显示预览时释放预览占用的内存，见 [`MarkdownPreview::reset`]。

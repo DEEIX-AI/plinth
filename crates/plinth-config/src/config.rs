@@ -241,6 +241,14 @@ pub struct Config {
     pub markdown_auto_pair: Option<bool>,
     /// 在 Markdown 实时排版中是否支持按 Tab / Shift+Tab 跳出行内格式或配对符号，默认为是。
     pub markdown_tab_escape: Option<bool>,
+    /// Whether typing straight quotes (`"`, `'`) converts to typographic curly quotes, default off.
+    pub markdown_smart_quotes: Option<bool>,
+    /// Whether `--` and `–-` convert to typographic en/em dashes (`–`, `—`), default off.
+    pub markdown_smart_dashes: Option<bool>,
+    /// Whether typing short sequences (`...`, `->`, `!=`, `(c)`, etc.) replaces them with symbols, default off.
+    pub markdown_text_replacements: Option<bool>,
+    /// Whether common English spelling typos are automatically corrected on word boundaries, default off.
+    pub markdown_spell_auto_correct: Option<bool>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
     /// 时为文档所在的目录。
     pub markdown_image_folder: Option<String>,

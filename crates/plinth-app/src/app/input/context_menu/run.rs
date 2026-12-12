@@ -660,6 +660,18 @@ impl App {
             return;
         }
         match command {
+            MenuCommand::SpellReplace(i) => {
+                if let Some(spell) = self.preview.markdown.menu_spell.take()
+                    && let Some(word) = spell.suggestions.get(i)
+                {
+                    self.replace_misspelled_word(spell.range, word);
+                }
+            }
+            MenuCommand::SpellAddToDictionary => {
+                if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                    self.add_spell_dictionary_word(&spell.word);
+                }
+            }
             MenuCommand::Cut => self.copy(true),
             MenuCommand::Copy => self.copy(false),
             MenuCommand::Paste => self.paste(),

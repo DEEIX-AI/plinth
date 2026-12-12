@@ -493,6 +493,100 @@ impl App {
         }
     }
 
+    /// 打开导出与页面设置（选中「PDF 页面大小」条目）。
+    pub(crate) fn open_page_setup(&mut self) {
+        self.open_settings_page(Some(crate::layout::SettingsPage::ImportExport));
+        if self.settings.open {
+            self.settings.selected = crate::layout::Setting::ExportPdfPageSize;
+            self.request_redraw();
+        }
+    }
+
+    /// 渲染当前文档为 PDF 并交给系统默认 PDF 查看器/打印面板处理。
+    pub(crate) fn print_active_document(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.notify(NoticeKind::Warning, t!("print-web-unsupported"));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if self.tasks.exporting {
+                self.flash(t!("export-in-progress"));
+                return;
+            }
+            let Some(doc) = self.editor.active() else {
+                self.notify(NoticeKind::Warning, t!("export-no-document"));
+                return;
+            };
+            let source = doc
+                .text()
+                .rope()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let doc_path = doc.path.clone();
+            let default_title = doc_path
+                .as_deref()
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Untitled")
+                .to_owned();
+            let target = std::env::temp_dir().join(format!(
+                "plinth-print-{}-{}.pdf",
+                std::process::id(),
+                doc.id.0
+            ));
+            let mut snapshot = self.export_snapshot(
+                ExportFormat::Pdf,
+                source,
+                doc_path.clone(),
+                default_title,
+                target,
+            );
+            let parsed = plinth_preview::markdown::parse_with_options(
+                &snapshot.source,
+                snapshot.parse_options,
+            );
+            snapshot.base_resolver =
+                self.prepare_markdown_base_resolver(doc_path.as_deref(), &parsed);
+            if let Some(proxy) = self.link.proxy.clone() {
+                self.tasks.exporting = true;
+                self.flash(t!("print-preparing"));
+                plinth_editor::background::spawn_blocking(move || {
+                    let outcome = run_export_job(snapshot);
+                    let _ = proxy.send_event(UserEvent::PrintDone(Box::new(outcome)));
+                });
+            } else {
+                self.finish_print_done(run_export_job(snapshot));
+            }
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_print_done(&mut self, outcome: ExportOutcome) {
+        self.tasks.exporting = false;
+        match outcome.result {
+            Ok(()) => {
+                #[cfg(test)]
+                {
+                    self.last_print_pdf = Some(outcome.target.clone());
+                    self.flash_done(t!("print-ready"));
+                }
+                #[cfg(not(test))]
+                match crate::system::open_with_default_app(&outcome.target) {
+                    Ok(()) => self.flash_done(t!("print-ready")),
+                    Err(error) => self.notify(
+                        NoticeKind::Error,
+                        t!("print-failed", error = error.to_string()),
+                    ),
+                }
+            }
+            Err(error) => {
+                self.notify(NoticeKind::Error, t!("print-failed", error = error));
+            }
+        }
+    }
+
     fn active_markdown_copy_source(&mut self) -> Option<String> {
         let doc = self.editor.active()?;
         let rope = doc.text().rope()?;

@@ -691,6 +691,140 @@ pub fn is_url(text: &str) -> bool {
         && !text.contains(char::is_whitespace)
 }
 
+fn is_cjk_sentence_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0x3100..=0x312F
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+    )
+}
+
+fn is_sentence_closer(c: char) -> bool {
+    matches!(
+        c,
+        '”' | '’' | '」' | '』' | '）' | '】' | '》' | '"' | '\'' | ')' | ']'
+    )
+}
+
+fn consume_closers(text: &str, mut end: usize) -> usize {
+    for c in text[end..].chars() {
+        if !is_sentence_closer(c) {
+            break;
+        }
+        end += c.len_utf8();
+    }
+    end
+}
+
+fn sentence_spans_in_paragraph(para: &str) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut raw_start = 0usize;
+    let mut i = 0usize;
+    while i < para.len() {
+        let ch = para[i..].chars().next().unwrap_or('\0');
+        let next_i = i + ch.len_utf8();
+
+        if matches!(ch, '。' | '！' | '？') {
+            let end = consume_closers(para, next_i);
+            spans.push(raw_start..end);
+            raw_start = end;
+            i = end;
+            continue;
+        }
+
+        if matches!(ch, '.' | '!' | '?') {
+            let prev = para[..i].chars().next_back();
+            let next_after_ch = para[next_i..].chars().next();
+            let is_decimal_or_identifier_dot = ch == '.'
+                && ((prev.is_some_and(|p| p.is_ascii_digit())
+                    && next_after_ch.is_some_and(|n| n.is_ascii_digit()))
+                    || (prev.is_some_and(|p| !p.is_whitespace())
+                        && next_after_ch.is_some_and(|n| {
+                            n.is_ascii_alphanumeric() || matches!(n, '/' | ':' | '_' | '-')
+                        })));
+            if is_decimal_or_identifier_dot {
+                i = next_i;
+                continue;
+            }
+            let mut end = next_i;
+            while end < para.len() && matches!(para[end..].chars().next(), Some('.' | '!' | '?')) {
+                end += 1;
+            }
+            end = consume_closers(para, end);
+            let boundary_ok = para[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || is_cjk_sentence_char(c));
+            if boundary_ok {
+                spans.push(raw_start..end);
+                raw_start = end;
+                i = end;
+                continue;
+            }
+            i = end;
+            continue;
+        }
+
+        i = next_i;
+    }
+    if raw_start < para.len() || spans.is_empty() {
+        spans.push(raw_start..para.len());
+    }
+    spans
+        .into_iter()
+        .map(|range| {
+            let slice = &para[range.clone()];
+            let lead = slice.len() - slice.trim_start().len();
+            let trail = slice.trim_end().len();
+            if lead >= trail {
+                range.start..range.start
+            } else {
+                (range.start + lead)..(range.start + trail)
+            }
+        })
+        .collect()
+}
+
+/// 返回包含字节位置 `caret_byte` 的句子字节范围（限定于光标所在段落内，识别中文与英文句末标点并跳过小数点与域名点）。
+pub fn sentence_byte_range(rope: &Rope, caret_byte: usize) -> Range<usize> {
+    let caret_byte = caret_byte.min(rope.len_bytes());
+    let caret_char = rope.byte_to_char(caret_byte);
+    let (first_line, last_line) = paragraph_lines(rope, caret_char);
+    let p_start = rope.line_to_byte(first_line);
+    let p_end = rope.char_to_byte(line_end(rope, last_line));
+    if p_start >= p_end {
+        return p_start..p_start;
+    }
+    let para = rope.byte_slice(p_start..p_end).to_string();
+    let rel = caret_byte.saturating_sub(p_start).min(para.len());
+    let spans = sentence_spans_in_paragraph(&para);
+    let picked = spans
+        .iter()
+        .find(|span| span.start <= rel && rel <= span.end)
+        .or_else(|| {
+            spans
+                .iter()
+                .rev()
+                .find(|span| span.start <= rel)
+                .or_else(|| spans.first())
+        })
+        .cloned()
+        .unwrap_or(0..para.len());
+    (p_start + picked.start)..(p_start + picked.end)
+}
+
+/// 返回包含字符位置 `caret_char` 的句子字符范围。
+pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
+    let caret_byte = rope.char_to_byte(caret_char.min(rope.len_chars()));
+    let bytes = sentence_byte_range(rope, caret_byte);
+    rope.byte_to_char(bytes.start)..rope.byte_to_char(bytes.end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -838,5 +972,31 @@ mod tests {
         let parsed = markdown::parse(text);
         let src = SourceBridge::new(&rope, &parsed, 1, Some(1));
         assert!(src.fenced_at(4).is_none());
+    }
+
+    #[test]
+    fn sentence_range_handles_cjk_english_decimals_urls_and_multiline_paragraphs() {
+        let text = "第一句：Pi≈3.14。第二句访问 https://plinth.dev/docs！\nThird line? Wait \"really?\" Yes.\n\nNext paragraph.";
+        let rope = Rope::from_str(text);
+
+        let at_pi = text.find("3.14").unwrap();
+        let s1 = sentence_byte_range(&rope, at_pi);
+        assert_eq!(&text[s1], "第一句：Pi≈3.14。");
+
+        let at_url = text.find("plinth.dev").unwrap();
+        let s2 = sentence_byte_range(&rope, at_url);
+        assert_eq!(&text[s2], "第二句访问 https://plinth.dev/docs！");
+
+        let at_third = text.find("Third").unwrap();
+        let s3 = sentence_byte_range(&rope, at_third);
+        assert_eq!(&text[s3], "Third line?");
+
+        let at_really = text.find("really").unwrap();
+        let s4 = sentence_byte_range(&rope, at_really);
+        assert_eq!(&text[s4], "Wait \"really?\"");
+
+        let at_next = text.find("Next").unwrap();
+        let s5 = sentence_char_range(&rope, rope.byte_to_char(at_next));
+        assert_eq!(rope.slice(s5).to_string(), "Next paragraph.");
     }
 }

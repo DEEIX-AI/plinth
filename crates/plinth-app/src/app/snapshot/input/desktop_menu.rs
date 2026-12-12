@@ -4,7 +4,7 @@ use plinth_i18n::t;
 
 use super::*;
 use crate::app::input::context_menu::MenuEntry;
-use crate::app::input::desktop_menu::spec::planned_title;
+use crate::app::input::desktop_menu::spec::{MenuAnchorIcon, action_icon, planned_title};
 use crate::keymap::Action;
 
 fn collect_planned(entries: &[MenuEntry], out: &mut Vec<MenuCommand>) {
@@ -78,18 +78,12 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
 
     let mut planned = Vec::new();
     collect_planned(&entries, &mut planned);
-    assert_eq!(
-        planned.len(),
-        7,
-        "expected 7 deferred non-v0.1.0 planned items, got {}",
+    assert!(
+        planned.is_empty(),
+        "expected 0 deferred planned items, got {}",
         planned.len()
     );
-    assert!(!MenuEntry::offers(&entries, planned[0]));
-    let planned_label = &app.menu_label(planned[0]).title;
-    assert!(
-        planned_label.contains("（待实现）") || planned_label.contains("(Planned)"),
-        "unexpected planned label: {planned_label}"
-    );
+    assert_eq!(action_icon(Action::Print), Some(MenuAnchorIcon::Print));
     assert_eq!(
         planned_title("Print"),
         t!("menu-planned-item", label = "Print")
@@ -122,8 +116,14 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         Action::SwitchInstalledTheme,
         Action::MarkdownReference,
         Action::ToggleAutoPair,
+        Action::ToggleSmartQuotes,
+        Action::ToggleSmartDashes,
+        Action::ToggleTextReplacements,
         Action::ToggleInsertFinalNewline,
         Action::ToggleSpellCheck,
+        Action::ToggleAutoCorrectSpelling,
+        Action::NewFromTemplate,
+        Action::PageSetup,
     ] {
         assert!(
             app.desktop_menu_state(action).enabled,

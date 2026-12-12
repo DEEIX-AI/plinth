@@ -44,7 +44,10 @@ pub use decorations::{
     Decoration, DecorationId, DecorationKind, DecorationLayer, DecorationSet, MarkStyle,
     WidgetAction, WidgetStyle,
 };
-pub use input_rules::{FenceEnterRule, InputRulePlan};
+pub use input_rules::{
+    FenceEnterRule, InputRulePlan, is_protected_inline_prefix, plan_smart_dash_rule,
+    plan_smart_quote_rule, plan_smart_quote_skip, plan_text_replacement_rule,
+};
 pub use layout::{
     BASE_RATIO, Before, CALLOUT, COPY, DETAILS, EXPAND, Fading, Key, LAYOUT_BUDGET, Laid,
     LaidWidget, Later, LayoutInput, Leaving, MAX_WIDTH, Memo, Moves, NEAR_BLOCKS, Near, PAD,
@@ -53,7 +56,7 @@ pub use layout::{
 pub use mapping::{
     Assoc, ByteChangeMap, ChangeMap, ChangeSeq, CharChangeMap, Fenced, LiveKey as LayoutLiveKey,
     LiveLeaf, SourceBridge, fenced_lines, in_fence, is_image_url, is_url, leaf_at_or_before,
-    line_end, line_text, paragraph_lines,
+    line_end, line_text, paragraph_lines, sentence_byte_range, sentence_char_range,
 };
 pub use selection::{
     LiveDrag, SelectionTarget, SelectionUnit, caret_on_blank_line, selection_from_click,

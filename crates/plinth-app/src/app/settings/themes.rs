@@ -387,6 +387,8 @@ impl App {
         picker.recent_only = false;
         picker.local_history = false;
         picker.history_entries.clear();
+        picker.templates = false;
+        picker.template_entries.clear();
         picker.theme_rows = rows;
         picker.themes = true;
         picker.open = true;
