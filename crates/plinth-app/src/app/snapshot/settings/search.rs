@@ -148,7 +148,7 @@ fn search_matches_sections_and_opens_the_selected_row() {
         listed(&app),
         (
             vec![Setting::ImageName],
-            vec!["图像与附件 › 图片与附件".to_owned()]
+            vec!["图像与附件 › 目录与命名".to_owned()]
         )
     );
     click_part(&mut app, SettingsPart::Result(Setting::ImageName));

@@ -689,6 +689,58 @@ impl LinkUpdatePolicy {
     }
 }
 
+/// 拖入或粘贴本地图片时的默认处理策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImageInsertAction {
+    /// 仅把工作区外图片复制到附件目录，工作区内图片直接引用（默认）。
+    #[default]
+    CopyExternal,
+    /// 无论原图位置在哪，统一复制到当前附件目录。
+    CopyAlways,
+    /// 不复制文件，直接写入指向原路径的链接。
+    KeepPath,
+}
+
+impl ImageInsertAction {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::CopyExternal, Self::CopyAlways, Self::KeepPath];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CopyExternal => "copy-external",
+            Self::CopyAlways => "copy-always",
+            Self::KeepPath => "keep-path",
+        }
+    }
+}
+
+/// 插入图片时写入 Markdown 的路径格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImagePathStyle {
+    /// 相对当前文档目录的紧凑相对路径（如 `assets/pic.png`，默认）。
+    #[default]
+    Relative,
+    /// 强制附带 `./` 前缀的相对路径（如 `./assets/pic.png`）。
+    DotSlash,
+    /// 规范化后的绝对路径（如 `/Users/.../assets/pic.png`）。
+    Absolute,
+}
+
+impl ImagePathStyle {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Relative, Self::DotSlash, Self::Absolute];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Relative => "relative",
+            Self::DotSlash => "dot-slash",
+            Self::Absolute => "absolute",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

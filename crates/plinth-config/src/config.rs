@@ -237,6 +237,12 @@ pub struct Config {
     /// 粘贴图片的文件名（不含扩展名），`${filename}` 表示文档主名，`${date}` 表示粘贴时刻，
     /// 未设置时为 `image`。
     pub markdown_image_name: Option<String>,
+    /// 拖入或粘贴本地图片时的默认复制与引用策略，默认为仅复制工作区外图片。
+    pub markdown_image_insert_action: Option<ImageInsertAction>,
+    /// 插入图片链接时使用的路径风格（相对路径 / `./` 前缀 / 绝对路径），默认为紧凑相对路径。
+    pub markdown_image_path_style: Option<ImagePathStyle>,
+    /// 粘贴含网络图片的网页或 Markdown 时是否自动下载到附件目录并改写为本地链接，默认为否。
+    pub markdown_image_localize_remote: Option<bool>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。
     pub markdown_drop_file_action: Option<DropFileAction>,
     /// 是否定时检查更新（启动后 5 秒、之后每天一次），默认为是。

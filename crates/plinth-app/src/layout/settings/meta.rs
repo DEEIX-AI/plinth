@@ -177,9 +177,10 @@ impl Setting {
             Setting::DefaultFileExtension => t!("settings-default-file-extension"),
             Setting::FileTreeSortOrder => t!("settings-tree-sort-order"),
             Setting::AutoUpdateLinksOnRename => t!("settings-auto-update-links"),
-            Setting::ImageInsertAction => t!("settings-planned-image-insert-action"),
-            Setting::ImageRelativePath => t!("settings-planned-image-relative-path"),
-            Setting::ImageLocalizeRemote => t!("settings-planned-image-localize-remote"),
+            Setting::ImageInsertAction => t!("settings-image-insert-action"),
+            Setting::ImageRelativePath => t!("settings-image-path-style"),
+            Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
+            Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
             Setting::SyncProfileForm => t!("settings-planned-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-planned-sync-status-overview"),
             Setting::ExportPdfLayout => t!("settings-planned-export-pdf-layout"),
@@ -343,9 +344,10 @@ impl Setting {
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
             Setting::FileTreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
             Setting::AutoUpdateLinksOnRename => Some(t!("settings-auto-update-links-desc")),
-            Setting::ImageInsertAction => Some(t!("settings-planned-image-insert-action-desc")),
-            Setting::ImageRelativePath => Some(t!("settings-planned-image-relative-path-desc")),
-            Setting::ImageLocalizeRemote => Some(t!("settings-planned-image-localize-remote-desc")),
+            Setting::ImageInsertAction => Some(t!("settings-image-insert-action-desc")),
+            Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
+            Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
+            Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-planned-sync-profile-form-desc")),
             Setting::SyncStatusOverview => Some(t!("settings-planned-sync-status-overview-desc")),
             Setting::ExportPdfLayout => Some(t!("settings-planned-export-pdf-layout-desc")),
@@ -402,6 +404,8 @@ impl Setting {
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
             | Setting::AutoUpdateLinksOnRename
+            | Setting::ImageInsertAction
+            | Setting::ImageRelativePath
             | Setting::ExportPdfPageSize
             | Setting::ExportMarkdownFrontMatter
             | Setting::TerminalPosition
@@ -471,6 +475,7 @@ impl Setting {
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
+            | Setting::ImageLocalizeRemote
             | Setting::ImportOpenAfter
             | Setting::ExportHtmlInlineAssets => SettingControl::Switch,
             Setting::TerminalShell
@@ -521,6 +526,7 @@ impl Setting {
             | Setting::ResetWarnings
             | Setting::FinderService
             | Setting::WorkspaceConfig
+            | Setting::CleanUnusedImages
             | Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentInstallCli
@@ -528,10 +534,7 @@ impl Setting {
             | Setting::AgentHookCommand
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
-            Setting::ImageInsertAction
-            | Setting::ImageRelativePath
-            | Setting::ImageLocalizeRemote
-            | Setting::SyncProfileForm
+            Setting::SyncProfileForm
             | Setting::SyncStatusOverview
             | Setting::ExportPdfLayout
             | Setting::ExportPresetsManager

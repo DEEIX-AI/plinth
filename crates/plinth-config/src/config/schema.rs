@@ -803,6 +803,45 @@ impl Config {
         string_field!("imageFolder", markdown_image_folder),
         string_field!("imageName", markdown_image_name),
         Field {
+            key: "imageInsertAction",
+            read: |config, value, name, problems| {
+                config.markdown_image_insert_action = match value.as_str() {
+                    Some("copy-external") => Some(ImageInsertAction::CopyExternal),
+                    Some("copy-always") => Some(ImageInsertAction::CopyAlways),
+                    Some("keep-path") => Some(ImageInsertAction::KeepPath),
+                    _ => {
+                        problems.push(t!("config-image-insert-action-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_image_insert_action
+                    .map(|action| Json::String(action.name().into()))
+            },
+        },
+        Field {
+            key: "imagePathStyle",
+            read: |config, value, name, problems| {
+                config.markdown_image_path_style = match value.as_str() {
+                    Some("relative") => Some(ImagePathStyle::Relative),
+                    Some("dot-slash") => Some(ImagePathStyle::DotSlash),
+                    Some("absolute") => Some(ImagePathStyle::Absolute),
+                    _ => {
+                        problems.push(t!("config-image-path-style-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_image_path_style
+                    .map(|style| Json::String(style.name().into()))
+            },
+        },
+        bool_field!("localizeRemoteImages", markdown_image_localize_remote),
+        Field {
             key: "dropFileAction",
             read: |config, value, name, problems| {
                 config.markdown_drop_file_action = match value.as_str() {
@@ -1045,6 +1084,45 @@ impl Config {
     pub(super) const PROJECT_MARKDOWN: &[Field<Self>] = &[
         string_field!("imageFolder", markdown_image_folder),
         string_field!("imageName", markdown_image_name),
+        Field {
+            key: "imageInsertAction",
+            read: |config, value, name, problems| {
+                config.markdown_image_insert_action = match value.as_str() {
+                    Some("copy-external") => Some(ImageInsertAction::CopyExternal),
+                    Some("copy-always") => Some(ImageInsertAction::CopyAlways),
+                    Some("keep-path") => Some(ImageInsertAction::KeepPath),
+                    _ => {
+                        problems.push(t!("config-image-insert-action-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_image_insert_action
+                    .map(|action| Json::String(action.name().into()))
+            },
+        },
+        Field {
+            key: "imagePathStyle",
+            read: |config, value, name, problems| {
+                config.markdown_image_path_style = match value.as_str() {
+                    Some("relative") => Some(ImagePathStyle::Relative),
+                    Some("dot-slash") => Some(ImagePathStyle::DotSlash),
+                    Some("absolute") => Some(ImagePathStyle::Absolute),
+                    _ => {
+                        problems.push(t!("config-image-path-style-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_image_path_style
+                    .map(|style| Json::String(style.name().into()))
+            },
+        },
+        bool_field!("localizeRemoteImages", markdown_image_localize_remote),
         Field {
             key: "dropFileAction",
             read: |config, value, name, problems| {

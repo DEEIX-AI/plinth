@@ -201,6 +201,40 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回拖入/粘贴本地图片时的默认复制策略。
+    pub(crate) fn image_insert_action(&self) -> plinth_config::ImageInsertAction {
+        self.config.markdown_image_insert_action.unwrap_or_default()
+    }
+
+    /// 返回插入图片链接时的路径格式风格（相对路径 / `./` 前缀 / 绝对路径）。
+    pub(crate) fn image_path_style(&self) -> plinth_config::ImagePathStyle {
+        self.config.markdown_image_path_style.unwrap_or_default()
+    }
+
+    /// 返回粘贴含网络图片的 Markdown/HTML 时是否自动下载并本地化。
+    pub(crate) fn image_localize_remote_on(&self) -> bool {
+        self.config.markdown_image_localize_remote == Some(true)
+    }
+
+    /// 设定拖入/粘贴本地图片时的默认策略。
+    pub(in crate::app) fn set_image_insert_action(
+        &mut self,
+        action: plinth_config::ImageInsertAction,
+    ) {
+        self.config.markdown_image_insert_action = Some(action);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定图片链接路径风格。
+    pub(in crate::app) fn set_image_path_style(&mut self, style: plinth_config::ImagePathStyle) {
+        self.config.markdown_image_path_style = Some(style);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设定笔记 YAML 属性头默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     pub(in crate::app) fn set_markdown_front_matter_view(
         &mut self,
@@ -254,6 +288,7 @@ impl App {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
+            Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
             Setting::StatusBar => self.status_bar_shown(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::UiAnimations => self.animations_on(),
@@ -347,6 +382,9 @@ impl App {
             Setting::RemoteImages => {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();
+            }
+            Setting::ImageLocalizeRemote => {
+                self.config.markdown_image_localize_remote = Some(on);
             }
             Setting::StatusBar => self.config.status_bar = Some(on),
             Setting::HideMarkdownExt => {
@@ -542,6 +580,8 @@ impl App {
                 | Setting::ConfirmDelete
                 | Setting::CompactFolders
                 | Setting::Outline
+                | Setting::RemoteImages
+                | Setting::ImageLocalizeRemote
         ) {
             self.reset_settings_demos();
         }

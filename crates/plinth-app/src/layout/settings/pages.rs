@@ -58,6 +58,8 @@ pub enum SettingDemo {
     TrashAndLink,
     /// 文件树排序规则、压缩单子目录与大纲联动演示。
     FileTreeSort,
+    /// 图片目录、命名规则、复制策略与路径风格联动预览。
+    ImageInsertPath,
 }
 
 impl SettingDemo {
@@ -71,7 +73,8 @@ impl SettingDemo {
             | SettingDemo::FileTreeSort => 96.0,
             SettingDemo::FocusTypewriter
             | SettingDemo::FrontMatterView
-            | SettingDemo::TrashAndLink => 104.0,
+            | SettingDemo::TrashAndLink
+            | SettingDemo::ImageInsertPath => 104.0,
         }
     }
 }
@@ -456,14 +459,20 @@ impl SettingsPage {
                         Setting::WorkspaceImageFolder,
                         Setting::ImageFolder,
                         Setting::ImageName,
-                        Setting::ImageInsertAction,
-                        Setting::ImageRelativePath,
-                        Setting::ImageLocalizeRemote,
                     ],
+                ),
+                group_with_demo(
+                    t!("settings-section-image-insert"),
+                    SettingDemo::ImageInsertPath,
+                    vec![Setting::ImageInsertAction, Setting::ImageRelativePath],
                 ),
                 group(
                     t!("settings-section-remote-images"),
-                    vec![Setting::RemoteImages],
+                    vec![
+                        Setting::RemoteImages,
+                        Setting::ImageLocalizeRemote,
+                        Setting::CleanUnusedImages,
+                    ],
                 ),
             ],
             SettingsPage::Sync => {

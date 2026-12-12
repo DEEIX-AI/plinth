@@ -27,8 +27,8 @@ fn settings_pages_map_to_expected_domains() {
     assert_eq!(Setting::Repository.page(), Some(SettingsPage::About));
     assert_eq!(Setting::License.page(), Some(SettingsPage::About));
 
-    assert!(Setting::ImageRelativePath.is_planned());
     assert!(Setting::SyncProfileForm.is_planned());
+    assert!(Setting::ExportPdfLayout.is_planned());
     assert!(!Setting::Language.is_planned());
 
     // Graduated dev settings live in their semantic domains with real controls.
@@ -124,6 +124,35 @@ fn settings_pages_map_to_expected_domains() {
         Setting::DefaultLineEnding.control(),
         crate::layout::SettingControl::Segmented
     );
+    for images_real in [
+        Setting::WorkspaceImageFolder,
+        Setting::ImageFolder,
+        Setting::ImageName,
+        Setting::ImageInsertAction,
+        Setting::ImageRelativePath,
+        Setting::RemoteImages,
+        Setting::ImageLocalizeRemote,
+        Setting::CleanUnusedImages,
+    ] {
+        assert_eq!(images_real.page(), Some(SettingsPage::Images));
+        assert!(!images_real.is_planned());
+    }
+    assert_eq!(
+        Setting::ImageInsertAction.control(),
+        crate::layout::SettingControl::Segmented
+    );
+    assert_eq!(
+        Setting::ImageRelativePath.control(),
+        crate::layout::SettingControl::Segmented
+    );
+    assert_eq!(
+        Setting::ImageLocalizeRemote.control(),
+        crate::layout::SettingControl::Switch
+    );
+    assert_eq!(
+        Setting::CleanUnusedImages.control(),
+        crate::layout::SettingControl::Button
+    );
     assert_eq!(
         Setting::MarkdownFocus.control(),
         crate::layout::SettingControl::Segmented
@@ -150,18 +179,18 @@ fn planned_settings_render_as_non_interactive_placeholders() {
     let mut app = blank_app(false);
     let initial_config = app.config.clone();
     app.open_settings();
-    app.settings_show_page(SettingsPage::Images);
+    app.settings_show_page(SettingsPage::Sync);
     paint(&mut app);
 
-    let planned = Setting::ImageRelativePath;
+    let planned = Setting::SyncProfileForm;
     assert_eq!(planned.control(), SettingControl::Planned);
     assert!(planned.is_planned());
-    assert_eq!(planned.page(), Some(SettingsPage::Images));
+    assert_eq!(planned.page(), Some(SettingsPage::Sync));
 
     let layout = app.settings_layout();
     let row = layout
         .row(planned)
-        .expect("planned setting should lay out on Images page");
+        .expect("planned setting should lay out on Sync page");
     let control = row.control;
     assert!(control.w > 0.0 && control.h > 0.0);
 
@@ -181,11 +210,11 @@ fn planned_settings_render_as_non_interactive_placeholders() {
     assert_eq!(app.config, initial_config);
 
     // Search surfaces planned items and jumping selects them on their target page.
-    let found = Setting::found("相对路径", app.settings_modules());
+    let found = Setting::found("同步通道", app.settings_modules());
     assert!(found.contains(&planned));
-    app.settings_open_result(Setting::SyncProfileForm);
-    assert_eq!(app.settings_layout().page, SettingsPage::Sync);
-    assert_eq!(app.settings.selected, Setting::SyncProfileForm);
+    app.settings_open_result(Setting::ExportPdfLayout);
+    assert_eq!(app.settings_layout().page, SettingsPage::ImportExport);
+    assert_eq!(app.settings.selected, Setting::ExportPdfLayout);
 }
 
 #[cfg(not(feature = "experimental-modules"))]

@@ -1122,6 +1122,7 @@ impl App {
                     return;
                 }
                 self.panels.project_image_folder = value;
+                self.reset_settings_demos();
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
@@ -1134,6 +1135,7 @@ impl App {
                 } else {
                     self.config.markdown_image_name = value;
                 }
+                self.reset_settings_demos();
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;

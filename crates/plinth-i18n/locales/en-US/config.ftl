@@ -67,3 +67,5 @@ config-trash-destination-invalid = { $name } must be "system-trash", "workspace-
 config-default-extension-invalid = { $name } must be "md", "markdown", or "txt"; ignored
 config-sort-order-invalid = { $name } must be "name-asc", "name-desc", "modified-desc", or "created-desc"; ignored
 config-link-update-policy-invalid = { $name } must be "always", "ask", or "never"; ignored
+config-image-insert-action-invalid = { $name } must be "copy-external", "copy-always", or "keep-path"; ignored
+config-image-path-style-invalid = { $name } must be "relative", "dot-slash", or "absolute"; ignored

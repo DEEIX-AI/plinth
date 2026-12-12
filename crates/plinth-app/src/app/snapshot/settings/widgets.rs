@@ -5,7 +5,7 @@ use super::*;
 use crate::layout::description_room;
 use crate::theme::{SETTINGS_BUTTON_MIN_W, SETTINGS_INSET, SETTINGS_PAD};
 
-const SEGMENTED_SETTINGS: [Setting; 18] = [
+const SEGMENTED_SETTINGS: [Setting; 20] = [
     Setting::Theme,
     Setting::LayoutPreset,
     Setting::TabBarMode,
@@ -20,6 +20,8 @@ const SEGMENTED_SETTINGS: [Setting; 18] = [
     Setting::DefaultFileExtension,
     Setting::AutoUpdateLinksOnRename,
     Setting::DefaultLineEnding,
+    Setting::ImageInsertAction,
+    Setting::ImageRelativePath,
     Setting::ExportPdfPageSize,
     Setting::ExportMarkdownFrontMatter,
     Setting::TerminalPosition,
@@ -786,6 +788,56 @@ fn workspace_page_demos_sample_and_render_mode_changes() {
     app.config.outline = Some(false);
     let tree_b = ws_demo_pixels(&mut app, 1);
     assert_ne!(tree_a, tree_b);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn images_page_demo_samples_and_renders_mode_changes() {
+    use crate::view::settings::demo::images::sample_image_insert_demo;
+    use plinth_config::{ImageInsertAction, ImagePathStyle};
+
+    let sampled = sample_image_insert_demo(
+        1400,
+        ImageInsertAction::CopyAlways,
+        ImagePathStyle::DotSlash,
+    );
+    assert_eq!(sampled.action, ImageInsertAction::CopyAlways);
+    assert_eq!(sampled.path_style, ImagePathStyle::DotSlash);
+    assert!(sampled.progress > 0.35);
+
+    let dir = search_folder("settings-images-demo");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Images);
+    app.settings.demo_elapsed_ms = Some(1400);
+
+    let img_demo_pixels = |app: &mut App| -> Vec<u32> {
+        app.settings_scroll_setting_into_view(Setting::ImageInsertAction);
+        paint(app);
+        let slot = app.settings_layout().demos[0].rect;
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x0 = (slot.x * SCALE).round().max(0.0) as u32;
+        let y0 = (slot.y * SCALE).round().max(0.0) as u32;
+        let x1 = ((slot.right() * SCALE).round() as u32).min(image.width);
+        let y1 = ((slot.bottom() * SCALE).round() as u32).min(image.height);
+        let mut pixels = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                pixels.push(image.pixels[(y * image.width + x) as usize]);
+            }
+        }
+        pixels
+    };
+
+    app.config.markdown_image_insert_action = Some(ImageInsertAction::CopyExternal);
+    app.config.markdown_image_path_style = Some(ImagePathStyle::Relative);
+    let a = img_demo_pixels(&mut app);
+    app.config.markdown_image_insert_action = Some(ImageInsertAction::KeepPath);
+    app.config.markdown_image_path_style = Some(ImagePathStyle::DotSlash);
+    let b = img_demo_pixels(&mut app);
+    assert_ne!(a, b);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

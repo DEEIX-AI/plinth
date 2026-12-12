@@ -542,12 +542,14 @@ pub enum Setting {
     FileTreeSortOrder,
     /// 文件与工作区页：移动或重命名笔记时自动或确认更新双链与相对 Markdown 链接。
     AutoUpdateLinksOnRename,
-    /// 图像与附件页规划占位：拖入或粘贴图片时的默认处理操作。
+    /// 图像与附件页：拖入或粘贴本地图片时的默认复制策略（复制外部 / 始终复制 / 保留路径）。
     ImageInsertAction,
-    /// 图像与附件页规划占位：优先使用相对路径及 `./` 前缀。
+    /// 图像与附件页：图片链接路径格式（相对路径 / `./` 前缀 / 绝对路径）。
     ImageRelativePath,
-    /// 图像与附件页规划占位：本地与远程图片自动收集策略。
+    /// 图像与附件页：粘贴含网络图片的网页或 Markdown 时自动下载并本地化。
     ImageLocalizeRemote,
+    /// 图像与附件页：扫描工作区并安全清理未被任何笔记引用的本地图片。
+    CleanUnusedImages,
     /// 同步页规划占位：图形化同步通道配置。
     SyncProfileForm,
     /// 同步页规划占位：最近同步状态与冲突摘要。
@@ -716,6 +718,18 @@ const LINK_UPDATE_POLICY_LABELS: [Label; 3] = [
     || t!("settings-auto-update-links-never"),
 ];
 
+const IMAGE_INSERT_ACTION_LABELS: [Label; 3] = [
+    || t!("settings-image-insert-external"),
+    || t!("settings-image-insert-always"),
+    || t!("settings-image-insert-keep"),
+];
+
+const IMAGE_PATH_STYLE_LABELS: [Label; 3] = [
+    || t!("settings-image-path-relative"),
+    || t!("settings-image-path-dot-slash"),
+    || t!("settings-image-path-absolute"),
+];
+
 const MARKDOWN_FOCUS_LABELS: [Label; 3] = [
     || t!("settings-markdown-focus-off"),
     || t!("settings-markdown-focus-sentence"),
@@ -777,6 +791,8 @@ impl Setting {
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
             Setting::AutoUpdateLinksOnRename => Some(&LINK_UPDATE_POLICY_LABELS),
+            Setting::ImageInsertAction => Some(&IMAGE_INSERT_ACTION_LABELS),
+            Setting::ImageRelativePath => Some(&IMAGE_PATH_STYLE_LABELS),
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
             Setting::MarkdownFocus => Some(&MARKDOWN_FOCUS_LABELS),
             Setting::MarkdownLinkClick => Some(&MARKDOWN_LINK_CLICK_LABELS),

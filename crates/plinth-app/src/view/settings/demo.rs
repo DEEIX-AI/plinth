@@ -12,6 +12,7 @@ use crate::layout::{
 };
 
 pub(crate) mod editor;
+pub(crate) mod images;
 pub(crate) mod markdown;
 pub(crate) mod workspace;
 
@@ -103,7 +104,8 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
         | SettingDemo::CodeBlockPreview
         | SettingDemo::MathDiagramPreview
         | SettingDemo::TrashAndLink
-        | SettingDemo::FileTreeSort => DemoFrame {
+        | SettingDemo::FileTreeSort
+        | SettingDemo::ImageInsertPath => DemoFrame {
             spans: Vec::new(),
             cursor_chars: 0.0,
             keycap: "",
@@ -265,6 +267,10 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
         }
         SettingDemo::FileTreeSort => {
             workspace::draw_file_tree(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::ImageInsertPath => {
+            images::draw_image_insert(app, frame, t_ms, rect, clip);
             return;
         }
     };

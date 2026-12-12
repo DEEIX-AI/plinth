@@ -100,6 +100,11 @@ impl App {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPresetsFile => normal(t!("settings-export-presets-file-btn"), true),
+            Setting::CleanUnusedImages => {
+                let has_scope = self.editor.root().is_some()
+                    || self.editor.active().and_then(|d| d.path.as_ref()).is_some();
+                normal(t!("settings-clean-unused-images-btn"), has_scope)
+            }
             Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentCliExamples
@@ -210,6 +215,14 @@ impl App {
                 plinth_config::MathAlign::Center => 0,
                 plinth_config::MathAlign::Left => 1,
             },
+            Setting::ImageInsertAction => plinth_config::ImageInsertAction::ALL
+                .iter()
+                .position(|&a| a == self.image_insert_action())
+                .unwrap_or(0),
+            Setting::ImageRelativePath => plinth_config::ImagePathStyle::ALL
+                .iter()
+                .position(|&s| s == self.image_path_style())
+                .unwrap_or(0),
             Setting::ExportPdfPageSize => {
                 match self.config.export_pdf_page_size.unwrap_or_default() {
                     plinth_config::PdfPageSize::A4 => 0,
@@ -314,6 +327,16 @@ impl App {
             Setting::MarkdownMathAlign => {
                 if let Some(&choice) = plinth_config::MathAlign::ALL.get(index) {
                     self.set_markdown_math_align(choice);
+                }
+            }
+            Setting::ImageInsertAction => {
+                if let Some(&choice) = plinth_config::ImageInsertAction::ALL.get(index) {
+                    self.set_image_insert_action(choice);
+                }
+            }
+            Setting::ImageRelativePath => {
+                if let Some(&choice) = plinth_config::ImagePathStyle::ALL.get(index) {
+                    self.set_image_path_style(choice);
                 }
             }
             Setting::ExportPdfPageSize => {
@@ -613,6 +636,11 @@ impl App {
                 return;
             }
             Setting::WorkspaceConfig => return self.open_settings_workspace_config(),
+            Setting::CleanUnusedImages => {
+                self.settings.selected = setting;
+                self.clean_unused_images();
+                return;
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => {
                 self.settings.selected = setting;

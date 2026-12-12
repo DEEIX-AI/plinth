@@ -67,3 +67,5 @@ config-trash-destination-invalid = { $name } 的值只能是 "system-trash"、"w
 config-default-extension-invalid = { $name } 的值只能是 "md"、"markdown" 或 "txt"，已忽略
 config-sort-order-invalid = { $name } 的值只能是 "name-asc"、"name-desc"、"modified-desc" 或 "created-desc"，已忽略
 config-link-update-policy-invalid = { $name } 的值只能是 "always"、"ask" 或 "never"，已忽略
+config-image-insert-action-invalid = { $name } 的值只能是 "copy-external"、"copy-always" 或 "keep-path"，已忽略
+config-image-path-style-invalid = { $name } 的值只能是 "relative"、"dot-slash" 或 "absolute"，已忽略

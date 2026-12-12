@@ -344,6 +344,9 @@ fn round_trips_through_json() {
         markdown_tab_escape: Some(false),
         markdown_image_folder: Some("${filename}.assets".to_string()),
         markdown_image_name: Some("${date}".to_string()),
+        markdown_image_insert_action: Some(ImageInsertAction::CopyAlways),
+        markdown_image_path_style: Some(ImagePathStyle::DotSlash),
+        markdown_image_localize_remote: Some(true),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
         confirm_drag_and_drop: Some(false),
@@ -1067,4 +1070,37 @@ fn workspace_delete_sort_and_link_fields_validate_and_round_trip() {
     assert_eq!(invalid.file_tree_sort_order, None);
     assert_eq!(invalid.auto_update_links_on_rename, None);
     assert_eq!(problems.len(), 4);
+}
+
+#[test]
+fn image_insert_path_and_localize_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "markdown": {
+            "imageInsertAction": "keep-path",
+            "imagePathStyle": "dot-slash",
+            "localizeRemoteImages": true
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        parsed.markdown_image_insert_action,
+        Some(ImageInsertAction::KeepPath)
+    );
+    assert_eq!(
+        parsed.markdown_image_path_style,
+        Some(ImagePathStyle::DotSlash)
+    );
+    assert_eq!(parsed.markdown_image_localize_remote, Some(true));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) = Config::parse(
+        r#"{"markdown": {"imageInsertAction": "upload", "imagePathStyle": "mixed"}}"#,
+    );
+    assert_eq!(invalid.markdown_image_insert_action, None);
+    assert_eq!(invalid.markdown_image_path_style, None);
+    assert_eq!(problems.len(), 2);
 }

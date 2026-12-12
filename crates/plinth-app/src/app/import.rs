@@ -217,7 +217,7 @@ fn resolve_import_assets_dir(configured: Option<&str>) -> String {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(test)))]
-fn curl_fetch_image(url: &str) -> Result<Vec<u8>, String> {
+pub(in crate::app) fn curl_fetch_image(url: &str) -> Result<Vec<u8>, String> {
     plinth_preview::import::validate_remote_image_url_with_dns(url)?;
     let output = crate::web::curl()
         .args([
