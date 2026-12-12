@@ -41,15 +41,44 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     if app.panels.sidebar.view == crate::layout::SidebarView::Outline {
         let header = app.outline_header();
         let text = t!("workspace-outline-title");
-        let x = header.x + (header.w - frame.measure(FontKind::Ui, app.fonts.ui, text)) / 2.0;
-        ui_text(frame, app, x, header, text, p.text_muted, clip);
+        let semibold = plinth_render::Faux {
+            bold: true,
+            italic: false,
+            weight: Some(600),
+        };
+        let baseline = ui_baseline(app, header, app.fonts.ui_small);
+        frame.text_faux(
+            FontKind::Ui,
+            semibold,
+            app.fonts.ui_small,
+            header.x + 14.0,
+            baseline,
+            text,
+            p.text_muted,
+            clip,
+        );
+        let count = app.panels.outline.items.len();
+        if count > 0 {
+            let badge = count.to_string();
+            let bw = frame.measure(FontKind::Ui, app.fonts.ui_small, &badge);
+            ui_text_small(
+                frame,
+                app,
+                (header.right() - 14.0 - bw).max(header.x + 60.0),
+                header,
+                &badge,
+                p.text_dim,
+                clip,
+            );
+        }
         let list = app.outline_list();
         let mut hits = Vec::new();
         if let Some(empty) = app.panels.outline.empty {
-            let message = if matches!(empty, OutlineEmpty::NoFile) {
-                t!("workspace-notebook-outline-open")
-            } else {
-                t!("workspace-notebook-outline-empty")
+            let message = match empty {
+                OutlineEmpty::NoFile => t!("workspace-notebook-outline-open"),
+                OutlineEmpty::NotText => t!("workspace-outline-unsupported"),
+                OutlineEmpty::TooLarge => t!("workspace-outline-too-large"),
+                _ => t!("workspace-notebook-outline-empty"),
             };
             draw_empty_state(app, frame, (list, list), message, None);
         } else {
@@ -144,22 +173,40 @@ fn draw_note_headings(
 ) {
     use crate::app::workspace::outline::{HeadingLayout, HeadingRow};
     let size = app.fonts.ui;
-    let line_height = (size * 1.55).ceil();
+    let small = app.fonts.ui_small;
+    let line_height = (size * 1.5).ceil();
+    let semibold = plinth_render::Faux {
+        bold: true,
+        italic: false,
+        weight: Some(600),
+    };
+    let heading_style = |heading: u8, depth: usize| -> (f32, Option<plinth_render::Faux>) {
+        if heading == 1 || (heading == 0 && depth == 0) {
+            (size, Some(semibold))
+        } else if heading == 2 || (heading == 0 && depth == 1) {
+            ((size - 0.5).max(11.0), None)
+        } else {
+            (small, None)
+        }
+    };
     let outline = &mut app.panels.outline;
     if outline
         .heading_layout
         .as_ref()
         .is_none_or(|l| l.width != list.w || l.size != size)
     {
-        let mut top = 5.0;
+        let mut top = 4.0;
         let rows = outline
             .items
             .iter()
             .map(|item| {
-                let inset = 17.0 + item.depth as f32 * 16.0;
-                let width = (list.w - inset - 17.0).max(1.0);
-                let lines: Vec<_> = crate::layout::wrap_text(&item.name, width, |s| {
-                    frame.measure(FontKind::Ui, size, s)
+                let depth = item.depth.min(5);
+                let inset = 21.0 + depth as f32 * 13.0;
+                let width = (list.w - inset - 16.0).max(1.0);
+                let (font_size, faux) = heading_style(item.heading, item.depth);
+                let lines: Vec<_> = crate::layout::wrap_text(&item.name, width, |s| match faux {
+                    Some(f) => frame.measure_faux(FontKind::Ui, f, font_size, s),
+                    None => frame.measure(FontKind::Ui, font_size, s),
                 })
                 .into_iter()
                 .map(str::to_owned)
@@ -192,32 +239,108 @@ fn draw_note_headings(
         .rows
         .partition_point(|row| row.top + row.height <= scroll);
     let p = &app.palette;
+    let items = &app.panels.outline.items;
+    let guide_color = if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.07)
+    } else {
+        Color::hex(0x000000).alpha(0.065)
+    };
+    let focused = app.focus == Focus::Outline;
     for (i, row) in layout.rows.iter().enumerate().skip(first) {
         let y = list.y + row.top - scroll;
         if y >= list.bottom() {
             break;
         }
+        let item = &items[i];
         let band = Rect::new(list.x + 8.0, y, (list.w - 16.0).max(0.0), row.height);
+        let pill = band.inset(0.0, 1.0);
         let selected = active == Some(i);
         let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Row(i));
-        if let Some(color) = row_color(p, selected, app.focus == Focus::Outline, hovered) {
-            frame.rect_clipped(band.inset(0.0, 1.0), color, RADIUS_ROW, list);
+
+        // 轻量竖向缩进引导线，与左侧文件树风格一致。
+        for level in 0..item.depth.min(5) {
+            let gx = (list.x + 22.0 + level as f32 * 13.0).round();
+            if gx >= list.x && gx < list.right() {
+                let is_first = i == 0 || items[i - 1].depth <= level;
+                let is_last = i + 1 >= items.len() || items[i + 1].depth <= level;
+                let g_top = y + if is_first { 4.0 } else { 0.0 };
+                let g_bottom = y + row.height - if is_last { 4.0 } else { 0.0 };
+                if g_bottom > g_top {
+                    frame.rect_clipped(
+                        Rect::new(gx, g_top, 1.0, g_bottom - g_top),
+                        guide_color,
+                        0.0,
+                        list,
+                    );
+                }
+            }
         }
+
+        if selected {
+            frame.rect_clipped(pill, p.sidebar_selected(), RADIUS_ROW, list);
+            frame.rect_clipped(
+                Rect::new(
+                    pill.x + 5.0,
+                    y + 3.5 + (line_height - 14.0) * 0.5,
+                    2.5,
+                    14.0,
+                ),
+                p.accent,
+                1.25,
+                list,
+            );
+            if focused {
+                let ring = pill.inset(0.625, 0.625);
+                let outline_path = icons::rounded_outline(
+                    ring.x,
+                    ring.y,
+                    ring.w,
+                    ring.h,
+                    (RADIUS_ROW - 0.625).max(1.0),
+                );
+                let border = if p.dark {
+                    Color::hex(0xFFFFFF).alpha(0.15)
+                } else {
+                    Color::hex(0x000000).alpha(0.12)
+                };
+                frame.stroke(&outline_path, 1.25, border, list);
+            }
+        } else if hovered {
+            frame.rect_clipped(pill, p.tab_strip_hover(), RADIUS_ROW, list);
+        }
+
         let x = list.x + row.inset;
+        let (font_size, base_faux) = heading_style(item.heading, item.depth);
+        let faux = if selected { Some(semibold) } else { base_faux };
+        let color = if selected || hovered || item.heading == 1 || item.depth == 0 {
+            p.text
+        } else if item.heading == 2 || item.depth == 1 {
+            p.text.alpha(0.86)
+        } else {
+            p.text_muted
+        };
         for (line_no, line) in row.lines.iter().enumerate() {
             let line_y = y + 3.5 + line_no as f32 * line_height;
             let r = Rect::new(x, line_y, (list.right() - x - 12.0).max(0.0), line_height);
-            ui_text(
-                frame,
-                app,
-                x,
-                r,
-                line,
-                if selected { p.text } else { p.text_muted },
-                list,
-            );
+            match faux {
+                Some(f) => {
+                    frame.text_faux(
+                        FontKind::Ui,
+                        f,
+                        font_size,
+                        x,
+                        ui_baseline(app, r, font_size),
+                        line,
+                        color,
+                        list,
+                    );
+                }
+                None => {
+                    label(frame, app, font_size, (x, r), line, color, list);
+                }
+            }
         }
-        hits.push((band.intersect(list), OutlineTarget::Row(i)));
+        hits.push((pill.intersect(list), OutlineTarget::Row(i)));
     }
     draw_scrollbar(
         app,

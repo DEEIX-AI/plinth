@@ -268,7 +268,7 @@ impl App {
         self.notebook_sidebar()
             && matches!(
                 self.panels.sidebar.view,
-                SidebarView::Files | SidebarView::Outline
+                SidebarView::Files | SidebarView::Outline | SidebarView::Search
             )
             && self.panels.sidebar.visible
     }

@@ -148,47 +148,78 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
             r.x,
             r,
             t!("workspace-search-scope"),
-            app.palette.text_dim,
+            app.palette.text_muted,
             r,
         );
     }
-    for (file_names, r) in [true, false].into_iter().zip(parts.scope) {
-        if r.w <= 0.0 {
-            continue;
-        }
-        let selected = app.panels.global.file_names == file_names;
-        let hot = app.pointer.hover == Hover::Panel(PanelButton::Scope { file_names });
-        let label = if file_names {
-            t!("workspace-search-scope-name")
-        } else {
-            t!("workspace-search-scope-content")
-        };
-        let x = center(r).0 - frame.measure(FontKind::Ui, app.fonts.ui_small, label) / 2.0;
-        draw_button(frame, &app.palette, r, app.layout.sidebar, hot, selected);
-        let color = if selected || hot {
-            app.palette.text
-        } else {
-            app.palette.text_muted
-        };
-        ui_text_small(frame, app, x, r, label, color, r);
-    }
     if parts.scope[0].w > 0.0 && parts.scope[1].w > 0.0 {
-        let gap = Rect::new(
-            parts.scope[0].right(),
-            parts.scope[0].y,
-            (parts.scope[1].x - parts.scope[0].right()).max(0.0),
-            parts.scope[0].h,
+        let p = &app.palette;
+        let track = Rect::new(
+            parts.scope[0].x - 2.0,
+            parts.scope[0].y - 2.0,
+            parts.scope[1].right() - parts.scope[0].x + 4.0,
+            parts.scope[0].h + 4.0,
         );
-        let slash_w = frame.measure(FontKind::Ui, app.fonts.ui_small, "/");
-        ui_text_small(
-            frame,
-            app,
-            center(gap).0 - slash_w / 2.0,
-            gap,
-            "/",
-            app.palette.text_dim,
-            app.layout.sidebar,
-        );
+        let track_tint = if p.dark {
+            Color::hex(0x000000).alpha(0.32)
+        } else {
+            Color::hex(0x000000).alpha(0.065)
+        };
+        frame.rect_clipped(track, track_tint, RADIUS_ROW + 2.0, app.layout.sidebar);
+        let track_bg = over(crate::view::workspace_sidebar_bg(app), track_tint);
+        let (raised, edge) = segment_colors(p, track_bg);
+        let scope_medium = Faux {
+            bold: false,
+            italic: false,
+            weight: Some(500),
+        };
+        for (file_names, r) in [true, false].into_iter().zip(parts.scope) {
+            if r.w <= 0.0 {
+                continue;
+            }
+            let selected = app.panels.global.file_names == file_names;
+            let hot = app.pointer.hover == Hover::Panel(PanelButton::Scope { file_names });
+            let label = if file_names {
+                t!("workspace-search-scope-name")
+            } else {
+                t!("workspace-search-scope-content")
+            };
+            if selected {
+                frame.rect_clipped(r, edge, RADIUS_ROW, app.layout.sidebar);
+                frame.rect_clipped(
+                    r.inset(0.5, 0.5),
+                    raised,
+                    RADIUS_ROW - 0.5,
+                    app.layout.sidebar,
+                );
+            } else if hot {
+                frame.rect_clipped(r, p.hover, RADIUS_ROW, app.layout.sidebar);
+            }
+            let color = if selected || hot {
+                p.text
+            } else {
+                p.text_muted
+            };
+            if selected {
+                let tw = frame.measure_faux(FontKind::Ui, scope_medium, app.fonts.ui_small, label);
+                let x = (center(r).0 - tw / 2.0).round();
+                frame.text_faux(
+                    FontKind::Ui,
+                    scope_medium,
+                    app.fonts.ui_small,
+                    x,
+                    ui_baseline(app, r, app.fonts.ui_small),
+                    label,
+                    color,
+                    r,
+                );
+            } else {
+                let x = (center(r).0
+                    - frame.measure(FontKind::Ui, app.fonts.ui_small, label) / 2.0)
+                    .round();
+                ui_text_small(frame, app, x, r, label, color, r);
+            }
+        }
     }
     draw_summary(app, frame, &parts);
     draw_results(app, frame, &parts);
@@ -232,7 +263,22 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 
 /// 侧栏里的输入框，见 [`field_box`]。
 fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, error: bool) {
-    field_box(app, frame, rect, app.palette.editor_bg, focused, error);
+    if app.notebook_sidebar() && !focused && !error {
+        let p = &app.palette;
+        let scale = frame.scale();
+        let snap = |v: f32| (v * scale).round() / scale;
+        let (x, y) = (snap(rect.x), snap(rect.y));
+        let snapped = Rect::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y);
+        let stroke = scale.round().max(1.0) / scale;
+        frame.rounded(snapped, p.chrome_border(), RADIUS_ROW);
+        frame.rounded(
+            snapped.inset(stroke, stroke),
+            p.editor_bg,
+            (RADIUS_ROW - stroke).max(0.0),
+        );
+    } else {
+        field_box(app, frame, rect, app.palette.editor_bg, focused, error);
+    }
 }
 
 /// 绘制查找、替换、包含、排除四个输入框及其旁边的按钮，返回有焦点的输入框的光标矩形。
@@ -269,7 +315,7 @@ fn draw_panel_inputs(
                 parts.query.x + 13.0,
                 parts.query.y + crate::layout::PANEL_FIELD / 2.0,
             ),
-            p.text_muted,
+            p.chrome_icon(),
             parts.query,
         );
     } else {
@@ -279,7 +325,11 @@ fn draw_panel_inputs(
             center(parts.expand),
             6.5,
             turned,
-            p.text_muted,
+            if hovered(PanelButton::Expand) {
+                p.text
+            } else {
+                p.chrome_icon()
+            },
             parts.expand,
         );
     }
@@ -499,7 +549,7 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let area = parts.results;
     if app.notebook_sidebar() && app.panels.global.query.text().is_empty() {
-        let row = Rect::new(area.x + 12.0, area.y + 24.0, (area.w - 24.0).max(0.0), 24.0);
+        let row = Rect::new(area.x + 12.0, area.y + 32.0, (area.w - 24.0).max(0.0), 24.0);
         let hint = if app.panels.global.file_names {
             t!("workspace-search-start-name")
         } else {
@@ -513,7 +563,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             x,
             row,
             &hint,
-            app.palette.text_dim,
+            app.palette.text_muted,
             row.intersect(area),
         );
         return;
@@ -600,7 +650,13 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             .filter(|_| !shared.library_shown())
             .and_then(|d| d.path.as_deref());
 
-        // Pass 1：按文件分组绘制整张圆角卡片底色（选中/当前文档亮底，悬停淡底）。
+        // Pass 1：按文件分组绘制编辑风卡片底色与细边（选中/当前文档高亮与左侧强调条）。
+        let ink = if p.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        let rest_card = ink.alpha(if p.dark { 0.032 } else { 0.024 });
         let mut i = 0;
         while i < rows {
             let f = shared.panels.global.rows()[i].file();
@@ -624,10 +680,35 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             );
             let active_doc = active_path
                 .is_some_and(|path| path == shared.panels.global.engine.results[f].path.as_path());
-            if selected_file == Some(f) || active_doc {
-                frame.rect_clipped(card, p.hover, RADIUS_CARD, area);
+            let selected_card = selected_file == Some(f) || active_doc;
+            let fill = if selected_card {
+                p.sidebar_selected()
             } else if hovered_file == Some(f) {
-                frame.rect_clipped(card, p.hover.alpha(p.hover.a * 0.55), RADIUS_CARD, area);
+                p.tab_strip_hover()
+            } else {
+                rest_card
+            };
+            frame.rect_clipped(card, fill, RADIUS_TAB, area);
+            let outline = icons::rounded_outline(
+                card.x + 0.5,
+                card.y + 0.5,
+                (card.w - 1.0).max(0.0),
+                (card.h - 1.0).max(0.0),
+                (RADIUS_TAB - 0.5).max(1.0),
+            );
+            frame.stroke(&outline, 1.0, p.chrome_border(), area);
+            if selected_card {
+                frame.rect_clipped(
+                    Rect::new(
+                        card.x + 5.0,
+                        top_rect.y + (FILE_HEADER_H - 14.0) * 0.5,
+                        2.5,
+                        14.0,
+                    ),
+                    p.accent,
+                    1.25,
+                    area,
+                );
             }
         }
 
@@ -711,9 +792,9 @@ fn draw_result_row(
         None
     } else if notebook {
         if is_selected {
-            row_color(p, true, cx.focused, hovered)
+            Some(p.sidebar_selected())
         } else if hovered {
-            Some(p.hover.alpha(p.hover.a * 0.65))
+            Some(p.tab_strip_hover())
         } else {
             None
         }
@@ -721,7 +802,12 @@ fn draw_result_row(
         row_color(p, is_selected, cx.focused, hovered)
     };
     if let Some(color) = background {
-        frame.rect_clipped(pill, color, RADIUS_ROW, area);
+        let radius = if notebook {
+            (RADIUS_ROW - 1.0).max(4.0)
+        } else {
+            RADIUS_ROW
+        };
+        frame.rect_clipped(pill, color, radius, area);
     }
 
     // 写全名的那一行：按钮跟在全名之后，随名字展开滑出；名字在按钮之前截断，不用遮盖。
@@ -740,7 +826,7 @@ fn draw_result_row(
         _ => None,
     };
     match kind {
-        ResultRow::File(f) => draw_file_row(app, frame, row, area, cx, f, (&end, moved)),
+        ResultRow::File(f) => draw_file_row(app, frame, row, area, f, (&end, moved)),
         ResultRow::Match(f, m) => {
             draw_match_row(app, frame, row, area, (f, m), &end, cx.replacement);
         }
@@ -804,7 +890,7 @@ fn draw_more_row(
     } else {
         app.palette.text_muted
     };
-    ui_text_small(frame, app, row.x + 16.0, row, &label, color, clip);
+    ui_text_small(frame, app, row.x + 21.0, row, &label, color, clip);
 }
 
 /// 结果行右端那一格：匹配数、行号和悬停时浮出的按钮共用一条右边和一条上下中线，按钮出来时
@@ -827,7 +913,6 @@ fn draw_file_row(
     frame: &mut Frame<'_>,
     row: Rect,
     clip: Rect,
-    cx: &ResultContext,
     f: usize,
     (end, moved): (&RowEnd, Option<(Option<Rect>, Rect)>),
 ) {
@@ -839,16 +924,20 @@ fn draw_file_row(
 
     if app.notebook_sidebar() {
         let top_row = Rect::new(row.x, row.y, row.w, FILE_HEADER_H);
-        let cy = icon_center_y(app, top_row, app.fonts.ui);
-        draw_file_icon(frame, p, (row.x + 16.0, cy), text.name, clip);
-        let x = row.x + 34.0;
+        let x = row.x + 21.0;
+        let display_name = app.note_display_name(text.name);
+        let ink = if p.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
 
         let mut badge_right = row.right() - 14.0;
         if !end.covered && !file.matches.is_empty() {
             let count = file.matches.len().to_string();
             let size = app.fonts.ui_small;
             let count_w = frame.measure(FontKind::Ui, size, &count);
-            let badge_h = 18.0;
+            let badge_h = 16.0;
             let badge_w = (count_w + 10.0).max(20.0);
             let badge = Rect::new(
                 badge_right - badge_w,
@@ -856,7 +945,12 @@ fn draw_file_row(
                 badge_w,
                 badge_h,
             );
-            frame.rect_clipped(badge, p.hover, badge_h / 2.0, clip);
+            frame.rect_clipped(
+                badge,
+                ink.alpha(if p.dark { 0.075 } else { 0.055 }),
+                badge_h / 2.0,
+                clip,
+            );
             let cx_num = badge.x + (badge.w - count_w) / 2.0;
             caps_label(
                 frame,
@@ -872,23 +966,14 @@ fn draw_file_row(
             badge_right = end.slot.x - 6.0;
         }
 
-        let active_doc = app
-            .editor
-            .active()
-            .filter(|_| !app.library_shown())
-            .and_then(|d| d.path.as_deref())
-            .is_some_and(|path| path == file.path.as_path());
-        let card_active = cx.selected.map(ResultRow::file) == Some(f) || active_doc;
-        let title_color = if card_active { p.accent } else { p.text };
-
         let bold = Faux {
             bold: true,
             italic: false,
-            weight: None,
+            weight: Some(600),
         };
         let ui_size = app.fonts.ui;
         let name_max = (badge_right - x).max(0.0);
-        let name = truncate_end(frame, text.name, ui_size, name_max);
+        let name = truncate_end(frame, display_name, ui_size, name_max);
         let baseline = ui_baseline(app, top_row, ui_size);
         if app.panels.global.file_names && !app.panels.global.regex {
             let query = app.panels.global.query.text();
@@ -914,7 +999,7 @@ fn draw_file_row(
             x,
             baseline,
             &name,
-            title_color,
+            p.text,
             clip,
         );
 
@@ -1034,13 +1119,21 @@ fn draw_match_row(
     let found = &app.panels.global.engine.results[f].matches[m];
     let notebook = app.notebook_sidebar();
     let (x0, right, snippet_size) = if notebook {
-        let num_x = row.x + 14.0;
+        let num_x = row.x + 21.0;
         let num_w = end.numbers.max(18.0);
         let number = (found.line + 1).to_string();
         let size = app.fonts.ui_small;
         let x = num_x + num_w - frame.measure(FontKind::Ui, size, &number);
         let num_rect = Rect::new(num_x, row.y, num_w, row.h);
-        caps_label(frame, app, size, (x, num_rect), &number, p.text_dim, clip);
+        caps_label(
+            frame,
+            app,
+            size,
+            (x, num_rect),
+            &number,
+            p.text_dim.alpha(0.75),
+            clip,
+        );
         let right = if end.covered {
             end.slot.x - 6.0
         } else {

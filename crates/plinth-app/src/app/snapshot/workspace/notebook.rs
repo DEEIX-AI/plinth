@@ -453,8 +453,14 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
     assert_eq!(app.panels.sidebar.navigation.search, search);
     let parts = app.panel_parts();
     assert_eq!(parts.details.w, 0.0);
-    assert!(parts.scope_label.h > 0.0 && parts.scope_label.y > parts.query.bottom());
-    assert!(parts.scope.iter().all(|rect| rect.w > 0.0));
+    assert_eq!(parts.scope_label.h, 0.0);
+    assert!(
+        parts
+            .scope
+            .iter()
+            .all(|rect| rect.w > 0.0 && rect.y > parts.query.bottom())
+    );
+    assert!((parts.scope[0].w - parts.scope[1].w).abs() <= 1.0);
     assert!(parts.tools.iter().all(|(rect, _)| rect.w == 0.0));
 
     app.panels.global.query.set_text("薄荷");
@@ -1464,4 +1470,32 @@ fn standalone_markdown_outline_respects_the_outline_setting() {
     assert!(!app.outline_shown());
 
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn search_view_keeps_vault_footer_visible_and_above_panel_bottom() {
+    let dir = sample_folder("search-footer-visible");
+    let note = dir.join("hello.md");
+    std::fs::write(&note, "# Hello\n\nSearchable keyword.\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&note);
+    paint(&mut app);
+
+    let search_btn = app.panels.sidebar.navigation.search;
+    press(&mut app, search_btn);
+    paint(&mut app);
+
+    assert_eq!(app.panels.sidebar.view, SidebarView::Search);
+    assert!(app.sidebar_footer_present());
+    assert!(app.panels.sidebar.navigation.footer.h > 0.0);
+    assert!(
+        app.panel_rect().bottom() <= app.panels.sidebar.navigation.footer.y + 0.5,
+        "panel bottom {} overlapped footer top {}",
+        app.panel_rect().bottom(),
+        app.panels.sidebar.navigation.footer.y
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -284,23 +284,28 @@ impl App {
     /// 展开时列表高度取 [`OutlineState::height`]，并为文件树至少留下 `OUTLINE_MIN`；过渡途中按
     /// 时钟从起点的高度变到终点。
     pub(in crate::app) fn place_outline(&mut self) {
+        if self.editor.active().is_none() || self.library_shown() {
+            let o = &self.panels.outline;
+            if !o.items.is_empty() || o.empty != Some(OutlineEmpty::NoFile) {
+                self.sync_outline(Instant::now());
+            }
+        }
         let writing = self.writing_workspace();
         let notebook = self.notebook_sidebar();
         let l = &mut self.layout;
         l.outline = Rect::default();
         if self.panels.sidebar.view == SidebarView::Outline {
-            let tree = l.tree;
-            let bottom = if notebook {
-                (tree.bottom() - crate::app::workspace::notebook::FOOTER).max(l.sidebar_header.y)
+            let top = if notebook {
+                TOP_BAR_END
             } else {
-                tree.bottom()
+                l.sidebar_header.y
             };
-            l.outline = Rect::new(
-                tree.x,
-                l.sidebar_header.y,
-                tree.w,
-                (bottom - l.sidebar_header.y).max(0.0),
-            );
+            let bottom = if notebook {
+                (l.sidebar.bottom() - super::notebook::FOOTER).max(top)
+            } else {
+                l.tree.bottom()
+            };
+            l.outline = Rect::new(l.tree.x, top, l.tree.w, (bottom - top).max(0.0));
             l.tree.h = 0.0;
             return;
         }
@@ -326,10 +331,18 @@ impl App {
         l.tree.h -= h;
     }
 
+    fn sidebar_outline_header_h(&self) -> f32 {
+        if self.panels.sidebar.view == SidebarView::Outline && self.notebook_sidebar() {
+            super::notebook::EXPLORER_BAR_H
+        } else {
+            OUTLINE_HEADER
+        }
+    }
+
     /// 大纲的标题行。
     pub(crate) fn outline_header(&self) -> Rect {
         let o = self.layout.outline;
-        Rect::new(o.x, o.y, o.w, OUTLINE_HEADER.min(o.h))
+        Rect::new(o.x, o.y, o.w, self.sidebar_outline_header_h().min(o.h))
     }
 
     /// 标题行上沿可以拖动调整高度的一条（逻辑像素，上下各 3）；大纲收起或不显示时为空。
@@ -386,6 +399,7 @@ impl App {
             self.set_sidebar_view(SidebarView::Outline);
             self.remember_sidebar_outline(true);
             self.set_sidebar(true);
+            self.relayout();
             self.focus = Focus::Outline;
             self.panels.outline.selected = None;
             self.sync_outline(Instant::now());
@@ -451,7 +465,11 @@ impl App {
     /// 文档切换后立即提取；同一文档的版本号变化后，等 [`OUTLINE_DELAY`] 内不再变化时提取。大纲
     /// 不显示时不提取，再次显示时按当时的文档更新。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
-        if !self.outline_shown() && !self.doc_popover_outline_shown() {
+        let active_is_empty = self.editor.active().is_none() || self.library_shown();
+        let stale_empty = active_is_empty
+            && (!self.panels.outline.items.is_empty()
+                || self.panels.outline.empty != Some(OutlineEmpty::NoFile));
+        if !self.outline_shown() && !self.doc_popover_outline_shown() && !stale_empty {
             return None;
         }
         // 尚未读取完的文档内容为空，读完后版本号不变：等读完再提取，否则读完后不再更新。
@@ -460,11 +478,11 @@ impl App {
         }
         let current = self.editor.active().map(|doc| (doc.id, doc.revision));
         let o = &mut self.panels.outline;
-        if current == o.source {
+        if current == o.source && !stale_empty {
             o.due = None;
             return None;
         }
-        let switched = current.map(|c| c.0) != o.source.map(|s| s.0);
+        let switched = stale_empty || current.map(|c| c.0) != o.source.map(|s| s.0);
         if !switched {
             if current != o.seen {
                 o.seen = current;
@@ -517,6 +535,7 @@ impl App {
     /// 文件过大时直接换上说明；预览的 PDF 列出它的目录。
     fn refresh_outline(&mut self) {
         let notebook = self.panels.sidebar.view == SidebarView::Outline;
+        let library_active = self.library_shown();
         let Some(doc) = self.editor.active() else {
             let o = &mut self.panels.outline;
             o.source = None;
@@ -534,8 +553,8 @@ impl App {
         o.pending = None;
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
-        if notebook
-            && matches!(
+        if library_active
+            || matches!(
                 doc.reading,
                 Some(plinth_editor::Reading::Library | plinth_editor::Reading::NewTab)
             )
@@ -820,7 +839,7 @@ impl App {
     /// 符号列表的区域：标题行以下；大纲收起时高度为 0。
     pub(crate) fn outline_list(&self) -> Rect {
         let o = self.layout.outline;
-        let header = OUTLINE_HEADER.min(o.h);
+        let header = self.sidebar_outline_header_h().min(o.h);
         Rect::new(o.x, o.y + header, o.w, o.h - header)
     }
 

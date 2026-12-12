@@ -161,7 +161,7 @@ impl PanelParts {
         let heading = Rect::new(panel.x, panel.y, panel.w, SIDEBAR_HEADER);
         let right = heading.right() - 8.0;
         let mut y = if notebook {
-            panel.y + 2.0
+            panel.y + 8.0
         } else {
             heading.bottom() + SIDEBAR_FIRST
         };
@@ -229,16 +229,16 @@ impl PanelParts {
         };
 
         let mut scope = [Rect::default(); 2];
-        let mut scope_label = Rect::default();
+        let scope_label = Rect::default();
         if notebook {
             y += 8.0;
-            let height = 22.0;
-            scope_label = Rect::new(left + 2.0, y, 52.0, height).intersect(panel);
-            let gap = 12.0;
-            let btn_w = ((right - scope_label.right() - gap - 4.0) / 2.0).clamp(0.0, 56.0);
+            let height = 28.0;
+            let pad = 2.0;
+            let gap = 2.0;
+            let btn_w = ((width - pad * 2.0 - gap) / 2.0).max(0.0);
             scope = [
-                Rect::new(scope_label.right() + 4.0, y, btn_w, height).intersect(panel),
-                Rect::new(scope_label.right() + 4.0 + btn_w + gap, y, btn_w, height)
+                Rect::new(left + pad, y + pad, btn_w, height - pad * 2.0).intersect(panel),
+                Rect::new(left + pad + btn_w + gap, y + pad, btn_w, height - pad * 2.0)
                     .intersect(panel),
             ];
             y += height;

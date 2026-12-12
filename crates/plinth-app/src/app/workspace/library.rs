@@ -538,6 +538,8 @@ impl App {
             }
         }
         self.focus = focus;
+        self.outline_source_changed();
+        self.sync_outline(web_time::Instant::now());
         self.relayout();
         self.remember_workspace_visit();
         self.request_redraw();
