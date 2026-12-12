@@ -2,32 +2,35 @@
 
 ### ✨ Feature
 
-- Add an in-app Stable / Beta update channel switcher (`update.channel`) with dual-channel feed embedding across macOS, Windows, and Linux ([#266](https://github.com/DEEIX-AI/plinth/issues/266))
-- Add native Obsidian Bases (`.base`) preview and editing ([#256](https://github.com/DEEIX-AI/plinth/issues/256))
-- Add local version history snapshots, an always-on-top View menu toggle, and a clear-recent-items command ([#223](https://github.com/DEEIX-AI/plinth/issues/223))
-- Support detaching and merging tabs across windows and reopening closed drafts ([#217](https://github.com/DEEIX-AI/plinth/issues/217))
-- Add Quick Open heading filtering, inline Tab escape, Setext heading outline support, and file behavior settings ([#222](https://github.com/DEEIX-AI/plinth/issues/222))
-- Recalculate relative links on cross-document copy-paste, support dragging files into prose as relative links, and add unused image cleanup ([#220](https://github.com/DEEIX-AI/plinth/issues/220), [#221](https://github.com/DEEIX-AI/plinth/issues/221))
-- Archive discarded unsaved drafts with automatic 30-day retention ([#218](https://github.com/DEEIX-AI/plinth/issues/218))
-- Add startup launch behavior, default folder selection, draft sidebar memory, unified New Window and encoding menu entries, and folderless session persistence ([#195](https://github.com/DEEIX-AI/plinth/issues/195), [#213](https://github.com/DEEIX-AI/plinth/issues/213))
-- Add independent Markdown code block line numbers and center newly opened Settings windows on their source window ([#203](https://github.com/DEEIX-AI/plinth/issues/203), [#224](https://github.com/DEEIX-AI/plinth/issues/224))
-- Add native DocxXML reading/import and unify library file cards ([#182](https://github.com/DEEIX-AI/plinth/issues/182))
-- Add folder hover icons, drag reorder, card drag, and spring-animated block drag with delayed hover handles and autoscroll ([#181](https://github.com/DEEIX-AI/plinth/issues/181), [#185](https://github.com/DEEIX-AI/plinth/issues/185), [#202](https://github.com/DEEIX-AI/plinth/issues/202))
+- Add an in-app Stable / Beta update channel switcher in Settings › General › Updates so users can opt into Beta builds early ([#266](https://github.com/DEEIX-AI/plinth/issues/266))
+- Add native Obsidian Bases (`.base`) database view preview and two-way property editing ([#256](https://github.com/DEEIX-AI/plinth/issues/256))
+- Add local version history snapshots, an Always on Top toggle in the View menu, and a command to clear recent items ([#223](https://github.com/DEEIX-AI/plinth/issues/223))
+- Support detaching and merging tabs across windows and reopening recently closed drafts ([#217](https://github.com/DEEIX-AI/plinth/issues/217))
+- Add heading search in Quick Open, Tab escape for inline Markdown formatting, Setext heading support in Outline, and expanded file-open preferences ([#222](https://github.com/DEEIX-AI/plinth/issues/222))
+- Automatically recalculate relative image and link paths when copying across notes, insert relative links when dragging files into prose, and add unused image cleanup ([#220](https://github.com/DEEIX-AI/plinth/issues/220), [#221](https://github.com/DEEIX-AI/plinth/issues/221))
+- Automatically archive discarded unsaved drafts for 30 days to protect against accidental loss ([#218](https://github.com/DEEIX-AI/plinth/issues/218))
+- Add startup behavior and default folder preferences, remember draft sidebar state, unify New Window and encoding menu entries, and persist folderless window sessions ([#195](https://github.com/DEEIX-AI/plinth/issues/195), [#213](https://github.com/DEEIX-AI/plinth/issues/213))
+- Add an independent toggle for Markdown code block line numbers ([#203](https://github.com/DEEIX-AI/plinth/issues/203))
+- Center newly opened Settings windows over their source window ([#224](https://github.com/DEEIX-AI/plinth/issues/224))
+- Add native Word (`.docx`) XML reading and import support and unify library file card styling ([#182](https://github.com/DEEIX-AI/plinth/issues/182))
+- Add folder hover action icons, sidebar drag reordering, and card dragging, plus spring animations, delayed handles, and edge autoscroll for Markdown block dragging ([#181](https://github.com/DEEIX-AI/plinth/issues/181), [#185](https://github.com/DEEIX-AI/plinth/issues/185), [#202](https://github.com/DEEIX-AI/plinth/issues/202))
 
 ### ⚡ Optimization
 
-- Move sync, import, export, and trash work off the UI thread for smoother editing ([#49](https://github.com/DEEIX-AI/plinth/issues/49))
-- Align Markdown typesetting margins to three rails and unify vertical spacing rhythm ([#184](https://github.com/DEEIX-AI/plinth/issues/184))
-- Reduce release binary size, remove unused dependencies, and exclude deferred experimental binaries and `plinth-ext` from default builds ([#176](https://github.com/DEEIX-AI/plinth/issues/176), [#178](https://github.com/DEEIX-AI/plinth/issues/178))
+- Move sync, import, export, and move-to-trash operations off the UI thread for smoother everyday editing ([#49](https://github.com/DEEIX-AI/plinth/issues/49))
+- Align Markdown reading margins to consistent vertical rails and unify vertical spacing rhythm ([#184](https://github.com/DEEIX-AI/plinth/issues/184))
+- Slim down release installers by removing unused dependencies and excluding deferred experimental modules from default builds ([#176](https://github.com/DEEIX-AI/plinth/issues/176), [#178](https://github.com/DEEIX-AI/plinth/issues/178))
 
 ### 🐛 Fixed
 
-- Accept `--workspace` before `theme`/`import` subcommands and skip YAML/TOML frontmatter lines in `plinth-cli outline` ([#262](https://github.com/DEEIX-AI/plinth/issues/262))
-- Use overlapped named-pipe I/O with timeouts for Windows single-instance IPC ([#51](https://github.com/DEEIX-AI/plinth/issues/51))
-- Escape plain-text paste, parse HTML tables on paste, wire inline pairs, strip trailing newlines and decode file URIs from clipboard files, and add copy variants ([#196](https://github.com/DEEIX-AI/plinth/issues/196), [#215](https://github.com/DEEIX-AI/plinth/issues/215))
-- Route external opens without overwriting active workspaces, open new-window file targets as files, block nested workspaces across windows, clean up close-folder backups, isolate folderless windows, and fix recycle bin flags ([#193](https://github.com/DEEIX-AI/plinth/issues/193), [#209](https://github.com/DEEIX-AI/plinth/issues/209), [#210](https://github.com/DEEIX-AI/plinth/issues/210), [#219](https://github.com/DEEIX-AI/plinth/issues/219))
-- Preserve case-only rename paths across caches, attribution, and links; surface external deletions with recreate confirmation; close broken symlink tabs; stream KeepBoth conflict copies in original encoding; and fix conflict close focus steal, TakeDisk refresh, KeepMine base, and read-only recovery ([#208](https://github.com/DEEIX-AI/plinth/issues/208), [#211](https://github.com/DEEIX-AI/plinth/issues/211), [#212](https://github.com/DEEIX-AI/plinth/issues/212), [#214](https://github.com/DEEIX-AI/plinth/issues/214))
-- Keep the add-property input anchored when a note has no frontmatter, preserve list markers when focusing inline-formatted items, fall back to full Markdown parse when a prior leaf extends past an edit gap, and prefer regular font faces for family names ([#180](https://github.com/DEEIX-AI/plinth/issues/180), [#183](https://github.com/DEEIX-AI/plinth/issues/183), [#189](https://github.com/DEEIX-AI/plinth/issues/189), [#201](https://github.com/DEEIX-AI/plinth/issues/201))
+- Fix `plinth-cli` rejecting `--workspace` before `theme`/`import` subcommands and prevent `outline` from misparsing YAML/TOML frontmatter ([#262](https://github.com/DEEIX-AI/plinth/issues/262))
+- Fix potential hangs during Windows single-instance window handoff by using timed asynchronous named-pipe communication ([#51](https://github.com/DEEIX-AI/plinth/issues/51))
+- Fix plain-text paste escaping, HTML table pasting, inline delimiter pairing, clipboard file path decoding, and multi-format copy options ([#196](https://github.com/DEEIX-AI/plinth/issues/196), [#215](https://github.com/DEEIX-AI/plinth/issues/215))
+- Fix external file opens overwriting the active workspace, new-window file routing, nested workspace opens across windows, leftover draft backups after closing a folder, and move-to-trash edge cases ([#193](https://github.com/DEEIX-AI/plinth/issues/193), [#209](https://github.com/DEEIX-AI/plinth/issues/209), [#210](https://github.com/DEEIX-AI/plinth/issues/210), [#219](https://github.com/DEEIX-AI/plinth/issues/219))
+- Fix cache and backlink sync on case-only renames, prompt to recreate externally deleted files, close broken symlink tabs, preserve original file encoding when saving both conflict copies, and fix focus, reload, baseline, and read-only recovery bugs in conflict resolution ([#208](https://github.com/DEEIX-AI/plinth/issues/208), [#211](https://github.com/DEEIX-AI/plinth/issues/211), [#212](https://github.com/DEEIX-AI/plinth/issues/212), [#214](https://github.com/DEEIX-AI/plinth/issues/214))
+- Fix add-property input positioning on notes without existing frontmatter ([#189](https://github.com/DEEIX-AI/plinth/issues/189))
+- Fix disappearing list markers when focusing inline-formatted list items and missed preceding blocks during incremental Markdown reparsing ([#180](https://github.com/DEEIX-AI/plinth/issues/180), [#183](https://github.com/DEEIX-AI/plinth/issues/183))
+- Fix font family resolution to prefer Regular faces instead of bold or italic variants ([#201](https://github.com/DEEIX-AI/plinth/issues/201))
 
 [Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.8)
 

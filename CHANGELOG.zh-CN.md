@@ -2,32 +2,35 @@
 
 ### ✨ 新功能
 
-- 新增应用内稳定版 / 测试版更新通道切换（`update.channel`），并在 macOS、Windows 与 Linux 发布包中嵌入双通道更新源（[#266](https://github.com/DEEIX-AI/plinth/issues/266)）
-- 新增原生 Obsidian Bases（`.base`）数据库视图预览与编辑能力（[#256](https://github.com/DEEIX-AI/plinth/issues/256)）
+- 新增应用内稳定版 / 测试版更新通道切换（设置 › 通用 › 更新），支持按需抢先体验 Beta 版本（[#266](https://github.com/DEEIX-AI/plinth/issues/266)）
+- 新增原生 Obsidian Bases（`.base`）数据库视图预览与双向属性编辑（[#256](https://github.com/DEEIX-AI/plinth/issues/256)）
 - 新增本地版本历史快照、「视图」菜单窗口置顶切换以及清空最近打开记录命令（[#223](https://github.com/DEEIX-AI/plinth/issues/223)）
-- 支持跨窗口拆离与合并标签页，并支持重新打开已关闭的草稿文档（[#217](https://github.com/DEEIX-AI/plinth/issues/217)）
-- 快速打开面板支持标题检索、支持行内 Tab 跳出与 Setext 标题大纲识别，并完善文件打开行为设置（[#222](https://github.com/DEEIX-AI/plinth/issues/222)）
-- 跨文档复制粘贴时自动重算相对路径，支持将文件拖入正文插为相对路径链接，并新增未使用图片清理（[#220](https://github.com/DEEIX-AI/plinth/issues/220), [#221](https://github.com/DEEIX-AI/plinth/issues/221)）
-- 已丢弃的未保存草稿自动归档保留 30 天以便误删找回（[#218](https://github.com/DEEIX-AI/plinth/issues/218)）
-- 新增启动行为选项、默认新建文件夹与草稿侧边栏记忆，统一新建窗口与编码菜单入口，并持久化无文件夹窗口会话（[#195](https://github.com/DEEIX-AI/plinth/issues/195), [#213](https://github.com/DEEIX-AI/plinth/issues/213)）
-- 支持独立的 Markdown 代码块行号开关，新打开的设置窗口相对来源窗口居中显示（[#203](https://github.com/DEEIX-AI/plinth/issues/203), [#224](https://github.com/DEEIX-AI/plinth/issues/224)）
-- 新增原生 DocxXML 阅读与导入能力，并统一资料库文件卡片样式（[#182](https://github.com/DEEIX-AI/plinth/issues/182)）
-- 文件树支持目录悬停操作图标、拖拽重排与卡片拖拽，正文块级拖拽引入弹簧动画、延迟手柄与边缘自动滚动（[#181](https://github.com/DEEIX-AI/plinth/issues/181), [#185](https://github.com/DEEIX-AI/plinth/issues/185), [#202](https://github.com/DEEIX-AI/plinth/issues/202)）
+- 支持跨窗口拖出与合并标签页，并支持重新打开已关闭的未保存草稿（[#217](https://github.com/DEEIX-AI/plinth/issues/217)）
+- 快速打开面板新增标题检索，写作时支持行内格式按 Tab 跳出、下划线式标题大纲识别，并完善文件打开行为设置（[#222](https://github.com/DEEIX-AI/plinth/issues/222)）
+- 跨文档复制粘贴时自动修正图片与链接的相对路径，支持将文件拖入正文插入相对路径链接，并新增未引用图片清理功能（[#220](https://github.com/DEEIX-AI/plinth/issues/220), [#221](https://github.com/DEEIX-AI/plinth/issues/221)）
+- 已关闭丢弃的未保存草稿自动归档保留 30 天，方便误删找回（[#218](https://github.com/DEEIX-AI/plinth/issues/218)）
+- 新增启动行为与默认新建文件夹设置、记住草稿侧边栏状态，统一新建窗口与编码菜单入口，并保留无工作区窗口的会话（[#195](https://github.com/DEEIX-AI/plinth/issues/195), [#213](https://github.com/DEEIX-AI/plinth/issues/213)）
+- 支持独立开启或关闭 Markdown 代码块行号（[#203](https://github.com/DEEIX-AI/plinth/issues/203)）
+- 新打开的设置窗口相对来源窗口居中显示（[#224](https://github.com/DEEIX-AI/plinth/issues/224)）
+- 新增 Word（`.docx`）XML 文档原生阅读与导入支持，并统一资料库文件卡片样式（[#182](https://github.com/DEEIX-AI/plinth/issues/182)）
+- 文件树新增目录悬停快捷图标、拖拽排序与卡片拖拽；正文块级拖拽引入弹簧动画、延迟手柄与边缘自动滚动（[#181](https://github.com/DEEIX-AI/plinth/issues/181), [#185](https://github.com/DEEIX-AI/plinth/issues/185), [#202](https://github.com/DEEIX-AI/plinth/issues/202)）
 
 ### ⚡ 优化与性能
 
-- 将同步、导入、导出与移入废纸篓操作迁出 UI 主线程，提升日常编辑流畅度（[#49](https://github.com/DEEIX-AI/plinth/issues/49)）
-- 将 Markdown 排版边距对齐至三条纵向参考线并统一纵向节奏间距（[#184](https://github.com/DEEIX-AI/plinth/issues/184)）
-- 精简发布安装包体积、移除未使用的依赖项，并将暂缓的实验性二进制与 `plinth-ext` 移出默认构建（[#176](https://github.com/DEEIX-AI/plinth/issues/176), [#178](https://github.com/DEEIX-AI/plinth/issues/178)）
+- 将同步、导入、导出与移入废纸篓操作迁出界面主线程，提升日常编辑流畅度（[#49](https://github.com/DEEIX-AI/plinth/issues/49)）
+- 统一 Markdown 正文排版对齐基线与纵向段落节奏间距，阅读层次更清晰（[#184](https://github.com/DEEIX-AI/plinth/issues/184)）
+- 精简发布安装包体积，移除未使用的依赖项与暂缓发布的实验模块（[#176](https://github.com/DEEIX-AI/plinth/issues/176), [#178](https://github.com/DEEIX-AI/plinth/issues/178)）
 
 ### 🐛 问题修复
 
-- 修复 `plinth-cli` 在 `theme` / `import` 子命令前传 `--workspace` 报错及 `outline` 误解析 YAML/TOML 属性头的问题（[#262](https://github.com/DEEIX-AI/plinth/issues/262)）
-- Windows 单实例 IPC 改用带超时的重叠命名管道 I/O（[#51](https://github.com/DEEIX-AI/plinth/issues/51)）
-- 纯文本粘贴自动转义、支持粘贴 HTML 表格、补全行内符号配对、去除剪贴板文件尾行换行与 URI 解码，并补齐多种复制格式（[#196](https://github.com/DEEIX-AI/plinth/issues/196), [#215](https://github.com/DEEIX-AI/plinth/issues/215)）
-- 修复外部打开覆盖当前工作区、新建窗口按路径打开文件、跨窗口嵌套同一工作区、关闭目录残留备份及回收站标志位错误（[#193](https://github.com/DEEIX-AI/plinth/issues/193), [#209](https://github.com/DEEIX-AI/plinth/issues/209), [#210](https://github.com/DEEIX-AI/plinth/issues/210), [#219](https://github.com/DEEIX-AI/plinth/issues/219)）
-- 大小写改名同步保留缓存/归属/双链路径、外部删除时提示重建确认、关闭失效符号链接标签、按原编码流式保存双留冲突副本，并修复冲突关闭抢焦、TakeDisk 刷新、KeepMine 基准与只读恢复问题（[#208](https://github.com/DEEIX-AI/plinth/issues/208), [#211](https://github.com/DEEIX-AI/plinth/issues/211), [#212](https://github.com/DEEIX-AI/plinth/issues/212), [#214](https://github.com/DEEIX-AI/plinth/issues/214)）
-- 修复无属性头时「添加属性」输入框位置偏移、聚焦行内格式列表项保留列表前缀、跨编辑区增量解析遗漏前置块与字体族优先匹配常规字重的问题（[#180](https://github.com/DEEIX-AI/plinth/issues/180), [#183](https://github.com/DEEIX-AI/plinth/issues/183), [#189](https://github.com/DEEIX-AI/plinth/issues/189), [#201](https://github.com/DEEIX-AI/plinth/issues/201)）
+- 修复 `plinth-cli` 在子命令前传入 `--workspace` 参数报错，以及大纲命令误解析文档属性头的问题（[#262](https://github.com/DEEIX-AI/plinth/issues/262)）
+- 修复 Windows 单实例唤醒通信在异常情况下可能阻塞的问题，改用带超时的异步命名管道通信（[#51](https://github.com/DEEIX-AI/plinth/issues/51)）
+- 修复纯文本粘贴转义、HTML 表格粘贴、行内符号配对、剪贴板文件路径解码与尾行换行清理，并补齐多种复制格式（[#196](https://github.com/DEEIX-AI/plinth/issues/196), [#215](https://github.com/DEEIX-AI/plinth/issues/215)）
+- 修复外部打开文件误覆盖当前工作区、新建窗口按路径打开文件异常、跨窗口嵌套同一工作区、关闭目录残留草稿备份以及移入废纸篓的边界问题（[#193](https://github.com/DEEIX-AI/plinth/issues/193), [#209](https://github.com/DEEIX-AI/plinth/issues/209), [#210](https://github.com/DEEIX-AI/plinth/issues/210), [#219](https://github.com/DEEIX-AI/plinth/issues/219)）
+- 修复仅修改文件名大小写时缓存与双链不同步、外部删除文件缺少重建提示、失效符号链接标签未关闭，以及文件冲突处理中「保留双方」原编码保存、「采用磁盘版本」刷新、「保留本地版本」基准错乱、关闭抢焦与只读恢复问题（[#208](https://github.com/DEEIX-AI/plinth/issues/208), [#211](https://github.com/DEEIX-AI/plinth/issues/211), [#212](https://github.com/DEEIX-AI/plinth/issues/212), [#214](https://github.com/DEEIX-AI/plinth/issues/214)）
+- 修复无属性头笔记点击「添加属性」时输入框位置偏移的问题（[#189](https://github.com/DEEIX-AI/plinth/issues/189)）
+- 修复编辑带行内格式的列表项时列表前缀消失，以及跨区块编辑时增量解析遗漏前置内容的问题（[#180](https://github.com/DEEIX-AI/plinth/issues/180), [#183](https://github.com/DEEIX-AI/plinth/issues/183)）
+- 修复选择字体族时未优先匹配常规（Regular）字重导致正文意外加粗或倾斜的问题（[#201](https://github.com/DEEIX-AI/plinth/issues/201)）
 
 [下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.8)
 
