@@ -69,10 +69,8 @@ fn search_finds_settings_on_every_page() {
     // 「严格模式」已作为 Markdown 页正式设置回归；已撤下的旧页文案仍不参与搜索。
     search(&mut app, "严格模式");
     assert!(listed(&app).0.contains(&Setting::MarkdownStrictMode));
-    for query in ["SSH 远程"] {
-        search(&mut app, query);
-        assert!(listed(&app).0.is_empty(), "{query}");
-    }
+    search(&mut app, "SSH 远程");
+    assert!(listed(&app).0.is_empty(), "SSH 远程");
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");

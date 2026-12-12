@@ -5,9 +5,9 @@ use pulldown_cmark::Options;
 /// 控制单次 Markdown 文档解析与实时揭示启用哪些扩展语法。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ParseOptions {
-    /// 将普通单换行直接视为可见换行（否则按 CommonMark 规则折叠软换行）。
+    /// 将普通单换行直接视为可见换行（否则按 `CommonMark` 规则折叠软换行）。
     pub preserve_line_breaks: bool,
-    /// 严格 CommonMark / GFM 模式：关闭高亮、上下标、Wiki 双链、`%%` 注释与 LaTeX `\(...\)`/`\[...\]`。
+    /// 严格 `CommonMark` / GFM 模式：关闭高亮、上下标、Wiki 双链、`%%` 注释与 LaTeX `\(...\)`/`\[...\]`。
     pub strict_mode: bool,
     /// 是否启用 `==高亮==` 扩展语法。
     pub highlight: bool,

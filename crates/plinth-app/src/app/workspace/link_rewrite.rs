@@ -125,7 +125,7 @@ pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::
     plinth_backend::fs::create_dir_all(&trash_root)?;
 
     let mut dest = trash_root.join(rel);
-    if dest.symlink_metadata().is_ok() {
+    if plinth_backend::fs::symlink_metadata(&dest).is_ok() {
         let parent = dest.parent().unwrap_or(&trash_root).to_path_buf();
         let is_dir = plinth_backend::fs::is_dir(path);
         let stem = path
@@ -149,7 +149,7 @@ pub(in crate::app) fn move_to_workspace_trash(root: &Path, path: &Path) -> std::
                 format!("{name}-{counter}")
             };
             let candidate = parent.join(candidate_name);
-            if candidate.symlink_metadata().is_err() {
+            if plinth_backend::fs::symlink_metadata(&candidate).is_err() {
                 dest = candidate;
                 break;
             }
@@ -884,7 +884,7 @@ impl App {
                 links = links
             );
             let confirm = t!("workspace-links-confirm-button");
-            self.show_confirm(&message, &detail, &confirm, move |ok| {
+            self.show_confirm(&message, &detail, confirm, move |ok| {
                 ok.then(|| UserEvent::ApplyLinkRewrites(Box::new(plan.clone())))
             });
             return;

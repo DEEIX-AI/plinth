@@ -488,7 +488,7 @@ pub enum Setting {
     SpellCheck,
     /// 编辑与写作页：自定义拼写检查词典词条（逗号分隔）。
     SpellCheckDictionary,
-    /// Markdown 页：严格 CommonMark / GFM 模式（关闭非标准扩展语法）。
+    /// Markdown 页：严格 `CommonMark` / GFM 模式（关闭非标准扩展语法）。
     MarkdownStrictMode,
     /// Markdown 页：无序列表默认标记符号（`-` / `*` / `+`）。
     MarkdownBulletMarker,

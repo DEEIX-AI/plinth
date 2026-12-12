@@ -68,9 +68,7 @@ pub(crate) fn sample_code_block_demo(
 ) -> CodeBlockDemoState {
     let t = t_ms % DEMO_CYCLE_MS;
     let opacity = cycle_opacity(t);
-    let scroll_x = if word_wrap {
-        0.0
-    } else if t < 650 {
+    let scroll_x = if word_wrap || t < 650 {
         0.0
     } else if t < 1800 {
         ease_in_out_cubic((t - 650) as f32 / (1800 - 650) as f32)

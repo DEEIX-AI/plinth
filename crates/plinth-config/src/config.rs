@@ -181,7 +181,7 @@ pub struct Config {
     pub markdown_spell_check_dictionary: Option<Vec<String>>,
     /// Render ordinary single newlines as visible breaks in Markdown (defaults to `true`).
     pub markdown_preserve_line_breaks: Option<bool>,
-    /// 是否严格遵循 CommonMark / GFM（关闭高亮、上下标、Wiki 双链、`%%` 注释与 LaTeX `\(..\)`），默认为否。
+    /// 是否严格遵循 `CommonMark` / GFM（关闭高亮、上下标、Wiki 双链、`%%` 注释与 LaTeX `\(..\)`），默认为否。
     pub markdown_strict_mode: Option<bool>,
     /// YAML Front Matter 属性头的展示方式（属性面板 / YAML 源码 / 隐藏），默认为属性面板。
     pub markdown_front_matter_view: Option<FrontMatterView>,
