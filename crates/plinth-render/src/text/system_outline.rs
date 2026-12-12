@@ -69,7 +69,7 @@ impl SystemOutlines {
         _glyph: u16,
         _size: f32,
         _dx: f32,
-        _slant: f32,
+        _shape: (f32, f32),
         _bold: f32,
     ) -> Option<Coverage> {
         match *self {}
@@ -181,21 +181,21 @@ mod macos {
 
         /// 把字形 `glyph` 填充成覆盖率位图；字形没有轮廓（如空格）时返回 `None`。
         ///
-        /// `size` 是字号（物理像素），`dx` 是整体的右移量（亚像素定位），`slant` 是倾斜角的正切
-        /// （0 为直立），`bold` 大于 0 时沿轮廓再描一圈该像素宽度的边。由 CoreGraphics 按面积计算
-        /// 覆盖率。
+        /// `size` 是字号（物理像素），`dx` 是整体的右移量（亚像素定位），`(slant, squeeze)`
+        /// 分别为倾斜角的正切（0 为直立）和水平缩放系数（1.0 为不缩放），`bold` 大于 0 时
+        /// 沿轮廓再描一圈该像素宽度的边。由 CoreGraphics 按面积计算覆盖率。
         pub(crate) fn fill(
             &self,
             glyph: u16,
             size: f32,
             dx: f32,
-            slant: f32,
+            (slant, squeeze): (f32, f32),
             bold: f32,
         ) -> Option<Coverage> {
             let scale = f64::from(size) / SIZE;
             // CoreGraphics 的 y 轴向上：x 加上 y 乘以正切，越往上越靠右。
             let transform = CGAffineTransform {
-                a: scale,
+                a: scale * f64::from(squeeze),
                 b: 0.0,
                 c: scale * f64::from(slant),
                 d: scale,

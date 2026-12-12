@@ -110,12 +110,7 @@ impl Presenter {
             return Some(Duration::ZERO);
         }
         let pre_present = acquire_start.map_or(Duration::ZERO, |t| t.elapsed());
-        paint(Canvas {
-            px: &mut buffer[..],
-            width,
-            height,
-            stride: width,
-        });
+        paint(Canvas::new(&mut buffer[..], width, height, width));
         let commit_start = timed.then(Instant::now);
         let _ = buffer.present();
         flush_copies();

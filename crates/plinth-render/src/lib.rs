@@ -7,6 +7,7 @@
 
 mod cache;
 mod draw;
+mod parallel;
 mod present;
 mod text;
 
@@ -17,12 +18,13 @@ use std::sync::Arc;
 
 use swash::scale::image::Content;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
-use swash::zeno::{Angle, Format, Transform, Vector};
+use swash::zeno::{Format, Transform, Vector};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::window::Window;
 
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
 pub use draw::frame::{CellPainter, Frame};
+pub use draw::snap::snap_stroke_width;
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};
@@ -33,6 +35,7 @@ pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
 use cache::{FastMap, Generations};
 use draw::canvas::{Canvas, IRect};
+use draw::frame::Pending;
 use draw::stroke_cache::StrokeCache;
 #[cfg(not(target_arch = "wasm32"))]
 use present::Presenter;
@@ -183,6 +186,21 @@ pub struct Metrics {
     pub cap_height: f32,
 }
 
+impl Metrics {
+    /// 把等宽字符格宽 [`Self::cell`] 对齐到 `scale` 缩放下的整数物理像素，避免分数倍缩放时
+    /// 相邻列宽抖动或框线接缝错位。
+    #[must_use]
+    pub fn on_pixel_grid(self, scale: f32) -> Metrics {
+        if !scale.is_finite() || scale <= 0.0 || self.cell <= 0.0 {
+            return self;
+        }
+        Metrics {
+            cell: (self.cell * scale).round().max(1.0) / scale,
+            ..self
+        }
+    }
+}
+
 /// 字形缓存一代的软上限（字节，2 MiB）。
 ///
 /// 缓存分新旧两代（见 `Generations`），通常合计最多约 4 MiB；超过上限时在下一帧开始时换代，
@@ -280,11 +298,15 @@ pub struct Renderer {
     gamma: [u8; 256],
     /// `gamma` 是否为深色背景的映射表（见 [`is_dark`]）。
     dark: bool,
-    /// 逻辑像素到物理像素的倍数：系统的缩放系数乘以 [`Self::zoom`]；调用 [`Self::resize`] 和
+    /// 显示器的基础缩放系数（不含用户界面缩放）。
+    base_scale: f32,
+    /// 逻辑像素到物理像素的倍数：[`Self::base_scale`] 乘以 [`Self::zoom`]；调用 [`Self::resize`] 和
     /// [`Self::set_zoom`] 时更新。
     scale: f32,
     /// 界面缩放倍数，1 为不缩放（见 [`Self::set_zoom`]）。
     zoom: f32,
+    /// 并行线程数上限；0 表示自动选择（见 [`parallel::threads`]），1 表示禁用并行。
+    threads: usize,
     /// 当前背景色，打包成 `0xAARRGGBB`。
     background: u32,
     /// 下一帧必然被不透明内容完全覆盖的区域（逻辑像素），填充背景色时跳过，见
@@ -292,6 +314,8 @@ pub struct Renderer {
     cover: Option<Rect>,
     /// 下一帧的底色矩形（物理像素），见 [`Self::base_next_frame`]。
     base: Vec<(IRect, u32)>,
+    /// 复用的延迟字形队列。
+    pending: Pending,
     /// `Canvas::fill_layered` 复用的行缓冲。
     row: Vec<u32>,
     /// 上一次成功呈现的帧是否使用了硬件光标层。
@@ -403,11 +427,14 @@ impl Renderer {
             strokes: StrokeCache::new(),
             gamma: gamma_for(background),
             dark: is_dark(background),
+            base_scale: scale,
             scale,
             zoom: 1.0,
+            threads: 0,
             background: background.argb(),
             cover: None,
             base: Vec::new(),
+            pending: Pending::default(),
             row: Vec::new(),
             has_hardware_carets: false,
             caret_visible: true,
@@ -465,11 +492,14 @@ impl Renderer {
             strokes: StrokeCache::new(),
             gamma: gamma_for(background),
             dark: is_dark(background),
+            base_scale: scale,
             scale,
             zoom: 1.0,
+            threads: 0,
             background: background.argb(),
             cover: None,
             base: Vec::new(),
+            pending: Pending::default(),
             row: Vec::new(),
             has_hardware_carets: false,
             caret_visible: true,
@@ -529,8 +559,20 @@ impl Renderer {
     /// 窗口的物理尺寸不变，逻辑尺寸随之变小或变大，界面、编辑区和终端同时按该倍数放大或
     /// 缩小；字形按新的物理像素字号光栅化，缩放后仍然清晰。
     pub fn set_zoom(&mut self, zoom: f32) {
-        self.scale = self.scale / self.zoom * zoom;
+        let zoom = if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        };
         self.zoom = zoom;
+        self.scale = self.base_scale * self.zoom;
+    }
+
+    /// 设置绘制与字形批混合的线程数：1 禁用并行，0（默认）按 CPU 核心数自动选择。
+    #[must_use]
+    pub fn with_threads(mut self, threads: usize) -> Renderer {
+        self.threads = threads;
+        self
     }
 
     /// 窗口尺寸或系统的缩放系数变化时调用。
@@ -544,7 +586,8 @@ impl Renderer {
             let size = window.inner_size();
             let scale = window.scale_factor();
 
-            self.scale = scale as f32 * self.zoom;
+            self.base_scale = scale as f32;
+            self.scale = self.base_scale * self.zoom;
             // 呈现缓冲的像素密度取决于屏幕，与界面缩放无关。
             presenter.resize(size.width, size.height, scale);
             self.has_hardware_carets = false;
@@ -554,6 +597,7 @@ impl Renderer {
     /// 调整离屏画布尺寸与缩放系数（供网页 Canvas 尺寸变化时原地复用渲染器与字形缓存）。
     pub fn resize_offscreen(&mut self, width: f32, height: f32, scale: f32) {
         let base_scale = scale.max(1.0);
+        self.base_scale = base_scale;
         self.scale = base_scale * self.zoom;
         let w = (width * base_scale).round().max(1.0) as u32;
         let h = (height * base_scale).round().max(1.0) as u32;
@@ -743,14 +787,21 @@ impl Renderer {
                 (area.x0 + 1, area.y0 + 1, area.x1 - 1, area.y1 - 1);
             Covered::new(area, 0.0)
         });
-        let (based, row) = (&self.base, &mut self.row);
+        self.pending.clear();
+        let threads = if self.threads == 0 {
+            parallel::threads()
+        } else {
+            self.threads
+        };
+        let (based, row, pending) = (&self.base, &mut self.row, &mut self.pending);
         let paint = |mut canvas: Canvas<'_>, hardware_carets: Option<&mut Vec<CaretOverlay>>| {
+            canvas = canvas.with_threads(threads);
             if based.is_empty() {
                 canvas.fill_except(background, cover);
             } else {
                 canvas.fill_layered(background, based, row);
             }
-            paint(&mut Frame {
+            let mut frame = Frame {
                 canvas,
                 glyphs,
                 strokes,
@@ -763,8 +814,11 @@ impl Renderer {
                 toward: None,
                 background,
                 based,
+                pending: (threads > 1).then_some(pending),
                 hardware_carets,
-            });
+            };
+            paint(&mut frame);
+            frame.flush();
         };
 
         let mut collected_carets: Vec<CaretOverlay> = Vec::new();
@@ -789,12 +843,12 @@ impl Renderer {
             }),
             Target::Image(image) => {
                 paint(
-                    Canvas {
-                        px: &mut image.pixels,
-                        width: image.width as usize,
-                        height: image.height as usize,
-                        stride: image.width as usize,
-                    },
+                    Canvas::new(
+                        &mut image.pixels,
+                        image.width as usize,
+                        image.height as usize,
+                        image.width as usize,
+                    ),
                     None,
                 );
                 Some(std::time::Duration::ZERO)
@@ -834,12 +888,7 @@ impl Renderer {
         let mut glyphs = self.glyphs.borrow_mut();
         let mut pass = |background: u32| {
             let mut px = vec![0; w * h];
-            let mut canvas = Canvas {
-                px: &mut px,
-                width: w,
-                height: h,
-                stride: w,
-            };
+            let mut canvas = Canvas::new(&mut px, w, h, w);
             canvas.fill(background);
             paint(&mut Frame {
                 canvas,
@@ -854,6 +903,7 @@ impl Renderer {
                 toward: None,
                 background,
                 based: &[],
+                pending: None,
                 hardware_carets: None,
             });
             px

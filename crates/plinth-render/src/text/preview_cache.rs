@@ -186,6 +186,7 @@ impl PreviewFontCache {
             oblique: false,
             bold: false,
             dark,
+            squeeze: 0,
         };
         let entry = glyphs.get_or_insert_with(key, cost, || {
             rasterize_with_gamma(face, scaler, glyph_key, size_px, hinting, gamma)

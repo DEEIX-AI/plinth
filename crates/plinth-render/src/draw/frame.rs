@@ -2,10 +2,45 @@
 //!
 //! [`Frame`] 持有本帧的画布与各个缓存，把逻辑像素坐标换算成物理像素后交给 [`Canvas`] 绘制。
 
+use std::sync::Arc;
+
 use super::*;
+use crate::draw::canvas::BLEND_COST;
 use crate::text::complex::{Cluster, needs_bidi, needs_shaping};
 use plinth_emoji as sequence;
 use unicode_segmentation::UnicodeSegmentation;
+
+mod cells;
+
+pub use cells::CellPainter;
+
+/// 待合并字形队列达到该上限时立即冲刷，避免长时间积攒过大向量。
+const PENDING_LIMIT: usize = 4096;
+
+struct GlyphOp {
+    data: Arc<[u8]>,
+    area: IRect,
+    clip: IRect,
+    color: u32,
+    color_glyph: bool,
+}
+
+/// 延迟并发混合的字形队列；遇到重叠的非字形绘制或帧结束时统一按行带冲刷。
+#[derive(Default)]
+pub(crate) struct Pending {
+    ops: Vec<GlyphOp>,
+    bounds: Option<IRect>,
+    pixels: usize,
+}
+
+impl Pending {
+    /// 清空队列状态，保留已分配容量以实现稳态零分配。
+    pub(crate) fn clear(&mut self) {
+        self.ops.clear();
+        self.bounds = None;
+        self.pixels = 0;
+    }
+}
 
 /// 一帧的绘制上下文：画布、字形缓存、覆盖率表和裁剪区域。
 ///
@@ -39,11 +74,87 @@ pub struct Frame<'a> {
     pub(crate) background: u32,
     /// 已随背景色绘制的底色矩形（物理像素），见 [`Frame::base`]。
     pub(crate) based: &'a [(IRect, u32)],
+    /// 待并发混合的字形队列；单线程或透明离屏帧为 `None`。
+    pub(crate) pending: Option<&'a mut Pending>,
     /// macOS 窗口帧上的硬件光标列表；为 `None` 时走软件绘制。
     pub(crate) hardware_carets: Option<&'a mut Vec<CaretOverlay>>,
 }
 
 impl<'a> Frame<'a> {
+    /// 把队列中尚未绘制的字形按行带并发混合到画布上。
+    pub(crate) fn flush(&mut self) {
+        let Some(pending) = self.pending.as_deref_mut() else {
+            return;
+        };
+        let Some(bounds) = pending.bounds.take() else {
+            return;
+        };
+        let (shape, stride, threads) =
+            (self.canvas.shape(), self.canvas.stride, self.canvas.threads);
+        let (ops, work) = (&pending.ops, pending.pixels * BLEND_COST);
+        let lines = self.canvas.lines(bounds.y0, bounds.y1);
+        crate::parallel::bands(lines, stride, threads, work, |first, band| {
+            let mut band = Canvas::band(band, bounds.y0 as usize + first, shape);
+            for op in ops {
+                if op.color_glyph {
+                    band.rgba(op.area, &op.data, op.color, op.clip);
+                } else {
+                    band.coverage(op.area, &op.data, op.color, op.clip);
+                }
+            }
+        });
+        pending.ops.clear();
+        pending.pixels = 0;
+    }
+
+    /// 当待绘制字形与 `area` 重叠时立即冲刷队列，保证后续图形严格按调用顺序覆盖字形。
+    fn settle(&mut self, area: IRect) {
+        let overlaps = (self.pending.as_deref())
+            .and_then(|p| p.bounds)
+            .is_some_and(|bounds| !bounds.intersect(area).is_empty());
+        if overlaps {
+            self.flush();
+        }
+    }
+
+    /// 把一条字形位图压入并发混合队列，或在禁用队列时直接混合到画布。
+    fn push_glyph(
+        &mut self,
+        area: IRect,
+        clip: IRect,
+        data: Arc<[u8]>,
+        color_glyph: bool,
+        packed_color: u32,
+    ) {
+        let visible = area.intersect(clip).intersect(self.canvas.region);
+        if visible.is_empty()
+            || (color_glyph && packed_color == 0)
+            || (!color_glyph && (packed_color >> 24) == 0)
+        {
+            return;
+        }
+        let Some(pending) = self.pending.as_deref_mut() else {
+            if color_glyph {
+                self.canvas.rgba(area, &data, packed_color, clip);
+            } else {
+                self.canvas.coverage(area, &data, packed_color, clip);
+            }
+            return;
+        };
+        pending.bounds = Some(pending.bounds.map_or(visible, |b| b.union(visible)));
+        pending.pixels += visible.pixels();
+        pending.ops.push(GlyphOp {
+            data,
+            area,
+            clip,
+            color: packed_color,
+            color_glyph,
+        });
+        if pending.ops.len() >= PENDING_LIMIT {
+            self.flush();
+        }
+    }
+
     /// 返回本帧画布的范围（逻辑像素），原点在左上角。
     ///
     /// 窗口绘制时即整个窗口。
@@ -115,7 +226,8 @@ impl<'a> Frame<'a> {
     ///
     /// 之后可用 [`Self::restore_tinted`] 写回该位置，或用 [`Self::blend_snapshot`] 作为图层叠加。
     /// 用于动画：动画开始时绘制并保存一次，动画过程中每帧直接复用，无需每帧重绘不变的内容。
-    pub fn snapshot(&self, rect: Rect) -> Snapshot {
+    pub fn snapshot(&mut self, rect: Rect) -> Snapshot {
+        self.flush();
         let (area, px) = self.canvas.copy(rect.to_pixels(self.scale));
         Snapshot {
             area,
@@ -128,7 +240,8 @@ impl<'a> Frame<'a> {
     ///
     /// 用于每帧都要保存的场景。每帧新分配数 MB 的副本再释放时，macOS 的分配器会保留释放的大块
     /// 内存而不归还系统，打开 `⌘P` 面板时物理内存会多占用三十多 MB。
-    pub fn snapshot_into(&self, rect: Rect, snapshot: &mut Snapshot) {
+    pub fn snapshot_into(&mut self, rect: Rect, snapshot: &mut Snapshot) {
+        self.flush();
         snapshot.area = self
             .canvas
             .copy_into(rect.to_pixels(self.scale), &mut snapshot.px);
@@ -141,6 +254,7 @@ impl<'a> Frame<'a> {
     /// （切换显示器）时不写回。
     pub fn restore_tinted(&mut self, snapshot: &Snapshot, tint: Color) {
         if snapshot.scale == self.scale {
+            self.settle(snapshot.area);
             let tint = self.faded(tint);
             self.canvas
                 .paste_tinted(snapshot.area, &snapshot.px, tint.argb());
@@ -153,6 +267,7 @@ impl<'a> Frame<'a> {
     /// 逐个图形应用不透明度，本方法则使整张卡片一起淡入淡出、一起缩放。缩放系数改变时不绘制。
     pub fn blend_snapshot(&mut self, snapshot: &Snapshot, radius: f32, opacity: f32, scale: f32) {
         if snapshot.scale == self.scale {
+            self.settle(snapshot.area);
             let radius = radius * self.scale;
             self.canvas
                 .blend_layer(snapshot.area, &snapshot.px, opacity, scale, radius);
@@ -179,6 +294,7 @@ impl<'a> Frame<'a> {
         }
         let s = self.scale;
         let clip = clip.intersect(self.limit).to_pixels_outer(s);
+        self.settle(clip);
         self.canvas.blend_layer_at(
             snapshot.area,
             &snapshot.px,
@@ -233,6 +349,7 @@ impl<'a> Frame<'a> {
             height as i32,
         );
         let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+        self.settle(area.intersect(clip));
         self.canvas.rgba(area, rgba, opacity, clip);
     }
 
@@ -248,6 +365,7 @@ impl<'a> Frame<'a> {
         }
         let area = rect.to_pixels(self.scale);
         let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+        self.settle(area.intersect(clip));
         self.canvas.rgba_scaled(area, size, rgba, opacity, clip);
     }
 
@@ -261,6 +379,7 @@ impl<'a> Frame<'a> {
             let area = rect.to_pixels(self.scale);
             let cell = (cell * self.scale).round().max(1.0) as usize;
             let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+            self.settle(area.intersect(clip));
             self.canvas
                 .checker(area, cell, (first.argb(), second.argb()), clip);
             return;
@@ -302,6 +421,7 @@ impl<'a> Frame<'a> {
             return;
         }
         if !self.based.is_empty() {
+            self.flush();
             let all = IRect::new(0, 0, self.canvas.width as i32, self.canvas.height as i32);
             let background = self.background | 0xff00_0000;
             self.canvas.rect(all, background, all, None);
@@ -335,6 +455,7 @@ impl<'a> Frame<'a> {
 
         let area = rect.to_pixels(self.scale);
         let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+        self.settle(area.intersect(clip));
 
         if radii.iter().any(|&r| r > 0.0) {
             let radii = radii.map(|r| r * self.scale);
@@ -360,6 +481,7 @@ impl<'a> Frame<'a> {
         }
         let area = rect.to_pixels(self.scale);
         let clip = self.limit.to_pixels_outer(self.scale);
+        self.settle(area.intersect(clip));
         let radii = [radius * self.scale; 4];
         self.canvas
             .rounded_rect(area, radii, color.argb(), clip, Some(covered));
@@ -375,6 +497,7 @@ impl<'a> Frame<'a> {
         }
         let area = rect.to_pixels(self.scale);
         let clip = self.limit.to_pixels_outer(self.scale);
+        self.settle(area.intersect(clip));
         self.canvas
             .round_corners(area, radius * self.scale, color.argb(), clip);
     }
@@ -388,6 +511,7 @@ impl<'a> Frame<'a> {
         border: Color,
         transparent_corners: bool,
     ) {
+        self.flush();
         let border_px = if border_width > 0.0 {
             (border_width * self.scale).max(1.0)
         } else {
@@ -412,6 +536,7 @@ impl<'a> Frame<'a> {
         }
 
         let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+        self.settle(clip);
         match self.strokes.get(shapes, width, self.scale) {
             // 描边的覆盖率已是线性值，不经过文字使用的覆盖率映射。
             Some((area, mask)) => {
@@ -424,11 +549,24 @@ impl<'a> Frame<'a> {
         }
     }
 
+    /// 与 [`Self::stroke`] 相同，但先将非旋转的横竖直线和细小圆点对齐到物理像素网格以保持边缘锐利。
+    pub fn stroke_snapped(&mut self, shapes: &[Stroke], width: f32, color: Color, clip: Rect) {
+        thread_local! {
+            static SNAPPED: std::cell::RefCell<Vec<Stroke>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        SNAPPED.with(|scratch| {
+            let mut snapped = scratch.borrow_mut();
+            crate::draw::snap::snap_strokes(shapes, width, self.scale, &mut snapped);
+            self.stroke(&snapped, width, color, clip);
+        });
+    }
+
     /// Draw a changing line segment without populating the icon mask cache.
     pub fn line(&mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Color, clip: Rect) {
         let color = self.faded(color);
         if color.a > 0.0 {
             let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+            self.settle(clip);
             self.canvas
                 .line(from, to, width, self.scale, color.argb(), clip);
         }
@@ -445,6 +583,7 @@ impl<'a> Frame<'a> {
         let s = self.scale;
         let scaled: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (x * s, y * s)).collect();
         let clip = clip.intersect(self.limit).to_pixels_outer(s);
+        self.settle(clip);
         self.canvas.polygon(&scaled, color.argb(), clip);
     }
 
@@ -463,6 +602,7 @@ impl<'a> Frame<'a> {
         let s = self.scale;
         let scaled: Vec<_> = points.iter().map(|&(x, y)| (x * s, y * s)).collect();
         let clip = clip.intersect(self.limit).to_pixels_outer(s);
+        self.settle(clip);
         let start = top * s;
         let length = ((bottom - top) * s).max(f32::EPSILON);
         self.canvas.polygon_rows(&scaled, clip, |row| {
@@ -502,6 +642,7 @@ impl<'a> Frame<'a> {
             oblique: self.glyphs.fonts.needs_oblique(kind, slot, faux.italic),
             bold: faux_bold,
             dark: self.dark,
+            squeeze: 0,
         };
         let glyph = self.glyphs.get(key, size * s, self.gamma)?;
         (glyph.height > 0).then(|| {
@@ -530,6 +671,7 @@ impl<'a> Frame<'a> {
         }
         let area = Rect::new(rect.x, rect.y + offset, rect.w, rect.h).to_pixels(self.scale);
         let clip = self.limit.to_pixels_outer(self.scale);
+        self.settle(clip);
         self.canvas.shadow(
             area,
             radius * self.scale,
@@ -606,7 +748,13 @@ impl<'a> Frame<'a> {
                             glyph.width as i32,
                             glyph.height as i32,
                         );
-                        Self::paint_bitmap(&mut self.canvas, area, glyph, faded, clip_px);
+                        let (data, color_glyph) = (Arc::clone(&glyph.data), glyph.color);
+                        let packed = if color_glyph {
+                            (faded.a.clamp(0.0, 1.0) * 255.0) as u32
+                        } else {
+                            faded.argb()
+                        };
+                        self.push_glyph(area, clip_px, data, color_glyph, packed);
                     }
                 }
                 pen += advance;
@@ -1088,6 +1236,7 @@ impl<'a> Frame<'a> {
             oblique: self.glyphs.fonts.needs_oblique(kind, slot, faux.italic),
             bold: faux_bold,
             dark: self.dark,
+            squeeze: 0,
         };
         let Some(glyph) = self.glyphs.get(key, size * s, self.gamma) else {
             return;
@@ -1099,130 +1248,13 @@ impl<'a> Frame<'a> {
             glyph.width as i32,
             glyph.height as i32,
         );
-
-        Self::paint_bitmap(&mut self.canvas, area, glyph, color, clip);
-    }
-
-    fn paint_bitmap(
-        canvas: &mut Canvas<'_>,
-        area: IRect,
-        glyph: &Glyph,
-        color: Color,
-        clip: IRect,
-    ) {
-        if glyph.color {
-            let opacity = (color.a.clamp(0.0, 1.0) * 255.0) as u32;
-            canvas.rgba(area, &glyph.data, opacity, clip);
+        let (data, color_glyph) = (Arc::clone(&glyph.data), glyph.color);
+        let packed = if color_glyph {
+            (color.a.clamp(0.0, 1.0) * 255.0) as u32
         } else {
-            canvas.coverage(area, &glyph.data, color.argb(), clip);
-        }
-    }
-}
-
-/// 单行等宽网格文字的批量绘制上下文（由 [`Frame::cell_painter`] 创建）。
-///
-/// 复用本行共享的物理像素裁剪框、基线纵坐标、物理字号与最近一次的颜色打包值，
-/// 避免逐字符重复进行浮点缩放、裁剪相交与颜色转换。
-pub struct CellPainter<'f, 'a> {
-    frame: &'f mut Frame<'a>,
-    size: f32,
-    size_px: f32,
-    size_q: u32,
-    baseline: f32,
-    baseline_px: i32,
-    cell: f32,
-    clip: Rect,
-    clip_px: IRect,
-    last_color: Option<(Color, u32)>,
-}
-
-impl CellPainter<'_, '_> {
-    #[inline]
-    fn color_argb(&mut self, color: Color) -> u32 {
-        if let Some((last, argb)) = self.last_color
-            && last == color
-        {
-            return argb;
-        }
-        let argb = self.frame.faded(color).argb();
-        self.last_color = Some((color, argb));
-        argb
-    }
-
-    /// 在等宽网格上绘制单个字符 `c`（占 `cells` 格）。
-    #[inline]
-    pub fn draw_char(&mut self, kind: FontKind, x: f32, cells: usize, c: char, color: Color) {
-        if c.is_whitespace() || c.is_control() {
-            return;
-        }
-        let argb = self.color_argb(color);
-        let alpha = argb >> 24;
-        if alpha == 0 {
-            return;
-        }
-
-        let info = self.frame.glyphs.lookup_cell(kind, self.size, c);
-        let draw_x = x + ((self.cell * cells as f32 - info.advance) / 2.0).max(0.0);
-        let s = self.frame.scale;
-        let (snapped, subpixel) = if full_width(c) || info.emoji {
-            ((draw_x * s).round() as i32, 0u8)
-        } else {
-            let quarters = (draw_x * s * 4.0).round();
-            let snapped = (quarters / 4.0).floor();
-            (snapped as i32, (quarters - snapped * 4.0) as u8)
+            color.argb()
         };
-
-        let key = GlyphKey {
-            slot: info.slot,
-            glyph: info.glyph,
-            size: self.size_q,
-            subpixel,
-            oblique: info.oblique,
-            bold: false,
-            dark: self.frame.dark,
-        };
-        let Some(glyph) = self.frame.glyphs.get(key, self.size_px, self.frame.gamma) else {
-            return;
-        };
-
-        let area = IRect::new(
-            snapped + glyph.left as i32,
-            self.baseline_px - glyph.top as i32,
-            glyph.width as i32,
-            glyph.height as i32,
-        );
-        if glyph.color {
-            self.frame
-                .canvas
-                .rgba(area, &glyph.data, alpha, self.clip_px);
-        } else {
-            self.frame
-                .canvas
-                .coverage(area, &glyph.data, argb, self.clip_px);
-        }
-    }
-
-    /// 在等宽网格上绘制 emoji 序列 `unit`（占 `cells` 格）；返回是否已合成绘制。
-    #[inline]
-    pub fn draw_sequence(
-        &mut self,
-        kind: FontKind,
-        x: f32,
-        cells: usize,
-        unit: &str,
-        color: Color,
-    ) -> bool {
-        self.frame.cell_sequence(
-            kind,
-            self.size,
-            x,
-            self.baseline,
-            self.cell,
-            cells,
-            unit,
-            color,
-            self.clip,
-        )
+        self.push_glyph(area, clip, data, color_glyph, packed);
     }
 }
 

@@ -381,8 +381,13 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.cancel_touch();
                 self.window_frame_changed();
-                if let Some(renderer) = &mut self.frame.renderer {
+                let rescaled = self.frame.renderer.as_mut().is_some_and(|renderer| {
+                    let before = renderer.scale_factor();
                     renderer.resize();
+                    renderer.scale_factor() != before
+                });
+                if rescaled {
+                    self.measure_fonts();
                 }
 
                 // 先摆放窗口控制按钮，并同步窗口圆角，布局按本次状态计算。

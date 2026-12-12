@@ -1,5 +1,7 @@
 //! 字形缓存：按字体、字号和字符缓存光栅化后的字形，以及模拟的粗体和斜体。
 
+use std::sync::Arc;
+
 use super::*;
 use crate::text::face::{Face, SystemFill};
 use plinth_emoji as sequence;
@@ -7,7 +9,16 @@ use swash::FontRef;
 use swash::shape::ShapeContext;
 use swash::zeno::{Fill, Join, Placement, Stroke, Style};
 
-/// 字形缓存的键：同一字体槽位、字形、字号和亚像素档位对应同一张位图。
+/// 单元格内字形水平压窄的最大十六分之几（最多缩至 11/16）。
+pub(crate) const MAX_SQUEEZE: u8 = 5;
+
+/// 计算把宽 `width` 物理像素的字形压窄进 `room` 物理像素所需的十六分之几（向上取整，1..=[`MAX_SQUEEZE`]）。
+pub(crate) fn squeeze_for(room: i32, width: i32) -> u8 {
+    let missing = 1.0 - room as f32 / width as f32;
+    ((missing * 16.0).ceil() as u8).clamp(1, MAX_SQUEEZE)
+}
+
+/// 字形缓存的键：同一字体槽位、字形、字号、亚像素档位与压缩比例对应同一张位图。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct GlyphKey {
     /// 字体槽位（见 `Fonts`）。
@@ -26,13 +37,16 @@ pub(crate) struct GlyphKey {
     pub(crate) bold: bool,
     /// 位图的覆盖率是否按深色背景的映射表换算（见 [`GlyphCache::get`]）。
     pub(crate) dark: bool,
+    /// 水平压窄比例，取值为 0..=[`MAX_SQUEEZE`]（以十六分之一为单位）。
+    pub(crate) squeeze: u8,
 }
 
 impl GlyphKey {
-    /// 无损打包为单个 `u64`（共占 61 位），热路径仅需一次整数哈希与比较。
+    /// 无损打包为单个 `u64`（共占 64 位），热路径仅需一次整数哈希与比较。
     #[inline(always)]
     pub(crate) fn pack(self) -> u64 {
         debug_assert!(self.subpixel < 4);
+        debug_assert!(self.squeeze <= MAX_SQUEEZE);
         u64::from(self.size)
             | (u64::from(self.glyph) << 32)
             | (u64::from(self.slot) << 48)
@@ -40,6 +54,7 @@ impl GlyphKey {
             | (u64::from(self.oblique) << 58)
             | (u64::from(self.bold) << 59)
             | (u64::from(self.dark) << 60)
+            | (u64::from(self.squeeze & 7) << 61)
     }
 }
 
@@ -75,8 +90,8 @@ pub(crate) struct Glyph {
     pub(crate) top: i16,
     /// 是否为彩色字形（如 emoji）。
     pub(crate) color: bool,
-    /// 单色字形每像素 1 字节覆盖率；彩色字形是 RGBA8。
-    pub(crate) data: Box<[u8]>,
+    /// 单色字形每像素 1 字节覆盖率；彩色字形是 RGBA8。使用 `Arc` 供延迟字形队列零拷贝共享。
+    pub(crate) data: Arc<[u8]>,
 }
 
 /// 是否按像素网格微调字形轮廓（见 [`GlyphCache::hinting`]）的平台默认值。
@@ -741,16 +756,77 @@ pub(super) fn rasterize_with_gamma(
             left: 0,
             top: 0,
             color: false,
-            data: Box::default(),
+            data: Arc::from([]),
         });
     // 光栅化时即按 `gamma` 换算单色字形的覆盖率，绘制时只需混色：
     // 逐像素查表约占字形绘制一半以上的时间。
-    if !glyph.color {
-        for coverage in &mut glyph.data {
+    if !glyph.color
+        && let Some(data) = Arc::get_mut(&mut glyph.data)
+    {
+        for coverage in data {
             *coverage = gamma[usize::from(*coverage)];
         }
     }
     glyph
+}
+
+/// 生成组合水平压窄和斜切的仿射变换；两者都为默认值时返回 `None`。
+fn glyph_transform(oblique: bool, squeeze: u8) -> Option<Transform> {
+    let sx = 1.0 - f32::from(squeeze) / 16.0;
+    let slant = if oblique {
+        OBLIQUE_DEGREES.to_radians().tan()
+    } else {
+        0.0
+    };
+    (oblique || squeeze > 0).then(|| Transform::new(sx, 0.0, slant, 1.0, 0.0, 0.0))
+}
+
+/// 限制内嵌彩色字形的尺寸不超过字号的 4 倍，避免畸形位图字体撑爆字形缓存或画布。
+pub(super) fn cap_color_glyph(
+    width: u32,
+    height: u32,
+    left: i32,
+    top: i32,
+    data: Vec<u8>,
+    size_px: f32,
+) -> Glyph {
+    let max_dim = (size_px * 4.0).ceil().clamp(1.0, f32::from(u16::MAX)) as usize;
+    let (w, h) = (width as usize, height as usize);
+    if (w <= max_dim && h <= max_dim) || w == 0 || h == 0 || data.len() < w * h * 4 {
+        return Glyph {
+            width: w.min(usize::from(u16::MAX)) as u16,
+            height: h.min(usize::from(u16::MAX)) as u16,
+            left: left.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            top: top.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            color: true,
+            data: data.into(),
+        };
+    }
+    let scale = max_dim as f32 / w.max(h) as f32;
+    let dst_w = ((w as f32 * scale).round() as usize).clamp(1, max_dim);
+    let dst_h = ((h as f32 * scale).round() as usize).clamp(1, max_dim);
+    let mut scaled = vec![0u8; dst_w * dst_h * 4];
+    for dy in 0..dst_h {
+        let sy = (dy * h / dst_h).min(h - 1);
+        for dx in 0..dst_w {
+            let sx = (dx * w / dst_w).min(w - 1);
+            let src = (sy * w + sx) * 4;
+            let dst = (dy * dst_w + dx) * 4;
+            scaled[dst..dst + 4].copy_from_slice(&data[src..src + 4]);
+        }
+    }
+    Glyph {
+        width: dst_w as u16,
+        height: dst_h as u16,
+        left: (left as f32 * scale)
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16,
+        top: (top as f32 * scale)
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16,
+        color: true,
+        data: scaled.into(),
+    }
 }
 
 /// 用单个已打开的 `face` 光栅化 `key` 对应的字形；字体里没有可用的轮廓或位图时返回 `None`。
@@ -767,12 +843,13 @@ fn rasterize_face(
     // 笔画加宽的总量（物理像素）：补足字重的部分与模拟粗体之和。
     let bold = if key.bold { BOLD_RATIO } else { 0.0 };
     let widen = size_px * (face.embolden + bold);
+    let squeeze = 1.0 - f32::from(key.squeeze) / 16.0;
     let slant = if key.oblique {
         OBLIQUE_DEGREES.to_radians().tan()
     } else {
         0.0
     };
-    match face.fill_system(key.glyph, size_px, dx, slant, widen) {
+    match face.fill_system(key.glyph, size_px, dx, (slant, squeeze), widen) {
         SystemFill::Mask(mask) => {
             let mask = mask?;
             return Some(Glyph {
@@ -781,7 +858,7 @@ fn rasterize_face(
                 left: mask.left as i16,
                 top: mask.top as i16,
                 color: false,
-                data: mask.data.into_boxed_slice(),
+                data: mask.data.into(),
             });
         }
         SystemFill::NotSystem => {}
@@ -808,22 +885,22 @@ fn rasterize_face(
     .offset(Vector::new(dx, 0.0))
     // swash 在两侧各加宽传入的量（FreeType 则先除以 2），总宽度增加该量的两倍。
     .embolden(widen / 2.0)
-    .transform(key.oblique.then(|| {
-        Transform::skew(
-            Angle::from_degrees(OBLIQUE_DEGREES),
-            Angle::from_degrees(0.0),
-        )
-    }))
+    .transform(glyph_transform(key.oblique, key.squeeze))
     .render(&mut scaler, key.glyph)?;
 
     let p = image.placement;
+    if image.content == Content::Color {
+        return Some(cap_color_glyph(
+            p.width, p.height, p.left, p.top, image.data, size_px,
+        ));
+    }
     Some(Glyph {
         width: p.width as u16,
         height: p.height as u16,
         left: p.left as i16,
         top: p.top as i16,
-        color: image.content == Content::Color,
-        data: image.data.into_boxed_slice(),
+        color: false,
+        data: image.data.into(),
     })
 }
 
@@ -842,12 +919,7 @@ fn rasterize_bold(
             .format(Format::Alpha)
             .style(style)
             .offset(Vector::new(dx, 0.0))
-            .transform(key.oblique.then(|| {
-                Transform::skew(
-                    Angle::from_degrees(OBLIQUE_DEGREES),
-                    Angle::from_degrees(0.0),
-                )
-            }))
+            .transform(glyph_transform(key.oblique, key.squeeze))
             .render(scaler, key.glyph)
     };
     let mut stroke = Stroke::new(widen);
@@ -862,7 +934,7 @@ fn rasterize_bold(
         left: placement.left as i16,
         top: placement.top as i16,
         color: false,
-        data: image.data.into_boxed_slice(),
+        data: image.data.into(),
     })
 }
 

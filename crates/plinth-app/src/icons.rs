@@ -217,7 +217,7 @@ pub fn close(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
 /// 绘制窗口的最小化图标：一条横线，`size` 是线长。
 pub fn minimize(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
     let h = size / 2.0;
-    frame.stroke(&[Stroke::Line(cx - h, cy, cx + h, cy)], STROKE, color, clip);
+    frame.stroke_snapped(&[Stroke::Line(cx - h, cy, cx + h, cy)], STROKE, color, clip);
 }
 
 /// 绘制窗口的最大化图标：一个方框，`size` 为边长；`restore` 为 `true` 时绘制还原图标，即前后
@@ -240,19 +240,19 @@ pub fn maximize(
     };
     let h = size / 2.0;
     if !restore {
-        frame.stroke(&square(cx - h, cy - h, size), STROKE, color, clip);
+        frame.stroke_snapped(&square(cx - h, cy - h, size), STROKE, color, clip);
         return;
     }
     // 前面的方框在左下，后面的方框只露出右上的两条边。
     let s = size - 2.0;
-    frame.stroke(&square(cx - h, cy - h + 2.0, s), STROKE, color, clip);
+    frame.stroke_snapped(&square(cx - h, cy - h + 2.0, s), STROKE, color, clip);
     let back = [
         Stroke::Line(cx - h + 2.0, cy - h + 2.0, cx - h + 2.0, cy - h),
         Stroke::Line(cx - h + 2.0, cy - h, cx + h, cy - h),
         Stroke::Line(cx + h, cy - h, cx + h, cy + h - 2.0),
         Stroke::Line(cx + h, cy + h - 2.0, cx + h - 2.0, cy + h - 2.0),
     ];
-    frame.stroke(&back, STROKE, color, clip);
+    frame.stroke_snapped(&back, STROKE, color, clip);
 }
 
 /// 绘制加号，`size` 是边长。
@@ -347,7 +347,7 @@ pub fn return_key(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, cli
         Stroke::Line(left, bottom, left + arm, bottom - arm),
         Stroke::Line(left, bottom, left + arm, bottom + arm),
     ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
+    frame.stroke_snapped(&shapes, RING_STROKE, color, clip);
 }
 
 /// 绘制「下载」图标（Lucide `download`）。
@@ -420,7 +420,7 @@ pub fn refresh_turned(
         Stroke::Line(tx, ty, ux, uy),
         Stroke::Line(tx, ty, lx, ly),
     ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
+    frame.stroke_snapped(&shapes, RING_STROKE, color, clip);
 }
 
 /// 绘制「全部折叠」图标（Lucide `chevrons-down-up`）。
@@ -471,7 +471,7 @@ pub fn files(frame: &mut Frame<'_>, (cx, cy): (f32, f32), scale: f32, color: Col
         Stroke::Line(x, y + r, x, fy + fh - 3.5 * k),
     ];
     let shapes: Strokes<13> = joined(&[&rounded_outline(fx, fy, fw, fh, r), &marks]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+    frame.stroke_snapped(shapes.as_slice(), STROKE, color, clip);
 }
 
 /// 绘制放大镜图标（Lucide `search`）。
@@ -511,7 +511,7 @@ pub fn panel(frame: &mut Frame<'_>, (cx, cy): (f32, f32), right: bool, color: Co
         Stroke::Line(x, y + h - 4.0, x + w, y + h - 4.0)
     };
     let shapes: Strokes<9> = joined(&[&rounded_outline(x, y, w, h, 3.0), &[bar]]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+    frame.stroke_snapped(shapes.as_slice(), STROKE, color, clip);
 }
 
 /// 绘制「分栏」图标（Lucide `columns-2`）。

@@ -225,11 +225,11 @@ impl Face {
         glyph: u16,
         size_px: f32,
         dx: f32,
-        slant: f32,
+        shape: (f32, f32),
         widen: f32,
     ) -> SystemFill {
         match &self.system {
-            Some(system) => SystemFill::Mask(system.fill(glyph, size_px, dx, slant, widen)),
+            Some(system) => SystemFill::Mask(system.fill(glyph, size_px, dx, shape, widen)),
             None => SystemFill::NotSystem,
         }
     }

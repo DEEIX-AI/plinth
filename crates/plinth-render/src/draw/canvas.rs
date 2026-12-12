@@ -9,6 +9,9 @@ use std::ops::Range;
 mod rounded;
 mod wide;
 
+/// 相对直接覆盖像素的混合操作开销倍率，用于估算并行行带切分阈值。
+pub(crate) const BLEND_COST: usize = 8;
+
 /// 物理像素下的矩形，左闭右开：包含 `(x0, y0)`，不含 `(x1, y1)`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IRect {
@@ -34,7 +37,7 @@ impl IRect {
     }
 
     /// 返回两个矩形的交集；不相交时结果为空矩形（[`IRect::is_empty`] 为真）。
-    fn intersect(self, other: IRect) -> IRect {
+    pub(crate) fn intersect(self, other: IRect) -> IRect {
         IRect {
             x0: self.x0.max(other.x0),
             y0: self.y0.max(other.y0),
@@ -43,13 +46,39 @@ impl IRect {
         }
     }
 
+    /// 返回包含两个矩形的最小外接矩形，忽略空矩形。
+    pub(crate) fn union(self, other: IRect) -> IRect {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        IRect {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+
     /// 返回宽度（像素）；右边界不大于左边界时为 0。
     pub(crate) fn width(self) -> usize {
         (self.x1 - self.x0).max(0) as usize
     }
 
+    /// 返回高度（像素）；下边界不大于上边界时为 0。
+    pub(crate) fn height(self) -> usize {
+        (self.y1 - self.y0).max(0) as usize
+    }
+
+    /// 返回矩形面积（像素）。
+    pub(crate) fn pixels(self) -> usize {
+        self.width().saturating_mul(self.height())
+    }
+
     /// 是否宽度或高度为 0（或为负）。
-    fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
 }
@@ -64,6 +93,64 @@ pub(crate) struct Canvas<'a> {
     pub height: usize,
     /// 一行占用的像素数，可能因为行对齐而大于 `width`；多出的填充部分不会被绘制修改。
     pub stride: usize,
+    /// 当前画布切片允许写入的区域（物理像素），覆盖整块画布或并行行带区间。
+    pub region: IRect,
+    /// `px` 首行在整帧画布中的纵坐标行号；整帧画布为 0，行带子画布大于等于 0。
+    pub top: usize,
+    /// 允许使用的最大线程数；1 表示禁用并行。
+    pub threads: usize,
+}
+
+impl<'a> Canvas<'a> {
+    /// 构建整块画布；默认单线程，可通过 [`Self::with_threads`] 启用并行。
+    pub(crate) fn new(px: &'a mut [u32], width: usize, height: usize, stride: usize) -> Self {
+        Self {
+            px,
+            width,
+            height,
+            stride,
+            region: IRect::new(0, 0, width as i32, height as i32),
+            top: 0,
+            threads: 1,
+        }
+    }
+
+    /// 设置并行线程数（1 表示禁用并行）。
+    pub(crate) fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads.max(1);
+        self
+    }
+
+    /// 返回构造行带子画布所需的几何参数 `(width, height, stride)`。
+    pub(crate) fn shape(&self) -> (usize, usize, usize) {
+        (self.width, self.height, self.stride)
+    }
+
+    /// 为从全画布第 `top` 行开始的行带切片创建子画布。
+    pub(crate) fn band(
+        px: &'a mut [u32],
+        top: usize,
+        (width, height, stride): (usize, usize, usize),
+    ) -> Self {
+        let rows = px.len().checked_div(stride).unwrap_or(0);
+        let region = IRect::new(0, top as i32, width as i32, rows as i32);
+        Self {
+            px,
+            width,
+            height,
+            stride,
+            region,
+            top,
+            threads: 1,
+        }
+    }
+
+    /// 返回第 `from..to` 行对应的像素切片。
+    pub(crate) fn lines(&mut self, from: i32, to: i32) -> &mut [u32] {
+        let start = (from as usize).saturating_sub(self.top) * self.stride;
+        let end = ((to as usize).saturating_sub(self.top) * self.stride).min(self.px.len());
+        &mut self.px[start.min(end)..end]
+    }
 }
 
 /// 按权重 `a`（单位 1/256，取值 0–256）从不透明像素 `d` 过渡到 `s`。
@@ -827,26 +914,20 @@ impl Canvas<'_> {
             }
         };
 
+        let threads = self.threads;
         let total_rows = (y_end - y_start) as usize;
-        let dst_all = &mut self.px[y_start as usize * stride..y_end as usize * stride];
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let pixels = total_rows * cols;
-            if pixels >= 200_000 && total_rows >= 32 {
-                let threads =
-                    std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 6));
-                let chunk_rows = total_rows.div_ceil(threads);
-                let chunk_len = chunk_rows * stride;
-                std::thread::scope(|scope| {
-                    for (band_idx, dst_band) in dst_all.chunks_mut(chunk_len).enumerate() {
-                        let band_y0 = y_start + (band_idx * chunk_rows) as i32;
-                        scope.spawn(move || process_band(dst_band, band_y0));
-                    }
-                });
-                return;
-            }
+        let dst_all = self.lines(y_start, y_end);
+        let pixels = total_rows * cols;
+        if threads > 1 && total_rows >= 32 && pixels >= 200_000 {
+            crate::parallel::bands(
+                dst_all,
+                stride,
+                threads,
+                pixels * BLEND_COST,
+                |first, dst_band| process_band(dst_band, y_start + first as i32),
+            );
+            return;
         }
-        let _ = cols;
         process_band(dst_all, y_start);
     }
 
@@ -1074,7 +1155,7 @@ impl Canvas<'_> {
         };
         let (w, cols) = (area.width(), v.width());
         let rows = (v.y1 - v.y0) as usize;
-        let dst_start = v.y0 as usize * self.stride + v.x0 as usize;
+        let dst_start = (v.y0 as usize - self.top) * self.stride + v.x0 as usize;
         let src_start = (v.y0 - area.y0) as usize * w + (v.x0 - area.x0) as usize;
         let dst = &mut self.px[dst_start..];
         let src = &data[src_start..];
@@ -1283,8 +1364,7 @@ impl Canvas<'_> {
 
     /// 返回 `area` 落在裁剪框和画布内的部分；为空时返回 `None`。
     fn visible(&self, area: IRect, clip: IRect) -> Option<IRect> {
-        let canvas = IRect::new(0, 0, self.width as i32, self.height as i32);
-        let v = area.intersect(clip).intersect(canvas);
+        let v = area.intersect(clip).intersect(self.region);
         (!v.is_empty()).then_some(v)
     }
 
@@ -1294,7 +1374,7 @@ impl Canvas<'_> {
 
     /// 返回第 `y` 行中 `x0..x1` 这一段像素。
     fn span(&mut self, y: i32, x0: i32, x1: i32) -> &mut [u32] {
-        let start = y as usize * self.stride;
+        let start = (y as usize - self.top) * self.stride;
         &mut self.px[start + x0 as usize..start + x1 as usize]
     }
 }

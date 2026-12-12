@@ -58,7 +58,7 @@ impl SvgIcon {
             let mut strokes = cell.borrow_mut();
             self.collect_strokes_into(center, size, &mut strokes);
             if !strokes.is_empty() {
-                frame.stroke(&strokes, stroke_width, color, clip);
+                frame.stroke_snapped(&strokes, stroke_width, color, clip);
             }
         });
     }

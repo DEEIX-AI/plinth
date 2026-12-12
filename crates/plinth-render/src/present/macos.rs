@@ -307,12 +307,12 @@ impl Presenter {
         let px = unsafe { std::slice::from_raw_parts_mut(base, len) };
         let pre_present = acquire_start.map_or(Duration::ZERO, |t| t.elapsed());
         paint(
-            Canvas {
+            Canvas::new(
                 px,
-                width: self.width as usize,
-                height: self.height as usize,
-                stride: surface.stride,
-            },
+                self.width as usize,
+                self.height as usize,
+                surface.stride,
+            ),
             carets,
         );
 

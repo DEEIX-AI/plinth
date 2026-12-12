@@ -36,7 +36,7 @@ impl<K: PartialEq> SurfaceCache<K> {
     }
 
     /// 捕获 `rect` 当前已绘制的像素，并记录版本键 `key`（复用已分配的快照缓冲）。
-    pub fn capture(&mut self, frame: &Frame<'_>, rect: Rect, key: K) {
+    pub fn capture(&mut self, frame: &mut Frame<'_>, rect: Rect, key: K) {
         frame.snapshot_into(rect, &mut self.snapshot);
         self.key = Some(key);
         self.valid = true;

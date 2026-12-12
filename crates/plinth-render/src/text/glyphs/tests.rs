@@ -85,6 +85,7 @@ fn glyph_key_pack_preserves_every_field_without_collisions() {
         oblique: false,
         bold: false,
         dark: false,
+        squeeze: 0,
     };
     let variants = [
         GlyphKey { slot: 0xac, ..base },
@@ -106,6 +107,11 @@ fn glyph_key_pack_preserves_every_field_without_collisions() {
         },
         GlyphKey { bold: true, ..base },
         GlyphKey { dark: true, ..base },
+        GlyphKey { squeeze: 1, ..base },
+        GlyphKey {
+            squeeze: MAX_SQUEEZE,
+            ..base
+        },
     ];
     let base_packed = base.pack();
     for v in variants {
@@ -120,8 +126,22 @@ fn glyph_key_pack_preserves_every_field_without_collisions() {
         oblique: true,
         bold: true,
         dark: true,
+        squeeze: MAX_SQUEEZE,
     };
-    assert_eq!(max.pack() >> 61, 0);
+    assert_eq!(max.pack() >> 61, u64::from(MAX_SQUEEZE));
+}
+
+#[test]
+fn oversized_color_glyph_is_capped_to_four_times_font_size() {
+    let (w, h) = (160u32, 80u32);
+    let data = vec![200u8; (w * h * 4) as usize];
+    let capped = cap_color_glyph(w, h, 20, 60, data, 12.0);
+    assert!(capped.color);
+    assert_eq!(capped.width, 48);
+    assert_eq!(capped.height, 24);
+    assert_eq!(capped.left, 6);
+    assert_eq!(capped.top, 18);
+    assert_eq!(capped.data.len(), 48 * 24 * 4);
 }
 
 #[test]

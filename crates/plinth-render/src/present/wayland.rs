@@ -232,12 +232,7 @@ impl WaylandPresenter {
         let px = unsafe {
             std::slice::from_raw_parts_mut(slot.mmap.as_mut_ptr().cast::<u32>(), pixel_count)
         };
-        paint(Canvas {
-            px,
-            width,
-            height,
-            stride: width,
-        });
+        paint(Canvas::new(px, width, height, width));
 
         let commit_start = timed.then(Instant::now);
         self.surface.attach(Some(&self.slots[index].buffer), 0, 0);

@@ -11,12 +11,7 @@ const ALL: IRect = IRect {
 };
 
 fn canvas(px: &mut [u32], w: usize, h: usize) -> Canvas<'_> {
-    Canvas {
-        px,
-        width: w,
-        height: h,
-        stride: w,
-    }
+    Canvas::new(px, w, h, w)
 }
 
 #[test]
@@ -269,12 +264,7 @@ fn rect_is_clipped_to_canvas_and_clip() {
 #[test]
 fn stride_padding_is_untouched() {
     let mut px = vec![7u32; 6 * 2];
-    let mut c = Canvas {
-        px: &mut px,
-        width: 4,
-        height: 2,
-        stride: 6,
-    };
+    let mut c = Canvas::new(&mut px, 4, 2, 6);
     c.rect(IRect::new(0, 0, 100, 100), 0xff00_00ff, ALL, None);
     assert_eq!(&px[4..6], &[7, 7]);
     assert_eq!(px[6], 0xff00_00ff);
@@ -677,12 +667,7 @@ mod composite_bench {
     fn measure_composite() {
         let (w, h) = (1440usize, 1040usize);
         let mut px = vec![0xff20_2020u32; w * h];
-        let mut c = Canvas {
-            px: &mut px,
-            width: w,
-            height: h,
-            stride: w,
-        };
+        let mut c = Canvas::new(&mut px, w, h, w);
         let area = IRect::new(0, 0, w as i32, h as i32);
         let (area, layer) = c.copy(area);
         let start = web_time::Instant::now();
@@ -697,12 +682,7 @@ mod composite_bench {
         println!("不缩放合成 {:?}", start.elapsed() / 10);
         let (rw, rh) = (1800usize, 2160usize);
         let mut rpx = vec![0xff20_2020u32; rw * rh];
-        let mut rc = Canvas {
-            px: &mut rpx,
-            width: rw,
-            height: rh,
-            stride: rw,
-        };
+        let mut rc = Canvas::new(&mut rpx, rw, rh, rw);
         let rarea = IRect::new(0, 0, rw as i32, rh as i32);
         let (rarea, rlayer) = rc.copy(rarea);
         let start = web_time::Instant::now();
@@ -779,23 +759,13 @@ fn layered_fill_matches_filling_then_drawing_each_rect() {
         let len = stride * h - if short { stride - w } else { 0 };
         let rects = &rects[..count];
         let mut want = vec![7; len];
-        let mut c = Canvas {
-            px: &mut want,
-            width: w,
-            height: h,
-            stride,
-        };
+        let mut c = Canvas::new(&mut want, w, h, stride);
         c.fill(0x123456);
         for &(area, color) in rects {
             c.rect(area, color | 0xff00_0000, ALL, None);
         }
         let mut got = vec![7; len];
-        let mut c = Canvas {
-            px: &mut got,
-            width: w,
-            height: h,
-            stride,
-        };
+        let mut c = Canvas::new(&mut got, w, h, stride);
         c.fill_layered(0x123456, rects, &mut row);
         assert_eq!(got, want, "{count} 个矩形，short = {short}");
     }
