@@ -238,6 +238,9 @@ pub enum MenuCommand {
     /// 设置中「同步冲突策略」菜单的一项，参数为
     /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
     SyncConflictPolicy(usize),
+    /// 设置中「更新通道」菜单的一项，参数为
+    /// [`UpdateChannel::ALL`](plinth_config::UpdateChannel::ALL) 中的序号（从 0 起）。
+    UpdateChannel(usize),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     ExportPdfPageSize(usize),
@@ -591,6 +594,9 @@ impl MenuCommand {
                 .map_or("", |&choice| {
                     crate::layout::sync_conflict_policy_label(choice)
                 }),
+            MenuCommand::UpdateChannel(i) => plinth_config::UpdateChannel::ALL
+                .get(i)
+                .map_or("", |&choice| crate::layout::update_channel_label(choice)),
             MenuCommand::ExportPdfPageSize(i) => plinth_config::PdfPageSize::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::pdf_page_size_label(choice)),
@@ -878,6 +884,8 @@ pub enum MenuTarget {
     FilesVisibility,
     /// 设置的「文件与同步」页中的「同步冲突策略」。
     SyncConflictPolicy,
+    /// 设置的「通用」页中的「更新通道」。
+    UpdateChannel,
     /// Active export preset dropdown in Import & Export settings.
     ExportPreset,
     /// 设置的「导入与导出」页中的「默认 PDF 纸张尺寸」。

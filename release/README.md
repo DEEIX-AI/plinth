@@ -212,11 +212,16 @@ opens the downloads page, or suggests `pacman -Syu` for the Arch package or `sco
 
 - **Scoop** (`plinth`): the bucket manifest lives at `bucket/plinth.json` so users can install via `scoop bucket add plinth https://github.com/DEEIX-AI/plinth` and `scoop install plinth/plinth` (and the same manifest format is ready for `ScoopInstaller/Extras` once eligible). It depends on these release names staying unchanged: the tag `v<version>`, `Plinth-<version>-windows-x64-portable.zip`, `SHA256SUMS`, and `plinth.exe`, `bin\plinth.cmd`, and the `data` folder inside the zip. Scoop persists `data` across versions. After publishing a stable release, update `bucket/plinth.json` with `node release/windows/scoop.mjs --version <version> --checksums <path/to/SHA256SUMS>`. A Scoop install detects Scoop's install record (`scoop-install.json`, or legacy `install.json` + `manifest.json`) beside `plinth.exe` via `Delivery::Scoop` and tells the user to run `scoop update plinth` instead of self-updating.
 
-### Stable updates
+### Stable & Beta update channels
 
-Stable builds read signed appcasts from `https://github.com/DEEIX-AI/plinth/releases/latest/download`.
+Release builds embed both the stable (`https://github.com/DEEIX-AI/plinth/releases/latest/download`)
+and rolling beta (`https://github.com/DEEIX-AI/plinth/releases/download/beta`) feed bases in
+`PLINTH_UPDATE_CHANNELS` (written into `PlinthUpdateFeeds` and `PlinthUpdateBetaFeeds` in
+`Info.plist` on macOS, with `SUFeedURL` pointing to the build's own channel). Users can switch
+between **Stable** and **Beta** inside **Settings › General › Updates** (`update.channel`).
 When publishing a stable release, set it as the latest release to make its appcasts available to
-installed clients. Each appcast points to the installer under
+installed clients, and `release/common/publish.mjs` also syncs newer stable feeds to the rolling
+`beta` tag so beta users graduate smoothly. Each appcast points to the installer under
 `https://github.com/DEEIX-AI/plinth/releases/download/v<version>/<file name>`.
 
 The app bundles [English](../CHANGELOG.md) and [Simplified Chinese](../CHANGELOG.zh-CN.md)

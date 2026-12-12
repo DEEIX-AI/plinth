@@ -111,6 +111,7 @@ impl App {
             self.apply_diff_layout();
         }
         plinth_editor::proxy::follow_system_proxy(self.config.system_proxy != Some(false));
+        self.sync_update_channel();
         if images {
             self.preview.markdown.forget_images();
         }

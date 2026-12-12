@@ -5,13 +5,14 @@
 //! （启动后 [`FIRST_CHECK`] 秒、之后每 [`CHECK_INTERVAL`] 秒）；后台检查找到新版本时不显示窗口，
 //! 由 `found` 在状态栏上提示。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
+use plinth_config::UpdateChannel;
 
 use super::files::{ns_string, rust_string};
 use crate::plinth::UpdateState;
@@ -31,14 +32,34 @@ struct Updater {
     controller: Retained<AnyObject>,
     /// 既是更新器又是用户界面的委托；Sparkle 只是弱引用它，因此由本结构持有。
     delegate: Retained<AnyObject>,
-    /// 各通道的 appcast 地址，顺序同 `Info.plist`。
-    feeds: Vec<String>,
-    /// 上一次比出来的通道；还没比过时用第一个。
+    /// 稳定版通道的 appcast 地址，顺序同 `Info.plist`。
+    stable_feeds: Vec<String>,
+    /// 测试版通道的 appcast 地址，顺序同 `Info.plist` 中的 `PlinthUpdateBetaFeeds`。
+    beta_feeds: Vec<String>,
+    /// 当前选择的发布通道。
+    channel: UpdateChannel,
+    /// 上一次比出来的通道；还没比过或切换通道后用当前通道列表的第一个。
     feed: Option<String>,
     /// 正在同时请求各通道。
     racing: bool,
+    /// 发起本轮并发请求时所使用的发布通道（用于在切换通道时丢弃过期结果）。
+    racing_channel: Option<UpdateChannel>,
     /// 比完以后由用户发起检查（显示更新窗口）；否则在后台检查。
     user: bool,
+}
+
+impl Updater {
+    fn active_feeds(&self) -> &[String] {
+        let (primary, fallback) = match self.channel {
+            UpdateChannel::Stable => (&self.stable_feeds, &self.beta_feeds),
+            UpdateChannel::Beta => (&self.beta_feeds, &self.stable_feeds),
+        };
+        if primary.is_empty() {
+            fallback
+        } else {
+            primary
+        }
+    }
 }
 
 /// 应用交给更新器的回调。
@@ -54,6 +75,37 @@ struct Hooks {
 thread_local! {
     static UPDATER: RefCell<Option<Updater>> = const { RefCell::new(None) };
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
+    static PENDING_CHANNEL: Cell<Option<UpdateChannel>> = const { Cell::new(None) };
+}
+
+/// 切换应用内更新检查使用的版本通道（稳定版 / 测试版）。
+///
+/// 只能在主线程调用；若尚未初始化更新器，则暂存选择待 [`start`] 读取。
+pub fn set_channel(channel: UpdateChannel) {
+    PENDING_CHANNEL.set(Some(channel));
+    enum Effect {
+        Idle,
+        Unchanged,
+    }
+    let effect = UPDATER.with_borrow_mut(|updater| {
+        let Some(updater) = updater.as_mut() else {
+            return Effect::Unchanged;
+        };
+        if updater.channel == channel {
+            return Effect::Unchanged;
+        }
+        updater.channel = channel;
+        updater.feed = None;
+        if updater.racing {
+            Effect::Unchanged
+        } else {
+            Effect::Idle
+        }
+    });
+    if matches!(effect, Effect::Idle) {
+        report(UpdateState::Idle);
+        notify(None);
+    }
 }
 
 /// 启用应用内更新，返回是否启用了；已经启用过时什么也不做，返回 `true`。
@@ -67,9 +119,11 @@ pub fn start(
     if available() {
         return true;
     }
-    let Some(feeds) = feeds().filter(|f| !f.is_empty()) else {
+    let stable_feeds = plist_feeds("PlinthUpdateFeeds").unwrap_or_default();
+    let beta_feeds = plist_feeds("PlinthUpdateBetaFeeds").unwrap_or_default();
+    if stable_feeds.is_empty() && beta_feeds.is_empty() {
         return false;
-    };
+    }
     if !load_framework() {
         return false;
     }
@@ -121,12 +175,18 @@ pub fn start(
         state: Box::new(state),
         tick: Box::new(tick),
     }));
+    let channel = PENDING_CHANNEL
+        .get()
+        .unwrap_or_else(|| UpdateChannel::for_version(plinth_version::VERSION));
     UPDATER.set(Some(Updater {
         controller,
         delegate,
-        feeds,
+        stable_feeds,
+        beta_feeds,
+        channel,
         feed: None,
         racing: false,
+        racing_channel: None,
         user: false,
     }));
     report(UpdateState::Idle);
@@ -150,8 +210,9 @@ pub fn check(user: bool) {
             return None;
         }
         updater.racing = true;
+        updater.racing_channel = Some(updater.channel);
         let delegate = Retained::as_ptr(&updater.delegate) as usize;
-        Some((updater.feeds.clone(), delegate))
+        Some((updater.active_feeds().to_vec(), delegate))
     });
     if let Some((feeds, delegate)) = start {
         report(UpdateState::Checking);
@@ -282,9 +343,9 @@ unsafe fn is_appcast(data: *mut AnyObject, response: *mut AnyObject) -> bool {
     }
 }
 
-/// 读 `Info.plist` 里的更新通道（`PlinthUpdateFeeds`）；没有这一项时返回 `None`。
-fn feeds() -> Option<Vec<String>> {
-    let key = ns_string("PlinthUpdateFeeds")?;
+/// 读 `Info.plist` 里名为 `name` 的更新通道列表；没有这一项时返回 `None`。
+fn plist_feeds(name: &str) -> Option<Vec<String>> {
+    let key = ns_string(name)?;
     // SAFETY: `mainBundle`、`objectForInfoDictionaryKey:`、`count`、`objectAtIndex:` 是公开 API；
     // 取出的数组和字符串由主程序包持有，调用期间有效。先确认是 NSArray、元素是 NSString。
     unsafe {
@@ -406,7 +467,7 @@ extern "C-unwind" fn feed_url(
         updater
             .feed
             .clone()
-            .or_else(|| updater.feeds.first().cloned())
+            .or_else(|| updater.active_feeds().first().cloned())
     });
     feed.and_then(|f| ns_string(&f))
         .map_or(std::ptr::null_mut(), Retained::autorelease_return)
@@ -552,17 +613,39 @@ extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObje
 extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, feed: *mut AnyObject) {
     // SAFETY: `feed` 为空或是送达期间有效的 NSString。
     let feed = unsafe { feed.as_ref().and_then(|f| rust_string(f)) };
+    enum Next {
+        Continue {
+            controller: Retained<AnyObject>,
+            user: bool,
+        },
+        Discard,
+    }
     let next = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
         updater.racing = false;
+        let expected_channel = updater.racing_channel.take();
+        let user = std::mem::take(&mut updater.user);
+        if expected_channel != Some(updater.channel) {
+            updater.feed = None;
+            return Some(Next::Discard);
+        }
         if feed.is_some() {
             updater.feed.clone_from(&feed);
         }
-        let user = std::mem::take(&mut updater.user);
-        Some((updater.controller.clone(), user))
+        Some(Next::Continue {
+            controller: updater.controller.clone(),
+            user,
+        })
     });
-    let Some((controller, user)) = next else {
+    let Some(next) = next else {
         return;
+    };
+    let (controller, user) = match next {
+        Next::Discard => {
+            report(UpdateState::Idle);
+            return;
+        }
+        Next::Continue { controller, user } => (controller, user),
     };
     // 后台检查时各通道都没回应：就此作罢，记为失败。
     if !user && feed.is_none() {

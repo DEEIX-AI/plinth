@@ -381,6 +381,8 @@ pub enum Setting {
     MarkdownTypewriter,
     /// 定时检查更新。
     CheckUpdates,
+    /// 应用内更新检查使用的版本通道（稳定版 / 测试版）。
+    UpdateChannel,
     /// 联网的命令跟随系统的代理设置（`network.systemProxy`）。
     SystemProxy,
     /// 「通用」页的版本号，只读。

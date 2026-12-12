@@ -223,6 +223,7 @@ pub fn run() {
     let (key, proxy) = plinth.reserve();
     let mut app = App::new(editor, proxy, bench, config);
     plinth_editor::proxy::follow_system_proxy(app.config.system_proxy != Some(false));
+    app.sync_update_channel();
     app.store.config_path = config_path;
     app.editor.diff_unified = app.config.diff_inline == Some(true);
     app.state = state;

@@ -52,3 +52,4 @@ config-label-paragraph-spacing = 段落间距
 
 config-label-letter-spacing = 字间距
 config-drop-file-action-invalid = { $name } 应为 "open"、"insertLink" 或 "ask"
+config-update-channel-invalid = { $name } 的值只能是 "stable" 或 "beta"，已忽略

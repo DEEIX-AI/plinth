@@ -102,6 +102,7 @@ impl Setting {
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
             Setting::CheckUpdates => t!("settings-check-updates"),
+            Setting::UpdateChannel => t!("settings-update-channel"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
             Setting::Repository => "GitHub",
@@ -210,6 +211,7 @@ impl Setting {
             Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
             Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
             Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
+            Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
             Setting::SystemProxy => Some(t!("settings-system-proxy-desc")),
@@ -314,6 +316,7 @@ impl Setting {
             | Setting::Language
             | Setting::OpenFolder
             | Setting::SyncConflictPolicy
+            | Setting::UpdateChannel
             | Setting::ExportPreset
             | Setting::ExportPdfPageSize
             | Setting::ExportMarkdownFrontMatter => SettingControl::Choice,
@@ -436,6 +439,15 @@ pub fn sync_conflict_policy_label(choice: plinth_config::SyncConflictPolicy) -> 
     match choice {
         AutoMerge => t!("settings-sync-conflict-auto"),
         AlwaysAsk => t!("settings-sync-conflict-ask"),
+    }
+}
+
+/// 返回「更新通道」选项 `choice` 的显示文字。
+pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static str {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+    match choice {
+        Stable => t!("settings-update-channel-stable"),
+        Beta => t!("settings-update-channel-beta"),
     }
 }
 
