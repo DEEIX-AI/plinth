@@ -151,6 +151,18 @@ impl App {
             MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
             MenuTarget::Markdown => match command {
+                MenuCommand::SpellReplace(i) => {
+                    if let Some(spell) = self.preview.markdown.menu_spell.take()
+                        && let Some(word) = spell.suggestions.get(i)
+                    {
+                        self.replace_misspelled_word(spell.range, word);
+                    }
+                }
+                MenuCommand::SpellAddToDictionary => {
+                    if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                        self.add_spell_dictionary_word(&spell.word);
+                    }
+                }
                 MenuCommand::Cut => self.copy(true),
                 MenuCommand::Copy => self.copy(false),
                 MenuCommand::Paste => self.paste(),
@@ -295,13 +307,6 @@ impl App {
                 MenuCommand::CloseFolder => self.close_folder(),
                 _ => {}
             },
-            MenuTarget::Whitespace => {
-                if let MenuCommand::Whitespace(i) = command
-                    && let Some(&choice) = plinth_config::RenderWhitespace::ALL.get(i)
-                {
-                    self.set_render_whitespace(choice);
-                }
-            }
             MenuTarget::StartupBehavior => {
                 if let MenuCommand::StartupBehavior(i) = command
                     && let Some(&choice) = plinth_config::StartupBehavior::ALL.get(i)

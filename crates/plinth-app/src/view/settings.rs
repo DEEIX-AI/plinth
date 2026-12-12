@@ -796,6 +796,14 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
             t!("settings-files-exclude-placeholder"),
         ),
+        Setting::SpellCheckDictionary => (
+            app.config
+                .markdown_spell_check_dictionary
+                .as_ref()
+                .filter(|v| !v.is_empty())
+                .map(|v| v.join(", ")),
+            t!("settings-spell-dict-placeholder"),
+        ),
         #[cfg(not(target_arch = "wasm32"))]
         Setting::ExportPandocPath => (
             app.config.export_pandoc_path.clone(),

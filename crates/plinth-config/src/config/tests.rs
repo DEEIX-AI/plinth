@@ -304,8 +304,18 @@ fn round_trips_through_json() {
         markdown_line_numbers: Some(false),
         markdown_code_line_numbers: Some(true),
         markdown_shortcuts: Some(false),
-        markdown_focus: Some(true),
+        markdown_focus: Some(FocusMode::Paragraph),
         markdown_typewriter: Some(true),
+        markdown_typewriter_sync_focus: Some(true),
+        markdown_auto_space_cjk: Some(true),
+        markdown_auto_pair_cjk: Some(false),
+        markdown_corner_quotes: Some(true),
+        markdown_cjk_shortcuts: Some(false),
+        markdown_link_click: Some(LinkClickBehavior::Open),
+        markdown_copy_as_markdown: Some(false),
+        markdown_paste_html_as_markdown: Some(false),
+        markdown_spell_check: Some(true),
+        markdown_spell_check_dictionary: Some(vec!["Plinth".to_owned()]),
         markdown_preserve_line_breaks: Some(true),
         markdown_selection_toolbar: Some(false),
         markdown_auto_pair: Some(false),
@@ -857,4 +867,59 @@ fn appearance_accent_heading_font_and_word_count_unit_validate_and_round_trip() 
     assert_eq!(invalid.ui_accent_color, None);
     assert_eq!(invalid.ui_word_count_unit, None);
     assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn editor_writing_fields_validate_round_trip_and_keep_legacy_focus_bool() {
+    let raw = r#"{
+        "markdown": {
+            "focusMode": "sentence",
+            "typewriterSyncFocus": true,
+            "autoSpaceCjk": true,
+            "autoPairCjk": false,
+            "cornerQuotes": true,
+            "cjkShortcuts": false,
+            "linkClick": "open",
+            "copyAsMarkdown": false,
+            "pasteHtmlAsMarkdown": false,
+            "spellCheck": true,
+            "spellCheckDictionary": [" Plinth ", "plinth", "", "Typora"]
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.markdown_focus, Some(FocusMode::Sentence));
+    assert_eq!(parsed.markdown_typewriter_sync_focus, Some(true));
+    assert_eq!(parsed.markdown_auto_space_cjk, Some(true));
+    assert_eq!(parsed.markdown_auto_pair_cjk, Some(false));
+    assert_eq!(parsed.markdown_corner_quotes, Some(true));
+    assert_eq!(parsed.markdown_cjk_shortcuts, Some(false));
+    assert_eq!(parsed.markdown_link_click, Some(LinkClickBehavior::Open));
+    assert_eq!(parsed.markdown_copy_as_markdown, Some(false));
+    assert_eq!(parsed.markdown_paste_html_as_markdown, Some(false));
+    assert_eq!(parsed.markdown_spell_check, Some(true));
+    assert_eq!(
+        parsed.markdown_spell_check_dictionary,
+        Some(vec!["Plinth".to_owned(), "Typora".to_owned()])
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (legacy_on, problems) = Config::parse(r#"{"markdown": {"focusMode": true}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(legacy_on.markdown_focus, Some(FocusMode::Paragraph));
+
+    let (legacy_off, problems) = Config::parse(r#"{"markdown": {"focusMode": false}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(legacy_off.markdown_focus, Some(FocusMode::Off));
+
+    let (invalid, problems) = Config::parse(
+        r#"{"markdown": {"focusMode": "word", "linkClick": "double", "spellCheckDictionary": "bad"}}"#,
+    );
+    assert_eq!(invalid.markdown_focus, None);
+    assert_eq!(invalid.markdown_link_click, None);
+    assert_eq!(invalid.markdown_spell_check_dictionary, None);
+    assert_eq!(problems.len(), 3);
 }

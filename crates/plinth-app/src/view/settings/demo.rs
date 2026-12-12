@@ -11,6 +11,8 @@ use crate::layout::{
     DEMO_CYCLE_MS, DEMO_FADE_IN_MS, DEMO_FADE_OUT_START_MS, Setting, SettingDemo, SettingsLayout,
 };
 
+pub(crate) mod editor;
+
 /// 关闭系统动效（`animations_on() == false`）时展示的静止关键帧时间点（毫秒）。
 pub(crate) const STATIC_HERO_MS: u64 = 2400;
 
@@ -80,6 +82,21 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
     match kind {
         SettingDemo::AutoPair => sample_auto_pair(t, opacity, enabled),
         SettingDemo::TabEscape => sample_tab_escape(t, opacity, enabled),
+        SettingDemo::CjkTypography => editor::sample_cjk_typography(
+            t,
+            editor::CjkDemoState {
+                auto_space: enabled,
+                auto_pair: true,
+                corner_quotes: false,
+            },
+        ),
+        SettingDemo::FocusTypewriter => DemoFrame {
+            spans: Vec::new(),
+            cursor_chars: 0.0,
+            keycap: "",
+            key_press: 0.0,
+            opacity,
+        },
     }
 }
 
@@ -209,6 +226,14 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
     let enabled = match kind {
         SettingDemo::AutoPair => app.switch_on(Setting::MarkdownAutoPair),
         SettingDemo::TabEscape => app.switch_on(Setting::MarkdownTabEscape),
+        SettingDemo::CjkTypography => {
+            editor::draw_cjk_typography(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::FocusTypewriter => {
+            editor::draw_focus_typewriter(app, frame, t_ms, rect, clip);
+            return;
+        }
     };
     draw_text_slot(app, frame, kind, t_ms, enabled, rect, clip);
 }
@@ -268,7 +293,13 @@ fn draw_text_slot(
             );
         }
 
-        let caret_offset = measure_cursor_offset(frame, size, &sample.spans, sample.cursor_chars);
+        let caret_offset = measure_cursor_offset(
+            frame,
+            FontKind::Mono,
+            size,
+            &sample.spans,
+            sample.cursor_chars,
+        );
         let caret_h = 16.0;
         let caret = Rect::new(
             (text_x + caret_offset).round(),
@@ -292,8 +323,9 @@ fn draw_text_slot(
     });
 }
 
-fn measure_cursor_offset(
+pub(super) fn measure_cursor_offset(
     frame: &mut Frame<'_>,
+    kind: FontKind,
     size: f32,
     spans: &[DemoSpan],
     cursor_chars: f32,
@@ -310,11 +342,11 @@ fn measure_cursor_offset(
             .nth(target_chars)
             .map_or(whole.len(), |(byte, _)| byte)
     };
-    let w0 = frame.measure(FontKind::Mono, size, &whole[..byte_at(idx)]);
+    let w0 = frame.measure(kind, size, &whole[..byte_at(idx)]);
     if frac <= f32::EPSILON {
         return w0;
     }
-    let w1 = frame.measure(FontKind::Mono, size, &whole[..byte_at(idx + 1)]);
+    let w1 = frame.measure(kind, size, &whole[..byte_at(idx + 1)]);
     w0 + (w1 - w0) * frac
 }
 

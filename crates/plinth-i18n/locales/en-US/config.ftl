@@ -58,3 +58,5 @@ config-tab-bar-mode-invalid = { $name } must be "multi-only" or "always"; ignore
 config-tree-menu-style-invalid = { $name } must be "note-first" or "file-explorer"; ignored
 config-accent-color-invalid = { $name } must be a #RRGGBB hex color; ignored
 config-word-count-unit-invalid = { $name } must be "words", "characters", or "characters-with-spaces"; ignored
+config-focus-mode-invalid = { $name } must be "off", "sentence", "paragraph", or a boolean; ignored
+config-link-click-invalid = { $name } must be "edit" or "open"; ignored

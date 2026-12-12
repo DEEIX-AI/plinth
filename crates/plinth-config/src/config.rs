@@ -155,10 +155,30 @@ pub struct Config {
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
     /// 预览总是使用。
     pub markdown_shortcuts: Option<bool>,
-    /// 编辑 Markdown 时是否淡化光标所在段落以外的文字（专注模式），默认为否。
-    pub markdown_focus: Option<bool>,
+    /// 编辑 Markdown 时专注模式范围（关闭 / 当前句 / 当前段），默认为关闭。
+    pub markdown_focus: Option<FocusMode>,
     /// 编辑 Markdown 时是否让光标所在的行停在编辑区中间（打字机模式），默认为否。
     pub markdown_typewriter: Option<bool>,
+    /// 开启或关闭打字机模式时是否同步切换专注模式，默认为否。
+    pub markdown_typewriter_sync_focus: Option<bool>,
+    /// 实时编辑 Markdown 时是否在中英文与数字之间自动插入空格，默认为否。
+    pub markdown_auto_space_cjk: Option<bool>,
+    /// 实时编辑 Markdown 时是否自动配对中文括号与引号，默认为是。
+    pub markdown_auto_pair_cjk: Option<bool>,
+    /// 输入中文双/单引号时是否自动转换为直角引号「」/『』，默认为否。
+    pub markdown_corner_quotes: Option<bool>,
+    /// 行首输入中文全角标点（如 `＃`、`＞`、`1、`）按空格是否转为 Markdown 块语法，默认为是。
+    pub markdown_cjk_shortcuts: Option<bool>,
+    /// 实时编辑 Markdown 时单击正文链接的行为，默认为单击进入编辑（`⌘`/`Ctrl` 单击打开）。
+    pub markdown_link_click: Option<LinkClickBehavior>,
+    /// 实时编辑 Markdown 复制选区时是否默认带 Markdown 语法，默认为是。
+    pub markdown_copy_as_markdown: Option<bool>,
+    /// 从网页或富文本粘贴 HTML 到 Markdown 正文时是否自动转为 Markdown，默认为是。
+    pub markdown_paste_html_as_markdown: Option<bool>,
+    /// 是否在 Markdown 实时排版中检查英文拼写，默认为否。
+    pub markdown_spell_check: Option<bool>,
+    /// 用户自定义的拼写检查白名单词条。
+    pub markdown_spell_check_dictionary: Option<Vec<String>>,
     /// Render ordinary single newlines as visible breaks in Markdown (defaults to `true`).
     pub markdown_preserve_line_breaks: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
@@ -328,6 +348,11 @@ impl Config {
     pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
     /// Markdown 正文字间距的合法范围（em）。
     pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.25;
+
+    /// 返回生效的 Markdown 专注模式（默认 [`FocusMode::Off`]）。
+    pub fn markdown_focus_mode(&self) -> FocusMode {
+        self.markdown_focus.unwrap_or_default()
+    }
 
     /// 返回生效的启动行为：优先读取 [`Config::startup_behavior`]；若未设置且存在旧版
     /// `restoreFolder: false`，映射为 [`StartupBehavior::NewFile`]；否则默认为

@@ -22,6 +22,8 @@ pub mod install;
 mod mouse;
 mod pasteboard;
 mod recent_documents;
+#[cfg(not(test))]
+mod spell;
 mod text_input;
 mod updates;
 mod window;
@@ -57,6 +59,10 @@ pub use pasteboard::{pasteboard_editor_data, set_pasteboard_png};
 #[cfg_attr(test, allow(unused_imports))]
 pub use pasteboard::{pasteboard_has_image, pasteboard_png, pasteboard_source};
 pub use recent_documents::sync_recent_documents;
+#[cfg(not(test))]
+pub(crate) use spell::{
+    guesses_for_word as spell_guesses, is_word_correct as spell_is_word_correct,
+};
 pub use text_input::{capture_inserted_text, with_inserted_text};
 pub use updates::{check as check_for_updates, start as start_updates};
 pub use window::hide_titlebar_separator;

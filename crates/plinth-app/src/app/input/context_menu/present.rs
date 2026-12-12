@@ -350,7 +350,6 @@ impl App {
             MenuTarget::LetterSpacing => letter_spacing_menu(),
             MenuTarget::ContentWidth => content_width_menu(),
             MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
-            MenuTarget::Whitespace => whitespace_menu(),
             MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
                 .collect(),
@@ -582,7 +581,19 @@ impl App {
                     MenuEntry::Item(MenuCommand::CopyPlainText, selected),
                     MenuEntry::Item(MenuCommand::CopyHtml, selected),
                 ];
-                let mut menu = vec![
+                let mut menu = Vec::new();
+                if editable && let Some(spell) = &self.preview.markdown.menu_spell {
+                    if spell.suggestions.is_empty() {
+                        menu.push(MenuEntry::Item(MenuCommand::SpellNoSuggestions, false));
+                    } else {
+                        for i in 0..spell.suggestions.len() {
+                            menu.push(MenuEntry::Item(MenuCommand::SpellReplace(i), true));
+                        }
+                    }
+                    menu.push(MenuEntry::Item(MenuCommand::SpellAddToDictionary, true));
+                    menu.push(MenuEntry::Separator);
+                }
+                menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
                     MenuEntry::Item(MenuCommand::Paste, true),
@@ -590,7 +601,7 @@ impl App {
                     MenuEntry::Submenu(t!("menu-copy-as-group").into(), copy_as),
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::SelectAll, true),
-                ];
+                ]);
                 if self.agent_enabled() {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(
@@ -850,7 +861,6 @@ impl App {
                 | MenuTarget::LetterSpacing
                 | MenuTarget::ContentWidth
                 | MenuTarget::ParagraphSpacing
-                | MenuTarget::Whitespace
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::DropFolder
@@ -881,7 +891,6 @@ impl App {
             MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
             MenuTarget::ContentWidth => Some(Setting::ContentWidth),
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
-            MenuTarget::Whitespace => Some(Setting::RenderWhitespace),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::DropFolder => Some(Setting::DropFolder),

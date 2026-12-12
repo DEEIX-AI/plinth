@@ -455,13 +455,6 @@ pub fn paragraph_spacing_menu() -> Vec<MenuEntry> {
         .collect()
 }
 
-/// 返回「空白符」菜单的菜单项，当前的选择打勾。
-pub fn whitespace_menu() -> Vec<MenuEntry> {
-    (0..plinth_config::RenderWhitespace::ALL.len())
-        .map(|i| MenuEntry::Item(MenuCommand::Whitespace(i), true))
-        .collect()
-}
-
 /// 返回终端「位置」菜单的菜单项：底部、右侧，当前的选择打勾。
 pub fn terminal_position_menu() -> Vec<MenuEntry> {
     [false, true]

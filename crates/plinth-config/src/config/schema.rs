@@ -562,8 +562,87 @@ impl Config {
         bool_field!("lineNumbers", markdown_line_numbers),
         bool_field!("codeLineNumbers", markdown_code_line_numbers),
         bool_field!("shortcuts", markdown_shortcuts),
-        bool_field!("focusMode", markdown_focus),
+        Field {
+            key: "focusMode",
+            read: |config, value, name, problems| {
+                config.markdown_focus = match value {
+                    Json::Bool(false) => Some(FocusMode::Off),
+                    Json::Bool(true) => Some(FocusMode::Paragraph),
+                    Json::String(s) if s == "off" => Some(FocusMode::Off),
+                    Json::String(s) if s == "sentence" => Some(FocusMode::Sentence),
+                    Json::String(s) if s == "paragraph" => Some(FocusMode::Paragraph),
+                    _ => {
+                        problems.push(t!("config-focus-mode-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_focus
+                    .map(|mode| Json::String(mode.name().into()))
+            },
+        },
         bool_field!("typewriterMode", markdown_typewriter),
+        bool_field!("typewriterSyncFocus", markdown_typewriter_sync_focus),
+        bool_field!("autoSpaceCjk", markdown_auto_space_cjk),
+        bool_field!("autoPairCjk", markdown_auto_pair_cjk),
+        bool_field!("cornerQuotes", markdown_corner_quotes),
+        bool_field!("cjkShortcuts", markdown_cjk_shortcuts),
+        Field {
+            key: "linkClick",
+            read: |config, value, name, problems| {
+                config.markdown_link_click = match value.as_str() {
+                    Some("edit") => Some(LinkClickBehavior::Edit),
+                    Some("open") => Some(LinkClickBehavior::Open),
+                    _ => {
+                        problems.push(t!("config-link-click-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_link_click
+                    .map(|behavior| Json::String(behavior.name().into()))
+            },
+        },
+        bool_field!("copyAsMarkdown", markdown_copy_as_markdown),
+        bool_field!("pasteHtmlAsMarkdown", markdown_paste_html_as_markdown),
+        bool_field!("spellCheck", markdown_spell_check),
+        Field {
+            key: "spellCheckDictionary",
+            read: |config, value, name, problems| {
+                let Some(items) = value.as_array() else {
+                    problems.push(t!("config-not-array", name = name));
+                    return;
+                };
+                let mut words = Vec::new();
+                for item in items {
+                    let Some(word) = item.as_str() else {
+                        problems.push(t!("config-item-not-string", name = name));
+                        continue;
+                    };
+                    let trimmed = word.trim();
+                    if trimmed.is_empty()
+                        || words
+                            .iter()
+                            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+                    {
+                        continue;
+                    }
+                    words.push(trimmed.to_owned());
+                }
+                config.markdown_spell_check_dictionary = (!words.is_empty()).then_some(words);
+            },
+            write: |config| {
+                config
+                    .markdown_spell_check_dictionary
+                    .as_ref()
+                    .filter(|words| !words.is_empty())
+                    .map(|words| Json::Array(words.iter().cloned().map(Json::String).collect()))
+            },
+        },
         bool_field!("preserveLineBreaks", markdown_preserve_line_breaks),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
         bool_field!("autoPair", markdown_auto_pair),

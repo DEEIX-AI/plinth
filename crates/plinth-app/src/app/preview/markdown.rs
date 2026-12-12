@@ -54,6 +54,7 @@ pub(crate) mod properties;
 pub(crate) mod resize;
 mod scroll;
 pub(crate) mod slash;
+pub(crate) mod spell;
 pub(crate) mod suggest;
 pub(crate) mod table;
 pub(crate) use table::{TableBar, TableHover, TableSelection};
@@ -65,7 +66,9 @@ use plinth_richtext::DocumentSession;
 pub(crate) use plinth_richtext::paragraph_lines;
 pub(crate) use viewer::{
     DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
-    MIN_ZOOM, ViewerContent,
+    MIN_ZOOM, THUMB_GAP, THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H,
+    ThumbState, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
+    image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 
 /// 一张图片最多保留的已绘制尺寸数（种）；超出时移除最早绘制的尺寸。
@@ -207,6 +210,10 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_link: Option<(String, String)>,
     /// 右键点击的图片，供菜单「图片大小」使用。
     pub(crate) menu_image: Option<resize::ImageAt>,
+    /// 右键点击拼写波浪线单词时的纠错上下文。
+    pub(crate) menu_spell: Option<spell::SpellContextMenu>,
+    /// 拼写检查单词缓存（小写词形 → 是否正确）。
+    pub(crate) spell_cache: spell::SpellCache,
     /// 正在拖动把手的图片。
     pub(crate) resizing: Option<resize::Resizing>,
     /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
@@ -224,6 +231,8 @@ pub(crate) struct MarkdownPreview {
     diag_deco_key: Option<(DocumentId, usize, u64, [u32; 4])>,
     /// `DecorationLayer::Attribution` 最近一次同步时的缓存键（文档、版本号、归属摘要）。
     attribution_deco_key: Option<(DocumentId, u64, u64)>,
+    /// `DecorationLayer::SpellCheck` 最近一次同步时的缓存键（文档、版本号、词典摘要、颜色）。
+    pub(crate) spell_deco_key: Option<(DocumentId, u64, u64, [u32; 4])>,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -342,6 +351,8 @@ impl Default for MarkdownPreview {
             menu_picture: None,
             menu_link: None,
             menu_image: None,
+            menu_spell: None,
+            spell_cache: Default::default(),
             resizing: None,
             table_col_widths: HashMap::new(),
             table_widths_rev: 0,
@@ -350,6 +361,7 @@ impl Default for MarkdownPreview {
             search_deco_key: None,
             diag_deco_key: None,
             attribution_deco_key: None,
+            spell_deco_key: None,
         }
     }
 }

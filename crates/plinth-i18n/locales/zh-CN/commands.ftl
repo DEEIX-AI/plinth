@@ -94,6 +94,7 @@ cmd-markdown-copy = 复制为 Markdown
 cmd-markdown-copy-plain = 复制为纯文本
 cmd-markdown-copy-html = 复制为 HTML 代码
 cmd-markdown-copy-rich = 复制为富文本
+cmd-format-cjk-spacing = 整理文本空格
 cmd-toggle-attribution = AI 归属：切换显示或开启
 cmd-paste-as-ai = AI 归属：粘贴为 AI 生成内容
 cmd-paste-edits-from-ai = AI 归属：粘贴自 AI 的修改

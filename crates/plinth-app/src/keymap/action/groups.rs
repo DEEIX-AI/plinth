@@ -36,6 +36,7 @@ impl Action {
             | MarkdownCopyPlain
             | MarkdownCopyHtml
             | MarkdownCopyRich
+            | FormatCjkSpacing
             | MarkdownSourceMode => Group::Writing,
             Undo
             | Redo

@@ -493,7 +493,7 @@ impl App {
         if !cut
             && self.markdown_live()
             && self.focus == Focus::Editor
-            && self.copy_note_selection(true)
+            && self.copy_note_selection(self.config.markdown_copy_as_markdown != Some(false))
         {
             return;
         }
@@ -626,6 +626,13 @@ impl App {
 
     fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
         let property_patch = target == EditTarget::PropertyPatch;
+        if target == EditTarget::Selection
+            && self.focus == Focus::Editor
+            && let Command::Insert(ref text) = command
+            && self.live_cjk_insert(text)
+        {
+            return;
+        }
         if self.virtual_tail_active() {
             let materialize = if !property_patch && self.focus == Focus::Editor {
                 match &command {

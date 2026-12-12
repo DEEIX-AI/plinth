@@ -121,7 +121,7 @@ impl App {
             self.preview.markdown.forget_images();
         }
         if writing_focus {
-            self.apply_markdown_focus(self.config.markdown_focus == Some(true));
+            self.apply_markdown_focus(self.config.markdown_focus_mode().is_on());
         }
         if stop_terminal {
             self.stop_terminal();

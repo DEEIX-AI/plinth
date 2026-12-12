@@ -94,6 +94,7 @@ cmd-markdown-copy = Copy as Markdown
 cmd-markdown-copy-plain = Copy as Plain Text
 cmd-markdown-copy-html = Copy as HTML
 cmd-markdown-copy-rich = Copy as Rich Text
+cmd-format-cjk-spacing = Format CJK & Latin Spacing
 cmd-toggle-attribution = AI Attribution: Toggle Highlights
 cmd-paste-as-ai = AI Attribution: Paste as AI
 cmd-paste-edits-from-ai = AI Attribution: Paste Edits From AI

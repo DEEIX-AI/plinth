@@ -132,9 +132,146 @@ impl App {
             })
     }
 
-    /// 是否淡化光标所在段落以外的文字（专注模式，`markdown.focusMode`）。
+    /// 从 Markdown `source` 编辑区拦截中文实时排版规则（直角引号、中文括号引号配对与跳过、
+    /// 中英文/数字自动加空格）；返回 `true` 表示已应用并接管本次插入。
+    pub(in crate::app) fn live_cjk_insert(&mut self, text: &str) -> bool {
+        if !self.markdown_live() || !self.preedit_at(Focus::Editor).is_empty() {
+            return false;
+        }
+        let auto_pair_cjk = self.config.markdown_auto_pair_cjk != Some(false);
+        let corner_quotes = self.config.markdown_corner_quotes == Some(true);
+        let auto_space_cjk = self.config.markdown_auto_space_cjk == Some(true);
+        if !auto_pair_cjk && !corner_quotes && !auto_space_cjk {
+            return false;
+        }
+        self.parse_markdown_inline();
+        let leaf = self.live_leaf();
+        let Some(doc) = self.editor.active() else {
+            return false;
+        };
+        if !doc.selection.is_empty() || !doc.extra_selections().is_empty() || !doc.edits_text() {
+            return false;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return false;
+        };
+        if text.chars().count() == 1
+            && let Some(ch) = text.chars().next()
+            && let Some(next_sel) = plinth_richtext::plan_cjk_pair_skip(
+                rope,
+                doc.selection,
+                leaf.as_ref(),
+                ch,
+                auto_pair_cjk,
+                corner_quotes,
+            )
+        {
+            if let Some(doc) = self.editor.active_mut() {
+                doc.goal_cell = None;
+                doc.collapse_selections();
+                doc.selection = next_sel;
+            }
+            self.finish_live_edit();
+            self.reset_blink();
+            self.request_redraw();
+            return true;
+        }
+        let opts = plinth_richtext::CjkInsertOptions {
+            auto_pair_cjk,
+            corner_quotes,
+            auto_space_cjk,
+        };
+        let Some(rule) =
+            plinth_richtext::plan_cjk_insert_rule(rope, doc.selection, leaf.as_ref(), text, opts)
+        else {
+            return false;
+        };
+        self.apply_input_rule(rule)
+    }
+
+    /// 一键整理当前文档正文中的中英文与数字间空格（跳过代码块、链接与公式），可单步撤销。
+    pub(in crate::app) fn format_cjk_spacing(&mut self) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.readonly_reason().is_some() || !doc.edits_text() {
+            return;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let source = rope.to_string();
+        let Some(formatted) = plinth_richtext::format_cjk_spacing(&source) else {
+            self.flash(plinth_i18n::t!("editor-cjk-spacing-clean"));
+            return;
+        };
+        // 计算最小字符差异区间，保证撤销记录紧凑且不丢失光标附近上下文。
+        let old_chars: Vec<char> = source.chars().collect();
+        let new_chars: Vec<char> = formatted.chars().collect();
+        let mut prefix = 0usize;
+        while prefix < old_chars.len()
+            && prefix < new_chars.len()
+            && old_chars[prefix] == new_chars[prefix]
+        {
+            prefix += 1;
+        }
+        let mut suffix = 0usize;
+        while prefix + suffix < old_chars.len()
+            && prefix + suffix < new_chars.len()
+            && old_chars[old_chars.len() - 1 - suffix] == new_chars[new_chars.len() - 1 - suffix]
+        {
+            suffix += 1;
+        }
+        let old_end = old_chars.len() - suffix;
+        let new_end = new_chars.len() - suffix;
+        let removed: String = old_chars[prefix..old_end].iter().collect();
+        let inserted: String = new_chars[prefix..new_end].iter().collect();
+        let head = doc.selection.head.min(old_chars.len());
+        let new_head = if head <= prefix {
+            head
+        } else if head >= old_end {
+            head + new_chars.len() - old_chars.len()
+        } else {
+            new_end
+        };
+        let tx = plinth_core::Transaction::new(
+            vec![plinth_core::Change {
+                start: prefix,
+                removed,
+                inserted,
+            }],
+            doc.selection,
+            plinth_core::Selection::point(new_head),
+            plinth_core::EditKind::Other,
+        );
+        if !doc.fits_edit(prefix, old_end) {
+            return;
+        }
+        if self.markdown_live() {
+            self.commit_live_transaction(tx, false);
+            self.finish_live_edit_reset_line();
+        } else if let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+            doc.apply(tx);
+            self.ensure_caret_visible();
+        }
+        self.reset_blink();
+        self.flash(plinth_i18n::t!("editor-cjk-spacing-formatted"));
+        self.request_redraw();
+    }
+
+    /// 返回当前生效的专注模式范围（关闭 / 当前句 / 当前段）。
+    pub(crate) fn markdown_focus_mode(&self) -> plinth_config::FocusMode {
+        if self.markdown_writing() {
+            self.config.markdown_focus_mode()
+        } else {
+            plinth_config::FocusMode::Off
+        }
+    }
+
+    /// 是否淡化光标所在段落或句子以外的文字（专注模式，`markdown.focusMode`）。
     pub(crate) fn markdown_focus(&self) -> bool {
-        self.config.markdown_focus == Some(true) && self.markdown_writing()
+        self.markdown_focus_mode().is_on()
     }
 
     /// 是否让光标所在的行停在编辑区中间（打字机模式，`markdown.typewriterMode`）。

@@ -194,7 +194,10 @@ impl App {
                 text,
             })
             .or_else(|| {
-                if raw_markdown || prefer_plain {
+                if raw_markdown
+                    || prefer_plain
+                    || self.config.markdown_paste_html_as_markdown == Some(false)
+                {
                     return None;
                 }
                 self.markdown_html_paste_plan(text.as_deref().is_some_and(|text| !text.is_empty()))

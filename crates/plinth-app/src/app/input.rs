@@ -426,7 +426,7 @@ impl App {
             MarkdownTable => self.markdown_table(),
             MarkdownLink => self.markdown_link(false),
             MarkdownImage => self.markdown_link(true),
-            MarkdownFocusMode => self.settings_toggle(crate::layout::Setting::MarkdownFocus),
+            MarkdownFocusMode => self.toggle_markdown_focus_mode(),
             MarkdownPastePlain => self.paste_plain(),
             MarkdownCopy => {
                 self.copy_note_selection(true);
@@ -434,6 +434,7 @@ impl App {
             MarkdownCopyPlain => self.copy_as_plain_text(),
             MarkdownCopyHtml => self.copy_as_html(),
             MarkdownCopyRich => self.copy_as_rich_text(),
+            FormatCjkSpacing => self.format_cjk_spacing(),
             ToggleAttribution => self.toggle_attribution_display(),
             PasteAsAi => self.paste_as_ai(),
             PasteEditsFromAi => self.paste_edits_from_ai(),
@@ -586,7 +587,7 @@ impl App {
             ThemeAuto => self.set_theme_choice(ThemeChoice::Auto),
             ThemeLight => self.set_theme_choice(ThemeChoice::Light),
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
-            ToggleStickyScroll => self.settings_toggle(crate::layout::Setting::StickyScroll),
+            ToggleStickyScroll => self.toggle_sticky_scroll(),
             TogglePreview => self.toggle_preview(),
             MarkdownSourceMode => {
                 let mode = if self
@@ -612,7 +613,7 @@ impl App {
                 let all = self.config.render_whitespace == Some(All);
                 self.set_render_whitespace(if all { None } else { All });
             }
-            ToggleMinimap => self.settings_toggle(crate::layout::Setting::Minimap),
+            ToggleMinimap => self.toggle_minimap(),
             // 差异标签里在两侧的改动之间跳。
             NextDifference | PreviousDifference => {
                 let forward = action == NextDifference;
@@ -700,6 +701,7 @@ impl App {
             // 与 AI 归属标注不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode
             | Action::MarkdownTypewriterMode
+            | Action::FormatCjkSpacing
             | Action::PasteAsAi
             | Action::PasteEditsFromAi
             | Action::MarkSelectionAsAi

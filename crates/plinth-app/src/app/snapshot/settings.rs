@@ -209,13 +209,16 @@ fn long_descriptions_wrap_and_make_the_row_taller() {
     };
 
     // 默认大小的窗口中各项说明都放得下一行。
-    assert_eq!(row(&mut app, Setting::WholeLines).h, SETTINGS_ROW_TALL);
+    assert_eq!(
+        row(&mut app, Setting::MarkdownShortcuts).h,
+        SETTINGS_ROW_TALL
+    );
     assert_eq!(row(&mut app, Setting::ConfirmClose).h, SETTINGS_ROW_TALL);
 
     // 放大界面后可用宽度变小：较长的说明折成两行，该行加高一行的行距，不超过上限；短说明仍是
     // 一行。
     app.set_zoom(200);
-    let h = row(&mut app, Setting::WholeLines).h;
+    let h = row(&mut app, Setting::MarkdownShortcuts).h;
     let most = SETTINGS_ROW_TALL + (SETTINGS_DESC_LINES - 1) as f32 * SETTINGS_DESC_LINE;
     assert!(
         h >= SETTINGS_ROW_TALL + SETTINGS_DESC_LINE && h <= most,
@@ -653,7 +656,7 @@ fn scrolled_rows_stay_under_the_header() {
 
     // 滚动到某一行压在标题下沿上。
     let layout = app.settings_layout();
-    let target = layout.row(Setting::WordWrap).unwrap().row;
+    let target = layout.row(Setting::AutoPairCjk).unwrap().row;
     app.settings.scroll = target.y - layout.body.y + 20.0;
     assert!(app.settings.scroll <= app.settings_layout().max_scroll());
     paint(&mut app);

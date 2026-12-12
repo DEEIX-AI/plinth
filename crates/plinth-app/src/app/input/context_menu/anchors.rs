@@ -316,7 +316,7 @@ mod tests {
         assert!(saw_level2_row);
 
         let picker_entries = vec![
-            MenuEntry::Item(MenuCommand::Whitespace(0), true),
+            MenuEntry::Item(MenuCommand::WordCountUnit(0), true),
             MenuEntry::Item(MenuCommand::NewFile, true),
         ];
         let picker_rows = app.popup_rows(

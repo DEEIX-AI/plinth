@@ -35,7 +35,17 @@ fn settings_pages_map_to_expected_domains() {
     for editor_real in [
         Setting::MarkdownAutoPair,
         Setting::MarkdownTabEscape,
-        Setting::DefaultLineEnding,
+        Setting::AutoSpaceCjk,
+        Setting::AutoPairCjk,
+        Setting::CornerQuotes,
+        Setting::CjkShortcuts,
+        Setting::MarkdownFocus,
+        Setting::MarkdownTypewriterSyncFocus,
+        Setting::MarkdownLinkClick,
+        Setting::MarkdownCopyAsMarkdown,
+        Setting::MarkdownPasteHtmlAsMarkdown,
+        Setting::SpellCheck,
+        Setting::SpellCheckDictionary,
     ] {
         assert_eq!(editor_real.page(), Some(SettingsPage::Editor));
         assert!(!editor_real.is_planned());
@@ -43,6 +53,7 @@ fn settings_pages_map_to_expected_domains() {
     for workspace_real in [
         Setting::RememberRecentFiles,
         Setting::InsertFinalNewline,
+        Setting::DefaultLineEnding,
         Setting::FilesVisibility,
         Setting::FilesExclude,
         Setting::MarkdownDropFileAction,
@@ -52,6 +63,14 @@ fn settings_pages_map_to_expected_domains() {
     }
     assert_eq!(
         Setting::DefaultLineEnding.control(),
+        crate::layout::SettingControl::Segmented
+    );
+    assert_eq!(
+        Setting::MarkdownFocus.control(),
+        crate::layout::SettingControl::Segmented
+    );
+    assert_eq!(
+        Setting::MarkdownLinkClick.control(),
         crate::layout::SettingControl::Segmented
     );
 

@@ -984,10 +984,6 @@ impl App {
         }
 
         match command {
-            MenuCommand::Whitespace(i) => {
-                plinth_config::RenderWhitespace::ALL.get(i)
-                    == Some(&self.config.render_whitespace.unwrap_or_default())
-            }
             MenuCommand::StartupBehavior(i) => {
                 plinth_config::StartupBehavior::ALL.get(i)
                     == Some(&self.config.effective_startup_behavior())

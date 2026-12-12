@@ -107,6 +107,7 @@ impl Action {
             MarkdownCopyPlain => "Copy as Plain Text",
             MarkdownCopyHtml => "Copy as HTML",
             MarkdownCopyRich => "Copy as Rich Text",
+            FormatCjkSpacing => "Format CJK Spacing",
             ToggleAttribution => "AI Attribution: Toggle Highlights",
             PasteAsAi => "AI Attribution: Paste as AI",
             PasteEditsFromAi => "AI Attribution: Paste Edits From AI",

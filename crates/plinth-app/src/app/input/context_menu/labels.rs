@@ -287,6 +287,14 @@ impl App {
                 };
                 MenuLabel::plain(value)
             }
+            MenuCommand::SpellReplace(i) => MenuLabel::plain(
+                self.preview
+                    .markdown
+                    .menu_spell
+                    .as_ref()
+                    .and_then(|spell| spell.suggestions.get(i))
+                    .map_or("", String::as_str),
+            ),
             _ => MenuLabel::plain(command.label()),
         }
     }

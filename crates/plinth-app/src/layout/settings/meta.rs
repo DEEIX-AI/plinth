@@ -78,10 +78,7 @@ impl Setting {
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
             Setting::DropFolder => t!("settings-drop-folder"),
-            Setting::StickyScroll => t!("settings-sticky-scroll"),
             Setting::WordWrap => t!("settings-word-wrap"),
-            Setting::WholeLines => t!("settings-whole-lines"),
-            Setting::Minimap => t!("settings-minimap"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
             Setting::ExperimentalExtensions => t!("settings-experimental-extensions"),
@@ -95,7 +92,6 @@ impl Setting {
             Setting::AgentInstallCli => t!("settings-agent-install-cli"),
             Setting::AgentCliExamples => t!("settings-agent-cli-examples"),
             Setting::AgentHookCommand => t!("settings-agent-hook-cmd"),
-            Setting::RenderWhitespace => t!("settings-render-whitespace"),
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
@@ -136,8 +132,16 @@ impl Setting {
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window"),
             Setting::WordCountUnit => t!("settings-word-count-unit"),
             Setting::UiAnimations => t!("settings-ui-animations"),
-            Setting::AutoSpaceCjk => t!("settings-planned-auto-space-cjk"),
-            Setting::SpellCheck => t!("settings-planned-spell-check"),
+            Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
+            Setting::AutoPairCjk => t!("settings-auto-pair-cjk"),
+            Setting::CornerQuotes => t!("settings-corner-quotes"),
+            Setting::CjkShortcuts => t!("settings-cjk-shortcuts"),
+            Setting::MarkdownTypewriterSyncFocus => t!("settings-typewriter-sync-focus"),
+            Setting::MarkdownLinkClick => t!("settings-link-click"),
+            Setting::MarkdownCopyAsMarkdown => t!("settings-copy-as-markdown"),
+            Setting::MarkdownPasteHtmlAsMarkdown => t!("settings-paste-html-as-markdown"),
+            Setting::SpellCheck => t!("settings-spell-check"),
+            Setting::SpellCheckDictionary => t!("settings-spell-dict"),
             Setting::MarkdownExtendedSyntax => t!("settings-planned-md-extended-syntax"),
             Setting::MarkdownFrontMatterView => t!("settings-planned-md-front-matter-view"),
             Setting::MarkdownSerializationStyle => t!("settings-planned-md-serialization-style"),
@@ -222,16 +226,13 @@ impl Setting {
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
             Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
             Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
-            Setting::StickyScroll => Some(t!("settings-sticky-scroll-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
-            Setting::WholeLines => Some(t!("settings-whole-lines-desc")),
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
             Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
-            Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
@@ -243,7 +244,6 @@ impl Setting {
             Setting::AgentInstallCli => Some(t!("settings-agent-install-cli-desc")),
             Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
             Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
-            Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
@@ -263,8 +263,19 @@ impl Setting {
                 Some(t!("settings-terminal-application-priority-desc"))
             }
             Setting::ExternalFileOpen => Some(t!("settings-external-file-open-desc")),
-            Setting::AutoSpaceCjk => Some(t!("settings-planned-auto-space-cjk-desc")),
-            Setting::SpellCheck => Some(t!("settings-planned-spell-check-desc")),
+            Setting::AutoSpaceCjk => Some(t!("settings-auto-space-cjk-desc")),
+            Setting::AutoPairCjk => Some(t!("settings-auto-pair-cjk-desc")),
+            Setting::CornerQuotes => Some(t!("settings-corner-quotes-desc")),
+            Setting::CjkShortcuts => Some(t!("settings-cjk-shortcuts-desc")),
+            Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
+            Setting::MarkdownTypewriterSyncFocus => Some(t!("settings-typewriter-sync-focus-desc")),
+            Setting::MarkdownLinkClick => Some(t!("settings-link-click-desc")),
+            Setting::MarkdownCopyAsMarkdown => Some(t!("settings-copy-as-markdown-desc")),
+            Setting::MarkdownPasteHtmlAsMarkdown => {
+                Some(t!("settings-paste-html-as-markdown-desc"))
+            }
+            Setting::SpellCheck => Some(t!("settings-spell-check-desc")),
+            Setting::SpellCheckDictionary => Some(t!("settings-spell-dict-desc")),
             Setting::MarkdownExtendedSyntax => Some(t!("settings-planned-md-extended-syntax-desc")),
             Setting::MarkdownFrontMatterView => {
                 Some(t!("settings-planned-md-front-matter-view-desc"))
@@ -321,7 +332,8 @@ impl Setting {
             Setting::WorkspaceImageFolder
             | Setting::ImageFolder
             | Setting::ImageName
-            | Setting::FilesExclude => SettingControl::Text,
+            | Setting::FilesExclude
+            | Setting::SpellCheckDictionary => SettingControl::Text,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme
@@ -329,6 +341,8 @@ impl Setting {
             | Setting::TabBarMode
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
+            | Setting::MarkdownFocus
+            | Setting::MarkdownLinkClick
             | Setting::ExportPdfPageSize
             | Setting::ExportMarkdownFrontMatter
             | Setting::TerminalPosition
@@ -350,10 +364,7 @@ impl Setting {
             | Setting::InsertFinalNewline
             | Setting::CompactFolders
             | Setting::PreviewOnClick
-            | Setting::StickyScroll
             | Setting::WordWrap
-            | Setting::WholeLines
-            | Setting::Minimap
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
@@ -365,8 +376,15 @@ impl Setting {
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownCodeLineNumbers
             | Setting::MarkdownPreserveLineBreaks
-            | Setting::MarkdownFocus
             | Setting::MarkdownTypewriter
+            | Setting::MarkdownTypewriterSyncFocus
+            | Setting::AutoSpaceCjk
+            | Setting::AutoPairCjk
+            | Setting::CornerQuotes
+            | Setting::CjkShortcuts
+            | Setting::MarkdownCopyAsMarkdown
+            | Setting::MarkdownPasteHtmlAsMarkdown
+            | Setting::SpellCheck
             | Setting::CheckUpdates
             | Setting::TerminalModule
             | Setting::TerminalCopyOnSelect
@@ -390,7 +408,6 @@ impl Setting {
             | Setting::HeadingFont
             | Setting::CodeFont
             | Setting::WordCountUnit
-            | Setting::RenderWhitespace
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
@@ -432,9 +449,7 @@ impl Setting {
             | Setting::AgentHookCommand
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
-            Setting::AutoSpaceCjk
-            | Setting::SpellCheck
-            | Setting::MarkdownExtendedSyntax
+            Setting::MarkdownExtendedSyntax
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownSerializationStyle
             | Setting::MarkdownCodeWordWrap
@@ -495,17 +510,6 @@ pub fn drop_file_action_label(choice: plinth_config::DropFileAction) -> &'static
         Open => t!("settings-drop-file-action-open"),
         InsertLink => t!("settings-drop-file-action-insert-link"),
         Ask => t!("settings-drop-file-action-ask"),
-    }
-}
-
-/// 返回「空白符」设置中选项 `choice` 的名字。
-pub fn whitespace_label(choice: plinth_config::RenderWhitespace) -> &'static str {
-    use plinth_config::RenderWhitespace::{All, None, Selection, Trailing};
-    match choice {
-        None => t!("settings-render-whitespace-none"),
-        Selection => t!("settings-render-whitespace-selection"),
-        Trailing => t!("settings-render-whitespace-trailing"),
-        All => t!("settings-render-whitespace-all"),
     }
 }
 

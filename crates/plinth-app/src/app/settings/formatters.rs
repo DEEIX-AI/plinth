@@ -127,7 +127,6 @@ impl App {
             Setting::LetterSpacing => *target == MenuTarget::LetterSpacing,
             Setting::ContentWidth => *target == MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
-            Setting::RenderWhitespace => *target == MenuTarget::Whitespace,
             Setting::FilesVisibility => *target == MenuTarget::FilesVisibility,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
@@ -167,6 +166,17 @@ impl App {
                 plinth_config::DefaultEol::Lf => 0,
                 plinth_config::DefaultEol::CrLf => 1,
             },
+            Setting::MarkdownFocus => match self.config.markdown_focus_mode() {
+                plinth_config::FocusMode::Off => 0,
+                plinth_config::FocusMode::Sentence => 1,
+                plinth_config::FocusMode::Paragraph => 2,
+            },
+            Setting::MarkdownLinkClick => {
+                match self.config.markdown_link_click.unwrap_or_default() {
+                    plinth_config::LinkClickBehavior::Edit => 0,
+                    plinth_config::LinkClickBehavior::Open => 1,
+                }
+            }
             Setting::ExportPdfPageSize => {
                 match self.config.export_pdf_page_size.unwrap_or_default() {
                     plinth_config::PdfPageSize::A4 => 0,
@@ -226,6 +236,16 @@ impl App {
             Setting::DefaultLineEnding => {
                 if let Some(&choice) = plinth_config::DefaultEol::ALL.get(index) {
                     self.set_default_line_ending(choice);
+                }
+            }
+            Setting::MarkdownFocus => {
+                if let Some(&choice) = plinth_config::FocusMode::ALL.get(index) {
+                    self.set_markdown_focus_mode(choice);
+                }
+            }
+            Setting::MarkdownLinkClick => {
+                if let Some(&choice) = plinth_config::LinkClickBehavior::ALL.get(index) {
+                    self.set_markdown_link_click(choice);
                 }
             }
             Setting::ExportPdfPageSize => {
@@ -307,7 +327,7 @@ impl App {
             files_visibility_label, font_size_label, front_matter_export_label, language_label,
             letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
             paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
-            sync_conflict_policy_label, whitespace_label, word_count_unit_label,
+            sync_conflict_policy_label, word_count_unit_label,
         };
 
         let label = match setting {
@@ -372,9 +392,6 @@ impl App {
                 return Cow::Owned(paragraph_spacing_label(
                     self.config.markdown_paragraph_spacing,
                 ));
-            }
-            Setting::RenderWhitespace => {
-                whitespace_label(self.config.render_whitespace.unwrap_or_default())
             }
             Setting::DefaultLineEnding => {
                 default_eol_label(self.config.default_line_ending.unwrap_or_default())
@@ -657,7 +674,6 @@ impl App {
             Setting::LetterSpacing => MenuTarget::LetterSpacing,
             Setting::ContentWidth => MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
-            Setting::RenderWhitespace => MenuTarget::Whitespace,
             Setting::DefaultLineEnding => MenuTarget::DefaultLineEnding,
             Setting::FilesVisibility => MenuTarget::FilesVisibility,
             Setting::LayoutPreset => MenuTarget::LayoutPreset,

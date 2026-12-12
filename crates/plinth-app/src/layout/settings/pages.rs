@@ -44,12 +44,20 @@ pub enum SettingDemo {
     AutoPair,
     /// 按 `Tab` 跳出行内格式演示。
     TabEscape,
+    /// 中文排版与引号优化演示（Pangu 间距与直角引号）。
+    CjkTypography,
+    /// 写作专注与打字机居中联动演示。
+    FocusTypewriter,
 }
 
 impl SettingDemo {
     /// 返回该交互演示横幅在设置卡片中的逻辑高度。
     pub fn height(self) -> f32 {
-        SETTINGS_DEMO_H
+        match self {
+            SettingDemo::AutoPair | SettingDemo::TabEscape => SETTINGS_DEMO_H,
+            SettingDemo::CjkTypography => 96.0,
+            SettingDemo::FocusTypewriter => 104.0,
+        }
     }
 }
 
@@ -276,36 +284,52 @@ impl SettingsPage {
                 group_with_demo(
                     t!("settings-section-smart-tab"),
                     SettingDemo::TabEscape,
-                    vec![Setting::MarkdownTabEscape],
+                    vec![Setting::MarkdownTabEscape, Setting::MarkdownShortcuts],
                 ),
-                group(
-                    t!("settings-section-markdown-writing"),
+                group_with_demo(
+                    t!("settings-section-cjk-typography"),
+                    SettingDemo::CjkTypography,
                     vec![
-                        Setting::SelectionToolbar,
-                        Setting::MarkdownShortcuts,
-                        Setting::MarkdownLineNumbers,
+                        Setting::AutoSpaceCjk,
+                        Setting::AutoPairCjk,
+                        Setting::CornerQuotes,
+                        Setting::CjkShortcuts,
+                    ],
+                ),
+                group_with_demo(
+                    t!("settings-section-focus-flow"),
+                    SettingDemo::FocusTypewriter,
+                    vec![
                         Setting::MarkdownFocus,
                         Setting::MarkdownTypewriter,
-                        Setting::AutoSpaceCjk,
-                        Setting::SpellCheck,
-                        Setting::DefaultLineEnding,
+                        Setting::MarkdownTypewriterSyncFocus,
                     ],
                 ),
                 group(
-                    t!("settings-section-source"),
+                    t!("settings-section-writing-interaction"),
+                    vec![
+                        Setting::SelectionToolbar,
+                        Setting::MarkdownLinkClick,
+                        Setting::MarkdownCopyAsMarkdown,
+                        Setting::MarkdownPasteHtmlAsMarkdown,
+                        Setting::MarkdownLineNumbers,
+                    ],
+                ),
+                group(
+                    t!("settings-section-spell-check"),
+                    vec![Setting::SpellCheck, Setting::SpellCheckDictionary],
+                ),
+                group(
+                    t!("settings-section-source-diff"),
                     vec![
                         Setting::EditorFont,
                         Setting::EditorSize,
                         Setting::TabWidth,
                         Setting::LineNumbers,
                         Setting::WordWrap,
-                        Setting::WholeLines,
-                        Setting::StickyScroll,
-                        Setting::Minimap,
-                        Setting::RenderWhitespace,
+                        Setting::DiffInline,
                     ],
                 ),
-                group(t!("settings-section-diff"), vec![Setting::DiffInline]),
             ],
             SettingsPage::Markdown => vec![
                 group(
@@ -339,6 +363,7 @@ impl SettingsPage {
                         Setting::ConfirmClose,
                         Setting::RememberRecentFiles,
                         Setting::InsertFinalNewline,
+                        Setting::DefaultLineEnding,
                     ];
                     #[cfg(not(target_arch = "wasm32"))]
                     items.push(Setting::DiscardedDraftsFolder);

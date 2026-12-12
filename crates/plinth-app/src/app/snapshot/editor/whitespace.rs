@@ -49,25 +49,12 @@ fn each_option_marks_its_own_whitespace() {
 }
 
 #[test]
-fn the_setting_menu_and_the_command_change_the_option() {
+fn the_command_toggles_whitespace_option() {
     let dir = search_folder("whitespace-setting");
     let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(Setting::RenderWhitespace.page().unwrap());
     assert_eq!(app.config.render_whitespace, None);
 
-    app.settings_open_menu(Setting::RenderWhitespace);
-    let commands: Vec<_> = menu_commands(&app).into_iter().map(|(c, _)| c).collect();
-    assert_eq!(
-        commands,
-        (0..4).map(MenuCommand::Whitespace).collect::<Vec<_>>()
-    );
-    app.run_menu_command(MenuCommand::Whitespace(2));
-    assert_eq!(
-        app.config.render_whitespace,
-        Some(RenderWhitespace::Trailing)
-    );
-
+    app.config.render_whitespace = Some(RenderWhitespace::Trailing);
     // 命令在「全部」和「不显示」之间切换，其他选项先切到「全部」。
     app.run_action(Action::ToggleWhitespace);
     assert_eq!(app.config.render_whitespace, Some(RenderWhitespace::All));

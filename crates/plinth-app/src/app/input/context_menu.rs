@@ -202,9 +202,12 @@ pub enum MenuCommand {
     RemoveBookmark,
     /// 列出当前文档的全部书签。
     ListBookmarks,
-    /// 设置中「空白符」菜单的一项，参数为
-    /// [`RenderWhitespace::ALL`](plinth_config::RenderWhitespace::ALL) 中的序号（从 0 起）。
-    Whitespace(usize),
+    /// 拼写检查右键菜单：用第 `0..` 条建议词替换错词。
+    SpellReplace(usize),
+    /// 拼写检查右键菜单：暂无建议占位（禁用）。
+    SpellNoSuggestions,
+    /// 拼写检查右键菜单：添加到用户词典白名单。
+    SpellAddToDictionary,
     /// 设置中「启动选项」菜单的一项，参数为
     /// [`StartupBehavior::ALL`](plinth_config::StartupBehavior::ALL) 中的序号（从 0 起）。
     StartupBehavior(usize),
@@ -591,9 +594,9 @@ impl MenuCommand {
                 "delete" => t!("preview-table-delete"),
                 _ => "",
             },
-            MenuCommand::Whitespace(i) => plinth_config::RenderWhitespace::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::whitespace_label(choice)),
+            MenuCommand::SpellReplace(_) => "",
+            MenuCommand::SpellNoSuggestions => t!("menu-spell-no-suggestions"),
+            MenuCommand::SpellAddToDictionary => t!("menu-spell-add-dictionary"),
             MenuCommand::StartupBehavior(i) => plinth_config::StartupBehavior::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::startup_behavior_label(choice)),
@@ -913,8 +916,6 @@ pub enum MenuTarget {
     Diff(DocumentId, bool),
     /// 侧栏顶部的项目名。
     Project,
-    /// 设置的编辑器页中的「空白符」。
-    Whitespace,
     /// 设置的工作区页中的「启动选项」。
     StartupBehavior,
     /// 设置的工作区页中的「默认文件位置」。

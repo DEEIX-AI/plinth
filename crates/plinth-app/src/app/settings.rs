@@ -986,6 +986,12 @@ impl App {
             Setting::ImageName => self.config.markdown_image_name.clone(),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
                 .then(|| self.config.files_exclude.join(", ")),
+            Setting::SpellCheckDictionary => self
+                .config
+                .markdown_spell_check_dictionary
+                .as_ref()
+                .filter(|v| !v.is_empty())
+                .map(|v| v.join(", ")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => self.config.export_pandoc_path.clone(),
             _ => self.font_setting(setting).clone(),
@@ -1149,6 +1155,24 @@ impl App {
                 self.settings.editing_original = None;
                 self.settings.error = None;
                 self.focus = Focus::Settings;
+                self.save_config();
+                self.request_redraw();
+            }
+            Setting::SpellCheckDictionary => {
+                let mut seen = std::collections::HashSet::new();
+                let words: Vec<String> = value
+                    .as_deref()
+                    .unwrap_or("")
+                    .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .filter(|s| seen.insert(s.to_ascii_lowercase()))
+                    .map(str::to_owned)
+                    .collect();
+                self.config.markdown_spell_check_dictionary = (!words.is_empty()).then_some(words);
+                self.preview.markdown.spell_cache.clear();
+                self.preview.markdown.spell_deco_key = None;
+                self.finish_setting_edit();
                 self.save_config();
                 self.request_redraw();
             }

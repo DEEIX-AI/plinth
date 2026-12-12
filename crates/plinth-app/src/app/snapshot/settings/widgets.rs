@@ -5,11 +5,13 @@ use super::*;
 use crate::layout::description_room;
 use crate::theme::{SETTINGS_BUTTON_MIN_W, SETTINGS_INSET, SETTINGS_PAD};
 
-const SEGMENTED_SETTINGS: [Setting; 9] = [
+const SEGMENTED_SETTINGS: [Setting; 11] = [
     Setting::Theme,
     Setting::LayoutPreset,
     Setting::TabBarMode,
     Setting::TreeMenuStyle,
+    Setting::MarkdownFocus,
+    Setting::MarkdownLinkClick,
     Setting::DefaultLineEnding,
     Setting::ExportPdfPageSize,
     Setting::ExportMarkdownFrontMatter,
@@ -360,9 +362,11 @@ fn editor_demo_banners_lay_out_in_cards_and_hide_during_search() {
     paint(&mut app);
 
     let layout = app.settings_layout();
-    assert_eq!(layout.demos.len(), 2);
+    assert_eq!(layout.demos.len(), 4);
     assert_eq!(layout.demos[0].kind, SettingDemo::AutoPair);
     assert_eq!(layout.demos[1].kind, SettingDemo::TabEscape);
+    assert_eq!(layout.demos[2].kind, SettingDemo::CjkTypography);
+    assert_eq!(layout.demos[3].kind, SettingDemo::FocusTypewriter);
 
     let auto_row = layout.row(Setting::MarkdownAutoPair).unwrap().row;
     let tab_row = layout.row(Setting::MarkdownTabEscape).unwrap().row;
@@ -370,17 +374,20 @@ fn editor_demo_banners_lay_out_in_cards_and_hide_during_search() {
     assert_eq!(layout.demos[0].rect.bottom(), auto_row.y);
     assert_eq!(layout.demos[1].rect.h, crate::theme::SETTINGS_DEMO_H);
     assert_eq!(layout.demos[1].rect.bottom(), tab_row.y);
+    assert_eq!(layout.demos[2].rect.h, 96.0);
+    assert_eq!(layout.demos[3].rect.h, 104.0);
     assert!(
         layout
             .groups
             .iter()
             .any(|g| g.y == layout.demos[0].rect.y && g.bottom() == auto_row.bottom())
     );
+    let tab_end_row = layout.row(Setting::MarkdownShortcuts).unwrap().row;
     assert!(
         layout
             .groups
             .iter()
-            .any(|g| g.y == layout.demos[1].rect.y && g.bottom() == tab_row.bottom())
+            .any(|g| g.y == layout.demos[1].rect.y && g.bottom() == tab_end_row.bottom())
     );
     assert!(
         layout
@@ -478,14 +485,14 @@ fn demo_scheduler_sleeps_on_hold_and_stops_when_hidden_or_disabled() {
     app.settings_show_page(SettingsPage::Editor);
     assert!(app.settings_demo_tick(now).is_some());
 
-    // 关闭动态效果或滚出两张演示卡片视口后，计时器自动停帧。
+    // 关闭动态效果或滚出全部演示卡片视口后，计时器自动停帧。
     app.config.ui_animations = Some(false);
     assert_eq!(app.settings_demo_tick(now), None);
 
     app.config.ui_animations = None;
     let body = app.settings_layout().body;
-    let second_bottom = app.settings_layout().demos[1].rect.bottom();
-    app.settings.scroll = (second_bottom - body.y) + 20.0;
+    let last_bottom = app.settings_layout().demos.last().unwrap().rect.bottom();
+    app.settings.scroll = (last_bottom - body.y) + 20.0;
     assert_eq!(app.settings_demo_tick(now), None);
 }
 
@@ -531,6 +538,102 @@ fn editor_demo_banners_render_live_toggle_differences() {
             "AutoPair demo pixels should visibly differ when toggled (dark={dark}, standalone={standalone})"
         );
     }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cjk_and_focus_typewriter_demos_sample_and_render_mode_changes() {
+    use crate::view::settings::demo::DemoTone;
+    use crate::view::settings::demo::editor::{
+        CjkDemoState, sample_cjk_typography, sample_focus_typewriter,
+    };
+    use plinth_config::FocusMode;
+
+    // 1. CJK 演示采样器严格响应中英空格、自动配对与直角引号开关。
+    let all_on = sample_cjk_typography(
+        2200,
+        CjkDemoState {
+            auto_space: true,
+            auto_pair: true,
+            corner_quotes: true,
+        },
+    );
+    let combined_on: String = all_on.spans.iter().map(|s| s.text).collect();
+    assert_eq!(combined_on, "在 Plinth 写 Rust「笔记」");
+    assert!(
+        all_on
+            .spans
+            .iter()
+            .any(|s| s.text == " " && s.tone == DemoTone::Auto)
+    );
+
+    let spaced_off = sample_cjk_typography(
+        2200,
+        CjkDemoState {
+            auto_space: false,
+            auto_pair: false,
+            corner_quotes: false,
+        },
+    );
+    let combined_off: String = spaced_off.spans.iter().map(|s| s.text).collect();
+    assert_eq!(combined_off, "在Plinth写Rust“笔记");
+
+    // 2. 专注与打字机采样器响应 Off / Sentence / Paragraph 与打字机居中开关。
+    let off = sample_focus_typewriter(1400, FocusMode::Off, false);
+    assert!(off.segments.iter().all(|s| s.opacity == 1.0));
+    assert!(!off.center_guide);
+    assert_eq!(off.paper_offset_lines, 0.0);
+
+    let sent = sample_focus_typewriter(1400, FocusMode::Sentence, true);
+    assert_eq!(sent.segments.iter().filter(|s| s.highlighted).count(), 1);
+    assert!(sent.center_guide);
+    assert!(sent.paper_offset_lines != 0.0);
+
+    let para = sample_focus_typewriter(1400, FocusMode::Paragraph, true);
+    assert_eq!(para.segments.iter().filter(|s| s.highlighted).count(), 3);
+
+    // 3. 真实离屏绘制在切换开关和专注粒度时像素产生可观察差异。
+    let dir = search_folder("settings-new-demos");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Editor);
+    app.settings.demo_elapsed_ms = Some(2200);
+
+    let demo_pixels = |app: &mut App, idx: usize| -> Vec<u32> {
+        app.settings_scroll_setting_into_view(if idx == 2 {
+            Setting::AutoSpaceCjk
+        } else {
+            Setting::MarkdownFocus
+        });
+        paint(app);
+        let slot = app.settings_layout().demos[idx].rect;
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x0 = (slot.x * SCALE).round().max(0.0) as u32;
+        let y0 = (slot.y * SCALE).round().max(0.0) as u32;
+        let x1 = ((slot.right() * SCALE).round() as u32).min(image.width);
+        let y1 = ((slot.bottom() * SCALE).round() as u32).min(image.height);
+        let mut pixels = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                pixels.push(image.pixels[(y * image.width + x) as usize]);
+            }
+        }
+        pixels
+    };
+
+    app.config.markdown_auto_space_cjk = Some(false);
+    let cjk_off = demo_pixels(&mut app, 2);
+    app.config.markdown_auto_space_cjk = Some(true);
+    let cjk_on = demo_pixels(&mut app, 2);
+    assert_ne!(cjk_off, cjk_on);
+
+    app.config.markdown_focus = Some(FocusMode::Off);
+    let focus_off = demo_pixels(&mut app, 3);
+    app.config.markdown_focus = Some(FocusMode::Sentence);
+    let focus_sent = demo_pixels(&mut app, 3);
+    assert_ne!(focus_off, focus_sent);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -430,6 +430,60 @@ impl TreeMenuStyle {
     }
 }
 
+/// 写作专注模式范围：关闭、高亮当前句或当前段（淡化周围内容）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FocusMode {
+    /// 关闭专注模式。
+    #[default]
+    Off,
+    /// 仅高亮光标所在句。
+    Sentence,
+    /// 仅高亮光标所在段。
+    Paragraph,
+}
+
+impl FocusMode {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Off, Self::Sentence, Self::Paragraph];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Sentence => "sentence",
+            Self::Paragraph => "paragraph",
+        }
+    }
+
+    /// 是否开启了任一粒度的专注模式。
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
+}
+
+/// 实时排版视图中单击正文链接时的行为。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkClickBehavior {
+    /// 单击进入编辑文字，按住 `⌘`/`Ctrl` 单击打开链接（默认）。
+    #[default]
+    Edit,
+    /// 直接单击打开链接。
+    Open,
+}
+
+impl LinkClickBehavior {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 2] = [Self::Edit, Self::Open];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Open => "open",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

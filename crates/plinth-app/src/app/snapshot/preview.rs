@@ -9,6 +9,7 @@ mod backport;
 mod base;
 mod caret;
 mod combination_matrix;
+mod editor_writing;
 mod epub;
 mod images;
 mod invariants;

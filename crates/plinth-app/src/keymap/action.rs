@@ -154,6 +154,8 @@ pub enum Action {
     MarkdownCopyHtml,
     /// Copy selection or note as formatted rich text (HTML).
     MarkdownCopyRich,
+    /// 整理全文中英文与数字间空格（跳过代码块、链接与公式）。
+    FormatCjkSpacing,
     /// 切换或开启 AI 内容归属高亮显示。
     ToggleAttribution,
     /// 将剪贴板内容粘贴并标为 AI 生成。
@@ -471,6 +473,7 @@ impl Action {
             MarkdownCopyPlain => t!("cmd-markdown-copy-plain"),
             MarkdownCopyHtml => t!("cmd-markdown-copy-html"),
             MarkdownCopyRich => t!("cmd-markdown-copy-rich"),
+            FormatCjkSpacing => t!("cmd-format-cjk-spacing"),
             ToggleAttribution => t!("cmd-toggle-attribution"),
             PasteAsAi => t!("cmd-paste-as-ai"),
             PasteEditsFromAi => t!("cmd-paste-edits-from-ai"),
@@ -933,6 +936,7 @@ pub const ACTIONS: &[Action] = {
         MarkdownCopyRich,
         MarkdownCopyHtml,
         MarkdownPreserveLineBreaks,
+        FormatCjkSpacing,
         // 编辑
         Undo,
         Redo,

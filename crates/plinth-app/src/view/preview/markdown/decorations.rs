@@ -102,6 +102,28 @@ pub(super) fn draw_mark_overlay(
                 x += 4.0;
             }
         }
+        MarkStyle::WavyUnderline(color) => {
+            let y_mid = (r.bottom() - 1.5).round();
+            let step = 2.5f32;
+            let amp = 0.85f32;
+            let right = r.right();
+            if right - r.x >= 1.0 {
+                let mut strokes = Vec::with_capacity(((right - r.x) / step).ceil() as usize + 1);
+                let mut x = r.x;
+                let mut up = false;
+                while x < right {
+                    let next_x = (x + step).min(right);
+                    let y0 = if up { y_mid - amp } else { y_mid + amp };
+                    let t = ((next_x - x) / step).clamp(0.0, 1.0);
+                    let target_y = if up { y_mid + amp } else { y_mid - amp };
+                    let y1 = y0 + (target_y - y0) * t;
+                    strokes.push(plinth_render::Stroke::Line(x, y0, next_x, y1));
+                    x = next_x;
+                    up = !up;
+                }
+                frame.stroke(&strokes, 1.0, color, clip);
+            }
+        }
         MarkStyle::Strikethrough(color) => {
             let y = (r.y + r.h * 0.5).round();
             frame.rect_clipped(Rect::new(r.x, y, r.w, 1.0), color, 0.0, clip);
@@ -359,6 +381,7 @@ fn build_widget_card<'a>(
         DecorationLayer::Diagnostic => (p.error, "提示"),
         DecorationLayer::Annotation => (p.warning, "批注"),
         DecorationLayer::Search => (p.warning, "查找"),
+        DecorationLayer::SpellCheck => (p.error, "拼写"),
     };
     let bg = tone.alpha(if p.dark { 0.12 } else { 0.08 });
     let bar = tone.alpha(0.75);

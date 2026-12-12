@@ -45,6 +45,60 @@ impl App {
         self.request_redraw();
     }
 
+    /// 切换滚动粘滞标题栏（命令面板与快捷键用）。
+    pub(in crate::app) fn toggle_sticky_scroll(&mut self) {
+        let next = self.config.sticky_scroll == Some(false);
+        self.config.sticky_scroll = Some(next);
+        self.caches.sticky_cache = None;
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 切换编辑区右侧缩略图（命令面板与快捷键用）。
+    pub(in crate::app) fn toggle_minimap(&mut self) {
+        let next = self.config.minimap != Some(true);
+        self.config.minimap = Some(next);
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定写作专注模式（关闭 / 当前句 / 当前段），并同步切换侧栏专注态。
+    pub(in crate::app) fn set_markdown_focus_mode(&mut self, mode: plinth_config::FocusMode) {
+        let was_on = self.config.markdown_focus_mode().is_on();
+        self.config.markdown_focus = Some(mode);
+        let is_on = mode.is_on();
+        if was_on != is_on {
+            self.apply_markdown_focus(is_on);
+        }
+        if self.config.markdown_typewriter_sync_focus == Some(true) {
+            self.config.markdown_typewriter = Some(is_on);
+        }
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 按命令快捷键在「关闭 ↔ 当前段」（或已开启当前句时切回关闭）间切换专注模式。
+    pub(in crate::app) fn toggle_markdown_focus_mode(&mut self) {
+        let next = if self.config.markdown_focus_mode().is_on() {
+            plinth_config::FocusMode::Off
+        } else {
+            plinth_config::FocusMode::Paragraph
+        };
+        self.set_markdown_focus_mode(next);
+    }
+
+    /// 设定实时排版视图单击链接时的行为（编辑 vs 打开）。
+    pub(in crate::app) fn set_markdown_link_click(
+        &mut self,
+        behavior: plinth_config::LinkClickBehavior,
+    ) {
+        self.config.markdown_link_click = Some(behavior);
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置文件树的可见范围预设。
     pub(in crate::app) fn set_files_visibility(
         &mut self,
@@ -68,16 +122,26 @@ impl App {
             Setting::MarkdownAutoPair => self.markdown_auto_pair(),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape != Some(false),
+            Setting::AutoSpaceCjk => self.config.markdown_auto_space_cjk == Some(true),
+            Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk != Some(false),
+            Setting::CornerQuotes => self.config.markdown_corner_quotes == Some(true),
+            Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts != Some(false),
+            Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
+            Setting::MarkdownTypewriterSyncFocus => {
+                self.config.markdown_typewriter_sync_focus == Some(true)
+            }
+            Setting::MarkdownCopyAsMarkdown => self.config.markdown_copy_as_markdown != Some(false),
+            Setting::MarkdownPasteHtmlAsMarkdown => {
+                self.config.markdown_paste_html_as_markdown != Some(false)
+            }
+            Setting::SpellCheck => self.config.markdown_spell_check == Some(true),
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::RememberRecentFiles => self.config.remember_recent_files != Some(false),
             Setting::InsertFinalNewline => self.config.insert_final_newline == Some(true),
-            Setting::StickyScroll => self.config.sticky_scroll != Some(false),
             Setting::WordWrap => self.config.word_wrap == Some(true),
-            Setting::WholeLines => self.config.whole_lines == Some(true),
-            Setting::Minimap => self.config.minimap == Some(true),
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
@@ -91,8 +155,6 @@ impl App {
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
-            Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
-            Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
@@ -113,9 +175,6 @@ impl App {
 
     /// 切换开关 `setting` 的状态。
     pub(in crate::app) fn settings_toggle(&mut self, setting: Setting) {
-        if setting == Setting::StickyScroll {
-            self.caches.sticky_cache = None;
-        }
         self.settings_set_switch(setting, !self.switch_on(setting));
     }
 
@@ -139,6 +198,10 @@ impl App {
             Setting::MarkdownAutoPair => self.config.markdown_auto_pair = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape = Some(on),
+            Setting::AutoSpaceCjk => self.config.markdown_auto_space_cjk = Some(on),
+            Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk = Some(on),
+            Setting::CornerQuotes => self.config.markdown_corner_quotes = Some(on),
+            Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts = Some(on),
             Setting::AutoSave => {
                 self.config.auto_save = Some(if on {
                     plinth_config::AutoSave::AfterDelay
@@ -151,10 +214,7 @@ impl App {
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
             Setting::RememberRecentFiles => self.config.remember_recent_files = Some(on),
             Setting::InsertFinalNewline => self.config.insert_final_newline = Some(on),
-            Setting::StickyScroll => self.config.sticky_scroll = Some(on),
             Setting::WordWrap => self.config.word_wrap = Some(on),
-            Setting::WholeLines => self.config.whole_lines = Some(on),
-            Setting::Minimap => self.config.minimap = Some(on),
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
@@ -179,8 +239,45 @@ impl App {
                 self.config.markdown_preserve_line_breaks = Some(on);
                 self.advance_markdown();
             }
-            Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
-            Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
+            Setting::MarkdownTypewriter => {
+                self.config.markdown_typewriter = Some(on);
+                if self.config.markdown_typewriter_sync_focus == Some(true) {
+                    let target = if on {
+                        if self.config.markdown_focus_mode().is_on() {
+                            self.config.markdown_focus_mode()
+                        } else {
+                            plinth_config::FocusMode::Paragraph
+                        }
+                    } else {
+                        plinth_config::FocusMode::Off
+                    };
+                    let was_on = self.config.markdown_focus_mode().is_on();
+                    self.config.markdown_focus = Some(target);
+                    if was_on != target.is_on() {
+                        self.apply_markdown_focus(target.is_on());
+                    }
+                }
+            }
+            Setting::MarkdownTypewriterSyncFocus => {
+                self.config.markdown_typewriter_sync_focus = Some(on);
+                if on
+                    && self.config.markdown_typewriter == Some(true)
+                    && !self.config.markdown_focus_mode().is_on()
+                {
+                    self.config.markdown_focus = Some(plinth_config::FocusMode::Paragraph);
+                    self.apply_markdown_focus(true);
+                }
+            }
+            Setting::MarkdownCopyAsMarkdown => {
+                self.config.markdown_copy_as_markdown = Some(on);
+            }
+            Setting::MarkdownPasteHtmlAsMarkdown => {
+                self.config.markdown_paste_html_as_markdown = Some(on);
+            }
+            Setting::SpellCheck => {
+                self.config.markdown_spell_check = Some(on);
+                self.preview.markdown.spell_deco_key = None;
+            }
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
@@ -197,7 +294,13 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::MarkdownAutoPair | Setting::MarkdownTabEscape
+            Setting::MarkdownAutoPair
+                | Setting::MarkdownTabEscape
+                | Setting::AutoSpaceCjk
+                | Setting::AutoPairCjk
+                | Setting::CornerQuotes
+                | Setting::MarkdownTypewriter
+                | Setting::MarkdownTypewriterSyncFocus
         ) {
             self.reset_settings_demos();
         }
@@ -212,8 +315,7 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap
-                | Setting::LineNumbers
+            Setting::LineNumbers
                 | Setting::Outline
                 | Setting::StatusBar
                 | Setting::AppMenuButton
@@ -237,9 +339,6 @@ impl App {
         // 关闭终端模块时辅助进程和里面的 shell 一起结束；开着时等用户按 ⌃` 再启动。
         if setting == Setting::TerminalModule && !on {
             self.stop_terminal();
-        }
-        if setting == Setting::MarkdownFocus {
-            self.apply_markdown_focus(on);
         }
         self.save_config();
         self.request_redraw();

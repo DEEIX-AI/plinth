@@ -46,7 +46,7 @@ fn search_finds_settings_on_every_page() {
         titles,
         [
             "外观 › 排版",
-            "编辑与写作 › 源码与纯文本",
+            "编辑与写作 › 源码与差异对比",
             "终端 › 布局与字体"
         ]
     );

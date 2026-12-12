@@ -188,6 +188,19 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             focus && !virtual_tail && !focus_blank_line && laid.blank_point(source).is_none()
         })
         .and_then(|source| laid.block_at_source(source));
+    let focus_sentence = (app.markdown_focus_mode() == plinth_config::FocusMode::Sentence)
+        .then(|| {
+            let block_idx = focused?;
+            let block_range = laid.block_range(block_idx)?;
+            let caret = live_caret?;
+            let rope = app.editor.active()?.text().rope()?;
+            let len = rope.len_bytes();
+            let s0 = block_range.start.min(len);
+            let s1 = block_range.end.min(len).max(s0);
+            let block_str = rope.byte_slice(s0..s1).to_string();
+            Some(plinth_richtext::sentence_range_at(&block_str, s0, caret))
+        })
+        .flatten();
     let focus_active = focus && (live_caret.is_some() || virtual_tail);
     let editing_yaml = !app.panes.drawing_background
         && app
@@ -231,6 +244,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
             selection_color,
             live_caret,
             focused,
+            focus_sentence,
             focus_active,
             live,
             can_pick_code_lang,

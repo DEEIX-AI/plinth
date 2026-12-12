@@ -312,6 +312,7 @@ impl App {
         if !self.preedit_at(Focus::Editor).is_empty() {
             return false;
         }
+        let cjk_shortcuts = self.config.markdown_cjk_shortcuts != Some(false);
         let leaf = self.live_leaf();
         let Some(doc) = self.editor.active() else {
             return false;
@@ -322,9 +323,13 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let Some(rule) =
-            input_rules::plan_space_input_rule(rope, doc.selection, leaf.as_ref(), doc.line_ending)
-        else {
+        let Some(rule) = input_rules::plan_space_input_rule_with(
+            rope,
+            doc.selection,
+            leaf.as_ref(),
+            doc.line_ending,
+            cjk_shortcuts,
+        ) else {
             return false;
         };
         self.apply_input_rule(rule)
@@ -364,9 +369,11 @@ impl App {
         self.apply_input_rule(rule)
     }
 
-    /// 当光标位于空的自动配对定界符之间（如 `*|`*）按退格时，成对删除左右符号。
+    /// 当光标位于空的自动配对定界符之间（如 `*|`*、`（|）`）按退格时，成对删除左右符号。
     fn live_inline_pair_backspace(&mut self) -> bool {
-        if !self.markdown_auto_pair() || !self.preedit_at(Focus::Editor).is_empty() {
+        let md_pair = self.markdown_auto_pair();
+        let cjk_pair = self.config.markdown_auto_pair_cjk != Some(false);
+        if (!md_pair && !cjk_pair) || !self.preedit_at(Focus::Editor).is_empty() {
             return false;
         }
         let leaf = self.live_leaf();
@@ -380,7 +387,15 @@ impl App {
             return false;
         };
         let Some(tx) =
-            input_rules::plan_inline_pair_backspace(rope, doc.selection, leaf.as_ref(), true)
+            input_rules::plan_inline_pair_backspace(rope, doc.selection, leaf.as_ref(), md_pair)
+                .or_else(|| {
+                    plinth_richtext::plan_cjk_pair_backspace(
+                        rope,
+                        doc.selection,
+                        leaf.as_ref(),
+                        cjk_pair,
+                    )
+                })
         else {
             return false;
         };

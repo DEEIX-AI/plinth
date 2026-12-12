@@ -361,22 +361,14 @@ pub enum Setting {
     FilesVisibility,
     /// 工作区排除匹配模式（逗号分隔）。
     FilesExclude,
-    /// 粘滞滚动：滚动时在编辑区顶部钉住当前所在的函数、类和标题。
-    StickyScroll,
     /// 自动换行。
     WordWrap,
-    /// 超长行显示全部内容（`wholeLines`）。
-    WholeLines,
-    /// 编辑区右侧的缩略图。
-    Minimap,
     /// 文件视图底部的大纲。
     Outline,
     /// 显示行号。
     LineNumbers,
     /// 差异单栏显示。
     DiffInline,
-    /// 何时显示空格和制表符。
-    RenderWhitespace,
     /// 文件树把连续的单子目录合并显示为一行。
     CompactFolders,
     /// 预览标签：在文件树中单击文件时在预览标签中打开。
@@ -476,10 +468,26 @@ pub enum Setting {
     WordCountUnit,
     /// 外观页：界面过渡与微交互动效开关。
     UiAnimations,
-    /// 编辑与写作页规划占位：中文与英文数字间自动加空格。
+    /// 编辑与写作页：中文与英文数字间自动加空格。
     AutoSpaceCjk,
-    /// 编辑与写作页规划占位：拼写检查与词典。
+    /// 编辑与写作页：中文全角括号、书名号、直角引号自动配对。
+    AutoPairCjk,
+    /// 编辑与写作页：中文引号优先输入「」和『』直角引号。
+    CornerQuotes,
+    /// 编辑与写作页：全角井号、大于号、顿号等中文快捷前缀转换为 Markdown 块。
+    CjkShortcuts,
+    /// 编辑与写作页：打字机模式与专注模式开关联动。
+    MarkdownTypewriterSyncFocus,
+    /// 编辑与写作页：实时预览中单击链接的行为（进入编辑或直接打开）。
+    MarkdownLinkClick,
+    /// 编辑与写作页：复制纯文本时保留 Markdown 标记。
+    MarkdownCopyAsMarkdown,
+    /// 编辑与写作页：粘贴富文本/HTML 时自动转为 Markdown。
+    MarkdownPasteHtmlAsMarkdown,
+    /// 编辑与写作页：英文拼写检查与波浪线提示。
     SpellCheck,
+    /// 编辑与写作页：自定义拼写检查词典词条（逗号分隔）。
+    SpellCheckDictionary,
     /// Markdown 页规划占位：扩展行内语法开关（高亮、上下标、脚注、双链等）。
     MarkdownExtendedSyntax,
     /// Markdown 页规划占位：YAML Front Matter 展示模式。
@@ -648,6 +656,17 @@ const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
     || t!("settings-default-eol-crlf"),
 ];
 
+const MARKDOWN_FOCUS_LABELS: [Label; 3] = [
+    || t!("settings-markdown-focus-off"),
+    || t!("settings-markdown-focus-sentence"),
+    || t!("settings-markdown-focus-paragraph"),
+];
+
+const MARKDOWN_LINK_CLICK_LABELS: [Label; 2] = [
+    || t!("settings-link-click-edit"),
+    || t!("settings-link-click-open"),
+];
+
 const EXPORT_PDF_PAGE_SIZE_LABELS: [Label; 3] = [
     || t!("settings-export-pdf-a4"),
     || t!("settings-export-pdf-letter"),
@@ -678,6 +697,8 @@ impl Setting {
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
+            Setting::MarkdownFocus => Some(&MARKDOWN_FOCUS_LABELS),
+            Setting::MarkdownLinkClick => Some(&MARKDOWN_LINK_CLICK_LABELS),
             Setting::ExportPdfPageSize => Some(&EXPORT_PDF_PAGE_SIZE_LABELS),
             Setting::ExportMarkdownFrontMatter => Some(&EXPORT_FRONT_MATTER_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
