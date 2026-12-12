@@ -252,16 +252,6 @@ fn draw_nav_row(
             Color::hex(0x000000).alpha(0.075)
         };
         frame.rect_clipped(row, active_bg, RADIUS_ROW, layout.nav);
-        let bar_h = 14.0_f32.min((row.h - 8.0).max(0.0));
-        if bar_h > 0.0 {
-            let indicator = Rect::new(
-                row.x + 2.0,
-                (row.y + (row.h - bar_h) / 2.0).round(),
-                2.5,
-                bar_h,
-            );
-            frame.rect_clipped(indicator, p.accent, 1.25, layout.nav);
-        }
     } else if hovered {
         let hover_bg = if p.dark {
             Color::hex(0xFFFFFF).alpha(0.055)

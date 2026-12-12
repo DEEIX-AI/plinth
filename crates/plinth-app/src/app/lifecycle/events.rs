@@ -65,7 +65,8 @@ impl ApplicationHandler<UserEvent> for App {
         let frame = cascade.or(saved);
         let placed = frame.map(|frame| place(&frame, &screens(event_loop)));
         let (width, height) = if settings {
-            (800.0, 600.0)
+            let side = f64::from(crate::theme::SETTINGS_W);
+            (side, side)
         } else {
             placed.map_or((default_w, default_h), |p| (p.width, p.height))
         };
