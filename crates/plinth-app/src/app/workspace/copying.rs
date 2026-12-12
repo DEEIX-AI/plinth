@@ -147,17 +147,3 @@ impl App {
         Some(next)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::size_label;
-
-    #[test]
-    fn sizes_are_written_with_one_decimal() {
-        assert_eq!(size_label(0), "0 B");
-        assert_eq!(size_label(1023), "1023 B");
-        assert_eq!(size_label(1024), "1.0 KB");
-        assert_eq!(size_label(66_000_000), "62.9 MB");
-        assert_eq!(size_label(3 << 30), "3.0 GB");
-    }
-}

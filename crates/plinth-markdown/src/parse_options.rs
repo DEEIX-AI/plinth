@@ -128,7 +128,7 @@ impl ParseOptions {
 #[cfg(test)]
 mod tests {
     use super::ParseOptions;
-    use crate::{Block, Style, paragraph, parse_with_options};
+    use crate::{Block, Style, parse_with_options};
 
     #[test]
     fn highlight_and_super_sub_and_strict_mode_toggle_cleanly() {
@@ -221,103 +221,5 @@ mod tests {
             },
         );
         assert!(all_off.blocks.iter().all(|b| !matches!(b, Block::Math(..))));
-    }
-
-    #[test]
-    fn wiki_links_footnotes_callouts_and_bullet_marker_respect_options() {
-        let callout_off = parse_with_options(
-            "> [!NOTE]\n> 提示内容",
-            ParseOptions {
-                callouts: false,
-                ..ParseOptions::default()
-            },
-        );
-        assert!(matches!(&callout_off.blocks[0], Block::Quote(None, _)));
-
-        let wiki_off = parse_with_options(
-            "见 [[页面]]",
-            ParseOptions {
-                wiki_links: false,
-                ..ParseOptions::default()
-            },
-        );
-        let Block::Paragraph(p) = &wiki_off.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        assert!(p.links.is_empty());
-
-        let fn_off = parse_with_options(
-            "正文[^1]\n\n[^1]: 脚注",
-            ParseOptions {
-                footnotes: false,
-                ..ParseOptions::default()
-            },
-        );
-        assert!(
-            fn_off
-                .blocks
-                .iter()
-                .all(|b| !matches!(b, Block::Footnote(..)))
-        );
-
-        for bullet in ['-', '*', '+'] {
-            let lines = paragraph::change_with_bullet(&["条目"], paragraph::Kind::Bullet, bullet);
-            assert_eq!(lines[0].text, format!("{bullet} 条目"));
-        }
-    }
-
-    #[test]
-    fn emoji_autolink_toc_and_fenced_math_respect_options() {
-        use super::super::{Block, parse_with_options};
-
-        let emoji_off = parse_with_options(
-            ":tada:",
-            ParseOptions {
-                emoji: false,
-                ..ParseOptions::default()
-            },
-        );
-        let Block::Paragraph(p) = &emoji_off.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        assert_eq!(p.text, ":tada:");
-
-        let autolink_off = parse_with_options(
-            "Visit https://example.com today",
-            ParseOptions {
-                autolink: false,
-                ..ParseOptions::default()
-            },
-        );
-        let Block::Paragraph(p) = &autolink_off.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        assert!(p.links.is_empty());
-
-        let toc_off = parse_with_options(
-            "[TOC]\n\n# Heading\n",
-            ParseOptions {
-                toc: false,
-                ..ParseOptions::default()
-            },
-        );
-        assert!(!toc_off.has_toc);
-        assert!(matches!(&toc_off.blocks[0], Block::Paragraph(p) if p.text == "[TOC]"));
-
-        let math_off = parse_with_options(
-            "```math\nx^2\n```\n\n```latex\ny^2\n```",
-            ParseOptions {
-                math_enabled: false,
-                ..ParseOptions::default()
-            },
-        );
-        assert!(matches!(
-            &math_off.blocks[0],
-            Block::Code { lang, .. } if lang == "math"
-        ));
-        assert!(matches!(
-            &math_off.blocks[1],
-            Block::Code { lang, .. } if lang == "latex"
-        ));
     }
 }

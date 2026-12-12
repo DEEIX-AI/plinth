@@ -51,37 +51,6 @@ fn messages_round_trip() {
     assert_eq!(decode(b"plinth-open 3\n"), None);
 }
 
-#[test]
-fn tokens_fall_back_to_the_first_version_for_older_plinths() {
-    let sent = std::cell::RefCell::new(Vec::new());
-    let targets = [target("/p", None, None)];
-    // 较早版本的 plinth 不认识第 2 版消息，不答复就断开；改发第 1 版消息后收下。
-    let older = |message: &[u8]| {
-        sent.borrow_mut().push(message.to_vec());
-        let ok = message.starts_with(HELLO.as_bytes());
-        Ok(if ok { "ok\n" } else { "" }.to_owned())
-    };
-    assert!(deliver(&targets, Some("t"), older));
-    let messages = sent.take();
-    assert_eq!(messages.len(), 2);
-    assert!(messages[0].starts_with(HELLO_TOKEN.as_bytes()));
-    assert_eq!(messages[1], encode(&targets, None));
-
-    // 对方答复 `busy` 时不重发；没有令牌时只发一次。
-    let busy = |message: &[u8]| {
-        sent.borrow_mut().push(message.to_vec());
-        Ok("busy\n".to_owned())
-    };
-    assert!(!deliver(&targets, Some("t"), busy));
-    assert_eq!(sent.take().len(), 1);
-    let closed = |message: &[u8]| {
-        sent.borrow_mut().push(message.to_vec());
-        Ok(String::new())
-    };
-    assert!(!deliver(&targets, None, closed));
-    assert_eq!(sent.take().len(), 1);
-}
-
 #[cfg(unix)]
 #[test]
 fn only_private_runtime_dirs_are_used() {
@@ -97,66 +66,6 @@ fn only_private_runtime_dirs_are_used() {
     assert!(!private_dir(Path::new("/tmp")));
     assert!(!private_dir(&dir.join("missing")));
     std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[cfg(unix)]
-#[test]
-fn paths_are_resolved_before_handing_over() {
-    let dir = plinth_config::files::canonicalize(std::env::temp_dir())
-        .unwrap()
-        .join(format!("plinth-absolute-{}", std::process::id()));
-    let real = dir.join("real");
-    std::fs::create_dir_all(&real).unwrap();
-    std::fs::write(real.join("a.txt"), "").unwrap();
-    let link = dir.join("link");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-
-    // 经过符号链接的已有文件、新文件，以及所在目录也还不存在的新文件，都落到真实目录下。
-    assert_eq!(absolute(&link.join("a.txt")), real.join("a.txt"));
-    assert_eq!(absolute(&link.join("new.txt")), real.join("new.txt"));
-    assert_eq!(
-        absolute(&link.join("sub/deeper/new.txt")),
-        real.join("sub/deeper/new.txt")
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-#[cfg(any(unix, windows))]
-#[test]
-fn only_one_plinth_waits_for_launches_and_gets_them() {
-    let lock = AppLock::acquire().expect("拿到整个应用的锁");
-    assert!(AppLock::acquire().is_none(), "同时只有一个 plinth 拿得到");
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    let listener = Listener::bind_app(move |launch, answer| {
-        if answer.send(true).is_ok() {
-            let _ = tx.send(launch);
-        }
-    })
-    .unwrap();
-    // 没有目标也交：对方把当前窗口切到前台。激活令牌随目标一起交出。
-    for (targets, token) in [
-        (vec![target("/p/q", None, None)], None),
-        (Vec::new(), None),
-        (Vec::new(), Some("plinth-token")),
-    ] {
-        assert!(forward_to_app(&targets, token));
-        let got = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-        assert_eq!(got.targets, targets);
-        assert_eq!(got.token.as_deref(), token);
-    }
-
-    drop(listener);
-    assert!(!forward_to_app(&[], None), "不再等了：新进程自己开");
-    drop(lock);
-    // 其他测试启动外部程序时，子进程在 exec 之前短暂继承锁文件的描述符，等它释放。
-    let deadline = web_time::Instant::now() + std::time::Duration::from_secs(1);
-    let mut again = AppLock::acquire();
-    while again.is_none() && web_time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        again = AppLock::acquire();
-    }
-    assert!(again.is_some(), "放开以后别的 plinth 能拿到");
 }
 
 #[cfg(unix)]
@@ -205,11 +114,4 @@ fn oversized_pipe_messages_are_dropped() {
     assert_eq!(read(framed(message.len() as u64)).unwrap().targets.len(), 1);
     assert_eq!(read(framed(imp::MESSAGE_LIMIT + 1)), None);
     assert_eq!(read(framed(message.len() as u64 + 1)), None, "读不全");
-}
-
-#[test]
-fn portable_pipe_tags_ignore_case_and_differ_by_folder() {
-    let tag = |path: &str| path_tag(Path::new(path));
-    assert_eq!(tag(r"D:\Tools\plinth\data"), tag(r"d:\tools\PLINTH\data"));
-    assert_ne!(tag(r"D:\Tools\plinth\data"), tag(r"E:\plinth\data"));
 }

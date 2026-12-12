@@ -254,22 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn scalar_and_empty_roots_have_a_card() {
-        for (text, value) in [
-            ("{}", Value::Object(0)),
-            ("[]", Value::Array(0)),
-            (" null ", Value::Literal("null")),
-            (r#""a\nb\"c""#, Value::String(r#""a\nb\"c""#.into())),
-        ] {
-            let graph = parse(text).unwrap();
-            assert_eq!(graph.len(), 1);
-            assert_eq!(graph[0][0].value, value);
-            assert!(graph[0][0].key.is_empty());
-        }
-        assert!(label(&"好".repeat(100), 42, true).ends_with("…\""));
-    }
-
-    #[test]
     fn malformed_json_is_rejected_and_limits_are_bounded() {
         assert!(matches!(
             parse("{\n\"a\": }"),

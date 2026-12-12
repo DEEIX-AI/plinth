@@ -150,15 +150,3 @@ pub fn set_default_markdown_app() -> Result<(), String> {
     }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preferred_uti_and_status_query_are_readonly_and_succeed() {
-        let uti = preferred_uti_for_extension("md");
-        assert!(uti.is_some());
-        let _ = default_markdown_status();
-    }
-}

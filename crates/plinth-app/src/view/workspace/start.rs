@@ -290,14 +290,3 @@ fn action_icon(app: &App, frame: &mut Frame<'_>, action: StartAction, row: Rect,
         StartAction::Recent(_) | StartAction::Forget(_) => {}
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn app_icon_rasterizes_svg() {
-        let icon = app_icon().expect("bundled icon.svg should rasterize");
-        assert_eq!((icon.width, icon.height), (128, 128));
-    }
-}

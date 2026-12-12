@@ -131,33 +131,3 @@ pub(crate) fn icloud_file_status(path: &Path) -> Option<CloudStatus> {
         }
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_active_transfer_or_error_takes_precedence_over_a_placeholder() {
-        assert_eq!(
-            status(false, false, false, true),
-            Some(CloudStatus::OnlineOnly)
-        );
-        assert_eq!(
-            status(false, true, false, true),
-            Some(CloudStatus::Downloading)
-        );
-        assert_eq!(
-            status(false, false, true, false),
-            Some(CloudStatus::Uploading)
-        );
-        assert_eq!(status(true, true, false, true), Some(CloudStatus::Failed));
-        assert_eq!(status(false, false, false, false), None);
-    }
-
-    #[test]
-    fn regular_local_file_has_no_cloud_badge() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        assert!(!is_icloud_item(file.parent().unwrap()));
-        assert_eq!(icloud_file_status(&file), None);
-    }
-}

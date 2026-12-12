@@ -31,8 +31,6 @@ mod decorations;
 mod images;
 pub(crate) use images::image_path;
 #[cfg(test)]
-use images::load_downloaded;
-#[cfg(test)]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
 mod interaction;
 pub(crate) mod laid;
@@ -48,8 +46,6 @@ mod live_table;
 mod paste;
 mod pipeline;
 use pipeline::Done;
-#[cfg(test)]
-pub(crate) use pipeline::INLINE_FIRST_PARSE_BYTES;
 pub(crate) mod properties;
 pub(crate) mod resize;
 mod scroll;

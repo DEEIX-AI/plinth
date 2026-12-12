@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use plinth_core::{Indent, LineEnding};
 use plinth_editor::{DocumentId, EntryKind};
 use plinth_i18n::t;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 use plinth_render::Image;
 
 use super::*;

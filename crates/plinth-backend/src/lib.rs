@@ -10,3 +10,29 @@ pub use meta::is_cloud_placeholder;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod vfs;
+
+#[cfg(test)]
+pub(crate) fn test_scratch(prefix: &str, name: &str) -> std::path::PathBuf {
+    struct ScratchDirs(Vec<(std::path::PathBuf, std::path::PathBuf)>);
+
+    impl Drop for ScratchDirs {
+        fn drop(&mut self) {
+            for (dir, parent) in self.0.drain(..) {
+                let _ = std::fs::remove_dir_all(&dir);
+                let _ = std::fs::remove_dir(&parent);
+            }
+        }
+    }
+
+    std::thread_local! {
+        static SCRATCH_DIRS: std::cell::RefCell<ScratchDirs> =
+            const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
+    }
+
+    let parent = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
+    let dir = parent.join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().0.push((dir.clone(), parent)));
+    dir
+}

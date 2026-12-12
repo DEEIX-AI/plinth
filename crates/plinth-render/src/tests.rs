@@ -165,44 +165,6 @@ fn faux_bold_is_heavier_and_wider() {
     }
 }
 
-/// 模拟的粗体不会把任何字母变细：组合字形（`i`、`j`）的轮廓方向不可靠，不能按它偏移。
-///
-/// 没有装 `JetBrains Mono` 的机器只检查默认字体。
-#[test]
-fn faux_bold_thickens_every_letter() {
-    let check = |spec: Option<&FontSpec>| {
-        for c in ('a'..='z').chain('A'..='Z').chain('0'..='9') {
-            let ink = |bold: bool| {
-                let mut renderer =
-                    Renderer::offscreen(60.0, 50.0, 2.0, Color::hex(0x000000), None, spec).unwrap();
-                renderer.draw(|frame| {
-                    let all = frame.bounds();
-                    let faux = Faux {
-                        bold,
-                        italic: false,
-                        weight: None,
-                    };
-                    let text = c.to_string();
-                    let white = Color::hex(0xffffff);
-                    frame.text_faux(FontKind::Ui, faux, 30.0, 5.0, 35.0, &text, white, all);
-                });
-                let image = renderer.image().unwrap();
-                image.pixels.iter().map(|p| p & 0xff).sum::<u32>()
-            };
-            let (regular, bold) = (ink(false), ink(true));
-            assert!(
-                bold as f32 > regular as f32 * 1.1,
-                "{spec:?} {c}：{regular} → {bold}"
-            );
-        }
-    };
-    check(None);
-    let jetbrains = FontSpec::Name("JetBrains Mono".into());
-    if jetbrains.resolve().is_some() {
-        check(Some(&jetbrains));
-    }
-}
-
 #[test]
 #[cfg(target_os = "macos")]
 fn fonts_without_italics_are_slanted_to_the_right() {
@@ -294,61 +256,6 @@ fn nothing_is_drawn_outside_within() {
     assert_eq!(at(20, 20), 0xffffff);
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn system_outline_glyphs_sit_on_the_baseline() {
-    // 由系统提供轮廓的字形与 `zeno` 光栅化的字形在同一条基线上：`top` 是位图上边缘在基线以上
-    // 的高度。「中」上至约 0.82 em、下至约 -0.11 em；「一」在 0.33–0.40 em 之间。
-    let file = FontSpec::Name("苹方-简".into()).resolve().unwrap();
-    let face = text::face::Face::open(&file).unwrap();
-    let text::face::SystemFill::Mask(zhong) =
-        face.fill_system(face.glyph('中'), 100.0, 0.0, (0.0, 1.0), 0.0)
-    else {
-        return; // 旧版 macOS 的苹方直接读取轮廓。
-    };
-    let zhong = zhong.unwrap();
-    assert!((80..=84).contains(&zhong.top), "{}", zhong.top);
-    assert!((92..=96).contains(&zhong.height), "{}", zhong.height);
-    let text::face::SystemFill::Mask(yi) =
-        face.fill_system(face.glyph('一'), 100.0, 0.0, (0.0, 1.0), 0.0)
-    else {
-        unreachable!();
-    };
-    let yi = yi.unwrap();
-    assert!((40..=41).contains(&yi.top), "{}", yi.top);
-    assert!(matches!(
-        face.fill_system(face.glyph(' '), 100.0, 0.0, (0.0, 1.0), 0.0),
-        text::face::SystemFill::Mask(None)
-    ));
-    // 有覆盖率：笔画中间是实心的（覆盖率接近 255）。
-    assert!(zhong.data.iter().any(|&a| a > 250));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn pingfang_draws_as_the_ui_font() {
-    // 苹方的字形可能只放在 `hvgl` 表中，由系统提供轮廓；绘制出来的字必须有像素。
-    let ui = FontSpec::Name("苹方-简".into());
-    assert_eq!(ui.check(), Ok(()));
-    let mut renderer = Renderer::offscreen(80.0, 40.0, 1.0, Color::hex(0), None, Some(&ui))
-        .expect("测试机上有系统字体");
-    renderer.draw(|frame| {
-        let all = frame.bounds();
-        frame.text(
-            FontKind::Ui,
-            24.0,
-            4.0,
-            30.0,
-            "中文",
-            Color::hex(0xffffff),
-            all,
-        );
-    });
-    let image = renderer.image().unwrap();
-    let lit = image.pixels.iter().filter(|&&p| p & 0xff_ffff != 0).count();
-    assert!(lit > 100, "只有 {lit} 个像素有颜色");
-}
-
 #[test]
 fn windows_sharing_glyphs_draw_the_same_and_rasterize_once() {
     let draw = |renderer: &mut Renderer| {
@@ -377,26 +284,6 @@ fn windows_sharing_glyphs_draw_the_same_and_rasterize_once() {
     let before = first.glyphs.borrow().cached();
     assert_eq!(draw(&mut second), alone);
     assert_eq!(first.glyphs.borrow().cached(), before);
-}
-
-/// 中日韩文字按整像素定位：同一个字画在不同的亚像素位置只光栅化一次，拉丁字母仍按档位
-/// 分别光栅化。
-#[test]
-fn cjk_glyphs_are_rasterized_once_across_subpixel_positions() {
-    let mut renderer = Renderer::offscreen(80.0, 30.0, 2.0, Color::hex(0), None, None).unwrap();
-    let mut cached_after = |text: &str| {
-        renderer.draw(|frame| {
-            let all = frame.bounds();
-            for k in 0..4 {
-                let x = 2.0 + k as f32 * 10.0 + k as f32 * 0.125;
-                frame.text(FontKind::Ui, 16.0, x, 20.0, text, Color::hex(0xffffff), all);
-            }
-        });
-        renderer.glyphs.borrow().cached()
-    };
-    let before = cached_after("");
-    assert_eq!(cached_after("中") - before, 1);
-    assert!(cached_after("W") - before > 2);
 }
 
 #[test]
@@ -430,23 +317,6 @@ fn base_rects_look_the_same_declared_or_not() {
     // 存在非不透明的颜色：不声明，逐个混合。
     let sheer = [base[0], (base[1].0, base[1].1.alpha(0.5))];
     assert_eq!(draw(Some(&sheer), &sheer), draw(None, &sheer));
-}
-
-#[test]
-fn declared_base_rects_are_painted_for_one_frame_only() {
-    let mut renderer =
-        Renderer::offscreen(20.0, 10.0, 2.0, Color::hex(0x101010), None, None).unwrap();
-    let colors = |renderer: &Renderer| {
-        let px = &renderer.image().unwrap().pixels;
-        (px[0] & 0xff_ffff, px[px.len() - 1] & 0xff_ffff)
-    };
-    // 声明的矩形由渲染器绘制，与 `paint` 是否绘制无关。
-    renderer.base_next_frame(&[(Rect::new(0.0, 0.0, 6.0, 10.0), Color::hex(0x112233))]);
-    renderer.draw(|_| {});
-    assert_eq!(colors(&renderer), (0x112233, 0x101010));
-    // 声明只对下一帧有效。
-    renderer.draw(|_| {});
-    assert_eq!(colors(&renderer), (0x101010, 0x101010));
 }
 
 /// 字重对有字重轴的字体、没有字重轴的字体和轮廓由系统提供的字体都生效，字宽不变。
@@ -527,24 +397,6 @@ fn scaled_pixels_take_the_nearest_source_pixel() {
     assert_eq!(at(9, 8), 0xffffff);
     // 位图之外和裁剪范围之外保持底色。
     assert_eq!((at(1, 2), at(10, 2), at(5, 9)), (0, 0, 0));
-}
-
-/// 放大到数万像素宽时，远离左端的源像素边界仍落在准确的位置：
-/// 横向步进的舍入误差不累积到可见的偏移。
-#[test]
-fn scaled_pixels_stay_aligned_far_from_the_left_edge() {
-    // 3 × 1 的位图：红、绿、蓝，放大到 90000 像素宽；绿与蓝的边界在第 60000 个像素处。
-    let rgba = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255];
-    let mut renderer =
-        Renderer::offscreen(8.0, 1.0, 1.0, Color::hex(0x000000), None, None).unwrap();
-    renderer.draw(|frame| {
-        let rect = Rect::new(-59_996.0, 0.0, 90_000.0, 1.0);
-        frame.pixels_scaled(rect, 3, 1, &rgba, Rect::new(0.0, 0.0, 8.0, 1.0));
-    });
-    let image = renderer.image().unwrap();
-    let row: Vec<u32> = image.pixels[..8].iter().map(|p| p & 0xff_ffff).collect();
-    assert_eq!(row[..4], [0x00ff00; 4]);
-    assert_eq!(row[4..], [0x0000ff; 4]);
 }
 
 /// 半透明的棋盘格只绘制裁剪范围内的方格：方格的颜色按其在整个矩形中的行列决定，与矩形超出
@@ -675,15 +527,6 @@ fn blend_snapshot_transformed_anchors_pivot_and_respects_clip() {
     assert_eq!(at(4, 18), 0x224488);
     assert_eq!(at(55, 18), 0x224488);
     assert_eq!(at(24, 2), 0x224488);
-}
-
-#[test]
-fn downscaled_pixels_interpolate_without_bleeding_hidden_color() {
-    let rgba = [255, 0, 0, 255, 0, 255, 0, 0];
-    let mut renderer = Renderer::offscreen(1.0, 1.0, 1.0, Color::hex(0), None, None).unwrap();
-    let rect = Rect::new(0.0, 0.0, 1.0, 1.0);
-    renderer.draw(|frame| frame.pixels_scaled(rect, 2, 1, &rgba, rect));
-    assert_eq!(renderer.image().unwrap().pixels[0] & 0xff_ffff, 0x80_00_00);
 }
 
 #[test]

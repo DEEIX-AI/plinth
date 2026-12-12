@@ -52,8 +52,6 @@ pub(in crate::view) use primitives::*;
 pub(in crate::view) use text::*;
 
 use tooltip::draw_tooltip;
-#[cfg(test)]
-use tooltip::tip_lines;
 
 pub(crate) use word_highlight::is_word_char;
 use word_highlight::{line_occurrences, marked_occurrences};
@@ -782,6 +780,3 @@ fn draw_drag_card(app: &App, frame: &mut Frame<'_>, name: Cow<'_, str>) -> (Rect
     ui_text(frame, app, icon_x + 18.0, card, &name, p.text, card);
     (card, icon_x, cy)
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

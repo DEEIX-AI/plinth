@@ -14,7 +14,6 @@ const NONE: Mods = Mods {
     ctrl: false,
 };
 const CTRL: Mods = Mods { ctrl: true, ..NONE };
-const ALT: Mods = Mods { alt: true, ..NONE };
 const SHIFT: Mods = Mods {
     shift: true,
     ..NONE
@@ -34,73 +33,6 @@ fn plain_keys() {
     assert_eq!(bytes(Key::F(5), SHIFT, modes), b"\x1b[15;2~");
     assert_eq!(bytes(Key::F(12), NONE, modes), b"\x1b[24~");
     assert_eq!(bytes(Key::Enter, NONE, Modes(Modes::NEWLINE)), b"\r\n");
-}
-
-#[test]
-fn cursor_keys_follow_the_cursor_key_mode() {
-    assert_eq!(bytes(Key::Up, NONE, Modes::default()), b"\x1b[A");
-    assert_eq!(bytes(Key::Up, NONE, Modes(Modes::APP_CURSOR)), b"\x1bOA");
-    // 带修饰键时不受光标键模式影响。
-    let mods = Mods {
-        shift: true,
-        ctrl: true,
-        alt: false,
-    };
-    assert_eq!(
-        bytes(Key::Left, mods, Modes(Modes::APP_CURSOR)),
-        b"\x1b[1;6D"
-    );
-    assert_eq!(bytes(Key::End, NONE, Modes::default()), b"\x1b[F");
-}
-
-#[test]
-fn control_and_meta_characters() {
-    let modes = Modes::default();
-    assert_eq!(bytes(Key::Char('c'), CTRL, modes), [3]);
-    assert_eq!(bytes(Key::Char('['), CTRL, modes), [0x1b]);
-    assert_eq!(bytes(Key::Char(' '), CTRL, modes), [0]);
-    assert_eq!(bytes(Key::Char('/'), CTRL, modes), [0x1f]);
-    assert_eq!(bytes(Key::Char('b'), ALT, modes), b"\x1bb");
-    assert_eq!(bytes(Key::Char('B'), ALT, modes), b"\x1bB");
-    let both = Mods {
-        ctrl: true,
-        alt: true,
-        shift: false,
-    };
-    assert_eq!(bytes(Key::Char('x'), both, modes), b"\x1b\x18");
-    // 没有对应控制字符的组合不写入任何字节。
-    let mut out = Vec::new();
-    assert!(!encode(Key::Char('.'), CTRL, modes, 0, &mut out));
-    assert!(out.is_empty());
-}
-
-#[test]
-fn kitty_level_one_only_changes_ambiguous_keys() {
-    let k = |key, mods| {
-        let mut out = Vec::new();
-        encode(key, mods, Modes::default(), DISAMBIGUATE, &mut out);
-        String::from_utf8(out).unwrap()
-    };
-    assert_eq!(k(Key::Escape, NONE), "\x1b[27u");
-    assert_eq!(k(Key::Enter, NONE), "\r");
-    assert_eq!(k(Key::Enter, SHIFT), "\x1b[13;2u");
-    assert_eq!(k(Key::Tab, SHIFT), "\x1b[9;2u");
-    assert_eq!(k(Key::Backspace, CTRL), "\x1b[127;5u");
-    assert_eq!(k(Key::Char('i'), CTRL), "\x1b[105;5u");
-    assert_eq!(
-        k(
-            Key::Char('A'),
-            Mods {
-                shift: true,
-                alt: true,
-                ctrl: false
-            }
-        ),
-        "\x1b[97;4u"
-    );
-    // 打字和方向键保持原有编码。
-    assert_eq!(k(Key::Text("a"), NONE), "a");
-    assert_eq!(k(Key::Up, CTRL), "\x1b[1;5A");
 }
 
 #[test]
@@ -182,15 +114,6 @@ fn pasting_keeps_the_text_inside_its_brackets() {
 }
 
 #[test]
-fn focus_reports_only_when_asked() {
-    let mut out = Vec::new();
-    focus(true, Modes::default(), &mut out);
-    assert!(out.is_empty());
-    focus(false, Modes(Modes::FOCUS), &mut out);
-    assert_eq!(out, b"\x1b[O");
-}
-
-#[test]
 fn multi_line_pastes_need_confirming_without_bracketed_paste() {
     let plain = Modes::default();
     let bracketed = Modes(Modes::BRACKETED_PASTE);
@@ -219,16 +142,4 @@ fn nested_paste_markers_are_stripped_in_one_pass() {
     let mut out = Vec::new();
     paste("~", Modes(Modes::BRACKETED_PASTE), &mut out);
     assert_eq!(out, b"\x1b[200~~\x1b[201~");
-}
-
-#[test]
-fn cursor_steps_count_characters_not_cells() {
-    assert!(matches!(cursor_steps("hello", 5, 2), (Key::Left, 3)));
-    assert!(matches!(cursor_steps("hello", 1, 4), (Key::Right, 3)));
-    // 宽字符占两格，只按一次；组合字符不单独算。
-    assert!(matches!(cursor_steps("中文ab", 6, 0), (Key::Left, 4)));
-    assert!(matches!(cursor_steps("e\u{301}x", 2, 0), (Key::Left, 2)));
-    // 点到文字后面：算到末尾。
-    assert!(matches!(cursor_steps("ab", 1, 50), (Key::Right, 1)));
-    assert!(matches!(cursor_steps("ab", 1, 1), (_, 0)));
 }

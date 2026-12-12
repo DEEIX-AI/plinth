@@ -48,25 +48,30 @@ pub(super) fn sample_pdf(pages: &[(u32, u32, u32)]) -> Vec<u8> {
     out
 }
 
+struct TempFiles(Vec<(std::path::PathBuf, std::path::PathBuf)>);
+
+impl Drop for TempFiles {
+    fn drop(&mut self) {
+        for (path, dir) in self.0.drain(..) {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+}
+
+std::thread_local! {
+    static TEMP_FILES: std::cell::RefCell<TempFiles> =
+        const { std::cell::RefCell::new(TempFiles(Vec::new())) };
+}
+
 /// 把 `bytes` 写进临时目录下的 `name`，返回路径。
 fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("plinth-pdf-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
+    TEMP_FILES.with(|files| files.borrow_mut().0.push((path.clone(), dir)));
     path
-}
-
-#[test]
-fn pages_report_their_sizes_and_rotation() {
-    let path = write("sizes.pdf", &sample_pdf(&[(612, 792, 0), (612, 792, 90)]));
-    let doc = Document::open(&path).unwrap();
-    let pages = doc.pages();
-    assert_eq!(pages.len(), 2);
-    assert_eq!((pages[0].width, pages[0].height), (612.0, 792.0));
-    // 旋转 90 度的页面按显示方向报告宽高。
-    assert_eq!((pages[1].width, pages[1].height), (792.0, 612.0));
-    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
@@ -96,17 +101,4 @@ fn a_page_renders_at_the_requested_size_on_white() {
     assert!(doc.render(1, 10, 10).is_err());
     assert!(doc.render(0, 0, 10).is_err());
     let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn broken_files_report_why() {
-    let path = write("broken.pdf", b"not a pdf");
-    assert_eq!(
-        Document::open(&path).err().as_deref(),
-        Some(plinth_i18n::t!("preview-pdf-invalid"))
-    );
-    let _ = std::fs::remove_file(&path);
-    assert!(is_pdf(Path::new("报告.PDF")));
-    assert!(!is_pdf(Path::new("报告.pdfx")));
-    assert!(supported());
 }

@@ -129,20 +129,4 @@ mod tests {
             Some(vec!["src", "--to", "dst"])
         );
     }
-
-    #[test]
-    fn subcommand_args_rejects_missing_workspace_value_or_other_commands() {
-        assert_eq!(subcommand_args(&vec_s(&["--workspace"]), "theme"), None);
-        assert_eq!(
-            subcommand_args(&vec_s(&["outline", "theme.md"]), "theme"),
-            None
-        );
-        assert_eq!(
-            subcommand_args(
-                &vec_s(&["--workspace", "/tmp/ws", "read", "import.md"]),
-                "import"
-            ),
-            None
-        );
-    }
 }

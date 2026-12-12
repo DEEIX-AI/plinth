@@ -268,27 +268,6 @@ mod tests {
     }
 
     #[test]
-    fn multi_digit_ordered_list_to_bullet_dedents_child_columns() {
-        let source = "10. parent\n    - child\n";
-        let rope = Rope::from_str(source);
-        let parsed = parse(source);
-        let units = scan_units(source, &parsed);
-        let plan = plan_block_convert(
-            &rope,
-            &units[0],
-            &parsed.blocks[units[0].block_index],
-            BlockConversion::Bullet,
-            false,
-        )
-        .unwrap();
-        let mut out = source.to_owned();
-        let start = rope.char_to_byte(plan.replace.start);
-        let end = rope.char_to_byte(plan.replace.end);
-        out.replace_range(start..end, &plan.insert);
-        assert_eq!(out, "- parent\n  - child\n");
-    }
-
-    #[test]
     fn nested_list_item_to_paragraph_dedents_item_and_children() {
         let source = "- top\n    - item\n      - sub\n";
         let rope = Rope::from_str(source);

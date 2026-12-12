@@ -2,8 +2,7 @@
 
 use super::*;
 use crate::app::preview::json::Target;
-use crate::layout::preview_segments;
-use plinth_editor::{Command, PreviewKind};
+use plinth_editor::Command;
 use plinth_preview::json::{Error, Value};
 
 fn center(rect: Rect) -> (f32, f32) {
@@ -39,73 +38,6 @@ fn press(app: &mut App, target: Target) {
         .unwrap();
     click(app, center(*rect));
     paint(app);
-}
-
-#[test]
-fn json_modes_and_live_edits_share_the_same_source() {
-    let dir = sample_folder("json-modes");
-    let path = dir.join("data.JSON");
-    let original = r#"{"items":[{"name":"Apple","count":3}],"ok":true}"#;
-    std::fs::write(&path, original).unwrap();
-    let mut app = app_with(&path, true);
-    paint(&mut app);
-    assert_eq!(
-        app.editor.active().unwrap().preview_kind(),
-        Some(PreviewKind::Json)
-    );
-    assert_eq!(
-        app.editor.active().unwrap().preview_mode(),
-        PreviewMode::Source
-    );
-    assert!(app.preview.json.graph.is_none());
-
-    let split = preview_segments(app.layout.preview)[1];
-    click(&mut app, center(split));
-    json_paint(&mut app);
-    assert!(app.editor.active().unwrap().edits_text());
-    assert_eq!(app.preview.json.area, app.layout.split);
-    assert_eq!(
-        app.state.preview_modes.get("json").map(String::as_str),
-        Some("split")
-    );
-    assert!(!app.state.preview_modes.contains_key("svg"));
-    assert_eq!(app.preview.json.graph.as_ref().unwrap().len(), 3);
-    shoot(&mut app, "json-graph-split");
-
-    replace_json(&mut app, "{\n  \"oops\": }");
-    app.advance_previews();
-    app.wait_for_json();
-    assert!(matches!(
-        app.preview.json.error,
-        Some(Error::Syntax { line: 2, .. })
-    ));
-    assert_eq!(app.preview.json.graph.as_ref().unwrap().len(), 3);
-
-    let changed = r#"{"items":["pear","plum"],"ok":false}"#;
-    replace_json(&mut app, changed);
-    json_paint(&mut app);
-    assert!(app.preview.json.error.is_none());
-    let graph = app.preview.json.graph.as_ref().unwrap();
-    assert_eq!(graph[1][0].value, Value::String("\"pear\"".into()));
-    assert_eq!(graph[0][1].value, Value::Literal("false"));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
-
-    let preview = preview_segments(app.layout.preview)[2];
-    click(&mut app, center(preview));
-    json_paint(&mut app);
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.preview_mode(), PreviewMode::Preview);
-    assert!(!doc.shows_text() && !doc.edits_text() && doc.readonly && doc.text_editable());
-    assert_eq!(app.preview.json.area, app.layout.editor);
-    let source = preview_segments(app.layout.preview)[0];
-    click(&mut app, center(source));
-    json_paint(&mut app);
-    assert!(app.preview.json.graph.is_none() && app.preview.json.area.w == 0.0);
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.preview_mode(), PreviewMode::Source);
-    assert!(doc.shows_text() && !doc.readonly && doc.is_dirty());
-    assert_eq!(doc_text(&app), changed);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

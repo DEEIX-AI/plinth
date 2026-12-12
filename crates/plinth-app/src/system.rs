@@ -403,7 +403,7 @@ pub fn reveal_in_file_manager(path: &Path) -> io::Result<()> {
 /// 返回让资源管理器选中 `path` 的命令行参数，原样传给 `explorer`。
 ///
 /// 引号只包含路径：整个参数加引号时 `explorer` 无法解析，会改为打开默认的目录。
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(windows), allow(dead_code))]
 fn explorer_select(path: &Path) -> std::ffi::OsString {
     let mut select = std::ffi::OsString::from("/select,\"");
     select.push(path);

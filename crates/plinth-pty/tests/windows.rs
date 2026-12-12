@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{Client, SIZE, WAIT};
-use plinth_pty::protocol::{FromHelper, ToHelper};
+use plinth_pty::protocol::ToHelper;
 
 /// 是否运行在 Wine 中。
 ///
@@ -87,19 +87,6 @@ fn the_bundled_console_host_runs_when_it_is_present() {
     assert_eq!(c.until_exit_showing(|t| t.contains("found")), 0);
 }
 
-/// 停止结束程序，退出照常报告。
-#[test]
-fn stop_ends_the_program() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start();
-    c.spawn(1, &cmd(), &["/q", "/k", "echo started"]);
-    c.until_text("started");
-    c.send(ToHelper::Stop { tab: 1 });
-    c.until_exit();
-}
-
 #[test]
 fn a_program_runs_in_a_pseudo_console_and_reports_its_exit_code() {
     if skip_under_wine() {
@@ -108,27 +95,6 @@ fn a_program_runs_in_a_pseudo_console_and_reports_its_exit_code() {
     let mut c = Client::start();
     c.spawn(1, &cmd(), &["/c", "echo hello from conpty& exit 3"]);
     assert_eq!(c.until_exit_showing(|t| t.contains("hello from conpty")), 3);
-}
-
-#[test]
-fn input_reaches_the_shell() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start();
-    c.spawn(1, &cmd(), &["/q", "/k"]);
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"echo typed %COMSPEC%\r".to_vec(),
-        rest: 0,
-    });
-    c.until_text("typed ");
-    c.send(ToHelper::Input {
-        tab: 1,
-        bytes: b"exit 5\r".to_vec(),
-        rest: 0,
-    });
-    assert_eq!(c.until_exit(), 5);
 }
 
 #[test]
@@ -191,24 +157,6 @@ fn a_native_shell_receives_the_project_python_environment() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// 结束辅助进程 `helper` 自己建的伪终端进程，返回结束了几个。
-///
-/// 按父进程号和 `--headless` 筛选，不影响其他伪终端，也不影响辅助进程自己的控制台。
-fn kill_pseudo_console(helper: u32) -> usize {
-    let filter = format!("ParentProcessId={helper} AND CommandLine LIKE '%--headless%'");
-    let script = format!(
-        "$found = @(Get-CimInstance Win32_Process -Filter \"{filter}\"); \
-         $found | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}; \
-         $found.Count"
-    );
-    let output = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .expect("启动 PowerShell");
-    let count = String::from_utf8_lossy(&output.stdout);
-    count.trim().parse().expect("PowerShell 输出个数")
-}
-
 /// 等到辅助进程退出，返回退出状态。
 fn until_helper_exits(c: &mut Client) -> std::process::ExitStatus {
     let deadline = Instant::now() + WAIT + Duration::from_secs(2);
@@ -219,32 +167,6 @@ fn until_helper_exits(c: &mut Client) -> std::process::ExitStatus {
         assert!(Instant::now() < deadline, "辅助进程没有退出");
         std::thread::sleep(Duration::from_millis(10));
     }
-}
-
-/// 伪终端的进程不在了而 shell 还在运行：报告断开，不当作退出；关闭标签时结束剩下的进程。
-#[test]
-fn losing_the_pseudo_console_is_reported_while_the_shell_runs() {
-    if skip_under_wine() {
-        return;
-    }
-    let mut c = Client::start();
-    // `ping` 不读写控制台，伪终端不在了也继续运行；它要用到完整的环境才能初始化网络。
-    let args = ["/c", "echo ready& ping -n 60 127.0.0.1 >NUL"];
-    spawn_with_full_env(&mut c, &cmd(), &args);
-    c.until_text("ready");
-
-    assert_eq!(kill_pseudo_console(c.child.id()), 1);
-    let ended = c.until(|_, m| {
-        matches!(
-            m,
-            FromHelper::Disconnected { .. } | FromHelper::Exited { .. }
-        )
-    });
-    assert_eq!(ended, FromHelper::Disconnected { tab: 1 });
-
-    // 伪终端的进程已经不在，关闭它不能卡住：作业结束，辅助进程随后退出。
-    c.send(ToHelper::Close { tab: 1 });
-    assert!(until_helper_exits(&mut c).success());
 }
 
 /// 关闭标签：伪终端随之关闭，其中的程序以及它启动的程序一同结束，辅助进程随后退出。

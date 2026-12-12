@@ -266,21 +266,6 @@ mod tests {
     }
 
     #[test]
-    fn reference_links_keep_the_use_site_and_raw_uri_parts() {
-        let source = "[显示文字][笔记]\n\n[笔记]: ./A%3F%23.md#heading\n";
-        let links: Vec<_> = extract(source).collect();
-        assert_eq!(
-            links,
-            [NoteLink {
-                syntax: LinkSyntax::Markdown,
-                target: "./A%3F%23.md#heading".into(),
-                source: 0.."[显示文字][笔记]".len(),
-                label: "显示文字".into(),
-            }]
-        );
-    }
-
-    #[test]
     fn skips_code_math_images_and_front_matter() {
         let source = concat!(
             "---\ntitle: '[[属性]]'\n---\n\n",

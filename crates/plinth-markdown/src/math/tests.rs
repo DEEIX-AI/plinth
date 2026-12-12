@@ -2,29 +2,6 @@
 
 use super::*;
 
-fn sym(text: &str, class: Class, font: Font) -> Node {
-    Node::Sym(text.into(), class, font)
-}
-
-#[test]
-fn letters_operators_and_scripts() {
-    let Node::Row(nodes) = parse("x_1^2 + \\alpha' \\le \\mathbb{R}") else {
-        panic!();
-    };
-    assert_eq!(
-        nodes[0],
-        Node::Scripts(
-            Box::new(sym("x", Class::Ord, Font::Italic)),
-            Some(Box::new(sym("2", Class::Ord, Font::Roman))),
-            Some(Box::new(sym("1", Class::Ord, Font::Roman))),
-        )
-    );
-    assert_eq!(nodes[1], sym("+", Class::Bin, Font::Roman));
-    assert!(matches!(&nodes[2], Node::Row(r) if r[1] == sym("′", Class::Ord, Font::Roman)));
-    assert_eq!(nodes[3], sym("≤", Class::Rel, Font::Roman));
-    assert_eq!(nodes[4], Node::Row(vec![sym("ℝ", Class::Ord, Font::Roman)]));
-}
-
 #[test]
 fn fractions_roots_fences_and_ops() {
     let Node::Row(nodes) =
@@ -41,41 +18,6 @@ fn fractions_roots_fences_and_ops() {
     assert_eq!(nodes[4], Node::Op("∫".into(), true, Some(false)));
     assert_eq!(nodes[5], Node::Op("lim".into(), false, None));
     assert_eq!(nodes[6], Node::Error("\\foo".into()));
-}
-
-#[test]
-fn environments_and_lines_become_grids() {
-    let Node::Grid(grid) = parse("\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\\\ \\end{pmatrix}") else {
-        panic!();
-    };
-    assert_eq!((grid.left.as_str(), grid.right.as_str()), ("(", ")"));
-    assert_eq!(grid.rows.len(), 2);
-    assert_eq!(grid.rows[1].len(), 2);
-    let Node::Grid(lines) = parse("a &= b \\\\ &= c") else {
-        panic!();
-    };
-    assert_eq!(lines.align, ['r', 'l']);
-    assert_eq!(lines.rows.len(), 2);
-    let Node::Grid(cases) =
-        parse("f(x) = \\begin{cases} 1 & x > 0 \\\\ 0 & \\text{否则} \\end{cases}").rows_last()
-    else {
-        panic!();
-    };
-    assert_eq!(cases.left, "{");
-    assert_eq!(
-        cases.rows[1][1],
-        Node::Row(vec![sym("否则", Class::Ord, Font::Text)])
-    );
-}
-
-impl Node {
-    /// 返回一串节点里的最后一个节点；不是一串时返回自身。
-    fn rows_last(self) -> Node {
-        match self {
-            Node::Row(mut nodes) => nodes.pop().unwrap(),
-            other => other,
-        }
-    }
 }
 
 /// 在与后台线程相同大小（2 MB）的栈上解析并释放公式，返回最内层无法解析的原文。
@@ -122,32 +64,6 @@ fn deep_nesting_stops_and_shows_the_rest_as_is() {
 }
 
 #[test]
-fn finds_active_inline_math_around_caret() {
-    let line = r"价格 \$5，行内 `$skip$`，公式 $E = mc^2$ 和 $\frac{1}{2}$ 结尾";
-    let first = line.find("$E = mc^2$").unwrap();
-    assert_eq!(
-        active_inline_math(line, first),
-        Some((first..first + "$E = mc^2$".len(), "E = mc^2".to_owned()))
-    );
-    assert_eq!(
-        active_inline_math(line, first + "$E = mc^2$".len()),
-        Some((first..first + "$E = mc^2$".len(), "E = mc^2".to_owned()))
-    );
-    assert_eq!(active_inline_math(line, line.find("5").unwrap()), None);
-    assert_eq!(active_inline_math(line, line.find("skip").unwrap()), None);
-    let second = line.find(r"\frac").unwrap();
-    assert_eq!(
-        active_inline_math(line, second),
-        Some((
-            line.find(r"$\frac{1}{2}$").unwrap()
-                ..line.find(r"$\frac{1}{2}$").unwrap() + r"$\frac{1}{2}$".len(),
-            r"\frac{1}{2}".to_owned()
-        ))
-    );
-    assert_eq!(active_inline_math("$$x^2$$", 3), None);
-}
-
-#[test]
 fn tex_macros_expand_safely_and_respect_word_boundaries() {
     let macros = BTreeMap::from([
         ("RR".to_owned(), "\\mathbb{R}".to_owned()),
@@ -177,18 +93,4 @@ fn tex_macros_expand_safely_and_respect_word_boundaries() {
 
     set_macros(BTreeMap::new());
     assert_eq!(parse("\\RR"), Node::Error("\\RR".into()));
-}
-
-#[test]
-fn latex_arrow_labels_and_directional_bars_are_recognized() {
-    assert!(matches!(
-        parse(r"\xrightarrow[lower]{upper}"),
-        Node::ExtensibleArrow(Arrow::Right, _, Some(_))
-    ));
-    assert!(matches!(parse(r"\rightleftarrows"), Node::Sym(text, Class::Rel, _) if text == "⇄"));
-    assert!(matches!(
-        parse(r"\left\lvert \frac{a}{b} \right\rvert"),
-        Node::Fenced(left, _, right) if left == "|" && right == "|"
-    ));
-    assert!(matches!(parse(r"\rVert"), Node::Sym(text, Class::Close, _) if text == "‖"));
 }

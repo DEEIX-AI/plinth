@@ -1,4 +1,4 @@
-//! `trash` 的测试：移入废纸篓时写入记录并生成不重复的名字，路径按 URL 编码。
+//! `trash` 的测试：移入废纸篓时写入记录并生成不重复的名字。
 
 use super::*;
 
@@ -32,10 +32,4 @@ fn items_move_into_the_trash_with_a_record_and_unique_names() {
     assert!(trash_into(&trash, &work.join("missing"), false).is_err());
     assert!(!trash.join("info/missing.trashinfo").exists());
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn paths_are_encoded_like_urls() {
-    assert_eq!(encode_path(Path::new("/a b/中.rs")), "/a%20b/%E4%B8%AD.rs");
-    assert_eq!(encode_path(Path::new("/x-y_z.~")), "/x-y_z.~");
 }

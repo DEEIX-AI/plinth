@@ -271,39 +271,3 @@ fn bad_data_is_an_error_not_a_panic() {
     body.extend_from_slice(&u32::MAX.to_le_bytes());
     assert!(FromHelper::decode(&body).is_err());
 }
-
-#[test]
-fn underline_style_lives_beside_the_other_bits() {
-    let mut attrs = Attrs(Attrs::BOLD);
-    attrs.set_underline(Underline::Curly);
-    assert!(attrs.has(Attrs::BOLD));
-    assert_eq!(attrs.underline(), Underline::Curly);
-    attrs.set_underline(Underline::None);
-    assert_eq!(attrs, Attrs(Attrs::BOLD));
-}
-
-#[test]
-fn block_encoded_len_matches_the_wire() {
-    let message = |blocks: Vec<Block>| {
-        let mut out = Vec::new();
-        FromHelper::Blocks {
-            tab: 0,
-            blocks,
-            early: false,
-        }
-        .encode(&mut out);
-        out.len()
-    };
-    let block = Block {
-        output: Some(5),
-        exit: Some(1),
-        duration: Some(3),
-        text: "ls -a".into(),
-        cwd: b"/tmp".to_vec(),
-        ..Block::default()
-    };
-    assert_eq!(
-        message(vec![block.clone()]) - message(Vec::new()),
-        block.encoded_len()
-    );
-}

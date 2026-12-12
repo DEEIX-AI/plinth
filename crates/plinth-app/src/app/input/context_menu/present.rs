@@ -1198,7 +1198,7 @@ impl App {
     }
 
     /// 把菜单项 `command` 的图标画成图片，交给系统菜单；没有图标或没有渲染器时为 `None`。
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(target_os = "macos")]
     pub(in crate::app) fn menu_icon(&mut self, command: MenuCommand) -> Option<Image> {
         let icon = self.menu_icon_kind(command)?;
         let (w, h) = icon.size();

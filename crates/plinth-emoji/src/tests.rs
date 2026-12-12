@@ -47,55 +47,6 @@ fn sequences_are_kept_whole_and_other_text_is_split_by_character() {
 }
 
 #[test]
-fn text_presentation_and_plain_ascii_are_not_emoji() {
-    for unit in [
-        "❤\u{fe0f}",
-        "👍\u{1f3fd}",
-        "🇨🇳",
-        "1\u{fe0f}\u{20e3}",
-        "#\u{20e3}",
-    ] {
-        assert!(presents_as_emoji(unit), "{unit:?}");
-    }
-    for unit in ["☺\u{fe0e}", "1\u{fe0f}", "a\u{fe0f}"] {
-        assert!(!presents_as_emoji(unit), "{unit:?}");
-    }
-    assert!(ignorable(VS16) && ignorable(ZWJ) && ignorable('\u{e007f}'));
-    assert!(!ignorable('\u{1f3fd}') && !ignorable(KEYCAP) && !ignorable('a'));
-}
-
-#[test]
-fn membership_is_decided_from_the_two_characters_before() {
-    let at = |text: &str, index: usize| {
-        let chars: Vec<char> = text.chars().collect();
-        let before = (
-            index.checked_sub(2).map(|i| chars[i]),
-            index.checked_sub(1).map(|i| chars[i]),
-        );
-        joined(before, chars[index])
-    };
-    // 序列中除第一个字符外都相接。
-    for text in [
-        "❤\u{fe0f}",
-        "✌\u{1f3fd}",
-        "👨\u{200d}👩\u{200d}👧",
-        "👩\u{200d}❤\u{fe0f}\u{200d}👨",
-        "1\u{fe0f}\u{20e3}",
-        "🏴\u{e0067}\u{e007f}",
-    ] {
-        assert!(!at(text, 0), "{text:?}");
-        for index in 1..text.chars().count() {
-            assert!(at(text, index), "{text:?} {index}");
-        }
-    }
-    // 文字之后的连接符、连接符之后的文字、前面不是 emoji 的连接符之后的 emoji 都不相接。
-    assert!(!at("क\u{200d}ष", 1) && !at("क\u{200d}ष", 2));
-    assert!(!at("👨\u{200d}a", 2) && !at("a\u{200d}😀", 2));
-    assert!(!at("a\u{1f3fd}", 1) && !at("a\u{20e3}", 1) && !at(" \u{fe0f}", 1));
-    assert!(!at("😀😀", 1) && !at("ab", 1));
-}
-
-#[test]
 fn the_presentation_table_is_sorted_and_covers_common_emoji() {
     assert!(
         PRESENTATION

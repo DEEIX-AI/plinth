@@ -230,14 +230,6 @@ impl<K: Hash + Eq + Clone> TreeLabels<K> {
         Clock::new(STATUS_SLIDE)
     }
 
-    /// 立即结束所有过渡，测试里用来进入下一步。
-    #[cfg(test)]
-    pub(crate) fn finish(&mut self) {
-        for row in self.rows.get_mut().values_mut() {
-            row.motion = None;
-        }
-    }
-
     /// 结束已到终点的过渡。
     pub fn settle(&mut self) {
         for row in self.rows.get_mut().values_mut() {

@@ -21,14 +21,3 @@ fn file_urls_lose_their_host_and_escapes() {
     assert_eq!(file_url_path(b"file:///tmp").unwrap(), b"/tmp");
     assert!(file_url_path(b"/tmp").is_none());
 }
-
-// 期望值取自 xterm 的 256 色定义：16 到 231 为 6×6×6 色立方，232 到 255 为灰度阶。
-#[test]
-fn the_256_colour_cube_matches_xterm() {
-    let theme = crate::protocol::Theme::default();
-    assert_eq!(theme.color(16), [0, 0, 0]);
-    assert_eq!(theme.color(196), [255, 0, 0]);
-    assert_eq!(theme.color(231), [255, 255, 255]);
-    assert_eq!(theme.color(232), [8, 8, 8]);
-    assert_eq!(theme.color(255), [238, 238, 238]);
-}

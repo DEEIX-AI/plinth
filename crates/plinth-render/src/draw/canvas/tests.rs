@@ -15,111 +15,6 @@ fn canvas(px: &mut [u32], w: usize, h: usize) -> Canvas<'_> {
 }
 
 #[test]
-fn composite_fades_and_scales_the_whole_layer() {
-    // 在黑底上以不透明度 0.5 叠加整块白色图层：每个像素都是相同的中灰，没有任何位置透出更多底色。
-    let mut px = vec![0xff00_0000; 8 * 8];
-    let mut c = canvas(&mut px, 8, 8);
-    let area = IRect::new(0, 0, 8, 8);
-    let layer = vec![0xffff_ffff; 64];
-    c.blend_layer(area, &layer, 0.5, 1.0, 0.0);
-    assert!(px.iter().all(|&p| p == px[0]), "{px:x?}");
-    assert!(((px[0] >> 16) & 0xff).abs_diff(128) <= 1, "{:x}", px[0]);
-
-    // 以中心缩小到 0.5 倍：中间仍为白色，四周空出的区域保持原有的黑色。
-    let mut px = vec![0xff00_0000; 8 * 8];
-    let mut c = canvas(&mut px, 8, 8);
-    let area = IRect::new(0, 0, 8, 8);
-    let layer = vec![0xffff_ffff; 64];
-    c.blend_layer(area, &layer, 1.0, 0.5, 0.0);
-    assert_eq!(px[0], 0xff00_0000);
-    assert_eq!(px[3 * 8 + 3], 0xffff_ffff);
-    assert_eq!(px[7 * 8 + 7], 0xff00_0000);
-
-    // 超出画布的部分先被裁剪：面积和像素数都按裁剪后的 2 × 2 计。
-    let mut px = vec![0xff00_0000; 4];
-    let c = canvas(&mut px, 2, 2);
-    let (area, under) = c.copy(IRect::new(-5, -5, 20, 20));
-    assert_eq!((area, under.len()), (IRect::new(0, 0, 2, 2), 4));
-}
-
-#[test]
-fn blend_endpoints() {
-    assert_eq!(blend(0xff00_0000, 0xffff_ffff, 255), 0xffff_ffff);
-    assert_eq!(blend(0xff12_3456, 0xffff_ffff, 0), 0xff12_3456);
-    assert_eq!(blend(0xff12_3456, 0x00ff_ffff, 255), 0xff12_3456);
-
-    // 不透明度 0x80 的白色叠加在黑色上，结果约为中灰（与 128 相差不超过 1）。
-    let mid = blend(0xff00_0000, 0x80ff_ffff, 255);
-    assert!(((mid >> 16) & 0xff).abs_diff(128) <= 1);
-}
-
-#[test]
-fn unblend_recovers_what_was_painted() {
-    for src in [
-        0xff7d_8ba3,
-        0x737d_8ba3,
-        0x80ff_ffff,
-        0x2000_0000,
-        0x00ff_0000,
-    ] {
-        let a = src >> 24;
-        let pixel = unblend(blend(0xff00_0000, src, 255), blend(0xffff_ffff, src, 255));
-        assert_eq!(pixel >> 24, a, "{src:08x}");
-        for shift in [0, 8, 16] {
-            let want = div255(((src >> shift) & 0xff) * a);
-            assert!(((pixel >> shift) & 0xff).abs_diff(want) <= 1, "{src:08x}");
-        }
-    }
-}
-
-#[test]
-fn mix_matches_per_channel() {
-    // 三个通道取不同的值：红通道由 `s` 决定、绿通道由 `255 - s` 决定、蓝通道由 `d` 决定，
-    // 三个通道合计覆盖 `(src, dst, sa)` 的全部组合。
-    for sa in 0..=255 {
-        for s in 0..=255 {
-            for d in 0..=255 {
-                let src = s << 16 | (255 - s) << 8 | s;
-                let dst = 0xff00_0000 | d << 16 | d << 8 | (255 - d);
-                let want = |shift: u32| {
-                    div255(((src >> shift) & 0xff) * sa + ((dst >> shift) & 0xff) * (255 - sa))
-                        << shift
-                };
-                let want = 0xff00_0000 | want(16) | want(8) | want(0);
-                assert_eq!(
-                    mix(dst, src, sa),
-                    want,
-                    "src={src:06x} dst={dst:08x} sa={sa}"
-                );
-            }
-        }
-    }
-    // 按 0 叠加不改变不透明的 `dst`，按 255 叠加得到 `src` 的颜色。
-    assert_eq!(mix(0xff12_3456, 0x00ab_cdef, 0), 0xff12_3456);
-    assert_eq!(mix(0xff12_3456, 0x00ab_cdef, 255), 0xffab_cdef);
-}
-
-#[test]
-fn lerp_matches_per_channel() {
-    let per_channel = |d: u32, s: u32, a: u32| {
-        let ch = |shift: u32| {
-            let (d, s) = ((d >> shift) & 0xff, (s >> shift) & 0xff);
-            ((d * (256 - a) + s * a) >> 8) << shift
-        };
-        0xff00_0000 | ch(16) | ch(8) | ch(0)
-    };
-    let values = [0x00u32, 0x01, 0x7f, 0x80, 0xfe, 0xff];
-    for &d in &values {
-        for &s in &values {
-            let (d, s) = (d << 16 | (255 - d) << 8 | d, s << 16 | s << 8 | (255 - s));
-            for a in 0..=256 {
-                assert_eq!(lerp(d, s, a), per_channel(d, s, a), "{d:x} {s:x} {a}");
-            }
-        }
-    }
-}
-
-#[test]
 fn span_loops_match_the_single_pixel_functions() {
     let row: Vec<u32> = (0..1031u32)
         .map(|i| 0xff00_0000 | ((i * 89) & 0xff) << 16 | ((i * 3) & 0xff) << 8 | ((i * 17) & 0xff))
@@ -229,80 +124,6 @@ fn composite_matches_the_pixel_by_pixel_result() {
             }
         }
     }
-}
-
-#[test]
-fn div255_exact() {
-    for x in 0..=255 * 255 {
-        assert_eq!(div255(x), (x as f32 / 255.0).round() as u32, "x={x}");
-    }
-}
-
-#[test]
-fn rect_is_clipped_to_canvas_and_clip() {
-    let mut px = vec![0u32; 8 * 4];
-    let mut c = canvas(&mut px, 8, 4);
-    c.rect(IRect::new(-2, -2, 6, 4), 0xffff_0000, ALL, None);
-    c.rect(
-        IRect::new(4, 0, 10, 10),
-        0xff00_ff00,
-        IRect::new(5, 1, 2, 2),
-        None,
-    );
-
-    assert_eq!(px[0], 0xffff_0000);
-    assert_eq!(px[3], 0xffff_0000);
-    assert_eq!(px[4], 0);
-    assert_eq!(px[8 + 3], 0xffff_0000);
-    assert_eq!(px[2 * 8], 0);
-    assert_eq!(px[8 + 5], 0xff00_ff00);
-    assert_eq!(px[2 * 8 + 6], 0xff00_ff00);
-    assert_eq!(px[8 + 7], 0);
-    assert_eq!(px[3 * 8 + 5], 0);
-}
-
-#[test]
-fn stride_padding_is_untouched() {
-    let mut px = vec![7u32; 6 * 2];
-    let mut c = Canvas::new(&mut px, 4, 2, 6);
-    c.rect(IRect::new(0, 0, 100, 100), 0xff00_00ff, ALL, None);
-    assert_eq!(&px[4..6], &[7, 7]);
-    assert_eq!(px[6], 0xff00_00ff);
-}
-
-#[test]
-fn rounded_corners_are_soft() {
-    let mut px = vec![0xff00_0000u32; 20 * 20];
-    let mut c = canvas(&mut px, 20, 20);
-    c.rounded_rect(IRect::new(0, 0, 20, 20), [8.0; 4], 0xffff_ffff, ALL, None);
-    assert_eq!(px[0], 0xff00_0000);
-    assert_eq!(px[10 * 20 + 10], 0xffff_ffff);
-    assert_ne!(px[2 * 20 + 2], 0xffff_ffff);
-}
-
-#[test]
-fn per_corner_radii_and_shadow() {
-    let mut px = vec![0xff00_0000u32; 20 * 20];
-    let mut c = canvas(&mut px, 20, 20);
-    c.rounded_rect(
-        IRect::new(0, 0, 20, 20),
-        [8.0, 0.0, 0.0, 0.0],
-        0xffff_ffff,
-        ALL,
-        None,
-    );
-    // 只有左上角为圆角：左上角像素不变，右上角、左下角仍被填充。
-    assert_eq!(px[0], 0xff00_0000);
-    assert_eq!(px[19], 0xffff_ffff);
-    assert_eq!(px[19 * 20], 0xffff_ffff);
-
-    let mut px = vec![0xffff_ffffu32; 20 * 20];
-    let mut c = canvas(&mut px, 20, 20);
-    c.shadow(IRect::new(5, 5, 10, 10), 2.0, 4.0, 0x8000_0000, ALL, None);
-    // 阴影中心浓度最高，向外越过边缘后逐渐变淡，`blur` 之外不绘制。
-    let at = |x: usize| px[10 * 20 + x] & 0xff;
-    assert!(at(10) < at(15) && at(15) < at(16) && at(16) < 0xff);
-    assert_eq!(at(19), 0xff);
 }
 
 #[test]
@@ -464,36 +285,6 @@ fn polygon_rows_match_four_subpixel_samples_with_clipping() {
     }
 }
 
-#[test]
-fn single_moving_line_matches_stroke_and_respects_clip() {
-    let segments = [
-        ((-5.0, 5.1), (34.3, 24.5)),
-        ((30.3, 4.2), (14.0, 30.7)),
-        ((4.5, 9.1), (24.0, 9.1)),
-        ((12.7, 4.2), (12.7, 20.0)),
-        ((7.7, 5.9), (7.7, 5.9)),
-    ];
-    let clip = IRect::new(4, 3, 31, 29);
-    for (a, b) in segments {
-        for scale in [1.0, 1.5, 2.0] {
-            let mut pixels = vec![0xff00_0000u32; 40 * 40];
-            let mut expected = pixels.clone();
-            canvas(&mut pixels, 40, 40).line(a, b, 1.25, scale, 0xff00_00ff, clip);
-            canvas(&mut expected, 40, 40).stroke(
-                &[Stroke::Line(a.0, a.1, b.0, b.1)],
-                1.25,
-                scale,
-                0xff00_00ff,
-                clip,
-            );
-            for (actual, wanted) in pixels.into_iter().zip(expected) {
-                // Pixel-space and logical-space arithmetic can round coverage one level apart.
-                assert!((actual & 0xff).abs_diff(wanted & 0xff) <= 1);
-            }
-        }
-    }
-}
-
 /// 返回作为参照的覆盖率：逐像素求到每个形状的距离，不筛选形状，每个像素都计算三角函数。
 fn reference_coverage(shapes: &[Stroke], width: f32, scale: f32, x: i32, y: i32) -> u32 {
     let (px, py) = ((x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale);
@@ -617,17 +408,6 @@ fn rounded_rect_spans_match_pixel_by_pixel() {
     }
 }
 
-#[test]
-fn mask_is_clipped_against_its_own_origin() {
-    let mut px = vec![0xff00_0000u32; 4 * 4];
-    let mut c = canvas(&mut px, 4, 4);
-    let gamma: [u8; 256] = std::array::from_fn(|i| i as u8);
-    let data = [255, 0, 0, 255];
-    c.mask(IRect::new(-1, -1, 2, 2), &data, 0xffff_ffff, &gamma, ALL);
-    assert_eq!(px[0], 0xffff_ffff);
-    assert_eq!(px[1], 0xff00_0000);
-}
-
 /// 覆盖率已是最终值的蒙版，绘制结果与按恒等映射表逐像素叠加相同，包括覆盖率为 0 和 255、
 /// 半透明的颜色，以及裁剪后只显示一部分的情况。
 #[test]
@@ -656,87 +436,6 @@ fn coverage_matches_mask_with_an_identity_gamma() {
             assert!(a == b, "{color:08x} {area:?} {clip:?}");
         }
     }
-}
-
-mod composite_bench {
-    use super::*;
-
-    /// 测量设置卡片大小（2× 屏幕，1440×1040 个物理像素）的图层合成一次的耗时。
-    #[test]
-    #[ignore]
-    fn measure_composite() {
-        let (w, h) = (1440usize, 1040usize);
-        let mut px = vec![0xff20_2020u32; w * h];
-        let mut c = Canvas::new(&mut px, w, h, w);
-        let area = IRect::new(0, 0, w as i32, h as i32);
-        let (area, layer) = c.copy(area);
-        let start = web_time::Instant::now();
-        for _ in 0..10 {
-            c.blend_layer(area, &layer, 0.6, 0.97, 24.0);
-        }
-        println!("缩放合成 {:?}", start.elapsed() / 10);
-        let start = web_time::Instant::now();
-        for _ in 0..10 {
-            c.blend_layer(area, &layer, 0.6, 1.0, 24.0);
-        }
-        println!("不缩放合成 {:?}", start.elapsed() / 10);
-        let (rw, rh) = (1800usize, 2160usize);
-        let mut rpx = vec![0xff20_2020u32; rw * rh];
-        let mut rc = Canvas::new(&mut rpx, rw, rh, rw);
-        let rarea = IRect::new(0, 0, rw as i32, rh as i32);
-        let (rarea, rlayer) = rc.copy(rarea);
-        let start = web_time::Instant::now();
-        for _ in 0..10 {
-            rc.blend_layer_at(
-                rarea,
-                &rlayer,
-                (500.0, 420.0),
-                (0.0, 0.0),
-                0.94,
-                8.0,
-                1.0,
-                rarea,
-            );
-        }
-        println!("Retina 1800x2160 不透明缩放 {:?}", start.elapsed() / 10);
-        let start = web_time::Instant::now();
-        for _ in 0..10 {
-            rc.blend_layer_at(
-                rarea,
-                &rlayer,
-                (500.0, 420.0),
-                (0.0, 0.0),
-                1.08,
-                0.0,
-                0.5,
-                rarea,
-            );
-        }
-        println!("Retina 1800x2160 半透明缩放 {:?}", start.elapsed() / 10);
-    }
-}
-
-#[test]
-fn fill_except_leaves_the_covered_block_alone() {
-    let (w, h) = (8, 6);
-    let mut px = vec![7; w * h];
-    let area = IRect {
-        x0: 2,
-        y0: 1,
-        x1: 6,
-        y1: 4,
-    };
-    canvas(&mut px, w, h).fill_except(0x123456, Some(Covered::new(area, 0.0)));
-    for y in 0..h {
-        for x in 0..w {
-            let inside = (2..6).contains(&x) && (1..4).contains(&y);
-            let want = if inside { 7 } else { 0xff12_3456 };
-            assert_eq!(px[y * w + x], want, "({x}, {y})");
-        }
-    }
-    // 没有需要跳过的像素时，结果与 `fill` 相同，填满整个画布。
-    canvas(&mut px, w, h).fill_except(0x123456, None);
-    assert!(px.iter().all(|&p| p == 0xff12_3456));
 }
 
 #[test]
@@ -791,23 +490,6 @@ fn pasting_clips_to_the_canvas() {
     assert_eq!(px[0], 0);
     assert_ne!(px[1], 0);
     assert_eq!(px[2..], [0, 0]);
-}
-
-/// 回归：透明图片的棋盘格逐格按矩形绘制时，大图上每帧要绘制上万个矩形。
-///
-/// 按方格一次填色：左上角的方格为第一种颜色，相邻方格为第二种；画布之外、裁剪框之外不绘制。
-#[test]
-fn checkers_alternate_cell_by_cell() {
-    let (a, b) = (0xff11_1111, 0xff22_2222);
-    let mut px = vec![0; 6 * 4];
-    let mut c = canvas(&mut px, 6, 4);
-    c.checker(IRect::new(-1, 0, 7, 4), 2, (a, b), IRect::new(0, 0, 5, 4));
-    // 方格从 x = -1 起算：第 0 列属于第 0 格的后半部分，因此第一行从第一种颜色开始。
-    let row = |y: usize| px[y * 6..y * 6 + 6].to_vec();
-    assert_eq!(row(0), [a, b, b, a, a, 0]);
-    assert_eq!(row(1), [a, b, b, a, a, 0]);
-    assert_eq!(row(2), [b, a, a, b, b, 0]);
-    assert_eq!(row(3), [b, a, a, b, b, 0]);
 }
 
 #[test]

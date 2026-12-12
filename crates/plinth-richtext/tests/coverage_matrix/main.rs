@@ -7,19 +7,10 @@
 use std::ops::Range;
 
 use plinth_core::{Change, History, LineEnding, Selection};
-use plinth_markdown::{
-    self as markdown,
-    paragraph::Kind as ParagraphKind,
-    reparse_local,
-    reveal::{include_hidden_paragraph_markers, reveal, reveal_blocks},
-};
-use plinth_render::Color;
+use plinth_markdown::{self as markdown, reparse_local, reveal::reveal};
 use plinth_richtext::{
-    Assoc, BackspaceAction, ChangeMap, CopyPayload, Decoration, DecorationId, DecorationLayer,
-    DecorationSet, DeleteAction, EditPlan, EnterPlan, FenceEnterRule, InputRulePlan, LiveKey,
-    LiveKeyAction, LiveKeyModifiers, LiveLeaf, LiveState, MarkStyle, PasteSpot, SourceBridge,
-    WidgetStyle, WritingCommand, clipboard, commands, input_rules, is_image_url, is_url, line_end,
-    line_text, paragraph_lines, visible_position,
+    BackspaceAction, EditPlan, EnterPlan, InputRulePlan, SourceBridge, clipboard, commands,
+    input_rules, line_end, visible_position,
 };
 use ropey::Rope;
 

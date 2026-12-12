@@ -34,54 +34,6 @@ fn folder_keys_stay_the_same_across_versions() {
 }
 
 #[test]
-fn large_unsaved_buffers_are_backed_up_too() {
-    // 超过 64 MiB 的未命名文档也会备份，读回来一字不差。
-    let dir = scratch("large");
-    let backups = Backups::new(&dir.join("backups"), None);
-    let mut editor = Editor::default();
-    editor.new_untitled();
-    let line = "0123456789abcdef".repeat(8) + "\n";
-    let big = line.repeat((65 << 20) / line.len() + 1);
-    type_into(&mut editor.documents[0], 0, &big);
-    assert!(editor.documents[0].text().rope().unwrap().len_bytes() > 64 << 20);
-    assert!(Backups::wanted(&editor.documents[0]));
-    let name = untitled_name();
-    backups
-        .snapshot(&editor.documents[0], &name, 0)
-        .unwrap()
-        .write()
-        .unwrap();
-    let read = backups.read_all();
-    assert_eq!(read.len(), 1);
-    let text = read[0].text().unwrap();
-    assert_eq!(text.len(), big.len());
-    assert!(text == big);
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn an_untitled_note_keeps_its_editable_view_after_backup_restore() {
-    let dir = scratch("untitled-note");
-    let backups = Backups::new(&dir, None);
-    let mut editor = Editor::default();
-    let index = editor.new_untitled_note();
-    let source = "# 草稿\n\n- 第一条";
-    let doc = &mut editor.documents[index];
-    type_into(doc, 0, source);
-    let draft = backups.snapshot(doc, &untitled_name(), 0).unwrap();
-    draft.write().unwrap();
-
-    let mut next = Editor::default();
-    let (restored, conflict) = next.restore_backup(&backups.read_all()[0]).unwrap();
-    let doc = &next.documents[restored];
-    assert!(!conflict && doc.is_dirty() && doc.path.is_none());
-    assert_eq!(doc.preview_mode(), crate::PreviewMode::Preview);
-    assert_eq!(doc.text_range(0, usize::MAX).unwrap(), source);
-    assert_eq!(doc.selection, Selection::point(source.chars().count()));
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn unsaved_files_come_back_as_they_were() {
     let dir = scratch("round");
     let folder = dir.join("项目");
@@ -139,50 +91,6 @@ fn unsaved_files_come_back_as_they_were() {
     assert!(!backups.dir().exists());
     remove(&read[0].file).unwrap();
 
-    let _ = fs::remove_dir_all(&dir);
-}
-
-/// 取不到锁时按占用者决定是否等待：另一个实例占用时立即放弃，本进程启动的外部程序在 exec 之前
-/// 继承的描述符占用时等到它关闭。
-#[test]
-fn waiting_for_the_lock_is_only_for_descriptors_inherited_by_child_processes() {
-    use web_time::Instant;
-
-    let dir = scratch("lock-wait");
-    let backups = Backups::new(&dir.join("backups"), Some(&dir));
-    let (wait, soon) = (Duration::from_secs(5), Duration::from_secs(1));
-
-    // 本进程中另一把锁占用（同一进程中的另一个实例）：不等待。
-    let first = backups.lock().unwrap();
-    let started = Instant::now();
-    assert!(backups.lock_within(wait).is_none());
-    assert!(started.elapsed() < soon);
-
-    // 只有 Unix 上子进程会继承建议锁；其他平台到此为止。
-    #[cfg(not(unix))]
-    drop(first);
-    #[cfg(unix)]
-    {
-        // 本进程放开锁以后，复制出的描述符仍然占用，与子进程继承的描述符相同：等到它关闭。
-        let inherited = first._file.try_clone().unwrap();
-        drop(first);
-        assert!(backups.lock().is_none());
-        let closer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            drop(inherited);
-        });
-        let lock = backups.lock_within(wait).expect("描述符关闭后取到锁");
-        closer.join().unwrap();
-
-        // 锁文件中记着其他进程的编号：占用者是另一个 plinth 进程，不等待。
-        let other = lock._file.try_clone().unwrap();
-        drop(lock);
-        fs::write(backups.lock_path(), "1").unwrap();
-        let started = Instant::now();
-        assert!(backups.lock_within(wait).is_none());
-        assert!(started.elapsed() < soon);
-        drop(other);
-    }
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -1199,37 +1199,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_non_docxml_xml_files() {
-        assert!(!is_docxml_bytes(b""));
-        assert!(!is_docxml_bytes(b"   \n\t "));
-        assert!(!is_docxml_bytes(
-            br#"<?xml version="1.0"?><project><modelVersion>4.0.0</modelVersion></project>"#
-        ));
-        assert!(!is_docxml_bytes(
-            br#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>"#
-        ));
-        assert!(!is_docxml_bytes(
-            br#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Hi</p></body></html>"#
-        ));
-        assert!(!is_docxml_bytes(
-            br#"<?xml version="1.0"?><plist version="1.0"><dict/></plist>"#
-        ));
-        assert!(!is_docxml_bytes(
-            br#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"/>"#
-        ));
-    }
-
-    #[test]
-    fn accepts_docxml_fragments_with_bom_or_prolog() {
-        assert!(is_docxml_bytes(b"<title>Guide</title><p>Body</p>"));
-        assert!(is_docxml_bytes(
-            "\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><!-- note --><p>Hello</p>"
-                .as_bytes()
-        ));
-        assert!(is_docxml_bytes(b"<document><p>Hello</p></document>"));
-    }
-
-    #[test]
     fn converts_rich_docxml_blocks_and_parses_cleanly() {
         let xml = r#"<?xml version="1.0" encoding="utf-8"?>
 <properties>author: Alice

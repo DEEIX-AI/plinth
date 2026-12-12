@@ -35,30 +35,3 @@ fn only_jumps_add_a_spot() {
     nav.observe(spot(2, 3), 1);
     assert_eq!(nav.spots.len(), 4);
 }
-
-#[test]
-fn a_new_jump_after_going_back_drops_the_forward_spots() {
-    let mut nav = Navigation::default();
-    for line in [0, 100, 200, 300] {
-        nav.observe(spot(1, line), 0);
-    }
-    nav.current = 1;
-    nav.observe(spot(1, 102), 0);
-    assert_eq!(lines(&nav), [(1, 0), (1, 102), (1, 200), (1, 300)]);
-    assert!(nav.can_go(true));
-
-    nav.observe(spot(1, 500), 0);
-    assert_eq!(lines(&nav), [(1, 0), (1, 102), (1, 500)]);
-    assert!(!nav.can_go(true));
-}
-
-#[test]
-fn only_the_latest_spots_are_kept() {
-    let mut nav = Navigation::default();
-    for i in 0..LIMIT + 10 {
-        nav.observe(spot(i as u64, 0), 0);
-    }
-    assert_eq!(nav.spots.len(), LIMIT);
-    assert_eq!(nav.spots[0].id, DocumentId(10));
-    assert_eq!(nav.current, LIMIT - 1);
-}

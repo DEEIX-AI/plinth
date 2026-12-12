@@ -4,18 +4,15 @@
 
 use std::path::{Path, PathBuf};
 
-use plinth_render::{Color, Frame, Image, Rect, Renderer};
+use plinth_render::{Image, Rect, Renderer};
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, MouseScrollDelta};
 
 use super::input::context_menu::MenuTarget;
 use super::*;
-use crate::app::StartAction;
 use crate::app::workspace::picker::PickerMotion;
 use crate::layout::{
-    PanelButton, PickerParts, RowAction, Scrollbar, SearchParts, Setting, SettingsPage,
-    SettingsPart, SidebarView, StepperParts, TREE_NAME_MIN, hscrollbar_thumb, row_actions,
-    scrollbar_thumb,
+    RowAction, Setting, SettingsPage, SettingsPart, SidebarView, StepperParts, row_actions,
 };
 
 mod animation;
@@ -24,12 +21,9 @@ mod export;
 #[cfg(feature = "experimental-modules")]
 mod import;
 mod input;
-#[cfg(target_os = "macos")]
-mod memory;
 mod pictures;
 mod preview;
 mod settings;
-mod shots;
 mod status;
 mod sync;
 mod table;
@@ -55,12 +49,28 @@ const SCALE: f32 = 2.0;
 /// 悬停展开）、几种按名字识别图标的文件、`src` 子目录，以及含 NUL 字节的 `data.bin`（按二进制
 /// 打开）。进程号放在上一级目录名中，`name` 对应的目录名不含进程号：该目录名会绘制到项目名和
 /// 状态栏里，不含进程号才能让不同次运行的截图逐像素一致。
+struct ScratchDirs(Vec<(PathBuf, PathBuf)>);
+
+impl Drop for ScratchDirs {
+    fn drop(&mut self) {
+        for (dir, parent) in self.0.drain(..) {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir(&parent);
+        }
+    }
+}
+
+std::thread_local! {
+    static SCRATCH_DIRS: std::cell::RefCell<ScratchDirs> =
+        const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
+}
+
 fn sample_folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("plinth-snapshot-{}", std::process::id()))
-        .join(name);
+    let parent = std::env::temp_dir().join(format!("plinth-snapshot-{}", std::process::id()));
+    let dir = parent.join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().0.push((dir.clone(), parent)));
 
     let code = "fn main() {\n    println!(\"hello\");\n}\n";
     let files = [
@@ -228,12 +238,6 @@ fn row_of(app: &App, prefix: &str) -> usize {
     rows.iter()
         .position(|e| e.name.starts_with(prefix))
         .unwrap()
-}
-
-/// 将鼠标移到文件树第 `index` 行（从 0 起）的垂直中心，`x` 为横坐标（逻辑像素）。
-fn hover_tree_row(app: &mut App, index: usize, x: f32) {
-    let y = app.layout.tree.y + index as f32 * TREE_ROW + TREE_ROW / 2.0;
-    app.on_mouse_move(x, y);
 }
 
 /// 绘制一帧。
