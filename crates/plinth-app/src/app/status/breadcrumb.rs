@@ -343,10 +343,18 @@ impl App {
             return;
         };
 
+        let top_crumb = rect.y < self.layout.window.h * 0.5;
         if !cfg!(target_os = "macos") || self.window.handle.is_none() {
-            // 打勾那一行的文字对准被点击的段：文字前面是打勾和图标两列。
-            let at = (rect.x - POPUP_TEXT_X, rect.y + rect.h / 2.0);
-            let mut popup = PopupMenu::new(folder_rows(dir, &current), at, (true, false));
+            // 打勾那一行的文字对准被点击的段：文字前面是打勾和图标两列；顶部面包屑则向下展开。
+            let (at, flags) = if top_crumb {
+                ((rect.x - POPUP_TEXT_X, rect.bottom() + 4.0), (false, false))
+            } else {
+                (
+                    (rect.x - POPUP_TEXT_X, rect.y + rect.h / 2.0),
+                    (true, false),
+                )
+            };
+            let mut popup = PopupMenu::new(folder_rows(dir, &current), at, flags);
             popup.current = Some(current);
             self.overlays.context_menu = Some(ContextMenu {
                 target: crate::app::input::context_menu::MenuTarget::Folder,
@@ -368,7 +376,12 @@ impl App {
         if let Some(window) = self.window.handle.clone() {
             let icons = self.folder_icons();
             FOLDER_ICONS.set(icons);
-            let at = (f64::from(rect.x - MENU_TITLE_INSET), f64::from(rect.y));
+            let anchor_y = if top_crumb {
+                f64::from(rect.bottom() + 4.0)
+            } else {
+                f64::from(rect.y)
+            };
+            let at = (f64::from(rect.x - MENU_TITLE_INSET), anchor_y);
             crate::macos::popup_folder_menu(&window, dir, &current, at);
             FOLDER_ICONS.set(None);
         }

@@ -600,7 +600,6 @@ import-web-unsupported = Batch import is not available in the web preview
 
 ## Planned settings (non-interactive roadmap placeholders).
 
-settings-badge-planned = Planned
 settings-confirm-delete = Confirm Before Deleting
 settings-confirm-delete-desc = Ask for confirmation before deleting files or folders
 settings-trash-destination = Trash Destination
@@ -787,3 +786,24 @@ settings-spell-check-desc = Underline misspelled English words; skips code, link
 settings-spell-dict = Custom Dictionary
 settings-spell-dict-desc = Words always accepted as valid, separated by commas
 settings-spell-dict-placeholder = e.g. Plinth, typst, zed
+
+settings-status-bar-customize = Customize
+settings-section-status-bar-items = Display Items
+settings-section-status-bar-date = Date & Time
+settings-status-bar-show-words = Word Count
+settings-status-bar-show-words-desc = Show total words or characters in the corner status bar
+settings-status-bar-show-lines = Line Count
+settings-status-bar-show-lines-desc = Show total number of lines in the active document
+settings-status-bar-show-read-time = Reading Time
+settings-status-bar-show-read-time-desc = Show estimated reading duration in minutes
+settings-status-bar-show-modified = Modified Date
+settings-status-bar-show-modified-desc = Show when the file was last edited with a pencil icon
+settings-status-bar-show-created = Created Date
+settings-status-bar-show-created-desc = Show when the file was created with a calendar icon
+settings-status-bar-date-format = Date Format
+settings-status-bar-date-format-desc = Choose how created and modified dates are formatted
+settings-status-bar-date-format-relative = Relative
+settings-status-bar-date-format-short = Short
+settings-status-bar-date-format-full = Full
+settings-status-bar-date-format-date = Date
+settings-status-bar-demo-empty = All status bar items hidden

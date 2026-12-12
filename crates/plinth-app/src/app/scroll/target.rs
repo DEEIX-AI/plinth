@@ -50,8 +50,6 @@ pub(crate) enum ScrollTarget {
     Base(DocumentId),
     /// 编辑区中显示的文档。
     Editor(DocumentId),
-    /// 浮动文档信息卡的内容区（大纲标签页可滚动，其余标签页阻止滚动穿透）。
-    DocPopover,
     /// 不在任何可滚动的区域上。
     Nothing,
 }
@@ -69,7 +67,6 @@ impl ScrollTarget {
                 | Self::Library
                 | Self::Base(_)
                 | Self::TerminalStrip
-                | Self::DocPopover
         )
     }
 }
@@ -108,9 +105,7 @@ impl App {
             };
         }
         let terminal_header = l.terminal.y + crate::app::terminal::header_height(l.terminal);
-        if self.panels.doc_chrome.info_open && self.doc_popover_rect().contains(x, y) {
-            ScrollTarget::DocPopover
-        } else if self.overlays.picker.open && l.picker.contains(x, y) {
+        if self.overlays.picker.open && l.picker.contains(x, y) {
             ScrollTarget::Picker
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
@@ -231,8 +226,7 @@ impl App {
             ScrollTarget::Library
             | ScrollTarget::Picker
             | ScrollTarget::Outline
-            | ScrollTarget::Results
-            | ScrollTarget::DocPopover => self.scroll_pane_by(target, dy),
+            | ScrollTarget::Results => self.scroll_pane_by(target, dy),
         }
         if target.moves_rows() {
             self.set_hover(self.hover_at(self.pointer.mouse.0, self.pointer.mouse.1));
@@ -330,9 +324,6 @@ impl App {
             ScrollTarget::Picker => Some(self.overlays.picker.scroll),
             ScrollTarget::Tabs => Some(self.tabs.scroll),
             ScrollTarget::Outline => Some(self.panels.outline.scroll),
-            ScrollTarget::DocPopover => (self.panels.doc_chrome.info_tab
-                == crate::app::workspace::doc_chrome::DocPopoverTab::Outline)
-                .then_some(self.panels.doc_chrome.outline_scroll),
             ScrollTarget::Results => Some(self.panels.global.scroll),
             ScrollTarget::Tree => Some(if self.sidebar_flat_list() {
                 self.panels.sidebar.flat_notes.scroll
@@ -361,7 +352,6 @@ impl App {
             }
             ScrollTarget::Tabs => self.tabs.max_scroll(),
             ScrollTarget::Outline => self.outline_max_scroll(),
-            ScrollTarget::DocPopover => self.doc_popover_outline_max_scroll(),
             ScrollTarget::Results => self.results_max_scroll(),
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {
@@ -406,7 +396,6 @@ impl App {
             ScrollTarget::Picker => self.overlays.picker.scroll = scroll,
             ScrollTarget::Tabs => self.tabs.scroll = scroll,
             ScrollTarget::Outline => self.panels.outline.scroll = scroll,
-            ScrollTarget::DocPopover => self.panels.doc_chrome.outline_scroll = scroll,
             ScrollTarget::Results => self.panels.global.scroll = scroll,
             ScrollTarget::Tree => {
                 if self.sidebar_flat_list() {

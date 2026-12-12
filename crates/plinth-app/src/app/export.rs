@@ -272,6 +272,7 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
+        self.tasks.last_export_format = Some(format);
         let doc_id = doc.id;
         #[cfg(not(target_arch = "wasm32"))]
         self.pick(Pick::Export(format, doc_id));
@@ -279,6 +280,29 @@ impl App {
         {
             let _ = (format, doc_id);
             self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
+        }
+    }
+
+    /// 触发文件树中指定路径 Markdown 笔记的导出：弹出系统保存面板（桌面端）。
+    pub(in crate::app) fn start_export_path(&mut self, format: ExportFormat, source_path: PathBuf) {
+        if self.tasks.exporting {
+            self.flash(t!("export-in-progress"));
+            return;
+        }
+        self.tasks.last_export_format = Some(format);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pick(Pick::ExportPath(format, source_path));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (format, source_path);
+            self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
+        }
+    }
+
+    /// 使用最近一次使用的导出格式与当前设置重新触发导出。
+    pub(crate) fn export_last_settings(&mut self) {
+        if let Some(format) = self.tasks.last_export_format {
+            self.start_export(format);
         }
     }
 
@@ -311,6 +335,58 @@ impl App {
             .filter(|s| !s.is_empty())
             .unwrap_or("Untitled")
             .to_owned();
+        self.finish_export_source(format, source, doc_path, default_title, target);
+    }
+
+    /// 按磁盘或已打开文档中的源码内容完成指定路径笔记的导出。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_export_path(
+        &mut self,
+        format: ExportFormat,
+        source_path: PathBuf,
+        target: PathBuf,
+    ) {
+        if self.tasks.exporting {
+            self.flash(t!("export-in-progress"));
+            return;
+        }
+        let open_source = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.holds_file_text() && d.path.as_deref() == Some(source_path.as_path()))
+            .and_then(|d| d.text().rope().map(ToString::to_string));
+        let source = match open_source {
+            Some(text) => text,
+            None => match plinth_backend::fs::read_to_string(&source_path) {
+                Ok(text) => text,
+                Err(error) => {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("export-failed", error = error.to_string()),
+                    );
+                    return;
+                }
+            },
+        };
+        let default_title = source_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Document")
+            .to_owned();
+        self.finish_export_source(format, source, Some(source_path), default_title, target);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_export_source(
+        &mut self,
+        format: ExportFormat,
+        source: String,
+        doc_path: Option<PathBuf>,
+        default_title: String,
+        target: PathBuf,
+    ) {
         let mut snapshot = self.export_snapshot(
             format,
             source,

@@ -48,12 +48,21 @@ fn all_pages_use_the_window_margin_by_default() {
         .entries()
         .into_iter()
         .map(|(k, _)| k)
+        .filter(|k| *k != StatusKey::SaveState)
         .collect();
     assert_eq!(
         keys,
-        [StatusKey::Words, StatusKey::Lines, StatusKey::ReadTime]
+        [
+            StatusKey::ModifiedDate,
+            StatusKey::Words,
+            StatusKey::Lines,
+            StatusKey::ReadTime,
+        ]
     );
-    assert!(app.hits.status.is_empty());
+    assert_eq!(
+        app.hits.status.iter().map(|(_, i)| *i).collect::<Vec<_>>(),
+        [crate::app::StatusItem::Words]
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -83,14 +92,18 @@ fn markdown_writing_status_bar_shows_words_lines_and_read_time_directly() {
     paint(&mut app);
 
     let entries = app.status.motion.entries();
-    assert_eq!(entries.len(), 3, "{entries:?}");
-    assert_eq!(entries[0].0, StatusKey::Words);
-    assert_eq!(entries[1].0, StatusKey::Lines);
-    assert_eq!(entries[2].0, StatusKey::ReadTime);
-    assert!(entries[0].1.contains('字'), "{entries:?}");
-    assert!(entries[1].1.contains('行'), "{entries:?}");
-    assert!(entries[2].1.contains("分钟阅读"), "{entries:?}");
-    assert!(app.hits.status.is_empty());
+    assert_eq!(entries.len(), 4, "{entries:?}");
+    assert_eq!(entries[0].0, StatusKey::ModifiedDate);
+    assert_eq!(entries[1].0, StatusKey::Words);
+    assert_eq!(entries[2].0, StatusKey::Lines);
+    assert_eq!(entries[3].0, StatusKey::ReadTime);
+    assert!(entries[1].1.contains('字'), "{entries:?}");
+    assert!(entries[2].1.contains('行'), "{entries:?}");
+    assert!(entries[3].1.contains("分钟阅读"), "{entries:?}");
+    assert_eq!(
+        app.hits.status.iter().map(|(_, i)| *i).collect::<Vec<_>>(),
+        [crate::app::StatusItem::Words]
+    );
 
     // 选中片段后更新字数，同时继续直接展示行数与阅读时长。
     let start = text.find("中文和").unwrap();
@@ -106,8 +119,60 @@ fn markdown_writing_status_bar_shows_words_lines_and_read_time_directly() {
         .unwrap()
         .1;
     assert!(words.contains("3 / "), "{words}");
-    assert_eq!(entries[1].0, StatusKey::Lines);
-    assert_eq!(entries[2].0, StatusKey::ReadTime);
+    assert_eq!(entries[2].0, StatusKey::Lines);
+    assert_eq!(entries[3].0, StatusKey::ReadTime);
+
+    // 写作状态栏缓存创建时间戳与编辑时间戳，并在保存后递增版本号失效，支持开关与格式切换。
+    let (created_secs, modified_secs) = app.active_file_date_secs(Some(&note));
+    assert!(
+        modified_secs.is_some(),
+        "expected modified timestamp for {note:?}"
+    );
+    assert_eq!(
+        app.active_file_date_secs(Some(&note)),
+        (created_secs, modified_secs)
+    );
+    let before_gen = app.status.file_date_gen;
+    let doc_id = app.editor.active().unwrap().id;
+    app.mark_document_saved(doc_id);
+    assert_ne!(app.status.file_date_gen, before_gen);
+    paint(&mut app);
+
+    // 打开创建日期并关闭字数/阅读时长后，状态栏即时同步可见项与日期格式。
+    app.settings_toggle(Setting::StatusBarShowCreated);
+    app.settings_toggle(Setting::StatusBarShowWords);
+    app.settings_toggle(Setting::StatusBarShowReadTime);
+    app.set_segmented_choice(Setting::StatusBarDateFormat, 3); // DateOnly: YYYY-MM-DD
+    paint(&mut app);
+    let keys: Vec<_> = app
+        .status
+        .motion
+        .entries()
+        .iter()
+        .map(|(k, _)| *k)
+        .filter(|k| *k != StatusKey::SaveState)
+        .collect();
+    if created_secs.is_some() {
+        assert_eq!(
+            keys,
+            [
+                StatusKey::CreatedDate,
+                StatusKey::ModifiedDate,
+                StatusKey::Lines
+            ]
+        );
+    } else {
+        assert_eq!(keys, [StatusKey::ModifiedDate, StatusKey::Lines]);
+    }
+    let modified_text = app
+        .status
+        .motion
+        .entries()
+        .iter()
+        .find(|(k, _)| *k == StatusKey::ModifiedDate)
+        .unwrap()
+        .1;
+    assert_eq!(modified_text.len(), 10, "{modified_text:?}");
 
     // 触发右上角即时通知时仍正常展示浮层消息，状态栏底部不再出现未读通知角标。
     app.notify(crate::app::NoticeKind::Info, "同步完成");
@@ -629,6 +694,71 @@ fn notices_keep_their_kind() {
     app.config.status_bar = Some(false);
     app.flash("已复制路径");
     assert_eq!(app.notice.kind, NoticeKind::Info);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use crate::app::{OutlineMode, OutlineTarget, SidebarView, StatusItem, StatusKey};
+
+    let dir = sample_folder("status-words-zoom-backlinks");
+    std::fs::write(dir.join("target.md"), "# Target\n\nBody text here.\n").unwrap();
+    std::fs::write(dir.join("linker.md"), "# Linker\n\nSee [[target]].\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.status_bar = Some(true);
+    app.open_path(&dir.join("target.md"));
+    app.track_words();
+    app.set_zoom(125);
+    app.ensure_note_links();
+    for _ in 0..100 {
+        app.poll_note_links();
+        if app.note_links.index.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    paint(&mut app);
+
+    let entries = app.status.motion.entries();
+    assert!(entries.iter().any(|(k, _)| *k == StatusKey::Words));
+    assert!(
+        entries
+            .iter()
+            .any(|(k, text)| *k == StatusKey::Zoom && *text == "125%")
+    );
+    assert!(entries.iter().any(|(k, _)| *k == StatusKey::Backlinks));
+
+    app.open_status_menu(StatusItem::Words);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::WordCountUnit)
+    );
+
+    app.open_status_menu(StatusItem::Zoom);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::Zoom)
+    );
+    assert!(app.menu_checked(MenuCommand::ZoomPercent(125)));
+
+    app.open_status_menu(StatusItem::Backlinks);
+    assert_eq!(app.panels.sidebar.view, SidebarView::Outline);
+    assert_eq!(app.panels.outline.mode, OutlineMode::Backlinks);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.backlinks.len(), 1);
+    app.press_outline(OutlineTarget::Backlink(0));
+    assert_eq!(
+        app.editor
+            .active()
+            .and_then(|d| d.path.as_deref())
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str()),
+        Some("linker.md")
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 

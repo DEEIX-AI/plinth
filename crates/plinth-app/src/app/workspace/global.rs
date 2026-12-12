@@ -560,6 +560,9 @@ impl App {
 
     /// 把侧栏切换到文件树，并把焦点交给文件树（`⇧⌘E`）。
     pub(in crate::app) fn show_files(&mut self) {
+        if self.window.standalone_doc {
+            return;
+        }
         self.set_sidebar_view(SidebarView::Files);
         self.remember_sidebar_outline(false);
 

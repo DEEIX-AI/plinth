@@ -56,6 +56,7 @@ config-tab-bar-mode-invalid = { $name } 的值只能是 "multi-only" 或 "always
 config-tree-menu-style-invalid = { $name } 的值只能是 "note-first" 或 "file-explorer"，已忽略
 config-accent-color-invalid = { $name } 应为 #RRGGBB 格式颜色值，已忽略
 config-word-count-unit-invalid = { $name } 的值只能是 "words"、"characters" 或 "characters-with-spaces"，已忽略
+config-status-bar-date-format-invalid = { $name } 的值只能是 "relative"、"short"、"full" 或 "date"，已忽略
 config-focus-mode-invalid = { $name } 的值只能是 "off"、"sentence"、"paragraph" 或布尔值，已忽略
 config-link-click-invalid = { $name } 的值只能是 "edit" 或 "open"，已忽略
 config-front-matter-view-invalid = { $name } 的值只能是 "properties"、"source" 或 "hidden"，已忽略

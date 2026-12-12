@@ -176,9 +176,14 @@ impl App {
             self.panels.sidebar.sort_by_created = false;
         }
         let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
+        let pinned_notes = session
+            .as_ref()
+            .map(|s| s.pinned_notes.clone())
+            .unwrap_or_default();
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
             ws.set_manual_sort(manual_sort);
+            ws.set_pinned_notes(pinned_notes);
         }
         if !manual_sort {
             self.apply_file_tree_sort_order();
@@ -439,6 +444,7 @@ impl App {
         let mut tabs = Vec::new();
         let mut active = None;
         let mut slots = Vec::new();
+        let mut pinned_tabs = Vec::new();
         for (i, doc) in self.editor.documents.iter().enumerate() {
             let Some(tab) = self.session_tab(doc) else {
                 continue;
@@ -446,10 +452,19 @@ impl App {
             if self.editor.active == Some(i) {
                 active = Some(tabs.len());
             }
+            if doc.is_pinned() {
+                pinned_tabs.push(tabs.len());
+            }
             slots.push((doc.id, tabs.len()));
             tabs.push(tab);
         }
         let panes = self.session_panes(&slots);
+        let pinned_notes = self
+            .editor
+            .workspace
+            .as_ref()
+            .map(plinth_editor::Workspace::pinned_notes)
+            .unwrap_or_default();
 
         let terminal = folder.as_ref().and_then(|_| self.terminal_session());
         let mut folders = self.extra_folders();
@@ -546,6 +561,8 @@ impl App {
                 sidebar_hidden,
                 manual_sort,
                 manual_orders,
+                pinned_notes,
+                pinned_tabs,
                 window,
                 panes,
             };

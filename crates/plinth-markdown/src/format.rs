@@ -83,6 +83,7 @@ fn target_flags(mark: &str) -> Option<u16> {
         "~~" => super::Style::STRIKE,
         "==" => super::Style::MARK,
         "`" => super::Style::CODE,
+        "$" => super::Style::MATH,
         _ => return None,
     })
 }
@@ -171,7 +172,21 @@ pub fn find_enclosing_span(
                 }
                 protect.push(ev_range);
             }
-            Event::InlineMath(_) | Event::DisplayMath(_) => {
+            Event::InlineMath(_) => {
+                let raw = &line[ev_range.clone()];
+                if raw.len() > 2
+                    && raw.starts_with('$')
+                    && raw.ends_with('$')
+                    && !raw.starts_with("$$")
+                    && !raw.ends_with("$$")
+                {
+                    let inner = (ev_range.start + 1)..(ev_range.end - 1);
+                    spans.push((super::Style::MATH, ev_range.clone(), inner, false));
+                }
+                code_ranges.push(ev_range.clone());
+                protect.push(ev_range);
+            }
+            Event::DisplayMath(_) => {
                 code_ranges.push(ev_range.clone());
                 protect.push(ev_range);
             }
@@ -293,7 +308,22 @@ fn strip_redundant_inner_marks(core: &str, mark: &str) -> String {
                     }
                 }
             }
-            Event::InlineMath(_) | Event::DisplayMath(_) => code_ranges.push(range),
+            Event::InlineMath(_) => {
+                if want == super::Style::MATH {
+                    let raw = &core[range.clone()];
+                    if raw.len() > 2
+                        && raw.starts_with('$')
+                        && raw.ends_with('$')
+                        && !raw.starts_with("$$")
+                        && !raw.ends_with("$$")
+                    {
+                        remove.push(range.start..range.start + 1);
+                        remove.push(range.end - 1..range.end);
+                    }
+                }
+                code_ranges.push(range);
+            }
+            Event::DisplayMath(_) => code_ranges.push(range),
             _ => {}
         }
     }
@@ -481,7 +511,7 @@ fn toggle_non_empty(line: &str, selection: Range<usize>, mark: &str) -> Toggle {
 
 /// 返回在 `line`（不含换行符）中对选区 `selection` 切换标记 `mark` 要做的修改。
 ///
-/// `mark` 是 `**`、`*`、`` ` ``、`~~` 或 `==`。
+/// `mark` 是 `**`、`*`、`` ` ``、`~~`、`==` 或 `$`。
 /// - 有选区时：两侧/内部已有该标记则移除；处于同一跨度内部部分选区则精细拆分成保留两端与剥离选区；
 ///   否则贴紧文字包裹并剥离内部多余同级标记。
 /// - 没有选区时：光标在一对空标记中间则移除这对标记；紧贴右定界符前则跳到其后；
@@ -541,4 +571,346 @@ pub fn toggle(line: &str, selection: Range<usize>, mark: &str) -> Toggle {
         };
     }
     toggle_non_empty(line, selection, mark)
+}
+
+fn find_enclosing_pair(
+    line: &str,
+    range: Range<usize>,
+    open: &str,
+    close: &str,
+) -> Option<(Range<usize>, Range<usize>)> {
+    if range.is_empty() || range.end > line.len() {
+        return None;
+    }
+    let mut stack: Vec<Range<usize>> = Vec::new();
+    let mut spans: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+    let mut protect: Vec<Range<usize>> = Vec::new();
+
+    for (event, ev_range) in super::source_events(line, super::options()) {
+        match event {
+            Event::Start(Tag::Link { .. } | Tag::Image { .. })
+            | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_) => {
+                protect.push(ev_range);
+            }
+            Event::InlineHtml(tag) => {
+                let t = tag.trim();
+                if t.eq_ignore_ascii_case(open) {
+                    stack.push(ev_range);
+                } else if t.eq_ignore_ascii_case(close)
+                    && let Some(open_range) = stack.pop()
+                    && open_range.end <= ev_range.start
+                {
+                    let outer = open_range.start..ev_range.end;
+                    let inner = open_range.end..ev_range.start;
+                    spans.push((outer, inner));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    spans
+        .into_iter()
+        .filter(|(outer, inner)| {
+            inner.start <= range.start
+                && range.end <= inner.end
+                && !protect.iter().any(|r| {
+                    outer.start < r.start
+                        && r.end < outer.end
+                        && ((r.start < range.start && range.start < r.end)
+                            || (r.start < range.end && range.end < r.end))
+                })
+        })
+        .min_by_key(|(outer, _)| outer.len())
+}
+
+fn strip_inner_pair_tags(core: &str, open: &str, close: &str) -> String {
+    let mut remove: Vec<Range<usize>> = Vec::new();
+    for (event, range) in super::source_events(core, super::options()) {
+        if let Event::InlineHtml(tag) = event {
+            let t = tag.trim();
+            if t.eq_ignore_ascii_case(open) || t.eq_ignore_ascii_case(close) {
+                remove.push(range);
+            }
+        }
+    }
+    if remove.is_empty() {
+        return core.to_owned();
+    }
+    remove.sort_unstable_by_key(|r| r.start);
+    let mut out = String::with_capacity(core.len());
+    let mut cursor = 0usize;
+    for r in remove {
+        if r.start < cursor {
+            continue;
+        }
+        out.push_str(&core[cursor..r.start]);
+        cursor = r.end;
+    }
+    out.push_str(&core[cursor..]);
+    out
+}
+
+fn has_wrapped_pair_inner(line: &str, selection: Range<usize>, open: &str, close: &str) -> bool {
+    let inner = &line[selection.clone()];
+    if inner.len() < open.len() + close.len() {
+        return false;
+    }
+    if !inner.starts_with(open) || !inner.ends_with(close) {
+        return false;
+    }
+    let core = &inner[open.len()..inner.len() - close.len()];
+    !core.contains(open) && !core.contains(close)
+}
+
+/// `line` 中的选区 `selection` 是否已由成对标记 `open` / `close` 包裹（如 `<u>...</u>`）。
+pub fn active_pair(line: &str, selection: Range<usize>, open: &str, close: &str) -> bool {
+    if selection.is_empty() || open.is_empty() || close.is_empty() || selection.end > line.len() {
+        return false;
+    }
+    if line[..selection.start].ends_with(open) && line[selection.end..].starts_with(close) {
+        return true;
+    }
+    if has_wrapped_pair_inner(line, selection.clone(), open, close) {
+        return true;
+    }
+    find_enclosing_pair(line, selection, open, close).is_some()
+}
+
+/// 按明确开关状态 `enable` 为 `line` 的选区 `selection` 设置成对标签 `open` / `close`。
+pub fn set_pair(
+    line: &str,
+    selection: Range<usize>,
+    open: &str,
+    close: &str,
+    enable: bool,
+) -> Toggle {
+    let currently = active_pair(line, selection.clone(), open, close);
+    if currently == enable {
+        return Toggle {
+            range: selection.clone(),
+            text: line[selection.clone()].to_owned(),
+            select: selection,
+        };
+    }
+    toggle_pair_non_empty(line, selection, open, close)
+}
+
+fn toggle_pair_non_empty(line: &str, selection: Range<usize>, open: &str, close: &str) -> Toggle {
+    let (start, end) = (selection.start, selection.end);
+    let inner = &line[start..end];
+
+    if line[..start].ends_with(open) && line[end..].starts_with(close) {
+        return Toggle {
+            range: (start - open.len())..(end + close.len()),
+            text: inner.to_owned(),
+            select: (start - open.len())..(end - open.len()),
+        };
+    }
+    if has_wrapped_pair_inner(line, start..end, open, close) {
+        let text = &inner[open.len()..inner.len() - close.len()];
+        return Toggle {
+            range: start..end,
+            text: text.to_owned(),
+            select: start..start + text.len(),
+        };
+    }
+
+    let lead = inner.len() - inner.trim_start().len();
+    let core = inner.trim();
+    if core.is_empty() {
+        return Toggle {
+            range: start..end,
+            text: format!("{open}{inner}{close}"),
+            select: (start + open.len())..(end + open.len()),
+        };
+    }
+    let tail = &inner[lead + core.len()..];
+
+    if let Some((outer, span_inner)) = find_enclosing_pair(line, start..end, open, close) {
+        let mid_lead = &inner[..lead];
+        let raw_left = format!("{}{mid_lead}", &line[span_inner.start..start]);
+        let raw_right = format!("{tail}{}", &line[end..span_inner.end]);
+        let left_trimmed = raw_left.trim_end();
+        let left_gap = &raw_left[left_trimmed.len()..];
+        let right_gap_len = raw_right.len() - raw_right.trim_start().len();
+        let right_gap = &raw_right[..right_gap_len];
+        let right_trimmed = &raw_right[right_gap_len..];
+
+        let mut out = String::with_capacity(line[outer.clone()].len() + open.len() + close.len());
+        if !left_trimmed.is_empty() {
+            out.push_str(open);
+            out.push_str(left_trimmed);
+            out.push_str(close);
+        }
+        out.push_str(left_gap);
+        let sel_start = outer.start + out.len();
+        out.push_str(core);
+        let sel_end = outer.start + out.len();
+        out.push_str(right_gap);
+        if !right_trimmed.is_empty() {
+            out.push_str(open);
+            out.push_str(right_trimmed);
+            out.push_str(close);
+        }
+        return Toggle {
+            range: outer,
+            text: out,
+            select: sel_start..sel_end,
+        };
+    }
+
+    let cleaned = strip_inner_pair_tags(core, open, close);
+    let clean_len = cleaned.len();
+    Toggle {
+        range: start..end,
+        text: format!("{}{open}{cleaned}{close}{tail}", &inner[..lead]),
+        select: (start + lead + open.len())..(start + lead + open.len() + clean_len),
+    }
+}
+
+/// 对 `line` 的选区 `selection` 切换非对称成对行内标签 `open` / `close`（例如 `<u>` 与 `</u>`）。
+pub fn toggle_pair(line: &str, selection: Range<usize>, open: &str, close: &str) -> Toggle {
+    let (start, end) = (selection.start, selection.end);
+    if start == end {
+        if line[..start].ends_with(open) && line[end..].starts_with(close) {
+            return Toggle {
+                range: (start - open.len())..(end + close.len()),
+                text: String::new(),
+                select: (start - open.len())..(start - open.len()),
+            };
+        }
+        if line[end..].starts_with(close) {
+            return Toggle {
+                range: start..start,
+                text: String::new(),
+                select: (start + close.len())..(start + close.len()),
+            };
+        }
+        let bytes = line.as_bytes();
+        if start > 0
+            && start < bytes.len()
+            && is_word_byte(bytes[start - 1])
+            && is_word_byte(bytes[start])
+        {
+            let mut w_start = start;
+            while w_start > 0 && is_word_byte(bytes[w_start - 1]) {
+                w_start -= 1;
+            }
+            let mut w_end = start;
+            while w_end < bytes.len() && is_word_byte(bytes[w_end]) {
+                w_end += 1;
+            }
+            let rel = start - w_start;
+            let toggled = toggle_pair_non_empty(line, w_start..w_end, open, close);
+            let caret = (toggled.select.start + rel).min(toggled.select.end);
+            return Toggle {
+                range: toggled.range,
+                text: toggled.text,
+                select: caret..caret,
+            };
+        }
+        return Toggle {
+            range: start..start,
+            text: format!("{open}{close}"),
+            select: (start + open.len())..(start + open.len()),
+        };
+    }
+    toggle_pair_non_empty(line, selection, open, close)
+}
+
+/// 剥离行内 Markdown 样式定界符（`**`、`*`、`__`、`_`、`~~`、`==`、`` ` ``、`<u>...</u>`、`<ins>...</ins>`、`<mark>...</mark>`），保留正文内容。
+pub fn clear_inline(line: &str) -> String {
+    let mut stack: Vec<(u16, Range<usize>)> = Vec::new();
+    let mut remove: Vec<Range<usize>> = Vec::new();
+    let mut code_ranges: Vec<Range<usize>> = Vec::new();
+
+    for (event, range) in super::source_events(line, super::options()) {
+        match event {
+            Event::Start(Tag::Emphasis) => stack.push((super::Style::EMPHASIS, range)),
+            Event::Start(Tag::Strong) => stack.push((super::Style::STRONG, range)),
+            Event::Start(Tag::Strikethrough) => stack.push((super::Style::STRIKE, range)),
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {
+                if let Some((flags, outer)) = stack.pop() {
+                    let raw = line.get(outer.clone()).unwrap_or_default();
+                    let inner_of_triple =
+                        matches!(flags, super::Style::EMPHASIS | super::Style::STRONG)
+                            && outer.start > 0
+                            && line.as_bytes().get(outer.start - 1) == Some(&b'*')
+                            && line.as_bytes().get(outer.end) == Some(&b'*')
+                            && raw.starts_with('*')
+                            && raw.ends_with('*');
+                    if inner_of_triple {
+                        continue;
+                    }
+                    let width = if raw.len() > 6
+                        && ((raw.starts_with("***") && raw.ends_with("***"))
+                            || (raw.starts_with("___") && raw.ends_with("___")))
+                    {
+                        3
+                    } else if flags == super::Style::EMPHASIS {
+                        1
+                    } else {
+                        2
+                    };
+                    if outer.len() >= 2 * width {
+                        remove.push(outer.start..outer.start + width);
+                        remove.push(outer.end - width..outer.end);
+                    }
+                }
+            }
+            Event::Code(_) => {
+                code_ranges.push(range.clone());
+                let raw = &line[range.clone()];
+                let ticks = raw.bytes().take_while(|&b| b == b'`').count();
+                if ticks > 0
+                    && range.len() >= 2 * ticks
+                    && raw[raw.len() - ticks..].bytes().all(|b| b == b'`')
+                {
+                    remove.push(range.start..range.start + ticks);
+                    remove.push(range.end - ticks..range.end);
+                }
+            }
+            Event::InlineMath(_) | Event::DisplayMath(_) => code_ranges.push(range),
+            Event::InlineHtml(tag) => {
+                let t = tag.trim();
+                if matches!(
+                    t.to_ascii_lowercase().as_str(),
+                    "<u>" | "</u>" | "<ins>" | "</ins>" | "<mark>" | "</mark>"
+                ) {
+                    remove.push(range);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let inside =
+        |at: usize| code_ranges.iter().any(|r| r.contains(&at)) || super::mark::escaped(line, at);
+    for [open, close] in super::mark::pairs(line, inside) {
+        remove.push(open);
+        remove.push(close);
+    }
+    for span in super::emphasis::pairs(line, inside) {
+        remove.push(span.open);
+        remove.push(span.close);
+    }
+
+    if remove.is_empty() {
+        return line.to_owned();
+    }
+    remove.sort_unstable_by(|a, b| a.start.cmp(&b.start).then(a.end.cmp(&b.end)));
+    let mut out = String::with_capacity(line.len());
+    let mut cursor = 0usize;
+    for r in remove {
+        if r.start < cursor {
+            continue;
+        }
+        out.push_str(&line[cursor..r.start]);
+        cursor = r.end;
+    }
+    out.push_str(&line[cursor..]);
+    out
 }

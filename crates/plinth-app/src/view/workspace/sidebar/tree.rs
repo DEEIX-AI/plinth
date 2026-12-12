@@ -59,7 +59,10 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 绘制后放回，这样循环中读取 `app` 时不需要复制整棵文件树。
     let mut name_input = app.panels.name_input.take();
     let editing = name_input.as_ref().map(|e| e.index);
-    let inserted = editing;
+    let inserted = name_input
+        .as_ref()
+        .filter(|e| e.renaming.is_none())
+        .map(|e| e.index);
     let mut ime = None;
 
     // 目录展开或收起的动画中，按展开后的行序排布：收起时把正在收起的子行插回原位。子行区域
@@ -165,6 +168,7 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
     let shift = -app.panels.tree.scroll_x;
     let mut segments = Vec::new();
+    let mut row_actions = Vec::new();
 
     for v in first..(first + visible).min(total) {
         let (row, row_clip) = tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
@@ -203,10 +207,26 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         let parts = (row, row_clip, open);
         if is_dragged_row {
             frame.with_opacity(0.38, |frame| {
-                draw_tree_entry(app, frame, entry, index, parts, &mut segments);
+                draw_tree_entry(
+                    app,
+                    frame,
+                    entry,
+                    index,
+                    parts,
+                    &mut segments,
+                    &mut row_actions,
+                );
             });
         } else {
-            draw_tree_entry(app, frame, entry, index, parts, &mut segments);
+            draw_tree_entry(
+                app,
+                frame,
+                entry,
+                index,
+                parts,
+                &mut segments,
+                &mut row_actions,
+            );
         }
         if let Some(status) = app.cloud_status(&entry.path) {
             let badge = cloud_badge_rect(tree, row);
@@ -248,8 +268,9 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         frame.rect_clipped(dot, p.accent, 3.0, tree);
     }
 
-    draw_sticky(app, frame, rows, &mut segments);
+    draw_sticky(app, frame, rows, &mut segments, &mut row_actions);
     app.hits.tree_segments = segments;
+    app.hits.tree_row_actions = row_actions;
     app.panels.tree.labels.end_frame();
 
     draw_scrollbar(app, frame, ScrollArea::Tree, 0, tree, scroll, content);
@@ -271,6 +292,7 @@ fn draw_tree_entry(
     index: Option<usize>,
     (row, clip, open): (Rect, Rect, f32),
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
+    row_actions: &mut Vec<(Rect, usize, crate::app::TreeRowAction)>,
 ) {
     let p = &app.palette;
     let tree = app.layout.tree;
@@ -279,27 +301,41 @@ fn draw_tree_entry(
     let selected = index.is_some_and(|i| ws.is_some_and(|w| w.is_selected(i)));
     let primary_selected = index.is_some_and(|i| ws.is_some_and(|w| w.selected == Some(i)));
     let hovered = index.is_some_and(|i| {
-        matches!(app.pointer.hover, Hover::TreeRow(row) | Hover::CloudBadge(row) if row == i)
-            || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
+        matches!(
+            app.pointer.hover,
+            Hover::TreeRow(row) | Hover::CloudBadge(row) | Hover::TreeRowAction(row, _)
+                if row == i
+        ) || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
+    let notebook = app.notebook_sidebar();
+    let show_actions = notebook
+        && hovered
+        && entry.kind == EntryKind::Dir
+        && index.is_some()
+        && app.tree_dragging().is_none()
+        && !ws.is_some_and(|w| w.multi_selected());
 
     // 名称放不下时，底色一直铺到侧栏边缘、右侧不留圆角，看起来像被侧栏边缘截断；
     // 鼠标移上去时在编辑区上方继续绘制完整名称（见 `draw_tree_overflow`）。
     let depth = entry.depth + app.tree_depth_offset();
     let label_x = tree_label_x(app, row, depth, shift);
-    let notebook = app.notebook_sidebar();
     // 合并显示的一行放不下时折叠中间的各级；鼠标在这一行上时展开完整路径，任意一级都点得到。
     let side_bg = crate::view::workspace_sidebar_bg(app);
     let badge = app
         .cloud_status(&entry.path)
         .map(|_| cloud_badge_rect(tree, row));
-    let room = if let Some(badge) = badge {
+    let action_reserve = if show_actions { 44.0 } else { 0.0 };
+    let show_pin_right =
+        entry.kind == EntryKind::File && entry.pinned && !notebook && badge.is_none();
+    let pin_reserve = if show_pin_right { 16.0 } else { 0.0 };
+    let base_right = if let Some(badge) = badge {
         badge.x - 6.0
     } else if notebook {
         tree.right() - 14.0
     } else {
         tree.right() - 12.0
-    } - label_x;
+    };
+    let room = (base_right - action_reserve - pin_reserve - label_x).max(0.0);
     let folded = chain_folded(app, frame, entry, room);
     let full = label_width(app, frame, entry);
     // 悬停和收回时名字的内容、宽度都缓动；放不下的普通名字收回到侧栏边缘。
@@ -331,7 +367,8 @@ fn draw_tree_entry(
         None if !hovered || notebook => label_x + full,
         _ => label_x + view.width,
     };
-    let overflows = !notebook && badge.is_none() && label_overflows(tree, label_end);
+    let overflows =
+        !notebook && badge.is_none() && !show_actions && label_overflows(tree, label_end);
     let pill = if notebook {
         (
             Rect::new(
@@ -448,6 +485,15 @@ fn draw_tree_entry(
             };
             let angle = open * FRAC_PI_2;
             icons::chevron_turned(frame, (x + 5.0, cy), 4.8, angle, chevron_color, clip);
+        } else if entry.pinned {
+            icons::lucide(
+                frame,
+                icons::LucideIcon::Pin,
+                (x + 5.0, cy),
+                10.5,
+                p.accent.alpha(0.85),
+                clip,
+            );
         }
     } else {
         if entry.kind == EntryKind::Dir {
@@ -469,8 +515,8 @@ fn draw_tree_entry(
         icons::link_badge(frame, (x + 2.5, cy + 4.0), bg, p.text_muted, clip);
     }
 
-    // 名字画到哪里为止：留给云盘角标时让出宽度，其余到侧栏边缘。
-    let (text_right, cut) = if badge.is_some() {
+    // 名字画到哪里为止：留给云盘角标、置顶图标或悬停操作按钮时让出宽度，其余到侧栏边缘。
+    let (text_right, cut) = if badge.is_some() || show_actions || show_pin_right {
         (label_x + room, false)
     } else {
         (tree.right(), overflows)
@@ -574,6 +620,45 @@ fn draw_tree_entry(
         let edge = Rect::new(text_right - reach, row.y, reach, row.h);
         frame.within(clip, |frame| fade(frame, edge, solid, false));
     }
+
+    if show_pin_right {
+        icons::lucide(
+            frame,
+            icons::LucideIcon::Pin,
+            (tree.right() - 18.0, cy),
+            10.5,
+            p.accent.alpha(0.85),
+            clip,
+        );
+    }
+
+    if show_actions && let Some(row_idx) = index {
+        let right_edge = badge.map_or(tree.right() - 8.0, |b| b.x - 4.0);
+        let btn = 20.0_f32;
+        let y = row.y + (row.h - btn) * 0.5;
+        let more_rect = Rect::new(right_edge - btn, y, btn, btn);
+        let plus_rect = Rect::new(more_rect.x - 2.0 - btn, y, btn, btn);
+        if plus_rect.x > label_x + 12.0 {
+            for (btn_rect, action, icon) in [
+                (
+                    plus_rect,
+                    crate::app::TreeRowAction::NewNote,
+                    icons::LucideIcon::Plus,
+                ),
+                (
+                    more_rect,
+                    crate::app::TreeRowAction::More,
+                    icons::LucideIcon::Ellipsis,
+                ),
+            ] {
+                let btn_hovered = app.pointer.hover == Hover::TreeRowAction(row_idx, action);
+                draw_button(frame, p, btn_rect, clip, btn_hovered, false);
+                let icon_color = if btn_hovered { p.text } else { p.text_muted };
+                icons::lucide(frame, icon, center(btn_rect), 13.0, icon_color, clip);
+                row_actions.push((btn_rect.intersect(clip), row_idx, action));
+            }
+        }
+    }
 }
 
 fn cloud_badge_rect(tree: Rect, row: Rect) -> Rect {
@@ -628,6 +713,7 @@ fn draw_sticky(
     frame: &mut Frame<'_>,
     rows: &[Entry],
     segments: &mut Vec<(usize, f32, f32, PathBuf)>,
+    row_actions: &mut Vec<(Rect, usize, crate::app::TreeRowAction)>,
 ) {
     let sticky = app.tree_sticky();
     let Some(bottom) = sticky.iter().map(|s| s.rect.bottom()).reduce(f32::max) else {
@@ -650,6 +736,7 @@ fn draw_sticky(
                 Some(s.index),
                 (s.rect, tree, 1.0),
                 segments,
+                row_actions,
             );
         }
     });
@@ -714,14 +801,12 @@ fn draw_name_input(
     });
     let width = (pill.right() - 4.0 - error_room - text_x).max(0.0);
     let area = Rect::new(text_x, row.y, width, row.h);
-    let caret = draw_bar_field(
-        app,
-        frame,
-        area,
-        &mut entry.field,
-        t!("workspace-tree-create-placeholder"),
-        focused,
-    );
+    let placeholder = if entry.renaming.is_some() {
+        t!("workspace-tree-rename-placeholder")
+    } else {
+        t!("workspace-tree-create-placeholder")
+    };
+    let caret = draw_bar_field(app, frame, area, &mut entry.field, placeholder, focused);
 
     if let Some(error) = &error {
         let x = pill.right() - 8.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, error);

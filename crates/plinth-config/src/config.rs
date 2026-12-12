@@ -65,6 +65,18 @@ pub struct Config {
     pub ui_accent_color: Option<String>,
     /// 状态栏与文档统计的字数计算口径，默认为按字/词统计。
     pub ui_word_count_unit: Option<WordCountUnit>,
+    /// 状态栏是否显示字数统计，默认为是。
+    pub status_bar_show_words: Option<bool>,
+    /// 状态栏是否显示行数，默认为是。
+    pub status_bar_show_lines: Option<bool>,
+    /// 状态栏是否显示预计阅读时间，默认为是。
+    pub status_bar_show_read_time: Option<bool>,
+    /// 状态栏是否显示编辑日期，默认为是。
+    pub status_bar_show_modified: Option<bool>,
+    /// 状态栏是否显示创建日期，默认为否。
+    pub status_bar_show_created: Option<bool>,
+    /// 状态栏创建/编辑日期的显示格式，默认为简洁日期时间（`MM-DD HH:MM`）。
+    pub status_bar_date_format: Option<StatusBarDateFormat>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。

@@ -343,6 +343,17 @@ impl Config {
             WordCountUnit,
             |name| t!("config-word-count-unit-invalid", name = name)
         ),
+        bool_field!("statusBarShowWords", status_bar_show_words),
+        bool_field!("statusBarShowLines", status_bar_show_lines),
+        bool_field!("statusBarShowReadTime", status_bar_show_read_time),
+        bool_field!("statusBarShowModified", status_bar_show_modified),
+        bool_field!("statusBarShowCreated", status_bar_show_created),
+        enum_field!(
+            "statusBarDateFormat",
+            status_bar_date_format,
+            StatusBarDateFormat,
+            |name| t!("config-status-bar-date-format-invalid", name = name)
+        ),
         Field {
             // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。
             key: "perfHud",

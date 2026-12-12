@@ -46,6 +46,8 @@ editor-word-wrap-on = 已开启自动换行
 editor-word-wrap-off = 已关闭自动换行
 editor-cjk-spacing-formatted = 已整理中英文与数字间空格
 editor-cjk-spacing-clean = 当前中英文空格已规范
+spell-check-clean = 未发现拼写问题
+spell-check-found = 发现 { $count } 处拼写问题
 editor-fold-large = 文件过大，无法折叠
 editor-large-whole-file = 文件过大，无法对整个文件执行此操作
 

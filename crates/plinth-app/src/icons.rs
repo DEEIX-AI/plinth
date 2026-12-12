@@ -534,9 +534,9 @@ pub fn split_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Co
     lucide(frame, LucideIcon::Columns2, center, 15.0 * k, color, clip);
 }
 
-/// 绘制终端图标（Lucide `terminal`）。
+/// 绘制终端图标（Lucide `square-terminal`）。
 pub fn terminal(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Terminal, center, 15.5, color, clip);
+    lucide(frame, LucideIcon::SquareTerminal, center, 15.5, color, clip);
 }
 
 /// 绘制书签图标，7×11：实心竖条，下端中央有一个宽 2、高 3 逻辑像素的缺口。

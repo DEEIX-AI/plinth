@@ -63,13 +63,11 @@ pub(crate) enum ScrollArea {
     BaseHorizontal,
     /// 链接地址和写作命令的补全列表。
     Suggest,
-    /// 文档信息弹出卡「大纲」标签页的竖直滚动条。
-    DocPopover,
 }
 
 impl ScrollArea {
     /// 全部区域，遍历时用。
-    const ALL: [ScrollArea; 21] = [
+    const ALL: [ScrollArea; 20] = [
         ScrollArea::Editor,
         ScrollArea::EditorHorizontal,
         ScrollArea::DiffLeftHorizontal,
@@ -77,7 +75,6 @@ impl ScrollArea {
         ScrollArea::Tree,
         ScrollArea::Panel,
         ScrollArea::Picker,
-        ScrollArea::DocPopover,
         ScrollArea::Outline,
         ScrollArea::Settings,
         ScrollArea::Terminal,
@@ -103,7 +100,6 @@ impl ScrollArea {
             ScrollArea::Tree => Some(Scrollbar::Tree),
             ScrollArea::Panel => Some(Scrollbar::Panel),
             ScrollArea::Picker => Some(Scrollbar::Picker),
-            ScrollArea::DocPopover => Some(Scrollbar::DocPopover),
             ScrollArea::Outline => Some(Scrollbar::Outline),
             ScrollArea::Settings => Some(Scrollbar::Settings),
             ScrollArea::Terminal => Some(Scrollbar::Terminal),

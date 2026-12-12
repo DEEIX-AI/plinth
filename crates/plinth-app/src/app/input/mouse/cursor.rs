@@ -87,8 +87,6 @@ impl App {
             Target::Browser => Hover::Browser,
             Target::TerminalButton => Hover::TerminalButton,
             Target::DocAction(button) => Hover::DocAction(button),
-            Target::DocPopoverTab(tab) => Hover::DocPopoverTab(tab),
-            Target::DocPopoverOutline(target) => Hover::DocPopoverOutline(target),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -104,6 +102,7 @@ impl App {
             Target::Crumb(index) => Hover::Crumb(index),
             Target::Status(item) => Hover::Status(item),
             Target::TreeDisclosure(row) => Hover::TreeRow(row),
+            Target::TreeRowAction(row, action) => Hover::TreeRowAction(row, action),
             Target::Tree(row) => row.map_or(Hover::None, |row| {
                 if self
                     .hits
@@ -227,6 +226,7 @@ impl App {
                     | SettingsPart::Page(_)
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
+                    | SettingsPart::SubpageEntry(_)
                     | SettingsPart::Action(_)
                     | SettingsPart::FontMenu(_)
                     | SettingsPart::Field(_)
@@ -380,8 +380,12 @@ impl App {
                 | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
                 | Hover::Library(_)
                 | Hover::DocAction(_)
-                | Hover::DocPopoverTab(_)
-                | Hover::DocPopoverOutline(_)
+                | Hover::Crumb(_)
+                | Hover::Status(_)
+                | Hover::TreeRowAction(..)
+                | Hover::Outline(
+                    crate::app::OutlineTarget::Tab(_) | crate::app::OutlineTarget::Backlink(_),
+                )
         ) || self.terminal.link.is_some()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。

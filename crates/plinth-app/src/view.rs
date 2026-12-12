@@ -386,7 +386,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.hits.deleted_card = draw_deleted(app, frame);
     if !app.settings.open {
         draw_notices(app, frame);
-        workspace::doc_chrome::draw_doc_popover(app, frame);
     }
 
     suggest::draw_suggest(app, frame);

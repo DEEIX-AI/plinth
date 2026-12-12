@@ -53,11 +53,17 @@ pub enum Pick {
     /// Export a document to the given target format and save path.
     #[cfg(not(target_arch = "wasm32"))]
     Export(crate::app::export::ExportFormat, DocumentId),
+    /// Export an arbitrary Markdown file path in the tree to the given target format and save path.
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportPath(crate::app::export::ExportFormat, PathBuf),
     /// Import notes from a file, archive, or folder using the specified importer mode.
     #[cfg(not(target_arch = "wasm32"))]
     Import(crate::app::import::ImportFormat),
     /// 选择要加为附加目录的目录。
     AddFolder,
+    /// Choose a destination directory for moving selected files or folders.
+    #[cfg(not(target_arch = "wasm32"))]
+    MoveTo(Vec<PathBuf>),
     /// 选择要加入「常用文件夹与同步」列表的目录。
     #[cfg(not(target_arch = "wasm32"))]
     AddSyncFolder,
@@ -189,7 +195,9 @@ impl App {
 
         // 被拖动的标签最后绘制、压在其他标签之上，因此从后向前查找，先判断被拖动的标签。
         let hit = self.hits.tabs.iter().rev().find(|h| h.tab.contains(x, y))?;
-        Some((hit.index, hit.close.inset(-2.0, -2.0).contains(x, y)))
+        let on_close =
+            hit.close.w > 0.0 && hit.close.h > 0.0 && hit.close.inset(-2.0, -2.0).contains(x, y);
+        Some((hit.index, on_close))
     }
 
     /// 打开文件或目录 `path`（拖入窗口的，或在「打开」面板中选择的）。
@@ -230,7 +238,7 @@ impl App {
         let id = self.preview_tab.filter(|_| self.preview_on_click())?;
         let index = self.editor.index_of(id)?;
         let doc = &self.editor.documents[index];
-        (!doc.history.has_changes()).then_some(index)
+        (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
     }
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
@@ -370,6 +378,7 @@ impl App {
                             let doc = &self.editor.documents[i];
                             doc.path.is_none()
                                 && !doc.is_dirty()
+                                && !doc.is_pinned()
                                 && doc.text().rope().is_some_and(|r| r.len_chars() == 0)
                                 && doc.reading.is_none()
                         })
@@ -437,10 +446,11 @@ impl App {
             .active
             .filter(|&i| i < self.editor.tab_count())?;
         let doc = &self.editor.documents[index];
-        let replaceable = matches!(
-            doc.reading,
-            Some(plinth_editor::Reading::NewTab | plinth_editor::Reading::Library)
-        ) || !doc.is_dirty();
+        let replaceable = !doc.is_pinned()
+            && (matches!(
+                doc.reading,
+                Some(plinth_editor::Reading::NewTab | plinth_editor::Reading::Library)
+            ) || !doc.is_dirty());
         replaceable.then_some((index, doc.id))
     }
 
@@ -495,6 +505,16 @@ impl App {
                 };
             }
         };
+        let pin_relocated = self
+            .editor
+            .workspace
+            .as_mut()
+            .is_some_and(|ws| ws.relocate_pinned_notes(from, to))
+            || self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.pinned_notes().iter().any(|pin| pin.starts_with(to)));
         self.history.files.iter_mut().for_each(relocate);
         if self
             .state
@@ -512,6 +532,9 @@ impl App {
         self.jumps.navigation.relocate(from, to);
         self.jumps.paths.relocate(from, to);
         self.relocate_workspace_references(from, to);
+        if pin_relocated {
+            self.remember_session();
+        }
         let moved = vec![from.to_path_buf(), to.to_path_buf()];
         self.notebook_search_changed(false, &moved);
         self.picker_touched(moved);
@@ -548,6 +571,40 @@ impl App {
         };
         doc.set_locked(on);
         self.remember_session();
+        self.request_redraw();
+    }
+
+    /// Pin or unpin tab `id`, keeping pinned tabs grouped at the left of the active pane.
+    pub(in crate::app) fn set_tab_pinned(&mut self, id: DocumentId, pinned: bool) {
+        let Some(index) = self
+            .editor
+            .index_of(id)
+            .filter(|&i| i < self.editor.tab_count())
+        else {
+            return;
+        };
+        if self.editor.documents[index].is_pinned() == pinned {
+            return;
+        }
+        if pinned && self.preview_tab == Some(id) {
+            self.preview_tab = None;
+        }
+        let pinned_before = self.editor.tabs().iter().filter(|d| d.is_pinned()).count();
+        self.editor.documents[index].set_pinned(pinned);
+        let target = if pinned {
+            pinned_before
+        } else {
+            pinned_before.saturating_sub(1)
+        };
+        if index != target {
+            self.editor.move_document(index, target);
+        }
+        self.tabs.widths.clear();
+        if self.tabs.revealed == Some(id) {
+            self.tabs.revealed = None;
+        }
+        self.remember_session();
+        self.relayout();
         self.request_redraw();
     }
 
@@ -710,7 +767,6 @@ impl App {
 
         if self.editor.active != Some(index) {
             self.auto_save_active();
-            self.close_doc_info();
         }
         self.editor.active = Some(index);
         self.load_active_in_background();

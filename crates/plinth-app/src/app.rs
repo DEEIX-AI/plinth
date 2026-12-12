@@ -41,6 +41,7 @@ pub(crate) use editor::folding::fold_column;
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
+pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupLevel, PopupMenu, PopupRow,
     folder_rows,
@@ -65,7 +66,7 @@ pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
-pub use status::motion::{StatusEntry, StatusKey, StatusMotion};
+pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, indent_label};
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
@@ -74,9 +75,9 @@ pub(crate) use workspace::global::{
 };
 pub use workspace::global::{GlobalSearch, ResultRow};
 pub(crate) use workspace::outline::{
-    OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
+    BACKLINK_ROW_H, OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
 };
-pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineState, OutlineTarget};
+pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineMode, OutlineState, OutlineTarget};
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PickerFilter, PickerPart, PlacesGhost,
@@ -440,12 +441,8 @@ pub enum Hover {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 浮动/编辑区导航栏中的文档操作胶囊按钮（`ⓘ` · `⋯`）。
+    /// 浮动/编辑区导航栏中的文档操作按钮（`⋯`）。
     DocAction(workspace::doc_chrome::DocActionButton),
-    /// 浮动文档信息卡顶部的标签切换。
-    DocPopoverTab(workspace::doc_chrome::DocPopoverTab),
-    /// 浮动文档信息卡「大纲」中的一行。
-    DocPopoverOutline(OutlineTarget),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -468,6 +465,8 @@ pub enum Hover {
     PdfTool(crate::app::preview::pdf::PdfTool),
     Search(SearchButton),
     TreeRow(usize),
+    /// Hovering over a directory row's `+` / `…` quick action button.
+    TreeRowAction(usize, TreeRowAction),
     CloudBadge(usize),
     /// 标签序号，以及是否悬停在该标签的关闭按钮上。
     Tab(usize, bool),
@@ -538,8 +537,16 @@ impl Hover {
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide,
                 )
-                | Hover::Status(StatusItem::Settings | StatusItem::ReadOnly | StatusItem::Update)
+                | Hover::Status(
+                    StatusItem::Settings
+                        | StatusItem::ReadOnly
+                        | StatusItem::Update
+                        | StatusItem::Words
+                        | StatusItem::Zoom
+                        | StatusItem::Backlinks,
+                )
                 | Hover::TreeMore
+                | Hover::TreeRowAction(..)
                 | Hover::CloudBadge(_)
                 | Hover::AppMenuButton
                 | Hover::SidebarButton

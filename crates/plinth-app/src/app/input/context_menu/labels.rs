@@ -198,6 +198,7 @@ impl App {
                 Some(&choice) => MenuLabel::plain(crate::layout::word_count_unit_label(choice)),
                 None => MenuLabel::plain(""),
             },
+            MenuCommand::ZoomPercent(pct) => MenuLabel::plain(&format!("{pct}%")),
             MenuCommand::MarkdownFontSize(Some(i)) => {
                 match crate::layout::font_size_option_parts(i) {
                     Some((tier, value)) => MenuLabel::with_detail(tier, value),
@@ -273,11 +274,6 @@ impl App {
             MenuCommand::Planned(title, _) => {
                 MenuLabel::plain(&crate::app::input::desktop_menu::spec::planned_title(title))
             }
-            MenuCommand::TreePinNotePlanned
-            | MenuCommand::TreeDuplicateNotePlanned
-            | MenuCommand::TreeMoveToPlanned => MenuLabel::plain(
-                &crate::app::input::desktop_menu::spec::planned_title(command.label()),
-            ),
             MenuCommand::BaseGroupProperty(i) => {
                 let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
                     Some(MenuTarget::Base(menu)) => {

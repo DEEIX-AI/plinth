@@ -27,6 +27,8 @@ pub struct NameInput {
     pub error: Option<String>,
     /// 把文本或图片粘贴为新文件时要写入的内容；新建空文件或目录时为 `None`。
     pub contents: Option<Vec<u8>>,
+    /// 原地重命名模式的目标原路径；新建模式时为 `None`。
+    pub renaming: Option<PathBuf>,
 }
 
 /// Suggest the first unused note name in the destination directory without reserving it.
@@ -161,9 +163,6 @@ impl TreeMotion {
 impl App {
     /// 返回侧栏露出的比例：0 为隐藏，1 为完全展开，动画中介于两者之间。
     pub(in crate::app) fn sidebar_shown(&self) -> f32 {
-        if self.window.standalone_doc {
-            return 0.0;
-        }
         let target = if self.panels.sidebar.visible {
             1.0
         } else {
@@ -227,15 +226,17 @@ impl App {
             && self.editor.documents.is_empty()
     }
 
-    /// 顶栏左侧的侧栏开关按钮是否显示（起始主页与独立文档窗口无侧栏，隐藏该按钮）。
+    /// 顶栏左侧的侧栏/大纲开关按钮是否显示（仅起始主页隐藏；独立文档窗口常驻展示大纲切换按钮）。
     pub(crate) fn sidebar_button_shown(&self) -> bool {
-        !self.is_start_home() && !self.window.standalone_doc
+        !self.is_start_home()
     }
 
-    /// 将当前窗口标记为无侧栏、无标签栏的独立文档窗口。
+    /// 将当前窗口标记为默认纯净的独立文档窗口（仅大纲可按需展开，无工作区目录栏）。
     pub(crate) fn init_standalone_doc(&mut self) {
         self.window.standalone_doc = true;
+        self.window.standalone_status_bar = false;
         self.panels.sidebar.visible = false;
+        self.panels.sidebar.view = SidebarView::Outline;
     }
 
     /// 侧栏是否处于显示状态（动画的目标状态）。
@@ -298,6 +299,12 @@ impl App {
     ///
     /// 侧栏直接到位，没有收起动画。
     pub(in crate::app) fn restore_sidebar_for_window(&mut self) {
+        if self.window.standalone_doc {
+            self.panels.sidebar.visible = false;
+            self.panels.sidebar.view = SidebarView::Outline;
+            self.panels.sidebar.motion = None;
+            return;
+        }
         let session = self
             .editor
             .root()
@@ -494,7 +501,19 @@ impl App {
     ///
     /// 显示时焦点交给文件树或搜索输入框，隐藏时还给编辑区；焦点在终端里时保持不变。
     pub(in crate::app) fn toggle_sidebar(&mut self) {
-        if self.is_start_home() || self.window.standalone_doc {
+        if self.is_start_home() {
+            return;
+        }
+        if self.window.standalone_doc {
+            self.panels.sidebar.view = SidebarView::Outline;
+            let opening = !self.panels.sidebar.visible;
+            self.set_sidebar(opening);
+            if opening {
+                self.sync_outline(web_time::Instant::now());
+                self.focus = Focus::Outline;
+            } else {
+                self.focus = Focus::Editor;
+            }
             return;
         }
         self.set_sidebar(!self.panels.sidebar.visible);
@@ -745,8 +764,12 @@ impl App {
     }
 
     /// 返回新建时插入文件树的那一行所在的槽位序号。
-    fn inserted_row(&self) -> Option<usize> {
-        self.panels.name_input.as_ref().map(|e| e.index)
+    pub(in crate::app) fn inserted_row(&self) -> Option<usize> {
+        self.panels
+            .name_input
+            .as_ref()
+            .filter(|e| e.renaming.is_none())
+            .map(|e| e.index)
     }
 
     /// 返回第 `index` 个条目绘制在第几个槽位：位于新建时插入的那一行之后的条目向下挪一格。
@@ -907,6 +930,7 @@ impl App {
             field,
             error: None,
             contents,
+            renaming: None,
         });
         self.focus = Focus::Prompt;
         self.ime.field_preedit.clear();
@@ -956,10 +980,46 @@ impl App {
     ///
     /// 失败时输入行保留，原因显示在名字右边。
     pub(in crate::app) fn submit_name_input(&mut self) {
-        let Some(entry) = self.panels.name_input.take() else {
+        let Some(mut entry) = self.panels.name_input.take() else {
             return;
         };
         let input = entry.field.text().to_owned();
+
+        if let Some(old_path) = entry.renaming.clone() {
+            let trimmed = input.trim();
+            if trimmed.is_empty() || trimmed == plinth_editor::segment_name(&old_path) {
+                self.close_name_input();
+                return;
+            }
+            self.wait_for_saves();
+            let Some(root) = self.folder_root(&old_path) else {
+                self.close_name_input();
+                return;
+            };
+            match plinth_editor::rename_at(&root, &old_path, &input) {
+                Ok(target) => {
+                    if target != old_path
+                        && let Some(ws) = &mut self.editor.workspace
+                    {
+                        ws.relocated(&old_path, &target);
+                    }
+                    self.paths_moved(&old_path, &target);
+                    self.focus = Focus::Tree;
+                    if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
+                        self.scroll_tree_to(index, false);
+                    }
+                    self.relayout();
+                    self.request_redraw();
+                }
+                Err(error) => {
+                    entry.error = Some(error.to_string());
+                    self.panels.name_input = Some(entry);
+                    self.focus = Focus::Prompt;
+                    self.request_redraw();
+                }
+            }
+            return;
+        }
 
         if input.trim().is_empty() {
             self.close_name_input();

@@ -207,6 +207,58 @@ fn back_and_forward_retrace_jumps() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn multi_tab_markdown_live_preview_records_and_steps_back_forward_history() {
+    let dir = sample_folder("nav-multi-md");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("alpha.md"), "# Alpha\n\nFirst note.\n").unwrap();
+    std::fs::write(dir.join("sub/beta.md"), "# Beta\n\nSecond note.\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+
+    app.open_path(&dir.join("alpha.md"));
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    paint(&mut app);
+    assert!(!app.editor.active().unwrap().shows_text());
+    assert!(app.editor.active().unwrap().edits_text());
+    assert!(app.markdown_live());
+    assert!(!app.hits.crumbs.is_empty());
+    app.track_navigation();
+
+    app.new_tab();
+    app.open_path(&dir.join("sub/beta.md"));
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    paint(&mut app);
+    assert!(!app.editor.active().unwrap().shows_text());
+    assert!(app.editor.active().unwrap().edits_text());
+    assert!(app.markdown_live());
+    // Both `sub` folder crumb and `beta` note crumb are clickable in view_header.
+    assert!(app.hits.crumbs.len() >= 2);
+    app.track_navigation();
+
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(active_name(&app), "beta.md");
+    assert!(app.can_step_workspace_path(false));
+    assert!(!app.can_step_workspace_path(true));
+
+    app.step_workspace_path(false);
+    assert_eq!(active_name(&app), "alpha.md");
+    assert!(app.can_step_workspace_path(true));
+
+    app.step_workspace_path(true);
+    assert_eq!(active_name(&app), "beta.md");
+
+    // Clicking the parent folder crumb opens its folder popup menu.
+    let folder_crumb_index = app.hits.crumbs[0].1;
+    app.open_crumb_menu(folder_crumb_index);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&crate::app::input::context_menu::MenuTarget::Folder)
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 在 `dir` 中创建一个很长的 Python 文件并返回其路径。
 ///
 /// 开头是一个类，中间隔着 200 行赋值语句，最后是两个函数。

@@ -40,6 +40,8 @@ pub enum SettingsPart {
     FontMenu(Setting),
     /// 开关。
     Switch(Setting),
+    /// 可从开关行行体下钻进入二级设置页的入口区域（仅开关开启时生效）。
+    SubpageEntry(Setting),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 点击后复制到剪贴板的值（版本号）。
@@ -363,14 +365,16 @@ impl SettingsLayout {
             .then_some(font_subpage)
             .flatten()
             .filter(|s| s.opens_font_subpage());
-        let active_detail_subpage =
-            (!searching && page != SettingsPage::Keys && active_font_subpage.is_none())
-                .then_some(detail_subpage)
-                .flatten()
-                .filter(|s| {
-                    (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
-                        || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
-                });
+        let active_detail_subpage = (!searching
+            && page != SettingsPage::Keys
+            && active_font_subpage.is_none())
+        .then_some(detail_subpage)
+        .flatten()
+        .filter(|s| {
+            (*s == Setting::StatusBar && page == SettingsPage::Appearance)
+                || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
+                || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
+        });
         let subpage_back = active_font_subpage
             .or(active_detail_subpage)
             .map(|sub_setting| {
@@ -638,6 +642,9 @@ impl SettingsLayout {
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
         if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
             return Some(SettingsPart::Result(row.setting));
+        }
+        if !self.searching && row.setting == Setting::StatusBar && !row.control.contains(x, y) {
+            return Some(SettingsPart::SubpageEntry(Setting::StatusBar));
         }
         if !row.control.contains(x, y) {
             return None;

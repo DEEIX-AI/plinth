@@ -273,7 +273,7 @@ fn notebook_menu_has_a_full_width_trigger_and_a_single_workspace_path_row() {
     );
     let heading_pixel = |app: &App| {
         let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
-        let x = ((heading.x + 6.0) * SCALE) as usize;
+        let x = ((heading.x + 3.0) * SCALE) as usize;
         let y = ((heading.y + heading.h * 0.5) * SCALE) as usize;
         image.pixels[y * image.width as usize + x]
     };
@@ -531,10 +531,22 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
         .collect();
     assert_eq!(items, [(0, "茶"), (1, "冲泡"), (2, "时间")]);
     assert!(
+        app.hits.outline.iter().any(
+            |(_, hit)| *hit == crate::app::OutlineTarget::Tab(crate::app::OutlineMode::Outline)
+        )
+    );
+    assert!(
         app.hits
             .outline
             .iter()
-            .all(|(_, hit)| matches!(hit, OutlineTarget::Row(_)))
+            .any(|(_, hit)| *hit
+                == crate::app::OutlineTarget::Tab(crate::app::OutlineMode::Backlinks))
+    );
+    assert!(
+        app.hits
+            .outline
+            .iter()
+            .all(|(_, hit)| matches!(hit, OutlineTarget::Row(_) | OutlineTarget::Tab(_)))
     );
     let row = app
         .hits

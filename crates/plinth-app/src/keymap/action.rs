@@ -33,14 +33,22 @@ pub enum Action {
     OpenRecent,
     ClearRecent,
     Save,
+    DuplicateFile,
     SaveAs,
     LocalHistory,
     SaveAll,
+    MoveFile,
+    NewNoteFromSelection,
     MoveTabToWindow,
     ReopenWithEncoding,
     SaveWithEncoding,
     ReloadAll,
     AlwaysOnTop,
+    OpenExportSettings,
+    OpenImageSettings,
+    ExportLastSettings,
+    SwitchInstalledTheme,
+    MarkdownReference,
     /// Import notes from a file, archive, or folder with automatic source detection.
     ImportAuto,
     /// Import a Notion Markdown & CSV export folder or archive.
@@ -102,12 +110,18 @@ pub enum Action {
     MarkdownBold,
     /// Markdown 中切换斜体（`*`）。
     MarkdownItalic,
+    /// Markdown 中切换下划线（`<u>...</u>`）。
+    MarkdownUnderline,
     /// Markdown 中切换行内代码（`` ` ``）。
     MarkdownCode,
+    /// Markdown 中切换行内公式（`$`）。
+    MarkdownInlineMath,
     /// Markdown 中切换删除线（`~~`）。
     MarkdownStrikethrough,
     /// Markdown 中切换高亮（`==`）。
     MarkdownHighlight,
+    /// Markdown 中设或插入 YAML Front Matter 属性头。
+    MarkdownFrontMatter,
     /// Markdown 中设为一级标题；已经是时改回正文。
     MarkdownHeading1,
     /// Markdown 中设为二级标题。
@@ -120,14 +134,30 @@ pub enum Action {
     MarkdownHeading5,
     /// Markdown 中设为六级标题。
     MarkdownHeading6,
+    /// Markdown 中提升一级标题。
+    MarkdownPromoteHeading,
+    /// Markdown 中降低一级标题。
+    MarkdownDemoteHeading,
     /// Markdown 中标题改回正文。
     MarkdownParagraph,
     /// Markdown 中选中的各行加上或去掉一层引用。
     MarkdownQuote,
+    /// Markdown 中插入或切换说明 Callout。
+    MarkdownCalloutNote,
+    /// Markdown 中插入或切换提示 Callout。
+    MarkdownCalloutTip,
+    /// Markdown 中插入或切换重点 Callout。
+    MarkdownCalloutImportant,
+    /// Markdown 中插入或切换警告 Callout。
+    MarkdownCalloutWarning,
+    /// Markdown 中插入或切换注意 Callout。
+    MarkdownCalloutCaution,
     /// Markdown 中选中的各行改为有序列表，或去掉列表记号。
     MarkdownOrderedList,
     /// Markdown 中选中的各行改为无序列表，或去掉列表记号。
     MarkdownBulletList,
+    /// Markdown 中选中的各行改为任务列表，或去掉任务框。
+    MarkdownTaskList,
     MarkdownToggleTask,
     MarkdownPreserveLineBreaks,
     /// Markdown 中把选中的各行放进代码块，或插入一个空的代码块。
@@ -136,14 +166,39 @@ pub enum Action {
     MarkdownMathBlock,
     /// Markdown 中插入两列的表格。
     MarkdownTable,
+    MarkdownTableInsertRowAbove,
+    MarkdownTableInsertRowBelow,
+    MarkdownTableInsertColLeft,
+    MarkdownTableInsertColRight,
+    MarkdownTableDeleteRow,
+    MarkdownTableDeleteCol,
+    MarkdownTableDelete,
     /// Markdown 中把选中的文字做成链接；剪贴板里是网址时作为地址。
     MarkdownLink,
+    MarkdownOpenLink,
+    MarkdownCopyLinkAddress,
     /// Markdown 中插入图片；选中的文字作为替代文字。
     MarkdownImage,
+    MarkdownInsertParagraphAbove,
+    MarkdownInsertParagraphBelow,
+    MarkdownHorizontalRule,
+    MarkdownFootnote,
+    MarkdownToc,
+    MarkdownInsertDate,
+    MarkdownClearFormatting,
     /// Markdown 中切换专注模式。
     MarkdownFocusMode,
+    MarkdownFocusParagraph,
+    MarkdownFocusSentence,
     /// Markdown 中切换打字机模式。
     MarkdownTypewriterMode,
+    ToggleAutoPair,
+    ToggleAutoPairCjk,
+    ToggleAutoSpaceCjk,
+    ToggleCjkShortcuts,
+    ToggleInsertFinalNewline,
+    CheckSpellingNow,
+    ToggleSpellCheck,
     /// Markdown 中粘贴为纯文本。
     MarkdownPastePlain,
     /// 把选区复制为 Markdown。
@@ -194,6 +249,7 @@ pub enum Action {
     TransformToUppercase,
     TransformToLowercase,
     TransformToTitlecase,
+    ConvertFullHalfWidth,
     SortLinesAscending,
     SortLinesDescending,
     TrimTrailingWhitespace,
@@ -251,8 +307,6 @@ pub enum Action {
     FindInFolder,
 
     ToggleSidebar,
-    /// 打开或关闭右上角浮动文档信息卡。
-    ToggleDocumentInfo,
     FocusSidebar,
     ShowFiles,
     ShowOutline,
@@ -386,14 +440,22 @@ impl Action {
             OpenRecent => t!("cmd-open-recent"),
             ClearRecent => t!("cmd-clear-recent"),
             Save => t!("cmd-save"),
+            DuplicateFile => t!("menu-duplicate"),
             SaveAs => t!("cmd-save-as"),
             LocalHistory => t!("cmd-local-history"),
             SaveAll => t!("cmd-save-all"),
+            MoveFile => t!("menu-move-to"),
+            NewNoteFromSelection => t!("menu-new-note-from-selection"),
             MoveTabToWindow => t!("cmd-move-tab-to-window"),
             ReopenWithEncoding => t!("cmd-reopen-with-encoding"),
             SaveWithEncoding => t!("cmd-save-with-encoding"),
             ReloadAll => t!("cmd-reload-all"),
             AlwaysOnTop => t!("cmd-always-on-top"),
+            OpenExportSettings => t!("menu-export-settings"),
+            OpenImageSettings => t!("menu-image-global-settings"),
+            ExportLastSettings => t!("menu-export-last"),
+            SwitchInstalledTheme => t!("menu-switch-installed-theme"),
+            MarkdownReference => t!("menu-markdown-reference"),
             ImportAuto => t!("cmd-import-auto"),
             ImportNotion => t!("cmd-import-notion"),
             ImportFeishu => t!("cmd-import-feishu"),
@@ -446,28 +508,64 @@ impl Action {
             ToggleComment => t!("cmd-toggle-comment"),
             MarkdownBold => t!("cmd-markdown-bold"),
             MarkdownItalic => t!("cmd-markdown-italic"),
+            MarkdownUnderline => t!("menu-underline"),
             MarkdownCode => t!("cmd-markdown-code"),
+            MarkdownInlineMath => t!("menu-inline-math"),
             MarkdownStrikethrough => t!("cmd-markdown-strikethrough"),
             MarkdownHighlight => t!("cmd-markdown-highlight"),
+            MarkdownFrontMatter => t!("menu-yaml-front-matter"),
             MarkdownHeading1 => t!("cmd-markdown-heading-1"),
             MarkdownHeading2 => t!("cmd-markdown-heading-2"),
             MarkdownHeading3 => t!("cmd-markdown-heading-3"),
             MarkdownHeading4 => t!("cmd-markdown-heading-4"),
             MarkdownHeading5 => t!("cmd-markdown-heading-5"),
             MarkdownHeading6 => t!("cmd-markdown-heading-6"),
+            MarkdownPromoteHeading => t!("menu-promote-heading"),
+            MarkdownDemoteHeading => t!("menu-demote-heading"),
             MarkdownParagraph => t!("cmd-markdown-paragraph"),
             MarkdownQuote => t!("cmd-markdown-quote"),
+            MarkdownCalloutNote => t!("menu-callout-note"),
+            MarkdownCalloutTip => t!("menu-callout-tip"),
+            MarkdownCalloutImportant => t!("menu-callout-important"),
+            MarkdownCalloutWarning => t!("menu-callout-warning"),
+            MarkdownCalloutCaution => t!("menu-callout-caution"),
             MarkdownOrderedList => t!("cmd-markdown-ordered-list"),
             MarkdownBulletList => t!("cmd-markdown-bullet-list"),
+            MarkdownTaskList => t!("menu-task-list"),
             MarkdownToggleTask => t!("cmd-markdown-toggle-task"),
             MarkdownPreserveLineBreaks => t!("cmd-markdown-preserve-line-breaks"),
             MarkdownCodeBlock => t!("cmd-markdown-code-block"),
             MarkdownMathBlock => t!("cmd-markdown-math-block"),
             MarkdownTable => t!("cmd-markdown-table"),
+            MarkdownTableInsertRowAbove => t!("menu-table-insert-row-above"),
+            MarkdownTableInsertRowBelow => t!("menu-table-insert-row-below"),
+            MarkdownTableInsertColLeft => t!("menu-table-insert-column-left"),
+            MarkdownTableInsertColRight => t!("menu-table-insert-column-right"),
+            MarkdownTableDeleteRow => t!("preview-table-delete-row"),
+            MarkdownTableDeleteCol => t!("preview-table-delete-column"),
+            MarkdownTableDelete => t!("preview-table-delete"),
             MarkdownLink => t!("cmd-markdown-link"),
+            MarkdownOpenLink => t!("menu-open-link"),
+            MarkdownCopyLinkAddress => t!("menu-copy-link-address"),
             MarkdownImage => t!("cmd-markdown-image"),
+            MarkdownInsertParagraphAbove => t!("menu-insert-paragraph-above"),
+            MarkdownInsertParagraphBelow => t!("menu-insert-paragraph-below"),
+            MarkdownHorizontalRule => t!("menu-horizontal-rule"),
+            MarkdownFootnote => t!("menu-footnote"),
+            MarkdownToc => t!("menu-toc"),
+            MarkdownInsertDate => t!("menu-current-date"),
+            MarkdownClearFormatting => t!("menu-clear-formatting"),
             MarkdownFocusMode => t!("cmd-markdown-focus-mode"),
+            MarkdownFocusParagraph => t!("menu-focus-paragraph"),
+            MarkdownFocusSentence => t!("menu-focus-sentence"),
             MarkdownTypewriterMode => t!("cmd-markdown-typewriter-mode"),
+            ToggleAutoPair => t!("menu-auto-pair-brackets"),
+            ToggleAutoPairCjk => t!("menu-auto-pair-cjk-quotes"),
+            ToggleAutoSpaceCjk => t!("menu-auto-space-cjk-typing"),
+            ToggleCjkShortcuts => t!("menu-cjk-markdown-shortcuts"),
+            ToggleInsertFinalNewline => t!("menu-ensure-final-newline"),
+            CheckSpellingNow => t!("menu-check-spelling-now"),
+            ToggleSpellCheck => t!("menu-check-spelling-while-typing"),
             MarkdownPastePlain => t!("cmd-markdown-paste-plain"),
             MarkdownCopy => t!("cmd-markdown-copy"),
             MarkdownCopyPlain => t!("cmd-markdown-copy-plain"),
@@ -507,6 +605,7 @@ impl Action {
             TransformToUppercase => t!("cmd-transform-to-uppercase"),
             TransformToLowercase => t!("cmd-transform-to-lowercase"),
             TransformToTitlecase => t!("cmd-transform-to-titlecase"),
+            ConvertFullHalfWidth => t!("menu-width-convert"),
             SortLinesAscending => t!("cmd-sort-lines-ascending"),
             SortLinesDescending => t!("cmd-sort-lines-descending"),
             TrimTrailingWhitespace => t!("cmd-trim-trailing-whitespace"),
@@ -561,7 +660,6 @@ impl Action {
             PreviewSelected => t!("cmd-preview-selected"),
             FindInFolder => t!("cmd-find-in-folder"),
             ToggleSidebar => t!("cmd-toggle-sidebar"),
-            ToggleDocumentInfo => t!("cmd-toggle-doc-info"),
             FocusSidebar => t!("cmd-focus-sidebar"),
             ShowFiles => t!("cmd-show-files"),
             ShowOutline => t!("cmd-show-outline"),
@@ -649,26 +747,53 @@ impl Action {
             self,
             MarkdownBold
                 | MarkdownItalic
+                | MarkdownUnderline
                 | MarkdownCode
+                | MarkdownInlineMath
                 | MarkdownStrikethrough
                 | MarkdownHighlight
+                | MarkdownFrontMatter
                 | MarkdownHeading1
                 | MarkdownHeading2
                 | MarkdownHeading3
                 | MarkdownHeading4
                 | MarkdownHeading5
                 | MarkdownHeading6
+                | MarkdownPromoteHeading
+                | MarkdownDemoteHeading
                 | MarkdownParagraph
                 | MarkdownQuote
+                | MarkdownCalloutNote
+                | MarkdownCalloutTip
+                | MarkdownCalloutImportant
+                | MarkdownCalloutWarning
+                | MarkdownCalloutCaution
                 | MarkdownOrderedList
                 | MarkdownBulletList
+                | MarkdownTaskList
                 | MarkdownToggleTask
                 | MarkdownPreserveLineBreaks
                 | MarkdownCodeBlock
                 | MarkdownMathBlock
                 | MarkdownTable
+                | MarkdownTableInsertRowAbove
+                | MarkdownTableInsertRowBelow
+                | MarkdownTableInsertColLeft
+                | MarkdownTableInsertColRight
+                | MarkdownTableDeleteRow
+                | MarkdownTableDeleteCol
+                | MarkdownTableDelete
                 | MarkdownLink
+                | MarkdownOpenLink
+                | MarkdownCopyLinkAddress
                 | MarkdownImage
+                | MarkdownInsertParagraphAbove
+                | MarkdownInsertParagraphBelow
+                | MarkdownHorizontalRule
+                | MarkdownFootnote
+                | MarkdownToc
+                | MarkdownInsertDate
+                | MarkdownClearFormatting
                 | MarkdownFocusMode
                 | MarkdownTypewriterMode
                 | MarkdownPastePlain
@@ -912,23 +1037,52 @@ pub const ACTIONS: &[Action] = {
         MarkdownHeading4,
         MarkdownHeading5,
         MarkdownHeading6,
+        MarkdownPromoteHeading,
+        MarkdownDemoteHeading,
         MarkdownParagraph,
         MarkdownBold,
         MarkdownItalic,
+        MarkdownUnderline,
         MarkdownCode,
+        MarkdownInlineMath,
         MarkdownStrikethrough,
         MarkdownHighlight,
+        MarkdownFrontMatter,
         MarkdownQuote,
+        MarkdownCalloutNote,
+        MarkdownCalloutTip,
+        MarkdownCalloutImportant,
+        MarkdownCalloutWarning,
+        MarkdownCalloutCaution,
         MarkdownOrderedList,
         MarkdownBulletList,
+        MarkdownTaskList,
         MarkdownToggleTask,
         MarkdownCodeBlock,
         MarkdownMathBlock,
         MarkdownTable,
+        MarkdownTableInsertRowAbove,
+        MarkdownTableInsertRowBelow,
+        MarkdownTableInsertColLeft,
+        MarkdownTableInsertColRight,
+        MarkdownTableDeleteRow,
+        MarkdownTableDeleteCol,
+        MarkdownTableDelete,
         MarkdownLink,
+        MarkdownOpenLink,
+        MarkdownCopyLinkAddress,
         MarkdownImage,
+        MarkdownInsertParagraphAbove,
+        MarkdownInsertParagraphBelow,
+        MarkdownHorizontalRule,
+        MarkdownFootnote,
+        MarkdownToc,
+        MarkdownInsertDate,
+        MarkdownClearFormatting,
         MarkdownSourceMode,
         MarkdownFocusMode,
+        MarkdownFocusParagraph,
+        MarkdownFocusSentence,
         MarkdownTypewriterMode,
         MarkdownPastePlain,
         MarkdownCopy,
@@ -937,6 +1091,13 @@ pub const ACTIONS: &[Action] = {
         MarkdownCopyHtml,
         MarkdownPreserveLineBreaks,
         FormatCjkSpacing,
+        ToggleAutoPair,
+        ToggleAutoPairCjk,
+        ToggleAutoSpaceCjk,
+        ToggleCjkShortcuts,
+        ToggleInsertFinalNewline,
+        CheckSpellingNow,
+        ToggleSpellCheck,
         // 编辑
         Undo,
         Redo,
@@ -973,6 +1134,7 @@ pub const ACTIONS: &[Action] = {
         TransformToUppercase,
         TransformToLowercase,
         TransformToTitlecase,
+        ConvertFullHalfWidth,
         SortLinesAscending,
         SortLinesDescending,
         TrimTrailingWhitespace,
@@ -1036,8 +1198,11 @@ pub const ACTIONS: &[Action] = {
         OpenRecent,
         ClearRecent,
         Save,
+        DuplicateFile,
         SaveAs,
         SaveAll,
+        MoveFile,
+        NewNoteFromSelection,
         LocalHistory,
         CloseTab,
         CloseOtherTabs,
@@ -1061,6 +1226,9 @@ pub const ACTIONS: &[Action] = {
         ExportImage,
         ExportMarkdown,
         ExportDocx,
+        ExportLastSettings,
+        OpenExportSettings,
+        OpenImageSettings,
         SyncWorkspace,
         CleanUnusedImages,
         RenameFile,
@@ -1085,7 +1253,6 @@ pub const ACTIONS: &[Action] = {
         ToggleSidebar,
         ShowFiles,
         ShowOutline,
-        ToggleDocumentInfo,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,
@@ -1102,6 +1269,7 @@ pub const ACTIONS: &[Action] = {
         ThemeAuto,
         ThemeLight,
         ThemeDark,
+        SwitchInstalledTheme,
         ToggleWordWrap,
         ToggleStatusBar,
         ToggleReadOnly,
@@ -1110,6 +1278,7 @@ pub const ACTIONS: &[Action] = {
         FocusSidebar,
         KeyboardShortcuts,
         ReleaseNotes,
+        MarkdownReference,
         RecordKeys,
         InstallShellCommand,
         UninstallShellCommand,

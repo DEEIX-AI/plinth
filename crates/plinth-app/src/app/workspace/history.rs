@@ -85,10 +85,18 @@ impl App {
     }
 
     pub(crate) fn can_step_workspace_path(&self, forward: bool) -> bool {
+        if self.writing_workspace() && self.editor.documents.len() > 1 {
+            return self.jumps.navigation.can_go(forward);
+        }
         self.workspace_visit().is_some() && self.jumps.paths.next(forward).is_some()
     }
 
     pub(in crate::app) fn step_workspace_path(&mut self, forward: bool) {
+        if self.writing_workspace() && self.editor.documents.len() > 1 {
+            self.navigate(forward);
+            self.request_redraw();
+            return;
+        }
         if !self.can_step_workspace_path(forward) {
             return;
         }

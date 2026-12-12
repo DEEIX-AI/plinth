@@ -1066,7 +1066,8 @@ fn word_count_unit_and_animations_work() {
 
     // 字数统计单位下拉：默认「字词数」，切换为不含空格/含空格字符数并刷新文档统计。
     assert_eq!(app.word_count_unit(), WordCountUnit::Words);
-    let words_stats = app.document_stats().unwrap().words;
+    app.track_words();
+    let words_stats = app.word_count().unwrap().0;
 
     app.settings_open_menu(Setting::WordCountUnit);
     let unit_menu = app.overlays.context_menu.as_ref().unwrap();
@@ -1083,7 +1084,8 @@ fn word_count_unit_and_animations_work() {
         app.settings_popup_label(Setting::WordCountUnit),
         "字符数（不含空格）"
     );
-    let chars_no_spaces = app.document_stats().unwrap().words;
+    app.track_words();
+    let chars_no_spaces = app.word_count().unwrap().0;
 
     app.settings_open_menu(Setting::WordCountUnit);
     app.run_menu_command(MenuCommand::WordCountUnit(2)); // CharactersWithSpaces
@@ -1095,7 +1097,8 @@ fn word_count_unit_and_animations_work() {
         app.settings_popup_label(Setting::WordCountUnit),
         "总字符数（含空格）"
     );
-    let chars_with_spaces = app.document_stats().unwrap().words;
+    app.track_words();
+    let chars_with_spaces = app.word_count().unwrap().0;
     assert!(words_stats < chars_no_spaces);
     assert!(chars_no_spaces < chars_with_spaces);
 

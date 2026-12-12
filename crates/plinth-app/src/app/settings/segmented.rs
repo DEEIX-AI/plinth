@@ -23,6 +23,10 @@ impl App {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
             },
+            Setting::StatusBarDateFormat => plinth_config::StatusBarDateFormat::ALL
+                .iter()
+                .position(|&fmt| fmt == self.status_bar_date_format())
+                .unwrap_or(1),
             Setting::AutoSave => plinth_config::AutoSave::ALL
                 .iter()
                 .position(|&m| m == self.effective_auto_save())
@@ -171,6 +175,13 @@ impl App {
             Setting::TreeMenuStyle => {
                 if let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(index) {
                     self.set_tree_menu_style(choice);
+                }
+            }
+            Setting::StatusBarDateFormat => {
+                if let Some(&fmt) = plinth_config::StatusBarDateFormat::ALL.get(index) {
+                    self.config.status_bar_date_format = Some(fmt);
+                    self.save_config();
+                    self.request_redraw();
                 }
             }
             Setting::AutoSave => {

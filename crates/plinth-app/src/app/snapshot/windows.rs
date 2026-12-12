@@ -882,7 +882,12 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
             .collect();
         assert_eq!(
             keys,
-            [StatusKey::Words, StatusKey::Lines, StatusKey::ReadTime]
+            [
+                StatusKey::ModifiedDate,
+                StatusKey::Words,
+                StatusKey::Lines,
+                StatusKey::ReadTime,
+            ]
         );
         assert!(
             !app.hits

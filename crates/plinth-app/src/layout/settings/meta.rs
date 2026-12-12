@@ -202,6 +202,12 @@ impl Setting {
                 t!("settings-export-markdown-front-matter")
             }
             Setting::ExportSubpageMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
+            Setting::StatusBarShowWords => t!("settings-status-bar-show-words"),
+            Setting::StatusBarShowLines => t!("settings-status-bar-show-lines"),
+            Setting::StatusBarShowReadTime => t!("settings-status-bar-show-read-time"),
+            Setting::StatusBarShowModified => t!("settings-status-bar-show-modified"),
+            Setting::StatusBarShowCreated => t!("settings-status-bar-show-created"),
+            Setting::StatusBarDateFormat => t!("settings-status-bar-date-format"),
             Setting::SyncFormWorkspace => t!("settings-sync-form-workspace"),
             Setting::SyncFormEnabled => t!("settings-sync-form-enabled"),
             Setting::SyncFormChannel => t!("settings-sync-form-channel"),
@@ -384,6 +390,12 @@ impl Setting {
             Setting::ExportPresetsManager => Some(t!("settings-export-presets-manager-desc")),
             Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
             Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
+            Setting::StatusBarShowWords => Some(t!("settings-status-bar-show-words-desc")),
+            Setting::StatusBarShowLines => Some(t!("settings-status-bar-show-lines-desc")),
+            Setting::StatusBarShowReadTime => Some(t!("settings-status-bar-show-read-time-desc")),
+            Setting::StatusBarShowModified => Some(t!("settings-status-bar-show-modified-desc")),
+            Setting::StatusBarShowCreated => Some(t!("settings-status-bar-show-created-desc")),
+            Setting::StatusBarDateFormat => Some(t!("settings-status-bar-date-format-desc")),
             Setting::SyncFormWorkspace => Some(t!("settings-sync-form-workspace-desc")),
             Setting::SyncFormEnabled => Some(t!("settings-sync-form-enabled-desc")),
             Setting::SyncFormChannel => Some(t!("settings-sync-form-channel-desc")),
@@ -468,6 +480,7 @@ impl Setting {
             | Setting::ExportSubpagePdfPageSize
             | Setting::ExportSubpageImageScale
             | Setting::ExportSubpageMarkdownFrontMatter
+            | Setting::StatusBarDateFormat
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
@@ -544,6 +557,11 @@ impl Setting {
             | Setting::ExportSubpagePdfHeaderFooter
             | Setting::ExportSubpageHtmlInlineAssets
             | Setting::ExportSubpageMarkdownWikilinks
+            | Setting::StatusBarShowWords
+            | Setting::StatusBarShowLines
+            | Setting::StatusBarShowReadTime
+            | Setting::StatusBarShowModified
+            | Setting::StatusBarShowCreated
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,
             Setting::TerminalShell

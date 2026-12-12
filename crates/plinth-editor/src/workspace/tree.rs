@@ -45,6 +45,8 @@ pub struct Entry {
     pub parent: Option<usize>,
     /// 这一行之后第一个不在它下面的可见行的下标：`index + 1..end` 是它展开后的全部子孙。
     pub end: usize,
+    /// Whether this note file is pinned to the top of its folder.
+    pub pinned: bool,
     /// 合并显示在这一行的连续目录，从最上一级到这一行本身；没有合并时为 `None`。
     ///
     /// 这一行的路径、名字和展开状态都是最下一级目录的。
@@ -157,6 +159,8 @@ pub struct Workspace {
     sort_by_created: bool,
     manual_sort: bool,
     manual_orders: HashMap<PathBuf, Vec<String>>,
+    /// Pinned file paths floated above unpinned files in their parent folders.
+    pinned: HashSet<PathBuf>,
     /// 已展开的目录（绝对路径）。
     expanded: HashSet<PathBuf>,
     /// 读过的目录内容，已排序。
@@ -292,6 +296,7 @@ impl Workspace {
             sort_by_created: false,
             manual_sort: false,
             manual_orders: HashMap::new(),
+            pinned: HashSet::new(),
             expanded: HashSet::from([root]),
             children: HashMap::new(),
             missing: Missing::default(),
@@ -385,6 +390,84 @@ impl Workspace {
     /// Return the configured manual order for `dir` when present.
     pub fn manual_order(&self, dir: &Path) -> Option<&[String]> {
         self.manual_orders.get(dir).map(Vec::as_slice)
+    }
+
+    /// Replace all persisted pinned note paths and rebuild the tree.
+    pub fn set_pinned_notes(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        let next: HashSet<PathBuf> = paths.into_iter().collect();
+        if self.pinned != next {
+            self.pinned = next;
+            self.rebuild();
+        }
+    }
+
+    /// Return all pinned note paths sorted deterministically for session persistence.
+    pub fn pinned_notes(&self) -> Vec<PathBuf> {
+        let mut paths: Vec<PathBuf> = self.pinned.iter().cloned().collect();
+        paths.sort();
+        paths
+    }
+
+    /// Return whether `path` is currently pinned in the tree.
+    pub fn is_pinned_note(&self, path: &Path) -> bool {
+        self.pinned.contains(path)
+    }
+
+    /// Pin or unpin `path` in the file tree, returning whether the set changed.
+    pub fn set_note_pinned(&mut self, path: PathBuf, pinned: bool) -> bool {
+        let changed = if pinned {
+            self.pinned.insert(path)
+        } else {
+            self.pinned.remove(&path)
+        };
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// Remove any pinned notes matching `remove_if`, returning whether any were removed.
+    pub fn prune_pinned_notes(&mut self, mut remove_if: impl FnMut(&Path) -> bool) -> bool {
+        let before = self.pinned.len();
+        self.pinned.retain(|path| !remove_if(path));
+        let changed = self.pinned.len() != before;
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    /// Relocate any pinned note paths under `from` to `to`, rebuilding the tree when changed.
+    pub fn relocate_pinned_notes(&mut self, from: &Path, to: &Path) -> bool {
+        let changed = self.relocate_pinned_paths(from, to);
+        if changed {
+            self.rebuild();
+        }
+        changed
+    }
+
+    fn relocate_pinned_paths(&mut self, from: &Path, to: &Path) -> bool {
+        let moved_pins: Vec<PathBuf> = self
+            .pinned
+            .iter()
+            .filter(|p| p.starts_with(from))
+            .cloned()
+            .collect();
+        if moved_pins.is_empty() {
+            return false;
+        }
+        for old in moved_pins {
+            self.pinned.remove(&old);
+            if let Ok(rest) = old.strip_prefix(from) {
+                let next = if rest.as_os_str().is_empty() {
+                    to.to_path_buf()
+                } else {
+                    to.join(rest)
+                };
+                self.pinned.insert(next);
+            }
+        }
+        true
     }
 
     /// 返回文件树当前可见的行（按显示顺序）。
@@ -932,6 +1015,7 @@ impl Workspace {
                 self.expanded.insert(to.join(rest));
             }
         }
+        self.relocate_pinned_paths(from, to);
 
         self.refresh();
         self.reveal(to);
@@ -978,6 +1062,7 @@ impl Workspace {
                 modified: self.sort_by_modified,
                 created: self.sort_by_created,
                 manual: self.manual_sort.then_some(&self.manual_orders),
+                pinned: &self.pinned,
                 visible: &|entry| {
                     super::visibility::visible_entry(
                         entry,
@@ -1057,6 +1142,7 @@ struct TreeDisplay<'a> {
     modified: bool,
     created: bool,
     manual: Option<&'a HashMap<PathBuf, Vec<String>>>,
+    pinned: &'a HashSet<PathBuf>,
     visible: &'a dyn Fn(&DirEntry) -> bool,
 }
 
@@ -1083,6 +1169,7 @@ fn flatten(
         modified,
         created,
         manual,
+        pinned,
         visible,
     } = display;
     let depth = parent.map_or(0, |p| rows[p].depth + 1);
@@ -1101,8 +1188,9 @@ fn flatten(
         indices
     });
 
+    let manual_active = manual_sorted.is_some();
     // Directories stay above files. Each group can be scanned backward without copying the cache.
-    let sorted = if manual_sorted.is_some() {
+    let base_sorted = if manual_active {
         manual_sorted
     } else if modified || created {
         let mut order: Vec<_> = (0..children.len()).collect();
@@ -1124,6 +1212,39 @@ fn flatten(
         Some(order)
     } else {
         None
+    };
+    let has_pinned_file = !pinned.is_empty()
+        && children
+            .iter()
+            .any(|entry| entry.kind == EntryKind::File && pinned.contains(&entry.path));
+    let sorted = if has_pinned_file {
+        let mut order = base_sorted.unwrap_or_else(|| {
+            if reverse {
+                let folders = children.partition_point(|entry| entry.kind == EntryKind::Dir);
+                (0..folders)
+                    .rev()
+                    .chain((folders..children.len()).rev())
+                    .collect()
+            } else {
+                (0..children.len()).collect()
+            }
+        });
+        order.sort_by_key(|&i| {
+            let entry = &children[i];
+            let is_pinned = entry.kind == EntryKind::File && pinned.contains(&entry.path);
+            if manual_active {
+                u8::from(!is_pinned)
+            } else {
+                match entry.kind {
+                    EntryKind::Dir => 0u8,
+                    EntryKind::File if is_pinned => 1u8,
+                    EntryKind::File => 2u8,
+                }
+            }
+        });
+        Some(order)
+    } else {
+        base_sorted
     };
     let folders = if reverse && !modified && !created && sorted.is_none() {
         children.partition_point(|entry| entry.kind == EntryKind::Dir)
@@ -1169,6 +1290,7 @@ fn flatten(
             expanded: open,
             parent,
             end: row + 1,
+            pinned: kind == EntryKind::File && pinned.contains(&tail),
             chain,
         });
 

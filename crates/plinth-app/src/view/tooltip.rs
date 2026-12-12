@@ -49,6 +49,26 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 Some(button) => (button, t!("workspace-tip-more").to_owned()),
                 None => return,
             },
+            Hover::TreeRowAction(row, action) => {
+                match app
+                    .hits
+                    .tree_row_actions
+                    .iter()
+                    .rev()
+                    .find(|&&(_, r, a)| r == row && a == action)
+                {
+                    Some(&(button, _, _)) => {
+                        let label = match action {
+                            crate::app::TreeRowAction::NewNote => {
+                                t!("workspace-tree-tool-new-file")
+                            }
+                            crate::app::TreeRowAction::More => t!("workspace-tip-more"),
+                        };
+                        (button, label.to_owned())
+                    }
+                    None => return,
+                }
+            }
             Hover::CloudBadge(_) => {
                 let (x, y) = app.mouse();
                 let Some(&(badge, status)) =
@@ -63,7 +83,9 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 t!("workspace-tip-menu").to_owned(),
             ),
             Hover::SidebarButton => {
-                let label = if app.sidebar_open() {
+                let label = if app.window.standalone_doc {
+                    t!("cmd-show-outline")
+                } else if app.sidebar_open() {
                     t!("workspace-tip-collapse")
                 } else {
                     t!("workspace-tip-expand")
@@ -507,6 +529,18 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, t!("workspace-tip-settings").to_owned()))
         }
+        Hover::Status(item @ crate::app::StatusItem::Words) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-words-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Zoom) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-zoom-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Backlinks) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-backlinks-tip").to_owned()))
+        }
         Hover::Outline(target @ OutlineTarget::FoldAll) => {
             let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
             let label = if app.outline_any_expanded() {
@@ -541,9 +575,8 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
         }),
         Hover::DocAction(button) => (app.layout.doc_actions.w > 0.0).then(|| {
             use crate::app::workspace::doc_chrome::DocActionButton;
-            let [(info, _), (more, _)] = app.doc_action_rects();
+            let [(more, _)] = app.doc_action_rects();
             match button {
-                DocActionButton::Info => (info, t!("cmd-toggle-doc-info").to_owned()),
                 DocActionButton::More => (more, t!("workspace-tip-more").to_owned()),
             }
         }),

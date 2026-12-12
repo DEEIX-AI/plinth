@@ -302,7 +302,9 @@ impl App {
         match self.effective_tab_bar_mode() {
             plinth_config::TabBarMode::Always => true,
             plinth_config::TabBarMode::MultiOnly => {
-                self.editor.tab_count() > 1 || self.editor.panes.is_split()
+                self.editor.tab_count() > 1
+                    || self.editor.panes.is_split()
+                    || self.editor.tabs().iter().any(|d| d.is_pinned())
             }
         }
     }
@@ -342,7 +344,7 @@ impl App {
     /// 是否显示完整底部状态栏。
     pub(crate) fn status_bar_shown(&self) -> bool {
         if self.window.standalone_doc {
-            return false;
+            return self.window.standalone_status_bar;
         }
         #[cfg(test)]
         if self.panels.sidebar.legacy_chrome {
@@ -555,8 +557,10 @@ pub(in crate::app) fn frame_interval(window: &Window) -> Duration {
 pub struct WindowState {
     pub(in crate::app) handle: Option<Arc<Window>>,
     pub(in crate::app) always_on_top: bool,
-    /// 是否为双击单篇文档打开的纯净独立文档窗口（隐藏侧栏、标签栏与状态栏）。
+    /// 是否为双击单篇文档打开的纯净独立文档窗口（默认隐藏侧栏、标签栏与状态栏）。
     pub(crate) standalone_doc: bool,
+    /// 纯净独立文档窗口内按当前窗口临时开关底部状态栏（不写入全局配置）。
+    pub(crate) standalone_status_bar: bool,
     /// 是否由应用绘制标题栏和窗口按钮（见 `lifecycle::title_bar`）。
     pub(crate) controls: bool,
     /// 非 macOS 桌面端是否显示左上角主菜单按钮并响应单按 `Alt` 呼出。
@@ -590,6 +594,7 @@ impl Default for WindowState {
             handle: None,
             always_on_top: false,
             standalone_doc: false,
+            standalone_status_bar: false,
             controls: false,
             app_menu: false,
             focused: true,

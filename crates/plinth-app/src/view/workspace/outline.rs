@@ -14,7 +14,8 @@ use plinth_i18n::t;
 
 use super::*;
 use crate::app::{
-    Focus, OUTLINE_GAP, OUTLINE_TOP, OutlineEmpty, OutlineTarget, outline_has_children,
+    BACKLINK_ROW_H, Focus, OUTLINE_GAP, OUTLINE_TOP, OutlineEmpty, OutlineMode, OutlineTarget,
+    outline_has_children,
 };
 use crate::icons::SymbolGlyph;
 use crate::layout::tree_row_slot;
@@ -40,28 +41,92 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     let clip = app.layout.sidebar.intersect(section);
     if app.panels.sidebar.view == crate::layout::SidebarView::Outline {
         let header = app.outline_header();
-        let text = t!("workspace-outline-title");
-        let semibold = plinth_render::Faux {
-            bold: true,
-            italic: false,
-            weight: Some(600),
-        };
-        let tw = frame.measure_faux(FontKind::Ui, semibold, app.fonts.ui_small, text);
-        let tx = (header.x + (header.w - tw) * 0.5).round();
-        let baseline = ui_baseline(app, header, app.fonts.ui_small);
-        frame.text_faux(
-            FontKind::Ui,
-            semibold,
-            app.fonts.ui_small,
-            tx,
-            baseline,
-            text,
-            p.text_muted,
-            clip,
-        );
-        let list = app.outline_list();
         let mut hits = Vec::new();
-        if let Some(empty) = app.panels.outline.empty {
+        if app.outline_shows_backlinks_tabs() {
+            let side_bg = crate::view::workspace_sidebar_bg(app);
+            let track = Rect::new(
+                header.x + 8.0,
+                header.y + 3.0,
+                (header.w - 16.0).max(0.0),
+                (header.h - 6.0).max(0.0),
+            );
+            let gap = 2.0;
+            let inner_w = (track.w - 4.0 - gap).max(0.0);
+            let left_w = (inner_w * 0.5).floor();
+            let right_w = (inner_w - left_w).max(0.0);
+            let seg_h = (track.h - 4.0).max(0.0);
+            let outline_rect = Rect::new(track.x + 2.0, track.y + 2.0, left_w, seg_h);
+            let backlinks_rect =
+                Rect::new(outline_rect.right() + gap, track.y + 2.0, right_w, seg_h);
+            let active_rect = match app.panels.outline.mode {
+                OutlineMode::Outline => outline_rect,
+                OutlineMode::Backlinks => backlinks_rect,
+            };
+            crate::view::controls::segment_track(frame, p, track, side_bg, Some(active_rect), clip);
+            let backlink_label = match app.active_backlink_count().filter(|&n| n > 0) {
+                Some(n) => format!("{} ({n})", t!("workspace-backlinks-title")),
+                None => t!("workspace-backlinks-title").to_owned(),
+            };
+            for (mode, rect, text) in [
+                (
+                    OutlineMode::Outline,
+                    outline_rect,
+                    t!("workspace-outline-title"),
+                ),
+                (
+                    OutlineMode::Backlinks,
+                    backlinks_rect,
+                    backlink_label.as_str(),
+                ),
+            ] {
+                let selected = app.panels.outline.mode == mode;
+                let hovered =
+                    !selected && app.pointer.hover == Hover::Outline(OutlineTarget::Tab(mode));
+                let color = if selected || hovered {
+                    p.text
+                } else {
+                    p.text_muted
+                };
+                let size = app.fonts.ui_small;
+                let label_text = ellipsize(frame, text, size, (rect.w - 8.0).max(0.0));
+                let tw = frame.measure(FontKind::Ui, size, &label_text);
+                let tx = rect.x + ((rect.w - tw) * 0.5).max(4.0);
+                label(
+                    frame,
+                    app,
+                    size,
+                    (tx, rect),
+                    &label_text,
+                    color,
+                    rect.intersect(clip),
+                );
+                hits.push((rect.intersect(clip), OutlineTarget::Tab(mode)));
+            }
+        } else {
+            let text = t!("workspace-outline-title");
+            let semibold = plinth_render::Faux {
+                bold: true,
+                italic: false,
+                weight: Some(600),
+            };
+            let tw = frame.measure_faux(FontKind::Ui, semibold, app.fonts.ui_small, text);
+            let tx = (header.x + (header.w - tw) * 0.5).round();
+            let baseline = ui_baseline(app, header, app.fonts.ui_small);
+            frame.text_faux(
+                FontKind::Ui,
+                semibold,
+                app.fonts.ui_small,
+                tx,
+                baseline,
+                text,
+                p.text_muted,
+                clip,
+            );
+        }
+        let list = app.outline_list();
+        if app.outline_shows_backlinks_tabs() && app.panels.outline.mode == OutlineMode::Backlinks {
+            draw_note_backlinks(app, frame, list, &mut hits);
+        } else if let Some(empty) = app.panels.outline.empty {
             let message = match empty {
                 OutlineEmpty::NoFile => t!("workspace-notebook-outline-open"),
                 OutlineEmpty::NotText => t!("workspace-outline-unsupported"),
@@ -322,6 +387,132 @@ fn draw_note_headings(
         list,
         app.panels.outline.scroll,
         layout.height,
+    );
+}
+
+/// 绘制侧栏反向链接标签页里的来链列表，记录每行点击区域并同步滚动条。
+fn draw_note_backlinks(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    list: Rect,
+    hits: &mut Vec<(Rect, OutlineTarget)>,
+) {
+    if list.w <= 0.0 || list.h <= 0.0 {
+        return;
+    }
+    if app.panels.outline.empty == Some(OutlineEmpty::NoFile) {
+        draw_empty_state(
+            app,
+            frame,
+            (list, list),
+            t!("workspace-notebook-outline-open"),
+            None,
+        );
+        return;
+    }
+    if app.note_links.index.is_none() {
+        draw_empty_state(
+            app,
+            frame,
+            (list, list),
+            t!("workspace-note-links-loading"),
+            None,
+        );
+        return;
+    }
+    if app.panels.outline.backlinks.is_empty() {
+        draw_empty_state(
+            app,
+            frame,
+            (list, list),
+            t!("workspace-backlinks-empty"),
+            None,
+        );
+        return;
+    }
+
+    let p = &app.palette;
+    let side_bg = crate::view::workspace_sidebar_bg(app);
+    let total_height = app.panels.outline.backlinks.len() as f32 * BACKLINK_ROW_H;
+    let scroll = app.panels.outline.scroll;
+    for i in 0..app.panels.outline.backlinks.len() {
+        let y = list.y + i as f32 * BACKLINK_ROW_H - scroll;
+        if y + BACKLINK_ROW_H <= list.y {
+            continue;
+        }
+        if y >= list.bottom() {
+            break;
+        }
+        let pill = Rect::new(
+            list.x + 6.0,
+            y + 1.0,
+            (list.w - 12.0).max(0.0),
+            BACKLINK_ROW_H - 2.0,
+        );
+        let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Backlink(i));
+        if hovered {
+            frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 5.0, list);
+        }
+        let entry = &app.panels.outline.backlinks[i];
+        let mut title_right = pill.right() - 8.0;
+        if entry.count > 1 {
+            let count_text = entry.count.to_string();
+            let cw = frame.measure(FontKind::Ui, app.fonts.ui_small, &count_text);
+            let badge_w = cw + 10.0;
+            let badge_h = 16.0;
+            let badge_rect = Rect::new(title_right - badge_w, pill.y + 5.0, badge_w, badge_h);
+            frame.rect_clipped(badge_rect, p.hover, 4.0, list);
+            label(
+                frame,
+                app,
+                app.fonts.ui_small,
+                (badge_rect.x + 5.0, badge_rect),
+                &count_text,
+                p.text_dim,
+                list,
+            );
+            title_right = badge_rect.x - 6.0;
+        }
+        let text_x = pill.x + 8.0;
+        let title_room = (title_right - text_x).max(0.0);
+        let title = ellipsize(frame, &entry.title, app.fonts.ui, title_room);
+        let sub_text = if entry.folder.is_empty() {
+            "/"
+        } else {
+            entry.folder.as_str()
+        };
+        let title_rect = Rect::new(text_x, pill.y + 4.0, title_room, 18.0);
+        label(
+            frame,
+            app,
+            app.fonts.ui,
+            (text_x, title_rect),
+            &title,
+            p.text,
+            list,
+        );
+        let sub_room = (pill.right() - 8.0 - text_x).max(0.0);
+        let folder = ellipsize(frame, sub_text, app.fonts.ui_small, sub_room);
+        let sub_rect = Rect::new(text_x, pill.y + 21.0, sub_room, 14.0);
+        label(
+            frame,
+            app,
+            app.fonts.ui_small,
+            (text_x, sub_rect),
+            &folder,
+            p.text_dim,
+            list,
+        );
+        hits.push((pill.intersect(list), OutlineTarget::Backlink(i)));
+    }
+    draw_scrollbar(
+        app,
+        frame,
+        ScrollArea::Outline,
+        0,
+        list,
+        scroll,
+        total_height,
     );
 }
 

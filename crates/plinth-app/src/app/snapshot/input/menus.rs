@@ -366,28 +366,23 @@ fn rename_in_the_tree_moves_open_documents() {
     app.run(Command::Insert("// x\n".into()));
     assert!(app.editor.active().unwrap().is_dirty());
 
-    // 右键文件 → 重命名：打开改名对话框，填入原来的名字，选中扩展名之前的部分。
+    // 右键文件 → 重命名：在可见文件树中原地打开输入框，填入原来的名字，选中扩展名之前的部分。
     let main = row_of(&app, "main.rs");
     let rows_before = app.editor.workspace.as_ref().unwrap().rows().len();
     let at = tree_row_center(&app, main);
     right_click(&mut app, at);
     app.run_menu_command(MenuCommand::Rename);
-    assert!(app.panels.name_input.is_none());
-    assert_eq!(app.focus, Focus::Dialog);
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.focus, Focus::Prompt);
+    let input = app.panels.name_input.as_ref().unwrap();
     assert_eq!(
-        dialog.kind,
-        FormKind::RenameEntry {
-            path: root.join("src/main.rs"),
-            kind: EntryKind::File,
-        }
+        input.renaming.as_deref(),
+        Some(root.join("src/main.rs").as_path())
     );
-    assert_eq!(
-        dialog.kind.view().title,
-        t!("workspace-tree-rename-file-title")
-    );
-    assert_eq!(dialog.name.text(), "main.rs");
-    assert_eq!(dialog.name.selected_text(), "main");
+    assert_eq!(input.index, main);
+    assert_eq!(input.field.text(), "main.rs");
+    assert_eq!(input.field.selected_text(), "main");
+    assert_eq!(app.inserted_row(), None);
     paint(&mut app);
     // 重命名期间文件树本身不变。
     assert_eq!(
@@ -395,27 +390,25 @@ fn rename_in_the_tree_moves_open_documents() {
         rows_before
     );
 
-    // 空白或纯空格名称：主按钮不可用，提交不会关闭对话框或改动文件。
+    // 空白或纯空格名称：回车直接取消原地重命名，不改动文件。
     app.edit_field(|f| {
         f.select_all();
         f.insert("   ")
     });
-    assert!(
-        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
-            .enabled
-    );
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
-    assert!(app.overlays.form_dialog.is_some());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(app.focus, Focus::Tree);
     assert!(root.join("src/main.rs").is_file());
 
-    // 非法名称：对话框保持打开，并显示原因。
+    // 重新打开原地重命名，输入非法名称：保留输入行并显示原因；继续编辑清除错误。
+    app.start_rename(&root.join("src/main.rs"));
     app.edit_field(|f| {
         f.select_all();
         f.insert("a/b.rs")
     });
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    app.submit_name_input();
     assert_eq!(
-        app.overlays.form_dialog.as_ref().unwrap().error.as_deref(),
+        app.panels.name_input.as_ref().unwrap().error.as_deref(),
         Some(t!("workspace-tree-invalid-name"))
     );
 
@@ -424,12 +417,12 @@ fn rename_in_the_tree_moves_open_documents() {
         f.select_all();
         f.insert("config.rs")
     });
-    assert_eq!(app.overlays.form_dialog.as_ref().unwrap().error, None);
+    assert_eq!(app.panels.name_input.as_ref().unwrap().error, None);
 
-    // 名称已存在：对话框保持打开，并显示原因。
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    // 名称已存在：保留输入行，并显示原因。
+    app.submit_name_input();
     assert_eq!(
-        app.overlays.form_dialog.as_ref().unwrap().error.as_deref(),
+        app.panels.name_input.as_ref().unwrap().error.as_deref(),
         Some(t!("workspace-tree-name-taken"))
     );
 
@@ -438,70 +431,66 @@ fn rename_in_the_tree_moves_open_documents() {
         f.select_all();
         f.insert("app.rs")
     });
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
-    assert!(app.overlays.form_dialog.is_none());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
     assert!(root.join("src/app.rs").is_file() && !root.join("src/main.rs").exists());
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_deref(), Some(root.join("src/app.rs").as_path()));
     assert!(doc.is_dirty());
     assert_eq!(app.focus, Focus::Tree);
 
-    // 目录改名：对话框标题为「重命名文件夹」，默认选中完整名称；点击主按钮确认，已打开文件路径同步更新。
+    // 目录原地重命名：选中完整名称，提交后已打开文件路径同步更新。
     let src = row_of(&app, "src");
     app.editor.workspace.as_mut().unwrap().selected = Some(src);
     app.focus = Focus::Tree;
     app.start_rename(&root.join("src"));
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let dir_input = app.panels.name_input.as_ref().unwrap();
     assert_eq!(
-        dialog.kind,
-        FormKind::RenameEntry {
-            path: root.join("src"),
-            kind: EntryKind::Dir,
-        }
+        dir_input.renaming.as_deref(),
+        Some(root.join("src").as_path())
     );
-    assert_eq!(
-        dialog.kind.view().title,
-        t!("workspace-tree-rename-folder-title")
-    );
-    assert_eq!(dialog.name.selected_text(), "src");
+    assert_eq!(dir_input.field.selected_text(), "src");
     app.edit_field(|f| {
         f.select_all();
         f.insert("lib")
     });
-    paint(&mut app);
-    let confirm = app.dialog_layout().confirm;
-    app.click_form_dialog(confirm.x + confirm.w / 2.0, confirm.y + confirm.h / 2.0);
-    assert!(app.overlays.form_dialog.is_none());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_deref(), Some(root.join("lib/app.rs").as_path()));
     assert_eq!(app.focus, Focus::Tree);
 
-    // 名称未变直接提交：正常关闭对话框，不报错也不改动磁盘。
+    // 名称未变直接提交：关闭输入行，不报错也不改动磁盘。
     app.start_rename(&root.join("Cargo.toml"));
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
-    assert!(app.overlays.form_dialog.is_none());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
     assert!(root.join("Cargo.toml").is_file());
 
-    // Esc / 取消按钮 / 点击卡片外部放弃：不做任何修改并还原焦点。
+    // Esc / 点击树外部（切换焦点关闭输入）放弃：不做任何修改并还原焦点。
     app.start_rename(&root.join("Cargo.toml"));
     app.edit_field(|f| {
         f.select_all();
         f.insert("Other.toml")
     });
-    assert!(app.dialog_key(&Key::Named(NamedKey::Escape), "", false));
-    assert!(app.overlays.form_dialog.is_none());
+    app.close_name_input();
+    assert!(app.panels.name_input.is_none());
     assert!(root.join("Cargo.toml").is_file() && !root.join("Other.toml").exists());
 
+    // 侧栏折叠隐藏时：回退到重命名对话框。
+    app.panels.sidebar.visible = false;
     app.start_rename(&root.join("Cargo.toml"));
+    assert_eq!(app.focus, Focus::Dialog);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(
+        dialog.kind,
+        FormKind::RenameEntry {
+            path: root.join("Cargo.toml"),
+            kind: EntryKind::File,
+        }
+    );
+    app.close_form_dialog();
+    app.panels.sidebar.visible = true;
     paint(&mut app);
-    let cancel = app.dialog_layout().cancel;
-    app.click_form_dialog(cancel.x + cancel.w / 2.0, cancel.y + cancel.h / 2.0);
-    assert!(app.overlays.form_dialog.is_none());
-
-    app.start_rename(&root.join("Cargo.toml"));
-    paint(&mut app);
-    app.click_form_dialog(2.0, 2.0);
-    assert!(app.overlays.form_dialog.is_none());
 
     // 焦点在编辑区且文件所在目录已折叠时：仍能打开改名对话框，改名后焦点回到编辑区。
     let lib = row_of(&app, "lib");
@@ -1465,5 +1454,117 @@ fn context_menu_near_window_bottom_flips_above_click_point() {
         "menu should not collapse: {:?}",
         level0.rect
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tree_tools_created_order_dir_hover_actions_non_active_export_and_merge_notes() {
+    use crate::app::TreeRowAction;
+    use crate::app::export::ExportFormat;
+
+    let dir = sample_folder("tree-batch3b");
+    let root = plinth_config::files::canonicalize(&dir).unwrap();
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    let first = root.join("notes/first.md");
+    let second = root.join("notes/second.md");
+    std::fs::write(&first, "---\ntitle: First\n---\n\nFirst body.\n").unwrap();
+    std::fs::write(
+        &second,
+        "---\ntitle: Second\n---\n\n# Second Heading\n\nSecond body.\n",
+    )
+    .unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&root);
+    app.open_path(&first);
+    paint(&mut app);
+
+    // 1. TreeTools 支持 CreatedDesc 排序并显示勾选状态。
+    app.open_context_menu(MenuTarget::TreeTools, (10.0, 40.0));
+    let tools = &app.overlays.context_menu.as_ref().unwrap().entries;
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        tools,
+        MenuCommand::TreeCreatedOrder
+    ));
+    app.run_menu_command(MenuCommand::TreeCreatedOrder);
+    assert!(app.menu_checked(MenuCommand::TreeCreatedOrder));
+    assert!(app.panels.sidebar.sort_by_created);
+    paint(&mut app);
+
+    // 2. 右键非当前打开的笔记同样启用「导出 ▸」。
+    let entries = app.tree_menu_entries(Some(&second));
+    let has_pdf_export = entries.iter().any(|entry| match entry {
+        crate::app::input::context_menu::MenuEntry::Submenu(_, _, items) => {
+            crate::app::input::context_menu::MenuEntry::offers(
+                items,
+                MenuCommand::TreeExport(ExportFormat::Pdf),
+            )
+        }
+        _ => false,
+    });
+    assert!(
+        has_pdf_export,
+        "non-active note should offer Export submenu"
+    );
+
+    // 3. 悬停目录行出现 `+` / `…` 按钮，鼠标移到按钮上时不闪烁消失。
+    let folder_row = row_of(&app, "notes");
+    if !app.editor.workspace.as_ref().unwrap().rows()[folder_row].expanded {
+        app.set_dir_expanded(folder_row, Some(true));
+        paint(&mut app);
+    }
+    let center = tree_row_center(&app, folder_row);
+    app.on_mouse_move(center.0, center.1);
+    paint(&mut app);
+    let plus = app
+        .hits
+        .tree_row_actions
+        .iter()
+        .find(|&&(_, r, a)| r == folder_row && a == TreeRowAction::NewNote)
+        .expect("hovered dir row should expose + button")
+        .0;
+    app.on_mouse_move(plus.x + plus.w * 0.5, plus.y + plus.h * 0.5);
+    assert_eq!(
+        app.pointer.hover,
+        Hover::TreeRowAction(folder_row, TreeRowAction::NewNote)
+    );
+    paint(&mut app);
+    assert!(!app.hits.tree_row_actions.is_empty());
+
+    // 4. 多选合并两篇笔记（切换回名称升序，保留第一篇属性，剔除后续属性并自动打开合并结果）。
+    app.open_context_menu(MenuTarget::TreeTools, (10.0, 40.0));
+    app.run_menu_command(MenuCommand::NotebookNameOrder(false));
+    paint(&mut app);
+    let r1 = row_of(&app, "first.md");
+    let r2 = row_of(&app, "second.md");
+    {
+        let ws = app.editor.workspace.as_mut().unwrap();
+        ws.select(Some(r1));
+        ws.select_range(r2);
+    }
+    let multi_menu = app.tree_menu_entries(Some(&second));
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        &multi_menu,
+        MenuCommand::TreeMergeNotes
+    ));
+    app.run_tree_command(MenuCommand::TreeMergeNotes, Some(second.clone()));
+    let merged_doc = app.editor.active().unwrap();
+    let merged_path = merged_doc.path.as_deref().unwrap().to_path_buf();
+    assert_ne!(merged_path, first);
+    assert_ne!(merged_path, second);
+    assert!(first.is_file() && second.is_file());
+    let merged_text = merged_doc.text().rope().unwrap().to_string();
+    assert!(
+        merged_text.starts_with("---\ntitle: First\n---"),
+        "{merged_text:?}"
+    );
+    assert!(!merged_text.contains("title: Second"), "{merged_text:?}");
+    assert!(
+        merged_text.contains("# first\n\nFirst body.\n\n---\n\n# Second Heading\n\nSecond body."),
+        "{merged_text:?}"
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

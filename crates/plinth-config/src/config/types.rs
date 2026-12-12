@@ -864,6 +864,40 @@ impl ExportAfterAction {
     }
 }
 
+/// 状态栏创建日期 / 编辑日期的显示格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusBarDateFormat {
+    /// 相对时间（`刚刚`、`3 分钟前`、`今天 14:18`、`昨天 09:30`）。
+    Relative,
+    /// 简洁日期时间（`MM-DD HH:MM`，默认）。
+    #[default]
+    ShortDateTime,
+    /// 完整日期时间（`YYYY-MM-DD HH:MM`）。
+    FullDateTime,
+    /// 仅日期（`YYYY-MM-DD`）。
+    DateOnly,
+}
+
+impl StatusBarDateFormat {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 4] = [
+        Self::Relative,
+        Self::ShortDateTime,
+        Self::FullDateTime,
+        Self::DateOnly,
+    ];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Relative => "relative",
+            Self::ShortDateTime => "short",
+            Self::FullDateTime => "full",
+            Self::DateOnly => "date",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

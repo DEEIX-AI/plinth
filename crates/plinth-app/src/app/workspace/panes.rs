@@ -432,7 +432,6 @@ impl App {
             || self.overlays.form_dialog.is_some()
             || self.settings.open
             || (self.overlays.picker.open && self.layout.picker.contains(x, y))
-            || (self.panels.doc_chrome.info_open && self.doc_popover_rect().contains(x, y))
     }
 
     /// `(x, y)` 所在的前台以外的窗格；被浮层或窗口级顶栏按钮盖住时为 `None`。

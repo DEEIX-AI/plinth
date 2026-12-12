@@ -600,7 +600,6 @@ import-web-unsupported = 网页版暂不支持本地批量导入
 
 ## 规划占位项（仅展示架构位置，暂不可交互）。
 
-settings-badge-planned = 计划中
 settings-confirm-delete = 删除前确认
 settings-confirm-delete-desc = 删除文件或文件夹前弹出确认框，避免误删
 settings-trash-destination = 删除去向
@@ -787,3 +786,24 @@ settings-spell-check-desc = 标注疑似英文拼写错误，自动跳过中文�
 settings-spell-dict = 自定义词典
 settings-spell-dict-desc = 始终视为正确拼写的词汇，用逗号分隔
 settings-spell-dict-placeholder = 例如 Plinth, typst, zed
+
+settings-status-bar-customize = 自定义
+settings-section-status-bar-items = 显示内容
+settings-section-status-bar-date = 日期与时间
+settings-status-bar-show-words = 字数统计
+settings-status-bar-show-words-desc = 在右下角状态栏显示文档总字数或字符数
+settings-status-bar-show-lines = 行数
+settings-status-bar-show-lines-desc = 显示当前文档的总行数
+settings-status-bar-show-read-time = 预计阅读时间
+settings-status-bar-show-read-time-desc = 根据当前统计字数估算阅读所需分钟数
+settings-status-bar-show-modified = 编辑日期
+settings-status-bar-show-modified-desc = 显示文件最近一次修改的时间，附带铅笔图标
+settings-status-bar-show-created = 创建日期
+settings-status-bar-show-created-desc = 显示文件创建的时间，附带日历图标
+settings-status-bar-date-format = 日期格式
+settings-status-bar-date-format-desc = 选择状态栏中编辑日期与创建日期的展示形式
+settings-status-bar-date-format-relative = 相对
+settings-status-bar-date-format-short = 月日时间
+settings-status-bar-date-format-full = 完整
+settings-status-bar-date-format-date = 仅日期
+settings-status-bar-demo-empty = 已隐藏所有状态栏项

@@ -191,3 +191,74 @@ fn sync_profile_form_subpage_saves_removes_and_guards_cloud_folders() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn status_bar_subpage_requires_switch_on_and_updates_items_and_date_format() {
+    use plinth_config::StatusBarDateFormat;
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    scroll_to_setting(&mut app, Setting::StatusBar);
+    assert!(!app.switch_on(Setting::StatusBar));
+
+    // 状态栏处于关闭状态时，点击开关左侧行体不可进入二级页面。
+    let entry_point = settings_point(&app, SettingsPart::SubpageEntry(Setting::StatusBar));
+    assert_eq!(app.settings_part_at(entry_point.0, entry_point.1), None);
+    click(&mut app, entry_point);
+    paint(&mut app);
+    assert_eq!(app.detail_subpage_setting(), None);
+
+    // 打开状态栏开关后，整行支持下钻进入「外观 → 状态栏」二级页面。
+    click_part(&mut app, SettingsPart::Switch(Setting::StatusBar));
+    paint(&mut app);
+    assert!(app.switch_on(Setting::StatusBar));
+    assert_eq!(
+        app.settings_part_at(entry_point.0, entry_point.1),
+        Some(SettingsPart::SubpageEntry(Setting::StatusBar))
+    );
+
+    click_part(&mut app, SettingsPart::SubpageEntry(Setting::StatusBar));
+    paint(&mut app);
+    assert_eq!(app.detail_subpage_setting(), Some(Setting::StatusBar));
+    assert!(app.settings_layout().subpage_back.is_some());
+    assert!(
+        app.settings_layout()
+            .demos
+            .iter()
+            .any(|slot| slot.kind == crate::layout::SettingDemo::StatusBar)
+    );
+
+    // 切换创建日期开关。
+    scroll_to_setting(&mut app, Setting::StatusBarShowCreated);
+    assert!(!app.status_bar_show_created());
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::StatusBarShowCreated),
+    );
+    paint(&mut app);
+    assert!(app.status_bar_show_created());
+    assert_eq!(app.config.status_bar_show_created, Some(true));
+
+    // 切换所有 4 种日期格式选项。
+    scroll_to_setting(&mut app, Setting::StatusBarDateFormat);
+    for (idx, expected) in StatusBarDateFormat::ALL.into_iter().enumerate() {
+        click_part(
+            &mut app,
+            SettingsPart::Segment(Setting::StatusBarDateFormat, idx),
+        );
+        paint(&mut app);
+        assert_eq!(app.status_bar_date_format(), expected);
+        assert_eq!(app.config.status_bar_date_format, Some(expected));
+    }
+
+    // 返回上一页恢复「外观」并保持选中状态栏行。
+    click_part(&mut app, SettingsPart::SubpageBack);
+    paint(&mut app);
+    assert_eq!(app.detail_subpage_setting(), None);
+    assert_eq!(app.settings_layout().page, SettingsPage::Appearance);
+    assert_eq!(app.settings.selected, Setting::StatusBar);
+}

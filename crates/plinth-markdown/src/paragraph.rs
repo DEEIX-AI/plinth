@@ -26,6 +26,10 @@ pub struct Line {
 pub enum Kind {
     /// 第几级标题，0 为正文。
     Heading(u8),
+    /// 提升一级标题（H2–H6 升为上一级，H1 转为正文，正文不变）。
+    PromoteHeading,
+    /// 降低一级标题（正文变为 H1，H1–H5 降为下一级，H6 保持 H6）。
+    DemoteHeading,
     /// 引用。
     Quote,
     /// 有序列表。
@@ -46,7 +50,7 @@ pub fn change(lines: &[&str], kind: Kind) -> Vec<Line> {
 pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line> {
     let filled = || lines.iter().filter(|l| !l.trim().is_empty());
     let all = match kind {
-        Kind::Heading(0) => false,
+        Kind::Heading(0) | Kind::PromoteHeading | Kind::DemoteHeading => false,
         Kind::Heading(level) => filled().all(|l| heading(parse(l).rest).0 == level),
         Kind::Quote => filled().all(|l| !parse(l).quote.is_empty()),
         Kind::Task => filled().all(|l| parse(l).marker.is_some_and(|m| m.task)),
@@ -78,6 +82,19 @@ pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line>
                     let marks = "#".repeat(usize::from(level));
                     let gap = if level > 0 { " " } else { "" };
                     (format!("{lead}{marks}{gap}"), heading(body).1)
+                }
+                Kind::PromoteHeading => {
+                    let (cur, content) = heading(body);
+                    let next = cur.saturating_sub(1);
+                    let marks = "#".repeat(usize::from(next));
+                    let gap = if next > 0 { " " } else { "" };
+                    (format!("{lead}{marks}{gap}"), content)
+                }
+                Kind::DemoteHeading => {
+                    let (cur, content) = heading(body);
+                    let next = (cur + 1).min(6);
+                    let marks = "#".repeat(usize::from(next));
+                    (format!("{lead}{marks} "), content)
                 }
                 Kind::Quote if all => (
                     unquote(prefix.quote) + &line[prefix.quote.len()..lead.len()],
@@ -140,6 +157,22 @@ fn heading(text: &str) -> (u8, &str) {
     } else {
         (0, text)
     }
+}
+
+/// 剥离行首的块级结构前缀（引用 `>`、列表/任务记号、ATX 标题 `#`），返回剩余正文切片及其在原行中的字节起点。
+pub fn clear_block_prefix(line: &str) -> (&str, usize) {
+    let mut rest = line;
+    loop {
+        let parsed = parse(rest);
+        let stripped = !parsed.quote.is_empty() || parsed.marker.is_some();
+        rest = parsed.rest.trim_start_matches([' ', '\t']);
+        if !stripped {
+            break;
+        }
+    }
+    let (_, body) = heading(rest);
+    let offset = line.len() - body.len();
+    (&line[offset..], offset)
 }
 
 /// 去掉引用标记 `quote` 中最外面的一层。

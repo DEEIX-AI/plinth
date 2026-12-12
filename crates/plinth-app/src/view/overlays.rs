@@ -354,6 +354,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         } else if app_mut.overlays.picker.languages {
             let count = plinth_syntax::languages().len();
             t!("workspace-picker-languages", count = count)
+        } else if app_mut.overlays.picker.themes {
+            t!(
+                "workspace-picker-themes",
+                count = app_mut.overlays.picker.hits.len()
+            )
         } else if app_mut.picker_lists_commands() {
             t!(
                 "workspace-picker-commands",
@@ -432,6 +437,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-local-history-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
+    } else if app.overlays.picker.themes {
+        t!("workspace-picker-themes-placeholder")
     } else {
         t!("workspace-picker-placeholder")
     };
@@ -470,6 +477,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.languages {
         draw_language_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.themes {
+        draw_theme_rows(app, frame, &parts);
         return;
     }
     if app.picker_lists_commands() {
@@ -827,6 +838,71 @@ fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         let at = (row.x + PICKER_TEXT_X, row);
         let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
         marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
+    }
+}
+
+/// Draws the installed themes quick-picker list with polarity and source badges.
+fn draw_theme_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &app.palette;
+    let list = parts.list;
+    if app.overlays.picker.hits.is_empty() {
+        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
+        let message = t!("workspace-picker-no-matching-themes");
+        ui_text(
+            frame,
+            app,
+            list.x + PICKER_TEXT_X,
+            row,
+            message,
+            p.text_dim,
+            list,
+        );
+        return;
+    }
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let Some(&hit) = app.overlays.picker.hits.get(i) else {
+            continue;
+        };
+        let Some(theme) = app.overlays.picker.theme_rows.get(hit) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+        if app.theme_picker_is_active(theme) {
+            let cy = icon_center_y(app, row, app.fonts.ui);
+            let x = row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0;
+            icons::check(frame, (x, cy), 9.0, p.accent, clip);
+        }
+        let mode = if theme.dark {
+            t!("settings-theme-dark")
+        } else {
+            t!("settings-theme-light")
+        };
+        let source = if theme.custom_index.is_some() {
+            t!("workspace-picker-theme-custom")
+        } else {
+            t!("workspace-picker-theme-builtin")
+        };
+        let detail = format!("{mode} · {source}");
+        let mut right = row.right() - 14.0;
+        right -= frame.measure(FontKind::Ui, app.fonts.ui_small, &detail);
+        ui_text_small(frame, app, right, row, &detail, p.text_dim, clip);
+        right -= 16.0;
+        let marked = app.theme_matched(i);
+        let at = (row.x + PICKER_TEXT_X, row);
+        let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
+        marked_label(
+            frame,
+            app,
+            app.fonts.ui,
+            at,
+            &theme.name,
+            &marked,
+            p.text,
+            clip,
+        );
     }
 }
 

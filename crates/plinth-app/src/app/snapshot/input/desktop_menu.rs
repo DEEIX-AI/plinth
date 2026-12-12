@@ -78,9 +78,10 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
 
     let mut planned = Vec::new();
     collect_planned(&entries, &mut planned);
-    assert!(
-        planned.len() >= 25,
-        "expected >= 25 planned items, got {}",
+    assert_eq!(
+        planned.len(),
+        7,
+        "expected 7 deferred non-v0.1.0 planned items, got {}",
         planned.len()
     );
     assert!(!MenuEntry::offers(&entries, planned[0]));
@@ -103,6 +104,11 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         Action::ChangeEndOfLine,
         Action::GoBack,
         Action::FoldAll,
+        Action::ExportLastSettings,
+        Action::DuplicateFile,
+        Action::MoveFile,
+        Action::NewNoteFromSelection,
+        Action::MarkdownOpenLink,
     ] {
         assert!(
             !app.desktop_menu_state(action).enabled,
@@ -110,12 +116,29 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         );
     }
 
+    for action in [
+        Action::OpenExportSettings,
+        Action::OpenImageSettings,
+        Action::SwitchInstalledTheme,
+        Action::MarkdownReference,
+        Action::ToggleAutoPair,
+        Action::ToggleInsertFinalNewline,
+        Action::ToggleSpellCheck,
+    ] {
+        assert!(
+            app.desktop_menu_state(action).enabled,
+            "{action:?} should be enabled"
+        );
+    }
+
     let dir = sample_folder("desktop-menu-p0");
     let path = dir.join("note.md");
-    std::fs::write(&path, "- [ ] todo\n").unwrap();
+    std::fs::write(&path, "- [ ] todo [plinth](https://example.com)\n").unwrap();
     app.open_path(&path);
     app.set_preview_mode(plinth_editor::PreviewMode::Source);
     app.config.markdown_preserve_line_breaks = Some(true);
+    app.set_markdown_focus_mode(plinth_config::FocusMode::Paragraph);
+    app.config.insert_final_newline = Some(true);
     app.window.always_on_top = true;
 
     for action in [
@@ -123,7 +146,15 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         Action::ReloadAll,
         Action::RenameFile,
         Action::DeleteFile,
+        Action::DuplicateFile,
+        Action::MoveFile,
         Action::MarkdownToggleTask,
+        Action::MarkdownTaskList,
+        Action::MarkdownUnderline,
+        Action::MarkdownInlineMath,
+        Action::MarkdownCalloutNote,
+        Action::MarkdownFocusParagraph,
+        Action::ConvertFullHalfWidth,
         Action::TransformToUppercase,
         Action::ChangeEndOfLine,
         Action::AlwaysOnTop,
@@ -139,12 +170,45 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
         app.desktop_menu_state(Action::MarkdownPreserveLineBreaks)
             .checked
     );
+    assert!(
+        app.desktop_menu_state(Action::MarkdownFocusParagraph)
+            .checked
+    );
+    assert!(
+        !app.desktop_menu_state(Action::MarkdownFocusSentence)
+            .checked
+    );
+    assert!(
+        app.desktop_menu_state(Action::ToggleInsertFinalNewline)
+            .checked
+    );
+    assert!(app.desktop_menu_state(Action::ToggleAutoPair).checked);
+    assert!(!app.desktop_menu_state(Action::ToggleSpellCheck).checked);
     assert!(app.desktop_menu_state(Action::AlwaysOnTop).checked);
     let active_entries = app.app_menu_entries();
     assert!(MenuEntry::offers(
         &active_entries,
         MenuCommand::DesktopAction(Action::CleanUnusedImages)
     ));
+    assert!(MenuEntry::offers(
+        &active_entries,
+        MenuCommand::DesktopAction(Action::MarkdownReference)
+    ));
+    assert!(MenuEntry::offers(
+        &active_entries,
+        MenuCommand::DesktopAction(Action::SwitchInstalledTheme)
+    ));
+
+    // Caret placed inside `[plinth](https://example.com)` enables link commands.
+    if let Some(doc) = app.editor.active_mut() {
+        doc.selection.head = 15;
+        doc.selection.anchor = 15;
+    }
+    assert!(app.desktop_menu_state(Action::MarkdownOpenLink).enabled);
+    assert!(
+        app.desktop_menu_state(Action::MarkdownCopyLinkAddress)
+            .enabled
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -10,6 +10,7 @@ mod card;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
+pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod menus;
 mod navigation;
@@ -297,6 +298,11 @@ impl App {
             }
             SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Segment(s, _)
                 if s.is_sync_form_input() && !self.sync_form_can_edit() =>
+            {
+                None
+            }
+            SettingsPart::SubpageEntry(Setting::StatusBar)
+                if !self.switch_on(Setting::StatusBar) =>
             {
                 None
             }

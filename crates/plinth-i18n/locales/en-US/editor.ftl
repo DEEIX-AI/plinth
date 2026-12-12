@@ -49,6 +49,11 @@ editor-word-wrap-on = Word wrap on
 editor-word-wrap-off = Word wrap off
 editor-cjk-spacing-formatted = Formatted CJK & Latin spacing
 editor-cjk-spacing-clean = Spacing already clean
+spell-check-clean = No spelling issues found
+spell-check-found = Found { $count ->
+        [one] { $count } spelling issue
+       *[other] { $count } spelling issues
+    }
 editor-fold-large = The file is too large to fold
 editor-large-whole-file = The file is too large for this operation on the whole file
 

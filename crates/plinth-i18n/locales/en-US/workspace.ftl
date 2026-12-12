@@ -408,6 +408,10 @@ workspace-status-lines =
        *[other] { $count } lines
     }
 workspace-status-read-time = ~{ $minutes } min read
+workspace-status-date-just-now = Just now
+workspace-status-date-minutes-ago = { $minutes }m ago
+workspace-status-date-today = Today { $time }
+workspace-status-date-yesterday = Yesterday { $time }
 workspace-status-library-notes =
     { $count ->
         [one] { $count } note
@@ -590,25 +594,6 @@ workspace-prompt-copied-limited = Copied { $count } text files and reached the c
 workspace-tree-modified-order = Modified Time (Newest First)
 workspace-tree-manual-order = Manual Order
 workspace-new-tab = New tab
-
-## Floating document info popover and statistics.
-
-doc-popover-tab-stats = Statistics
-doc-popover-tab-outline = Outline
-doc-popover-tab-backlinks = Backlinks
-doc-stats-empty = Open a document to view statistics
-doc-stats-words = Words
-doc-stats-chars = Characters
-doc-stats-paragraphs = Paragraphs
-doc-stats-read-time = Read Time
-doc-stats-read-minutes = { $minutes } min
-doc-stats-modified = Modified Date
-doc-stats-created = Created Date
-doc-stats-status-saved = Saved
-doc-stats-status-modified = Unsaved changes
-doc-stats-status-readonly = Read-only
-doc-backlinks-empty = No backlinks
-doc-backlinks-planned-desc = Incoming links and context snippets pointing to this document will appear here.
 workspace-recent-cleared = Cleared recent files and folders
 workspace-local-history-placeholder = Filter local snapshots by time or snippet…
 workspace-local-history-empty = No local snapshots for this file yet (created on save)
@@ -635,3 +620,26 @@ workspace-unused-images-detail = Total size: { $size }
 
     { $list }
 workspace-unused-images-more = and { $count } more
+
+workspace-picker-themes = { $count ->
+        [one] { $count } theme
+       *[other] { $count } themes
+    }
+workspace-picker-themes-placeholder = Type a theme name…
+workspace-picker-no-matching-themes = No matching themes
+workspace-picker-theme-builtin = Built-in
+workspace-picker-theme-custom = Custom
+
+workspace-backlinks-title = Backlinks
+workspace-backlinks-empty = No backlinks to this note
+workspace-status-backlinks = { $count ->
+        [one] 1 backlink
+       *[other] { $count } backlinks
+    }
+workspace-status-words-tip = Change word count unit
+workspace-status-zoom-tip = Adjust zoom level
+workspace-status-backlinks-tip = Show backlinks in sidebar
+
+workspace-tree-created-order = Sort by Created Time
+workspace-merged-note-stem = Merged Notes
+workspace-notes-merged = Merged { $count } notes into “{ $name }”

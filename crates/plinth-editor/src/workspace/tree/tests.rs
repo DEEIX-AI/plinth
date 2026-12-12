@@ -842,3 +842,61 @@ fn supported_only_hides_unsupported_binary_files_while_keeping_dirs_and_code() {
         ["archive.bin", "cover.png", "main.rs", "note.md"]
     );
 }
+
+#[test]
+fn pinned_notes_float_below_dirs_and_track_relocation_and_pruning() {
+    let root = crate::test_util::scratch("ws-pinned-notes");
+    fs::create_dir_all(root.join("folder")).unwrap();
+    fs::write(root.join("alpha.md"), "# a\n").unwrap();
+    fs::write(root.join("beta.md"), "# b\n").unwrap();
+    fs::write(root.join("zeta.md"), "# z\n").unwrap();
+
+    let mut ws = Workspace::open(&root).unwrap();
+    let root = ws.root.clone();
+    let names =
+        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|e| e.name.clone()).collect() };
+    assert_eq!(names(&ws), ["folder", "alpha.md", "beta.md", "zeta.md"]);
+
+    assert!(ws.set_note_pinned(root.join("zeta.md"), true));
+    assert!(ws.is_pinned_note(&root.join("zeta.md")));
+    assert_eq!(names(&ws), ["folder", "zeta.md", "alpha.md", "beta.md"]);
+    assert!(
+        ws.rows()
+            .iter()
+            .find(|e| e.name == "zeta.md")
+            .unwrap()
+            .pinned
+    );
+    assert!(
+        !ws.rows()
+            .iter()
+            .find(|e| e.name == "alpha.md")
+            .unwrap()
+            .pinned
+    );
+
+    // Reverse sort still keeps pinned files at the top of the file section.
+    ws.set_reverse_name_order(true);
+    assert_eq!(names(&ws), ["folder", "zeta.md", "beta.md", "alpha.md"]);
+    ws.set_reverse_name_order(false);
+
+    // Modified sort also keeps pinned files at the top of the file section.
+    ws.set_sort_by_modified(true);
+    let ordered = names(&ws);
+    assert_eq!(ordered[0], "folder");
+    assert_eq!(ordered[1], "zeta.md");
+    ws.set_sort_by_modified(false);
+
+    // Relocation migrates pinned path cleanly.
+    let renamed = ws.rename(&root.join("zeta.md"), "gamma.md").unwrap();
+    assert!(ws.is_pinned_note(&renamed));
+    assert!(!ws.is_pinned_note(&root.join("zeta.md")));
+    assert_eq!(names(&ws), ["folder", "gamma.md", "alpha.md", "beta.md"]);
+
+    // Pruning removes deleted note paths.
+    assert!(ws.prune_pinned_notes(|p| p == renamed));
+    assert!(!ws.is_pinned_note(&renamed));
+    assert_eq!(names(&ws), ["folder", "alpha.md", "beta.md", "gamma.md"]);
+
+    let _ = fs::remove_dir_all(&root);
+}

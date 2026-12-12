@@ -454,6 +454,11 @@ impl App {
                     self.set_word_count_unit(unit);
                 }
             }
+            MenuTarget::Zoom => {
+                if let MenuCommand::ZoomPercent(pct) = command {
+                    self.set_zoom(pct);
+                }
+            }
             MenuTarget::MarkdownFontSize => match command {
                 MenuCommand::MarkdownFontSize(None) => self.set_markdown_font_size(None),
                 MenuCommand::MarkdownFontSize(Some(i)) => {
@@ -552,11 +557,18 @@ impl App {
                 MenuCommand::OpenInNewWindow => self.open_sync_folder_in_new_window(index),
                 _ => {}
             },
-            MenuTarget::TabList => {
-                if let MenuCommand::ShowTab(i) = command {
-                    self.activate_tab(i);
+            MenuTarget::TabList => match command {
+                MenuCommand::ShowTab(i) => self.activate_tab(i),
+                MenuCommand::CloseOthers
+                | MenuCommand::CloseRight
+                | MenuCommand::CloseSaved
+                | MenuCommand::CloseAll => {
+                    if let Some(active) = self.editor.active {
+                        self.run_tab_batch_close(active, command);
+                    }
                 }
-            }
+                _ => {}
+            },
             MenuTarget::TerminalShells => {
                 if let MenuCommand::NewTerminalShell(i) = command {
                     self.new_terminal_with_shell(i);
@@ -567,6 +579,7 @@ impl App {
                 MenuCommand::NotebookNameOrder(_)
                 | MenuCommand::NotebookShowHidden
                 | MenuCommand::TreeModifiedOrder
+                | MenuCommand::TreeCreatedOrder
                 | MenuCommand::TreeManualOrder => {
                     match command {
                         MenuCommand::NotebookNameOrder(reverse) => {
@@ -578,6 +591,13 @@ impl App {
                         MenuCommand::TreeModifiedOrder => {
                             self.panels.sidebar.sort_by_modified = true;
                             self.panels.sidebar.sort_by_created = false;
+                            self.panels.sidebar.manual_sort = false;
+                            self.panels.sidebar.file_mode =
+                                crate::app::workspace::SidebarFileMode::Tree;
+                        }
+                        MenuCommand::TreeCreatedOrder => {
+                            self.panels.sidebar.sort_by_created = true;
+                            self.panels.sidebar.sort_by_modified = false;
                             self.panels.sidebar.manual_sort = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
@@ -663,6 +683,15 @@ impl App {
         }
     }
 
+    fn run_tab_batch_close(&mut self, index: usize, command: MenuCommand) {
+        let docs = self.editor.tabs();
+        let Some(doc) = docs.get(index) else {
+            return;
+        };
+        let ids = tab_batch_close_ids(docs, index, index, doc.id, command);
+        self.close_tabs(ids);
+    }
+
     fn run_tab_command(&mut self, command: MenuCommand, id: DocumentId) {
         let Some(index) = self
             .editor
@@ -680,10 +709,21 @@ impl App {
         let (first, last) = self.tab_span(id, index);
         if selection.len() > 1 && selection.contains(&id) {
             match command {
-                MenuCommand::Close => return self.close_tabs(selection),
+                MenuCommand::Close => {
+                    let closable = selection
+                        .into_iter()
+                        .filter(|tab_id| {
+                            self.editor
+                                .document(*tab_id)
+                                .is_some_and(|d| !d.is_pinned())
+                        })
+                        .collect();
+                    return self.close_tabs(closable);
+                }
                 MenuCommand::CloseOthers => {
                     let ids = docs
                         .iter()
+                        .filter(|d| !d.is_pinned())
                         .map(|d| d.id)
                         .filter(|d| !selection.contains(d))
                         .collect();
@@ -694,7 +734,12 @@ impl App {
         }
 
         match command {
-            MenuCommand::Close => self.close_tab(index),
+            MenuCommand::PinTab(pin) => self.set_tab_pinned(id, pin),
+            MenuCommand::Close => {
+                if !docs[index].is_pinned() {
+                    self.close_tab(index);
+                }
+            }
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);
                 let down = command == MenuCommand::SplitDown;
@@ -710,29 +755,12 @@ impl App {
                 self.move_active_to_new_window();
             }
             MenuCommand::ReadOnly(on) => self.set_read_only(id, on),
-            MenuCommand::CloseOthers => {
-                let ids = docs.iter().filter(|d| d.id != id).map(|d| d.id).collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseRight => {
-                let ids = docs[last + 1..].iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseLeft => {
-                let ids = docs[..first].iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseSaved => {
-                let ids = docs
-                    .iter()
-                    .filter(|d| !d.is_dirty())
-                    .map(|d| d.id)
-                    .collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseAll => {
-                let ids = docs.iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
+            MenuCommand::CloseOthers
+            | MenuCommand::CloseRight
+            | MenuCommand::CloseLeft
+            | MenuCommand::CloseSaved
+            | MenuCommand::CloseAll => {
+                self.close_tabs(tab_batch_close_ids(docs, first, last, id, command));
             }
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 if let Some(path) = path {
@@ -930,6 +958,39 @@ impl App {
         };
         field.set_caret(0, false);
         field.set_caret(stem, true);
+
+        if self.panels.sidebar.visible
+            && self.panels.sidebar.view == crate::layout::SidebarView::Files
+            && !self.sidebar_flat_list()
+            && let Some((index, depth)) = row_index.and_then(|i| {
+                self.editor
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.rows().get(i))
+                    .filter(|e| e.path == path)
+                    .map(|e| (i, e.depth))
+            })
+        {
+            self.panels.tree.motion = None;
+            self.panels.tree.scroll_x = 0.0;
+            self.panels.name_input = Some(crate::app::workspace::tree::NameInput {
+                dir: path.parent().unwrap_or(path).to_path_buf(),
+                kind,
+                index,
+                depth,
+                field,
+                error: None,
+                contents: None,
+                renaming: Some(path.to_path_buf()),
+            });
+            self.focus = Focus::Prompt;
+            self.ime.field_preedit.clear();
+            self.scroll_tree_to(index, false);
+            self.relayout();
+            self.reset_blink();
+            self.request_redraw();
+            return;
+        }
 
         if let Some(index) = row_index {
             self.scroll_tree_to(index, false);
@@ -1183,7 +1244,13 @@ impl App {
         }
 
         // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
+        let mut pruned_pins = false;
         if let Some(ws) = &mut self.editor.workspace {
+            pruned_pins = ws.prune_pinned_notes(|pin| {
+                deleted
+                    .iter()
+                    .any(|(orig, canon)| pin.starts_with(orig) || pin.starts_with(canon))
+            });
             let was = ws.rows().iter().position(|e| {
                 deleted_orig.contains(&e.path) || e.chain().iter().any(|p| deleted_orig.contains(p))
             });
@@ -1192,6 +1259,10 @@ impl App {
             ws.select(was.filter(|_| count > 0).map(|i| i.min(count - 1)));
             self.panels.tree.motion = None;
             self.clamp_tree_scroll();
+        }
+        if pruned_pins {
+            self.invalidate_flat_notes();
+            self.remember_session();
         }
 
         let message = match deleted_orig.as_slice() {
@@ -1262,4 +1333,45 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
 /// 返回复制路径时给出的文字。
 fn path_to_copy(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+fn tab_batch_close_ids(
+    docs: &[plinth_editor::Document],
+    first: usize,
+    last: usize,
+    id: DocumentId,
+    command: MenuCommand,
+) -> Vec<DocumentId> {
+    match command {
+        MenuCommand::CloseOthers => docs
+            .iter()
+            .filter(|d| !d.is_pinned() && d.id != id)
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseRight => docs
+            .get(last + 1..)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|d| !d.is_pinned())
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseLeft => docs
+            .get(..first)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|d| !d.is_pinned())
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseSaved => docs
+            .iter()
+            .filter(|d| !d.is_pinned() && !d.is_dirty())
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseAll => docs
+            .iter()
+            .filter(|d| !d.is_pinned())
+            .map(|d| d.id)
+            .collect(),
+        _ => Vec::new(),
+    }
 }

@@ -1,6 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::layout::Setting;
 
 impl App {
     /// 处理设置浮层打开时的点击。
@@ -117,6 +118,11 @@ impl App {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);
             }
+            Some(SettingsPart::SubpageEntry(Setting::StatusBar)) => {
+                self.settings.selected = Setting::StatusBar;
+                self.open_status_bar_subpage();
+            }
+            Some(SettingsPart::SubpageEntry(_)) => {}
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
             Some(SettingsPart::Record) => self.toggle_recording(),
             Some(

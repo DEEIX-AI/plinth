@@ -107,6 +107,11 @@ impl App {
                         dialog.error = None;
                     }
                 }
+                Focus::Prompt => {
+                    if let Some(entry) = &mut self.panels.name_input {
+                        entry.error = None;
+                    }
+                }
                 _ => {}
             }
         }
