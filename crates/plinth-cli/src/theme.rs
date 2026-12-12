@@ -7,14 +7,6 @@ use serde_json::{Value, json};
 
 use crate::commands::{CliError, ExitCode, Result};
 
-pub(crate) fn arguments(args: &[String]) -> Option<Vec<&str>> {
-    let mut args = args
-        .iter()
-        .map(String::as_str)
-        .filter(|arg| *arg != "--json");
-    (args.next() == Some("theme")).then(|| args.collect())
-}
-
 pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)> {
     match args {
         ["check", dir] => {
