@@ -127,6 +127,7 @@ pub(super) fn draw_typeset(
     let toggled = HashSet::new();
     let mut memo = Memo::default();
     let image_path = |url: &str| Some(PathBuf::from(url));
+    let mut draw = Some(draw);
     renderer.draw(|frame| {
         let accent = Color::hex(0x3574f0);
         let mut cx = Cx {
@@ -160,14 +161,16 @@ pub(super) fn draw_typeset(
             base_embeds: None,
             toggles: HashMap::new(),
         };
-        draw(
-            &mut cx,
-            Env {
-                color: TEXT,
-                depth: 0,
-                strike: false,
-            },
-        );
+        if let Some(draw) = draw.take() {
+            draw(
+                &mut cx,
+                Env {
+                    color: TEXT,
+                    depth: 0,
+                    strike: false,
+                },
+            );
+        }
     });
 }
 
@@ -259,14 +262,14 @@ fn focused_empty_table_never_degrades_to_raw_source() {
 
     // Caret in first empty cell, on delimiter line, and on outer pipe all render Item::Table.
     for caret in [0, 2, md_src.find("---").unwrap(), md_src.len() - 1] {
-        let raw = Raw::new(
+        let mut raw = Some(Raw::new(
             Arc::from(md_src),
             0..md_src.len(),
             md_src.len(),
             caret,
             false,
             None,
-        );
+        ));
         let mut laid = Vec::new();
         renderer.draw(|frame| {
             let accent = Color::hex(0x3574f0);
@@ -290,7 +293,7 @@ fn focused_empty_table_never_degrades_to_raw_source() {
                 toggled: &toggled,
                 text: String::new(),
                 chars: 0,
-                raw: Some(raw),
+                raw: raw.take(),
                 cell: None,
                 preedit: false,
                 line_numbers: false,

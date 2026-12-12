@@ -7,7 +7,7 @@ use super::*;
 impl SystemOutlines {
     /// 返回 CoreText 给出的字形 `glyph` 的前进宽度，按 1 em = `em` 缩放。
     ///
-    /// 测试中用来核对 swash 读出的字宽。
+    /// 测试中用来核对 `skrifa` 读出的字宽。
     pub(crate) fn advance(&self, mut glyph: u16, em: f32) -> f32 {
         // SAFETY: `glyph` 是本函数的局部变量，调用期间有效；不需要逐个字形的结果，
         // `advances` 传 null，CoreText 只返回总宽度。

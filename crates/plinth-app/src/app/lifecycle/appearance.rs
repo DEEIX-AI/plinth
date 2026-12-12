@@ -23,6 +23,7 @@ impl App {
         if let Some(lights) = &self.link.traffic_lights {
             lights.set_zoom(f64::from(zoom));
         }
+        self.measure_fonts();
         self.ime.last_area = None;
     }
 
@@ -38,15 +39,20 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按当前字号重新测量字体度量；字号或字体变化后调用。
+    /// 按当前字号与渲染缩放比例重新测量字体度量；字号、字体或缩放比例变化后调用。
     pub(in crate::app) fn measure_fonts(&mut self) {
         let Some(renderer) = &self.frame.renderer else {
             return;
         };
+        let scale = renderer.scale_factor();
         self.metrics.ui = renderer.metrics(FontKind::Ui, self.fonts.ui);
-        self.metrics.mono = renderer.metrics(FontKind::Mono, self.fonts.code);
+        self.metrics.mono = renderer
+            .metrics(FontKind::Mono, self.fonts.code)
+            .on_pixel_grid(scale);
         self.metrics.cell = self.metrics.mono.cell;
-        self.metrics.terminal = renderer.metrics(FontKind::Terminal, self.fonts.terminal);
+        self.metrics.terminal = renderer
+            .metrics(FontKind::Terminal, self.fonts.terminal)
+            .on_pixel_grid(scale);
         self.metrics.terminal_cell = self.metrics.terminal.cell;
     }
 

@@ -114,10 +114,13 @@ impl Canvas<'_> {
             IRect::new(0, area.y1 - corner_n, corner_n, corner_n),
         ];
         for corner in corners {
-            for y in corner.y0..corner.y1 {
+            let Some(v) = self.visible(corner, self.region) else {
+                continue;
+            };
+            for y in v.y0..v.y1 {
                 let py = y as f32 + 0.5;
-                for (i, p) in self.span(y, corner.x0, corner.x1).iter_mut().enumerate() {
-                    let px = (corner.x0 + i as i32) as f32 + 0.5;
+                for (i, p) in self.span(y, v.x0, v.x1).iter_mut().enumerate() {
+                    let px = (v.x0 + i as i32) as f32 + 0.5;
                     let d = rounded_distance(area, r, px, py);
                     let outer_cov = if r > 0.5 {
                         (0.5 - d).clamp(0.0, 1.0)
@@ -153,21 +156,31 @@ impl Canvas<'_> {
         let inner_x0 = corner_n;
         let inner_x1 = area.x1 - corner_n;
         if inner_x0 < inner_x1 && band > 0 {
-            for y in 0..band {
-                let d = -(y as f32 + 0.5);
-                let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-                if border_cov > 0 {
-                    for p in self.span(y, inner_x0, inner_x1) {
-                        *p = blend(*p, border_color, border_cov);
+            if let Some(v) = self.visible(
+                IRect::new(inner_x0, 0, inner_x1 - inner_x0, band),
+                self.region,
+            ) {
+                for y in v.y0..v.y1 {
+                    let d = -(y as f32 + 0.5);
+                    let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                    if border_cov > 0 {
+                        for p in self.span(y, v.x0, v.x1) {
+                            *p = blend(*p, border_color, border_cov);
+                        }
                     }
                 }
             }
-            for y in (area.y1 - band)..area.y1 {
-                let d = (y as f32 + 0.5) - area.y1 as f32;
-                let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-                if border_cov > 0 {
-                    for p in self.span(y, inner_x0, inner_x1) {
-                        *p = blend(*p, border_color, border_cov);
+            if let Some(v) = self.visible(
+                IRect::new(inner_x0, area.y1 - band, inner_x1 - inner_x0, band),
+                self.region,
+            ) {
+                for y in v.y0..v.y1 {
+                    let d = (y as f32 + 0.5) - area.y1 as f32;
+                    let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                    if border_cov > 0 {
+                        for p in self.span(y, v.x0, v.x1) {
+                            *p = blend(*p, border_color, border_cov);
+                        }
                     }
                 }
             }
@@ -176,21 +189,31 @@ impl Canvas<'_> {
         let inner_y0 = corner_n;
         let inner_y1 = area.y1 - corner_n;
         if inner_y0 < inner_y1 && band > 0 {
-            for y in inner_y0..inner_y1 {
-                for x in 0..band {
-                    let d = -(x as f32 + 0.5);
-                    let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-                    if border_cov > 0 {
-                        let p = &mut self.px[y as usize * self.stride + x as usize];
-                        *p = blend(*p, border_color, border_cov);
+            if let Some(v) = self.visible(
+                IRect::new(0, inner_y0, band, inner_y1 - inner_y0),
+                self.region,
+            ) {
+                for y in v.y0..v.y1 {
+                    for (i, p) in self.span(y, v.x0, v.x1).iter_mut().enumerate() {
+                        let d = -((v.x0 + i as i32) as f32 + 0.5);
+                        let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                        if border_cov > 0 {
+                            *p = blend(*p, border_color, border_cov);
+                        }
                     }
                 }
-                for x in (area.x1 - band)..area.x1 {
-                    let d = (x as f32 + 0.5) - area.x1 as f32;
-                    let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-                    if border_cov > 0 {
-                        let p = &mut self.px[y as usize * self.stride + x as usize];
-                        *p = blend(*p, border_color, border_cov);
+            }
+            if let Some(v) = self.visible(
+                IRect::new(area.x1 - band, inner_y0, band, inner_y1 - inner_y0),
+                self.region,
+            ) {
+                for y in v.y0..v.y1 {
+                    for (i, p) in self.span(y, v.x0, v.x1).iter_mut().enumerate() {
+                        let d = ((v.x0 + i as i32) as f32 + 0.5) - area.x1 as f32;
+                        let border_cov = ((d + w + 0.5).clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
+                        if border_cov > 0 {
+                            *p = blend(*p, border_color, border_cov);
+                        }
                     }
                 }
             }

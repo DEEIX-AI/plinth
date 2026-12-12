@@ -12,7 +12,8 @@ use web_time::{Duration, Instant};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use crate::draw::canvas::Canvas;
+use crate::draw::canvas::{Canvas, IRect};
+use crate::region::{self, Region};
 
 /// 停止绘制后释放窗口缓冲之前等待的时长。
 ///
@@ -36,6 +37,10 @@ pub(crate) struct Presenter {
     presented: Option<Instant>,
     /// 空闲时能否释放表面：Wayland 上为 `false`（见模块文档）。
     releasable: bool,
+    /// 系统是否保留上次提交之外的区域：Windows 与 Wayland 为 `true`，X11 为 `false`。
+    partial: bool,
+    /// 当前尺寸下是否已至少成功呈现过一帧。
+    has_presented: bool,
 }
 
 impl Presenter {
@@ -48,9 +53,9 @@ impl Presenter {
         let context = softbuffer::Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface =
             softbuffer::Surface::new(&context, window.clone()).map_err(|e| e.to_string())?;
-        let wayland = window
-            .window_handle()
-            .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
+        let raw = window.window_handle().map(|handle| handle.as_raw());
+        let wayland = matches!(raw, Ok(RawWindowHandle::Wayland(_)));
+        let x11 = matches!(raw, Ok(RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)));
         let mut presenter = Self {
             context,
             window: window.clone(),
@@ -59,6 +64,8 @@ impl Presenter {
             height: 0,
             presented: None,
             releasable: !wayland,
+            partial: !x11,
+            has_presented: false,
         };
         let size = window.inner_size();
         presenter.resize(size.width, size.height, window.scale_factor());
@@ -69,8 +76,11 @@ impl Presenter {
     ///
     /// 表面已释放时只记下尺寸，重建时使用。
     pub(crate) fn resize(&mut self, width: u32, height: u32, _scale: f64) {
-        self.width = width.max(1);
-        self.height = height.max(1);
+        let size = (width.max(1), height.max(1));
+        if size != (self.width, self.height) {
+            (self.width, self.height) = size;
+            self.has_presented = false;
+        }
         if let Some(surface) = &mut self.surface {
             let _ = surface.resize(nonzero(self.width), nonzero(self.height));
         }
@@ -90,7 +100,7 @@ impl Presenter {
     pub(crate) fn frame(
         &mut self,
         timed: bool,
-        paint: impl FnOnce(Canvas<'_>),
+        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<Region>,
     ) -> Option<Duration> {
         let (width, height) = (self.width as usize, self.height as usize);
         let acquire_start = timed.then(Instant::now);
@@ -106,20 +116,26 @@ impl Presenter {
             return Some(Duration::ZERO);
         };
         // 调整尺寸失败时缓冲还是原来的大小，装不下这一帧，跳过。
-        if buffer.len() < width * height {
+        if buffer.len() != width * height {
             return Some(Duration::ZERO);
         }
+        let partial = self.partial && !invalidated(&self.window);
+        let age = u32::from(buffer.age());
         let pre_present = acquire_start.map_or(Duration::ZERO, |t| t.elapsed());
-        paint(Canvas {
-            px: &mut buffer[..],
-            width,
-            height,
-            stride: width,
-        });
+        let painted = paint(
+            Canvas::new(&mut buffer[..], width, height, width),
+            (age > 0).then_some(age),
+        );
         let commit_start = timed.then(Instant::now);
-        let _ = buffer.present();
+        let mut rects = [UNSET; region::MAX];
+        let size = (self.width, self.height);
+        let _ = match damage(painted.filter(|_| partial), size, &mut rects) {
+            Some(rects) => buffer.present_with_damage(rects),
+            None => buffer.present(),
+        };
         flush_copies();
         let present = pre_present + commit_start.map_or(Duration::ZERO, |t| t.elapsed());
+        self.has_presented = true;
         self.presented = Some(Instant::now());
         Some(present)
     }
@@ -147,8 +163,16 @@ impl Presenter {
     /// 设置窗口是否在前台；`softbuffer` 的缓冲不区分前后台，什么也不做。
     pub(crate) fn set_foreground(&mut self, _foreground: bool) {}
 
+    /// 当前窗口系统是否仍保留上一帧画面（前置规避 `cpui#425`：Windows 上未系统失效时直接跳过空闲帧拷贝）。
+    #[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
+    pub(crate) fn retains(&self) -> bool {
+        self.has_presented && self.partial && !invalidated(&self.window)
+    }
+
     /// 设置窗口是否完全看不见；空闲的缓冲由 [`Self::make_idle_purgeable`] 释放，此处不做处理。
-    pub(crate) fn set_occluded(&mut self, _occluded: bool) {}
+    pub(crate) fn set_occluded(&mut self, _occluded: bool) -> bool {
+        false
+    }
 
     /// `softbuffer` 始终以不透明格式呈现，不支持窗口级逐像素透明。
     #[cfg_attr(all(unix, not(target_os = "macos")), allow(dead_code))]
@@ -171,6 +195,58 @@ fn flush_copies() {
 
 #[cfg(not(windows))]
 fn flush_copies() {}
+
+/// 检查窗口是否已被系统标记重绘区域（winit 在 Windows 清空更新区之前即触发重绘事件）。
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn invalidated(window: &Window) -> bool {
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|h| h.as_raw()) else {
+        return false;
+    };
+    // SAFETY: 句柄来自存活窗口；传入空矩形指针仅查询是否存在无效区，不清除也不修改系统状态。
+    unsafe {
+        windows_sys::Win32::Graphics::Gdi::GetUpdateRect(
+            handle.hwnd.get() as _,
+            std::ptr::null_mut(),
+            0,
+        ) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn invalidated(_window: &Window) -> bool {
+    false
+}
+
+/// [`damage`] 填入局部脏区前的占位矩形。
+const UNSET: softbuffer::Rect = softbuffer::Rect {
+    x: 0,
+    y: 0,
+    width: NonZeroU32::MIN,
+    height: NonZeroU32::MIN,
+};
+
+/// 将本帧实绘的脏区裁剪为 `softbuffer` 所需的物理矩形切片；空集或无法局部提交时返回 `None`。
+fn damage(
+    painted: Option<Region>,
+    (width, height): (u32, u32),
+    out: &mut [softbuffer::Rect; region::MAX],
+) -> Option<&[softbuffer::Rect]> {
+    let all = IRect::new(0, 0, width as i32, height as i32);
+    let mut count = 0;
+    for rect in painted?.iter().map(|rect| rect.intersect(all)) {
+        if !rect.is_empty() {
+            out[count] = softbuffer::Rect {
+                x: rect.x0 as u32,
+                y: rect.y0 as u32,
+                width: nonzero(rect.width() as u32),
+                height: nonzero(rect.height() as u32),
+            };
+            count += 1;
+        }
+    }
+    (count > 0).then(|| &out[..count])
+}
 
 /// 把不小于 1 的尺寸转为 `NonZeroU32`。
 fn nonzero(value: u32) -> NonZeroU32 {

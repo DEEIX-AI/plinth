@@ -246,6 +246,8 @@ impl App {
                 frame_log: crate::frame_log::FrameLog::from_env(),
                 presented: 0,
                 dirty: true,
+                damage: crate::app::lifecycle::FrameDamage::Full,
+                scroll_snapshot: None,
                 backdrop: crate::ui::SurfaceCache::default(),
             },
             link: crate::app::lifecycle::AppLink {

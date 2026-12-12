@@ -381,8 +381,13 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 self.cancel_touch();
                 self.window_frame_changed();
-                if let Some(renderer) = &mut self.frame.renderer {
+                let rescaled = self.frame.renderer.as_mut().is_some_and(|renderer| {
+                    let before = renderer.scale_factor();
                     renderer.resize();
+                    renderer.scale_factor() != before
+                });
+                if rescaled {
+                    self.measure_fonts();
                 }
 
                 // 先摆放窗口控制按钮，并同步窗口圆角，布局按本次状态计算。
@@ -897,6 +902,24 @@ impl App {
         {
             renderer.set_hardware_caret_visible(visible);
             return;
+        }
+        if self.hardware_caret_eligible()
+            && let Some(doc) = self.editor.active()
+            && matches!(doc.tab_surface(), plinth_editor::TabSurface::Text)
+            && doc.extra_selections().is_empty()
+            && let Some(cursor) = self.ime.cursor
+        {
+            let band = Rect::new(
+                self.layout.text.x,
+                cursor.y - 2.0,
+                self.layout.text.w,
+                cursor.h + 4.0,
+            )
+            .intersect(self.layout.text);
+            if band.w > 0.0 && band.h > 0.0 {
+                self.request_damage_redraw(band);
+                return;
+            }
         }
         if (self.focus == Focus::Dialog && self.overlays.form_dialog.is_some())
             || (self.focus == Focus::Picker && self.picker_backdrop_eligible())

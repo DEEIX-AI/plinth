@@ -938,8 +938,21 @@ impl App {
     /// 标记画面为脏，下一帧完整重绘，并使底层静态快照失效。
     pub(crate) fn request_redraw(&mut self) {
         self.frame.dirty = true;
+        self.frame.damage = lifecycle::FrameDamage::Full;
         self.frame.backdrop.invalidate();
         self.fetch_tree();
+    }
+
+    /// 标记画面为脏并声明下一帧仅需重绘逻辑像素矩形 `rect`（如已有全量请求则保留全量）。
+    pub(crate) fn request_damage_redraw(&mut self, rect: Rect) {
+        self.frame.dirty = true;
+        match &mut self.frame.damage {
+            lifecycle::FrameDamage::Idle => {
+                self.frame.damage = lifecycle::FrameDamage::Partial(vec![rect]);
+            }
+            lifecycle::FrameDamage::Partial(rects) => rects.push(rect),
+            lifecycle::FrameDamage::Full => {}
+        }
     }
 
     /// 标记画面为脏，但声明本帧变更仅发生在顶层浮层/模态卡片内部，保留底层静态主区快照可复用。

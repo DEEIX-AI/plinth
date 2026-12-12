@@ -247,12 +247,7 @@ fn cached_strokes_look_the_same_as_direct_ones() {
 
     let (w, h) = (image.width as usize, image.height as usize);
     let mut px = vec![0; w * h];
-    let mut canvas = Canvas {
-        px: &mut px,
-        width: w,
-        height: h,
-        stride: w,
-    };
+    let mut canvas = Canvas::new(&mut px, w, h, w);
     canvas.fill(background.argb());
     let all = IRect::new(0, 0, w as i32, h as i32);
     for x in [2.25, 22.25] {
@@ -302,28 +297,27 @@ fn nothing_is_drawn_outside_within() {
 #[cfg(target_os = "macos")]
 #[test]
 fn system_outline_glyphs_sit_on_the_baseline() {
-    // 由系统提供轮廓的字形与 swash 光栅化的字形在同一条基线上：`top` 是位图上边缘在基线以上
+    // 由系统提供轮廓的字形与 `zeno` 光栅化的字形在同一条基线上：`top` 是位图上边缘在基线以上
     // 的高度。「中」上至约 0.82 em、下至约 -0.11 em；「一」在 0.33–0.40 em 之间。
     let file = FontSpec::Name("苹方-简".into()).resolve().unwrap();
     let face = text::face::Face::open(&file).unwrap();
-    let charmap = face.font().charmap();
     let text::face::SystemFill::Mask(zhong) =
-        face.fill_system(charmap.map('中'), 100.0, 0.0, 0.0, 0.0)
+        face.fill_system(face.glyph('中'), 100.0, 0.0, (0.0, 1.0), 0.0)
     else {
-        return; // 旧版 macOS 的苹方由 swash 读取。
+        return; // 旧版 macOS 的苹方直接读取轮廓。
     };
     let zhong = zhong.unwrap();
     assert!((80..=84).contains(&zhong.top), "{}", zhong.top);
     assert!((92..=96).contains(&zhong.height), "{}", zhong.height);
     let text::face::SystemFill::Mask(yi) =
-        face.fill_system(charmap.map('一'), 100.0, 0.0, 0.0, 0.0)
+        face.fill_system(face.glyph('一'), 100.0, 0.0, (0.0, 1.0), 0.0)
     else {
         unreachable!();
     };
     let yi = yi.unwrap();
     assert!((40..=41).contains(&yi.top), "{}", yi.top);
     assert!(matches!(
-        face.fill_system(charmap.map(' '), 100.0, 0.0, 0.0, 0.0),
+        face.fill_system(face.glyph(' '), 100.0, 0.0, (0.0, 1.0), 0.0),
         text::face::SystemFill::Mask(None)
     ));
     // 有覆盖率：笔画中间是实心的（覆盖率接近 255）。
@@ -608,6 +602,8 @@ fn hinting_sharpens_horizontal_stems_and_keeps_advances() {
     let draw = |hinting: bool| {
         let black = Color::hex(0x000000);
         let mut renderer = Renderer::offscreen(120.0, 24.0, 1.0, black, Some(&font), None).unwrap();
+        // 使用灰度抗锯齿避免 Linux fontconfig 覆盖微调开关或启用亚像素滤波影响边缘统计。
+        renderer.set_text_antialias(TextAntialias::Grayscale);
         renderer.set_hinting(hinting);
         let mut end = 0.0;
         renderer.draw(|frame| {
@@ -790,5 +786,566 @@ fn text_family_renders_requested_family_and_falls_back_cleanly() {
     assert!(
         w_mono > w_prop,
         "Menlo fixed advance should exceed Helvetica 'iiii'"
+    );
+}
+
+#[test]
+fn set_zoom_round_trips_without_floating_point_drift() {
+    let mut renderer =
+        Renderer::offscreen(120.0, 60.0, 1.5, Color::hex(0xffffff), None, None).unwrap();
+    let initial = renderer.scale_factor();
+    for zoom in [1.1, 1.25, 1.5, 0.85, 1.33, 1.1, 1.0] {
+        renderer.set_zoom(zoom);
+    }
+    assert_eq!(renderer.scale_factor(), initial);
+    renderer.set_zoom(f32::NAN);
+    assert_eq!(renderer.scale_factor(), initial);
+    renderer.set_zoom(-2.0);
+    assert_eq!(renderer.scale_factor(), initial);
+}
+
+#[test]
+fn metrics_on_pixel_grid_aligns_cell_to_whole_physical_pixels() {
+    let renderer = Renderer::offscreen(120.0, 60.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let base = renderer.metrics(FontKind::Mono, 13.0);
+    for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+        let aligned = base.on_pixel_grid(scale);
+        let px = aligned.cell * scale;
+        assert!(
+            (px - px.round()).abs() < 1e-4,
+            "scale={scale}: cell*scale={px}"
+        );
+        assert_eq!(aligned.ascent, base.ascent);
+        assert_eq!(aligned.descent, base.descent);
+    }
+}
+
+#[test]
+fn cell_painter_keeps_wide_glyphs_inside_cell_and_preserves_box_drawing() {
+    let bg = Color::hex(0xffffff);
+    let fg = Color::hex(0x111111);
+    let mut renderer = Renderer::offscreen(120.0, 40.0, 1.0, bg, None, None).unwrap();
+    let clip = Rect::new(0.0, 0.0, 120.0, 40.0);
+    // 用很窄的格子绘制大字号宽字母，确认不会向左/向右溢出相邻单元格。
+    let cell = 6.0;
+    let x = 24.0;
+    renderer.draw(|frame| {
+        let mut p = frame.cell_painter(16.0, 26.0, cell, clip);
+        p.draw_char(FontKind::Ui, x, 1, 'W', fg);
+    });
+    let img = renderer.image().unwrap();
+    let bg_px = bg.argb();
+    for row in 0..img.height as usize {
+        for col in 0..24 {
+            assert_eq!(
+                img.pixels[row * img.width as usize + col],
+                bg_px,
+                "left overflow at ({col}, {row})"
+            );
+        }
+        for col in 30..img.width as usize {
+            assert_eq!(
+                img.pixels[row * img.width as usize + col],
+                bg_px,
+                "right overflow at ({col}, {row})"
+            );
+        }
+    }
+
+    // 制表符即使窄格也不应被缩小，左右边界仍触及相邻格。
+    let mut box_r = Renderer::offscreen(120.0, 40.0, 1.0, bg, None, None).unwrap();
+    box_r.draw(|frame| {
+        let mut p = frame.cell_painter(16.0, 26.0, cell, clip);
+        p.draw_char(FontKind::Mono, x, 1, '─', fg);
+    });
+    let box_img = box_r.image().unwrap();
+    let has_ink = (0..box_img.height as usize)
+        .any(|row| (24..30).any(|col| box_img.pixels[row * box_img.width as usize + col] != bg_px));
+    assert!(has_ink, "box drawing glyph should still draw");
+}
+
+#[test]
+fn snap_strokes_and_width_align_to_physical_pixels() {
+    assert_eq!(snap_stroke_width(1.0, 1.0), 1.0);
+    assert_eq!(snap_stroke_width(1.0, 1.5), 1.0 / 1.5);
+    assert_eq!(snap_stroke_width(1.0, 1.75), 1.0 / 1.75);
+    assert_eq!(snap_stroke_width(1.0, 2.0), 1.0);
+
+    for scale in [1.0f32, 1.25, 1.5, 2.0] {
+        let width = 1.25;
+        let shapes = [
+            Stroke::Line(10.3, 12.15, 20.3, 12.15),
+            Stroke::Line(15.3, 8.15, 15.3, 18.15),
+        ];
+        let mut snapped = Vec::new();
+        draw::snap::snap_strokes(&shapes, width, scale, &mut snapped);
+        assert_eq!(snapped.len(), 2);
+        if let Stroke::Line(_, y0, _, y1) = snapped[0] {
+            assert!((y0 - y1).abs() < 1e-4);
+            let half = width * scale * 0.5;
+            let cy = y0 * scale;
+            let whole = |v: f32| (v - v.round()).abs() < 1e-3;
+            assert!(
+                whole(cy - half) || whole(cy + half),
+                "scale={scale}: horizontal stem y={cy}, half={half}"
+            );
+        }
+    }
+}
+
+#[test]
+fn parallel_pending_glyphs_match_single_threaded_output_bit_for_bit() {
+    let bg = Color::hex(0x1e1e1e);
+    let paint_scene = |frame: &mut Frame<'_>| {
+        let clip = frame.bounds();
+        frame.rounded(
+            Rect::new(20.0, 20.0, 760.0, 560.0),
+            Color::hex(0x252526),
+            10.0,
+        );
+        frame.shadow(
+            Rect::new(80.0, 80.0, 320.0, 200.0),
+            8.0,
+            12.0,
+            4.0,
+            Color::hex(0x000000).alpha(0.35),
+            None,
+        );
+        frame.rounded(
+            Rect::new(80.0, 80.0, 320.0, 200.0),
+            Color::hex(0x2d2d30),
+            8.0,
+        );
+        for row in 0..18 {
+            let y = 105.0 + row as f32 * 22.0;
+            frame.text(
+                FontKind::Ui,
+                14.0,
+                96.0,
+                y,
+                "Plinth render batch 1 并行字形混色验证 ABCabc 123",
+                Color::hex(0xe4e4e7),
+                clip,
+            );
+        }
+        // 在已入队文字之上叠加矩形和半透明快照恢复，验证 settle/flush 严格保持绘制顺序。
+        frame.rect_clipped(
+            Rect::new(140.0, 130.0, 180.0, 70.0),
+            Color::hex(0x3574f0).alpha(0.65),
+            6.0,
+            clip,
+        );
+        let snap = frame.snapshot(Rect::new(80.0, 80.0, 240.0, 140.0));
+        frame.restore_tinted(&snap, Color::hex(0x000000).alpha(0.2));
+        let cell = frame.metrics(FontKind::Mono, 13.0).cell;
+        let mut p = frame.cell_painter(13.0, 520.0, cell, clip);
+        for (i, ch) in "fn main() { let 中文 = 42; }".chars().enumerate() {
+            let cells = if ch as u32 > 0x2e80 { 2 } else { 1 };
+            p.draw_char(
+                FontKind::Mono,
+                40.0 + i as f32 * cell,
+                cells,
+                ch,
+                Color::hex(0x9cdcfe),
+            );
+        }
+    };
+
+    let mut serial = Renderer::offscreen(800.0, 600.0, 1.5, bg, None, None)
+        .unwrap()
+        .with_threads(1);
+    let mut parallel = Renderer::offscreen(800.0, 600.0, 1.5, bg, None, None)
+        .unwrap()
+        .with_threads(4);
+    serial.draw(paint_scene);
+    parallel.draw(paint_scene);
+    assert_eq!(
+        serial.image().unwrap().pixels,
+        parallel.image().unwrap().pixels,
+        "parallel glyph queue must produce identical pixels to serial drawing"
+    );
+}
+
+#[test]
+fn partial_damage_matches_full_redraw_across_triple_buffers() {
+    let bg = Color::hex(0x1e1e1e);
+    let paint_state = |frame: &mut Frame<'_>, step: usize| {
+        let clip = frame.bounds();
+        frame.rounded(
+            Rect::new(10.0, 10.0, 100.0, 50.0),
+            Color::hex(0x252526),
+            4.0,
+        );
+        frame.text(
+            FontKind::Ui,
+            13.0,
+            18.0,
+            38.0,
+            if step.is_multiple_of(2) {
+                "Alpha"
+            } else {
+                "Beta!"
+            },
+            Color::hex(0xe4e4e7),
+            clip,
+        );
+
+        let badge = Rect::new(150.0, 20.0, 90.0, 40.0);
+        let badge_color = match step {
+            1 => Color::hex(0x3574f0),
+            2 | 3 => Color::hex(0x2ea043),
+            _ => Color::hex(0xd29922),
+        };
+        frame.rounded(badge, badge_color, 6.0);
+
+        let footer = Rect::new(20.0, 110.0, 220.0, 40.0);
+        frame.rect(footer, Color::hex(0x2d2d30));
+        if step >= 3 {
+            frame.rect(
+                Rect::new(30.0, 120.0, 20.0 * step as f32, 16.0),
+                Color::hex(0xffffff),
+            );
+        }
+    };
+
+    let mut partial = Renderer::offscreen(280.0, 180.0, 1.0, bg, None, None)
+        .unwrap()
+        .with_buffers(3);
+    let mut reference = Renderer::offscreen(280.0, 180.0, 1.0, bg, None, None).unwrap();
+
+    partial.draw(|frame| paint_state(frame, 0));
+    reference.draw(|frame| paint_state(frame, 0));
+    assert_eq!(
+        partial.image().unwrap().pixels,
+        reference.image().unwrap().pixels,
+    );
+
+    let damages: [&[Rect]; 5] = [
+        &[
+            Rect::new(148.0, 18.0, 94.0, 44.0),
+            Rect::new(8.0, 8.0, 104.0, 54.0),
+        ],
+        &[Rect::new(148.0, 18.0, 94.0, 44.0)],
+        &[
+            Rect::new(18.0, 108.0, 224.0, 44.0),
+            Rect::new(8.0, 8.0, 104.0, 54.0),
+        ],
+        &[
+            Rect::new(148.0, 18.0, 94.0, 44.0),
+            Rect::new(18.0, 108.0, 224.0, 44.0),
+        ],
+        &[
+            Rect::new(8.0, 8.0, 104.0, 54.0),
+            Rect::new(148.0, 18.0, 94.0, 44.0),
+        ],
+    ];
+
+    for (i, rects) in damages.iter().enumerate() {
+        let step = i + 1;
+        for &r in *rects {
+            partial.damage_next_frame(r);
+        }
+        partial.draw(|frame| paint_state(frame, step));
+        reference.draw(|frame| paint_state(frame, step));
+        assert_eq!(
+            partial.image().unwrap().pixels,
+            reference.image().unwrap().pixels,
+            "partial damage mismatch on step {step}"
+        );
+    }
+}
+
+#[test]
+fn scroll_next_frame_matches_full_redraw_across_triple_buffers() {
+    let bg = Color::hex(0x18181b);
+    let scroll_area = Rect::new(20.0, 20.0, 260.0, 220.0);
+    let paint_scrolled = |frame: &mut Frame<'_>, scroll_y: f32| {
+        let clip = frame.bounds();
+        // 滚动区外框线与固定徽章保持不动。
+        frame.rect(Rect::new(0.0, 0.0, 320.0, 18.0), Color::hex(0x27272a));
+        frame.rect(Rect::new(0.0, 0.0, 18.0, 260.0), Color::hex(0x27272a));
+        frame.rect(Rect::new(284.0, 20.0, 20.0, 220.0), Color::hex(0x3f3f46));
+
+        let cell = frame.metrics(FontKind::Mono, 13.0).cell;
+        frame.within(scroll_area, |frame| {
+            frame.rect(scroll_area, Color::hex(0x1e1e1e));
+            for row in 0..40usize {
+                let y = scroll_area.y + 8.0 + row as f32 * 20.0 - scroll_y;
+                if y + 20.0 <= scroll_area.y || y >= scroll_area.bottom() {
+                    continue;
+                }
+                let tag = Rect::new(scroll_area.x + 8.0, y + 3.0, 12.0, 14.0);
+                let color = if row.is_multiple_of(2) {
+                    Color::hex(0x3574f0)
+                } else {
+                    Color::hex(0xd97706)
+                };
+                frame.rect_clipped(tag, color, 2.0, scroll_area);
+                let mut p = frame.cell_painter(13.0, y + 15.0, cell, scroll_area);
+                for (i, ch) in "line_0123456789_abcd".chars().enumerate() {
+                    p.draw_char(
+                        FontKind::Mono,
+                        scroll_area.x + 28.0 + i as f32 * cell,
+                        1,
+                        ch,
+                        Color::hex(0xe4e4e7),
+                    );
+                }
+            }
+        });
+        let _ = clip;
+    };
+
+    let mut blitted = Renderer::offscreen(320.0, 260.0, 1.0, bg, None, None)
+        .unwrap()
+        .with_buffers(3);
+    let mut reference = Renderer::offscreen(320.0, 260.0, 1.0, bg, None, None).unwrap();
+
+    let mut scroll_y = 60.0f32;
+    blitted.draw(|frame| paint_scrolled(frame, scroll_y));
+    reference.draw(|frame| paint_scrolled(frame, scroll_y));
+    assert_eq!(
+        blitted.image().unwrap().pixels,
+        reference.image().unwrap().pixels
+    );
+
+    // 涵盖向下、向上，以及非整数物理像素滚动自动回退全区标脏。
+    for delta_y in [-24.0f32, -12.0, 16.0, -7.3, 20.0] {
+        scroll_y -= delta_y;
+        blitted.scroll_next_frame(scroll_area, 0.0, delta_y);
+        blitted.damage_next_frame(Rect::new(284.0, 20.0, 20.0, 220.0));
+        blitted.draw(|frame| paint_scrolled(frame, scroll_y));
+        reference.draw(|frame| paint_scrolled(frame, scroll_y));
+        assert_eq!(
+            blitted.image().unwrap().pixels,
+            reference.image().unwrap().pixels,
+            "scroll blit mismatch after delta_y={delta_y}"
+        );
+    }
+}
+
+#[test]
+fn unchanged_frame_with_empty_damage_is_skipped() {
+    let mut renderer = Renderer::offscreen(120.0, 80.0, 1.0, Color::hex(0xffffff), None, None)
+        .unwrap()
+        .with_buffers(2);
+    renderer.draw(|frame| frame.rect(Rect::new(10.0, 10.0, 30.0, 20.0), Color::hex(0x2563eb)));
+    let before = renderer.image().unwrap().pixels.clone();
+
+    renderer.damage_next_frame(Rect::new(0.0, 0.0, 0.0, 0.0));
+    let mut called = false;
+    assert!(renderer.draw(|_| called = true));
+    assert!(!called);
+    assert_eq!(renderer.image().unwrap().pixels, before);
+}
+
+#[test]
+fn within_damage_and_cell_painter_skip_off_damage_content() {
+    let bg = Color::hex(0x111827);
+    let paint_scene =
+        |frame: &mut Frame<'_>, off_called: &mut bool, on_called: &mut bool, bounds: Rect| {
+            frame.within_damage(Rect::new(100.0, 80.0, 50.0, 20.0), |_| *off_called = true);
+            frame.within_damage(Rect::new(10.0, 10.0, 50.0, 20.0), |frame| {
+                *on_called = true;
+                assert!(frame.intersects_damage(Rect::new(12.0, 12.0, 20.0, 10.0)));
+                assert!(!frame.intersects_damage(Rect::new(120.0, 85.0, 10.0, 10.0)));
+                assert!(frame.damage_rect().w > 0.0);
+            });
+            let cell = frame.metrics(FontKind::Mono, 13.0).cell;
+            let mut inside = frame.cell_painter(13.0, 24.0, cell, bounds);
+            inside.draw_char(FontKind::Mono, 14.0, 1, 'A', Color::hex(0xf9fafb));
+            let mut outside = frame.cell_painter(13.0, 96.0, cell, bounds);
+            outside.draw_char(FontKind::Mono, 14.0, 1, 'Z', Color::hex(0xf9fafb));
+        };
+
+    let mut r = Renderer::offscreen(200.0, 120.0, 1.0, bg, None, None).unwrap();
+    r.draw(|_| {});
+
+    r.damage_next_frame(Rect::new(10.0, 10.0, 60.0, 30.0));
+    let (mut off_called, mut on_called) = (false, false);
+    r.draw(|frame| {
+        let bounds = frame.bounds();
+        paint_scene(frame, &mut off_called, &mut on_called, bounds);
+    });
+    assert!(!off_called);
+    assert!(on_called);
+
+    // 脏区内的文字像素与整帧绘制完全一致；脏区外（y=96 行）未被修改。
+    let mut full = Renderer::offscreen(200.0, 120.0, 1.0, bg, None, None).unwrap();
+    let (mut dummy_off, mut dummy_on) = (false, false);
+    full.draw(|frame| {
+        let bounds = frame.bounds();
+        paint_scene(frame, &mut dummy_off, &mut dummy_on, bounds);
+    });
+    let partial_px = &r.image().unwrap().pixels;
+    let full_px = &full.image().unwrap().pixels;
+    assert_eq!(
+        &partial_px[10 * 200..40 * 200],
+        &full_px[10 * 200..40 * 200]
+    );
+    assert!(partial_px[70 * 200..].iter().all(|&p| p == bg.argb()));
+}
+
+#[test]
+fn subpixel_antialias_renders_rgb_fringes_and_falls_back_on_transparent() {
+    let mut renderer = Renderer::offscreen(200.0, 48.0, 1.0, Color::hex(0xffffff), None, None)
+        .expect("系统里有界面字体");
+    renderer.set_text_antialias(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+    assert_eq!(
+        renderer.text_antialias(),
+        TextAntialias::Subpixel(SubpixelOrder::Rgb)
+    );
+    renderer.draw(|frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    let subpixel = &renderer.image().unwrap().pixels;
+    assert!(
+        subpixel.iter().any(|&p| ((p >> 16) & 0xff) != (p & 0xff)),
+        "LCD subpixel rendering should differ between R and B channels on glyph edges"
+    );
+
+    renderer.set_text_antialias(TextAntialias::Grayscale);
+    renderer.draw(|frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    let gray = &renderer.image().unwrap().pixels;
+    assert!(
+        gray.iter()
+            .all(|&p| ((p >> 16) & 0xff) == ((p >> 8) & 0xff) && ((p >> 8) & 0xff) == (p & 0xff))
+    );
+
+    renderer.set_text_antialias(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+    let transparent = renderer.draw_transparent(200.0, 48.0, |frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    assert!(transparent.pixels.iter().any(|&p| (p >> 24) > 0));
+    assert!(
+        transparent
+            .pixels
+            .iter()
+            .all(|&p| ((p >> 16) & 0xff) == ((p >> 8) & 0xff) && ((p >> 8) & 0xff) == (p & 0xff))
+    );
+}
+
+#[test]
+fn desktop_monochrome_antialias_thresholds_coverage() {
+    let mut renderer = Renderer::offscreen(200.0, 48.0, 1.0, Color::hex(0xffffff), None, None)
+        .expect("系统里有界面字体");
+    renderer.set_text_antialias(TextAntialias::System);
+    assert!(renderer.set_desktop_text_settings(DesktopTextSettings {
+        antialias: Some(DesktopAntialias::None),
+        hinting: Some(true),
+    }));
+    assert!(!renderer.set_desktop_text_settings(DesktopTextSettings {
+        antialias: Some(DesktopAntialias::None),
+        hinting: Some(true),
+    }));
+    renderer.draw(|frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    let px = &renderer.image().unwrap().pixels;
+    assert!(px.contains(&0xff00_0000));
+    assert!(px.iter().all(|&p| p == 0xffff_ffff || p == 0xff00_0000));
+}
+
+#[test]
+fn context_sliced_text_in_keeps_consistency_across_split_ranges() {
+    let text = "中文“引用”Hello";
+    let split = "中文".len();
+    let bg = Color::hex(0x1e1e1e);
+    let fg = Color::hex(0xe5e7eb);
+
+    let mut whole_r = Renderer::offscreen(300.0, 48.0, 2.0, bg, None, None).unwrap();
+    let mut whole_w = 0.0;
+    whole_r.draw(|frame| {
+        let all = frame.bounds();
+        whole_w = frame.text_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            (8.0, 30.0),
+            text,
+            0..text.len(),
+            fg,
+            all,
+        );
+    });
+
+    let mut split_r = Renderer::offscreen(300.0, 48.0, 2.0, bg, None, None).unwrap();
+    split_r.draw(|frame| {
+        let all = frame.bounds();
+        let m_all = frame.measure_in(FontKind::Ui, Faux::default(), 16.0, text, 0..text.len());
+        let m_1 = frame.measure_in(FontKind::Ui, Faux::default(), 16.0, text, 0..split);
+        let m_2 = frame.measure_in(FontKind::Ui, Faux::default(), 16.0, text, split..text.len());
+        let adv_2: f32 = frame
+            .advances_in(FontKind::Ui, Faux::default(), 16.0, text, split..text.len())
+            .iter()
+            .sum();
+        assert!((m_all - (m_1 + m_2)).abs() < 1e-4);
+        assert!((m_2 - adv_2).abs() < 1e-4);
+
+        let mid = frame.text_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            (8.0, 30.0),
+            text,
+            0..split,
+            fg,
+            all,
+        );
+        let end = frame.text_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            (mid, 30.0),
+            text,
+            split..text.len(),
+            fg,
+            all,
+        );
+        assert!((mid - 8.0 - m_1).abs() < 1e-4);
+        assert!((end - whole_w).abs() < 1e-4);
+    });
+
+    assert_eq!(
+        whole_r.image().unwrap().pixels,
+        split_r.image().unwrap().pixels
     );
 }

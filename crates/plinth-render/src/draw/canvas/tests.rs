@@ -11,12 +11,7 @@ const ALL: IRect = IRect {
 };
 
 fn canvas(px: &mut [u32], w: usize, h: usize) -> Canvas<'_> {
-    Canvas {
-        px,
-        width: w,
-        height: h,
-        stride: w,
-    }
+    Canvas::new(px, w, h, w)
 }
 
 #[test]
@@ -269,12 +264,7 @@ fn rect_is_clipped_to_canvas_and_clip() {
 #[test]
 fn stride_padding_is_untouched() {
     let mut px = vec![7u32; 6 * 2];
-    let mut c = Canvas {
-        px: &mut px,
-        width: 4,
-        height: 2,
-        stride: 6,
-    };
+    let mut c = Canvas::new(&mut px, 4, 2, 6);
     c.rect(IRect::new(0, 0, 100, 100), 0xff00_00ff, ALL, None);
     assert_eq!(&px[4..6], &[7, 7]);
     assert_eq!(px[6], 0xff00_00ff);
@@ -677,12 +667,7 @@ mod composite_bench {
     fn measure_composite() {
         let (w, h) = (1440usize, 1040usize);
         let mut px = vec![0xff20_2020u32; w * h];
-        let mut c = Canvas {
-            px: &mut px,
-            width: w,
-            height: h,
-            stride: w,
-        };
+        let mut c = Canvas::new(&mut px, w, h, w);
         let area = IRect::new(0, 0, w as i32, h as i32);
         let (area, layer) = c.copy(area);
         let start = web_time::Instant::now();
@@ -697,12 +682,7 @@ mod composite_bench {
         println!("不缩放合成 {:?}", start.elapsed() / 10);
         let (rw, rh) = (1800usize, 2160usize);
         let mut rpx = vec![0xff20_2020u32; rw * rh];
-        let mut rc = Canvas {
-            px: &mut rpx,
-            width: rw,
-            height: rh,
-            stride: rw,
-        };
+        let mut rc = Canvas::new(&mut rpx, rw, rh, rw);
         let rarea = IRect::new(0, 0, rw as i32, rh as i32);
         let (rarea, rlayer) = rc.copy(rarea);
         let start = web_time::Instant::now();
@@ -779,23 +759,13 @@ fn layered_fill_matches_filling_then_drawing_each_rect() {
         let len = stride * h - if short { stride - w } else { 0 };
         let rects = &rects[..count];
         let mut want = vec![7; len];
-        let mut c = Canvas {
-            px: &mut want,
-            width: w,
-            height: h,
-            stride,
-        };
+        let mut c = Canvas::new(&mut want, w, h, stride);
         c.fill(0x123456);
         for &(area, color) in rects {
             c.rect(area, color | 0xff00_0000, ALL, None);
         }
         let mut got = vec![7; len];
-        let mut c = Canvas {
-            px: &mut got,
-            width: w,
-            height: h,
-            stride,
-        };
+        let mut c = Canvas::new(&mut got, w, h, stride);
         c.fill_layered(0x123456, rects, &mut row);
         assert_eq!(got, want, "{count} 个矩形，short = {short}");
     }
@@ -894,5 +864,81 @@ fn window_frame_rounds_corners_premultiplied_and_draws_single_border() {
         assert_eq!(opaque_px[w - 1], want_edge);
         assert_eq!(opaque_px[(h - 1) * w], want_edge);
         assert_eq!(opaque_px[h * w - 1], want_edge);
+    }
+}
+
+#[test]
+fn move_rect_shifts_pixels_in_all_directions_and_clips() {
+    let (w, h) = (10usize, 8usize);
+    let mut base = vec![0u32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            base[y * w + x] = 0xff00_0000 | ((y as u32) << 8) | x as u32;
+        }
+    }
+    let rect = IRect::new(2, 1, 6, 5);
+    let mut seam = Vec::new();
+    for (dx, dy) in [(0, -2), (0, 2), (-1, 0), (2, -1)] {
+        let mut got = base.clone();
+        Canvas::new(&mut got, w, h, w).move_rect(rect, (dx, dy), &mut seam);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let p = got[y as usize * w + x as usize];
+                let dest_x0 = rect.x0 + dx.max(0);
+                let dest_x1 = rect.x1 + dx.min(0);
+                let dest_y0 = rect.y0 + dy.max(0);
+                let dest_y1 = rect.y1 + dy.min(0);
+                let in_dest = (dest_x0..dest_x1).contains(&x) && (dest_y0..dest_y1).contains(&y);
+                if in_dest {
+                    let sx = (x - dx) as usize;
+                    let sy = (y - dy) as usize;
+                    assert_eq!(p, base[sy * w + sx], "({dx},{dy}) at ({x},{y})");
+                } else {
+                    assert_eq!(p, base[y as usize * w + x as usize], "untouched ({x},{y})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn limited_canvas_prevents_writes_outside_region() {
+    let (w, h) = (40usize, 30usize);
+    let bg = 0xff22_3344u32;
+    let region = IRect::new(8, 6, 16, 14);
+    let full_area = IRect::new(0, 0, w as i32, h as i32);
+    let layer = vec![0xffff_0000u32; w * h];
+
+    let mut px = vec![bg; w * h];
+    {
+        let mut canvas = Canvas::new(&mut px, w, h, w);
+        let mut sub = canvas.limited(region);
+        sub.rect(full_area, 0xff11_2233, full_area, None);
+        sub.paste_tinted(full_area, &layer, 0x8000_ff00);
+        sub.blend_layer(full_area, &layer, 0.5, 0.9, 6.0);
+        sub.blend_layer_at(
+            full_area,
+            &layer,
+            (20.0, 15.0),
+            (1.0, 1.0),
+            1.0,
+            4.0,
+            0.5,
+            full_area,
+        );
+        sub.window_frame(8.0, 1.0, 0x80ff_ffff, true);
+    }
+
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let inside = (region.x0..region.x1).contains(&x) && (region.y0..region.y1).contains(&y);
+            if !inside {
+                assert_eq!(
+                    px[y as usize * w + x as usize],
+                    bg,
+                    "pixel outside region modified at ({x}, {y})"
+                );
+            }
+        }
     }
 }
