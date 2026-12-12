@@ -485,7 +485,15 @@ fn image_insert_policy_and_path_style_behave_as_configured() {
         ImagePathStyle::Absolute,
     )
     .text;
-    assert!(abs_snippet.starts_with("![diagram](/"), "{abs_snippet}");
+    let abs_target = abs_snippet
+        .strip_prefix("![diagram](")
+        .and_then(|s| s.strip_suffix(')'))
+        .expect(&abs_snippet);
+    assert!(
+        std::path::Path::new(abs_target).is_absolute()
+            && abs_target.ends_with("/assets/diagram.png"),
+        "{abs_snippet}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

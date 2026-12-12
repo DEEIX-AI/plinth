@@ -427,10 +427,10 @@ fn close_tab_key_closes_the_window_once_no_tab_is_left_without_quitting() {
     let dir = search_folder("close-tab-key");
     let mut app = app_with(&dir.join("Cargo.toml"), false);
     assert_eq!(app.editor.documents.len(), 1);
-    // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
+    // 关闭标签页在所有桌面平台均使用 ⌘W / Ctrl+W。
     let close = |app: &mut App| match cfg!(target_os = "macos") {
         true => press(app, &["cmd"], Char('w')),
-        false => press(app, &["ctrl"], crate::keymap::KeyCode::F(4)),
+        false => press(app, &["ctrl"], Char('w')),
     };
 
     // 有标签时关闭标签，窗口不关。

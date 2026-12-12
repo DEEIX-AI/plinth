@@ -38,6 +38,7 @@ impl App {
             // 放回通道，按正常路径收下。
             let _ = self.preview.markdown.sender.send(done);
             self.poll_markdown();
+            self.advance_markdown();
         }
     }
 }
