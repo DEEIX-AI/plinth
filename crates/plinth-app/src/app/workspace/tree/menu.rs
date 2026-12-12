@@ -175,18 +175,23 @@ impl App {
                 }
             }
             MenuCommand::CopyMarkdown => {
-                let active_text = (self.editor.active().and_then(|d| d.path.as_deref())
-                    == Some(target.as_path()))
-                .then(|| {
-                    self.editor
-                        .active()
-                        .and_then(|d| d.text().rope().map(|r| r.to_string()))
-                })
-                .flatten();
-                if let Some(text) =
-                    active_text.or_else(|| plinth_backend::fs::read_to_string(&target).ok())
-                {
+                if let Some(text) = self.tree_file_markdown_source(&target) {
                     self.set_clipboard(text, false);
+                }
+            }
+            MenuCommand::TreeCopyAsRichText => {
+                if let Some(text) = self.tree_file_markdown_source(&target) {
+                    self.copy_markdown_source_as_rich_text(&text);
+                }
+            }
+            MenuCommand::TreeCopyAsHtml => {
+                if let Some(text) = self.tree_file_markdown_source(&target) {
+                    self.copy_markdown_source_as_html(&text);
+                }
+            }
+            MenuCommand::TreeCopyAsPlainText => {
+                if let Some(text) = self.tree_file_markdown_source(&target) {
+                    self.copy_markdown_source_as_plain_text(&text);
                 }
             }
             MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
@@ -256,6 +261,17 @@ impl App {
             _ => {}
         }
     }
+
+    fn tree_file_markdown_source(&self, target: &Path) -> Option<String> {
+        let active_text = (self.editor.active().and_then(|d| d.path.as_deref()) == Some(target))
+            .then(|| {
+                self.editor
+                    .active()
+                    .and_then(|d| d.text().rope().map(|r| r.to_string()))
+            })
+            .flatten();
+        active_text.or_else(|| plinth_backend::fs::read_to_string(target).ok())
+    }
 }
 
 /// The notebook sidebar shows only applicable clipboard commands and keeps item actions separate.
@@ -309,10 +325,10 @@ fn notebook_note_first_file_menu(
     use MenuEntry::{Item, Separator, Submenu};
 
     let copy_as = vec![
-        Item(CopyMarkdown, true),
-        Item(TreeCopyAsRichTextPlanned, false),
-        Item(TreeCopyAsHtmlPlanned, false),
-        Item(TreeCopyAsPlainTextPlanned, false),
+        Item(CopyMarkdown, !is_image_or_svg),
+        Item(TreeCopyAsRichText, !is_image_or_svg),
+        Item(TreeCopyAsHtml, !is_image_or_svg),
+        Item(TreeCopyAsPlainText, !is_image_or_svg),
     ];
     let export = vec![
         Item(DesktopAction(Action::ExportMarkdown), can_export),

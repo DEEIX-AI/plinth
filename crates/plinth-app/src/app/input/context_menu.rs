@@ -17,7 +17,6 @@ use super::*;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
-#[cfg(any(target_os = "macos", test))]
 mod anchors;
 mod labels;
 mod menus;
@@ -434,12 +433,12 @@ pub enum MenuCommand {
     TreeCopyNoteLink,
     /// 置顶笔记（待实现占位）。
     TreePinNotePlanned,
-    /// 复制为富文本（待实现占位）。
-    TreeCopyAsRichTextPlanned,
-    /// 复制为 HTML（待实现占位）。
-    TreeCopyAsHtmlPlanned,
-    /// 复制为纯文本（待实现占位）。
-    TreeCopyAsPlainTextPlanned,
+    /// 复制为富文本。
+    TreeCopyAsRichText,
+    /// 复制为 HTML。
+    TreeCopyAsHtml,
+    /// 复制为纯文本。
+    TreeCopyAsPlainText,
     /// 创建笔记副本（待实现占位）。
     TreeDuplicateNotePlanned,
     /// 移动到…（待实现占位）。
@@ -694,9 +693,9 @@ impl MenuCommand {
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
             MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
             MenuCommand::TreePinNotePlanned => t!("menu-tree-pin-note"),
-            MenuCommand::TreeCopyAsRichTextPlanned => t!("menu-tree-copy-as-rich-text"),
-            MenuCommand::TreeCopyAsHtmlPlanned => t!("menu-tree-copy-as-html"),
-            MenuCommand::TreeCopyAsPlainTextPlanned => t!("menu-tree-copy-as-plain-text"),
+            MenuCommand::TreeCopyAsRichText => t!("menu-tree-copy-as-rich-text"),
+            MenuCommand::TreeCopyAsHtml => t!("menu-tree-copy-as-html"),
+            MenuCommand::TreeCopyAsPlainText => t!("menu-tree-copy-as-plain-text"),
             MenuCommand::TreeDuplicateNotePlanned => t!("menu-tree-duplicate-note"),
             MenuCommand::TreeMoveToPlanned => t!("menu-move-to"),
             MenuCommand::EditProperty => t!("properties-edit"),

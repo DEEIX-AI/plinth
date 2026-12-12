@@ -2,6 +2,7 @@
 
 use plinth_i18n::t;
 
+use super::popup::PopupAnchorMode;
 use super::*;
 
 /// 菜单中一项需要的数据，由 `Prepared` 持有，弹出菜单时借给系统菜单。
@@ -142,17 +143,6 @@ impl App {
             }
             self.focus = Focus::Tree;
             MenuTarget::Tree(None)
-        } else if self.sidebar_flat_list()
-            && self.panels.sidebar.visible
-            && self.layout.tree.contains(x, y)
-            && self.editor.workspace.is_some()
-        {
-            self.focus = Focus::Tree;
-            let path = self
-                .flat_row_at(y)
-                .and_then(|i| self.panels.sidebar.flat_notes.items.get(i))
-                .map(|item| item.path.clone());
-            MenuTarget::Tree(path)
         } else if self.panels.sidebar.visible
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
@@ -509,7 +499,17 @@ impl App {
             }
             MenuTarget::AppMenu => self.app_menu_entries(),
             MenuTarget::Tree(path) => self.tree_menu_entries(path.as_deref()),
-            MenuTarget::Picture(_) => vec![MenuEntry::Item(MenuCommand::CopyImagePixels, true)],
+            MenuTarget::Picture(_) => {
+                let mut menu = vec![
+                    MenuEntry::Item(MenuCommand::CopyImagePixels, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::Reveal, true),
+                ];
+                if !cfg!(target_arch = "wasm32") {
+                    menu.push(MenuEntry::Item(MenuCommand::OpenDefaultApp, true));
+                }
+                menu
+            }
             MenuTarget::Editor(id) => {
                 let Some(doc) = self.editor.document(*id) else {
                     return;
@@ -921,8 +921,14 @@ impl App {
         }
 
         // 菜单项是否打勾、显示什么取决于目标，因此先记录目标，再准备菜单项。
-        #[cfg(target_os = "macos")]
         let allow_anchors = super::anchors::target_uses_anchor_icons(&target);
+        let popup_anchor_mode = if app_menu {
+            PopupAnchorMode::AppMenuRoot
+        } else if allow_anchors {
+            PopupAnchorMode::TopLevelOnly
+        } else {
+            PopupAnchorMode::None
+        };
         self.overlays.context_menu = Some(ContextMenu {
             target,
             entries: entries.clone(),
@@ -935,7 +941,7 @@ impl App {
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
         if app_menu || workspace_menu || !cfg!(target_os = "macos") || self.window.handle.is_none()
         {
-            let mut rows = self.popup_rows(&entries, context, &mut 0);
+            let mut rows = self.popup_rows(&entries, context, popup_anchor_mode, &mut 0);
             if app_menu {
                 rows.insert(0, PopupRow::Query(String::new()));
             } else if workspace_menu {
@@ -1109,6 +1115,16 @@ impl App {
                 // 文件图标 12 × 15。
                 icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
             }
+            MenuIcon::Anchor(lucide) => {
+                icons::lucide(
+                    frame,
+                    lucide,
+                    (x + 7.0, y + 7.0),
+                    14.0,
+                    self.palette.text_muted,
+                    clip,
+                );
+            }
         }
     }
 
@@ -1208,7 +1224,7 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
     ]
 }
 
-fn table_handle_menu(
+pub(super) fn table_handle_menu(
     kind: TableMenuKind,
     has_custom_widths: bool,
     readonly: bool,

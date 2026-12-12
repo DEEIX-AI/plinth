@@ -23,14 +23,9 @@ pub fn status_lock(
     lucide(frame, icon, center, 13.5, color, clip);
 }
 
-/// 绘制「外观」图标，12×12：一个圆，右半边实心，表示浅色和深色两套配色。
-///
-/// 用于设置的分类栏。
-pub fn appearance(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    frame.stroke(&[Stroke::Circle(cx, cy, RING)], RING_STROKE, color, clip);
-    // 半径 `RING / 2`、笔宽 `RING` 的圆正好铺满整个圆面，裁掉左半边。
-    let half = Rect::new(cx, cy - RING, RING, RING * 2.0).intersect(clip);
-    frame.stroke(&[Stroke::Circle(cx, cy, RING / 2.0)], RING, color, half);
+/// 绘制「外观」图标（Lucide `contrast`），用于设置的分类栏。
+pub fn appearance(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Contrast, center, 14.5, color, clip);
 }
 
 /// 绘制「编辑器」图标，14×11：一对尖括号，中间一道斜线，即「</>」。
@@ -40,17 +35,9 @@ pub fn code(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect)
     code_scaled(frame, center, 1.0, color, clip);
 }
 
-/// 绘制「连接 Agent」图标，14×10：一对左右尖括号「<>」。
-///
-/// 用于设置的分类栏。
-pub fn brackets(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let lines = [
-        Stroke::Line(cx - 2.0, cy - 4.0, cx - 6.0, cy),
-        Stroke::Line(cx - 6.0, cy, cx - 2.0, cy + 4.0),
-        Stroke::Line(cx + 2.0, cy - 4.0, cx + 6.0, cy),
-        Stroke::Line(cx + 6.0, cy, cx + 2.0, cy + 4.0),
-    ];
-    frame.stroke(&lines, RING_STROKE, color, clip);
+/// 绘制「连接 Agent」图标（Lucide `code`），用于设置的分类栏。
+pub fn brackets(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Code, center, 14.5, color, clip);
 }
 
 /// 按比例 `k` 缩放绘制编辑器代码图标（Lucide `code-xml`）。
@@ -110,21 +97,9 @@ pub(super) fn gear_shape((cx, cy): (f32, f32), (root, tip, hub): (f32, f32, f32)
     })
 }
 
-/// 绘制「导入与导出」图标，约 13×11：上下两条反向水平传输箭头。
-///
-/// 用于设置的分类栏。
-pub fn import_export(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let strokes = [
-        // 上箭头向右（导出）
-        Stroke::Line(cx - 5.5, cy - 2.5, cx + 5.5, cy - 2.5),
-        Stroke::Line(cx + 2.5, cy - 5.0, cx + 5.5, cy - 2.5),
-        Stroke::Line(cx + 2.5, cy, cx + 5.5, cy - 2.5),
-        // 下箭头向左（导入）
-        Stroke::Line(cx - 5.5, cy + 2.5, cx + 5.5, cy + 2.5),
-        Stroke::Line(cx - 2.5, cy, cx - 5.5, cy + 2.5),
-        Stroke::Line(cx - 2.5, cy + 5.0, cx - 5.5, cy + 2.5),
-    ];
-    frame.stroke(&strokes, RING_STROKE, color, clip);
+/// 绘制「导入与导出」图标（Lucide `arrow-left-right`），用于设置的分类栏。
+pub fn import_export(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::ArrowLeftRight, center, 14.5, color, clip);
 }
 
 /// 绘制「Markdown」图标，15×11：圆角框内左侧为「M」，右侧为向下箭头。
@@ -148,24 +123,7 @@ pub fn markdown(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
     frame.stroke(shapes.as_slice(), RING_STROKE, color, clip);
 }
 
-/// 绘制「图像与附件」图标，15×11：圆角框内一道山峰折线和右上角太阳圆点。
-///
-/// 用于设置的分类栏。
-pub fn image(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (w, h) = (15.0, 11.0);
-    let (x, y) = (cx - w / 2.0, cy - h / 2.0);
-    let mountain = [
-        Stroke::Line(x + 2.5, y + 8.5, x + 6.0, y + 5.0),
-        Stroke::Line(x + 6.0, y + 5.0, x + 8.5, y + 7.25),
-        Stroke::Line(x + 8.5, y + 7.25, x + 10.25, y + 5.75),
-        Stroke::Line(x + 10.25, y + 5.75, x + 12.5, y + 8.5),
-    ];
-    let shapes: Strokes<12> = joined(&[&rounded_outline(x, y, w, h, 2.5), &mountain]);
-    frame.stroke(shapes.as_slice(), RING_STROKE, color, clip);
-    frame.rect_clipped(
-        Rect::new(x + 10.25, y + 2.5, 1.75, 1.75),
-        color,
-        0.875,
-        clip,
-    );
+/// 绘制「图像与附件」图标（Lucide `image`），用于设置的分类栏。
+pub fn image(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Image, center, 14.5, color, clip);
 }

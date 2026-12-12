@@ -319,14 +319,6 @@ const RING_STROKE: f32 = STROKE;
 /// 刷新与历史图标在同一个圆上绘制，路径与箭头按该半径计算。
 const RING: f32 = 5.5;
 
-/// 返回以 `(cx, cy)` 为中心、单臂长 `h`（逻辑像素）的加号笔画，用于图标的内部记号。
-pub(super) fn small_plus(cx: f32, cy: f32, h: f32) -> [Stroke; 2] {
-    [
-        Stroke::Line(cx - h, cy, cx + h, cy),
-        Stroke::Line(cx, cy - h, cx, cy + h),
-    ]
-}
-
 /// 绘制「新建文件」图标（Lucide `file-plus`）。
 pub fn add_file(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     lucide(frame, LucideIcon::FilePlus, center, 14.5, color, clip);
@@ -516,11 +508,6 @@ pub fn check(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
 pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Color, clip: Rect) {
     let tint = if open { color } else { color.alpha(0.88) };
     lucide(frame, LucideIcon::PanelLeft, center, 16.0, tint, clip);
-}
-
-/// 绘制大纲视图图标（Lucide `list-tree`）。
-pub fn outline_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::ListTree, center, 15.0, color, clip);
 }
 
 /// 绘制终端面板位置按钮的图标：与侧栏开关尺寸相同的圆角框；`right` 为 `true` 时在右侧隔出一

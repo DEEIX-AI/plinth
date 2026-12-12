@@ -79,6 +79,25 @@ pub struct PropertyMenu {
     pub(crate) sibling_pos: Option<(usize, usize)>,
 }
 
+#[cfg(test)]
+impl PropertyMenu {
+    pub(crate) fn dummy(doc: DocumentId) -> Self {
+        Self {
+            doc,
+            revision: 0,
+            index: Some(0),
+            options: Vec::new(),
+            chosen: Vec::new(),
+            block_list: false,
+            nested_path: Vec::new(),
+            value_kind: None,
+            can_toggle_flow: false,
+            flow_active: false,
+            sibling_pos: None,
+        }
+    }
+}
+
 impl PropertyEdit {
     pub(crate) fn view(&self) -> QuestionView {
         let mut values = Vec::new();

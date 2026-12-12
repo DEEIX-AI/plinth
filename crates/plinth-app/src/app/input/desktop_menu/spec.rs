@@ -70,6 +70,8 @@ pub(crate) enum MenuAnchorIcon {
     Close,
     SplitRight,
     SplitDown,
+    SortAsc,
+    SortDesc,
 }
 
 impl MenuAnchorIcon {
@@ -115,6 +117,8 @@ impl MenuAnchorIcon {
         Self::Close,
         Self::SplitRight,
         Self::SplitDown,
+        Self::SortAsc,
+        Self::SortDesc,
     ];
 
     /// Native Apple SF Symbol name rendered on macOS top menu bar items.
@@ -161,29 +165,57 @@ impl MenuAnchorIcon {
             Self::Close => "xmark",
             Self::SplitRight => "rectangle.split.2x1",
             Self::SplitDown => "rectangle.split.1x2",
+            Self::SortAsc => "arrow.up",
+            Self::SortDesc => "arrow.down",
         }
     }
 
-    /// Matching bundled Lucide SVG icon for non-macOS menu renderers, when an exact glyph exists.
-    #[cfg(any(test, not(target_os = "macos")))]
-    #[allow(dead_code)]
-    pub(crate) const fn lucide_icon(self) -> Option<crate::icons::LucideIcon> {
+    /// Matching bundled Lucide SVG icon for non-macOS menu renderers and unit tests.
+    pub(crate) const fn lucide_icon(self) -> crate::icons::LucideIcon {
         use crate::icons::LucideIcon;
         match self {
-            Self::Settings => Some(LucideIcon::Settings),
-            Self::NewFile => Some(LucideIcon::Plus),
-            Self::OpenFolder => Some(LucideIcon::Folder),
-            Self::Search | Self::ZoomIn | Self::ZoomOut => Some(LucideIcon::Search),
-            Self::Code => Some(LucideIcon::CodeXml),
-            Self::List => Some(LucideIcon::ListTree),
-            Self::Sidebar => Some(LucideIcon::PanelLeft),
-            Self::Info => Some(LucideIcon::Info),
-            Self::Back => Some(LucideIcon::ArrowLeft),
-            Self::Forward => Some(LucideIcon::ArrowRight),
-            Self::NewFolder => Some(LucideIcon::FolderPlus),
-            Self::Terminal => Some(LucideIcon::Terminal),
-            Self::Close => Some(LucideIcon::X),
-            _ => None,
+            Self::Settings => LucideIcon::Settings,
+            Self::NewFile => LucideIcon::Plus,
+            Self::OpenFolder => LucideIcon::Folder,
+            Self::Save => LucideIcon::Download,
+            Self::Trash => LucideIcon::Trash2,
+            Self::Export => LucideIcon::Upload,
+            Self::Print => LucideIcon::Printer,
+            Self::Undo => LucideIcon::Undo2,
+            Self::Redo => LucideIcon::Redo2,
+            Self::Cut => LucideIcon::Scissors,
+            Self::Copy => LucideIcon::Copy,
+            Self::Paste => LucideIcon::Clipboard,
+            Self::Search => LucideIcon::Search,
+            Self::Heading => LucideIcon::Hash,
+            Self::Bold => LucideIcon::Bold,
+            Self::Italic => LucideIcon::Italic,
+            Self::Underline => LucideIcon::Underline,
+            Self::Strikethrough => LucideIcon::Strikethrough,
+            Self::Highlight => LucideIcon::Highlighter,
+            Self::Code => LucideIcon::CodeXml,
+            Self::List => LucideIcon::List,
+            Self::Quote => LucideIcon::Quote,
+            Self::Table => LucideIcon::Table,
+            Self::Link => LucideIcon::Link,
+            Self::Image => LucideIcon::Image,
+            Self::ClearFormatting => LucideIcon::Eraser,
+            Self::Theme => LucideIcon::Contrast,
+            Self::Sidebar => LucideIcon::PanelLeft,
+            Self::Info => LucideIcon::Info,
+            Self::Back => LucideIcon::ArrowLeft,
+            Self::Forward => LucideIcon::ArrowRight,
+            Self::ZoomIn => LucideIcon::ZoomIn,
+            Self::ZoomOut => LucideIcon::ZoomOut,
+            Self::CommandPalette => LucideIcon::Command,
+            Self::NewFolder => LucideIcon::FolderPlus,
+            Self::Terminal => LucideIcon::Terminal,
+            Self::Bookmark => LucideIcon::Bookmark,
+            Self::Close => LucideIcon::X,
+            Self::SplitRight => LucideIcon::Columns2,
+            Self::SplitDown => LucideIcon::Rows2,
+            Self::SortAsc => LucideIcon::ArrowUp,
+            Self::SortDesc => LucideIcon::ArrowDown,
         }
     }
 }
@@ -799,6 +831,12 @@ mod tests {
                 "expected restrained anchor ratio in top-level menu, got {anchored}/{total}"
             );
         }
-        assert!(MenuAnchorIcon::Settings.lucide_icon().is_some());
+        assert_eq!(
+            MenuAnchorIcon::Settings.lucide_icon(),
+            crate::icons::LucideIcon::Settings
+        );
+        for &icon in MenuAnchorIcon::ALL {
+            let _ = icon.lucide_icon();
+        }
     }
 }

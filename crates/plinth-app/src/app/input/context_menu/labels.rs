@@ -274,9 +274,6 @@ impl App {
                 MenuLabel::plain(&crate::app::input::desktop_menu::spec::planned_title(title))
             }
             MenuCommand::TreePinNotePlanned
-            | MenuCommand::TreeCopyAsRichTextPlanned
-            | MenuCommand::TreeCopyAsHtmlPlanned
-            | MenuCommand::TreeCopyAsPlainTextPlanned
             | MenuCommand::TreeDuplicateNotePlanned
             | MenuCommand::TreeMoveToPlanned => MenuLabel::plain(
                 &crate::app::input::desktop_menu::spec::planned_title(command.label()),

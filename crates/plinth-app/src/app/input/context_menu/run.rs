@@ -77,11 +77,22 @@ impl App {
                 _ => {}
             },
             MenuTarget::Tree(path) => self.run_tree_command(command, path),
-            MenuTarget::Picture(path) => {
-                if command == MenuCommand::CopyImagePixels {
-                    self.copy_image_pixels(path);
+            MenuTarget::Picture(path) => match command {
+                MenuCommand::CopyImagePixels => self.copy_image_pixels(path),
+                MenuCommand::Reveal => self.reveal_in_file_manager(&path),
+                MenuCommand::OpenDefaultApp => {
+                    if let Err(error) = crate::system::open_with_default_app(&path) {
+                        self.notify(
+                            NoticeKind::Error,
+                            t!(
+                                "workspace-open-default-app-failed",
+                                error = error.to_string()
+                            ),
+                        );
+                    }
                 }
-            }
+                _ => {}
+            },
             MenuTarget::NotebookWorkspaces { roots, typora } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
                 MenuCommand::SwitchNotebookWorkspace(i) => {

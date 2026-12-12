@@ -454,6 +454,7 @@ fn draw_level(
             let shown_subtitle =
                 subtitle.map(|sub| ellipsize(frame, sub, small, room.max(0.0)).into_owned());
 
+            let (muted_color, dim_color) = (p.text_muted, p.text_dim);
             let band_title_h = (title_h - 2.0).max(0.0);
             let lead_slot = ui::custom(
                 ((lead_w - ROW_INSET).max(0.0), band_title_h),
@@ -471,7 +472,23 @@ fn draw_level(
                             CHECK_COLUMN + (ICON_COLUMN - 6.0 - w) / 2.0
                         };
                         let at = (row_ref.x + x, cy - h / 2.0);
-                        if icon == MenuIcon::Typora
+                        if let MenuIcon::Anchor(lucide) = icon {
+                            let color = if hovered || (enabled && destructive) {
+                                ink
+                            } else if enabled {
+                                muted_color
+                            } else {
+                                dim_color
+                            };
+                            icons::lucide(
+                                frame,
+                                lucide,
+                                (at.0 + w / 2.0, at.1 + h / 2.0),
+                                14.0,
+                                color,
+                                clip,
+                            );
+                        } else if icon == MenuIcon::Typora
                             && let Some(pixels) = app_icon
                         {
                             frame.pixels_scaled(

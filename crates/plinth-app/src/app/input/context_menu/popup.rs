@@ -37,6 +37,8 @@ pub(crate) enum MenuIcon {
     Tab(usize),
     /// 目录菜单中的文件：文件类型的记号和它在深色、浅色配色下的颜色（同文件树）。
     File(icons::FileGlyph, [u32; 2]),
+    /// Windows / Linux 窗口内菜单的单色 Lucide 锚点图标。
+    Anchor(crate::icons::LucideIcon),
 }
 
 impl MenuIcon {
@@ -50,8 +52,17 @@ impl MenuIcon {
             | MenuIcon::Folders
             | MenuIcon::NotebookFolder { .. }
             | MenuIcon::ICloud => MENU_ICON,
+            MenuIcon::Anchor(_) => (14.0, 14.0),
         }
     }
+}
+
+/// 窗口内菜单何时为命令/子菜单附加克制锚点图标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PopupAnchorMode {
+    None,
+    TopLevelOnly,
+    AppMenuRoot,
 }
 
 /// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
@@ -478,6 +489,7 @@ impl App {
         &mut self,
         entries: &[MenuEntry],
         context: Context,
+        anchor_mode: PopupAnchorMode,
         numbered: &mut isize,
     ) -> Vec<PopupRow> {
         let mut rows = Vec::new();
@@ -495,9 +507,17 @@ impl App {
                     {
                         key = "Alt+F4".to_owned();
                     }
+                    let icon = self.menu_icon_kind(*command).or_else(|| {
+                        (anchor_mode != PopupAnchorMode::None)
+                            .then(|| {
+                                super::anchors::command_anchor_icon(*command)
+                                    .map(|a| MenuIcon::Anchor(a.lucide_icon()))
+                            })
+                            .flatten()
+                    });
                     rows.push(PopupRow::Item {
                         label: self.menu_label(*command),
-                        icon: self.menu_icon_kind(*command),
+                        icon,
                         key,
                         enabled: *enabled,
                         checked: self.menu_checked(*command),
@@ -508,10 +528,26 @@ impl App {
                 // 按住 `⌥` 才出现的备选项不显示，只占一个编号。
                 MenuEntry::Alternate(..) => *numbered += 1,
                 MenuEntry::Submenu(title, items) => {
-                    let children = self.popup_rows(items, context, numbered);
+                    let child_mode = match anchor_mode {
+                        PopupAnchorMode::AppMenuRoot => PopupAnchorMode::TopLevelOnly,
+                        PopupAnchorMode::TopLevelOnly | PopupAnchorMode::None => {
+                            PopupAnchorMode::None
+                        }
+                    };
+                    let children = self.popup_rows(items, context, child_mode, numbered);
+                    let icon = submenu_lead(items)
+                        .and_then(|c| self.menu_icon_kind(c))
+                        .or_else(|| {
+                            (anchor_mode == PopupAnchorMode::TopLevelOnly)
+                                .then(|| {
+                                    crate::app::desktop_menu::spec::submenu_icon(title)
+                                        .map(|a| MenuIcon::Anchor(a.lucide_icon()))
+                                })
+                                .flatten()
+                        });
                     rows.push(PopupRow::Submenu {
                         label: MenuLabel::plain(title),
-                        icon: submenu_lead(items).and_then(|c| self.menu_icon_kind(c)),
+                        icon,
                         checked: false,
                         rows: children,
                     });

@@ -386,6 +386,11 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
+        self.copy_markdown_source_as_rich_text(&source);
+    }
+
+    /// 将给定 Markdown 文本渲染为便携内联样式 HTML 写入系统剪贴板。
+    pub(in crate::app) fn copy_markdown_source_as_rich_text(&mut self, source: &str) {
         let p = self.palette;
         let fg = rgba_hex(p.text);
         let muted = rgba_hex(p.text_muted);
@@ -405,11 +410,8 @@ impl App {
             body_font: &body_font,
             code_font: &code_font,
         };
-        let (plain, html) = render_rich_html_with_line_breaks(
-            &source,
-            &style,
-            self.markdown_preserve_line_breaks(),
-        );
+        let (plain, html) =
+            render_rich_html_with_line_breaks(source, &style, self.markdown_preserve_line_breaks());
         let plain_key = plain.clone();
         let html_key = html.clone();
         let copied = self.clipboard.set_formatted(html, plain.clone())
@@ -429,8 +431,17 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
-        let (plain, _) = plinth_preview::markdown::clipboard::formatted(&source);
-        let text = if plain.is_empty() { source } else { plain };
+        self.copy_markdown_source_as_plain_text(&source);
+    }
+
+    /// 将给定 Markdown 文本去除语法标记后以纯文本复制到剪贴板。
+    pub(in crate::app) fn copy_markdown_source_as_plain_text(&mut self, source: &str) {
+        let (plain, _) = plinth_preview::markdown::clipboard::formatted(source);
+        let text = if plain.is_empty() {
+            source.to_owned()
+        } else {
+            plain
+        };
         if self.clipboard.set_text(text, false) {
             self.flash_done(t!("export-copied-plain"));
         } else {
@@ -444,7 +455,12 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
-        let (_, html) = plinth_preview::markdown::clipboard::formatted(&source);
+        self.copy_markdown_source_as_html(&source);
+    }
+
+    /// 将给定 Markdown 文本渲染为干净 HTML 源码并以文本形式复制到剪贴板。
+    pub(in crate::app) fn copy_markdown_source_as_html(&mut self, source: &str) {
+        let (_, html) = plinth_preview::markdown::clipboard::formatted(source);
         if self.clipboard.set_text(html, false) {
             self.flash_done(t!("export-copied-html"));
         } else {
