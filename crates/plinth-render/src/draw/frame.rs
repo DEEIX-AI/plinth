@@ -793,7 +793,7 @@ impl<'a> Frame<'a> {
                     let snapped = (quarters / 4.0).floor();
                     let subpixel = (quarters - snapped * 4.0) as u8;
                     if let Some(glyph) = self.glyphs.preview.rasterize(
-                        &mut self.glyphs.scaler,
+                        &mut self.glyphs.scalers,
                         self.glyphs.hinting,
                         id,
                         family,

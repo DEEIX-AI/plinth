@@ -6,11 +6,13 @@ use std::path::Path;
 use std::sync::{Arc, Weak};
 
 use super::*;
+#[cfg(not(unix))]
+use crate::text::face::FontData;
 #[cfg(unix)]
 use crate::text::face::{FontData, LOADED, Source, is_modifiable, load};
 use crate::text::face::{GLYPH_TABLES, select};
 #[cfg(target_os = "macos")]
-use crate::text::face::{instance_postscript, weight_range};
+use crate::text::face::{Instance, has_table, instance_postscript, weight_range};
 
 /// 返回只含表目录的字体文件数据：列出 `tags` 中的表，每个表的内容为空。
 pub(crate) fn bare_font(tags: &[&[u8; 4]]) -> Vec<u8> {
@@ -31,9 +33,11 @@ pub(crate) fn bare_font(tags: &[&[u8; 4]]) -> Vec<u8> {
 
 #[test]
 fn only_fonts_with_drawable_glyphs_are_selected() {
-    // 有任何一种 swash 能绘制的字形表即可选用；只有 `hvgl` 表时，macOS 上改由系统提供轮廓，
+    // 有任何一种 `skrifa` + `zeno` 能绘制的字形表即可选用；只有 `hvgl` 表时，macOS 上改由系统提供轮廓，
     // 其他平台上不能选用；一种字形表都没有时不能选用。
-    let system = |tags: &[&[u8; 4]]| select(&bare_font(tags), None).map(|s| s.system);
+    let system = |tags: &[&[u8; 4]]| {
+        select(&Arc::new(FontData::Owned(bare_font(tags))), None, None).map(|s| s.system)
+    };
     for tag in GLYPH_TABLES {
         assert_eq!(system(&[b"cmap", tag]), Some(false), "{tag:?}");
     }
@@ -45,11 +49,7 @@ fn only_fonts_with_drawable_glyphs_are_selected() {
 /// 返回已打开字体的 PostScript 名。
 #[cfg(target_os = "macos")]
 fn postscript(face: &Face) -> String {
-    let font = face.font();
-    let name = font
-        .localized_strings()
-        .find_by_id(StringId::PostScript, None);
-    name.expect("系统字体都有 PostScript 名").chars().collect()
+    postscript_name(face.font()).expect("系统字体都有 PostScript 名")
 }
 
 #[cfg(target_os = "macos")]
@@ -62,21 +62,27 @@ fn named_instances_of_variable_fonts_are_selected_by_postscript_name() {
         .expect("苹方是 macOS 自带字体");
     let face = Face::open(&file).expect("苹方能用");
     let font = face.font();
-    if font.instances().len() == 0 {
+    if font.named_instances().is_empty() {
         return; // 旧版 macOS 的苹方不是可变字体，每个字重是单独的字体。
     }
-    let names: Vec<_> = (0..font.instances().len())
-        .filter_map(|i| instance_postscript(&font, i))
+    let names: Vec<_> = font
+        .named_instances()
+        .iter()
+        .filter_map(|i| instance_postscript(font, i.index()))
         .collect();
     assert!(
         names.iter().any(|n| n == "PingFangSC-Semibold"),
         "{names:?}"
     );
     let regular = font
-        .instances()
-        .find(|i| instance_postscript(&font, i.index()).as_deref() == Some("PingFangSC-Regular"))
+        .named_instances()
+        .iter()
+        .find(|i| instance_postscript(font, i.index()).as_deref() == Some("PingFangSC-Regular"))
         .expect("命名实例中有常规体");
-    assert_eq!(face.coords, regular.normalized_coords().collect::<Vec<_>>());
+    assert_eq!(
+        face.coords,
+        Instance::new(font, regular.index()).unwrap().coords
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -84,36 +90,31 @@ fn named_instances_of_variable_fonts_are_selected_by_postscript_name() {
 fn hvgl_only_fonts_get_outlines_from_the_system() {
     let file = FontSpec::Name("苹方-简".into()).resolve().unwrap();
     let face = Face::open(&file).expect("苹方能用");
-    let font = face.font();
-    if face
-        .system_advance(font.charmap().map('中'), 1000.0)
-        .is_none()
-    {
-        // 不只有 `hvgl` 表的苹方由 swash 读取：旧版 macOS 的有 `glyf` 表，macOS 27 的有 `CFF ` 表。
-        let drawable = GLYPH_TABLES.map(|t| font.table(swash::tag_from_bytes(t)).is_some());
+    let glyph_c = face.glyph('中');
+    if face.system_advance(glyph_c, 1000.0).is_none() {
+        // 不只有 `hvgl` 表的苹方由 `skrifa` 读取：旧版 macOS 的有 `glyf` 表，macOS 27 的有 `CFF ` 表。
+        let (raw_data, index) = face.raw_data();
+        let drawable = GLYPH_TABLES.map(|t| has_table(raw_data, index, t));
         assert!(drawable.contains(&true));
         return;
     }
-    // 字宽由 swash 按命名实例的坐标读取，必须与提供轮廓的 CoreText 字体一致，否则字形与排版
+    // 字宽由 `skrifa` 按命名实例的坐标读取，必须与提供轮廓的 CoreText 字体一致，否则字形与排版
     // 位置对不上。CoreText 的字宽另加了 `trak` 表中按字号给出的字距（每个字形相同），因此比较
     // 两边的差值是否对所有字形都相同：实例不对时拉丁字母的差值与汉字不同。
     let gaps: Vec<f32> = ['中', 'a', '0', '。']
         .into_iter()
         .map(|c| {
-            let glyph = font.charmap().map(c);
+            let glyph = face.glyph(c);
             assert_ne!(glyph, 0, "{c}");
-            let ours = font
-                .glyph_metrics(&face.coords)
-                .scale(1000.0)
-                .advance_width(glyph);
+            let ours = face.advance(glyph, 1000.0);
             face.system_advance(glyph, 1000.0).unwrap() - ours
         })
         .collect();
     assert!(gaps.iter().all(|g| (g - gaps[0]).abs() < 0.5), "{gaps:?}");
     assert!(gaps[0].abs() < 10.0, "{gaps:?}");
-    let path = face.system_outline(font.charmap().map('中'), 16.0).unwrap();
+    let path = face.system_outline(glyph_c, 16.0).unwrap();
     assert!(path.verbs.len() > 10, "{path:?}");
-    let space = face.system_outline(font.charmap().map(' '), 16.0).unwrap();
+    let space = face.system_outline(face.glyph(' '), 16.0).unwrap();
     assert!(space.verbs.is_empty(), "空格没有轮廓");
 }
 
@@ -124,6 +125,7 @@ fn a_collection_opens_the_face_named_by_its_postscript_name() {
     let bold = FontFile {
         path: path.into(),
         postscript: Some("Menlo-Bold".into()),
+        index: None,
     };
     let face = Face::open(&bold).expect("Menlo 是 macOS 自带字体");
     assert_eq!(postscript(&face), "Menlo-Bold");
@@ -134,6 +136,7 @@ fn a_collection_opens_the_face_named_by_its_postscript_name() {
     let unknown = FontFile {
         path: path.into(),
         postscript: Some("Menlo-Nothing".into()),
+        index: None,
     };
     assert_eq!(postscript(&Face::open(&unknown).unwrap()), "Menlo-Regular");
 }
@@ -297,11 +300,17 @@ fn fonts_without_stated_heights_measure_their_letters() {
     let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统中有等宽字体");
     let face = fonts.primary_face(FontKind::Mono).unwrap();
     let font = face.font();
-    let stated = crate::text::glyphs::heights(font, &face.coords, 100.0);
+    let stated = crate::text::glyphs::heights(font, 100.0);
 
     // 同一字体的副本，OS/2 表的版本改为 1，并清空 MVAR 度量变化记录。
-    let mut data = font.data.to_vec();
-    let offset = font.offset as usize;
+    let (raw_data, index) = face.raw_data();
+    let mut data = raw_data.to_vec();
+    let offset = if data.starts_with(b"ttcf") {
+        let pos = 12 + 4 * index as usize;
+        u32::from_be_bytes(data[pos..pos + 4].try_into().unwrap()) as usize
+    } else {
+        0
+    };
     let count = usize::from(u16::from_be_bytes([data[offset + 4], data[offset + 5]]));
     let record = (0..count)
         .map(|i| offset + 12 + 16 * i)
@@ -317,15 +326,14 @@ fn fonts_without_stated_heights_measure_their_letters() {
             as usize;
         data[mvar + 8..mvar + 10].copy_from_slice(&0u16.to_be_bytes());
     }
-    let old = FontRef {
-        data: &data,
-        offset: font.offset,
-        key: font.key,
-    };
-    assert_eq!(old.metrics(&face.coords).x_height, 0.0);
-    assert_eq!(old.metrics(&face.coords).cap_height, 0.0);
+    let old = crate::text::face::instance(
+        &crate::text::face::open_font(&Arc::new(FontData::Owned(data)), index).unwrap(),
+        &face.coords,
+    );
+    assert!(old.metrics().x_height.is_none_or(|h| h.to_f32() == 0.0));
+    assert!(old.metrics().cap_height.is_none_or(|h| h.to_f32() == 0.0));
 
-    let measured = crate::text::glyphs::heights(old, &face.coords, 100.0);
+    let measured = crate::text::glyphs::heights(&old, 100.0);
     // 字母的轮廓含过冲，与字体声明的值相差几个百分点。
     assert!(
         (measured.0 - stated.0).abs() < 4.0,
@@ -339,25 +347,13 @@ fn fonts_without_stated_heights_measure_their_letters() {
 }
 
 #[test]
-fn sorted_fontconfig_results_keep_order_and_skip_missing_files() {
-    let dir = std::env::temp_dir().join(format!("plinth-sorted-fonts-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let (a, b) = (dir.join("a.ttf"), dir.join("b.ttc"));
-    std::fs::write(&a, "").unwrap();
-    std::fs::write(&b, "").unwrap();
-    let text = format!(
-        "{}\nFirst\n/no/such/file.ttf\nGone\n{}\n\n",
-        a.display(),
-        b.display()
-    );
-
-    let fonts = parse_sorted_fonts(&text);
-    assert_eq!(fonts.len(), 2);
-    assert_eq!(fonts[0].path, a);
-    assert_eq!(fonts[0].postscript.as_deref(), Some("First"));
-    assert_eq!(fonts[1].path, b);
-    assert_eq!(fonts[1].postscript, None);
-    std::fs::remove_dir_all(&dir).unwrap();
+fn non_regular_weight_ranks_behind_regular_within_family() {
+    let inter = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata/fonts/Inter-Regular.ttf");
+    let data = crate::text::face::load(&inter).unwrap();
+    let (_, font) = crate::text::face::fonts(&data).next().unwrap();
+    let rank = crate::text::font_list::regular_rank(&font);
+    assert_eq!(rank, (false, 0, 0));
 }
 
 /// 回归：fontconfig 把不含汉字的字体排在最前时，中文后备槽位继续往后找含汉字的字体。
@@ -365,9 +361,8 @@ fn sorted_fontconfig_results_keep_order_and_skip_missing_files() {
 #[test]
 fn the_cjk_slot_skips_fonts_without_chinese() {
     let query = "sans-serif:lang=zh-cn";
-    let covers =
-        |file: &FontFile| Face::open(file).is_some_and(|face| face.font().charmap().map('中') != 0);
-    let sorted = fontconfig_sorted(query);
+    let covers = |file: &FontFile| Face::open(file).is_some_and(|face| face.glyph('中') != 0);
+    let sorted = crate::text::fontconfig::sorted(query);
     let Some(chinese) = sorted.iter().find(|file| covers(file)) else {
         return;
     };
@@ -385,7 +380,7 @@ fn the_cjk_slot_skips_fonts_without_chinese() {
         probe: Some('中'),
     };
     let (face, _) = choices.open(0).unwrap();
-    assert_ne!(face.font().charmap().map('中'), 0);
+    assert_ne!(face.glyph('中'), 0);
 
     // 查询结果本身也是如此，无论 fontconfig 把什么字体排在第一个。
     let choices = Choices {
@@ -393,7 +388,7 @@ fn the_cjk_slot_skips_fonts_without_chinese() {
         files: Vec::new(),
         probe: Some('中'),
     };
-    assert_ne!(choices.open(0).unwrap().0.font().charmap().map('中'), 0);
+    assert_ne!(choices.open(0).unwrap().0.glyph('中'), 0);
 
     // 都不含时仍用第一个能打开的字体。
     let choices = Choices {
@@ -465,7 +460,7 @@ fn weight_follows_the_axis_and_the_rest_is_emboldened() {
     // 有字重轴：只调整坐标，不加宽笔画。
     let sf = FontFile::first("/System/Library/Fonts/SFNSMono.ttf");
     let regular = Face::open(&sf).expect("SF Mono 是 macOS 自带字体");
-    let (_, max) = weight_range(&regular.font()).expect("SF Mono 有字重轴");
+    let (_, max) = weight_range(regular.font()).expect("SF Mono 有字重轴");
     let bold = Face::open_at(&sf, 300).unwrap();
     assert_ne!(bold.coords, regular.coords);
     assert_eq!((regular.embolden, bold.embolden), (0.0, 0.0));
@@ -554,7 +549,7 @@ fn emoji_use_the_color_font_before_symbol_fonts() {
     };
     let covered: Vec<(char, u16)> = ['😀', '⭐', '✅', '❌', '⚡', '☕', '✔', 'a']
         .into_iter()
-        .map(|c| (c, face.font().charmap().map(c)))
+        .map(|c| (c, face.glyph(c)))
         .filter(|&(_, glyph)| glyph != 0)
         .collect();
     for (c, glyph) in covered {

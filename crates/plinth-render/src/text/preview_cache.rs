@@ -6,11 +6,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use swash::scale::ScaleContext;
-
 use super::face::Face;
 use super::font_list::{FontSpec, find_family};
-use super::glyphs::{Glyph, GlyphKey, rasterize_with_gamma};
+use super::glyphs::{Glyph, GlyphKey, Scalers, rasterize_with_gamma};
 use crate::cache::Generations;
 
 /// 一代中最多保留的打开字面数。
@@ -130,8 +128,7 @@ impl PreviewFontCache {
             .faces
             .get_or_insert_with(id, |_| 1, || Self::open_face(spec))
             .as_ref()?;
-        let font = face.font();
-        let glyph = font.charmap().map(c);
+        let glyph = face.glyph(c);
         if glyph == 0 {
             return None;
         }
@@ -140,15 +137,10 @@ impl PreviewFontCache {
             glyph,
             size: (size * 4.0) as u32,
         };
-        let advance = *self.advances.get_or_insert_with(
-            adv_key,
-            |_| 1,
-            || {
-                font.glyph_metrics(&face.coords)
-                    .scale(size)
-                    .advance_width(glyph)
-            },
-        );
+        let advance =
+            *self
+                .advances
+                .get_or_insert_with(adv_key, |_| 1, || face.advance(glyph, size));
         Some((id, glyph, advance))
     }
 
@@ -156,7 +148,7 @@ impl PreviewFontCache {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn rasterize(
         &mut self,
-        scaler: &mut ScaleContext,
+        scaler: &mut Scalers,
         hinting: bool,
         id: u32,
         spec: &str,

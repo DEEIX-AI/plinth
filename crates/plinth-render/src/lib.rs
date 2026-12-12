@@ -1,4 +1,4 @@
-//! 渲染层：用 swash 光栅化字形，由 CPU 合成整帧并写入窗口的呈现缓冲。
+//! 渲染层：`harfrust` 字形整形、`skrifa` + `zeno` 字形解析与光栅化，以及 CPU 合成呈现。
 //!
 //! [`Renderer`] 负责字体加载、字形缓存和整帧的呈现；绘制通过 [`Frame`] 完成，所有坐标都是
 //! 逻辑像素，呈现时按 [`Renderer::scale_factor`] 换算成物理像素。颜色是未预乘的 sRGB 分量，
@@ -17,9 +17,6 @@ use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
-use swash::scale::image::Content;
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
-use swash::zeno::{Format, Transform, Vector};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::window::Window;
 

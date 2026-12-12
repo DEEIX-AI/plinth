@@ -6,11 +6,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use swash::scale::ScaleContext;
-use swash::zeno::{Command, PathData, Point};
+use skrifa::raw::types::GlyphId;
+use skrifa::{DrawMemory, ScalerFont};
+use zeno::{Command, PathData, Point};
 
-use crate::text::face::Face;
+use crate::text::face::{Face, glyph};
 use crate::text::font_path::{FaceMatch, FontFile, resolve_face};
+use crate::text::system_outline::GlyphPath;
 
 /// 一个字形：轮廓和前进宽度。
 ///
@@ -77,8 +79,6 @@ struct Inner {
     glyphs: HashMap<(usize, u16, u16), Option<OutlineGlyph>>,
     /// `glyphs` 估算占用的字节数。
     bytes: usize,
-    /// swash 的光栅化上下文，首次使用时创建。
-    scale: Option<ScaleContext>,
 }
 
 impl Default for OutlineFonts {
@@ -133,11 +133,11 @@ impl Inner {
             let Some(index) = self.face(family, bold, italic) else {
                 continue;
             };
-            let id = self.faces[index].face.font().charmap().map(c);
+            let id = glyph(self.faces[index].face.font(), c);
             if id == 0 {
                 continue;
             }
-            // 字体有该字符但轮廓读不出来（例如轮廓格式不被 swash 支持）时，继续尝试下一个字体。
+            // 字体有该字符但轮廓读不出来时，继续尝试下一个字体。
             if let Some(glyph) = self.outline(index, id, weight) {
                 return Some(glyph);
             }
@@ -148,16 +148,18 @@ impl Inner {
     fn metrics(&mut self, families: &[String], weight: u16, italic: bool) -> OutlineMetrics {
         for family in candidates(families) {
             if let Some(index) = self.face(family, weight >= 600, italic) {
-                let m = self.faces[index].face.font().metrics(&[]);
-                let upem = f32::from(m.units_per_em.max(1));
+                let font = self.faces[index].face.font();
+                let m = font.metrics();
+                let upem = f32::from(font.units_per_em().max(1));
+                let line = m.h_line().unwrap_or_default();
                 return OutlineMetrics {
-                    ascent: m.ascent / upem,
-                    descent: m.descent / upem,
-                    x_height: if m.x_height > 0.0 {
-                        m.x_height / upem
-                    } else {
-                        0.5
-                    },
+                    ascent: line.ascender.to_f32() / upem,
+                    descent: -line.descender.to_f32() / upem,
+                    x_height: m
+                        .x_height
+                        .map(|h| h.to_f32())
+                        .filter(|&h| h > 0.0)
+                        .map_or(0.5, |h| h / upem),
                 };
             }
         }
@@ -217,19 +219,16 @@ impl Inner {
         if let Some(cached) = self.glyphs.get(&key) {
             return cached.clone();
         }
-        let font = face.font();
-        let upem = f32::from(font.metrics(&[]).units_per_em.max(1));
-        let weighted: Vec<i16>;
-        let coords: &[i16] = if *has_weight_axis {
-            weighted = font
-                .variations()
-                .normalized_coords([("wght", f32::from(weight))])
-                .collect();
-            &weighted
+        let font = if *has_weight_axis {
+            face.font()
+                .instance_builder()
+                .variations([("wght", f32::from(weight))])
+                .build()
         } else {
-            &face.coords
+            face.font().clone()
         };
-        let advance = font.glyph_metrics(coords).advance_width(id) / upem;
+        let upem = f32::from(font.units_per_em().max(1));
+        let advance = font.glyph_metrics().h_advance(GlyphId::new(id.into())) / upem;
         // 字体的 `y` 轴向上：转换为 `y` 向下并以 em 为单位。需要合成斜体时，按斜切系数 0.25
         // （约 14°）向右斜切。
         let skew = if *fake_italic { 0.25 } else { 0.0 };
@@ -245,16 +244,12 @@ impl Inner {
         let outline: Option<Arc<[Command]>> = match face.system_outline(id, upem) {
             Some(path) => Some(path.data().commands().map(transform).collect()),
             None => {
-                let context = self.scale.get_or_insert_with(ScaleContext::new);
-                let mut scaler = context
-                    .builder(font)
-                    .size(upem)
-                    .normalized_coords(coords)
-                    .hint(false)
-                    .build();
-                scaler
-                    .scale_outline(id)
-                    .map(|outline| outline.path().commands().map(transform).collect())
+                let mut path = GlyphPath::default();
+                ScalerFont::unhinted(font, Some(upem))
+                    .outline(GlyphId::new(id.into()))?
+                    .draw(DrawMemory::Scratch, &mut path)
+                    .ok()?;
+                Some(path.data().commands().map(transform).collect())
             }
         };
         let glyph = outline.map(|outline| OutlineGlyph { outline, advance });

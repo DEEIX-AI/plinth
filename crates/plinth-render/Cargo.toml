@@ -1,6 +1,6 @@
 [package]
 name = "plinth-render"
-description = "渲染层：swash 字形光栅化 + CPU 合成。macOS 上直接写 IOSurface，其他平台用 softbuffer。"
+description = "渲染层：harfrust 整形 + skrifa 解析 + zeno 字形光栅化 + CPU 合成。macOS 上直接写 IOSurface，其他平台用 softbuffer。"
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -12,9 +12,15 @@ homepage.workspace = true
 plinth-theme.workspace = true
 plinth-emoji.workspace = true
 winit.workspace = true
-swash.workspace = true
+harfrust.workspace = true
+skrifa.workspace = true
+zeno.workspace = true
+png.workspace = true
 unicode-bidi.workspace = true
+unicode-bidi-mirroring.workspace = true
+unicode-linebreak.workspace = true
 unicode-normalization.workspace = true
+unicode-properties.workspace = true
 unicode-segmentation.workspace = true
 web-time.workspace = true
 
@@ -28,6 +34,10 @@ libc.workspace = true
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fontconfig = { version = "0.11", features = ["dlopen"] }
+yeslogic-fontconfig-sys = { version = "6.0", features = ["dlopen"] }
 
 [target.'cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))'.dependencies]
 softbuffer = "0.4"

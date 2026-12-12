@@ -1,0 +1,151 @@
+//! 字形整形（harfrust）：将文本整形为带位置的字形序列，并按（字体与特性）缓存 `ShapePlan`。
+
+use std::ops::Range;
+
+use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
+use skrifa::Font;
+use skrifa::raw::TableProvider as _;
+
+use crate::cache::FastMap;
+
+/// 整形后的单个字形：（字形 id，向右偏移，向上偏移，前进宽度）。
+pub(crate) type ShapedGlyph = (u16, f32, f32, f32);
+
+/// 除文本内容外，影响 `ShapePlan` 缓存键的全部整形参数。
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Settings {
+    /// 字体槽位。
+    pub(crate) slot: u8,
+    /// 可变光学字号坐标。
+    pub(crate) optical: i16,
+    /// 文本脚本。
+    pub(crate) script: Script,
+    /// 是否从右到左排版。
+    pub(crate) rtl: bool,
+    /// 是否启用 `liga` / `clig` / `calt` 连写特性。
+    pub(crate) ligatures: bool,
+    /// 是否启用 `kern` 字距调整特性。
+    pub(crate) kerning: bool,
+}
+
+/// 最多保留的整形计划数；满时整体清空。
+const PLANS: usize = 256;
+
+#[derive(Default)]
+pub(crate) struct Shaper {
+    /// 调用间复用的整形缓冲与结果切片，避免反复分配。
+    buffer: Buffer,
+    /// 每个设置对应的 `ShapePlan` 与需扣除的 `trak` 字距补偿（见 [`tracking`]）。
+    plans: FastMap<Settings, (ShapePlan, i32)>,
+    /// 最近一次整形输出的全部字形。
+    glyphs: Vec<ShapedGlyph>,
+    /// 各簇在 `glyphs` 中的切片区间：`(起始字节偏移, 字形范围)`。
+    clusters: Vec<(u32, Range<usize>)>,
+}
+
+impl Shaper {
+    /// 用 `font` 对 `text` 整形，并按从左到右的顺序把每个簇传给 `each`：
+    /// 簇在 `text` 中的字节区间，以及各字形按 `scale` 缩放后的位移与前进宽度。
+    pub(crate) fn shape(
+        &mut self,
+        font: &Font,
+        settings: Settings,
+        text: &str,
+        scale: f32,
+        mut each: impl FnMut(Range<u32>, &[ShapedGlyph]),
+    ) {
+        let direction = if settings.rtl {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        };
+        let lig = u32::from(settings.ligatures);
+        let features = [
+            Feature::new(Tag::new(b"liga"), lig, ..),
+            Feature::new(Tag::new(b"clig"), lig, ..),
+            Feature::new(Tag::new(b"calt"), lig, ..),
+            Feature::new(Tag::new(b"kern"), u32::from(settings.kerning), ..),
+        ];
+        if self.plans.len() >= PLANS && !self.plans.contains_key(&settings) {
+            self.plans.clear();
+        }
+        // 使用 1/64 字体单位缩放整形结果，保留可变字体坐标的小数精度。
+        let shaper = ShaperFont::new(font).with_scale(i32::from(font.units_per_em()) * 64);
+        let buffer = &mut self.buffer;
+        let (plan, tracked) = self.plans.entry(settings).or_insert_with(|| {
+            let plan = ShapePlan::new(font, direction, Some(settings.script), None, &features);
+            let tracked = tracking(font, &shaper, buffer, (&plan, direction, settings.script));
+            (plan, tracked)
+        });
+        buffer.clear();
+        buffer.push_str(text);
+        buffer.set_direction(direction);
+        buffer.set_script(Some(settings.script));
+        let options = ShapeOptions::new().plan(Some(plan)).features(&features);
+        self.glyphs.clear();
+        self.clusters.clear();
+        if harfrust::shape(&shaper, buffer, options).is_err() {
+            return;
+        }
+        let scale = scale / 64.0;
+        let infos = buffer.glyph_infos();
+        for (at, (info, position)) in infos.iter().zip(buffer.glyph_positions()).enumerate() {
+            // `trak` 字距补偿只加在簇的第一个字形上。
+            let first = self
+                .clusters
+                .last()
+                .is_none_or(|(cluster, _)| *cluster != info.cluster);
+            let advance = position.x_advance - if first { *tracked } else { 0 };
+            self.glyphs.push((
+                info.glyph_id as u16,
+                position.x_offset as f32 * scale,
+                position.y_offset as f32 * scale,
+                advance as f32 * scale,
+            ));
+            match self.clusters.last_mut() {
+                Some((cluster, glyphs)) if *cluster == info.cluster => glyphs.end = at + 1,
+                _ => self.clusters.push((info.cluster, at..at + 1)),
+            }
+        }
+        // 右到左排版的下一簇在字符串中的位置是前一簇，从源文本末尾向回确定结束字节偏移。
+        let clusters = &self.clusters;
+        for (at, (start, glyphs)) in clusters.iter().enumerate() {
+            let next = if settings.rtl {
+                at.checked_sub(1).map(|prev| &clusters[prev])
+            } else {
+                clusters.get(at + 1)
+            };
+            let end = next.map_or(text.len() as u32, |next| next.0);
+            each(*start..end, &self.glyphs[glyphs.clone()]);
+        }
+    }
+}
+
+/// 计算含有 `trak` 表的字体在整形时默认附加的 12pt 字距，以便从每个簇中扣除，
+/// 使整形文本与不走整形路径的常规文字字宽保持一致。
+fn tracking(
+    font: &Font,
+    shaper: &ShaperFont<'_, '_>,
+    buffer: &mut Buffer,
+    (plan, direction, script): (&ShapePlan, Direction, Script),
+) -> i32 {
+    if font.tables().trak().is_err() {
+        return 0;
+    }
+    buffer.clear();
+    buffer.push_str(" ");
+    buffer.set_direction(direction);
+    buffer.set_script(Some(script));
+    let options = ShapeOptions::new().plan(Some(plan));
+    if harfrust::shape(shaper, buffer, options).is_err() {
+        return 0;
+    }
+    let shaped = buffer
+        .glyph_infos()
+        .first()
+        .zip(buffer.glyph_positions().first());
+    shaped.map_or(0, |(info, position)| {
+        let own = font.glyph_metrics().h_advance(info.glyph_id.into());
+        position.x_advance - (own * 64.0).round() as i32
+    })
+}
