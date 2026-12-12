@@ -84,6 +84,7 @@ fn menus_depend_on_what_was_clicked() {
         root,
         [
             NewFile,
+            NewBase,
             NewFolder,
             Reveal,
             OpenInTerminal,
