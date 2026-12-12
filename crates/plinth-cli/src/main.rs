@@ -13,13 +13,46 @@ use std::process::ExitCode;
 
 use plinth_config::Json;
 
+fn subcommand_args<'a>(args: &'a [String], cmd: &str) -> Option<Vec<&'a str>> {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => i += 1,
+            "--workspace" | "-C" => {
+                if i + 1 >= args.len() {
+                    return None;
+                }
+                i += 2;
+            }
+            s if s.starts_with("--workspace=") => i += 1,
+            token if token == cmd => {
+                let mut rest = Vec::with_capacity(args.len().saturating_sub(i + 1));
+                let mut after_sep = false;
+                for arg in &args[i + 1..] {
+                    if !after_sep && arg == "--" {
+                        after_sep = true;
+                        rest.push(arg.as_str());
+                    } else if !after_sep && arg == "--json" {
+                        continue;
+                    } else {
+                        rest.push(arg.as_str());
+                    }
+                }
+                return Some(rest);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let wants_json = args.iter().any(|arg| arg == "--json");
 
-    let result = if let Some(rest) = theme::arguments(&args) {
+    let result = if let Some(rest) = subcommand_args(&args, "theme") {
         theme::run(&rest, wants_json)
-    } else if let Some(rest) = import::arguments(&args) {
+    } else if let Some(rest) = subcommand_args(&args, "import") {
         import::run(&rest, wants_json)
     } else {
         commands::run(&args).map(|output| (output, commands::ExitCode::Ok))
@@ -50,5 +83,66 @@ fn main() -> ExitCode {
             }
             ExitCode::from(err.exit as u8)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::subcommand_args;
+
+    fn vec_s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn subcommand_args_accepts_leading_global_flags() {
+        assert_eq!(
+            subcommand_args(&vec_s(&["theme", "list"]), "theme"),
+            Some(vec!["list"])
+        );
+        assert_eq!(
+            subcommand_args(
+                &vec_s(&["--workspace", "/tmp/ws", "theme", "list"]),
+                "theme"
+            ),
+            Some(vec!["list"])
+        );
+        assert_eq!(
+            subcommand_args(
+                &vec_s(&["-C", "/tmp/ws", "--json", "theme", "list"]),
+                "theme"
+            ),
+            Some(vec!["list"])
+        );
+        assert_eq!(
+            subcommand_args(
+                &vec_s(&[
+                    "--workspace=/tmp/ws",
+                    "import",
+                    "src",
+                    "--to",
+                    "dst",
+                    "--json"
+                ]),
+                "import"
+            ),
+            Some(vec!["src", "--to", "dst"])
+        );
+    }
+
+    #[test]
+    fn subcommand_args_rejects_missing_workspace_value_or_other_commands() {
+        assert_eq!(subcommand_args(&vec_s(&["--workspace"]), "theme"), None);
+        assert_eq!(
+            subcommand_args(&vec_s(&["outline", "theme.md"]), "theme"),
+            None
+        );
+        assert_eq!(
+            subcommand_args(
+                &vec_s(&["--workspace", "/tmp/ws", "read", "import.md"]),
+                "import"
+            ),
+            None
+        );
     }
 }
