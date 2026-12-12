@@ -1,3 +1,51 @@
+## 0.1.0-beta.1 · 2026-12-12
+
+### ✨ 新功能
+
+- 重构设置为 13 个以写作为核心的设置域与 4 个专属二级子页面（字体与回退链、状态栏微调、导出预设管理、同步通道配置），配备分段胶囊控件、内联交互演示动画及丰富的 Markdown/中文/文件/图像/导出偏好（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 重设计桌面菜单栏与窗口内主菜单，集成 45+ 项写作、排版、文档与视图命令，并新增已安装主题快速切换面板与 Bear 风格文档统计浮层（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 重构整体窗口布局，提供极简/文档/工作台三种布局预设、Obsidian 风格极简线框侧边栏、目录悬停快捷操作、行内重命名、多选合并笔记及可定制状态栏指标（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 文件树与平铺列表支持本地笔记置顶，标签栏支持固定标签页并在切换与关闭时自动保护，状态持久化至本机 `state.json`（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+
+### ⚡ 优化与性能
+
+- 优化 Obsidian Bases 嵌入排版、异步 I/O 与查询计算性能，并补充明暗双模式下的表面层及控件对比度色彩校验基准（[#247](https://github.com/DEEIX-AI/plinth/pull/247)）
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.1)
+
+## 0.0.8 · 2026-12-12
+
+### ✨ 新功能
+
+- 新增应用内稳定版 / 测试版更新通道切换（`update.channel`），并在 macOS、Windows 与 Linux 发布包中嵌入双通道更新源（[#266](https://github.com/DEEIX-AI/plinth/issues/266)）
+- 新增原生 Obsidian Bases（`.base`）数据库视图预览与编辑能力（[#256](https://github.com/DEEIX-AI/plinth/issues/256)）
+- 新增本地版本历史快照、「视图」菜单窗口置顶切换以及清空最近打开记录命令（[#223](https://github.com/DEEIX-AI/plinth/issues/223)）
+- 支持跨窗口拆离与合并标签页，并支持重新打开已关闭的草稿文档（[#217](https://github.com/DEEIX-AI/plinth/issues/217)）
+- 快速打开面板支持标题检索、支持行内 Tab 跳出与 Setext 标题大纲识别，并完善文件打开行为设置（[#222](https://github.com/DEEIX-AI/plinth/issues/222)）
+- 跨文档复制粘贴时自动重算相对路径，支持将文件拖入正文插为相对路径链接，并新增未使用图片清理（[#220](https://github.com/DEEIX-AI/plinth/issues/220), [#221](https://github.com/DEEIX-AI/plinth/issues/221)）
+- 已丢弃的未保存草稿自动归档保留 30 天以便误删找回（[#218](https://github.com/DEEIX-AI/plinth/issues/218)）
+- 新增启动行为选项、默认新建文件夹与草稿侧边栏记忆，统一新建窗口与编码菜单入口，并持久化无文件夹窗口会话（[#195](https://github.com/DEEIX-AI/plinth/issues/195), [#213](https://github.com/DEEIX-AI/plinth/issues/213)）
+- 支持独立的 Markdown 代码块行号开关，新打开的设置窗口相对来源窗口居中显示（[#203](https://github.com/DEEIX-AI/plinth/issues/203), [#224](https://github.com/DEEIX-AI/plinth/issues/224)）
+- 新增原生 DocxXML 阅读与导入能力，并统一资料库文件卡片样式（[#182](https://github.com/DEEIX-AI/plinth/issues/182)）
+- 文件树支持目录悬停操作图标、拖拽重排与卡片拖拽，正文块级拖拽引入弹簧动画、延迟手柄与边缘自动滚动（[#181](https://github.com/DEEIX-AI/plinth/issues/181), [#185](https://github.com/DEEIX-AI/plinth/issues/185), [#202](https://github.com/DEEIX-AI/plinth/issues/202)）
+
+### ⚡ 优化与性能
+
+- 将同步、导入、导出与移入废纸篓操作迁出 UI 主线程，提升日常编辑流畅度（[#49](https://github.com/DEEIX-AI/plinth/issues/49)）
+- 将 Markdown 排版边距对齐至三条纵向参考线并统一纵向节奏间距（[#184](https://github.com/DEEIX-AI/plinth/issues/184)）
+- 精简发布安装包体积、移除未使用的依赖项，并将暂缓的实验性二进制与 `plinth-ext` 移出默认构建（[#176](https://github.com/DEEIX-AI/plinth/issues/176), [#178](https://github.com/DEEIX-AI/plinth/issues/178)）
+
+### 🐛 问题修复
+
+- 修复 `plinth-cli` 在 `theme` / `import` 子命令前传 `--workspace` 报错及 `outline` 误解析 YAML/TOML 属性头的问题（[#262](https://github.com/DEEIX-AI/plinth/issues/262)）
+- Windows 单实例 IPC 改用带超时的重叠命名管道 I/O（[#51](https://github.com/DEEIX-AI/plinth/issues/51)）
+- 纯文本粘贴自动转义、支持粘贴 HTML 表格、补全行内符号配对、去除剪贴板文件尾行换行与 URI 解码，并补齐多种复制格式（[#196](https://github.com/DEEIX-AI/plinth/issues/196), [#215](https://github.com/DEEIX-AI/plinth/issues/215)）
+- 修复外部打开覆盖当前工作区、新建窗口按路径打开文件、跨窗口嵌套同一工作区、关闭目录残留备份及回收站标志位错误（[#193](https://github.com/DEEIX-AI/plinth/issues/193), [#209](https://github.com/DEEIX-AI/plinth/issues/209), [#210](https://github.com/DEEIX-AI/plinth/issues/210), [#219](https://github.com/DEEIX-AI/plinth/issues/219)）
+- 大小写改名同步保留缓存/归属/双链路径、外部删除时提示重建确认、关闭失效符号链接标签、按原编码流式保存双留冲突副本，并修复冲突关闭抢焦、TakeDisk 刷新、KeepMine 基准与只读恢复问题（[#208](https://github.com/DEEIX-AI/plinth/issues/208), [#211](https://github.com/DEEIX-AI/plinth/issues/211), [#212](https://github.com/DEEIX-AI/plinth/issues/212), [#214](https://github.com/DEEIX-AI/plinth/issues/214)）
+- 修复无属性头时「添加属性」输入框位置偏移、聚焦行内格式列表项保留列表前缀、跨编辑区增量解析遗漏前置块与字体族优先匹配常规字重的问题（[#180](https://github.com/DEEIX-AI/plinth/issues/180), [#183](https://github.com/DEEIX-AI/plinth/issues/183), [#189](https://github.com/DEEIX-AI/plinth/issues/189), [#201](https://github.com/DEEIX-AI/plinth/issues/201)）
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.0.8)
+
 ## 0.0.7 · 2026-12-09
 
 ### ✨ 新功能
