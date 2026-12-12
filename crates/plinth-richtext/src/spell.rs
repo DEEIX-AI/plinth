@@ -176,6 +176,20 @@ pub fn is_known_english_word(word: &str, custom_dict: &[String]) -> bool {
 
 /// 为疑似拼写错误的单词生成至多 `limit` 条纠错建议（编辑距离 <= 2）。
 pub fn suggest_words(word: &str, custom_dict: &[String], limit: usize) -> Vec<String> {
+    suggest_from_sources(word, custom_dict, true, limit)
+}
+
+/// 仅在指定的自定义词表 `list` 中查找至多 `limit` 条相近拼写建议（不扫描系统词典）。
+pub fn suggest_from_list(word: &str, list: &[String], limit: usize) -> Vec<String> {
+    suggest_from_sources(word, list, false, limit)
+}
+
+fn suggest_from_sources(
+    word: &str,
+    custom_dict: &[String],
+    include_system: bool,
+    limit: usize,
+) -> Vec<String> {
     if limit == 0 || word.len() < 2 {
         return Vec::new();
     }
@@ -196,12 +210,14 @@ pub fn suggest_words(word: &str, custom_dict: &[String], limit: usize) -> Vec<St
             &mut ranked,
         );
     }
-    for &w in BUILTIN_WORDS {
-        consider_candidate(w, 0, q_bytes, max_dist, &mut seen, &mut ranked);
-    }
-    if ranked.len() < limit {
-        for w in system_lexicon() {
-            consider_candidate(w, 1, q_bytes, max_dist, &mut seen, &mut ranked);
+    if include_system {
+        for &w in BUILTIN_WORDS {
+            consider_candidate(w, 0, q_bytes, max_dist, &mut seen, &mut ranked);
+        }
+        if ranked.len() < limit {
+            for w in system_lexicon() {
+                consider_candidate(w, 1, q_bytes, max_dist, &mut seen, &mut ranked);
+            }
         }
     }
 

@@ -431,9 +431,12 @@ impl App {
                     self.markdown_word_unit(),
                 )
             });
+        let read_words = self
+            .read_word_count()
+            .unwrap_or_else(|| plinth_preview::markdown::words::count(rope.chunks()));
         let chars = rope.len_chars();
         let paragraphs = count_paragraphs(rope.chunks());
-        let read_minutes = (words / 220).max(1);
+        let read_minutes = crate::app::status::words::reading_minutes(read_words);
         let (modified, created) = file_timestamps(doc.path.as_deref());
         Some(DocumentStats {
             status,

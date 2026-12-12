@@ -137,18 +137,20 @@ impl App {
 
     /// 把 `files.sortOrder` 应用到当前文件树排序。
     pub(in crate::app) fn apply_file_tree_sort_order(&mut self) {
-        let (reverse, by_modified) = match self.file_tree_sort_order() {
-            plinth_config::FileTreeSortOrder::NameAsc => (false, false),
-            plinth_config::FileTreeSortOrder::NameDesc => (true, false),
-            plinth_config::FileTreeSortOrder::ModifiedDesc
-            | plinth_config::FileTreeSortOrder::CreatedDesc => (false, true),
+        let (reverse, by_modified, by_created) = match self.file_tree_sort_order() {
+            plinth_config::FileTreeSortOrder::NameAsc => (false, false, false),
+            plinth_config::FileTreeSortOrder::NameDesc => (true, false, false),
+            plinth_config::FileTreeSortOrder::ModifiedDesc => (false, true, false),
+            plinth_config::FileTreeSortOrder::CreatedDesc => (false, false, true),
         };
         self.panels.sidebar.reverse_name_order = reverse;
         self.panels.sidebar.sort_by_modified = by_modified;
+        self.panels.sidebar.sort_by_created = by_created;
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_manual_sort(false);
             ws.set_reverse_name_order(reverse);
             ws.set_sort_by_modified(by_modified);
+            ws.set_sort_by_created(by_created);
         }
     }
 
@@ -214,6 +216,51 @@ impl App {
     /// 返回粘贴含网络图片的 Markdown/HTML 时是否自动下载并本地化。
     pub(crate) fn image_localize_remote_on(&self) -> bool {
         self.config.markdown_image_localize_remote == Some(true)
+    }
+
+    /// 返回当前生效的粘贴图片命名规则（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_name(&self) -> Option<&str> {
+        self.panels
+            .project_markdown
+            .image_name
+            .as_deref()
+            .or(self.config.markdown_image_name.as_deref())
+    }
+
+    /// 返回当前生效的插入本地图片策略（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_insert_action(&self) -> plinth_config::ImageInsertAction {
+        self.panels
+            .project_markdown
+            .image_insert_action
+            .or(self.config.markdown_image_insert_action)
+            .unwrap_or_default()
+    }
+
+    /// 返回当前生效的图片链接路径风格（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_path_style(&self) -> plinth_config::ImagePathStyle {
+        self.panels
+            .project_markdown
+            .image_path_style
+            .or(self.config.markdown_image_path_style)
+            .unwrap_or_default()
+    }
+
+    /// 返回当前生效的网络图片本地化开关（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_localize_remote(&self) -> bool {
+        self.panels
+            .project_markdown
+            .localize_remote_images
+            .or(self.config.markdown_image_localize_remote)
+            == Some(true)
+    }
+
+    /// 返回当前生效的拖入普通文件动作（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_drop_file_action(&self) -> plinth_config::DropFileAction {
+        self.panels
+            .project_markdown
+            .drop_file_action
+            .or(self.config.markdown_drop_file_action)
+            .unwrap_or_default()
     }
 
     /// 设定拖入/粘贴本地图片时的默认策略。

@@ -107,7 +107,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         if hovered {
             frame.rect_clipped(cell, p.hover, 0.0, hclip);
         }
-        let sorted = sort_rule.filter(|s| s.property == col.key);
+        let sorted = sort_rule.filter(|s| {
+            plinth_preview::base::PropRef::parse(&s.property).canonical_key() == col.key
+        });
         let arrow_w = if sorted.is_some() { 12.0 } else { 0.0 };
         let room = (w - PAD_X * 2.0 - arrow_w).max(0.0);
         let label = ellipsize(frame, &col.label, app.fonts.ui_small, room);
@@ -423,11 +425,9 @@ fn measure_columns(
             }
             customized.push(false);
             let align = aligns[col_idx];
-            let arrow_extra = if eval
-                .active_sort
-                .first()
-                .is_some_and(|s| s.property == col.key)
-            {
+            let arrow_extra = if eval.active_sort.first().is_some_and(|s| {
+                plinth_preview::base::PropRef::parse(&s.property).canonical_key() == col.key
+            }) {
                 14.0
             } else {
                 0.0

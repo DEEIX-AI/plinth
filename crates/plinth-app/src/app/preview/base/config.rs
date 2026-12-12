@@ -523,7 +523,10 @@ impl App {
         };
         let col_key = col.key.clone();
         let view_idx = eval.view_index;
-        let current = eval.active_sort.first().filter(|r| r.property == col_key);
+        let current = eval
+            .active_sort
+            .first()
+            .filter(|r| PropRef::parse(&r.property).canonical_key() == col_key);
         let next = match current.map(|r| r.direction) {
             Some(SortDir::Asc) => vec![SortRule {
                 property: col_key,

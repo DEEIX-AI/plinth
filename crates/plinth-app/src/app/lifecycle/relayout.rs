@@ -215,7 +215,9 @@ impl App {
             }
             return;
         }
-        let right = if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
+        let right = if l.terminal_button.w > 0.0 && l.terminal_button.x < l.top_bar.right() {
+            l.terminal_button.x - BUTTON_GAP
+        } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
             l.controls.x - BUTTON_GAP
         } else {
             l.top_bar.right() - 8.0

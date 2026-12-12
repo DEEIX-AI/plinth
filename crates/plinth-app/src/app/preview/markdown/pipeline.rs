@@ -292,13 +292,29 @@ impl App {
                     plinth_editor::Unsupported::Epub => {
                         plinth_preview::epub::load(&path).map(|b| {
                             let contents = Some(Arc::from(b.contents));
-                            (markdown::parse(&b.markdown), b.media, contents)
+                            (
+                                markdown::parse_with_options(&b.markdown, opts),
+                                b.media,
+                                contents,
+                            )
                         })
                     }
-                    plinth_editor::Unsupported::DocxXml => plinth_preview::docxml::load(&path)
-                        .map(|c| (markdown::parse(&c.markdown), c.media, None)),
-                    _ => plinth_preview::docx::load(&path)
-                        .map(|c| (markdown::parse(&c.markdown), c.media, None)),
+                    plinth_editor::Unsupported::DocxXml => {
+                        plinth_preview::docxml::load(&path).map(|c| {
+                            (
+                                markdown::parse_with_options(&c.markdown, opts),
+                                c.media,
+                                None,
+                            )
+                        })
+                    }
+                    _ => plinth_preview::docx::load(&path).map(|c| {
+                        (
+                            markdown::parse_with_options(&c.markdown, opts),
+                            c.media,
+                            None,
+                        )
+                    }),
                 };
                 if sender.send(Done::Converted(id, revision, result)).is_ok()
                     && let Some(proxy) = proxy

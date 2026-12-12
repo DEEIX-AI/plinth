@@ -228,7 +228,7 @@ impl App {
             if let Some(src) = copy_src.as_deref() {
                 plan.text = self.rewrite_cross_doc_paste(src, plan.text);
             }
-            if self.image_localize_remote_on() {
+            if self.effective_image_localize_remote() {
                 plan.text = self.localize_remote_images_in_markdown(plan.text);
             }
             let inserted = plan.text.clone();
@@ -248,7 +248,7 @@ impl App {
             if let Some(src) = copy_src.as_deref() {
                 text = self.rewrite_cross_doc_paste(src, text);
             }
-            if raw_markdown && self.image_localize_remote_on() {
+            if raw_markdown && self.effective_image_localize_remote() {
                 text = self.localize_remote_images_in_markdown(text);
             }
             let mut inserted = text.clone();
@@ -330,8 +330,8 @@ impl App {
 
         let root = self.editor.root().map(Path::to_path_buf);
         let folder = self.markdown_image_folder();
-        let insert_action = self.image_insert_action();
-        let path_style = self.image_path_style();
+        let insert_action = self.effective_image_insert_action();
+        let path_style = self.effective_image_path_style();
         let targets = match (&doc_dir, &folder) {
             (Some(dir), Some(folder)) => {
                 match paste::bring_images_with_policy(
@@ -403,12 +403,12 @@ impl App {
         let Some(folder) = self.markdown_image_folder() else {
             return;
         };
-        let setting = self.config.markdown_image_name.as_deref();
+        let setting = self.effective_image_name();
         let name = paste::image_name(&doc, setting, local_stamp);
         match paste::save_image(&folder, &name, png) {
             Ok(path) => {
                 let root = self.editor.root().map(Path::to_path_buf);
-                let path_style = self.image_path_style();
+                let path_style = self.effective_image_path_style();
                 let snippet = paste::markdown_links_with_style(
                     Some(&dir),
                     root.as_deref(),
@@ -513,7 +513,7 @@ impl App {
                 return text;
             };
             let root = self.editor.root().map(Path::to_path_buf);
-            let style = self.image_path_style();
+            let style = self.effective_image_path_style();
             let (rewritten, mut created) = localize_remote_markdown_with_fetcher(
                 &text,
                 &doc_dir,

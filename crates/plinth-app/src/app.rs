@@ -20,7 +20,7 @@ pub(crate) mod scroll;
 pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot;
-mod status;
+pub(crate) mod status;
 pub(crate) mod sync;
 pub(crate) mod terminal;
 pub(crate) mod tickets;

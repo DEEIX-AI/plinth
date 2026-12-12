@@ -651,7 +651,7 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
             if rect.w <= 0.0 {
                 continue;
             }
-            let enabled = app.can_step_workspace_path(forward);
+            let enabled = front && app.can_step_workspace_path(forward);
             let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
             draw_button(frame, p, rect, vh, hovered, false);
             let color = if !enabled {

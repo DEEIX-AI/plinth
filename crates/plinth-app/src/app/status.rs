@@ -6,7 +6,7 @@ pub(super) mod breadcrumb;
 pub(crate) mod language_picker;
 pub(super) mod motion;
 pub(super) mod status_bar;
-pub(super) mod words;
+pub(crate) mod words;
 
 const SAVED_NOTICE_DURATION: web_time::Duration = web_time::Duration::from_secs(2);
 

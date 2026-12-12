@@ -862,6 +862,7 @@ impl App {
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
         if let MenuCommand::NotebookNameOrder(reverse) = command {
             return !self.panels.sidebar.sort_by_modified
+                && !self.panels.sidebar.sort_by_created
                 && !self.panels.sidebar.manual_sort
                 && self.panels.sidebar.reverse_name_order == reverse;
         }

@@ -881,6 +881,12 @@ impl App {
                 | MenuTarget::OpenFolderMode
                 | MenuTarget::ExternalFileOpen
                 | MenuTarget::NetworkProxy
+                | MenuTarget::DefaultShell
+                | MenuTarget::SyncConflictPolicy
+                | MenuTarget::ExportPreset
+                | MenuTarget::ExportSubpagePreset
+                | MenuTarget::ExportPdfPageSize
+                | MenuTarget::ExportMarkdownFrontMatter
                 | MenuTarget::TerminalPosition
                 | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
@@ -912,6 +918,12 @@ impl App {
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
             MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
+            MenuTarget::DefaultShell => Some(Setting::TerminalShell),
+            MenuTarget::SyncConflictPolicy => Some(Setting::SyncConflictPolicy),
+            MenuTarget::ExportPreset => Some(Setting::ExportPreset),
+            MenuTarget::ExportSubpagePreset => Some(Setting::ExportSubpagePreset),
+            MenuTarget::ExportPdfPageSize => Some(Setting::ExportPdfPageSize),
+            MenuTarget::ExportMarkdownFrontMatter => Some(Setting::ExportMarkdownFrontMatter),
             MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),
             MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),
             MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),

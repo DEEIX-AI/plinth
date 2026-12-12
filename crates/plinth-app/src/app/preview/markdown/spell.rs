@@ -92,22 +92,23 @@ impl App {
             .unwrap_or(&[]);
         #[cfg(all(target_os = "macos", not(test)))]
         {
-            let mut suggestions = crate::macos::spell_guesses(word, 5);
-            if suggestions.is_empty() {
-                suggestions = spell::suggest_words(word, custom_dict, 5);
+            let mac_guesses = crate::macos::spell_guesses(word, 5);
+            if mac_guesses.is_empty() {
+                spell::suggest_words(word, custom_dict, 5)
             } else {
-                // 若自定义词典里有极相近的词（距离 <= 2），补在前面。
-                for custom in spell::suggest_words(word, custom_dict, 5) {
-                    if !suggestions.iter().any(|s| s.eq_ignore_ascii_case(&custom)) {
-                        suggestions.push(custom);
+                // 若自定义词典里有极相近的词，优先排在前面。
+                let mut suggestions = spell::suggest_from_list(word, custom_dict, 5);
+                for guess in mac_guesses {
+                    if !suggestions.iter().any(|s| s.eq_ignore_ascii_case(&guess)) {
+                        suggestions.push(guess);
                         if suggestions.len() >= 5 {
                             break;
                         }
                     }
                 }
+                suggestions.truncate(5);
+                suggestions
             }
-            suggestions.truncate(5);
-            suggestions
         }
         #[cfg(not(all(target_os = "macos", not(test))))]
         {

@@ -888,17 +888,20 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
             .active()
             .is_some_and(|d| d.reading.is_none() && d.diff.is_none())
         && area.w >= BUTTON * 3.0 + 40.0;
+    let front = !app.panes.drawing_background;
     let text_x = if show_history {
         let nav_y = area.y + (area.h - BUTTON_SMALL) * 0.5;
         let back_rect = Rect::new(area.x + 2.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(area);
         let fwd_rect = Rect::new(area.x + 28.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(area);
-        app.hits.workspace_history = [back_rect, fwd_rect];
+        if front {
+            app.hits.workspace_history = [back_rect, fwd_rect];
+        }
         for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
             if rect.w <= 0.0 {
                 continue;
             }
-            let enabled = app.can_step_workspace_path(forward);
-            let hovered = enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
+            let enabled = front && app.can_step_workspace_path(forward);
+            let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
             draw_button(frame, p, rect, area, hovered, false);
             let color = if !enabled {
                 p.chrome_icon().alpha(0.32)
@@ -911,7 +914,9 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         }
         area.x + 58.0
     } else {
-        app.hits.workspace_history = [Rect::default(); 2];
+        if front {
+            app.hits.workspace_history = [Rect::default(); 2];
+        }
         area.x + 6.0
     };
 

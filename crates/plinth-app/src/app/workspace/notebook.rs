@@ -93,6 +93,7 @@ impl App {
             ws.set_hide_dot_entries(notebook && !self.panels.sidebar.show_hidden_files);
             ws.set_reverse_name_order(notebook && self.panels.sidebar.reverse_name_order);
             ws.set_sort_by_modified(self.panels.sidebar.sort_by_modified);
+            ws.set_sort_by_created(self.panels.sidebar.sort_by_created);
             ws.set_manual_sort(notebook && self.panels.sidebar.manual_sort);
             ws.set_supported_only(supported_only);
             ws.set_excludes(&excludes);
@@ -562,6 +563,7 @@ impl App {
             .insert(dir.to_path_buf(), names.clone());
         self.panels.sidebar.manual_sort = true;
         self.panels.sidebar.sort_by_modified = false;
+        self.panels.sidebar.sort_by_created = false;
         let notebook = self.notebook_sidebar();
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_dir_manual_order(dir.to_path_buf(), names.clone());

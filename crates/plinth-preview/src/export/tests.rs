@@ -41,6 +41,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
             source_dir: Some(&dir),
             inline_assets: true,
             preserve_line_breaks: false,
+            parse_options: Default::default(),
             theme: sample_theme(),
         },
     );
@@ -60,6 +61,7 @@ fn html_export_supports_inline_base64_and_external_asset_dir() {
             source_dir: Some(&dir),
             inline_assets: false,
             preserve_line_breaks: false,
+            parse_options: Default::default(),
             theme: sample_theme(),
         },
     )
@@ -192,6 +194,7 @@ fn html_and_rich_html_respect_preserve_line_breaks() {
             source_dir: None,
             inline_assets: true,
             preserve_line_breaks: true,
+            parse_options: Default::default(),
             theme: sample_theme(),
         },
     );
@@ -209,6 +212,7 @@ fn html_and_rich_html_respect_preserve_line_breaks() {
             source_dir: None,
             inline_assets: true,
             preserve_line_breaks: false,
+            parse_options: Default::default(),
             theme: sample_theme(),
         },
     );
@@ -245,6 +249,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
             source_dir: None,
             inline_assets: true,
             preserve_line_breaks: false,
+            parse_options: Default::default(),
             theme: HtmlTheme {
                 bg: malicious_color,
                 fg: "</style><script>alert(2)</script>",

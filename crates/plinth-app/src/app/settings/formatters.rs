@@ -961,14 +961,8 @@ impl App {
             Setting::TerminalTabPosition => MenuTarget::TerminalTabPosition,
             Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,
             Setting::EditorFont | Setting::TerminalFont => MenuTarget::Font(setting),
-            Setting::TerminalShell => {
-                self.settings.selected = setting;
-                return self.open_context_menu(MenuTarget::DefaultShell, menu_below(row.control));
-            }
-            Setting::NetworkProxy => {
-                self.settings.selected = setting;
-                return self.open_context_menu(MenuTarget::NetworkProxy, menu_below(row.control));
-            }
+            Setting::TerminalShell => MenuTarget::DefaultShell,
+            Setting::NetworkProxy => MenuTarget::NetworkProxy,
             Setting::Updates => return self.settings_check_updates(),
             _ => return,
         };

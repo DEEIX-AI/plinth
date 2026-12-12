@@ -78,12 +78,23 @@ pub fn reveal_blocks_with_options(
 
 /// Render a focused table cell with inline syntax and preserve literal block prefixes.
 pub fn reveal_table_cell(text: &str, caret: usize, insert: Option<&str>) -> Inline {
+    reveal_table_cell_with_options(text, caret, insert, super::ParseOptions::default())
+}
+
+/// Render a focused table cell with explicit [`super::ParseOptions`] and preserve literal block prefixes.
+pub fn reveal_table_cell_with_options(
+    text: &str,
+    caret: usize,
+    insert: Option<&str>,
+    parse_options: super::ParseOptions,
+) -> Inline {
     // A leading word and space force a paragraph while keeping the cell's
     // first character at an inline boundary. Exclude the prefix from every map.
     const PREFIX: &str = "x ";
     let wrapped = format!("{PREFIX}{text}");
+    let cmark_opts = parse_options.cmark_options();
     let events = || {
-        super::source_events(&wrapped, super::options()).filter_map(|(event, range)| {
+        super::source_events(&wrapped, cmark_opts).filter_map(|(event, range)| {
             let event = match event {
                 Event::Text(value) if range.start < PREFIX.len() => {
                     let body = value.get(PREFIX.len() - range.start..)?;
@@ -119,8 +130,8 @@ pub fn reveal_table_cell(text: &str, caret: usize, insert: Option<&str>) -> Inli
         Some(caret),
         insert.map(|text| (caret, text)),
         false,
-        Some(elements(text, events(), super::ParseOptions::default())),
-        super::ParseOptions::default(),
+        Some(elements(text, events(), parse_options)),
+        parse_options,
     )
 }
 

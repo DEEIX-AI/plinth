@@ -173,6 +173,7 @@ impl App {
             .unwrap_or_default();
         if self.panels.sidebar.manual_sort {
             self.panels.sidebar.sort_by_modified = false;
+            self.panels.sidebar.sort_by_created = false;
         }
         let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
         if let Some(ws) = &mut self.editor.workspace {

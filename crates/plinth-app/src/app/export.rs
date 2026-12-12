@@ -122,6 +122,8 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) mermaid_enabled: bool,
     pub(super) math_left_align: bool,
     pub(super) hide_front_matter: bool,
+    pub(super) remote_images: bool,
+    pub(super) base_resolver: Option<crate::app::preview::base::MarkdownBaseEmbedResolver>,
     pub(super) body_font_stack: String,
     pub(super) code_font_stack: String,
 }
@@ -310,8 +312,21 @@ impl App {
             .filter(|s| !s.is_empty())
             .unwrap_or("Untitled")
             .to_owned();
-        let snapshot =
-            self.export_snapshot(format, source, doc_path, default_title, target.clone());
+        let mut snapshot = self.export_snapshot(
+            format,
+            source,
+            doc_path.clone(),
+            default_title,
+            target.clone(),
+        );
+        if matches!(format, ExportFormat::Pdf | ExportFormat::Png) {
+            let parsed = plinth_preview::markdown::parse_with_options(
+                &snapshot.source,
+                snapshot.parse_options,
+            );
+            snapshot.base_resolver =
+                self.prepare_markdown_base_resolver(doc_path.as_deref(), &parsed);
+        }
 
         if let Some(proxy) = self.link.proxy.clone() {
             let name = target
@@ -365,6 +380,8 @@ impl App {
             math_left_align: self.markdown_math_align() == plinth_config::MathAlign::Left,
             hide_front_matter: self.markdown_front_matter_view()
                 == plinth_config::FrontMatterView::Hidden,
+            remote_images: self.config.markdown_remote_images != Some(false),
+            base_resolver: None,
             body_font_stack: self.export_body_font_stack(),
             code_font_stack: self.export_code_font_stack(),
         }
@@ -557,6 +574,7 @@ fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
         source_dir: snapshot.doc_path.as_deref().and_then(Path::parent),
         inline_assets: snapshot.options.html_inline_assets,
         preserve_line_breaks: snapshot.preserve_line_breaks,
+        parse_options: snapshot.parse_options,
         theme: HtmlTheme {
             bg: &bg,
             fg: &fg,

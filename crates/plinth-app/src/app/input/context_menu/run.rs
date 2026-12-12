@@ -638,10 +638,12 @@ impl App {
                         MenuCommand::NotebookNameOrder(reverse) => {
                             self.panels.sidebar.reverse_name_order = reverse;
                             self.panels.sidebar.sort_by_modified = false;
+                            self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.manual_sort = false;
                         }
                         MenuCommand::TreeModifiedOrder => {
                             self.panels.sidebar.sort_by_modified = true;
+                            self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.manual_sort = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
@@ -649,6 +651,7 @@ impl App {
                         MenuCommand::TreeManualOrder => {
                             self.panels.sidebar.manual_sort = true;
                             self.panels.sidebar.sort_by_modified = false;
+                            self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
@@ -1031,7 +1034,6 @@ impl App {
                     ws.relocated(path, &target);
                 }
                 self.paths_moved(path, &target);
-                self.handle_rename_link_updates(path, &target);
                 if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
                     self.scroll_tree_to(index, false);
                 }

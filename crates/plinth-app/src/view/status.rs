@@ -394,10 +394,11 @@ fn markdown_stats_entries(
     doc: &plinth_editor::Document,
     total: usize,
     selected: usize,
+    read_words: usize,
     unit: plinth_config::WordCountUnit,
 ) -> [(StatusKey, String, Option<StatusItem>); 3] {
     let lines = doc.text().line_count();
-    let minutes = total.div_ceil(300).max(1);
+    let minutes = crate::app::status::words::reading_minutes(read_words);
     [
         (
             StatusKey::Words,
@@ -509,10 +510,12 @@ fn writing_status_entries(
     }
     if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
         if let Some((total, selected)) = app.word_count() {
+            let read_words = app.read_word_count().unwrap_or(total);
             items.extend(markdown_stats_entries(
                 doc,
                 total,
                 selected,
+                read_words,
                 app.word_count_unit(),
             ));
         }
@@ -549,10 +552,12 @@ fn legacy_status_entries(
         items.push((StatusKey::SaveState, state, None));
     }
     if let Some((total, selected)) = app.word_count() {
+        let read_words = app.read_word_count().unwrap_or(total);
         items.extend(markdown_stats_entries(
             doc,
             total,
             selected,
+            read_words,
             app.word_count_unit(),
         ));
     }

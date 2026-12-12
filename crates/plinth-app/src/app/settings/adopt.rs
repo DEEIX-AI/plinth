@@ -11,15 +11,14 @@ impl App {
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
         if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
-            for problem in crate::keymap::install_from(new) {
-                eprintln!("plinth: {problem}");
-            }
-            self.keymap_changed();
+            self.reinstall_keymap();
         }
         let new = &self.config;
         let zoom = old.ui_zoom != new.ui_zoom;
         let fonts = old.editor_font != new.editor_font
             || old.ui_font != new.ui_font
+            || old.ui_size != new.ui_size
+            || old.ui_font_weight != new.ui_font_weight
             || old.markdown_body_font != new.markdown_body_font
             || old.markdown_heading_font != new.markdown_heading_font
             || old.editor_size != new.editor_size
@@ -52,6 +51,27 @@ impl App {
         let compact = old.compact_folders != new.compact_folders;
         let file_excludes =
             old.files_exclude != new.files_exclude || old.files_visibility != new.files_visibility;
+        let sort_order_changed = old.file_tree_sort_order != new.file_tree_sort_order;
+        let word_unit_changed = old.ui_word_count_unit != new.ui_word_count_unit;
+        let spell_changed = old.markdown_spell_check != new.markdown_spell_check
+            || old.markdown_spell_check_dictionary != new.markdown_spell_check_dictionary;
+        let front_matter_changed = old.markdown_front_matter_view != new.markdown_front_matter_view
+            || old.markdown_hide_empty_front_matter != new.markdown_hide_empty_front_matter;
+        let markdown_parse_changed = old.markdown_preserve_line_breaks
+            != new.markdown_preserve_line_breaks
+            || old.markdown_strict_mode != new.markdown_strict_mode
+            || old.markdown_ext_highlight != new.markdown_ext_highlight
+            || old.markdown_ext_super_sub != new.markdown_ext_super_sub
+            || old.markdown_ext_wiki_links != new.markdown_ext_wiki_links
+            || old.markdown_ext_footnotes != new.markdown_ext_footnotes
+            || old.markdown_ext_callouts != new.markdown_ext_callouts
+            || old.markdown_ext_comments != new.markdown_ext_comments
+            || old.markdown_ext_emoji != new.markdown_ext_emoji
+            || old.markdown_ext_autolink != new.markdown_ext_autolink
+            || old.markdown_ext_toc != new.markdown_ext_toc
+            || old.markdown_math_enabled != new.markdown_math_enabled
+            || old.markdown_math_single_dollar != new.markdown_math_single_dollar
+            || old.markdown_math_latex_delimiters != new.markdown_math_latex_delimiters;
         let default_eol_changed = old.default_line_ending != new.default_line_ending;
         let diff_layout = old.diff_inline != new.diff_inline;
         // 窗口字体同步。
@@ -89,9 +109,7 @@ impl App {
         if wrap {
             self.word_wrap_changed();
         }
-        if minimap || terminal_module {
-            self.relayout();
-        }
+        let _ = minimap || terminal_module;
         if hide_outline {
             self.outline_disabled();
         }
@@ -109,6 +127,24 @@ impl App {
         }
         if file_excludes {
             self.apply_file_filters();
+        }
+        if sort_order_changed {
+            self.apply_file_tree_sort_order();
+        }
+        if word_unit_changed {
+            self.status.words.done = None;
+            self.status.words.read_done = None;
+            self.track_words();
+        }
+        if spell_changed {
+            self.preview.markdown.spell_cache.clear();
+            self.preview.markdown.spell_deco_key = None;
+        }
+        if front_matter_changed {
+            self.preview.markdown.property_layout_dirty = true;
+        }
+        if markdown_parse_changed {
+            self.advance_markdown();
         }
         if diff_layout {
             self.apply_diff_layout();

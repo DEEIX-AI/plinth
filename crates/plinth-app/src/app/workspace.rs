@@ -76,6 +76,7 @@ pub struct Sidebar {
     pub(in crate::app) show_hidden_files: bool,
     pub(in crate::app) reverse_name_order: bool,
     pub(in crate::app) sort_by_modified: bool,
+    pub(in crate::app) sort_by_created: bool,
     pub(in crate::app) manual_sort: bool,
     pub(in crate::app) manual_orders: HashMap<PathBuf, Vec<String>>,
     pub(in crate::app) quick_open_outline: bool,
@@ -103,6 +104,7 @@ impl Default for Sidebar {
             show_hidden_files: false,
             reverse_name_order: false,
             sort_by_modified: false,
+            sort_by_created: false,
             manual_sort: false,
             manual_orders: HashMap::new(),
             quick_open_outline: false,
@@ -167,6 +169,16 @@ pub(crate) struct History {
     pub(crate) local_history_root: Option<PathBuf>,
 }
 
+/// 当前工作区 `.plinth/config.json` 中的 Markdown 局部覆盖项（除已在 `Panels::project_image_folder` 中维护的目录配置外）。
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ProjectMarkdownOverrides {
+    pub image_name: Option<String>,
+    pub image_insert_action: Option<plinth_config::ImageInsertAction>,
+    pub image_path_style: Option<plinth_config::ImagePathStyle>,
+    pub localize_remote_images: Option<bool>,
+    pub drop_file_action: Option<plinth_config::DropFileAction>,
+}
+
 /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。
 pub(crate) struct Panels {
     /// 文件树的界面状态。
@@ -181,6 +193,8 @@ pub(crate) struct Panels {
     pub(in crate::app) file_hover_image: bool,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
+    /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。
+    pub(crate) project_markdown: ProjectMarkdownOverrides,
     /// 侧栏搜索面板的状态。
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
