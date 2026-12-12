@@ -532,13 +532,15 @@ pub enum Setting {
     MarkdownMermaidEnabled,
     /// Markdown 页：过高的 Mermaid 图表按视口比例自动折叠。
     MarkdownDiagramCollapseTall,
-    /// 文件与工作区页规划占位：删除文件确认与回收站策略。
-    DeleteTrashPolicy,
-    /// 文件与工作区页规划占位：新建文档默认扩展名。
+    /// 文件与工作区页：删除文件或目录前先弹出二次确认。
+    ConfirmDelete,
+    /// 文件与工作区页：删除后的回收站去向（系统废纸篓 / 工作区 `.trash/` / 彻底删除）。
+    TrashDestination,
+    /// 文件与工作区页：新建笔记与「另存为」默认扩展名（`.md` / `.markdown` / `.txt`）。
     DefaultFileExtension,
-    /// 文件与工作区页规划占位：文件树排序规则。
+    /// 文件与工作区页：工作区文件树排序规则。
     FileTreeSortOrder,
-    /// 文件与工作区页规划占位：移动或重命名文档时自动更新内部链接。
+    /// 文件与工作区页：移动或重命名笔记时自动或确认更新双链与相对 Markdown 链接。
     AutoUpdateLinksOnRename,
     /// 图像与附件页规划占位：拖入或粘贴图片时的默认处理操作。
     ImageInsertAction,
@@ -690,6 +692,30 @@ const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
     || t!("settings-default-eol-crlf"),
 ];
 
+const AUTO_SAVE_LABELS: [Label; 3] = [
+    || t!("settings-auto-save-off"),
+    || t!("settings-auto-save-focus"),
+    || t!("settings-auto-save-delay"),
+];
+
+const TRASH_DESTINATION_LABELS: [Label; 3] = [
+    || t!("settings-trash-dest-system"),
+    || t!("settings-trash-dest-workspace"),
+    || t!("settings-trash-dest-permanent"),
+];
+
+const DEFAULT_FILE_EXT_LABELS: [Label; 3] = [
+    || t!("settings-default-ext-md"),
+    || t!("settings-default-ext-markdown"),
+    || t!("settings-default-ext-txt"),
+];
+
+const LINK_UPDATE_POLICY_LABELS: [Label; 3] = [
+    || t!("settings-auto-update-links-always"),
+    || t!("settings-auto-update-links-ask"),
+    || t!("settings-auto-update-links-never"),
+];
+
 const MARKDOWN_FOCUS_LABELS: [Label; 3] = [
     || t!("settings-markdown-focus-off"),
     || t!("settings-markdown-focus-sentence"),
@@ -747,6 +773,10 @@ impl Setting {
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
+            Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
+            Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
+            Setting::AutoUpdateLinksOnRename => Some(&LINK_UPDATE_POLICY_LABELS),
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
             Setting::MarkdownFocus => Some(&MARKDOWN_FOCUS_LABELS),
             Setting::MarkdownLinkClick => Some(&MARKDOWN_LINK_CLICK_LABELS),

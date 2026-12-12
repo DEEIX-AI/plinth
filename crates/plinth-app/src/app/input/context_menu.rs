@@ -230,6 +230,9 @@ pub enum MenuCommand {
     /// 设置中「文件树可见性」菜单的一项，参数为
     /// [`FileTreeVisibility::ALL`](plinth_config::FileTreeVisibility::ALL) 中的序号（从 0 起）。
     FilesVisibility(usize),
+    /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
+    /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
+    FileTreeSortOrder(usize),
     /// 设置外观页「标签栏显示模式」菜单的一项。
     TabBarMode(usize),
     /// 设置外观页「侧栏右键菜单风格」菜单的一项。
@@ -634,6 +637,11 @@ impl MenuCommand {
             MenuCommand::FilesVisibility(i) => plinth_config::FileTreeVisibility::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::files_visibility_label(choice)),
+            MenuCommand::FileTreeSortOrder(i) => plinth_config::FileTreeSortOrder::ALL
+                .get(i)
+                .map_or("", |&choice| {
+                    crate::layout::file_tree_sort_order_label(choice)
+                }),
             MenuCommand::TabBarMode(i) => plinth_config::TabBarMode::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::tab_bar_mode_label(choice)),
@@ -961,6 +969,8 @@ pub enum MenuTarget {
     DefaultLineEnding,
     /// 设置的工作区页中的「文件树可见性」。
     FilesVisibility,
+    /// 设置工作区页中的「文件树排序方式」。
+    FileTreeSortOrder,
     /// 设置的外观页中的「布局预设」。
     LayoutPreset,
     /// 设置的外观页中的「标签栏显示模式」。

@@ -110,6 +110,97 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回当前是否开启「删除文件前先确认」。
+    pub(crate) fn confirm_delete_on(&self) -> bool {
+        self.config.confirm_delete != Some(false)
+    }
+
+    /// 返回删除文件后的默认去向（系统废纸篓 / 工作区 `.trash/` / 彻底删除）。
+    pub(crate) fn trash_destination(&self) -> plinth_config::TrashDestination {
+        self.config.trash_destination.unwrap_or_default()
+    }
+
+    /// 返回新建笔记与「另存为」的默认扩展名。
+    pub(crate) fn default_file_extension(&self) -> plinth_config::DefaultNoteExt {
+        self.config.default_file_extension.unwrap_or_default()
+    }
+
+    /// 返回工作区文件树排序规则。
+    pub(crate) fn file_tree_sort_order(&self) -> plinth_config::FileTreeSortOrder {
+        self.config.file_tree_sort_order.unwrap_or_default()
+    }
+
+    /// 返回重命名或移动笔记时的内部链接更新策略。
+    pub(crate) fn auto_update_links_policy(&self) -> plinth_config::LinkUpdatePolicy {
+        self.config.auto_update_links_on_rename.unwrap_or_default()
+    }
+
+    /// 把 `files.sortOrder` 应用到当前文件树排序。
+    pub(in crate::app) fn apply_file_tree_sort_order(&mut self) {
+        let (reverse, by_modified) = match self.file_tree_sort_order() {
+            plinth_config::FileTreeSortOrder::NameAsc => (false, false),
+            plinth_config::FileTreeSortOrder::NameDesc => (true, false),
+            plinth_config::FileTreeSortOrder::ModifiedDesc
+            | plinth_config::FileTreeSortOrder::CreatedDesc => (false, true),
+        };
+        self.panels.sidebar.reverse_name_order = reverse;
+        self.panels.sidebar.sort_by_modified = by_modified;
+        if let Some(ws) = &mut self.editor.workspace {
+            ws.set_manual_sort(false);
+            ws.set_reverse_name_order(reverse);
+            ws.set_sort_by_modified(by_modified);
+        }
+    }
+
+    /// 设定自动保存策略（关闭 / 延迟后自动保存 / 失焦时保存）。
+    pub(in crate::app) fn set_auto_save_mode(&mut self, mode: plinth_config::AutoSave) {
+        self.config.auto_save = Some(mode);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定删除后移入位置。
+    pub(in crate::app) fn set_trash_destination(&mut self, dest: plinth_config::TrashDestination) {
+        self.config.trash_destination = Some(dest);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定新建笔记默认扩展名。
+    pub(in crate::app) fn set_default_file_extension(
+        &mut self,
+        ext: plinth_config::DefaultNoteExt,
+    ) {
+        self.config.default_file_extension = Some(ext);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定工作区文件树排序规则并刷新文件树与设置页演示。
+    pub(in crate::app) fn set_file_tree_sort_order(
+        &mut self,
+        order: plinth_config::FileTreeSortOrder,
+    ) {
+        self.config.file_tree_sort_order = Some(order);
+        self.panels.sidebar.manual_sort = false;
+        self.apply_file_tree_sort_order();
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定重命名或移动笔记时是否自动更新内部链接。
+    pub(in crate::app) fn set_auto_update_links_policy(
+        &mut self,
+        policy: plinth_config::LinkUpdatePolicy,
+    ) {
+        self.config.auto_update_links_on_rename = Some(policy);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设定笔记 YAML 属性头默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     pub(in crate::app) fn set_markdown_front_matter_view(
         &mut self,
@@ -187,6 +278,7 @@ impl App {
             Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
+            Setting::ConfirmDelete => self.confirm_delete_on(),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::RememberRecentFiles => self.config.remember_recent_files != Some(false),
             Setting::InsertFinalNewline => self.config.insert_final_newline == Some(true),
@@ -279,6 +371,7 @@ impl App {
             }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
+            Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
             Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
             Setting::RememberRecentFiles => self.config.remember_recent_files = Some(on),
             Setting::InsertFinalNewline => self.config.insert_final_newline = Some(on),
@@ -446,6 +539,9 @@ impl App {
                 | Setting::MarkdownMathEnabled
                 | Setting::MarkdownMermaidEnabled
                 | Setting::MarkdownDiagramCollapseTall
+                | Setting::ConfirmDelete
+                | Setting::CompactFolders
+                | Setting::Outline
         ) {
             self.reset_settings_demos();
         }

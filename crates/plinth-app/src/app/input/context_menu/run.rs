@@ -358,6 +358,13 @@ impl App {
                     self.set_files_visibility(choice);
                 }
             }
+            MenuTarget::FileTreeSortOrder => {
+                if let MenuCommand::FileTreeSortOrder(i) = command
+                    && let Some(&choice) = plinth_config::FileTreeSortOrder::ALL.get(i)
+                {
+                    self.set_file_tree_sort_order(choice);
+                }
+            }
             MenuTarget::LayoutPreset => {
                 if let MenuCommand::LayoutPreset(preset) = command {
                     self.apply_layout_preset(preset);
@@ -1019,6 +1026,7 @@ impl App {
                     ws.relocated(path, &target);
                 }
                 self.paths_moved(path, &target);
+                self.handle_rename_link_updates(path, &target);
                 if let Some(index) = self.editor.workspace.as_ref().and_then(|w| w.selected) {
                     self.scroll_tree_to(index, false);
                 }
@@ -1053,7 +1061,9 @@ impl App {
             return;
         }
 
-        if self.window.handle.is_some() {
+        let permanent =
+            permanent || self.trash_destination() == plinth_config::TrashDestination::Permanent;
+        if self.window.handle.is_some() && self.confirm_delete_on() {
             let (message, detail, button) = self.delete_prompt(&paths, permanent);
             self.show_confirm(&message, &detail, &button, move |ok| {
                 ok.then(|| UserEvent::Delete(paths.clone(), permanent))
@@ -1061,7 +1071,7 @@ impl App {
             return;
         }
 
-        // 没有窗口（测试中）时直接删除。
+        // 没有窗口（测试中）或关闭「删除前确认」时直接执行删除。
         self.delete_entries(&paths, permanent);
     }
 
@@ -1071,25 +1081,37 @@ impl App {
         paths: &[PathBuf],
         permanent: bool,
     ) -> (String, String, String) {
+        let workspace_trash = !permanent
+            && self.trash_destination() == plinth_config::TrashDestination::WorkspaceTrash;
         let message = match paths {
             [path] => {
                 let name = plinth_editor::display_name(path);
                 // 类别取自文件树：远端的路径不能在界面线程上查询。
                 let folder = self.is_folder(path);
-                match (folder, permanent) {
-                    (true, false) => t!("common-trash-confirm-folder", name = name),
-                    (false, false) => t!("common-trash-confirm-item", name = name),
-                    (true, true) => t!("common-delete-confirm-folder", name = name),
-                    (false, true) => t!("common-delete-confirm-item", name = name),
+                match (folder, permanent, workspace_trash) {
+                    (true, true, _) => t!("common-delete-confirm-folder", name = name),
+                    (false, true, _) => t!("common-delete-confirm-item", name = name),
+                    (true, false, true) => t!("common-trash-workspace-confirm-folder", name = name),
+                    (false, false, true) => t!("common-trash-workspace-confirm-item", name = name),
+                    (true, false, false) => t!("common-trash-confirm-folder", name = name),
+                    (false, false, false) => t!("common-trash-confirm-item", name = name),
                 }
             }
             many if permanent => t!("common-delete-confirm-items", count = many.len()),
+            many if workspace_trash => {
+                t!("common-trash-workspace-confirm-items", count = many.len())
+            }
             many => t!("common-trash-confirm-items", count = many.len()),
         };
         let (detail, button) = if permanent {
             (
                 t!("common-delete-confirm-detail"),
                 t!("common-delete-button"),
+            )
+        } else if workspace_trash {
+            (
+                t!("common-trash-workspace-confirm-detail"),
+                t!("common-trash-workspace-move"),
             )
         } else {
             (t!("common-trash-confirm-detail"), t!("common-trash-move"))
@@ -1117,12 +1139,23 @@ impl App {
             .map(|p| (p.clone(), plinth_editor::canonical_path(p)))
             .collect();
         let trash = self.trash;
+        let workspace_trash_root = (!permanent
+            && self.trash_destination() == plinth_config::TrashDestination::WorkspaceTrash)
+            .then(|| self.editor.workspace.as_ref().map(|w| w.root.to_path_buf()))
+            .flatten();
         let run = move || {
             let results: Vec<std::io::Result<()>> = targets
                 .iter()
-                .map(|(path, _)| match permanent {
-                    true => plinth_backend::fs::remove_all(path),
-                    false => trash(path),
+                .map(|(path, _)| {
+                    if permanent {
+                        plinth_backend::fs::remove_all(path)
+                    } else if let Some(root) = workspace_trash_root.as_deref()
+                        && path.strip_prefix(root).is_ok()
+                    {
+                        crate::app::workspace::link_rewrite::move_to_workspace_trash(root, path)
+                    } else {
+                        trash(path)
+                    }
                 })
                 .collect();
             TrashOutcome {

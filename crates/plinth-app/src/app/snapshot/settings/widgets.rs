@@ -5,7 +5,7 @@ use super::*;
 use crate::layout::description_room;
 use crate::theme::{SETTINGS_BUTTON_MIN_W, SETTINGS_INSET, SETTINGS_PAD};
 
-const SEGMENTED_SETTINGS: [Setting; 14] = [
+const SEGMENTED_SETTINGS: [Setting; 18] = [
     Setting::Theme,
     Setting::LayoutPreset,
     Setting::TabBarMode,
@@ -15,6 +15,10 @@ const SEGMENTED_SETTINGS: [Setting; 14] = [
     Setting::MarkdownFrontMatterView,
     Setting::MarkdownBulletMarker,
     Setting::MarkdownMathAlign,
+    Setting::AutoSave,
+    Setting::TrashDestination,
+    Setting::DefaultFileExtension,
+    Setting::AutoUpdateLinksOnRename,
     Setting::DefaultLineEnding,
     Setting::ExportPdfPageSize,
     Setting::ExportMarkdownFrontMatter,
@@ -714,6 +718,74 @@ fn markdown_page_demos_sample_and_render_mode_changes() {
     app.config.markdown_mermaid_enabled = Some(false);
     let math_b = md_demo_pixels(&mut app, 2);
     assert_ne!(math_a, math_b);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn workspace_page_demos_sample_and_render_mode_changes() {
+    use crate::view::settings::demo::workspace::{sample_file_tree_demo, sample_trash_link_demo};
+    use plinth_config::{FileTreeSortOrder, LinkUpdatePolicy, TrashDestination};
+
+    let trash_safe = sample_trash_link_demo(
+        1300,
+        true,
+        TrashDestination::WorkspaceTrash,
+        LinkUpdatePolicy::Always,
+    );
+    assert!(trash_safe.confirm_delete);
+    assert_eq!(trash_safe.trash_dest, TrashDestination::WorkspaceTrash);
+    assert!(trash_safe.action_progress > 0.45);
+
+    let tree_sorted = sample_file_tree_demo(1200, FileTreeSortOrder::ModifiedDesc, false, true);
+    assert_eq!(tree_sorted.sort_order, FileTreeSortOrder::ModifiedDesc);
+    assert!(!tree_sorted.compact_folders && tree_sorted.outline);
+    assert!(tree_sorted.pulse > 0.0);
+
+    let dir = search_folder("settings-workspace-demos");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Workspace);
+    app.settings.demo_elapsed_ms = Some(1300);
+
+    let ws_demo_pixels = |app: &mut App, idx: usize| -> Vec<u32> {
+        app.settings_scroll_setting_into_view(if idx == 0 {
+            Setting::ConfirmDelete
+        } else {
+            Setting::FileTreeSortOrder
+        });
+        paint(app);
+        let slot = app.settings_layout().demos[idx].rect;
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x0 = (slot.x * SCALE).round().max(0.0) as u32;
+        let y0 = (slot.y * SCALE).round().max(0.0) as u32;
+        let x1 = ((slot.right() * SCALE).round() as u32).min(image.width);
+        let y1 = ((slot.bottom() * SCALE).round() as u32).min(image.height);
+        let mut pixels = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                pixels.push(image.pixels[(y * image.width + x) as usize]);
+            }
+        }
+        pixels
+    };
+
+    app.config.trash_destination = Some(TrashDestination::SystemTrash);
+    app.config.auto_update_links_on_rename = Some(LinkUpdatePolicy::Always);
+    let safety_a = ws_demo_pixels(&mut app, 0);
+    app.config.trash_destination = Some(TrashDestination::WorkspaceTrash);
+    app.config.auto_update_links_on_rename = Some(LinkUpdatePolicy::Never);
+    let safety_b = ws_demo_pixels(&mut app, 0);
+    assert_ne!(safety_a, safety_b);
+
+    app.config.file_tree_sort_order = Some(FileTreeSortOrder::NameAsc);
+    app.config.outline = Some(true);
+    let tree_a = ws_demo_pixels(&mut app, 1);
+    app.config.file_tree_sort_order = Some(FileTreeSortOrder::ModifiedDesc);
+    app.config.outline = Some(false);
+    let tree_b = ws_demo_pixels(&mut app, 1);
+    assert_ne!(tree_a, tree_b);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

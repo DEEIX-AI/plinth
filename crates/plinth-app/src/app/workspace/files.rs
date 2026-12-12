@@ -898,12 +898,13 @@ impl App {
         Some(root_canon)
     }
 
-    /// 直接在 `dir` 中创建一篇空笔记（`untitled.md` / `untitled-2.md` …）并在编辑区打开；
+    /// 直接在 `dir` 中创建一篇空笔记（默认扩展名由 `files.defaultExtension` 决定）并在编辑区打开；
     /// `new_tab` 为 `true` 时保留已有标签页并新建标签页。
     pub(in crate::app) fn create_note_in_dir(&mut self, dir: PathBuf, new_tab: bool) -> bool {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return false;
         };
+        let default_ext = self.default_file_extension().dot_ext();
         let created = (|| {
             let root = plinth_config::files::canonicalize(&root)?;
             let dir = plinth_config::files::canonicalize(&dir)?;
@@ -912,9 +913,9 @@ impl App {
             }
             for n in 1..=1000 {
                 let name = if n == 1 {
-                    "untitled.md".to_owned()
+                    format!("untitled{default_ext}")
                 } else {
-                    format!("untitled-{n}.md")
+                    format!("untitled-{n}{default_ext}")
                 };
                 match plinth_editor::create_at(&root, &dir, &name, EntryKind::File, &[]) {
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -1351,15 +1352,16 @@ impl App {
         }
     }
 
-    /// 另存为沿用已有文件名，未命名的笔记默认加上 `.md`。
+    /// 另存为沿用已有文件名，未命名的笔记默认加上 `files.defaultExtension` 指定的扩展名。
     pub(in crate::app) fn save_as_name(&self, id: DocumentId) -> String {
+        let default_ext = self.default_file_extension().dot_ext();
         self.editor.document(id).map_or_else(
             || "untitled.txt".into(),
             |doc| {
                 if doc.path.is_none()
                     && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
                 {
-                    "untitled.md".into()
+                    format!("untitled{default_ext}")
                 } else {
                     doc.name().into_owned()
                 }

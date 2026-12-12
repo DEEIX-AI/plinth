@@ -1029,6 +1029,9 @@ impl App {
                 plinth_config::FileTreeVisibility::ALL.get(i)
                     == Some(&self.config.files_visibility.unwrap_or_default())
             }
+            MenuCommand::FileTreeSortOrder(i) => {
+                plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())
+            }
             MenuCommand::TabBarMode(i) => {
                 plinth_config::TabBarMode::ALL.get(i) == Some(&self.effective_tab_bar_mode())
             }

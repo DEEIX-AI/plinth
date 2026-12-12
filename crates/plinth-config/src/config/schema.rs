@@ -128,6 +128,84 @@ impl Config {
             },
         },
         bool_field!("insertFinalNewline", insert_final_newline),
+        bool_field!("confirmDelete", confirm_delete),
+        Field {
+            key: "trashDestination",
+            read: |config, value, name, problems| {
+                config.trash_destination = match value.as_str() {
+                    Some("system-trash") => Some(TrashDestination::SystemTrash),
+                    Some("workspace-trash") => Some(TrashDestination::WorkspaceTrash),
+                    Some("permanent") => Some(TrashDestination::Permanent),
+                    _ => {
+                        problems.push(t!("config-trash-destination-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .trash_destination
+                    .map(|dest| Json::String(dest.name().into()))
+            },
+        },
+        Field {
+            key: "defaultExtension",
+            read: |config, value, name, problems| {
+                config.default_file_extension = match value.as_str() {
+                    Some("md" | ".md") => Some(DefaultNoteExt::Md),
+                    Some("markdown" | ".markdown") => Some(DefaultNoteExt::Markdown),
+                    Some("txt" | ".txt") => Some(DefaultNoteExt::Txt),
+                    _ => {
+                        problems.push(t!("config-default-extension-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .default_file_extension
+                    .map(|ext| Json::String(ext.name().into()))
+            },
+        },
+        Field {
+            key: "sortOrder",
+            read: |config, value, name, problems| {
+                config.file_tree_sort_order = match value.as_str() {
+                    Some("name-asc") => Some(FileTreeSortOrder::NameAsc),
+                    Some("name-desc") => Some(FileTreeSortOrder::NameDesc),
+                    Some("modified-desc") => Some(FileTreeSortOrder::ModifiedDesc),
+                    Some("created-desc") => Some(FileTreeSortOrder::CreatedDesc),
+                    _ => {
+                        problems.push(t!("config-sort-order-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .file_tree_sort_order
+                    .map(|order| Json::String(order.name().into()))
+            },
+        },
+        Field {
+            key: "autoUpdateLinks",
+            read: |config, value, name, problems| {
+                config.auto_update_links_on_rename = match value.as_str() {
+                    Some("always") => Some(LinkUpdatePolicy::Always),
+                    Some("ask") => Some(LinkUpdatePolicy::Ask),
+                    Some("never") => Some(LinkUpdatePolicy::Never),
+                    _ => {
+                        problems.push(t!("config-link-update-policy-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .auto_update_links_on_rename
+                    .map(|policy| Json::String(policy.name().into()))
+            },
+        },
     ];
 
     /// 顶层的单值设置，写在各节之后。

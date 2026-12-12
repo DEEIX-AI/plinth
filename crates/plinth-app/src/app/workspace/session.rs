@@ -179,6 +179,9 @@ impl App {
             ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
             ws.set_manual_sort(manual_sort);
         }
+        if !manual_sort {
+            self.apply_file_tree_sort_order();
+        }
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。
         let alone = self.disk.open_alone.take().is_some_and(|path| path == root);
         self.disk.solo = !self.notebook_sidebar()

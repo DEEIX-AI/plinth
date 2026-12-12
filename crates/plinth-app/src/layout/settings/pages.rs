@@ -54,6 +54,10 @@ pub enum SettingDemo {
     CodeBlockPreview,
     /// 数学公式对齐与 Mermaid 图表折叠开关实时预览。
     MathDiagramPreview,
+    /// 文件删除安全与重命名自动更新内部链接双半卡演示。
+    TrashAndLink,
+    /// 文件树排序规则、压缩单子目录与大纲联动演示。
+    FileTreeSort,
 }
 
 impl SettingDemo {
@@ -63,8 +67,11 @@ impl SettingDemo {
             SettingDemo::AutoPair | SettingDemo::TabEscape => SETTINGS_DEMO_H,
             SettingDemo::CjkTypography
             | SettingDemo::CodeBlockPreview
-            | SettingDemo::MathDiagramPreview => 96.0,
-            SettingDemo::FocusTypewriter | SettingDemo::FrontMatterView => 104.0,
+            | SettingDemo::MathDiagramPreview
+            | SettingDemo::FileTreeSort => 96.0,
+            SettingDemo::FocusTypewriter
+            | SettingDemo::FrontMatterView
+            | SettingDemo::TrashAndLink => 104.0,
         }
     }
 }
@@ -394,36 +401,47 @@ impl SettingsPage {
                 ),
             ],
             SettingsPage::Workspace => vec![
-                group(t!("settings-section-save-restore"), {
-                    let mut items = vec![
+                group(
+                    t!("settings-section-workspace-startup"),
+                    vec![
                         Setting::StartupBehavior,
                         Setting::DefaultFileLocation,
+                        Setting::OpenFolder,
+                        Setting::RememberRecentFiles,
+                    ],
+                ),
+                group(t!("settings-section-save-restore"), {
+                    let mut items = vec![
                         Setting::AutoSave,
                         Setting::HotExit,
                         Setting::ConfirmClose,
-                        Setting::RememberRecentFiles,
-                        Setting::InsertFinalNewline,
+                        Setting::DefaultFileExtension,
                         Setting::DefaultLineEnding,
+                        Setting::InsertFinalNewline,
                     ];
                     #[cfg(not(target_arch = "wasm32"))]
                     items.push(Setting::DiscardedDraftsFolder);
-                    items.extend([Setting::DeleteTrashPolicy, Setting::DefaultFileExtension]);
                     items
                 }),
-                group(
-                    t!("settings-section-folders-tabs"),
-                    // 写作窗口没有附加目录和预览标签：保留仍生效的目录与正文中文件拖入设置。
-                    vec![Setting::OpenFolder, Setting::MarkdownDropFileAction],
-                ),
-                group(
-                    t!("settings-section-tree-outline"),
+                group_with_demo(
+                    t!("settings-section-workspace-safety"),
+                    SettingDemo::TrashAndLink,
                     vec![
-                        Setting::CompactFolders,
-                        Setting::Outline,
+                        Setting::ConfirmDelete,
+                        Setting::TrashDestination,
+                        Setting::AutoUpdateLinksOnRename,
+                        Setting::MarkdownDropFileAction,
+                    ],
+                ),
+                group_with_demo(
+                    t!("settings-section-tree-outline"),
+                    SettingDemo::FileTreeSort,
+                    vec![
+                        Setting::FileTreeSortOrder,
                         Setting::FilesVisibility,
                         Setting::FilesExclude,
-                        Setting::FileTreeSortOrder,
-                        Setting::AutoUpdateLinksOnRename,
+                        Setting::CompactFolders,
+                        Setting::Outline,
                     ],
                 ),
                 group(

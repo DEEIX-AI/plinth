@@ -316,6 +316,16 @@ pub struct Config {
     pub default_line_ending: Option<DefaultEol>,
     /// 保存时是否在文件末尾补充换行（`.editorconfig` 优先级更高）。
     pub insert_final_newline: Option<bool>,
+    /// 删除文件或目录前是否弹出确认提示，默认为是。
+    pub confirm_delete: Option<bool>,
+    /// 删除文件时的处理去向（系统废纸篓 / 工作区 `.trash` / 永久删除），默认为系统废纸篓。
+    pub trash_destination: Option<TrashDestination>,
+    /// 新建未命名笔记保存时默认使用的扩展名（`.md` / `.markdown` / `.txt`），默认为 `.md`。
+    pub default_file_extension: Option<DefaultNoteExt>,
+    /// 工作区文件树默认排序方式，默认为名称升序。
+    pub file_tree_sort_order: Option<FileTreeSortOrder>,
+    /// 重命名或移动笔记时是否更新工作区内的内部链接（始终 / 询问 / 从不），默认为始终。
+    pub auto_update_links_on_rename: Option<LinkUpdatePolicy>,
     /// 各语言的格式化命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具。

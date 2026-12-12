@@ -381,6 +381,11 @@ fn round_trips_through_json() {
         files_visibility: Some(FileTreeVisibility::SupportedOnly),
         default_line_ending: Some(DefaultEol::CrLf),
         insert_final_newline: Some(true),
+        confirm_delete: Some(false),
+        trash_destination: Some(TrashDestination::WorkspaceTrash),
+        default_file_extension: Some(DefaultNoteExt::Markdown),
+        file_tree_sort_order: Some(FileTreeSortOrder::ModifiedDesc),
+        auto_update_links_on_rename: Some(LinkUpdatePolicy::Ask),
         format_commands: BTreeMap::from([(
             "python".to_string(),
             "sh -c 'ruff format - | cat'".to_string(),
@@ -1017,4 +1022,49 @@ fn markdown_syntax_and_math_fields_validate_and_round_trip() {
     assert_eq!(invalid.markdown_bullet_marker, None);
     assert_eq!(invalid.markdown_math_align, None);
     assert_eq!(problems.len(), 3);
+}
+
+#[test]
+fn workspace_delete_sort_and_link_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "files": {
+            "confirmDelete": false,
+            "trashDestination": "workspace-trash",
+            "defaultExtension": ".markdown",
+            "sortOrder": "created-desc",
+            "autoUpdateLinks": "never"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.confirm_delete, Some(false));
+    assert_eq!(
+        parsed.trash_destination,
+        Some(TrashDestination::WorkspaceTrash)
+    );
+    assert_eq!(
+        parsed.default_file_extension,
+        Some(DefaultNoteExt::Markdown)
+    );
+    assert_eq!(
+        parsed.file_tree_sort_order,
+        Some(FileTreeSortOrder::CreatedDesc)
+    );
+    assert_eq!(
+        parsed.auto_update_links_on_rename,
+        Some(LinkUpdatePolicy::Never)
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) = Config::parse(
+        r#"{"files": {"trashDestination": "void", "defaultExtension": "org", "sortOrder": "random", "autoUpdateLinks": "maybe"}}"#,
+    );
+    assert_eq!(invalid.trash_destination, None);
+    assert_eq!(invalid.default_file_extension, None);
+    assert_eq!(invalid.file_tree_sort_order, None);
+    assert_eq!(invalid.auto_update_links_on_rename, None);
+    assert_eq!(problems.len(), 4);
 }

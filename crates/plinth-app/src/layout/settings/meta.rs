@@ -172,10 +172,11 @@ impl Setting {
             Setting::MarkdownDiagramCollapseTall => {
                 t!("settings-markdown-diagram-collapse-tall")
             }
-            Setting::DeleteTrashPolicy => t!("settings-planned-delete-trash-policy"),
-            Setting::DefaultFileExtension => t!("settings-planned-default-file-extension"),
-            Setting::FileTreeSortOrder => t!("settings-planned-tree-sort-order"),
-            Setting::AutoUpdateLinksOnRename => t!("settings-planned-auto-update-links"),
+            Setting::ConfirmDelete => t!("settings-confirm-delete"),
+            Setting::TrashDestination => t!("settings-trash-destination"),
+            Setting::DefaultFileExtension => t!("settings-default-file-extension"),
+            Setting::FileTreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::AutoUpdateLinksOnRename => t!("settings-auto-update-links"),
             Setting::ImageInsertAction => t!("settings-planned-image-insert-action"),
             Setting::ImageRelativePath => t!("settings-planned-image-relative-path"),
             Setting::ImageLocalizeRemote => t!("settings-planned-image-localize-remote"),
@@ -337,12 +338,11 @@ impl Setting {
             Setting::MarkdownDiagramCollapseTall => {
                 Some(t!("settings-markdown-diagram-collapse-tall-desc"))
             }
-            Setting::DeleteTrashPolicy => Some(t!("settings-planned-delete-trash-policy-desc")),
-            Setting::DefaultFileExtension => {
-                Some(t!("settings-planned-default-file-extension-desc"))
-            }
-            Setting::FileTreeSortOrder => Some(t!("settings-planned-tree-sort-order-desc")),
-            Setting::AutoUpdateLinksOnRename => Some(t!("settings-planned-auto-update-links-desc")),
+            Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
+            Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
+            Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
+            Setting::FileTreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::AutoUpdateLinksOnRename => Some(t!("settings-auto-update-links-desc")),
             Setting::ImageInsertAction => Some(t!("settings-planned-image-insert-action-desc")),
             Setting::ImageRelativePath => Some(t!("settings-planned-image-relative-path-desc")),
             Setting::ImageLocalizeRemote => Some(t!("settings-planned-image-localize-remote-desc")),
@@ -398,6 +398,10 @@ impl Setting {
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
             | Setting::MarkdownMathAlign
+            | Setting::AutoSave
+            | Setting::TrashDestination
+            | Setting::DefaultFileExtension
+            | Setting::AutoUpdateLinksOnRename
             | Setting::ExportPdfPageSize
             | Setting::ExportMarkdownFrontMatter
             | Setting::TerminalPosition
@@ -412,9 +416,9 @@ impl Setting {
             | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
             | Setting::MarkdownTabEscape
-            | Setting::AutoSave
             | Setting::HotExit
             | Setting::ConfirmClose
+            | Setting::ConfirmDelete
             | Setting::RememberRecentFiles
             | Setting::InsertFinalNewline
             | Setting::CompactFolders
@@ -488,6 +492,7 @@ impl Setting {
             | Setting::DropFolder
             | Setting::MarkdownDropFileAction
             | Setting::FilesVisibility
+            | Setting::FileTreeSortOrder
             | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
@@ -523,11 +528,7 @@ impl Setting {
             | Setting::AgentHookCommand
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
-            Setting::DeleteTrashPolicy
-            | Setting::DefaultFileExtension
-            | Setting::FileTreeSortOrder
-            | Setting::AutoUpdateLinksOnRename
-            | Setting::ImageInsertAction
+            Setting::ImageInsertAction
             | Setting::ImageRelativePath
             | Setting::ImageLocalizeRemote
             | Setting::SyncProfileForm
@@ -675,6 +676,17 @@ pub fn tree_menu_style_label(choice: plinth_config::TreeMenuStyle) -> &'static s
     match choice {
         NoteFirst => t!("settings-tree-menu-style-note-first"),
         FileExplorer => t!("settings-tree-menu-style-file-explorer"),
+    }
+}
+
+/// 返回「文件树排序方式」选项 `choice` 的显示文字。
+pub fn file_tree_sort_order_label(choice: plinth_config::FileTreeSortOrder) -> &'static str {
+    use plinth_config::FileTreeSortOrder::{CreatedDesc, ModifiedDesc, NameAsc, NameDesc};
+    match choice {
+        NameAsc => t!("settings-tree-sort-name-asc"),
+        NameDesc => t!("settings-tree-sort-name-desc"),
+        ModifiedDesc => t!("settings-tree-sort-modified-desc"),
+        CreatedDesc => t!("settings-tree-sort-created-desc"),
     }
 }
 

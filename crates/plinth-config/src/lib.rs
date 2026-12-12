@@ -17,10 +17,11 @@ pub mod workspace;
 
 pub use attribution::AttributionDocument;
 pub use config::{
-    AutoSave, Backup, BulletMarker, Config, DefaultEol, DropFileAction, ExternalFileOpen,
-    FileTreeVisibility, FocusMode, FolderDrop, FrontMatterExport, FrontMatterView, LayoutPreset,
-    LinkClickBehavior, MathAlign, OptionAsMeta, PdfPageSize, RenderWhitespace, Saved,
-    StartupBehavior, SyncConflictPolicy, TabBarMode, TextWidth, ThemeChoice, TreeMenuStyle,
+    AutoSave, Backup, BulletMarker, Config, DefaultEol, DefaultNoteExt, DropFileAction,
+    ExternalFileOpen, FileTreeSortOrder, FileTreeVisibility, FocusMode, FolderDrop,
+    FrontMatterExport, FrontMatterView, LayoutPreset, LinkClickBehavior, LinkUpdatePolicy,
+    MathAlign, OptionAsMeta, PdfPageSize, RenderWhitespace, Saved, StartupBehavior,
+    SyncConflictPolicy, TabBarMode, TextWidth, ThemeChoice, TrashDestination, TreeMenuStyle,
     WordCountUnit, config_path,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};

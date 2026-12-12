@@ -568,6 +568,127 @@ impl MathAlign {
     }
 }
 
+/// 删除文件树条目时的处理去向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrashDestination {
+    /// 移至系统废纸篓 / 回收站（默认）。
+    #[default]
+    SystemTrash,
+    /// 移至当前工作区根目录下的 `.trash/` 目录。
+    WorkspaceTrash,
+    /// 直接从磁盘永久删除。
+    Permanent,
+}
+
+impl TrashDestination {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::SystemTrash, Self::WorkspaceTrash, Self::Permanent];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SystemTrash => "system-trash",
+            Self::WorkspaceTrash => "workspace-trash",
+            Self::Permanent => "permanent",
+        }
+    }
+}
+
+/// 新建纯文本或 Markdown 笔记时默认使用的文件扩展名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefaultNoteExt {
+    /// `.md`（默认）。
+    #[default]
+    Md,
+    /// `.markdown`。
+    Markdown,
+    /// `.txt`。
+    Txt,
+}
+
+impl DefaultNoteExt {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Md, Self::Markdown, Self::Txt];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Md => "md",
+            Self::Markdown => "markdown",
+            Self::Txt => "txt",
+        }
+    }
+
+    /// 返回带前缀点号的扩展名字符串。
+    pub const fn dot_ext(self) -> &'static str {
+        match self {
+            Self::Md => ".md",
+            Self::Markdown => ".markdown",
+            Self::Txt => ".txt",
+        }
+    }
+}
+
+/// 工作区文件树默认排序规则。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileTreeSortOrder {
+    /// 按名称升序 A → Z（默认）。
+    #[default]
+    NameAsc,
+    /// 按名称降序 Z → A。
+    NameDesc,
+    /// 按最近修改时间由新到旧。
+    ModifiedDesc,
+    /// 按最近创建时间由新到旧。
+    CreatedDesc,
+}
+
+impl FileTreeSortOrder {
+    /// 全部选项，顺序与设置下拉菜单一致。
+    pub const ALL: [Self; 4] = [
+        Self::NameAsc,
+        Self::NameDesc,
+        Self::ModifiedDesc,
+        Self::CreatedDesc,
+    ];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NameAsc => "name-asc",
+            Self::NameDesc => "name-desc",
+            Self::ModifiedDesc => "modified-desc",
+            Self::CreatedDesc => "created-desc",
+        }
+    }
+}
+
+/// 重命名或移动文档时是否同步更新工作区内指向该文档的内部链接。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkUpdatePolicy {
+    /// 自动静默更新所有双链与相对 Markdown 链接（默认）。
+    #[default]
+    Always,
+    /// 检测到引用时弹窗询问用户是否更新。
+    Ask,
+    /// 不修改其他文档中的链接。
+    Never,
+}
+
+impl LinkUpdatePolicy {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Always, Self::Ask, Self::Never];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Ask => "ask",
+            Self::Never => "never",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

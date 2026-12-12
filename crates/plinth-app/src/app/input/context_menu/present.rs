@@ -386,6 +386,9 @@ impl App {
             MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
                 .collect(),
+            MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
+                .collect(),
             MenuTarget::LayoutPreset => plinth_config::LayoutPreset::ALL
                 .into_iter()
                 .map(|preset| MenuEntry::Item(MenuCommand::LayoutPreset(preset), true))
@@ -867,6 +870,7 @@ impl App {
                 | MenuTarget::MarkdownDropFileAction
                 | MenuTarget::DefaultLineEnding
                 | MenuTarget::FilesVisibility
+                | MenuTarget::FileTreeSortOrder
                 | MenuTarget::LayoutPreset
                 | MenuTarget::TabBarMode
                 | MenuTarget::TreeMenuStyle
@@ -897,6 +901,7 @@ impl App {
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
             MenuTarget::DefaultLineEnding => Some(Setting::DefaultLineEnding),
             MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
+            MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
             MenuTarget::LayoutPreset => Some(Setting::LayoutPreset),
             MenuTarget::TabBarMode => Some(Setting::TabBarMode),
             MenuTarget::TreeMenuStyle => Some(Setting::TreeMenuStyle),

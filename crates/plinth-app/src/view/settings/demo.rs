@@ -13,6 +13,7 @@ use crate::layout::{
 
 pub(crate) mod editor;
 pub(crate) mod markdown;
+pub(crate) mod workspace;
 
 /// 关闭系统动效（`animations_on() == false`）时展示的静止关键帧时间点（毫秒）。
 pub(crate) const STATIC_HERO_MS: u64 = 2400;
@@ -100,7 +101,9 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
         },
         SettingDemo::FrontMatterView
         | SettingDemo::CodeBlockPreview
-        | SettingDemo::MathDiagramPreview => DemoFrame {
+        | SettingDemo::MathDiagramPreview
+        | SettingDemo::TrashAndLink
+        | SettingDemo::FileTreeSort => DemoFrame {
             spans: Vec::new(),
             cursor_chars: 0.0,
             keycap: "",
@@ -254,6 +257,14 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
         }
         SettingDemo::MathDiagramPreview => {
             markdown::draw_math_diagram(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::TrashAndLink => {
+            workspace::draw_trash_link(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::FileTreeSort => {
+            workspace::draw_file_tree(app, frame, t_ms, rect, clip);
             return;
         }
     };

@@ -3,7 +3,9 @@
 use std::borrow::Cow;
 
 use super::*;
-use crate::layout::{layout_preset_label, tab_bar_mode_label, tree_menu_style_label};
+use crate::layout::{
+    file_tree_sort_order_label, layout_preset_label, tab_bar_mode_label, tree_menu_style_label,
+};
 use crate::ui::widgets::ButtonKind;
 
 /// 按钮类设置项的统一规格：显示文案、是否可用及按钮角色。
@@ -128,6 +130,7 @@ impl App {
             Setting::ContentWidth => *target == MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
             Setting::FilesVisibility => *target == MenuTarget::FilesVisibility,
+            Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
             Setting::DropFolder => *target == MenuTarget::DropFolder,
@@ -161,6 +164,22 @@ impl App {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
             },
+            Setting::AutoSave => plinth_config::AutoSave::ALL
+                .iter()
+                .position(|&m| m == self.effective_auto_save())
+                .unwrap_or(2),
+            Setting::TrashDestination => plinth_config::TrashDestination::ALL
+                .iter()
+                .position(|&d| d == self.trash_destination())
+                .unwrap_or(0),
+            Setting::DefaultFileExtension => plinth_config::DefaultNoteExt::ALL
+                .iter()
+                .position(|&ext| ext == self.default_file_extension())
+                .unwrap_or(0),
+            Setting::AutoUpdateLinksOnRename => plinth_config::LinkUpdatePolicy::ALL
+                .iter()
+                .position(|&p| p == self.auto_update_links_policy())
+                .unwrap_or(0),
             Setting::DefaultLineEnding => match self.config.default_line_ending.unwrap_or_default()
             {
                 plinth_config::DefaultEol::Lf => 0,
@@ -245,6 +264,26 @@ impl App {
             Setting::TreeMenuStyle => {
                 if let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(index) {
                     self.set_tree_menu_style(choice);
+                }
+            }
+            Setting::AutoSave => {
+                if let Some(&choice) = plinth_config::AutoSave::ALL.get(index) {
+                    self.set_auto_save_mode(choice);
+                }
+            }
+            Setting::TrashDestination => {
+                if let Some(&choice) = plinth_config::TrashDestination::ALL.get(index) {
+                    self.set_trash_destination(choice);
+                }
+            }
+            Setting::DefaultFileExtension => {
+                if let Some(&choice) = plinth_config::DefaultNoteExt::ALL.get(index) {
+                    self.set_default_file_extension(choice);
+                }
+            }
+            Setting::AutoUpdateLinksOnRename => {
+                if let Some(&choice) = plinth_config::LinkUpdatePolicy::ALL.get(index) {
+                    self.set_auto_update_links_policy(choice);
                 }
             }
             Setting::DefaultLineEnding => {
@@ -428,6 +467,7 @@ impl App {
             Setting::FilesVisibility => {
                 files_visibility_label(self.config.files_visibility.unwrap_or_default())
             }
+            Setting::FileTreeSortOrder => file_tree_sort_order_label(self.file_tree_sort_order()),
             Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
             Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
             Setting::TreeMenuStyle => tree_menu_style_label(self.effective_tree_menu_style()),
@@ -705,6 +745,7 @@ impl App {
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
             Setting::DefaultLineEnding => MenuTarget::DefaultLineEnding,
             Setting::FilesVisibility => MenuTarget::FilesVisibility,
+            Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
             Setting::LayoutPreset => MenuTarget::LayoutPreset,
             Setting::TabBarMode => MenuTarget::TabBarMode,
             Setting::TreeMenuStyle => MenuTarget::TreeMenuStyle,

@@ -63,3 +63,7 @@ config-link-click-invalid = { $name } 的值只能是 "edit" 或 "open"，已忽
 config-front-matter-view-invalid = { $name } 的值只能是 "properties"、"source" 或 "hidden"，已忽略
 config-bullet-marker-invalid = { $name } 的值只能是 "-"、"*" 或 "+"，已忽略
 config-math-align-invalid = { $name } 的值只能是 "center" 或 "left"，已忽略
+config-trash-destination-invalid = { $name } 的值只能是 "system-trash"、"workspace-trash" 或 "permanent"，已忽略
+config-default-extension-invalid = { $name } 的值只能是 "md"、"markdown" 或 "txt"，已忽略
+config-sort-order-invalid = { $name } 的值只能是 "name-asc"、"name-desc"、"modified-desc" 或 "created-desc"，已忽略
+config-link-update-policy-invalid = { $name } 的值只能是 "always"、"ask" 或 "never"，已忽略
