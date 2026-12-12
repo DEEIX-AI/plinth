@@ -2,6 +2,13 @@
 
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+
+fn next_revision() -> u64 {
+    NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
+}
 
 use harfrust::Script;
 use skrifa::raw::types::GlyphId;
@@ -149,6 +156,8 @@ pub(crate) struct GlyphCache {
     /// `(slot, 物理字号 × 4)` → 系统文字渲染设置（含 fontconfig 规则结果）。
     renderings: FastMap<(u8, u32), Rendering>,
     last_rendering: Option<((u8, u32), Rendering)>,
+    /// 单调递增版本号：每次创建、更换字体或变更桌面文字渲染偏好时递增。
+    revision: u64,
 }
 
 /// 字距调整缓存的最大项数（项）：文档中常见的拉丁字偶通常只有数百对。
@@ -300,7 +309,13 @@ impl GlyphCache {
             desktop: DesktopTextSettings::default(),
             renderings: FastMap::default(),
             last_rendering: None,
+            revision: next_revision(),
         }
+    }
+
+    /// 返回当前字形与字体缓存的版本号。
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// 更新桌面文字渲染偏好；如有变化则清空相关缓存并返回 `true`。
@@ -312,6 +327,7 @@ impl GlyphCache {
         self.renderings.clear();
         self.last_rendering = None;
         self.clear();
+        self.revision = next_revision();
         true
     }
 
@@ -380,6 +396,7 @@ impl GlyphCache {
         self.visual_clusters_cache.clear();
         self.renderings.clear();
         self.last_rendering = None;
+        self.revision = next_revision();
     }
 
     /// 槽位 `slot` 是否为 emoji 字体。
@@ -666,6 +683,7 @@ impl GlyphCache {
         self.preview.clear();
         self.renderings.clear();
         self.last_rendering = None;
+        self.revision = next_revision();
     }
 
     /// 解析字符 `c` 在字体 `kind`、字号 `size`（逻辑像素）下的字体槽位、字形 id 和前进宽度。

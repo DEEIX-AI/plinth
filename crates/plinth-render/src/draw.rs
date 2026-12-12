@@ -5,5 +5,7 @@
 use super::*;
 pub(crate) mod canvas;
 pub(crate) mod frame;
+pub(crate) mod gradient;
 pub(crate) mod snap;
 pub(crate) mod stroke_cache;
+pub(crate) mod vector;

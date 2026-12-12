@@ -7,6 +7,7 @@
 
 mod cache;
 mod draw;
+mod font_system;
 mod parallel;
 mod present;
 mod region;
@@ -22,7 +23,10 @@ use winit::window::Window;
 
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
 pub use draw::frame::{CellPainter, Frame};
+pub use draw::gradient::{ColorStop, GradientShape};
 pub use draw::snap::snap_stroke_width;
+pub use draw::vector::{Corners, FillRule, LineCap, LineJoin, Path, StrokeStyle};
+pub use font_system::FontSystem;
 pub use text::antialias::{DesktopAntialias, DesktopTextSettings, SubpixelOrder, TextAntialias};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};
@@ -36,6 +40,7 @@ use cache::Generations;
 use draw::canvas::{Canvas, IRect};
 use draw::frame::Pending;
 use draw::stroke_cache::StrokeCache;
+use draw::vector::VectorScratch;
 #[cfg(not(target_arch = "wasm32"))]
 use present::Presenter;
 use region::{Change, HISTORY, Move, Region};
@@ -316,6 +321,8 @@ pub struct Renderer {
     base: Vec<(IRect, u32)>,
     /// 复用的延迟字形队列。
     pending: Pending,
+    /// 复用的矢量与渐变光栅化工作区。
+    vector: VectorScratch,
     /// `Canvas::fill_layered` 复用的行缓冲。
     row: Vec<u32>,
     /// 下一帧需要重绘的脏区（物理像素）；`None` 表示整帧重绘。
@@ -351,12 +358,8 @@ fn thread_count(threads: usize, pixels: usize) -> usize {
     }
 }
 
-/// 可供多个渲染器共用的字体和字形缓存：同一进程中的多个窗口使用相同的字体，已光栅化的字形无需
-/// 每个窗口各存一份（键中包含物理像素字号，不同缩放的屏幕上的窗口也能共用）。
-///
-/// 只在界面线程上使用。
-#[derive(Clone)]
-pub struct SharedGlyphs(Rc<RefCell<GlyphCache>>);
+/// 供多窗口或离屏渲染器共用的字体与字形缓存句柄（[`FontSystem`] 的兼容别名）。
+pub type SharedGlyphs = FontSystem;
 
 /// 绘制目标：窗口，或内存中的一组离屏图像（用于测试截图与多缓冲模拟，无需创建窗口）。
 enum Target {
@@ -439,7 +442,48 @@ impl Renderer {
         weight: u16,
     ) -> Result<Renderer, String> {
         let fonts = Fonts::load_set(set, weight)?;
-        Self::with_glyphs(window, background, SharedGlyphs(new_glyphs(fonts)))
+        Self::with_font_system(window, background, FontSystem(new_glyphs(fonts)))
+    }
+
+    /// 与 [`Renderer::new`] 相同，但直接使用已加载的 [`FontSystem`]，不再重复加载字体。
+    ///
+    /// # Errors
+    ///
+    /// 创建平台呈现缓冲失败时返回错误描述。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_font_system(
+        window: Arc<Window>,
+        background: Color,
+        fonts: FontSystem,
+    ) -> Result<Renderer, String> {
+        let presenter = Presenter::new(&window)?;
+        let scale = window.scale_factor() as f32;
+
+        Ok(Renderer {
+            target: Target::Window(window, presenter),
+            glyphs: fonts.0,
+            strokes: StrokeCache::new(),
+            gamma: gamma_for(background),
+            dark: is_dark(background),
+            base_scale: scale,
+            scale,
+            zoom: 1.0,
+            threads: 0,
+            background: background.argb(),
+            cover: None,
+            base: Vec::new(),
+            pending: Pending::default(),
+            vector: VectorScratch::default(),
+            row: Vec::new(),
+            damage: None,
+            moved: None,
+            history: [None; HISTORY],
+            stale: true,
+            seam: Vec::new(),
+            has_hardware_carets: false,
+            caret_visible: true,
+            antialias: TextAntialias::System,
+        })
     }
 
     /// 与 [`Renderer::new`] 相同，但使用 `glyphs`（另一个窗口渲染器的字体和字形缓存，见
@@ -454,33 +498,7 @@ impl Renderer {
         background: Color,
         glyphs: SharedGlyphs,
     ) -> Result<Renderer, String> {
-        let presenter = Presenter::new(&window)?;
-        let scale = window.scale_factor() as f32;
-
-        Ok(Renderer {
-            target: Target::Window(window, presenter),
-            glyphs: glyphs.0,
-            strokes: StrokeCache::new(),
-            gamma: gamma_for(background),
-            dark: is_dark(background),
-            base_scale: scale,
-            scale,
-            zoom: 1.0,
-            threads: 0,
-            background: background.argb(),
-            cover: None,
-            base: Vec::new(),
-            pending: Pending::default(),
-            row: Vec::new(),
-            damage: None,
-            moved: None,
-            history: [None; HISTORY],
-            stale: true,
-            seam: Vec::new(),
-            has_hardware_carets: false,
-            caret_visible: true,
-            antialias: TextAntialias::System,
-        })
+        Self::with_font_system(window, background, glyphs)
     }
 
     /// 创建离屏渲染器：绘制到内存而非窗口，逻辑尺寸 `width`×`height`，按 `scale` 倍缩放。
@@ -505,22 +523,22 @@ impl Renderer {
             &[],
             FONT_WEIGHT_NORMAL,
         )?;
-        Ok(Self::offscreen_with_glyphs(
+        Ok(Self::offscreen_with_font_system(
             width,
             height,
             scale,
             background,
-            SharedGlyphs(new_glyphs(fonts)),
+            FontSystem(new_glyphs(fonts)),
         ))
     }
 
-    /// 创建离屏渲染器，共用 `glyphs` 中的字体和字形缓存，不再重复加载字体。
-    pub fn offscreen_with_glyphs(
+    /// 创建离屏渲染器，直接使用已加载的 [`FontSystem`]，不再重复加载字体。
+    pub fn offscreen_with_font_system(
         width: f32,
         height: f32,
         scale: f32,
         background: Color,
-        glyphs: SharedGlyphs,
+        fonts: FontSystem,
     ) -> Renderer {
         let (w, h) = ((width * scale) as u32, (height * scale) as u32);
 
@@ -535,7 +553,7 @@ impl Renderer {
                 drawn: vec![0],
                 serial: 0,
             }),
-            glyphs: glyphs.0,
+            glyphs: fonts.0,
             strokes: StrokeCache::new(),
             gamma: gamma_for(background),
             dark: is_dark(background),
@@ -547,6 +565,7 @@ impl Renderer {
             cover: None,
             base: Vec::new(),
             pending: Pending::default(),
+            vector: VectorScratch::default(),
             row: Vec::new(),
             damage: None,
             moved: None,
@@ -557,6 +576,17 @@ impl Renderer {
             caret_visible: true,
             antialias: TextAntialias::System,
         }
+    }
+
+    /// 创建离屏渲染器，共用 `glyphs` 中的字体和字形缓存，不再重复加载字体。
+    pub fn offscreen_with_glyphs(
+        width: f32,
+        height: f32,
+        scale: f32,
+        background: Color,
+        glyphs: SharedGlyphs,
+    ) -> Renderer {
+        Self::offscreen_with_font_system(width, height, scale, background, glyphs)
     }
 
     /// 让离屏渲染器轮转使用 `buffers` 块缓冲，用于在单测中模拟窗口双/三缓冲的 `age` 追帧。
@@ -583,15 +613,30 @@ impl Renderer {
         self
     }
 
+    /// 返回本渲染器持有的 [`FontSystem`] 句柄，供其他渲染器共享字体与字形缓存。
+    pub fn font_system(&self) -> FontSystem {
+        FontSystem(Rc::clone(&self.glyphs))
+    }
+
+    /// 切换本渲染器使用的 [`FontSystem`]（例如共享同一进程的字体缓存），并标记下一帧整帧重绘。
+    pub fn set_font_system(&mut self, fonts: FontSystem) {
+        self.glyphs = fonts.0;
+        self.stale = true;
+    }
+
+    /// 返回当前字体系统的单调递增版本号（[`FontSystem::revision`]）。
+    pub fn font_revision(&self) -> u64 {
+        self.glyphs.borrow().revision()
+    }
+
     /// 返回本渲染器的字体和字形缓存，供之后新建的窗口共用（[`Renderer::with_glyphs`]）。
     pub fn shared_glyphs(&self) -> SharedGlyphs {
-        SharedGlyphs(Rc::clone(&self.glyphs))
+        self.font_system()
     }
 
     /// 改用 `glyphs` 中的字体和字形缓存（用于在离屏渲染的测量中模拟同一进程的第二个窗口）。
     pub fn use_glyphs(&mut self, glyphs: SharedGlyphs) {
-        self.glyphs = glyphs.0;
-        self.stale = true;
+        self.set_font_system(glyphs);
     }
 
     /// 离屏渲染时返回最近绘制完成的一帧；呈现到窗口时返回 `None`。
@@ -994,8 +1039,13 @@ impl Renderer {
         self.pending.clear();
         let threads = self.threads;
         let threads_for = |pixels: usize| thread_count(threads, pixels);
-        let (based, row, pending, seam) =
-            (&self.base, &mut self.row, &mut self.pending, &mut self.seam);
+        let (based, row, pending, vector, seam) = (
+            &self.base,
+            &mut self.row,
+            &mut self.pending,
+            &mut self.vector,
+            &mut self.seam,
+        );
         let mut paint_frame = |mut canvas: Canvas<'_>,
                                age: Option<u32>,
                                mut hardware_carets: Option<&mut Vec<CaretOverlay>>|
@@ -1040,6 +1090,7 @@ impl Renderer {
                         opaque: true,
                         based,
                         pending: (sub_threads > 1).then_some(&mut *pending),
+                        vector: &mut *vector,
                         hardware_carets: hardware_carets.take(),
                     };
                     paint(&mut frame);
@@ -1071,6 +1122,7 @@ impl Renderer {
                 opaque: true,
                 based,
                 pending: (full_threads > 1).then_some(pending),
+                vector,
                 hardware_carets,
             };
             paint(&mut frame);
@@ -1170,6 +1222,7 @@ impl Renderer {
                 opaque: false,
                 based: &[],
                 pending: None,
+                vector: &mut self.vector,
                 hardware_carets: None,
             });
             px

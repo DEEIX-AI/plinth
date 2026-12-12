@@ -10,7 +10,10 @@ use crate::text::glyphs::GlyphFormat;
 
 mod layer;
 mod rounded;
+mod shade;
 mod wide;
+
+pub(crate) use shade::{Ink, Shade};
 
 /// 相对直接覆盖像素的混合操作开销倍率，用于估算并行行带切分阈值。
 pub(crate) const BLEND_COST: usize = 8;

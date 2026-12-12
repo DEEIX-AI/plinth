@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::draw::canvas::BLEND_COST;
+use crate::draw::vector::VectorScratch;
 use crate::text::antialias::Raster;
 use crate::text::complex::{Cluster, needs_shaping};
 use plinth_emoji as sequence;
@@ -13,6 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 mod cells;
 mod text;
+mod vector;
 
 pub use cells::CellPainter;
 
@@ -82,6 +84,8 @@ pub struct Frame<'a> {
     pub(crate) based: &'a [(IRect, u32)],
     /// 待并发混合的字形队列；单线程或透明离屏帧为 `None`。
     pub(crate) pending: Option<&'a mut Pending>,
+    /// 复用的矢量与渐变光栅化工作区。
+    pub(crate) vector: &'a mut VectorScratch,
     /// macOS 窗口帧上的硬件光标列表；为 `None` 时走软件绘制。
     pub(crate) hardware_carets: Option<&'a mut Vec<CaretOverlay>>,
 }
