@@ -50,7 +50,25 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
     app.preview.base.layout.table_body = table_body;
 
     let aligns = column_alignments(app, eval);
-    let widths = measure_columns(app, frame, eval, &aligns, body.w);
+    let cache_key = (
+        app.preview.base.eval_key,
+        app.font_rev,
+        app.fonts.ui.to_bits(),
+        app.fonts.ui_small.to_bits(),
+        body.w.to_bits(),
+    );
+    let widths = if app.preview.base.col_width_preview.is_none()
+        && let Some((k, cached)) = &app.preview.base.layout.col_widths_cache
+        && *k == cache_key
+    {
+        cached.clone()
+    } else {
+        let measured = measure_columns(app, frame, eval, &aligns, body.w);
+        if app.preview.base.col_width_preview.is_none() {
+            app.preview.base.layout.col_widths_cache = Some((cache_key, measured.clone()));
+        }
+        measured
+    };
     let mut edges = Vec::with_capacity(widths.len() + 1);
     edges.push(0.0);
     for &w in &widths {

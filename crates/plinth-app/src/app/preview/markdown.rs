@@ -233,6 +233,9 @@ pub(crate) struct MarkdownPreview {
     attribution_deco_key: Option<(DocumentId, u64, u64)>,
     /// `DecorationLayer::SpellCheck` 最近一次同步时的缓存键（文档、版本号、词典摘要、颜色）。
     pub(crate) spell_deco_key: Option<(DocumentId, u64, u64, [u32; 4])>,
+    /// 后台正在扫描的拼写检查键与结果通道。
+    pub(crate) spell_pending_key: Option<(DocumentId, u64, u64, [u32; 4])>,
+    pub(crate) spell_rx: Option<mpsc::Receiver<spell::SpellScanResult>>,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -362,6 +365,8 @@ impl Default for MarkdownPreview {
             diag_deco_key: None,
             attribution_deco_key: None,
             spell_deco_key: None,
+            spell_pending_key: None,
+            spell_rx: None,
         }
     }
 }

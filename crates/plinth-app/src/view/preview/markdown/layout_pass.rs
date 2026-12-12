@@ -134,17 +134,25 @@ pub(super) fn resolve_layout(
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
     let active_doc_path = app.editor.active().and_then(|d| d.path.clone());
-    let base_resolver = app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
-    let base_embeds_rev = if base_resolver.is_some() {
-        (app.preview
-            .base
-            .embed_rev
-            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-            ^ current_rev.unwrap_or(0))
-            | 1
+    let has_base_embeds = crate::app::preview::base::markdown_has_base_embeds(parsed);
+    let base_embeds_rev = if has_base_embeds {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        app.preview.base.embed_rev.hash(&mut h);
+        active_doc_path.hash(&mut h);
+        if let Some((line_end, fields)) = &parsed.properties {
+            line_end.hash(&mut h);
+            fields.len().hash(&mut h);
+            for field in fields {
+                field.name.hash(&mut h);
+                field.input.hash(&mut h);
+            }
+        }
+        h.finish() | 1
     } else {
         0
     };
+    let mut base_resolver = None;
     let (images_version, loaded) = app.begin_markdown_layout(width, current_rev, live_key.as_ref());
     let hide_front_matter = app.markdown_front_matter_view()
         == plinth_config::FrontMatterView::Hidden
@@ -230,6 +238,10 @@ pub(super) fn resolve_layout(
                 .filter(|_| app.note_properties_available() && !hide_front_matter)
                 .map(|(_, fields)| app.property_panel(fields));
             let preedit = app.preedit_at(Focus::Editor).to_owned();
+            if has_base_embeds && base_resolver.is_none() {
+                base_resolver =
+                    app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
+            }
             let wanted_images = with_layout_input(
                 app,
                 colors,
@@ -314,6 +326,10 @@ pub(super) fn resolve_layout(
                 && old.as_ref().is_some_and(|l| {
                     l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
                 }) {
+                if has_base_embeds && base_resolver.is_none() {
+                    base_resolver =
+                        app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
+                }
                 let mut candidate = old.take().unwrap();
                 let result = with_layout_input(
                     app,
@@ -380,6 +396,10 @@ pub(super) fn resolve_layout(
                 });
                 let deadline = app.preview.markdown.catch_up_deadline();
                 // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
+                if has_base_embeds && base_resolver.is_none() {
+                    base_resolver =
+                        app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
+                }
                 let mut laid = loop {
                     let later = (kept.as_deref().zip(window.clone())).map(|(old, window)| Later {
                         old,

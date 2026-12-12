@@ -5,12 +5,25 @@
 //! 文档所在的目录；其他文档中文件写成路径。文件树：文件复制到选中的目录，文本和图片粘贴为
 //! 新文件，先在文件树中给出建议的名字，按 `↩` 确认。
 
+use std::sync::mpsc;
+
+use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_editor::paste::{self, CopyError, Snippet};
-use plinth_editor::{Workspace, display_name};
+use plinth_editor::{DocumentId, Workspace, display_name};
 use plinth_i18n::t;
 
 use super::*;
+use crate::app::UserEvent;
 use crate::app::workspace::copying::copy_outcome;
+
+pub(crate) struct PasteLocalizeResult {
+    doc_id: DocumentId,
+    start: usize,
+    original: String,
+    rewritten: String,
+    created: Vec<PathBuf>,
+    folder: Option<PathBuf>,
+}
 
 impl App {
     /// 返回剪贴板中的文件（从系统文件管理器或文件树中复制的）；没有时为空。
@@ -228,12 +241,12 @@ impl App {
             if let Some(src) = copy_src.as_deref() {
                 plan.text = self.rewrite_cross_doc_paste(src, plan.text);
             }
-            if self.effective_image_localize_remote() {
-                plan.text = self.localize_remote_images_in_markdown(plan.text);
-            }
             let inserted = plan.text.clone();
             let before = adjusted_start(self, plan.replace_before);
             self.apply_paste_plan(plan);
+            if self.effective_image_localize_remote() {
+                self.maybe_schedule_remote_image_localization(before);
+            }
             if let Some((doc_id, before_start)) = before {
                 let (source_bundle, html) = hint_meta.unwrap_or((None, None));
                 self.note_normal_paste(
@@ -248,9 +261,6 @@ impl App {
             if let Some(src) = copy_src.as_deref() {
                 text = self.rewrite_cross_doc_paste(src, text);
             }
-            if raw_markdown && self.effective_image_localize_remote() {
-                text = self.localize_remote_images_in_markdown(text);
-            }
             let mut inserted = text.clone();
             let mut before = doc_before;
             if raw_markdown {
@@ -260,6 +270,9 @@ impl App {
                     self.apply_paste_plan(plan);
                 } else {
                     self.run(Command::Paste(text.clone()));
+                }
+                if self.effective_image_localize_remote() {
+                    self.maybe_schedule_remote_image_localization(before);
                 }
             } else if prefer_plain {
                 self.run(Command::Paste(text.clone()));
@@ -499,36 +512,122 @@ impl App {
         rewritten
     }
 
-    fn localize_remote_images_in_markdown(&mut self, text: String) -> String {
+    fn maybe_schedule_remote_image_localization(&mut self, before: Option<(DocumentId, usize)>) {
         #[cfg(any(target_arch = "wasm32", test))]
         {
-            text
+            let _ = before;
         }
         #[cfg(all(not(target_arch = "wasm32"), not(test)))]
         {
+            let Some((doc_id, start)) = before else {
+                return;
+            };
             let Some(Some(doc_dir)) = self.markdown_dir() else {
-                return text;
+                return;
             };
             let Some(folder) = self.markdown_image_folder() else {
-                return text;
+                return;
             };
+            let Some(doc) = self.editor.active() else {
+                return;
+            };
+            if doc.id != doc_id {
+                return;
+            }
+            let end = doc.selection.from();
+            if end <= start {
+                return;
+            }
+            let original = doc.text().substring(start, end);
+            if !original.contains("http://") && !original.contains("https://") {
+                return;
+            }
             let root = self.editor.root().map(Path::to_path_buf);
             let style = self.effective_image_path_style();
-            let (rewritten, mut created) = localize_remote_markdown_with_fetcher(
-                &text,
-                &doc_dir,
-                root.as_deref(),
-                &folder,
-                style,
-                &crate::app::import::curl_fetch_image,
-            );
-            if !created.is_empty() {
-                if folder != doc_dir {
-                    created.push(folder);
-                }
-                self.files_created(created);
+            let (tx, rx) = mpsc::channel();
+            self.tasks.paste_localize_rxs.push(rx);
+            self.spawn_blocking_then(UserEvent::PasteImagesLocalized, move || {
+                let (rewritten, created) = localize_remote_markdown_with_fetcher(
+                    &original,
+                    &doc_dir,
+                    root.as_deref(),
+                    &folder,
+                    style,
+                    &crate::app::import::curl_fetch_image,
+                );
+                let extra_dir = (!created.is_empty() && folder != doc_dir).then_some(folder);
+                let _ = tx.send(PasteLocalizeResult {
+                    doc_id,
+                    start,
+                    original,
+                    rewritten,
+                    created,
+                    folder: extra_dir,
+                });
+            });
+        }
+    }
+
+    pub(in crate::app) fn poll_paste_localized(&mut self) {
+        let mut finished = Vec::new();
+        let mut remaining = Vec::new();
+        for rx in self.tasks.paste_localize_rxs.drain(..) {
+            match rx.try_recv() {
+                Ok(res) => finished.push(res),
+                Err(mpsc::TryRecvError::Empty) => remaining.push(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {}
             }
-            rewritten
+        }
+        self.tasks.paste_localize_rxs = remaining;
+        if finished.is_empty() {
+            return;
+        }
+        let mut changed_any = false;
+        for mut res in finished {
+            if res.rewritten != res.original
+                && let Some(doc) = self.editor.document_mut(res.doc_id)
+                && doc.edits_text()
+            {
+                let end = res.start + res.original.chars().count();
+                if end <= doc.text().end_pos()
+                    && doc.text().substring(res.start, end) == res.original
+                {
+                    let inserted_chars = res.rewritten.chars().count();
+                    let span = end - res.start;
+                    let map = |pos: usize| {
+                        if pos >= end {
+                            pos + inserted_chars - span
+                        } else if pos >= res.start {
+                            res.start + inserted_chars
+                        } else {
+                            pos
+                        }
+                    };
+                    let before_sel = doc.selection;
+                    let after_sel = Selection::new(map(before_sel.anchor), map(before_sel.head));
+                    doc.collapse_selections();
+                    doc.apply(Transaction::new(
+                        vec![Change {
+                            start: res.start,
+                            removed: res.original,
+                            inserted: res.rewritten,
+                        }],
+                        before_sel,
+                        after_sel,
+                        EditKind::Other,
+                    ));
+                    changed_any = true;
+                }
+            }
+            if !res.created.is_empty() {
+                if let Some(dir) = res.folder {
+                    res.created.push(dir);
+                }
+                self.files_created(res.created);
+            }
+        }
+        if changed_any {
+            self.request_redraw();
         }
     }
 

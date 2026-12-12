@@ -197,26 +197,45 @@ fn suggest_from_sources(
     let q_bytes = query.as_bytes();
     let max_dist = if q_bytes.len() <= 4 { 1 } else { 2 };
 
-    let mut ranked: Vec<(usize, u8, usize, String)> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let custom_lower: Vec<String> = custom_dict.iter().map(|w| w.to_ascii_lowercase()).collect();
+    let mut ranked: Vec<(usize, u8, usize, &str)> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut scratch: Vec<usize> = Vec::new();
 
-    for w in custom_dict {
+    for w in &custom_lower {
         consider_candidate(
-            &w.to_ascii_lowercase(),
+            w.as_str(),
             0,
             q_bytes,
             max_dist,
+            &mut scratch,
             &mut seen,
             &mut ranked,
         );
     }
     if include_system {
         for &w in BUILTIN_WORDS {
-            consider_candidate(w, 0, q_bytes, max_dist, &mut seen, &mut ranked);
+            consider_candidate(
+                w,
+                0,
+                q_bytes,
+                max_dist,
+                &mut scratch,
+                &mut seen,
+                &mut ranked,
+            );
         }
         if ranked.len() < limit {
             for w in system_lexicon() {
-                consider_candidate(w, 1, q_bytes, max_dist, &mut seen, &mut ranked);
+                consider_candidate(
+                    w.as_str(),
+                    1,
+                    q_bytes,
+                    max_dist,
+                    &mut scratch,
+                    &mut seen,
+                    &mut ranked,
+                );
             }
         }
     }
@@ -225,30 +244,31 @@ fn suggest_from_sources(
         a.0.cmp(&b.0)
             .then_with(|| a.1.cmp(&b.1))
             .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.3.cmp(b.3))
     });
     ranked
         .into_iter()
         .take(limit)
-        .map(|(_, _, _, cand)| match_casing(word, &cand))
+        .map(|(_, _, _, cand)| match_casing(word, cand))
         .collect()
 }
 
-fn consider_candidate(
-    cand: &str,
+fn consider_candidate<'a>(
+    cand: &'a str,
     tier: u8,
     q_bytes: &[u8],
     max_dist: usize,
-    seen: &mut HashSet<String>,
-    ranked: &mut Vec<(usize, u8, usize, String)>,
+    scratch: &mut Vec<usize>,
+    seen: &mut HashSet<&'a str>,
+    ranked: &mut Vec<(usize, u8, usize, &'a str)>,
 ) {
     let diff = cand.len().abs_diff(q_bytes.len());
     if diff > max_dist {
         return;
     }
-    let d = damerau_levenshtein(q_bytes, cand.as_bytes(), max_dist);
-    if d > 0 && d <= max_dist && seen.insert(cand.to_owned()) {
-        ranked.push((d, tier, diff, cand.to_owned()));
+    let d = damerau_levenshtein(q_bytes, cand.as_bytes(), max_dist, scratch);
+    if d > 0 && d <= max_dist && seen.insert(cand) {
+        ranked.push((d, tier, diff, cand));
     }
 }
 
@@ -272,37 +292,40 @@ fn match_casing(template: &str, word: &str) -> String {
     }
 }
 
-fn damerau_levenshtein(a: &[u8], b: &[u8], limit: usize) -> usize {
+fn damerau_levenshtein(a: &[u8], b: &[u8], limit: usize, scratch: &mut Vec<usize>) -> usize {
     let m = a.len();
     let n = b.len();
     if m.abs_diff(n) > limit {
         return limit + 1;
     }
-    let mut dp = vec![vec![0usize; n + 1]; m + 1];
-    for (i, row) in dp.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in dp[0].iter_mut().enumerate() {
+    let stride = n + 1;
+    scratch.resize(stride * 3, 0);
+    let (mut prev2, rest) = scratch.split_at_mut(stride);
+    let (mut prev1, mut cur) = rest.split_at_mut(stride);
+    for (j, cell) in prev1.iter_mut().enumerate() {
         *cell = j;
     }
     for i in 1..=m {
+        cur[0] = i;
         let mut row_min = limit + 1;
         for j in 1..=n {
             let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut val = (dp[i - 1][j] + 1)
-                .min(dp[i][j - 1] + 1)
-                .min(dp[i - 1][j - 1] + cost);
+            let mut val = (prev1[j] + 1).min(cur[j - 1] + 1).min(prev1[j - 1] + cost);
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                val = val.min(dp[i - 2][j - 2] + 1);
+                val = val.min(prev2[j - 2] + 1);
             }
-            dp[i][j] = val;
+            cur[j] = val;
             row_min = row_min.min(val);
         }
         if row_min > limit {
             return limit + 1;
         }
+        let old_prev2 = prev2;
+        prev2 = prev1;
+        prev1 = cur;
+        cur = old_prev2;
     }
-    dp[m][n]
+    prev1[n]
 }
 
 const BUILTIN_TECH_WORDS: &[&str] = &[

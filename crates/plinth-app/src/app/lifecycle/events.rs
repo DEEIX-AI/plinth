@@ -543,6 +543,10 @@ impl App {
             | UserEvent::LibraryScanned
             | UserEvent::NotebookSearchScanned
             | UserEvent::NoteLinksScanned
+            | UserEvent::BaseScanned
+            | UserEvent::BaseCoverDecoded
+            | UserEvent::SpellScanned
+            | UserEvent::PasteImagesLocalized
             | UserEvent::Saved
             | UserEvent::Loaded
             | UserEvent::Counted

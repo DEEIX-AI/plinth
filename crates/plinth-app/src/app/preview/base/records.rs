@@ -1,0 +1,313 @@
+//! Background workspace note scanning and cover thumbnail decoding for Obsidian Bases.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+
+use plinth_backend::fs::{self, Stamp};
+use plinth_core::Lines as _;
+use plinth_preview::base::{EvaluatedView, NoteRecord};
+
+use super::{COVER_EDGE, COVER_MAX_BYTES, MAX_SCANNED_NOTES, resolve_cover_path};
+use crate::app::{App, UserEvent};
+use plinth_preview::image::{self, Pixels};
+use plinth_preview::svg;
+
+pub(super) struct BaseScanResult {
+    pub(super) scan_gen: u64,
+    pub(super) root: PathBuf,
+    pub(super) records: Vec<NoteRecord>,
+    pub(super) record_paths: Vec<PathBuf>,
+    pub(super) disk_cache: HashMap<PathBuf, (Option<Stamp>, u64, NoteRecord)>,
+}
+
+pub(super) struct BaseCoverResult {
+    pub(super) root: PathBuf,
+    pub(super) decoded: Vec<(String, Option<Pixels>)>,
+}
+
+impl App {
+    pub(super) fn schedule_base_scan(&mut self, root: &Path) {
+        let scan_gen = self.preview.base.scan_gen.wrapping_add(1);
+        self.preview.base.scan_gen = scan_gen;
+        self.preview.base.scan_pending_gen = Some(scan_gen);
+
+        let root_buf = root.to_path_buf();
+        let canon_root =
+            plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let mut open_docs: HashMap<PathBuf, String> = HashMap::new();
+        for doc in &self.editor.documents {
+            if let Some(path) = doc.path.as_deref()
+                && plinth_preview::markdown::is_markdown(path)
+            {
+                let canon =
+                    plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                if canon.starts_with(&canon_root) || path.starts_with(root) {
+                    open_docs.insert(canon, doc.text().substring(0, doc.text().end_pos()));
+                }
+            }
+        }
+        let prev_cache = self.preview.base.disk_cache.clone();
+        let (tx, rx) = mpsc::channel();
+        self.preview.base.scan_rx = Some(rx);
+
+        self.spawn_then(UserEvent::BaseScanned, move || {
+            let result =
+                scan_workspace_records(scan_gen, root_buf, canon_root, open_docs, prev_cache);
+            let _ = tx.send(result);
+        });
+    }
+
+    pub(in crate::app) fn poll_base_scans(&mut self) {
+        let Some(result) = self
+            .preview
+            .base
+            .scan_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        else {
+            return;
+        };
+        if result.scan_gen != self.preview.base.scan_gen {
+            return;
+        }
+        self.preview.base.scan_rx = None;
+        self.preview.base.scan_pending_gen = None;
+        if self.preview.base.query_root.as_ref() != Some(&result.root) {
+            return;
+        }
+
+        self.compute_field_metadata(&result.records);
+        self.preview.base.disk_cache = result.disk_cache;
+        self.preview.base.records = Arc::new(result.records);
+        self.preview.base.record_paths = Arc::new(result.record_paths);
+        self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
+        self.preview.base.bump_eval();
+        self.request_redraw();
+    }
+
+    pub(super) fn schedule_base_covers(&mut self, eval: &EvaluatedView) {
+        let Some(root) = self.preview.base.query_root.clone() else {
+            return;
+        };
+        let mut jobs: Vec<(String, PathBuf)> = Vec::new();
+        let mut queued: HashSet<String> = HashSet::new();
+        for group in &eval.groups {
+            for row in &group.rows {
+                let Some(raw) = &row.cover else {
+                    continue;
+                };
+                if self.preview.base.covers.contains_key(raw)
+                    || self.preview.base.cover_pending.contains(raw)
+                    || !queued.insert(raw.clone())
+                {
+                    continue;
+                }
+                let note_parent = self
+                    .preview
+                    .base
+                    .record_paths
+                    .get(row.record_index)
+                    .and_then(|p| p.parent())
+                    .unwrap_or(&root)
+                    .to_path_buf();
+                jobs.push((raw.clone(), note_parent));
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        for (raw, _) in &jobs {
+            self.preview.base.cover_pending.insert(raw.clone());
+        }
+
+        let (tx, rx) = mpsc::channel();
+        self.preview.base.cover_rxs.push(rx);
+        self.spawn_then(UserEvent::BaseCoverDecoded, move || {
+            let canon_root =
+                plinth_config::files::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            let decoded = jobs
+                .into_iter()
+                .map(|(raw, note_parent)| {
+                    let resolved = resolve_cover_path(&root, &canon_root, &note_parent, &raw);
+                    let pixels = resolved.and_then(|p| decode_cover(&p));
+                    (raw, pixels)
+                })
+                .collect();
+            let _ = tx.send(BaseCoverResult { root, decoded });
+        });
+    }
+
+    pub(in crate::app) fn poll_base_covers(&mut self) {
+        let mut finished = Vec::new();
+        let mut remaining = Vec::new();
+        for rx in self.preview.base.cover_rxs.drain(..) {
+            match rx.try_recv() {
+                Ok(res) => finished.push(res),
+                Err(mpsc::TryRecvError::Empty) => remaining.push(rx),
+                Err(mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        self.preview.base.cover_rxs = remaining;
+        if finished.is_empty() {
+            return;
+        }
+        for res in finished {
+            let matches_root = self.preview.base.query_root.as_ref() == Some(&res.root);
+            for (raw, pixels) in res.decoded {
+                self.preview.base.cover_pending.remove(&raw);
+                if matches_root {
+                    self.preview.base.covers.insert(raw, pixels);
+                }
+            }
+        }
+        self.request_redraw();
+    }
+}
+
+fn scan_workspace_records(
+    scan_gen: u64,
+    root: PathBuf,
+    canon_root: PathBuf,
+    open_docs: HashMap<PathBuf, String>,
+    prev_cache: HashMap<PathBuf, (Option<Stamp>, u64, NoteRecord)>,
+) -> BaseScanResult {
+    let mut paths = Vec::new();
+    collect_markdown_files(&root, &mut paths);
+    paths.sort();
+
+    let mut records = Vec::with_capacity(paths.len());
+    let mut record_paths = Vec::with_capacity(paths.len());
+    let mut next_cache = HashMap::with_capacity(paths.len());
+
+    for path in paths {
+        let canon = plinth_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let rel = path
+            .strip_prefix(&root)
+            .ok()
+            .or_else(|| canon.strip_prefix(&canon_root).ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| {
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
+            });
+
+        let meta = fs::metadata(&path).ok();
+        let len = meta.map_or(0, |m| m.len);
+        let stamp = meta.and_then(|m| m.modified);
+        let mtime_secs = stamp.map_or(0, |s| s.secs);
+        let mtime_display = stamp.map_or_else(String::new, format_stamp);
+
+        if let Some(text) = open_docs.get(&canon) {
+            let rec =
+                NoteRecord::from_source(rel, text.len() as u64, mtime_secs, mtime_display, text);
+            records.push(rec);
+            record_paths.push(path);
+            continue;
+        }
+
+        if meta.is_some_and(|m| m.cloud_placeholder) {
+            continue;
+        }
+
+        if let Some((cached_stamp, cached_len, cached_rec)) = prev_cache.get(&path)
+            && *cached_stamp == stamp
+            && *cached_len == len
+        {
+            records.push(cached_rec.clone());
+            next_cache.insert(
+                path.clone(),
+                (*cached_stamp, *cached_len, cached_rec.clone()),
+            );
+            record_paths.push(path);
+            continue;
+        }
+
+        if let Ok(text) = fs::read_to_string(&path) {
+            let rec = NoteRecord::from_source(rel, len, mtime_secs, mtime_display, &text);
+            next_cache.insert(path.clone(), (stamp, len, rec.clone()));
+            records.push(rec);
+            record_paths.push(path);
+        }
+    }
+
+    BaseScanResult {
+        scan_gen,
+        root,
+        records,
+        record_paths,
+        disk_cache: next_cache,
+    }
+}
+
+fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    if out.len() >= MAX_SCANNED_NOTES {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name_str = entry.name.to_string_lossy();
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        match entry.kind {
+            fs::Kind::Dir => collect_markdown_files(&path, out),
+            fs::Kind::File if plinth_preview::markdown::is_markdown(&path) => {
+                out.push(path);
+                if out.len() >= MAX_SCANNED_NOTES {
+                    return;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub(in crate::app) fn decode_cover(path: &Path) -> Option<Pixels> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.cloud_placeholder || meta.len as usize > COVER_MAX_BYTES {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if image::is_svg(path) {
+        let text = std::str::from_utf8(&bytes).ok()?;
+        svg::thumbnail(
+            text,
+            Some(crate::app::preview::images::system_glyphs()),
+            COVER_EDGE,
+        )
+        .ok()
+    } else if image::is_image(path) {
+        image::decode_thumbnail(path, &bytes, COVER_EDGE).ok()
+    } else {
+        None
+    }
+}
+
+fn format_stamp(stamp: Stamp) -> String {
+    let secs = stamp.secs;
+    if secs <= 0 {
+        return String::new();
+    }
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    // Civil date from Unix days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let y = y + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}")
+}

@@ -6,7 +6,7 @@ use super::*;
 const SEARCH_DECO_BASE: u64 = 0x4000_0000_0000_0000;
 const DIAG_DECO_BASE: u64 = 0x8000_0000_0000_0000;
 const ATTR_DECO_BASE: u64 = 0xC000_0000_0000_0000;
-const SPELL_DECO_BASE: u64 = 0xD000_0000_0000_0000;
+pub(super) const SPELL_DECO_BASE: u64 = 0xD000_0000_0000_0000;
 
 fn color_bits(color: plinth_render::Color) -> [u32; 4] {
     [
@@ -220,41 +220,23 @@ impl App {
                 dict.hash(&mut h);
             }
             let spell_color = color_bits(self.palette.error);
-            let spell_key = Some((doc_id, doc_rev, h.finish(), spell_color));
-            if self.preview.markdown.spell_deco_key != spell_key
-                && let Some(source) = self
-                    .editor
-                    .active()
-                    .and_then(|d| d.text().rope())
-                    .map(|r| r.to_string())
+            let spell_key = (doc_id, doc_rev, h.finish(), spell_color);
+            if self.preview.markdown.spell_deco_key != Some(spell_key)
+                && self.preview.markdown.spell_pending_key != Some(spell_key)
+                && let Some(rope) = self.editor.active().and_then(|d| d.text().rope()).cloned()
             {
-                let color = self.palette.error.alpha(0.85);
-                let ranges = self.misspelled_ranges_in_source(&source);
-                let built: Vec<_> = ranges
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, range)| {
-                        plinth_richtext::Decoration::mark(
-                            plinth_richtext::DecorationId(SPELL_DECO_BASE + idx as u64),
-                            plinth_richtext::DecorationLayer::SpellCheck,
-                            plinth_richtext::ByteOffset::range(range),
-                            plinth_richtext::MarkStyle::WavyUnderline(color),
-                        )
-                    })
-                    .collect();
+                self.schedule_spell_scan(spell_key, rope);
+            }
+        } else {
+            self.preview.markdown.spell_pending_key = None;
+            self.preview.markdown.spell_rx = None;
+            if self.preview.markdown.spell_deco_key.take().is_some() {
                 self.preview
                     .markdown
                     .session
                     .decorations
-                    .replace_layer(plinth_richtext::DecorationLayer::SpellCheck, built);
-                self.preview.markdown.spell_deco_key = spell_key;
+                    .clear_layer(plinth_richtext::DecorationLayer::SpellCheck);
             }
-        } else if self.preview.markdown.spell_deco_key.take().is_some() {
-            self.preview
-                .markdown
-                .session
-                .decorations
-                .clear_layer(plinth_richtext::DecorationLayer::SpellCheck);
         }
     }
 }

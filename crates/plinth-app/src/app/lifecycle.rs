@@ -105,4 +105,6 @@ pub(crate) struct BackgroundTasks {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) exporting: bool,
     pub(crate) deleting: bool,
+    pub(crate) paste_localize_rxs:
+        Vec<std::sync::mpsc::Receiver<crate::app::editor::paste::PasteLocalizeResult>>,
 }

@@ -3,7 +3,9 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::expr::{EvalContext, eval_filter_node, eval_prop};
+use super::expr::{
+    CompiledFilter, EvalContext, Expr, compile_formulas, eval_compiled_filter, eval_prop,
+};
 use super::parse::{BaseSpec, FilterNode, GroupRule, SortRule, SummaryOp, ViewSpec};
 use super::{CellValue, NoteRecord, PropRef, format_number};
 
@@ -125,6 +127,9 @@ pub fn evaluate_view_with_this(
     let view = spec.views.get(view_index).unwrap_or(&spec.views[0]);
     let available_note_keys = collect_available_note_keys(records);
     let columns = resolve_columns(spec, view, &available_note_keys);
+    let compiled_formulas = compile_formulas(&spec.formulas);
+    let compiled_global = spec.filters.as_ref().map(CompiledFilter::compile);
+    let compiled_local = view.filters.as_ref().map(CompiledFilter::compile);
 
     let mut matched: Vec<usize> = records
         .iter()
@@ -132,16 +137,16 @@ pub fn evaluate_view_with_this(
         .filter(|(_, record)| {
             let ctx = EvalContext {
                 record,
-                formulas: &spec.formulas,
+                formulas: &compiled_formulas,
                 this_record,
             };
-            if let Some(global) = &spec.filters
-                && !eval_filter_node(global, &ctx)
+            if let Some(global) = compiled_global.as_ref()
+                && !eval_compiled_filter(global, &ctx)
             {
                 return false;
             }
-            if let Some(local) = &view.filters
-                && !eval_filter_node(local, &ctx)
+            if let Some(local) = compiled_local.as_ref()
+                && !eval_compiled_filter(local, &ctx)
             {
                 return false;
             }
@@ -156,7 +161,7 @@ pub fn evaluate_view_with_this(
             row_matches_search(
                 &records[idx],
                 &columns,
-                &spec.formulas,
+                &compiled_formulas,
                 this_record,
                 &search,
             )
@@ -168,31 +173,38 @@ pub fn evaluate_view_with_this(
         None => view.sort.clone(),
     };
     if !active_sort.is_empty() {
-        matched.sort_by(|&a, &b| {
-            let ctx_a = EvalContext {
-                record: &records[a],
-                formulas: &spec.formulas,
-                this_record,
-            };
-            let ctx_b = EvalContext {
-                record: &records[b],
-                formulas: &spec.formulas,
-                this_record,
-            };
-            for rule in &active_sort {
-                let prop = PropRef::parse(&rule.property);
-                let va = eval_prop(&prop, &ctx_a);
-                let vb = eval_prop(&prop, &ctx_b);
-                let ord = va.cmp_sort(&vb, rule.direction);
+        let sort_props: Vec<PropRef> = active_sort
+            .iter()
+            .map(|r| PropRef::parse(&r.property))
+            .collect();
+        let mut keyed: Vec<(usize, Vec<CellValue>)> = matched
+            .into_iter()
+            .map(|idx| {
+                let ctx = EvalContext {
+                    record: &records[idx],
+                    formulas: &compiled_formulas,
+                    this_record,
+                };
+                let keys = sort_props
+                    .iter()
+                    .map(|prop| eval_prop(prop, &ctx))
+                    .collect();
+                (idx, keys)
+            })
+            .collect();
+        keyed.sort_by(|(ia, ka), (ib, kb)| {
+            for (i, rule) in active_sort.iter().enumerate() {
+                let ord = ka[i].cmp_sort(&kb[i], rule.direction);
                 if ord != Ordering::Equal {
                     return ord;
                 }
             }
-            records[a]
+            records[*ia]
                 .name
-                .cmp(&records[b].name)
-                .then_with(|| records[a].rel_path.cmp(&records[b].rel_path))
+                .cmp(&records[*ib].name)
+                .then_with(|| records[*ia].rel_path.cmp(&records[*ib].rel_path))
         });
+        matched = keyed.into_iter().map(|(idx, _)| idx).collect();
     } else {
         matched.sort_by(|&a, &b| {
             records[a]
@@ -219,7 +231,7 @@ pub fn evaluate_view_with_this(
         let record = &records[idx];
         let ctx = EvalContext {
             record,
-            formulas: &spec.formulas,
+            formulas: &compiled_formulas,
             this_record,
         };
         let mut cells = Vec::with_capacity(columns.len());
@@ -404,7 +416,7 @@ fn resolve_columns(
 fn row_matches_search(
     record: &NoteRecord,
     columns: &[EvaluatedColumn],
-    formulas: &BTreeMap<String, String>,
+    formulas: &BTreeMap<String, Option<Expr>>,
     this_record: Option<&NoteRecord>,
     needle_lower: &str,
 ) -> bool {

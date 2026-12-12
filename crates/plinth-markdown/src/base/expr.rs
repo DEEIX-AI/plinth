@@ -190,7 +190,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
 }
 
 #[derive(Clone, Debug)]
-enum Expr {
+pub(crate) enum Expr {
     Literal(CellValue),
     Ident(String),
     Call {
@@ -218,13 +218,13 @@ enum Expr {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum UnaryOp {
+pub(crate) enum UnaryOp {
     Not,
     Neg,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum BinOp {
+pub(crate) enum BinOp {
     Or,
     And,
     Eq,
@@ -473,18 +473,47 @@ fn parse_expression(src: &str) -> Result<Expr, String> {
     Ok(expr)
 }
 
+pub(crate) enum CompiledFilter {
+    And(Vec<CompiledFilter>),
+    Or(Vec<CompiledFilter>),
+    Not(Vec<CompiledFilter>),
+    Expr(Option<Expr>),
+}
+
+impl CompiledFilter {
+    pub(crate) fn compile(node: &FilterNode) -> Self {
+        match node {
+            FilterNode::And(children) => Self::And(children.iter().map(Self::compile).collect()),
+            FilterNode::Or(children) => Self::Or(children.iter().map(Self::compile).collect()),
+            FilterNode::Not(children) => Self::Not(children.iter().map(Self::compile).collect()),
+            FilterNode::Expr(raw) => Self::Expr(parse_expression(raw).ok()),
+        }
+    }
+}
+
+pub(crate) fn compile_formulas(
+    formulas: &BTreeMap<String, String>,
+) -> BTreeMap<String, Option<Expr>> {
+    formulas
+        .iter()
+        .map(|(k, v)| (k.clone(), parse_expression(v).ok()))
+        .collect()
+}
+
 pub(crate) struct EvalContext<'a> {
     pub record: &'a NoteRecord,
-    pub formulas: &'a BTreeMap<String, String>,
+    pub formulas: &'a BTreeMap<String, Option<Expr>>,
     pub this_record: Option<&'a NoteRecord>,
 }
 
-pub(crate) fn eval_filter_node(node: &FilterNode, ctx: &EvalContext<'_>) -> bool {
+pub(crate) fn eval_compiled_filter(node: &CompiledFilter, ctx: &EvalContext<'_>) -> bool {
     match node {
-        FilterNode::And(children) => children.iter().all(|c| eval_filter_node(c, ctx)),
-        FilterNode::Or(children) => children.iter().any(|c| eval_filter_node(c, ctx)),
-        FilterNode::Not(children) => !children.iter().any(|c| eval_filter_node(c, ctx)),
-        FilterNode::Expr(raw) => eval_expression(raw, ctx, 0).is_truthy(),
+        CompiledFilter::And(children) => children.iter().all(|c| eval_compiled_filter(c, ctx)),
+        CompiledFilter::Or(children) => children.iter().any(|c| eval_compiled_filter(c, ctx)),
+        CompiledFilter::Not(children) => !children.iter().any(|c| eval_compiled_filter(c, ctx)),
+        CompiledFilter::Expr(expr) => expr
+            .as_ref()
+            .is_some_and(|parsed| eval_ast(parsed, ctx, 0).is_truthy()),
     }
 }
 
@@ -500,17 +529,10 @@ pub(crate) fn eval_formula(name: &str, ctx: &EvalContext<'_>, depth: usize) -> C
     if depth >= MAX_FORMULA_DEPTH {
         return CellValue::Null;
     }
-    let Some(expr) = ctx.formulas.get(name) else {
+    let Some(Some(expr)) = ctx.formulas.get(name) else {
         return CellValue::Null;
     };
-    eval_expression(expr, ctx, depth + 1)
-}
-
-pub(crate) fn eval_expression(raw: &str, ctx: &EvalContext<'_>, depth: usize) -> CellValue {
-    let Ok(expr) = parse_expression(raw) else {
-        return CellValue::Null;
-    };
-    eval_ast(&expr, ctx, depth)
+    eval_ast(expr, ctx, depth + 1)
 }
 
 fn eval_ast(expr: &Expr, ctx: &EvalContext<'_>, depth: usize) -> CellValue {

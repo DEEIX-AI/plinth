@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::mpsc;
 
+use plinth_editor::DocumentId;
 use plinth_richtext::spell;
+use ropey::Rope;
 
 use super::*;
 
@@ -30,6 +33,7 @@ impl SpellCache {
         self.results.clear();
     }
 
+    #[cfg(all(target_os = "macos", not(test)))]
     fn is_correct(&mut self, word: &str, custom_dict: &[String]) -> bool {
         if spell::is_whitelisted_word(word, custom_dict) {
             return true;
@@ -38,7 +42,7 @@ impl SpellCache {
         if let Some(&cached) = self.results.get(&key) {
             return cached;
         }
-        let ok = check_word_uncached(word, custom_dict);
+        let ok = crate::macos::spell_is_word_correct(word);
         if self.results.len() >= 8192 {
             self.results.clear();
         }
@@ -47,40 +51,136 @@ impl SpellCache {
     }
 }
 
-fn check_word_uncached(word: &str, custom_dict: &[String]) -> bool {
-    #[cfg(all(target_os = "macos", not(test)))]
-    {
-        if crate::macos::spell_is_word_correct(word) {
-            return true;
-        }
-        spell::is_known_english_word(word, custom_dict)
+/// 后台拼写扫描结果：离线过滤内置词表与自定义词典后剩余的待确认单词区间。
+pub(crate) struct SpellScanResult {
+    pub(crate) key: (DocumentId, u64, u64, [u32; 4]),
+    pub(crate) custom_dict: Vec<String>,
+    pub(crate) candidates: Vec<(Range<usize>, String)>,
+}
+
+fn spell_key_parts(
+    config: &plinth_config::Config,
+    doc_id: DocumentId,
+    doc_rev: u64,
+    error_color: plinth_render::Color,
+) -> (DocumentId, u64, u64, [u32; 4]) {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    if let Some(dict) = &config.markdown_spell_check_dictionary {
+        dict.hash(&mut h);
     }
-    #[cfg(not(all(target_os = "macos", not(test))))]
-    {
-        spell::is_known_english_word(word, custom_dict)
-    }
+    let color = [
+        error_color.r.to_bits(),
+        error_color.g.to_bits(),
+        error_color.b.to_bits(),
+        error_color.a.to_bits(),
+    ];
+    (doc_id, doc_rev, h.finish(), color)
 }
 
 impl App {
-    /// 从源码提取拼写错误区间 `(字节范围, 原词)`，结果仅包含未通过校验的英文单词。
-    pub(super) fn misspelled_ranges_in_source(&mut self, source: &str) -> Vec<Range<usize>> {
+    pub(in crate::app) fn schedule_spell_scan(
+        &mut self,
+        key: (DocumentId, u64, u64, [u32; 4]),
+        rope: Rope,
+    ) {
+        self.preview.markdown.spell_pending_key = Some(key);
         let custom_dict = self
             .config
             .markdown_spell_check_dictionary
             .clone()
             .unwrap_or_default();
-        let mut out = Vec::new();
-        for (range, word) in spell::extract_prose_words(source) {
-            if !self
-                .preview
-                .markdown
-                .spell_cache
-                .is_correct(word, &custom_dict)
-            {
-                out.push(range);
+        let (tx, rx) = mpsc::channel();
+        self.preview.markdown.spell_rx = Some(rx);
+
+        self.spawn_then(UserEvent::SpellScanned, move || {
+            let source = rope.to_string();
+            let mut candidates = Vec::new();
+            for (range, word) in spell::extract_prose_words(&source) {
+                if !spell::is_whitelisted_word(word, &custom_dict)
+                    && !spell::is_known_english_word(word, &custom_dict)
+                {
+                    candidates.push((range, word.to_owned()));
+                }
             }
+            let _ = tx.send(SpellScanResult {
+                key,
+                custom_dict,
+                candidates,
+            });
+        });
+    }
+
+    pub(in crate::app) fn poll_spell_scan(&mut self) {
+        let Some(result) = self
+            .preview
+            .markdown
+            .spell_rx
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+        else {
+            return;
+        };
+        self.preview.markdown.spell_rx = None;
+        if self.preview.markdown.spell_pending_key != Some(result.key) {
+            return;
         }
-        out
+        self.preview.markdown.spell_pending_key = None;
+
+        if !(self.markdown_live() && self.config.markdown_spell_check == Some(true)) {
+            return;
+        }
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if self.preview.markdown.doc != Some(doc.id) {
+            return;
+        }
+        let current_key = spell_key_parts(&self.config, doc.id, doc.revision, self.palette.error);
+        if current_key != result.key {
+            return;
+        }
+
+        let color = self.palette.error.alpha(0.85);
+        #[cfg(not(all(target_os = "macos", not(test))))]
+        let _ = &result.custom_dict;
+        let built: Vec<_> = result
+            .candidates
+            .into_iter()
+            .filter(|(_, word)| {
+                #[cfg(all(target_os = "macos", not(test)))]
+                {
+                    !self
+                        .preview
+                        .markdown
+                        .spell_cache
+                        .is_correct(word, &result.custom_dict)
+                }
+                #[cfg(not(all(target_os = "macos", not(test))))]
+                {
+                    let _ = word;
+                    true
+                }
+            })
+            .enumerate()
+            .map(|(idx, (range, _))| {
+                plinth_richtext::Decoration::mark(
+                    plinth_richtext::DecorationId(super::decorations::SPELL_DECO_BASE + idx as u64),
+                    plinth_richtext::DecorationLayer::SpellCheck,
+                    plinth_richtext::ByteOffset::range(range),
+                    plinth_richtext::MarkStyle::WavyUnderline(color),
+                )
+            })
+            .collect();
+
+        self.preview
+            .markdown
+            .session
+            .decorations
+            .replace_layer(plinth_richtext::DecorationLayer::SpellCheck, built);
+        self.preview.markdown.spell_deco_key = Some(result.key);
+        self.request_redraw();
     }
 
     /// 为拼写错误单词返回至多 5 条纠正建议。

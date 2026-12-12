@@ -3,6 +3,7 @@
 //! Uses `roxmltree` and emits `plinth_render::Stroke` primitives so every SVG icon scales cleanly
 //! at any DPI and recolors dynamically with the active theme.
 
+use std::cell::RefCell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use plinth_render::{Color, Frame, Rect, Stroke};
@@ -50,13 +51,25 @@ impl SvgIcon {
         color: Color,
         clip: Rect,
     ) {
-        let strokes = self.collect_strokes(center, size);
-        if !strokes.is_empty() {
-            frame.stroke(&strokes, stroke_width, color, clip);
+        thread_local! {
+            static STROKE_SCRATCH: RefCell<Vec<Stroke>> = const { RefCell::new(Vec::new()) };
         }
+        STROKE_SCRATCH.with(|cell| {
+            let mut strokes = cell.borrow_mut();
+            self.collect_strokes_into(center, size, &mut strokes);
+            if !strokes.is_empty() {
+                frame.stroke(&strokes, stroke_width, color, clip);
+            }
+        });
     }
 
-    pub(super) fn collect_strokes(&self, (cx, cy): (f32, f32), size: f32) -> Vec<Stroke> {
+    pub(super) fn collect_strokes_into(
+        &self,
+        (cx, cy): (f32, f32),
+        size: f32,
+        strokes: &mut Vec<Stroke>,
+    ) {
+        strokes.clear();
         let (vb_x, vb_y, vb_w, vb_h) = self.view_box;
         let span = vb_w.max(vb_h).max(1.0);
         let factor = size / span;
@@ -64,7 +77,6 @@ impl SvgIcon {
         let origin_y = cy - (vb_h * factor) * 0.5 - vb_y * factor;
         let to_screen = |pt: (f32, f32)| (origin_x + pt.0 * factor, origin_y + pt.1 * factor);
 
-        let mut strokes: Vec<Stroke> = Vec::with_capacity(self.elements.len() * 4);
         for element in &self.elements {
             match element {
                 SvgElement::Circle { cx, cy, r } => {
@@ -73,11 +85,17 @@ impl SvgIcon {
                 }
                 SvgElement::Polylines(lines) => {
                     for line in lines {
-                        emit_polyline(line, &to_screen, &mut strokes);
+                        emit_polyline(line, &to_screen, strokes);
                     }
                 }
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn collect_strokes(&self, center: (f32, f32), size: f32) -> Vec<Stroke> {
+        let mut strokes = Vec::with_capacity(self.elements.len() * 4);
+        self.collect_strokes_into(center, size, &mut strokes);
         strokes
     }
 }

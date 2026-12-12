@@ -283,6 +283,15 @@ pub enum UserEvent {
     NotebookSearchScanned,
     /// 笔记链接索引已在后台更新。
     NoteLinksScanned,
+    /// Bases 工作区笔记索引已在后台扫描完成。
+    BaseScanned,
+    /// Bases 视图封面缩略图已在后台解码完成。
+    BaseCoverDecoded,
+    /// Markdown 英文拼写候选扫描已在后台完成。
+    SpellScanned,
+    /// 粘贴内容中的网络图片已在后台完成本地化。
+    #[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
+    PasteImagesLocalized,
     /// 后台已保存一个大文件。
     Saved,
     /// 后台已读取一个刚打开的文件。
@@ -979,6 +988,10 @@ impl App {
             UserEvent::CloudRows => self.poll_cloud_rows(),
             UserEvent::NotebookSearchScanned => self.poll_notebook_search(),
             UserEvent::NoteLinksScanned => self.poll_note_links(),
+            UserEvent::BaseScanned => self.poll_base_scans(),
+            UserEvent::BaseCoverDecoded => self.poll_base_covers(),
+            UserEvent::SpellScanned => self.poll_spell_scan(),
+            UserEvent::PasteImagesLocalized => self.poll_paste_localized(),
             UserEvent::Saved => self.poll_saves(),
             UserEvent::Loaded => self.poll_loads(),
             UserEvent::Counted => self.poll_words(),
