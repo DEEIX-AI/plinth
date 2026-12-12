@@ -245,6 +245,9 @@ impl App {
         if self.preview.base.cell_edit.is_some() && !matches!(target, Target::Base(_)) {
             let _ = self.commit_base_cell();
         }
+        if !matches!(target, Target::Base(_)) {
+            self.close_base_popover();
+        }
         if self.focus == Focus::BaseSearch
             && !matches!(
                 target,

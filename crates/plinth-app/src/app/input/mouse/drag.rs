@@ -484,6 +484,11 @@ impl App {
             }
             Drag::ImageResize => self.drag_image_resize(x),
             Drag::TableColResize => self.drag_table_col_resize(x),
+            Drag::BaseColumn {
+                col_idx,
+                start_x,
+                start_w,
+            } => self.drag_base_col_resize(col_idx, start_x, start_w, x),
             Drag::TableCells => self.drag_table(x, y),
             Drag::TableHandle => self.drag_table_handle(x, y),
             Drag::BlockHandle => self.drag_block_handle(x, y),

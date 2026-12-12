@@ -218,6 +218,8 @@ pub struct ViewSpec {
     pub image: Option<String>,
     /// Target card width in logical pixels (for `cards` views).
     pub card_size: Option<u32>,
+    /// Saved column width overrides keyed by canonical property key.
+    pub column_sizes: BTreeMap<String, u32>,
 }
 
 /// Parsed `.base` specification.
@@ -298,6 +300,18 @@ impl BaseSpec {
         None
     }
 
+    /// Resolve a view index by optional case-insensitive view name (falling back to `0`).
+    #[must_use]
+    pub fn resolve_view_index(&self, name: Option<&str>) -> usize {
+        let Some(target) = name.map(str::trim).filter(|s| !s.is_empty()) else {
+            return 0;
+        };
+        self.views
+            .iter()
+            .position(|v| v.name.eq_ignore_ascii_case(target))
+            .unwrap_or(0)
+    }
+
     fn default_empty() -> Self {
         Self {
             filters: None,
@@ -315,8 +329,68 @@ impl BaseSpec {
                 limit: None,
                 image: None,
                 card_size: None,
+                column_sizes: BTreeMap::new(),
             }],
         }
+    }
+}
+
+/// Parse a Markdown link or wiki embed URL targeting a `.base` file (`file.base` or
+/// `file.base#ViewName`).
+///
+/// Returns `(target_path, optional_view_name)` when the URL points to a `.base` file.
+#[must_use]
+pub fn parse_base_embed_url(raw: &str) -> Option<(String, Option<String>)> {
+    let trimmed = raw
+        .strip_prefix(crate::note_links::WIKI_TARGET)
+        .unwrap_or(raw)
+        .trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_alias = trimmed.split('|').next().unwrap_or(trimmed).trim();
+    let (raw_path, raw_view) = match without_alias.split_once('#') {
+        Some((p, v)) => (p, Some(v)),
+        None => (without_alias, None),
+    };
+    let path = percent_decode(raw_path.trim());
+    if path.is_empty() || !is_base(Path::new(&path)) {
+        return None;
+    }
+    let view = raw_view
+        .map(|v| percent_decode(v.trim()))
+        .filter(|v| !v.is_empty());
+    Some((path, view))
+}
+
+fn percent_decode(raw: &str) -> String {
+    if !raw.contains('%') {
+        return raw.to_owned();
+    }
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -518,6 +592,18 @@ fn parse_views(val: Option<&Value>) -> Result<Vec<ViewSpec>, BaseError> {
         let card_size = map_get(map, "cardSize")
             .and_then(Value::as_u64)
             .map(|n| n.clamp(120, 480) as u32);
+        let mut column_sizes = BTreeMap::new();
+        if let Some(Value::Mapping(col_map)) = map_get(map, "columnSize") {
+            for (k, v) in col_map {
+                let Some(raw_key) = k.as_str() else {
+                    continue;
+                };
+                if let Some(w) = v.as_u64() {
+                    let canonical = PropRef::parse(raw_key).canonical_key();
+                    column_sizes.insert(canonical, w.clamp(54, 480) as u32);
+                }
+            }
+        }
 
         out.push(ViewSpec {
             kind,
@@ -530,6 +616,7 @@ fn parse_views(val: Option<&Value>) -> Result<Vec<ViewSpec>, BaseError> {
             limit,
             image,
             card_size,
+            column_sizes,
         });
     }
     Ok(out)

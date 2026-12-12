@@ -358,6 +358,8 @@ pub enum Focus {
     BaseSearch,
     /// `.base` 数据库表格或卡片中正在内联编辑的单元格。
     BaseCell,
+    /// `.base` 数据库筛选器弹窗中的比较值输入框。
+    BaseFilterValue,
 }
 
 impl Focus {
@@ -628,6 +630,12 @@ enum Drag {
     ImageResize,
     /// 拖动 Markdown 表格列分隔线调整列宽（`App::drag_table_col_resize`）。
     TableColResize,
+    /// 拖动 `.base` 数据库表格列分隔线调整列宽。
+    BaseColumn {
+        col_idx: usize,
+        start_x: f32,
+        start_w: f32,
+    },
     /// 在表格中拖选单元格（`App::drag_table`）。
     TableCells,
     /// 拖动表格行或列手柄调整顺序（`App::drag_table_handle`）。

@@ -109,6 +109,19 @@ pub fn evaluate_view(
     records: &[NoteRecord],
     overrides: &ViewOverrides,
 ) -> EvaluatedView {
+    evaluate_view_with_this(spec, view_index, records, overrides, None)
+}
+
+/// Evaluate `spec.views[view_index]` over `records` with optional host note `this_record`
+/// context (for `this.file.*`, `this.note.*`, and `this.*` when embedded inside Markdown).
+#[must_use]
+pub fn evaluate_view_with_this(
+    spec: &BaseSpec,
+    view_index: usize,
+    records: &[NoteRecord],
+    overrides: &ViewOverrides,
+    this_record: Option<&NoteRecord>,
+) -> EvaluatedView {
     let view = spec.views.get(view_index).unwrap_or(&spec.views[0]);
     let available_note_keys = collect_available_note_keys(records);
     let columns = resolve_columns(spec, view, &available_note_keys);
@@ -120,7 +133,7 @@ pub fn evaluate_view(
             let ctx = EvalContext {
                 record,
                 formulas: &spec.formulas,
-                this_file: None,
+                this_record,
             };
             if let Some(global) = &spec.filters
                 && !eval_filter_node(global, &ctx)
@@ -139,7 +152,15 @@ pub fn evaluate_view(
 
     let search = overrides.search.trim().to_ascii_lowercase();
     if !search.is_empty() {
-        matched.retain(|&idx| row_matches_search(&records[idx], &columns, &spec.formulas, &search));
+        matched.retain(|&idx| {
+            row_matches_search(
+                &records[idx],
+                &columns,
+                &spec.formulas,
+                this_record,
+                &search,
+            )
+        });
     }
 
     let active_sort = match &overrides.sort {
@@ -151,12 +172,12 @@ pub fn evaluate_view(
             let ctx_a = EvalContext {
                 record: &records[a],
                 formulas: &spec.formulas,
-                this_file: None,
+                this_record,
             };
             let ctx_b = EvalContext {
                 record: &records[b],
                 formulas: &spec.formulas,
-                this_file: None,
+                this_record,
             };
             for rule in &active_sort {
                 let prop = PropRef::parse(&rule.property);
@@ -199,7 +220,7 @@ pub fn evaluate_view(
         let ctx = EvalContext {
             record,
             formulas: &spec.formulas,
-            this_file: None,
+            this_record,
         };
         let mut cells = Vec::with_capacity(columns.len());
         for col in &columns {
@@ -384,6 +405,7 @@ fn row_matches_search(
     record: &NoteRecord,
     columns: &[EvaluatedColumn],
     formulas: &BTreeMap<String, String>,
+    this_record: Option<&NoteRecord>,
     needle_lower: &str,
 ) -> bool {
     if record.name.to_ascii_lowercase().contains(needle_lower)
@@ -394,7 +416,7 @@ fn row_matches_search(
     let ctx = EvalContext {
         record,
         formulas,
-        this_file: None,
+        this_record,
     };
     columns.iter().any(|col| {
         eval_prop(&col.prop, &ctx)

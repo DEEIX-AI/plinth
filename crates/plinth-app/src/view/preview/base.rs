@@ -9,7 +9,7 @@ use plinth_preview::markdown::properties::Kind;
 use plinth_render::{Stroke, rounded_outline};
 
 use super::draw_floating_bar;
-use crate::app::preview::base::Target;
+use crate::app::preview::base::{BasePopover, Target};
 use crate::app::{App, Focus, Hover};
 use crate::layout::{SEGMENT_H, SEGMENT_SPACING};
 use crate::theme::{Palette, RADIUS_POPUP, RADIUS_ROW};
@@ -20,9 +20,10 @@ use crate::view::{
 };
 
 mod cards;
+mod popovers;
 mod table;
 
-const TOOLBAR_H: f32 = 42.0;
+pub(super) const TOOLBAR_H: f32 = 42.0;
 const PAD_X: f32 = 14.0;
 const BTN_H: f32 = 26.0;
 const BTN_PAD: f32 = 10.0;
@@ -35,8 +36,14 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     frame.rect(area, p.editor_bg);
     app.preview.base.layout.area = area;
     app.preview.base.layout.hits.clear();
+    app.preview.base.layout.popover_hits.clear();
+    app.preview.base.layout.view_tab_hits.clear();
     app.preview.base.layout.header_hits.clear();
     app.preview.base.layout.cell_rects.clear();
+    app.preview.base.layout.filter_btn_rect = Rect::default();
+    app.preview.base.layout.props_btn_rect = Rect::default();
+    app.preview.base.layout.add_view_rect = Rect::default();
+    app.preview.base.layout.popover_rect = Rect::default();
 
     if area.w < 40.0 || area.h < 40.0 {
         return;
@@ -59,14 +66,17 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
 
     if let Some(err) = app.preview.base.parse_error.clone() {
         draw_error_state(app, frame, body, &err);
+        popovers::draw_active_popover(app, frame, area);
         return;
     }
 
     let Some(eval) = app.preview.base.evaluated.clone() else {
+        popovers::draw_active_popover(app, frame, area);
         return;
     };
     if eval.total_rows == 0 {
         draw_empty_state(app, frame, body);
+        popovers::draw_active_popover(app, frame, area);
         return;
     }
 
@@ -78,6 +88,7 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
     }
 
     draw_active_cell_edit(app, frame, body);
+    popovers::draw_active_popover(app, frame, area);
 }
 
 fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
@@ -97,6 +108,18 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
         .as_ref()
         .map(|s| s.views.iter().map(|v| (v.name.clone(), v.kind)).collect())
         .unwrap_or_default();
+    let active_filter_count = app
+        .preview
+        .base
+        .spec
+        .as_ref()
+        .and_then(|s| s.views.get(active_idx))
+        .and_then(|v| v.filters.as_ref())
+        .map_or(0, |f| {
+            plinth_preview::base::VisualFilters::from_node(Some(f))
+                .items
+                .len()
+        });
     let count_text = app
         .preview
         .base
@@ -109,6 +132,14 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
     let new_w = frame.measure(FontKind::Ui, size, new_label) + BTN_PAD * 2.0;
     let group_label = t!("base-group-by");
     let group_w = frame.measure(FontKind::Ui, size, group_label) + BTN_PAD * 2.0;
+    let props_label = t!("base-properties");
+    let props_w = frame.measure(FontKind::Ui, size, props_label) + BTN_PAD * 2.0;
+    let filter_label: Cow<'_, str> = if active_filter_count > 0 {
+        Cow::Owned(format!("{} ({active_filter_count})", t!("base-filter")))
+    } else {
+        Cow::Borrowed(t!("base-filter"))
+    };
+    let filter_w = frame.measure(FontKind::Ui, size, &filter_label) + BTN_PAD * 2.0;
 
     let y = bar.y + (bar.h - BTN_H) / 2.0;
     let mut right_edge = bar.right() - PAD_X;
@@ -117,9 +148,16 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
     right_edge = new_rect.x - GAP;
 
     let group_rect = Rect::new(right_edge - group_w, y, group_w, BTN_H);
-    let buttons_left = group_rect.x - GAP;
+    right_edge = group_rect.x - GAP;
 
-    let tabs_max_w = (buttons_left - (bar.x + PAD_X)).max(0.0);
+    let props_rect = Rect::new(right_edge - props_w, y, props_w, BTN_H);
+    right_edge = props_rect.x - GAP;
+
+    let filter_rect = Rect::new(right_edge - filter_w, y, filter_w, BTN_H);
+    let buttons_left = filter_rect.x - GAP;
+
+    let add_btn_w = 22.0_f32;
+    let tabs_max_w = (buttons_left - (bar.x + PAD_X) - add_btn_w - 6.0).max(0.0);
     let mut total_track_w = |pad: f32| -> f32 {
         if views.is_empty() {
             return 0.0;
@@ -149,11 +187,17 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
         };
         tabs_total_w = sx_probe + 2.0 - (bar.x + PAD_X);
     }
+    let add_reserved = if tabs_total_w > 0.0 {
+        6.0 + add_btn_w
+    } else {
+        0.0
+    };
     let count_w = count_text
         .as_ref()
         .map_or(0.0, |c| 10.0 + frame.measure(FontKind::Ui, size, c));
-    let avail_with_count = buttons_left - (bar.x + PAD_X + tabs_total_w + count_w) - GAP;
-    let avail_no_count = buttons_left - (bar.x + PAD_X + tabs_total_w) - GAP;
+    let avail_with_count =
+        buttons_left - (bar.x + PAD_X + tabs_total_w + add_reserved + count_w) - GAP;
+    let avail_no_count = buttons_left - (bar.x + PAD_X + tabs_total_w + add_reserved) - GAP;
     let search_w = if avail_with_count >= 96.0 {
         avail_with_count.min(170.0)
     } else if avail_no_count >= 96.0 {
@@ -223,10 +267,43 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
                 .layout
                 .hits
                 .push((rect, Target::ViewTab(idx)));
+            app.preview.base.layout.view_tab_hits.push((rect, idx));
+        }
+        let add_x = track.right() + 6.0;
+        let mut after_tabs_x = track.right();
+        if add_x + add_btn_w <= right_edge {
+            let add_rect = Rect::new(
+                add_x,
+                bar.y + (bar.h - add_btn_w) / 2.0,
+                add_btn_w,
+                add_btn_w,
+            );
+            let add_hover = matches!(hover, Hover::Base(Target::AddView));
+            if add_hover {
+                frame.rect_clipped(add_rect, p.hover, RADIUS_ROW, tabs_clip);
+            }
+            let (cx, cy) = center(add_rect);
+            let col = if add_hover { p.text } else { p.text_muted };
+            frame.stroke(
+                &[
+                    Stroke::Line(cx - 4.0, cy, cx + 4.0, cy),
+                    Stroke::Line(cx, cy - 4.0, cx, cy + 4.0),
+                ],
+                1.3,
+                col,
+                tabs_clip,
+            );
+            app.preview.base.layout.add_view_rect = add_rect;
+            app.preview
+                .base
+                .layout
+                .hits
+                .push((add_rect, Target::AddView));
+            after_tabs_x = add_rect.right();
         }
         if let Some(count) = count_text {
             let cw = frame.measure(FontKind::Ui, size, &count);
-            let cx = track.right() + 10.0;
+            let cx = after_tabs_x + 10.0;
             if cx + cw <= right_edge {
                 ui_text_small(frame, app, cx, bar, &count, p.text_dim, tabs_clip);
             }
@@ -302,6 +379,65 @@ fn draw_toolbar(app: &mut App, frame: &mut Frame<'_>, bar: Rect) {
                 .push((clear_rect, Target::SearchClear));
         }
     }
+
+    // Filter button.
+    let filter_open = matches!(app.preview.base.popover, BasePopover::Filter(_));
+    let filter_active = filter_open || active_filter_count > 0;
+    let filter_hover = matches!(hover, Hover::Base(Target::FilterButton));
+    let filter_bg = if filter_active {
+        p.accent.alpha(if p.dark { 0.20 } else { 0.12 })
+    } else if filter_hover {
+        over(over(p.editor_bg, p.hover), p.hover)
+    } else {
+        over(p.editor_bg, p.hover)
+    };
+    frame.rect_clipped(filter_rect, filter_bg, RADIUS_ROW, bar);
+    ui_text_small(
+        frame,
+        app,
+        filter_rect.x + BTN_PAD,
+        filter_rect,
+        &filter_label,
+        if filter_active {
+            p.accent
+        } else {
+            p.text_muted
+        },
+        bar,
+    );
+    app.preview.base.layout.filter_btn_rect = filter_rect;
+    app.preview
+        .base
+        .layout
+        .hits
+        .push((filter_rect, Target::FilterButton));
+
+    // Properties button.
+    let props_open = matches!(app.preview.base.popover, BasePopover::Properties(_));
+    let props_hover = matches!(hover, Hover::Base(Target::PropertiesButton));
+    let props_bg = if props_open {
+        p.accent.alpha(if p.dark { 0.20 } else { 0.12 })
+    } else if props_hover {
+        over(over(p.editor_bg, p.hover), p.hover)
+    } else {
+        over(p.editor_bg, p.hover)
+    };
+    frame.rect_clipped(props_rect, props_bg, RADIUS_ROW, bar);
+    ui_text_small(
+        frame,
+        app,
+        props_rect.x + BTN_PAD,
+        props_rect,
+        props_label,
+        if props_open { p.accent } else { p.text_muted },
+        bar,
+    );
+    app.preview.base.layout.props_btn_rect = props_rect;
+    app.preview
+        .base
+        .layout
+        .hits
+        .push((props_rect, Target::PropertiesButton));
 
     // Group button.
     let grouped = app
@@ -764,7 +900,13 @@ pub(super) fn draw_cell_content(
     }
 }
 
-fn draw_checkbox(frame: &mut Frame<'_>, p: &Palette, cell: Rect, checked: bool, clip: Rect) {
+pub(super) fn draw_checkbox(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    cell: Rect,
+    checked: bool,
+    clip: Rect,
+) {
     let box_sz = 14.0;
     let bx = cell.x + (cell.w - box_sz) / 2.0;
     let by = cell.y + (cell.h - box_sz) / 2.0;

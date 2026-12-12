@@ -504,7 +504,7 @@ fn draw_outline_body(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         }
 
         let symbol = &app.panels.outline.items[i];
-        let indent = 18.0 + (symbol.depth.min(5) as f32) * 12.0;
+        let indent = 22.0 + (symbol.depth.min(5) as f32) * 12.0;
         let text_x = row.x + indent;
         let max_w = (row.right() - right_pad - text_x).max(16.0);
         if selected || symbol.heading == 1 {

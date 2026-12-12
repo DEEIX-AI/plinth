@@ -500,6 +500,11 @@ impl App {
             .base
             .active_search_field_ref()
             .map(|f| (Focus::BaseSearch, self.base_visible(), f));
+        let base_filter = self
+            .preview
+            .base
+            .active_filter_field_ref()
+            .map(|f| (Focus::BaseFilterValue, self.base_visible(), f));
 
         visible
             .into_iter()
@@ -508,6 +513,7 @@ impl App {
             .chain(terminal_find)
             .chain(base_cell)
             .chain(base_search)
+            .chain(base_filter)
             .chain(panel)
             .find(|(_, shown, f)| *shown && f.view.area.contains(x, y))
             .map(|(focus, ..)| focus)

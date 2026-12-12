@@ -589,6 +589,7 @@ fn lay_diagram(
         horizontal_scroll: false,
         repeat: 0,
         table_widths: None,
+        base_embeds: None,
         toggles: HashMap::new(),
     };
     let env = Env {

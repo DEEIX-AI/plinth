@@ -958,10 +958,12 @@ impl Document {
             self.diagram_preview = false;
             self.split = false;
         }
-        // 只读预览继续保持只读；排版后的 Markdown 与新读入的文本一样可编辑。
+        // 只读预览继续保持只读；排版后的 Markdown 与 `.base` 预览保持可写。
         if self.previewing() {
             self.readonly_before_preview = self.readonly;
-            self.readonly |= !self.rendered;
+            let interactive_preview = self.rendered
+                || (self.diagram_preview && self.preview_kind() == Some(PreviewKind::Base));
+            self.readonly |= !interactive_preview;
         }
         self.text = loaded.text;
         self.whole.forget();

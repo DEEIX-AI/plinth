@@ -102,6 +102,7 @@ impl StandaloneHost {
             mermaid_enabled: true,
             math_left_align: false,
             hide_front_matter: false,
+            base_embeds_rev: 0,
         }
     }
 
@@ -149,6 +150,8 @@ impl StandaloneHost {
                 decorations: Some(&self.session.decorations),
                 table_widths: None,
                 table_widths_rev: 0,
+                base_embeds: None,
+                base_embeds_rev: 0,
             };
             let (mut built, _) = Laid::build(
                 input,
@@ -268,6 +271,8 @@ fn main() {
             decorations: Some(&host.session.decorations),
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
         };
         let near = Near {
             rows: (0.0, host.height),

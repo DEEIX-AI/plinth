@@ -91,6 +91,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
     // Sticky column header.
     frame.rect_clipped(header, p.group_bg, 0.0, header);
     let sort_rule = eval.active_sort.first();
+    let mut resize_seams = Vec::with_capacity(eval.columns.len());
     for (col_idx, col) in eval.columns.iter().enumerate() {
         let x0 = header.x + edges[col_idx] - vis_sx;
         let w = edges[col_idx + 1] - edges[col_idx];
@@ -147,12 +148,31 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
             };
             frame.stroke(&strokes, 1.2, p.accent, hclip);
         }
+        let dragging_col = app
+            .preview
+            .base
+            .col_width_preview
+            .is_some_and(|(c, _)| c == col_idx);
+        let resizing = dragging_col
+            || matches!(
+                app.pointer.hover,
+                Hover::Base(Target::ColumnResize(c)) if c == col_idx
+            );
+        let div_color = if resizing { p.accent } else { p.separator };
         frame.rect_clipped(
-            Rect::new(cell.right() - 1.0, header.y + 7.0, 1.0, header.h - 14.0),
-            p.separator,
+            Rect::new(cell.right() - 1.0, header.y + 5.0, 1.0, header.h - 10.0),
+            div_color,
             0.0,
             header,
         );
+        if dragging_col {
+            frame.rect_clipped(
+                Rect::new(cell.right() - 1.0, table_body.y, 1.0, table_body.h),
+                p.accent.alpha(if p.dark { 0.45 } else { 0.35 }),
+                0.0,
+                table_body,
+            );
+        }
         let hit_rect = hclip;
         app.preview
             .base
@@ -164,7 +184,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
             .layout
             .header_hits
             .push((hit_rect, col_idx));
+        let seam = Rect::new(cell.right() - 3.0, header.y, 6.0, header.h).intersect(header);
+        if seam.w > 0.0 && cell.right() >= header.x + 16.0 {
+            resize_seams.push((seam, Target::ColumnResize(col_idx)));
+        }
     }
+    // Push resize seams after all column headers so `.rev().find(...)` prioritizes seams over
+    // neighboring `ColumnHeader` cells.
+    app.preview.base.layout.hits.extend(resize_seams);
     frame.rect(
         Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
         p.separator,
@@ -370,11 +397,31 @@ fn measure_columns(
 ) -> Vec<f32> {
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
+    let col_sizes = app
+        .preview
+        .base
+        .spec
+        .as_ref()
+        .and_then(|s| s.views.get(eval.view_index))
+        .map(|v| &v.column_sizes);
+    let preview_drag = app.preview.base.col_width_preview;
+    let mut customized = Vec::with_capacity(eval.columns.len());
     let mut widths: Vec<f32> = eval
         .columns
         .iter()
         .enumerate()
         .map(|(col_idx, col)| {
+            if let Some((dc, dw)) = preview_drag
+                && dc == col_idx
+            {
+                customized.push(true);
+                return dw.clamp(54.0, 480.0);
+            }
+            if let Some(&saved) = col_sizes.and_then(|m| m.get(&col.key)) {
+                customized.push(true);
+                return (saved as f32).clamp(54.0, 480.0);
+            }
+            customized.push(false);
             let align = aligns[col_idx];
             let arrow_extra = if eval
                 .active_sort
@@ -437,14 +484,17 @@ fn measure_columns(
         })
         .collect();
 
-    if widths.len() == 1 {
-        widths[0] = widths[0].max(avail_w);
-    } else if !widths.is_empty() {
-        let total: f32 = widths.iter().sum();
-        if total < avail_w && avail_w > 0.0 {
-            let extra = (avail_w - total) / widths.len() as f32;
-            for w in &mut widths {
-                *w += extra;
+    let total: f32 = widths.iter().sum();
+    if total < avail_w && avail_w > 0.0 && !widths.is_empty() {
+        let flex_indices: Vec<usize> = customized
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &is_custom)| (!is_custom).then_some(i))
+            .collect();
+        if !flex_indices.is_empty() && preview_drag.is_none() {
+            let extra = (avail_w - total) / flex_indices.len() as f32;
+            for i in flex_indices {
+                widths[i] += extra;
             }
         }
     }

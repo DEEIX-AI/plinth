@@ -291,12 +291,15 @@ impl App {
 
         let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
             resize_cursor(direction)
-        } else if matches!(self.pointer.drag, Drag::ImageResize | Drag::TableColResize)
-            || matches!(
-                self.pointer.hover,
-                Hover::ImageHandle | Hover::TableColResize(..)
-            )
-        {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::ImageResize | Drag::TableColResize | Drag::BaseColumn { .. }
+        ) || matches!(
+            self.pointer.hover,
+            Hover::ImageHandle
+                | Hover::TableColResize(..)
+                | Hover::Base(crate::app::preview::base::Target::ColumnResize(_))
+        ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
             // 鼠标在文件树内但既不是跨目录目标也不是同目录排序时显示禁止图标；
@@ -344,8 +347,9 @@ impl App {
         } else if let Hover::Base(hit) = self.pointer.hover {
             use crate::app::preview::base::Target;
             match hit {
-                Target::Body => CursorIcon::Default,
-                Target::Search | Target::CellEdit(..) => CursorIcon::Text,
+                Target::Body | Target::FilterPanel | Target::PropertiesPanel => CursorIcon::Default,
+                Target::Search | Target::CellEdit(..) | Target::FilterValue(_) => CursorIcon::Text,
+                Target::ColumnResize(_) => CursorIcon::ColResize,
                 _ => CursorIcon::Pointer,
             }
         } else if in_property_field {
