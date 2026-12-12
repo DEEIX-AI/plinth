@@ -55,12 +55,28 @@ const SCALE: f32 = 2.0;
 /// 悬停展开）、几种按名字识别图标的文件、`src` 子目录，以及含 NUL 字节的 `data.bin`（按二进制
 /// 打开）。进程号放在上一级目录名中，`name` 对应的目录名不含进程号：该目录名会绘制到项目名和
 /// 状态栏里，不含进程号才能让不同次运行的截图逐像素一致。
+struct ScratchDirs(Vec<(PathBuf, PathBuf)>);
+
+impl Drop for ScratchDirs {
+    fn drop(&mut self) {
+        for (dir, parent) in self.0.drain(..) {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir(&parent);
+        }
+    }
+}
+
+std::thread_local! {
+    static SCRATCH_DIRS: std::cell::RefCell<ScratchDirs> =
+        const { std::cell::RefCell::new(ScratchDirs(Vec::new())) };
+}
+
 fn sample_folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("plinth-snapshot-{}", std::process::id()))
-        .join(name);
+    let parent = std::env::temp_dir().join(format!("plinth-snapshot-{}", std::process::id()));
+    let dir = parent.join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    SCRATCH_DIRS.with(|dirs| dirs.borrow_mut().0.push((dir.clone(), parent)));
 
     let code = "fn main() {\n    println!(\"hello\");\n}\n";
     let files = [

@@ -22,12 +22,28 @@ fn test_app() -> App {
     app
 }
 
+struct TempDirs(Vec<(PathBuf, PathBuf)>);
+
+impl Drop for TempDirs {
+    fn drop(&mut self) {
+        for (dir, parent) in self.0.drain(..) {
+            let _ = std::fs::remove_dir_all(&dir);
+            let _ = std::fs::remove_dir(&parent);
+        }
+    }
+}
+
+std::thread_local! {
+    static TEMP_DIRS: std::cell::RefCell<TempDirs> =
+        const { std::cell::RefCell::new(TempDirs(Vec::new())) };
+}
+
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("plinth-attr-test-{}", std::process::id()))
-        .join(name);
+    let parent = std::env::temp_dir().join(format!("plinth-attr-test-{}", std::process::id()));
+    let dir = parent.join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    TEMP_DIRS.with(|dirs| dirs.borrow_mut().0.push((dir.clone(), parent)));
     dir
 }
 

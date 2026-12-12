@@ -48,12 +48,29 @@ pub(super) fn sample_pdf(pages: &[(u32, u32, u32)]) -> Vec<u8> {
     out
 }
 
+struct TempFiles(Vec<(std::path::PathBuf, std::path::PathBuf)>);
+
+impl Drop for TempFiles {
+    fn drop(&mut self) {
+        for (path, dir) in self.0.drain(..) {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir(&dir);
+        }
+    }
+}
+
+std::thread_local! {
+    static TEMP_FILES: std::cell::RefCell<TempFiles> =
+        const { std::cell::RefCell::new(TempFiles(Vec::new())) };
+}
+
 /// 把 `bytes` 写进临时目录下的 `name`，返回路径。
 fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("plinth-pdf-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
+    TEMP_FILES.with(|files| files.borrow_mut().0.push((path.clone(), dir)));
     path
 }
 

@@ -10,9 +10,25 @@ use std::fs::File;
 
 use super::*;
 
+struct TempFiles(Vec<PathBuf>);
+
+impl Drop for TempFiles {
+    fn drop(&mut self) {
+        for path in self.0.drain(..) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+std::thread_local! {
+    static TEMP_FILES: std::cell::RefCell<TempFiles> =
+        const { std::cell::RefCell::new(TempFiles(Vec::new())) };
+}
+
 fn write_temp(name: &str, content: &[u8]) -> PathBuf {
     let path = std::env::temp_dir().join(format!("plinth-large-{name}-{}", std::process::id()));
     std::fs::write(&path, content).unwrap();
+    TEMP_FILES.with(|files| files.borrow_mut().0.push(path.clone()));
     path
 }
 
