@@ -233,13 +233,17 @@ impl CellPainter<'_, '_> {
         };
 
         let area = IRect::new(pen_x_px + left, draw_baseline_px - top, width_px, height_px);
+        let draw_clip = self.clip_px.intersect(IRect {
+            x0: cell_x0,
+            x1: cell_x0 + room,
+            ..self.clip_px
+        });
         let packed = if format == GlyphFormat::Color {
             alpha
         } else {
             argb
         };
-        self.frame
-            .push_glyph(area, self.clip_px, data, format, packed);
+        self.frame.push_glyph(area, draw_clip, data, format, packed);
     }
 
     /// 在等宽网格上绘制 emoji 序列 `unit`（占 `cells` 格）；返回是否已合成绘制。

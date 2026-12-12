@@ -602,6 +602,8 @@ fn hinting_sharpens_horizontal_stems_and_keeps_advances() {
     let draw = |hinting: bool| {
         let black = Color::hex(0x000000);
         let mut renderer = Renderer::offscreen(120.0, 24.0, 1.0, black, Some(&font), None).unwrap();
+        // 使用灰度抗锯齿避免 Linux fontconfig 覆盖微调开关或启用亚像素滤波影响边缘统计。
+        renderer.set_text_antialias(TextAntialias::Grayscale);
         renderer.set_hinting(hinting);
         let mut end = 0.0;
         renderer.draw(|frame| {

@@ -2,7 +2,9 @@
 
 use std::ops::Range;
 
-use harfrust::{Buffer, Direction, Feature, Script, ShapeOptions, ShapePlan, ShaperFont, Tag};
+use harfrust::{
+    Buffer, BufferFlags, Direction, Feature, Script, ShapeOptions, ShapePlan, ShaperFont, Tag,
+};
 use skrifa::Font;
 use skrifa::raw::TableProvider as _;
 
@@ -78,6 +80,7 @@ impl Shaper {
             (plan, tracked)
         });
         buffer.clear();
+        buffer.set_flags(BufferFlags::REMOVE_DEFAULT_IGNORABLES);
         buffer.push_str(text);
         buffer.set_direction(direction);
         buffer.set_script(Some(settings.script));
