@@ -251,6 +251,61 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回当前生效的「导出 PDF 书签目录大纲」开关状态。
+    pub(crate) fn export_pdf_outline_on(&self) -> bool {
+        self.config
+            .export_pdf_include_outline
+            .unwrap_or(self.active_export_preset().pdf_include_outline)
+    }
+
+    /// 返回当前生效的「导出 PDF 页眉页脚与页码」开关状态。
+    pub(crate) fn export_pdf_header_footer_on(&self) -> bool {
+        self.config
+            .export_pdf_header_footer
+            .unwrap_or(self.active_export_preset().pdf_header_footer)
+    }
+
+    /// 返回当前生效的 PNG 长图导出像素倍率（1x / 2x / 3x）。
+    pub(crate) fn export_image_scale(&self) -> plinth_config::ExportImageScale {
+        self.config.export_image_scale.unwrap_or_else(|| {
+            plinth_config::ExportImageScale::from_f32(self.active_export_preset().image_scale)
+        })
+    }
+
+    /// 返回导出标准 Markdown 时是否将 `[[双链]]` 转为相对链接。
+    pub(crate) fn export_markdown_wikilinks_on(&self) -> bool {
+        self.config
+            .export_markdown_wikilinks_to_relative
+            .unwrap_or(self.active_export_preset().markdown_wikilinks_to_relative)
+    }
+
+    /// 返回文档导出成功后的默认动作。
+    pub(crate) fn export_after_action(&self) -> plinth_config::ExportAfterAction {
+        self.config.export_after_action.unwrap_or_default()
+    }
+
+    /// 设定 PNG 长图导出像素倍率。
+    pub(in crate::app) fn set_export_image_scale(
+        &mut self,
+        scale: plinth_config::ExportImageScale,
+    ) {
+        self.config.export_image_scale = Some(scale);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定文档导出成功后的默认动作。
+    pub(in crate::app) fn set_export_after_action(
+        &mut self,
+        action: plinth_config::ExportAfterAction,
+    ) {
+        self.config.export_after_action = Some(action);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设定笔记 YAML 属性头默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     pub(in crate::app) fn set_markdown_front_matter_view(
         &mut self,
@@ -380,6 +435,9 @@ impl App {
             Setting::ImportLocalizeImages => self.config.import_localize_images != Some(false),
             Setting::ImportOpenAfter => self.config.import_open_after != Some(false),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets != Some(false),
+            Setting::ExportPdfOutline => self.export_pdf_outline_on(),
+            Setting::ExportPdfHeaderFooter => self.export_pdf_header_footer_on(),
+            Setting::ExportMarkdownWikilinks => self.export_markdown_wikilinks_on(),
             _ => false,
         }
     }
@@ -576,6 +634,11 @@ impl App {
             Setting::ImportLocalizeImages => self.config.import_localize_images = Some(on),
             Setting::ImportOpenAfter => self.config.import_open_after = Some(on),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
+            Setting::ExportPdfOutline => self.config.export_pdf_include_outline = Some(on),
+            Setting::ExportPdfHeaderFooter => self.config.export_pdf_header_footer = Some(on),
+            Setting::ExportMarkdownWikilinks => {
+                self.config.export_markdown_wikilinks_to_relative = Some(on);
+            }
             _ => return,
         }
         if matches!(
@@ -598,6 +661,8 @@ impl App {
                 | Setting::Outline
                 | Setting::RemoteImages
                 | Setting::ImageLocalizeRemote
+                | Setting::ExportPdfOutline
+                | Setting::ExportPdfHeaderFooter
         ) {
             self.reset_settings_demos();
         }

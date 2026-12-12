@@ -402,8 +402,13 @@ fn round_trips_through_json() {
         import_localize_images: Some(false),
         import_open_after: Some(false),
         export_pdf_page_size: Some(PdfPageSize::A5),
+        export_pdf_include_outline: Some(false),
+        export_pdf_header_footer: Some(false),
+        export_image_scale: Some(ExportImageScale::ThreeX),
         export_html_inline_assets: Some(false),
         export_markdown_front_matter: Some(FrontMatterExport::Strip),
+        export_markdown_wikilinks_to_relative: Some(false),
+        export_after_action: Some(ExportAfterAction::RevealInFolder),
         export_pandoc_path: Some("/usr/local/bin/pandoc".to_string()),
         sync_conflict_policy: Some(SyncConflictPolicy::AlwaysAsk),
     };
@@ -1102,5 +1107,45 @@ fn image_insert_path_and_localize_fields_validate_and_round_trip() {
     );
     assert_eq!(invalid.markdown_image_insert_action, None);
     assert_eq!(invalid.markdown_image_path_style, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn export_layout_scale_and_after_action_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "export": {
+            "pdfIncludeOutline": false,
+            "pdfHeaderFooter": false,
+            "imageScale": "3x",
+            "markdownWikilinksToRelative": false,
+            "afterAction": "reveal"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.export_pdf_include_outline, Some(false));
+    assert_eq!(parsed.export_pdf_header_footer, Some(false));
+    assert_eq!(parsed.export_image_scale, Some(ExportImageScale::ThreeX));
+    assert_eq!(parsed.export_markdown_wikilinks_to_relative, Some(false));
+    assert_eq!(
+        parsed.export_after_action,
+        Some(ExportAfterAction::RevealInFolder)
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (numeric_scale, problems) = Config::parse(r#"{"export": {"imageScale": 1}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        numeric_scale.export_image_scale,
+        Some(ExportImageScale::OneX)
+    );
+
+    let (invalid, problems) =
+        Config::parse(r#"{"export": {"imageScale": "4x", "afterAction": "email"}}"#);
+    assert_eq!(invalid.export_image_scale, None);
+    assert_eq!(invalid.export_after_action, None);
     assert_eq!(problems.len(), 2);
 }

@@ -69,3 +69,5 @@ config-sort-order-invalid = { $name } 的值只能是 "name-asc"、"name-desc"�
 config-link-update-policy-invalid = { $name } 的值只能是 "always"、"ask" 或 "never"，已忽略
 config-image-insert-action-invalid = { $name } 的值只能是 "copy-external"、"copy-always" 或 "keep-path"，已忽略
 config-image-path-style-invalid = { $name } 的值只能是 "relative"、"dot-slash" 或 "absolute"，已忽略
+config-export-image-scale-invalid = { $name } 的值只能是 "1x"、"2x"、"3x" 或数字 1～3，已忽略
+config-export-after-action-invalid = { $name } 的值只能是 "none"、"reveal" 或 "open"，已忽略

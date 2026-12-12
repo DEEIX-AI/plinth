@@ -1209,9 +1209,24 @@ fn import_and_export_settings_persist_changes() {
     app.settings_show_page(SettingsPage::ImportExport);
     paint(&mut app);
 
+    let scroll_to_setting = |app: &mut App, setting: Setting| {
+        let layout = app.settings_layout();
+        let row = layout.row(setting).unwrap().row;
+        let max = layout.max_scroll();
+        if row.y < layout.body.y {
+            app.settings.scroll =
+                (app.settings.scroll + row.y - layout.body.y - 12.0).clamp(0.0, max);
+        } else if row.bottom() > layout.body.bottom() {
+            app.settings.scroll =
+                (app.settings.scroll + row.bottom() - layout.body.bottom() + 12.0).clamp(0.0, max);
+        }
+        paint(app);
+    };
+
     #[cfg(feature = "experimental-modules")]
     {
         assert!(app.switch_on(Setting::ImportLocalizeImages));
+        scroll_to_setting(&mut app, Setting::ImportLocalizeImages);
         click_part(
             &mut app,
             SettingsPart::Switch(Setting::ImportLocalizeImages),
@@ -1220,13 +1235,17 @@ fn import_and_export_settings_persist_changes() {
         assert!(!app.switch_on(Setting::ImportLocalizeImages));
     }
 
-    assert!(app.switch_on(Setting::ExportHtmlInlineAssets));
+    scroll_to_setting(&mut app, Setting::ExportAfterAction);
     click_part(
         &mut app,
-        SettingsPart::Switch(Setting::ExportHtmlInlineAssets),
+        SettingsPart::Segment(Setting::ExportAfterAction, 1),
     );
-    assert_eq!(app.config.export_html_inline_assets, Some(false));
+    assert_eq!(
+        app.config.export_after_action,
+        Some(plinth_config::ExportAfterAction::RevealInFolder)
+    );
 
+    scroll_to_setting(&mut app, Setting::ExportPdfPageSize);
     click_part(
         &mut app,
         SettingsPart::Segment(Setting::ExportPdfPageSize, 1),
@@ -1236,6 +1255,38 @@ fn import_and_export_settings_persist_changes() {
         Some(plinth_config::PdfPageSize::Letter)
     );
 
+    assert!(app.switch_on(Setting::ExportPdfOutline));
+    scroll_to_setting(&mut app, Setting::ExportPdfOutline);
+    click_part(&mut app, SettingsPart::Switch(Setting::ExportPdfOutline));
+    assert_eq!(app.config.export_pdf_include_outline, Some(false));
+
+    assert!(app.switch_on(Setting::ExportPdfHeaderFooter));
+    scroll_to_setting(&mut app, Setting::ExportPdfHeaderFooter);
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ExportPdfHeaderFooter),
+    );
+    assert_eq!(app.config.export_pdf_header_footer, Some(false));
+
+    scroll_to_setting(&mut app, Setting::ExportImageScale);
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::ExportImageScale, 2),
+    );
+    assert_eq!(
+        app.config.export_image_scale,
+        Some(plinth_config::ExportImageScale::ThreeX)
+    );
+
+    assert!(app.switch_on(Setting::ExportHtmlInlineAssets));
+    scroll_to_setting(&mut app, Setting::ExportHtmlInlineAssets);
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ExportHtmlInlineAssets),
+    );
+    assert_eq!(app.config.export_html_inline_assets, Some(false));
+
+    scroll_to_setting(&mut app, Setting::ExportMarkdownFrontMatter);
     click_part(
         &mut app,
         SettingsPart::Segment(Setting::ExportMarkdownFrontMatter, 1),
@@ -1245,10 +1296,20 @@ fn import_and_export_settings_persist_changes() {
         Some(plinth_config::FrontMatterExport::Strip)
     );
 
+    assert!(app.switch_on(Setting::ExportMarkdownWikilinks));
+    scroll_to_setting(&mut app, Setting::ExportMarkdownWikilinks);
+    click_part(
+        &mut app,
+        SettingsPart::Switch(Setting::ExportMarkdownWikilinks),
+    );
+    assert_eq!(
+        app.config.export_markdown_wikilinks_to_relative,
+        Some(false)
+    );
+
     #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
     {
-        app.settings.scroll = app.settings_scroll_area().1;
-        paint(&mut app);
+        scroll_to_setting(&mut app, Setting::ExportPandocPath);
         click_part(&mut app, SettingsPart::Field(Setting::ExportPandocPath));
         app.edit_field(|field| field.insert("/usr/local/bin/pandoc"));
         app.settings_commit_field();

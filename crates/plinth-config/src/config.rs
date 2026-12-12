@@ -356,10 +356,20 @@ pub struct Config {
     pub import_open_after: Option<bool>,
     /// 导出 PDF 的默认纸张尺寸，默认为 A4。
     pub export_pdf_page_size: Option<PdfPageSize>,
+    /// 导出 PDF 时是否写入书签目录大纲（`/Outlines`），未设置时跟随当前预设。
+    pub export_pdf_include_outline: Option<bool>,
+    /// 导出 PDF 时是否在页脚展示页码与页眉页脚，未设置时跟随当前预设。
+    pub export_pdf_header_footer: Option<bool>,
+    /// 导出 PNG 长图时的像素缩放倍率，未设置时跟随当前预设。
+    pub export_image_scale: Option<ExportImageScale>,
     /// 导出 HTML 时是否默认内联样式与图片资源，默认为是。
     pub export_html_inline_assets: Option<bool>,
     /// 导出标准 Markdown 时如何处理 YAML Front Matter，默认保留。
     pub export_markdown_front_matter: Option<FrontMatterExport>,
+    /// 导出标准 Markdown 时是否将 `[[WikiLink]]` 转为标准相对链接，未设置时跟随当前预设。
+    pub export_markdown_wikilinks_to_relative: Option<bool>,
+    /// 文档导出成功完成后的默认动作（仅提示 / 在文件管理器中显示 / 打开导出文件），默认为仅提示。
+    pub export_after_action: Option<ExportAfterAction>,
     /// 外部 Pandoc 可执行文件路径（为空时由系统按 PATH 探测）。
     pub export_pandoc_path: Option<String>,
     /// 外部或云端同步发生并发修改时的默认冲突处理策略，默认自动合并非冲突段落。

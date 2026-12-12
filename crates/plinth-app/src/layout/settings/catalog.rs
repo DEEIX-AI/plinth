@@ -554,8 +554,16 @@ pub enum Setting {
     SyncProfileForm,
     /// 同步页：当前工作区云盘托管、常用目录数量与同步安全状态只读概览。
     SyncStatusOverview,
-    /// 导入与导出页规划占位：PDF 页边距、页眉页脚与目录排版。
-    ExportPdfLayout,
+    /// 导入与导出页：导出完成后的后置动作（仅提示 / 显示所在目录 / 打开文件）。
+    ExportAfterAction,
+    /// 导入与导出页：导出 PDF 时生成书签目录大纲（`/Outlines`）。
+    ExportPdfOutline,
+    /// 导入与导出页：导出 PDF 时展示页眉页脚与页码。
+    ExportPdfHeaderFooter,
+    /// 导入与导出页：导出 PNG 长图时的像素倍率（1x / 2x / 3x）。
+    ExportImageScale,
+    /// 导入与导出页：导出标准 Markdown 时将 `[[WikiLink]]` 转为相对链接。
+    ExportMarkdownWikilinks,
     /// 导入与导出页规划占位：图形化导出预设管理。
     ExportPresetsManager,
     /// 关于页规划占位：一键复制环境与版本诊断信息。
@@ -774,6 +782,18 @@ const SYNC_CONFLICT_POLICY_LABELS: [Label; 2] = [
     || t!("settings-sync-conflict-ask-short"),
 ];
 
+const EXPORT_IMAGE_SCALE_LABELS: [Label; 3] = [
+    || t!("settings-export-image-scale-1x"),
+    || t!("settings-export-image-scale-2x"),
+    || t!("settings-export-image-scale-3x"),
+];
+
+const EXPORT_AFTER_ACTION_LABELS: [Label; 3] = [
+    || t!("settings-export-after-none"),
+    || t!("settings-export-after-reveal"),
+    || t!("settings-export-after-open"),
+];
+
 const TERMINAL_POSITION_LABELS: [Label; 2] = [
     || t!("settings-terminal-position-bottom"),
     || t!("settings-terminal-position-right"),
@@ -805,6 +825,8 @@ impl Setting {
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
             Setting::ExportPdfPageSize => Some(&EXPORT_PDF_PAGE_SIZE_LABELS),
+            Setting::ExportImageScale => Some(&EXPORT_IMAGE_SCALE_LABELS),
+            Setting::ExportAfterAction => Some(&EXPORT_AFTER_ACTION_LABELS),
             Setting::ExportMarkdownFrontMatter => Some(&EXPORT_FRONT_MATTER_LABELS),
             Setting::SyncConflictPolicy => Some(&SYNC_CONFLICT_POLICY_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),

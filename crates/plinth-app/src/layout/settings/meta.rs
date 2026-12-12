@@ -183,7 +183,11 @@ impl Setting {
             Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
             Setting::SyncProfileForm => t!("settings-planned-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
-            Setting::ExportPdfLayout => t!("settings-planned-export-pdf-layout"),
+            Setting::ExportAfterAction => t!("settings-export-after-action"),
+            Setting::ExportPdfOutline => t!("settings-export-pdf-outline"),
+            Setting::ExportPdfHeaderFooter => t!("settings-export-pdf-header-footer"),
+            Setting::ExportImageScale => t!("settings-export-image-scale"),
+            Setting::ExportMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
             Setting::ExportPresetsManager => t!("settings-planned-export-presets-manager"),
             Setting::CopyDiagnostics => t!("settings-planned-copy-diagnostics"),
             Setting::OpenLogsDirectory => t!("settings-planned-open-logs-dir"),
@@ -350,7 +354,11 @@ impl Setting {
             Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-planned-sync-profile-form-desc")),
             Setting::SyncStatusOverview => Some(t!("settings-sync-status-overview-desc")),
-            Setting::ExportPdfLayout => Some(t!("settings-planned-export-pdf-layout-desc")),
+            Setting::ExportAfterAction => Some(t!("settings-export-after-action-desc")),
+            Setting::ExportPdfOutline => Some(t!("settings-export-pdf-outline-desc")),
+            Setting::ExportPdfHeaderFooter => Some(t!("settings-export-pdf-header-footer-desc")),
+            Setting::ExportImageScale => Some(t!("settings-export-image-scale-desc")),
+            Setting::ExportMarkdownWikilinks => Some(t!("settings-export-markdown-wikilinks-desc")),
             Setting::ExportPresetsManager => {
                 Some(t!("settings-planned-export-presets-manager-desc"))
             }
@@ -407,7 +415,9 @@ impl Setting {
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
             | Setting::SyncConflictPolicy
+            | Setting::ExportAfterAction
             | Setting::ExportPdfPageSize
+            | Setting::ExportImageScale
             | Setting::ExportMarkdownFrontMatter
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition => SettingControl::Segmented,
@@ -478,7 +488,10 @@ impl Setting {
             | Setting::ImportLocalizeImages
             | Setting::ImageLocalizeRemote
             | Setting::ImportOpenAfter
-            | Setting::ExportHtmlInlineAssets => SettingControl::Switch,
+            | Setting::ExportHtmlInlineAssets
+            | Setting::ExportPdfOutline
+            | Setting::ExportPdfHeaderFooter
+            | Setting::ExportMarkdownWikilinks => SettingControl::Switch,
             Setting::TerminalShell
             | Setting::NetworkProxy
             | Setting::AccentColor
@@ -535,7 +548,6 @@ impl Setting {
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
             Setting::SyncProfileForm
-            | Setting::ExportPdfLayout
             | Setting::ExportPresetsManager
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory => SettingControl::Planned,

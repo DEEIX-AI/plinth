@@ -1172,6 +1172,59 @@ impl Config {
             },
         },
         bool_field!("htmlInlineAssets", export_html_inline_assets),
+        bool_field!("pdfIncludeOutline", export_pdf_include_outline),
+        bool_field!("pdfHeaderFooter", export_pdf_header_footer),
+        Field {
+            key: "imageScale",
+            read: |config, value, name, problems| {
+                config.export_image_scale = match value {
+                    Json::String(s) if s == "1x" => Some(ExportImageScale::OneX),
+                    Json::String(s) if s == "2x" => Some(ExportImageScale::TwoX),
+                    Json::String(s) if s == "3x" => Some(ExportImageScale::ThreeX),
+                    Json::Number(n) if (*n - 1.0).abs() < f64::EPSILON => {
+                        Some(ExportImageScale::OneX)
+                    }
+                    Json::Number(n) if (*n - 2.0).abs() < f64::EPSILON => {
+                        Some(ExportImageScale::TwoX)
+                    }
+                    Json::Number(n) if (*n - 3.0).abs() < f64::EPSILON => {
+                        Some(ExportImageScale::ThreeX)
+                    }
+                    _ => {
+                        problems.push(t!("config-export-image-scale-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .export_image_scale
+                    .map(|scale| Json::String(scale.name().to_owned()))
+            },
+        },
+        bool_field!(
+            "markdownWikilinksToRelative",
+            export_markdown_wikilinks_to_relative
+        ),
+        Field {
+            key: "afterAction",
+            read: |config, value, name, problems| {
+                config.export_after_action = match value.as_str() {
+                    Some("none") => Some(ExportAfterAction::None),
+                    Some("reveal") => Some(ExportAfterAction::RevealInFolder),
+                    Some("open") => Some(ExportAfterAction::OpenFile),
+                    _ => {
+                        problems.push(t!("config-export-after-action-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .export_after_action
+                    .map(|action| Json::String(action.name().to_owned()))
+            },
+        },
         Field {
             key: "markdownFrontMatter",
             read: |config, value, name, problems| {

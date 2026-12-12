@@ -230,6 +230,14 @@ impl App {
                     plinth_config::PdfPageSize::A5 => 2,
                 }
             }
+            Setting::ExportImageScale => plinth_config::ExportImageScale::ALL
+                .iter()
+                .position(|&s| s == self.export_image_scale())
+                .unwrap_or(1),
+            Setting::ExportAfterAction => plinth_config::ExportAfterAction::ALL
+                .iter()
+                .position(|&a| a == self.export_after_action())
+                .unwrap_or(0),
             Setting::ExportMarkdownFrontMatter => {
                 match self.config.export_markdown_front_matter.unwrap_or_default() {
                     plinth_config::FrontMatterExport::Keep => 0,
@@ -346,6 +354,16 @@ impl App {
             Setting::ExportPdfPageSize => {
                 if let Some(&choice) = plinth_config::PdfPageSize::ALL.get(index) {
                     self.set_export_pdf_page_size(choice);
+                }
+            }
+            Setting::ExportImageScale => {
+                if let Some(&choice) = plinth_config::ExportImageScale::ALL.get(index) {
+                    self.set_export_image_scale(choice);
+                }
+            }
+            Setting::ExportAfterAction => {
+                if let Some(&choice) = plinth_config::ExportAfterAction::ALL.get(index) {
+                    self.set_export_after_action(choice);
                 }
             }
             Setting::ExportMarkdownFrontMatter => {

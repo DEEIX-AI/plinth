@@ -69,3 +69,5 @@ config-sort-order-invalid = { $name } must be "name-asc", "name-desc", "modified
 config-link-update-policy-invalid = { $name } must be "always", "ask", or "never"; ignored
 config-image-insert-action-invalid = { $name } must be "copy-external", "copy-always", or "keep-path"; ignored
 config-image-path-style-invalid = { $name } must be "relative", "dot-slash", or "absolute"; ignored
+config-export-image-scale-invalid = { $name } must be "1x", "2x", "3x", or 1..3; ignored
+config-export-after-action-invalid = { $name } must be "none", "reveal", or "open"; ignored

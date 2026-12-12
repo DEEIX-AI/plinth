@@ -179,8 +179,16 @@ impl App {
             return;
         }
         self.config.export_pdf_page_size = Some(preset.pdf_page_size);
+        self.config.export_pdf_include_outline = Some(preset.pdf_include_outline);
+        self.config.export_pdf_header_footer = Some(preset.pdf_header_footer);
+        self.config.export_image_scale = Some(plinth_config::ExportImageScale::from_f32(
+            preset.image_scale,
+        ));
         self.config.export_html_inline_assets = Some(preset.html_inline_assets);
         self.config.export_markdown_front_matter = Some(preset.markdown_front_matter);
+        self.config.export_markdown_wikilinks_to_relative =
+            Some(preset.markdown_wikilinks_to_relative);
+        self.reset_settings_demos();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = plinth_config::export_presets_path()
             && let Err(error) = self.export_presets.save_to(&path)
@@ -229,18 +237,31 @@ impl App {
                 .config
                 .export_pdf_page_size
                 .unwrap_or(preset.pdf_page_size),
-            pdf_include_outline: preset.pdf_include_outline,
-            pdf_header_footer: preset.pdf_header_footer,
+            pdf_include_outline: self
+                .config
+                .export_pdf_include_outline
+                .unwrap_or(preset.pdf_include_outline),
+            pdf_header_footer: self
+                .config
+                .export_pdf_header_footer
+                .unwrap_or(preset.pdf_header_footer),
             html_inline_assets: self
                 .config
                 .export_html_inline_assets
                 .unwrap_or(preset.html_inline_assets),
-            image_scale: preset.image_scale.clamp(1.0, 3.0),
+            image_scale: self
+                .config
+                .export_image_scale
+                .map_or(preset.image_scale, plinth_config::ExportImageScale::as_f32)
+                .clamp(1.0, 3.0),
             markdown_front_matter: self
                 .config
                 .export_markdown_front_matter
                 .unwrap_or(preset.markdown_front_matter),
-            markdown_wikilinks_to_relative: preset.markdown_wikilinks_to_relative,
+            markdown_wikilinks_to_relative: self
+                .config
+                .export_markdown_wikilinks_to_relative
+                .unwrap_or(preset.markdown_wikilinks_to_relative),
         }
     }
 
@@ -361,6 +382,16 @@ impl App {
                     .map(ToString::to_string)
                     .unwrap_or_else(|| outcome.target.display().to_string());
                 self.flash_done(t!("export-done", name = name));
+                #[cfg(not(test))]
+                match self.export_after_action() {
+                    plinth_config::ExportAfterAction::None => {}
+                    plinth_config::ExportAfterAction::RevealInFolder => {
+                        let _ = crate::system::reveal_in_file_manager(&outcome.target);
+                    }
+                    plinth_config::ExportAfterAction::OpenFile => {
+                        let _ = crate::system::open_with_default_app(&outcome.target);
+                    }
+                }
             }
             Err(error) => {
                 self.notify(NoticeKind::Error, t!("export-failed", error = error));

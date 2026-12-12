@@ -28,7 +28,7 @@ fn settings_pages_map_to_expected_domains() {
     assert_eq!(Setting::License.page(), Some(SettingsPage::About));
 
     assert!(Setting::SyncProfileForm.is_planned());
-    assert!(Setting::ExportPdfLayout.is_planned());
+    assert!(Setting::ExportPresetsManager.is_planned());
     assert!(!Setting::Language.is_planned());
 
     // Graduated dev settings live in their semantic domains with real controls.
@@ -167,6 +167,40 @@ fn settings_pages_map_to_expected_domains() {
     );
     assert!(Setting::SyncProfileForm.is_planned());
     assert_eq!(Setting::SyncProfileForm.page(), Some(SettingsPage::Sync));
+    for export_real in [
+        Setting::ExportPreset,
+        Setting::ExportAfterAction,
+        Setting::ExportPdfPageSize,
+        Setting::ExportPdfOutline,
+        Setting::ExportPdfHeaderFooter,
+        Setting::ExportImageScale,
+        Setting::ExportHtmlInlineAssets,
+        Setting::ExportMarkdownFrontMatter,
+        Setting::ExportMarkdownWikilinks,
+    ] {
+        assert_eq!(export_real.page(), Some(SettingsPage::ImportExport));
+        assert!(!export_real.is_planned());
+    }
+    assert_eq!(
+        Setting::ExportAfterAction.control(),
+        crate::layout::SettingControl::Segmented
+    );
+    assert_eq!(
+        Setting::ExportImageScale.control(),
+        crate::layout::SettingControl::Segmented
+    );
+    assert_eq!(
+        Setting::ExportPdfOutline.control(),
+        crate::layout::SettingControl::Switch
+    );
+    assert_eq!(
+        Setting::ExportPdfHeaderFooter.control(),
+        crate::layout::SettingControl::Switch
+    );
+    assert_eq!(
+        Setting::ExportMarkdownWikilinks.control(),
+        crate::layout::SettingControl::Switch
+    );
     assert_eq!(
         Setting::MarkdownFocus.control(),
         crate::layout::SettingControl::Segmented
@@ -226,9 +260,9 @@ fn planned_settings_render_as_non_interactive_placeholders() {
     // Search surfaces planned items and jumping selects them on their target page.
     let found = Setting::found("同步通道", app.settings_modules());
     assert!(found.contains(&planned));
-    app.settings_open_result(Setting::ExportPdfLayout);
+    app.settings_open_result(Setting::ExportPresetsManager);
     assert_eq!(app.settings_layout().page, SettingsPage::ImportExport);
-    assert_eq!(app.settings.selected, Setting::ExportPdfLayout);
+    assert_eq!(app.settings.selected, Setting::ExportPresetsManager);
 }
 
 #[cfg(not(feature = "experimental-modules"))]
@@ -284,10 +318,14 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
         export_settings,
         [
             Setting::ExportPreset,
+            Setting::ExportAfterAction,
             Setting::ExportPdfPageSize,
+            Setting::ExportPdfOutline,
+            Setting::ExportPdfHeaderFooter,
+            Setting::ExportImageScale,
             Setting::ExportHtmlInlineAssets,
             Setting::ExportMarkdownFrontMatter,
-            Setting::ExportPdfLayout,
+            Setting::ExportMarkdownWikilinks,
             Setting::ExportPresetsManager,
         ]
     );
@@ -317,10 +355,14 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
                     || matches!(
                         s,
                         Setting::ExportPreset
+                            | Setting::ExportAfterAction
                             | Setting::ExportPdfPageSize
+                            | Setting::ExportPdfOutline
+                            | Setting::ExportPdfHeaderFooter
+                            | Setting::ExportImageScale
                             | Setting::ExportHtmlInlineAssets
                             | Setting::ExportMarkdownFrontMatter
-                            | Setting::ExportPdfLayout
+                            | Setting::ExportMarkdownWikilinks
                             | Setting::ExportPresetsManager
                     )
             }),

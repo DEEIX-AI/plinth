@@ -62,6 +62,8 @@ pub enum SettingDemo {
     ImageInsertPath,
     /// 工作区托管状态与双端冲突处理策略实时演示。
     SyncConflictFlow,
+    /// PDF 纸张/大纲/页脚与 PNG 长图倍率实时预览。
+    ExportPreview,
 }
 
 impl SettingDemo {
@@ -77,7 +79,8 @@ impl SettingDemo {
             | SettingDemo::FrontMatterView
             | SettingDemo::TrashAndLink
             | SettingDemo::ImageInsertPath
-            | SettingDemo::SyncConflictFlow => 104.0,
+            | SettingDemo::SyncConflictFlow
+            | SettingDemo::ExportPreview => 104.0,
         }
     }
 }
@@ -155,7 +158,15 @@ impl SettingsPage {
 
     /// 返回该分页是否包含脚本化交互演示横幅。
     pub fn has_demos(self) -> bool {
-        matches!(self, SettingsPage::Editor | SettingsPage::Markdown)
+        matches!(
+            self,
+            SettingsPage::Editor
+                | SettingsPage::Markdown
+                | SettingsPage::Workspace
+                | SettingsPage::Images
+                | SettingsPage::Sync
+                | SettingsPage::ImportExport
+        )
     }
 
     /// 返回该分页是否显示 Beta 徽标。
@@ -516,18 +527,33 @@ impl SettingsPage {
                         vec![Setting::ImportLocalizeImages, Setting::ImportOpenAfter],
                     ),
                     group(t!("settings-section-export-defaults"), {
-                        let mut items = vec![Setting::ExportPreset];
+                        let mut items = vec![Setting::ExportPreset, Setting::ExportAfterAction];
                         #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                         items.push(Setting::ExportPresetsFile);
-                        items.extend([
-                            Setting::ExportPdfPageSize,
-                            Setting::ExportHtmlInlineAssets,
-                            Setting::ExportMarkdownFrontMatter,
-                            Setting::ExportPdfLayout,
-                            Setting::ExportPresetsManager,
-                        ]);
                         items
                     }),
+                    group_with_demo(
+                        t!("settings-section-export-pdf-image"),
+                        SettingDemo::ExportPreview,
+                        vec![
+                            Setting::ExportPdfPageSize,
+                            Setting::ExportPdfOutline,
+                            Setting::ExportPdfHeaderFooter,
+                            Setting::ExportImageScale,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-export-html-md"),
+                        vec![
+                            Setting::ExportHtmlInlineAssets,
+                            Setting::ExportMarkdownFrontMatter,
+                            Setting::ExportMarkdownWikilinks,
+                        ],
+                    ),
+                    group(
+                        t!("settings-section-export-roadmap"),
+                        vec![Setting::ExportPresetsManager],
+                    ),
                 ];
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
                 sections.push(group(

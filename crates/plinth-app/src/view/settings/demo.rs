@@ -12,6 +12,7 @@ use crate::layout::{
 };
 
 pub(crate) mod editor;
+pub(crate) mod export;
 pub(crate) mod images;
 pub(crate) mod markdown;
 pub(crate) mod sync;
@@ -107,7 +108,8 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
         | SettingDemo::TrashAndLink
         | SettingDemo::FileTreeSort
         | SettingDemo::ImageInsertPath
-        | SettingDemo::SyncConflictFlow => DemoFrame {
+        | SettingDemo::SyncConflictFlow
+        | SettingDemo::ExportPreview => DemoFrame {
             spans: Vec::new(),
             cursor_chars: 0.0,
             keycap: "",
@@ -277,6 +279,10 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
         }
         SettingDemo::SyncConflictFlow => {
             sync::draw_sync_conflict(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::ExportPreview => {
+            export::draw_export_preview(app, frame, t_ms, rect, clip);
             return;
         }
     };

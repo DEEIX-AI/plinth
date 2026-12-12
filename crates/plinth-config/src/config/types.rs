@@ -741,6 +741,78 @@ impl ImagePathStyle {
     }
 }
 
+/// 导出 PNG 长图时使用的像素缩放倍率。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportImageScale {
+    /// 1x 标准分辨率。
+    OneX,
+    /// 2x 高清视网膜分辨率（默认）。
+    #[default]
+    TwoX,
+    /// 3x 超清打印倍率。
+    ThreeX,
+}
+
+impl ExportImageScale {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::OneX, Self::TwoX, Self::ThreeX];
+
+    /// 返回数值倍率（`1.0` / `2.0` / `3.0`）。
+    pub const fn as_f32(self) -> f32 {
+        match self {
+            Self::OneX => 1.0,
+            Self::TwoX => 2.0,
+            Self::ThreeX => 3.0,
+        }
+    }
+
+    /// 把浮点倍率对齐到最近的标准档位。
+    pub fn from_f32(scale: f32) -> Self {
+        if scale < 1.5 {
+            Self::OneX
+        } else if scale < 2.5 {
+            Self::TwoX
+        } else {
+            Self::ThreeX
+        }
+    }
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OneX => "1x",
+            Self::TwoX => "2x",
+            Self::ThreeX => "3x",
+        }
+    }
+}
+
+/// 导出成功完成后的默认后置动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportAfterAction {
+    /// 仅在状态栏提示导出完成（默认）。
+    #[default]
+    None,
+    /// 在系统文件管理器（访达 / 资源管理器）中显示导出文件。
+    RevealInFolder,
+    /// 使用系统默认应用直接打开导出文件。
+    OpenFile,
+}
+
+impl ExportAfterAction {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::None, Self::RevealInFolder, Self::OpenFile];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::RevealInFolder => "reveal",
+            Self::OpenFile => "open",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

@@ -5,7 +5,7 @@ use super::*;
 use crate::layout::description_room;
 use crate::theme::{SETTINGS_BUTTON_MIN_W, SETTINGS_INSET, SETTINGS_PAD};
 
-const SEGMENTED_SETTINGS: [Setting; 21] = [
+const SEGMENTED_SETTINGS: [Setting; 23] = [
     Setting::Theme,
     Setting::LayoutPreset,
     Setting::TabBarMode,
@@ -23,7 +23,9 @@ const SEGMENTED_SETTINGS: [Setting; 21] = [
     Setting::ImageInsertAction,
     Setting::ImageRelativePath,
     Setting::SyncConflictPolicy,
+    Setting::ExportAfterAction,
     Setting::ExportPdfPageSize,
+    Setting::ExportImageScale,
     Setting::ExportMarkdownFrontMatter,
     Setting::TerminalPosition,
     Setting::TerminalTabPosition,
@@ -894,6 +896,54 @@ fn sync_page_demo_and_status_summary_render_and_copy() {
             .unwrap_or_default()
             .contains("conflictPolicy")
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn export_page_demo_samples_and_renders_mode_changes() {
+    use crate::view::settings::demo::export::sample_export_demo;
+    use plinth_config::{ExportImageScale, PdfPageSize};
+
+    let sampled = sample_export_demo(1400, PdfPageSize::A4, true, true, ExportImageScale::ThreeX);
+    assert_eq!(sampled.page_size, PdfPageSize::A4);
+    assert_eq!(sampled.scale, ExportImageScale::ThreeX);
+    assert!(sampled.outline && sampled.header_footer && sampled.progress > 0.35);
+
+    let dir = search_folder("settings-export-demo");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::ImportExport);
+    app.settings.demo_elapsed_ms = Some(1400);
+
+    let export_demo_pixels = |app: &mut App| -> Vec<u32> {
+        app.settings_scroll_setting_into_view(Setting::ExportPdfPageSize);
+        paint(app);
+        let slot = app.settings_layout().demos[0].rect;
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x0 = (slot.x * SCALE).round().max(0.0) as u32;
+        let y0 = (slot.y * SCALE).round().max(0.0) as u32;
+        let x1 = ((slot.right() * SCALE).round() as u32).min(image.width);
+        let y1 = ((slot.bottom() * SCALE).round() as u32).min(image.height);
+        let mut pixels = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                pixels.push(image.pixels[(y * image.width + x) as usize]);
+            }
+        }
+        pixels
+    };
+
+    app.config.export_pdf_page_size = Some(PdfPageSize::A4);
+    app.config.export_pdf_include_outline = Some(true);
+    app.config.export_image_scale = Some(ExportImageScale::TwoX);
+    let a = export_demo_pixels(&mut app);
+    app.config.export_pdf_page_size = Some(PdfPageSize::A5);
+    app.config.export_pdf_include_outline = Some(false);
+    app.config.export_image_scale = Some(ExportImageScale::ThreeX);
+    let b = export_demo_pixels(&mut app);
+    assert_ne!(a, b);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
