@@ -28,11 +28,9 @@ pub fn appearance(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip:
     lucide(frame, LucideIcon::Contrast, center, 14.5, color, clip);
 }
 
-/// 绘制「编辑器」图标，14×11：一对尖括号，中间一道斜线，即「</>」。
-///
-/// 用于设置的分类栏。
-pub fn code(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    code_scaled(frame, center, 1.0, color, clip);
+/// 绘制「扩展」拼图图标（Lucide `puzzle`），用于设置的分类栏。
+pub fn puzzle(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Puzzle, center, 14.5, color, clip);
 }
 
 /// 绘制「连接 Agent」图标（Lucide `code`），用于设置的分类栏。
@@ -102,9 +100,9 @@ pub fn import_export(frame: &mut Frame<'_>, center: (f32, f32), color: Color, cl
     lucide(frame, LucideIcon::ArrowLeftRight, center, 14.5, color, clip);
 }
 
-/// 绘制「Markdown」图标，15×11：圆角框内左侧为「M」，右侧为向下箭头。
+/// 绘制「Markdown」专属领域标志（`M↓` 圆角框，15×11）。
 ///
-/// 用于设置的分类栏。
+/// Lucide 官方无 Markdown 商标图标，保留专用矢量标志并将线宽对齐到 Lucide `14.5px` 档位（`1.22`）。
 pub fn markdown(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
     let (w, h) = (15.0, 11.0);
     let (x, y) = (cx - w / 2.0, cy - h / 2.0);
@@ -120,7 +118,7 @@ pub fn markdown(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip:
         Stroke::Line(x + 12.25, y + 6.5, x + 10.75, y + 8.0),
     ];
     let shapes: Strokes<15> = joined(&[&rounded_outline(x, y, w, h, 2.5), &glyphs]);
-    frame.stroke(shapes.as_slice(), RING_STROKE, color, clip);
+    frame.stroke(shapes.as_slice(), 1.22, color, clip);
 }
 
 /// 绘制「图像与附件」图标（Lucide `image`），用于设置的分类栏。

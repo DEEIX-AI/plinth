@@ -648,19 +648,9 @@ pub fn copy(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rec
     frame.stroke(&back, STROKE, color, clip);
 }
 
-/// 绘制「编辑」铅笔图标，约 12×12：斜向笔身与笔尖。
-pub fn pencil(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let strokes = [
-        // 笔尖与笔身轮廓（从左下指向右上）。
-        Stroke::Line(cx - 5.0, cy + 5.0, cx - 4.0, cy + 1.5),
-        Stroke::Line(cx - 4.0, cy + 1.5, cx + 2.5, cy - 5.0),
-        Stroke::Line(cx + 2.5, cy - 5.0, cx + 5.0, cy - 2.5),
-        Stroke::Line(cx + 5.0, cy - 2.5, cx - 1.5, cy + 4.0),
-        Stroke::Line(cx - 1.5, cy + 4.0, cx - 5.0, cy + 5.0),
-        // 笔帽分隔线。
-        Stroke::Line(cx + 0.75, cy - 3.25, cx + 3.25, cy - 0.75),
-    ];
-    frame.stroke(&strokes, STROKE, color, clip);
+/// 绘制「编辑」铅笔图标（Lucide `pencil`）。
+pub fn pencil(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Pencil, center, 14.0, color, clip);
 }
 
 /// 绘制「替换」双箭头图标，约 12×12：上下两条反向水平箭头，表示换图/交换资源。

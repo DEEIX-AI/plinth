@@ -275,7 +275,7 @@ fn draw_nav_row(
         SettingsPage::ImportExport => icons::import_export(frame, icon, icon_color, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, icon_color, layout.nav),
         SettingsPage::Agent => icons::brackets(frame, icon, icon_color, layout.nav),
-        SettingsPage::Extensions => icons::code(frame, icon, icon_color, layout.nav),
+        SettingsPage::Extensions => icons::puzzle(frame, icon, icon_color, layout.nav),
         SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
         SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
     }
