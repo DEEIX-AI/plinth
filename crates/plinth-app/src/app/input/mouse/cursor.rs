@@ -203,6 +203,10 @@ impl App {
             self.set_cursor_icon(icon);
             return;
         }
+        if let Some(icon) = self.seamless_popover_cursor_at(x, y) {
+            self.set_cursor_icon(icon);
+            return;
+        }
         if self.settings.open {
             // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
             // 可点击控件上显示手形，其余位置显示箭头。

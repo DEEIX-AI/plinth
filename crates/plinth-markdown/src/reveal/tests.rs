@@ -267,3 +267,53 @@ fn reveal_blocks_with_line_breaks_preserves_single_newlines_and_inline_syntax() 
     };
     assert_eq!(inline.text, "第一行第二行");
 }
+
+#[test]
+fn reveal_blocks_hidden_hides_markers_and_keeps_math_and_empty_heading() {
+    let opts = crate::ParseOptions::default();
+
+    // Bold, code, link URL, and inline math stay rendered even with caret inside each element.
+    let line = "**bold** and `code` and [link](https://example.com) and $x^2$";
+    for caret in [2, 14, 26, 56] {
+        let blocks = reveal_blocks_hidden(line, Some(caret), None, false, opts);
+        let [Block::Paragraph(inline)] = blocks.as_slice() else {
+            panic!("expected paragraph, got {blocks:?}");
+        };
+        assert_eq!(inline.text, "bold and code and link and x^2");
+        assert!(inline.runs.iter().any(|r| r.style.has(Style::MATH)));
+    }
+
+    // Heading prefix `# ` stays hidden when caret is on the heading, and empty heading stays a heading.
+    let h = "## Title";
+    let blocks = reveal_blocks_hidden(h, Some(3), None, false, opts);
+    let [Block::Heading(2, inline)] = blocks.as_slice() else {
+        panic!("expected heading 2, got {blocks:?}");
+    };
+    assert_eq!(inline.text, "Title");
+    assert_eq!(inline.source_of(0), Some(3));
+
+    let empty_h = "## ";
+    let blocks = reveal_blocks_hidden(empty_h, Some(3), None, false, opts);
+    let [Block::Heading(2, inline)] = blocks.as_slice() else {
+        panic!("expected empty heading 2, got {blocks:?}");
+    };
+    assert_eq!(inline.text, "");
+    assert_eq!(inline.source, 3);
+
+    // Trailing spaces and IME preedit are preserved accurately.
+    let spaced = "**hi** ";
+    let blocks = reveal_blocks_hidden(spaced, Some(spaced.len()), Some("中"), false, opts);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!("expected paragraph");
+    };
+    assert_eq!(inline.text, "hi 中");
+
+    // Empty quote renders as clean paragraph without literal `>`.
+    let quote = "> ";
+    let blocks = reveal_blocks_hidden(quote, Some(2), None, true, opts);
+    let [Block::Paragraph(inline)] = blocks.as_slice() else {
+        panic!("expected paragraph");
+    };
+    assert_eq!(inline.text, "");
+    assert_eq!(inline.source, 2);
+}

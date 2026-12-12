@@ -311,3 +311,4 @@ cmd-open-in-new-tab = Open in New Tab
 cmd-toggle-doc-info = Toggle Document Info
 cmd-reopen-with-encoding = Reopen with Encoding
 cmd-save-with-encoding = Save with Encoding
+cmd-toggle-hide-markdown-syntax = Toggle Hide Markdown Syntax

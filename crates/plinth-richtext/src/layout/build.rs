@@ -104,7 +104,14 @@ impl Laid {
         let decorations = input.decorations;
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
-        let raw = build_live_raw(rope, preedit, live, parsed.len, parsed.parse_options);
+        let raw = build_live_raw(
+            rope,
+            preedit,
+            live,
+            parsed.len,
+            parsed.parse_options,
+            key.hide_syntax,
+        );
         prepare_memo(input.memo, key);
         let space_width = frame
             .advance_faux(
@@ -332,7 +339,8 @@ impl Laid {
                 true,
                 None,
             )
-            .with_parse_options(parsed.parse_options);
+            .with_parse_options(parsed.parse_options)
+            .with_hide_syntax(key.hide_syntax);
             let laid = cx.layout_raw(raw, key.width);
             starts.push(0);
             tops.push(0.0);

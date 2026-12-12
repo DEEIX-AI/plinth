@@ -256,6 +256,7 @@ impl Action {
             SendToTerminal => "Terminal: Run Selected Text",
             TogglePreview => "Toggle Preview",
             MarkdownSourceMode => "Toggle Source Mode",
+            ToggleHideMarkdownSyntax => "Toggle Hide Markdown Syntax",
             ToggleReadOnly => "Toggle Read-Only",
             ToggleReadOnlyAll => "Toggle Read-Only for All Files",
         }

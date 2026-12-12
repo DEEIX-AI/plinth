@@ -185,6 +185,7 @@ pub(super) fn resolve_layout(
         mermaid_enabled: app.markdown_mermaid_enabled_on(),
         math_left_align: app.markdown_math_align() == plinth_config::MathAlign::Left,
         hide_front_matter,
+        hide_syntax: app.markdown_hide_syntax(),
         base_embeds_rev,
     };
     let blank = live.as_ref().is_some_and(|l| l.blank);

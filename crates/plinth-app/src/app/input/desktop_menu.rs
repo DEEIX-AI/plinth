@@ -126,6 +126,7 @@ impl App {
             ToggleDiffLayout => self.config.diff_inline.unwrap_or(false),
             ToggleReadOnly => doc.is_some_and(|doc| doc.is_locked()),
             MarkdownSourceMode => doc.is_some_and(|doc| doc.preview_mode() == PreviewMode::Source),
+            ToggleHideMarkdownSyntax => self.markdown_hide_syntax(),
             MarkdownFocusMode => self.config.markdown_focus_mode().is_on(),
             MarkdownTypewriterMode => self.config.markdown_typewriter.unwrap_or(false),
             MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),

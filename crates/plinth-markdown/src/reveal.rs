@@ -73,7 +73,19 @@ pub fn reveal_blocks_with_options(
     parse_options: super::ParseOptions,
 ) -> Vec<Block> {
     let lines = Lines::strip(text, leading_quote);
-    lines.reveal_blocks(text, caret, insert, leading_quote, parse_options)
+    lines.reveal_blocks(text, caret, insert, leading_quote, parse_options, false)
+}
+
+/// 纯净写作模式下的块揭示：保持行内与块级排版外观并保留光标与组字映射，不显露语法符号（`#`、`>`、`**`、`` ` ``、`[](url)` 等）。
+pub fn reveal_blocks_hidden(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    leading_quote: bool,
+    parse_options: super::ParseOptions,
+) -> Vec<Block> {
+    let lines = Lines::strip(text, leading_quote);
+    lines.reveal_blocks(text, caret, insert, leading_quote, parse_options, true)
 }
 
 /// Render a focused table cell with inline syntax and preserve literal block prefixes.
@@ -87,6 +99,26 @@ pub fn reveal_table_cell_with_options(
     caret: usize,
     insert: Option<&str>,
     parse_options: super::ParseOptions,
+) -> Inline {
+    reveal_table_cell_with(text, caret, insert, parse_options, false)
+}
+
+/// 纯净写作模式下渲染表格单元格正文，保留光标与组字映射并隐藏行内语法符号。
+pub fn reveal_table_cell_hidden(
+    text: &str,
+    caret: usize,
+    insert: Option<&str>,
+    parse_options: super::ParseOptions,
+) -> Inline {
+    reveal_table_cell_with(text, caret, insert, parse_options, true)
+}
+
+fn reveal_table_cell_with(
+    text: &str,
+    caret: usize,
+    insert: Option<&str>,
+    parse_options: super::ParseOptions,
+    hide_syntax: bool,
 ) -> Inline {
     // A leading word and space force a paragraph while keeping the cell's
     // first character at an inline boundary. Exclude the prefix from every map.
@@ -132,6 +164,7 @@ pub fn reveal_table_cell_with_options(
         false,
         Some(elements(text, events(), parse_options)),
         parse_options,
+        hide_syntax,
     )
 }
 
@@ -356,7 +389,7 @@ impl Lines {
         }
     }
 
-    /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记。
+    /// 逐块保持富文本排版，仅对光标所在块显露接触到的语法标记（`hide_syntax` 为真时仅保留富文本与位置映射）。
     fn reveal_blocks(
         &self,
         text: &str,
@@ -364,17 +397,28 @@ impl Lines {
         insert: Option<&str>,
         leading_quote: bool,
         parse_options: super::ParseOptions,
+        hide_syntax: bool,
     ) -> Vec<Block> {
         let insert = caret.zip(insert);
         let plain = &self.plain;
-        // 去掉引用标记后没有内容（只输入了 `>`）：逐字显示原文，光标仍有位置可落。
+        // 去掉引用标记后没有内容（只输入了 `>`）：在纯净模式下保持空引用段落，不退回显示 `>`。
         if plain.trim().is_empty() && !text.trim().is_empty() {
+            if hide_syntax {
+                let mut empty = verbatim("", insert, |_| None);
+                empty.source = self.to_text(0);
+                return vec![Block::Paragraph(empty)];
+            }
             let text = text.trim_end_matches(['\n', '\r']);
             return vec![Block::Paragraph(verbatim(text, insert, Some))];
         }
-        if let Some(blocks) =
-            self.split_new_list_blocks(text, caret, insert, leading_quote, parse_options)
-        {
+        if let Some(blocks) = self.split_new_list_blocks(
+            text,
+            caret,
+            insert,
+            leading_quote,
+            parse_options,
+            hide_syntax,
+        ) {
             return blocks;
         }
         let parsed = parse_with_options(plain, parse_options);
@@ -395,6 +439,7 @@ impl Lines {
                         leading_quote,
                         None,
                         parse_options,
+                        hide_syntax,
                     ))]
                 }
                 [Block::Heading(level, inline)] => {
@@ -414,6 +459,7 @@ impl Lines {
                                     leading_quote,
                                     None,
                                     parse_options,
+                                    hide_syntax,
                                 ))];
                             }
                             None => return vec![self.verbatim_block(insert)],
@@ -421,20 +467,22 @@ impl Lines {
                         }
                     }
                     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
-                    vec![Block::Heading(
-                        *level,
-                        self.reveal_slice(
-                            text,
-                            0..plain.len(),
-                            base,
-                            inline,
-                            caret,
-                            insert,
-                            leading_quote,
-                            None,
-                            parse_options,
-                        ),
-                    )]
+                    let mut revealed = self.reveal_slice(
+                        text,
+                        0..plain.len(),
+                        base,
+                        inline,
+                        caret,
+                        insert,
+                        leading_quote,
+                        None,
+                        parse_options,
+                        hide_syntax,
+                    );
+                    if hide_syntax && revealed.map.is_empty() {
+                        revealed.source = self.to_text(plain.len());
+                    }
+                    vec![Block::Heading(*level, revealed)]
                 }
                 _ => vec![self.verbatim_block(insert)],
             };
@@ -466,24 +514,28 @@ impl Lines {
                         leading_quote && range.start == 0,
                         None,
                         parse_options,
+                        hide_syntax,
                     )));
                 }
                 Block::Heading(level, inline) => {
                     let base = range.start + inline.source;
-                    blocks.push(Block::Heading(
-                        level,
-                        self.reveal_slice(
-                            text,
-                            slice,
-                            base,
-                            &inline,
-                            block_caret,
-                            block_insert,
-                            leading_quote && range.start == 0,
-                            None,
-                            parse_options,
-                        ),
-                    ));
+                    let slice_end = slice.end;
+                    let mut revealed = self.reveal_slice(
+                        text,
+                        slice,
+                        base,
+                        &inline,
+                        block_caret,
+                        block_insert,
+                        leading_quote && range.start == 0,
+                        None,
+                        parse_options,
+                        hide_syntax,
+                    );
+                    if hide_syntax && revealed.map.is_empty() {
+                        revealed.source = self.to_text(slice_end);
+                    }
+                    blocks.push(Block::Heading(level, revealed));
                 }
                 _ => {
                     let raw_part = plain[slice.clone()].trim_end_matches(['\n', '\r']);
@@ -507,6 +559,7 @@ impl Lines {
         insert: Option<(usize, &str)>,
         leading_quote: bool,
         parse_options: super::ParseOptions,
+        hide_syntax: bool,
     ) -> Option<Vec<Block>> {
         let plain = &self.plain;
         let mut splits = Vec::new();
@@ -552,25 +605,29 @@ impl Lines {
                             leading_quote,
                             None,
                             parse_options,
+                            hide_syntax,
                         )));
                         continue;
                     }
                     [Block::Heading(level, inline)] => {
                         let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
-                        blocks.push(Block::Heading(
-                            *level,
-                            self.reveal_slice(
-                                text,
-                                part,
-                                base,
-                                inline,
-                                block_caret,
-                                block_insert,
-                                leading_quote,
-                                None,
-                                parse_options,
-                            ),
-                        ));
+                        let part_end = part.end;
+                        let mut revealed = self.reveal_slice(
+                            text,
+                            part,
+                            base,
+                            inline,
+                            block_caret,
+                            block_insert,
+                            leading_quote,
+                            None,
+                            parse_options,
+                            hide_syntax,
+                        );
+                        if hide_syntax && revealed.map.is_empty() {
+                            revealed.source = self.to_text(part_end);
+                        }
+                        blocks.push(Block::Heading(*level, revealed));
                         continue;
                     }
                     _ => {}
@@ -598,6 +655,7 @@ impl Lines {
         leading_quote: bool,
         cell_elements: Option<Vec<Range<usize>>>,
         parse_options: super::ParseOptions,
+        hide_syntax: bool,
     ) -> Inline {
         let plain = &self.plain;
         let ranges = cell_elements.unwrap_or_else(|| {
@@ -616,7 +674,9 @@ impl Lines {
         let elements = ElementIndex::new(&ranges);
         let mut out = Out {
             insert,
-            quote: caret.and_then(|at| quote_at(text, at, leading_quote)),
+            quote: (!hide_syntax)
+                .then(|| caret.and_then(|at| quote_at(text, at, leading_quote)))
+                .flatten(),
             ..Out::default()
         };
         let caret = caret.map(|c| self.to_plain(c));
@@ -627,14 +687,14 @@ impl Lines {
             // 由原文生成的文字（emoji、脚注编号）之前的标记单独成为一处：光标接触时显示原文，
             // 不显示生成的文字。
             let own = !generated.trim().is_empty();
-            let shown = out.gap(plain, gap, &elements, caret, own, self);
+            let shown = out.gap(plain, gap, &elements, caret, own, self, hide_syntax);
             let image = generated.contains(super::IMAGE_MARK);
             if shown && image && !out.text.ends_with('\n') {
                 // 显示图片的原文时，图片另起一行排在原文下方，使原文与图片都完整可见。
                 out.push('\n', Style::default(), None);
             }
             if !(shown && own) || image {
-                out.copy(inline, made, None, &elements, caret);
+                out.copy(inline, made, None, &elements, caret, hide_syntax);
             }
         };
         for (at, raw_src, len) in inline.map.iter_spans() {
@@ -643,7 +703,14 @@ impl Lines {
             t = t.max(at);
             s = s.max(src);
             if len > 0 {
-                out.copy(inline, at..at + len, Some((src, self)), &elements, caret);
+                out.copy(
+                    inline,
+                    at..at + len,
+                    Some((src, self)),
+                    &elements,
+                    caret,
+                    hide_syntax,
+                );
                 t = at + len;
                 s = s.max(src + len);
             }
@@ -777,6 +844,7 @@ impl Out<'_> {
         source: Option<(usize, &Lines)>,
         elements: &ElementIndex<'_>,
         caret: Option<usize>,
+        hide_syntax: bool,
     ) {
         if range.is_empty() {
             return;
@@ -790,7 +858,8 @@ impl Out<'_> {
             }
             let mut style = runs.peek().map_or(Style::default(), |run| run.style);
             let plain = source.map(|(s, _)| s + i);
-            if style.has(Style::MATH)
+            if !hide_syntax
+                && style.has(Style::MATH)
                 && plain
                     .and_then(|p| elements.at(p))
                     .is_some_and(|e| touches(e, caret))
@@ -805,7 +874,8 @@ impl Out<'_> {
     ///
     /// 光标接触的元素显示其标记，其余标记和换行不显示（软换行生成的空格已在文字中）。`own` 为真时，
     /// 不属于任何元素的标记单独成为一处（emoji 短码）；否则按行拆分，每段单独成为一处
-    /// （标题的 `#`、转义的 `\`）。
+    /// （标题的 `#`、转义的 `\`）。`hide_syntax` 为真时不显露语法符号，仅保留光标接触到的纯空白。
+    #[allow(clippy::too_many_arguments)]
     fn gap(
         &mut self,
         plain: &str,
@@ -814,6 +884,7 @@ impl Out<'_> {
         caret: Option<usize>,
         own: bool,
         lines: &Lines,
+        hide_syntax: bool,
     ) -> bool {
         if caret.is_none() {
             return false;
@@ -849,7 +920,7 @@ impl Out<'_> {
             let at = gap.start + i;
             let (show, style) = match elements.at(at) {
                 Some(e) => (
-                    touches(e, caret),
+                    !hide_syntax && touches(e, caret),
                     Style {
                         flags: Style::SYNTAX,
                         link: 0,
@@ -864,7 +935,7 @@ impl Out<'_> {
                         (touches(&p, caret), Style::default())
                     } else {
                         (
-                            touches(&p, caret),
+                            !hide_syntax && touches(&p, caret),
                             Style {
                                 flags: Style::SYNTAX,
                                 link: 0,

@@ -233,6 +233,9 @@ impl App {
     /// ←→ 略过不显示的块标记和块间分隔行。普通文字和可编辑的空行交给编辑区处理。
     pub(super) fn live_horizontal(&mut self, right: bool) -> bool {
         self.preview.markdown.session.live.set_line_end(false, 0, 0);
+        if self.seamless_horizontal(right) {
+            return true;
+        }
         let extend = self.pointer.modifiers.shift_key();
         let body_start = self.property_body_start().unwrap_or(0);
         let Some(doc) = self.editor.active() else {
@@ -269,6 +272,9 @@ impl App {
     /// 编辑区的命令移动光标之后调用：光标落在不显示的块标记中时移到可见位置。
     pub(in crate::app) fn live_settle_caret(&mut self, before: usize) {
         if !self.markdown_live() {
+            return;
+        }
+        if self.seamless_settle_caret(before) {
             return;
         }
         self.parse_markdown_inline();

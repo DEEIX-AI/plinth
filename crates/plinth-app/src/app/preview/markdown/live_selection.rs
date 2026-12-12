@@ -214,6 +214,16 @@ impl App {
         if tail {
             self.open_paragraph_below_body();
         }
+        if self.markdown_hide_syntax() {
+            if let Some(head) = self.editor.active().map(|d| d.selection.head) {
+                self.seamless_settle_caret(head);
+            }
+            if count == 1 && !shift && !tail {
+                self.open_seamless_popover_after_click();
+            } else {
+                self.close_seamless_popovers();
+            }
+        }
         self.reset_blink();
     }
 

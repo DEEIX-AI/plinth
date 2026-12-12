@@ -767,6 +767,7 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
         mermaid_enabled: true,
         math_left_align: false,
         hide_front_matter: false,
+        hide_syntax: false,
         base_embeds_rev: 0,
     };
     let mut laid = None;
@@ -896,6 +897,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         mermaid_enabled: true,
         math_left_align: false,
         hide_front_matter: false,
+        hide_syntax: false,
         base_embeds_rev: 0,
     };
     let mut images = std::collections::HashMap::new();

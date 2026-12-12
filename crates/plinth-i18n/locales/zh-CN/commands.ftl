@@ -311,3 +311,4 @@ cmd-open-in-new-tab = 在新标签页中打开
 cmd-toggle-doc-info = 切换文档信息面板
 cmd-reopen-with-encoding = 通过编码重新打开
 cmd-save-with-encoding = 通过编码保存
+cmd-toggle-hide-markdown-syntax = 切换隐藏 Markdown 语法标记
