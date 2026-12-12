@@ -371,7 +371,9 @@ impl App {
         self.focus = focus;
         self.pointer.drag = drag;
         self.pointer.hover = if elsewhere { Hover::None } else { hover };
-        self.advance_previews();
+        if self.editor.panes.is_split() {
+            self.advance_previews();
+        }
         draw(self, true);
         self.pointer.hover = hover;
     }

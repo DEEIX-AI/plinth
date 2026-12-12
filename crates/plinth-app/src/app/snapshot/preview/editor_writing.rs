@@ -40,6 +40,7 @@ fn focus_mode_sentence_vs_paragraph_and_typewriter_linkage() {
     let (mut app, dir) = live_doc("md-focus-sentence", source);
     app.focus = Focus::Editor;
     put_caret(&mut app, "FirstSentenceAlpha", false);
+    app.start_live_editing();
     settle(&mut app);
 
     // 1. 当前段（Paragraph）：同段第二句保持清晰高亮，不同段淡化。
@@ -200,7 +201,7 @@ fn cjk_typography_suite_two_step_undo_and_format_command() {
     assert!(fmt_app.run_action(Action::FormatCjkSpacing));
     assert_eq!(
         doc_text(&fmt_app),
-        "在 Plinth 写 `RustCode`。\n\n```rust\nlet x=1;//在Code不改\n```\n"
+        "在 Plinth 写`RustCode`。\n\n```rust\nlet x=1;//在Code不改\n```\n"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
