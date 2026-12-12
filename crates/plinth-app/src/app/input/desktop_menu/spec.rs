@@ -70,7 +70,6 @@ pub(crate) enum MenuAnchorIcon {
     ClearFormatting,
     Theme,
     Sidebar,
-    Info,
     Back,
     Forward,
     ZoomIn,
@@ -84,6 +83,7 @@ pub(crate) enum MenuAnchorIcon {
     SplitDown,
     SortAsc,
     SortDesc,
+    Pin,
 }
 
 impl MenuAnchorIcon {
@@ -117,7 +117,6 @@ impl MenuAnchorIcon {
         Self::ClearFormatting,
         Self::Theme,
         Self::Sidebar,
-        Self::Info,
         Self::Back,
         Self::Forward,
         Self::ZoomIn,
@@ -131,6 +130,7 @@ impl MenuAnchorIcon {
         Self::SplitDown,
         Self::SortAsc,
         Self::SortDesc,
+        Self::Pin,
     ];
 
     /// Native Apple SF Symbol name rendered on macOS top menu bar items.
@@ -165,7 +165,6 @@ impl MenuAnchorIcon {
             Self::ClearFormatting => "eraser",
             Self::Theme => "circle.lefthalf.filled",
             Self::Sidebar => "sidebar.left",
-            Self::Info => "info.circle",
             Self::Back => "chevron.left",
             Self::Forward => "chevron.right",
             Self::ZoomIn => "plus.magnifyingglass",
@@ -179,6 +178,7 @@ impl MenuAnchorIcon {
             Self::SplitDown => "rectangle.split.1x2",
             Self::SortAsc => "arrow.up",
             Self::SortDesc => "arrow.down",
+            Self::Pin => "pin",
         }
     }
 
@@ -214,20 +214,20 @@ impl MenuAnchorIcon {
             Self::ClearFormatting => LucideIcon::Eraser,
             Self::Theme => LucideIcon::Contrast,
             Self::Sidebar => LucideIcon::PanelLeft,
-            Self::Info => LucideIcon::Info,
             Self::Back => LucideIcon::ArrowLeft,
             Self::Forward => LucideIcon::ArrowRight,
             Self::ZoomIn => LucideIcon::ZoomIn,
             Self::ZoomOut => LucideIcon::ZoomOut,
             Self::CommandPalette => LucideIcon::Command,
             Self::NewFolder => LucideIcon::FolderPlus,
-            Self::Terminal => LucideIcon::Terminal,
+            Self::Terminal => LucideIcon::SquareTerminal,
             Self::Bookmark => LucideIcon::Bookmark,
             Self::Close => LucideIcon::X,
             Self::SplitRight => LucideIcon::Columns2,
             Self::SplitDown => LucideIcon::Rows2,
             Self::SortAsc => LucideIcon::ArrowUp,
             Self::SortDesc => LucideIcon::ArrowDown,
+            Self::Pin => LucideIcon::Pin,
         }
     }
 }
@@ -248,11 +248,12 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
         Paste => Some(MenuAnchorIcon::Paste),
         MarkdownBold => Some(MenuAnchorIcon::Bold),
         MarkdownItalic => Some(MenuAnchorIcon::Italic),
+        MarkdownUnderline => Some(MenuAnchorIcon::Underline),
         MarkdownStrikethrough => Some(MenuAnchorIcon::Strikethrough),
         MarkdownHighlight => Some(MenuAnchorIcon::Highlight),
         MarkdownQuote => Some(MenuAnchorIcon::Quote),
+        MarkdownClearFormatting => Some(MenuAnchorIcon::ClearFormatting),
         ToggleSidebar => Some(MenuAnchorIcon::Sidebar),
-        ToggleDocumentInfo => Some(MenuAnchorIcon::Info),
         GoBack => Some(MenuAnchorIcon::Back),
         GoForward => Some(MenuAnchorIcon::Forward),
         ZoomIn => Some(MenuAnchorIcon::ZoomIn),
@@ -282,7 +283,6 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         Settings => t!("menu-settings"),
         Quit => t!("menu-quit"),
         ToggleSidebar => t!("menu-sidebar"),
-        ToggleDocumentInfo => t!("menu-doc-info"),
         ToggleStatusBar => t!("menu-status-bar"),
         ToggleLineNumbers => t!("settings-line-numbers"),
         ToggleWordWrap => t!("settings-word-wrap"),
@@ -321,8 +321,8 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
     export_items.push(ExportDocx.into());
     export_items.extend([
         Divider,
-        Planned(t!("menu-export-last"), None),
-        Planned(t!("menu-export-settings"), None),
+        ExportLastSettings.into(),
+        OpenExportSettings.into(),
     ]);
 
     let mut items = vec![
@@ -346,7 +346,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         ),
         Divider,
         Save.into(),
-        Planned(t!("menu-duplicate"), None),
+        DuplicateFile.into(),
         SaveAs.into(),
         SaveAll.into(),
         LocalHistory.into(),
@@ -358,7 +358,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         ),
         Divider,
         RenameFile.into(),
-        Planned(t!("menu-move-to"), None),
+        MoveFile.into(),
         DeleteFile.into(),
         Divider,
         #[cfg(feature = "experimental-modules")]
@@ -458,7 +458,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 OutdentLines.into(),
                 ToggleComment.into(),
                 Divider,
-                Planned(t!("menu-new-note-from-selection"), None),
+                NewNoteFromSelection.into(),
             ],
         ),
         Divider,
@@ -475,7 +475,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 TrimTrailingWhitespace.into(),
                 Divider,
                 FormatCjkSpacing.into(),
-                Planned(t!("menu-width-convert"), None),
+                ConvertFullHalfWidth.into(),
             ],
         ),
         Submenu(
@@ -491,10 +491,10 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             t!("menu-auto-typography-group"),
             None,
             vec![
-                Planned(t!("menu-auto-pair-brackets"), None),
-                Planned(t!("menu-auto-pair-cjk-quotes"), None),
-                Planned(t!("menu-auto-space-cjk-typing"), None),
-                Planned(t!("menu-cjk-markdown-shortcuts"), None),
+                ToggleAutoPair.into(),
+                ToggleAutoPairCjk.into(),
+                ToggleAutoSpaceCjk.into(),
+                ToggleCjkShortcuts.into(),
             ],
         ),
         Submenu(
@@ -504,15 +504,15 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
                 ChangeEndOfLine.into(),
                 MarkdownPreserveLineBreaks.into(),
                 Divider,
-                Planned(t!("menu-ensure-final-newline"), None),
+                ToggleInsertFinalNewline.into(),
             ],
         ),
         Submenu(
             t!("menu-spell-check-group"),
             None,
             vec![
-                Planned(t!("menu-check-spelling-now"), None),
-                Planned(t!("menu-check-spelling-while-typing"), None),
+                CheckSpellingNow.into(),
+                ToggleSpellCheck.into(),
                 Planned(t!("menu-auto-correct-spelling"), None),
             ],
         ),
@@ -532,7 +532,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
 
 pub(crate) fn format_entries() -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Planned, Submenu};
+    use DesktopEntry::{Divider, Submenu};
 
     vec![
         Submenu(
@@ -548,14 +548,14 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
                 MarkdownHeading5.into(),
                 MarkdownHeading6.into(),
                 Divider,
-                Planned(t!("menu-promote-heading"), None),
-                Planned(t!("menu-demote-heading"), None),
+                MarkdownPromoteHeading.into(),
+                MarkdownDemoteHeading.into(),
             ],
         ),
         Divider,
         MarkdownBold.into(),
         MarkdownItalic.into(),
-        Planned(t!("menu-underline"), Some(MenuAnchorIcon::Underline)),
+        MarkdownUnderline.into(),
         MarkdownStrikethrough.into(),
         MarkdownHighlight.into(),
         Divider,
@@ -566,10 +566,10 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
                 MarkdownCode.into(),
                 MarkdownCodeBlock.into(),
                 Divider,
-                Planned(t!("menu-inline-math"), None),
+                MarkdownInlineMath.into(),
                 MarkdownMathBlock.into(),
                 Divider,
-                Planned(t!("menu-yaml-front-matter"), None),
+                MarkdownFrontMatter.into(),
             ],
         ),
         Submenu(
@@ -578,7 +578,7 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             vec![
                 MarkdownBulletList.into(),
                 MarkdownOrderedList.into(),
-                Planned(t!("menu-task-list"), None),
+                MarkdownTaskList.into(),
                 Divider,
                 MarkdownToggleTask.into(),
                 Divider,
@@ -591,11 +591,11 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             t!("menu-callout-group"),
             None,
             vec![
-                Planned(t!("menu-callout-note"), None),
-                Planned(t!("menu-callout-tip"), None),
-                Planned(t!("menu-callout-important"), None),
-                Planned(t!("menu-callout-warning"), None),
-                Planned(t!("menu-callout-caution"), None),
+                MarkdownCalloutNote.into(),
+                MarkdownCalloutTip.into(),
+                MarkdownCalloutImportant.into(),
+                MarkdownCalloutWarning.into(),
+                MarkdownCalloutCaution.into(),
             ],
         ),
         Submenu(
@@ -604,14 +604,14 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             vec![
                 MarkdownTable.into(),
                 Divider,
-                Planned(t!("menu-table-insert-row-above"), None),
-                Planned(t!("menu-table-insert-row-below"), None),
-                Planned(t!("menu-table-insert-column-left"), None),
-                Planned(t!("menu-table-insert-column-right"), None),
+                MarkdownTableInsertRowAbove.into(),
+                MarkdownTableInsertRowBelow.into(),
+                MarkdownTableInsertColLeft.into(),
+                MarkdownTableInsertColRight.into(),
                 Divider,
-                Planned(t!("preview-table-delete-row"), None),
-                Planned(t!("preview-table-delete-column"), None),
-                Planned(t!("preview-table-delete"), None),
+                MarkdownTableDeleteRow.into(),
+                MarkdownTableDeleteCol.into(),
+                MarkdownTableDelete.into(),
             ],
         ),
         Divider,
@@ -621,8 +621,8 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             vec![
                 MarkdownLink.into(),
                 Divider,
-                Planned(t!("menu-open-link"), None),
-                Planned(t!("menu-copy-link-address"), None),
+                MarkdownOpenLink.into(),
+                MarkdownCopyLinkAddress.into(),
             ],
         ),
         Submenu(
@@ -633,20 +633,20 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
                 Divider,
                 CleanUnusedImages.into(),
                 Divider,
-                Planned(t!("menu-image-global-settings"), None),
+                OpenImageSettings.into(),
             ],
         ),
         Submenu(
             t!("menu-insert-group"),
             None,
             vec![
-                Planned(t!("menu-insert-paragraph-above"), None),
-                Planned(t!("menu-insert-paragraph-below"), None),
+                MarkdownInsertParagraphAbove.into(),
+                MarkdownInsertParagraphBelow.into(),
                 Divider,
-                Planned(t!("menu-horizontal-rule"), None),
-                Planned(t!("menu-footnote"), None),
-                Planned(t!("menu-toc"), None),
-                Planned(t!("menu-current-date"), None),
+                MarkdownHorizontalRule.into(),
+                MarkdownFootnote.into(),
+                MarkdownToc.into(),
+                MarkdownInsertDate.into(),
             ],
         ),
         Submenu(
@@ -655,16 +655,13 @@ pub(crate) fn format_entries() -> Vec<DesktopEntry> {
             vec![ToggleFold.into(), Divider, FoldAll.into(), UnfoldAll.into()],
         ),
         Divider,
-        Planned(
-            t!("menu-clear-formatting"),
-            Some(MenuAnchorIcon::ClearFormatting),
-        ),
+        MarkdownClearFormatting.into(),
     ]
 }
 
 pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Group, Planned, Submenu, ToggleFullscreen};
+    use DesktopEntry::{Divider, Group, Submenu, ToggleFullscreen};
 
     let editor_options = vec![
         ToggleLineNumbers.into(),
@@ -689,7 +686,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
                 ThemeLight.into(),
                 ThemeDark.into(),
                 Divider,
-                Planned(t!("menu-switch-installed-theme"), None),
+                SwitchInstalledTheme.into(),
             ],
         ),
         Divider,
@@ -701,14 +698,13 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
             vec![
                 MarkdownFocusMode.into(),
                 Divider,
-                Planned(t!("menu-focus-paragraph"), None),
-                Planned(t!("menu-focus-sentence"), None),
+                MarkdownFocusParagraph.into(),
+                MarkdownFocusSentence.into(),
             ],
         ),
         MarkdownTypewriterMode.into(),
         Divider,
         ToggleSidebar.into(),
-        ToggleDocumentInfo.into(),
         ShowFiles.into(),
         ShowOutline.into(),
         ToggleStatusBar.into(),
@@ -756,15 +752,15 @@ pub(crate) fn window_tab_actions() -> &'static [Action] {
 }
 
 pub(crate) fn help_entries() -> Vec<DesktopEntry> {
-    use Action::ReleaseNotes;
-    use DesktopEntry::{Divider, Link, Planned};
+    use Action::{MarkdownReference, ReleaseNotes};
+    use DesktopEntry::{Divider, Link};
 
     vec![
         Link(
             t!("menu-quick-start"),
             concat!(env!("CARGO_PKG_REPOSITORY"), "#get-started"),
         ),
-        Planned(t!("menu-markdown-reference"), None),
+        MarkdownReference.into(),
         ReleaseNotes.into(),
         Link(t!("settings-website"), env!("CARGO_PKG_HOMEPAGE")),
         Link(

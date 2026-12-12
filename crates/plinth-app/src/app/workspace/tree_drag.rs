@@ -821,4 +821,206 @@ impl App {
         self.relayout();
         self.request_redraw();
     }
+
+    /// Creates sibling copies of `paths` with incremented names, opening the new file if one was duplicated.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn duplicate_paths(&mut self, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut created = Vec::new();
+        for from in paths {
+            let Some(parent) = from.parent().map(Path::to_path_buf) else {
+                continue;
+            };
+            if plinth_backend::fs::is_dir(&from) && self.folder_root(&parent).is_some() {
+                self.copy_entries_into(vec![from], parent);
+                continue;
+            }
+            let copying = plinth_editor::Copying::default();
+            match plinth_editor::paste::copy_into(std::slice::from_ref(&from), &parent, &copying) {
+                Ok(copied) => {
+                    if let Some(dest) = copied.into_iter().next() {
+                        if !plinth_backend::fs::is_dir(&dest)
+                            && let Some(dirty_text) = self
+                                .editor
+                                .documents
+                                .iter()
+                                .find(|d| d.path.as_deref() == Some(from.as_path()) && d.is_dirty())
+                                .and_then(|d| d.text().rope().map(|r| r.to_string()))
+                        {
+                            let _ = plinth_backend::fs::write(&dest, dirty_text.as_bytes());
+                        }
+                        created.push(dest);
+                    }
+                }
+                Err(err) => {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "editor-paste-failed",
+                            name = plinth_editor::display_name(&err.path),
+                            error = err.error.to_string()
+                        ),
+                    );
+                }
+            }
+        }
+        if created.is_empty() {
+            return;
+        }
+        let in_ws = created
+            .iter()
+            .any(|p| self.folder_root(p.parent().unwrap_or(p)).is_some());
+        if in_ws && let Some(ws) = &mut self.editor.workspace {
+            ws.refresh();
+            ws.select_paths(&created);
+        }
+        if created.len() == 1 && !plinth_backend::fs::is_dir(&created[0]) {
+            self.open_path(&created[0]);
+        } else {
+            self.relayout();
+            self.request_redraw();
+        }
+    }
+
+    /// Duplicates the focused tree selection or the active document.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn duplicate_active_or_selected(&mut self) {
+        if self.focus == Focus::Tree
+            && let Some(ws) = &self.editor.workspace
+        {
+            let paths = if ws.multi_selected() {
+                ws.selection_roots()
+            } else {
+                ws.current_path()
+                    .map(|p| vec![p.to_path_buf()])
+                    .unwrap_or_default()
+            };
+            if !paths.is_empty() {
+                self.duplicate_paths(paths);
+                return;
+            }
+        }
+        if let Some(target) = self.shortcut_target() {
+            self.duplicate_paths(vec![target]);
+            return;
+        }
+        if let Some(text) = self
+            .editor
+            .active()
+            .and_then(|d| d.text().rope().map(|r| r.to_string()))
+        {
+            self.new_file_from_template(&text);
+        }
+    }
+
+    /// Prompts for a destination folder and moves the focused tree selection or active file there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn move_active_or_selected(&mut self) {
+        let paths = if self.focus == Focus::Tree
+            && let Some(ws) = &self.editor.workspace
+        {
+            if ws.multi_selected() {
+                ws.selection_roots()
+            } else {
+                ws.current_path()
+                    .map(|p| vec![p.to_path_buf()])
+                    .unwrap_or_default()
+            }
+        } else {
+            self.shortcut_target().into_iter().collect()
+        };
+        if paths.is_empty() {
+            return;
+        }
+        self.pick(Pick::MoveTo(paths));
+    }
+
+    /// Moves `paths` into `dest`, delegating workspace-internal moves to `move_entries`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn move_paths_to_dir(&mut self, paths: Vec<PathBuf>, dest: PathBuf) {
+        if paths.is_empty() || !plinth_backend::fs::is_dir(&dest) {
+            return;
+        }
+        if self.folder_root(&dest).is_some() && paths.iter().all(|p| self.folder_root(p).is_some())
+        {
+            self.move_entries(&paths, &dest);
+            return;
+        }
+        let mut moved = Vec::new();
+        for from in paths {
+            if from == dest || dest.starts_with(&from) {
+                self.flash(t!("workspace-tree-move-into-itself"));
+                continue;
+            }
+            let Some(name) = from.file_name() else {
+                continue;
+            };
+            if from.parent() == Some(dest.as_path()) {
+                continue;
+            }
+            let to = dest.join(name);
+            if plinth_backend::fs::exists(&to) {
+                let err = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+                self.notify(
+                    NoticeKind::Error,
+                    t!(
+                        "workspace-tree-move-failed",
+                        name = plinth_editor::display_name(&from),
+                        error = err.to_string()
+                    ),
+                );
+                continue;
+            }
+            let res = plinth_backend::fs::rename(&from, &to).or_else(|err| {
+                if err.kind() == std::io::ErrorKind::CrossesDevices {
+                    let copying = plinth_editor::Copying::default();
+                    let copied = plinth_editor::paste::copy_into(
+                        std::slice::from_ref(&from),
+                        &dest,
+                        &copying,
+                    )
+                    .map_err(|copy_err| copy_err.error)?;
+                    if plinth_backend::fs::is_dir(&from) {
+                        plinth_backend::fs::remove_all(&from)?;
+                    } else {
+                        plinth_backend::fs::remove_file(&from)?;
+                    }
+                    if let Some(actual) = copied.into_iter().next()
+                        && actual != to
+                    {
+                        let _ = plinth_backend::fs::rename(&actual, &to);
+                    }
+                    Ok(())
+                } else {
+                    Err(err)
+                }
+            });
+            match res {
+                Ok(()) => {
+                    self.paths_moved(&from, &to);
+                    moved.push(to);
+                }
+                Err(err) => {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!(
+                            "workspace-tree-move-failed",
+                            name = plinth_editor::display_name(&from),
+                            error = err.to_string()
+                        ),
+                    );
+                }
+            }
+        }
+        if !moved.is_empty()
+            && let Some(ws) = &mut self.editor.workspace
+        {
+            ws.refresh();
+            ws.select_paths(&moved);
+        }
+        self.relayout();
+        self.request_redraw();
+    }
 }

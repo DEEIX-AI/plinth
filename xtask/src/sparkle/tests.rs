@@ -56,6 +56,7 @@ fn info_plist_gets_update_keys_only_when_configured() {
     ] {
         assert!(entries.contains(want), "{want}\n{entries}");
     }
+    assert!(!entries.contains("PlinthUpdateBetaFeeds"));
     // 地址里的 `&` 要转义，否则 Info.plist 不是合法的 XML。
     let amp = UpdateConfig::parse(
         "PLINTH_UPDATE_CHANNELS=\"a=https://x/?a=1&b=2\"\nPLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
@@ -65,6 +66,37 @@ fn info_plist_gets_update_keys_only_when_configured() {
         amp.plist_entries("arm64")
             .contains("a=1&amp;b=2/appcast-macos-arm64.xml")
     );
+}
+
+#[test]
+fn info_plist_splits_stable_and_beta_feeds_keeping_primary_su_feed() {
+    let stable_first = UpdateConfig::parse(
+        "PLINTH_UPDATE_CHANNELS=\"stable=https://dl.example.com/latest beta=https://dl.example.com/beta\"\n\
+         PLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
+        |_| None,
+    )
+    .plist_entries("arm64");
+    assert!(stable_first.contains("<key>SUFeedURL</key>\n\t<string>https://dl.example.com/latest/appcast-macos-arm64.xml</string>"));
+    assert!(stable_first.contains(
+        "<key>PlinthUpdateFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/latest/appcast-macos-arm64.xml</string>\n\t</array>"
+    ));
+    assert!(stable_first.contains(
+        "<key>PlinthUpdateBetaFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/beta/appcast-macos-arm64.xml</string>\n\t</array>"
+    ));
+
+    let beta_first = UpdateConfig::parse(
+        "PLINTH_UPDATE_CHANNELS=\"beta=https://dl.example.com/beta stable=https://dl.example.com/latest\"\n\
+         PLINTH_UPDATE_PUBLIC_KEY=\"k\"\n",
+        |_| None,
+    )
+    .plist_entries("x86_64");
+    assert!(beta_first.contains("<key>SUFeedURL</key>\n\t<string>https://dl.example.com/beta/appcast-macos-x86_64.xml</string>"));
+    assert!(beta_first.contains(
+        "<key>PlinthUpdateFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/latest/appcast-macos-x86_64.xml</string>\n\t</array>"
+    ));
+    assert!(beta_first.contains(
+        "<key>PlinthUpdateBetaFeeds</key>\n\t<array>\n\t\t<string>https://dl.example.com/beta/appcast-macos-x86_64.xml</string>\n\t</array>"
+    ));
 }
 
 #[test]

@@ -30,7 +30,9 @@ impl App {
             | Pick::AddSyncFolder
             | Pick::DefaultFileLocation
             | Pick::Export(..)
-            | Pick::Import(..) => None,
+            | Pick::ExportPath(..)
+            | Pick::Import(..)
+            | Pick::MoveTo(_) => None,
             Pick::Open
             | Pick::OpenFolder
             | Pick::AddFolder
@@ -99,8 +101,16 @@ impl App {
                 self.finish_export(format, id, path);
             }
             #[cfg(not(target_arch = "wasm32"))]
+            Pick::ExportPath(format, source_path) => {
+                self.finish_export_path(format, source_path, path);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Pick::Import(format) => {
                 self.finish_import(format, path);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::MoveTo(paths) => {
+                self.move_paths_to_dir(paths, path);
             }
         }
 

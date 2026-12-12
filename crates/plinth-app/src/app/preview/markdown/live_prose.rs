@@ -434,8 +434,30 @@ impl App {
         commands::inline_format_available_in(rope, doc.selection, parsed, leaf.as_ref())
     }
 
-    /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`）。
+    /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`、`$`）。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
+        self.live_format_with(|rope, selection, parsed, leaf, crlf| {
+            commands::plan_inline_format_in(rope, selection, parsed, leaf, mark, crlf)
+        });
+    }
+
+    /// 对选区切换非对称成对标签（如 `<u>` 与 `</u>`）。
+    pub(in crate::app) fn live_format_pair(&mut self, open: &str, close: &str) {
+        self.live_format_with(|rope, selection, parsed, leaf, crlf| {
+            commands::plan_inline_format_pair_in(rope, selection, parsed, leaf, open, close, crlf)
+        });
+    }
+
+    fn live_format_with(
+        &mut self,
+        plan_fn: impl FnOnce(
+            &ropey::Rope,
+            plinth_core::Selection,
+            Option<&markdown::Markdown>,
+            Option<&LiveLeaf>,
+            bool,
+        ) -> Option<plinth_richtext::EditPlan>,
+    ) {
         self.parse_markdown_inline();
         if !self.inline_format_available() {
             return;
@@ -457,9 +479,7 @@ impl App {
             .doc
             .filter(|&id| id == doc.id)
             .and(self.preview.markdown.session.parsed.as_deref());
-        let Some(plan) =
-            commands::plan_inline_format_in(rope, doc.selection, parsed, leaf.as_ref(), mark, crlf)
-        else {
+        let Some(plan) = plan_fn(rope, doc.selection, parsed, leaf.as_ref(), crlf) else {
             return;
         };
         self.apply_edit_plan(plan, false);

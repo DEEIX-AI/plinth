@@ -37,13 +37,15 @@ pub struct Modules {
     pub terminal: bool,
 }
 
-/// 嵌在设置卡片顶部的交互式动画演示类型。
+/// 嵌在设置卡片顶部的交互式动画/实时模拟演示类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingDemo {
     /// 行内符号自动配对演示。
     AutoPair,
     /// 按 `Tab` 跳出行内格式演示。
     TabEscape,
+    /// 状态栏角标与日期格式实时模拟预览。
+    StatusBar,
 }
 
 impl SettingDemo {
@@ -51,6 +53,7 @@ impl SettingDemo {
     pub fn height(self) -> f32 {
         match self {
             SettingDemo::AutoPair | SettingDemo::TabEscape => SETTINGS_DEMO_H,
+            SettingDemo::StatusBar => 118.0,
         }
     }
 }
@@ -197,6 +200,7 @@ impl SettingsPage {
                         t!("settings-section-updates"),
                         vec![
                             Setting::CheckUpdates,
+                            Setting::UpdateChannel,
                             Setting::Updates,
                             Setting::NetworkProxy,
                         ],
@@ -618,6 +622,23 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
         items,
     };
     match entry {
+        Setting::StatusBar => vec![
+            Section {
+                title: Some(t!("settings-section-status-bar-items")),
+                demo: Some(SettingDemo::StatusBar),
+                items: vec![
+                    Setting::StatusBarShowWords,
+                    Setting::StatusBarShowLines,
+                    Setting::StatusBarShowReadTime,
+                    Setting::StatusBarShowModified,
+                    Setting::StatusBarShowCreated,
+                ],
+            },
+            group(
+                t!("settings-section-status-bar-date"),
+                vec![Setting::StatusBarDateFormat],
+            ),
+        ],
         Setting::ExportPresetsManager => vec![
             group(
                 t!("settings-section-export-subpage-preset"),

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { checkRelease } from "./check-release.mjs";
-import { channelBase, channelOf, msiVersion } from "./config.mjs";
+import { BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, channelBase, channelOf, msiVersion, updateChannels } from "./config.mjs";
 import { mainCIRun, mainReleaseTag } from "./main-release.mjs";
 import { formatReleaseChangelog, releaseNotes, shouldMarkLatest, shouldSyncBetaChannel } from "./publish.mjs";
 import { compareSemver, isPrerelease, parseSemver, root } from "./version.mjs";
@@ -92,6 +92,14 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   );
   assert.equal(msiVersion("0.1.0"), "0.1.0");
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");
+  assert.equal(
+    updateChannels("0.1.0"),
+    `stable=${STABLE_CHANNEL_BASE} beta=${BETA_CHANNEL_BASE}`,
+  );
+  assert.equal(
+    updateChannels("0.1.0-beta.3"),
+    `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}`,
+  );
 });
 
 test("checkRelease validates version, prerelease format, and categorized changelogs", () => {

@@ -430,7 +430,7 @@ fn theme_init_and_check_report_json_and_errors() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(output.status.success(), "{json}");
     assert!(json["errors"].as_array().unwrap().is_empty());
-    assert_eq!(json["contrast_ratios"].as_array().unwrap().len(), 60);
+    assert_eq!(json["contrast_ratios"].as_array().unwrap().len(), 66);
 
     let manifest = directory.join("theme.toml");
     let source = std::fs::read_to_string(&manifest).unwrap();
@@ -979,5 +979,65 @@ fn workspace_lock_times_out_instead_of_hanging_forever() {
     assert!(stderr.contains("timed out"), "{stderr}");
 
     drop(held);
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn workspace_flag_before_theme_and_import_works() {
+    let ws = temp_dir("subcmd-global-flags");
+    let locks = ws.join("_locks");
+
+    let theme_ws = run_cli(&ws, &locks, &["theme", "list"], None, &[]);
+    assert!(
+        theme_ws.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&theme_ws.stderr)
+    );
+    let theme_short = Command::new(bin())
+        .args(["-C", &ws.display().to_string(), "--json", "theme", "list"])
+        .output()
+        .unwrap();
+    assert!(
+        theme_short.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&theme_short.stderr)
+    );
+    let import_ws = run_cli(&ws, &locks, &["import", "--help"], None, &[]);
+    assert!(
+        import_ws.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&import_ws.stderr)
+    );
+
+    let _ = std::fs::remove_dir_all(&ws);
+}
+
+#[test]
+fn outline_skips_yaml_frontmatter_date_line() {
+    let ws = temp_dir("outline-yaml-fm");
+    let locks = ws.join("_locks");
+    std::fs::write(
+        ws.join("note.md"),
+        "---\ntitle: Demo\ndate: 2026-12-12\n---\n\n# Heading One\n\n## Heading Two\n",
+    )
+    .unwrap();
+
+    let out = run_cli(&ws, &locks, &["outline", "note.md", "--json"], None, &[]);
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains("date: 2026-12-12"), "{text}");
+    assert!(
+        text.contains("\"line\": 6") && text.contains("Heading One"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"line\": 8") && text.contains("Heading Two"),
+        "{text}"
+    );
+
     let _ = std::fs::remove_dir_all(&ws);
 }

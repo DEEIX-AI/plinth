@@ -112,3 +112,48 @@ fn active_marks_are_the_ones_toggle_would_remove() {
     assert!(active(line, at("two"), "**"));
     assert!(!active(line, at("z"), "**"));
 }
+
+#[test]
+fn inline_math_underline_and_clear_inline_work() {
+    assert_eq!(run("值 [x+1] 后", "$"), "值 $[x+1]$ 后");
+    assert_eq!(run("值 $[x+1]$ 后", "$"), "值 [x+1] 后");
+    assert_eq!(run("值|后", "$"), "值$|$后");
+    assert_eq!(run("值$|$后", "$"), "值|后");
+    // `$$` 不被当成单个 `$` 误拆。
+    assert_eq!(run("$$x|$$", "$"), "$$x$|$$$");
+
+    let run_pair = |text: &str| -> String {
+        let (line, selection) = match text.find('|') {
+            Some(at) => (text.replace('|', ""), at..at),
+            None => {
+                let (a, b) = (text.find('[').unwrap(), text.find(']').unwrap() - 1);
+                (text.replace(['[', ']'], ""), a..b)
+            }
+        };
+        let t = toggle_pair(&line, selection, "<u>", "</u>");
+        let mut out = format!(
+            "{}{}{}",
+            &line[..t.range.start],
+            t.text,
+            &line[t.range.end..]
+        );
+        if t.select.is_empty() {
+            out.insert(t.select.start, '|');
+        } else {
+            out.insert(t.select.end, ']');
+            out.insert(t.select.start, '[');
+        }
+        out
+    };
+    assert_eq!(run_pair("a [b] c"), "a <u>[b]</u> c");
+    assert_eq!(run_pair("a <u>[b]</u> c"), "a [b] c");
+    assert_eq!(run_pair("<u>[one] two</u>"), "[one] <u>two</u>");
+    assert_eq!(run_pair("hel|lo"), "<u>hel|lo</u>");
+    assert_eq!(run_pair("甲|乙"), "甲<u>|</u>乙");
+    assert_eq!(run_pair("甲<u>|</u>乙"), "甲|乙");
+
+    assert_eq!(
+        clear_inline("**bold** *it* ~~del~~ ==hl== `code` <u>under</u>"),
+        "bold it del hl code under"
+    );
+}

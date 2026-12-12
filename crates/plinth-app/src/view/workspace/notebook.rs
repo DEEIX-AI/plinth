@@ -58,7 +58,15 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
                 Some((from, clock)) => Rect::new(clock.between(from.x, to.x), to.y, to.w, to.h),
                 None => to,
             };
-            frame.rect_clipped(slot, p.sidebar_selected(), RADIUS_ROW, clip);
+            frame.rect_clipped(slot, p.editor_bg, RADIUS_ROW, clip);
+            let slot_outline = icons::rounded_outline(
+                slot.x + 0.5,
+                slot.y + 0.5,
+                (slot.w - 1.0).max(0.0),
+                (slot.h - 1.0).max(0.0),
+                (RADIUS_ROW - 0.5).max(1.0),
+            );
+            frame.stroke(&slot_outline, 1.0, p.chrome_border(), clip);
         }
 
         for &(rect, view, target, icon) in &tabs {
@@ -214,22 +222,58 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             } else {
                 p.chrome_icon()
             };
-            icons::lucide(
-                frame,
-                icons::LucideIcon::ChevronsUpDown,
-                (title.x + 13.0, cy),
-                13.0,
-                icon_color,
+
+            let badge = p.project_badge(&name, app.state.badge_color(root));
+            let badge_rect = Rect::new(title.x + 6.0, (cy - 9.0).round(), 18.0, 18.0);
+            frame.rect_clipped(badge_rect, badge.background, 5.0, title);
+            let bold = plinth_render::Faux {
+                bold: true,
+                italic: false,
+                weight: None,
+            };
+            let initials_w = frame.measure_faux(FontKind::Ui, bold, 9.5, &badge.initials);
+            let initials_base = super::super::text::ui_baseline(app, badge_rect, 9.5);
+            frame.text_faux(
+                FontKind::Ui,
+                bold,
+                9.5,
+                badge_rect.x + (badge_rect.w - initials_w) / 2.0,
+                initials_base,
+                &badge.initials,
+                badge.text,
                 title,
             );
 
             let size = app.fonts.ui;
-            let name_x = title.x + 25.0;
-            let max_w = (title.right() - 8.0 - name_x).max(0.0);
+            let name_x = badge_rect.right() + 7.0;
+            let max_w = (title.right() - 20.0 - name_x).max(0.0);
+            let medium = plinth_render::Faux {
+                bold: false,
+                italic: false,
+                weight: Some(500),
+            };
             let name = crate::layout::fit_text(&name, max_w, false, |text| {
-                frame.measure(FontKind::Ui, size, text)
+                frame.measure_faux(FontKind::Ui, medium, size, text)
             });
-            ui_text(frame, app, name_x, title, &name, p.text, title);
+            let name_base = super::super::text::ui_baseline(app, title, size);
+            let name_end = frame.text_faux(
+                FontKind::Ui,
+                medium,
+                size,
+                name_x,
+                name_base,
+                &name,
+                p.text,
+                title,
+            );
+            icons::chevron(
+                frame,
+                (name_end + 8.0, cy + 0.5),
+                5.5,
+                crate::icons::Direction::Down,
+                icon_color,
+                title,
+            );
         }
 
         let settings = nav.settings;

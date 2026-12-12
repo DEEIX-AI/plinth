@@ -172,7 +172,6 @@ impl App {
                 name_input: None,
                 global: GlobalSearch::default(),
                 outline: OutlineState::default(),
-                doc_chrome: Default::default(),
             },
             scroll: crate::app::scroll::ScrollState {
                 bars: Scrollbars::default(),
@@ -288,6 +287,7 @@ impl App {
     pub(super) fn install_system_hooks(&mut self) {
         // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
         // 结果同样交给应用层。
+        self.sync_update_channel();
         #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
         if let Some(proxy) = self
             .link

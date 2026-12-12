@@ -10,6 +10,7 @@ mod card;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 mod fields;
+pub(crate) use fields::ZOOM_STEPS;
 pub(crate) mod font_subpage;
 mod menus;
 mod navigation;
@@ -297,6 +298,11 @@ impl App {
             }
             SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Segment(s, _)
                 if s.is_sync_form_input() && !self.sync_form_can_edit() =>
+            {
+                None
+            }
+            SettingsPart::SubpageEntry(Setting::StatusBar)
+                if !self.switch_on(Setting::StatusBar) =>
             {
                 None
             }
@@ -688,6 +694,44 @@ impl App {
                 | UpdateState::Downloading(..)
                 | UpdateState::Ready(_)
         )
+    }
+
+    /// 返回当前生效的更新通道：优先使用 `config.update_channel`，未配置时按构建版本推断。
+    pub(crate) fn effective_update_channel(&self) -> plinth_config::UpdateChannel {
+        self.config
+            .effective_update_channel(plinth_version::VERSION)
+    }
+
+    /// 将当前更新通道同步到后台更新器（macOS Sparkle / 非 macOS 更新器）。
+    pub(crate) fn sync_update_channel(&self) {
+        let channel = self.effective_update_channel();
+        #[cfg(target_os = "macos")]
+        {
+            crate::macos::set_update_channel(channel);
+        }
+        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
+        {
+            crate::updates::set_channel(channel);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = channel;
+    }
+
+    /// 切换应用内更新通道（稳定版 / 测试版）并写回配置。
+    pub(crate) fn set_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
+        if self.config.update_channel == Some(choice) {
+            return;
+        }
+        self.config.update_channel = Some(choice);
+        if !matches!(
+            *self.link.shared.update_state.borrow(),
+            crate::plinth::UpdateState::Ready(_)
+        ) {
+            *self.link.shared.update.borrow_mut() = None;
+        }
+        self.sync_update_channel();
+        self.save_config();
+        self.request_redraw();
     }
 
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。

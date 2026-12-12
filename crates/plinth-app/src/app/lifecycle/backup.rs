@@ -267,6 +267,15 @@ pub(crate) fn restore_tabs_with(
             doc.set_locked(true);
         }
     }
+    if let Some(session) = session {
+        for &slot in &session.pinned_tabs {
+            if let Some(Some(id)) = opened.get(slot)
+                && let Some(doc) = editor.document_mut(*id)
+            {
+                doc.set_pinned(true);
+            }
+        }
+    }
 
     // 当时的当前标签已不存在时，改为最后一个标签（它可能还没读）。
     editor.active = active
@@ -274,6 +283,16 @@ pub(crate) fn restore_tabs_with(
         .or(editor.documents.len().checked_sub(1));
     if restore_saved_files && let Some(panes) = session.and_then(|s| s.panes.as_ref()) {
         restore_panes(editor, panes, &opened);
+    }
+    let shown = editor.tab_count();
+    let mut pinned_target = 0;
+    for i in 0..shown {
+        if editor.documents[i].is_pinned() {
+            if i != pinned_target {
+                editor.move_document(i, pinned_target);
+            }
+            pinned_target += 1;
+        }
     }
     let current = editor.active().and_then(|d| d.path.clone());
     if let (Some(file), Some(workspace)) = (current, &mut editor.workspace) {

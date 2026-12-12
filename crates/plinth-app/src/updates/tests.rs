@@ -77,14 +77,37 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
 
 #[test]
 fn channels_become_appcast_addresses() {
+    use plinth_config::UpdateChannel;
+
+    let legacy =
+        parse_feeds("global=https://dl.example.com/plinth/ cn=https://dl.example.cn/plinth broken");
     assert_eq!(
-        feeds("global=https://dl.example.com/plinth/ cn=https://dl.example.cn/plinth broken"),
+        legacy.for_channel(UpdateChannel::Stable),
         [
             format!("https://dl.example.com/plinth/{FEED_FILE}"),
             format!("https://dl.example.cn/plinth/{FEED_FILE}"),
         ]
     );
-    assert!(feeds("").is_empty());
+    assert_eq!(
+        legacy.for_channel(UpdateChannel::Beta),
+        legacy.for_channel(UpdateChannel::Stable)
+    );
+
+    let dual = parse_feeds(
+        "beta=https://dl.example.com/beta beta-cn=https://dl.example.cn/beta/ stable=https://dl.example.com/latest",
+    );
+    assert_eq!(
+        dual.for_channel(UpdateChannel::Stable),
+        [format!("https://dl.example.com/latest/{FEED_FILE}")]
+    );
+    assert_eq!(
+        dual.for_channel(UpdateChannel::Beta),
+        [
+            format!("https://dl.example.com/beta/{FEED_FILE}"),
+            format!("https://dl.example.cn/beta/{FEED_FILE}"),
+        ]
+    );
+    assert!(parse_feeds("").is_empty());
 }
 
 #[test]

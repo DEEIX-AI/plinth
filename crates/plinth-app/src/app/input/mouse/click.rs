@@ -139,6 +139,7 @@ impl App {
             self.pointer.close_pressed = self
                 .tab_at(x, y)
                 .and_then(|(index, _)| self.editor.documents.get(index))
+                .filter(|d| !d.is_pinned())
                 .map(|d| d.id);
             return;
         }
@@ -208,15 +209,6 @@ impl App {
 
         // 全屏查看的图位于编辑区上层，落在其范围内的点击只由查看器处理；侧栏分隔条跨越边界，优先于灯箱。
         let target = self.target_at(x, y);
-        if self.panels.doc_chrome.info_open
-            && !self.doc_popover_rect().contains(x, y)
-            && !matches!(
-                target,
-                Target::DocAction(crate::app::workspace::doc_chrome::DocActionButton::Info)
-            )
-        {
-            self.close_doc_info();
-        }
         if !matches!(target, Target::Splitter) && self.diagram_view_mouse_down(x, y) {
             return;
         }
@@ -274,9 +266,6 @@ impl App {
             Target::Scrollbar(Scrollbar::Picker, grab) => {
                 self.grab_scrollbar(Scrollbar::Picker, grab)
             }
-            Target::Scrollbar(Scrollbar::DocPopover, grab) => {
-                self.grab_scrollbar(Scrollbar::DocPopover, grab)
-            }
             _ if self.overlays.picker.open => self.close_picker(),
             Target::Scrollbar(bar @ (Scrollbar::Panel | Scrollbar::Outline), grab) => {
                 self.grab_scrollbar(bar, grab);
@@ -319,8 +308,6 @@ impl App {
             Target::Browser => self.open_in_browser(),
             Target::TerminalButton => self.click_terminal_button(),
             Target::DocAction(button) => self.click_doc_action(button),
-            Target::DocPopoverTab(tab) => self.set_doc_popover_tab(tab),
-            Target::DocPopoverOutline(target) => self.doc_popover_outline_click(target),
             Target::MarkdownLink(link) if self.start_table_handle_drag(link, (x, y)) => {}
             Target::MarkdownLink(link) if self.markdown_link_is_control(link) => {
                 self.open_markdown_link(link);
@@ -369,7 +356,14 @@ impl App {
             Target::PdfThumb(to) => self.scroll_pdf_to(to),
             Target::PdfTool(tool) => self.press_pdf_tool(tool),
             Target::Tab(index, true) => {
-                self.pointer.close_pressed = self.editor.documents.get(index).map(|d| d.id);
+                if let Some(doc) = self.editor.documents.get(index) {
+                    let id = doc.id;
+                    if doc.is_pinned() {
+                        self.set_tab_pinned(id, false);
+                    } else {
+                        self.pointer.close_pressed = Some(id);
+                    }
+                }
             }
             Target::Tab(index, false) => {
                 // 双击预览标签使其成为普通标签。
@@ -387,6 +381,38 @@ impl App {
             Target::TitleBar => self.click_title_bar(x, y),
             Target::WindowControl(control) => self.pointer.control_pressed = Some(control),
             Target::ResizeEdge(direction) => self.start_resize(direction),
+            Target::TreeRowAction(row, action) => {
+                let path = self
+                    .editor
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.rows().get(row))
+                    .map(|e| e.path.clone());
+                if let Some(ws) = &mut self.editor.workspace
+                    && let Some(p) = path.as_deref()
+                {
+                    ws.select_segment(row, Some(p));
+                }
+                self.focus = Focus::Tree;
+                match action {
+                    crate::app::TreeRowAction::NewNote => self.start_new_entry(false),
+                    crate::app::TreeRowAction::More => {
+                        if let Some(btn_rect) = self
+                            .hits
+                            .tree_row_actions
+                            .iter()
+                            .rev()
+                            .find(|&&(_, r, a)| r == row && a == action)
+                            .map(|&(rect, _, _)| rect)
+                        {
+                            self.open_context_menu(
+                                crate::app::input::context_menu::MenuTarget::Tree(path),
+                                crate::app::input::context_menu::menu_below(btn_rect),
+                            );
+                        }
+                    }
+                }
+            }
             Target::Tree(_) => self.click_tree(x, y),
             Target::TreeDisclosure(row) => {
                 if self.pointer.modifiers.alt_key() {

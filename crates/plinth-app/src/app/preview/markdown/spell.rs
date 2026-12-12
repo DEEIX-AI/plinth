@@ -80,6 +80,32 @@ fn spell_key_parts(
 }
 
 impl App {
+    /// 立即对当前可编辑 Markdown 文档触发一次英文拼写扫描并在完成后播报结果数量。
+    pub(in crate::app) fn check_spelling_now(&mut self) {
+        if !self.markdown_live() {
+            return;
+        }
+        if self.config.markdown_spell_check != Some(true) {
+            self.config.markdown_spell_check = Some(true);
+            self.save_config();
+        }
+        self.preview.markdown.spell_cache.clear();
+        self.preview.markdown.spell_deco_key = None;
+        self.preview.markdown.spell_pending_key = None;
+        self.preview.markdown.spell_rx = None;
+        self.preview.markdown.spell_announce_result = true;
+
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let Some(rope) = doc.text().rope().cloned() else {
+            return;
+        };
+        let spell_key = spell_key_parts(&self.config, doc.id, doc.revision, self.palette.error);
+        self.schedule_spell_scan(spell_key, rope);
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn schedule_spell_scan(
         &mut self,
         key: (DocumentId, u64, u64, [u32; 4]),
@@ -174,12 +200,20 @@ impl App {
             })
             .collect();
 
+        let issue_count = built.len();
         self.preview
             .markdown
             .session
             .decorations
             .replace_layer(plinth_richtext::DecorationLayer::SpellCheck, built);
         self.preview.markdown.spell_deco_key = Some(result.key);
+        if std::mem::take(&mut self.preview.markdown.spell_announce_result) {
+            if issue_count == 0 {
+                self.flash(t!("spell-check-clean"));
+            } else {
+                self.flash(t!("spell-check-found", count = issue_count));
+            }
+        }
         self.request_redraw();
     }
 

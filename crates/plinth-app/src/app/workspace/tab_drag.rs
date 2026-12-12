@@ -355,7 +355,21 @@ impl App {
         if self.tabs.widths.len() != self.editor.tab_count() {
             return;
         }
-        let group = self.tab_selection();
+        let Some(dragged_pinned) = self.editor.document(id).map(|d| d.is_pinned()) else {
+            return;
+        };
+        let group: Vec<DocumentId> = self
+            .tab_selection()
+            .into_iter()
+            .filter(|&tab_id| {
+                self.editor
+                    .document(tab_id)
+                    .is_some_and(|d| d.is_pinned() == dragged_pinned)
+            })
+            .collect();
+        if group.is_empty() {
+            return;
+        }
         let before: Vec<(DocumentId, f32)> = (0..self.editor.tab_count())
             .map(|i| (self.editor.documents[i].id, self.tab_slot(i)))
             .collect();
@@ -427,13 +441,24 @@ impl App {
             tabs.widths[from..to].iter().map(|w| w + TAB_GAP).sum()
         };
         let left = self.dragged_tab_left(index, drag.grab);
+        let pinned_count = self
+            .editor
+            .tabs()
+            .iter()
+            .take_while(|d| d.is_pinned())
+            .count();
+        let (min_slot, max_slot) = if self.editor.documents[index].is_pinned() {
+            (0, pinned_count)
+        } else {
+            (pinned_count, self.tabs.widths.len())
+        };
         let block_left = left - span(&self.tabs, lo, index);
         let block_right = left + span(&self.tabs, index, hi + 1) - TAB_GAP;
         let shift = span(&self.tabs, lo, hi + 1);
         loop {
-            let (from, to, offset) = if lo > 0 && block_left < self.tab_center(lo - 1) {
+            let (from, to, offset) = if lo > min_slot && block_left < self.tab_center(lo - 1) {
                 (lo - 1, hi, -shift)
-            } else if hi + 1 < self.tabs.widths.len() && block_right > self.tab_center(hi + 1) {
+            } else if hi + 1 < max_slot && block_right > self.tab_center(hi + 1) {
                 (hi + 1, lo, shift)
             } else {
                 break;

@@ -39,6 +39,7 @@ pub(crate) struct FlatNoteItem {
     pub(crate) ext: String,
     pub(crate) excerpt: [String; 2],
     pub(crate) modified_secs: Option<u64>,
+    pub(crate) pinned: bool,
 }
 
 /// 侧栏平铺笔记列表的缓存与滚动状态。
@@ -71,7 +72,13 @@ impl FlatNotes {
     }
 
     /// 如果目录或设置变化或缓存已脏，重新扫描 `root` 下的平铺笔记列表。
-    pub(crate) fn sync(&mut self, root: &Path, show_hidden: bool, reverse: bool) {
+    pub(crate) fn sync(
+        &mut self,
+        root: &Path,
+        show_hidden: bool,
+        reverse: bool,
+        pinned_notes: &[PathBuf],
+    ) {
         if !self.dirty
             && self.root.as_deref() == Some(root)
             && self.show_hidden == show_hidden
@@ -79,31 +86,43 @@ impl FlatNotes {
         {
             return;
         }
-        self.refresh(root, show_hidden, reverse);
+        self.refresh(root, show_hidden, reverse, pinned_notes);
     }
 
-    /// 扫描工作区 `root` 并按最近修改时间倒序排序（无修改时间时按路径排序）。
-    pub(crate) fn refresh(&mut self, root: &Path, show_hidden: bool, reverse: bool) {
+    /// 扫描工作区 `root` 并按置顶优先、最近修改时间倒序排序（无修改时间时按路径排序）。
+    pub(crate) fn refresh(
+        &mut self,
+        root: &Path,
+        show_hidden: bool,
+        reverse: bool,
+        pinned_notes: &[PathBuf],
+    ) {
         self.root = Some(root.to_path_buf());
         self.show_hidden = show_hidden;
         self.reverse = reverse;
         self.dirty = false;
         self.items.clear();
 
+        let pinned_set: std::collections::HashSet<&Path> =
+            pinned_notes.iter().map(PathBuf::as_path).collect();
         let mut items = Vec::new();
-        collect_dir(root, root, 0, show_hidden, &mut items);
+        collect_dir(root, root, 0, show_hidden, &pinned_set, &mut items);
 
-        items.sort_by(|a, b| match (b.modified_secs, a.modified_secs) {
-            (Some(bt), Some(at)) if bt != at => bt.cmp(&at),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            _ => {
-                if reverse {
-                    b.relative.cmp(&a.relative)
-                } else {
-                    a.relative.cmp(&b.relative)
-                }
-            }
+        items.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| match (b.modified_secs, a.modified_secs) {
+                    (Some(bt), Some(at)) if bt != at => bt.cmp(&at),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    _ => {
+                        if reverse {
+                            b.relative.cmp(&a.relative)
+                        } else {
+                            a.relative.cmp(&b.relative)
+                        }
+                    }
+                })
         });
         self.items = items;
     }
@@ -118,6 +137,7 @@ fn collect_dir(
     dir: &Path,
     depth: usize,
     show_hidden: bool,
+    pinned_set: &std::collections::HashSet<&Path>,
     out: &mut Vec<FlatNoteItem>,
 ) {
     if depth > MAX_DEPTH || out.len() >= MAX_ITEMS {
@@ -140,16 +160,22 @@ fn collect_dir(
             continue;
         }
         match entry.kind {
-            EntryKind::Dir => collect_dir(root, &entry.path, depth + 1, show_hidden, out),
+            EntryKind::Dir => {
+                collect_dir(root, &entry.path, depth + 1, show_hidden, pinned_set, out)
+            }
             EntryKind::File if is_flat_note(&entry.path) => {
-                out.push(build_item(root, &entry.path, &entry.name));
+                let pinned = pinned_set.contains(entry.path.as_path())
+                    || plinth_config::files::canonicalize(&entry.path)
+                        .ok()
+                        .is_some_and(|canon| pinned_set.contains(canon.as_path()));
+                out.push(build_item(root, &entry.path, &entry.name, pinned));
             }
             EntryKind::File => {}
         }
     }
 }
 
-fn build_item(root: &Path, path: &Path, file_name: &str) -> FlatNoteItem {
+fn build_item(root: &Path, path: &Path, file_name: &str, pinned: bool) -> FlatNoteItem {
     let rel = path.strip_prefix(root).ok();
     let relative = rel
         .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -182,6 +208,7 @@ fn build_item(root: &Path, path: &Path, file_name: &str) -> FlatNoteItem {
         ext,
         excerpt,
         modified_secs,
+        pinned,
     }
 }
 

@@ -92,7 +92,7 @@ pub(in crate::view) fn draw_app_menu_button(app: &App, frame: &mut Frame<'_>) {
     icons::menu(frame, center(button), p.text_muted, button);
 }
 
-/// 绘制侧栏开关按钮；侧栏展开时图标显示为展开状态。
+/// 绘制侧栏开关按钮（独立文档窗口绘制常驻大纲图标；普通工作区绘制侧栏收缩图标）。
 pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
     if !app.sidebar_button_shown() {
         return;
@@ -100,17 +100,36 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let button = app.layout.sidebar_button;
     let open = app.sidebar_open();
+    let standalone = app.window.standalone_doc;
 
     let hovered = app.pointer.hover == Hover::SidebarButton;
-    draw_button(frame, p, button, app.layout.window, hovered, false);
-    let color = if hovered {
+    draw_button(
+        frame,
+        p,
+        button,
+        app.layout.window,
+        hovered,
+        standalone && open,
+    );
+    let color = if hovered || (standalone && open) {
         p.text
     } else if app.writing_workspace() {
         p.chrome_icon()
     } else {
         p.text_muted
     };
-    icons::sidebar(frame, center(button), open, color, button);
+    if standalone {
+        icons::lucide(
+            frame,
+            super::notebook::outline_tab_icon(app),
+            center(button),
+            15.0,
+            color,
+            button,
+        );
+    } else {
+        icons::sidebar(frame, center(button), open, color, button);
+    }
 }
 
 #[cfg(test)]

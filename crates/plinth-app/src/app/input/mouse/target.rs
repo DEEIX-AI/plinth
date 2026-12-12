@@ -27,29 +27,6 @@ impl App {
         if let Some(control) = self.window_control_at(x, y) {
             return Target::WindowControl(control);
         }
-        if self.panels.doc_chrome.info_open && self.doc_popover_rect().contains(x, y) {
-            if let Some(tab) = hit(&self.hits.doc_popover_tabs, x, y) {
-                return Target::DocPopoverTab(tab);
-            }
-            if self.doc_popover_outline_shown() {
-                let body = self.doc_popover_body_rect();
-                let content = self.doc_popover_outline_content_height();
-                if body.contains(x, y)
-                    && x >= body.right() - SCROLLBAR_HIT
-                    && let Some(thumb) =
-                        scrollbar_thumb(body, self.panels.doc_chrome.outline_scroll, content)
-                {
-                    return Target::Scrollbar(
-                        Scrollbar::DocPopover,
-                        thumb_grab(y, thumb.y, thumb.h),
-                    );
-                }
-            }
-            if let Some(target) = hit(&self.hits.doc_popover_outline, x, y) {
-                return Target::DocPopoverOutline(target);
-            }
-            return Target::Blocked;
-        }
         // 链接地址的补全列表浮在文字上。
         if let Some(card) = self.hits.suggest_card
             && card.contains(x, y)
@@ -192,11 +169,23 @@ impl App {
             }
             return Target::Blocked;
         }
+        if let Some(index) = hit(&self.hits.crumbs, x, y) {
+            return Target::Crumb(index);
+        }
         if l.view_header.contains(x, y) {
             return Target::Blocked;
         }
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
+        }
+        if let Some(&(_, row, action)) = self
+            .hits
+            .tree_row_actions
+            .iter()
+            .rev()
+            .find(|(rect, _, _)| rect.contains(x, y))
+        {
+            return Target::TreeRowAction(row, action);
         }
         // 展开的行覆盖文件树的滚动条，鼠标进入滚动条时该行不收起。
         if let Some((bar, grab)) = self
@@ -207,9 +196,6 @@ impl App {
         }
         if l.minimap.contains(x, y) {
             return Target::Minimap;
-        }
-        if let Some(index) = hit(&self.hits.crumbs, x, y) {
-            return Target::Crumb(index);
         }
         if let Some(item) = hit(&self.hits.status, x, y) {
             return Target::Status(item);
@@ -559,12 +545,8 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 文档操作胶囊中的一个按钮（`ⓘ` · `⋯`）。
+    /// 文档操作按钮（`⋯`）。
     DocAction(crate::app::workspace::doc_chrome::DocActionButton),
-    /// 浮动文档信息卡顶部标签按钮。
-    DocPopoverTab(crate::app::workspace::doc_chrome::DocPopoverTab),
-    /// 浮动文档信息卡「大纲」列表行。
-    DocPopoverOutline(crate::app::OutlineTarget),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。
@@ -601,6 +583,8 @@ pub(super) enum Target {
     ResizeEdge(winit::window::ResizeDirection),
     /// 文件树（含向右展开显示全名的区域），参数为鼠标所在的行。
     Tree(Option<usize>),
+    /// Directory row hover quick action button (`+` or `…`).
+    TreeRowAction(usize, crate::app::TreeRowAction),
     TreeDisclosure(usize),
     Placeholder(crate::app::PlaceholderAction),
     Diff(crate::app::DiffTarget),

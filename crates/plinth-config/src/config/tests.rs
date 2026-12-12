@@ -265,6 +265,12 @@ fn round_trips_through_json() {
         ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
         ui_accent_color: Some("#285E50".to_string()),
         ui_word_count_unit: Some(WordCountUnit::Characters),
+        status_bar_show_words: Some(false),
+        status_bar_show_lines: Some(false),
+        status_bar_show_read_time: Some(false),
+        status_bar_show_modified: Some(false),
+        status_bar_show_created: Some(true),
+        status_bar_date_format: Some(StatusBarDateFormat::FullDateTime),
         smooth_scrolling: Some(false),
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
@@ -348,6 +354,7 @@ fn round_trips_through_json() {
         markdown_image_localize_remote: Some(true),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
+        update_channel: Some(UpdateChannel::Beta),
         confirm_drag_and_drop: Some(false),
         compact_folders: Some(false),
         preview_on_click: Some(true),
@@ -1150,4 +1157,72 @@ fn export_layout_scale_and_after_action_fields_validate_and_round_trip() {
     assert_eq!(invalid.export_image_scale, None);
     assert_eq!(invalid.export_after_action, None);
     assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn status_bar_customization_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "ui": {
+            "statusBarShowWords": false,
+            "statusBarShowLines": true,
+            "statusBarShowReadTime": false,
+            "statusBarShowModified": true,
+            "statusBarShowCreated": true,
+            "statusBarDateFormat": "relative"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.status_bar_show_words, Some(false));
+    assert_eq!(parsed.status_bar_show_lines, Some(true));
+    assert_eq!(parsed.status_bar_show_read_time, Some(false));
+    assert_eq!(parsed.status_bar_show_modified, Some(true));
+    assert_eq!(parsed.status_bar_show_created, Some(true));
+    assert_eq!(
+        parsed.status_bar_date_format,
+        Some(StatusBarDateFormat::Relative)
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    for fmt in StatusBarDateFormat::ALL {
+        let json = format!(r#"{{"ui":{{"statusBarDateFormat":"{}"}}}}"#, fmt.name());
+        let (cfg, probs) = Config::parse(&json);
+        assert!(probs.is_empty(), "{probs:?}");
+        assert_eq!(cfg.status_bar_date_format, Some(fmt));
+    }
+
+    let (invalid, problems) =
+        Config::parse(r#"{"ui": {"statusBarShowWords": "yes", "statusBarDateFormat": "iso8601"}}"#);
+    assert_eq!(invalid.status_bar_show_words, None);
+    assert_eq!(invalid.status_bar_date_format, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn update_channel_defaults_by_version_validates_and_round_trips() {
+    let default_cfg = Config::default();
+    assert_eq!(
+        default_cfg.effective_update_channel("0.1.0"),
+        UpdateChannel::Stable
+    );
+    assert_eq!(
+        default_cfg.effective_update_channel("0.1.0-beta.2"),
+        UpdateChannel::Beta
+    );
+
+    for channel in UpdateChannel::ALL {
+        let json = format!(r#"{{"update":{{"channel":"{}"}}}}"#, channel.name());
+        let (parsed, problems) = Config::parse(&json);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(parsed.update_channel, Some(channel));
+        assert_eq!(parsed.effective_update_channel("0.1.0"), channel);
+        assert_eq!(parsed.effective_update_channel("0.1.0-beta.2"), channel);
+    }
+
+    let (invalid, problems) = Config::parse(r#"{"update": {"channel": "nightly"}}"#);
+    assert_eq!(invalid.update_channel, None);
+    assert_eq!(problems.len(), 1);
 }

@@ -53,6 +53,7 @@ pub(super) fn command_anchor_icon(command: MenuCommand) -> Option<MenuAnchorIcon
         MenuCommand::SplitDown => Some(MenuAnchorIcon::SplitDown),
         MenuCommand::AddBookmark => Some(MenuAnchorIcon::Bookmark),
         MenuCommand::CopyLinkAddress | MenuCommand::TreeCopyNoteLink => Some(MenuAnchorIcon::Link),
+        MenuCommand::TreePinNote(_) | MenuCommand::PinTab(_) => Some(MenuAnchorIcon::Pin),
         MenuCommand::OpenImage => Some(MenuAnchorIcon::Image),
         MenuCommand::Table("sort-asc") | MenuCommand::BaseSortAsc => Some(MenuAnchorIcon::SortAsc),
         MenuCommand::Table("sort-desc") | MenuCommand::BaseSortDesc => {
@@ -198,7 +199,7 @@ mod tests {
     fn context_menus_have_no_duplicate_anchors() {
         assert_unique_anchors_in_menu(&tree_menu(Some(EntryKind::Dir), true), "tree_menu");
         assert_unique_anchors_in_menu(&tree_selection_menu(2), "tree_selection_menu");
-        assert_unique_anchors_in_menu(&tab_menu((0, 0), 1, 3, true, true, true), "tab_menu");
+        assert_unique_anchors_in_menu(&tab_menu((0, 0), 1, 3, true, true, true, false), "tab_menu");
         assert_unique_anchors_in_menu(&editor_menu(true, true, false), "editor_menu");
         assert_unique_anchors_in_menu(
             &terminal_menu(true, true, Some((true, true))),

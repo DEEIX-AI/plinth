@@ -343,6 +343,10 @@ impl App {
             }
             MenuTarget::AccentColor => accent_color_menu(),
             MenuTarget::WordCountUnit => word_count_unit_menu(),
+            MenuTarget::Zoom => crate::app::settings::ZOOM_STEPS
+                .iter()
+                .map(|&pct| MenuEntry::Item(MenuCommand::ZoomPercent(pct), true))
+                .collect(),
             MenuTarget::MarkdownFontSize => markdown_font_size_menu(),
             MenuTarget::LineHeight => line_height_menu(),
             MenuTarget::LetterSpacing => letter_spacing_menu(),
@@ -717,21 +721,40 @@ impl App {
                 let path = docs[index].path.as_deref();
                 let span = self.tab_span(*id, index);
                 let selection = self.tab_selection();
-                let selected = if selection.contains(id) {
-                    selection.len()
+                let selected_ids = if selection.contains(id) {
+                    selection
                 } else {
-                    1
+                    vec![*id]
                 };
                 let relative = path.is_some_and(|p| self.relative_path(p).is_some());
+                let doc = &docs[index];
+                let pinned = doc.is_pinned();
                 let mut menu = tab_menu(
                     span,
-                    selected,
+                    selected_ids.len(),
                     docs.len(),
                     path.is_some(),
                     relative,
-                    docs.iter().any(|d| !d.is_dirty()),
+                    docs.iter().any(|d| !d.is_dirty() && !d.is_pinned()),
+                    pinned,
                 );
-                let doc = &docs[index];
+                let closable_other = docs
+                    .iter()
+                    .any(|d| !d.is_pinned() && !selected_ids.contains(&d.id));
+                let closable_left = docs[..span.0].iter().any(|d| !d.is_pinned());
+                let closable_right = docs[span.1 + 1..].iter().any(|d| !d.is_pinned());
+                let closable_any = docs.iter().any(|d| !d.is_pinned());
+                for entry in &mut menu {
+                    if let MenuEntry::Item(cmd, enabled) = entry {
+                        match cmd {
+                            MenuCommand::CloseOthers => *enabled = closable_other,
+                            MenuCommand::CloseLeft => *enabled = closable_left,
+                            MenuCommand::CloseRight => *enabled = closable_right,
+                            MenuCommand::CloseAll => *enabled = closable_any,
+                            _ => {}
+                        }
+                    }
+                }
                 if doc.can_lock() && doc.shows_text() {
                     let command = MenuCommand::ReadOnly(!doc.is_locked());
                     menu.extend([MenuEntry::Separator, MenuEntry::Item(command, true)]);
@@ -807,9 +830,32 @@ impl App {
                 search_result_menu(m.is_none(), self.panels.global.replace_open)
             }
             MenuTarget::TreeTools => self.tree_tools_menu(),
-            MenuTarget::TabList => (0..self.editor.tab_count())
-                .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
-                .collect(),
+            MenuTarget::TabList => {
+                let count = self.editor.tab_count();
+                let mut items: Vec<MenuEntry> = (0..count)
+                    .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
+                    .collect();
+                if count > 0 {
+                    let docs = self.editor.tabs();
+                    let active = self.editor.active;
+                    let active_id = active.and_then(|i| docs.get(i)).map(|d| d.id);
+                    let has_saved = docs.iter().any(|d| !d.is_dirty() && !d.is_pinned());
+                    let has_closable_other = active_id
+                        .is_some_and(|id| docs.iter().any(|d| !d.is_pinned() && d.id != id));
+                    let has_closable_right =
+                        active.is_some_and(|i| docs[i + 1..].iter().any(|d| !d.is_pinned()));
+                    let has_closable_any = docs.iter().any(|d| !d.is_pinned());
+                    items.push(MenuEntry::Separator);
+                    items.push(MenuEntry::Item(
+                        MenuCommand::CloseOthers,
+                        has_closable_other,
+                    ));
+                    items.push(MenuEntry::Item(MenuCommand::CloseRight, has_closable_right));
+                    items.push(MenuEntry::Item(MenuCommand::CloseSaved, has_saved));
+                    items.push(MenuEntry::Item(MenuCommand::CloseAll, has_closable_any));
+                }
+                items
+            }
             MenuTarget::TerminalShells => (0..self.terminal_shell_list().len())
                 .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
                 .collect(),
@@ -1139,6 +1185,7 @@ impl App {
                 Item(NotebookNameOrder(false), true),
                 Item(NotebookNameOrder(true), true),
                 Item(TreeModifiedOrder, true),
+                Item(TreeCreatedOrder, true),
                 Item(TreeManualOrder, true),
                 Separator,
                 Item(NotebookShowHidden, true),

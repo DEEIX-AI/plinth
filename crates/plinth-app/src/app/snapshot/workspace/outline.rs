@@ -795,18 +795,6 @@ fn outline_clears_when_switching_from_note_to_folder_or_closing_doc() {
     assert!(app.panels.outline.items.is_empty());
     assert_eq!(app.panels.outline.empty, Some(OutlineEmpty::NoFile));
 
-    // `ⓘ` 弹窗切到大纲页后切回文件夹主页时，同样清空。
-    app.show_files();
-    app.open_path(&note);
-    app.toggle_doc_info();
-    app.set_doc_popover_tab(crate::app::workspace::doc_chrome::DocPopoverTab::Outline);
-    paint(&mut app);
-    assert_eq!(app.panels.outline.items.len(), 2);
-    app.browse_library_folder(dir.clone(), Focus::Editor);
-    paint(&mut app);
-    assert!(app.panels.outline.items.is_empty());
-    assert_eq!(app.panels.outline.empty, Some(OutlineEmpty::NoFile));
-
     // 打开笔记看侧栏大纲后关闭全部文档，也必须刷新为空状态（含独立窗 active=None 与工作区回到主页）。
     app.open_path(&note);
     app.run_action(Action::ShowOutline);

@@ -539,4 +539,55 @@ impl App {
             .sync_after_programmatic_edit(editing, true, current);
         self.request_redraw();
     }
+
+    /// Returns the link destination under the caret in the active Markdown document, if any.
+    pub(in crate::app) fn markdown_link_at_caret(&self) -> Option<String> {
+        let doc = self.editor.active()?;
+        let caret = self.live_caret_source()?;
+        if self.preview.markdown.doc == Some(doc.id)
+            && self.preview.markdown.checked == Some(doc.revision)
+            && let Some(parsed) = self.preview.markdown.session.parsed.as_ref()
+        {
+            return parsed
+                .links_with_ranges()
+                .into_iter()
+                .find(|(range, url)| {
+                    !url.starts_with('\u{1}') && range.start <= caret && caret <= range.end
+                })
+                .map(|(_, url)| url.to_owned());
+        }
+        let rope = doc.text().rope()?;
+        let line_idx = rope.byte_to_line(caret.min(rope.len_bytes()));
+        let line_start = rope.line_to_byte(line_idx);
+        let line = rope.line(line_idx).to_string();
+        let local_caret = caret.saturating_sub(line_start);
+        plinth_preview::markdown::parse(&line)
+            .links_with_ranges()
+            .into_iter()
+            .find(|(range, url)| {
+                !url.starts_with('\u{1}') && range.start <= local_caret && local_caret <= range.end
+            })
+            .map(|(_, url)| url.to_owned())
+    }
+
+    /// Opens the Markdown link or wiki link at the caret.
+    pub(in crate::app) fn open_link_at_caret(&mut self) {
+        let Some(url) = self.markdown_link_at_caret() else {
+            return;
+        };
+        self.open_markdown_link_target(&url);
+    }
+
+    /// Copies the Markdown link destination at the caret to the clipboard.
+    pub(in crate::app) fn copy_link_address_at_caret(&mut self) {
+        let Some(url) = self.markdown_link_at_caret() else {
+            return;
+        };
+        let address = url
+            .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
+            .unwrap_or(&url)
+            .to_owned();
+        self.set_clipboard(address, false);
+        self.flash(t!("settings-copied"));
+    }
 }

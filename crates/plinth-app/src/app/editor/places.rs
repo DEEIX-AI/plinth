@@ -88,6 +88,8 @@ impl App {
         self.overlays.picker.places_in = self.clock(POPUP_IN);
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.themes = false;
+        self.overlays.picker.theme_rows.clear();
         self.overlays.picker.places = Some(Places {
             kind,
             items,

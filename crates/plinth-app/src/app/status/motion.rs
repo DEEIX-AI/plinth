@@ -38,12 +38,20 @@ pub enum StatusKey {
     WorkspaceInfo,
     /// 保存 / 编辑状态。
     SaveState,
+    /// 创建日期（图标 + 时间）。
+    CreatedDate,
+    /// 编辑日期（图标 + 时间）。
+    ModifiedDate,
     /// Markdown 文档的字数，有选区时另有选中部分的字数。
     Words,
     /// Markdown 文档的总行数。
     Lines,
     /// Markdown 文档的预计阅读时长。
     ReadTime,
+    /// 指向当前笔记的反向链接数。
+    Backlinks,
+    /// 当前界面缩放比例（非 100% 时显示）。
+    Zoom,
     /// 光标位置、选中的字符数或多光标的选区个数。
     Position,
     /// 行尾。

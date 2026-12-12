@@ -57,6 +57,23 @@ fn case_changes_the_selection_or_the_word_at_the_caret() {
 }
 
 #[test]
+fn full_half_width_toggles_ascii_and_spaces() {
+    assert_eq!(
+        run(
+            "ＡＢＣ　１２３！",
+            Selection::new(0, 8),
+            convert_full_half_width
+        ),
+        Some(("ABC 123!".into(), Selection::new(0, 8)))
+    );
+    assert_eq!(
+        run("Hello, 123!", Selection::point(2), convert_full_half_width),
+        Some(("Ｈｅｌｌｏ，　１２３！".into(), Selection::point(2)))
+    );
+    assert!(run("纯中文测试", Selection::point(2), convert_full_half_width).is_none());
+}
+
+#[test]
 fn sorting_sorts_the_selected_lines_or_the_whole_file() {
     let sort = |t: &Rope, s| sort_lines(t, s, false);
     // 选区在一行之内：排整个文件，末尾的空行不动；比较时忽略大小写，相同时小写在前。

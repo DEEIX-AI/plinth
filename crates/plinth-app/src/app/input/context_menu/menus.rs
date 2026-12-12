@@ -204,12 +204,15 @@ pub fn tab_menu(
     has_path: bool,
     in_workspace: bool,
     any_saved: bool,
+    pinned: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
     vec![
-        Item(Close, true),
+        Item(PinTab(!pinned), true),
+        Separator,
+        Item(Close, !pinned),
         Item(CloseOthers, selected < count),
         Item(CloseLeft, first > 0),
         Item(CloseRight, last + 1 < count),

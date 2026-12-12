@@ -385,6 +385,8 @@ pub enum Setting {
     MarkdownTypewriter,
     /// 定时检查更新。
     CheckUpdates,
+    /// 应用内更新检查使用的版本通道（稳定版 / 测试版）。
+    UpdateChannel,
     /// 联网命令的代理策略（跟随系统 / 直连 / 自定义地址）。
     NetworkProxy,
     /// 重置所有确认弹窗的「不再询问」记录。
@@ -588,6 +590,18 @@ pub enum Setting {
     ExportSubpageMarkdownFrontMatter,
     /// 导入与导出二级页：预设 Markdown 双链转相对链接。
     ExportSubpageMarkdownWikilinks,
+    /// 外观 → 状态栏二级页：显示字数统计。
+    StatusBarShowWords,
+    /// 外观 → 状态栏二级页：显示行数。
+    StatusBarShowLines,
+    /// 外观 → 状态栏二级页：显示预计阅读时间。
+    StatusBarShowReadTime,
+    /// 外观 → 状态栏二级页：显示编辑日期。
+    StatusBarShowModified,
+    /// 外观 → 状态栏二级页：显示创建日期。
+    StatusBarShowCreated,
+    /// 外观 → 状态栏二级页：创建/编辑日期格式。
+    StatusBarDateFormat,
     /// 同步二级页：当前工作区与托管状态摘要。
     SyncFormWorkspace,
     /// 同步二级页：启用该工作区远端同步绑定。
@@ -666,6 +680,7 @@ impl Setting {
                 }
             }
             for (entry, page) in [
+                (Setting::StatusBar, SettingsPage::Appearance),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
                 (Setting::SyncProfileForm, SettingsPage::Sync),
             ] {
@@ -855,6 +870,18 @@ const SYNC_CHANNEL_LABELS: [Label; 4] = [
     || t!("settings-sync-channel-webdav"),
 ];
 
+const STATUS_BAR_DATE_FORMAT_LABELS: [Label; 4] = [
+    || t!("settings-status-bar-date-format-relative"),
+    || t!("settings-status-bar-date-format-short"),
+    || t!("settings-status-bar-date-format-full"),
+    || t!("settings-status-bar-date-format-date"),
+];
+
+const UPDATE_CHANNEL_LABELS: [Label; 2] = [
+    || t!("settings-update-channel-stable"),
+    || t!("settings-update-channel-beta"),
+];
+
 impl Setting {
     /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
@@ -863,6 +890,7 @@ impl Setting {
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
             Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
@@ -889,6 +917,7 @@ impl Setting {
             Setting::SyncFormChannel => Some(&SYNC_CHANNEL_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
+            Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
             _ => None,
         }
     }

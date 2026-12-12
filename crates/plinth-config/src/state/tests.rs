@@ -119,6 +119,8 @@ fn sample() -> State {
                     PathBuf::from("/a/项目"),
                     vec!["lib.rs".into(), "main.rs".into()],
                 )],
+                pinned_notes: vec![PathBuf::from("/a/项目/README.md")],
+                pinned_tabs: vec![0, 2],
                 window: Some(WindowFrame {
                     position: Some((0.0, 25.0)),
                     width: 1440.0,
@@ -165,6 +167,8 @@ fn sample() -> State {
                 sidebar_hidden: false,
                 manual_sort: false,
                 manual_orders: Vec::new(),
+                pinned_notes: Vec::new(),
+                pinned_tabs: Vec::new(),
                 window: None,
                 panes: None,
             },
@@ -426,6 +430,8 @@ fn sessions_are_kept_per_folder() {
         sidebar_hidden: false,
         manual_sort: false,
         manual_orders: Vec::new(),
+        pinned_notes: Vec::new(),
+        pinned_tabs: Vec::new(),
         window: None,
         panes: None,
     });
@@ -644,4 +650,35 @@ fn folderless_session_roundtrips_through_state_json() {
     assert_eq!(session.tabs, [Tab::File(note)]);
     assert_eq!(session.active, Some(0));
     assert!(session.sidebar_hidden);
+}
+
+#[test]
+fn pinned_notes_and_tabs_roundtrip_and_default_when_missing() {
+    let mut state = State::default();
+    let dir = PathBuf::from("/notes/vault");
+    let note_a = dir.join("置顶.md");
+    let note_b = dir.join("sub/计划.md");
+    state.set_session(Session {
+        folder: dir.clone(),
+        tabs: vec![
+            Tab::File(note_a.clone()),
+            Tab::Untitled("draft-1".into()),
+            Tab::File(note_b.clone()),
+        ],
+        pinned_notes: vec![note_a.clone(), note_b.clone()],
+        pinned_tabs: vec![0, 1],
+        ..Session::default()
+    });
+    let parsed = State::parse(&state.to_json());
+    let session = parsed.session_for(&dir).unwrap();
+    assert_eq!(session.pinned_notes, vec![note_a, note_b]);
+    assert_eq!(session.pinned_tabs, vec![0, 1]);
+
+    // Missing keys default empty, and out-of-range / negative / duplicate indices are ignored.
+    let malformed = State::parse(
+        r#"{"sessions":[{"folder":"/legacy","files":["/legacy/a.md"],"pinnedTabs":[0,0,-1,99,"bad"]}]}"#,
+    );
+    let legacy_session = malformed.session_for(Path::new("/legacy")).unwrap();
+    assert!(legacy_session.pinned_notes.is_empty());
+    assert_eq!(legacy_session.pinned_tabs, vec![0]);
 }

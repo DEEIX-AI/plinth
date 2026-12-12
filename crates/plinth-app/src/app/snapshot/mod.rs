@@ -421,6 +421,11 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             let row = layout.row(setting).unwrap().row;
             Rect::new(row.x, row.y, crate::theme::SETTINGS_INSET, row.h)
         }
+        SettingsPart::SubpageEntry(s) => {
+            let row = layout.row(s).unwrap();
+            let w = (row.control.x - row.row.x - 8.0).max(16.0);
+            Rect::new(row.row.x, row.row.y, w, row.row.h)
+        }
         SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Action(s) => {
             if layout.page == SettingsPage::Agent && !layout.searching {
                 app.agent_layout(layout.body)

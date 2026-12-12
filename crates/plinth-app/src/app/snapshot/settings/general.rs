@@ -37,6 +37,7 @@ fn general_page_groups_and_platform_items_match_design() {
         macos[2].items,
         [
             Setting::CheckUpdates,
+            Setting::UpdateChannel,
             Setting::Updates,
             Setting::NetworkProxy,
         ]
@@ -68,6 +69,7 @@ fn general_page_groups_and_platform_items_match_design() {
         other[2].items,
         [
             Setting::CheckUpdates,
+            Setting::UpdateChannel,
             Setting::Updates,
             Setting::NetworkProxy,
         ]
@@ -406,4 +408,39 @@ fn general_page_renders_without_demo_banners_across_external_open_modes() {
     }
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn update_channel_segment_switches_and_persists() {
+    use plinth_config::UpdateChannel;
+
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::General);
+    paint(&mut app);
+
+    let row = app
+        .settings_layout()
+        .row(Setting::UpdateChannel)
+        .expect("UpdateChannel should be on General page")
+        .row;
+    if row.bottom() > app.settings_layout().body.bottom() {
+        app.settings.scroll = (row.bottom() - app.settings_layout().body.bottom() + 12.0)
+            .min(app.settings_layout().max_scroll());
+    }
+    paint(&mut app);
+
+    let default_index =
+        usize::from(UpdateChannel::for_version(plinth_version::VERSION) == UpdateChannel::Beta);
+    assert_eq!(app.segmented_index(Setting::UpdateChannel), default_index);
+
+    click_part(&mut app, SettingsPart::Segment(Setting::UpdateChannel, 1));
+    assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
+    assert_eq!(app.effective_update_channel(), UpdateChannel::Beta);
+    assert_eq!(app.segmented_index(Setting::UpdateChannel), 1);
+
+    click_part(&mut app, SettingsPart::Segment(Setting::UpdateChannel, 0));
+    assert_eq!(app.config.update_channel, Some(UpdateChannel::Stable));
+    assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
+    assert_eq!(app.segmented_index(Setting::UpdateChannel), 0);
 }

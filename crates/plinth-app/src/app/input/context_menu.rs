@@ -117,6 +117,8 @@ pub enum MenuCommand {
     NotebookOutline,
     NotebookNameOrder(bool),
     TreeModifiedOrder,
+    /// 按创建时间降序排列文件树。
+    TreeCreatedOrder,
     TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
@@ -131,6 +133,10 @@ pub enum MenuCommand {
     OpenGroup(usize),
     /// 最近列表第几项这一组中的第几个目录（0 为打开的目录）：单独打开它。
     GroupFolder(usize, usize),
+    /// 在文件树中导出指定路径的 Markdown 笔记。
+    TreeExport(crate::app::export::ExportFormat),
+    /// 合并文件树中多选的 Markdown 笔记。
+    TreeMergeNotes,
     /// 在系统文件管理器中显示。
     Reveal,
     OpenInTerminal,
@@ -170,6 +176,8 @@ pub enum MenuCommand {
     ReadOnly(bool),
     /// 把窗口里的全部标签设为只读（`true`）或恢复。
     ReadOnlyAll(bool),
+    /// Pin (`true`) or unpin (`false`) an editor tab at the left of the tab strip.
+    PinTab(bool),
     /// 「快捷键」页：按新键取代命令原有的快捷键。
     ShortcutChange,
     /// 「快捷键」页：移除命令的全部快捷键。
@@ -372,6 +380,8 @@ pub enum MenuCommand {
     CopyRichText,
     CopyPlainText,
     CopyHtml,
+    /// 界面缩放比例选项（百分比）。
+    ZoomPercent(u16),
     EditProperty,
     PropertyExportYaml,
     PropertyImportYaml,
@@ -423,18 +433,18 @@ pub enum MenuCommand {
     TreeOpenSplitRight,
     /// 拷贝笔记 `[[标题]]` 双链。
     TreeCopyNoteLink,
-    /// 置顶笔记（待实现占位）。
-    TreePinNotePlanned,
+    /// Pin (`true`) or unpin (`false`) a note in the file tree and flat list.
+    TreePinNote(bool),
     /// 复制为富文本。
     TreeCopyAsRichText,
     /// 复制为 HTML。
     TreeCopyAsHtml,
     /// 复制为纯文本。
     TreeCopyAsPlainText,
-    /// 创建笔记副本（待实现占位）。
-    TreeDuplicateNotePlanned,
-    /// 移动到…（待实现占位）。
-    TreeMoveToPlanned,
+    /// Duplicate note or file.
+    TreeDuplicateNote,
+    /// Move note or file to another folder.
+    TreeMoveTo,
     /// `.base` 数据库表头菜单：升序排序。
     BaseSortAsc,
     /// `.base` 数据库表头菜单：降序排序。
@@ -489,7 +499,19 @@ impl MenuCommand {
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
+            MenuCommand::TreeCreatedOrder => t!("workspace-tree-created-order"),
             MenuCommand::TreeManualOrder => t!("workspace-tree-manual-order"),
+            MenuCommand::TreeExport(format) => {
+                use crate::app::export::ExportFormat::*;
+                match format {
+                    Pdf => Action::ExportPdf.title(),
+                    Html => Action::ExportHtml.title(),
+                    Png => Action::ExportImage.title(),
+                    Markdown => Action::ExportMarkdown.title(),
+                    Docx => Action::ExportDocx.title(),
+                }
+            }
+            MenuCommand::TreeMergeNotes => t!("menu-tree-merge-notes"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
             MenuCommand::SwitchNotebookWorkspace(_)
             | MenuCommand::OpenNotebookWorkspaceInNewWindow(_) => "",
@@ -527,6 +549,8 @@ impl MenuCommand {
             MenuCommand::ReadOnly(false) => t!("menu-clear-read-only"),
             MenuCommand::ReadOnlyAll(true) => t!("menu-set-read-only-all"),
             MenuCommand::ReadOnlyAll(false) => t!("menu-clear-read-only-all"),
+            MenuCommand::PinTab(true) => t!("menu-tab-pin"),
+            MenuCommand::PinTab(false) => t!("menu-tab-unpin"),
             MenuCommand::ShortcutChange => t!("menu-shortcut-change"),
             MenuCommand::ShortcutRemove => t!("menu-shortcut-remove"),
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
@@ -679,12 +703,13 @@ impl MenuCommand {
             },
             MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
             MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
-            MenuCommand::TreePinNotePlanned => t!("menu-tree-pin-note"),
+            MenuCommand::TreePinNote(true) => t!("menu-tree-pin-note"),
+            MenuCommand::TreePinNote(false) => t!("menu-tree-unpin-note"),
             MenuCommand::TreeCopyAsRichText => t!("menu-tree-copy-as-rich-text"),
             MenuCommand::TreeCopyAsHtml => t!("menu-tree-copy-as-html"),
             MenuCommand::TreeCopyAsPlainText => t!("menu-tree-copy-as-plain-text"),
-            MenuCommand::TreeDuplicateNotePlanned => t!("menu-tree-duplicate-note"),
-            MenuCommand::TreeMoveToPlanned => t!("menu-move-to"),
+            MenuCommand::TreeDuplicateNote => t!("menu-tree-duplicate-note"),
+            MenuCommand::TreeMoveTo => t!("menu-move-to"),
             MenuCommand::EditProperty => t!("properties-edit"),
             MenuCommand::PropertyType(kind) => {
                 crate::app::preview::markdown::properties::kind_label(kind)
@@ -779,6 +804,7 @@ impl MenuCommand {
             MenuCommand::BaseDuplicateView => t!("base-view-duplicate"),
             MenuCommand::BaseDeleteView => t!("base-view-delete"),
             MenuCommand::BaseFilterPickProp(_) => "",
+            MenuCommand::ZoomPercent(_) => "",
             MenuCommand::BaseFilterPickOp(op) => crate::app::preview::base::filter_op_label(op),
         }
     }
@@ -946,6 +972,8 @@ pub enum MenuTarget {
     AccentColor,
     /// 设置外观页中的「字数统计单位」。
     WordCountUnit,
+    /// 状态栏中的界面缩放比例菜单。
+    Zoom,
     /// 设置外观页中的「字体大小」。
     MarkdownFontSize,
     /// 设置外观页中的「行高」。

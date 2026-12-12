@@ -233,6 +233,10 @@ impl App {
 
     /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
     fn place_terminal_button(&mut self) {
+        if self.window.standalone_doc {
+            self.layout.terminal_button = Rect::default();
+            return;
+        }
         let enabled = self.terminal_enabled();
         let share = self.motion.module_fx.terminal.share(enabled);
         let l = &mut self.layout;

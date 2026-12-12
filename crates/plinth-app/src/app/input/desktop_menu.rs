@@ -38,8 +38,43 @@ impl App {
             && match action {
                 Undo | Redo | Cut | Copy | Paste | SelectAll if modal => field,
                 _ if modal => false,
+                MarkdownTableInsertRowAbove
+                | MarkdownTableInsertRowBelow
+                | MarkdownTableInsertColLeft
+                | MarkdownTableInsertColRight
+                | MarkdownTableDeleteRow
+                | MarkdownTableDeleteCol
+                | MarkdownTableDelete => {
+                    self.focus == Focus::Editor
+                        && self.markdown_live()
+                        && self.live_leaf().is_some_and(|l| l.table)
+                }
+                MarkdownOpenLink | MarkdownCopyLinkAddress => {
+                    self.focus == Focus::Editor
+                        && self.markdown_writing()
+                        && self.markdown_link_at_caret().is_some()
+                }
                 action if action.markdown_only() && action != ToggleAttribution => {
                     self.focus == Focus::Editor && self.markdown_writing()
+                }
+                CheckSpellingNow => self.focus == Focus::Editor && self.markdown_live(),
+                NewNoteFromSelection => {
+                    self.focus == Focus::Editor && doc.is_some_and(|d| !d.selection.is_empty())
+                }
+                ConvertFullHalfWidth => self.focus == Focus::Editor && writable_text,
+                DuplicateFile => {
+                    !cfg!(target_arch = "wasm32")
+                        && (self.shortcut_target().is_some() || doc.is_some())
+                }
+                MoveFile => {
+                    !cfg!(target_arch = "wasm32")
+                        && (self.shortcut_target().is_some()
+                            || doc.is_some_and(|d| d.path.is_some()))
+                }
+                ExportLastSettings => {
+                    !cfg!(target_arch = "wasm32")
+                        && doc.is_some()
+                        && self.tasks.last_export_format.is_some()
                 }
                 Copy | SelectAll => accepts_copy,
                 Paste => {
@@ -89,6 +124,8 @@ impl App {
                     self.editor.root().is_some() || doc.is_some_and(|d| d.path.is_some())
                 }
                 PreviousTab | NextTab => self.editor.tab_count() > 1,
+                SplitRight | SplitDown => doc.is_some(),
+                Unsplit => self.editor.panes.is_split(),
                 ToggleDiffLayout => doc.is_some_and(|doc| doc.diff.is_some()),
                 Find if self.focus.in_terminal() => self.terminal.tab().is_some(),
                 FindNext | FindPrevious if self.focus.in_terminal() => self.terminal.find.is_some(),
@@ -116,7 +153,10 @@ impl App {
             ThemeLight => self.theme_choice == ThemeChoice::Light,
             ThemeDark => self.theme_choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
-            ToggleDocumentInfo => self.panels.doc_chrome.info_open,
+            ShowOutline => {
+                self.panels.sidebar.visible
+                    && self.panels.sidebar.view == crate::layout::SidebarView::Outline
+            }
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,
             ToggleLineNumbers => self.config.line_numbers.unwrap_or(true),
@@ -127,7 +167,19 @@ impl App {
             ToggleReadOnly => doc.is_some_and(|doc| doc.is_locked()),
             MarkdownSourceMode => doc.is_some_and(|doc| doc.preview_mode() == PreviewMode::Source),
             MarkdownFocusMode => self.config.markdown_focus_mode().is_on(),
+            MarkdownFocusParagraph => {
+                self.config.markdown_focus_mode() == plinth_config::FocusMode::Paragraph
+            }
+            MarkdownFocusSentence => {
+                self.config.markdown_focus_mode() == plinth_config::FocusMode::Sentence
+            }
             MarkdownTypewriterMode => self.config.markdown_typewriter.unwrap_or(false),
+            ToggleAutoPair => self.switch_on(crate::layout::Setting::MarkdownAutoPair),
+            ToggleAutoPairCjk => self.switch_on(crate::layout::Setting::AutoPairCjk),
+            ToggleAutoSpaceCjk => self.switch_on(crate::layout::Setting::AutoSpaceCjk),
+            ToggleCjkShortcuts => self.switch_on(crate::layout::Setting::CjkShortcuts),
+            ToggleInsertFinalNewline => self.switch_on(crate::layout::Setting::InsertFinalNewline),
+            ToggleSpellCheck => self.switch_on(crate::layout::Setting::SpellCheck),
             MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             ToggleAttribution => doc.is_some_and(|doc| self.attribution_highlights_visible(doc.id)),
             AlwaysOnTop => self.window.always_on_top,

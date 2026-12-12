@@ -366,28 +366,23 @@ fn rename_in_the_tree_moves_open_documents() {
     app.run(Command::Insert("// x\n".into()));
     assert!(app.editor.active().unwrap().is_dirty());
 
-    // 右键文件 → 重命名：打开改名对话框，填入原来的名字，选中扩展名之前的部分。
+    // 右键文件 → 重命名：在可见文件树中原地打开输入框，填入原来的名字，选中扩展名之前的部分。
     let main = row_of(&app, "main.rs");
     let rows_before = app.editor.workspace.as_ref().unwrap().rows().len();
     let at = tree_row_center(&app, main);
     right_click(&mut app, at);
     app.run_menu_command(MenuCommand::Rename);
-    assert!(app.panels.name_input.is_none());
-    assert_eq!(app.focus, Focus::Dialog);
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(app.focus, Focus::Prompt);
+    let input = app.panels.name_input.as_ref().unwrap();
     assert_eq!(
-        dialog.kind,
-        FormKind::RenameEntry {
-            path: root.join("src/main.rs"),
-            kind: EntryKind::File,
-        }
+        input.renaming.as_deref(),
+        Some(root.join("src/main.rs").as_path())
     );
-    assert_eq!(
-        dialog.kind.view().title,
-        t!("workspace-tree-rename-file-title")
-    );
-    assert_eq!(dialog.name.text(), "main.rs");
-    assert_eq!(dialog.name.selected_text(), "main");
+    assert_eq!(input.index, main);
+    assert_eq!(input.field.text(), "main.rs");
+    assert_eq!(input.field.selected_text(), "main");
+    assert_eq!(app.inserted_row(), None);
     paint(&mut app);
     // 重命名期间文件树本身不变。
     assert_eq!(
@@ -395,27 +390,25 @@ fn rename_in_the_tree_moves_open_documents() {
         rows_before
     );
 
-    // 空白或纯空格名称：主按钮不可用，提交不会关闭对话框或改动文件。
+    // 空白或纯空格名称：回车直接取消原地重命名，不改动文件。
     app.edit_field(|f| {
         f.select_all();
         f.insert("   ")
     });
-    assert!(
-        !app.form_plan(app.overlays.form_dialog.as_ref().unwrap())
-            .enabled
-    );
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
-    assert!(app.overlays.form_dialog.is_some());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
+    assert_eq!(app.focus, Focus::Tree);
     assert!(root.join("src/main.rs").is_file());
 
-    // 非法名称：对话框保持打开，并显示原因。
+    // 重新打开原地重命名，输入非法名称：保留输入行并显示原因；继续编辑清除错误。
+    app.start_rename(&root.join("src/main.rs"));
     app.edit_field(|f| {
         f.select_all();
         f.insert("a/b.rs")
     });
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    app.submit_name_input();
     assert_eq!(
-        app.overlays.form_dialog.as_ref().unwrap().error.as_deref(),
+        app.panels.name_input.as_ref().unwrap().error.as_deref(),
         Some(t!("workspace-tree-invalid-name"))
     );
 
@@ -424,12 +417,12 @@ fn rename_in_the_tree_moves_open_documents() {
         f.select_all();
         f.insert("config.rs")
     });
-    assert_eq!(app.overlays.form_dialog.as_ref().unwrap().error, None);
+    assert_eq!(app.panels.name_input.as_ref().unwrap().error, None);
 
-    // 名称已存在：对话框保持打开，并显示原因。
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
+    // 名称已存在：保留输入行，并显示原因。
+    app.submit_name_input();
     assert_eq!(
-        app.overlays.form_dialog.as_ref().unwrap().error.as_deref(),
+        app.panels.name_input.as_ref().unwrap().error.as_deref(),
         Some(t!("workspace-tree-name-taken"))
     );
 
@@ -438,70 +431,66 @@ fn rename_in_the_tree_moves_open_documents() {
         f.select_all();
         f.insert("app.rs")
     });
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
-    assert!(app.overlays.form_dialog.is_none());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
     assert!(root.join("src/app.rs").is_file() && !root.join("src/main.rs").exists());
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_deref(), Some(root.join("src/app.rs").as_path()));
     assert!(doc.is_dirty());
     assert_eq!(app.focus, Focus::Tree);
 
-    // 目录改名：对话框标题为「重命名文件夹」，默认选中完整名称；点击主按钮确认，已打开文件路径同步更新。
+    // 目录原地重命名：选中完整名称，提交后已打开文件路径同步更新。
     let src = row_of(&app, "src");
     app.editor.workspace.as_mut().unwrap().selected = Some(src);
     app.focus = Focus::Tree;
     app.start_rename(&root.join("src"));
-    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    let dir_input = app.panels.name_input.as_ref().unwrap();
     assert_eq!(
-        dialog.kind,
-        FormKind::RenameEntry {
-            path: root.join("src"),
-            kind: EntryKind::Dir,
-        }
+        dir_input.renaming.as_deref(),
+        Some(root.join("src").as_path())
     );
-    assert_eq!(
-        dialog.kind.view().title,
-        t!("workspace-tree-rename-folder-title")
-    );
-    assert_eq!(dialog.name.selected_text(), "src");
+    assert_eq!(dir_input.field.selected_text(), "src");
     app.edit_field(|f| {
         f.select_all();
         f.insert("lib")
     });
-    paint(&mut app);
-    let confirm = app.dialog_layout().confirm;
-    app.click_form_dialog(confirm.x + confirm.w / 2.0, confirm.y + confirm.h / 2.0);
-    assert!(app.overlays.form_dialog.is_none());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.path.as_deref(), Some(root.join("lib/app.rs").as_path()));
     assert_eq!(app.focus, Focus::Tree);
 
-    // 名称未变直接提交：正常关闭对话框，不报错也不改动磁盘。
+    // 名称未变直接提交：关闭输入行，不报错也不改动磁盘。
     app.start_rename(&root.join("Cargo.toml"));
-    assert!(app.dialog_key(&Key::Named(NamedKey::Enter), "", false));
-    assert!(app.overlays.form_dialog.is_none());
+    app.submit_name_input();
+    assert!(app.panels.name_input.is_none());
     assert!(root.join("Cargo.toml").is_file());
 
-    // Esc / 取消按钮 / 点击卡片外部放弃：不做任何修改并还原焦点。
+    // Esc / 点击树外部（切换焦点关闭输入）放弃：不做任何修改并还原焦点。
     app.start_rename(&root.join("Cargo.toml"));
     app.edit_field(|f| {
         f.select_all();
         f.insert("Other.toml")
     });
-    assert!(app.dialog_key(&Key::Named(NamedKey::Escape), "", false));
-    assert!(app.overlays.form_dialog.is_none());
+    app.close_name_input();
+    assert!(app.panels.name_input.is_none());
     assert!(root.join("Cargo.toml").is_file() && !root.join("Other.toml").exists());
 
+    // 侧栏折叠隐藏时：回退到重命名对话框。
+    app.panels.sidebar.visible = false;
     app.start_rename(&root.join("Cargo.toml"));
+    assert_eq!(app.focus, Focus::Dialog);
+    let dialog = app.overlays.form_dialog.as_ref().unwrap();
+    assert_eq!(
+        dialog.kind,
+        FormKind::RenameEntry {
+            path: root.join("Cargo.toml"),
+            kind: EntryKind::File,
+        }
+    );
+    app.close_form_dialog();
+    app.panels.sidebar.visible = true;
     paint(&mut app);
-    let cancel = app.dialog_layout().cancel;
-    app.click_form_dialog(cancel.x + cancel.w / 2.0, cancel.y + cancel.h / 2.0);
-    assert!(app.overlays.form_dialog.is_none());
-
-    app.start_rename(&root.join("Cargo.toml"));
-    paint(&mut app);
-    app.click_form_dialog(2.0, 2.0);
-    assert!(app.overlays.form_dialog.is_none());
 
     // 焦点在编辑区且文件所在目录已折叠时：仍能打开改名对话框，改名后焦点回到编辑区。
     let lib = row_of(&app, "lib");
@@ -1147,323 +1136,5 @@ fn a_binary_file_can_be_reopened_with_an_encoding() {
     assert_eq!(doc.encoding, Encoding::Utf16Le);
     assert_eq!(doc.text().rope().unwrap().to_string(), "中文 ok\n");
     assert!(doc.readonly_reason().is_none());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn desktop_app_menu_layout_submenus_search_and_quit() {
-    use plinth_i18n::t;
-    use winit::event::Ime;
-    use winit::keyboard::{Key, NamedKey};
-
-    let dir = sample_folder("desktop-app-menu");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    // 默认（macOS/未开启时）不显示左上角主菜单按钮。
-    assert_eq!(app.layout.app_menu_button, Rect::default());
-
-    app.window.app_menu = true;
-    app.relayout();
-    paint(&mut app);
-
-    let menu_btn = app.layout.app_menu_button;
-    assert!(menu_btn.w > 0.0 && menu_btn.h > 0.0);
-    assert!(app.layout.sidebar_button.x > menu_btn.right());
-    assert!(app.layout.tabs.x > app.layout.sidebar_button.right());
-    assert!(app.caption_controls().into_iter().any(|r| r == menu_btn));
-
-    // 收起侧栏与起始页状态下仍显示左上角主菜单按钮。
-    app.set_sidebar(false);
-    app.panels.sidebar.motion = None;
-    app.relayout();
-    assert_eq!(app.layout.app_menu_button, menu_btn);
-
-    let mut start = blank_app(false);
-    start.panels.sidebar.legacy_chrome = false;
-    start.window.app_menu = true;
-    start.relayout();
-    assert!(!start.sidebar_button_shown());
-    assert!(start.layout.app_menu_button.w > 0.0);
-
-    // 点击 ☰ 打开桌面主菜单，检查搜索行、6 个级联子菜单、快捷命令和红色退出行。
-    let center = (menu_btn.x + menu_btn.w / 2.0, menu_btn.y + menu_btn.h / 2.0);
-    app.on_mouse_move(center.0, center.1);
-    assert_eq!(app.pointer.hover, Hover::AppMenuButton);
-    click(&mut app, center);
-    paint(&mut app);
-
-    assert_eq!(
-        app.overlays.menu_button,
-        Some(crate::app::MenuButton::AppMenu)
-    );
-    let popup = app.popup().expect("点击 ☰ 后弹出桌面主菜单").clone();
-    assert_eq!(
-        popup.search_placeholder.as_deref(),
-        Some(t!("menu-search-commands"))
-    );
-    let top = &popup.levels[0];
-    assert!(matches!(top.rows[0], PopupRow::Query(ref q) if q.is_empty()));
-    let submenus: Vec<&str> = top
-        .rows
-        .iter()
-        .filter_map(|r| match r {
-            PopupRow::Submenu { label, .. } => Some(label.title.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        submenus,
-        [
-            t!("menu-file"),
-            t!("menu-edit"),
-            t!("menu-format"),
-            t!("menu-view"),
-            t!("menu-help"),
-        ]
-    );
-    assert!(top.rows.iter().any(|r| matches!(
-        r,
-        PopupRow::Item {
-            label,
-            destructive: true,
-            ..
-        } if label.title == t!("menu-quit")
-    )));
-
-    // 再点一次 ☰ 收起菜单。
-    click(&mut app, center);
-    assert!(app.popup().is_none());
-    assert_eq!(app.overlays.menu_button, None);
-
-    // 悬停一级子菜单「视图」展开，再通过搜索输入中文 IME 过滤并回车执行「状态栏」。
-    click(&mut app, center);
-    paint(&mut app);
-    let view_row = app.popup().unwrap().levels[0]
-        .rows
-        .iter()
-        .position(
-            |r| matches!(r, PopupRow::Submenu { label, .. } if label.title == t!("menu-view")),
-        )
-        .unwrap();
-    let view_rect = app.popup().unwrap().levels[0].row_rects[view_row];
-    app.on_mouse_move(
-        view_rect.x + view_rect.w / 2.0,
-        view_rect.y + view_rect.h / 2.0,
-    );
-    paint(&mut app);
-    assert_eq!(app.popup().unwrap().levels.len(), 2);
-
-    // 搜索期间中文输入法组字与提交均进入菜单搜索框，不污染编辑器文档。
-    let before_text = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
-    assert!(app.takes_text());
-    let query_text = t!("menu-status-bar").to_owned();
-    app.on_ime(Ime::Preedit("zhuangtai".into(), Some((9, 9))));
-    assert_eq!(app.popup().unwrap().preedit, "zhuangtai");
-    app.on_ime(Ime::Commit(query_text.clone()));
-    paint(&mut app);
-    let popup = app.popup().unwrap();
-    assert!(popup.preedit.is_empty());
-    assert_eq!(popup.query, query_text);
-    assert_eq!(popup.levels.len(), 1);
-    assert_eq!(
-        app.editor
-            .active()
-            .unwrap()
-            .text()
-            .rope()
-            .unwrap()
-            .to_string(),
-        before_text
-    );
-
-    // 回车执行首个匹配命令「状态栏」。
-    let was_shown = app.status_bar_shown();
-    assert!(app.popup_logical_key(&Key::Named(NamedKey::Enter)));
-    assert!(app.popup().is_none());
-    assert_eq!(app.status_bar_shown(), !was_shown);
-
-    // 打开菜单后按两次 Esc：先清空筛选，再关闭菜单。
-    click(&mut app, center);
-    paint(&mut app);
-    assert!(app.popup_logical_key(&Key::Character("x".into())));
-    assert_eq!(app.popup().unwrap().query, "x");
-    assert!(app.popup_logical_key(&Key::Named(NamedKey::Escape)));
-    assert!(app.popup().is_some());
-    assert!(app.popup().unwrap().query.is_empty());
-    assert!(app.popup_logical_key(&Key::Named(NamedKey::Escape)));
-    assert!(app.popup().is_none());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn desktop_app_menu_alt_tap_and_guards() {
-    use winit::event::ElementState;
-    use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
-
-    let send_key = |app: &mut App, state: ElementState, logical_key: Key, phys: KeyCode| {
-        let press = crate::app::input::keyboard::KeyPress {
-            state,
-            logical_key,
-            physical_key: PhysicalKey::Code(phys),
-            location: KeyLocation::Standard,
-            text: None,
-            repeat: false,
-        };
-        app.on_key_press(&press, "", None);
-    };
-
-    let mut app = blank_app(false);
-    // 未启用桌面主菜单（例如 macOS）时，单按 Alt 不会打开浮层菜单。
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    send_key(
-        &mut app,
-        ElementState::Released,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    assert!(app.popup().is_none());
-
-    // 启用桌面主菜单后，单按 Alt 打开，再单按 Alt 关闭。
-    app.window.app_menu = true;
-    app.relayout();
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    send_key(
-        &mut app,
-        ElementState::Released,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    assert_eq!(
-        app.overlays.menu_button,
-        Some(crate::app::MenuButton::AppMenu)
-    );
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    send_key(
-        &mut app,
-        ElementState::Released,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    assert!(app.popup().is_none());
-
-    // Alt + 其他键组合不得在松开 Alt 时误触发打开主菜单。
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Character("a".into()),
-        KeyCode::KeyA,
-    );
-    send_key(
-        &mut app,
-        ElementState::Released,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    assert!(app.popup().is_none());
-
-    // Alt + 鼠标点击不得在松开 Alt 时误触发打开主菜单。
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    click(&mut app, (200.0, 200.0));
-    send_key(
-        &mut app,
-        ElementState::Released,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    assert!(app.popup().is_none());
-
-    // 隐藏左上角 ☰ 按钮后，布局不再保留该按钮，但单按 Alt 仍可正常呼出与关闭主菜单。
-    app.config.ui_menu_button = Some(false);
-    app.relayout();
-    assert_eq!(app.layout.app_menu_button, Rect::default());
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    send_key(
-        &mut app,
-        ElementState::Released,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    assert_eq!(
-        app.overlays.menu_button,
-        Some(crate::app::MenuButton::AppMenu)
-    );
-    send_key(
-        &mut app,
-        ElementState::Pressed,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    send_key(
-        &mut app,
-        ElementState::Released,
-        Key::Named(NamedKey::Alt),
-        KeyCode::AltLeft,
-    );
-    assert!(app.popup().is_none());
-}
-
-#[test]
-fn context_menu_near_window_bottom_flips_above_click_point() {
-    let dir = sample_folder("ctx-bottom-flip");
-    for i in 0..30 {
-        std::fs::write(dir.join(format!("note-{i:02}.md")), "").unwrap();
-    }
-    let mut app = app_with(&dir, false);
-    paint(&mut app);
-
-    let y = app.layout.tree.bottom() - 20.0;
-    let at = (app.layout.tree.x + 40.0, y);
-    right_click(&mut app, at);
-    paint(&mut app);
-
-    let level0 = &app.popup().unwrap().levels[0];
-    assert!(
-        level0.rect.bottom() <= y + 0.5,
-        "{:?} at y={y}",
-        level0.rect
-    );
-    assert!(
-        level0.rect.h >= level0.content - 0.5,
-        "menu should not collapse: {:?}",
-        level0.rect
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }

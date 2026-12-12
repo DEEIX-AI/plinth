@@ -1003,7 +1003,27 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
         .expect("弹出了标签列表")
         .entries;
     let count = app.editor.documents.len();
-    assert_eq!(entries.len(), count);
+    assert_eq!(entries.len(), count + 5);
+    assert_eq!(
+        entries[count],
+        crate::app::input::context_menu::MenuEntry::Separator
+    );
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseOthers
+    ));
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseSaved
+    ));
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseAll
+    ));
+    assert!(!crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseRight
+    ));
     let active = app.editor.active.unwrap();
     assert_eq!(active, count - 1);
     for i in 0..count {
@@ -1013,6 +1033,7 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
         let path = app.editor.documents[i].path.as_deref().unwrap();
         assert_eq!(label.tooltip, Some(plinth_editor::display_path(path, None)));
     }
+
     let subtitle = |i| app.menu_label(MenuCommand::ShowTab(i)).subtitle;
     assert_eq!(subtitle(0).as_deref(), Some("a"));
     assert_eq!(subtitle(1).as_deref(), Some("b"));
@@ -1027,6 +1048,11 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
     paint(&mut app);
     assert_eq!(app.editor.active, Some(0));
     assert_eq!(app.tabs.scroll, 0.0);
+
+    // 执行标签下拉菜单中的「关闭其他标签」只保留当前标签。
+    app.open_tab_list_menu();
+    app.run_menu_command(MenuCommand::CloseOthers);
+    assert_eq!(app.editor.documents.len(), 1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1218,6 +1244,91 @@ fn start_and_home_pages_have_no_top_divider_line_without_tabs() {
     assert!(app.editor.tabs().is_empty());
     assert!(app.layout.sidebar.w > 0.0);
     assert_no_top_strip_or_divider(&app, app.layout.editor.x + app.layout.editor.w * 0.5);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pinned_tabs_stay_left_survive_closes_and_persist_in_session() {
+    let dir = sample_folder("tabs-pinned");
+    std::fs::write(dir.join("a.md"), "a").unwrap();
+    std::fs::write(dir.join("b.md"), "b").unwrap();
+    std::fs::write(dir.join("c.md"), "c").unwrap();
+    std::fs::write(dir.join("d.md"), "d").unwrap();
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let (a, b, c, d) = (
+        dir.join("a.md"),
+        dir.join("b.md"),
+        dir.join("c.md"),
+        dir.join("d.md"),
+    );
+
+    let mut app = blank_app(true);
+    app.open_path(&dir);
+    app.open_file(&a, false);
+    app.open_file(&b, false);
+    app.open_file(&c, false);
+    paint(&mut app);
+
+    let tab_names = |app: &App| -> Vec<String> {
+        app.editor
+            .tabs()
+            .iter()
+            .map(|doc| doc.name().into_owned())
+            .collect()
+    };
+    assert_eq!(tab_names(&app), ["a.md", "b.md", "c.md"]);
+
+    // Pinning the third tab (`c.md`) moves it to the front of the tab strip.
+    let c_id = app.editor.documents[2].id;
+    app.set_tab_pinned(c_id, true);
+    paint(&mut app);
+    assert_eq!(tab_names(&app), ["c.md", "a.md", "b.md"]);
+    assert!(app.editor.documents[0].is_pinned());
+    assert!(!app.editor.documents[1].is_pinned());
+
+    // Batch close actions (Action::CloseAllTabs, CloseOtherTabs, CloseLeft, CloseSaved) skip pinned tabs.
+    app.activate_tab(0);
+    app.run_action(crate::keymap::Action::CloseTab);
+    assert_eq!(tab_names(&app), ["c.md", "a.md", "b.md"]);
+    app.run_action(crate::keymap::Action::CloseAllTabs);
+    assert_eq!(tab_names(&app), ["c.md"]);
+
+    // In writing mode (`replaceable_active_tab`), a clean pinned tab is NOT replaced when opening another file.
+    app.panels.sidebar.legacy_chrome = false;
+    app.activate_tab(0);
+    assert!(app.replaceable_active_tab().is_none());
+    app.panels.sidebar.legacy_chrome = true;
+
+    // Middle-click on pinned tab does not close it.
+    app.open_file(&d, false);
+    paint(&mut app);
+    assert_eq!(tab_names(&app), ["c.md", "d.md"]);
+    let pin_tab_rect = tab_rect(&app, 0);
+    app.on_mouse_move(pin_tab_rect.x + 12.0, pin_tab_rect.y + 8.0);
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    assert_eq!(tab_names(&app), ["c.md", "d.md"]);
+
+    // Pinned tabs round-trip through state.json Session & restore_tabs_with.
+    app.remember_session();
+    let session = app.state.session_for(&dir).unwrap().clone();
+    assert_eq!(session.pinned_tabs, vec![0]);
+    let mut restored = plinth_editor::Editor::default();
+    let _ = crate::app::restore_tabs_with(&mut restored, Some(&session), None, true);
+    assert_eq!(restored.tabs().len(), 2);
+    assert!(restored.documents[0].is_pinned());
+    assert!(!restored.documents[1].is_pinned());
+
+    // Clicking the pin icon in the tab's right action slot unpins it.
+    let close_rect = app.hits.tabs.iter().find(|h| h.index == 0).unwrap().close;
+    app.on_mouse_move(
+        close_rect.x + close_rect.w * 0.5,
+        close_rect.y + close_rect.h * 0.5,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(!app.editor.documents[0].is_pinned());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

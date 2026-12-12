@@ -75,6 +75,201 @@ impl App {
         );
     }
 
+    /// 插入或切换指定类型的 Callout 提示块。
+    pub(in crate::app) fn markdown_callout(&mut self, alert: plinth_preview::markdown::Alert) {
+        self.run_writing_command(true, WritingCommand::Callout(alert));
+    }
+
+    /// 清除选区或当前行的行内样式（无选区时一并还原块级前缀为普通正文）。
+    pub(in crate::app) fn markdown_clear_formatting(&mut self) {
+        self.run_writing_command(true, WritingCommand::ClearFormatting);
+    }
+
+    /// 在当前块或当前行的上方或下方插入空白段落。
+    pub(in crate::app) fn markdown_insert_paragraph(&mut self, above: bool) {
+        let block_lines = if self.markdown_live() {
+            self.parse_markdown_inline();
+            let leaf = self.live_leaf().filter(|l| !l.prose || l.table);
+            leaf.and_then(|l| {
+                let rope = self.editor.active()?.text().rope()?;
+                let start = rope.byte_to_line(l.leaf.start.min(rope.len_bytes()));
+                let end = rope.byte_to_line(
+                    l.leaf
+                        .end
+                        .saturating_sub(1)
+                        .max(l.leaf.start)
+                        .min(rope.len_bytes()),
+                );
+                Some(start..end)
+            })
+        } else {
+            None
+        };
+        self.run_writing_command(
+            false,
+            WritingCommand::InsertParagraph { above, block_lines },
+        );
+    }
+
+    /// 插入水平分割线 `---`。
+    pub(in crate::app) fn markdown_horizontal_rule(&mut self) {
+        self.run_writing_command(true, WritingCommand::HorizontalRule);
+    }
+
+    /// 插入 `[TOC]` 目录占位。
+    pub(in crate::app) fn markdown_toc(&mut self) {
+        self.run_writing_command(true, WritingCommand::Toc);
+    }
+
+    /// 插入本地当前日期 `YYYY-MM-DD`。
+    pub(in crate::app) fn markdown_insert_date(&mut self) {
+        let (year, month, day, ..) = crate::system::local_time();
+        let date = format!("{year:04}-{month:02}-{day:02}");
+        self.run_writing_command(false, WritingCommand::InsertText(&date));
+    }
+
+    /// 插入自动递增编号的脚注定义及文末跳转位置。
+    pub(in crate::app) fn markdown_insert_footnote(&mut self) {
+        if self.in_raw_block() {
+            return;
+        }
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if !doc.extra_selections().is_empty()
+            || !doc.edits_text()
+            || doc.readonly_reason().is_some()
+        {
+            return;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let tx = commands::plan_insert_footnote(rope, doc.selection, crlf);
+        let live = self.markdown_live();
+        if live {
+            self.commit_live_transaction(tx, false);
+            self.finish_live_edit_reset_line();
+        } else if let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+            doc.apply(tx);
+        }
+        self.ensure_caret_visible();
+        self.reset_blink();
+        self.request_redraw();
+    }
+
+    /// 聚焦或插入 YAML Front Matter 属性头。
+    pub(in crate::app) fn markdown_front_matter(&mut self) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.readonly_reason().is_some() || !doc.edits_text() {
+            return;
+        }
+        let live_panel = self.markdown_live()
+            && self.markdown_front_matter_view() == plinth_config::FrontMatterView::Properties;
+        if live_panel {
+            self.parse_markdown_inline();
+            let has_props = self
+                .preview
+                .markdown
+                .session
+                .parsed
+                .as_ref()
+                .and_then(|p| p.properties.as_ref())
+                .is_some();
+            if has_props {
+                self.set_active_scroll(0.0);
+                self.scroll_markdown_to(0.0);
+                self.request_redraw();
+            } else {
+                self.start_add_property_kind(
+                    plinth_preview::markdown::properties::path::ValueKind::String,
+                );
+            }
+            return;
+        }
+
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let source = rope.to_string();
+        if plinth_preview::markdown::properties::source_range(&source).is_some() {
+            let line_char = rope.line_to_char(1.min(rope.len_lines().saturating_sub(1)));
+            if self.markdown_live() {
+                if let Some(doc) = self.editor.active_mut() {
+                    doc.collapse_selections();
+                    doc.selection = plinth_core::Selection::point(line_char);
+                }
+                self.finish_live_edit_reset_line();
+            } else if let Some(doc) = self.editor.active_mut() {
+                doc.collapse_selections();
+                doc.selection = plinth_core::Selection::point(line_char);
+            }
+            self.ensure_caret_visible();
+            self.reset_blink();
+            self.request_redraw();
+            return;
+        }
+
+        let crlf = doc.line_ending == plinth_core::LineEnding::CrLf;
+        let nl = if crlf { "\r\n" } else { "\n" };
+        let prefix = if source.is_empty() {
+            format!("---{nl}{nl}---")
+        } else {
+            format!("---{nl}{nl}---{nl}{nl}")
+        };
+        let caret = format!("---{nl}").chars().count();
+        let tx = plinth_core::Transaction::new(
+            vec![plinth_core::Change {
+                start: 0,
+                removed: String::new(),
+                inserted: prefix,
+            }],
+            doc.selection,
+            plinth_core::Selection::point(caret),
+            plinth_core::EditKind::Other,
+        );
+        if self.markdown_live() {
+            self.commit_live_transaction(tx, false);
+            self.finish_live_edit_reset_line();
+        } else if let Some(doc) = self.editor.active_mut() {
+            doc.collapse_selections();
+            doc.apply(tx);
+        }
+        self.ensure_caret_visible();
+        self.reset_blink();
+        self.request_redraw();
+    }
+
+    /// 提取当前选中正文内容创建新的未命名笔记。
+    pub(in crate::app) fn new_note_from_selection(&mut self) {
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        if doc.selection.is_empty() {
+            return;
+        }
+        let Some(rope) = doc.text().rope() else {
+            return;
+        };
+        let chars = rope.len_chars();
+        let (from, to) = (
+            doc.selection.from().min(chars),
+            doc.selection.to().min(chars),
+        );
+        if from >= to {
+            return;
+        }
+        let selected = rope.slice(from..to).to_string();
+        if selected.is_empty() {
+            return;
+        }
+        self.new_file_from_template(&selected);
+    }
+
     /// 选中的各行（首行、末行）；只有光标、没有选区时另给出光标在行中的位置（字节偏移）。
     /// 有多个光标时为 `None`。
     pub(super) fn selected_lines(&self) -> Option<(usize, usize, Option<usize>)> {

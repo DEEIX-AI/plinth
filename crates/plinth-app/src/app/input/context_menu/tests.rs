@@ -113,7 +113,7 @@ fn menus_depend_on_what_was_clicked() {
     assert!(commands(tree_menu(Some(EntryKind::File), false)).contains(&(Paste, false)));
 
     // 只有一个未命名的标签：关闭其他、关闭右侧、路径相关的命令都灰显。
-    let only = commands(tab_menu((0, 0), 1, 1, false, false, false));
+    let only = commands(tab_menu((0, 0), 1, 1, false, false, false, false));
     for command in [
         CloseOthers,
         CloseRight,
@@ -124,16 +124,27 @@ fn menus_depend_on_what_was_clicked() {
     ] {
         assert!(only.contains(&(command, false)), "{command:?}");
     }
+    assert!(only.contains(&(PinTab(true), true)));
     assert!(only.contains(&(Close, true)) && only.contains(&(CloseAll, true)));
 
+    let pinned_only = commands(tab_menu((0, 0), 1, 1, true, true, false, true));
+    assert!(pinned_only.contains(&(PinTab(false), true)));
+    assert!(pinned_only.contains(&(Close, false)));
+
     // 最后一个标签没有右侧，第一个没有左侧。
-    let last = commands(tab_menu((2, 2), 1, 3, true, true, true));
+    let last = commands(tab_menu((2, 2), 1, 3, true, true, true, false));
     assert!(last.contains(&(CloseRight, false)) && last.contains(&(CloseOthers, true)));
     assert!(last.contains(&(CloseLeft, true)));
-    assert!(commands(tab_menu((0, 0), 1, 3, true, true, true)).contains(&(CloseLeft, false)));
+    assert!(
+        commands(tab_menu((0, 0), 1, 3, true, true, true, false)).contains(&(CloseLeft, false))
+    );
     // 选中了全部标签时没有「其他」；选中的不相邻时有。
-    assert!(commands(tab_menu((0, 2), 3, 3, true, true, true)).contains(&(CloseOthers, false)));
-    assert!(commands(tab_menu((0, 2), 2, 3, true, true, true)).contains(&(CloseOthers, true)));
+    assert!(
+        commands(tab_menu((0, 2), 3, 3, true, true, true, false)).contains(&(CloseOthers, false))
+    );
+    assert!(
+        commands(tab_menu((0, 2), 2, 3, true, true, true, false)).contains(&(CloseOthers, true))
+    );
 
     // 可编辑的文件菜单项全部可用；只读的文件只能复制、复制代码引用和查看书签。
     assert_eq!(
@@ -174,7 +185,7 @@ fn new_window_move_tab_and_encoding_entries_are_unified_across_menus() {
 
     // 标签右键菜单与桌面窗口菜单包含「将标签移到新窗口」。
     assert!(
-        tab_menu((0, 0), 1, 1, true, true, true)
+        tab_menu((0, 0), 1, 1, true, true, true, false)
             .iter()
             .any(|e| matches!(e, MenuEntry::Item(MenuCommand::MoveTabToWindow, true)))
     );

@@ -1,4 +1,4 @@
-//! Markdown 标题大纲提取（跳过围栏代码块，支持 ATX 与 Setext 标题）。
+//! Markdown 标题大纲提取（跳过前置 YAML/TOML 属性头与围栏代码块，支持 ATX 与 Setext 标题）。
 
 /// 提取出的单个标题项。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub fn extract_headings(text: &str) -> Vec<HeadingItem> {
     let lines: Vec<&str> = text.lines().collect();
     let mut headings = Vec::new();
     let mut fence: Option<(char, usize)> = None;
-    let mut i = 0;
+    let mut i = frontmatter_end_line(&lines);
 
     while i < lines.len() {
         let line = lines[i];
@@ -131,4 +131,110 @@ fn parse_setext_underline(line: &str) -> Option<u8> {
         return Some(2);
     }
     None
+}
+
+fn frontmatter_end_line(lines: &[&str]) -> usize {
+    let Some(&first_raw) = lines.first() else {
+        return 0;
+    };
+    let first = first_raw.trim_start_matches('\u{feff}').trim();
+    match first {
+        "---" => {
+            for (idx, line) in lines.iter().enumerate().skip(1) {
+                let t = line.trim();
+                if t == "---" || t == "..." {
+                    return idx + 1;
+                }
+            }
+            0
+        }
+        "+++" => {
+            for (idx, line) in lines.iter().enumerate().skip(1) {
+                if line.trim() == "+++" {
+                    return idx + 1;
+                }
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HeadingItem, extract_headings};
+
+    #[test]
+    fn skips_yaml_frontmatter_and_preserves_body_line_numbers() {
+        let doc = "\
+---
+title: Test
+# comment inside yaml
+date: 2026-12-12
+---
+
+# Top Heading
+
+Body Setext
+---
+
+## Sub Heading
+";
+        assert_eq!(
+            extract_headings(doc),
+            vec![
+                HeadingItem {
+                    level: 1,
+                    line: 7,
+                    text: "Top Heading".to_owned(),
+                },
+                HeadingItem {
+                    level: 2,
+                    line: 9,
+                    text: "Body Setext".to_owned(),
+                },
+                HeadingItem {
+                    level: 2,
+                    line: 12,
+                    text: "Sub Heading".to_owned(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_toml_and_dot_closed_frontmatter_with_bom() {
+        let yaml_dots = "\u{feff}---\nkey: val\n...\n# First\n";
+        assert_eq!(
+            extract_headings(yaml_dots),
+            vec![HeadingItem {
+                level: 1,
+                line: 4,
+                text: "First".to_owned(),
+            }]
+        );
+
+        let toml = "+++\ntitle = \"hi\"\n# ignored\n+++\n## Second\n";
+        assert_eq!(
+            extract_headings(toml),
+            vec![HeadingItem {
+                level: 2,
+                line: 5,
+                text: "Second".to_owned(),
+            }]
+        );
+    }
+
+    #[test]
+    fn keeps_headings_when_leading_dashes_are_unclosed() {
+        let doc = "---\n\n# Real Heading\n";
+        assert_eq!(
+            extract_headings(doc),
+            vec![HeadingItem {
+                level: 1,
+                line: 3,
+                text: "Real Heading".to_owned(),
+            }]
+        );
+    }
 }
