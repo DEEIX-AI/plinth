@@ -89,7 +89,20 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         };
         match view {
             SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
-            SidebarView::Outline => icons::list_view(frame, center(rect), color, clip),
+            SidebarView::Outline => {
+                if app.window.app_menu {
+                    icons::lucide(
+                        frame,
+                        icons::LucideIcon::ListTree,
+                        center(rect),
+                        14.5 * scale,
+                        color,
+                        clip,
+                    );
+                } else {
+                    icons::list_view(frame, center(rect), color, clip);
+                }
+            }
             SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
         }
     }

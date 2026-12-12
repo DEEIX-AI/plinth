@@ -4,6 +4,14 @@ use super::*;
 use crate::app::workspace::notebook::SidebarTarget;
 use plinth_i18n::t;
 
+fn outline_tab_icon(app: &App) -> icons::LucideIcon {
+    if app.window.app_menu {
+        icons::LucideIcon::ListTree
+    } else {
+        icons::LucideIcon::List
+    }
+}
+
 pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     use crate::layout::SidebarView;
 
@@ -32,7 +40,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
                 nav.outline,
                 SidebarView::Outline,
                 SidebarTarget::OutlineToggle,
-                icons::LucideIcon::ListTree,
+                outline_tab_icon(app),
             ),
         ];
         let at = |view: SidebarView| {
@@ -81,7 +89,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         };
         icons::lucide(
             frame,
-            icons::LucideIcon::ListTree,
+            outline_tab_icon(app),
             center(outline),
             14.5,
             color,
