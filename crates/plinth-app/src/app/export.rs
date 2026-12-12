@@ -7,7 +7,8 @@ mod raster;
 
 use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 use plinth_config::ExportPreset;
 #[cfg(not(target_arch = "wasm32"))]
@@ -285,6 +286,7 @@ impl App {
 
     /// 触发文件树中指定路径 Markdown 笔记的导出：弹出系统保存面板（桌面端）。
     pub(in crate::app) fn start_export_path(&mut self, format: ExportFormat, source_path: PathBuf) {
+        #[cfg(not(target_arch = "wasm32"))]
         if self.tasks.exporting {
             self.flash(t!("export-in-progress"));
             return;

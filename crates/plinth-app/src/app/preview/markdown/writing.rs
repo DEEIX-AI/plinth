@@ -181,9 +181,7 @@ impl App {
                 .and_then(|p| p.properties.as_ref())
                 .is_some();
             if has_props {
-                if let Some(doc) = self.editor.active_mut() {
-                    doc.scroll_line = 0.0;
-                }
+                self.set_active_scroll(0.0);
                 self.scroll_markdown_to(0.0);
                 self.request_redraw();
             } else {

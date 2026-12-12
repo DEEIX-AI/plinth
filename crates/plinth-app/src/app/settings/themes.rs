@@ -80,7 +80,6 @@ impl App {
     }
 
     /// 若当前槽位选用的是已安装的自定义主题，返回它在 `ThemeRegistry::custom` 中的索引。
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn active_custom_theme_index(&self, dark: bool) -> Option<usize> {
         let active_id = self
             .themes
