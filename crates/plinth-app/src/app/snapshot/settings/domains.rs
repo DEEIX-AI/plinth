@@ -153,6 +153,20 @@ fn settings_pages_map_to_expected_domains() {
         Setting::CleanUnusedImages.control(),
         crate::layout::SettingControl::Button
     );
+    assert_eq!(Setting::SyncConflictPolicy.page(), Some(SettingsPage::Sync));
+    assert!(!Setting::SyncConflictPolicy.is_planned());
+    assert_eq!(
+        Setting::SyncConflictPolicy.control(),
+        crate::layout::SettingControl::Segmented
+    );
+    assert_eq!(Setting::SyncStatusOverview.page(), Some(SettingsPage::Sync));
+    assert!(!Setting::SyncStatusOverview.is_planned());
+    assert_eq!(
+        Setting::SyncStatusOverview.control(),
+        crate::layout::SettingControl::CopyValue
+    );
+    assert!(Setting::SyncProfileForm.is_planned());
+    assert_eq!(Setting::SyncProfileForm.page(), Some(SettingsPage::Sync));
     assert_eq!(
         Setting::MarkdownFocus.control(),
         crate::layout::SettingControl::Segmented

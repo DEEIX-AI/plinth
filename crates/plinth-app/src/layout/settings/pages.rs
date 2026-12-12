@@ -60,6 +60,8 @@ pub enum SettingDemo {
     FileTreeSort,
     /// 图片目录、命名规则、复制策略与路径风格联动预览。
     ImageInsertPath,
+    /// 工作区托管状态与双端冲突处理策略实时演示。
+    SyncConflictFlow,
 }
 
 impl SettingDemo {
@@ -74,7 +76,8 @@ impl SettingDemo {
             SettingDemo::FocusTypewriter
             | SettingDemo::FrontMatterView
             | SettingDemo::TrashAndLink
-            | SettingDemo::ImageInsertPath => 104.0,
+            | SettingDemo::ImageInsertPath
+            | SettingDemo::SyncConflictFlow => 104.0,
         }
     }
 }
@@ -476,26 +479,29 @@ impl SettingsPage {
                 ),
             ],
             SettingsPage::Sync => {
-                let mut sync_items = Vec::new();
+                let mut folder_items = Vec::new();
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     if macos || cfg!(windows) {
-                        sync_items.push(Setting::SyncAddICloudFolder);
+                        folder_items.push(Setting::SyncAddICloudFolder);
                     }
-                    sync_items.push(Setting::SyncAddFolder);
-                    #[cfg(feature = "experimental-modules")]
-                    {
-                        sync_items.push(Setting::SyncNow);
-                        sync_items.push(Setting::SyncProfilesFile);
-                    }
+                    folder_items.push(Setting::SyncAddFolder);
                 }
-                sync_items.push(Setting::SyncConflictPolicy);
+                let mut channel_items = Vec::new();
+                #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
+                {
+                    channel_items.push(Setting::SyncNow);
+                    channel_items.push(Setting::SyncProfilesFile);
+                }
+                channel_items.push(Setting::SyncProfileForm);
                 vec![
-                    group(t!("settings-section-sync-folders"), sync_items),
-                    group(
-                        t!("settings-section-sync-status"),
-                        vec![Setting::SyncProfileForm, Setting::SyncStatusOverview],
+                    group(t!("settings-section-sync-folders"), folder_items),
+                    group_with_demo(
+                        t!("settings-section-sync-policy"),
+                        SettingDemo::SyncConflictFlow,
+                        vec![Setting::SyncConflictPolicy, Setting::SyncStatusOverview],
                     ),
+                    group(t!("settings-section-sync-status"), channel_items),
                 ]
             }
             SettingsPage::ImportExport => {

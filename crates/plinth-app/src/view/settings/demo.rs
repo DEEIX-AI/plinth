@@ -14,6 +14,7 @@ use crate::layout::{
 pub(crate) mod editor;
 pub(crate) mod images;
 pub(crate) mod markdown;
+pub(crate) mod sync;
 pub(crate) mod workspace;
 
 /// 关闭系统动效（`animations_on() == false`）时展示的静止关键帧时间点（毫秒）。
@@ -105,7 +106,8 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
         | SettingDemo::MathDiagramPreview
         | SettingDemo::TrashAndLink
         | SettingDemo::FileTreeSort
-        | SettingDemo::ImageInsertPath => DemoFrame {
+        | SettingDemo::ImageInsertPath
+        | SettingDemo::SyncConflictFlow => DemoFrame {
             spans: Vec::new(),
             cursor_chars: 0.0,
             keycap: "",
@@ -271,6 +273,10 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
         }
         SettingDemo::ImageInsertPath => {
             images::draw_image_insert(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::SyncConflictFlow => {
+            sync::draw_sync_conflict(app, frame, t_ms, rect, clip);
             return;
         }
     };

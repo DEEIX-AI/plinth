@@ -718,7 +718,7 @@ fn draw_row(
 /// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &app.palette;
-    let text = crate::layout::about_value(row.setting).unwrap_or_default();
+    let text = app.settings_copy_text(row.setting).unwrap_or_default();
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text);
     let icon_w = crate::layout::LINK_ICON_W;
     let area = crate::layout::value_area(row.control, text_w + icon_w);
@@ -729,7 +729,9 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let right = area.right() - SETTINGS_GLYPH_PAD;
     let center = (right - 4.5, area.y + area.h / 2.0);
     match row.setting {
-        Setting::Version => icons::copy(frame, center, p.text_dim, clip),
+        Setting::Version | Setting::SyncStatusOverview => {
+            icons::copy(frame, center, p.text_dim, clip)
+        }
         Setting::ReleaseNotes => {
             icons::chevron(frame, center, 6.5, Direction::Right, p.text_dim, clip)
         }

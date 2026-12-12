@@ -5,7 +5,7 @@ use super::*;
 use crate::layout::description_room;
 use crate::theme::{SETTINGS_BUTTON_MIN_W, SETTINGS_INSET, SETTINGS_PAD};
 
-const SEGMENTED_SETTINGS: [Setting; 20] = [
+const SEGMENTED_SETTINGS: [Setting; 21] = [
     Setting::Theme,
     Setting::LayoutPreset,
     Setting::TabBarMode,
@@ -22,6 +22,7 @@ const SEGMENTED_SETTINGS: [Setting; 20] = [
     Setting::DefaultLineEnding,
     Setting::ImageInsertAction,
     Setting::ImageRelativePath,
+    Setting::SyncConflictPolicy,
     Setting::ExportPdfPageSize,
     Setting::ExportMarkdownFrontMatter,
     Setting::TerminalPosition,
@@ -838,6 +839,61 @@ fn images_page_demo_samples_and_renders_mode_changes() {
     app.config.markdown_image_path_style = Some(ImagePathStyle::DotSlash);
     let b = img_demo_pixels(&mut app);
     assert_ne!(a, b);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_page_demo_and_status_summary_render_and_copy() {
+    use crate::view::settings::demo::sync::sample_sync_demo;
+    use plinth_config::SyncConflictPolicy;
+
+    let auto = sample_sync_demo(1400, SyncConflictPolicy::AutoMerge, false);
+    assert_eq!(auto.policy, SyncConflictPolicy::AutoMerge);
+    assert!(auto.progress > 0.45);
+    assert!(!auto.system_managed);
+
+    let dir = search_folder("settings-sync-demo");
+    let mut app = app_with(&dir, false);
+    assert!(app.sync_status_summary_label().contains("·"));
+
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Sync);
+    app.settings.demo_elapsed_ms = Some(1400);
+
+    let sync_demo_pixels = |app: &mut App| -> Vec<u32> {
+        app.settings_scroll_setting_into_view(Setting::SyncConflictPolicy);
+        paint(app);
+        let slot = app.settings_layout().demos[0].rect;
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x0 = (slot.x * SCALE).round().max(0.0) as u32;
+        let y0 = (slot.y * SCALE).round().max(0.0) as u32;
+        let x1 = ((slot.right() * SCALE).round() as u32).min(image.width);
+        let y1 = ((slot.bottom() * SCALE).round() as u32).min(image.height);
+        let mut pixels = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                pixels.push(image.pixels[(y * image.width + x) as usize]);
+            }
+        }
+        pixels
+    };
+
+    app.config.sync_conflict_policy = Some(SyncConflictPolicy::AutoMerge);
+    let a = sync_demo_pixels(&mut app);
+    app.config.sync_conflict_policy = Some(SyncConflictPolicy::AlwaysAsk);
+    let b = sync_demo_pixels(&mut app);
+    assert_ne!(a, b);
+
+    app.settings_open_result(Setting::SyncStatusOverview);
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::Copy(Setting::SyncStatusOverview));
+    assert!(
+        app.clipboard_text()
+            .unwrap_or_default()
+            .contains("conflictPolicy")
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

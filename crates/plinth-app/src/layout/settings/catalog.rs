@@ -552,7 +552,7 @@ pub enum Setting {
     CleanUnusedImages,
     /// 同步页规划占位：图形化同步通道配置。
     SyncProfileForm,
-    /// 同步页规划占位：最近同步状态与冲突摘要。
+    /// 同步页：当前工作区云盘托管、常用目录数量与同步安全状态只读概览。
     SyncStatusOverview,
     /// 导入与导出页规划占位：PDF 页边距、页眉页脚与目录排版。
     ExportPdfLayout,
@@ -769,6 +769,11 @@ const EXPORT_FRONT_MATTER_LABELS: [Label; 2] = [
     || t!("settings-export-front-matter-strip"),
 ];
 
+const SYNC_CONFLICT_POLICY_LABELS: [Label; 2] = [
+    || t!("settings-sync-conflict-auto-short"),
+    || t!("settings-sync-conflict-ask-short"),
+];
+
 const TERMINAL_POSITION_LABELS: [Label; 2] = [
     || t!("settings-terminal-position-bottom"),
     || t!("settings-terminal-position-right"),
@@ -801,6 +806,7 @@ impl Setting {
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
             Setting::ExportPdfPageSize => Some(&EXPORT_PDF_PAGE_SIZE_LABELS),
             Setting::ExportMarkdownFrontMatter => Some(&EXPORT_FRONT_MATTER_LABELS),
+            Setting::SyncConflictPolicy => Some(&SYNC_CONFLICT_POLICY_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
             _ => None,

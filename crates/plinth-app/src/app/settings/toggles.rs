@@ -235,6 +235,22 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回当前生效的「同步与磁盘冲突策略」。
+    pub(crate) fn sync_conflict_policy(&self) -> plinth_config::SyncConflictPolicy {
+        self.config.sync_conflict_policy.unwrap_or_default()
+    }
+
+    /// 设定同步与磁盘冲突策略（自动三方合并 / 始终弹窗询问）。
+    pub(in crate::app) fn set_sync_conflict_policy(
+        &mut self,
+        policy: plinth_config::SyncConflictPolicy,
+    ) {
+        self.config.sync_conflict_policy = Some(policy);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设定笔记 YAML 属性头默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     pub(in crate::app) fn set_markdown_front_matter_view(
         &mut self,

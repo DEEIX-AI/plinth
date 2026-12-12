@@ -182,7 +182,7 @@ impl Setting {
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
             Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
             Setting::SyncProfileForm => t!("settings-planned-sync-profile-form"),
-            Setting::SyncStatusOverview => t!("settings-planned-sync-status-overview"),
+            Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
             Setting::ExportPdfLayout => t!("settings-planned-export-pdf-layout"),
             Setting::ExportPresetsManager => t!("settings-planned-export-presets-manager"),
             Setting::CopyDiagnostics => t!("settings-planned-copy-diagnostics"),
@@ -349,7 +349,7 @@ impl Setting {
             Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
             Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-planned-sync-profile-form-desc")),
-            Setting::SyncStatusOverview => Some(t!("settings-planned-sync-status-overview-desc")),
+            Setting::SyncStatusOverview => Some(t!("settings-sync-status-overview-desc")),
             Setting::ExportPdfLayout => Some(t!("settings-planned-export-pdf-layout-desc")),
             Setting::ExportPresetsManager => {
                 Some(t!("settings-planned-export-presets-manager-desc"))
@@ -406,6 +406,7 @@ impl Setting {
             | Setting::AutoUpdateLinksOnRename
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
+            | Setting::SyncConflictPolicy
             | Setting::ExportPdfPageSize
             | Setting::ExportMarkdownFrontMatter
             | Setting::TerminalPosition
@@ -501,10 +502,9 @@ impl Setting {
             | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
-            | Setting::SyncConflictPolicy
             | Setting::ExportPreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version => SettingControl::CopyValue,
+            Setting::Version | Setting::SyncStatusOverview => SettingControl::CopyValue,
             Setting::ReleaseNotes
             | Setting::Website
             | Setting::Repository
@@ -535,7 +535,6 @@ impl Setting {
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
             Setting::SyncProfileForm
-            | Setting::SyncStatusOverview
             | Setting::ExportPdfLayout
             | Setting::ExportPresetsManager
             | Setting::CopyDiagnostics
