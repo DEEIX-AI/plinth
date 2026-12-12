@@ -10,7 +10,7 @@ fi
 cd "$(dirname "$0")/../../.."
 version="$(node release/common/version.mjs)"
 # RPM versions cannot contain `-`; `~` sorts prereleases before the final release, as in the deb.
-rpm_version="${version//-/~}"
+rpm_version="$(printf '%s' "$version" | tr '-' '~')"
 release_dir="target/$target/release"
 workdir="$(mktemp -d)"
 trap 'rm -rf -- "$workdir"' EXIT
