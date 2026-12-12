@@ -511,6 +511,7 @@ fn settings_pages_are_listed_on_the_left() {
             page,
             query: "",
             keys_query_non_empty: false,
+            has_custom_shortcuts: false,
             terminal: 1.0,
             agent: 1.0,
             extensions: 1.0,
@@ -730,7 +731,6 @@ fn the_settings_scrollbar_can_be_dragged() {
 
 #[test]
 fn the_keys_page_lists_searches_and_records() {
-    crate::app::snapshot::use_vscode_keys();
     use crate::keymap::{Action, KeyCode, Mods, Stroke};
 
     let mut app = blank_app(false);
@@ -747,8 +747,8 @@ fn the_keys_page_lists_searches_and_records() {
     };
 
     // 按名称搜索，中文名和英文名都可以。
-    app.edit_field(|f| f.insert("行注释"));
-    assert_eq!(actions(&app), [Action::ToggleComment]);
+    app.edit_field(|f| f.insert("源码模式"));
+    assert_eq!(actions(&app), [Action::MarkdownSourceMode]);
     // Esc 先清空搜索框，搜索框为空时才关闭设置。
     app.keys_page_stroke(Stroke {
         key: KeyCode::Escape,
@@ -765,13 +765,11 @@ fn the_keys_page_lists_searches_and_records() {
     } else {
         Mods::CTRL
     };
-    for key in ['k', 's'] {
-        app.keys_page_stroke(Stroke {
-            key: KeyCode::Char(key),
-            mods: cmd,
-        });
-    }
-    assert_eq!(actions(&app), [Action::KeyboardShortcuts]);
+    app.keys_page_stroke(Stroke {
+        key: KeyCode::Char('p'),
+        mods: cmd | Mods::SHIFT,
+    });
+    assert_eq!(actions(&app), [Action::ShowCommands]);
     assert!(app.settings.open);
     app.keys_page_stroke(Stroke {
         key: KeyCode::Escape,
@@ -779,7 +777,7 @@ fn the_keys_page_lists_searches_and_records() {
     });
     assert!(!app.settings.recording);
     // 停止录制后，搜索框中仍保留录下的按键。
-    assert_eq!(actions(&app), [Action::KeyboardShortcuts]);
+    assert_eq!(actions(&app), [Action::ShowCommands]);
 
     // 滚动到底：列表的最后一行完全露出。
     app.edit_field(|f| {

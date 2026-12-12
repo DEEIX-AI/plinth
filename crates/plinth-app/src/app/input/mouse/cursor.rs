@@ -231,11 +231,10 @@ impl App {
                     | SettingsPart::Copy(_)
                     | SettingsPart::Link(_)
                     | SettingsPart::Record
-                    | SettingsPart::Keymap
                     | SettingsPart::KeyRow(_)
-                    | SettingsPart::KeyEdit(_)
+                    | SettingsPart::KeyClear
                     | SettingsPart::KeyReset(_)
-                    | SettingsPart::KeyRemove(_)
+                    | SettingsPart::KeyResetAll
                     | SettingsPart::KeySave
                     | SettingsPart::KeyCancel
                     | SettingsPart::ThemeMixShuffle

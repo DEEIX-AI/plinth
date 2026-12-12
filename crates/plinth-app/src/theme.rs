@@ -513,17 +513,21 @@ pub const DIALOG_GAP: f32 = 10.0;
 pub const DIALOG_BUTTON_W: f32 = 72.0;
 
 /// 「快捷键」页标题行中搜索框的宽度（逻辑像素）。
-pub const KEYS_SEARCH_W: f32 = 240.0;
+pub const KEYS_SEARCH_W: f32 = 220.0;
 /// 搜索框右端「录制按键」按钮的边长（逻辑像素）：上下各离搜索框边缘 3。
 pub const KEYS_RECORD: f32 = SETTINGS_CONTROL_H - 6.0;
-/// 「快捷键」页列表一行的高度（逻辑像素）。
-pub const KEYS_ROW: f32 = 34.0;
-/// 「快捷键」页修改快捷键时录入框的最小宽度（逻辑像素），与设置页中字体输入框相同。
-pub const KEYS_FIELD_W: f32 = 160.0;
-/// 「快捷键」页修改快捷键时录入框和键帽的高度（逻辑像素）。
+/// 「快捷键」页列表一行的高度（逻辑像素），与普通设置行对齐。
+pub const KEYS_ROW: f32 = SETTINGS_ROW;
+/// 「快捷键」页右侧等宽快捷键胶囊的宽度（逻辑像素）。
+pub const KEYS_CAPSULE_W: f32 = 148.0;
+/// 「快捷键」页右侧等宽快捷键胶囊的高度（逻辑像素）。
+pub const KEYS_CAPSULE_H: f32 = SETTINGS_CONTROL_H;
+/// 「快捷键」页右侧等宽快捷键胶囊的圆角半径（逻辑像素）。
+pub const KEYS_CAPSULE_RADIUS: f32 = 7.0;
+/// 「快捷键」页修改快捷键时按钮与胶囊高度（逻辑像素）。
 pub const KEYS_FIELD_H: f32 = 26.0;
-/// 「快捷键」页中正在修改快捷键的一行展开后的高度（逻辑像素）：名称、键帽和按钮、说明各一行。
-pub const KEYS_EDIT_H: f32 = 108.0;
+/// 「快捷键」页存在冲突或纯打字键警告时展开后的行高（逻辑像素）。
+pub const KEYS_EDIT_H: f32 = KEYS_ROW + 38.0;
 
 /// 快速打开面板的宽度（逻辑像素）；列表中要放下「路径 + 文件名」，比查找条宽。
 pub const PICKER_WIDTH: f32 = 560.0;

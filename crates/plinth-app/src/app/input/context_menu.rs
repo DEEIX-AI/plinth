@@ -173,18 +173,10 @@ pub enum MenuCommand {
     ReadOnlyAll(bool),
     /// 「快捷键」页：按新键取代命令原有的快捷键。
     ShortcutChange,
-    /// 「快捷键」页：给命令再加一个快捷键。
-    ShortcutAdd,
     /// 「快捷键」页：移除命令的全部快捷键。
     ShortcutRemove,
-    /// 「快捷键」页：恢复命令在键位方案中的快捷键。
+    /// 「快捷键」页：恢复命令的默认快捷键。
     ShortcutReset,
-    /// 「快捷键」页：改用一个键位方案。
-    KeymapPreset(crate::keymap::Preset),
-    /// 设置快捷键页中「键位方案」菜单的扩展键位方案（下标指向 `ExtensionRegistry::keymaps`）。
-    ExtensionKeymap(usize),
-    /// 「快捷键」页：恢复全部命令的默认快捷键。
-    ResetAllShortcuts,
     /// 在文件树中显示并选中该文件。
     RevealInTree,
     /// 标签列表：切换到指定标签，参数为 `documents` 的下标。
@@ -518,12 +510,8 @@ impl MenuCommand {
             MenuCommand::ReadOnlyAll(true) => t!("menu-set-read-only-all"),
             MenuCommand::ReadOnlyAll(false) => t!("menu-clear-read-only-all"),
             MenuCommand::ShortcutChange => t!("menu-shortcut-change"),
-            MenuCommand::ShortcutAdd => t!("menu-shortcut-add"),
             MenuCommand::ShortcutRemove => t!("menu-shortcut-remove"),
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
-            MenuCommand::KeymapPreset(preset) => preset.title(),
-            MenuCommand::ExtensionKeymap(_) => "",
-            MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
             MenuCommand::OpenRecent(_)
@@ -988,8 +976,6 @@ pub enum MenuTarget {
     ReadOnly(DocumentId),
     /// 「快捷键」页中一个命令的一行。
     Shortcut(Action),
-    /// 「快捷键」页「键位方案」一行的值。
-    Keymap,
     /// 状态栏中一个文档的语言。
     Language(DocumentId),
     /// 文件树工具栏的「⋯」：收起的各个工具。

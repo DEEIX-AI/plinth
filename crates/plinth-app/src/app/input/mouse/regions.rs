@@ -103,12 +103,11 @@ impl App {
             }
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
             Some(SettingsPart::Record) => self.toggle_recording(),
-            Some(SettingsPart::Keymap) => self.open_keymap_menu(),
             Some(
                 part @ (SettingsPart::KeyRow(_)
-                | SettingsPart::KeyEdit(_)
+                | SettingsPart::KeyClear
                 | SettingsPart::KeyReset(_)
-                | SettingsPart::KeyRemove(_)
+                | SettingsPart::KeyResetAll
                 | SettingsPart::KeySave
                 | SettingsPart::KeyCancel),
             ) => self.click_keys_part(part),

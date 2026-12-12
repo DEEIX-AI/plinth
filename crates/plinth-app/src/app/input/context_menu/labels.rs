@@ -152,15 +152,6 @@ impl App {
                     .unwrap_or_default();
                 MenuLabel::plain(title)
             }
-            MenuCommand::ExtensionKeymap(index) => {
-                let title = self
-                    .extensions
-                    .keymaps
-                    .get(index)
-                    .map(|k| k.title.as_str())
-                    .unwrap_or_default();
-                MenuLabel::plain(title)
-            }
             MenuCommand::OpenRecent(i) => self.recent_label(i),
             MenuCommand::OpenFiles
                 if matches!(

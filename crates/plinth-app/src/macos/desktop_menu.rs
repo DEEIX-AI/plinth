@@ -421,7 +421,7 @@ unsafe fn native_item(title: &str, selector: Option<Sel>) -> Option<Retained<Any
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keymap::{Custom, KeyCode, Mods, Preset};
+    use crate::keymap::{Custom, KeyCode, Mods};
 
     #[test]
     fn menu_shows_effective_bindings_and_the_settings_field_edit_keys() {
@@ -431,7 +431,7 @@ mod tests {
         };
         let mut custom = Custom::default();
         custom.set(Action::Save, vec![(custom_save, None)]);
-        keymap::install(Preset::VsCode, &custom);
+        keymap::install(&custom);
         assert_eq!(
             effective_shortcut(Action::Save, Context::Editor, false),
             Some(custom_save)
@@ -439,7 +439,7 @@ mod tests {
         let copy = effective_shortcut(Action::Copy, Context::Other, true).unwrap();
         assert_eq!(copy.key, KeyCode::Char('c'));
         assert_eq!(copy.mods, Mods::META);
-        keymap::install(Preset::VsCode, &Custom::default());
+        keymap::install(&Custom::default());
     }
 
     #[test]

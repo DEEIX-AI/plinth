@@ -282,21 +282,18 @@ settings-font-unsupported = The glyph format of font “{ $name }” is not supp
 ## Shortcuts page.
 
 settings-keys-recording = Press a shortcut to find its command
-settings-keys-search = Search commands
+settings-keys-search = Search shortcuts
 settings-keys-no-command = No command uses this shortcut
 settings-keys-no-match = No matching commands
-settings-keys-keymap = Keymap
-settings-keys-keymap-description = Default shortcut preset; click any command below to customize
-settings-keys-keymap-changed = Shortcuts changed for { $count } commands
-settings-keys-edit = Edit
+settings-keys-unset = Not Set
 settings-keys-reset = Reset
+settings-keys-reset-all = Reset All
 settings-keys-save = Save
+settings-keys-replace = Replace
 settings-keys-cancel = Cancel
-settings-keys-edit-hint = New shortcuts are added after the existing ones
-settings-keys-conflict = Saving moves { $key } here from { $names }
+settings-keys-conflict = { $key } is used by { $names }. Replace it?
 settings-keys-takes-typing = { $key } without a modifier replaces typing in the editor and input fields
-settings-keys-modified = Modified
-settings-keys-press = Press keys
+settings-keys-press = Press shortcut…
 
 ## Font size and the configuration file.
 

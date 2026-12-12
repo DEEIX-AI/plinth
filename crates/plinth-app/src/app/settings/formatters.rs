@@ -121,14 +121,6 @@ impl App {
         }
     }
 
-    /// 返回「快捷键」页的键位方案下拉菜单当前是否正处于打开状态。
-    pub(crate) fn keymap_menu_open(&self) -> bool {
-        self.overlays
-            .context_menu
-            .as_ref()
-            .is_some_and(|m| m.target == MenuTarget::Keymap)
-    }
-
     /// 返回分段控件 `setting` 当前选中段的下标（从 0 起）。
     pub(crate) fn segmented_index(&self, setting: Setting) -> usize {
         match setting {

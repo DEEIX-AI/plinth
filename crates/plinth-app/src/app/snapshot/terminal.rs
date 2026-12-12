@@ -272,7 +272,6 @@ fn clicks_move_the_focus_and_the_gap_resizes_the_panel() {
 
 #[test]
 fn only_command_shortcuts_reach_past_the_terminal() {
-    crate::app::snapshot::use_vscode_keys();
     let dir = sample_folder("terminal-keys");
     let mut app = app_with(&dir.join("short.rs"), false);
     show_terminal(&mut app, "$ ");
@@ -282,14 +281,14 @@ fn only_command_shortcuts_reach_past_the_terminal() {
     if cfg!(target_os = "macos") {
         // ⌃ 组合交给 shell：⌃⇧G（显示提交）在终端里不是快捷键。
         assert!(!press(&mut app, &["ctrl", "shift"], Char('g')));
-        // 其余带 ⌘ 的全局快捷键仍然生效：⌘B 收起侧栏。
+        // 其余带 ⌘ 的全局快捷键仍然生效：⌘\ 收起侧栏。
         let shown = app.panels.sidebar.visible;
-        assert!(press(&mut app, &["cmd"], Char('b')));
+        assert!(press(&mut app, &["cmd"], Char('\\')));
         assert_ne!(app.panels.sidebar.visible, shown);
         assert_eq!(app.focus, Focus::Terminal, "收起侧栏不动终端的焦点");
     } else {
-        // 单按 Ctrl 的组合交给 shell：Ctrl+B（收起侧栏）在终端里不是快捷键。
-        assert!(!press(&mut app, &["ctrl"], Char('b')));
+        // 单按 Ctrl 的组合交给 shell：Ctrl+\（收起侧栏）在终端里不是快捷键。
+        assert!(!press(&mut app, &["ctrl"], Char('\\')));
         // 带 Ctrl+Shift 的全局快捷键仍然生效：Ctrl+Shift+E 显示文件树（焦点随之到文件树）。
         app.panels.sidebar.view = SidebarView::Search;
         assert!(press(&mut app, &["ctrl", "shift"], Char('e')));

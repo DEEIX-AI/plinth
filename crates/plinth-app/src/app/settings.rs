@@ -384,6 +384,7 @@ impl App {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
             keys_query_non_empty: !self.settings.keys_query.text().is_empty(),
+            has_custom_shortcuts: !self.config.shortcuts.is_empty(),
             terminal: self
                 .motion
                 .module_fx
@@ -592,9 +593,14 @@ impl App {
         self.keys_layout_for(&self.settings_layout())
     }
 
-    /// 使用已计算的设置布局，绘制和命中沿用同一个键位方案触发器。
+    /// 使用已计算的设置布局，绘制和命中沿用同一套几何。
     pub(crate) fn keys_layout_for(&self, layout: &SettingsLayout) -> KeysLayout {
-        let open = self.settings.key_edit.as_ref().map(|edit| edit.action);
+        let open = self
+            .settings
+            .key_edit
+            .as_ref()
+            .filter(|edit| edit.pending.is_some())
+            .map(|edit| edit.action);
         let (closing, t) = match self.settings.key_slide {
             Some((closing, clock)) => (closing, clock.progress()),
             None => (None, 1.0),

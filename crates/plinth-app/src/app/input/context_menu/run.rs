@@ -537,15 +537,8 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::Keymap => match command {
-                MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
-                MenuCommand::ExtensionKeymap(i) => self.set_extension_keymap(i),
-                MenuCommand::ResetAllShortcuts => self.reset_all_shortcuts(),
-                _ => {}
-            },
             MenuTarget::Shortcut(action) => match command {
-                MenuCommand::ShortcutChange => self.start_key_edit(action, false),
-                MenuCommand::ShortcutAdd => self.start_key_edit(action, true),
+                MenuCommand::ShortcutChange => self.start_key_edit(action),
                 MenuCommand::ShortcutRemove => self.remove_shortcuts(action),
                 MenuCommand::ShortcutReset => self.reset_shortcuts(action),
                 _ => {}

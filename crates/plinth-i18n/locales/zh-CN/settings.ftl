@@ -282,21 +282,18 @@ settings-font-unsupported = 不支持字体「{ $name }」的字形格式
 ## 快捷键页。
 
 settings-keys-recording = 按下快捷键查找对应的命令
-settings-keys-search = 搜索命令
+settings-keys-search = 搜索快捷键
 settings-keys-no-command = 无命令使用此快捷键
 settings-keys-no-match = 无匹配的命令
-settings-keys-keymap = 键位方案
-settings-keys-keymap-description = 选择默认快捷键方案，或点击下方命令单独修改
-settings-keys-keymap-changed = 已修改 { $count } 个命令的快捷键
-settings-keys-edit = 编辑
+settings-keys-unset = 未设置
 settings-keys-reset = 恢复默认
+settings-keys-reset-all = 恢复全部默认
 settings-keys-save = 保存
+settings-keys-replace = 替换
 settings-keys-cancel = 取消
-settings-keys-edit-hint = 新的快捷键会加在已有的键之后
-settings-keys-conflict = 保存后 { $key } 将从{ $names }改给此命令
+settings-keys-conflict = { $key } 已被{ $names }使用，是否替换？
 settings-keys-takes-typing = 不带修饰键的 { $key } 会取代编辑区和输入框中的文字输入
-settings-keys-modified = 已修改
-settings-keys-press = 按下快捷键
+settings-keys-press = 按下快捷键…
 
 ## 字号与配置文件。
 

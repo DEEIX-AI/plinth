@@ -11,7 +11,7 @@ use plinth_i18n::t;
 
 use super::*;
 use crate::extensions::Tier;
-use crate::keymap::{self, Custom, Preset};
+use crate::keymap::{self, Custom};
 
 impl App {
     /// 是否启用实验性扩展与插件体系（Beta），默认关闭。
@@ -127,35 +127,14 @@ impl App {
         }
     }
 
-    /// 激活第 `index` 个扩展自定义键位方案。
-    pub(in crate::app) fn set_extension_keymap(&mut self, index: usize) {
-        let Some(km) = self.extensions.keymaps.get(index).cloned() else {
-            return;
-        };
-        self.extensions.state.active_keymap = Some(km.key);
-        self.extensions.save_state();
-        self.reinstall_keymap();
-    }
-
     /// 解析当前激活的扩展键位覆盖层（若开启且有效）。
-    pub(in crate::app) fn active_extension_keymap_layer(&self) -> Option<(Preset, Custom, String)> {
+    pub(in crate::app) fn active_extension_keymap_layer(&self) -> Option<Custom> {
         if !self.extensions_enabled() {
             return None;
         }
         let (_, km) = self.extensions.active_keymap()?;
-        let base = km
-            .base
-            .as_deref()
-            .and_then(Preset::from_key)
-            .unwrap_or_else(|| {
-                self.config
-                    .keymap
-                    .as_deref()
-                    .and_then(Preset::from_key)
-                    .unwrap_or_default()
-            });
         let (layer, _) = keymap::Custom::from_config(&km.shortcuts);
-        Some((base, layer, km.title.clone()))
+        Some(layer)
     }
 
     /// 返回「扩展 (Beta)」页几何布局，供命中检测与滚动计算共用。

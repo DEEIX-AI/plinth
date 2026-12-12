@@ -362,7 +362,7 @@ fn search_floats_inside_editor() {
 #[test]
 fn keys_layout_keeps_the_header_fixed_while_scrolling() {
     let body = Rect::new(200.0, 60.0, 640.0, 500.0);
-    let header = KeysLayout::header(body, 90.0, 60.0, false, false);
+    let header = KeysLayout::header(body, false, false, Some(72.0));
     let keys = KeysLayout::compute(
         body,
         header,
@@ -374,10 +374,14 @@ fn keys_layout_keeps_the_header_fixed_while_scrolling() {
     assert!(!keys.rows.is_empty());
     assert_eq!(keys.header, header);
     assert!(header.search.contains(header.record.x, header.record.y));
-    // 搜索框在标题行中，键位方案一行在标题下方，它的值靠右，在这一行之内。
-    assert!(header.search.bottom() <= body.y && header.keymap.y >= body.y);
-    assert!(header.value.x > header.keymap.x + header.keymap.w / 2.0);
-    assert!(header.value.y >= header.keymap.y && header.value.bottom() <= header.keymap.bottom());
+    // 搜索框与「恢复全部默认」均固定在标题行中，列表位于标题下方。
+    assert!(header.search.bottom() <= body.y);
+    assert!(
+        header
+            .reset_all
+            .is_some_and(|r| r.right() < header.search.x && r.bottom() <= body.y)
+    );
+    assert!(keys.list.y >= body.y);
 }
 
 #[test]

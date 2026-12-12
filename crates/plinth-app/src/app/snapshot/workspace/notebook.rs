@@ -642,7 +642,6 @@ fn notebook_links_with_equally_near_targets_open_a_choice_not_a_note() {
 fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
     use crate::keymap::{KeyCode, Mods, Os, Stroke};
 
-    use_vscode_keys();
     let (mut app, root) = note_app("minc-writing-manual-save");
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let note = root.join("薄荷.md");

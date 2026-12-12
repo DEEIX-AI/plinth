@@ -52,19 +52,17 @@ pub enum SettingsPart {
     KeySearchClear,
     /// 搜索框右端的「录制按键」。
     Record,
-    /// 「快捷键」页「键位方案」一行的值：点击后弹出方案和导入的菜单。
-    Keymap,
-    /// 「快捷键」页列表中的一行，参数是该行的命令：点击后修改该命令的快捷键。
+    /// 「快捷键」页顶部「恢复全部默认」按钮（有自定义修改时才出现）。
+    KeyResetAll,
+    /// 「快捷键」页列表中的一行，参数是该行的命令：点击后原位录制新快捷键。
     KeyRow(keymap::Action),
-    /// 悬停在一行上时出现的「编辑」。
-    KeyEdit(keymap::Action),
-    /// 悬停在改过的一行上时出现的「恢复默认」。
+    /// 录制时胶囊右侧的「×」清空按钮。
+    KeyClear,
+    /// 已修改的一行胶囊左侧的「恢复默认」。
     KeyReset(keymap::Action),
-    /// 修改快捷键时第几个已有的键上的 ×。
-    KeyRemove(usize),
-    /// 修改快捷键时的「保存」。
+    /// 存在冲突或纯打字键警告时的「替换 / 保存」。
     KeySave,
-    /// 修改快捷键时的「取消」。
+    /// 存在冲突或纯打字键警告时的「取消」。
     KeyCancel,
     /// 数值的减号。
     Decrease(Setting),
@@ -97,6 +95,8 @@ pub struct SettingsView<'a> {
     pub query: &'a str,
     /// 「快捷键」页搜索框是否非空（决定是否显示清除钮）。
     pub keys_query_non_empty: bool,
+    /// 是否存在用户自定义修改的快捷键（决定是否显示「恢复全部默认」按钮）。
+    pub has_custom_shortcuts: bool,
     /// 分类栏中「终端」一项的显示比例（0 到 1，开关终端模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub terminal: f32,
@@ -233,6 +233,7 @@ impl SettingsLayout {
             page,
             query,
             keys_query_non_empty,
+            has_custom_shortcuts,
             terminal,
             agent,
             extensions,
@@ -301,12 +302,11 @@ impl SettingsLayout {
             (right.bottom() - header.bottom()).max(0.0),
         );
         let keys_header = if page == SettingsPage::Keys {
-            let preset_title = keymap::current_keymap_title();
-            let value_w = measure(SettingsMeasure::UiText(&preset_title));
-            let label_w = measure(SettingsMeasure::UiText(t!("settings-keys-keymap")));
-            KeysLayout::header(body, value_w, label_w, standalone, keys_query_non_empty)
+            let reset_all_w = has_custom_shortcuts
+                .then(|| measure(SettingsMeasure::SmallText(t!("settings-keys-reset-all"))));
+            KeysLayout::header(body, standalone, keys_query_non_empty, reset_all_w)
         } else {
-            KeysLayout::header(body, 0.0, 0.0, standalone, false)
+            KeysLayout::header(body, standalone, false, None)
         };
 
         let (x, group_w) = (

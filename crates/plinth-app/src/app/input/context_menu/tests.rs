@@ -29,19 +29,16 @@ fn menu_items_are_numbered_in_display_order() {
 
 #[test]
 fn menus_show_the_key_for_where_they_open() {
-    crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
+    crate::keymap::install(&Default::default());
     let text = |c: MenuCommand, context| {
         c.shortcut(context)
             .map(|s| s.label(crate::keymap::Os::CURRENT))
     };
     if cfg!(target_os = "macos") {
-        assert_eq!(
-            text(MenuCommand::CopyPath, Context::Tree).as_deref(),
-            Some("⌥⌘C")
-        );
+        assert_eq!(text(MenuCommand::CopyPath, Context::Tree).as_deref(), None);
         assert_eq!(
             text(MenuCommand::CopyRelativePath, Context::Other).as_deref(),
-            Some("⌥⇧⌘C")
+            None
         );
         assert_eq!(
             text(MenuCommand::Delete, Context::Tree).as_deref(),

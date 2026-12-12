@@ -630,7 +630,6 @@ fn shoot_search_no_results() {
 
 #[test]
 fn right_clicking_a_search_result_offers_its_menu() {
-    crate::app::snapshot::use_vscode_keys();
     use MenuCommand::{
         Copy, CopyPath, CopyRelativePath, DismissResult, OpenFiles, ReplaceResult, RevealInTree,
     };
@@ -681,11 +680,9 @@ fn right_clicking_a_search_result_offers_its_menu() {
         "src/main.rs"
     };
     assert_eq!(app.clipboard.copied.as_deref(), Some(relative));
-    // 焦点在结果列表里时，命令面板的「复制路径」复制的也是选中的结果。macOS 上菜单不写 ⌥⌘C：
-    // 在这里它是「区分大小写」开关；其他系统上开关是 Alt+C，菜单上仍写出 Ctrl+Alt+C。
-    let in_panel = MenuCommand::CopyPath.shortcut(Context::Panel);
-    assert_eq!(in_panel.is_none(), cfg!(target_os = "macos"));
-    assert!(MenuCommand::CopyPath.shortcut(Context::Tree).is_some());
+    // 焦点在结果列表里时，命令面板的「复制路径」复制的也是选中的结果；默认写作键位下未占面板快捷键。
+    assert!(MenuCommand::CopyPath.shortcut(Context::Panel).is_none());
+    assert!(MenuCommand::Copy.shortcut(Context::Tree).is_some());
     app.run_action(Action::CopyPath);
     // 按路径比较：Windows 上复制的路径一律用 `\`。
     assert_eq!(

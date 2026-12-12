@@ -685,6 +685,13 @@ fn copy_reference_copies_the_lines() {
 
     let dir = sample_folder("copy-reference");
     let mut app = app_with(&dir.join("short.rs"), false);
+    let ref_key = if cfg!(target_os = "macos") {
+        "shift+alt+cmd+c"
+    } else {
+        "ctrl+shift+alt+c"
+    };
+    let ref_map = [("copyReference".to_owned(), vec![ref_key.to_owned()])].into();
+    crate::keymap::install(&crate::keymap::Custom::from_config(&ref_map).0);
     let copy = |app: &mut App, anchor, head| {
         app.editor.active_mut().unwrap().selection = Selection { anchor, head };
         assert!(press(app, &["cmd", "shift", "alt"], Char('c')));
@@ -703,6 +710,7 @@ fn copy_reference_copies_the_lines() {
     let expected = format!("{}:1-3", file.display());
     assert_eq!(app.clipboard.copied.as_deref(), Some(expected.as_str()));
 
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

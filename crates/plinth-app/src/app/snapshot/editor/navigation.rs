@@ -319,14 +319,24 @@ pub(in crate::app::snapshot) fn press(
 
 #[test]
 fn shortcuts_come_from_the_keymap() {
-    crate::app::snapshot::use_vscode_keys();
     use crate::keymap::KeyCode::{self, Char};
 
     let dir = navigation_folder("keymap");
     let mut app = app_with(&dir, false);
     app.open_path(&dir.join("main.py"));
 
-    // 两段组合键：按下第一段后在状态栏提示等待第二段，`⌘K ⌘S` 打开设置中的「快捷键」页。
+    // 两段组合键（通过自定义配置验证）：按下第一段后在状态栏提示等待第二段，`⌘K ⌘S` 打开设置中的「快捷键」页。
+    let cmd = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    let chord_map = [(
+        "keyboardShortcuts".to_owned(),
+        vec![format!("{cmd}+k {cmd}+s")],
+    )]
+    .into();
+    crate::keymap::install(&crate::keymap::Custom::from_config(&chord_map).0);
     assert!(press(&mut app, &["cmd"], Char('k')));
     assert!(app.pending_chord.is_some());
     assert!(
@@ -359,6 +369,7 @@ fn shortcuts_come_from_the_keymap() {
     press(&mut app, &["cmd"], Char('k'));
     press(&mut app, &[], KeyCode::Escape);
     assert_eq!(app.status.message, None);
+    crate::app::snapshot::restore_default_keys();
 
     // 不是快捷键的按键不拦截：字符仍然输入编辑区。
     assert!(!press(&mut app, &[], Char('g')));
@@ -402,11 +413,11 @@ fn shortcuts_come_from_the_keymap() {
 
 #[test]
 fn editing_commands_from_keys_and_the_palette() {
-    crate::app::snapshot::use_vscode_keys();
     use crate::keymap::KeyCode::{Char, Right};
 
     let dir = navigation_folder("edit-commands");
     let mut app = app_with(&dir, false);
+    crate::app::snapshot::install_editor_test_keys();
     app.open_path(&dir.join("main.py"));
     let text = |app: &App| {
         app.editor
@@ -461,6 +472,7 @@ fn editing_commands_from_keys_and_the_palette() {
     app.run(Command::Undo);
     assert!(text(&app).contains("helper(TOTAL)   \n"));
 
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

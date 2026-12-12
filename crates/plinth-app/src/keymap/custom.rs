@@ -87,23 +87,23 @@ impl Custom {
         }
     }
 
-    /// 返回方案 `preset` 在 `os` 上的绑定表合入改过的键之后的结果，生效范围小的绑定在前。
-    pub fn apply(&self, preset: Preset, os: Os) -> Vec<Binding> {
-        self.apply_to(&preset.bindings(os), os)
+    /// 返回默认键位表在 `os` 上的绑定结果合入改过的键之后的结果，生效范围小的绑定在前。
+    pub fn apply(&self, os: Os) -> Vec<Binding> {
+        self.apply_to(&default_bindings(os), os)
     }
 
     /// 在已有绑定表 `base` 上应用改过的键，生效范围小的绑定在前。
     ///
-    /// 改过的命令在已有表中的各生效范围内使用新键；表中没有该命令时取内置方案中的范围，
+    /// 改过的命令在已有表中的各生效范围内使用新键；表中没有该命令时取默认键位表中的范围，
     /// 都没有时在所有区域生效。范围重叠的同一个键，以及与新键的第一段相同的单键或组合键，
     /// 都从其他命令上去掉；两个改过的命令抢同一个键时，排在后面的命令得到该键。
     pub fn apply_to(&self, base: &[Binding], _os: Os) -> Vec<Binding> {
-        let mut others: Option<Vec<Vec<Binding>>> = None;
+        let mut defaults: Option<Vec<Binding>> = None;
         let mut table = base.to_vec();
         let mut added: Vec<Binding> = Vec::new();
         for (action, keys) in &self.entries {
             let scopes = scopes(*action, base, || {
-                others.get_or_insert_with(|| Preset::ALL.map(|p| p.bindings(Os::CURRENT)).to_vec())
+                defaults.get_or_insert_with(|| default_bindings(Os::CURRENT))
             });
             table.retain(|b| b.action != *action);
             for &(first, second) in keys {
@@ -128,13 +128,12 @@ impl Custom {
     }
 }
 
-/// 按配置 `config` 中的键位方案和改过的快捷键安装键位表（见 [`install`]），返回读入时的问题。
+/// 按配置 `config` 中的改过的快捷键安装键位表（见 [`install`]），返回读入时的问题。
+///
+/// 旧版本配置中残留的 `keymap` 字段会被静默忽略。
 pub fn install_from(config: &plinth_config::Config) -> Vec<String> {
-    let preset = (config.keymap.as_deref())
-        .and_then(Preset::from_key)
-        .unwrap_or_default();
     let (custom, problems) = Custom::from_config(&config.shortcuts);
-    install(preset, &custom);
+    install(&custom);
     problems
 }
 
@@ -143,12 +142,12 @@ pub fn clashes(a: Keys, b: Keys) -> bool {
     a.0 == b.0 && (a.1 == b.1 || a.1.is_none() || b.1.is_none())
 }
 
-/// 返回命令 `action` 的生效范围：取自 `table`，其中没有时取自 `presets` 返回的各方案的表，
+/// 返回命令 `action` 的生效范围：取自 `table`，其中没有时取自默认键位表，
 /// 都没有时为所有区域。
 fn scopes<'a>(
     action: Action,
     table: &[Binding],
-    presets: impl FnOnce() -> &'a mut Vec<Vec<Binding>>,
+    defaults: impl FnOnce() -> &'a mut Vec<Binding>,
 ) -> Vec<When> {
     let collect = |table: &[Binding]| {
         let mut scopes: Vec<When> = Vec::new();
@@ -163,8 +162,10 @@ fn scopes<'a>(
     if !own.is_empty() {
         return own;
     }
-    (presets().iter())
-        .map(|table| collect(table))
-        .find(|scopes| !scopes.is_empty())
-        .unwrap_or_else(|| vec![When::Global])
+    let from_defaults = collect(defaults());
+    if !from_defaults.is_empty() {
+        from_defaults
+    } else {
+        vec![When::Global]
+    }
 }

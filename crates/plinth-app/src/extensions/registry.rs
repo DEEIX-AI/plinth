@@ -92,8 +92,6 @@ pub(crate) struct LoadedSnippetEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedKeymapEntry {
     pub(crate) key: String,
-    pub(crate) title: String,
-    pub(crate) base: Option<String>,
     pub(crate) shortcuts: BTreeMap<String, Vec<String>>,
 }
 
@@ -154,10 +152,6 @@ impl ExtensionRegistry {
             .iter()
             .enumerate()
             .find(|(_, item)| item.key == key)
-    }
-
-    pub(crate) fn active_keymap_index(&self) -> Option<usize> {
-        self.active_keymap().map(|(i, _)| i)
     }
 
     pub(crate) fn active_localization_index(&self) -> Option<usize> {
@@ -424,8 +418,6 @@ impl ExtensionRegistry {
             let key = format!("{ext_id}:{}", km.id);
             self.keymaps.push(LoadedKeymapEntry {
                 key,
-                title: km.title,
-                base: km.file.base,
                 shortcuts: km.file.shortcuts,
             });
         }
@@ -451,10 +443,6 @@ impl ExtensionRegistry {
             .iter()
             .enumerate()
             .find(|(_, item)| item.key == key)
-    }
-
-    pub(crate) fn active_keymap_index(&self) -> Option<usize> {
-        self.active_keymap().map(|(i, _)| i)
     }
 
     pub(crate) fn active_localization_index(&self) -> Option<usize> {

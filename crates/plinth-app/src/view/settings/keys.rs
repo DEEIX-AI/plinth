@@ -1,11 +1,8 @@
 //! 设置中的「快捷键」页。
 //!
-//! 标题行右侧是搜索框（右端是「录制按键」按钮）。页面顶部是「键位方案」一行（点击值弹出方案
-//! 切换与恢复全部默认的菜单），其下按分组列出每个命令及其快捷键。悬停在一行上时出现「编辑」，
-//! 改过的行还有「恢复默认」；点击一行或「编辑」后该行展开：已有的键各带 ×，按下的新键加在后面，
-//! 与其他命令冲突时说明。快捷键都来自当前的键位表，与按键处理使用同一份数据。
-
-use std::borrow::Cow;
+//! 标题行右侧是搜索框（右端是「录制按键」按钮），有自定义修改时左侧显示「恢复全部默认」。
+//! 正文按分组列出每个命令与右侧等宽圆角胶囊，未设置的命令显示「未设置」；点击行或胶囊原位
+//! 录制新快捷键，无冲突时即刻保存生效，仅在冲突或纯打字键警告时展开确认条。
 
 use plinth_i18n::t;
 use plinth_render::{FontKind, Frame, Rect};
@@ -13,15 +10,12 @@ use plinth_render::{FontKind, Frame, Rect};
 use super::*;
 use crate::app::Focus;
 use crate::keymap::{Action, Binding, Keys, Os, When};
-use crate::layout::{KeysHeader, KeysLayout, SettingsPart, settings_thumb};
+use crate::layout::{KeysLayout, SettingsPart, settings_thumb};
 
 /// 绘制「快捷键」页，返回搜索框内光标的矩形（供输入法候选框定位）。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
     let keys = app.keys_layout_for(layout);
-    let caret = draw_search(app, frame, &keys);
-    frame.within(layout.body, |frame| {
-        draw_keymap_row(app, frame, &keys.header)
-    });
+    let caret = draw_header_controls(app, frame, &keys);
     let page = SettingsPage::Keys as u64;
     let shown = (keys.max_scroll() > 0.0).then_some(keys.list);
     let look = app.scrollbar_look(ScrollArea::Settings, page, app.settings.scroll, shown);
@@ -33,11 +27,23 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
     caret
 }
 
-/// 绘制搜索框，返回搜索框内光标的矩形。
-///
-/// 样式与分类栏顶部的搜索框相同，右端是「录制按键」按钮。录制时按钮铺强调色底色，占位文本
-/// 换成录制提示。
-fn draw_search(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Option<Rect> {
+/// 绘制标题行中的「恢复全部默认」与搜索框，返回搜索框内光标的矩形。
+fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Option<Rect> {
+    if let Some(reset_all) = keys.header.reset_all {
+        let hovered = app.settings.hover == Some(SettingsPart::KeyResetAll);
+        super::widgets::button_sized(
+            app,
+            frame,
+            reset_all,
+            t!("settings-keys-reset-all"),
+            app.fonts.ui_small,
+            ButtonRole::Normal,
+            true,
+            hovered,
+            reset_all,
+        );
+    }
+
     let search = keys.header.search;
     let focused = app.focus == Focus::KeySearch;
     let recording = app.settings.recording;
@@ -76,41 +82,8 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Optio
     caret
 }
 
-/// 绘制「键位方案」一行，样式与设置页中带说明的一行相同：名称下方是说明（改过快捷键时是改过
-/// 的命令数），右边是当前方案，点击后弹出菜单。
-fn draw_keymap_row(app: &App, frame: &mut Frame<'_>, header: &KeysHeader) {
-    let p = &app.palette;
-    let row = header.keymap;
-    super::widgets::card_surface(frame, p, row, row);
-    let x = row.x + SETTINGS_INSET;
-    let (top, bottom) = super::two_lines(row);
-    ui_text(frame, app, x, top, t!("settings-keys-keymap"), p.text, row);
-    let changed = app.config.shortcuts.len();
-    let description: Cow<'_, str> = if changed > 0 {
-        Cow::Owned(t!("settings-keys-keymap-changed", count = changed))
-    } else {
-        Cow::Borrowed(t!("settings-keys-keymap-description"))
-    };
-    let room = crate::layout::description_room(row, header.value);
-    let description = truncate_end(frame, &description, app.fonts.ui_small, room);
-    ui_text_small(frame, app, x, bottom, &description, p.text_muted, row);
-    let hovered = app.settings.hover == Some(SettingsPart::Keymap);
-    let preset = crate::keymap::current_keymap_title();
-    super::widgets::select(
-        app,
-        frame,
-        header.value,
-        &preset,
-        true,
-        hovered,
-        app.keymap_menu_open(),
-        row,
-    );
-}
-
-/// 绘制快捷键的分组列表：每组上方有小标题，组内一行一个命令，名称之后以淡色说明在哪种上下文
-/// 可用、是否改过，右侧是键帽；`look` 是滚动条滑块的显示状态。绘制出的链接、按钮和 × 的位置
-/// 记入 `parts`。
+/// 绘制快捷键的分组列表：每组上方有小标题，组内一行一个命令，右侧为等宽圆角胶囊；
+/// 冲突展开或已修改时绘制对应的确认条与恢复按钮，可点击区域记入 `parts`。
 fn draw_list(
     app: &App,
     frame: &mut Frame<'_>,
@@ -152,39 +125,52 @@ fn draw_list(
         if rect.bottom() < list.y || rect.y > list.bottom() {
             continue;
         }
-        // 改过的快捷键在生效范围之后标注。
-        let changed = (app.shortcut_customized(row.action)).then(|| t!("settings-keys-modified"));
-        let notes: Vec<&str> = [row.when.note(), changed].into_iter().flatten().collect();
-        let note = (!notes.is_empty()).then(|| notes.join(" · "));
-        if let Some(edit) = editing.filter(|edit| edit.action == row.action) {
-            draw_editing_row(app, frame, rect, edit, note.as_deref(), list, parts);
-            continue;
-        }
-        // 整行可点击：悬停时铺浅色，键帽左边出现「编辑」，改过的行还有「恢复默认」。收起途中
-        // 的一行内容留在顶端。
         let action = row.action;
-        let hovered = matches!(
-            app.settings.hover,
-            Some(SettingsPart::KeyRow(a) | SettingsPart::KeyEdit(a) | SettingsPart::KeyReset(a))
-                if a == action
-        );
-        if hovered {
+        let customized = app.shortcut_customized(action);
+        let note = row.when.note();
+        let active_edit = editing.filter(|edit| edit.action == action);
+
+        let hovered = active_edit.is_none()
+            && matches!(
+                app.settings.hover,
+                Some(SettingsPart::KeyRow(a) | SettingsPart::KeyReset(a)) if a == action
+            );
+
+        if let Some(edit) = active_edit
+            && (edit.pending.is_some() || rect.h > KEYS_ROW + 0.5)
+        {
+            frame.rect_clipped(rect, p.selected_inactive, RADIUS_ROW, list);
+        } else if hovered {
             frame.rect_clipped(rect, p.hover, RADIUS_ROW, list);
         }
+
         let top = Rect::new(rect.x, rect.y, rect.w, KEYS_ROW);
-        let mut right = draw_keys(app, frame, top, &row.keys, hovered, list);
-        if hovered {
-            let mut links = vec![(t!("settings-keys-edit"), SettingsPart::KeyEdit(action))];
-            if app.shortcut_customized(action) {
-                links.push((t!("settings-keys-reset"), SettingsPart::KeyReset(action)));
-            }
-            for (label, part) in links {
-                let link = draw_link(app, frame, top, right, label, part, list);
-                parts.push((link, part));
-                right = link.x - 4.0;
-            }
+        let capsule = capsule_rect(top);
+        let mut left_limit = capsule.x - 10.0;
+
+        if customized && active_edit.is_none() {
+            // 左侧边缘小圆点标记已修改，不影响右侧等宽胶囊列对齐。
+            let dot = Rect::new(top.x + 5.0, (top.y + (top.h - 4.0) / 2.0).round(), 4.0, 4.0);
+            frame.rect_clipped(dot, p.accent, 2.0, list);
+
+            let reset = draw_reset_link(app, frame, top, capsule.x - 8.0, action, list);
+            parts.push((reset, SettingsPart::KeyReset(action)));
+            left_limit = reset.x - 10.0;
         }
-        draw_name(app, frame, top, action, note.as_deref(), right, list);
+
+        draw_name(app, frame, top, action, note, left_limit, list);
+        draw_capsule(app, frame, capsule, row, active_edit, hovered, list, parts);
+
+        if let Some(edit) = active_edit
+            && edit.pending.is_some()
+        {
+            let t = ((rect.h - KEYS_ROW) / (KEYS_EDIT_H - KEYS_ROW)).clamp(0.0, 1.0);
+            frame.within(rect, |frame| {
+                frame.with_opacity(t, |frame| {
+                    draw_warning_bar(app, frame, rect, edit, list, parts);
+                });
+            });
+        }
     }
 
     if let Some(thumb) = settings_thumb(list, app.settings.scroll, keys.max_scroll()) {
@@ -193,72 +179,39 @@ fn draw_list(
     }
 }
 
-/// 键帽和文字链接的高度。
-const CHIP_H: f32 = 20.0;
-
-/// 返回一行 `row` 中右端位于 `right`、宽 `w` 的键帽或链接的位置，各个都按同一中线居中。
-fn chip_rect(row: Rect, right: f32, w: f32) -> Rect {
-    let y = (row.y + (row.h - CHIP_H) / 2.0).round();
-    Rect::new(right - w, y, w, CHIP_H)
+/// 返回一行 `row` 右侧等宽快捷键胶囊的位置。
+fn capsule_rect(row: Rect) -> Rect {
+    let w = KEYS_CAPSULE_W.min((row.w - SETTINGS_INSET * 2.0).max(0.0));
+    let y = (row.y + (row.h - KEYS_CAPSULE_H) / 2.0).round();
+    Rect::new(row.right() - SETTINGS_INSET - w, y, w, KEYS_CAPSULE_H)
 }
 
-/// 在一行 `rect` 的右侧绘制各快捷键的键帽，从右向左排列；返回最左一个键帽左边的位置。
-///
-/// `hovered` 时键帽再叠一层悬停色，以免与该行的悬停底色混在一起。
-fn draw_keys(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    keys: &[String],
-    hovered: bool,
-    clip: Rect,
-) -> f32 {
-    let p = &app.palette;
-    let size = app.fonts.ui_small;
-    let mut right = rect.right() - SETTINGS_INSET;
-    for key in keys.iter().rev() {
-        let w = frame.measure(FontKind::Ui, size, key) + 14.0;
-        let chip = chip_rect(rect, right, w);
-        frame.rect_clipped(chip, p.selected_inactive, RADIUS_ROW, clip);
-        if hovered {
-            frame.rect_clipped(chip, p.hover, RADIUS_ROW, clip);
-        }
-        caps_label(
-            frame,
-            app,
-            size,
-            (chip.x + 7.0, chip),
-            key,
-            p.text_muted,
-            clip,
-        );
-        right = chip.x - 6.0;
-    }
-    right
-}
-
-/// 在一行 `row` 中右端位于 `right` 处绘制强调色的文字链接 `label`，悬停时铺浅色；返回位置。
-fn draw_link(
+/// 在胶囊左侧绘制「恢复默认」文字按钮，返回按钮位置。
+fn draw_reset_link(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
     right: f32,
-    label: &str,
-    part: SettingsPart,
+    action: Action,
     clip: Rect,
 ) -> Rect {
     let p = &app.palette;
     let size = app.fonts.ui_small;
+    let label = t!("settings-keys-reset");
     let w = frame.measure(FontKind::Ui, size, label) + 12.0;
-    let link = chip_rect(row, right, w);
-    if app.settings.hover == Some(part) {
+    let h = 22.0;
+    let y = (row.y + (row.h - h) / 2.0).round();
+    let link = Rect::new(right - w, y, w, h);
+    let hovered = app.settings.hover == Some(SettingsPart::KeyReset(action));
+    if hovered {
         frame.rect_clipped(link, p.hover, RADIUS_ROW, clip);
     }
-    ui_text_small(frame, app, link.x + 6.0, link, label, p.accent, clip);
+    let color = if hovered { p.accent } else { p.text_dim };
+    ui_text_small(frame, app, link.x + 6.0, link, label, color, clip);
     link
 }
 
-/// 绘制一行的名称和其后淡色的说明，不越过 `right`；名称放不下时截短。
+/// 绘制一行的命令名称与可选作用域说明，不越过 `right`。
 fn draw_name(
     app: &App,
     frame: &mut Frame<'_>,
@@ -271,11 +224,11 @@ fn draw_name(
     let p = &app.palette;
     let size = app.fonts.ui_small;
     let x = rect.x + SETTINGS_INSET;
-    let room = (right - 10.0 - x).max(0.0);
+    let room = (right - x).max(0.0);
     let title = ellipsize(frame, action.title(), app.fonts.ui, room);
     let end = ui_text(frame, app, x, rect, &title, p.text, clip);
     if let Some(note) = note {
-        let room = (right - 10.0 - end - 8.0).max(0.0);
+        let room = (right - end - 8.0).max(0.0);
         if room > 24.0 {
             let note = ellipsize(frame, note, size, room);
             ui_text_small(frame, app, end + 8.0, rect, &note, p.text_dim, clip);
@@ -283,35 +236,115 @@ fn draw_name(
     }
 }
 
-/// 绘制正在修改快捷键的一行 `rect`：铺选中底色；第一行是名称；第二行是保留的已有键（各带 ×）、
-/// 新键的录入框和「取消」「保存」；第三行说明怎样操作，新键与其他命令冲突时改为说明冲突。
-///
-/// 展开途中第二、三行裁在该行之内并随之淡入。
-fn draw_editing_row(
+/// 绘制右侧等宽快捷键胶囊（正常已绑定 / 未设置 / 正在录制 / 等待确认）。
+#[allow(clippy::too_many_arguments)]
+fn draw_capsule(
     app: &App,
     frame: &mut Frame<'_>,
-    rect: Rect,
-    edit: &crate::app::KeyEdit,
-    note: Option<&str>,
+    capsule: Rect,
+    row: &crate::keymap::Row,
+    edit: Option<&crate::app::KeyEdit>,
+    row_hovered: bool,
     clip: Rect,
     parts: &mut Vec<(Rect, SettingsPart)>,
 ) {
     let p = &app.palette;
-    // 底色与悬停时的同一块，展开时只向下长，名称不动。
-    frame.rect_clipped(rect, p.selected_inactive, RADIUS_ROW, clip);
-    let t = ((rect.h - KEYS_ROW) / (KEYS_EDIT_H - KEYS_ROW)).clamp(0.0, 1.0);
-    let first = Rect::new(rect.x, rect.y, rect.w, KEYS_ROW);
-    draw_name(app, frame, first, edit.action, note, rect.right(), clip);
-    let full = Rect::new(rect.x, rect.y, rect.w, KEYS_EDIT_H);
-    frame.within(rect, |frame| {
-        frame.with_opacity(t, |frame| {
-            draw_edit_controls(app, frame, full, edit, clip, parts)
-        });
-    });
+    let size = app.fonts.ui_small;
+    let r = KEYS_CAPSULE_RADIUS;
+
+    if let Some(edit) = edit {
+        frame.rect_clipped(capsule, p.editor_bg, r, clip);
+        let ring_color = if edit.pending.is_some() {
+            p.warning
+        } else {
+            p.accent
+        };
+        let outline = icons::rounded_outline(capsule.x, capsule.y, capsule.w, capsule.h, r);
+        frame.stroke(&outline, 1.5, ring_color, clip);
+
+        if let Some(pending) = edit.pending {
+            let spaced = keys_label(edit.action, pending, true);
+            let compact = keys_label(edit.action, pending, false);
+            let shown = fit_capsule_text(frame, size, &spaced, &compact, capsule.w - 16.0);
+            let w = frame.measure(FontKind::Ui, size, &shown);
+            let x = (capsule.x + (capsule.w - w) / 2.0).round();
+            caps_label(frame, app, size, (x, capsule), &shown, p.text, clip);
+            return;
+        }
+
+        let has_keys = !row.keys.is_empty();
+        let text_area = if has_keys {
+            let clear = Rect::new(
+                capsule.right() - 22.0,
+                capsule.y + 3.0,
+                19.0,
+                capsule.h - 6.0,
+            );
+            if app.settings.hover == Some(SettingsPart::KeyClear) {
+                frame.rect_clipped(clear, p.hover, r - 2.0, clip);
+            }
+            let icon_color = if app.settings.hover == Some(SettingsPart::KeyClear) {
+                p.text
+            } else {
+                p.text_dim
+            };
+            icons::close(frame, center(clear), 6.5, icon_color, clip);
+            parts.push((clear, SettingsPart::KeyClear));
+            Rect::new(
+                capsule.x + 6.0,
+                capsule.y,
+                (clear.x - capsule.x - 6.0).max(0.0),
+                capsule.h,
+            )
+        } else {
+            capsule.inset(8.0, 0.0)
+        };
+        let label = truncate_end(frame, t!("settings-keys-press"), size, text_area.w);
+        let w = frame.measure(FontKind::Ui, size, &label);
+        let x = (text_area.x + (text_area.w - w) / 2.0).round();
+        caps_label(frame, app, size, (x, text_area), &label, p.accent, clip);
+        return;
+    }
+
+    let bg = if row_hovered { p.hover } else { p.editor_bg };
+    let border = if row_hovered { p.text_dim } else { p.border };
+    frame.rect_clipped(capsule, bg, r, clip);
+    let outline = icons::rounded_outline(capsule.x, capsule.y, capsule.w, capsule.h, r);
+    frame.stroke(&outline, 1.0, border, clip);
+
+    let (text, color) =
+        if let (Some(spaced), Some(compact)) = (row.display_keys.first(), row.keys.first()) {
+            (
+                fit_capsule_text(frame, size, spaced, compact, capsule.w - 16.0),
+                p.text,
+            )
+        } else {
+            let unset =
+                truncate_end(frame, t!("settings-keys-unset"), size, capsule.w - 16.0).into_owned();
+            (unset, p.text_dim)
+        };
+    let w = frame.measure(FontKind::Ui, size, &text);
+    let x = (capsule.x + (capsule.w - w) / 2.0).round();
+    caps_label(frame, app, size, (x, capsule), &text, color, clip);
 }
 
-/// 绘制展开的一行 `rect` 中的第二、三行：保留的键、录入框、按钮，以及说明或冲突。
-fn draw_edit_controls(
+/// 优先使用带视觉留白的键位文字；超出胶囊宽度时退回紧凑写法并按需省略。
+fn fit_capsule_text(
+    frame: &mut Frame<'_>,
+    size: f32,
+    spaced: &str,
+    compact: &str,
+    max_w: f32,
+) -> String {
+    if frame.measure(FontKind::Ui, size, spaced) <= max_w {
+        spaced.to_owned()
+    } else {
+        truncate_end(frame, compact, size, max_w).into_owned()
+    }
+}
+
+/// 在发生快捷键冲突或纯打字键警告时，于行下方绘制确认替换与取消操作栏。
+fn draw_warning_bar(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
@@ -321,117 +354,65 @@ fn draw_edit_controls(
 ) {
     let p = &app.palette;
     let size = app.fonts.ui_small;
-    let line = |top: f32, h: f32| Rect::new(rect.x, rect.y + top, rect.w, h);
-    let left = rect.x + SETTINGS_INSET;
+    let bar = Rect::new(rect.x, rect.y + KEYS_ROW, rect.w, KEYS_EDIT_H - KEYS_ROW);
+    let y = (bar.y + (bar.h - KEYS_FIELD_H) / 2.0).round();
 
-    // 第二行：保留的键各一个键帽，右端的 × 去掉该键；其后是录入框，右侧是两个按钮。
-    let second = line(KEYS_ROW, 38.0);
-    let y = (second.y + (second.h - KEYS_FIELD_H) / 2.0).round();
-    let mut x = left;
-    for (i, &keys) in edit.keys.iter().enumerate() {
-        let text = keys_label(edit.action, keys);
-        let w = frame.measure(FontKind::Ui, size, &text) + 14.0 + 18.0;
-        let chip = Rect::new(x, y, w, KEYS_FIELD_H);
-        frame.rect_clipped(chip, p.editor_bg, RADIUS_ROW, clip);
-        caps_label(
-            frame,
-            app,
-            size,
-            (chip.x + 7.0, chip),
-            &text,
-            p.text_muted,
-            clip,
-        );
-        let remove = Rect::new(chip.right() - 20.0, chip.y + 3.0, 18.0, chip.h - 6.0);
-        let part = SettingsPart::KeyRemove(i);
-        if app.settings.hover == Some(part) {
-            frame.rect_clipped(remove, p.hover, RADIUS_ROW, clip);
-        }
-        icons::close(frame, center(remove), 7.0, p.text_dim, clip);
-        parts.push((remove, part));
-        x = chip.right() + 6.0;
-    }
-    let text = match edit.recorded {
-        Some(keys) => keys_label(edit.action, keys),
-        None => t!("settings-keys-press").to_owned(),
-    };
-    let w = (frame.measure(FontKind::Ui, size, &text) + 20.0).max(KEYS_FIELD_W);
-    let field = Rect::new(x, y, w, KEYS_FIELD_H);
-    // 外圈用描边而不是铺底后再盖住，淡入途中不透出强调色。
-    frame.rect_clipped(field, p.editor_bg, RADIUS_ROW, clip);
-    let ring = field.inset(-0.75, -0.75);
-    let r = RADIUS_ROW + 0.75;
-    let shapes = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, r);
-    frame.stroke(&shapes, 1.5, p.accent, clip);
-    let color = if edit.recorded.is_some() {
-        p.text
+    let conflicts = app.key_edit_conflicts();
+    let confirm_label = if !conflicts.is_empty() {
+        t!("settings-keys-replace")
     } else {
-        p.text_dim
+        t!("settings-keys-save")
     };
-    caps_label(
-        frame,
-        app,
-        size,
-        (field.x + 10.0, field),
-        &text,
-        color,
-        clip,
-    );
 
     let mut right = rect.right() - SETTINGS_INSET;
     for (label, role, part) in [
-        (
-            t!("settings-keys-save"),
-            ButtonRole::Primary,
-            SettingsPart::KeySave,
-        ),
+        (confirm_label, ButtonRole::Primary, SettingsPart::KeySave),
         (
             t!("settings-keys-cancel"),
             ButtonRole::Normal,
             SettingsPart::KeyCancel,
         ),
     ] {
-        let w = (frame.measure(FontKind::Ui, app.fonts.ui, label) + 24.0).round();
+        let w = (frame.measure(FontKind::Ui, size, label) + 20.0).round();
         let button = Rect::new(right - w, y, w, KEYS_FIELD_H);
         let hovered = app.settings.hover == Some(part);
-        super::widgets::button(app, frame, button, label, role, true, hovered, clip);
+        super::widgets::button_sized(app, frame, button, label, size, role, true, hovered, clip);
         parts.push((button, part));
         right = button.x - 8.0;
     }
 
-    // 第三行：操作说明，或者新键与其他命令冲突时的说明。
-    let third = line(KEYS_ROW + 38.0, KEYS_EDIT_H - KEYS_ROW - 38.0 - 4.0);
-    let conflicts = app.key_edit_conflicts();
-    let (message, color) = match edit.recorded {
+    let message = match edit.pending {
         Some(keys) if app.key_edit_takes_typing() => {
-            let key = keys_label(edit.action, keys);
-            (t!("settings-keys-takes-typing", key = key), p.warning)
+            let key = keys_label(edit.action, keys, false);
+            t!("settings-keys-takes-typing", key = key)
         }
         Some(keys) if !conflicts.is_empty() => {
             let names: Vec<String> = (conflicts.iter())
                 .map(|a| t!("workspace-quoted-name", name = a.title()))
                 .collect();
             let names = names.join(t!("workspace-list-separator"));
-            let key = keys_label(edit.action, keys);
-            (
-                t!("settings-keys-conflict", key = key, names = names),
-                p.warning,
-            )
+            let key = keys_label(edit.action, keys, false);
+            t!("settings-keys-conflict", key = key, names = names)
         }
-        _ => (t!("settings-keys-edit-hint").to_owned(), p.text_muted),
+        _ => String::new(),
     };
-    let room = (rect.right() - SETTINGS_INSET - left).max(0.0);
+    let left = rect.x + SETTINGS_INSET;
+    let room = (right - left - 8.0).max(0.0);
     let message = truncate_end(frame, &message, size, room);
-    ui_text_small(frame, app, left, third, &message, color, clip);
+    ui_text_small(frame, app, left, bar, &message, p.warning, clip);
 }
 
 /// 返回按键 `keys` 的显示文字。
-fn keys_label(action: Action, (first, second): Keys) -> String {
+fn keys_label(action: Action, (first, second): Keys, spaced: bool) -> String {
     let binding = Binding {
         action,
         first,
         second,
         when: When::Global,
     };
-    binding.label(Os::CURRENT)
+    if spaced {
+        binding.spaced_label(Os::CURRENT)
+    } else {
+        binding.label(Os::CURRENT)
+    }
 }

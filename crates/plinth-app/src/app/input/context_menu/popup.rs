@@ -948,13 +948,6 @@ impl App {
         }
 
         match command {
-            MenuCommand::KeymapPreset(preset) => {
-                crate::keymap::current_preset() == preset
-                    && !crate::keymap::is_extension_keymap_active()
-            }
-            MenuCommand::ExtensionKeymap(i) => {
-                self.extensions_enabled() && self.extensions.active_keymap_index() == Some(i)
-            }
             MenuCommand::Whitespace(i) => {
                 plinth_config::RenderWhitespace::ALL.get(i)
                     == Some(&self.config.render_whitespace.unwrap_or_default())

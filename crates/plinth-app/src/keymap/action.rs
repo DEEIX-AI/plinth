@@ -5,6 +5,7 @@ use plinth_i18n::t;
 use super::*;
 
 mod english;
+mod groups;
 
 /// 可以用快捷键或命令面板执行的命令。
 ///
@@ -637,212 +638,6 @@ impl Action {
         ACTIONS.iter().copied().find(|action| action.id() == id)
     }
 
-    /// 返回命令所属的分组。
-    pub fn group(self) -> Group {
-        use Action::*;
-        match self {
-            ShowCommands
-            | QuickOpen
-            | RecentFiles
-            | GoToSymbol
-            | GoToLine
-            | GoBack
-            | GoForward
-            | Settings
-            | ReleaseNotes
-            | KeyboardShortcuts
-            | RecordKeys
-            | InstallShellCommand
-            | UninstallShellCommand => Group::General,
-            NewFile | OpenFile | OpenFolder | AddFolder | ClearRecent | Save | SaveAs
-            | LocalHistory | SaveAll | MoveTabToWindow | ReopenWithEncoding | SaveWithEncoding
-            | ReloadAll | AlwaysOnTop | ImportAuto | ImportNotion | ImportFeishu | ImportDocx
-            | ImportMarkdownFolder | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
-            | ExportDocx | SyncWorkspace | CleanUnusedImages | CloseTab | CloseOtherTabs
-            | CloseAllTabs | ReopenClosed | NextTab | PreviousTab | CloseFolder | CloseWindow
-            | CopyPath | CopyRelativePath | RevealInFinder | CopyActivePath | CopyKeyPath
-            | RevealActiveFile | OpenInTerminal | Quit => Group::File,
-            NewWindow | OpenRecent | CopyReference | CopyAbsoluteReference => Group::File,
-            Undo
-            | Redo
-            | Cut
-            | Copy
-            | Paste
-            | SelectAll
-            | ToggleComment
-            | MarkdownBold
-            | MarkdownItalic
-            | MarkdownCode
-            | MarkdownStrikethrough
-            | MarkdownHighlight
-            | MarkdownHeading1
-            | MarkdownHeading2
-            | MarkdownHeading3
-            | MarkdownHeading4
-            | MarkdownHeading5
-            | MarkdownHeading6
-            | MarkdownParagraph
-            | MarkdownQuote
-            | MarkdownOrderedList
-            | MarkdownBulletList
-            | MarkdownToggleTask
-            | MarkdownPreserveLineBreaks
-            | MarkdownCodeBlock
-            | MarkdownMathBlock
-            | MarkdownTable
-            | MarkdownLink
-            | MarkdownImage
-            | MarkdownFocusMode
-            | MarkdownTypewriterMode
-            | MarkdownPastePlain
-            | MarkdownCopy
-            | MarkdownCopyPlain
-            | MarkdownCopyHtml
-            | MarkdownCopyRich
-            | ToggleAttribution
-            | PasteAsAi
-            | PasteEditsFromAi
-            | MarkSelectionAsAi
-            | ClearSelectionAttribution
-            | DeleteLine
-            | DeleteAllLeft
-            | IndentLines
-            | OutdentLines
-            | MoveLinesUp
-            | MoveLinesDown
-            | CopyLinesUp
-            | CopyLinesDown
-            | JoinLines
-            | ExpandSelection
-            | ShrinkSelection
-            | AddCursorAbove
-            | AddCursorBelow
-            | AddNextOccurrence
-            | SkipToNextOccurrence
-            | SelectAllOccurrences
-            | RemoveSecondaryCursors
-            | AddCursorsToLineEnds
-            | CursorUndo
-            | CursorRedo
-            | ColumnSelectUp
-            | ColumnSelectDown
-            | ColumnSelectLeft
-            | ColumnSelectRight
-            | JumpToBracket
-            | TransformToUppercase
-            | TransformToLowercase
-            | TransformToTitlecase
-            | SortLinesAscending
-            | SortLinesDescending
-            | TrimTrailingWhitespace
-            | IndentUsingSpaces
-            | IndentUsingTabs
-            | ConvertIndentationToSpaces
-            | ConvertIndentationToTabs
-            | DetectIndentation
-            | ChangeEndOfLine
-            | ChangeLanguageMode
-            | Fold
-            | Unfold
-            | ToggleFold
-            | FoldRecursively
-            | UnfoldRecursively
-            | FoldAll
-            | UnfoldAll
-            | FoldLevel1
-            | FoldLevel2
-            | FoldLevel3
-            | FoldLevel4
-            | FoldLevel5
-            | FoldLevel6
-            | FoldLevel7
-            | ToggleBookmark
-            | NextBookmark
-            | PreviousBookmark
-            | ListBookmarks
-            | ClearBookmarks => Group::Edit,
-            Find | Replace | FindNext | FindPrevious | HighlightWord | ClearWordHighlights
-            | ReplaceOne | ReplaceAll | SelectAllMatches | ToggleCase | ToggleWord
-            | ToggleRegex | FilterLines | FindInFiles | ReplaceInFiles | ReplaceAllInFiles
-            | NextResult | PreviousResult => Group::Find,
-            RenameFile
-            | DeleteFile
-            | DeleteFilePermanently
-            | OpenSelected
-            | PreviewSelected
-            | FindInFolder => Group::Tree,
-            ToggleSidebar
-            | ToggleDocumentInfo
-            | FocusSidebar
-            | ShowFiles
-            | ShowOutline
-            | IncreaseFontSize
-            | DecreaseFontSize
-            | ResetFontSize
-            | ZoomIn
-            | ZoomOut
-            | ResetZoom
-            | ThemeAuto
-            | ThemeLight
-            | ThemeDark
-            | ToggleStickyScroll
-            | ToggleWordWrap
-            | ToggleMinimap
-            | ToggleLineNumbers
-            | ToggleStatusBar
-            | ToggleWhitespace
-            | TogglePreview
-            | MarkdownSourceMode
-            | ToggleReadOnly
-            | ToggleReadOnlyAll
-            | NextDifference
-            | PreviousDifference
-            | ToggleDiffLayout
-            | ToggleTerminal
-            | ToggleTerminalPanel
-            | EnableTerminal
-            | ClearTerminal
-            | TerminalCopy
-            | TerminalPaste
-            | NewTerminal
-            | CloseTerminal
-            | NextTerminal
-            | PreviousTerminal
-            | SplitTerminal
-            | NextTerminalPane
-            | PreviousTerminalPane
-            | FocusTerminal1
-            | FocusTerminal2
-            | FocusTerminal3
-            | FocusTerminal4
-            | FocusTerminal5
-            | FocusTerminal6
-            | FocusTerminal7
-            | FocusTerminal8
-            | FocusTerminal9
-            | FindInTerminal
-            | MaximizeTerminal
-            | ScrollTerminalTop
-            | ScrollTerminalBottom
-            | ToggleTerminalPosition
-            | RenameTerminal
-            | PreviousCommand
-            | NextCommand
-            | FoldOutput
-            | UnfoldOutput
-            | NextError
-            | PreviousError
-            | SendToTerminal
-            | SplitRight
-            | SplitDown
-            | MoveToSplitRight
-            | MoveToSplitDown
-            | Unsplit
-            | NextPane
-            | PreviousPane => Group::View,
-        }
-    }
-
     /// 是否为只在编辑 Markdown 时可用的命令：行内格式、段落类型、插入块和链接，以及专注、
     /// 打字机模式。
     pub fn markdown_only(self) -> bool {
@@ -959,10 +754,36 @@ impl Action {
 
     /// 焦点在终端里时，带 ⌘ 的全局快捷键是否还作用于这个命令。
     ///
-    /// 编辑和查找的命令针对编辑区里的文档，在终端里按下不能改到看不见的文档，交给终端
-    /// （粘贴由终端自己处理；复制、全选在终端里另有绑定）。
+    /// 编辑、写作、AI 归属和查找栏命令针对编辑区里的文档，在终端里按下不能改到看不见的文档，
+    /// 交给终端（粘贴由终端自己处理；复制、全选在终端里另有绑定）。
     pub fn reaches_terminal(self) -> bool {
-        self == Action::Paste || !matches!(self.group(), Group::Edit | Group::Find)
+        use Action::*;
+        if self == Paste {
+            return true;
+        }
+        if matches!(self.group(), Group::Writing | Group::Edit | Group::Agent) {
+            return false;
+        }
+        !matches!(
+            self,
+            Find | Replace
+                | FindNext
+                | FindPrevious
+                | HighlightWord
+                | ClearWordHighlights
+                | ReplaceOne
+                | ReplaceAll
+                | SelectAllMatches
+                | ToggleCase
+                | ToggleWord
+                | ToggleRegex
+                | FilterLines
+                | FindInFiles
+                | ReplaceInFiles
+                | ReplaceAllInFiles
+                | NextResult
+                | PreviousResult
+        )
     }
 
     /// 命令属于哪个可选模块；不属于任何模块的命令总是可用。
@@ -1080,100 +901,7 @@ impl Action {
 pub const ACTIONS: &[Action] = {
     use Action::*;
     &[
-        QuickOpen,
-        RecentFiles,
-        GoToSymbol,
-        GoToLine,
-        GoBack,
-        GoForward,
-        ShowCommands,
-        Settings,
-        ReleaseNotes,
-        KeyboardShortcuts,
-        RecordKeys,
-        Find,
-        Replace,
-        FindNext,
-        FindPrevious,
-        HighlightWord,
-        ClearWordHighlights,
-        ReplaceOne,
-        ReplaceAll,
-        SelectAllMatches,
-        ToggleCase,
-        ToggleWord,
-        ToggleRegex,
-        FilterLines,
-        FindInFiles,
-        ReplaceInFiles,
-        ReplaceAllInFiles,
-        NextResult,
-        PreviousResult,
-        NewFile,
-        NewWindow,
-        OpenFile,
-        OpenFolder,
-        AddFolder,
-        OpenRecent,
-        ClearRecent,
-        Save,
-        SaveAs,
-        LocalHistory,
-        SaveAll,
-        MoveTabToWindow,
-        ReopenWithEncoding,
-        SaveWithEncoding,
-        ReloadAll,
-        AlwaysOnTop,
-        ImportAuto,
-        ImportNotion,
-        ImportFeishu,
-        ImportDocx,
-        ImportMarkdownFolder,
-        ExportPdf,
-        ExportHtml,
-        ExportImage,
-        ExportMarkdown,
-        ExportDocx,
-        SyncWorkspace,
-        CleanUnusedImages,
-        CloseTab,
-        CloseOtherTabs,
-        CloseAllTabs,
-        ReopenClosed,
-        NextTab,
-        PreviousTab,
-        SplitRight,
-        SplitDown,
-        MoveToSplitRight,
-        MoveToSplitDown,
-        Unsplit,
-        NextPane,
-        PreviousPane,
-        CloseFolder,
-        CloseWindow,
-        CopyPath,
-        CopyRelativePath,
-        CopyReference,
-        CopyAbsoluteReference,
-        RevealInFinder,
-        CopyActivePath,
-        CopyKeyPath,
-        RevealActiveFile,
-        OpenInTerminal,
-        Quit,
-        Undo,
-        Redo,
-        Cut,
-        Copy,
-        Paste,
-        SelectAll,
-        ToggleComment,
-        MarkdownBold,
-        MarkdownItalic,
-        MarkdownCode,
-        MarkdownStrikethrough,
-        MarkdownHighlight,
+        // 写作与格式
         MarkdownHeading1,
         MarkdownHeading2,
         MarkdownHeading3,
@@ -1181,28 +909,36 @@ pub const ACTIONS: &[Action] = {
         MarkdownHeading5,
         MarkdownHeading6,
         MarkdownParagraph,
+        MarkdownBold,
+        MarkdownItalic,
+        MarkdownCode,
+        MarkdownStrikethrough,
+        MarkdownHighlight,
         MarkdownQuote,
         MarkdownOrderedList,
         MarkdownBulletList,
         MarkdownToggleTask,
-        MarkdownPreserveLineBreaks,
         MarkdownCodeBlock,
         MarkdownMathBlock,
         MarkdownTable,
         MarkdownLink,
         MarkdownImage,
+        MarkdownSourceMode,
         MarkdownFocusMode,
         MarkdownTypewriterMode,
         MarkdownPastePlain,
         MarkdownCopy,
         MarkdownCopyPlain,
-        MarkdownCopyHtml,
         MarkdownCopyRich,
-        ToggleAttribution,
-        PasteAsAi,
-        PasteEditsFromAi,
-        MarkSelectionAsAi,
-        ClearSelectionAttribution,
+        MarkdownCopyHtml,
+        MarkdownPreserveLineBreaks,
+        // 编辑
+        Undo,
+        Redo,
+        Cut,
+        Copy,
+        Paste,
+        SelectAll,
         DeleteLine,
         DeleteAllLeft,
         IndentLines,
@@ -1211,6 +947,7 @@ pub const ACTIONS: &[Action] = {
         MoveLinesDown,
         CopyLinesUp,
         CopyLinesDown,
+        ToggleComment,
         JoinLines,
         ExpandSelection,
         ShrinkSelection,
@@ -1260,39 +997,135 @@ pub const ACTIONS: &[Action] = {
         PreviousBookmark,
         ListBookmarks,
         ClearBookmarks,
+        // 查找与导航
+        QuickOpen,
+        RecentFiles,
+        GoToSymbol,
+        GoToLine,
+        GoBack,
+        GoForward,
+        Find,
+        Replace,
+        FindNext,
+        FindPrevious,
+        ReplaceOne,
+        ReplaceAll,
+        ToggleCase,
+        ToggleWord,
+        ToggleRegex,
+        FindInFiles,
+        ReplaceInFiles,
+        ReplaceAllInFiles,
+        NextResult,
+        PreviousResult,
+        HighlightWord,
+        ClearWordHighlights,
+        SelectAllMatches,
+        FilterLines,
+        // 文件与工作区
+        NewFile,
+        NewWindow,
+        OpenFile,
+        OpenFolder,
+        AddFolder,
+        OpenRecent,
+        ClearRecent,
+        Save,
+        SaveAs,
+        SaveAll,
+        LocalHistory,
+        CloseTab,
+        CloseOtherTabs,
+        CloseAllTabs,
+        ReopenClosed,
+        NextTab,
+        PreviousTab,
+        CloseWindow,
+        MoveTabToWindow,
+        CloseFolder,
+        ReopenWithEncoding,
+        SaveWithEncoding,
+        ReloadAll,
+        ImportAuto,
+        ImportNotion,
+        ImportFeishu,
+        ImportDocx,
+        ImportMarkdownFolder,
+        ExportPdf,
+        ExportHtml,
+        ExportImage,
+        ExportMarkdown,
+        ExportDocx,
+        SyncWorkspace,
+        CleanUnusedImages,
         RenameFile,
         DeleteFile,
         DeleteFilePermanently,
         OpenSelected,
         PreviewSelected,
         FindInFolder,
+        CopyPath,
+        CopyRelativePath,
+        RevealInFinder,
+        CopyReference,
+        CopyAbsoluteReference,
+        CopyActivePath,
+        CopyKeyPath,
+        RevealActiveFile,
+        OpenInTerminal,
+        Quit,
+        // 视图与窗口
+        ShowCommands,
+        Settings,
         ToggleSidebar,
-        ToggleDocumentInfo,
-        FocusSidebar,
         ShowFiles,
         ShowOutline,
+        ToggleDocumentInfo,
         IncreaseFontSize,
         DecreaseFontSize,
         ResetFontSize,
         ZoomIn,
         ZoomOut,
         ResetZoom,
+        SplitRight,
+        SplitDown,
+        MoveToSplitRight,
+        MoveToSplitDown,
+        Unsplit,
+        NextPane,
+        PreviousPane,
         ThemeAuto,
         ThemeLight,
         ThemeDark,
-        ToggleStickyScroll,
         ToggleWordWrap,
-        ToggleMinimap,
-        ToggleLineNumbers,
         ToggleStatusBar,
-        ToggleWhitespace,
-        TogglePreview,
-        MarkdownSourceMode,
         ToggleReadOnly,
         ToggleReadOnlyAll,
+        AlwaysOnTop,
+        FocusSidebar,
+        KeyboardShortcuts,
+        ReleaseNotes,
+        RecordKeys,
+        InstallShellCommand,
+        UninstallShellCommand,
+        ToggleStickyScroll,
+        ToggleMinimap,
+        ToggleLineNumbers,
+        ToggleWhitespace,
+        TogglePreview,
+        NextDifference,
+        PreviousDifference,
+        ToggleDiffLayout,
+        EnableTerminal,
+        // AI 归属
+        ToggleAttribution,
+        PasteAsAi,
+        PasteEditsFromAi,
+        MarkSelectionAsAi,
+        ClearSelectionAttribution,
+        // 终端
         ToggleTerminal,
         ToggleTerminalPanel,
-        EnableTerminal,
         NewTerminal,
         ClearTerminal,
         TerminalCopy,
@@ -1302,8 +1135,6 @@ pub const ACTIONS: &[Action] = {
         ScrollTerminalTop,
         ScrollTerminalBottom,
         ToggleTerminalPosition,
-        InstallShellCommand,
-        UninstallShellCommand,
         RenameTerminal,
         CloseTerminal,
         NextTerminal,
@@ -1327,8 +1158,5 @@ pub const ACTIONS: &[Action] = {
         NextError,
         PreviousError,
         SendToTerminal,
-        NextDifference,
-        PreviousDifference,
-        ToggleDiffLayout,
     ]
 };

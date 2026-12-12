@@ -1,21 +1,18 @@
-//! 键位方案和改过的快捷键：切换方案，在「快捷键」页中修改、添加、移除一个命令的快捷键
-//! 和恢复默认。
+//! 快捷键的查看与原地修改：在「快捷键」页中录制替换、清空、恢复单条或全部默认快捷键。
 //!
 //! 改动写入配置文件的 `keyboard` 一节，随即重新安装键位表（[`keymap::install_from`]）。
 
 use super::*;
-use crate::keymap::{Action, Custom, Keys, Preset};
+use crate::keymap::{Action, Custom, Keys};
 use crate::layout::KeyRows;
 
-/// 「快捷键」页中正在修改快捷键的一行。
+/// 「快捷键」页中正在原位录制快捷键的一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KeyEdit {
-    /// 修改的命令。
+    /// 正在修改的命令。
     pub action: Action,
-    /// 保留的已有快捷键；点击键帽上的 × 去掉。
-    pub keys: Vec<Keys>,
-    /// 新按下的快捷键，保存时加在保留的键之后；还没有按时为 `None`。
-    pub recorded: Option<Keys>,
+    /// 等待确认的新键（仅在存在冲突或纯打字键警告时暂存，供用户确认替换或取消）。
+    pub pending: Option<Keys>,
 }
 
 impl App {
@@ -33,6 +30,9 @@ impl App {
         y: f32,
     ) -> Option<SettingsPart> {
         let header = layout.keys_header;
+        if header.reset_all.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::KeyResetAll);
+        }
         if header.clear.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::KeySearchClear);
         }
@@ -41,9 +41,6 @@ impl App {
         }
         if header.search.contains(x, y) {
             return Some(SettingsPart::KeySearch);
-        }
-        if header.value.contains(x, y) {
-            return Some(SettingsPart::Keymap);
         }
         let keys = self.keys_layout_for(layout);
         if !keys.list.contains(x, y) {
@@ -58,64 +55,41 @@ impl App {
             .map(|(_, row)| SettingsPart::KeyRow(row.action))
     }
 
-    /// 处理「快捷键」页列表中的点击 `part`：点击一行或「编辑」展开该行开始修改，展开后点击 ×
-    /// 去掉一个已有的键，「保存」「取消」结束修改。
+    /// 处理「快捷键」页顶部与列表中的点击 `part`。
     pub(in crate::app) fn click_keys_part(&mut self, part: SettingsPart) {
         let editing = self.settings.key_edit.as_ref().map(|edit| edit.action);
         match part {
-            SettingsPart::KeyRow(action) | SettingsPart::KeyEdit(action)
-                if editing != Some(action) =>
-            {
-                self.start_key_edit(action, true);
+            SettingsPart::KeyRow(action) if editing != Some(action) => {
+                self.start_key_edit(action);
             }
-            SettingsPart::KeyReset(action) => self.reset_shortcuts(action),
-            SettingsPart::KeyRemove(index) => {
-                if let Some(edit) = &mut self.settings.key_edit
-                    && index < edit.keys.len()
-                {
-                    edit.keys.remove(index);
+            SettingsPart::KeyClear => {
+                if let Some(edit) = self.settings.key_edit.take() {
+                    if edit.pending.is_some() {
+                        self.slide_key_rows(Some(edit.action));
+                    }
+                    self.suspend_menu_keys(false);
+                    if !self.current_keys(edit.action).is_empty() {
+                        self.remove_shortcuts(edit.action);
+                    }
                 }
             }
-            SettingsPart::KeySave => self.commit_key_edit(),
+            SettingsPart::KeyReset(action) => self.reset_shortcuts(action),
+            SettingsPart::KeyResetAll => self.reset_all_shortcuts(),
+            SettingsPart::KeySave => self.commit_key_edit(true),
             SettingsPart::KeyCancel => self.cancel_key_edit(),
             _ => {}
         }
         self.request_redraw();
     }
 
-    /// 点击 `part` 时是否保留正在进行的修改：点在展开的那一行和其中的按钮上。
+    /// 点击 `part` 时是否保留正在进行的录制：点在当前录制行及其中按钮上。
     pub(in crate::app) fn keeps_key_edit(&self, part: Option<SettingsPart>) -> bool {
         let editing = self.settings.key_edit.as_ref().map(|edit| edit.action);
         match part {
-            Some(SettingsPart::KeyRemove(_) | SettingsPart::KeySave | SettingsPart::KeyCancel) => {
-                true
-            }
+            Some(SettingsPart::KeyClear | SettingsPart::KeySave | SettingsPart::KeyCancel) => true,
             Some(SettingsPart::KeyRow(action)) => editing == Some(action),
             _ => false,
         }
-    }
-
-    /// 在「键位方案」的值下方弹出菜单：各方案和恢复全部默认。
-    pub(in crate::app) fn open_keymap_menu(&mut self) {
-        self.cancel_key_edit();
-        let header = self.settings_layout().keys_header;
-        let at = menu_below(header.value);
-        self.open_context_menu(MenuTarget::Keymap, at);
-    }
-
-    /// 改用键位方案 `preset`；改过的键保留。
-    pub(in crate::app) fn set_keymap_preset(&mut self, preset: Preset) {
-        let was_ext = keymap::is_extension_keymap_active();
-        if was_ext {
-            self.extensions.state.active_keymap = None;
-            self.extensions.save_state();
-        }
-        if !was_ext && keymap::current_preset() == preset {
-            return;
-        }
-        self.config.keymap = Some(preset.key().to_owned());
-        self.save_config();
-        self.reinstall_keymap();
     }
 
     /// 按 `change` 修改改过的快捷键，写入配置文件并重新安装键位表。
@@ -129,12 +103,12 @@ impl App {
 
     /// 按配置重新安装键位表（若启用扩展键位方案则叠加上层）。
     pub(in crate::app) fn reinstall_keymap(&mut self) {
-        if let Some((base, layer, title)) = self.active_extension_keymap_layer() {
+        if let Some(layer) = self.active_extension_keymap_layer() {
             let (custom, problems) = Custom::from_config(&self.config.shortcuts);
             for problem in problems {
                 eprintln!("plinth: {problem}");
             }
-            keymap::install_with_layer(base, Some(&layer), Some(title), &custom);
+            keymap::install_with_layer(Some(&layer), &custom);
         } else {
             for problem in keymap::install_from(&self.config) {
                 eprintln!("plinth: {problem}");
@@ -148,34 +122,30 @@ impl App {
         self.config.shortcuts.contains_key(&action.id())
     }
 
-    /// 开始修改命令 `action` 的快捷键：`keep` 为真时保留已有的键，否则从空白开始。
+    /// 开始原位录制命令 `action` 的新快捷键。
     ///
-    /// 修改期间按键都记作新键，不执行；macOS 上菜单栏的快捷键暂停。
-    pub(in crate::app) fn start_key_edit(&mut self, action: Action, keep: bool) {
+    /// 录制期间按键都记作新键，不执行；macOS 上菜单栏的快捷键暂停。
+    pub(in crate::app) fn start_key_edit(&mut self, action: Action) {
         self.set_recording(false);
-        let closing = (self.settings.key_edit.as_ref())
-            .map(|edit| edit.action)
-            .filter(|&a| a != action);
-        self.slide_key_rows(closing);
-        let keys = if keep {
-            self.current_keys(action)
-        } else {
-            Vec::new()
-        };
+        if let Some(prev) = self.settings.key_edit.as_ref()
+            && prev.action != action
+            && prev.pending.is_some()
+        {
+            self.slide_key_rows(Some(prev.action));
+        }
         self.settings.key_edit = Some(KeyEdit {
             action,
-            keys,
-            recorded: None,
+            pending: None,
         });
         self.suspend_menu_keys(true);
         self.focus = Focus::Settings;
-        self.reveal_key_row(action);
+        self.reveal_key_row(action, false);
         self.request_redraw();
     }
 
-    /// 滚动「快捷键」页的列表，使命令 `action` 展开后的一行整个可见。
-    fn reveal_key_row(&mut self, action: Action) {
-        let open = Some(action);
+    /// 滚动「快捷键」页的列表，使命令 `action` 的一行（含展开警告时）整个可见。
+    fn reveal_key_row(&mut self, action: Action, expanded: bool) {
+        let open = expanded.then_some(action);
         let layout = self.settings_layout();
         let keys = self.keys_layout_with(
             &layout,
@@ -200,7 +170,9 @@ impl App {
     /// 结束修改快捷键，不保存。
     pub(in crate::app) fn cancel_key_edit(&mut self) {
         if let Some(edit) = self.settings.key_edit.take() {
-            self.slide_key_rows(Some(edit.action));
+            if edit.pending.is_some() {
+                self.slide_key_rows(Some(edit.action));
+            }
             self.suspend_menu_keys(false);
             self.request_redraw();
         }
@@ -212,9 +184,11 @@ impl App {
         self.settings.key_slide = clock.map(|clock| (closing, clock));
     }
 
-    /// 处理修改快捷键时的一次按键 `stroke`：`↩` 保存，`Esc` 放弃，其余按键记作新键。
-    ///
-    /// 新键最多两段（组合键）；已有两段时再按一次重新开始。
+    /// 处理录制快捷键时的一次按键 `stroke`：
+    /// - `Esc` 取消录制；
+    /// - 未等待确认时按 `⌫`/`Delete` 清空为「未设置」；
+    /// - 等待确认冲突/警告时按 `↩` 确认替换；
+    /// - 其余按键：无冲突且非纯打字键时立即保存生效；否则展开冲突提示栏等待确认。
     pub(in crate::app) fn key_edit_stroke(&mut self, stroke: Stroke) {
         use keymap::{KeyCode, Mods};
         let Some(edit) = &mut self.settings.key_edit else {
@@ -223,38 +197,50 @@ impl App {
         let plain = stroke.mods == Mods::NONE;
         match stroke.key {
             KeyCode::Escape if plain => return self.cancel_key_edit(),
-            KeyCode::Enter if plain => return self.commit_key_edit(),
+            KeyCode::Backspace | KeyCode::Delete if plain && edit.pending.is_none() => {
+                let action = edit.action;
+                self.settings.key_edit = None;
+                self.suspend_menu_keys(false);
+                if !self.current_keys(action).is_empty() {
+                    self.remove_shortcuts(action);
+                } else {
+                    self.request_redraw();
+                }
+                return;
+            }
+            KeyCode::Enter if plain && edit.pending.is_some() => return self.commit_key_edit(true),
             _ => {}
         }
-        edit.recorded = match edit.recorded {
-            Some((first, None)) => Some((first, Some(stroke))),
-            _ => Some((stroke, None)),
-        };
-        self.request_redraw();
+        let action = edit.action;
+        edit.pending = Some((stroke, None));
+        if self.key_edit_conflicts().is_empty() && !self.key_edit_takes_typing() {
+            self.commit_key_edit(false);
+        } else {
+            self.slide_key_rows(None);
+            self.reveal_key_row(action, true);
+            self.request_redraw();
+        }
     }
 
-    /// 保存正在修改的快捷键：保留的已有键加上新按下的键；没有变化时只结束修改。与新键冲突的
-    /// 命令中，改过的那些也在配置中去掉该键。
-    fn commit_key_edit(&mut self) {
+    /// 保存待确认或刚录制的快捷键，并从冲突命令中移除该键。
+    fn commit_key_edit(&mut self, collapse: bool) {
         let conflicts = self.key_edit_conflicts();
         let Some(edit) = self.settings.key_edit.take() else {
             return;
         };
-        self.slide_key_rows(Some(edit.action));
+        if collapse {
+            self.slide_key_rows(Some(edit.action));
+        }
         self.suspend_menu_keys(false);
         self.request_redraw();
-        let mut keys = edit.keys;
-        if let Some(new) = edit.recorded
-            && !keys.contains(&new)
-        {
-            keys.push(new);
-        }
+        let Some(new) = edit.pending else {
+            return;
+        };
+        let keys = vec![new];
         if keys != self.current_keys(edit.action) {
             self.change_shortcuts(|custom| {
-                if let Some(new) = edit.recorded {
-                    for other in conflicts {
-                        custom.release(other, new);
-                    }
+                for other in conflicts {
+                    custom.release(other, new);
                 }
                 custom.set(edit.action, keys);
             });
@@ -276,8 +262,7 @@ impl App {
     pub(crate) fn key_edit_conflicts(&self) -> Vec<Action> {
         let Some(KeyEdit {
             action,
-            recorded: Some((first, second)),
-            ..
+            pending: Some((first, second)),
         }) = self.settings.key_edit.as_ref().cloned()
         else {
             return Vec::new();
@@ -301,8 +286,7 @@ impl App {
         use keymap::{KeyCode, Mods, When};
         let Some(KeyEdit {
             action,
-            recorded: Some((first, None)),
-            ..
+            pending: Some((first, None)),
         }) = self.settings.key_edit.as_ref().cloned()
         else {
             return false;
@@ -325,12 +309,12 @@ impl App {
         self.change_shortcuts(|custom| custom.set(action, Vec::new()));
     }
 
-    /// 恢复命令 `action` 在键位方案中的快捷键。
+    /// 恢复命令 `action` 的默认快捷键。
     pub(in crate::app) fn reset_shortcuts(&mut self, action: Action) {
         self.change_shortcuts(|custom| custom.reset(action));
     }
 
-    /// 恢复全部命令在键位方案中的快捷键。
+    /// 恢复全部命令的默认快捷键。
     pub(in crate::app) fn reset_all_shortcuts(&mut self) {
         self.change_shortcuts(|custom| *custom = Custom::default());
     }

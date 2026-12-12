@@ -94,21 +94,10 @@ pub fn read_only_menu(own: bool, all: bool) -> Vec<MenuEntry> {
 pub fn shortcut_menu(has_keys: bool, customized: bool) -> Vec<MenuEntry> {
     vec![
         MenuEntry::Item(MenuCommand::ShortcutChange, true),
-        MenuEntry::Item(MenuCommand::ShortcutAdd, has_keys),
         MenuEntry::Item(MenuCommand::ShortcutRemove, has_keys),
         MenuEntry::Separator,
         MenuEntry::Item(MenuCommand::ShortcutReset, customized),
     ]
-}
-
-/// 返回「键位方案」菜单的菜单项：各方案与恢复全部默认（`customized` 表示改过快捷键，否则不可选）。
-pub fn keymap_menu(customized: bool) -> Vec<MenuEntry> {
-    let mut entries: Vec<MenuEntry> = (crate::keymap::Preset::ALL.into_iter())
-        .map(|preset| MenuEntry::Item(MenuCommand::KeymapPreset(preset), true))
-        .collect();
-    entries.push(MenuEntry::Separator);
-    entries.push(MenuEntry::Item(MenuCommand::ResetAllShortcuts, customized));
-    entries
 }
 
 /// 返回状态栏语言菜单的菜单项：有文件名（`named`）时第一项是按文件名识别，然后是纯文本，

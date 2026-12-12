@@ -30,9 +30,9 @@ fn gutter_point(app: &App, line: usize, x: f32) -> (f32, f32) {
 
 #[test]
 fn folding_from_keys_the_gutter_and_the_dots() {
-    crate::app::snapshot::use_vscode_keys();
     let dir = navigation_folder("folding");
     let mut app = app_with(&dir, false);
+    crate::app::snapshot::install_editor_test_keys();
     app.open_path(&sticky_file(&dir));
     let fold = if cfg!(target_os = "macos") {
         ["alt", "cmd"].as_slice()
@@ -130,6 +130,7 @@ fn folding_from_keys_the_gutter_and_the_dots() {
     };
     assert!((doc.scroll_line - expected).abs() < 1e-3);
 
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -144,6 +145,7 @@ fn sticky_scroll_follows_folded_rows() {
     paint(&mut app);
     let pinned: Vec<_> = app.hits.sticky.iter().map(|r| r.line).collect();
     assert_eq!(pinned, [2]);
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -234,6 +236,7 @@ fn folding_animates_like_the_file_tree() {
     click(&mut app, at);
     assert!(app.motion.fold_motion.is_none());
 
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -268,6 +271,7 @@ fn the_arrow_of_a_wrapped_line_pinned_to_the_top_can_be_clicked() {
     click(&mut app, at);
     assert_eq!(folded(&app), [(0, 30)]);
 
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -307,5 +311,6 @@ fn folding_below_the_top_keeps_the_view_when_the_caret_is_off_screen() {
     let motion = app.fold_motion(before, at).expect("折叠照常做动画");
     assert_eq!((motion.rows, motion.expanding), (61..69, false));
 
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }

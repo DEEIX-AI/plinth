@@ -798,22 +798,6 @@ impl App {
                 let own = self.editor.document(*id).is_some_and(|doc| doc.is_locked());
                 read_only_menu(own, self.editor.all_locked())
             }
-            MenuTarget::Keymap => {
-                let customized = !self.config.shortcuts.is_empty();
-                let mut entries = keymap_menu(customized);
-                if self.extensions_enabled() && !self.extensions.keymaps.is_empty() {
-                    // 插入在「恢复全部默认」之前的分隔线位置。
-                    let insert_at = entries.len().saturating_sub(2);
-                    let extra: Vec<MenuEntry> = std::iter::once(MenuEntry::Separator)
-                        .chain(
-                            (0..self.extensions.keymaps.len())
-                                .map(|i| MenuEntry::Item(MenuCommand::ExtensionKeymap(i), true)),
-                        )
-                        .collect();
-                    entries.splice(insert_at..insert_at, extra);
-                }
-                entries
-            }
             &MenuTarget::Shortcut(action) => {
                 let has_keys = !self.current_keys(action).is_empty();
                 shortcut_menu(has_keys, self.shortcut_customized(action))

@@ -27,4 +27,23 @@ impl Binding {
             None => self.first.label(os),
         }
     }
+
+    /// 返回带视觉留白的绑定文字，供「快捷键」设置页胶囊展示。
+    pub fn spaced_label(&self, os: Os) -> String {
+        match self.second {
+            Some(second) if os == Os::Mac && self.first.key == KeyCode::Tap => {
+                format!(
+                    "{} {}",
+                    self.first.spaced_label(os),
+                    second.spaced_label(os)
+                )
+            }
+            Some(second) => format!(
+                "{}  {}",
+                self.first.spaced_label(os),
+                second.spaced_label(os)
+            ),
+            None => self.first.spaced_label(os),
+        }
+    }
 }

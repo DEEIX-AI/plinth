@@ -4,7 +4,7 @@ use super::*;
 
 /// 「快捷键」页的一行：一个命令在一个生效范围内的全部键。
 ///
-/// 同一命令在不同范围内的键不同时，分成多行（例如复制路径在编辑区与非编辑区的键不同）；键
+/// 同一命令在不同范围内的键不同时，分成多行（例如复制在编辑区与文件树可能不同）；键
 /// 相同时合并为一行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -12,40 +12,50 @@ pub struct Row {
     pub action: Action,
     /// 这一行的生效范围。
     pub when: When,
-    /// 该命令在此范围内的键的显示文字；没有键时为空。
+    /// 该命令在此范围内的键的紧凑显示文字（用于搜索匹配）；没有键时为空。
     pub keys: Vec<String>,
+    /// 该命令在此范围内的键的留白显示文字（用于胶囊展示）；没有键时为空。
+    pub display_keys: Vec<String>,
 }
 
-/// 把 `os` 上的绑定表 `table` 按分组列出全部命令的快捷键，没有键的命令也列出。
+/// 把 `os` 上的绑定表 `table` 按分组列出「快捷键」页要展示的命令，没有键的命令也列出。
 pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
     Group::ALL
         .into_iter()
         .map(|group| {
             let mut rows: Vec<Row> = Vec::new();
-            for &action in ACTIONS.iter().filter(|a| a.group() == group) {
+            for &action in ACTIONS
+                .iter()
+                .filter(|a| a.in_shortcuts_page() && a.group() == group)
+            {
                 let mut mine: Vec<Row> = Vec::new();
                 for b in table.iter().filter(|b| b.action == action) {
                     let label = b.label(os);
+                    let spaced = b.spaced_label(os);
                     match mine.iter_mut().find(|r| r.when == b.when) {
                         Some(row) => {
                             if !row.keys.contains(&label) {
                                 row.keys.push(label);
+                                row.display_keys.push(spaced);
                             }
                         }
                         None => mine.push(Row {
                             action,
                             when: b.when,
                             keys: vec![label],
+                            display_keys: vec![spaced],
                         }),
                     }
                 }
                 // 多个范围内的键相同（查找条和搜索面板的开关）时，只列一行。
                 if mine.len() > 1 && mine.iter().all(|r| r.keys == mine[0].keys) {
                     let keys = mine[0].keys.clone();
+                    let display_keys = mine[0].display_keys.clone();
                     mine = vec![Row {
                         action,
                         when: When::Global,
                         keys,
+                        display_keys,
                     }];
                 }
                 if mine.is_empty() {
@@ -53,6 +63,7 @@ pub(super) fn rows(table: &[Binding], os: Os) -> Vec<(Group, Vec<Row>)> {
                         action,
                         when: When::Global,
                         keys: Vec::new(),
+                        display_keys: Vec::new(),
                     });
                 }
                 if mine.len() == 1 && group.implies_scope() {

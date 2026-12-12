@@ -4,26 +4,24 @@ use std::sync::Arc;
 
 use super::*;
 
-/// 「快捷键」页固定的部分：标题行右侧的搜索框，以及页面顶部的「键位方案」一行。
+/// 「快捷键」页顶部固定的部分：标题行右侧的搜索框、录制按钮及可选「恢复全部默认」按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct KeysHeader {
-    /// 「键位方案」一行，样式与设置页中带说明的一行相同。
-    pub keymap: Rect,
-    /// 「键位方案」一行右端点击后弹出菜单的值。
-    pub value: Rect,
     /// 标题行右侧的搜索框。
     pub search: Rect,
     /// 搜索框内的清除（`×`）按钮（有输入时才显示）。
     pub clear: Option<Rect>,
     /// 搜索框右端的「录制按键」按钮。
     pub record: Rect,
+    /// 搜索框左侧的「恢复全部默认」按钮（有自定义修改时显示）。
+    pub reset_all: Option<Rect>,
 }
 
-/// 「快捷键」页中展开的行：正在修改的一行 `open`、同时收起的一行 `closing`，`t` 是展开、收起的
-/// 进度（0 到 1）。
+/// 「快捷键」页中展开了冲突/警告条的行：`open` 是正在确认替换的一行、`closing` 是同时收起的
+/// 一行，`t` 是展开、收起的进度（0 到 1）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct KeyRows {
-    /// 正在修改快捷键的命令。
+    /// 正在确认替换或警告的命令。
     pub open: Option<keymap::Action>,
     /// 正在收起的一行的命令。
     pub closing: Option<keymap::Action>,
@@ -32,7 +30,7 @@ pub struct KeyRows {
 }
 
 impl KeyRows {
-    /// 返回命令 `action` 一行的高度：展开的行由 [`KEYS_ROW`] 过渡到 [`KEYS_EDIT_H`]，收起的行相反。
+    /// 返回命令 `action` 一行的高度：仅在冲突/警告展开时由 [`KEYS_ROW`] 过渡到 [`KEYS_EDIT_H`]。
     pub fn height(self, action: keymap::Action) -> f32 {
         let extra = KEYS_EDIT_H - KEYS_ROW;
         if self.open == Some(action) {
@@ -45,15 +43,13 @@ impl KeyRows {
     }
 }
 
-/// 「快捷键」页的几何：标题行中的搜索框（右端是「录制按键」）、页面顶部固定的「键位方案」，
-/// 下方按分组列出命令和键位，可以滚动。
-///
-/// 页面布局相同：组上方是小标题，组内每行一个命令，行与行之间有一条细线。
+/// 「快捷键」页的几何：标题行中的搜索框（右端是「录制按键」），下方按分组列出命令与等宽键帽，
+/// 可以滚动。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct KeysLayout {
     /// 顶部固定的部分。
     pub header: KeysHeader,
-    /// 「键位方案」下方可以滚动的区域。
+    /// 标题下方可以滚动的区域。
     pub list: Rect,
     /// 各组的标题：标题所在行的位置和标题文字。
     pub headings: Vec<(Rect, &'static str)>,
@@ -72,7 +68,7 @@ pub struct KeysLayout {
 impl KeysLayout {
     /// 计算「快捷键」页的几何。
     ///
-    /// `body` 是设置标题下方的区域，`header` 是该区域中的固定控件，`source` 是全部键位行，
+    /// `body` 是设置标题下方的区域，`header` 是标题行中的固定控件，`source` 是全部键位行，
     /// 其中 `keep` 为真的行列出；各行的高度见 `edit`；`scroll` 是列表的滚动量（像素）。
     pub fn compute(
         body: Rect,
@@ -84,7 +80,7 @@ impl KeysLayout {
     ) -> Self {
         let x = body.x + SETTINGS_PAD;
         let w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
-        let top = header.keymap.bottom() + SETTINGS_GROUP_GAP;
+        let top = body.y + 4.0;
         let list = Rect::new(body.x, top, body.w, (body.bottom() - top).max(0.0));
 
         let mut layout = KeysLayout {
@@ -125,20 +121,13 @@ impl KeysLayout {
         layout
     }
 
-    /// 返回 `body` 中顶部固定部分的位置。
-    ///
-    /// 这部分与列表内容和滚动无关；悬停、点击只需这几个矩形，不必筛选整张键位表。
+    /// 返回 `body` 上方标题行中固定控件的位置。
     pub fn header(
         body: Rect,
-        value_w: f32,
-        label_w: f32,
         standalone: bool,
         has_query: bool,
+        reset_all_text_w: Option<f32>,
     ) -> KeysHeader {
-        let x = body.x + SETTINGS_PAD;
-        let w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
-        let keymap = Rect::new(x, body.y + 4.0, w, SETTINGS_ROW_TALL);
-        let value = popup_rect(keymap, value_w, label_w);
         // 独立窗口没有关闭按钮，搜索框右缘与正文卡片右缘对齐；浮层模式下放在关闭按钮左侧。
         let right_edge = if standalone {
             body.right() - SETTINGS_PAD
@@ -146,9 +135,10 @@ impl KeysLayout {
             body.right() - 12.0 - BUTTON - 8.0
         };
         let search_w = KEYS_SEARCH_W.min((body.w / 2.0).max(0.0));
+        let search_y = body.y - SETTINGS_HEADER + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0;
         let search = Rect::new(
             right_edge - search_w,
-            body.y - SETTINGS_HEADER + (SETTINGS_HEADER - SETTINGS_CONTROL_H) / 2.0,
+            search_y,
             search_w,
             SETTINGS_CONTROL_H,
         );
@@ -159,12 +149,17 @@ impl KeysLayout {
             KEYS_RECORD,
         );
         let clear = has_query.then(|| search_clear_button(search, record.x));
+        let reset_all = reset_all_text_w.and_then(|text_w| {
+            let w = (text_w + 18.0).round();
+            let x = search.x - 10.0 - w;
+            let min_x = body.x + SETTINGS_PAD + 96.0;
+            (x >= min_x).then(|| Rect::new(x, search_y, w, SETTINGS_CONTROL_H))
+        });
         KeysHeader {
-            keymap,
-            value,
             search,
             clear,
             record,
+            reset_all,
         }
     }
 

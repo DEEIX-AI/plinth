@@ -83,9 +83,81 @@ fn sample_folder(name: &str) -> PathBuf {
     dir
 }
 
-/// 让本测试线程使用 VS Code 方案：测试按的是该方案中的键。
-fn use_vscode_keys() {
-    crate::keymap::install(crate::keymap::Preset::VsCode, &Default::default());
+/// 为多光标、折叠和选区等底层编辑器内核测试安装兼容键位（测试结束后应调用 [`restore_default_keys`]）。
+fn install_editor_test_keys() {
+    let mut map = std::collections::BTreeMap::new();
+    let (cmd, add_cursor, fold, expand, shrink, col_mods) = match crate::keymap::Os::CURRENT {
+        crate::keymap::Os::Mac => (
+            "cmd",
+            "alt+cmd+down",
+            "alt+cmd+[",
+            "ctrl+shift+cmd+right",
+            "ctrl+shift+cmd+left",
+            "shift+alt+cmd",
+        ),
+        crate::keymap::Os::Windows => (
+            "ctrl",
+            "ctrl+alt+down",
+            "ctrl+shift+[",
+            "shift+alt+right",
+            "shift+alt+left",
+            "ctrl+shift+alt",
+        ),
+        crate::keymap::Os::Linux => (
+            "ctrl",
+            "shift+alt+down",
+            "ctrl+shift+[",
+            "shift+alt+right",
+            "shift+alt+left",
+            "ctrl+shift+alt",
+        ),
+    };
+    map.insert("addCursorBelow".to_owned(), vec![add_cursor.to_owned()]);
+    map.insert(
+        "removeSecondaryCursors".to_owned(),
+        vec!["escape".to_owned()],
+    );
+    map.insert("addNextOccurrence".to_owned(), vec![format!("{cmd}+d")]);
+    map.insert(
+        "skipToNextOccurrence".to_owned(),
+        vec![format!("{cmd}+k {cmd}+d")],
+    );
+    map.insert(
+        "selectAllOccurrences".to_owned(),
+        vec![format!("shift+{cmd}+l")],
+    );
+    map.insert(
+        "addCursorsToLineEnds".to_owned(),
+        vec!["shift+alt+i".to_owned()],
+    );
+    map.insert("cursorUndo".to_owned(), vec![format!("{cmd}+u")]);
+    map.insert(
+        "columnSelectDown".to_owned(),
+        vec![format!("{col_mods}+down")],
+    );
+    map.insert(
+        "columnSelectRight".to_owned(),
+        vec![format!("{col_mods}+right")],
+    );
+    map.insert("selectAllMatches".to_owned(), vec!["alt+enter".to_owned()]);
+    map.insert("fold".to_owned(), vec![fold.to_owned()]);
+    map.insert("foldAll".to_owned(), vec![format!("{cmd}+k {cmd}+0")]);
+    map.insert("unfoldAll".to_owned(), vec![format!("{cmd}+k {cmd}+j")]);
+    map.insert("foldLevel2".to_owned(), vec![format!("{cmd}+k {cmd}+2")]);
+    map.insert("expandSelection".to_owned(), vec![expand.to_owned()]);
+    map.insert("shrinkSelection".to_owned(), vec![shrink.to_owned()]);
+    map.insert(
+        "trimTrailingWhitespace".to_owned(),
+        vec![format!("{cmd}+k {cmd}+x")],
+    );
+    let (custom, problems) = crate::keymap::Custom::from_config(&map);
+    assert!(problems.is_empty(), "{problems:?}");
+    crate::keymap::install(&custom);
+}
+
+/// 恢复本测试线程的 Plinth 默认快捷键。
+fn restore_default_keys() {
+    crate::keymap::install(&Default::default());
 }
 
 /// 打开 `path`（目录或文件），按给定主题准备好一个画进内存的界面。
@@ -121,6 +193,7 @@ pub(super) fn shared_default_glyphs() -> plinth_render::SharedGlyphs {
 
 /// 创建刚启动时的离屏界面：没有打开的目录，没有标签，没有历史记录。
 fn blank_app(dark: bool) -> App {
+    crate::keymap::install(&Default::default());
     let palette = Palette::for_dark(dark);
     let mut app = App::new(
         Editor::default(),
@@ -370,8 +443,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::KeySearch => app.keys_layout().header.search,
         SettingsPart::KeySearchClear => app.keys_layout().header.clear.unwrap(),
         SettingsPart::Record => app.keys_layout().header.record,
-        SettingsPart::Keymap => app.keys_layout().header.value,
-        // 取一行左端名称前的空白，右侧的键帽和悬停时的链接不会挡住。
+        SettingsPart::KeyResetAll => app.keys_layout().header.reset_all.unwrap(),
+        // 取一行左端名称前的空白，右侧的胶囊和按钮不会挡住。
         SettingsPart::KeyRow(action) => {
             let keys = app.keys_layout();
             let row = keys.rows().find(|(_, row)| row.action == action).unwrap().0;
@@ -383,9 +456,8 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             )
         }
         // 按钮、链接和 × 的位置在绘制时才确定，调用前需要先绘制一帧。
-        SettingsPart::KeyEdit(_)
+        SettingsPart::KeyClear
         | SettingsPart::KeyReset(_)
-        | SettingsPart::KeyRemove(_)
         | SettingsPart::KeySave
         | SettingsPart::KeyCancel => {
             let found = app.hits.keys_parts.iter().find(|(_, p)| *p == part);
