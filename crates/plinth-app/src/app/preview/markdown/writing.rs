@@ -41,7 +41,13 @@ impl App {
 
     /// 把选中的各行（没有选区时是光标所在的一行）改成 `kind`。
     pub(in crate::app) fn markdown_paragraph(&mut self, kind: Kind) {
-        self.run_writing_command(true, WritingCommand::Paragraph(kind));
+        self.run_writing_command(
+            true,
+            WritingCommand::ParagraphWithBullet {
+                kind,
+                bullet_marker: self.markdown_bullet_marker().as_char(),
+            },
+        );
     }
 
     /// 把选中的各行放进 `fence` 围起的块里（代码块、公式块）。

@@ -12,6 +12,7 @@ use crate::layout::{
 };
 
 pub(crate) mod editor;
+pub(crate) mod markdown;
 
 /// 关闭系统动效（`animations_on() == false`）时展示的静止关键帧时间点（毫秒）。
 pub(crate) const STATIC_HERO_MS: u64 = 2400;
@@ -91,6 +92,15 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
             },
         ),
         SettingDemo::FocusTypewriter => DemoFrame {
+            spans: Vec::new(),
+            cursor_chars: 0.0,
+            keycap: "",
+            key_press: 0.0,
+            opacity,
+        },
+        SettingDemo::FrontMatterView
+        | SettingDemo::CodeBlockPreview
+        | SettingDemo::MathDiagramPreview => DemoFrame {
             spans: Vec::new(),
             cursor_chars: 0.0,
             keycap: "",
@@ -232,6 +242,18 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
         }
         SettingDemo::FocusTypewriter => {
             editor::draw_focus_typewriter(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::FrontMatterView => {
+            markdown::draw_front_matter(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::CodeBlockPreview => {
+            markdown::draw_code_block(app, frame, t_ms, rect, clip);
+            return;
+        }
+        SettingDemo::MathDiagramPreview => {
+            markdown::draw_math_diagram(app, frame, t_ms, rect, clip);
             return;
         }
     };

@@ -48,6 +48,12 @@ pub enum SettingDemo {
     CjkTypography,
     /// 写作专注与打字机居中联动演示。
     FocusTypewriter,
+    /// YAML Front Matter 展示模式实时预览（属性面板 / YAML 源码 / 隐藏）。
+    FrontMatterView,
+    /// 代码块行号与长行折行/横向滚动实时预览。
+    CodeBlockPreview,
+    /// 数学公式对齐与 Mermaid 图表折叠开关实时预览。
+    MathDiagramPreview,
 }
 
 impl SettingDemo {
@@ -55,8 +61,10 @@ impl SettingDemo {
     pub fn height(self) -> f32 {
         match self {
             SettingDemo::AutoPair | SettingDemo::TabEscape => SETTINGS_DEMO_H,
-            SettingDemo::CjkTypography => 96.0,
-            SettingDemo::FocusTypewriter => 104.0,
+            SettingDemo::CjkTypography
+            | SettingDemo::CodeBlockPreview
+            | SettingDemo::MathDiagramPreview => 96.0,
+            SettingDemo::FocusTypewriter | SettingDemo::FrontMatterView => 104.0,
         }
     }
 }
@@ -134,7 +142,7 @@ impl SettingsPage {
 
     /// 返回该分页是否包含脚本化交互演示横幅。
     pub fn has_demos(self) -> bool {
-        self == SettingsPage::Editor
+        matches!(self, SettingsPage::Editor | SettingsPage::Markdown)
     }
 
     /// 返回该分页是否显示 Beta 徽标。
@@ -335,22 +343,54 @@ impl SettingsPage {
                 group(
                     t!("settings-section-markdown-syntax"),
                     vec![
+                        Setting::MarkdownStrictMode,
                         Setting::MarkdownPreserveLineBreaks,
-                        Setting::MarkdownExtendedSyntax,
+                        Setting::MarkdownBulletMarker,
+                        Setting::MarkdownTaskStrikethrough,
+                    ],
+                ),
+                group_with_demo(
+                    t!("settings-section-markdown-front-matter"),
+                    SettingDemo::FrontMatterView,
+                    vec![
                         Setting::MarkdownFrontMatterView,
-                        Setting::MarkdownSerializationStyle,
+                        Setting::MarkdownHideEmptyFrontMatter,
                     ],
                 ),
                 group(
-                    t!("settings-section-markdown-code-blocks"),
+                    t!("settings-section-markdown-extensions"),
+                    vec![
+                        Setting::MarkdownExtHighlight,
+                        Setting::MarkdownExtSuperSub,
+                        Setting::MarkdownExtWikiLinks,
+                        Setting::MarkdownExtFootnotes,
+                        Setting::MarkdownExtCallouts,
+                        Setting::MarkdownExtComments,
+                        Setting::MarkdownExtEmoji,
+                        Setting::MarkdownExtAutolink,
+                        Setting::MarkdownExtToc,
+                    ],
+                ),
+                group_with_demo(
+                    t!("settings-section-markdown-code-table"),
+                    SettingDemo::CodeBlockPreview,
                     vec![
                         Setting::MarkdownCodeLineNumbers,
                         Setting::MarkdownCodeWordWrap,
+                        Setting::MarkdownTableHorizontalScroll,
                     ],
                 ),
-                group(
-                    t!("settings-section-markdown-math"),
-                    vec![Setting::MarkdownMathDelimiters],
+                group_with_demo(
+                    t!("settings-section-markdown-math-diagrams"),
+                    SettingDemo::MathDiagramPreview,
+                    vec![
+                        Setting::MarkdownMathEnabled,
+                        Setting::MarkdownMathSingleDollar,
+                        Setting::MarkdownMathLatexDelimiters,
+                        Setting::MarkdownMathAlign,
+                        Setting::MarkdownMermaidEnabled,
+                        Setting::MarkdownDiagramCollapseTall,
+                    ],
                 ),
             ],
             SettingsPage::Workspace => vec![

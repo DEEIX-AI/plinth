@@ -142,11 +142,36 @@ impl Setting {
             Setting::MarkdownPasteHtmlAsMarkdown => t!("settings-paste-html-as-markdown"),
             Setting::SpellCheck => t!("settings-spell-check"),
             Setting::SpellCheckDictionary => t!("settings-spell-dict"),
-            Setting::MarkdownExtendedSyntax => t!("settings-planned-md-extended-syntax"),
-            Setting::MarkdownFrontMatterView => t!("settings-planned-md-front-matter-view"),
-            Setting::MarkdownSerializationStyle => t!("settings-planned-md-serialization-style"),
-            Setting::MarkdownCodeWordWrap => t!("settings-planned-md-code-word-wrap"),
-            Setting::MarkdownMathDelimiters => t!("settings-planned-md-math-delimiters"),
+            Setting::MarkdownStrictMode => t!("settings-markdown-strict-mode"),
+            Setting::MarkdownBulletMarker => t!("settings-markdown-bullet-marker"),
+            Setting::MarkdownFrontMatterView => t!("settings-markdown-front-matter-view"),
+            Setting::MarkdownHideEmptyFrontMatter => {
+                t!("settings-markdown-hide-empty-front-matter")
+            }
+            Setting::MarkdownExtHighlight => t!("settings-markdown-ext-highlight"),
+            Setting::MarkdownExtSuperSub => t!("settings-markdown-ext-super-sub"),
+            Setting::MarkdownExtWikiLinks => t!("settings-markdown-ext-wiki-links"),
+            Setting::MarkdownExtFootnotes => t!("settings-markdown-ext-footnotes"),
+            Setting::MarkdownExtCallouts => t!("settings-markdown-ext-callouts"),
+            Setting::MarkdownExtComments => t!("settings-markdown-ext-comments"),
+            Setting::MarkdownCodeWordWrap => t!("settings-markdown-code-word-wrap"),
+            Setting::MarkdownMathEnabled => t!("settings-markdown-math-enabled"),
+            Setting::MarkdownMathSingleDollar => t!("settings-markdown-math-single-dollar"),
+            Setting::MarkdownMathLatexDelimiters => {
+                t!("settings-markdown-math-latex-delimiters")
+            }
+            Setting::MarkdownTaskStrikethrough => t!("settings-markdown-task-strikethrough"),
+            Setting::MarkdownExtEmoji => t!("settings-markdown-ext-emoji"),
+            Setting::MarkdownExtAutolink => t!("settings-markdown-ext-autolink"),
+            Setting::MarkdownExtToc => t!("settings-markdown-ext-toc"),
+            Setting::MarkdownTableHorizontalScroll => {
+                t!("settings-markdown-table-horizontal-scroll")
+            }
+            Setting::MarkdownMathAlign => t!("settings-markdown-math-align"),
+            Setting::MarkdownMermaidEnabled => t!("settings-markdown-mermaid-enabled"),
+            Setting::MarkdownDiagramCollapseTall => {
+                t!("settings-markdown-diagram-collapse-tall")
+            }
             Setting::DeleteTrashPolicy => t!("settings-planned-delete-trash-policy"),
             Setting::DefaultFileExtension => t!("settings-planned-default-file-extension"),
             Setting::FileTreeSortOrder => t!("settings-planned-tree-sort-order"),
@@ -276,15 +301,42 @@ impl Setting {
             }
             Setting::SpellCheck => Some(t!("settings-spell-check-desc")),
             Setting::SpellCheckDictionary => Some(t!("settings-spell-dict-desc")),
-            Setting::MarkdownExtendedSyntax => Some(t!("settings-planned-md-extended-syntax-desc")),
+            Setting::MarkdownStrictMode => Some(t!("settings-markdown-strict-mode-desc")),
+            Setting::MarkdownBulletMarker => Some(t!("settings-markdown-bullet-marker-desc")),
             Setting::MarkdownFrontMatterView => {
-                Some(t!("settings-planned-md-front-matter-view-desc"))
+                Some(t!("settings-markdown-front-matter-view-desc"))
             }
-            Setting::MarkdownSerializationStyle => {
-                Some(t!("settings-planned-md-serialization-style-desc"))
+            Setting::MarkdownHideEmptyFrontMatter => {
+                Some(t!("settings-markdown-hide-empty-front-matter-desc"))
             }
-            Setting::MarkdownCodeWordWrap => Some(t!("settings-planned-md-code-word-wrap-desc")),
-            Setting::MarkdownMathDelimiters => Some(t!("settings-planned-md-math-delimiters-desc")),
+            Setting::MarkdownExtHighlight => Some(t!("settings-markdown-ext-highlight-desc")),
+            Setting::MarkdownExtSuperSub => Some(t!("settings-markdown-ext-super-sub-desc")),
+            Setting::MarkdownExtWikiLinks => Some(t!("settings-markdown-ext-wiki-links-desc")),
+            Setting::MarkdownExtFootnotes => Some(t!("settings-markdown-ext-footnotes-desc")),
+            Setting::MarkdownExtCallouts => Some(t!("settings-markdown-ext-callouts-desc")),
+            Setting::MarkdownExtComments => Some(t!("settings-markdown-ext-comments-desc")),
+            Setting::MarkdownCodeWordWrap => Some(t!("settings-markdown-code-word-wrap-desc")),
+            Setting::MarkdownMathEnabled => Some(t!("settings-markdown-math-enabled-desc")),
+            Setting::MarkdownMathSingleDollar => {
+                Some(t!("settings-markdown-math-single-dollar-desc"))
+            }
+            Setting::MarkdownMathLatexDelimiters => {
+                Some(t!("settings-markdown-math-latex-delimiters-desc"))
+            }
+            Setting::MarkdownTaskStrikethrough => {
+                Some(t!("settings-markdown-task-strikethrough-desc"))
+            }
+            Setting::MarkdownExtEmoji => Some(t!("settings-markdown-ext-emoji-desc")),
+            Setting::MarkdownExtAutolink => Some(t!("settings-markdown-ext-autolink-desc")),
+            Setting::MarkdownExtToc => Some(t!("settings-markdown-ext-toc-desc")),
+            Setting::MarkdownTableHorizontalScroll => {
+                Some(t!("settings-markdown-table-horizontal-scroll-desc"))
+            }
+            Setting::MarkdownMathAlign => Some(t!("settings-markdown-math-align-desc")),
+            Setting::MarkdownMermaidEnabled => Some(t!("settings-markdown-mermaid-enabled-desc")),
+            Setting::MarkdownDiagramCollapseTall => {
+                Some(t!("settings-markdown-diagram-collapse-tall-desc"))
+            }
             Setting::DeleteTrashPolicy => Some(t!("settings-planned-delete-trash-policy-desc")),
             Setting::DefaultFileExtension => {
                 Some(t!("settings-planned-default-file-extension-desc"))
@@ -343,6 +395,9 @@ impl Setting {
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
             | Setting::MarkdownLinkClick
+            | Setting::MarkdownFrontMatterView
+            | Setting::MarkdownBulletMarker
+            | Setting::MarkdownMathAlign
             | Setting::ExportPdfPageSize
             | Setting::ExportMarkdownFrontMatter
             | Setting::TerminalPosition
@@ -376,6 +431,25 @@ impl Setting {
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownCodeLineNumbers
             | Setting::MarkdownPreserveLineBreaks
+            | Setting::MarkdownStrictMode
+            | Setting::MarkdownHideEmptyFrontMatter
+            | Setting::MarkdownExtHighlight
+            | Setting::MarkdownExtSuperSub
+            | Setting::MarkdownExtWikiLinks
+            | Setting::MarkdownExtFootnotes
+            | Setting::MarkdownExtCallouts
+            | Setting::MarkdownExtComments
+            | Setting::MarkdownCodeWordWrap
+            | Setting::MarkdownMathEnabled
+            | Setting::MarkdownMathSingleDollar
+            | Setting::MarkdownMathLatexDelimiters
+            | Setting::MarkdownTaskStrikethrough
+            | Setting::MarkdownExtEmoji
+            | Setting::MarkdownExtAutolink
+            | Setting::MarkdownExtToc
+            | Setting::MarkdownTableHorizontalScroll
+            | Setting::MarkdownMermaidEnabled
+            | Setting::MarkdownDiagramCollapseTall
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk
@@ -449,12 +523,7 @@ impl Setting {
             | Setting::AgentHookCommand
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
-            Setting::MarkdownExtendedSyntax
-            | Setting::MarkdownFrontMatterView
-            | Setting::MarkdownSerializationStyle
-            | Setting::MarkdownCodeWordWrap
-            | Setting::MarkdownMathDelimiters
-            | Setting::DeleteTrashPolicy
+            Setting::DeleteTrashPolicy
             | Setting::DefaultFileExtension
             | Setting::FileTreeSortOrder
             | Setting::AutoUpdateLinksOnRename

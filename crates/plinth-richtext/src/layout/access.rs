@@ -62,6 +62,9 @@ impl Laid {
 
     /// 返回超宽表格在全宽度可视视口下的显示/裁剪区域（内容坐标，相对于 `self.left`）。
     pub fn scroller_strip(&self, scroller: &plinth_typeset::Scroller) -> Rect {
+        if scroller.clip_to_rect {
+            return scroller.rect;
+        }
         let vis_left = self.bleed_left.min(scroller.rect.x);
         let vis_right = self.bleed_right.max(scroller.rect.right());
         Rect::new(
@@ -88,12 +91,18 @@ impl Laid {
 
     /// 返回超宽表格相对于当前可视右边界的最大横向滚动距离（逻辑像素）。
     pub fn scroller_max(&self, scroller: &plinth_typeset::Scroller) -> f32 {
+        if scroller.clip_to_rect {
+            return scroller.max();
+        }
         let vis_right = self.bleed_right.max(scroller.rect.right());
         ((scroller.rect.x + scroller.content) - vis_right).max(0.0)
     }
 
     /// 返回超宽表格水平滚动条轨道区域（内容坐标：从表格初始左缘到全宽可视右缘）。
     pub fn scroller_track(&self, scroller: &plinth_typeset::Scroller) -> Rect {
+        if scroller.clip_to_rect {
+            return scroller.rect;
+        }
         let vis_right = self.bleed_right.max(scroller.rect.right());
         Rect::new(
             scroller.rect.x,

@@ -116,7 +116,7 @@ fn lay_with_options(
     laid
 }
 
-fn draw_typeset(
+pub(super) fn draw_typeset(
     images: &dyn ImageMetrics,
     letter_spacing: f32,
     style: &plinth_theme::TypesetStyle,

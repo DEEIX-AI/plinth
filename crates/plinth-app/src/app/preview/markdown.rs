@@ -95,7 +95,7 @@ pub(crate) struct MarkdownPreview {
     pub(crate) parse_serial: usize,
     /// 最新解析过的文档版本号（`revision`）。
     checked: Option<u64>,
-    parse_line_breaks: bool,
+    parse_options: markdown::ParseOptions,
     /// 正在后台解析的版本号（`revision`）。
     pending: Option<u64>,
     /// 首次为当前文档发起后台解析的时刻：在该文档拿到第一份解析结果前，用于配合
@@ -295,7 +295,7 @@ impl Default for MarkdownPreview {
             doc_path: None,
             parse_serial: 0,
             checked: None,
-            parse_line_breaks: false,
+            parse_options: markdown::ParseOptions::default(),
             pending: None,
             first_parse_since: None,
             auto_focus_seen: None,

@@ -30,6 +30,8 @@ pub struct Raw {
     pub(crate) blank_quote_x: Option<f32>,
     /// Whether ordinary single newlines render as visible breaks when revealing prose.
     pub preserve_line_breaks: bool,
+    /// 实时揭示正文时使用的完整语法开关。
+    pub parse_options: plinth_markdown::ParseOptions,
 }
 
 /// 显示原文的叶子块的种类。
@@ -70,6 +72,7 @@ impl Raw {
             quote_depth: 0,
             blank_quote_x: None,
             preserve_line_breaks: false,
+            parse_options: plinth_markdown::ParseOptions::default(),
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
@@ -84,6 +87,14 @@ impl Raw {
     /// Whether ordinary single newlines render as visible breaks when revealing prose.
     pub fn with_preserve_line_breaks(mut self, preserve: bool) -> Self {
         self.preserve_line_breaks = preserve;
+        self.parse_options.preserve_line_breaks = preserve;
+        self
+    }
+
+    /// 设置实时揭示正文时使用的完整解析配置。
+    pub fn with_parse_options(mut self, opts: plinth_markdown::ParseOptions) -> Self {
+        self.preserve_line_breaks = opts.preserve_line_breaks;
+        self.parse_options = opts;
         self
     }
 
@@ -291,12 +302,12 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
     };
     let at = raw.caret.checked_sub(body_start).filter(|&c| c <= content);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut blocks = plinth_markdown::reveal::reveal_blocks_with_line_breaks(
+    let mut blocks = plinth_markdown::reveal::reveal_blocks_with_options(
         &body_text[..content],
         at,
         preedit,
         leading_quote,
-        raw.preserve_line_breaks,
+        raw.parse_options,
     );
     for block in &mut blocks {
         if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
@@ -523,7 +534,7 @@ impl Cx<'_, '_> {
                 Block::Math(..) => self.preview(block, x, below, width, env, out),
                 Block::Code {
                     lang, text, fence, ..
-                } if lang == "mermaid" => self.diagram(
+                } if out.options.mermaid_enabled && lang == "mermaid" => self.diagram(
                     text,
                     fence.and_then(|f| u32::try_from(f).ok()),
                     x,

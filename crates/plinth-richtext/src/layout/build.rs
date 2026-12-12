@@ -104,7 +104,7 @@ impl Laid {
         let decorations = input.decorations;
         let table_widths = input.table_widths;
         let table_widths_rev = input.table_widths_rev;
-        let raw = build_live_raw(rope, preedit, live, parsed.len, parsed.preserve_line_breaks);
+        let raw = build_live_raw(rope, preedit, live, parsed.len, parsed.parse_options);
         prepare_memo(input.memo, key);
         let space_width = frame
             .advance_faux(
@@ -166,6 +166,12 @@ impl Laid {
         let mut repeats: HashMap<u64, u32> = HashMap::new();
         let live_key_for_hash = live.map(|l| l.key(preedit));
         for (i, (block, &hash)) in parsed.blocks.iter().zip(&parsed.hashes).enumerate() {
+            if key.hide_front_matter && i == 0 && parsed.properties.is_some() {
+                starts.push(chars);
+                tops.push(0.0);
+                blocks.push((0, Arc::new(LaidBlock::default())));
+                continue;
+            }
             let custom_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
             let (block, hash) = if let (0, Some(panel)) = (i, &properties) {
                 (
@@ -255,7 +261,13 @@ impl Laid {
                     cx.memo.keep_only(std::iter::empty());
                 }
                 cx.table_widths = custom_widths;
-                let laid = Arc::new(cx.layout_block(block, key.width, env, raw.map(|(_, r)| r)));
+                let laid = Arc::new(cx.layout_block_with_options(
+                    block,
+                    key.width,
+                    env,
+                    raw.map(|(_, r)| r),
+                    key.block_options(),
+                ));
                 cx.table_widths = None;
                 laid
             });
@@ -320,7 +332,7 @@ impl Laid {
                 true,
                 None,
             )
-            .with_preserve_line_breaks(parsed.preserve_line_breaks);
+            .with_parse_options(parsed.parse_options);
             let laid = cx.layout_raw(raw, key.width);
             starts.push(0);
             tops.push(0.0);

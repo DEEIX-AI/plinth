@@ -177,6 +177,20 @@ impl App {
                     plinth_config::LinkClickBehavior::Open => 1,
                 }
             }
+            Setting::MarkdownFrontMatterView => match self.markdown_front_matter_view() {
+                plinth_config::FrontMatterView::Properties => 0,
+                plinth_config::FrontMatterView::Source => 1,
+                plinth_config::FrontMatterView::Hidden => 2,
+            },
+            Setting::MarkdownBulletMarker => match self.markdown_bullet_marker() {
+                plinth_config::BulletMarker::Dash => 0,
+                plinth_config::BulletMarker::Asterisk => 1,
+                plinth_config::BulletMarker::Plus => 2,
+            },
+            Setting::MarkdownMathAlign => match self.markdown_math_align() {
+                plinth_config::MathAlign::Center => 0,
+                plinth_config::MathAlign::Left => 1,
+            },
             Setting::ExportPdfPageSize => {
                 match self.config.export_pdf_page_size.unwrap_or_default() {
                     plinth_config::PdfPageSize::A4 => 0,
@@ -246,6 +260,21 @@ impl App {
             Setting::MarkdownLinkClick => {
                 if let Some(&choice) = plinth_config::LinkClickBehavior::ALL.get(index) {
                     self.set_markdown_link_click(choice);
+                }
+            }
+            Setting::MarkdownFrontMatterView => {
+                if let Some(&choice) = plinth_config::FrontMatterView::ALL.get(index) {
+                    self.set_markdown_front_matter_view(choice);
+                }
+            }
+            Setting::MarkdownBulletMarker => {
+                if let Some(&choice) = plinth_config::BulletMarker::ALL.get(index) {
+                    self.set_markdown_bullet_marker(choice);
+                }
+            }
+            Setting::MarkdownMathAlign => {
+                if let Some(&choice) = plinth_config::MathAlign::ALL.get(index) {
+                    self.set_markdown_math_align(choice);
                 }
             }
             Setting::ExportPdfPageSize => {

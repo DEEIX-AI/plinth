@@ -15,6 +15,13 @@ use crate::mapping::{LiveLeaf, SourceBridge, is_url, line_end, line_text};
 pub enum WritingCommand<'a> {
     /// 切换选中各行的段落/标题/列表/引用类型。
     Paragraph(ParagraphKind),
+    /// 切换选中各行的段落/标题/列表/引用类型，并指定新建无序列表使用的项目符号字符。
+    ParagraphWithBullet {
+        /// 目标段落类型。
+        kind: ParagraphKind,
+        /// 无序列表项目符号字符（`'-'`、`'*'` 或 `'+'`）。
+        bullet_marker: char,
+    },
     /// 将选中行包裹进围栏代码块或数学公式块。
     Fenced(&'a str),
     /// 插入两列 Markdown 表格。
@@ -57,6 +64,16 @@ pub fn plan_writing(
 ) -> Option<EditPlan> {
     match command {
         WritingCommand::Paragraph(kind) => Some(plan_paragraph_kind(rope, selection, kind, crlf)),
+        WritingCommand::ParagraphWithBullet {
+            kind,
+            bullet_marker,
+        } => Some(plan_paragraph_kind_with_bullet(
+            rope,
+            selection,
+            kind,
+            bullet_marker,
+            crlf,
+        )),
         WritingCommand::Fenced(fence) => Some(plan_insert_fenced(rope, selection, fence, crlf)),
         WritingCommand::Table => Some(plan_insert_table(rope, selection, crlf)),
         WritingCommand::Link {
@@ -402,10 +419,21 @@ pub fn plan_paragraph_kind(
     kind: ParagraphKind,
     crlf: bool,
 ) -> EditPlan {
+    plan_paragraph_kind_with_bullet(rope, selection, kind, '-', crlf)
+}
+
+/// 规划段落类型切换，并指定新建无序列表时使用的项目符号字符（`'-'`、`'*'` 或 `'+'`）。
+pub fn plan_paragraph_kind_with_bullet(
+    rope: &Rope,
+    selection: Selection,
+    kind: ParagraphKind,
+    bullet_marker: char,
+    crlf: bool,
+) -> EditPlan {
     let (first, last, caret) = selected_lines(rope, selection);
     let lines: Vec<String> = (first..=last).map(|l| line_text(rope, l)).collect();
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let changed = paragraph::change(&refs, kind);
+    let changed = paragraph::change_with_bullet(&refs, kind, bullet_marker);
     let text = changed
         .iter()
         .map(|l| l.text.as_str())

@@ -5,13 +5,16 @@ use super::*;
 use crate::layout::description_room;
 use crate::theme::{SETTINGS_BUTTON_MIN_W, SETTINGS_INSET, SETTINGS_PAD};
 
-const SEGMENTED_SETTINGS: [Setting; 11] = [
+const SEGMENTED_SETTINGS: [Setting; 14] = [
     Setting::Theme,
     Setting::LayoutPreset,
     Setting::TabBarMode,
     Setting::TreeMenuStyle,
     Setting::MarkdownFocus,
     Setting::MarkdownLinkClick,
+    Setting::MarkdownFrontMatterView,
+    Setting::MarkdownBulletMarker,
+    Setting::MarkdownMathAlign,
     Setting::DefaultLineEnding,
     Setting::ExportPdfPageSize,
     Setting::ExportMarkdownFrontMatter,
@@ -634,6 +637,83 @@ fn cjk_and_focus_typewriter_demos_sample_and_render_mode_changes() {
     app.config.markdown_focus = Some(FocusMode::Sentence);
     let focus_sent = demo_pixels(&mut app, 3);
     assert_ne!(focus_off, focus_sent);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn markdown_page_demos_sample_and_render_mode_changes() {
+    use crate::view::settings::demo::markdown::{
+        sample_code_block_demo, sample_front_matter_demo, sample_math_diagram_demo,
+    };
+    use plinth_config::{FrontMatterView, MathAlign};
+
+    let fm_props = sample_front_matter_demo(1200, FrontMatterView::Properties, false);
+    assert_eq!(fm_props.view, FrontMatterView::Properties);
+    assert!(fm_props.pulse > 0.0);
+    let fm_hidden = sample_front_matter_demo(1200, FrontMatterView::Hidden, true);
+    assert!(fm_hidden.hide_empty);
+
+    let code_wrapped = sample_code_block_demo(1200, true, true);
+    assert_eq!(code_wrapped.scroll_x, 0.0);
+    assert_eq!(code_wrapped.thumb_frac, 0.0);
+    let code_scrolled = sample_code_block_demo(1200, false, false);
+    assert!(code_scrolled.scroll_x > 0.0);
+    assert!(code_scrolled.thumb_frac > 0.0);
+
+    let math_on = sample_math_diagram_demo(1200, true, true, true, true);
+    assert!(math_on.math_left && math_on.flow_pulse > 0.0 && math_on.collapse_tall);
+    let math_off = sample_math_diagram_demo(1200, false, false, false, false);
+    assert!(!math_off.math_enabled && !math_off.mermaid_enabled && math_off.flow_pulse == 0.0);
+
+    let dir = search_folder("settings-markdown-demos");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings.motion = None;
+    app.settings_show_page(SettingsPage::Markdown);
+    app.settings.demo_elapsed_ms = Some(1200);
+
+    let md_demo_pixels = |app: &mut App, idx: usize| -> Vec<u32> {
+        app.settings_scroll_setting_into_view(match idx {
+            0 => Setting::MarkdownFrontMatterView,
+            1 => Setting::MarkdownCodeWordWrap,
+            _ => Setting::MarkdownMathAlign,
+        });
+        paint(app);
+        let slot = app.settings_layout().demos[idx].rect;
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let x0 = (slot.x * SCALE).round().max(0.0) as u32;
+        let y0 = (slot.y * SCALE).round().max(0.0) as u32;
+        let x1 = ((slot.right() * SCALE).round() as u32).min(image.width);
+        let y1 = ((slot.bottom() * SCALE).round() as u32).min(image.height);
+        let mut pixels = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                pixels.push(image.pixels[(y * image.width + x) as usize]);
+            }
+        }
+        pixels
+    };
+
+    app.config.markdown_front_matter_view = Some(FrontMatterView::Properties);
+    let fm_a = md_demo_pixels(&mut app, 0);
+    app.config.markdown_front_matter_view = Some(FrontMatterView::Source);
+    let fm_b = md_demo_pixels(&mut app, 0);
+    assert_ne!(fm_a, fm_b);
+
+    app.config.markdown_code_word_wrap = Some(true);
+    let code_a = md_demo_pixels(&mut app, 1);
+    app.config.markdown_code_word_wrap = Some(false);
+    let code_b = md_demo_pixels(&mut app, 1);
+    assert_ne!(code_a, code_b);
+
+    app.config.markdown_math_align = Some(MathAlign::Center);
+    app.config.markdown_mermaid_enabled = Some(true);
+    let math_a = md_demo_pixels(&mut app, 2);
+    app.config.markdown_math_align = Some(MathAlign::Left);
+    app.config.markdown_mermaid_enabled = Some(false);
+    let math_b = md_demo_pixels(&mut app, 2);
+    assert_ne!(math_a, math_b);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -270,6 +270,7 @@ impl Cx<'_, '_> {
                 items: first_item as u32..out.items.len() as u32,
                 rect: Rect::new(x, y, width, h),
                 content: w,
+                clip_to_rect: false,
             });
             h
         } else {

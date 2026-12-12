@@ -644,6 +644,81 @@ impl Config {
             },
         },
         bool_field!("preserveLineBreaks", markdown_preserve_line_breaks),
+        bool_field!("strictMode", markdown_strict_mode),
+        Field {
+            key: "frontMatterView",
+            read: |config, value, name, problems| {
+                config.markdown_front_matter_view = match value.as_str() {
+                    Some("properties") => Some(FrontMatterView::Properties),
+                    Some("source") => Some(FrontMatterView::Source),
+                    Some("hidden") => Some(FrontMatterView::Hidden),
+                    _ => {
+                        problems.push(t!("config-front-matter-view-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_front_matter_view
+                    .map(|mode| Json::String(mode.name().into()))
+            },
+        },
+        bool_field!("hideEmptyFrontMatter", markdown_hide_empty_front_matter),
+        Field {
+            key: "bulletMarker",
+            read: |config, value, name, problems| {
+                config.markdown_bullet_marker = match value.as_str() {
+                    Some("-" | "dash") => Some(BulletMarker::Dash),
+                    Some("*" | "asterisk") => Some(BulletMarker::Asterisk),
+                    Some("+" | "plus") => Some(BulletMarker::Plus),
+                    _ => {
+                        problems.push(t!("config-bullet-marker-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_bullet_marker
+                    .map(|marker| Json::String(marker.name().into()))
+            },
+        },
+        bool_field!("highlight", markdown_ext_highlight),
+        bool_field!("superSub", markdown_ext_super_sub),
+        bool_field!("wikiLinks", markdown_ext_wiki_links),
+        bool_field!("footnotes", markdown_ext_footnotes),
+        bool_field!("callouts", markdown_ext_callouts),
+        bool_field!("comments", markdown_ext_comments),
+        bool_field!("codeWordWrap", markdown_code_word_wrap),
+        bool_field!("mathEnabled", markdown_math_enabled),
+        bool_field!("mathSingleDollar", markdown_math_single_dollar),
+        bool_field!("mathLatexDelimiters", markdown_math_latex_delimiters),
+        bool_field!("taskStrikethrough", markdown_task_strikethrough),
+        bool_field!("emoji", markdown_ext_emoji),
+        bool_field!("autolink", markdown_ext_autolink),
+        bool_field!("toc", markdown_ext_toc),
+        bool_field!("tableHorizontalScroll", markdown_table_horizontal_scroll),
+        Field {
+            key: "mathAlign",
+            read: |config, value, name, problems| {
+                config.markdown_math_align = match value.as_str() {
+                    Some("center") => Some(MathAlign::Center),
+                    Some("left") => Some(MathAlign::Left),
+                    _ => {
+                        problems.push(t!("config-math-align-invalid", name = name));
+                        None
+                    }
+                };
+            },
+            write: |config| {
+                config
+                    .markdown_math_align
+                    .map(|align| Json::String(align.name().into()))
+            },
+        },
+        bool_field!("mermaidEnabled", markdown_mermaid_enabled),
+        bool_field!("diagramCollapseTall", markdown_diagram_collapse_tall),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
         bool_field!("autoPair", markdown_auto_pair),
         bool_field!("tabEscape", markdown_tab_escape),

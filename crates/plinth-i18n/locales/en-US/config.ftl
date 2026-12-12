@@ -60,3 +60,6 @@ config-accent-color-invalid = { $name } must be a #RRGGBB hex color; ignored
 config-word-count-unit-invalid = { $name } must be "words", "characters", or "characters-with-spaces"; ignored
 config-focus-mode-invalid = { $name } must be "off", "sentence", "paragraph", or a boolean; ignored
 config-link-click-invalid = { $name } must be "edit" or "open"; ignored
+config-front-matter-view-invalid = { $name } must be "properties", "source", or "hidden"; ignored
+config-bullet-marker-invalid = { $name } must be "-", "*", or "+"; ignored
+config-math-align-invalid = { $name } must be "center" or "left"; ignored

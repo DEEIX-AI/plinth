@@ -65,6 +65,12 @@ impl Harness {
             numbers: false,
             tall: 400.0,
             horizontal_scroll: true,
+            code_word_wrap: true,
+            table_horizontal_scroll: true,
+            task_strikethrough: true,
+            mermaid_enabled: true,
+            math_left_align: false,
+            hide_front_matter: false,
         }
     }
 

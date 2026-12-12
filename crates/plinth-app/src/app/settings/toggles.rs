@@ -109,6 +109,55 @@ impl App {
         self.save_config();
         self.request_redraw();
     }
+
+    /// 设定笔记 YAML 属性头默认展示方式（属性面板 / YAML 源码 / 隐藏）。
+    pub(in crate::app) fn set_markdown_front_matter_view(
+        &mut self,
+        view: plinth_config::FrontMatterView,
+    ) {
+        self.config.markdown_front_matter_view = Some(view);
+        self.preview.markdown.property_source.clear();
+        self.preview.markdown.property_layout_dirty = true;
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定无序列表自动切换与格式化时使用的项目符号（`-` / `*` / `+`）。
+    pub(in crate::app) fn set_markdown_bullet_marker(
+        &mut self,
+        marker: plinth_config::BulletMarker,
+    ) {
+        self.config.markdown_bullet_marker = Some(marker);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定块级数学公式的对齐方式（居中 / 左对齐）。
+    pub(in crate::app) fn set_markdown_math_align(&mut self, align: plinth_config::MathAlign) {
+        self.config.markdown_math_align = Some(align);
+        self.reset_settings_demos();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 当主依赖开关处于冲突状态（如严格模式开启、数学公式或 Mermaid 总开关关闭）时弱化显示从属项。
+    pub(crate) fn setting_dimmed(&self, setting: Setting) -> bool {
+        match setting {
+            Setting::MarkdownExtHighlight
+            | Setting::MarkdownExtSuperSub
+            | Setting::MarkdownExtWikiLinks
+            | Setting::MarkdownExtCallouts
+            | Setting::MarkdownExtComments
+            | Setting::MarkdownExtEmoji
+            | Setting::MarkdownExtToc => self.markdown_strict_mode_on(),
+            Setting::MarkdownMathSingleDollar
+            | Setting::MarkdownMathLatexDelimiters
+            | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
+            Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
+            _ => false,
+        }
+    }
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
@@ -155,6 +204,25 @@ impl App {
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
+            Setting::MarkdownStrictMode => self.markdown_strict_mode_on(),
+            Setting::MarkdownHideEmptyFrontMatter => self.markdown_hide_empty_front_matter_on(),
+            Setting::MarkdownExtHighlight => self.markdown_ext_highlight_on(),
+            Setting::MarkdownExtSuperSub => self.markdown_ext_super_sub_on(),
+            Setting::MarkdownExtWikiLinks => self.markdown_ext_wiki_links_on(),
+            Setting::MarkdownExtFootnotes => self.markdown_ext_footnotes_on(),
+            Setting::MarkdownExtCallouts => self.markdown_ext_callouts_on(),
+            Setting::MarkdownExtComments => self.markdown_ext_comments_on(),
+            Setting::MarkdownCodeWordWrap => self.markdown_code_word_wrap_on(),
+            Setting::MarkdownMathEnabled => self.markdown_math_enabled_on(),
+            Setting::MarkdownMathSingleDollar => self.markdown_math_single_dollar_on(),
+            Setting::MarkdownMathLatexDelimiters => self.markdown_math_latex_delimiters_on(),
+            Setting::MarkdownTaskStrikethrough => self.markdown_task_strikethrough_on(),
+            Setting::MarkdownExtEmoji => self.markdown_ext_emoji_on(),
+            Setting::MarkdownExtAutolink => self.markdown_ext_autolink_on(),
+            Setting::MarkdownExtToc => self.markdown_ext_toc_on(),
+            Setting::MarkdownTableHorizontalScroll => self.markdown_table_horizontal_scroll_on(),
+            Setting::MarkdownMermaidEnabled => self.markdown_mermaid_enabled_on(),
+            Setting::MarkdownDiagramCollapseTall => self.markdown_diagram_collapse_tall_on(),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
@@ -239,6 +307,77 @@ impl App {
                 self.config.markdown_preserve_line_breaks = Some(on);
                 self.advance_markdown();
             }
+            Setting::MarkdownStrictMode => {
+                self.config.markdown_strict_mode = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownHideEmptyFrontMatter => {
+                self.config.markdown_hide_empty_front_matter = Some(on);
+                self.preview.markdown.property_layout_dirty = true;
+            }
+            Setting::MarkdownExtHighlight => {
+                self.config.markdown_ext_highlight = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtSuperSub => {
+                self.config.markdown_ext_super_sub = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtWikiLinks => {
+                self.config.markdown_ext_wiki_links = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtFootnotes => {
+                self.config.markdown_ext_footnotes = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtCallouts => {
+                self.config.markdown_ext_callouts = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtComments => {
+                self.config.markdown_ext_comments = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownCodeWordWrap => {
+                self.config.markdown_code_word_wrap = Some(on);
+            }
+            Setting::MarkdownMathEnabled => {
+                self.config.markdown_math_enabled = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownMathSingleDollar => {
+                self.config.markdown_math_single_dollar = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownMathLatexDelimiters => {
+                self.config.markdown_math_latex_delimiters = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownTaskStrikethrough => {
+                self.config.markdown_task_strikethrough = Some(on);
+            }
+            Setting::MarkdownExtEmoji => {
+                self.config.markdown_ext_emoji = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtAutolink => {
+                self.config.markdown_ext_autolink = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtToc => {
+                self.config.markdown_ext_toc = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownTableHorizontalScroll => {
+                self.config.markdown_table_horizontal_scroll = Some(on);
+            }
+            Setting::MarkdownMermaidEnabled => {
+                self.config.markdown_mermaid_enabled = Some(on);
+            }
+            Setting::MarkdownDiagramCollapseTall => {
+                self.config.markdown_diagram_collapse_tall = Some(on);
+            }
             Setting::MarkdownTypewriter => {
                 self.config.markdown_typewriter = Some(on);
                 if self.config.markdown_typewriter_sync_focus == Some(true) {
@@ -301,6 +440,12 @@ impl App {
                 | Setting::CornerQuotes
                 | Setting::MarkdownTypewriter
                 | Setting::MarkdownTypewriterSyncFocus
+                | Setting::MarkdownHideEmptyFrontMatter
+                | Setting::MarkdownCodeLineNumbers
+                | Setting::MarkdownCodeWordWrap
+                | Setting::MarkdownMathEnabled
+                | Setting::MarkdownMermaidEnabled
+                | Setting::MarkdownDiagramCollapseTall
         ) {
             self.reset_settings_demos();
         }

@@ -116,6 +116,12 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) content_width: f32,
     pub(super) code_line_numbers: bool,
     pub(super) preserve_line_breaks: bool,
+    pub(super) parse_options: plinth_preview::markdown::ParseOptions,
+    pub(super) code_word_wrap: bool,
+    pub(super) task_strikethrough: bool,
+    pub(super) mermaid_enabled: bool,
+    pub(super) math_left_align: bool,
+    pub(super) hide_front_matter: bool,
     pub(super) body_font_stack: String,
     pub(super) code_font_stack: String,
 }
@@ -331,6 +337,13 @@ impl App {
             content_width: self.markdown_content_width(),
             code_line_numbers: self.markdown_code_line_numbers_on(),
             preserve_line_breaks: self.markdown_preserve_line_breaks(),
+            parse_options: self.markdown_parse_options(),
+            code_word_wrap: self.markdown_code_word_wrap_on(),
+            task_strikethrough: self.markdown_task_strikethrough_on(),
+            mermaid_enabled: self.markdown_mermaid_enabled_on(),
+            math_left_align: self.markdown_math_align() == plinth_config::MathAlign::Left,
+            hide_front_matter: self.markdown_front_matter_view()
+                == plinth_config::FrontMatterView::Hidden,
             body_font_stack: self.export_body_font_stack(),
             code_font_stack: self.export_code_font_stack(),
         }

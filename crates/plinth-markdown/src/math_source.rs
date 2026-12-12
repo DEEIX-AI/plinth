@@ -74,11 +74,34 @@ impl Protected {
     }
 }
 
+/// 对照原文过滤单个 `$...$` 数学事件：当开关关闭或右侧紧邻数字（货币 `$100`）时还原为纯文本。
+pub(super) fn filter_math_event<'a>(
+    event: Event<'a>,
+    range: &Range<usize>,
+    text: &'a str,
+    single_dollar: bool,
+) -> Event<'a> {
+    if matches!(event, Event::InlineMath(_))
+        && let Some(slice) = text.get(range.clone())
+        && slice.starts_with('$')
+        && !slice.starts_with("$$")
+        && (!single_dollar
+            || text
+                .as_bytes()
+                .get(range.end)
+                .is_some_and(u8::is_ascii_digit))
+    {
+        Event::Text(slice.into())
+    } else {
+        event
+    }
+}
+
 fn line_table_formulas(line: &str, options: Options) -> Vec<Range<usize>> {
     Parser::new_ext(line, options - Options::ENABLE_TABLES)
         .into_offset_iter()
         .filter_map(|(event, range)| {
-            let event = super::filter_dollar_digit(event, &range, line);
+            let event = filter_math_event(event, &range, line, true);
             (matches!(event, Event::InlineMath(_) | Event::DisplayMath(_))
                 && line[range.clone()].contains('|'))
             .then_some(range)
@@ -149,11 +172,15 @@ fn mask_table_pipes(latex: &str, options: Options) -> (Option<String>, Vec<Range
     (Some(masked), confirmed)
 }
 
-pub(super) fn protect(source: &str, options: Options) -> Option<Protected> {
+pub(super) fn protect(source: &str, options: Options, latex_delims: bool) -> Option<Protected> {
     if !options.contains(Options::ENABLE_MATH) {
         return None;
     }
-    let masked_delims = super::delims::mask(source, options);
+    let masked_delims = if latex_delims {
+        super::delims::mask(source, options)
+    } else {
+        Cow::Borrowed(source)
+    };
     let has_latex_delims = matches!(masked_delims, Cow::Owned(_));
     let (latex, swapped) = match masked_delims {
         Cow::Borrowed(text) => super::delims::protect(text),
@@ -175,4 +202,129 @@ pub(super) fn protect(source: &str, options: Options) -> Option<Protected> {
         swapped,
         table_formulas,
     })
+}
+
+enum SourceEvents<'a> {
+    Direct {
+        iter: Box<pulldown_cmark::OffsetIter<'a>>,
+        text: &'a str,
+        single_dollar: bool,
+    },
+    Buffered(std::vec::IntoIter<(Event<'a>, Range<usize>)>),
+}
+
+impl<'a> Iterator for SourceEvents<'a> {
+    type Item = (Event<'a>, Range<usize>);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Direct {
+                iter,
+                text,
+                single_dollar,
+            } => {
+                let (event, range) = iter.next()?;
+                let event = filter_math_event(event, &range, text, *single_dollar);
+                Some((event, range))
+            }
+            Self::Buffered(iter) => iter.next(),
+        }
+    }
+}
+
+/// 按默认全能力（保留表格、LaTeX 定界符与单美元符规则）生成底层事件流。
+pub(crate) fn source_events(
+    text: &str,
+    options: Options,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    source_events_inner(text, options, true, true)
+}
+
+/// 按显式 [`ParseOptions`] 生成 Markdown 事件流，供全量解析与局部揭示共用。
+pub(crate) fn source_events_with(
+    text: &str,
+    opts: super::ParseOptions,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    let eff = opts.effective();
+    source_events_inner(
+        text,
+        eff.cmark_options(),
+        eff.math_single_dollar,
+        eff.math_latex_delimiters,
+    )
+}
+
+fn source_events_inner(
+    text: &str,
+    options: Options,
+    single_dollar: bool,
+    latex_delims: bool,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    if let Some(chunks) = super::transient::split_transient_chunks(text) {
+        let mut events = Vec::new();
+        for chunk in chunks {
+            match chunk {
+                super::transient::Chunk::Parse(range) => events.extend(parse_events(
+                    text,
+                    range,
+                    options,
+                    single_dollar,
+                    latex_delims,
+                )),
+                super::transient::Chunk::Literal(range) => {
+                    events.push((Event::Start(Tag::Paragraph), range.clone()));
+                    events.push((Event::Text(text[range.clone()].into()), range.clone()));
+                    events.push((Event::End(TagEnd::Paragraph), range));
+                }
+            }
+        }
+        return SourceEvents::Buffered(events.into_iter());
+    }
+    if let Some(protected) = protect(text, options, latex_delims) {
+        return SourceEvents::Buffered(
+            protected_events(text, 0, options, single_dollar, &protected).into_iter(),
+        );
+    }
+    SourceEvents::Direct {
+        iter: Box::new(Parser::new_ext(text, options).into_offset_iter()),
+        text,
+        single_dollar,
+    }
+}
+
+fn parse_events(
+    text: &str,
+    range: Range<usize>,
+    options: Options,
+    single_dollar: bool,
+    latex_delims: bool,
+) -> Vec<(Event<'_>, Range<usize>)> {
+    let base = range.start;
+    if let Some(protected) = protect(&text[range.clone()], options, latex_delims) {
+        return protected_events(text, base, options, single_dollar, &protected);
+    }
+    Parser::new_ext(&text[range], options)
+        .into_offset_iter()
+        .map(|(event, range)| {
+            let range = (base + range.start)..(base + range.end);
+            (filter_math_event(event, &range, text, single_dollar), range)
+        })
+        .collect()
+}
+
+fn protected_events<'a>(
+    text: &'a str,
+    base: usize,
+    options: Options,
+    single_dollar: bool,
+    protected: &Protected,
+) -> Vec<(Event<'a>, Range<usize>)> {
+    Parser::new_ext(&protected.text, options)
+        .into_offset_iter()
+        .map(|(event, local_range)| {
+            let range = (base + local_range.start)..(base + local_range.end);
+            let event = protected.restore(event, &local_range, &text[range.clone()]);
+            (filter_math_event(event, &range, text, single_dollar), range)
+        })
+        .collect()
 }

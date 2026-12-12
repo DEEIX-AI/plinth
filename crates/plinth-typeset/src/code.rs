@@ -13,7 +13,7 @@ impl Cx<'_, '_> {
         x: f32,
         y: f32,
         width: f32,
-        out: &mut Vec<Item>,
+        out: &mut Out,
     ) -> Flow {
         let pad = self.base;
         let size = self.base * self.style.code_scale;
@@ -25,33 +25,55 @@ impl Cx<'_, '_> {
             true => (count.to_string().len() + 1) as f32 * m.cell,
             false => 0.0,
         };
+        let wrap = out.options.code_word_wrap;
+        let code_x = x + pad + gutter;
         let room = (width - pad * 2.0 - gutter).max(size);
         let language = plinth_syntax::resolve_fence(lang);
         let mut state = plinth_syntax::LineState::default();
-        let bg_at = out.len();
+        let bg_at = out.items.len();
+        out.items.push(Item::Fill {
+            rect: Rect::new(x, y, width, 0.0),
+            color: self.colors.code_block,
+            radius: self.style.code_radius,
+        });
         let mut top = y + pad;
         let mut first_baseline = None;
         let row = Row {
-            room,
+            room: if wrap { room } else { f32::INFINITY },
             size,
             line_h,
             ascent: m.ascent,
             descent: m.descent,
         };
         let mut line_start = 0;
+        let mut code_items = Vec::new();
+        let mut max_line_w: f32 = 0.0;
         for (n, line) in text.split('\n').enumerate() {
             let source = map.source(line_start).and_then(|s| u32::try_from(s).ok());
             line_start += line.len() + 1;
             let source = source.unwrap_or(0);
             let piece = self.code_piece(line, source, lang, language, &mut state, row);
+            if !wrap {
+                for item in &piece.items {
+                    if let Item::Text {
+                        x: item_x,
+                        span: Some(span),
+                        ..
+                    } = item
+                    {
+                        let end_x = item_x + span.advances.iter().sum::<f32>();
+                        max_line_w = max_line_w.max(end_x);
+                    }
+                }
+            }
             let baseline = top + piece.first_baseline.unwrap_or(0.0);
             first_baseline.get_or_insert(baseline);
             if self.line_numbers {
                 // 行号右对齐，不属于块文字：不能选中，也不随复制带出。
                 let number = (n + 1).to_string();
                 let w = number.len() as f32 * m.cell;
-                out.push(Item::Text {
-                    x: x + pad + gutter - m.cell - w,
+                out.items.push(Item::Text {
+                    x: code_x - m.cell - w,
                     baseline,
                     text: number.into(),
                     font: FontKind::Mono,
@@ -63,30 +85,40 @@ impl Cx<'_, '_> {
                     span: None,
                 });
             }
-            self.paste(&piece, x + pad + gutter, top, source, out);
+            self.paste(&piece, code_x, top, source, &mut code_items);
             top += piece.height;
         }
-        let height = top + pad - y;
-        let rect = Rect::new(x, y, width, height);
-        out.insert(
-            bg_at,
-            Item::Fill {
-                rect,
-                color: self.colors.code_block,
-                radius: self.style.code_radius,
-            },
-        );
         if self.line_numbers {
-            let divider = x + pad + gutter - m.cell * 0.5;
-            out.push(Item::path(
+            let divider = code_x - m.cell * 0.5;
+            out.items.push(Item::path(
                 vec![Stroke::Line(divider, y + pad, divider, top)],
                 1.0,
                 self.colors.border,
             ));
         }
-        self.code_border(rect, out);
+        let code_start = out.items.len();
+        out.items.extend(code_items);
+        let code_end = out.items.len();
+        let mut height = top + pad - y;
+        if !wrap && self.horizontal_scroll && max_line_w > room + 0.5 {
+            height += super::SCROLL_BAR_ROOM;
+            out.scrolls.push(Scroller {
+                items: u32::try_from(code_start).unwrap_or(u32::MAX)
+                    ..u32::try_from(code_end).unwrap_or(u32::MAX),
+                rect: Rect::new(code_x, y, room, height),
+                content: max_line_w,
+                clip_to_rect: true,
+            });
+        }
+        let rect = Rect::new(x, y, width, height);
+        out.items[bg_at] = Item::Fill {
+            rect,
+            color: self.colors.code_block,
+            radius: self.style.code_radius,
+        };
+        self.code_border(rect, &mut out.items);
         // 放在代码后面：按钮盖在文字上。
-        out.push(Item::Code {
+        out.items.push(Item::Code {
             rect,
             text: text.into(),
             lang: lang.into(),
@@ -268,3 +300,6 @@ impl Cx<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

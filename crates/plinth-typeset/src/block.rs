@@ -300,7 +300,12 @@ impl Cx<'_, '_> {
             b = crate::math::layout(self.frame, self.dark, tex, size, true, env.color);
         }
         let pad = base * 0.5;
-        let (dx, baseline) = (x + ((width - b.w) / 2.0).max(0.0), y + pad + b.asc);
+        let dx = if out.options.math_left_align {
+            x
+        } else {
+            x + ((width - b.w) / 2.0).max(0.0)
+        };
+        let baseline = y + pad + b.asc;
         out.items
             .extend(b.items.iter().map(|item| item.moved(dx, baseline, 0)));
         // 点击公式时光标移到公式的原文处，进入编辑。
@@ -873,15 +878,17 @@ struct Shed {
     links: Box<[(Arc<str>, f32, f32)]>,
 }
 
-/// 比正文宽的表格：表格的各项按自然宽度排版，绘制时横向平移、裁剪到正文一栏内。
+/// 比正文宽的可横向滚动区域：内容按自然宽度排版，绘制时横向平移、裁剪到可视区域内。
 #[derive(Debug, Clone)]
 pub struct Scroller {
-    /// 属于该表格的项（[`LaidBlock::items`] 的序号）。
+    /// 属于该滚动区域的项（[`LaidBlock::items`] 的序号）。
     pub items: std::ops::Range<u32>,
-    /// 显示表格的区域（块里的坐标）：正文一栏宽，高度含表格下方的滚动条。
+    /// 显示区域（块里的坐标）：视口宽度，高度含下方滚动条空间。
     pub rect: Rect,
-    /// 表格的总宽度（逻辑像素）。
+    /// 内容总宽度（逻辑像素）。
     pub content: f32,
+    /// 为 `true` 时严格裁剪到 `rect` 内（用于代码块，不溢出到页边距并跳过表格渐隐）。
+    pub clip_to_rect: bool,
 }
 
 impl Scroller {

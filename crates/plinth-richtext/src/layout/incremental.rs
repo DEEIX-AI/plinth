@@ -84,7 +84,7 @@ impl Laid {
                 input.preedit,
                 live,
                 parsed.len,
-                parsed.preserve_line_breaks,
+                parsed.parse_options,
             );
             let table_widths = input.table_widths;
             prepare_memo(input.memo, key);
@@ -96,7 +96,9 @@ impl Laid {
             };
             for range in &new_ranges {
                 for i in range.clone() {
-                    if !self.blocks[i].1.is_shed() {
+                    if (key.hide_front_matter && i == 0 && parsed.properties.is_some())
+                        || !self.blocks[i].1.is_shed()
+                    {
                         continue;
                     }
                     let old_h = self.blocks[i].1.height;
@@ -118,7 +120,13 @@ impl Laid {
                         .filter(|r| r.0 == i && !(i == 0 && properties.is_some()))
                         .map(|(_, r)| r);
                     cx.table_widths = table_widths.and_then(|m| m.get(&i)).map(Vec::as_slice);
-                    let laid = cx.layout_block(block, key.width, env, raw_i);
+                    let laid = cx.layout_block_with_options(
+                        block,
+                        key.width,
+                        env,
+                        raw_i,
+                        key.block_options(),
+                    );
                     cx.table_widths = None;
                     let dy = laid.height - old_h;
                     let dc = laid.chars as isize - old_chars as isize;
@@ -203,6 +211,7 @@ impl Laid {
                 .map_or(0, DecorationSet::block_widget_fingerprint)
                 != 0
             || input.properties.is_some()
+            || (self.key.hide_front_matter && parsed.properties.is_some())
             || parsed.blank_rows.before_len() != n
             || !self.blanks.matches_layout(&parsed.blank_rows)
         {
@@ -263,7 +272,7 @@ impl Laid {
             input.preedit,
             live,
             parsed.len,
-            parsed.preserve_line_breaks,
+            parsed.parse_options,
         );
         prepare_memo(input.memo, key);
 
@@ -330,7 +339,13 @@ impl Laid {
                     cx.repeat = 0;
                     cx.toggles.clear();
                     cx.table_widths = custom_widths;
-                    let laid = cx.layout_block(block, key.width, env, raw_i);
+                    let laid = cx.layout_block_with_options(
+                        block,
+                        key.width,
+                        env,
+                        raw_i,
+                        key.block_options(),
+                    );
                     cx.table_widths = None;
                     // 若编辑产生额外空行高度（如段尾按回车），交给完整 `Laid::build` 精确处理块间距。
                     if laid.editing_blank_height() > 0.0 {

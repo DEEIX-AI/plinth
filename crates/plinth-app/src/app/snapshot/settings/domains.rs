@@ -27,11 +27,40 @@ fn settings_pages_map_to_expected_domains() {
     assert_eq!(Setting::Repository.page(), Some(SettingsPage::About));
     assert_eq!(Setting::License.page(), Some(SettingsPage::About));
 
-    assert!(Setting::MarkdownCodeWordWrap.is_planned());
+    assert!(Setting::DeleteTrashPolicy.is_planned());
     assert!(Setting::ImageRelativePath.is_planned());
     assert!(!Setting::Language.is_planned());
 
     // Graduated dev settings live in their semantic domains with real controls.
+    for markdown_real in [
+        Setting::MarkdownStrictMode,
+        Setting::MarkdownPreserveLineBreaks,
+        Setting::MarkdownBulletMarker,
+        Setting::MarkdownFrontMatterView,
+        Setting::MarkdownHideEmptyFrontMatter,
+        Setting::MarkdownExtHighlight,
+        Setting::MarkdownExtSuperSub,
+        Setting::MarkdownExtWikiLinks,
+        Setting::MarkdownExtFootnotes,
+        Setting::MarkdownExtCallouts,
+        Setting::MarkdownExtComments,
+        Setting::MarkdownCodeLineNumbers,
+        Setting::MarkdownCodeWordWrap,
+        Setting::MarkdownMathEnabled,
+        Setting::MarkdownMathSingleDollar,
+        Setting::MarkdownMathLatexDelimiters,
+        Setting::MarkdownTaskStrikethrough,
+        Setting::MarkdownExtEmoji,
+        Setting::MarkdownExtAutolink,
+        Setting::MarkdownExtToc,
+        Setting::MarkdownTableHorizontalScroll,
+        Setting::MarkdownMathAlign,
+        Setting::MarkdownMermaidEnabled,
+        Setting::MarkdownDiagramCollapseTall,
+    ] {
+        assert_eq!(markdown_real.page(), Some(SettingsPage::Markdown));
+        assert!(!markdown_real.is_planned());
+    }
     for editor_real in [
         Setting::MarkdownAutoPair,
         Setting::MarkdownTabEscape,
@@ -91,18 +120,18 @@ fn planned_settings_render_as_non_interactive_placeholders() {
     let mut app = blank_app(false);
     let initial_config = app.config.clone();
     app.open_settings();
-    app.settings_show_page(SettingsPage::Markdown);
+    app.settings_show_page(SettingsPage::Workspace);
     paint(&mut app);
 
-    let planned = Setting::MarkdownCodeWordWrap;
+    let planned = Setting::DeleteTrashPolicy;
     assert_eq!(planned.control(), SettingControl::Planned);
     assert!(planned.is_planned());
-    assert_eq!(planned.page(), Some(SettingsPage::Markdown));
+    assert_eq!(planned.page(), Some(SettingsPage::Workspace));
 
     let layout = app.settings_layout();
     let row = layout
         .row(planned)
-        .expect("planned setting should lay out on Markdown page");
+        .expect("planned setting should lay out on Workspace page");
     let control = row.control;
     assert!(control.w > 0.0 && control.h > 0.0);
 
@@ -122,7 +151,7 @@ fn planned_settings_render_as_non_interactive_placeholders() {
     assert_eq!(app.config, initial_config);
 
     // Search surfaces planned items and jumping selects them on their target page.
-    let found = Setting::found("折行", app.settings_modules());
+    let found = Setting::found("回收站", app.settings_modules());
     assert!(found.contains(&planned));
     app.settings_open_result(Setting::ImageRelativePath);
     assert_eq!(app.settings_layout().page, SettingsPage::Images);

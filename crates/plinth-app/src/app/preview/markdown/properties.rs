@@ -317,7 +317,7 @@ impl App {
         let id = self.editor.active().map(|doc| doc.id);
         let md = &self.preview.markdown;
         let source = id
-            .filter(|id| md.property_source.contains(id))
+            .filter(|&id| self.property_shows_source(id))
             .and_then(|_| self.property_source_text());
         let format_date = |year: i32, month: u32, day: u32| {
             t!(
@@ -376,6 +376,11 @@ impl App {
         self.invalidate_property_panel();
     }
 
+    pub(in crate::app) fn property_shows_source(&self, id: DocumentId) -> bool {
+        (self.markdown_front_matter_view() == plinth_config::FrontMatterView::Source)
+            ^ self.preview.markdown.property_source.contains(&id)
+    }
+
     pub(in crate::app) fn show_property_source(
         &mut self,
         source: bool,
@@ -384,8 +389,15 @@ impl App {
         let Some(id) = self.editor.active().map(|doc| doc.id) else {
             return;
         };
+        let default_source =
+            self.markdown_front_matter_view() == plinth_config::FrontMatterView::Source;
+        let flip = source != default_source;
         if source {
-            self.preview.markdown.property_source.insert(id);
+            if flip {
+                self.preview.markdown.property_source.insert(id);
+            } else {
+                self.preview.markdown.property_source.remove(&id);
+            }
             self.open_property_source(anchor);
         } else {
             if self
@@ -398,7 +410,11 @@ impl App {
             {
                 return;
             }
-            self.preview.markdown.property_source.remove(&id);
+            if flip {
+                self.preview.markdown.property_source.insert(id);
+            } else {
+                self.preview.markdown.property_source.remove(&id);
+            }
         }
         self.invalidate_property_panel();
     }

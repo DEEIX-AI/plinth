@@ -66,8 +66,10 @@ fn search_finds_settings_on_every_page() {
     );
     assert!(titles.iter().any(|title| title == "外观 › 主题"));
 
-    // 已撤下的设置页也不参与搜索。
-    for query in ["严格模式", "SSH 远程"] {
+    // 「严格模式」已作为 Markdown 页正式设置回归；已撤下的旧页文案仍不参与搜索。
+    search(&mut app, "严格模式");
+    assert!(listed(&app).0.contains(&Setting::MarkdownStrictMode));
+    for query in ["SSH 远程"] {
         search(&mut app, query);
         assert!(listed(&app).0.is_empty(), "{query}");
     }

@@ -129,6 +129,13 @@ pub(super) fn resolve_layout(
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
     let (images_version, loaded) = app.begin_markdown_layout(width, current_rev, live_key.as_ref());
+    let hide_front_matter = app.markdown_front_matter_view()
+        == plinth_config::FrontMatterView::Hidden
+        || (app.markdown_hide_empty_front_matter_on()
+            && parsed
+                .properties
+                .as_ref()
+                .is_some_and(|(_, fields)| fields.is_empty()));
     let key = Key {
         theme_rev: app.theme_rev,
         width,
@@ -141,8 +148,18 @@ pub(super) fn resolve_layout(
         background: p.editor_bg,
         images: images_version,
         numbers: app.markdown_code_line_numbers_on(),
-        tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
+        tall: if app.markdown_diagram_collapse_tall_on() {
+            (area.h * TALL_SHARE).round().max(TALL_MIN)
+        } else {
+            f32::INFINITY
+        },
         horizontal_scroll: true,
+        code_word_wrap: app.markdown_code_word_wrap_on(),
+        table_horizontal_scroll: app.markdown_table_horizontal_scroll_on(),
+        task_strikethrough: app.markdown_task_strikethrough_on(),
+        mermaid_enabled: app.markdown_mermaid_enabled_on(),
+        math_left_align: app.markdown_math_align() == plinth_config::MathAlign::Left,
+        hide_front_matter,
     };
     let blank = live.as_ref().is_some_and(|l| l.blank);
     let toggled = app.preview.markdown.toggled_now.take();
@@ -192,7 +209,7 @@ pub(super) fn resolve_layout(
             let properties = parsed
                 .properties
                 .as_ref()
-                .filter(|_| app.note_properties_available())
+                .filter(|_| app.note_properties_available() && !hide_front_matter)
                 .map(|(_, fields)| app.property_panel(fields));
             let preedit = app.preedit_at(Focus::Editor).to_owned();
             let wanted_images =
@@ -257,7 +274,7 @@ pub(super) fn resolve_layout(
             let properties = parsed
                 .properties
                 .as_ref()
-                .filter(|_| app.note_properties_available())
+                .filter(|_| app.note_properties_available() && !hide_front_matter)
                 .map(|(_, fields)| app.property_panel(fields));
             let preedit = app.preedit_at(Focus::Editor).to_owned();
             let mut old = old;

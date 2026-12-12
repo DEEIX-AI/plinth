@@ -39,6 +39,11 @@ pub enum Kind {
 /// 把各行 `lines`（不含换行符）改成 `kind`；各行已经都是这一种时改回正文（标题、列表）、去掉
 /// 一层（引用）或去掉任务框（任务列表）。空行不变。
 pub fn change(lines: &[&str], kind: Kind) -> Vec<Line> {
+    change_with_bullet(lines, kind, '-')
+}
+
+/// [`change`] 的扩展版本，在生成新的无序列表或任务项时使用指定的列表记号（`'-'`、`'*'` 或 `'+'`）。
+pub fn change_with_bullet(lines: &[&str], kind: Kind, bullet: char) -> Vec<Line> {
     let filled = || lines.iter().filter(|l| !l.trim().is_empty());
     let all = match kind {
         Kind::Heading(0) => false,
@@ -85,7 +90,7 @@ pub fn change(lines: &[&str], kind: Kind) -> Vec<Line> {
                         Some(m) => {
                             format!("{}{}{}{}", prefix.quote, prefix.indent, m.bullet, m.gap)
                         }
-                        None => format!("{lead}- "),
+                        None => format!("{lead}{bullet} "),
                     };
                     let task = match prefix.marker.as_ref() {
                         _ if all => "",
@@ -100,20 +105,20 @@ pub fn change(lines: &[&str], kind: Kind) -> Vec<Line> {
                         Some(_) => format!("{}{}", prefix.quote, prefix.indent),
                         None => lead.to_owned(),
                     };
-                    let bullet = if all {
+                    let bullet_str = if all {
                         String::new()
                     } else if kind == Kind::Ordered {
                         number += 1;
                         format!("{number}. ")
                     } else {
-                        "- ".to_owned()
+                        format!("{bullet} ")
                     };
                     let task = match marker {
                         Some(m) if m.task && !all && m.checked => "[x] ",
                         Some(m) if m.task && !all => "[ ] ",
                         _ => "",
                     };
-                    (format!("{base}{bullet}{task}"), body)
+                    (format!("{base}{bullet_str}{task}"), body)
                 }
             };
             let old_start = line.len() - rest.len();

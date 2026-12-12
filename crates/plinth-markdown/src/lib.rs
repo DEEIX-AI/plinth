@@ -24,10 +24,13 @@ pub fn options() -> Options {
         | Options::ENABLE_WIKILINKS
 }
 
+mod comment;
 pub mod convert;
 mod delims;
 mod math_source;
 pub mod note_links;
+mod parse_options;
+pub use parse_options::ParseOptions;
 mod types;
 use types::backlink;
 pub use types::{
@@ -45,17 +48,23 @@ const MAX_NESTING: usize = 100;
 /// 编辑器核心 · Markdown 解析入口：从原文构建块、行内样式和源码位置映射。
 /// 映射供点击、选区和结构编辑回到原文使用；解析结果不作为保存时的文本来源。
 pub fn parse(text: &str) -> Markdown {
-    parse_with_line_breaks(text, false)
+    parse_with_options(text, ParseOptions::default())
 }
 
 /// Parse Markdown with optional visible breaks at ordinary newlines.
 pub fn parse_with_line_breaks(text: &str, preserve_line_breaks: bool) -> Markdown {
+    parse_with_options(text, ParseOptions::with_line_breaks(preserve_line_breaks))
+}
+
+/// 按给定语法与排版开关解析 Markdown 文档。
+pub fn parse_with_options(text: &str, options: ParseOptions) -> Markdown {
+    let eff = options.effective();
     let mut builder = Builder {
+        options: eff,
         source: text,
-        preserve_line_breaks,
         ..Builder::default()
     };
-    for (event, range) in crate::note_links::events(text, options()) {
+    for (event, range) in crate::note_links::events_with(text, eff) {
         builder.step(event, range);
     }
     builder.finish(text)
@@ -63,113 +72,13 @@ pub fn parse_with_line_breaks(text: &str, preserve_line_breaks: bool) -> Markdow
 
 /// Return the source byte and state of each real Markdown task checkbox.
 pub fn task_markers(text: &str) -> impl Iterator<Item = (usize, bool)> + '_ {
-    source_events(text, options()).filter_map(|(event, range)| match event {
+    source_events_with(text, ParseOptions::default()).filter_map(|(event, range)| match event {
         Event::TaskListMarker(checked) => Some((range.start, checked)),
         _ => None,
     })
 }
 
-enum SourceEvents<'a> {
-    Direct {
-        iter: Box<pulldown_cmark::OffsetIter<'a>>,
-        text: &'a str,
-    },
-    Buffered(std::vec::IntoIter<(Event<'a>, Range<usize>)>),
-}
-
-impl<'a> Iterator for SourceEvents<'a> {
-    type Item = (Event<'a>, Range<usize>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self {
-            Self::Direct { iter, text } => {
-                let (event, range) = iter.next()?;
-                let event = filter_dollar_digit(event, &range, text);
-                Some((event, range))
-            }
-            Self::Buffered(iter) => iter.next(),
-        }
-    }
-}
-
-fn filter_dollar_digit<'a>(event: Event<'a>, range: &Range<usize>, text: &'a str) -> Event<'a> {
-    if matches!(event, Event::InlineMath(_))
-        && text
-            .get(range.clone())
-            .is_some_and(|slice| slice.starts_with('$'))
-        && text
-            .as_bytes()
-            .get(range.end)
-            .is_some_and(u8::is_ascii_digit)
-    {
-        Event::Text(text[range.clone()].into())
-    } else {
-        event
-    }
-}
-
-/// Preserve currency symbols when a potential closing dollar sign precedes a digit,
-/// and isolate transient unclosed code fences or `$$` blocks from swallowing trailing text.
-pub(crate) fn source_events(
-    text: &str,
-    options: Options,
-) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
-    if let Some(chunks) = transient::split_transient_chunks(text) {
-        let mut events = Vec::new();
-        for chunk in chunks {
-            match chunk {
-                transient::Chunk::Parse(range) => events.extend(parse_events(text, range, options)),
-                transient::Chunk::Literal(range) => {
-                    events.push((Event::Start(Tag::Paragraph), range.clone()));
-                    events.push((Event::Text(text[range.clone()].into()), range.clone()));
-                    events.push((Event::End(TagEnd::Paragraph), range));
-                }
-            }
-        }
-        return SourceEvents::Buffered(events.into_iter());
-    }
-    if let Some(protected) = math_source::protect(text, options) {
-        return SourceEvents::Buffered(protected_events(text, 0, options, &protected).into_iter());
-    }
-    SourceEvents::Direct {
-        iter: Box::new(Parser::new_ext(text, options).into_offset_iter()),
-        text,
-    }
-}
-
-fn parse_events(
-    text: &str,
-    range: Range<usize>,
-    options: Options,
-) -> Vec<(Event<'_>, Range<usize>)> {
-    let base = range.start;
-    if let Some(protected) = math_source::protect(&text[range.clone()], options) {
-        return protected_events(text, base, options, &protected);
-    }
-    Parser::new_ext(&text[range], options)
-        .into_offset_iter()
-        .map(|(event, range)| {
-            let range = (base + range.start)..(base + range.end);
-            (filter_dollar_digit(event, &range, text), range)
-        })
-        .collect()
-}
-
-fn protected_events<'a>(
-    text: &'a str,
-    base: usize,
-    options: Options,
-    protected: &math_source::Protected,
-) -> Vec<(Event<'a>, Range<usize>)> {
-    Parser::new_ext(&protected.text, options)
-        .into_offset_iter()
-        .map(|(event, local_range)| {
-            let range = (base + local_range.start)..(base + local_range.end);
-            let event = protected.restore(event, &local_range, &text[range.clone()]);
-            (filter_dollar_digit(event, &range, text), range)
-        })
-        .collect()
-}
+pub(crate) use math_source::{source_events, source_events_with};
 
 /// Source extent, info string, and code content of one fenced block.
 pub struct CodeFence<'a> {
@@ -236,7 +145,7 @@ enum Container {
 /// 解析过程中逐步收集块和行内文字的状态。
 #[derive(Debug, Default)]
 struct Builder<'s> {
-    preserve_line_breaks: bool,
+    options: ParseOptions,
     /// 原文。
     source: &'s str,
     /// 当前事件在原文中的范围（`start..end`），以及在其中已经对照到哪里（见 [`locate`]）。
@@ -659,9 +568,18 @@ impl Builder<'_> {
         let Some((leaf, mut inline)) = self.inline.take() else {
             return;
         };
-        emoji::shortcodes(&mut inline);
-        autolink::autolink(&mut inline);
-        mark::apply(&mut inline, self.source);
+        if self.options.emoji {
+            emoji::shortcodes(&mut inline);
+        }
+        if self.options.autolink {
+            autolink::autolink(&mut inline);
+        }
+        if self.options.highlight {
+            mark::apply(&mut inline, self.source);
+        }
+        if self.options.comments {
+            comment::apply(&mut inline, self.source);
+        }
         emphasis::apply(&mut inline, self.source);
         if leaf != Leaf::Cell && inline.align == Align::None {
             inline.align = self.aligns.last().copied().unwrap_or_default();
@@ -771,7 +689,9 @@ impl Builder<'_> {
                 self.styles.pop();
             }
             Event::SoftBreak
-                if self.preserve_line_breaks && self.inline.is_some() && self.image.is_none() =>
+                if self.options.preserve_line_breaks
+                    && self.inline.is_some()
+                    && self.image.is_none() =>
             {
                 self.text("\n", 0);
             }
@@ -821,8 +741,8 @@ impl Builder<'_> {
             Tag::BlockQuote(kind) => {
                 self.finish_inline();
                 self.anchor_empty_item_lead();
-                self.stack
-                    .push(Container::Quote(kind.map(alert), Vec::new()));
+                let alert = self.options.callouts.then_some(kind).flatten().map(alert);
+                self.stack.push(Container::Quote(alert, Vec::new()));
             }
             Tag::CodeBlock(kind) => {
                 self.finish_inline();
@@ -901,12 +821,9 @@ impl Builder<'_> {
                     ..Image::default()
                 });
             }
-            // 没有打开的扩展。
-            Tag::Superscript
-            | Tag::Subscript
-            | Tag::DefinitionList
-            | Tag::DefinitionListTitle
-            | Tag::DefinitionListDefinition => {}
+            Tag::Superscript => self.push_style(Style::SUP, None),
+            Tag::Subscript => self.push_style(Style::SUB, None),
+            Tag::DefinitionList | Tag::DefinitionListTitle | Tag::DefinitionListDefinition => {}
         }
     }
 
@@ -922,7 +839,7 @@ impl Builder<'_> {
                         if kind.is_none() && blocks.is_empty() && bare.is_some() {
                             return None;
                         }
-                        if kind.is_none() {
+                        if kind.is_none() && self.options.callouts {
                             *kind = extract_callout(blocks);
                         }
                         let block = &self.source[self.start..self.end.max(self.start)];
@@ -954,8 +871,13 @@ impl Builder<'_> {
                         .flatten();
                     let block = match table {
                         Some(table) => table,
-                        // 语言为 math 的围栏代码块是单独成行的公式。
-                        None if lang.eq_ignore_ascii_case("math") => Block::Math(text, self.start),
+                        // 语言为 math / latex 的围栏代码块在开启数学公式时按独立公式块排版。
+                        None if self.options.math_enabled
+                            && (lang.eq_ignore_ascii_case("math")
+                                || lang.eq_ignore_ascii_case("latex")) =>
+                        {
+                            Block::Math(text, self.start)
+                        }
                         None => Block::Code {
                             lang,
                             text,
@@ -1045,7 +967,12 @@ impl Builder<'_> {
                     rows.push(std::mem::take(row));
                 }
             }
-            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link => {
+            TagEnd::Emphasis
+            | TagEnd::Strong
+            | TagEnd::Strikethrough
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::Link => {
                 self.styles.pop();
             }
             TagEnd::Image => {
@@ -1054,9 +981,7 @@ impl Builder<'_> {
                     self.push_image(image);
                 }
             }
-            TagEnd::Superscript
-            | TagEnd::Subscript
-            | TagEnd::DefinitionList
+            TagEnd::DefinitionList
             | TagEnd::DefinitionListTitle
             | TagEnd::DefinitionListDefinition => {}
         }
@@ -1116,7 +1041,7 @@ impl Builder<'_> {
             }
         }
         let has_metadata_block = self.has_metadata_block;
-        let has_toc = contents(&mut self.root[..main]);
+        let has_toc = self.options.toc && contents(&mut self.root[..main]);
         for (block, range) in self.root.iter_mut().zip(&self.ranges) {
             rebase(block, range.start);
         }
@@ -1182,7 +1107,8 @@ impl Builder<'_> {
             ranges: self.ranges,
             leaves,
             len: source.len(),
-            preserve_line_breaks: self.preserve_line_breaks,
+            preserve_line_breaks: self.options.preserve_line_breaks,
+            parse_options: self.options,
             has_link_defs: !link_def_ranges.is_empty(),
             link_def_ranges,
             has_toc,

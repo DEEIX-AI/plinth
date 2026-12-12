@@ -195,7 +195,7 @@ fn write_output_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDoc, String> {
-    let parsed = markdown::parse_with_line_breaks(&snapshot.source, snapshot.preserve_line_breaks);
+    let parsed = markdown::parse_with_options(&snapshot.source, snapshot.parse_options);
     let p = snapshot.palette;
     let variant = &snapshot.theme_variant;
     let style = variant.style;
@@ -229,6 +229,12 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         numbers,
         tall: 400.0,
         horizontal_scroll: false,
+        code_word_wrap: snapshot.code_word_wrap,
+        table_horizontal_scroll: false,
+        task_strikethrough: snapshot.task_strikethrough,
+        mermaid_enabled: snapshot.mermaid_enabled,
+        math_left_align: snapshot.math_left_align,
+        hide_front_matter: snapshot.hide_front_matter,
     };
 
     // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.

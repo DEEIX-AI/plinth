@@ -181,6 +181,50 @@ pub struct Config {
     pub markdown_spell_check_dictionary: Option<Vec<String>>,
     /// Render ordinary single newlines as visible breaks in Markdown (defaults to `true`).
     pub markdown_preserve_line_breaks: Option<bool>,
+    /// 是否严格遵循 CommonMark / GFM（关闭高亮、上下标、Wiki 双链、`%%` 注释与 LaTeX `\(..\)`），默认为否。
+    pub markdown_strict_mode: Option<bool>,
+    /// YAML Front Matter 属性头的展示方式（属性面板 / YAML 源码 / 隐藏），默认为属性面板。
+    pub markdown_front_matter_view: Option<FrontMatterView>,
+    /// 当笔记没有任何 YAML 属性时是否在预览顶部隐藏「添加笔记属性」占位入口，默认为否。
+    pub markdown_hide_empty_front_matter: Option<bool>,
+    /// 插入无序列表或任务项时默认使用的列表符号（`-` / `*` / `+`），默认为 `-`。
+    pub markdown_bullet_marker: Option<BulletMarker>,
+    /// 是否启用 `==高亮==` 扩展行内语法，默认为是。
+    pub markdown_ext_highlight: Option<bool>,
+    /// 是否启用 `^上标^` 与 `~下标~` 扩展行内语法，默认为是。
+    pub markdown_ext_super_sub: Option<bool>,
+    /// 是否启用 `[[Wiki 链接]]` 扩展语法，默认为是。
+    pub markdown_ext_wiki_links: Option<bool>,
+    /// 是否启用 Markdown 脚注（`[^id]`）语法，默认为是。
+    pub markdown_ext_footnotes: Option<bool>,
+    /// 是否启用 `> [!NOTE]` 风格 Callout 提示块，默认为是。
+    pub markdown_ext_callouts: Option<bool>,
+    /// 是否隐藏 `%%行内注释%%` 语法，默认为是。
+    pub markdown_ext_comments: Option<bool>,
+    /// Markdown 代码块长行是否自动折行，默认为是。
+    pub markdown_code_word_wrap: Option<bool>,
+    /// 是否启用数学公式（`$...$`、`$$...$$`、`\(..\)`、`\[..\]`）渲染，默认为是。
+    pub markdown_math_enabled: Option<bool>,
+    /// 是否启用单美元符 `$...$` 行内数学公式，默认为是。
+    pub markdown_math_single_dollar: Option<bool>,
+    /// 是否支持 `\(...\)` 与 `\[...\]` LaTeX 公式定界符，默认为是。
+    pub markdown_math_latex_delimiters: Option<bool>,
+    /// 已勾选任务项 `- [x]` 是否附带删除线样式，默认为是。
+    pub markdown_task_strikethrough: Option<bool>,
+    /// 是否将 `:emoji:` 短码解析为 Unicode 表情符号，默认为是。
+    pub markdown_ext_emoji: Option<bool>,
+    /// 是否自动识别正文中的裸网址与邮箱为可点击链接，默认为是。
+    pub markdown_ext_autolink: Option<bool>,
+    /// 是否将独占一行的 `[TOC]` 展开为文档目录树，默认为是。
+    pub markdown_ext_toc: Option<bool>,
+    /// 宽表格超过正文栏宽时是否允许横向滚动（关闭后压缩并折行），默认为是。
+    pub markdown_table_horizontal_scroll: Option<bool>,
+    /// 块级数学公式的对齐方式（居中 / 左对齐），默认为居中。
+    pub markdown_math_align: Option<MathAlign>,
+    /// 是否将 ```` ```mermaid ```` 围栏代码块渲染为矢量图表，默认为是。
+    pub markdown_mermaid_enabled: Option<bool>,
+    /// 过高的 Mermaid 图表是否按视口比例自动折叠并提供点击展开，默认为是。
+    pub markdown_diagram_collapse_tall: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
     pub markdown_selection_toolbar: Option<bool>,
     /// 实时编辑 Markdown 时是否自动配对行内成对符号（`*`、`_`、`` ` ``、`~`、`$`），默认为是。

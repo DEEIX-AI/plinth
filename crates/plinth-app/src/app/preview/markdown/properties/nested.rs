@@ -27,7 +27,11 @@ impl App {
         {
             self.close_picker();
         }
-        self.preview.markdown.property_source.remove(&id);
+        if self.markdown_front_matter_view() == plinth_config::FrontMatterView::Source {
+            self.preview.markdown.property_source.insert(id);
+        } else {
+            self.preview.markdown.property_source.remove(&id);
+        }
         self.invalidate_property_panel();
     }
 

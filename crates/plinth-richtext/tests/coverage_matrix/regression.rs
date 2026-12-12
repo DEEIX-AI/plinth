@@ -761,6 +761,12 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
         numbers: false,
         tall: 400.0,
         horizontal_scroll: true,
+        code_word_wrap: true,
+        table_horizontal_scroll: true,
+        task_strikethrough: true,
+        mermaid_enabled: true,
+        math_left_align: false,
+        hide_front_matter: false,
     };
     let mut laid = None;
     renderer.draw(|frame| {
@@ -881,6 +887,12 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         numbers: false,
         tall: 400.0,
         horizontal_scroll: true,
+        code_word_wrap: true,
+        table_horizontal_scroll: true,
+        task_strikethrough: true,
+        mermaid_enabled: true,
+        math_left_align: false,
+        hide_front_matter: false,
     };
     let mut images = std::collections::HashMap::new();
     let img_path = std::path::PathBuf::from("img.png");

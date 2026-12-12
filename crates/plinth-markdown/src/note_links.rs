@@ -189,11 +189,28 @@ pub(crate) fn events(
     text: &str,
     options: Options,
 ) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    events_stream(crate::source_events(text, options), text, true)
+}
+
+/// Share the configured Markdown event stream with the renderer.
+pub(crate) fn events_with(
+    text: &str,
+    opts: crate::ParseOptions,
+) -> impl Iterator<Item = (Event<'_>, Range<usize>)> + '_ {
+    let wiki_links = opts.effective().wiki_links;
+    events_stream(crate::source_events_with(text, opts), text, wiki_links)
+}
+
+fn events_stream<'a>(
+    stream: impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a,
+    text: &'a str,
+    wiki_links: bool,
+) -> impl Iterator<Item = (Event<'a>, Range<usize>)> + 'a {
     let mut toc = false;
     let mut skip_link = false;
-    crate::source_events(text, options).filter_map(move |(event, range)| match event {
+    stream.filter_map(move |(event, range)| match event {
         Event::Start(Tag::Paragraph) => {
-            toc = text[range.clone()].trim().eq_ignore_ascii_case("[[TOC]]");
+            toc = wiki_links && text[range.clone()].trim().eq_ignore_ascii_case("[[TOC]]");
             Some((event, range))
         }
         Event::End(TagEnd::Paragraph) => {

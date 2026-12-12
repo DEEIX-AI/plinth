@@ -488,16 +488,50 @@ pub enum Setting {
     SpellCheck,
     /// 编辑与写作页：自定义拼写检查词典词条（逗号分隔）。
     SpellCheckDictionary,
-    /// Markdown 页规划占位：扩展行内语法开关（高亮、上下标、脚注、双链等）。
-    MarkdownExtendedSyntax,
-    /// Markdown 页规划占位：YAML Front Matter 展示模式。
+    /// Markdown 页：严格 CommonMark / GFM 模式（关闭非标准扩展语法）。
+    MarkdownStrictMode,
+    /// Markdown 页：无序列表默认标记符号（`-` / `*` / `+`）。
+    MarkdownBulletMarker,
+    /// Markdown 页：YAML Front Matter 默认展示方式（属性面板 / YAML 源码 / 隐藏）。
     MarkdownFrontMatterView,
-    /// Markdown 页规划占位：标题与无序列表默认生成格式。
-    MarkdownSerializationStyle,
-    /// Markdown 页规划占位：代码块长行自动折行。
+    /// Markdown 页：文档没有 YAML 属性时隐藏空属性头面板。
+    MarkdownHideEmptyFrontMatter,
+    /// Markdown 页：扩展行内高亮语法 `==文本==`。
+    MarkdownExtHighlight,
+    /// Markdown 页：扩展行内上标与下标语法 `^sup^` / `~sub~`。
+    MarkdownExtSuperSub,
+    /// Markdown 页：Obsidian 风格双链 `[[...]]` 与嵌入语法。
+    MarkdownExtWikiLinks,
+    /// Markdown 页：行内/尾注脚注语法 `[^id]`。
+    MarkdownExtFootnotes,
+    /// Markdown 页：提示块语法 `> [!NOTE]`。
+    MarkdownExtCallouts,
+    /// Markdown 页：隐藏注释语法 `%%...%%`。
+    MarkdownExtComments,
+    /// Markdown 页：代码块长行自动折行；关闭后改为横向滚动。
     MarkdownCodeWordWrap,
-    /// Markdown 页规划占位：数学公式开关与分隔符风格。
-    MarkdownMathDelimiters,
+    /// Markdown 页：数学公式总开关。
+    MarkdownMathEnabled,
+    /// Markdown 页：允许单 `$ ... $` 行内公式定界符。
+    MarkdownMathSingleDollar,
+    /// Markdown 页：支持 `\( ... \)` 与 `\[ ... \]` LaTeX 数学定界符。
+    MarkdownMathLatexDelimiters,
+    /// Markdown 页：已完成任务列表项 `- [x]` 附带删除线。
+    MarkdownTaskStrikethrough,
+    /// Markdown 页：`:emoji:` 短码表情替换。
+    MarkdownExtEmoji,
+    /// Markdown 页：自动识别裸网址与邮箱为链接（Autolink）。
+    MarkdownExtAutolink,
+    /// Markdown 页：将 `[TOC]` 展开为文内目录。
+    MarkdownExtToc,
+    /// Markdown 页：超宽表格保留列宽并横向滚动。
+    MarkdownTableHorizontalScroll,
+    /// Markdown 页：块级数学公式对齐方式（居中 / 左对齐）。
+    MarkdownMathAlign,
+    /// Markdown 页：启用 `mermaid` 代码块矢量图表渲染。
+    MarkdownMermaidEnabled,
+    /// Markdown 页：过高的 Mermaid 图表按视口比例自动折叠。
+    MarkdownDiagramCollapseTall,
     /// 文件与工作区页规划占位：删除文件确认与回收站策略。
     DeleteTrashPolicy,
     /// 文件与工作区页规划占位：新建文档默认扩展名。
@@ -667,6 +701,23 @@ const MARKDOWN_LINK_CLICK_LABELS: [Label; 2] = [
     || t!("settings-link-click-open"),
 ];
 
+const FRONT_MATTER_VIEW_LABELS: [Label; 3] = [
+    || t!("settings-markdown-front-matter-properties"),
+    || t!("settings-markdown-front-matter-source"),
+    || t!("settings-markdown-front-matter-hidden"),
+];
+
+const BULLET_MARKER_LABELS: [Label; 3] = [
+    || t!("settings-markdown-bullet-dash"),
+    || t!("settings-markdown-bullet-asterisk"),
+    || t!("settings-markdown-bullet-plus"),
+];
+
+const MATH_ALIGN_LABELS: [Label; 2] = [
+    || t!("settings-markdown-math-align-center"),
+    || t!("settings-markdown-math-align-left"),
+];
+
 const EXPORT_PDF_PAGE_SIZE_LABELS: [Label; 3] = [
     || t!("settings-export-pdf-a4"),
     || t!("settings-export-pdf-letter"),
@@ -699,6 +750,9 @@ impl Setting {
             Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
             Setting::MarkdownFocus => Some(&MARKDOWN_FOCUS_LABELS),
             Setting::MarkdownLinkClick => Some(&MARKDOWN_LINK_CLICK_LABELS),
+            Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
+            Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
+            Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
             Setting::ExportPdfPageSize => Some(&EXPORT_PDF_PAGE_SIZE_LABELS),
             Setting::ExportMarkdownFrontMatter => Some(&EXPORT_FRONT_MATTER_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),

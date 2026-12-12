@@ -317,6 +317,28 @@ fn round_trips_through_json() {
         markdown_spell_check: Some(true),
         markdown_spell_check_dictionary: Some(vec!["Plinth".to_owned()]),
         markdown_preserve_line_breaks: Some(true),
+        markdown_strict_mode: Some(false),
+        markdown_front_matter_view: Some(FrontMatterView::Source),
+        markdown_hide_empty_front_matter: Some(true),
+        markdown_bullet_marker: Some(BulletMarker::Asterisk),
+        markdown_ext_highlight: Some(false),
+        markdown_ext_super_sub: Some(true),
+        markdown_ext_wiki_links: Some(false),
+        markdown_ext_footnotes: Some(false),
+        markdown_ext_callouts: Some(false),
+        markdown_ext_comments: Some(false),
+        markdown_code_word_wrap: Some(false),
+        markdown_math_enabled: Some(true),
+        markdown_math_single_dollar: Some(false),
+        markdown_math_latex_delimiters: Some(false),
+        markdown_task_strikethrough: Some(false),
+        markdown_ext_emoji: Some(false),
+        markdown_ext_autolink: Some(false),
+        markdown_ext_toc: Some(false),
+        markdown_table_horizontal_scroll: Some(false),
+        markdown_math_align: Some(MathAlign::Left),
+        markdown_mermaid_enabled: Some(false),
+        markdown_diagram_collapse_tall: Some(false),
         markdown_selection_toolbar: Some(false),
         markdown_auto_pair: Some(false),
         markdown_tab_escape: Some(false),
@@ -921,5 +943,78 @@ fn editor_writing_fields_validate_round_trip_and_keep_legacy_focus_bool() {
     assert_eq!(invalid.markdown_focus, None);
     assert_eq!(invalid.markdown_link_click, None);
     assert_eq!(invalid.markdown_spell_check_dictionary, None);
+    assert_eq!(problems.len(), 3);
+}
+
+#[test]
+fn markdown_syntax_and_math_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "markdown": {
+            "strictMode": true,
+            "frontMatterView": "hidden",
+            "hideEmptyFrontMatter": true,
+            "bulletMarker": "*",
+            "highlight": false,
+            "superSub": false,
+            "wikiLinks": false,
+            "footnotes": false,
+            "callouts": false,
+            "comments": false,
+            "codeWordWrap": false,
+            "mathEnabled": true,
+            "mathSingleDollar": false,
+            "mathLatexDelimiters": false,
+            "taskStrikethrough": false,
+            "emoji": false,
+            "autolink": false,
+            "toc": false,
+            "tableHorizontalScroll": false,
+            "mathAlign": "left",
+            "mermaidEnabled": false,
+            "diagramCollapseTall": false
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.markdown_strict_mode, Some(true));
+    assert_eq!(
+        parsed.markdown_front_matter_view,
+        Some(FrontMatterView::Hidden)
+    );
+    assert_eq!(parsed.markdown_hide_empty_front_matter, Some(true));
+    assert_eq!(parsed.markdown_bullet_marker, Some(BulletMarker::Asterisk));
+    assert_eq!(parsed.markdown_ext_highlight, Some(false));
+    assert_eq!(parsed.markdown_ext_super_sub, Some(false));
+    assert_eq!(parsed.markdown_ext_wiki_links, Some(false));
+    assert_eq!(parsed.markdown_ext_footnotes, Some(false));
+    assert_eq!(parsed.markdown_ext_callouts, Some(false));
+    assert_eq!(parsed.markdown_ext_comments, Some(false));
+    assert_eq!(parsed.markdown_code_word_wrap, Some(false));
+    assert_eq!(parsed.markdown_math_enabled, Some(true));
+    assert_eq!(parsed.markdown_math_single_dollar, Some(false));
+    assert_eq!(parsed.markdown_math_latex_delimiters, Some(false));
+    assert_eq!(parsed.markdown_task_strikethrough, Some(false));
+    assert_eq!(parsed.markdown_ext_emoji, Some(false));
+    assert_eq!(parsed.markdown_ext_autolink, Some(false));
+    assert_eq!(parsed.markdown_ext_toc, Some(false));
+    assert_eq!(parsed.markdown_table_horizontal_scroll, Some(false));
+    assert_eq!(parsed.markdown_math_align, Some(MathAlign::Left));
+    assert_eq!(parsed.markdown_mermaid_enabled, Some(false));
+    assert_eq!(parsed.markdown_diagram_collapse_tall, Some(false));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (alias, problems) = Config::parse(r#"{"markdown": {"bulletMarker": "plus"}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(alias.markdown_bullet_marker, Some(BulletMarker::Plus));
+
+    let (invalid, problems) = Config::parse(
+        r#"{"markdown": {"frontMatterView": "raw", "bulletMarker": "dot", "mathAlign": "right"}}"#,
+    );
+    assert_eq!(invalid.markdown_front_matter_view, None);
+    assert_eq!(invalid.markdown_bullet_marker, None);
+    assert_eq!(invalid.markdown_math_align, None);
     assert_eq!(problems.len(), 3);
 }

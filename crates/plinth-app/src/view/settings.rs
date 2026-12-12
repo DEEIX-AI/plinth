@@ -500,9 +500,10 @@ fn draw_row(
 
     let x = row.row.x + SETTINGS_INSET;
     let planned = row.setting.is_planned();
+    let dimmed = app.setting_dimmed(row.setting);
     let label_color = if app.settings.hover == Some(SettingsPart::Result(row.setting)) {
         p.accent
-    } else if planned {
+    } else if planned || dimmed {
         p.text_muted
     } else {
         p.text
@@ -667,7 +668,7 @@ fn draw_row(
                 Some(row.setting),
                 on,
                 hovered,
-                true,
+                !app.setting_dimmed(row.setting),
                 clip,
             );
             None

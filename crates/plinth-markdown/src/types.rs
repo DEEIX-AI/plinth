@@ -59,6 +59,8 @@ pub struct Markdown {
     pub len: usize,
     /// Ordinary newlines are laid out as visible breaks.
     pub preserve_line_breaks: bool,
+    /// 本次解析使用的语法特性开关，供增量重解析和实时揭示保持一致。
+    pub parse_options: crate::ParseOptions,
     /// 原文是否包含非脚注的链接引用定义（`[id]: url`），用于决定是否可安全局部增量重解析。
     pub has_link_defs: bool,
     /// 非脚注链接引用定义（`[id]: url`）所在原文行的字节范围，用于局部重解析时仅在命中时回退。

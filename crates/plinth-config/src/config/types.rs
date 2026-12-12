@@ -484,6 +484,90 @@ impl LinkClickBehavior {
     }
 }
 
+/// YAML Front Matter 属性头展示模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrontMatterView {
+    /// 结构化可编辑属性卡片（默认）。
+    #[default]
+    Properties,
+    /// 保留并渲染为高亮 YAML 源码代码块。
+    Source,
+    /// 在写作与预览视图中隐藏文档首部的 YAML 属性块。
+    Hidden,
+}
+
+impl FrontMatterView {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Properties, Self::Source, Self::Hidden];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Properties => "properties",
+            Self::Source => "source",
+            Self::Hidden => "hidden",
+        }
+    }
+}
+
+/// 快捷键或工具栏新建无序列表时默认使用的项目符号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BulletMarker {
+    /// 连字符 `-`（默认）。
+    #[default]
+    Dash,
+    /// 星号 `*`。
+    Asterisk,
+    /// 加号 `+`。
+    Plus,
+}
+
+impl BulletMarker {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Dash, Self::Asterisk, Self::Plus];
+
+    /// 返回实际写入 Markdown 正文的 ASCII 标记字符。
+    pub const fn as_char(self) -> char {
+        match self {
+            Self::Dash => '-',
+            Self::Asterisk => '*',
+            Self::Plus => '+',
+        }
+    }
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dash => "-",
+            Self::Asterisk => "*",
+            Self::Plus => "+",
+        }
+    }
+}
+
+/// 块级数学公式的默认水平对齐方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MathAlign {
+    /// 居中对齐（默认）。
+    #[default]
+    Center,
+    /// 左对齐。
+    Left,
+}
+
+impl MathAlign {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 2] = [Self::Center, Self::Left];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Center => "center",
+            Self::Left => "left",
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {
