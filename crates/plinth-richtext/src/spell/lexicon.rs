@@ -760,6 +760,7 @@ pub(super) const BUILTIN_WORDS: &[&str] = &[
     "stroke",
     "strong",
     "structure",
+    "study",
     "style",
     "sub",
     "subject",
