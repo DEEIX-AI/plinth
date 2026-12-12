@@ -123,10 +123,11 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let canvas = widgets::canvas_bg(p);
 
-    // 分为两栏：左侧用窗口底色，右侧用轻量纸面画布底色，使白底设置卡片自然浮起。
+    // 分为两栏：左侧用微冷导航灰底色，右侧用轻量纸面画布底色，使纯白设置卡片清晰浮起。
+    let nav_bg = widgets::sidebar_bg(p);
     if app.settings.standalone {
         frame.rect(layout.card, canvas);
-        frame.rect(layout.nav, p.frame_bg);
+        frame.rect(layout.nav, nav_bg);
         frame.rect(
             Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
             widgets::hairline(p),
@@ -134,7 +135,7 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         frame.rounded(layout.card, canvas, RADIUS_CARD);
         let r = RADIUS_CARD;
-        frame.rect_corners(layout.nav, p.frame_bg, [r, 0.0, 0.0, r], layout.card);
+        frame.rect_corners(layout.nav, nav_bg, [r, 0.0, 0.0, r], layout.card);
         frame.rect(
             Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
             widgets::hairline(p),
@@ -247,21 +248,21 @@ fn draw_nav_row(
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
     if current {
         let active_bg = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.10)
+            Color::hex(0xFFFFFF).alpha(0.13)
         } else {
-            Color::hex(0x000000).alpha(0.075)
+            Color::hex(0x000000).alpha(0.095)
         };
         frame.rect_clipped(row, active_bg, RADIUS_ROW, layout.nav);
     } else if hovered {
         let hover_bg = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.055)
+            Color::hex(0xFFFFFF).alpha(0.065)
         } else {
-            Color::hex(0x000000).alpha(0.04)
+            Color::hex(0x000000).alpha(0.048)
         };
         frame.rect_clipped(row, hover_bg, RADIUS_ROW, layout.nav);
     }
 
-    let icon_color = if current { p.text } else { p.text_muted };
+    let icon_color = widgets::nav_icon_color(p, current);
     let icon = (full.x + 16.0, full.y + full.h / 2.0);
     match page {
         SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
@@ -278,27 +279,33 @@ fn draw_nav_row(
         SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
         SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
     }
-    let color = if current { p.text } else { p.text_muted };
     let beta_reserve = if page.is_beta() {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
     } else {
         0.0
     };
-    let title = truncate_end(
-        frame,
-        page.title(),
-        app.fonts.ui,
-        (full.w - 38.0 - beta_reserve).max(0.0),
-    );
-    let end = ui_text(frame, app, full.x + 32.0, full, &title, color, layout.nav);
+    let room = (full.w - 38.0 - beta_reserve).max(0.0);
+    let end = if current {
+        let title = widgets::truncate_bold_end(frame, page.title(), app.fonts.ui, room);
+        widgets::ui_text_bold(
+            frame,
+            app,
+            full.x + 32.0,
+            full,
+            &title,
+            widgets::title_color(p),
+            layout.nav,
+        )
+    } else {
+        let title = truncate_end(frame, page.title(), app.fonts.ui, room);
+        ui_text(frame, app, full.x + 32.0, full, &title, p.text, layout.nav)
+    };
     if page.is_beta() {
         draw_beta_badge(app, frame, end + 6.0, full, layout.nav);
     }
 }
 
-/// 绘制标题「设置 › 外观」和右上角的关闭按钮；标题各段之间用箭头隔开，与状态栏中的路径样式相同。
-///
-/// 标题下方不画分隔线：内容滚到标题下面时直接被裁去。
+/// 绘制右栏顶部页面大标题（与右上角关闭按钮）；静止时不画底部分隔线，仅在内容滚动后补一条发丝细线。
 fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let header = layout.header;
@@ -310,7 +317,11 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         if back_hovered {
             frame.rect_clipped(back, p.hover, RADIUS_ROW, header);
         }
-        let icon_color = if back_hovered { p.text } else { p.text_muted };
+        let icon_color = if back_hovered {
+            widgets::title_color(p)
+        } else {
+            p.text_muted
+        };
         icons::chevron(
             frame,
             (back.x + 11.0, back.y + back.h / 2.0),
@@ -319,13 +330,14 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             icon_color,
             header,
         );
-        ui_text(
+        let sub_size = (app.fonts.ui + 3.0).round();
+        widgets::label_bold(
             frame,
             app,
-            back.x + 22.0,
-            back,
+            sub_size,
+            (back.x + 22.0, back),
             sub_setting.label(),
-            p.text,
+            widgets::title_color(p),
             header,
         );
         if !app.settings.standalone {
@@ -333,6 +345,12 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             let hovered = app.settings.hover == Some(SettingsPart::Close);
             draw_button(frame, p, close, layout.card, hovered, false);
             icons::close(frame, center(close), 7.0, p.text_muted, close);
+        }
+        if app.settings.scroll > 2.0 {
+            frame.rect(
+                Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
+                widgets::hairline(p),
+            );
         }
         return;
     }
@@ -342,13 +360,18 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         layout.page.title()
     };
-    let title = t!("settings-title");
-    let x = ui_text(frame, app, x, header, title, p.text_muted, header);
-    let arrow = (x + 10.0, header.y + header.h / 2.0);
-    icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
-    let end = ui_text(frame, app, x + 20.0, header, page, p.text, header);
+    let title_size = (app.fonts.ui + 7.0).round();
+    let end = widgets::label_bold(
+        frame,
+        app,
+        title_size,
+        (x, header),
+        page,
+        widgets::title_color(p),
+        header,
+    );
     if !layout.searching && layout.page.is_beta() {
-        draw_beta_badge(app, frame, end + 8.0, header, header);
+        draw_beta_badge(app, frame, end + 10.0, header, header);
     }
 
     if !app.settings.standalone {
@@ -357,13 +380,12 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         draw_button(frame, p, close, layout.card, hovered, false);
         icons::close(frame, center(close), 7.0, p.text_muted, close);
     }
-    let header_divider = Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0);
-    let divider_color = if app.settings.scroll > 0.5 {
-        widgets::hairline(p)
-    } else {
-        widgets::row_divider(p)
-    };
-    frame.rect(header_divider, divider_color);
+    if app.settings.scroll > 2.0 {
+        frame.rect(
+            Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
+            widgets::hairline(p),
+        );
+    }
 }
 
 /// 绘制标题下方的各组设置：组上方是小标题，每组一块圆角底色，行与行之间一条细线。
@@ -506,7 +528,7 @@ fn draw_row(
     } else if planned || dimmed {
         p.text_muted
     } else {
-        p.text
+        widgets::title_color(p)
     };
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let accent_swatch_pad = if row.setting == Setting::AccentColor && !editing {
@@ -528,7 +550,8 @@ fn draw_row(
     } else {
         (room - badge_reserve).max(0.0)
     };
-    let label = truncate_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
+    let label =
+        widgets::truncate_bold_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -538,7 +561,7 @@ fn draw_row(
     match row.setting.control() {
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
-            let end = ui_text(frame, app, x, top, &label, label_color, clip);
+            let end = widgets::ui_text_bold(frame, app, x, top, &label, label_color, clip);
             if is_beta_setting {
                 draw_beta_badge(app, frame, end + 8.0, top, clip);
             } else if let Some(error) = error {
@@ -610,14 +633,18 @@ fn draw_row(
                         };
                         let at =
                             Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
-                        let desc_color = if planned { p.text_dim } else { p.text_muted };
+                        let desc_color = if planned {
+                            p.text_dim
+                        } else {
+                            widgets::desc_color(p)
+                        };
                         ui_text_small(frame, app, x, at, &line, desc_color, clip);
                     }
                 }
             }
         }
         _ => {
-            let end = ui_text(frame, app, x, row.row, &label, label_color, clip);
+            let end = widgets::ui_text_bold(frame, app, x, row.row, &label, label_color, clip);
             if let Some(error) = error {
                 let right_edge = row.control.x - 12.0 - accent_swatch_pad;
                 let room = (right_edge - end - 16.0).max(0.0);

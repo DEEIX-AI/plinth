@@ -456,6 +456,8 @@ pub enum Setting {
     AgentCliExamples,
     /// 「连接 Agent」页：复制 Agent Hook 接入命令。
     AgentHookCommand,
+    /// 「连接 Agent」页：重新扫描本机 CLI Agent 与 Skill 安装状态。
+    AgentRescan,
     /// 「快捷键」页顶部的搜索框。
     ///
     /// 该页没有设置项，选中这一项即表示停留在该页。

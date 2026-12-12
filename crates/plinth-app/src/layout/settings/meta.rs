@@ -92,6 +92,7 @@ impl Setting {
             Setting::AgentInstallCli => t!("settings-agent-install-cli"),
             Setting::AgentCliExamples => t!("settings-agent-cli-examples"),
             Setting::AgentHookCommand => t!("settings-agent-hook-cmd"),
+            Setting::AgentRescan => t!("settings-agent-rescan"),
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
@@ -189,8 +190,8 @@ impl Setting {
             Setting::ExportImageScale => t!("settings-export-image-scale"),
             Setting::ExportMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
             Setting::ExportPresetsManager => t!("settings-planned-export-presets-manager"),
-            Setting::CopyDiagnostics => t!("settings-planned-copy-diagnostics"),
-            Setting::OpenLogsDirectory => t!("settings-planned-open-logs-dir"),
+            Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
+            Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
         }
     }
 
@@ -275,6 +276,7 @@ impl Setting {
             Setting::AgentInstallCli => Some(t!("settings-agent-install-cli-desc")),
             Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
             Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
+            Setting::AgentRescan => Some(t!("settings-agent-rescan-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
             Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
@@ -362,8 +364,8 @@ impl Setting {
             Setting::ExportPresetsManager => {
                 Some(t!("settings-planned-export-presets-manager-desc"))
             }
-            Setting::CopyDiagnostics => Some(t!("settings-planned-copy-diagnostics-desc")),
-            Setting::OpenLogsDirectory => Some(t!("settings-planned-open-logs-dir-desc")),
+            Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
+            Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
             _ => None,
         }
     }
@@ -545,12 +547,12 @@ impl Setting {
             | Setting::AgentInstallCli
             | Setting::AgentCliExamples
             | Setting::AgentHookCommand
+            | Setting::AgentRescan
+            | Setting::CopyDiagnostics
+            | Setting::OpenLogsDirectory
             | Setting::ExtensionsDirectory
             | Setting::ExtensionsReload => SettingControl::Button,
-            Setting::SyncProfileForm
-            | Setting::ExportPresetsManager
-            | Setting::CopyDiagnostics
-            | Setting::OpenLogsDirectory => SettingControl::Planned,
+            Setting::SyncProfileForm | Setting::ExportPresetsManager => SettingControl::Planned,
         }
     }
 }

@@ -76,7 +76,7 @@ fn draw_overview(
         title_row.x,
         title_baseline,
         card.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
@@ -111,18 +111,18 @@ fn draw_overview(
             card.rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
     }
 
     widgets::inset_surface(frame, p, card.toggle_group, SNIPPET_RADIUS, clip);
     let toggle = &card.toggle;
-    ui_text(
+    widgets::ui_text_bold(
         frame,
         app,
         toggle.row.x + crate::view::SETTINGS_INSET,
         toggle.row,
         toggle.label,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
     let hovered = app.settings.hover == Some(SettingsPart::Switch(toggle.setting));
@@ -152,13 +152,13 @@ fn draw_empty_card(
     let p = &app.palette;
     widgets::card_surface(frame, p, rect, clip);
     let title_row = Rect::new(rect.x + CARD_PAD_X, rect.y + CARD_PAD_Y, rect.w, 22.0);
-    ui_text(
+    widgets::ui_text_bold(
         frame,
         app,
         title_row.x,
         title_row,
         t!("settings-extensions-empty-title"),
-        p.text,
+        widgets::title_color(p),
         clip,
     );
     for (i, line) in lines.iter().enumerate() {
@@ -168,7 +168,7 @@ fn draw_empty_card(
             rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
     }
 }
 
@@ -194,7 +194,7 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, idx: usize, card: &ExtItemCa
         title_row.x,
         title_baseline,
         &card.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
@@ -225,7 +225,7 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, idx: usize, card: &ExtItemCa
     let desc_color = if card.status_is_error {
         p.error
     } else {
-        p.text_muted
+        widgets::desc_color(p)
     };
     for (i, line) in card.desc_lines.iter().enumerate() {
         let color = if card.status_note.is_some() && i + 1 == card.desc_lines.len() {

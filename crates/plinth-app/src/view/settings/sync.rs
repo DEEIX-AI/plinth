@@ -40,7 +40,15 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 app.fonts.ui_small,
                 room,
             );
-            ui_text_small(frame, app, x, sync.card, &msg, p.text_muted, clip);
+            ui_text_small(
+                frame,
+                app,
+                x,
+                sync.card,
+                &msg,
+                super::widgets::desc_color(p),
+                clip,
+            );
             return;
         }
 
@@ -67,8 +75,17 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             let badge_w = badge_text_w + badge_icon_w + 14.0;
             let name_x = left_x + 22.0;
             let name_room = (right_limit - name_x - badge_w - 8.0).max(40.0);
-            let name = truncate_end(frame, &item.name, app.fonts.ui, name_room);
-            let name_end = ui_text(frame, app, name_x, top, &name, p.text, clip);
+            let name =
+                super::widgets::truncate_bold_end(frame, &item.name, app.fonts.ui, name_room);
+            let name_end = super::widgets::ui_text_bold(
+                frame,
+                app,
+                name_x,
+                top,
+                &name,
+                super::widgets::title_color(p),
+                clip,
+            );
 
             let badge_x = name_end + 8.0;
             if badge_x + badge_w <= right_limit {
@@ -109,7 +126,15 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 app.fonts.ui_small,
                 bottom.w.max(0.0),
             );
-            ui_text_small(frame, app, left_x, bottom, &path_text, p.text_muted, clip);
+            ui_text_small(
+                frame,
+                app,
+                left_x,
+                bottom,
+                &path_text,
+                super::widgets::desc_color(p),
+                clip,
+            );
 
             let pin_label = if item.pinned {
                 t!("settings-sync-unpin-label")

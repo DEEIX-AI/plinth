@@ -6,13 +6,59 @@
 
 use std::borrow::Cow;
 
-use plinth_render::{Color, FontKind, Frame, Rect};
+use plinth_render::{Color, Faux, FontKind, Frame, Rect};
 
 use super::super::*;
 use super::controls::{over, segment_colors};
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{Setting, SettingsLayout, SettingsPart, StepperParts};
+
+/// 设置页标题、导航选中态与分类大标题使用的统一半粗/粗体字形参数。
+pub(super) const BOLD: Faux = Faux {
+    bold: true,
+    italic: false,
+    weight: None,
+};
+
+/// 在 `row` 内以指定字号加粗居中绘制一段界面文本，返回末尾 x 坐标。
+pub(super) fn label_bold(
+    frame: &mut Frame<'_>,
+    app: &App,
+    size: f32,
+    (x, row): (f32, Rect),
+    text: &str,
+    color: Color,
+    clip: Rect,
+) -> f32 {
+    let baseline = ui_baseline(app, row, size);
+    frame.text_faux(FontKind::Ui, BOLD, size, x, baseline, text, color, clip)
+}
+
+/// 在 `row` 内以正文字号加粗居中绘制一段界面文本，返回末尾 x 坐标。
+pub(super) fn ui_text_bold(
+    frame: &mut Frame<'_>,
+    app: &App,
+    x: f32,
+    row: Rect,
+    text: &str,
+    color: Color,
+    clip: Rect,
+) -> f32 {
+    label_bold(frame, app, app.fonts.ui, (x, row), text, color, clip)
+}
+
+/// 按加粗字形测量宽度，在超出 `max`（逻辑像素）时从末尾截断并接上「…」。
+pub(super) fn truncate_bold_end<'a>(
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    size: f32,
+    max: f32,
+) -> Cow<'a, str> {
+    crate::layout::fit_text(text, max, false, |s| {
+        frame.measure_faux(FontKind::Ui, BOLD, size, s)
+    })
+}
 
 /// 徽标（Pill）色调分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,58 +69,124 @@ pub(super) enum BadgeTone {
     Success,
 }
 
-/// 右栏设置页面画布底色：浅色为极轻微的纸面灰白，深色保持编辑区底色，使卡片自然浮起。
+/// 左侧导航栏底色：浅色略沉于画布形成冷灰分栏，深色沿用窗口底色。
+pub(super) fn sidebar_bg(p: &Palette) -> Color {
+    if p.dark {
+        p.frame_bg
+    } else {
+        over(p.frame_bg, Color::hex(0x000000).alpha(0.022))
+    }
+}
+
+/// 右栏设置页面画布底色：浅色为明显微灰画布，深色保持编辑区底色，使卡片清晰浮起。
 pub(super) fn canvas_bg(p: &Palette) -> Color {
     if p.dark {
         p.editor_bg
     } else {
-        over(p.editor_bg, Color::hex(0x000000).alpha(0.018))
+        over(p.editor_bg, Color::hex(0x000000).alpha(0.036))
     }
 }
 
-/// 设置分组卡片底色：浅色用纯白卡片衬在轻微灰画布上，深色用微提亮表面。
+/// 设置分组卡片底色：浅色使用纯白，深色较画布明显提亮一阶，拉开卡片与画布层次。
 pub(super) fn card_bg(p: &Palette) -> Color {
-    if p.dark { p.group_bg } else { p.editor_bg }
+    if p.dark {
+        over(p.editor_bg, Color::hex(0xFFFFFF).alpha(0.048))
+    } else {
+        p.popup_bg
+    }
 }
 
 /// 设置分组卡片极细轮廓线颜色。
 pub(super) fn card_border(p: &Palette) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.085)
+        Color::hex(0xFFFFFF).alpha(0.10)
     } else {
-        Color::hex(0x000000).alpha(0.068)
+        Color::hex(0x000000).alpha(0.085)
     }
 }
 
-/// 卡片内部行分隔线颜色：极克制的发丝细线。
+/// 卡片内部行分隔线颜色：克制而可辨识的发丝细线。
 pub(super) fn row_divider(p: &Palette) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.065)
+        Color::hex(0xFFFFFF).alpha(0.07)
     } else {
-        Color::hex(0x000000).alpha(0.055)
+        Color::hex(0x000000).alpha(0.065)
     }
 }
 
-/// 区域边界线（如侧栏分界、顶栏滚动画线）颜色。
+/// 区域边界线（如侧栏分界、顶栏滚动分隔线）颜色。
 pub(super) fn hairline(p: &Palette) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.08)
+        Color::hex(0xFFFFFF).alpha(0.09)
     } else {
-        Color::hex(0x000000).alpha(0.075)
+        Color::hex(0x000000).alpha(0.09)
     }
 }
 
 /// 无边框柔和控件底色（按钮、下拉选择器、步进器、字形胶囊等）。
 pub(super) fn pill_bg(p: &Palette, hovered: bool) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(if hovered { 0.125 } else { 0.075 })
+        Color::hex(0xFFFFFF).alpha(if hovered { 0.135 } else { 0.085 })
     } else {
-        Color::hex(0x000000).alpha(if hovered { 0.085 } else { 0.048 })
+        Color::hex(0x000000).alpha(if hovered { 0.095 } else { 0.058 })
     }
 }
 
-/// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线。
+/// 菜单展开或触发器按下态使用的柔和无边框加深底色。
+pub(super) fn pill_bg_active(p: &Palette) -> Color {
+    if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.17)
+    } else {
+        Color::hex(0x000000).alpha(0.125)
+    }
+}
+
+/// 主标题、页面大标题与设置项标题颜色：浅色沉稳近黑，深色清晰提亮。
+pub(super) fn title_color(p: &Palette) -> Color {
+    if p.dark {
+        over(p.text, Color::hex(0xFFFFFF).alpha(0.28))
+    } else {
+        over(p.text, Color::hex(0x000000).alpha(0.45))
+    }
+}
+
+/// 设置行下方说明文字颜色：明显轻于粗体标题，不争夺视觉焦点。
+pub(super) fn desc_color(p: &Palette) -> Color {
+    let base = card_bg(p);
+    if p.dark {
+        over(base, Color::hex(0xFFFFFF).alpha(0.46))
+    } else {
+        over(base, Color::hex(0x000000).alpha(0.42))
+    }
+}
+
+/// 分组小标题颜色：贴近画布上方，弱化但保持稳重对比。
+pub(super) fn section_heading_color(p: &Palette) -> Color {
+    let base = canvas_bg(p);
+    if p.dark {
+        over(base, Color::hex(0xFFFFFF).alpha(0.56))
+    } else {
+        over(base, Color::hex(0x000000).alpha(0.54))
+    }
+}
+
+/// 左侧分类栏图标颜色。
+pub(super) fn nav_icon_color(p: &Palette, current: bool) -> Color {
+    if current {
+        title_color(p)
+    } else if p.dark {
+        over(sidebar_bg(p), p.text.alpha(0.72))
+    } else {
+        over(sidebar_bg(p), Color::hex(0x000000).alpha(0.62))
+    }
+}
+
+/// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线；浅色模式下在底缘补一条极轻投影线增强浮起感。
 pub(super) fn card_surface(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
+    if !p.dark {
+        let lift = Rect::new(rect.x + 2.0, rect.bottom(), (rect.w - 4.0).max(0.0), 1.0);
+        frame.rect_clipped(lift, Color::hex(0x000000).alpha(0.045), 0.5, clip);
+    }
     frame.rect_clipped(rect, card_bg(p), SETTINGS_CARD_RADIUS, clip);
     let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, SETTINGS_CARD_RADIUS);
     frame.stroke(&outline, 1.0, card_border(p), clip);
@@ -93,7 +205,7 @@ pub(super) fn inset_surface(
     frame.stroke(&outline, 1.0, card_border(p), clip);
 }
 
-/// 绘制设置分组上方的小标题。
+/// 绘制设置分组上方的小标题（半粗弱化）。
 pub(super) fn section_heading(
     app: &App,
     frame: &mut Frame<'_>,
@@ -101,14 +213,14 @@ pub(super) fn section_heading(
     title: &str,
     clip: Rect,
 ) {
-    let label = truncate_end(frame, title, app.fonts.ui_small, rect.w);
-    ui_text_small(
+    let label = truncate_bold_end(frame, title, app.fonts.ui_small, rect.w);
+    label_bold(
         frame,
         app,
-        rect.x,
-        rect,
+        app.fonts.ui_small,
+        (rect.x, rect),
         &label,
-        app.palette.text_muted,
+        section_heading_color(&app.palette),
         clip,
     );
 }
@@ -224,8 +336,8 @@ pub(super) fn button_sized(
             None,
             p.text_dim,
         ),
-        (ButtonRole::Normal, true, false) => (pill_bg(p, false), None, p.text),
-        (ButtonRole::Normal, true, true) => (pill_bg(p, true), None, p.text),
+        (ButtonRole::Normal, true, false) => (pill_bg(p, false), None, title_color(p)),
+        (ButtonRole::Normal, true, true) => (pill_bg(p, true), None, title_color(p)),
     };
     frame.rect_clipped(rect, fill, radius, clip);
     if let Some(border) = border {
@@ -455,30 +567,22 @@ fn picker_trigger(
     let p = &app.palette;
     let hovered = enabled && hovered;
     let radius = RADIUS_ROW + 1.0;
-    if open && enabled {
-        frame.rect_clipped(
-            rect.inset(-1.5, -1.5),
-            p.accent.alpha(0.8),
-            radius + 1.5,
-            clip,
-        );
-        frame.rect_clipped(rect, card_bg(p), radius, clip);
-    } else {
-        let bg = if !enabled {
-            if p.dark {
-                Color::hex(0xFFFFFF).alpha(0.04)
-            } else {
-                Color::hex(0x000000).alpha(0.025)
-            }
+    let bg = if !enabled {
+        if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.04)
         } else {
-            pill_bg(p, hovered)
-        };
-        frame.rect_clipped(rect, bg, radius, clip);
-    }
+            Color::hex(0x000000).alpha(0.025)
+        }
+    } else if open {
+        pill_bg_active(p)
+    } else {
+        pill_bg(p, hovered)
+    };
+    frame.rect_clipped(rect, bg, radius, clip);
 
     let right = rect.right() - SETTINGS_GLYPH_PAD;
     let arrow_color = if enabled {
-        p.text_muted
+        section_heading_color(p)
     } else {
         p.text_dim.alpha(p.text_dim.a * 0.5)
     };
@@ -504,7 +608,7 @@ fn picker_trigger(
         rect.h,
     );
     let text = ellipsize(frame, text, app.fonts.ui, room.w);
-    let color = if !enabled { p.text_dim } else { p.text };
+    let color = if !enabled { p.text_dim } else { title_color(p) };
     ui_text(frame, app, room.x, room, &text, color, room);
 }
 
@@ -543,13 +647,9 @@ pub(super) fn text_input(
         frame.rect_clipped(rect.inset(-1.5, -1.5), ring, radius + 1.5, clip);
         frame.rect_clipped(rect, card_bg(p), radius, clip);
     } else if state.menu_open && state.enabled {
-        frame.rect_clipped(
-            rect.inset(-1.5, -1.5),
-            p.accent.alpha(0.8),
-            radius + 1.5,
-            clip,
-        );
-        frame.rect_clipped(rect, card_bg(p), radius, clip);
+        frame.rect_clipped(rect, pill_bg_active(p), radius, clip);
+        let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
+        frame.stroke(&outline, 1.0, hairline(p), clip);
     } else {
         let bg = if !state.enabled {
             if p.dark {
@@ -748,7 +848,7 @@ pub(super) fn search_field(
     let fill = if p.dark {
         Color::hex(0xFFFFFF).alpha(0.06)
     } else {
-        p.editor_bg
+        p.popup_bg
     };
     frame.rounded(search, fill, radius);
     if !focused {
@@ -756,7 +856,12 @@ pub(super) fn search_field(
         frame.stroke(&shapes, 1.0, hairline(p), search.inset(-1.0, -1.0));
     }
     let cy = search.y + search.h / 2.0;
-    icons::magnifier(frame, (search.x + 14.0, cy), p.text_muted, search);
+    icons::magnifier(
+        frame,
+        (search.x + 14.0, cy),
+        nav_icon_color(p, false),
+        search,
+    );
 
     if let Some(clear_rect) = clear {
         if clear_hovered {

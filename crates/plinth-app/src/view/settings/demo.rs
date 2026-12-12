@@ -11,13 +11,6 @@ use crate::layout::{
     DEMO_CYCLE_MS, DEMO_FADE_IN_MS, DEMO_FADE_OUT_START_MS, Setting, SettingDemo, SettingsLayout,
 };
 
-pub(crate) mod editor;
-pub(crate) mod export;
-pub(crate) mod images;
-pub(crate) mod markdown;
-pub(crate) mod sync;
-pub(crate) mod workspace;
-
 /// 关闭系统动效（`animations_on() == false`）时展示的静止关键帧时间点（毫秒）。
 pub(crate) const STATIC_HERO_MS: u64 = 2400;
 
@@ -87,35 +80,6 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
     match kind {
         SettingDemo::AutoPair => sample_auto_pair(t, opacity, enabled),
         SettingDemo::TabEscape => sample_tab_escape(t, opacity, enabled),
-        SettingDemo::CjkTypography => editor::sample_cjk_typography(
-            t,
-            editor::CjkDemoState {
-                auto_space: enabled,
-                auto_pair: true,
-                corner_quotes: false,
-            },
-        ),
-        SettingDemo::FocusTypewriter => DemoFrame {
-            spans: Vec::new(),
-            cursor_chars: 0.0,
-            keycap: "",
-            key_press: 0.0,
-            opacity,
-        },
-        SettingDemo::FrontMatterView
-        | SettingDemo::CodeBlockPreview
-        | SettingDemo::MathDiagramPreview
-        | SettingDemo::TrashAndLink
-        | SettingDemo::FileTreeSort
-        | SettingDemo::ImageInsertPath
-        | SettingDemo::SyncConflictFlow
-        | SettingDemo::ExportPreview => DemoFrame {
-            spans: Vec::new(),
-            cursor_chars: 0.0,
-            keycap: "",
-            key_press: 0.0,
-            opacity,
-        },
     }
 }
 
@@ -245,46 +209,6 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
     let enabled = match kind {
         SettingDemo::AutoPair => app.switch_on(Setting::MarkdownAutoPair),
         SettingDemo::TabEscape => app.switch_on(Setting::MarkdownTabEscape),
-        SettingDemo::CjkTypography => {
-            editor::draw_cjk_typography(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::FocusTypewriter => {
-            editor::draw_focus_typewriter(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::FrontMatterView => {
-            markdown::draw_front_matter(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::CodeBlockPreview => {
-            markdown::draw_code_block(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::MathDiagramPreview => {
-            markdown::draw_math_diagram(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::TrashAndLink => {
-            workspace::draw_trash_link(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::FileTreeSort => {
-            workspace::draw_file_tree(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::ImageInsertPath => {
-            images::draw_image_insert(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::SyncConflictFlow => {
-            sync::draw_sync_conflict(app, frame, t_ms, rect, clip);
-            return;
-        }
-        SettingDemo::ExportPreview => {
-            export::draw_export_preview(app, frame, t_ms, rect, clip);
-            return;
-        }
     };
     draw_text_slot(app, frame, kind, t_ms, enabled, rect, clip);
 }
@@ -315,7 +239,12 @@ fn draw_text_slot(
     );
 
     // 模拟输入框外壳保持满不透明度，避免循环衔接时边框闪烁。
-    frame.rect_clipped(input_box, super::widgets::canvas_bg(p), 7.0, clip);
+    let well_bg = if p.dark {
+        super::widgets::canvas_bg(p)
+    } else {
+        super::widgets::card_bg(p)
+    };
+    frame.rect_clipped(input_box, well_bg, 7.0, clip);
     let outline = icons::rounded_outline(input_box.x, input_box.y, input_box.w, input_box.h, 7.0);
     frame.stroke(&outline, 1.0, super::widgets::card_border(p), clip);
 
@@ -329,7 +258,7 @@ fn draw_text_slot(
         let mut cursor_text_x = text_x;
         for span in &sample.spans {
             let color = match span.tone {
-                DemoTone::Normal => p.text,
+                DemoTone::Normal => super::widgets::title_color(p),
                 DemoTone::Auto => p.accent,
                 DemoTone::Muted => p.text_muted,
             };
@@ -417,7 +346,12 @@ fn draw_keycap(
     let key_y = (slot.y + (slot.h - key_h) / 2.0 + 1.5 * press).round();
     let key_rect = Rect::new(x.round(), key_y, key_w.round(), key_h);
 
-    frame.rect_clipped(key_rect, super::widgets::canvas_bg(p), 6.0, clip);
+    let key_bg = if p.dark {
+        super::widgets::canvas_bg(p)
+    } else {
+        super::widgets::card_bg(p)
+    };
+    frame.rect_clipped(key_rect, key_bg, 6.0, clip);
     if press > 0.0 {
         frame.rect_clipped(key_rect, p.accent.alpha(0.14 * press), 6.0, clip);
     }

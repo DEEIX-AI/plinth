@@ -108,7 +108,14 @@ impl App {
             Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentCliExamples
-            | Setting::AgentHookCommand => normal(t!("settings-copy"), true),
+            | Setting::AgentHookCommand
+            | Setting::CopyDiagnostics => normal(t!("settings-copy"), true),
+            Setting::AgentRescan => normal(t!("settings-agent-rescan-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::OpenLogsDirectory => normal(
+                t!("settings-open-logs-dir-btn"),
+                plinth_config::files::logs_dir().is_some(),
+            ),
             _ => None,
         }
     }
@@ -628,7 +635,10 @@ impl App {
             Setting::AgentInstallCli => {
                 self.settings.selected = setting;
                 match crate::shell_command::install_agent_cli() {
-                    Ok(_) => self.flash_done(t!("settings-cli-installed-toast")),
+                    Ok(_) => {
+                        self.refresh_agent_probe();
+                        self.flash_done(t!("settings-cli-installed-toast"));
+                    }
                     Err(e) => self.notify(
                         NoticeKind::Error,
                         t!("settings-cli-install-failed", error = e.to_string()),
@@ -649,6 +659,38 @@ impl App {
                     self,
                     "plinth-cli attr hook --workspace . --harness claude --event post --json",
                 );
+                return;
+            }
+            Setting::AgentRescan => {
+                self.settings.selected = setting;
+                self.refresh_agent_probe();
+                self.flash_done(t!("settings-agent-rescan-done"));
+                return;
+            }
+            Setting::CopyDiagnostics => {
+                let summary = self.diagnostics_summary();
+                self.settings.selected = setting;
+                self.set_clipboard(summary, false);
+                self.flash_done(t!("settings-diagnostics-copied"));
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::OpenLogsDirectory => {
+                self.settings.selected = setting;
+                match plinth_config::files::ensure_logs_dir() {
+                    Ok(Some(dir)) => {
+                        #[cfg(not(test))]
+                        if let Err(error) = crate::system::open_with_default_app(&dir) {
+                            self.flash(t!("settings-link-open-failed", error = error.to_string()));
+                        }
+                        #[cfg(test)]
+                        let _ = dir;
+                    }
+                    Ok(None) => self.flash(t!("settings-logs-dir-unavailable")),
+                    Err(error) => {
+                        self.flash(t!("settings-link-open-failed", error = error.to_string()));
+                    }
+                }
                 return;
             }
             Setting::ExtensionsDirectory => {
@@ -830,5 +872,32 @@ impl App {
         self.settings.selected = setting;
         let (_, y) = menu_below(row.control);
         self.open_context_menu(target, (row.control.right(), y));
+    }
+
+    /// 生成用于问题排查的脱敏诊断摘要（不含本地路径、文档名或凭据）。
+    pub(crate) fn diagnostics_summary(&self) -> String {
+        let locale = plinth_i18n::external_locale()
+            .unwrap_or_else(|| plinth_i18n::locale().tag().to_owned());
+        let mode = match self.theme_choice {
+            ThemeChoice::Auto => "auto",
+            ThemeChoice::Light => "light",
+            ThemeChoice::Dark => "dark",
+        };
+        let on_off = |on: bool| if on { "on" } else { "off" };
+        format!(
+            "- App: {} {}\n- OS: {} ({})\n- Locale: {}\n- Theme: {} ({})\n- Modules: terminal={}, extensions={} ({}), attribution={}\n- UI: animations={}",
+            crate::layout::PRODUCT_NAME,
+            crate::layout::version_label(),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            locale,
+            self.active_theme.meta.id,
+            mode,
+            on_off(self.terminal_enabled()),
+            on_off(self.extensions_enabled()),
+            self.extensions.entries.len(),
+            on_off(self.attribution_enabled()),
+            on_off(self.animations_on()),
+        )
     }
 }

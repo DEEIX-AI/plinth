@@ -4,6 +4,7 @@
 //! 再写回 [`plinth_config::Config`]。关闭浮层时先离开输入框。
 
 mod adopt;
+pub(crate) mod agent_probe;
 mod card;
 pub(crate) mod extensions;
 pub(crate) mod font_subpage;
@@ -83,6 +84,8 @@ pub struct SettingsState {
     pub key_slide: Option<(Option<keymap::Action>, super::animation::Clock)>,
     /// 最近一次在「连接 Agent」页点复制的设置项及反馈对勾的截止时刻。
     pub copied: Option<(Setting, Instant)>,
+    /// 本机 CLI Agent 与 Skill 环境只读探测缓存。
+    pub(crate) agent_probe: agent_probe::AgentProbe,
     /// 「连接 Agent」页最近一次绘制时的内容总高度（逻辑像素），用于滚动条和最大滚动范围。
     pub agent_content_h: f32,
     /// 「扩展 (Beta)」页最近一次绘制时的内容总高度（逻辑像素）。
@@ -215,6 +218,12 @@ impl App {
         self.detect_terminal_shells();
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
+        self.request_redraw();
+    }
+
+    /// 刷新「连接 Agent」页缓存的本机 CLI Agent 与 Skill 安装状态。
+    pub(crate) fn refresh_agent_probe(&mut self) {
+        self.settings.agent_probe = agent_probe::probe_host();
         self.request_redraw();
     }
 
@@ -626,6 +635,9 @@ impl App {
             self.reset_settings_demos();
         }
         self.set_recording(false);
+        if page == SettingsPage::Agent && !self.settings.agent_probe.probed {
+            self.refresh_agent_probe();
+        }
         self.focus = if page == SettingsPage::Keys {
             Focus::KeySearch
         } else {

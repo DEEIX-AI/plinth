@@ -226,13 +226,29 @@ fn draw_name(
     let size = app.fonts.ui_small;
     let x = rect.x + SETTINGS_INSET;
     let room = (right - x).max(0.0);
-    let title = ellipsize(frame, action.title(), app.fonts.ui, room);
-    let end = ui_text(frame, app, x, rect, &title, p.text, clip);
+    let title = super::widgets::truncate_bold_end(frame, action.title(), app.fonts.ui, room);
+    let end = super::widgets::ui_text_bold(
+        frame,
+        app,
+        x,
+        rect,
+        &title,
+        super::widgets::title_color(p),
+        clip,
+    );
     if let Some(note) = note {
         let room = (right - end - 8.0).max(0.0);
         if room > 24.0 {
             let note = ellipsize(frame, note, size, room);
-            ui_text_small(frame, app, end + 8.0, rect, &note, p.text_dim, clip);
+            ui_text_small(
+                frame,
+                app,
+                end + 8.0,
+                rect,
+                &note,
+                super::widgets::desc_color(p),
+                clip,
+            );
         }
     }
 }

@@ -209,16 +209,13 @@ fn long_descriptions_wrap_and_make_the_row_taller() {
     };
 
     // 默认大小的窗口中各项说明都放得下一行。
-    assert_eq!(
-        row(&mut app, Setting::MarkdownShortcuts).h,
-        SETTINGS_ROW_TALL
-    );
+    assert_eq!(row(&mut app, Setting::CopyDiagnostics).h, SETTINGS_ROW_TALL);
     assert_eq!(row(&mut app, Setting::ConfirmClose).h, SETTINGS_ROW_TALL);
 
     // 放大界面后可用宽度变小：较长的说明折成两行，该行加高一行的行距，不超过上限；短说明仍是
     // 一行。
     app.set_zoom(200);
-    let h = row(&mut app, Setting::MarkdownShortcuts).h;
+    let h = row(&mut app, Setting::CopyDiagnostics).h;
     let most = SETTINGS_ROW_TALL + (SETTINGS_DESC_LINES - 1) as f32 * SETTINGS_DESC_LINE;
     assert!(
         h >= SETTINGS_ROW_TALL + SETTINGS_DESC_LINE && h <= most,
@@ -1025,6 +1022,35 @@ fn general_settings_opens_the_release_notes() {
 }
 
 #[test]
+fn about_page_copies_diagnostics_and_opens_logs_directory() {
+    use crate::layout::SettingControl;
+
+    let mut app = blank_app(false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::About);
+    paint(&mut app);
+
+    assert_eq!(Setting::CopyDiagnostics.control(), SettingControl::Button);
+    assert!(!Setting::CopyDiagnostics.is_planned());
+    assert_eq!(Setting::OpenLogsDirectory.control(), SettingControl::Button);
+    assert!(!Setting::OpenLogsDirectory.is_planned());
+
+    click_part(&mut app, SettingsPart::Action(Setting::CopyDiagnostics));
+    let copied = app.clipboard.copied.as_deref().unwrap_or("");
+    assert!(copied.contains(crate::layout::PRODUCT_NAME));
+    assert!(copied.contains(plinth_version::VERSION));
+    assert!(copied.contains(std::env::consts::OS));
+    assert!(copied.contains(std::env::consts::ARCH));
+    assert_eq!(app.notice.kind, NoticeKind::Done);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        click_part(&mut app, SettingsPart::Action(Setting::OpenLogsDirectory));
+        assert_ne!(app.notice.kind, NoticeKind::Error);
+    }
+}
+
+#[test]
 fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
     let mut app = blank_app(false);
     app.config.experimental_agent = Some(true);
@@ -1032,6 +1058,31 @@ fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
     app.settings_show_page(SettingsPage::Agent);
     paint(&mut app);
 
+    assert!(app.settings.agent_probe.probed);
+    assert_eq!(
+        app.agent_layout(app.settings_layout().body)
+            .env_card
+            .rows
+            .len(),
+        5
+    );
+
+    let scroll_to_agent_part = |app: &mut App, part: SettingsPart| {
+        let layout = app.settings_layout();
+        let agent = app.agent_layout(layout.body);
+        let rect = agent.parts.iter().find(|(_, p)| *p == part).unwrap().0;
+        let max = agent.max_scroll();
+        if rect.y < layout.body.y {
+            app.settings.scroll =
+                (app.settings.scroll + rect.y - layout.body.y - 12.0).clamp(0.0, max);
+        } else if rect.bottom() > layout.body.bottom() {
+            app.settings.scroll =
+                (app.settings.scroll + rect.bottom() - layout.body.bottom() + 12.0).clamp(0.0, max);
+        }
+        paint(app);
+    };
+
+    scroll_to_agent_part(&mut app, SettingsPart::Action(Setting::AgentInstallSkill));
     click_part(&mut app, SettingsPart::Action(Setting::AgentInstallSkill));
     assert_eq!(
         app.clipboard.copied.as_deref(),
@@ -1048,6 +1099,7 @@ fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
     click_part(&mut app, SettingsPart::Action(Setting::AgentInstallSkill));
     assert!(app.notice.reentering);
 
+    scroll_to_agent_part(&mut app, SettingsPart::Action(Setting::AgentSetupPrompt));
     click_part(&mut app, SettingsPart::Action(Setting::AgentSetupPrompt));
     assert!(
         app.clipboard
@@ -1056,7 +1108,7 @@ fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
             .is_some_and(|s| s.contains("docs/AGENT_INSTALL.md"))
     );
 
-    app.settings.scroll = app.settings_scroll_area().1 * 0.5;
+    scroll_to_agent_part(&mut app, SettingsPart::Action(Setting::AgentCliExamples));
     click_part(&mut app, SettingsPart::Action(Setting::AgentCliExamples));
     assert!(
         app.clipboard
@@ -1065,7 +1117,7 @@ fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
             .is_some_and(|s| s.contains("plinth-cli ls") && s.contains("plinth-cli guide"))
     );
 
-    app.settings.scroll = app.settings_scroll_area().1;
+    scroll_to_agent_part(&mut app, SettingsPart::Action(Setting::AgentHookCommand));
     click_part(&mut app, SettingsPart::Action(Setting::AgentHookCommand));
     assert!(
         app.clipboard
@@ -1073,6 +1125,11 @@ fn agent_connector_page_exposes_skill_prompt_cli_and_attribution_controls() {
             .as_deref()
             .is_some_and(|s| s.contains("plinth-cli attr hook"))
     );
+
+    scroll_to_agent_part(&mut app, SettingsPart::Action(Setting::AgentRescan));
+    click_part(&mut app, SettingsPart::Action(Setting::AgentRescan));
+    assert!(app.settings.agent_probe.probed);
+    assert_eq!(app.notice.kind, NoticeKind::Done);
 }
 
 #[test]

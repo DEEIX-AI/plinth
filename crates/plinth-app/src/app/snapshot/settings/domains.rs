@@ -210,6 +210,21 @@ fn settings_pages_map_to_expected_domains() {
         crate::layout::SettingControl::Segmented
     );
 
+    assert_eq!(Setting::AgentRescan.page(), Some(SettingsPage::Agent));
+    assert_eq!(
+        Setting::AgentRescan.control(),
+        crate::layout::SettingControl::Button
+    );
+    assert!(!Setting::CopyDiagnostics.is_planned());
+    assert_eq!(
+        Setting::CopyDiagnostics.control(),
+        crate::layout::SettingControl::Button
+    );
+    assert!(!Setting::OpenLogsDirectory.is_planned());
+    assert_eq!(
+        Setting::OpenLogsDirectory.control(),
+        crate::layout::SettingControl::Button
+    );
     assert_eq!(
         SettingsPage::ImportExport.title(),
         plinth_i18n::t!("settings-page-import-export")

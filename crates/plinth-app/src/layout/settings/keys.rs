@@ -152,7 +152,7 @@ impl KeysLayout {
         let reset_all = reset_all_text_w.and_then(|text_w| {
             let w = (text_w + 18.0).round();
             let x = search.x - 10.0 - w;
-            let min_x = body.x + SETTINGS_PAD + 96.0;
+            let min_x = body.x + SETTINGS_PAD + 112.0;
             (x >= min_x).then(|| Rect::new(x, search_y, w, SETTINGS_CONTROL_H))
         });
         KeysHeader {

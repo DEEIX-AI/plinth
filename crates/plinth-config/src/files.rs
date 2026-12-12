@@ -107,6 +107,27 @@ pub fn local_history_dir() -> Option<PathBuf> {
     state_dir().map(|dir| dir.join("local-history"))
 }
 
+/// 返回应用运行与排障日志的存放目录。
+pub fn logs_dir() -> Option<PathBuf> {
+    state_dir().map(|dir| dir.join("logs"))
+}
+
+/// 确保本地日志目录存在后返回其路径；无法确定状态目录时返回 `Ok(None)`。
+///
+/// # Errors
+///
+/// 无法创建目录时返回对应的 `std::io::Error`。
+pub fn ensure_logs_dir() -> std::io::Result<Option<PathBuf>> {
+    let Some(dir) = logs_dir() else {
+        return Ok(None);
+    };
+    #[cfg(target_arch = "wasm32")]
+    plinth_backend::fs::create_dir_all(&dir)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    std::fs::create_dir_all(&dir)?;
+    Ok(Some(dir))
+}
+
 /// 返回 plinth 的本机状态目录：便携版为便携数据目录（见 `portable_dir`），否则为用户目录中的状态
 /// 目录（`user_state_dir`）；无法确定用户目录时返回 `None`。
 pub fn state_dir() -> Option<PathBuf> {

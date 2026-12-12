@@ -8,8 +8,9 @@ use plinth_render::{Faux, FontKind, Frame, Rect};
 use super::widgets::{self, BadgeTone};
 use super::*;
 use crate::layout::settings::agent::{
-    BetaBanner, CARD_PAD_X, CARD_PAD_Y, CardGeom, HeaderAction, SNIPPET_LINE_H, SNIPPET_PAD_X,
-    SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H, compute,
+    BetaBanner, CARD_PAD_X, CARD_PAD_Y, CardGeom, EnvCardGeom, HeaderAction, ProbeBadgeTone,
+    SNIPPET_LINE_H, SNIPPET_PAD_X, SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H,
+    compute,
 };
 use crate::layout::{Setting, SettingsPage, SettingsPart, settings_thumb};
 
@@ -34,6 +35,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         .and_then(|(s, until)| (now < until).then_some(s));
 
     draw_beta_banner(app, frame, &layout.banner, body);
+    draw_env_card(app, frame, &layout.env_card, body);
     for card in &layout.cards {
         draw_card(app, frame, card, body, copied_setting);
     }
@@ -77,7 +79,7 @@ fn draw_beta_banner(app: &App, frame: &mut Frame<'_>, banner: &BetaBanner, clip:
         title_row.x,
         title_baseline,
         banner.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
@@ -91,7 +93,73 @@ fn draw_beta_banner(app: &App, frame: &mut Frame<'_>, banner: &BetaBanner, clip:
             banner.rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
+    }
+}
+
+fn draw_env_card(app: &App, frame: &mut Frame<'_>, card: &EnvCardGeom, clip: Rect) {
+    if card.rect.bottom() < clip.y || card.rect.y > clip.bottom() {
+        return;
+    }
+    let p = &app.palette;
+    widgets::card_surface(frame, p, card.rect, clip);
+
+    let title_y = card.rect.y + CARD_PAD_Y;
+    let title_row = Rect::new(card.rect.x + CARD_PAD_X, title_y, card.rect.w, 22.0);
+    let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
+    let title_baseline = baseline_in(title_row, metrics.ascent, metrics.descent);
+    frame.text_faux(
+        FontKind::Ui,
+        BOLD,
+        app.fonts.ui,
+        title_row.x,
+        title_baseline,
+        card.title,
+        widgets::title_color(p),
+        clip,
+    );
+    draw_header_action(app, frame, &card.action, clip);
+
+    for (i, line) in card.desc_lines.iter().enumerate() {
+        let row = Rect::new(
+            card.rect.x + CARD_PAD_X,
+            card.desc_top + i as f32 * SETTINGS_DESC_LINE,
+            card.rect.w - CARD_PAD_X * 2.0,
+            SETTINGS_DESC_LINE,
+        );
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
+    }
+
+    widgets::inset_surface(frame, p, card.list_rect, SNIPPET_RADIUS, clip);
+    for (idx, item) in card.rows.iter().enumerate() {
+        if idx > 0 {
+            frame.rect_clipped(
+                Rect::new(
+                    card.list_rect.x + SETTINGS_INSET,
+                    item.row.y,
+                    (card.list_rect.w - SETTINGS_INSET * 2.0).max(0.0),
+                    1.0,
+                ),
+                widgets::row_divider(p),
+                0.0,
+                clip,
+            );
+        }
+        widgets::ui_text_bold(
+            frame,
+            app,
+            item.row.x + SETTINGS_INSET,
+            item.row,
+            item.name,
+            widgets::title_color(p),
+            clip,
+        );
+        let tone = match item.tone {
+            ProbeBadgeTone::Ready => BadgeTone::Success,
+            ProbeBadgeTone::Detected => BadgeTone::Accent,
+            ProbeBadgeTone::NotFound => BadgeTone::Neutral,
+        };
+        widgets::badge(app, frame, item.badge_rect, item.badge_label, tone, clip);
     }
 }
 
@@ -119,7 +187,7 @@ fn draw_card(
         title_row.x,
         title_baseline,
         card.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
@@ -138,7 +206,7 @@ fn draw_card(
             card.rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
     }
 
     if let Some(group) = card.toggle_group {
@@ -156,13 +224,13 @@ fn draw_card(
             clip,
         );
         for toggle in &card.toggles {
-            ui_text(
+            widgets::ui_text_bold(
                 frame,
                 app,
                 toggle.row.x + SETTINGS_INSET,
                 toggle.row,
                 toggle.label,
-                p.text,
+                widgets::title_color(p),
                 clip,
             );
             let hovered = app.settings.hover == Some(SettingsPart::Switch(toggle.setting));

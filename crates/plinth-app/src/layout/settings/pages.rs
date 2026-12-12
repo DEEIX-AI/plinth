@@ -44,26 +44,6 @@ pub enum SettingDemo {
     AutoPair,
     /// 按 `Tab` 跳出行内格式演示。
     TabEscape,
-    /// 中文排版与引号优化演示（Pangu 间距与直角引号）。
-    CjkTypography,
-    /// 写作专注与打字机居中联动演示。
-    FocusTypewriter,
-    /// YAML Front Matter 展示模式实时预览（属性面板 / YAML 源码 / 隐藏）。
-    FrontMatterView,
-    /// 代码块行号与长行折行/横向滚动实时预览。
-    CodeBlockPreview,
-    /// 数学公式对齐与 Mermaid 图表折叠开关实时预览。
-    MathDiagramPreview,
-    /// 文件删除安全与重命名自动更新内部链接双半卡演示。
-    TrashAndLink,
-    /// 文件树排序规则、压缩单子目录与大纲联动演示。
-    FileTreeSort,
-    /// 图片目录、命名规则、复制策略与路径风格联动预览。
-    ImageInsertPath,
-    /// 工作区托管状态与双端冲突处理策略实时演示。
-    SyncConflictFlow,
-    /// PDF 纸张/大纲/页脚与 PNG 长图倍率实时预览。
-    ExportPreview,
 }
 
 impl SettingDemo {
@@ -71,16 +51,6 @@ impl SettingDemo {
     pub fn height(self) -> f32 {
         match self {
             SettingDemo::AutoPair | SettingDemo::TabEscape => SETTINGS_DEMO_H,
-            SettingDemo::CjkTypography
-            | SettingDemo::CodeBlockPreview
-            | SettingDemo::MathDiagramPreview
-            | SettingDemo::FileTreeSort => 96.0,
-            SettingDemo::FocusTypewriter
-            | SettingDemo::FrontMatterView
-            | SettingDemo::TrashAndLink
-            | SettingDemo::ImageInsertPath
-            | SettingDemo::SyncConflictFlow
-            | SettingDemo::ExportPreview => 104.0,
         }
     }
 }
@@ -158,15 +128,7 @@ impl SettingsPage {
 
     /// 返回该分页是否包含脚本化交互演示横幅。
     pub fn has_demos(self) -> bool {
-        matches!(
-            self,
-            SettingsPage::Editor
-                | SettingsPage::Markdown
-                | SettingsPage::Workspace
-                | SettingsPage::Images
-                | SettingsPage::Sync
-                | SettingsPage::ImportExport
-        )
+        matches!(self, SettingsPage::Editor)
     }
 
     /// 返回该分页是否显示 Beta 徽标。
@@ -318,9 +280,8 @@ impl SettingsPage {
                     SettingDemo::TabEscape,
                     vec![Setting::MarkdownTabEscape, Setting::MarkdownShortcuts],
                 ),
-                group_with_demo(
+                group(
                     t!("settings-section-cjk-typography"),
-                    SettingDemo::CjkTypography,
                     vec![
                         Setting::AutoSpaceCjk,
                         Setting::AutoPairCjk,
@@ -328,9 +289,8 @@ impl SettingsPage {
                         Setting::CjkShortcuts,
                     ],
                 ),
-                group_with_demo(
+                group(
                     t!("settings-section-focus-flow"),
-                    SettingDemo::FocusTypewriter,
                     vec![
                         Setting::MarkdownFocus,
                         Setting::MarkdownTypewriter,
@@ -373,9 +333,8 @@ impl SettingsPage {
                         Setting::MarkdownTaskStrikethrough,
                     ],
                 ),
-                group_with_demo(
+                group(
                     t!("settings-section-markdown-front-matter"),
-                    SettingDemo::FrontMatterView,
                     vec![
                         Setting::MarkdownFrontMatterView,
                         Setting::MarkdownHideEmptyFrontMatter,
@@ -395,18 +354,16 @@ impl SettingsPage {
                         Setting::MarkdownExtToc,
                     ],
                 ),
-                group_with_demo(
+                group(
                     t!("settings-section-markdown-code-table"),
-                    SettingDemo::CodeBlockPreview,
                     vec![
                         Setting::MarkdownCodeLineNumbers,
                         Setting::MarkdownCodeWordWrap,
                         Setting::MarkdownTableHorizontalScroll,
                     ],
                 ),
-                group_with_demo(
+                group(
                     t!("settings-section-markdown-math-diagrams"),
-                    SettingDemo::MathDiagramPreview,
                     vec![
                         Setting::MarkdownMathEnabled,
                         Setting::MarkdownMathSingleDollar,
@@ -440,9 +397,8 @@ impl SettingsPage {
                     items.push(Setting::DiscardedDraftsFolder);
                     items
                 }),
-                group_with_demo(
+                group(
                     t!("settings-section-workspace-safety"),
-                    SettingDemo::TrashAndLink,
                     vec![
                         Setting::ConfirmDelete,
                         Setting::TrashDestination,
@@ -450,9 +406,8 @@ impl SettingsPage {
                         Setting::MarkdownDropFileAction,
                     ],
                 ),
-                group_with_demo(
+                group(
                     t!("settings-section-tree-outline"),
-                    SettingDemo::FileTreeSort,
                     vec![
                         Setting::FileTreeSortOrder,
                         Setting::FilesVisibility,
@@ -475,9 +430,8 @@ impl SettingsPage {
                         Setting::ImageName,
                     ],
                 ),
-                group_with_demo(
+                group(
                     t!("settings-section-image-insert"),
-                    SettingDemo::ImageInsertPath,
                     vec![Setting::ImageInsertAction, Setting::ImageRelativePath],
                 ),
                 group(
@@ -507,9 +461,8 @@ impl SettingsPage {
                 channel_items.push(Setting::SyncProfileForm);
                 vec![
                     group(t!("settings-section-sync-folders"), folder_items),
-                    group_with_demo(
+                    group(
                         t!("settings-section-sync-policy"),
-                        SettingDemo::SyncConflictFlow,
                         vec![Setting::SyncConflictPolicy, Setting::SyncStatusOverview],
                     ),
                     group(t!("settings-section-sync-status"), channel_items),
@@ -532,9 +485,8 @@ impl SettingsPage {
                         items.push(Setting::ExportPresetsFile);
                         items
                     }),
-                    group_with_demo(
+                    group(
                         t!("settings-section-export-pdf-image"),
-                        SettingDemo::ExportPreview,
                         vec![
                             Setting::ExportPdfPageSize,
                             Setting::ExportPdfOutline,
@@ -563,6 +515,11 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::Agent => vec![
+                Section {
+                    title: Some(t!("settings-section-agent-env")),
+                    demo: None,
+                    items: vec![Setting::AgentRescan],
+                },
                 Section {
                     title: Some(t!("settings-section-agent-skill")),
                     demo: None,
@@ -625,21 +582,22 @@ impl SettingsPage {
                 ]
             }
             SettingsPage::Keys => Vec::new(),
-            SettingsPage::About => vec![
-                group(
-                    t!("settings-section-diagnostics"),
-                    vec![
-                        Setting::Version,
-                        Setting::ReleaseNotes,
-                        Setting::CopyDiagnostics,
-                        Setting::OpenLogsDirectory,
-                    ],
-                ),
-                group(
-                    t!("settings-section-resources"),
-                    vec![Setting::Website, Setting::Repository, Setting::License],
-                ),
-            ],
+            SettingsPage::About => {
+                let mut diag = vec![
+                    Setting::Version,
+                    Setting::ReleaseNotes,
+                    Setting::CopyDiagnostics,
+                ];
+                #[cfg(not(target_arch = "wasm32"))]
+                diag.push(Setting::OpenLogsDirectory);
+                vec![
+                    group(t!("settings-section-diagnostics"), diag),
+                    group(
+                        t!("settings-section-resources"),
+                        vec![Setting::Website, Setting::Repository, Setting::License],
+                    ),
+                ]
+            }
         }
     }
 

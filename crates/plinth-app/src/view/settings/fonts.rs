@@ -68,7 +68,15 @@ fn draw_chain_section(
                 app.fonts.ui,
                 hint_rect.w,
             );
-            ui_text(frame, app, hint_rect.x, hint_rect, &msg, p.text_muted, clip);
+            ui_text(
+                frame,
+                app,
+                hint_rect.x,
+                hint_rect,
+                &msg,
+                widgets::desc_color(p),
+                clip,
+            );
         }
         return;
     }
@@ -125,7 +133,7 @@ fn draw_chain_section(
             specimen_rect.x,
             baseline,
             &shown,
-            p.text,
+            widgets::title_color(p),
             specimen_rect.intersect(clip),
         );
 
@@ -199,7 +207,15 @@ fn draw_chain_section(
             .and_then(|idx| installed_fonts().get(idx))
             .is_none_or(|fam| fam.latin);
         draw_family_label(
-            app, frame, entry, latin_name, name_x, row, name_room, p.text, clip,
+            app,
+            frame,
+            entry,
+            latin_name,
+            name_x,
+            row,
+            name_room,
+            widgets::title_color(p),
+            clip,
         );
     }
 }
@@ -339,7 +355,15 @@ fn draw_catalog_section(
             app.fonts.ui_small,
             empty.w,
         );
-        ui_text_small(frame, app, empty.x, empty, &msg, p.text_muted, clip);
+        ui_text_small(
+            frame,
+            app,
+            empty.x,
+            empty,
+            &msg,
+            widgets::desc_color(p),
+            clip,
+        );
         return caret;
     }
 
@@ -411,7 +435,7 @@ fn draw_catalog_section(
             name_x,
             row,
             name_room,
-            p.text,
+            widgets::title_color(p),
             clip,
         );
         if family.cjk && family.name.is_ascii() && end_x + 48.0 <= right_edge {
