@@ -257,7 +257,7 @@ impl App {
                 let alternate = matches!(menu.get(at + 1), Some(MenuEntry::Alternate(..)));
                 menu.splice(
                     at..at + 1 + usize::from(alternate),
-                    [MenuEntry::Submenu(title, items)],
+                    [MenuEntry::Submenu(title, None, items)],
                 );
             }
             at += 1;

@@ -3,15 +3,20 @@
 //! [`SettingsState`] 保存选中的分类、页内滚动位置和正在编辑的控件；改动先更新运行时状态，
 //! 再写回 [`plinth_config::Config`]。关闭浮层时先离开输入框。
 
+mod actions;
 mod adopt;
 pub(crate) mod agent_probe;
 mod card;
 pub(crate) mod export_subpage;
 pub(crate) mod extensions;
+mod fields;
 pub(crate) mod font_subpage;
-mod formatters;
+mod menus;
+mod navigation;
+mod segmented;
 pub(super) mod shortcuts;
 mod store;
+mod subpages;
 mod sync_folders;
 pub(crate) mod sync_subpage;
 pub(crate) mod themes;
@@ -20,8 +25,7 @@ mod typography;
 
 pub use font_subpage::{FontFilter, FontSubpageState};
 pub(crate) use store::Store;
-
-use std::ops::RangeInclusive;
+pub use subpages::ActiveSubpage;
 
 use plinth_i18n::t;
 
@@ -117,12 +121,8 @@ pub struct SettingsState {
     pub offset: (f32, f32),
     /// macOS 默认 Markdown 文档打开方式的当前状态。
     pub default_markdown_status: DefaultMarkdownStatus,
-    /// 「外观 → 字体」二级页面状态。
-    pub font_subpage: Option<FontSubpageState>,
-    /// 「导入与导出 › 导出预设管理」二级页面状态。
-    pub export_subpage: Option<export_subpage::ExportSubpageState>,
-    /// 「同步 › 同步通道配置」二级页面状态。
-    pub sync_subpage: Option<sync_subpage::SyncSubpageState>,
+    /// 当前活跃的设置二级详情页（字体、导出预设或同步配置，互斥）。
+    pub subpage: Option<ActiveSubpage>,
 }
 
 /// 设置浮层出现、消失的动画用的两张快照：动画开头画一次，途中每帧直接拿来用。
@@ -132,28 +132,6 @@ pub struct DialogCache {
     pub base: plinth_render::Snapshot,
     /// 画好的卡片：原大、不透明，不含阴影。
     pub card: plinth_render::Snapshot,
-}
-
-/// 返回字体设置值 `value` 不能用的原因；未设置或能用时返回 `None`。
-fn font_error(value: &Option<String>) -> Option<String> {
-    let (spec, name, error) = unusable_font(value)?;
-    let name = name.as_str();
-    Some(match (error, spec) {
-        (FontError::NotFound, FontSpec::Name(_)) => t!("settings-font-not-installed", name = name),
-        (FontError::NotFound, FontSpec::Path(_)) => t!("settings-font-file-not-found", name = name),
-        (FontError::Unsupported, _) => t!("settings-font-unsupported", name = name),
-    })
-}
-
-/// 界面缩放的档位（百分比）：快捷键依次经过。
-///
-/// 100% 附近每档 10%，便于微调；更大的倍数每档 25%，较少几次即可放大到上限。
-pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
-
-/// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
-pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
-    let next = if up { value + 1.0 } else { value - 1.0 };
-    next.clamp(*range.start(), *range.end())
 }
 
 impl App {
@@ -221,32 +199,6 @@ impl App {
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
         self.request_redraw();
-    }
-
-    /// 清除所有二级详情页状态。
-    fn clear_settings_subpages(&mut self) {
-        self.settings.font_subpage = None;
-        self.settings.export_subpage = None;
-        self.settings.sync_subpage = None;
-    }
-
-    /// 返回当前打开的通用二级详情页入口设置项。
-    pub(crate) fn detail_subpage_setting(&self) -> Option<Setting> {
-        self.settings
-            .export_subpage
-            .as_ref()
-            .map(|_| Setting::ExportPresetsManager)
-            .or_else(|| {
-                self.settings
-                    .sync_subpage
-                    .as_ref()
-                    .map(|_| Setting::SyncProfileForm)
-            })
-    }
-
-    /// 退出当前打开的任意设置二级详情页。
-    pub(crate) fn close_settings_subpage(&mut self) -> bool {
-        self.close_font_subpage() || self.close_export_subpage() || self.close_sync_subpage()
     }
 
     /// 刷新「连接 Agent」页缓存的本机 CLI Agent 与 Skill 安装状态。
@@ -465,7 +417,7 @@ impl App {
         measure: &mut dyn FnMut(f32, &str) -> f32,
     ) -> SettingsLayout {
         let sync_folders = self.sync_folder_items();
-        let font_subpage = self.settings.font_subpage.as_ref();
+        let font_subpage = self.settings.font_subpage();
         let font_catalog = self.filtered_catalog_indices();
         let font_chain_len = font_subpage.map_or(0, |sub| self.font_chain_for(sub.setting).len());
         let view = SettingsView {
@@ -503,7 +455,7 @@ impl App {
         };
         if self.settings.standalone {
             // macOS draws the native buttons over the content. Keep their clearance
-            // constant in window points even when Minc's UI zoom changes.
+            // constant in window points even when Plinth's UI zoom changes.
             let chrome = if cfg!(target_os = "macos") {
                 30.0 / self.zoom()
             } else {
@@ -582,102 +534,11 @@ impl App {
         self.request_redraw();
     }
 
-    /// 导出 PDF 默认纸张尺寸、Markdown Front Matter 等设置页弹出菜单。
+    /// 返回当前设置页各功能模块的启用状态。
     pub(crate) fn settings_modules(&self) -> crate::layout::Modules {
         crate::layout::Modules {
             terminal: self.terminal_enabled(),
         }
-    }
-
-    /// 返回键盘上下移动经过的设置项：搜索时为搜索结果，否则为各页的全部设置项。
-    fn settings_items(&self) -> Vec<Setting> {
-        let modules = self.settings_modules();
-        if self.settings_searching() {
-            Setting::found(self.settings.search.text(), modules)
-        } else {
-            Setting::all(modules)
-        }
-    }
-
-    /// 把焦点移到分类栏顶部的搜索框，全选其中的文字。
-    pub(super) fn focus_settings_search(&mut self) {
-        self.settings_leave_field();
-        self.clear_settings_subpages();
-        self.set_recording(false);
-        self.settings.search.select_all();
-        self.focus = Focus::SettingsSearch;
-        self.reset_blink();
-        self.request_redraw();
-    }
-
-    /// 搜索框的内容变化后：结果从顶部显示，选中第一条结果；清空后回到选中项所在的页。
-    pub(in crate::app) fn settings_search_changed(&mut self) {
-        self.settings.scroll = 0.0;
-        self.settings.keyboard = false;
-        if let Some(&first) = self.settings_items().first()
-            && self.settings_searching()
-        {
-            self.settings.selected = first;
-        }
-        self.request_redraw();
-    }
-
-    /// 从搜索框进入结果列表：键盘焦点回到浮层，选中第一条结果；没有结果时不处理。
-    pub(super) fn settings_enter_results(&mut self) {
-        let Some(&first) = self.settings_items().first() else {
-            return;
-        };
-        self.settings.selected = first;
-        self.settings.keyboard = true;
-        self.focus = Focus::Settings;
-        self.settings_scroll_into_view();
-        self.request_redraw();
-    }
-
-    pub(super) fn settings_open_result(&mut self, setting: Setting) {
-        let Some(page) = setting.page() else { return };
-        self.clear_settings_subpages();
-        self.settings_show_page(page);
-        self.settings.selected = setting;
-        self.settings.keyboard = true;
-        self.settings_scroll_into_view();
-        self.request_redraw();
-    }
-
-    /// 切换到 `page`，并选中该页的第一项。
-    ///
-    /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。进入快捷键页时，光标直接
-    /// 位于搜索框中。
-    pub(super) fn settings_show_page(&mut self, page: SettingsPage) {
-        // 未列出的页（模块关闭后正在淡出的那一项）不切换过去。
-        if !SettingsPage::listed(self.settings_modules()).any(|listed| listed == page) {
-            return;
-        }
-        self.settings_leave_field();
-        self.clear_settings_subpages();
-        // 换页即离开搜索结果；选中的结果在该页时仍选中它。
-        if self.settings_searching() {
-            self.settings.search.set_text("");
-            self.settings.scroll = 0.0;
-        }
-        if self.settings.selected.page() != Some(page) {
-            self.settings.selected = page.first();
-            self.settings.scroll = 0.0;
-            self.settings.copied = None;
-            self.settings.error = self.broken_font(page);
-            self.reset_settings_demos();
-        }
-        self.set_recording(false);
-        if page == SettingsPage::Agent && !self.settings.agent_probe.probed {
-            self.refresh_agent_probe();
-        }
-        self.focus = if page == SettingsPage::Keys {
-            Focus::KeySearch
-        } else {
-            Focus::Settings
-        };
-        self.reset_blink();
-        self.request_redraw();
     }
 
     /// 返回快捷键页当前帧的几何布局，内容按搜索框中的文字筛选。
@@ -775,155 +636,12 @@ impl App {
         self.request_redraw();
     }
 
-    /// 上下移动选中项，`down` 为 `true` 时向下；到达首尾后停止。
-    ///
-    /// 正在编辑时先离开输入框（见 [`App::settings_leave_field`]）。
-    pub(super) fn settings_move(&mut self, down: bool) {
-        self.settings_leave_field();
-
-        let all = self.settings_items();
-        if all.is_empty() {
-            return;
-        }
-        let position = all
-            .iter()
-            .position(|s| *s == self.settings.selected)
-            .unwrap_or(0);
-        let next = if down {
-            (position + 1).min(all.len() - 1)
-        } else {
-            position.saturating_sub(1)
-        };
-
-        self.settings.keyboard = true;
-        // 搜索结果在同一列中，跨页移动不回到顶部。
-        if all[next].page() != self.settings.selected.page() && !self.settings_searching() {
-            self.settings.scroll = 0.0;
-            self.settings.error = all[next].page().and_then(|page| self.broken_font(page));
-        }
-        self.settings.selected = all[next];
-        self.set_recording(false);
-        self.focus = if all[next] == Setting::KeySearch && !self.settings_searching() {
-            Focus::KeySearch
-        } else {
-            Focus::Settings
-        };
-        self.settings_scroll_into_view();
-        self.request_redraw();
-    }
-
-    /// 滚动设置页，使选中的设置项进入可见范围。
-    fn settings_scroll_into_view(&mut self) {
-        self.settings_scroll_setting_into_view(self.settings.selected);
-    }
-
-    /// 滚动设置页，使指定设置项进入可见范围。
-    pub(in crate::app) fn settings_scroll_setting_into_view(&mut self, setting: Setting) {
-        let layout = self.settings_layout();
-        let (rect, max_scroll) = if layout.page == SettingsPage::Agent && !layout.searching {
-            let agent = self.agent_layout(layout.body);
-            let Some(&(rect, _)) = agent.parts.iter().find(|(_, part)| {
-                matches!(*part, SettingsPart::Copy(s) | SettingsPart::Action(s) | SettingsPart::Link(s) | SettingsPart::Switch(s) if s == setting)
-            }) else { return };
-            (rect, agent.max_scroll())
-        } else if layout.page == SettingsPage::Extensions && !layout.searching {
-            let ext = self.extensions_layout(layout.body);
-            let Some(&(rect, _)) = ext.parts.iter().find(|(_, part)| {
-                matches!(*part, SettingsPart::Action(s) | SettingsPart::Switch(s) if s == setting)
-            }) else {
-                return;
-            };
-            (rect, ext.max_scroll())
-        } else {
-            let Some(row) = layout.row(setting) else {
-                return;
-            };
-            (row.row, layout.max_scroll())
-        };
-
-        // 行的位置已减去滚动量，先换算回内容坐标再比较；上方多露出 `SETTINGS_GROUP_GAP`，
-        // 使分组的上沿可见。
-        let top = rect.y - layout.body.y + self.settings.scroll - SETTINGS_GROUP_GAP;
-        let bottom = rect.bottom() - layout.body.y + self.settings.scroll;
-
-        let scroll = scroll_to_show(self.settings.scroll, top, bottom, layout.body.h);
-        self.settings.scroll = scroll.clamp(0.0, max_scroll);
-    }
-
-    /// 按滚轮增量 `dy`（逻辑像素）滚动当前页，滚动位置限制在有效范围内。
-    pub(in crate::app) fn settings_scroll_by(&mut self, dy: f32) {
-        let (_, max) = self.settings_scroll_area();
-        // 列表收短后（如快捷键页收起一行）滚动量可能超出范围，从有效范围内的位置起算。
-        self.settings.scroll = (self.settings.scroll.min(max) - dy).clamp(0.0, max);
-        self.settings.scrolled_at = Some(Instant::now());
-        self.request_redraw();
-    }
-
     /// 返回「连接 Agent」卡片页的几何布局，供命中检测与滚动计算共用。
     pub(crate) fn agent_layout(&self, body: Rect) -> crate::layout::settings::agent::AgentLayout {
         let renderer = self.frame.renderer.as_ref();
         crate::layout::settings::agent::compute(self, body, &mut |font, size, text| {
             renderer.map_or(0.0, |r| r.measure(font, size, text))
         })
-    }
-
-    /// 当前设置页的滚动区域和最大滚动量：快捷键页为命令列表，其他页为正文。
-    pub(in crate::app) fn settings_scroll_area(&self) -> (Rect, f32) {
-        if self.settings.selected.page() == Some(SettingsPage::Keys) {
-            let keys = self.keys_layout();
-            (keys.list, keys.max_scroll())
-        } else {
-            let layout = self.settings_layout();
-            if layout.page == SettingsPage::Agent && !layout.searching {
-                return (layout.body, self.agent_layout(layout.body).max_scroll());
-            }
-            if layout.page == SettingsPage::Extensions && !layout.searching {
-                return (
-                    layout.body,
-                    self.extensions_layout(layout.body).max_scroll(),
-                );
-            }
-            if let Some(sub) = &layout.font_subpage_layout {
-                return (sub.scroll_body, sub.max_scroll());
-            }
-            (layout.body, layout.max_scroll())
-        }
-    }
-
-    /// 处理 `←` `→`（`forward` 为 `true` 时为 `→`）：数值减一或加一，分段控件左右移动。
-    pub(super) fn settings_step(&mut self, forward: bool) {
-        let setting = self.settings.selected;
-        self.settings.keyboard = true;
-
-        match setting.control() {
-            SettingControl::Stepper => self.settings_adjust(setting, forward),
-            SettingControl::Segmented => {
-                let Some(labels) = setting.segmented_labels() else {
-                    return;
-                };
-                let current = self.segmented_index(setting);
-                // 到两端后停止，不绕回。
-                let next = if forward {
-                    (current + 1).min(labels.len().saturating_sub(1))
-                } else {
-                    current.saturating_sub(1)
-                };
-                self.set_segmented_choice(setting, next);
-            }
-            SettingControl::Switch => self.settings_set_switch(setting, forward),
-            SettingControl::Font if forward => self.settings_open_menu(setting),
-            SettingControl::Choice if forward && setting.opens_font_subpage() => {
-                self.open_font_subpage(setting);
-            }
-            SettingControl::Font
-            | SettingControl::Text
-            | SettingControl::Command
-            | SettingControl::Choice
-            | SettingControl::Search
-            | SettingControl::CopyValue
-            | SettingControl::Link
-            | SettingControl::Button => {}
-        }
     }
 
     /// 处理「通用」页「检查更新」项的点击：macOS 上由 Sparkle 弹出更新窗口，其他平台在后台
@@ -1006,26 +724,6 @@ impl App {
         self.flash(t!("settings-version-copied", version = version));
     }
 
-    /// 处理 `↩` 或空格：输入框进入编辑，开关切换，格式化命令、「添加语言…」「排除的语言」弹出菜单，
-    /// 数值项和主题项向前一步（等同 `→`），版本号复制到剪贴板，链接在浏览器中打开，搜索项把焦点移到
-    /// 搜索框。
-    pub(super) fn settings_activate(&mut self) {
-        self.settings.keyboard = true;
-        let setting = self.settings.selected;
-
-        match setting.control() {
-            SettingControl::Font | SettingControl::Text => self.settings_start_editing(setting),
-            SettingControl::Switch => self.settings_toggle(setting),
-            SettingControl::Command | SettingControl::Choice | SettingControl::Button => {
-                self.settings_open_menu(setting)
-            }
-            SettingControl::CopyValue => self.settings_copy_value(setting),
-            SettingControl::Link => self.settings_open_link(setting),
-            SettingControl::Stepper | SettingControl::Segmented => self.settings_step(true),
-            SettingControl::Search => self.focus = Focus::KeySearch,
-        }
-    }
-
     pub(super) fn apply_markdown_focus(&mut self, on: bool) {
         if self.settings.standalone {
             return;
@@ -1049,432 +747,5 @@ impl App {
                 self.panels.sidebar.auto_hidden = true;
             }
         }
-    }
-
-    /// 开始编辑字体名、数字或命令：输入框中是当前的设置并全选，直接键入即替换。
-    pub(super) fn settings_start_editing(&mut self, setting: Setting) {
-        if matches!(&self.settings.editing, Some((s, _)) if *s == setting) {
-            self.focus = Focus::Setting;
-            return;
-        }
-
-        self.settings_leave_field();
-
-        let current = match setting {
-            Setting::MarkdownFontSize
-            | Setting::LineHeight
-            | Setting::LetterSpacing
-            | Setting::ContentWidth
-            | Setting::ParagraphSpacing => self.typography_field_text(setting),
-            Setting::TerminalShell => self.config.terminal_shell.clone(),
-            Setting::NetworkProxy => self.config.network_proxy.clone(),
-            Setting::AccentColor => self.config.ui_accent_color.clone(),
-            Setting::WorkspaceImageFolder => {
-                if self.workspace_config_root().is_none() {
-                    return;
-                }
-                self.panels.project_image_folder.clone()
-            }
-            setting if setting.is_sync_form_input() && !self.sync_form_can_edit() => return,
-            Setting::ExportSubpageName
-            | Setting::SyncFormRemoteUrl
-            | Setting::SyncFormBucketOrRepo
-            | Setting::SyncFormPrefixOrBranch
-            | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
-            Setting::ImageFolder => self.config.markdown_image_folder.clone(),
-            Setting::ImageName => self.config.markdown_image_name.clone(),
-            Setting::FilesExclude => (!self.config.files_exclude.is_empty())
-                .then(|| self.config.files_exclude.join(", ")),
-            Setting::SpellCheckDictionary => self
-                .config
-                .markdown_spell_check_dictionary
-                .as_ref()
-                .filter(|v| !v.is_empty())
-                .map(|v| v.join(", ")),
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPandocPath => self.config.export_pandoc_path.clone(),
-            _ => self.font_setting(setting).clone(),
-        };
-        let mut field = TextField::default();
-        field.set_text(current.as_deref().unwrap_or(""));
-        field.select_all();
-
-        self.settings.selected = setting;
-        self.settings.editing = Some((setting, field));
-        self.settings.editing_original = current;
-        self.settings.error = None;
-        self.focus = Focus::Setting;
-        self.reset_blink();
-        self.request_redraw();
-    }
-
-    /// 返回 `page` 上配置了但用不了的字体，以及原因；没有时返回 `None`。
-    ///
-    /// 这样的字体在启动时已改用默认字体，但设置中仍是原来的名字，因此在该行写明原因。
-    fn broken_font(&self, page: SettingsPage) -> Option<(Setting, String)> {
-        [
-            Setting::UiFont,
-            Setting::BodyFont,
-            Setting::HeadingFont,
-            Setting::CodeFont,
-            Setting::EditorFont,
-            Setting::TerminalFont,
-        ]
-        .into_iter()
-        .filter(|setting| setting.page() == Some(page))
-        .find_map(|setting| font_error(self.font_value(setting)).map(|error| (setting, error)))
-    }
-
-    /// 字体设置项 `setting` 在配置中的值：以逗号分隔的字体列表，未设置时为 `None`。
-    pub(in crate::app) fn font_value(&self, setting: Setting) -> &Option<String> {
-        match setting {
-            Setting::UiFont => &self.config.ui_font,
-            Setting::BodyFont => &self.config.markdown_body_font,
-            Setting::HeadingFont => &self.config.markdown_heading_font,
-            Setting::TerminalFont => &self.config.terminal_font,
-            _ => &self.config.editor_font,
-        }
-    }
-
-    fn font_setting(&mut self, setting: Setting) -> &mut Option<String> {
-        match setting {
-            Setting::UiFont => &mut self.config.ui_font,
-            Setting::BodyFont => &mut self.config.markdown_body_font,
-            Setting::HeadingFont => &mut self.config.markdown_heading_font,
-            Setting::TerminalFont => &mut self.config.terminal_font,
-            _ => &mut self.config.editor_font,
-        }
-    }
-
-    /// 离开正在编辑的输入框：先提交；字体名不对时放弃本次输入，字体设置退回开始编辑前的值，
-    /// 出错原因仍显示在该行。
-    ///
-    /// 换页、点击其他控件、按 `Tab` 时调用，不会因为名字不对而把用户困在输入框中；只有按 `↩`
-    /// 提交时，名字不对才停留在输入框里。
-    pub(super) fn settings_leave_field(&mut self) {
-        if self.settings.editing.is_none() {
-            return;
-        }
-        self.settings_commit_field();
-        let error = self.settings.error.take();
-        self.settings_cancel_field();
-        self.settings.error = error;
-    }
-
-    /// 键入时只更新配置中的值，不改变正在使用的字体。
-    ///
-    /// 键入到一半的名字（例如 `Menl`）本来就找不到，每敲一个字符就换一次字体会使界面反复变化。
-    /// 回车提交时才真正换字体。
-    pub(super) fn settings_live_font(&mut self) {
-        let Some((setting, field)) = self.settings.editing.as_ref() else {
-            return;
-        };
-
-        let setting = *setting;
-        if setting.control() != SettingControl::Font {
-            return;
-        }
-        let text = field.text().trim().to_owned();
-        *self.font_setting(setting) = (!text.is_empty()).then_some(text);
-        self.settings.error = None;
-    }
-
-    /// 放弃编辑：字体设置退回开始编辑前的值（键入过程中配置已被改为中间状态）。
-    ///
-    /// 格式化命令在键入时不改配置，因此不需要退回。
-    pub(super) fn settings_cancel_field(&mut self) {
-        let Some((setting, _)) = self.settings.editing.take() else {
-            return;
-        };
-
-        let original = self.settings.editing_original.take();
-        if setting.control() == SettingControl::Font {
-            *self.font_setting(setting) = original;
-        }
-        self.settings.error = None;
-
-        if self.focus == Focus::Setting {
-            self.focus = Focus::Settings;
-        }
-
-        self.request_redraw();
-    }
-
-    /// 提交正在编辑的字体名、数字或命令。
-    pub(super) fn settings_commit_field(&mut self) {
-        let Some((setting, field)) = self.settings.editing.as_ref() else {
-            return;
-        };
-        let (setting, text) = (*setting, field.text().trim().to_owned());
-        let value = (!text.is_empty()).then_some(text);
-
-        if self.commit_typography_field(setting, value.as_deref()) {
-            return;
-        }
-        match setting {
-            Setting::WorkspaceImageFolder => {
-                if let Some(root) = self.workspace_config_root().map(Path::to_path_buf)
-                    && let Err(e) = Config::save_project_image_folder(&root, value.as_deref())
-                {
-                    self.settings.error = Some((setting, e.to_string()));
-                    self.request_redraw();
-                    return;
-                }
-                self.panels.project_image_folder = value;
-                self.settings.editing = None;
-                self.settings.editing_original = None;
-                self.settings.error = None;
-                self.focus = Focus::Settings;
-                self.request_redraw();
-            }
-            Setting::ImageFolder | Setting::ImageName => {
-                if setting == Setting::ImageFolder {
-                    self.config.markdown_image_folder = value;
-                } else {
-                    self.config.markdown_image_name = value;
-                }
-                self.settings.editing = None;
-                self.settings.editing_original = None;
-                self.settings.error = None;
-                self.focus = Focus::Settings;
-                self.save_config();
-                self.request_redraw();
-            }
-            Setting::FilesExclude => {
-                self.config.files_exclude = value
-                    .map(|raw| {
-                        raw.split(',')
-                            .map(|s| s.trim().to_owned())
-                            .filter(|s| !s.is_empty())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                self.apply_file_filters();
-                self.settings.editing = None;
-                self.settings.editing_original = None;
-                self.settings.error = None;
-                self.focus = Focus::Settings;
-                self.save_config();
-                self.request_redraw();
-            }
-            Setting::SpellCheckDictionary => {
-                let mut seen = std::collections::HashSet::new();
-                let words: Vec<String> = value
-                    .as_deref()
-                    .unwrap_or("")
-                    .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .filter(|s| seen.insert(s.to_ascii_lowercase()))
-                    .map(str::to_owned)
-                    .collect();
-                self.config.markdown_spell_check_dictionary = (!words.is_empty()).then_some(words);
-                self.preview.markdown.spell_cache.clear();
-                self.preview.markdown.spell_deco_key = None;
-                self.finish_setting_edit();
-                self.save_config();
-                self.request_redraw();
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Setting::ExportPandocPath => {
-                self.config.export_pandoc_path = value;
-                self.settings.editing = None;
-                self.settings.editing_original = None;
-                self.settings.error = None;
-                self.focus = Focus::Settings;
-                self.save_config();
-                self.request_redraw();
-            }
-            Setting::ExportSubpageName
-            | Setting::SyncFormRemoteUrl
-            | Setting::SyncFormBucketOrRepo
-            | Setting::SyncFormPrefixOrBranch
-            | Setting::SyncFormRegion => {
-                self.commit_detail_subpage_field(setting, value);
-            }
-            Setting::TerminalShell => {
-                self.finish_setting_edit();
-                self.set_terminal_shell(value);
-            }
-            Setting::AccentColor => match value {
-                None => {
-                    self.finish_setting_edit();
-                    self.set_accent_color(None);
-                }
-                Some(raw) => {
-                    let Some(color) = plinth_theme::parse_hex_rgb(&raw) else {
-                        self.settings.error =
-                            Some((setting, t!("settings-accent-color-invalid").to_owned()));
-                        self.request_redraw();
-                        return;
-                    };
-                    self.finish_setting_edit();
-                    self.set_accent_color(Some(plinth_theme::format_hex_rgb(color)));
-                }
-            },
-            Setting::NetworkProxy => match value {
-                None => {
-                    self.config.network_proxy = None;
-                    self.config.system_proxy = None;
-                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::System);
-                    self.finish_setting_edit();
-                    self.save_config();
-                }
-                Some(raw) => {
-                    if plinth_editor::proxy::validate_custom_proxy(&raw).is_none() {
-                        self.settings.error =
-                            Some((setting, t!("settings-network-proxy-invalid").to_owned()));
-                        self.request_redraw();
-                        return;
-                    }
-                    self.config.network_proxy = Some(raw.clone());
-                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::Custom(
-                        raw,
-                    ));
-                    self.finish_setting_edit();
-                    self.save_config();
-                }
-            },
-            _ => self.settings_commit_font(setting, value),
-        }
-    }
-
-    fn finish_setting_edit(&mut self) {
-        self.settings.editing = None;
-        self.settings.editing_original = None;
-        self.settings.error = None;
-        self.focus = Focus::Settings;
-        self.request_redraw();
-    }
-
-    /// 提交字体名：立刻换字体并写回配置。
-    ///
-    /// 名字认不出来就留在输入框里，配置退回原值。
-    ///
-    /// 清空表示使用平台默认字体，这是允许的：配置中留空即默认，输入框中显示「系统默认」。
-    fn settings_commit_font(&mut self, setting: Setting, value: Option<String>) {
-        // 无法识别的字体名要在这里拦截：渲染层找不到字体时会静默回退到默认字体，
-        // 用户会以为设置已生效，但画面没有变化。
-        if let Some(message) = font_error(&value) {
-            self.settings.error = Some((setting, message));
-            self.request_redraw();
-            return;
-        }
-
-        let original = self.settings.editing_original.clone();
-        *self.font_setting(setting) = value;
-
-        match self.apply_fonts() {
-            Ok(()) => {
-                self.settings.editing = None;
-                self.settings.editing_original = None;
-                self.settings.error = None;
-                self.focus = Focus::Settings;
-                self.save_config();
-            }
-            Err(message) => {
-                // 无法应用时退回原值，配置中不保留无法使用的字体。
-                *self.font_setting(setting) = original;
-                self.settings.error = Some((setting, message));
-            }
-        }
-
-        self.request_redraw();
-    }
-
-    /// 应用字体菜单中选中的字体；`None` 表示系统默认。
-    ///
-    /// 字体不能使用时配置保持原值，原因显示在该行。
-    pub(in crate::app) fn settings_choose_font(&mut self, setting: Setting, value: Option<String>) {
-        self.settings.editing_original = self.font_setting(setting).clone();
-        self.settings_commit_font(setting, value);
-        self.settings.editing_original = None;
-    }
-
-    /// 字体菜单中选中字体 `name`：换掉列表中的第一个字体，其后的后备字体保留（`name` 原在其中
-    /// 时从中移去）。
-    pub(in crate::app) fn settings_choose_primary_font(&mut self, setting: Setting, name: &str) {
-        let current = self.font_value(setting).clone();
-        let list = plinth_config::font_list(current.as_deref());
-        let rest = list.into_iter().skip(1).filter(|&n| n != name);
-        let list: Vec<&str> = std::iter::once(name).chain(rest).collect();
-        self.settings_choose_font(setting, Some(list.join(", ")));
-    }
-
-    /// 「后备字体」中点击字体 `name`：不在列表中时加到末尾，已在其中时移去。第一个字体不变。
-    pub(in crate::app) fn settings_toggle_fallback_font(&mut self, setting: Setting, name: &str) {
-        let current = self.font_value(setting).clone();
-        let mut list = plinth_config::font_list(current.as_deref());
-        if list.first().is_none_or(|&first| first == name) {
-            return;
-        }
-        match list.iter().position(|&n| n == name) {
-            Some(at) => _ = list.remove(at),
-            None => list.push(name),
-        }
-        self.settings_choose_font(setting, Some(list.join(", ")));
-    }
-
-    /// 放大或缩小字号（`⌘+` `⌘−`），`⌘0` 还原（`up` 为 `None`）。
-    ///
-    /// 焦点在终端时调整终端字号，否则调整编辑区字号，两者互不影响；还原即回到默认字号。改动
-    /// 写回配置，界面字号不变。
-    pub(super) fn step_font_size(&mut self, up: Option<bool>) {
-        // 当前标签是 PDF、图片或仅预览的 JSON 时缩放预览。
-        if !self.focus.in_terminal()
-            && (self.zoom_pdf(up, None) || self.zoom_picture(up, None) || self.step_json_zoom(up))
-        {
-            return;
-        }
-        self.step_font_size_in(self.focus.in_terminal(), up);
-    }
-
-    /// 同 [`Self::step_font_size`]，由 `terminal` 指定调整终端还是编辑区的字号。
-    pub(super) fn step_font_size_in(&mut self, terminal: bool, up: Option<bool>) {
-        let pick = |fonts: ViewFonts| if terminal { fonts.terminal } else { fonts.code };
-        let current = pick(ViewFonts::of(&self.config));
-        let next = up.map(|up| step(current, up, Config::EDITOR_SIZE_RANGE));
-        if next == Some(current) {
-            let size = current.to_string();
-            self.flash(if terminal {
-                t!("settings-terminal-font-size-limit", size = size)
-            } else {
-                t!("settings-font-size-limit", size = size)
-            });
-            return;
-        }
-        if terminal {
-            self.config.terminal_size = next;
-        } else {
-            self.config.editor_size = next;
-        }
-
-        let size = pick(ViewFonts::of(&self.config)).to_string();
-        self.apply_font_sizes();
-        self.save_config();
-        self.flash(if terminal {
-            t!("settings-terminal-font-size", size = size)
-        } else {
-            t!("settings-font-size", size = size)
-        });
-    }
-
-    /// 按档位（[`ZOOM_STEPS`]）放大或缩小界面（`up` 为 `true` 时放大），`up` 为 `None` 时还原为
-    /// 100%。
-    ///
-    /// 配置文件中写了档位以外的值时，移到该方向上最近的档位。改动写回配置。
-    pub(super) fn step_zoom(&mut self, up: Option<bool>) {
-        let current = self.config.ui_zoom.unwrap_or(100);
-        let next = match up {
-            Some(true) => ZOOM_STEPS.into_iter().find(|&zoom| zoom > current),
-            Some(false) => ZOOM_STEPS.into_iter().rev().find(|&zoom| zoom < current),
-            None => Some(100),
-        };
-        let Some(next) = next else {
-            self.flash(t!("settings-zoom-limit", zoom = current.to_string()));
-            return;
-        };
-        self.set_zoom(next);
-        self.flash(t!("settings-zoom", zoom = next.to_string()));
     }
 }

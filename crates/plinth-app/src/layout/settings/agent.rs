@@ -22,15 +22,16 @@ const PILL_H: f32 = 20.0;
 const ACTION_BTN_H: f32 = SETTINGS_CONTROL_H;
 pub(crate) const TOGGLE_ROW_H: f32 = 40.0;
 
-const SKILL_COMMAND: &str = "npx skills add DEEIX-AI/plinth";
-const AGENT_PROMPT: &str = "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md";
+pub(crate) const SKILL_COMMAND: &str = "npx skills add DEEIX-AI/plinth";
+pub(crate) const AGENT_PROMPT: &str = "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md";
+pub(crate) const CLI_EXAMPLES_TEXT: &str = "plinth-cli ls\nplinth-cli outline notes/draft.md\nplinth-cli read notes/draft.md --json\nplinth-cli guide";
 const CLI_EXAMPLES: [&str; 4] = [
     "plinth-cli ls",
     "plinth-cli outline notes/draft.md",
     "plinth-cli read notes/draft.md --json",
     "plinth-cli guide",
 ];
-const HOOK_COMMAND: &str =
+pub(crate) const HOOK_COMMAND: &str =
     "plinth-cli attr hook --workspace . --harness claude --event post --json";
 
 pub(crate) struct SnippetBox {

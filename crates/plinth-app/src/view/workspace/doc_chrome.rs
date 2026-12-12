@@ -639,30 +639,9 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
     }
     let p = &{ app.palette };
     let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
-    let btn_y = vh.y + (vh.h - BUTTON_SMALL) * 0.5;
-    let back_rect = Rect::new(vh.x + 12.0, btn_y, BUTTON_SMALL, BUTTON_SMALL).intersect(vh);
-    let fwd_rect = Rect::new(vh.x + 38.0, btn_y, BUTTON_SMALL, BUTTON_SMALL).intersect(vh);
-    if front {
-        app.hits.workspace_history = [back_rect, fwd_rect];
-    }
 
     frame.with_opacity(dim, |frame| {
-        for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
-            if rect.w <= 0.0 {
-                continue;
-            }
-            let enabled = front && app.can_step_workspace_path(forward);
-            let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
-            draw_button(frame, p, rect, vh, hovered, false);
-            let color = if !enabled {
-                p.chrome_icon().alpha(0.32)
-            } else if hovered {
-                p.text
-            } else {
-                p.chrome_icon()
-            };
-            icons::nav_arrow(frame, center(rect), forward, color, rect);
-        }
+        super::top_bar::draw_history_buttons(app, frame, vh, vh.x + 12.0, front);
 
         let actions_left = if app.layout.doc_actions.w > 0.0 {
             app.layout.doc_actions.x - 10.0
@@ -673,50 +652,10 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
         let row = Rect::new(crumb_x, vh.y, (actions_left - crumb_x).max(0.0), vh.h);
         if row.w > 24.0 {
             let segments = super::top_bar::writing_breadcrumb_segments(app);
-            let sep_w: f32 = 16.0;
-            let mut x = row.x;
-            let last_idx = segments.len().saturating_sub(1);
-            for (idx, seg) in segments.iter().enumerate() {
-                if x >= row.right() {
-                    break;
-                }
-                let is_last = idx == last_idx;
-                let remaining = (row.right() - x).max(0.0);
-                let reserve = if is_last {
-                    0.0
-                } else {
-                    (sep_w + 48.0).min(remaining * 0.6)
-                };
-                let room = (remaining - reserve).max(24.0).min(remaining);
-                let text = ellipsize(frame, seg, app.fonts.ui, room);
-                let seg_color = if is_last && front {
-                    p.text_muted
-                } else {
-                    p.text_dim
-                };
-                x = ui_text(frame, app, x, row, &text, seg_color, row);
-                if !is_last && x + sep_w < row.right() {
-                    icons::chevron(
-                        frame,
-                        (x + sep_w * 0.5, row.y + row.h * 0.5 + 0.5),
-                        4.5,
-                        icons::Direction::Right,
-                        p.text_dim,
-                        row,
-                    );
-                    x += sep_w;
-                }
-            }
-            if front && app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right()
-            {
-                let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-                    p.modified_dot
-                } else {
-                    p.text_dim.alpha(0.6)
-                };
-                let cy = row.y + row.h * 0.5;
-                frame.rect_clipped(Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0), dot_color, 3.0, row);
-            }
+            let last_color = if front { p.text_muted } else { p.text_dim };
+            super::top_bar::draw_nav_breadcrumbs(
+                app, frame, row, &segments, 16.0, last_color, p.text_dim, front,
+            );
         }
     });
 

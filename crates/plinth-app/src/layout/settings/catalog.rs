@@ -548,7 +548,7 @@ pub enum Setting {
     ImageLocalizeRemote,
     /// 图像与附件页：扫描工作区并安全清理未被任何笔记引用的本地图片。
     CleanUnusedImages,
-    /// 同步页规划占位：图形化同步通道配置。
+    /// 同步页：打开「同步通道配置」表单二级页面。
     SyncProfileForm,
     /// 同步页：当前工作区云盘托管、常用目录数量与同步安全状态只读概览。
     SyncStatusOverview,

@@ -67,7 +67,7 @@ mod table;
 
 pub use base_embed::{
     BASE_EMBED_CHECK, BASE_EMBED_NOTE, BASE_EMBED_OPEN, BASE_EMBED_VIEW, BaseEmbedData,
-    BaseEmbedResolver, BaseEmbedResult,
+    BaseEmbedResolver, BaseEmbedResult, summary_short_label,
 };
 use block::is_fence;
 pub use block::{CALLOUT, LaidBlock, Scroller};

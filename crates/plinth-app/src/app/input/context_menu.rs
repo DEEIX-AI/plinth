@@ -405,7 +405,10 @@ pub enum MenuCommand {
     /// 桌面主菜单里的编辑器/应用命令。
     DesktopAction(Action),
     /// 桌面主菜单里的「待实现」占位项（始终禁用）。
-    Planned(&'static str),
+    Planned(
+        &'static str,
+        Option<crate::app::desktop_menu::spec::MenuAnchorIcon>,
+    ),
     /// 桌面主菜单里的「检查更新…」。
     CheckForUpdates,
     /// 桌面主菜单里的帮助链接（标题与网址）。
@@ -664,7 +667,7 @@ impl MenuCommand {
             MenuCommand::DesktopAction(action) => {
                 crate::app::input::desktop_menu::spec::action_title(action)
             }
-            MenuCommand::Planned(_) => "",
+            MenuCommand::Planned(..) => "",
             MenuCommand::CheckForUpdates => t!("menu-check-updates"),
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
@@ -1010,8 +1013,12 @@ pub enum MenuEntry {
     Alternate(MenuCommand, bool),
     /// 分隔线。
     Separator,
-    /// 子菜单，参数为标题和子项。
-    Submenu(String, Vec<MenuEntry>),
+    /// 子菜单，参数为标题、可选语义锚点图标和子项。
+    Submenu(
+        String,
+        Option<crate::app::desktop_menu::spec::MenuAnchorIcon>,
+        Vec<MenuEntry>,
+    ),
 }
 
 impl MenuEntry {
@@ -1031,7 +1038,7 @@ impl MenuEntry {
                             return Some(*command);
                         }
                     }
-                    MenuEntry::Submenu(_, items) => {
+                    MenuEntry::Submenu(_, _, items) => {
                         if let Some(command) = walk(items, seen, tag) {
                             return Some(command);
                         }
@@ -1050,7 +1057,7 @@ impl MenuEntry {
             MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
                 *c == command && *enabled
             }
-            MenuEntry::Submenu(_, items) => MenuEntry::offers(items, command),
+            MenuEntry::Submenu(_, _, items) => MenuEntry::offers(items, command),
             MenuEntry::Separator | MenuEntry::Heading(_) => false,
         })
     }

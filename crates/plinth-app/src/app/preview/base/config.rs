@@ -206,7 +206,7 @@ impl App {
                         .map(|op| Item(BaseSummary(Some(op)), true)),
                 );
                 entries.push(Separator);
-                entries.push(Submenu(t!("base-summary").into(), sum_entries));
+                entries.push(Submenu(t!("base-summary").into(), None, sum_entries));
                 entries.push(Separator);
                 entries.push(Item(BaseMoveColumnLeft, menu.col_index > 0));
                 entries.push(Item(

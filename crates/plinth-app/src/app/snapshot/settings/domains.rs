@@ -375,8 +375,8 @@ fn v010_scope_pruning_hides_deferred_modules_and_preserves_legacy_configs() {
         for entry in entries {
             match entry {
                 DesktopEntry::Command(a) => out.push(*a),
-                DesktopEntry::Group(_, actions) => out.extend_from_slice(actions),
-                DesktopEntry::Submenu(_, children) => walk_entries(children, out),
+                DesktopEntry::Group(_, _, actions) => out.extend_from_slice(actions),
+                DesktopEntry::Submenu(_, _, children) => walk_entries(children, out),
                 _ => {}
             }
         }

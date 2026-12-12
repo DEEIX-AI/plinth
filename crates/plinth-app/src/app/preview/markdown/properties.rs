@@ -602,7 +602,11 @@ impl App {
                         .collect();
                 let mut menu = vec![MenuEntry::Item(MenuCommand::EditProperty, field.editable)];
                 if field.editable {
-                    menu.push(MenuEntry::Submenu(t!("properties-type").into(), kinds));
+                    menu.push(MenuEntry::Submenu(
+                        t!("properties-type").into(),
+                        None,
+                        kinds,
+                    ));
                     let kind = self.property_kind(&field);
                     if kind == Kind::Checkbox {
                         menu.extend([

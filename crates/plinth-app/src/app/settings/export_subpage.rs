@@ -3,7 +3,8 @@
 use plinth_config::{ExportImageScale, ExportPreset, FrontMatterExport, PdfPageSize};
 use plinth_i18n::t;
 
-use crate::app::{App, Focus};
+use crate::app::App;
+use crate::app::settings::ActiveSubpage;
 use crate::layout::Setting;
 
 /// 「导出预设管理」二级页面状态。
@@ -25,43 +26,17 @@ impl App {
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
         let preset_id = self.export_presets.active_id.clone();
-        self.settings.scroll = 0.0;
-        self.settings.hover = None;
-        self.settings.keyboard = false;
-        self.settings.error = None;
-        self.settings.export_subpage = Some(ExportSubpageState {
+        let subpage = ActiveSubpage::Export(ExportSubpageState {
             preset_id,
             return_scroll,
             return_selected,
         });
-        self.settings.selected = Setting::ExportSubpagePreset;
-        self.focus = Focus::Settings;
-        self.ime.field_preedit.clear();
-        self.request_redraw();
-    }
-
-    /// 关闭「导出预设管理」二级页面并恢复入口页滚动与选中状态。
-    pub(crate) fn close_export_subpage(&mut self) -> bool {
-        let Some(state) = self.settings.export_subpage.take() else {
-            return false;
-        };
-        self.settings_leave_field();
-        self.settings.scroll = state.return_scroll;
-        self.settings.selected = state
-            .return_selected
-            .unwrap_or(Setting::ExportPresetsManager);
-        self.settings.hover = None;
-        self.settings.keyboard = false;
-        self.settings.error = None;
-        self.focus = Focus::Settings;
-        self.ime.field_preedit.clear();
-        self.request_redraw();
-        true
+        self.enter_settings_subpage(subpage, Setting::ExportSubpagePreset);
     }
 
     /// 返回当前在二级页中被选中的预设下标。
     pub(crate) fn export_subpage_selected_index(&self) -> usize {
-        let Some(sub) = &self.settings.export_subpage else {
+        let Some(sub) = self.settings.export_subpage() else {
             return 0;
         };
         self.export_presets
@@ -79,7 +54,7 @@ impl App {
 
     /// 在二级页内切换当前正在编辑的导出预设。
     pub(crate) fn export_subpage_select_preset(&mut self, index: usize) {
-        if self.settings.export_subpage.is_none() {
+        if self.settings.export_subpage().is_none() {
             return;
         }
         let Some(preset_id) = self
@@ -91,7 +66,7 @@ impl App {
             return;
         };
         self.settings_leave_field();
-        if let Some(sub) = &mut self.settings.export_subpage {
+        if let Some(sub) = self.settings.export_subpage_mut() {
             sub.preset_id = preset_id;
             self.request_redraw();
         }
@@ -131,7 +106,7 @@ impl App {
         copy.name = name;
 
         self.export_presets.upsert(copy);
-        if let Some(sub) = &mut self.settings.export_subpage {
+        if let Some(sub) = self.settings.export_subpage_mut() {
             sub.preset_id = id;
         }
         self.persist_export_presets();
@@ -148,7 +123,7 @@ impl App {
         }
         if self.export_presets.remove(&id) {
             self.sync_active_preset_to_config();
-            if let Some(sub) = &mut self.settings.export_subpage {
+            if let Some(sub) = self.settings.export_subpage_mut() {
                 sub.preset_id = self.export_presets.active_id.clone();
             }
             self.persist_export_presets();
@@ -162,6 +137,30 @@ impl App {
         let idx = self.export_subpage_selected_index();
         let preset = &self.export_presets.presets[idx];
         self.export_presets.presets.len() > 1 && preset.id != "default"
+    }
+
+    /// 返回「导出预设管理」二级页名称文本框的当前展示值与占位符。
+    pub(super) fn export_subpage_field_display(&self) -> (Option<String>, &'static str) {
+        (
+            self.settings
+                .export_subpage()
+                .map(|_| self.export_subpage_preset().name.clone()),
+            t!("settings-export-subpage-name-placeholder"),
+        )
+    }
+
+    /// 开始编辑「导出预设管理」二级页预设名称文本框时读取初始文本。
+    pub(super) fn export_subpage_field_raw(&self) -> Option<String> {
+        self.settings
+            .export_subpage()
+            .map(|_| self.export_subpage_preset().name.clone())
+    }
+
+    /// 提交「导出预设管理」二级页预设名称文本框的新值并退出编辑态。
+    pub(super) fn commit_export_subpage_name(&mut self, value: Option<String>) -> bool {
+        self.set_export_subpage_name(value);
+        self.finish_setting_edit();
+        true
     }
 
     /// 更新当前编辑预设的显示名称。

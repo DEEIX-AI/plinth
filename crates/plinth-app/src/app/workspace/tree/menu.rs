@@ -370,15 +370,19 @@ fn notebook_note_first_file_menu(
         Item(SplitDown, true),
         Separator,
         Item(TreeCopyNoteLink, true),
-        Submenu(t!("menu-tree-copy-as-group").to_owned(), copy_as),
-        Submenu(t!("menu-export-group").to_owned(), export),
+        Submenu(t!("menu-tree-copy-as-group").to_owned(), None, copy_as),
+        Submenu(
+            t!("menu-export-group").to_owned(),
+            Some(crate::app::desktop_menu::spec::MenuAnchorIcon::Export),
+            export,
+        ),
         Separator,
         Item(Rename, true),
         Item(TreeDuplicateNotePlanned, false),
         Item(TreeMoveToPlanned, false),
         Item(Delete, true),
         Separator,
-        Submenu(t!("menu-tree-file-ops-group").to_owned(), file_ops),
+        Submenu(t!("menu-tree-file-ops-group").to_owned(), None, file_ops),
     ]);
     menu
 }

@@ -258,7 +258,7 @@ fn a_font_can_be_chosen_from_the_menu() {
         use crate::app::input::context_menu::{MenuEntry, fallback_font_menu, font_menu};
         assert!(matches!(
             font_menu(Setting::EditorFont, None).last(),
-            Some(MenuEntry::Submenu(title, _)) if title == "后备字体"
+            Some(MenuEntry::Submenu(title, _, _)) if title == "后备字体"
         ));
         let entries = fallback_font_menu(None);
         assert!(!entries.is_empty());
@@ -399,7 +399,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     app.settings_open_menu(Setting::BodyFont);
     assert_eq!(app.font_subpage_setting(), Some(Setting::BodyFont));
     assert_eq!(
-        app.settings.font_subpage.as_ref().map(|sub| sub.filter),
+        app.settings.font_subpage().map(|sub| sub.filter),
         Some(crate::app::settings::FontFilter::All)
     );
 
@@ -421,7 +421,7 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
     app.settings_open_menu(Setting::CodeFont);
     assert_eq!(app.font_subpage_setting(), Some(Setting::CodeFont));
     assert_eq!(
-        app.settings.font_subpage.as_ref().map(|sub| sub.filter),
+        app.settings.font_subpage().map(|sub| sub.filter),
         Some(crate::app::settings::FontFilter::Monospace)
     );
     let mono_count = installed.iter().filter(|f| f.monospace).count();
@@ -1204,36 +1204,21 @@ fn font_subpage_manages_ordered_fallback_chain_filters_and_renders_live_previews
     );
 
     app.settings
-        .font_subpage
-        .as_mut()
+        .font_subpage_mut()
         .unwrap()
         .search
         .set_text("plinth-missing-font-xyz");
     app.font_subpage_submit_custom();
-    assert!(
-        app.settings
-            .font_subpage
-            .as_ref()
-            .unwrap()
-            .custom_error
-            .is_some()
-    );
+    assert!(app.settings.font_subpage().unwrap().custom_error.is_some());
 
     app.settings
-        .font_subpage
-        .as_mut()
+        .font_subpage_mut()
         .unwrap()
         .search
         .set_text(&name_a);
     app.font_subpage_submit_custom();
-    assert_eq!(
-        app.settings.font_subpage.as_ref().unwrap().custom_error,
-        None
-    );
-    assert_eq!(
-        app.settings.font_subpage.as_ref().unwrap().search.text(),
-        ""
-    );
+    assert_eq!(app.settings.font_subpage().unwrap().custom_error, None);
+    assert_eq!(app.settings.font_subpage().unwrap().search.text(), "");
     assert_eq!(app.font_chain_for(Setting::BodyFont).len(), 3);
 
     // 3. 三路筛选与搜索。
@@ -1251,8 +1236,7 @@ fn font_subpage_manages_ordered_fallback_chain_filters_and_renders_live_previews
     );
     app.font_subpage_set_filter(FontFilter::All);
     app.settings
-        .font_subpage
-        .as_mut()
+        .font_subpage_mut()
         .unwrap()
         .search
         .set_text(&name_b);

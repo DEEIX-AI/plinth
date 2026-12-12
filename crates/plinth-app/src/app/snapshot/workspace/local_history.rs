@@ -7,9 +7,9 @@ fn flatten_actions(entries: Vec<DesktopEntry>) -> Vec<Action> {
     for entry in entries {
         match entry {
             DesktopEntry::Command(a) => actions.push(a),
-            DesktopEntry::Group(_, group) => actions.extend_from_slice(group),
-            DesktopEntry::Submenu(_, children) => actions.extend(flatten_actions(children)),
-            DesktopEntry::Planned(_)
+            DesktopEntry::Group(_, _, group) => actions.extend_from_slice(group),
+            DesktopEntry::Submenu(_, _, children) => actions.extend(flatten_actions(children)),
+            DesktopEntry::Planned(..)
             | DesktopEntry::Divider
             | DesktopEntry::ToggleFullscreen
             | DesktopEntry::Link(_, _) => {}

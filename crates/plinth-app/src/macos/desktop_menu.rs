@@ -32,9 +32,9 @@ use crate::app::desktop_menu::DesktopMenuState as MenuState;
 
 enum Entry {
     Command(Action),
-    Group(&'static str, &'static [Action]),
-    Submenu(&'static str, Vec<Entry>),
-    Planned(&'static str),
+    Group(&'static str, Option<MenuAnchorIcon>, &'static [Action]),
+    Submenu(&'static str, Option<MenuAnchorIcon>, Vec<Entry>),
+    Planned(&'static str, Option<MenuAnchorIcon>),
     System(&'static str, Sel),
     Link(&'static str, &'static str),
     Divider,
@@ -44,11 +44,11 @@ impl From<DesktopEntry> for Entry {
     fn from(entry: DesktopEntry) -> Self {
         match entry {
             DesktopEntry::Command(action) => Self::Command(action),
-            DesktopEntry::Group(title, actions) => Self::Group(title, actions),
-            DesktopEntry::Submenu(title, children) => {
-                Self::Submenu(title, children.into_iter().map(Into::into).collect())
+            DesktopEntry::Group(title, icon, actions) => Self::Group(title, icon, actions),
+            DesktopEntry::Submenu(title, icon, children) => {
+                Self::Submenu(title, icon, children.into_iter().map(Into::into).collect())
             }
-            DesktopEntry::Planned(title) => Self::Planned(title),
+            DesktopEntry::Planned(title, icon) => Self::Planned(title, icon),
             DesktopEntry::Link(title, url) => Self::Link(title, url),
             DesktopEntry::ToggleFullscreen | DesktopEntry::Divider => Self::Divider,
         }
@@ -230,7 +230,7 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
             let fullscreen = System(t!("menu-fullscreen"), sel!(toggleFullScreen:));
             append(window_menu, &fullscreen, target, false, None);
             append(window_menu, &Divider, target, false, None);
-            let tabs = Group(t!("menu-tabs-and-splits"), spec::window_tab_actions());
+            let tabs = Group(t!("menu-tabs-and-splits"), None, spec::window_tab_actions());
             append(window_menu, &tabs, target, false, None);
         }
 
@@ -245,8 +245,7 @@ pub(crate) fn install(run: impl Fn(Action) + Send + Sync + 'static) {
 fn entry_icon(entry: &Entry) -> Option<MenuAnchorIcon> {
     match entry {
         Entry::Command(action) => spec::action_icon(*action),
-        Entry::Submenu(title, _) | Entry::Group(title, _) => spec::submenu_icon(title),
-        Entry::Planned(title) => spec::planned_icon(title),
+        Entry::Submenu(_, icon, _) | Entry::Group(_, icon, _) | Entry::Planned(_, icon) => *icon,
         Entry::System(..) | Entry::Link(..) | Entry::Divider => None,
     }
 }
@@ -331,7 +330,7 @@ unsafe fn append(
     unsafe {
         let item = match entry {
             Entry::Command(action) => action_item(*action, target),
-            Entry::Group(title, actions) => {
+            Entry::Group(title, _, actions) => {
                 let children: Vec<_> = actions.iter().copied().map(Entry::Command).collect();
                 submenu(title, &children, target, false).map(|(item, _)| {
                     if let Some(&action) = actions.first()
@@ -348,13 +347,15 @@ unsafe fn append(
                     item
                 })
             }
-            Entry::Submenu(title, children) => {
+            Entry::Submenu(title, _, children) => {
                 submenu(title, children, target, false).map(|(item, _)| item)
             }
-            Entry::Planned(title) => native_item(&spec::planned_title(title), None).map(|item| {
-                let () = msg_send![&*item, setEnabled: Bool::NO];
-                item
-            }),
+            Entry::Planned(title, _) => {
+                native_item(&spec::planned_title(title), None).map(|item| {
+                    let () = msg_send![&*item, setEnabled: Bool::NO];
+                    item
+                })
+            }
             Entry::System(title, selector) => native_item(title, Some(*selector)),
             Entry::Link(title, url) => native_item(title, Some(sel!(plinthOpenHelpLink:)))
                 .and_then(|item| {

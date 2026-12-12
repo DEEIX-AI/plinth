@@ -25,15 +25,6 @@ pub(super) fn draw(
         draw_catalog_section(app, frame, sub, clip)
     });
 
-    if app.settings.scroll > 0.5 {
-        frame.rect_clipped(
-            Rect::new(clip.x, clip.y, clip.w, 1.0),
-            app.palette.chrome_border(),
-            0.0,
-            clip,
-        );
-    }
-
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
         ScrollArea::Settings,
@@ -284,8 +275,7 @@ fn draw_catalog_section(
     let clear_hovered = app.settings.hover == Some(SettingsPart::FontCatalogSearchClear);
     let mut search_field = app
         .settings
-        .font_subpage
-        .as_mut()
+        .font_subpage_mut()
         .map(|s| std::mem::take(&mut s.search))
         .unwrap_or_else(|| TextField::with_text("", false));
     let caret = widgets::search_field(
@@ -299,14 +289,13 @@ fn draw_catalog_section(
         clear_hovered,
         sub.search.right() - 8.0,
     );
-    if let Some(s) = &mut app.settings.font_subpage {
+    if let Some(s) = app.settings.font_subpage_mut() {
         s.search = search_field;
     }
 
     let active_filter = app
         .settings
-        .font_subpage
-        .as_ref()
+        .font_subpage()
         .map_or(FontFilter::All, |s| s.filter);
     let hovered_filter = match app.settings.hover {
         Some(SettingsPart::FontCatalogFilter(f)) => Some(f.index()),
@@ -328,8 +317,7 @@ fn draw_catalog_section(
 
     let custom_error = app
         .settings
-        .font_subpage
-        .as_ref()
+        .font_subpage()
         .and_then(|s| s.custom_error.clone());
     if let (Some(err_rect), Some(err)) = (sub.custom_error_rect, custom_error) {
         let shown = ellipsize(frame, &err, app.fonts.ui_small, err_rect.w);

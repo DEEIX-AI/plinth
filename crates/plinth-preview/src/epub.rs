@@ -299,28 +299,7 @@ pub(super) fn parent(path: &str) -> &str {
 
 /// 解码地址中的百分号转义（`%20` 等）；不成对的 `%` 原样保留，结果不是 UTF-8 时按有损方式转换。
 fn percent_decode(text: &str) -> String {
-    if !text.contains('%') {
-        return text.to_owned();
-    }
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|h| std::str::from_utf8(h).ok());
-        match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-            Some(b) if bytes[i] == b'%' => {
-                out.push(b);
-                i += 3;
-            }
-            _ => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    plinth_core::percent::decode_lossy(text)
 }
 
 /// 把 UTF-8 的 XML 字节解码并有界展开/剥离 DOCTYPE 内部子集，便于以 `allow_dtd: false` 安全解析。

@@ -1,6 +1,10 @@
 //! Embedded Obsidian Bases (`.base`) layout inside Markdown previews (`![[file.base]]`,
 //! `![[file.base#View]]`, and fenced ```` ```base ```` blocks).
 
+mod cards;
+mod list;
+mod table;
+
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,10 +14,7 @@ use plinth_markdown::base::{CellValue, EvaluatedView, FileProp, PropRef, Summary
 use plinth_markdown::note_links::WIKI_TARGET;
 use plinth_render::{Color, Faux, FontKind, Rect, Stroke};
 
-use super::{
-    Cx, Flow, ImageStatus, Item, Out, SCROLL_BAR_ROOM, Scroller, property_chip_colors,
-    rounded_frame,
-};
+use super::{Cx, Flow, Item, Out, property_chip_colors, rounded_frame};
 
 /// Internal action URL prefix for switching views on an embedded Base card (`<embed_key>\0<idx>`).
 pub const BASE_EMBED_VIEW: &str = "\u{1}base-view:";
@@ -24,14 +25,14 @@ pub const BASE_EMBED_OPEN: &str = "\u{1}base-open:";
 /// Internal action URL prefix for opening a workspace note row inside an embedded Base (`<rel_path>`).
 pub const BASE_EMBED_NOTE: &str = "\u{1}base-note:";
 
-const MAX_EMBED_ROWS: usize = 25;
+pub(super) const MAX_EMBED_ROWS: usize = 25;
 const CARD_RADIUS: f32 = 8.0;
 const HEADER_H: f32 = 34.0;
-const TABLE_HEADER_H: f32 = 30.0;
-const TABLE_ROW_H: f32 = 30.0;
-const GROUP_H: f32 = 26.0;
-const SUMMARY_H: f32 = 28.0;
-const LIST_ROW_H: f32 = 30.0;
+pub(super) const TABLE_HEADER_H: f32 = 30.0;
+pub(super) const TABLE_ROW_H: f32 = 30.0;
+pub(super) const GROUP_H: f32 = 26.0;
+pub(super) const SUMMARY_H: f32 = 28.0;
+pub(super) const LIST_ROW_H: f32 = 30.0;
 const FOOTER_H: f32 = 26.0;
 
 /// Pre-evaluated embedded Base view passed from the host application into `plinth-typeset`.
@@ -369,456 +370,6 @@ impl Cx<'_, '_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn layout_embed_table(
-        &mut self,
-        data: &BaseEmbedData,
-        x: f32,
-        y: f32,
-        width: f32,
-        size: f32,
-        small: f32,
-        out: &mut Out,
-    ) -> (f32, usize) {
-        let eval = &data.evaluated;
-        if eval.columns.is_empty() {
-            return (0.0, 0);
-        }
-
-        let col_widths = self.measure_embed_columns(data, width, small);
-        let mut edges = Vec::with_capacity(col_widths.len() + 1);
-        edges.push(0.0_f32);
-        for &w in &col_widths {
-            edges.push(edges.last().copied().unwrap_or(0.0) + w);
-        }
-        let total_w = edges.last().copied().unwrap_or(width).max(width);
-        let hscroll = total_w > width + 0.5;
-        let first_item = out.items.len();
-
-        // Column header row.
-        let hdr_rect = Rect::new(x, y, total_w, TABLE_HEADER_H);
-        out.items.push(Item::Fill {
-            rect: Rect::new(x + 1.0, y, total_w - 2.0, TABLE_HEADER_H),
-            color: self.colors.table_stripe,
-            radius: 0.0,
-        });
-        for (col_idx, col) in eval.columns.iter().enumerate() {
-            let cx = x + edges[col_idx];
-            let cw = edges[col_idx + 1] - edges[col_idx];
-            let cell = Rect::new(cx, y, cw, TABLE_HEADER_H);
-            let room = (cw - 16.0).max(0.0);
-            let fitted = self.fit_embed_text(FontKind::Ui, small, &col.label, room);
-            let right_num = is_embed_numeric_col(eval, col_idx);
-            let lx = if right_num {
-                let tw = self.frame.measure(FontKind::Ui, small, &fitted);
-                (cell.right() - 8.0 - tw).max(cell.x + 8.0)
-            } else {
-                cell.x + 8.0
-            };
-            self.push_embed_text(&fitted, lx, cell, small, true, self.colors.muted, out);
-            if col_idx + 1 < eval.columns.len() {
-                out.items.push(Item::Fill {
-                    rect: Rect::new(cell.right() - 1.0, y + 6.0, 1.0, TABLE_HEADER_H - 12.0),
-                    color: self.colors.table_line,
-                    radius: 0.0,
-                });
-            }
-        }
-        out.items.push(Item::Fill {
-            rect: Rect::new(x + 1.0, hdr_rect.bottom() - 1.0, total_w - 2.0, 1.0),
-            color: self.colors.table_line,
-            radius: 0.0,
-        });
-
-        let mut cy = hdr_rect.bottom();
-        let mut shown = 0usize;
-
-        for group in &eval.groups {
-            if shown >= MAX_EMBED_ROWS {
-                break;
-            }
-            if eval.active_group.is_some() {
-                let gr = Rect::new(x + 1.0, cy, total_w - 2.0, GROUP_H);
-                out.items.push(Item::Fill {
-                    rect: gr,
-                    color: self.colors.table_head,
-                    radius: 0.0,
-                });
-                let label = if group.label.is_empty() {
-                    t!("base-group-empty").to_owned()
-                } else {
-                    format!("{} ({})", group.label, group.rows.len())
-                };
-                self.push_embed_text(&label, x + 10.0, gr, small, true, self.colors.muted, out);
-                out.items.push(Item::Fill {
-                    rect: Rect::new(x + 1.0, gr.bottom() - 1.0, total_w - 2.0, 1.0),
-                    color: self.colors.table_line,
-                    radius: 0.0,
-                });
-                cy += GROUP_H;
-            }
-
-            for (r_idx, row) in group.rows.iter().enumerate() {
-                if shown >= MAX_EMBED_ROWS {
-                    break;
-                }
-                let rrect = Rect::new(x, cy, total_w, TABLE_ROW_H);
-                if !r_idx.is_multiple_of(2) {
-                    out.items.push(Item::Fill {
-                        rect: Rect::new(x + 1.0, cy, total_w - 2.0, TABLE_ROW_H),
-                        color: self.colors.table_stripe,
-                        radius: 0.0,
-                    });
-                }
-                for (col_idx, (col, cell_val)) in eval.columns.iter().zip(&row.cells).enumerate() {
-                    let cx = x + edges[col_idx];
-                    let cw = edges[col_idx + 1] - edges[col_idx];
-                    let cell = Rect::new(cx, cy, cw, TABLE_ROW_H);
-                    self.push_embed_cell(
-                        cell,
-                        col,
-                        &cell_val.value,
-                        &cell_val.text,
-                        &row.rel_path,
-                        size,
-                        small,
-                        out,
-                    );
-                    if col_idx + 1 < eval.columns.len() {
-                        out.items.push(Item::Fill {
-                            rect: Rect::new(cell.right() - 1.0, cy, 1.0, TABLE_ROW_H),
-                            color: self.colors.table_line,
-                            radius: 0.0,
-                        });
-                    }
-                }
-                out.items.push(Item::Fill {
-                    rect: Rect::new(x + 1.0, rrect.bottom() - 1.0, total_w - 2.0, 1.0),
-                    color: self.colors.table_line,
-                    radius: 0.0,
-                });
-                cy += TABLE_ROW_H;
-                shown += 1;
-            }
-        }
-
-        // Summary bar if configured.
-        let has_summaries = eval.summary_ops.iter().any(Option::is_some);
-        if has_summaries {
-            let srect = Rect::new(x, cy, total_w, SUMMARY_H);
-            out.items.push(Item::Fill {
-                rect: Rect::new(x + 1.0, cy, total_w - 2.0, SUMMARY_H),
-                color: self.colors.table_head,
-                radius: 0.0,
-            });
-            for (col_idx, (op, val)) in eval
-                .summary_ops
-                .iter()
-                .zip(&eval.summary_values)
-                .enumerate()
-            {
-                let (Some(op), Some(val)) = (op, val) else {
-                    continue;
-                };
-                let cx = x + edges[col_idx];
-                let cw = edges[col_idx + 1] - edges[col_idx];
-                let cell = Rect::new(cx, cy, cw, SUMMARY_H);
-                let txt = format!("{} {val}", summary_short_label(*op));
-                let room = (cw - 16.0).max(0.0);
-                let fitted = self.fit_embed_text(FontKind::Ui, small, &txt, room);
-                let right_num = is_embed_numeric_col(eval, col_idx);
-                let sx = if right_num {
-                    let tw = self.frame.measure(FontKind::Ui, small, &fitted);
-                    (cell.right() - 8.0 - tw).max(cell.x + 8.0)
-                } else {
-                    cell.x + 8.0
-                };
-                self.push_embed_text(&fitted, sx, cell, small, false, self.colors.muted, out);
-            }
-            cy = srect.bottom();
-        }
-
-        let mut h = cy - y;
-        if hscroll {
-            h += SCROLL_BAR_ROOM;
-            out.scrolls.push(Scroller {
-                items: u32::try_from(first_item).unwrap_or(u32::MAX)
-                    ..u32::try_from(out.items.len()).unwrap_or(u32::MAX),
-                rect: Rect::new(x, y, width, h),
-                content: total_w,
-                clip_to_rect: true,
-            });
-        }
-        (h, shown)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn layout_embed_cards(
-        &mut self,
-        data: &BaseEmbedData,
-        x: f32,
-        y: f32,
-        width: f32,
-        size: f32,
-        small: f32,
-        out: &mut Out,
-    ) -> (f32, usize) {
-        let eval = &data.evaluated;
-        let pad = 12.0;
-        let gap = 10.0;
-        let inner_w = (width - pad * 2.0).max(120.0);
-        let target_w = data.card_size.unwrap_or(200) as f32;
-        let cols =
-            (((inner_w + gap) / (target_w.clamp(140.0, 280.0) + gap)).floor() as usize).clamp(1, 4);
-        let card_w = ((inner_w - gap * cols.saturating_sub(1) as f32) / cols as f32).max(100.0);
-        let cover_h = (card_w * 0.52).round().clamp(72.0, 128.0);
-        let has_any_cover = eval
-            .groups
-            .iter()
-            .flat_map(|g| &g.rows)
-            .any(|r| r.cover.is_some());
-
-        let prop_indices: Vec<usize> = eval
-            .columns
-            .iter()
-            .enumerate()
-            .filter(|&(_, c)| !matches!(c.prop, PropRef::File(FileProp::Name)))
-            .map(|(i, _)| i)
-            .take(4)
-            .collect();
-        let meta_line_h = 20.0;
-        let card_h = (if has_any_cover { cover_h } else { 0.0 })
-            + 30.0
-            + prop_indices.len() as f32 * meta_line_h
-            + 8.0;
-
-        let mut cy = y + pad;
-        let mut shown = 0usize;
-
-        for group in &eval.groups {
-            if shown >= MAX_EMBED_ROWS {
-                break;
-            }
-            if eval.active_group.is_some() {
-                let gr = Rect::new(x + pad, cy, inner_w, GROUP_H);
-                let label = if group.label.is_empty() {
-                    t!("base-group-empty").to_owned()
-                } else {
-                    format!("{} ({})", group.label, group.rows.len())
-                };
-                self.push_embed_text(&label, gr.x, gr, small, true, self.colors.muted, out);
-                cy += GROUP_H + 4.0;
-            }
-
-            let remaining = MAX_EMBED_ROWS - shown;
-            let row_slice = &group.rows[..group.rows.len().min(remaining)];
-            for chunk in row_slice.chunks(cols) {
-                for (c_idx, row) in chunk.iter().enumerate() {
-                    let cx = x + pad + c_idx as f32 * (card_w + gap);
-                    let card = Rect::new(cx, cy, card_w, card_h);
-                    out.items.push(Item::Fill {
-                        rect: card,
-                        color: self.colors.table_stripe,
-                        radius: 6.0,
-                    });
-                    let mut py = card.y;
-                    if has_any_cover {
-                        let cover_rect = Rect::new(card.x, py, card.w, cover_h);
-                        out.items.push(Item::Corners {
-                            rect: cover_rect,
-                            color: self.colors.table_head,
-                            radii: [6.0, 6.0, 0.0, 0.0],
-                        });
-                        if let Some(raw_cover) = &row.cover
-                            && let Some(path) = data.cover_paths.get(raw_cover)
-                        {
-                            match self.images.image_status(path) {
-                                Some(ImageStatus::Ready { .. }) => {
-                                    out.items.push(Item::Image {
-                                        rect: cover_rect,
-                                        path: path.clone(),
-                                        at: None,
-                                    });
-                                }
-                                Some(ImageStatus::Loading) => {
-                                    out.items.push(Item::Image {
-                                        rect: Rect::new(cover_rect.x, cover_rect.y, 0.0, 0.0),
-                                        path: path.clone(),
-                                        at: None,
-                                    });
-                                }
-                                None => {
-                                    self.wanted.push((path.clone(), raw_cover.clone()));
-                                    out.items.push(Item::Image {
-                                        rect: Rect::new(cover_rect.x, cover_rect.y, 0.0, 0.0),
-                                        path: path.clone(),
-                                        at: None,
-                                    });
-                                }
-                                Some(ImageStatus::Failed) => {}
-                            }
-                        }
-                        py += cover_h;
-                    }
-
-                    let title_rect = Rect::new(card.x + 10.0, py + 4.0, card.w - 20.0, 24.0);
-                    let title = self.fit_embed_text(FontKind::Ui, size, &row.name, title_rect.w);
-                    self.push_embed_text(
-                        &title,
-                        title_rect.x,
-                        title_rect,
-                        size,
-                        true,
-                        self.colors.link,
-                        out,
-                    );
-                    out.items.push(Item::Link {
-                        rect: title_rect,
-                        url: format!("{BASE_EMBED_NOTE}{}", row.rel_path).into(),
-                        underline: None,
-                    });
-                    py += 30.0;
-
-                    for &col_idx in &prop_indices {
-                        let col = &eval.columns[col_idx];
-                        let cell_val = &row.cells[col_idx];
-                        let pr = Rect::new(card.x + 10.0, py, card.w - 20.0, meta_line_h);
-                        let lbl = self.fit_embed_text(
-                            FontKind::Ui,
-                            small,
-                            &col.label,
-                            (pr.w * 0.36).max(32.0),
-                        );
-                        self.push_embed_text(&lbl, pr.x, pr, small, false, self.colors.muted, out);
-                        let vx = pr.x + (pr.w * 0.40).max(40.0);
-                        let vr = Rect::new(vx, pr.y, (pr.right() - vx).max(16.0), pr.h);
-                        self.push_embed_compact_val(
-                            vr,
-                            col,
-                            &cell_val.value,
-                            &cell_val.text,
-                            &row.rel_path,
-                            small,
-                            out,
-                        );
-                        py += meta_line_h;
-                    }
-
-                    out.items.push(Item::path(
-                        rounded_frame(card, 6.0),
-                        1.0,
-                        self.colors.table_line,
-                    ));
-                    shown += 1;
-                }
-                cy += card_h + gap;
-            }
-        }
-        (cy - y + 2.0, shown)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn layout_embed_list(
-        &mut self,
-        data: &BaseEmbedData,
-        x: f32,
-        y: f32,
-        width: f32,
-        size: f32,
-        small: f32,
-        out: &mut Out,
-    ) -> (f32, usize) {
-        let eval = &data.evaluated;
-        let pad_x = 12.0;
-        let mut cy = y + 4.0;
-        let mut shown = 0usize;
-
-        for group in &eval.groups {
-            if shown >= MAX_EMBED_ROWS {
-                break;
-            }
-            if eval.active_group.is_some() {
-                let gr = Rect::new(x + 1.0, cy, width - 2.0, GROUP_H);
-                out.items.push(Item::Fill {
-                    rect: gr,
-                    color: self.colors.table_head,
-                    radius: 0.0,
-                });
-                let label = if group.label.is_empty() {
-                    t!("base-group-empty").to_owned()
-                } else {
-                    format!("{} ({})", group.label, group.rows.len())
-                };
-                self.push_embed_text(&label, x + pad_x, gr, small, true, self.colors.muted, out);
-                cy += GROUP_H;
-            }
-
-            for row in &group.rows {
-                if shown >= MAX_EMBED_ROWS {
-                    break;
-                }
-                let rrect = Rect::new(x + pad_x, cy, width - pad_x * 2.0, LIST_ROW_H);
-                // Bullet dot
-                let dot_y = rrect.y + rrect.h / 2.0;
-                out.items.push(Item::Fill {
-                    rect: Rect::new(rrect.x + 2.0, dot_y - 2.0, 4.0, 4.0),
-                    color: self.colors.muted,
-                    radius: 2.0,
-                });
-                let mut cx = rrect.x + 12.0;
-                let max_x = rrect.right();
-                let name_room = (max_x - cx).min(rrect.w * 0.52).max(40.0);
-                let name_fit = self.fit_embed_text(FontKind::Ui, size, &row.name, name_room);
-                let nw = self.frame.measure(FontKind::Ui, size, &name_fit);
-                let nr = Rect::new(cx, rrect.y, nw.min(name_room), LIST_ROW_H);
-                self.push_embed_text(&name_fit, nr.x, nr, size, false, self.colors.link, out);
-                out.items.push(Item::Link {
-                    rect: nr,
-                    url: format!("{BASE_EMBED_NOTE}{}", row.rel_path).into(),
-                    underline: None,
-                });
-                cx = nr.right() + 10.0;
-
-                for (col, cell_val) in eval.columns.iter().zip(&row.cells) {
-                    if matches!(col.prop, PropRef::File(FileProp::Name))
-                        || cell_val.value.is_empty_value()
-                    {
-                        continue;
-                    }
-                    if cx + 28.0 > max_x {
-                        break;
-                    }
-                    let txt = &cell_val.text;
-                    let pill_fit =
-                        self.fit_embed_text(FontKind::Ui, small, txt, (max_x - cx - 12.0).max(0.0));
-                    let tw = self.frame.measure(FontKind::Ui, small, &pill_fit);
-                    let pw = (tw + 12.0).min(max_x - cx);
-                    if pw < 20.0 {
-                        break;
-                    }
-                    let pr = Rect::new(cx, rrect.y + 5.0, pw, LIST_ROW_H - 10.0);
-                    let (fg, bg) = property_chip_colors(&pill_fit, self.dark);
-                    out.items.push(Item::Fill {
-                        rect: pr,
-                        color: bg,
-                        radius: 4.0,
-                    });
-                    self.push_embed_text(&pill_fit, pr.x + 6.0, pr, small, false, fg, out);
-                    cx = pr.right() + 6.0;
-                }
-
-                out.items.push(Item::Fill {
-                    rect: Rect::new(x + 1.0, rrect.bottom() - 1.0, width - 2.0, 1.0),
-                    color: self.colors.table_line,
-                    radius: 0.0,
-                });
-                cy += LIST_ROW_H;
-                shown += 1;
-            }
-        }
-        (cy - y + 2.0, shown)
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn push_embed_cell(
         &mut self,
         cell: Rect,
@@ -1119,7 +670,7 @@ impl Cx<'_, '_> {
     }
 }
 
-fn is_embed_numeric_col(eval: &EvaluatedView, col_idx: usize) -> bool {
+pub(super) fn is_embed_numeric_col(eval: &EvaluatedView, col_idx: usize) -> bool {
     eval.groups.iter().flat_map(|g| &g.rows).any(|row| {
         matches!(
             row.cells.get(col_idx).map(|c| &c.value),
@@ -1128,7 +679,8 @@ fn is_embed_numeric_col(eval: &EvaluatedView, col_idx: usize) -> bool {
     })
 }
 
-fn summary_short_label(op: SummaryOp) -> &'static str {
+/// 返回 Base 汇总运算在脚注/标签栏显示用的简短本地化标签。
+pub fn summary_short_label(op: SummaryOp) -> &'static str {
     match op {
         SummaryOp::Count => t!("base-summary-count"),
         SummaryOp::Empty => t!("base-summary-empty"),

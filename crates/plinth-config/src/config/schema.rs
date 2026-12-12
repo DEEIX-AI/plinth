@@ -40,6 +40,48 @@ macro_rules! string_field {
     };
 }
 
+/// 枚举设置的 [`Field`]：按 `ALL` 与 `name()` 做精确字符串读写，不匹配时调用 `$err(name)` 生成错误文案。
+macro_rules! enum_field {
+    ($key:literal, $field:ident, $ty:ty, $err:expr) => {
+        Field {
+            key: $key,
+            read: |config, value, name, problems| {
+                config.$field = value
+                    .as_str()
+                    .and_then(|s| <$ty>::ALL.iter().copied().find(|v| v.name() == s));
+                if config.$field.is_none() {
+                    let err: fn(&str) -> String = $err;
+                    problems.push(err(name));
+                }
+            },
+            write: |config| config.$field.map(|v| Json::String(v.name().into())),
+        }
+    };
+}
+
+const IMAGE_FOLDER_FIELD: Field<Config> = string_field!("imageFolder", markdown_image_folder);
+const IMAGE_NAME_FIELD: Field<Config> = string_field!("imageName", markdown_image_name);
+const IMAGE_INSERT_ACTION_FIELD: Field<Config> = enum_field!(
+    "imageInsertAction",
+    markdown_image_insert_action,
+    ImageInsertAction,
+    |name| t!("config-image-insert-action-invalid", name = name)
+);
+const IMAGE_PATH_STYLE_FIELD: Field<Config> = enum_field!(
+    "imagePathStyle",
+    markdown_image_path_style,
+    ImagePathStyle,
+    |name| t!("config-image-path-style-invalid", name = name)
+);
+const LOCALIZE_REMOTE_IMAGES_FIELD: Field<Config> =
+    bool_field!("localizeRemoteImages", markdown_image_localize_remote);
+const DROP_FILE_ACTION_FIELD: Field<Config> = enum_field!(
+    "dropFileAction",
+    markdown_drop_file_action,
+    DropFileAction,
+    |name| t!("config-drop-file-action-invalid", name = name)
+);
+
 impl Config {
     /// 配置文件中的各节（顶层值为对象的键）和其中的设置，按写出的顺序排列。
     pub(super) const SECTIONS: &[(&str, &[Field<Self>])] = &[
@@ -90,64 +132,23 @@ impl Config {
             },
         },
         bool_field!("rememberRecent", remember_recent_files),
-        Field {
-            key: "visibility",
-            read: |config, value, name, problems| {
-                config.files_visibility = match value.as_str() {
-                    Some("all") => Some(FileTreeVisibility::All),
-                    Some("supported") => Some(FileTreeVisibility::SupportedOnly),
-                    Some("custom") => Some(FileTreeVisibility::Custom),
-                    _ => {
-                        problems.push(t!("config-files-visibility-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .files_visibility
-                    .map(|v| Json::String(v.name().into()))
-            },
-        },
-        Field {
-            key: "eol",
-            read: |config, value, name, problems| {
-                config.default_line_ending = match value.as_str() {
-                    Some("lf") => Some(DefaultEol::Lf),
-                    Some("crlf") => Some(DefaultEol::CrLf),
-                    _ => {
-                        problems.push(t!("config-eol-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .default_line_ending
-                    .map(|eol| Json::String(eol.name().into()))
-            },
-        },
+        enum_field!(
+            "visibility",
+            files_visibility,
+            FileTreeVisibility,
+            |name| t!("config-files-visibility-invalid", name = name)
+        ),
+        enum_field!("eol", default_line_ending, DefaultEol, |name| {
+            t!("config-eol-invalid", name = name)
+        }),
         bool_field!("insertFinalNewline", insert_final_newline),
         bool_field!("confirmDelete", confirm_delete),
-        Field {
-            key: "trashDestination",
-            read: |config, value, name, problems| {
-                config.trash_destination = match value.as_str() {
-                    Some("system-trash") => Some(TrashDestination::SystemTrash),
-                    Some("workspace-trash") => Some(TrashDestination::WorkspaceTrash),
-                    Some("permanent") => Some(TrashDestination::Permanent),
-                    _ => {
-                        problems.push(t!("config-trash-destination-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .trash_destination
-                    .map(|dest| Json::String(dest.name().into()))
-            },
-        },
+        enum_field!(
+            "trashDestination",
+            trash_destination,
+            TrashDestination,
+            |name| t!("config-trash-destination-invalid", name = name)
+        ),
         Field {
             key: "defaultExtension",
             read: |config, value, name, problems| {
@@ -167,71 +168,25 @@ impl Config {
                     .map(|ext| Json::String(ext.name().into()))
             },
         },
-        Field {
-            key: "sortOrder",
-            read: |config, value, name, problems| {
-                config.file_tree_sort_order = match value.as_str() {
-                    Some("name-asc") => Some(FileTreeSortOrder::NameAsc),
-                    Some("name-desc") => Some(FileTreeSortOrder::NameDesc),
-                    Some("modified-desc") => Some(FileTreeSortOrder::ModifiedDesc),
-                    Some("created-desc") => Some(FileTreeSortOrder::CreatedDesc),
-                    _ => {
-                        problems.push(t!("config-sort-order-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .file_tree_sort_order
-                    .map(|order| Json::String(order.name().into()))
-            },
-        },
-        Field {
-            key: "autoUpdateLinks",
-            read: |config, value, name, problems| {
-                config.auto_update_links_on_rename = match value.as_str() {
-                    Some("always") => Some(LinkUpdatePolicy::Always),
-                    Some("ask") => Some(LinkUpdatePolicy::Ask),
-                    Some("never") => Some(LinkUpdatePolicy::Never),
-                    _ => {
-                        problems.push(t!("config-link-update-policy-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .auto_update_links_on_rename
-                    .map(|policy| Json::String(policy.name().into()))
-            },
-        },
+        enum_field!(
+            "sortOrder",
+            file_tree_sort_order,
+            FileTreeSortOrder,
+            |name| t!("config-sort-order-invalid", name = name)
+        ),
+        enum_field!(
+            "autoUpdateLinks",
+            auto_update_links_on_rename,
+            LinkUpdatePolicy,
+            |name| t!("config-link-update-policy-invalid", name = name)
+        ),
     ];
 
     /// 顶层的单值设置，写在各节之后。
     pub(super) const TOP_LEVEL: &[Field<Self>] = &[
-        Field {
-            key: "theme",
-            read: |config, value, name, problems| {
-                config.theme = match value.as_str() {
-                    Some("auto") => Some(ThemeChoice::Auto),
-                    Some("dark") => Some(ThemeChoice::Dark),
-                    Some("light") => Some(ThemeChoice::Light),
-                    _ => {
-                        problems.push(t!("config-theme-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                let theme = match config.theme? {
-                    ThemeChoice::Auto => "auto",
-                    ThemeChoice::Dark => "dark",
-                    ThemeChoice::Light => "light",
-                };
-                Some(Json::String(theme.to_owned()))
-            },
-        },
+        enum_field!("theme", theme, ThemeChoice, |name| {
+            t!("config-theme-invalid", name = name)
+        }),
         string_field!("lightTheme", light_theme),
         string_field!("darkTheme", dark_theme),
         Field {
@@ -293,112 +248,44 @@ impl Config {
                 };
             },
             write: |config| {
-                let value = match config.auto_save? {
-                    AutoSave::Off => "off",
-                    AutoSave::OnFocusChange => "onFocusChange",
-                    AutoSave::AfterDelay => "afterDelay",
-                };
-                Some(Json::String(value.into()))
+                config
+                    .auto_save
+                    .map(|mode| Json::String(mode.name().into()))
             },
         },
         bool_field!("hotExit", hot_exit),
         bool_field!("confirmClose", confirm_close),
         bool_field!("restoreFolder", restore_folder),
-        Field {
-            key: "startupBehavior",
-            read: |config, value, name, problems| {
-                config.startup_behavior = match value.as_str() {
-                    Some("new-file") => Some(StartupBehavior::NewFile),
-                    Some("restore-folders") => Some(StartupBehavior::RestoreFolders),
-                    Some("restore-files-and-folders") => {
-                        Some(StartupBehavior::RestoreFilesAndFolders)
-                    }
-                    _ => {
-                        problems.push(t!("config-startup-behavior-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .startup_behavior
-                    .map(|behavior| Json::String(behavior.name().into()))
-            },
-        },
-        Field {
-            key: "externalFileOpen",
-            read: |config, value, name, problems| {
-                config.external_file_open = match value.as_str() {
-                    Some("standalone") => Some(ExternalFileOpen::Standalone),
-                    Some("new-tab") => Some(ExternalFileOpen::NewTab),
-                    Some("new-window") => Some(ExternalFileOpen::NewWindow),
-                    _ => {
-                        problems.push(t!("config-external-file-open-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .external_file_open
-                    .map(|mode| Json::String(mode.name().into()))
-            },
-        },
+        enum_field!(
+            "startupBehavior",
+            startup_behavior,
+            StartupBehavior,
+            |name| t!("config-startup-behavior-invalid", name = name)
+        ),
+        enum_field!(
+            "externalFileOpen",
+            external_file_open,
+            ExternalFileOpen,
+            |name| t!("config-external-file-open-invalid", name = name)
+        ),
         bool_field!("quitOnLastWindowClose", quit_on_last_window_close),
         string_field!("defaultFileLocation", default_file_location),
         bool_field!("openFolderInNewWindow", open_folder_in_new_window),
-        Field {
-            key: "dropFolder",
-            read: |config, value, name, problems| {
-                config.drop_folder = match value.as_str() {
-                    Some("ask") => Some(FolderDrop::Ask),
-                    Some("add") => Some(FolderDrop::Add),
-                    Some("open") => Some(FolderDrop::Open),
-                    _ => {
-                        problems.push(t!("config-drop-folder-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                let value = match config.drop_folder? {
-                    FolderDrop::Ask => "ask",
-                    FolderDrop::Add => "add",
-                    FolderDrop::Open => "open",
-                };
-                Some(Json::String(value.into()))
-            },
-        },
+        enum_field!("dropFolder", drop_folder, FolderDrop, |name| {
+            t!("config-drop-folder-invalid", name = name)
+        }),
         bool_field!("stickyScroll", sticky_scroll),
         bool_field!("wordWrap", word_wrap),
         bool_field!("wholeLines", whole_lines),
         bool_field!("minimap", minimap),
         bool_field!("smoothScrolling", smooth_scrolling),
         bool_field!("outline", outline),
-        Field {
-            key: "renderWhitespace",
-            read: |config, value, name, problems| {
-                config.render_whitespace = match value.as_str() {
-                    Some("none") => Some(RenderWhitespace::None),
-                    Some("selection") => Some(RenderWhitespace::Selection),
-                    Some("trailing") => Some(RenderWhitespace::Trailing),
-                    Some("all") => Some(RenderWhitespace::All),
-                    _ => {
-                        problems.push(t!("config-render-whitespace-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                let value = match config.render_whitespace? {
-                    RenderWhitespace::None => "none",
-                    RenderWhitespace::Selection => "selection",
-                    RenderWhitespace::Trailing => "trailing",
-                    RenderWhitespace::All => "all",
-                };
-                Some(Json::String(value.to_owned()))
-            },
-        },
+        enum_field!(
+            "renderWhitespace",
+            render_whitespace,
+            RenderWhitespace,
+            |name| t!("config-render-whitespace-invalid", name = name)
+        ),
         bool_field!("diffInline", diff_inline),
         bool_field!("lineNumbers", line_numbers),
         bool_field!("statusBar", status_bar),
@@ -410,62 +297,21 @@ impl Config {
         string_field!("font", ui_font),
         bool_field!("animations", ui_animations),
         bool_field!("persistentTabs", ui_persistent_tabs),
-        Field {
-            key: "layoutPreset",
-            read: |config, value, name, problems| {
-                config.ui_layout_preset = match value.as_str() {
-                    Some("minimal") => Some(LayoutPreset::Minimal),
-                    Some("document") => Some(LayoutPreset::Document),
-                    Some("workbench") => Some(LayoutPreset::Workbench),
-                    _ => {
-                        problems.push(t!("config-layout-preset-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .ui_layout_preset
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
-        Field {
-            key: "tabBarMode",
-            read: |config, value, name, problems| {
-                config.ui_tab_bar_mode = match value.as_str() {
-                    Some("multi-only") => Some(TabBarMode::MultiOnly),
-                    Some("always") => Some(TabBarMode::Always),
-                    _ => {
-                        problems.push(t!("config-tab-bar-mode-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .ui_tab_bar_mode
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
+        enum_field!("layoutPreset", ui_layout_preset, LayoutPreset, |name| t!(
+            "config-layout-preset-invalid",
+            name = name
+        )),
+        enum_field!("tabBarMode", ui_tab_bar_mode, TabBarMode, |name| t!(
+            "config-tab-bar-mode-invalid",
+            name = name
+        )),
         bool_field!("hideMarkdownExtension", ui_hide_markdown_extension),
-        Field {
-            key: "treeMenuStyle",
-            read: |config, value, name, problems| {
-                config.ui_tree_menu_style = match value.as_str() {
-                    Some("note-first") => Some(TreeMenuStyle::NoteFirst),
-                    Some("file-explorer") => Some(TreeMenuStyle::FileExplorer),
-                    _ => {
-                        problems.push(t!("config-tree-menu-style-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .ui_tree_menu_style
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
+        enum_field!(
+            "treeMenuStyle",
+            ui_tree_menu_style,
+            TreeMenuStyle,
+            |name| t!("config-tree-menu-style-invalid", name = name)
+        ),
         bool_field!("menuButton", ui_menu_button),
         Field {
             key: "accentColor",
@@ -491,25 +337,12 @@ impl Config {
                     .map(|s| Json::String(s.to_owned()))
             },
         },
-        Field {
-            key: "wordCountUnit",
-            read: |config, value, name, problems| {
-                config.ui_word_count_unit = match value.as_str() {
-                    Some("words") => Some(WordCountUnit::Words),
-                    Some("characters") => Some(WordCountUnit::Characters),
-                    Some("characters-with-spaces") => Some(WordCountUnit::CharactersWithSpaces),
-                    _ => {
-                        problems.push(t!("config-word-count-unit-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .ui_word_count_unit
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
+        enum_field!(
+            "wordCountUnit",
+            ui_word_count_unit,
+            WordCountUnit,
+            |name| t!("config-word-count-unit-invalid", name = name)
+        ),
         Field {
             // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。
             key: "perfHud",
@@ -659,24 +492,12 @@ impl Config {
         bool_field!("autoPairCjk", markdown_auto_pair_cjk),
         bool_field!("cornerQuotes", markdown_corner_quotes),
         bool_field!("cjkShortcuts", markdown_cjk_shortcuts),
-        Field {
-            key: "linkClick",
-            read: |config, value, name, problems| {
-                config.markdown_link_click = match value.as_str() {
-                    Some("edit") => Some(LinkClickBehavior::Edit),
-                    Some("open") => Some(LinkClickBehavior::Open),
-                    _ => {
-                        problems.push(t!("config-link-click-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_link_click
-                    .map(|behavior| Json::String(behavior.name().into()))
-            },
-        },
+        enum_field!(
+            "linkClick",
+            markdown_link_click,
+            LinkClickBehavior,
+            |name| t!("config-link-click-invalid", name = name)
+        ),
         bool_field!("copyAsMarkdown", markdown_copy_as_markdown),
         bool_field!("pasteHtmlAsMarkdown", markdown_paste_html_as_markdown),
         bool_field!("spellCheck", markdown_spell_check),
@@ -715,25 +536,12 @@ impl Config {
         },
         bool_field!("preserveLineBreaks", markdown_preserve_line_breaks),
         bool_field!("strictMode", markdown_strict_mode),
-        Field {
-            key: "frontMatterView",
-            read: |config, value, name, problems| {
-                config.markdown_front_matter_view = match value.as_str() {
-                    Some("properties") => Some(FrontMatterView::Properties),
-                    Some("source") => Some(FrontMatterView::Source),
-                    Some("hidden") => Some(FrontMatterView::Hidden),
-                    _ => {
-                        problems.push(t!("config-front-matter-view-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_front_matter_view
-                    .map(|mode| Json::String(mode.name().into()))
-            },
-        },
+        enum_field!(
+            "frontMatterView",
+            markdown_front_matter_view,
+            FrontMatterView,
+            |name| t!("config-front-matter-view-invalid", name = name)
+        ),
         bool_field!("hideEmptyFrontMatter", markdown_hide_empty_front_matter),
         Field {
             key: "bulletMarker",
@@ -769,111 +577,25 @@ impl Config {
         bool_field!("autolink", markdown_ext_autolink),
         bool_field!("toc", markdown_ext_toc),
         bool_field!("tableHorizontalScroll", markdown_table_horizontal_scroll),
-        Field {
-            key: "mathAlign",
-            read: |config, value, name, problems| {
-                config.markdown_math_align = match value.as_str() {
-                    Some("center") => Some(MathAlign::Center),
-                    Some("left") => Some(MathAlign::Left),
-                    _ => {
-                        problems.push(t!("config-math-align-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_math_align
-                    .map(|align| Json::String(align.name().into()))
-            },
-        },
+        enum_field!("mathAlign", markdown_math_align, MathAlign, |name| t!(
+            "config-math-align-invalid",
+            name = name
+        )),
         bool_field!("mermaidEnabled", markdown_mermaid_enabled),
         bool_field!("diagramCollapseTall", markdown_diagram_collapse_tall),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
         bool_field!("autoPair", markdown_auto_pair),
         bool_field!("tabEscape", markdown_tab_escape),
-        string_field!("imageFolder", markdown_image_folder),
-        string_field!("imageName", markdown_image_name),
-        Field {
-            key: "imageInsertAction",
-            read: |config, value, name, problems| {
-                config.markdown_image_insert_action = match value.as_str() {
-                    Some("copy-external") => Some(ImageInsertAction::CopyExternal),
-                    Some("copy-always") => Some(ImageInsertAction::CopyAlways),
-                    Some("keep-path") => Some(ImageInsertAction::KeepPath),
-                    _ => {
-                        problems.push(t!("config-image-insert-action-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_image_insert_action
-                    .map(|action| Json::String(action.name().into()))
-            },
-        },
-        Field {
-            key: "imagePathStyle",
-            read: |config, value, name, problems| {
-                config.markdown_image_path_style = match value.as_str() {
-                    Some("relative") => Some(ImagePathStyle::Relative),
-                    Some("dot-slash") => Some(ImagePathStyle::DotSlash),
-                    Some("absolute") => Some(ImagePathStyle::Absolute),
-                    _ => {
-                        problems.push(t!("config-image-path-style-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_image_path_style
-                    .map(|style| Json::String(style.name().into()))
-            },
-        },
-        bool_field!("localizeRemoteImages", markdown_image_localize_remote),
-        Field {
-            key: "dropFileAction",
-            read: |config, value, name, problems| {
-                config.markdown_drop_file_action = match value.as_str() {
-                    Some("open") => Some(DropFileAction::Open),
-                    Some("insertLink") => Some(DropFileAction::InsertLink),
-                    Some("ask") => Some(DropFileAction::Ask),
-                    _ => {
-                        problems.push(t!("config-drop-file-action-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_drop_file_action
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
-        Field {
-            key: "textWidth",
-            read: |config, value, name, problems| {
-                config.markdown_text_width = match value.as_str() {
-                    Some("standard") => Some(TextWidth::Standard),
-                    Some("wide") => Some(TextWidth::Wide),
-                    Some("full") => Some(TextWidth::Full),
-                    _ => {
-                        problems.push(t!("config-text-width-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                let value = match config.markdown_text_width? {
-                    TextWidth::Standard => "standard",
-                    TextWidth::Wide => "wide",
-                    TextWidth::Full => "full",
-                };
-                Some(Json::String(value.into()))
-            },
-        },
+        IMAGE_FOLDER_FIELD,
+        IMAGE_NAME_FIELD,
+        IMAGE_INSERT_ACTION_FIELD,
+        IMAGE_PATH_STYLE_FIELD,
+        LOCALIZE_REMOTE_IMAGES_FIELD,
+        DROP_FILE_ACTION_FIELD,
+        enum_field!("textWidth", markdown_text_width, TextWidth, |name| t!(
+            "config-text-width-invalid",
+            name = name
+        )),
     ];
 
     /// `update` 一节。
@@ -944,26 +666,10 @@ impl Config {
             },
             write: |config| config.terminal_minimum_contrast.map(number),
         },
-        Field {
-            key: "optionAsMeta",
-            read: |config, value, name, problems| {
-                config.option_as_meta = match value.as_str() {
-                    Some("left") => Some(OptionAsMeta::Left),
-                    Some("right") => Some(OptionAsMeta::Right),
-                    Some("both") => Some(OptionAsMeta::Both),
-                    Some("none") => Some(OptionAsMeta::None),
-                    _ => {
-                        problems.push(t!("config-option-as-meta-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                config
-                    .option_as_meta
-                    .map(|o| Json::String(o.name().to_owned()))
-            },
-        },
+        enum_field!("optionAsMeta", option_as_meta, OptionAsMeta, |name| t!(
+            "config-option-as-meta-invalid",
+            name = name
+        )),
     ];
 
     /// `network` 一节。
@@ -1067,66 +773,12 @@ impl Config {
 
     /// 项目配置 `.plinth/config.json` 允许覆盖的 `markdown` 字段。
     pub(super) const PROJECT_MARKDOWN: &[Field<Self>] = &[
-        string_field!("imageFolder", markdown_image_folder),
-        string_field!("imageName", markdown_image_name),
-        Field {
-            key: "imageInsertAction",
-            read: |config, value, name, problems| {
-                config.markdown_image_insert_action = match value.as_str() {
-                    Some("copy-external") => Some(ImageInsertAction::CopyExternal),
-                    Some("copy-always") => Some(ImageInsertAction::CopyAlways),
-                    Some("keep-path") => Some(ImageInsertAction::KeepPath),
-                    _ => {
-                        problems.push(t!("config-image-insert-action-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_image_insert_action
-                    .map(|action| Json::String(action.name().into()))
-            },
-        },
-        Field {
-            key: "imagePathStyle",
-            read: |config, value, name, problems| {
-                config.markdown_image_path_style = match value.as_str() {
-                    Some("relative") => Some(ImagePathStyle::Relative),
-                    Some("dot-slash") => Some(ImagePathStyle::DotSlash),
-                    Some("absolute") => Some(ImagePathStyle::Absolute),
-                    _ => {
-                        problems.push(t!("config-image-path-style-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_image_path_style
-                    .map(|style| Json::String(style.name().into()))
-            },
-        },
-        bool_field!("localizeRemoteImages", markdown_image_localize_remote),
-        Field {
-            key: "dropFileAction",
-            read: |config, value, name, problems| {
-                config.markdown_drop_file_action = match value.as_str() {
-                    Some("open") => Some(DropFileAction::Open),
-                    Some("insertLink") => Some(DropFileAction::InsertLink),
-                    Some("ask") => Some(DropFileAction::Ask),
-                    _ => {
-                        problems.push(t!("config-drop-file-action-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_drop_file_action
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
+        IMAGE_FOLDER_FIELD,
+        IMAGE_NAME_FIELD,
+        IMAGE_INSERT_ACTION_FIELD,
+        IMAGE_PATH_STYLE_FIELD,
+        LOCALIZE_REMOTE_IMAGES_FIELD,
+        DROP_FILE_ACTION_FIELD,
     ];
 
     /// `import` 一节：导入默认策略。
@@ -1137,25 +789,10 @@ impl Config {
 
     /// `export` 一节：导出默认规则与外部工具。
     const EXPORT: &[Field<Self>] = &[
-        Field {
-            key: "pdfPageSize",
-            read: |config, value, name, problems| {
-                config.export_pdf_page_size = match value.as_str() {
-                    Some("a4") => Some(PdfPageSize::A4),
-                    Some("letter") => Some(PdfPageSize::Letter),
-                    Some("a5") => Some(PdfPageSize::A5),
-                    _ => {
-                        problems.push(t!("config-pdf-page-size-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                config
-                    .export_pdf_page_size
-                    .map(|size| Json::String(size.name().to_owned()))
-            },
-        },
+        enum_field!("pdfPageSize", export_pdf_page_size, PdfPageSize, |name| t!(
+            "config-pdf-page-size-invalid",
+            name = name
+        )),
         bool_field!("htmlInlineAssets", export_html_inline_assets),
         bool_field!("pdfIncludeOutline", export_pdf_include_outline),
         bool_field!("pdfHeaderFooter", export_pdf_header_footer),
@@ -1191,65 +828,28 @@ impl Config {
             "markdownWikilinksToRelative",
             export_markdown_wikilinks_to_relative
         ),
-        Field {
-            key: "afterAction",
-            read: |config, value, name, problems| {
-                config.export_after_action = match value.as_str() {
-                    Some("none") => Some(ExportAfterAction::None),
-                    Some("reveal") => Some(ExportAfterAction::RevealInFolder),
-                    Some("open") => Some(ExportAfterAction::OpenFile),
-                    _ => {
-                        problems.push(t!("config-export-after-action-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .export_after_action
-                    .map(|action| Json::String(action.name().to_owned()))
-            },
-        },
-        Field {
-            key: "markdownFrontMatter",
-            read: |config, value, name, problems| {
-                config.export_markdown_front_matter = match value.as_str() {
-                    Some("keep") => Some(FrontMatterExport::Keep),
-                    Some("strip") => Some(FrontMatterExport::Strip),
-                    _ => {
-                        problems.push(t!("config-front-matter-export-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                config
-                    .export_markdown_front_matter
-                    .map(|mode| Json::String(mode.name().to_owned()))
-            },
-        },
+        enum_field!(
+            "afterAction",
+            export_after_action,
+            ExportAfterAction,
+            |name| t!("config-export-after-action-invalid", name = name)
+        ),
+        enum_field!(
+            "markdownFrontMatter",
+            export_markdown_front_matter,
+            FrontMatterExport,
+            |name| t!("config-front-matter-export-invalid", name = name)
+        ),
         string_field!("pandocPath", export_pandoc_path),
     ];
 
     /// `sync` 一节：外部冲突处理偏好。
-    const SYNC: &[Field<Self>] = &[Field {
-        key: "conflictPolicy",
-        read: |config, value, name, problems| {
-            config.sync_conflict_policy = match value.as_str() {
-                Some("auto-merge") => Some(SyncConflictPolicy::AutoMerge),
-                Some("always-ask") => Some(SyncConflictPolicy::AlwaysAsk),
-                _ => {
-                    problems.push(t!("config-sync-conflict-policy-invalid", name = name));
-                    None
-                }
-            }
-        },
-        write: |config| {
-            config
-                .sync_conflict_policy
-                .map(|policy| Json::String(policy.name().to_owned()))
-        },
-    }];
+    const SYNC: &[Field<Self>] = &[enum_field!(
+        "conflictPolicy",
+        sync_conflict_policy,
+        SyncConflictPolicy,
+        |name| t!("config-sync-conflict-policy-invalid", name = name)
+    )];
 
     /// `experimental` 一节，存放尚未稳定的实验性功能开关。
     const EXPERIMENTAL: &[Field<Self>] = &[
@@ -1289,7 +889,6 @@ impl Config {
     }
 }
 
-/// 把 `f32` 转成 JSON 数字，按 `f32` 的最短十进制写法输出：`12.3` 不写成 `12.300000190734863`。
 /// 校验并返回规范化的大写 `#RRGGBB` 十六进制颜色串。
 fn normalize_hex_rgb(raw: &str) -> Option<String> {
     let hex = raw.strip_prefix('#').unwrap_or(raw);
@@ -1299,6 +898,7 @@ fn normalize_hex_rgb(raw: &str) -> Option<String> {
     Some(format!("#{}", hex.to_ascii_uppercase()))
 }
 
+/// 把 `f32` 转成 JSON 数字，按 `f32` 的最短十进制写法输出：`12.3` 不写成 `12.300000190734863`。
 fn number(value: f32) -> Json {
     Json::Number(value.to_string().parse().unwrap_or(f64::from(value)))
 }

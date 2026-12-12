@@ -22,6 +22,7 @@ serde = "1"
 serde_json = { version = "1", features = ["raw_value"] }
 zeno.workspace = true
 plinth-backend.workspace = true
+plinth-core.workspace = true
 plinth-i18n.workspace = true
 plinth-markdown.workspace = true
 

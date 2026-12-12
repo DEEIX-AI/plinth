@@ -1,0 +1,170 @@
+//! 设置浮层的二级详情页（字体链、导出预设、同步通道）统一状态机与进出生命周期。
+
+use super::*;
+
+/// 当前正在浏览的设置二级详情页（互斥，同一时间至多打开一个）。
+#[derive(Debug)]
+pub enum ActiveSubpage {
+    /// 「外观 → 字体」二级页面。
+    Font(FontSubpageState),
+    /// 「导入与导出 › 导出预设管理」二级页面。
+    Export(export_subpage::ExportSubpageState),
+    /// 「同步 › 同步通道配置」二级页面。
+    Sync(sync_subpage::SyncSubpageState),
+}
+
+impl ActiveSubpage {
+    fn exit_meta(&self) -> (f32, Option<Setting>, Setting) {
+        match self {
+            Self::Font(sub) => (sub.return_scroll, sub.return_selected, sub.setting),
+            Self::Export(sub) => (
+                sub.return_scroll,
+                sub.return_selected,
+                Setting::ExportPresetsManager,
+            ),
+            Self::Sync(sub) => (
+                sub.return_scroll,
+                sub.return_selected,
+                Setting::SyncProfileForm,
+            ),
+        }
+    }
+}
+
+impl SettingsState {
+    /// 当前是否打开了「外观 → 字体」二级页面。
+    pub(crate) fn font_subpage(&self) -> Option<&FontSubpageState> {
+        match &self.subpage {
+            Some(ActiveSubpage::Font(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
+    /// 可变借用「外观 → 字体」二级页面状态。
+    pub(crate) fn font_subpage_mut(&mut self) -> Option<&mut FontSubpageState> {
+        match &mut self.subpage {
+            Some(ActiveSubpage::Font(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
+    /// 当前是否打开了「导入与导出 › 导出预设管理」二级页面。
+    pub(crate) fn export_subpage(&self) -> Option<&export_subpage::ExportSubpageState> {
+        match &self.subpage {
+            Some(ActiveSubpage::Export(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
+    /// 可变借用「导入与导出 › 导出预设管理」二级页面状态。
+    pub(crate) fn export_subpage_mut(&mut self) -> Option<&mut export_subpage::ExportSubpageState> {
+        match &mut self.subpage {
+            Some(ActiveSubpage::Export(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
+    /// 当前是否打开了「同步 › 同步通道配置」二级页面。
+    pub(crate) fn sync_subpage(&self) -> Option<&sync_subpage::SyncSubpageState> {
+        match &self.subpage {
+            Some(ActiveSubpage::Sync(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
+    /// 可变借用「同步 › 同步通道配置」二级页面状态。
+    pub(crate) fn sync_subpage_mut(&mut self) -> Option<&mut sync_subpage::SyncSubpageState> {
+        match &mut self.subpage {
+            Some(ActiveSubpage::Sync(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+}
+
+impl App {
+    /// 清除所有二级详情页状态。
+    pub(super) fn clear_settings_subpages(&mut self) {
+        self.settings.subpage = None;
+    }
+
+    /// 返回当前打开的通用二级详情页入口设置项。
+    pub(crate) fn detail_subpage_setting(&self) -> Option<Setting> {
+        match &self.settings.subpage {
+            Some(ActiveSubpage::Export(_)) => Some(Setting::ExportPresetsManager),
+            Some(ActiveSubpage::Sync(_)) => Some(Setting::SyncProfileForm),
+            Some(ActiveSubpage::Font(_)) | None => None,
+        }
+    }
+
+    /// 退出当前打开的任意设置二级详情页。
+    pub(crate) fn close_settings_subpage(&mut self) -> bool {
+        self.exit_settings_subpage()
+    }
+
+    /// 统一的进入设置二级页前序/收尾清理。
+    pub(super) fn enter_settings_subpage(&mut self, subpage: ActiveSubpage, selected: Setting) {
+        self.settings.scroll = 0.0;
+        self.settings.hover = None;
+        self.settings.keyboard = false;
+        self.settings.error = None;
+        self.settings.subpage = Some(subpage);
+        self.settings.selected = selected;
+        self.focus = Focus::Settings;
+        self.ime.field_preedit.clear();
+        self.request_redraw();
+    }
+
+    /// 统一的退出设置二级页并恢复入口滚动位置与选中项。
+    pub(super) fn exit_settings_subpage(&mut self) -> bool {
+        let Some(state) = self.settings.subpage.take() else {
+            return false;
+        };
+        let is_font = matches!(state, ActiveSubpage::Font(_));
+        if !is_font {
+            self.settings_leave_field();
+        }
+        let (return_scroll, return_selected, fallback) = state.exit_meta();
+        self.settings.scroll = return_scroll;
+        self.settings.selected = return_selected.unwrap_or(fallback);
+        self.settings.hover = None;
+        if !is_font {
+            self.settings.keyboard = false;
+            self.settings.error = None;
+        }
+        self.focus = Focus::Settings;
+        self.ime.field_preedit.clear();
+        self.request_redraw();
+        true
+    }
+
+    /// 返回通用二级页文本框的当前存储值和占位符。
+    pub(crate) fn detail_subpage_field_display(
+        &self,
+        setting: Setting,
+    ) -> (Option<String>, &'static str) {
+        if setting == Setting::ExportSubpageName {
+            return self.export_subpage_field_display();
+        }
+        self.sync_subpage_field_display(setting)
+    }
+
+    /// 开始编辑通用二级页文本框时读取初始文本。
+    pub(crate) fn detail_subpage_field_raw(&self, setting: Setting) -> Option<String> {
+        if setting == Setting::ExportSubpageName {
+            return self.export_subpage_field_raw();
+        }
+        self.sync_subpage_field_raw(setting)
+    }
+
+    /// 提交通用二级页文本框中的新值并退出编辑态。
+    pub(crate) fn commit_detail_subpage_field(
+        &mut self,
+        setting: Setting,
+        value: Option<String>,
+    ) -> bool {
+        if setting == Setting::ExportSubpageName {
+            return self.commit_export_subpage_name(value);
+        }
+        self.commit_sync_subpage_field(setting, value)
+    }
+}

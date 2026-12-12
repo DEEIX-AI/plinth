@@ -10,11 +10,11 @@ use crate::keymap::Action;
 fn collect_planned(entries: &[MenuEntry], out: &mut Vec<MenuCommand>) {
     for entry in entries {
         match entry {
-            MenuEntry::Item(cmd @ MenuCommand::Planned(_), enabled) => {
+            MenuEntry::Item(cmd @ MenuCommand::Planned(..), enabled) => {
                 assert!(!enabled, "planned menu item must stay disabled");
                 out.push(*cmd);
             }
-            MenuEntry::Submenu(_, items) => collect_planned(items, out),
+            MenuEntry::Submenu(_, _, items) => collect_planned(items, out),
             _ => {}
         }
     }
@@ -27,7 +27,7 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
     let sections: Vec<&str> = entries
         .iter()
         .filter_map(|entry| match entry {
-            MenuEntry::Submenu(title, _) => Some(title.as_str()),
+            MenuEntry::Submenu(title, _, _) => Some(title.as_str()),
             _ => None,
         })
         .collect();
@@ -45,7 +45,7 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
 
     // Verify top-level Bear-style restraint across menus (File <= 26, other sections <= 20).
     for entry in &entries {
-        if let MenuEntry::Submenu(title, children) = entry {
+        if let MenuEntry::Submenu(title, _, children) = entry {
             let direct_items = children
                 .iter()
                 .filter(|child| !matches!(child, MenuEntry::Separator))
@@ -61,11 +61,11 @@ fn desktop_menu_bar_p0_wires_actions_and_planned_placeholders() {
     // Verify Plan A grouped submenus exist cleanly under their expected parents.
     let find_submenu = |entries: &[MenuEntry], title: &str| -> bool {
         entries.iter().any(|e| match e {
-            MenuEntry::Submenu(name, children) => {
+            MenuEntry::Submenu(name, _, children) => {
                 name == title
                     || children
                         .iter()
-                        .any(|c| matches!(c, MenuEntry::Submenu(n, _) if n == title))
+                        .any(|c| matches!(c, MenuEntry::Submenu(n, _, _) if n == title))
             }
             _ => false,
         })

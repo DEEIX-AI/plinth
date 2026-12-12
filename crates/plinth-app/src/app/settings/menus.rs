@@ -1,0 +1,254 @@
+//! 设置页弹出菜单标签、开关状态查询与项目/语言上下文同步。
+
+use std::borrow::Cow;
+
+use super::*;
+use crate::layout::{
+    file_tree_sort_order_label, layout_preset_label, tab_bar_mode_label, tree_menu_style_label,
+};
+
+impl App {
+    /// 返回 `setting` 当前在界面上正弹出其关联菜单。
+    pub(crate) fn settings_menu_open(&self, setting: Setting) -> bool {
+        let Some(menu) = &self.overlays.context_menu else {
+            return false;
+        };
+        let target = &menu.target;
+        match setting {
+            Setting::LightTheme => *target == MenuTarget::LightTheme,
+            Setting::DarkTheme => *target == MenuTarget::DarkTheme,
+            Setting::AccentColor => *target == MenuTarget::AccentColor,
+            Setting::Language => *target == MenuTarget::SettingsLanguage,
+            Setting::OpenFolder => *target == MenuTarget::OpenFolderMode,
+            Setting::ExternalFileOpen => *target == MenuTarget::ExternalFileOpen,
+            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => false,
+            Setting::WordCountUnit => *target == MenuTarget::WordCountUnit,
+            Setting::EditorFont | Setting::TerminalFont => *target == MenuTarget::Font(setting),
+            Setting::MarkdownFontSize => *target == MenuTarget::MarkdownFontSize,
+            Setting::LineHeight => *target == MenuTarget::LineHeight,
+            Setting::LetterSpacing => *target == MenuTarget::LetterSpacing,
+            Setting::ContentWidth => *target == MenuTarget::ContentWidth,
+            Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
+            Setting::FilesVisibility => *target == MenuTarget::FilesVisibility,
+            Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
+            Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
+            Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
+            Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
+            Setting::ExportPreset => *target == MenuTarget::ExportPreset,
+            Setting::ExportSubpagePreset => *target == MenuTarget::ExportSubpagePreset,
+            Setting::TerminalOptionAsMeta => *target == MenuTarget::OptionAsMeta,
+            Setting::TerminalShell => *target == MenuTarget::DefaultShell,
+            Setting::NetworkProxy => *target == MenuTarget::NetworkProxy,
+            _ => false,
+        }
+    }
+
+    pub(in crate::app) fn set_settings_language(&mut self, choice: plinth_i18n::LocaleChoice) {
+        let had_external = self.extensions.state.active_locale.is_some()
+            || plinth_i18n::external_locale().is_some();
+        if had_external {
+            self.extensions.state.active_locale = None;
+            self.extensions.save_state();
+            plinth_i18n::clear_external_locale();
+        }
+        if !had_external && self.config.language.unwrap_or_default() == choice {
+            return;
+        }
+        self.config.language = Some(choice);
+        crate::set_locale(choice.resolve());
+        let _ = self.apply_fonts();
+        self.settings_search_changed();
+        self.save_config();
+    }
+
+    pub(crate) fn set_settings_project(&mut self, project: (Option<PathBuf>, Option<PathBuf>)) {
+        self.settings.project = project;
+        self.refresh_project_attribution();
+        self.request_redraw();
+    }
+
+    pub(crate) fn settings_workspace_config(&self) -> Option<PathBuf> {
+        let root = self
+            .settings
+            .project
+            .0
+            .as_deref()
+            .or_else(|| self.editor.root())?;
+        Some(plinth_config::WorkspaceLayout::new(root).config_path())
+    }
+
+    pub(super) fn open_settings_workspace_config(&mut self) {
+        let Some(path) = self.settings_workspace_config() else {
+            return;
+        };
+        if !self.may_be_file(&path) {
+            self.notify(
+                NoticeKind::Warning,
+                t!(
+                    "settings-workspace-config-missing",
+                    path = path.display().to_string()
+                ),
+            );
+        } else if self.settings.standalone {
+            self.link
+                .shared
+                .request(crate::plinth::Request::SettingsOpenFile(path));
+        } else {
+            self.close_settings();
+            self.open_path(&path);
+        }
+    }
+
+    /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
+    pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
+        use crate::layout::{
+            content_width_label, default_eol_label, external_file_open_label,
+            files_visibility_label, font_size_label, front_matter_export_label, language_label,
+            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
+            paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
+            sync_conflict_policy_label, word_count_unit_label,
+        };
+
+        let label = match setting {
+            Setting::LightTheme => return Cow::Owned(self.theme_dropdown_label(false)),
+            Setting::DarkTheme => return Cow::Owned(self.theme_dropdown_label(true)),
+            Setting::AccentColor => match self.configured_accent_color() {
+                Some(color) => {
+                    if let Some(&(id, _)) = crate::app::settings::themes::ACCENT_PRESETS
+                        .iter()
+                        .find(|&&(_, hex)| plinth_theme::parse_hex_rgb(hex) == Some(color))
+                    {
+                        crate::app::settings::themes::accent_preset_label(id)
+                    } else {
+                        return Cow::Owned(plinth_theme::format_hex_rgb(color));
+                    }
+                }
+                None => t!("settings-follow-theme"),
+            },
+            Setting::Language => {
+                if self.extensions_enabled()
+                    && let Some((_, loc)) = self.extensions.active_localization()
+                {
+                    return Cow::Borrowed(&loc.name);
+                }
+                language_label(self.config.language.unwrap_or_default())
+            }
+            Setting::OpenFolder => open_folder_label(self.config.open_folder_in_new_window),
+            Setting::ExternalFileOpen => {
+                external_file_open_label(self.config.external_file_open.unwrap_or_default())
+            }
+            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont => {
+                let list = plinth_config::font_list(self.font_value(setting).as_deref());
+                return match list.as_slice() {
+                    [] => Cow::Borrowed(t!("settings-font-follow-theme")),
+                    [first] => Cow::Owned((*first).to_owned()),
+                    [first, second] => Cow::Owned(format!("{first} → {second}")),
+                    [first, second, rest @ ..] => {
+                        Cow::Owned(format!("{first} → {second} +{}", rest.len()))
+                    }
+                };
+            }
+            Setting::WordCountUnit => word_count_unit_label(self.word_count_unit()),
+            Setting::MarkdownFontSize => {
+                let effective = (self.config.markdown_custom_font_size != Some(false))
+                    .then_some(self.config.markdown_font_size)
+                    .flatten();
+                return Cow::Owned(font_size_label(effective));
+            }
+            Setting::LineHeight => {
+                return Cow::Owned(line_height_label(self.config.markdown_line_height));
+            }
+            Setting::LetterSpacing => {
+                return Cow::Owned(letter_spacing_label(self.config.markdown_letter_spacing));
+            }
+            Setting::ContentWidth => {
+                return Cow::Owned(content_width_label(
+                    self.config.markdown_content_width,
+                    self.config.markdown_text_width,
+                ));
+            }
+            Setting::ParagraphSpacing => {
+                return Cow::Owned(paragraph_spacing_label(
+                    self.config.markdown_paragraph_spacing,
+                ));
+            }
+            Setting::DefaultLineEnding => {
+                default_eol_label(self.config.default_line_ending.unwrap_or_default())
+            }
+            Setting::FilesVisibility => {
+                files_visibility_label(self.config.files_visibility.unwrap_or_default())
+            }
+            Setting::FileTreeSortOrder => file_tree_sort_order_label(self.file_tree_sort_order()),
+            Setting::LayoutPreset => layout_preset_label(self.effective_layout_preset()),
+            Setting::TabBarMode => tab_bar_mode_label(self.effective_tab_bar_mode()),
+            Setting::TreeMenuStyle => tree_menu_style_label(self.effective_tree_menu_style()),
+            Setting::StartupBehavior => {
+                startup_behavior_label(self.config.effective_startup_behavior())
+            }
+            Setting::DefaultFileLocation => {
+                if let Some(path) = self
+                    .config
+                    .default_file_location
+                    .as_deref()
+                    .filter(|p| !p.trim().is_empty())
+                {
+                    return Cow::Owned(
+                        plinth_editor::display_name(std::path::Path::new(path)).into_owned(),
+                    );
+                }
+                t!("settings-default-file-location-none")
+            }
+            Setting::MarkdownDropFileAction => crate::layout::drop_file_action_label(
+                self.config.markdown_drop_file_action.unwrap_or_default(),
+            ),
+            Setting::ExportPreset => {
+                let idx = self
+                    .export_presets
+                    .presets
+                    .iter()
+                    .position(|p| p.id == self.export_presets.active_id)
+                    .unwrap_or(0);
+                return self.export_preset_label(idx);
+            }
+            Setting::ExportSubpagePreset => {
+                return self.export_preset_label(self.export_subpage_selected_index());
+            }
+            Setting::ExportPdfPageSize => {
+                pdf_page_size_label(self.config.export_pdf_page_size.unwrap_or_default())
+            }
+            Setting::ExportMarkdownFrontMatter => front_matter_export_label(
+                self.config.export_markdown_front_matter.unwrap_or_default(),
+            ),
+            Setting::SyncConflictPolicy => {
+                sync_conflict_policy_label(self.config.sync_conflict_policy.unwrap_or_default())
+            }
+            Setting::TerminalPosition if self.terminal_right() => {
+                t!("settings-terminal-position-right")
+            }
+            Setting::TerminalPosition => t!("settings-terminal-position-bottom"),
+            Setting::TerminalTabPosition if self.config.terminal_vertical_tabs == Some(true) => {
+                t!("settings-terminal-tab-position-right")
+            }
+            Setting::TerminalTabPosition => t!("settings-terminal-tab-position-top"),
+            Setting::TerminalOptionAsMeta => option_as_meta_label(
+                self.config
+                    .option_as_meta
+                    .unwrap_or(plinth_config::OptionAsMeta::Left),
+            ),
+            Setting::TerminalShell => match self.configured_shell() {
+                Some(shell) => return Cow::Owned(shell.name),
+                None => t!("settings-terminal-shell-default"),
+            },
+            Setting::NetworkProxy => match plinth_editor::proxy::mode_from_config(
+                self.config.system_proxy,
+                self.config.network_proxy.as_deref(),
+            ) {
+                plinth_editor::proxy::ProxyMode::System => t!("settings-network-proxy-system"),
+                plinth_editor::proxy::ProxyMode::Direct => t!("settings-network-proxy-direct"),
+                plinth_editor::proxy::ProxyMode::Custom(url) => return Cow::Owned(url),
+            },
+            _ => "",
+        };
+        Cow::Borrowed(label)
+    }
+}

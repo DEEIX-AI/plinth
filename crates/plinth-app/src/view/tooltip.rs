@@ -3,7 +3,7 @@
 use plinth_i18n::t;
 use plinth_render::{Color, FontKind, Frame, Rect};
 
-use super::{App, Hover, Palette, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, ui_text_small, workspace};
+use super::{App, Hover, Palette, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, ui_text_small};
 use crate::app::animation::LinkTooltip;
 use crate::layout::SearchParts;
 
@@ -25,7 +25,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let mut link_target = None;
-    let (button, label): (Rect, String) = match workspace::panel::tooltip(app) {
+    let (button, label): (Rect, String) = match panel_tooltip(app) {
         Some(tip) => tip,
         None => match app.pointer.hover {
             Hover::Search(crate::layout::SearchButton::Expand) => (
@@ -399,4 +399,226 @@ pub(super) fn tip_lines(
         lines.extend(wrapped.into_iter().map(|line| (line, i == 0)));
     }
     lines
+}
+
+/// 返回面板/工作区部件的悬停提示（按钮矩形和简洁提示文本）；没有提示时返回 `None`。
+pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
+    use crate::app::{DiffTarget, OutlineTarget, ResultRow};
+    use crate::layout::{PanelButton, PanelTool, RowAction, SearchButton};
+    match app.pointer.hover {
+        Hover::NotebookNav(target) => {
+            use crate::app::workspace::notebook::SidebarTarget::*;
+            let nav = &app.panels.sidebar.navigation;
+            match target {
+                FilesTab => Some((nav.files_tab, t!("workspace-tip-files").to_owned())),
+                Search => Some((nav.search, t!("workspace-tip-search").to_owned())),
+                OutlineToggle => Some((nav.outline, t!("workspace-tip-outline").to_owned())),
+                NewNote => Some((nav.new_note, t!("workspace-tip-new-note").to_owned())),
+                NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),
+                CollapseAll => Some((
+                    nav.collapse_all,
+                    if app.tree_has_expanded_folders() {
+                        t!("workspace-tip-collapse-all")
+                    } else {
+                        t!("workspace-tip-expand-all")
+                    }
+                    .to_owned(),
+                )),
+                TreeMenu => Some((nav.tree_menu, t!("workspace-tip-sort").to_owned())),
+                ViewModeToggle => {
+                    let label = if app.panels.sidebar.file_mode
+                        == crate::app::workspace::SidebarFileMode::FlatList
+                    {
+                        t!("workspace-tip-tree")
+                    } else {
+                        t!("workspace-tip-flat")
+                    };
+                    Some((nav.view_mode, label.to_owned()))
+                }
+                FolderMenu => app.library_root().map(|root| {
+                    (
+                        nav.folder_menu,
+                        plinth_editor::display_name(root).into_owned(),
+                    )
+                }),
+                Settings => Some((nav.settings, t!("workspace-tip-settings").to_owned())),
+                _ => None,
+            }
+        }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::New) => {
+            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+            Some((rect, t!("terminal-new").to_owned()))
+        }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Tab(i))
+            if app.terminal_tab_list().is_some() =>
+        {
+            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+            Some((rect, app.terminal.tabs.get(i)?.label().to_owned()))
+        }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::ShellMenu) => {
+            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+            Some((rect, t!("terminal-shell-select").to_owned()))
+        }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Find(part)) => {
+            use crate::app::terminal::FindPart;
+            let label = match part {
+                FindPart::Bar => return None,
+                FindPart::Previous => t!("cmd-find-previous"),
+                FindPart::Next => t!("cmd-find-next"),
+                FindPart::Close => t!("workspace-find-close"),
+                FindPart::Case => t!("workspace-find-match-case"),
+                FindPart::Word => t!("workspace-find-whole-word"),
+                FindPart::Regex => t!("workspace-find-use-regex"),
+            };
+            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+            Some((rect, label.to_owned()))
+        }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Maximize) => {
+            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+            let label = if app.terminal.maximized {
+                t!("workspace-tip-restore")
+            } else {
+                t!("workspace-tip-maximize")
+            };
+            Some((rect, label.to_owned()))
+        }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Position) => {
+            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+            let label = if app.terminal_right() {
+                t!("terminal-dock-bottom")
+            } else {
+                t!("terminal-dock-right")
+            };
+            Some((rect, label.to_owned()))
+        }
+        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Hide) => {
+            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
+            Some((rect, t!("workspace-tip-collapse").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-tip-readonly").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Update) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, crate::view::status::update_tooltip(app)?))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Settings) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-tip-settings").to_owned()))
+        }
+        Hover::Outline(target @ OutlineTarget::FoldAll) => {
+            let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
+            let label = if app.outline_any_expanded() {
+                t!("workspace-tip-collapse")
+            } else {
+                t!("workspace-tip-expand")
+            };
+            Some((rect, label.to_owned()))
+        }
+        Hover::Diff(target) => {
+            let rect = app.hits.diff.iter().find(|(_, t)| *t == target)?.0;
+            let label = match target {
+                DiffTarget::Previous => t!("workspace-tip-previous-change"),
+                DiffTarget::Next => t!("workspace-tip-next-change"),
+                DiffTarget::Layout if app.editor.diff_unified => {
+                    t!("workspace-tip-diff-side-by-side")
+                }
+                DiffTarget::Layout => t!("workspace-tip-diff-inline"),
+                _ if app.editor.active()?.diff.as_deref()?.collapses() => {
+                    t!("workspace-tip-expand-unchanged")
+                }
+                _ => t!("workspace-tip-collapse-unchanged"),
+            };
+            Some((rect, label.to_owned()))
+        }
+        Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
+        Hover::NewTab => (app.tabs.new_tab.w > 0.0).then(|| {
+            (
+                app.tabs.new_tab,
+                t!("workspace-notebook-new-tab").to_owned(),
+            )
+        }),
+        Hover::DocAction(button) => (app.layout.doc_actions.w > 0.0).then(|| {
+            use crate::app::workspace::doc_chrome::DocActionButton;
+            let [(info, _), (more, _)] = app.doc_action_rects();
+            match button {
+                DocActionButton::Info => (info, t!("cmd-toggle-doc-info").to_owned()),
+                DocActionButton::More => (more, t!("workspace-tip-more").to_owned()),
+            }
+        }),
+        Hover::ViewTab(view) => {
+            let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
+            Some((rect, view.label()))
+        }
+        Hover::Panel(PanelButton::Tool(tool)) => {
+            let parts = app.panel_parts();
+            let rect = parts.tools.iter().find(|(_, t)| *t == tool)?.0;
+            let label = match tool {
+                PanelTool::Refresh => t!("workspace-search-tool-refresh"),
+                PanelTool::Clear => t!("workspace-search-tool-clear"),
+                PanelTool::CollapseAll if app.panels.global.all_collapsed() => {
+                    t!("workspace-tip-expand")
+                }
+                PanelTool::CollapseAll => t!("workspace-tip-collapse"),
+            };
+            Some((rect, label.to_owned()))
+        }
+        Hover::Panel(PanelButton::Expand) => {
+            let label = if app.panels.global.replace_open {
+                t!("workspace-tip-hide-replace")
+            } else {
+                t!("workspace-tip-replace")
+            };
+            Some((app.panel_parts().expand, label.to_owned()))
+        }
+        Hover::Panel(
+            button @ (PanelButton::Case
+            | PanelButton::Word
+            | PanelButton::Regex
+            | PanelButton::ReplaceAll),
+        ) => {
+            let parts = app.panel_parts();
+            let (rect, same) = match button {
+                PanelButton::Case => (parts.case_toggle, SearchButton::Case),
+                PanelButton::Word => (parts.word_toggle, SearchButton::Word),
+                PanelButton::Regex => (parts.regex_toggle, SearchButton::Regex),
+                _ => (parts.replace_all, SearchButton::ReplaceAll),
+            };
+            Some((rect, same.label()))
+        }
+        Hover::Panel(PanelButton::Ignored) => Some((
+            app.panel_parts().ignored_toggle,
+            t!("workspace-search-include-ignored").to_owned(),
+        )),
+        Hover::Panel(PanelButton::Details) => {
+            let label = if app.panels.global.details_open {
+                t!("workspace-search-hide-filters")
+            } else {
+                t!("workspace-search-filter-files")
+            };
+            Some((app.panel_parts().details, label.to_owned()))
+        }
+        Hover::RowAction(index, action) => {
+            let (replace, dismiss) = app.result_actions(index);
+            let is_file = matches!(
+                app.panels.global.rows().get(index),
+                Some(ResultRow::File(_) | ResultRow::More(..))
+            );
+            match action {
+                RowAction::Replace => {
+                    let label = if is_file {
+                        t!("workspace-search-row-replace-all")
+                    } else {
+                        t!("workspace-search-row-replace")
+                    };
+                    Some((replace?, label.to_owned()))
+                }
+                RowAction::Dismiss => {
+                    Some((dismiss, t!("workspace-search-row-dismiss").to_owned()))
+                }
+            }
+        }
+        _ => None,
+    }
 }

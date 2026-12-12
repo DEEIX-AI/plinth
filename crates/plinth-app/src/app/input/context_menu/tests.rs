@@ -9,6 +9,7 @@ fn menu_items_are_numbered_in_display_order() {
         MenuEntry::Separator,
         MenuEntry::Submenu(
             "缩进".to_owned(),
+            None,
             vec![
                 MenuEntry::Item(MenuCommand::IndentSize(4), true),
                 MenuEntry::Item(MenuCommand::IndentSize(8), false),
@@ -190,9 +191,9 @@ fn new_window_move_tab_and_encoding_entries_are_unified_across_menus() {
         for entry in entries {
             match entry {
                 DesktopEntry::Command(a) => out.push(*a),
-                DesktopEntry::Group(_, actions) => out.extend_from_slice(actions),
-                DesktopEntry::Submenu(_, children) => collect_actions(children, out),
-                DesktopEntry::Planned(_)
+                DesktopEntry::Group(_, _, actions) => out.extend_from_slice(actions),
+                DesktopEntry::Submenu(_, _, children) => collect_actions(children, out),
+                DesktopEntry::Planned(..)
                 | DesktopEntry::Link(_, _)
                 | DesktopEntry::ToggleFullscreen
                 | DesktopEntry::Divider => {}

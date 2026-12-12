@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use plinth_config::sync::{FolderSyncProfile, SyncChannelKind};
 use plinth_i18n::t;
 
-use crate::app::{App, Focus, NoticeKind};
+use crate::app::settings::ActiveSubpage;
+use crate::app::{App, NoticeKind};
 use crate::layout::Setting;
 
 /// 「同步通道配置」二级页面状态（面向当前打开工作区）。
@@ -56,60 +57,34 @@ impl App {
             .and_then(|root| self.sync_profiles.for_folder(root).cloned())
             .unwrap_or_else(|| default_draft(workspace_root.as_deref()));
 
-        self.settings.scroll = 0.0;
-        self.settings.hover = None;
-        self.settings.keyboard = false;
-        self.settings.error = None;
-        self.settings.sync_subpage = Some(SyncSubpageState {
+        let subpage = ActiveSubpage::Sync(SyncSubpageState {
             return_scroll,
             return_selected,
             workspace_root,
             cloud_blocked_reason,
             draft,
         });
-        self.settings.selected = Setting::SyncFormEnabled;
-        self.focus = Focus::Settings;
-        self.ime.field_preedit.clear();
-        self.request_redraw();
-    }
-
-    /// 关闭「同步通道配置」二级页面并恢复入口页滚动与选中状态。
-    pub(crate) fn close_sync_subpage(&mut self) -> bool {
-        let Some(state) = self.settings.sync_subpage.take() else {
-            return false;
-        };
-        self.settings_leave_field();
-        self.settings.scroll = state.return_scroll;
-        self.settings.selected = state.return_selected.unwrap_or(Setting::SyncProfileForm);
-        self.settings.hover = None;
-        self.settings.keyboard = false;
-        self.settings.error = None;
-        self.focus = Focus::Settings;
-        self.ime.field_preedit.clear();
-        self.request_redraw();
-        true
+        self.enter_settings_subpage(subpage, Setting::SyncFormEnabled);
     }
 
     /// 当前「同步通道配置」表单是否允许修改并保存（需打开本地工作区且未被系统云盘托管）。
     pub(crate) fn sync_form_can_edit(&self) -> bool {
         self.settings
-            .sync_subpage
-            .as_ref()
+            .sync_subpage()
             .is_some_and(|sub| sub.workspace_root.is_some() && sub.cloud_blocked_reason.is_none())
     }
 
     /// 当前工作区在 `sync-profiles.json` 中是否已保存绑定记录。
     pub(crate) fn sync_form_has_saved_profile(&self) -> bool {
         self.settings
-            .sync_subpage
-            .as_ref()
+            .sync_subpage()
             .and_then(|sub| sub.workspace_root.as_deref())
             .is_some_and(|root| self.sync_profiles.for_folder(root).is_some())
     }
 
     /// 返回「同步通道配置」首行展示的工作区与托管状态摘要。
     pub(crate) fn sync_form_workspace_label(&self) -> String {
-        let Some(sub) = &self.settings.sync_subpage else {
+        let Some(sub) = self.settings.sync_subpage() else {
             return t!("settings-sync-demo-no-workspace").to_owned();
         };
         let Some(root) = sub.workspace_root.as_deref() else {
@@ -138,7 +113,7 @@ impl App {
         if !self.sync_form_can_edit() {
             return;
         }
-        if let Some(sub) = &mut self.settings.sync_subpage {
+        if let Some(sub) = self.settings.sync_subpage_mut() {
             sub.draft.enabled = on;
             self.request_redraw();
         }
@@ -149,7 +124,7 @@ impl App {
         if !self.sync_form_can_edit() {
             return;
         }
-        if let Some(sub) = &mut self.settings.sync_subpage {
+        if let Some(sub) = self.settings.sync_subpage_mut() {
             sub.draft.channel = channel;
             self.request_redraw();
         }
@@ -160,7 +135,7 @@ impl App {
         if !self.sync_form_can_edit() {
             return;
         }
-        if let Some(sub) = &mut self.settings.sync_subpage {
+        if let Some(sub) = self.settings.sync_subpage_mut() {
             sub.draft.e2ee_enabled = on;
             self.request_redraw();
         }
@@ -168,7 +143,7 @@ impl App {
 
     /// 将当前表单草稿持久化到 `sync-profiles.json`。
     pub(crate) fn sync_form_save(&mut self) {
-        let Some(sub) = &self.settings.sync_subpage else {
+        let Some(sub) = self.settings.sync_subpage() else {
             return;
         };
         if let Some(reason) = &sub.cloud_blocked_reason {
@@ -190,14 +165,13 @@ impl App {
     pub(crate) fn sync_form_remove(&mut self) {
         let Some(root) = self
             .settings
-            .sync_subpage
-            .as_ref()
+            .sync_subpage()
             .and_then(|sub| sub.workspace_root.clone())
         else {
             return;
         };
         if self.sync_profiles.remove(&root) {
-            if let Some(sub) = &mut self.settings.sync_subpage {
+            if let Some(sub) = self.settings.sync_subpage_mut() {
                 sub.draft = default_draft(Some(&root));
             }
             self.persist_sync_profiles();
@@ -218,8 +192,8 @@ impl App {
         }
     }
 
-    /// 返回通用二级页文本框的当前存储值和占位符。
-    pub(crate) fn detail_subpage_field_display(
+    /// 返回「同步通道配置」二级页文本框的当前存储值和占位符。
+    pub(super) fn sync_subpage_field_display(
         &self,
         setting: Setting,
     ) -> (Option<String>, &'static str) {
@@ -228,38 +202,27 @@ impl App {
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         };
         match setting {
-            Setting::ExportSubpageName => (
-                self.settings
-                    .export_subpage
-                    .as_ref()
-                    .map(|_| self.export_subpage_preset().name.clone()),
-                t!("settings-export-subpage-name-placeholder"),
-            ),
             Setting::SyncFormRemoteUrl => (
                 self.settings
-                    .sync_subpage
-                    .as_ref()
+                    .sync_subpage()
                     .and_then(|sub| non_empty(&sub.draft.remote_url)),
                 t!("settings-sync-form-remote-url-placeholder"),
             ),
             Setting::SyncFormBucketOrRepo => (
                 self.settings
-                    .sync_subpage
-                    .as_ref()
+                    .sync_subpage()
                     .and_then(|sub| non_empty(&sub.draft.bucket_or_repo)),
                 t!("settings-sync-form-bucket-placeholder"),
             ),
             Setting::SyncFormPrefixOrBranch => (
                 self.settings
-                    .sync_subpage
-                    .as_ref()
+                    .sync_subpage()
                     .and_then(|sub| non_empty(&sub.draft.prefix_or_branch)),
                 t!("settings-sync-form-prefix-placeholder"),
             ),
             Setting::SyncFormRegion => (
                 self.settings
-                    .sync_subpage
-                    .as_ref()
+                    .sync_subpage()
                     .and_then(|sub| non_empty(&sub.draft.region)),
                 t!("settings-sync-form-region-placeholder"),
             ),
@@ -267,55 +230,30 @@ impl App {
         }
     }
 
-    /// 开始编辑通用二级页文本框时读取初始文本。
-    pub(crate) fn detail_subpage_field_raw(&self, setting: Setting) -> Option<String> {
+    /// 开始编辑「同步通道配置」二级页文本框时读取初始文本。
+    pub(super) fn sync_subpage_field_raw(&self, setting: Setting) -> Option<String> {
+        let sub = self.settings.sync_subpage()?;
         match setting {
-            Setting::ExportSubpageName => self
-                .settings
-                .export_subpage
-                .as_ref()
-                .map(|_| self.export_subpage_preset().name.clone()),
-            Setting::SyncFormRemoteUrl => self
-                .settings
-                .sync_subpage
-                .as_ref()
-                .map(|sub| sub.draft.remote_url.clone()),
-            Setting::SyncFormBucketOrRepo => self
-                .settings
-                .sync_subpage
-                .as_ref()
-                .map(|sub| sub.draft.bucket_or_repo.clone()),
-            Setting::SyncFormPrefixOrBranch => self
-                .settings
-                .sync_subpage
-                .as_ref()
-                .map(|sub| sub.draft.prefix_or_branch.clone()),
-            Setting::SyncFormRegion => self
-                .settings
-                .sync_subpage
-                .as_ref()
-                .map(|sub| sub.draft.region.clone()),
+            Setting::SyncFormRemoteUrl => Some(sub.draft.remote_url.clone()),
+            Setting::SyncFormBucketOrRepo => Some(sub.draft.bucket_or_repo.clone()),
+            Setting::SyncFormPrefixOrBranch => Some(sub.draft.prefix_or_branch.clone()),
+            Setting::SyncFormRegion => Some(sub.draft.region.clone()),
             _ => None,
         }
     }
 
-    /// 提交通用二级页文本框中的新值并退出编辑态。
-    pub(crate) fn commit_detail_subpage_field(
+    /// 提交「同步通道配置」二级页文本框中的新值并退出编辑态。
+    pub(super) fn commit_sync_subpage_field(
         &mut self,
         setting: Setting,
         value: Option<String>,
     ) -> bool {
         match setting {
-            Setting::ExportSubpageName => {
-                self.set_export_subpage_name(value);
-                self.finish_setting_edit();
-                true
-            }
             Setting::SyncFormRemoteUrl
             | Setting::SyncFormBucketOrRepo
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => {
-                if let Some(sub) = &mut self.settings.sync_subpage {
+                if let Some(sub) = self.settings.sync_subpage_mut() {
                     let text = value.unwrap_or_default();
                     match setting {
                         Setting::SyncFormRemoteUrl => sub.draft.remote_url = text,
@@ -326,7 +264,6 @@ impl App {
                     }
                 }
                 self.finish_setting_edit();
-                self.request_redraw();
                 true
             }
             _ => false,

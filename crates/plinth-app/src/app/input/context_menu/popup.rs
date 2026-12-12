@@ -522,12 +522,18 @@ impl App {
                         enabled: *enabled,
                         checked: self.menu_checked(*command),
                         tag: *numbered,
-                        destructive: matches!(command, MenuCommand::DesktopAction(Action::Quit)),
+                        destructive: matches!(
+                            command,
+                            MenuCommand::Delete
+                                | MenuCommand::PropertyNestedDelete
+                                | MenuCommand::BaseDeleteView
+                                | MenuCommand::DesktopAction(Action::Quit | Action::DeleteFile)
+                        ),
                     });
                 }
                 // 按住 `⌥` 才出现的备选项不显示，只占一个编号。
                 MenuEntry::Alternate(..) => *numbered += 1,
-                MenuEntry::Submenu(title, items) => {
+                MenuEntry::Submenu(title, submenu_icon, items) => {
                     let child_mode = match anchor_mode {
                         PopupAnchorMode::AppMenuRoot => PopupAnchorMode::TopLevelOnly,
                         PopupAnchorMode::TopLevelOnly | PopupAnchorMode::None => {
@@ -539,10 +545,7 @@ impl App {
                         .and_then(|c| self.menu_icon_kind(c))
                         .or_else(|| {
                             (anchor_mode == PopupAnchorMode::TopLevelOnly)
-                                .then(|| {
-                                    crate::app::desktop_menu::spec::submenu_icon(title)
-                                        .map(|a| MenuIcon::Anchor(a.lucide_icon()))
-                                })
+                                .then(|| submenu_icon.map(|a| MenuIcon::Anchor(a.lucide_icon())))
                                 .flatten()
                         });
                     rows.push(PopupRow::Submenu {

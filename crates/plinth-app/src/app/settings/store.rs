@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use plinth_config::{Config, ThemeChoice};
 use plinth_i18n::t;
 
-use super::{Setting, ZOOM_STEPS, step};
+use super::Setting;
+use super::fields::{ZOOM_STEPS, step};
 use crate::app::{App, CODE_FONT, NoticeKind};
 use crate::layout::THEME_CHOICES;
 use crate::theme::ViewFonts;

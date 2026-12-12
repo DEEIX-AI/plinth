@@ -483,13 +483,11 @@ impl App {
             }
             Setting::SyncFormEnabled => self
                 .settings
-                .sync_subpage
-                .as_ref()
+                .sync_subpage()
                 .is_some_and(|sub| sub.draft.enabled),
             Setting::SyncFormE2ee => self
                 .settings
-                .sync_subpage
-                .as_ref()
+                .sync_subpage()
                 .is_some_and(|sub| sub.draft.e2ee_enabled),
             _ => false,
         }

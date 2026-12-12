@@ -591,8 +591,7 @@ impl App {
                 Key::Named(NamedKey::Escape)
                     if self
                         .settings
-                        .font_subpage
-                        .as_ref()
+                        .font_subpage()
                         .is_some_and(|sub| !sub.search.text().is_empty()) =>
                 {
                     self.font_subpage_clear_search();
@@ -625,7 +624,7 @@ impl App {
             return;
         }
 
-        if self.settings.font_subpage.is_some() {
+        if self.settings.font_subpage().is_some() {
             match &event.logical_key {
                 Key::Named(NamedKey::Escape | NamedKey::Backspace) => {
                     self.close_font_subpage();

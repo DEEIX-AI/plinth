@@ -347,7 +347,8 @@ impl SettingsLayout {
             body.x + SETTINGS_PAD,
             (body.w - SETTINGS_PAD * 2.0).max(0.0),
         );
-        let mut y = body.y - super::super::drawn_scroll(scroll);
+        let drawn = super::super::drawn_scroll(scroll);
+        let mut y = body.y - drawn;
         let mut groups = Vec::new();
         let mut headings = Vec::new();
         let mut separators = Vec::new();
@@ -556,7 +557,7 @@ impl SettingsLayout {
             detail_subpage: active_detail_subpage,
             subpage_back,
             font_subpage_layout,
-            content_h: y + scroll - body.y + SETTINGS_BOTTOM,
+            content_h: y + drawn - body.y + SETTINGS_BOTTOM,
         }
     }
 

@@ -32,17 +32,7 @@ const CJK_PAIRS: &[(char, char)] = &[
 
 /// 判断字符是否属于中日韩文字（含汉字、平假名、片假名、韩文音节、注音符号）。
 pub fn is_cjk(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x3400..=0x4DBF // CJK Unified Ideographs Extension A
-            | 0x4E00..=0x9FFF // CJK Unified Ideographs
-            | 0xF900..=0xFAFF // CJK Compatibility Ideographs
-            | 0x20000..=0x2A6DF // Extension B
-            | 0x3040..=0x309F // Hiragana
-            | 0x30A0..=0x30FF // Katakana
-            | 0x3100..=0x312F // Bopomofo
-            | 0xAC00..=0xD7AF // Hangul Syllables
-    )
+    plinth_markdown::is_cjk_letter(c)
 }
 
 /// 判断相邻两个字符之间是否需要自动补充盘古之白（CJK 与 ASCII 字母数字交界）。

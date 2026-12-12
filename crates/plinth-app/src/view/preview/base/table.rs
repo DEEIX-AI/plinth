@@ -520,19 +520,5 @@ fn measure_columns(
 }
 
 fn summary_short_label(op: plinth_preview::base::SummaryOp) -> &'static str {
-    use plinth_preview::base::SummaryOp::*;
-    match op {
-        Count => plinth_i18n::t!("base-summary-count"),
-        Empty => plinth_i18n::t!("base-summary-empty"),
-        Filled => plinth_i18n::t!("base-summary-filled"),
-        Unique => plinth_i18n::t!("base-summary-unique"),
-        Sum => plinth_i18n::t!("base-summary-sum"),
-        Average => plinth_i18n::t!("base-summary-average"),
-        Min => plinth_i18n::t!("base-summary-min"),
-        Max => plinth_i18n::t!("base-summary-max"),
-        Median => plinth_i18n::t!("base-summary-median"),
-        Range => plinth_i18n::t!("base-summary-range"),
-        Checked => plinth_i18n::t!("base-summary-checked"),
-        Unchecked => plinth_i18n::t!("base-summary-unchecked"),
-    }
+    plinth_typeset::summary_short_label(op)
 }

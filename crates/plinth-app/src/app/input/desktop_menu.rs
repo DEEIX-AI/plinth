@@ -189,7 +189,7 @@ impl App {
             .into_iter()
             .filter_map(|(title, items)| {
                 let children = self.desktop_popup_section(&items);
-                (!children.is_empty()).then(|| MenuEntry::Submenu(title.to_owned(), children))
+                (!children.is_empty()).then(|| MenuEntry::Submenu(title.to_owned(), None, children))
             })
             .collect();
         entries.push(MenuEntry::Separator);
@@ -227,7 +227,7 @@ impl App {
                         ));
                     }
                 }
-                DesktopEntry::Group(title, actions) => {
+                DesktopEntry::Group(title, icon, actions) => {
                     let children: Vec<MenuEntry> = actions
                         .iter()
                         .filter_map(|&action| {
@@ -239,17 +239,17 @@ impl App {
                         })
                         .collect();
                     if !children.is_empty() {
-                        items.push(MenuEntry::Submenu((*title).to_owned(), children));
+                        items.push(MenuEntry::Submenu((*title).to_owned(), *icon, children));
                     }
                 }
-                DesktopEntry::Submenu(title, raw_children) => {
+                DesktopEntry::Submenu(title, icon, raw_children) => {
                     let children = self.desktop_popup_section(raw_children);
                     if !children.is_empty() {
-                        items.push(MenuEntry::Submenu((*title).to_owned(), children));
+                        items.push(MenuEntry::Submenu((*title).to_owned(), *icon, children));
                     }
                 }
-                DesktopEntry::Planned(title) => {
-                    items.push(MenuEntry::Item(MenuCommand::Planned(title), false));
+                DesktopEntry::Planned(title, icon) => {
+                    items.push(MenuEntry::Item(MenuCommand::Planned(title, *icon), false));
                 }
                 DesktopEntry::Link(label, url) => {
                     items.push(MenuEntry::Item(MenuCommand::OpenLink(label, url), true));

@@ -1,0 +1,439 @@
+//! 设置页文本/字体输入框编辑、字体校验提交及字号/缩放步进控制。
+
+use std::ops::RangeInclusive;
+
+use super::*;
+
+/// 返回字体设置值 `value` 不能用的原因；未设置或能用时返回 `None`。
+pub(super) fn font_error(value: &Option<String>) -> Option<String> {
+    let (spec, name, error) = unusable_font(value)?;
+    let name = name.as_str();
+    Some(match (error, spec) {
+        (FontError::NotFound, FontSpec::Name(_)) => t!("settings-font-not-installed", name = name),
+        (FontError::NotFound, FontSpec::Path(_)) => t!("settings-font-file-not-found", name = name),
+        (FontError::Unsupported, _) => t!("settings-font-unsupported", name = name),
+    })
+}
+
+/// 界面缩放的档位（百分比）：快捷键依次经过。
+///
+/// 100% 附近每档 10%，便于微调；更大的倍数每档 25%，较少几次即可放大到上限。
+pub(crate) const ZOOM_STEPS: [u16; 9] = [70, 80, 90, 100, 110, 125, 150, 175, 200];
+
+/// 把 `value` 加 1（`up` 为 `true`）或减 1，结果限制在 `range` 之内。
+pub(super) fn step(value: f32, up: bool, range: RangeInclusive<f32>) -> f32 {
+    let next = if up { value + 1.0 } else { value - 1.0 };
+    next.clamp(*range.start(), *range.end())
+}
+
+impl App {
+    /// 开始编辑字体名、数字或命令：输入框中是当前的设置并全选，直接键入即替换。
+    pub(in crate::app) fn settings_start_editing(&mut self, setting: Setting) {
+        if matches!(&self.settings.editing, Some((s, _)) if *s == setting) {
+            self.focus = Focus::Setting;
+            return;
+        }
+
+        self.settings_leave_field();
+
+        let current = match setting {
+            Setting::MarkdownFontSize
+            | Setting::LineHeight
+            | Setting::LetterSpacing
+            | Setting::ContentWidth
+            | Setting::ParagraphSpacing => self.typography_field_text(setting),
+            Setting::TerminalShell => self.config.terminal_shell.clone(),
+            Setting::NetworkProxy => self.config.network_proxy.clone(),
+            Setting::AccentColor => self.config.ui_accent_color.clone(),
+            Setting::WorkspaceImageFolder => {
+                if self.workspace_config_root().is_none() {
+                    return;
+                }
+                self.panels.project_image_folder.clone()
+            }
+            setting if setting.is_sync_form_input() && !self.sync_form_can_edit() => return,
+            Setting::ExportSubpageName
+            | Setting::SyncFormRemoteUrl
+            | Setting::SyncFormBucketOrRepo
+            | Setting::SyncFormPrefixOrBranch
+            | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
+            Setting::ImageFolder => self.config.markdown_image_folder.clone(),
+            Setting::ImageName => self.config.markdown_image_name.clone(),
+            Setting::FilesExclude => (!self.config.files_exclude.is_empty())
+                .then(|| self.config.files_exclude.join(", ")),
+            Setting::SpellCheckDictionary => self
+                .config
+                .markdown_spell_check_dictionary
+                .as_ref()
+                .filter(|v| !v.is_empty())
+                .map(|v| v.join(", ")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ExportPandocPath => self.config.export_pandoc_path.clone(),
+            _ => self.font_setting(setting).clone(),
+        };
+        let mut field = TextField::default();
+        field.set_text(current.as_deref().unwrap_or(""));
+        field.select_all();
+
+        self.settings.selected = setting;
+        self.settings.editing = Some((setting, field));
+        self.settings.editing_original = current;
+        self.settings.error = None;
+        self.focus = Focus::Setting;
+        self.reset_blink();
+        self.request_redraw();
+    }
+
+    /// 返回 `page` 上配置了但用不了的字体，以及原因；没有时返回 `None`。
+    ///
+    /// 这样的字体在启动时已改用默认字体，但设置中仍是原来的名字，因此在该行写明原因。
+    pub(super) fn broken_font(&self, page: SettingsPage) -> Option<(Setting, String)> {
+        [
+            Setting::UiFont,
+            Setting::BodyFont,
+            Setting::HeadingFont,
+            Setting::CodeFont,
+            Setting::EditorFont,
+            Setting::TerminalFont,
+        ]
+        .into_iter()
+        .filter(|setting| setting.page() == Some(page))
+        .find_map(|setting| font_error(self.font_value(setting)).map(|error| (setting, error)))
+    }
+
+    /// 字体设置项 `setting` 在配置中的值：以逗号分隔的字体列表，未设置时为 `None`。
+    pub(in crate::app) fn font_value(&self, setting: Setting) -> &Option<String> {
+        match setting {
+            Setting::UiFont => &self.config.ui_font,
+            Setting::BodyFont => &self.config.markdown_body_font,
+            Setting::HeadingFont => &self.config.markdown_heading_font,
+            Setting::TerminalFont => &self.config.terminal_font,
+            _ => &self.config.editor_font,
+        }
+    }
+
+    pub(super) fn font_setting(&mut self, setting: Setting) -> &mut Option<String> {
+        match setting {
+            Setting::UiFont => &mut self.config.ui_font,
+            Setting::BodyFont => &mut self.config.markdown_body_font,
+            Setting::HeadingFont => &mut self.config.markdown_heading_font,
+            Setting::TerminalFont => &mut self.config.terminal_font,
+            _ => &mut self.config.editor_font,
+        }
+    }
+
+    /// 离开正在编辑的输入框：先提交；字体名不对时放弃本次输入，字体设置退回开始编辑前的值，
+    /// 出错原因仍显示在该行。
+    ///
+    /// 换页、点击其他控件、按 `Tab` 时调用，不会因为名字不对而把用户困在输入框中；只有按 `↩`
+    /// 提交时，名字不对才停留在输入框里。
+    pub(in crate::app) fn settings_leave_field(&mut self) {
+        if self.settings.editing.is_none() {
+            return;
+        }
+        self.settings_commit_field();
+        let error = self.settings.error.take();
+        self.settings_cancel_field();
+        self.settings.error = error;
+    }
+
+    /// 键入时只更新配置中的值，不改变正在使用的字体。
+    ///
+    /// 键入到一半的名字（例如 `Menl`）本来就找不到，每敲一个字符就换一次字体会使界面反复变化。
+    /// 回车提交时才真正换字体。
+    pub(in crate::app) fn settings_live_font(&mut self) {
+        let Some((setting, field)) = self.settings.editing.as_ref() else {
+            return;
+        };
+
+        let setting = *setting;
+        if setting.control() != SettingControl::Font {
+            return;
+        }
+        let text = field.text().trim().to_owned();
+        *self.font_setting(setting) = (!text.is_empty()).then_some(text);
+        self.settings.error = None;
+    }
+
+    /// 放弃编辑：字体设置退回开始编辑前的值（键入过程中配置已被改为中间状态）。
+    ///
+    /// 格式化命令在键入时不改配置，因此不需要退回。
+    pub(in crate::app) fn settings_cancel_field(&mut self) {
+        let Some((setting, _)) = self.settings.editing.take() else {
+            return;
+        };
+
+        let original = self.settings.editing_original.take();
+        if setting.control() == SettingControl::Font {
+            *self.font_setting(setting) = original;
+        }
+        self.settings.error = None;
+
+        if self.focus == Focus::Setting {
+            self.focus = Focus::Settings;
+        }
+
+        self.request_redraw();
+    }
+
+    /// 提交正在编辑的字体名、数字或命令。
+    pub(in crate::app) fn settings_commit_field(&mut self) {
+        let Some((setting, field)) = self.settings.editing.as_ref() else {
+            return;
+        };
+        let (setting, text) = (*setting, field.text().trim().to_owned());
+        let value = (!text.is_empty()).then_some(text);
+
+        if self.commit_typography_field(setting, value.as_deref()) {
+            return;
+        }
+        match setting {
+            Setting::WorkspaceImageFolder => {
+                if let Some(root) = self.workspace_config_root().map(Path::to_path_buf)
+                    && let Err(e) = Config::save_project_image_folder(&root, value.as_deref())
+                {
+                    self.settings.error = Some((setting, e.to_string()));
+                    self.request_redraw();
+                    return;
+                }
+                self.panels.project_image_folder = value;
+                self.finish_setting_edit();
+            }
+            Setting::ImageFolder | Setting::ImageName => {
+                if setting == Setting::ImageFolder {
+                    self.config.markdown_image_folder = value;
+                } else {
+                    self.config.markdown_image_name = value;
+                }
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            Setting::FilesExclude => {
+                self.config.files_exclude = value
+                    .map(|raw| {
+                        raw.split(',')
+                            .map(|s| s.trim().to_owned())
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.apply_file_filters();
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            Setting::SpellCheckDictionary => {
+                let mut seen = std::collections::HashSet::new();
+                let words: Vec<String> = value
+                    .as_deref()
+                    .unwrap_or("")
+                    .split(|c: char| c == ',' || c == '，' || c.is_whitespace())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .filter(|s| seen.insert(s.to_ascii_lowercase()))
+                    .map(str::to_owned)
+                    .collect();
+                self.config.markdown_spell_check_dictionary = (!words.is_empty()).then_some(words);
+                self.preview.markdown.spell_cache.clear();
+                self.preview.markdown.spell_deco_key = None;
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ExportPandocPath => {
+                self.config.export_pandoc_path = value;
+                self.finish_setting_edit();
+                self.save_config();
+            }
+            Setting::ExportSubpageName
+            | Setting::SyncFormRemoteUrl
+            | Setting::SyncFormBucketOrRepo
+            | Setting::SyncFormPrefixOrBranch
+            | Setting::SyncFormRegion => {
+                self.commit_detail_subpage_field(setting, value);
+            }
+            Setting::TerminalShell => {
+                self.finish_setting_edit();
+                self.set_terminal_shell(value);
+            }
+            Setting::AccentColor => match value {
+                None => {
+                    self.finish_setting_edit();
+                    self.set_accent_color(None);
+                }
+                Some(raw) => {
+                    let Some(color) = plinth_theme::parse_hex_rgb(&raw) else {
+                        self.settings.error =
+                            Some((setting, t!("settings-accent-color-invalid").to_owned()));
+                        self.request_redraw();
+                        return;
+                    };
+                    self.finish_setting_edit();
+                    self.set_accent_color(Some(plinth_theme::format_hex_rgb(color)));
+                }
+            },
+            Setting::NetworkProxy => match value {
+                None => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = None;
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::System);
+                    self.finish_setting_edit();
+                    self.save_config();
+                }
+                Some(raw) => {
+                    if plinth_editor::proxy::validate_custom_proxy(&raw).is_none() {
+                        self.settings.error =
+                            Some((setting, t!("settings-network-proxy-invalid").to_owned()));
+                        self.request_redraw();
+                        return;
+                    }
+                    self.config.network_proxy = Some(raw.clone());
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::Custom(
+                        raw,
+                    ));
+                    self.finish_setting_edit();
+                    self.save_config();
+                }
+            },
+            _ => self.settings_commit_font(setting, value),
+        }
+    }
+
+    pub(in crate::app) fn finish_setting_edit(&mut self) {
+        self.settings.editing = None;
+        self.settings.editing_original = None;
+        self.settings.error = None;
+        self.focus = Focus::Settings;
+        self.request_redraw();
+    }
+
+    /// 提交字体名：立刻换字体并写回配置。
+    ///
+    /// 名字认不出来就留在输入框里，配置退回原值。
+    ///
+    /// 清空表示使用平台默认字体，这是允许的：配置中留空即默认，输入框中显示「系统默认」。
+    fn settings_commit_font(&mut self, setting: Setting, value: Option<String>) {
+        // 无法识别的字体名要在这里拦截：渲染层找不到字体时会静默回退到默认字体，
+        // 用户会以为设置已生效，但画面没有变化。
+        if let Some(message) = font_error(&value) {
+            self.settings.error = Some((setting, message));
+            self.request_redraw();
+            return;
+        }
+
+        let original = self.settings.editing_original.clone();
+        *self.font_setting(setting) = value;
+
+        match self.apply_fonts() {
+            Ok(()) => {
+                self.settings.editing = None;
+                self.settings.editing_original = None;
+                self.settings.error = None;
+                self.focus = Focus::Settings;
+                self.save_config();
+            }
+            Err(message) => {
+                // 无法应用时退回原值，配置中不保留无法使用的字体。
+                *self.font_setting(setting) = original;
+                self.settings.error = Some((setting, message));
+            }
+        }
+
+        self.request_redraw();
+    }
+
+    /// 应用字体菜单中选中的字体；`None` 表示系统默认。
+    ///
+    /// 字体不能使用时配置保持原值，原因显示在该行。
+    pub(in crate::app) fn settings_choose_font(&mut self, setting: Setting, value: Option<String>) {
+        self.settings.editing_original = self.font_setting(setting).clone();
+        self.settings_commit_font(setting, value);
+        self.settings.editing_original = None;
+    }
+
+    /// 字体菜单中选中字体 `name`：换掉列表中的第一个字体，其后的后备字体保留（`name` 原在其中
+    /// 时从中移去）。
+    pub(in crate::app) fn settings_choose_primary_font(&mut self, setting: Setting, name: &str) {
+        let current = self.font_value(setting).clone();
+        let list = plinth_config::font_list(current.as_deref());
+        let rest = list.into_iter().skip(1).filter(|&n| n != name);
+        let list: Vec<&str> = std::iter::once(name).chain(rest).collect();
+        self.settings_choose_font(setting, Some(list.join(", ")));
+    }
+
+    /// 「后备字体」中点击字体 `name`：不在列表中时加到末尾，已在其中时移去。第一个字体不变。
+    pub(in crate::app) fn settings_toggle_fallback_font(&mut self, setting: Setting, name: &str) {
+        let current = self.font_value(setting).clone();
+        let mut list = plinth_config::font_list(current.as_deref());
+        if list.first().is_none_or(|&first| first == name) {
+            return;
+        }
+        match list.iter().position(|&n| n == name) {
+            Some(at) => _ = list.remove(at),
+            None => list.push(name),
+        }
+        self.settings_choose_font(setting, Some(list.join(", ")));
+    }
+
+    /// 放大或缩小字号（`⌘+` `⌘−`），`⌘0` 还原（`up` 为 `None`）。
+    ///
+    /// 焦点在终端时调整终端字号，否则调整编辑区字号，两者互不影响；还原即回到默认字号。改动
+    /// 写回配置，界面字号不变。
+    pub(in crate::app) fn step_font_size(&mut self, up: Option<bool>) {
+        // 当前标签是 PDF、图片或仅预览的 JSON 时缩放预览。
+        if !self.focus.in_terminal()
+            && (self.zoom_pdf(up, None) || self.zoom_picture(up, None) || self.step_json_zoom(up))
+        {
+            return;
+        }
+        self.step_font_size_in(self.focus.in_terminal(), up);
+    }
+
+    /// 同 [`Self::step_font_size`]，由 `terminal` 指定调整终端还是编辑区的字号。
+    pub(in crate::app) fn step_font_size_in(&mut self, terminal: bool, up: Option<bool>) {
+        let pick = |fonts: ViewFonts| if terminal { fonts.terminal } else { fonts.code };
+        let current = pick(ViewFonts::of(&self.config));
+        let next = up.map(|up| step(current, up, Config::EDITOR_SIZE_RANGE));
+        if next == Some(current) {
+            let size = current.to_string();
+            self.flash(if terminal {
+                t!("settings-terminal-font-size-limit", size = size)
+            } else {
+                t!("settings-font-size-limit", size = size)
+            });
+            return;
+        }
+        if terminal {
+            self.config.terminal_size = next;
+        } else {
+            self.config.editor_size = next;
+        }
+
+        let size = pick(ViewFonts::of(&self.config)).to_string();
+        self.apply_font_sizes();
+        self.save_config();
+        self.flash(if terminal {
+            t!("settings-terminal-font-size", size = size)
+        } else {
+            t!("settings-font-size", size = size)
+        });
+    }
+
+    /// 按档位（[`ZOOM_STEPS`]）放大或缩小界面（`up` 为 `true` 时放大），`up` 为 `None` 时还原为
+    /// 100%。
+    ///
+    /// 配置文件中写了档位以外的值时，移到该方向上最近的档位。改动写回配置。
+    pub(in crate::app) fn step_zoom(&mut self, up: Option<bool>) {
+        let current = self.config.ui_zoom.unwrap_or(100);
+        let next = match up {
+            Some(true) => ZOOM_STEPS.into_iter().find(|&zoom| zoom > current),
+            Some(false) => ZOOM_STEPS.into_iter().rev().find(|&zoom| zoom < current),
+            None => Some(100),
+        };
+        let Some(next) = next else {
+            self.flash(t!("settings-zoom-limit", zoom = current.to_string()));
+            return;
+        };
+        self.set_zoom(next);
+        self.flash(t!("settings-zoom", zoom = next.to_string()));
+    }
+}

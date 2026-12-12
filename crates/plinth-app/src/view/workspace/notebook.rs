@@ -4,7 +4,7 @@ use super::*;
 use crate::app::workspace::notebook::SidebarTarget;
 use plinth_i18n::t;
 
-fn outline_tab_icon(app: &App) -> icons::LucideIcon {
+pub(super) fn outline_tab_icon(app: &App) -> icons::LucideIcon {
     if app.window.app_menu {
         icons::LucideIcon::ListTree
     } else {

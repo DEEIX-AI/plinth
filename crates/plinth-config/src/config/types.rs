@@ -50,6 +50,15 @@ pub enum AutoSave {
 impl AutoSave {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Off, Self::OnFocusChange, Self::AfterDelay];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::OnFocusChange => "onFocusChange",
+            Self::AfterDelay => "afterDelay",
+        }
+    }
 }
 
 /// 把目录拖进已打开目录的窗口时怎样处理。
@@ -67,6 +76,15 @@ pub enum FolderDrop {
 impl FolderDrop {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Add => "add",
+            Self::Open => "open",
+        }
+    }
 }
 
 /// 将非图片文件拖入 Markdown 正文编辑区时的默认动作。
@@ -199,6 +217,16 @@ impl RenderWhitespace {
         RenderWhitespace::Trailing,
         RenderWhitespace::All,
     ];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Selection => "selection",
+            Self::Trailing => "trailing",
+            Self::All => "all",
+        }
+    }
 }
 
 /// Markdown 预览正文的最大宽度：更宽的预览中正文居中、两侧留白。
@@ -216,6 +244,15 @@ pub enum TextWidth {
 impl TextWidth {
     /// 全部选项，顺序与设置中菜单的顺序一致。
     pub const ALL: [TextWidth; 3] = [TextWidth::Standard, TextWidth::Wide, TextWidth::Full];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Wide => "wide",
+            Self::Full => "full",
+        }
+    }
 }
 
 /// 配色方案的选择。
@@ -227,6 +264,20 @@ pub enum ThemeChoice {
     Dark,
     /// 强制使用浅色配色。
     Light,
+}
+
+impl ThemeChoice {
+    /// 全部选项。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Dark, Self::Light];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
 }
 
 /// 导出 PDF 的默认纸张尺寸。

@@ -116,7 +116,12 @@ const LAYERS: &[(&str, &[&str])] = &[
     ),
     (
         "plinth-preview",
-        &["plinth-backend", "plinth-i18n", "plinth-markdown"],
+        &[
+            "plinth-backend",
+            "plinth-core",
+            "plinth-i18n",
+            "plinth-markdown",
+        ],
     ),
     ("plinth-markdown", &[]),
     ("plinth-syntax", &["plinth-core"]),

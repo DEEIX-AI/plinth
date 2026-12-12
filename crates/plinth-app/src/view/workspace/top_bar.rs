@@ -7,6 +7,98 @@ use plinth_render::Stroke;
 use super::*;
 use crate::app::TabHit;
 
+/// 绘制后退/前进导航历史按钮，并在前台窗格记录命中区域。
+pub(super) fn draw_history_buttons(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    start_x: f32,
+    front: bool,
+) {
+    let p = &app.palette;
+    let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
+    let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
+    let fwd_rect = Rect::new(start_x + 26.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
+    if front {
+        app.hits.workspace_history = [back_rect, fwd_rect];
+    }
+    for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
+        if rect.w <= 0.0 {
+            continue;
+        }
+        let enabled = front && app.can_step_workspace_path(forward);
+        let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
+        draw_button(frame, p, rect, clip, hovered, false);
+        let color = if !enabled {
+            p.chrome_icon().alpha(0.32)
+        } else if hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        };
+        icons::nav_arrow(frame, center(rect), forward, color, rect);
+    }
+}
+
+/// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_nav_breadcrumbs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    segments: &[String],
+    sep_w: f32,
+    last_color: Color,
+    other_color: Color,
+    show_dirty: bool,
+) -> f32 {
+    if row.w <= 0.0 {
+        return row.x;
+    }
+    let p = &app.palette;
+    let mut x = row.x;
+    let cy = row.y + row.h * 0.5;
+    let last_idx = segments.len().saturating_sub(1);
+    for (idx, seg) in segments.iter().enumerate() {
+        if x >= row.right() {
+            break;
+        }
+        let is_last = idx == last_idx;
+        let remaining = (row.right() - x).max(0.0);
+        let reserve = if is_last {
+            0.0
+        } else {
+            // 至少为后续分隔符和最终标题保留 48 px。
+            (sep_w + 48.0).min(remaining * 0.6)
+        };
+        let room = (remaining - reserve).max(24.0).min(remaining);
+        let text = ellipsize(frame, seg, app.fonts.ui, room);
+        let color = if is_last { last_color } else { other_color };
+        x = ui_text(frame, app, x, row, &text, color, row);
+        if !is_last && x + sep_w < row.right() {
+            icons::chevron(
+                frame,
+                (x + sep_w * 0.5, cy + 0.5),
+                4.5,
+                icons::Direction::Right,
+                p.text_dim,
+                row,
+            );
+            x += sep_w;
+        }
+    }
+    if show_dirty && app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right() {
+        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+            p.modified_dot
+        } else {
+            p.text_dim.alpha(0.6)
+        };
+        frame.rect_clipped(Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0), dot_color, 3.0, row);
+        x += 12.0;
+    }
+    x
+}
+
 /// 顶栏绘制：每个窗格自己的标签栏、新建标签按钮及工具按钮，窗口最右端还有窗口按钮。
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
@@ -890,28 +982,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         && area.w >= BUTTON * 3.0 + 40.0;
     let front = !app.panes.drawing_background;
     let text_x = if show_history {
-        let nav_y = area.y + (area.h - BUTTON_SMALL) * 0.5;
-        let back_rect = Rect::new(area.x + 2.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(area);
-        let fwd_rect = Rect::new(area.x + 28.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(area);
-        if front {
-            app.hits.workspace_history = [back_rect, fwd_rect];
-        }
-        for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
-            if rect.w <= 0.0 {
-                continue;
-            }
-            let enabled = front && app.can_step_workspace_path(forward);
-            let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
-            draw_button(frame, p, rect, area, hovered, false);
-            let color = if !enabled {
-                p.chrome_icon().alpha(0.32)
-            } else if hovered {
-                p.text
-            } else {
-                p.chrome_icon()
-            };
-            icons::nav_arrow(frame, center(rect), forward, color, rect);
-        }
+        draw_history_buttons(app, frame, area, area.x + 2.0, front);
         area.x + 58.0
     } else {
         if front {
@@ -923,51 +994,7 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let segments = writing_breadcrumb_segments(app);
     let max_text_right = (area.right() - BUTTON - 8.0).max(text_x + 8.0);
     let row = Rect::new(text_x, area.y, (max_text_right - text_x).max(0.0), tab_h);
-    let mut x = row.x;
-    let sep_w: f32 = 14.0;
-    let cy = row.y + row.h * 0.5;
-    let last_idx = segments.len().saturating_sub(1);
-
-    for (idx, seg) in segments.iter().enumerate() {
-        if x >= row.right() {
-            break;
-        }
-        let is_last = idx == last_idx;
-        let remaining = (row.right() - x).max(0.0);
-        let reserve = if is_last {
-            0.0
-        } else {
-            // 至少为后续分隔符和最终标题保留 48 px。
-            (sep_w + 48.0).min(remaining * 0.6)
-        };
-        let room = (remaining - reserve).max(24.0).min(remaining);
-        let text = ellipsize(frame, seg, app.fonts.ui, room);
-        let color = if is_last { p.text } else { p.text_muted };
-        let next_x = ui_text(frame, app, x, row, &text, color, row);
-        x = next_x;
-        if !is_last && x + sep_w < row.right() {
-            icons::chevron(
-                frame,
-                (x + sep_w * 0.5, cy + 0.5),
-                4.5,
-                icons::Direction::Right,
-                p.text_dim,
-                row,
-            );
-            x += sep_w;
-        }
-    }
-
-    if app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right() {
-        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
-            p.modified_dot
-        } else {
-            p.text_dim.alpha(0.6)
-        };
-        let dot = Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0);
-        frame.rect_clipped(dot, dot_color, 3.0, row);
-        x += 12.0;
-    }
+    let x = draw_nav_breadcrumbs(app, frame, row, &segments, 14.0, p.text, p.text_muted, true);
 
     let plus_x = (x + 8.0).min(area.right() - BUTTON).max(area.x);
     let new_tab = Rect::new(plus_x, button_y, BUTTON, BUTTON);

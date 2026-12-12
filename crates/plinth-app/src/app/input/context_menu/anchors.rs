@@ -59,7 +59,7 @@ pub(super) fn command_anchor_icon(command: MenuCommand) -> Option<MenuAnchorIcon
             Some(MenuAnchorIcon::SortDesc)
         }
         MenuCommand::PropertyExportYaml => Some(MenuAnchorIcon::Export),
-        MenuCommand::Planned(title) => spec::planned_icon(title),
+        MenuCommand::Planned(_, icon) => icon,
         MenuCommand::DesktopAction(Action::Find) => Some(MenuAnchorIcon::Search),
         MenuCommand::DesktopAction(action) => spec::action_icon(action),
         _ => None,
@@ -81,7 +81,7 @@ mod tests {
         for entry in entries {
             let icon = match entry {
                 MenuEntry::Item(cmd, _) | MenuEntry::Alternate(cmd, _) => command_anchor_icon(*cmd),
-                MenuEntry::Submenu(title, _) => crate::app::desktop_menu::spec::submenu_icon(title),
+                MenuEntry::Submenu(_, icon, _) => *icon,
                 MenuEntry::Heading(_) | MenuEntry::Separator => None,
             };
             if let Some(icon) = icon {

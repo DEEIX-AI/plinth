@@ -98,34 +98,6 @@ fn is_external_url(raw: &str) -> bool {
     false
 }
 
-fn percent_decode_path(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((h << 4) | l);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
-}
-
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 fn clean_link_target(raw: &str) -> Option<String> {
     let mut t = raw.trim();
     if t.starts_with('<') && t.ends_with('>') && t.len() >= 2 {
@@ -143,7 +115,7 @@ fn clean_link_target(raw: &str) -> Option<String> {
     if no_frag.is_empty() {
         return None;
     }
-    Some(percent_decode_path(no_frag))
+    Some(plinth_core::percent::decode(no_frag).into_owned())
 }
 
 fn extract_wiki_embeds(text: &str, targets: &mut Vec<String>) {

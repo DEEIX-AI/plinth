@@ -346,10 +346,11 @@ impl App {
             MenuEntry::Item(MenuCommand::DesktopAction(Action::ExportPdf), can_export),
         ];
         let mut items = vec![
-            MenuEntry::Submenu(t!("menu-layout-preset-group").to_owned(), presets),
+            MenuEntry::Submenu(t!("menu-layout-preset-group").to_owned(), None, presets),
             MenuEntry::Separator,
             MenuEntry::Submenu(
                 t!("menu-text-width").to_owned(),
+                None,
                 content_width_preset_menu(),
             ),
             MenuEntry::Item(
@@ -381,6 +382,7 @@ impl App {
             prop_entries.push(MenuEntry::Item(MenuCommand::PropertyImportYaml, editable));
             items.push(MenuEntry::Submenu(
                 t!("properties-add").to_owned(),
+                None,
                 prop_entries,
             ));
         }
@@ -394,7 +396,11 @@ impl App {
                 self.desktop_menu_state(Action::ToggleReadOnly).enabled,
             ),
             MenuEntry::Separator,
-            MenuEntry::Submenu(t!("menu-export-group").to_owned(), export),
+            MenuEntry::Submenu(
+                t!("menu-export-group").to_owned(),
+                Some(crate::app::desktop_menu::spec::MenuAnchorIcon::Export),
+                export,
+            ),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::MarkdownCopy),
                 self.desktop_menu_state(Action::MarkdownCopy).enabled,

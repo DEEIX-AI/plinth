@@ -3,7 +3,7 @@
 use plinth_i18n::t;
 use plinth_render::{find_installed_family, installed_fonts};
 
-use super::font_error;
+use super::fields::font_error;
 use crate::app::{App, Focus};
 use crate::field::TextField;
 use crate::layout::Setting;
@@ -86,7 +86,7 @@ pub(crate) fn font_entry_matches(entry: &str, family_name: &str) -> bool {
 impl App {
     /// 当前正在浏览的字体二级页对应的设置项；未进入二级页时为 `None`。
     pub(crate) fn font_subpage_setting(&self) -> Option<Setting> {
-        self.settings.font_subpage.as_ref().map(|sub| sub.setting)
+        self.settings.font_subpage().map(|sub| sub.setting)
     }
 
     /// 从 `外观 → 字体` 行下钻进入对应字体槽位的二级页面，保存原滚动位置和选中项。
@@ -98,34 +98,20 @@ impl App {
         self.settings_leave_field();
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
-        self.settings.selected = setting;
-        self.settings.scroll = 0.0;
-        self.settings.hover = None;
-        self.settings.keyboard = false;
-        self.settings.font_subpage = Some(FontSubpageState::new(
+        let subpage = crate::app::settings::ActiveSubpage::Font(FontSubpageState::new(
             setting,
             return_scroll,
             return_selected,
         ));
-        self.focus = Focus::Settings;
-        self.ime.field_preedit.clear();
-        self.request_redraw();
+        self.enter_settings_subpage(subpage, setting);
     }
 
     /// 退出字体二级页面并返回 `外观` 首页，恢复进入前的滚动位置和选中项。
     pub(crate) fn close_font_subpage(&mut self) -> bool {
-        let Some(state) = self.settings.font_subpage.take() else {
+        if self.settings.font_subpage().is_none() {
             return false;
-        };
-        self.settings.scroll = state.return_scroll;
-        if let Some(selected) = state.return_selected {
-            self.settings.selected = selected;
         }
-        self.settings.hover = None;
-        self.focus = Focus::Settings;
-        self.ime.field_preedit.clear();
-        self.request_redraw();
-        true
+        self.exit_settings_subpage()
     }
 
     /// 返回 `setting` 当前生效的有序字体降级链（按优先级从高到低，空列表表示跟随主题）。
@@ -190,7 +176,7 @@ impl App {
             return;
         };
         let _ = self.apply_font_chain(setting, Vec::new());
-        if let Some(sub) = &mut self.settings.font_subpage {
+        if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = None;
         }
     }
@@ -211,7 +197,7 @@ impl App {
             chain.remove(pos);
         } else {
             if chain.len() >= MAX_FONT_CHAIN {
-                if let Some(sub) = &mut self.settings.font_subpage {
+                if let Some(sub) = self.settings.font_subpage_mut() {
                     sub.custom_error = Some(t!(
                         "settings-font-chain-full",
                         max = MAX_FONT_CHAIN.to_string()
@@ -223,7 +209,7 @@ impl App {
             chain.push(family.name.clone());
         }
         let outcome = self.apply_font_chain(setting, chain);
-        if let Some(sub) = &mut self.settings.font_subpage {
+        if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
     }
@@ -242,7 +228,7 @@ impl App {
         }
         chain.swap(index, target);
         let outcome = self.apply_font_chain(setting, chain);
-        if let Some(sub) = &mut self.settings.font_subpage {
+        if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
     }
@@ -258,14 +244,14 @@ impl App {
         }
         chain.remove(index);
         let outcome = self.apply_font_chain(setting, chain);
-        if let Some(sub) = &mut self.settings.font_subpage {
+        if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
     }
 
     /// 提交搜索/自定义输入栏中的字体名、字体路径或唯一匹配字族并追加到当前降级链末尾。
     pub(crate) fn font_subpage_submit_custom(&mut self) {
-        let Some(sub) = &self.settings.font_subpage else {
+        let Some(sub) = self.settings.font_subpage() else {
             return;
         };
         let setting = sub.setting;
@@ -290,7 +276,7 @@ impl App {
             .iter()
             .any(|entry| font_entry_matches(entry, &canonical))
         {
-            if let Some(sub) = &mut self.settings.font_subpage {
+            if let Some(sub) = self.settings.font_subpage_mut() {
                 sub.search.set_text("");
                 sub.custom_error = None;
             }
@@ -299,7 +285,7 @@ impl App {
             return;
         }
         if chain.len() >= MAX_FONT_CHAIN {
-            if let Some(sub) = &mut self.settings.font_subpage {
+            if let Some(sub) = self.settings.font_subpage_mut() {
                 sub.custom_error = Some(t!(
                     "settings-font-chain-full",
                     max = MAX_FONT_CHAIN.to_string()
@@ -311,14 +297,14 @@ impl App {
         chain.push(canonical);
         match self.apply_font_chain(setting, chain) {
             Ok(()) => {
-                if let Some(sub) = &mut self.settings.font_subpage {
+                if let Some(sub) = self.settings.font_subpage_mut() {
                     sub.search.set_text("");
                     sub.custom_error = None;
                 }
                 self.settings.scroll = 0.0;
             }
             Err(message) => {
-                if let Some(sub) = &mut self.settings.font_subpage {
+                if let Some(sub) = self.settings.font_subpage_mut() {
                     sub.custom_error = Some(message);
                 }
                 self.request_redraw();
@@ -328,7 +314,7 @@ impl App {
 
     /// 切换已安装字库 3 路筛选器，并将列表滚动位置归零。
     pub(crate) fn font_subpage_set_filter(&mut self, filter: FontFilter) {
-        if let Some(sub) = &mut self.settings.font_subpage
+        if let Some(sub) = self.settings.font_subpage_mut()
             && sub.filter != filter
         {
             sub.filter = filter;
@@ -340,7 +326,7 @@ impl App {
 
     /// 清空字体库搜索框并将焦点保持在搜索框内。
     pub(crate) fn font_subpage_clear_search(&mut self) {
-        if let Some(sub) = &mut self.settings.font_subpage {
+        if let Some(sub) = self.settings.font_subpage_mut() {
             sub.search.set_text("");
             sub.custom_error = None;
             self.settings.scroll = 0.0;
@@ -352,7 +338,7 @@ impl App {
 
     /// 聚焦到字体库搜索框并全选当前搜索词。
     pub(crate) fn font_subpage_focus_search(&mut self) {
-        if let Some(sub) = &mut self.settings.font_subpage {
+        if let Some(sub) = self.settings.font_subpage_mut() {
             sub.search.select_all();
             self.focus = Focus::FontSearch;
             self.reset_blink();
@@ -362,7 +348,7 @@ impl App {
 
     /// 按当前筛选条件和搜索词返回匹配的 [`installed_fonts`] 下标列表。
     pub(crate) fn filtered_catalog_indices(&self) -> Vec<usize> {
-        let Some(sub) = &self.settings.font_subpage else {
+        let Some(sub) = self.settings.font_subpage() else {
             return Vec::new();
         };
         let query = sub.search.text().trim().to_lowercase();

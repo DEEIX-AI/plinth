@@ -335,7 +335,7 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
     elsewhere.open_project_menu();
     let menu = elsewhere.overlays.context_menu.as_ref().unwrap();
     let group = (menu.entries.iter()).find_map(|entry| match entry {
-        MenuEntry::Submenu(title, items) if title == "数据平台" => Some(items.clone()),
+        MenuEntry::Submenu(title, _, items) if title == "数据平台" => Some(items.clone()),
         _ => None,
     });
     let group = group.expect("一组目录在项目菜单中是子菜单");

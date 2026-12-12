@@ -442,6 +442,7 @@ impl App {
                 if typora.is_some() {
                     menu.push(MenuEntry::Submenu(
                         t!("workspace-open-with").to_owned(),
+                        None,
                         vec![MenuEntry::Item(MenuCommand::NotebookTypora, true)],
                     ));
                 }
@@ -467,6 +468,7 @@ impl App {
                         .collect();
                     menu.push(MenuEntry::Submenu(
                         t!("menu-open-in-new-window").to_owned(),
+                        None,
                         new_window_items,
                     ));
                 }
@@ -506,6 +508,7 @@ impl App {
                 if is_markdown {
                     menu.push(MenuEntry::Submenu(
                         t!("menu-copy-as-group").into(),
+                        None,
                         vec![
                             MenuEntry::Item(MenuCommand::CopyRichText, true),
                             MenuEntry::Item(MenuCommand::CopyPlainText, true),
@@ -517,6 +520,7 @@ impl App {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(
                         t!("menu-attribution").into(),
+                        None,
                         attribution_submenu(editable, can_mark),
                     ));
                 }
@@ -574,7 +578,7 @@ impl App {
                     MenuEntry::Item(MenuCommand::Copy, selected),
                     MenuEntry::Item(MenuCommand::Paste, true),
                     MenuEntry::Item(MenuCommand::PastePlain, true),
-                    MenuEntry::Submenu(t!("menu-copy-as-group").into(), copy_as),
+                    MenuEntry::Submenu(t!("menu-copy-as-group").into(), None, copy_as),
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::SelectAll, true),
                 ]);
@@ -582,6 +586,7 @@ impl App {
                     menu.push(MenuEntry::Separator);
                     menu.push(MenuEntry::Submenu(
                         t!("menu-attribution").into(),
+                        None,
                         attribution_submenu(editable, can_mark),
                     ));
                 }
@@ -605,6 +610,7 @@ impl App {
                     let sizes = PRESETS.map(|p| MenuEntry::Item(MenuCommand::ImageWidth(p), true));
                     menu.push(MenuEntry::Submenu(
                         t!("menu-image-size").into(),
+                        None,
                         sizes.into(),
                     ));
                 }
@@ -612,7 +618,11 @@ impl App {
                 if let Some(table) = self.live_table_menu() {
                     menu.extend([
                         MenuEntry::Separator,
-                        MenuEntry::Submenu(t!("menu-table").into(), table),
+                        MenuEntry::Submenu(
+                            t!("menu-table").into(),
+                            Some(crate::app::desktop_menu::spec::MenuAnchorIcon::Table),
+                            table,
+                        ),
                     ]);
                 }
                 if self
@@ -985,7 +995,7 @@ impl App {
         allow_anchors: bool,
         numbered: &mut isize,
     ) -> Vec<Option<Prepared>> {
-        use crate::app::desktop_menu::spec::{self, MenuAnchorIcon};
+        use crate::app::desktop_menu::spec::MenuAnchorIcon;
         use crate::macos::key_equivalent;
 
         entries
@@ -1018,10 +1028,10 @@ impl App {
                         children: Vec::new(),
                     })
                 }
-                MenuEntry::Submenu(title, items) => {
+                MenuEntry::Submenu(title, submenu_icon, items) => {
                     let icon = super::popup::submenu_lead(items).and_then(|c| self.menu_icon(c));
                     let sf_symbol = (allow_anchors && icon.is_none())
-                        .then(|| spec::submenu_icon(title).map(MenuAnchorIcon::sf_symbol))
+                        .then(|| submenu_icon.map(MenuAnchorIcon::sf_symbol))
                         .flatten();
                     Some(Prepared {
                         label: MenuLabel::plain(title),
@@ -1232,6 +1242,7 @@ pub(super) fn table_handle_menu(
             MenuEntry::Separator,
             MenuEntry::Submenu(
                 t!("menu-table-align").into(),
+                None,
                 vec![
                     edit("left", true),
                     edit("center", true),

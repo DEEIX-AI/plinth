@@ -1,6 +1,7 @@
 //! `sidebar` 的测试：合并显示的目录放不下时的折叠。
 
 use super::*;
+use crate::view::controls::list::fold_chain;
 
 /// 十级、每级宽 40、分隔符宽 10、折叠记号宽 10：全部显示共宽 490。
 fn folded(current: usize, room: f32) -> (Vec<Option<usize>>, f32) {

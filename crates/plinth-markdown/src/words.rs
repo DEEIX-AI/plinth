@@ -173,7 +173,7 @@ impl Counter {
             self.skip = Skip::Tag;
             return self.next(c);
         }
-        if cjk(c) {
+        if crate::is_cjk_letter(c) {
             self.end_word(c);
             self.words += 1;
         } else if c.is_alphanumeric() {
@@ -227,17 +227,4 @@ impl Counter {
         }
         self.words
     }
-}
-
-/// 是否为按字计数的中日韩文字：汉字、假名和谚文。
-fn cjk(c: char) -> bool {
-    matches!(
-        c,
-        '\u{3040}'..='\u{30FF}'
-            | '\u{3400}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{AC00}'..='\u{D7AF}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{20000}'..='\u{2FA1F}'
-    )
 }

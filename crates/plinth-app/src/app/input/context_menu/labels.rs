@@ -270,7 +270,7 @@ impl App {
                     ..label
                 }
             }
-            MenuCommand::Planned(title) => {
+            MenuCommand::Planned(title, _) => {
                 MenuLabel::plain(&crate::app::input::desktop_menu::spec::planned_title(title))
             }
             MenuCommand::TreePinNotePlanned

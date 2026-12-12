@@ -18,7 +18,7 @@ pub fn indent_menu(size_title: &str, editable: bool) -> Vec<MenuEntry> {
         Item(IndentUsingSpaces, true),
         Item(IndentUsingTabs, true),
         Separator,
-        Submenu(size_title.to_owned(), sizes),
+        Submenu(size_title.to_owned(), None, sizes),
         Separator,
         Item(ConvertToSpaces, editable),
         Item(ConvertToTabs, editable),
@@ -40,10 +40,12 @@ pub fn encoding_menu(
     vec![
         Submenu(
             t!("menu-reopen-with-encoding").to_owned(),
+            None,
             encoding_reopen_menu(reopen),
         ),
         Submenu(
             t!("menu-save-with-encoding").to_owned(),
+            None,
             encoding_save_menu(save),
         ),
     ]
@@ -537,10 +539,11 @@ pub fn font_menu(_setting: Setting, current: Option<&str>) -> Vec<MenuEntry> {
             others.push(Separator);
         }
         others.extend(other.into_iter().map(item));
-        menu.push(Submenu(t!("settings-font-others").to_owned(), others));
+        menu.push(Submenu(t!("settings-font-others").to_owned(), None, others));
     }
     menu.push(Submenu(
         t!("settings-font-fallbacks").to_owned(),
+        None,
         fallback_font_menu(current),
     ));
     menu
