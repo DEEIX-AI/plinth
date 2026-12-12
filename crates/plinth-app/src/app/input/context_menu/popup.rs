@@ -37,6 +37,8 @@ pub(crate) enum MenuIcon {
     Tab(usize),
     /// 目录菜单中的文件：文件类型的记号和它在深色、浅色配色下的颜色（同文件树）。
     File(icons::FileGlyph, [u32; 2]),
+    /// Windows / Linux 窗口内菜单的单色 Lucide 锚点图标。
+    Anchor(crate::icons::LucideIcon),
 }
 
 impl MenuIcon {
@@ -50,8 +52,17 @@ impl MenuIcon {
             | MenuIcon::Folders
             | MenuIcon::NotebookFolder { .. }
             | MenuIcon::ICloud => MENU_ICON,
+            MenuIcon::Anchor(_) => (14.0, 14.0),
         }
     }
+}
+
+/// 窗口内菜单何时为命令/子菜单附加克制锚点图标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PopupAnchorMode {
+    None,
+    TopLevelOnly,
+    AppMenuRoot,
 }
 
 /// 子菜单 `items` 这一行用谁的图标：第一项打开整个目录组时用它的，其余子菜单没有图标。
@@ -478,6 +489,7 @@ impl App {
         &mut self,
         entries: &[MenuEntry],
         context: Context,
+        anchor_mode: PopupAnchorMode,
         numbered: &mut isize,
     ) -> Vec<PopupRow> {
         let mut rows = Vec::new();
@@ -495,23 +507,50 @@ impl App {
                     {
                         key = "Alt+F4".to_owned();
                     }
+                    let icon = self.menu_icon_kind(*command).or_else(|| {
+                        (anchor_mode != PopupAnchorMode::None)
+                            .then(|| {
+                                super::anchors::command_anchor_icon(*command)
+                                    .map(|a| MenuIcon::Anchor(a.lucide_icon()))
+                            })
+                            .flatten()
+                    });
                     rows.push(PopupRow::Item {
                         label: self.menu_label(*command),
-                        icon: self.menu_icon_kind(*command),
+                        icon,
                         key,
                         enabled: *enabled,
                         checked: self.menu_checked(*command),
                         tag: *numbered,
-                        destructive: matches!(command, MenuCommand::DesktopAction(Action::Quit)),
+                        destructive: matches!(
+                            command,
+                            MenuCommand::Delete
+                                | MenuCommand::PropertyNestedDelete
+                                | MenuCommand::BaseDeleteView
+                                | MenuCommand::DesktopAction(Action::Quit | Action::DeleteFile)
+                        ),
                     });
                 }
                 // 按住 `⌥` 才出现的备选项不显示，只占一个编号。
                 MenuEntry::Alternate(..) => *numbered += 1,
-                MenuEntry::Submenu(title, items) => {
-                    let children = self.popup_rows(items, context, numbered);
+                MenuEntry::Submenu(title, submenu_icon, items) => {
+                    let child_mode = match anchor_mode {
+                        PopupAnchorMode::AppMenuRoot => PopupAnchorMode::TopLevelOnly,
+                        PopupAnchorMode::TopLevelOnly | PopupAnchorMode::None => {
+                            PopupAnchorMode::None
+                        }
+                    };
+                    let children = self.popup_rows(items, context, child_mode, numbered);
+                    let icon = submenu_lead(items)
+                        .and_then(|c| self.menu_icon_kind(c))
+                        .or_else(|| {
+                            (anchor_mode == PopupAnchorMode::TopLevelOnly)
+                                .then(|| submenu_icon.map(|a| MenuIcon::Anchor(a.lucide_icon())))
+                                .flatten()
+                        });
                     rows.push(PopupRow::Submenu {
                         label: MenuLabel::plain(title),
-                        icon: submenu_lead(items).and_then(|c| self.menu_icon_kind(c)),
+                        icon,
                         checked: false,
                         rows: children,
                     });
@@ -547,7 +586,6 @@ impl App {
         if self.popup().is_some() {
             self.overlays.context_menu = None;
             self.overlays.menu_button = None;
-            self.sync_sidebar_footer();
             self.refresh_pointer_hover();
             self.request_redraw();
         }
@@ -568,7 +606,6 @@ impl App {
         }
         self.overlays.context_menu = None;
         self.overlays.menu_button = None;
-        self.sync_sidebar_footer();
         self.request_redraw();
     }
 
@@ -826,11 +863,15 @@ impl App {
     pub(in crate::app) fn menu_checked(&self, command: MenuCommand) -> bool {
         if let MenuCommand::NotebookNameOrder(reverse) = command {
             return !self.panels.sidebar.sort_by_modified
+                && !self.panels.sidebar.sort_by_created
                 && !self.panels.sidebar.manual_sort
                 && self.panels.sidebar.reverse_name_order == reverse;
         }
         if command == MenuCommand::TreeModifiedOrder {
             return !self.panels.sidebar.manual_sort && self.panels.sidebar.sort_by_modified;
+        }
+        if command == MenuCommand::TreeCreatedOrder {
+            return !self.panels.sidebar.manual_sort && self.panels.sidebar.sort_by_created;
         }
         if command == MenuCommand::TreeManualOrder {
             return self.panels.sidebar.manual_sort;
@@ -869,6 +910,9 @@ impl App {
         if command == MenuCommand::ToggleFullscreen {
             return self.is_fullscreen();
         }
+        if let MenuCommand::LayoutPreset(preset) = command {
+            return self.effective_layout_preset() == preset;
+        }
         if let MenuCommand::Table(op) = command
             && let Some(MenuTarget::TableHandle {
                 kind: TableMenuKind::Column { align, .. },
@@ -883,6 +927,9 @@ impl App {
         }
         if command == MenuCommand::MarkdownLineNumbers {
             return self.markdown_line_numbers_on();
+        }
+        if let MenuCommand::ZoomPercent(pct) = command {
+            return self.config.ui_zoom.unwrap_or(100) == pct;
         }
         if command == MenuCommand::MarkdownCodeLineNumbers {
             return self.markdown_code_line_numbers_on();
@@ -909,6 +956,12 @@ impl App {
                         && menu.note_keys.get(i) == menu.active_group.as_ref()
                 }
                 MenuCommand::BaseSummary(op) => menu.active_summary == op,
+                MenuCommand::BaseViewKind(kind) => menu.view_kind == kind,
+                MenuCommand::BaseFilterPickProp(i) => {
+                    menu.prop_choices.get(i).is_some()
+                        && menu.prop_choices.get(i) == menu.active_filter_prop.as_ref()
+                }
+                MenuCommand::BaseFilterPickOp(op) => menu.active_filter_op == Some(op),
                 _ => false,
             };
         }
@@ -945,17 +998,6 @@ impl App {
         }
 
         match command {
-            MenuCommand::KeymapPreset(preset) => {
-                crate::keymap::current_preset() == preset
-                    && !crate::keymap::is_extension_keymap_active()
-            }
-            MenuCommand::ExtensionKeymap(i) => {
-                self.extensions_enabled() && self.extensions.active_keymap_index() == Some(i)
-            }
-            MenuCommand::Whitespace(i) => {
-                plinth_config::RenderWhitespace::ALL.get(i)
-                    == Some(&self.config.render_whitespace.unwrap_or_default())
-            }
             MenuCommand::StartupBehavior(i) => {
                 plinth_config::StartupBehavior::ALL.get(i)
                     == Some(&self.config.effective_startup_behavior())
@@ -979,21 +1021,16 @@ impl App {
                             .zip(plinth_config::files::canonicalize(option_path).ok())
                             .is_some_and(|(a, b)| a == b)
                 }),
-            MenuCommand::DropFolder(i) => {
-                plinth_config::FolderDrop::ALL.get(i)
-                    == Some(&self.config.drop_folder.unwrap_or_default())
-            }
             MenuCommand::MarkdownDropFileAction(i) => {
                 plinth_config::DropFileAction::ALL.get(i)
                     == Some(&self.config.markdown_drop_file_action.unwrap_or_default())
             }
-            MenuCommand::DefaultLineEnding(i) => {
-                plinth_config::DefaultEol::ALL.get(i)
-                    == Some(&self.config.default_line_ending.unwrap_or_default())
-            }
             MenuCommand::FilesVisibility(i) => {
                 plinth_config::FileTreeVisibility::ALL.get(i)
                     == Some(&self.config.files_visibility.unwrap_or_default())
+            }
+            MenuCommand::FileTreeSortOrder(i) => {
+                plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())
             }
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()
@@ -1004,26 +1041,43 @@ impl App {
                 self.extensions_enabled() && self.extensions.active_localization_index() == Some(i)
             }
             MenuCommand::OpenFolderMode(choice) => self.config.open_folder_in_new_window == choice,
-            MenuCommand::SyncConflictPolicy(i) => {
-                plinth_config::SyncConflictPolicy::ALL.get(i)
-                    == Some(&self.config.sync_conflict_policy.unwrap_or_default())
+            MenuCommand::ExternalFileOpen(i) => {
+                plinth_config::ExternalFileOpen::ALL.get(i)
+                    == Some(&self.config.external_file_open.unwrap_or_default())
             }
-            MenuCommand::UpdateChannel(i) => {
-                plinth_config::UpdateChannel::ALL.get(i) == Some(&self.effective_update_channel())
+            MenuCommand::NetworkProxySystem => {
+                matches!(
+                    plinth_editor::proxy::mode_from_config(
+                        self.config.system_proxy,
+                        self.config.network_proxy.as_deref()
+                    ),
+                    plinth_editor::proxy::ProxyMode::System
+                )
+            }
+            MenuCommand::NetworkProxyDirect => {
+                matches!(
+                    plinth_editor::proxy::mode_from_config(
+                        self.config.system_proxy,
+                        self.config.network_proxy.as_deref()
+                    ),
+                    plinth_editor::proxy::ProxyMode::Direct
+                )
+            }
+            MenuCommand::NetworkProxyCustom => {
+                matches!(
+                    plinth_editor::proxy::mode_from_config(
+                        self.config.system_proxy,
+                        self.config.network_proxy.as_deref()
+                    ),
+                    plinth_editor::proxy::ProxyMode::Custom(_)
+                )
             }
             MenuCommand::ExportPreset(i) => self
                 .export_presets
                 .presets
                 .get(i)
                 .is_some_and(|p| p.id == self.export_presets.active_id),
-            MenuCommand::ExportPdfPageSize(i) => {
-                plinth_config::PdfPageSize::ALL.get(i)
-                    == Some(&self.config.export_pdf_page_size.unwrap_or_default())
-            }
-            MenuCommand::ExportMarkdownFrontMatter(i) => {
-                plinth_config::FrontMatterExport::ALL.get(i)
-                    == Some(&self.config.export_markdown_front_matter.unwrap_or_default())
-            }
+            MenuCommand::ExportSubpagePreset(i) => i == self.export_subpage_selected_index(),
             MenuCommand::DefaultShell(i) => {
                 let configured = self.configured_shell().map(|shell| shell.command);
                 let listed = i.and_then(|i| self.terminal.shells.get(i));
@@ -1032,10 +1086,6 @@ impl App {
             MenuCommand::DefaultShellCustom => self.configured_shell().is_some_and(|configured| {
                 (self.terminal.shells.iter()).all(|shell| shell.command != configured.command)
             }),
-            MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
-            MenuCommand::TerminalTabPosition(right) => {
-                (self.config.terminal_vertical_tabs == Some(true)) == right
-            }
             MenuCommand::OptionAsMeta(i) => {
                 let current =
                     (self.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);
@@ -1082,23 +1132,30 @@ impl App {
                         .custom_by_index(index)
                         .is_some_and(|theme| theme.meta.id == active_id)
             }
-            MenuCommand::BodyFontDefault => self.config.markdown_body_font.is_none(),
-            MenuCommand::BodyFont(i) => {
-                let current = plinth_config::font_list(self.config.markdown_body_font.as_deref())
-                    .first()
-                    .copied();
-                plinth_render::installed_fonts()
-                    .get(i)
-                    .is_some_and(|f| current == Some(f.name.as_str()))
-            }
-            MenuCommand::CodeFontDefault => self.config.editor_font.is_none(),
-            MenuCommand::CodeFont(i) => {
-                let current = plinth_config::font_list(self.config.editor_font.as_deref())
-                    .first()
-                    .copied();
-                plinth_render::installed_fonts()
-                    .get(i)
-                    .is_some_and(|f| current == Some(f.name.as_str()))
+            MenuCommand::AccentColorDefault => self.config.ui_accent_color.is_none(),
+            MenuCommand::AccentColorPreset(i) => self
+                .config
+                .ui_accent_color
+                .as_deref()
+                .and_then(plinth_theme::parse_hex_rgb)
+                .is_some_and(|current| {
+                    crate::app::settings::themes::ACCENT_PRESETS
+                        .get(i)
+                        .and_then(|&(_, hex)| plinth_theme::parse_hex_rgb(hex))
+                        == Some(current)
+                }),
+            MenuCommand::AccentColorCustom => self
+                .config
+                .ui_accent_color
+                .as_deref()
+                .and_then(plinth_theme::parse_hex_rgb)
+                .is_some_and(|current| {
+                    crate::app::settings::themes::ACCENT_PRESETS
+                        .iter()
+                        .all(|&(_, hex)| plinth_theme::parse_hex_rgb(hex) != Some(current))
+                }),
+            MenuCommand::WordCountUnit(i) => {
+                plinth_config::WordCountUnit::ALL.get(i) == Some(&self.word_count_unit())
             }
             MenuCommand::MarkdownFontSize(None) => {
                 self.config.markdown_custom_font_size == Some(false)

@@ -44,13 +44,18 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     let bold = Faux {
         bold: true,
         italic: false,
-        weight: None,
+        weight: Some(600),
     };
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
-    let text_x = tree.x + 14.0;
-    let text_right = (tree.right() - 14.0).max(text_x);
+    let text_x = tree.x + 21.0;
+    let text_right = (tree.right() - 16.0).max(text_x);
     let text_w = (text_right - text_x).max(0.0);
+    let ink = if p.dark {
+        Color::hex(0xFFFFFF)
+    } else {
+        Color::hex(0x000000)
+    };
 
     let row_active = |idx: usize| -> bool {
         let Some(item) = app.panels.sidebar.flat_notes.items.get(idx) else {
@@ -74,17 +79,39 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         let hovered = hovered_index == Some(i);
         let card = Rect::new(
             tree.x + 8.0,
-            row.y + 4.0,
+            row.y + 3.0,
             (tree.w - 16.0).max(0.0),
-            FLAT_ROW - 8.0,
+            FLAT_ROW - 6.0,
         );
         if selected {
-            frame.rect_clipped(card, p.sidebar_selected(), RADIUS_ROW, tree);
+            frame.rect_clipped(card, p.sidebar_selected(), RADIUS_TAB, tree);
+            frame.rect_clipped(
+                Rect::new(card.x + 5.0, row.y + 30.5, 2.5, 14.0),
+                p.accent,
+                1.25,
+                tree,
+            );
+            if app.focus == crate::app::Focus::Tree {
+                let ring = card.inset(0.625, 0.625);
+                let outline = icons::rounded_outline(
+                    ring.x,
+                    ring.y,
+                    ring.w,
+                    ring.h,
+                    (RADIUS_TAB - 0.625).max(1.0),
+                );
+                let border = if p.dark {
+                    Color::hex(0xFFFFFF).alpha(0.15)
+                } else {
+                    Color::hex(0x000000).alpha(0.12)
+                };
+                frame.stroke(&outline, 1.25, border, tree);
+            }
         } else if hovered {
-            frame.rect_clipped(card, p.hover, RADIUS_ROW, tree);
+            frame.rect_clipped(card, p.tab_strip_hover(), RADIUS_TAB, tree);
         }
 
-        // 第 1 行：所属子目录与修改时间。
+        // 第 1 行：所属子目录与修改时间（置顶笔记在左侧显示图钉徽标）。
         let meta_row = Rect::new(text_x, row.y + 10.0, text_w, 14.0);
         let time_text = format_relative_time(item.modified_secs);
         let time_w = if time_text.is_empty() {
@@ -102,29 +129,50 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             );
             w + 8.0
         };
-        if !item.folder_label.is_empty() {
-            let folder_room = (text_w - time_w).max(0.0);
-            if folder_room > 8.0 {
-                let folder = ellipsize(frame, &item.folder_label, small, folder_room);
-                ui_text_small(frame, app, text_x, meta_row, &folder, p.text_dim, tree);
-            }
-        }
-
-        // 第 2 行：加粗标题（文件名主干） + 非 Markdown 的淡色扩展名。
-        let title_row = Rect::new(text_x, row.y + 28.0, text_w, 19.0);
-        let show_ext = !item.ext.is_empty()
-            && !item.ext.eq_ignore_ascii_case(".md")
-            && !item.ext.eq_ignore_ascii_case(".markdown");
-        let ext_w = if show_ext {
-            frame.measure(FontKind::Ui, size, &item.ext)
+        let pin_shift = if item.pinned {
+            icons::lucide(
+                frame,
+                icons::LucideIcon::Pin,
+                (text_x + 5.5, meta_row.y + meta_row.h * 0.5),
+                11.0,
+                p.accent.alpha(0.9),
+                tree,
+            );
+            15.0
         } else {
             0.0
         };
-        let stem_room = if ext_w > 0.0 && text_w > ext_w + 24.0 {
-            text_w - ext_w
-        } else {
-            text_w
-        };
+        if !item.folder_label.is_empty() {
+            let folder_room = (text_w - time_w - pin_shift).max(0.0);
+            if folder_room > 8.0 {
+                let folder = ellipsize(frame, &item.folder_label, small, folder_room);
+                ui_text_small(
+                    frame,
+                    app,
+                    text_x + pin_shift,
+                    meta_row,
+                    &folder,
+                    p.text_dim,
+                    tree,
+                );
+            }
+        }
+
+        // 第 2 行：加粗标题（文件名主干） + 非 Markdown（或开启显示扩展名时）微芯片扩展名徽章。
+        let title_row = Rect::new(text_x, row.y + 28.0, text_w, 19.0);
+        let is_md =
+            item.ext.eq_ignore_ascii_case(".md") || item.ext.eq_ignore_ascii_case(".markdown");
+        let ext_chip = (!item.ext.is_empty() && !(app.hide_markdown_ext() && is_md))
+            .then(|| item.ext.trim_start_matches('.').to_ascii_uppercase())
+            .filter(|ext| !ext.is_empty());
+        let badge_font = 9.0_f32;
+        let badge_pad_x = 4.0_f32;
+        let chip_metrics = ext_chip.as_ref().map(|ext| {
+            let tw = frame.measure(FontKind::Ui, badge_font, ext);
+            (ext.as_str(), tw, tw + badge_pad_x * 2.0)
+        });
+        let reserve = chip_metrics.map_or(0.0, |(_, _, cw)| cw + 8.0);
+        let stem_room = (text_w - reserve).max(20.0);
         let stem = crate::layout::fit_text(&item.stem, stem_room, false, |t| {
             frame.measure_faux(FontKind::Ui, bold, size, t)
         });
@@ -139,13 +187,28 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             p.text,
             tree,
         );
-        if show_ext {
+        if let Some((ext, tw, chip_w)) = chip_metrics {
             let stem_w = frame.measure_faux(FontKind::Ui, bold, size, &stem);
-            let ext_x = text_x + stem_w;
-            let ext_room = (text_right - ext_x).max(0.0);
-            if ext_room > 4.0 {
-                let ext = ellipsize(frame, &item.ext, size, ext_room);
-                ui_text(frame, app, ext_x, title_row, &ext, p.text_dim, tree);
+            let chip_x = (text_x + stem_w + 6.0).min((text_right - chip_w).max(text_x));
+            if chip_x + chip_w <= text_right + 1.0 {
+                let chip_h = 14.0_f32;
+                let chip = Rect::new(
+                    chip_x,
+                    title_row.y + (title_row.h - chip_h) * 0.5,
+                    chip_w,
+                    chip_h,
+                );
+                let chip_bg = ink.alpha(if p.dark { 0.055 } else { 0.045 });
+                frame.rect_clipped(chip, chip_bg, 3.0, tree);
+                caps_label(
+                    frame,
+                    app,
+                    badge_font,
+                    (chip.x + (chip.w - tw) * 0.5, chip),
+                    ext,
+                    p.text_dim,
+                    tree,
+                );
             }
         }
 
@@ -162,12 +225,12 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
 
         if i + 1 < total && !(selected || hovered || row_active(i + 1)) {
             let sep = Rect::new(
-                tree.x + 14.0,
+                tree.x + 16.0,
                 row.bottom() - 1.0,
-                (tree.w - 28.0).max(0.0),
+                (tree.w - 32.0).max(0.0),
                 1.0,
             );
-            frame.rect_clipped(sep, p.separator.alpha(p.separator.a * 0.55), 0.0, tree);
+            frame.rect_clipped(sep, p.chrome_border(), 0.0, tree);
         }
     }
 

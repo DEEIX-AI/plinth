@@ -7,11 +7,126 @@ use plinth_render::Stroke;
 use super::*;
 use crate::app::TabHit;
 
+/// 绘制后退/前进导航历史按钮，并在前台窗格记录命中区域。
+pub(super) fn draw_history_buttons(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    start_x: f32,
+    front: bool,
+) {
+    let p = &app.palette;
+    let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
+    let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
+    let fwd_rect = Rect::new(start_x + 26.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
+    if front {
+        app.hits.workspace_history = [back_rect, fwd_rect];
+    }
+    for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
+        if rect.w <= 0.0 {
+            continue;
+        }
+        let enabled = front && app.can_step_workspace_path(forward);
+        let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
+        draw_button(frame, p, rect, clip, hovered, false);
+        let color = if !enabled {
+            p.chrome_icon().alpha(0.32)
+        } else if hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        };
+        icons::nav_arrow(frame, center(rect), forward, color, rect);
+    }
+}
+
+/// One breadcrumb segment shown in the writing-mode header or breadcrumb bar.
+pub(in crate::view) struct NavCrumb {
+    pub(in crate::view) label: String,
+    pub(in crate::view) crumb_index: Option<usize>,
+}
+
+/// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_nav_breadcrumbs(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    segments: &[NavCrumb],
+    sep_w: f32,
+    last_color: Color,
+    other_color: Color,
+    show_dirty: bool,
+    crumb_hits: &mut Vec<(Rect, usize)>,
+) -> f32 {
+    if row.w <= 0.0 {
+        return row.x;
+    }
+    let p = &app.palette;
+    let mut x = row.x;
+    let cy = row.y + row.h * 0.5;
+    let last_idx = segments.len().saturating_sub(1);
+    for (idx, seg) in segments.iter().enumerate() {
+        if x >= row.right() {
+            break;
+        }
+        let is_last = idx == last_idx;
+        let remaining = (row.right() - x).max(0.0);
+        let reserve = if is_last {
+            0.0
+        } else {
+            // 至少为后续分隔符和最终标题保留 48 px。
+            (sep_w + 48.0).min(remaining * 0.6)
+        };
+        let room = (remaining - reserve).max(24.0).min(remaining);
+        let text = ellipsize(frame, &seg.label, app.fonts.ui, room);
+        if let Some(crumb_idx) = seg.crumb_index {
+            let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text).min(room);
+            let pill_x = (x - 4.0).max(row.x);
+            let pill_h = 20.0_f32.min(row.h);
+            let pill = Rect::new(
+                pill_x,
+                row.y + (row.h - pill_h) * 0.5,
+                (text_w + 8.0).min(row.right() - pill_x).max(0.0),
+                pill_h,
+            );
+            let hovered = app.pointer.hover == Hover::Crumb(crumb_idx);
+            let active = app.overlays.menu_button == Some(MenuButton::Crumb(crumb_idx));
+            if hovered || active {
+                draw_button(frame, p, pill, row, hovered, active);
+            }
+            crumb_hits.push((pill, crumb_idx));
+        }
+        let color = if is_last { last_color } else { other_color };
+        x = ui_text(frame, app, x, row, &text, color, row);
+        if !is_last && x + sep_w < row.right() {
+            icons::chevron(
+                frame,
+                (x + sep_w * 0.5, cy + 0.5),
+                4.5,
+                icons::Direction::Right,
+                p.text_dim,
+                row,
+            );
+            x += sep_w;
+        }
+    }
+    if show_dirty && app.editor.active().is_some_and(|d| d.is_dirty()) && x + 12.0 < row.right() {
+        let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
+            p.modified_dot
+        } else {
+            p.text_dim.alpha(0.6)
+        };
+        frame.rect_clipped(Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0), dot_color, 3.0, row);
+        x += 12.0;
+    }
+    x
+}
+
 /// 顶栏绘制：每个窗格自己的标签栏、新建标签按钮及工具按钮，窗口最右端还有窗口按钮。
 pub(in crate::view) fn draw_top_bar(app: &mut App, frame: &mut Frame<'_>) {
     let draw = |app: &mut App, frame: &mut Frame<'_>| {
         draw_tabs(app, frame);
-        draw_focus_mode_button(app, frame);
         draw_preview_button(app, frame);
         draw_browser_button(app, frame);
     };
@@ -33,7 +148,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
         let lights = [0xFF5F57, 0xFEBC2E, 0x28C840];
         let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
         for (i, color) in lights.into_iter().enumerate() {
-            let x = TRAFFIC_LIGHT_LEFT + i as f32 * 23.0 + 1.0;
+            let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
             let circle = Rect::new(x, y, 12.0, 12.0);
             frame.rect_clipped(circle, Color::hex(color), 6.0, circle);
         }
@@ -75,13 +190,11 @@ struct TabLabel {
     name: String,
     /// 截短后的上级目录名；仅在存在同名标签、且标签里放得下时有值。
     folder: Option<String>,
-    /// 名称是否被截短。
-    elided: bool,
 }
 
-/// 标签中除文本以外的部分的宽度（逻辑像素）：左内边距 10、文件图标、间隔 7，文本后的间隔 6、
-/// 关闭按钮 16、右内边距 6。
+/// 标签中除文本以外的部分的宽度（逻辑像素）：含文件图标（传统布局）与不带图标（写作布局）。
 const TAB_CHROME: f32 = 10.0 + icons::FILE_WIDTH + 7.0 + 6.0 + 16.0 + 6.0;
+const TAB_CHROME_COMPACT: f32 = 12.0 + 6.0 + 16.0 + 6.0;
 
 /// 上级目录名最多占文本区宽度的比例，文件名优先显示。
 const TAB_FOLDER_SHARE: f32 = 0.4;
@@ -95,12 +208,12 @@ pub(in crate::view) use crate::view::controls::list::TAB_FADE;
 const TAB_DIVIDER: f32 = 15.0;
 
 /// 标签顶边在顶栏内的下沉留白（逻辑像素）；当前标签底边贴齐顶栏下沿以接入编辑区。
-const TAB_TOP_INSET: f32 = 4.0;
+const TAB_TOP_INSET: f32 = 5.0;
 
 /// 连通型标签顶部的圆角半径（逻辑像素）。
-const TAB_TOP_RADIUS: f32 = 9.0;
+const TAB_TOP_RADIUS: f32 = 8.0;
 
-/// 连通型当前标签底部外翻反圆角半径（逻辑像素），与 `TAB_INSET` 对齐以避免首标签左侧溢出。
+/// 连通型当前标签底部外翻反圆角半径（与编辑区边框留缝协调一致）。
 const TAB_FLARE_RADIUS: f32 = 7.0;
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
@@ -114,16 +227,24 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
     let names: Vec<_> = docs.iter().map(|d| d.name()).collect();
     let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for name in &names {
-        *counts.entry(name.as_ref()).or_default() += 1;
+        let display = app.note_display_name(name.as_ref());
+        *counts.entry(display).or_default() += 1;
     }
 
+    let compact = app.writing_workspace();
     docs.iter()
         .enumerate()
-        .map(|(index, _)| {
-            let name: &str = &names[index];
+        .map(|(index, doc)| {
+            let name: &str = app.note_display_name(&names[index]);
             let folder = (counts[name] > 1)
                 .then(|| tab_folder(docs, index))
                 .flatten();
+            let has_icon = !compact || doc.reading == Some(plinth_editor::Reading::Library);
+            let chrome = if has_icon {
+                TAB_CHROME
+            } else {
+                TAB_CHROME_COMPACT
+            };
 
             let mut text = frame.measure(FontKind::Ui, app.fonts.ui, name);
             if let Some(folder) = &folder {
@@ -131,16 +252,15 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
             }
             let width = match app.tabs.width_lock {
                 Some((locked, width)) if locked == index => width,
-                _ => ((f64::from(TAB_CHROME) + f64::from(text)).ceil() as f32)
+                _ => ((f64::from(chrome) + f64::from(text)).ceil() as f32)
                     .clamp(TAB_WIDTH_MIN, TAB_WIDTH_MAX),
             };
-            let room = width - TAB_CHROME;
+            let room = width - chrome;
 
             let Some(folder) = folder else {
                 let shown = ellipsize(frame, name, app.fonts.ui, room).into_owned();
                 return TabLabel {
                     width,
-                    elided: shown != name,
                     name: shown,
                     folder: None,
                 };
@@ -160,7 +280,6 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
                 .then(|| ellipsize(frame, &folder, app.fonts.ui_small, left).into_owned());
             TabLabel {
                 width,
-                elided: shown != name,
                 name: shown,
                 folder,
             }
@@ -178,20 +297,27 @@ const TAB_LIST_GAP: f32 = 2.0;
 /// 同时更新 `app.tabs` 中的几何信息和各标签的命中区域。
 fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
+    if app.window.standalone_doc || app.editor.tabs().is_empty() {
+        frame.rect(app.layout.top_bar, p.editor_bg);
+        app.tabs.new_tab = Rect::default();
+        app.tabs.list = None;
+        app.hits.tabs.clear();
+        return;
+    }
+    if !app.tab_strip_shown() {
+        draw_breadcrumb_bar(app, frame);
+        return;
+    }
     let area = app.layout.tabs;
     let top = area.y + TAB_TOP_INSET;
     let tab_h = (area.h - TAB_TOP_INSET).max(0.0);
     let button_y = top + (tab_h - BUTTON) / 2.0;
 
     app.note_opened_tabs();
-    let has_tabs = !app.editor.tabs().is_empty();
-    let strip_bg = if has_tabs {
-        let bg = p.tab_strip_bg();
-        frame.rect(app.layout.top_bar, bg);
-        bg
-    } else {
-        p.editor_bg
-    };
+    let strip_bg = p.secondary_bg();
+    if !app.editor.tabs().is_empty() {
+        frame.rect(app.layout.top_bar, strip_bg);
+    }
 
     let mut labels = tab_labels(app, frame);
     // 刚打开的标签按长出来的程度算宽度：右边的标签、新建按钮跟着逐步让开
@@ -290,11 +416,14 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let mut x = view.x - scroll;
     let mut lifted = None;
     let mut active_draw = None;
-    let left_pad = if scroll > 0.0 { 0.0 } else { TAB_FLARE_RADIUS };
-    let right_pad = if max_scroll - scroll > 0.0 {
-        0.0
+    let left_pad = (TAB_FLARE_RADIUS - scroll).clamp(0.0, (view.x - app.layout.top_bar.x).max(0.0));
+    let right_limit = list
+        .map(|l| (l.x - TAB_LIST_GAP - BUTTON - 6.0).max(view.right()))
+        .unwrap_or_else(|| app.layout.top_bar.right());
+    let right_pad = if overflow {
+        (TAB_FLARE_RADIUS - (max_scroll - scroll)).clamp(0.0, (right_limit - view.right()).max(0.0))
     } else {
-        TAB_FLARE_RADIUS
+        TAB_FLARE_RADIUS.min((app.layout.top_bar.right() - view.right()).max(0.0))
     };
     let flare_clip = Rect::new(
         view.x - left_pad,
@@ -380,7 +509,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
             let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
             frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, clip);
+                let mut hit = draw_tab(app, frame, index, full, label, clip, flare_clip);
                 hit.tab = tab;
                 hits.push(hit);
             });
@@ -389,7 +518,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         hits.push(draw_tab(app, frame, index, tab, label, view, flare_clip));
     }
 
-    if !overflow && !labels.is_empty() && plain(labels.len() - 1) {
+    if !overflow && !labels.is_empty() && plain(labels.len() - 1) && !app.writing_workspace() {
         let trailing_div_x = view.x - scroll + content + trailing - TAB_GAP / 2.0 - 0.5;
         frame.rect_clipped(
             Rect::new(
@@ -410,7 +539,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
             let clip = Rect::new(tab.x, view.y, tab.w, view.h).intersect(view);
             let full = Rect::new(tab.x, tab.y, tab.w / g.max(0.01), tab.h);
             frame.with_opacity(reveal(g), |frame| {
-                let mut hit = draw_tab(app, frame, index, full, label, clip, clip);
+                let mut hit = draw_tab(app, frame, index, full, label, clip, flare_clip);
                 hit.tab = tab;
                 hits.push(hit);
             });
@@ -448,15 +577,19 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         frame.with_opacity(rest, |frame| fade(frame, right, strip_bg, false));
     }
 
-    draw_button(
+    let new_tab_hovered = app.pointer.hover == Hover::NewTab;
+    draw_button(frame, p, new_tab, area, new_tab_hovered, false);
+    icons::plus(
         frame,
-        p,
-        new_tab,
+        center(new_tab),
+        9.0,
+        if new_tab_hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        },
         area,
-        app.pointer.hover == Hover::NewTab,
-        false,
     );
-    icons::plus(frame, center(new_tab), 9.0, p.text_muted, area);
     if let Some(list) = list {
         // 菜单打开时按钮显示为按下状态。
         let open = app.overlays.menu_button == Some(MenuButton::TabList);
@@ -465,7 +598,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         let color = if hovered || open {
             p.text
         } else {
-            p.text_muted
+            p.chrome_icon()
         };
         icons::chevron(
             frame,
@@ -511,51 +644,6 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
     });
 }
 
-/// 绘制顶栏右端的常驻设置入口按钮（`Layout::settings_button`）。
-pub(in crate::view) fn draw_settings_button(app: &App, frame: &mut Frame<'_>) {
-    let button = app.layout.settings_button;
-    if button.w <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
-    let hovered = app.pointer.hover == Hover::SettingsButton;
-    let pressed = app.settings.open;
-    frame.with_opacity(dim, |frame| {
-        draw_button(frame, p, button, app.layout.window, hovered, pressed);
-        let color = if pressed || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let clip = button.intersect(app.layout.window);
-        icons::gear(frame, center(button), color, clip);
-    });
-}
-
-/// 绘制顶栏右端（设置与终端按钮左侧）的 Markdown 专注模式切换按钮（`Layout::focus_mode_button`）。
-fn draw_focus_mode_button(app: &mut App, frame: &mut Frame<'_>) {
-    let rect = app.layout.focus_mode_button;
-    if rect.w <= 0.0 {
-        return;
-    }
-    let p = &app.palette;
-    let bar = app.layout.top_bar;
-    let hovered = app.pointer.hover == Hover::FocusMode;
-    let active = app.markdown_focus();
-    draw_button(frame, p, rect, bar, hovered, active);
-    let color = if active {
-        p.accent
-    } else if hovered {
-        p.text
-    } else {
-        p.text_muted
-    };
-    let clip = rect.intersect(bar);
-    icons::focus_mode(frame, center(rect), color, clip);
-    app.hits.focus_mode = clip;
-}
-
 /// 绘制标签栏右端的「在浏览器中打开」按钮（`Layout::browser`）：出现、消失时随按钮宽度淡入
 /// 淡出并缩放，同预览切换。
 fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
@@ -597,11 +685,7 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let opacity = app.motion.module_fx.preview.opacity(present);
     let segments = crate::layout::preview_segments(group);
     let hover = app.pointer.hover;
-    let under = if !app.editor.tabs().is_empty() || app.panes.card.is_some() {
-        p.tab_strip_bg()
-    } else {
-        p.editor_bg
-    };
+    let under = p.editor_bg;
     let modes = [Source, Split, Preview];
     let active_slot = modes
         .into_iter()
@@ -663,14 +747,14 @@ fn draw_tab(
         frame.rect_clipped(pill, p.tab_strip_hover(), RADIUS_TAB, view);
     }
 
-    // 图标按 `tab_icon_name` 取。
+    // 图标按 `tab_icon_name` 取；写作工作区中的普通文档标签省略文件图标。
     let icon_name = tab_icon_name(doc);
     let icon = (tab.x + 10.0, icon_center_y(app, tab, app.fonts.ui));
     let cx = if doc.reading == Some(plinth_editor::Reading::Library) {
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
         super::library::home_icon(frame, c, p.accent, view);
         icon.0 + icons::FILE_WIDTH + 7.0
-    } else if doc.reading == Some(plinth_editor::Reading::NewTab) {
+    } else if doc.reading == Some(plinth_editor::Reading::NewTab) && !app.writing_workspace() {
         icons::new_file(
             frame,
             (icon.0 + 1.0, icon.1 - 7.5),
@@ -682,6 +766,8 @@ fn draw_tab(
             view,
         );
         icon.0 + icons::FILE_WIDTH + 7.0
+    } else if app.writing_workspace() {
+        tab.x + 12.0
     } else {
         draw_file_icon(frame, p, icon, &icon_name, view) + 7.0
     };
@@ -723,6 +809,24 @@ fn draw_tab(
         };
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, dot_color, 3.0, view);
+    } else if doc.is_pinned() {
+        let pin_hovered = app.pointer.hover == Hover::Tab(index, true);
+        if pin_hovered {
+            frame.rect_clipped(close, p.hover, close.h / 2.0, view);
+        }
+        let pin_color = if pin_hovered || (active && !behind) {
+            p.accent
+        } else {
+            p.text_muted
+        };
+        icons::lucide(
+            frame,
+            icons::LucideIcon::Pin,
+            (close.x + close.w * 0.5, close.y + close.h * 0.5),
+            11.0,
+            pin_color,
+            view,
+        );
     } else {
         draw_editor_tab_close(
             frame,
@@ -734,12 +838,7 @@ fn draw_tab(
         );
     }
 
-    TabHit {
-        index,
-        tab,
-        close,
-        elided: label.elided,
-    }
+    TabHit { index, tab, close }
 }
 
 /// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，
@@ -759,6 +858,13 @@ fn draw_connected_tab_fill(
         if left_clip.w > 0.0 && left_clip.h > 0.0 {
             let left_box = Rect::new(tab.x - 2.0 * r, tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
             frame.within(left_clip, |frame| frame.round_corners(left_box, r, fill));
+            let stroke_clip = Rect::new(
+                (left_clip.x - 1.0).max(0.0),
+                (left_clip.y - 1.0).max(0.0),
+                left_clip.w + 1.5,
+                left_clip.h + 1.0,
+            )
+            .intersect(flare_clip);
             frame.stroke(
                 &[Stroke::Arc(
                     tab.x - r,
@@ -769,13 +875,20 @@ fn draw_connected_tab_fill(
                 )],
                 1.0,
                 border,
-                left_clip,
+                stroke_clip,
             );
         }
         let right_clip = Rect::new(tab.right(), tab.bottom() - r, r, r).intersect(flare_clip);
         if right_clip.w > 0.0 && right_clip.h > 0.0 {
             let right_box = Rect::new(tab.right(), tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
             frame.within(right_clip, |frame| frame.round_corners(right_box, r, fill));
+            let stroke_clip = Rect::new(
+                (right_clip.x - 0.5).max(0.0),
+                (right_clip.y - 1.0).max(0.0),
+                right_clip.w + 1.5,
+                right_clip.h + 1.0,
+            )
+            .intersect(flare_clip);
             frame.stroke(
                 &[Stroke::Arc(
                     tab.right() + r,
@@ -786,7 +899,7 @@ fn draw_connected_tab_fill(
                 )],
                 1.0,
                 border,
-                right_clip,
+                stroke_clip,
             );
         }
     }
@@ -837,9 +950,9 @@ fn draw_editor_tab_close(
     let color = if on {
         p.text
     } else if emphasized {
-        p.text_muted
+        p.chrome_icon()
     } else {
-        p.text_dim.alpha(0.75)
+        p.chrome_icon().alpha(0.65)
     };
     icons::close(frame, center(close), 6.5, color, clip);
 }
@@ -884,4 +997,155 @@ pub(in crate::view) fn draw_tab_close(
     }
     let color = if on { p.text_muted } else { p.text_dim };
     icons::close(frame, center(close), 6.5, color, clip);
+}
+
+/// 单文档模式下在顶栏左侧绘制路径面包屑，紧邻末尾保留 `+` 新建标签按钮，
+/// 点击或打开第二个文档后自动展开为完整标签栏。
+fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
+    let p = &{ app.palette };
+    frame.rect(app.layout.top_bar, p.editor_bg);
+    app.tabs.list = None;
+    app.hits.tabs.clear();
+
+    let area = app.layout.tabs;
+    let tab_h = area.h;
+    let button_y = area.y + (area.h - BUTTON) * 0.5;
+    if area.w <= BUTTON + 8.0 {
+        app.tabs.new_tab = Rect::default();
+        return;
+    }
+
+    let show_history = app.writing_workspace()
+        && !app.window.standalone_doc
+        && app
+            .editor
+            .active()
+            .is_some_and(|d| d.reading.is_none() && d.diff.is_none())
+        && area.w >= BUTTON * 3.0 + 40.0;
+    let front = !app.panes.drawing_background;
+    let text_x = if show_history {
+        draw_history_buttons(app, frame, area, area.x + 2.0, front);
+        area.x + 58.0
+    } else {
+        if front {
+            app.hits.workspace_history = [Rect::default(); 2];
+        }
+        area.x + 6.0
+    };
+
+    let segments = writing_breadcrumb_items(app);
+    let max_text_right = (area.right() - BUTTON - 8.0).max(text_x + 8.0);
+    let row = Rect::new(text_x, area.y, (max_text_right - text_x).max(0.0), tab_h);
+    let mut crumb_hits = Vec::new();
+    let x = draw_nav_breadcrumbs(
+        app,
+        frame,
+        row,
+        &segments,
+        14.0,
+        p.text,
+        p.text_muted,
+        true,
+        &mut crumb_hits,
+    );
+    if front {
+        app.hits.crumbs = crumb_hits;
+    }
+
+    let plus_x = (x + 8.0).min(area.right() - BUTTON).max(area.x);
+    let new_tab = Rect::new(plus_x, button_y, BUTTON, BUTTON);
+    app.tabs.new_tab = new_tab;
+    let new_tab_hovered = app.pointer.hover == Hover::NewTab;
+    draw_button(frame, p, new_tab, area, new_tab_hovered, false);
+    icons::plus(
+        frame,
+        center(new_tab),
+        9.0,
+        if new_tab_hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        },
+        area,
+    );
+}
+
+pub(in crate::view) fn writing_breadcrumb_items(app: &App) -> Vec<NavCrumb> {
+    let Some(doc) = app.editor.active() else {
+        return Vec::new();
+    };
+    if doc.reading == Some(plinth_editor::Reading::Library) {
+        return vec![NavCrumb {
+            label: t!("workspace-library-home").to_owned(),
+            crumb_index: None,
+        }];
+    }
+    if doc.reading == Some(plinth_editor::Reading::NewTab) {
+        return vec![NavCrumb {
+            label: doc.name().into_owned(),
+            crumb_index: None,
+        }];
+    }
+    let title = app.note_display_name(&doc.name()).to_owned();
+    let Some(path) = doc.path.as_deref() else {
+        return vec![NavCrumb {
+            label: title,
+            crumb_index: None,
+        }];
+    };
+    let crumbs = app.crumbs();
+    let mut parts = Vec::new();
+    if let Some((_root, rel)) = app
+        .editor
+        .root()
+        .and_then(|r| path.strip_prefix(r).ok().map(|rel| (r, rel)))
+    {
+        if let Some(parent) = rel.parent() {
+            let dirs: Vec<String> = parent
+                .components()
+                .filter_map(|c| c.as_os_str().to_str().map(str::to_owned))
+                .collect();
+            let dir_base = (crumbs.len() > 1).then_some(1);
+            if dirs.len() > 2 {
+                parts.push(NavCrumb {
+                    label: "…".to_owned(),
+                    crumb_index: None,
+                });
+                let last_idx = dirs.len() - 1;
+                parts.push(NavCrumb {
+                    label: dirs[last_idx].clone(),
+                    crumb_index: dir_base
+                        .map(|b| b + last_idx)
+                        .filter(|&i| crumbs.get(i).and_then(|c| c.path.as_ref()).is_some()),
+                });
+            } else {
+                for (i, dir) in dirs.into_iter().enumerate() {
+                    parts.push(NavCrumb {
+                        label: dir,
+                        crumb_index: dir_base
+                            .map(|b| b + i)
+                            .filter(|&k| crumbs.get(k).and_then(|c| c.path.as_ref()).is_some()),
+                    });
+                }
+            }
+        }
+    } else if let Some(parent_name) = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+    {
+        parts.push(NavCrumb {
+            label: parent_name.to_owned(),
+            crumb_index: None,
+        });
+    }
+    let last_crumb = crumbs
+        .len()
+        .checked_sub(1)
+        .filter(|&i| crumbs.get(i).and_then(|c| c.path.as_ref()).is_some());
+    parts.push(NavCrumb {
+        label: title,
+        crumb_index: last_crumb,
+    });
+    parts
 }

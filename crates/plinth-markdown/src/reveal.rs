@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, Tag};
 
-use super::{Block, Builder, Inline, Run, SourceMap, Style, options, parse_with_line_breaks};
+use super::{Block, Builder, Inline, Run, SourceMap, Style, parse_with_options};
 
 /// 编辑器核心 · 行内标记显隐：从当前段落或标题的原文 `text` 生成可编辑的排版块。
 /// 显露标记改变的是显示文本和位置映射，不是文件内容或撤销历史。
@@ -55,18 +55,46 @@ pub fn reveal_blocks_with_line_breaks(
     leading_quote: bool,
     preserve_line_breaks: bool,
 ) -> Vec<Block> {
+    reveal_blocks_with_options(
+        text,
+        caret,
+        insert,
+        leading_quote,
+        super::ParseOptions::with_line_breaks(preserve_line_breaks),
+    )
+}
+
+/// [`reveal_blocks`] 的完整选项版本，按 [`ParseOptions`](super::ParseOptions) 决定揭示与扩展开关。
+pub fn reveal_blocks_with_options(
+    text: &str,
+    caret: Option<usize>,
+    insert: Option<&str>,
+    leading_quote: bool,
+    parse_options: super::ParseOptions,
+) -> Vec<Block> {
     let lines = Lines::strip(text, leading_quote);
-    lines.reveal_blocks(text, caret, insert, leading_quote, preserve_line_breaks)
+    lines.reveal_blocks(text, caret, insert, leading_quote, parse_options)
 }
 
 /// Render a focused table cell with inline syntax and preserve literal block prefixes.
 pub fn reveal_table_cell(text: &str, caret: usize, insert: Option<&str>) -> Inline {
+    reveal_table_cell_with_options(text, caret, insert, super::ParseOptions::default())
+}
+
+/// Render a focused table cell with explicit [`super::ParseOptions`] and preserve literal block prefixes.
+pub fn reveal_table_cell_with_options(
+    text: &str,
+    caret: usize,
+    insert: Option<&str>,
+    parse_options: super::ParseOptions,
+) -> Inline {
     // A leading word and space force a paragraph while keeping the cell's
     // first character at an inline boundary. Exclude the prefix from every map.
     const PREFIX: &str = "x ";
     let wrapped = format!("{PREFIX}{text}");
+    let cmark_opts = parse_options.cmark_options();
     let events = || {
-        super::source_events(&wrapped, options()).filter_map(|(event, range)| {
+        super::source_events(&wrapped, cmark_opts).filter_map(|(event, range)| {
             let event = match event {
                 Event::Text(value) if range.start < PREFIX.len() => {
                     let body = value.get(PREFIX.len() - range.start..)?;
@@ -102,7 +130,8 @@ pub fn reveal_table_cell(text: &str, caret: usize, insert: Option<&str>) -> Inli
         Some(caret),
         insert.map(|text| (caret, text)),
         false,
-        Some(elements(text, events())),
+        Some(elements(text, events(), parse_options)),
+        parse_options,
     )
 }
 
@@ -121,9 +150,11 @@ pub fn include_hidden_paragraph_markers(
 fn elements<'a>(
     plain: &str,
     events: impl Iterator<Item = (Event<'a>, Range<usize>)>,
+    opts: super::ParseOptions,
 ) -> Vec<Range<usize>> {
+    let eff = opts.effective();
     let mut elements = Vec::new();
-    // 行内代码和公式里的 `==` 是文字，不高亮。
+    // 行内代码和公式里的 `==`、`%%` 是文字。
     let mut code = Vec::new();
     for (event, range) in events {
         match &event {
@@ -138,6 +169,8 @@ fn elements<'a>(
                 Tag::Emphasis
                     | Tag::Strong
                     | Tag::Strikethrough
+                    | Tag::Superscript
+                    | Tag::Subscript
                     | Tag::Link { .. }
                     | Tag::Image { .. }
             ) | Event::Code(_)
@@ -154,11 +187,16 @@ fn elements<'a>(
         let i = code.partition_point(|range| range.end <= at);
         code.get(i).is_some_and(|range| range.contains(&at)) || super::mark::escaped(plain, at)
     };
-    elements.extend(
-        super::mark::pairs(plain, inside)
-            .into_iter()
-            .map(|[open, close]| open.start..close.end),
-    );
+    if eff.highlight {
+        elements.extend(
+            super::mark::pairs(plain, inside)
+                .into_iter()
+                .map(|[open, close]| open.start..close.end),
+        );
+    }
+    if eff.comments {
+        elements.extend(super::comment::pairs(plain, inside));
+    }
     elements.extend(
         super::emphasis::pairs(plain, inside)
             .into_iter()
@@ -287,9 +325,9 @@ impl Lines {
     fn inspect_quoted_setext(
         &self,
         text: &str,
-        preserve_line_breaks: bool,
+        parse_options: super::ParseOptions,
     ) -> Option<Option<Inline>> {
-        let mut parsed = parse_with_line_breaks(text, preserve_line_breaks);
+        let mut parsed = parse_with_options(text, parse_options);
         if parsed.blocks.len() != 1 {
             return None;
         }
@@ -325,7 +363,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<&str>,
         leading_quote: bool,
-        preserve_line_breaks: bool,
+        parse_options: super::ParseOptions,
     ) -> Vec<Block> {
         let insert = caret.zip(insert);
         let plain = &self.plain;
@@ -335,11 +373,11 @@ impl Lines {
             return vec![Block::Paragraph(verbatim(text, insert, Some))];
         }
         if let Some(blocks) =
-            self.split_new_list_blocks(text, caret, insert, leading_quote, preserve_line_breaks)
+            self.split_new_list_blocks(text, caret, insert, leading_quote, parse_options)
         {
             return blocks;
         }
-        let parsed = parse_with_line_breaks(plain, preserve_line_breaks);
+        let parsed = parse_with_options(plain, parse_options);
         if parsed.blocks.is_empty() {
             return vec![self.verbatim_block(insert)];
         }
@@ -356,6 +394,7 @@ impl Lines {
                         insert,
                         leading_quote,
                         None,
+                        parse_options,
                     ))]
                 }
                 [Block::Heading(level, inline)] => {
@@ -363,7 +402,7 @@ impl Lines {
                         && matches!(level, 1 | 2)
                         && !plain.trim_start_matches([' ', '\t']).starts_with('#')
                     {
-                        match self.inspect_quoted_setext(text, preserve_line_breaks) {
+                        match self.inspect_quoted_setext(text, parse_options) {
                             Some(Some(para)) => {
                                 return vec![Block::Paragraph(self.reveal_slice(
                                     text,
@@ -374,6 +413,7 @@ impl Lines {
                                     insert,
                                     leading_quote,
                                     None,
+                                    parse_options,
                                 ))];
                             }
                             None => return vec![self.verbatim_block(insert)],
@@ -392,6 +432,7 @@ impl Lines {
                             insert,
                             leading_quote,
                             None,
+                            parse_options,
                         ),
                     )]
                 }
@@ -424,6 +465,7 @@ impl Lines {
                         block_insert,
                         leading_quote && range.start == 0,
                         None,
+                        parse_options,
                     )));
                 }
                 Block::Heading(level, inline) => {
@@ -439,6 +481,7 @@ impl Lines {
                             block_insert,
                             leading_quote && range.start == 0,
                             None,
+                            parse_options,
                         ),
                     ));
                 }
@@ -463,7 +506,7 @@ impl Lines {
         caret: Option<usize>,
         insert: Option<(usize, &str)>,
         leading_quote: bool,
-        preserve_line_breaks: bool,
+        parse_options: super::ParseOptions,
     ) -> Option<Vec<Block>> {
         let plain = &self.plain;
         let mut splits = Vec::new();
@@ -495,7 +538,7 @@ impl Lines {
             let block_caret = here.then_some(caret).flatten();
             let block_insert = here.then_some(insert).flatten();
             if part.start == 0 {
-                let parsed = parse_with_line_breaks(&plain[part.clone()], preserve_line_breaks);
+                let parsed = parse_with_options(&plain[part.clone()], parse_options);
                 match parsed.blocks.as_slice() {
                     [Block::Paragraph(inline)] => {
                         let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
@@ -508,6 +551,7 @@ impl Lines {
                             block_insert,
                             leading_quote,
                             None,
+                            parse_options,
                         )));
                         continue;
                     }
@@ -524,6 +568,7 @@ impl Lines {
                                 block_insert,
                                 leading_quote,
                                 None,
+                                parse_options,
                             ),
                         ));
                         continue;
@@ -552,15 +597,20 @@ impl Lines {
         insert: Option<(usize, &str)>,
         leading_quote: bool,
         cell_elements: Option<Vec<Range<usize>>>,
+        parse_options: super::ParseOptions,
     ) -> Inline {
         let plain = &self.plain;
         let ranges = cell_elements.unwrap_or_else(|| {
             caret.map_or_else(Vec::new, |_| {
                 let raw = &plain[slice.clone()];
-                elements(raw, super::source_events(raw, options()))
-                    .into_iter()
-                    .map(|r| slice.start + r.start..slice.start + r.end)
-                    .collect()
+                elements(
+                    raw,
+                    super::source_events_with(raw, parse_options),
+                    parse_options,
+                )
+                .into_iter()
+                .map(|r| slice.start + r.start..slice.start + r.end)
+                .collect()
             })
         });
         let elements = ElementIndex::new(&ranges);

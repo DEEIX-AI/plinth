@@ -207,6 +207,58 @@ fn back_and_forward_retrace_jumps() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn multi_tab_markdown_live_preview_records_and_steps_back_forward_history() {
+    let dir = sample_folder("nav-multi-md");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("alpha.md"), "# Alpha\n\nFirst note.\n").unwrap();
+    std::fs::write(dir.join("sub/beta.md"), "# Beta\n\nSecond note.\n").unwrap();
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+
+    app.open_path(&dir.join("alpha.md"));
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    paint(&mut app);
+    assert!(!app.editor.active().unwrap().shows_text());
+    assert!(app.editor.active().unwrap().edits_text());
+    assert!(app.markdown_live());
+    assert!(!app.hits.crumbs.is_empty());
+    app.track_navigation();
+
+    app.new_tab();
+    app.open_path(&dir.join("sub/beta.md"));
+    app.set_preview_mode(plinth_editor::PreviewMode::Preview);
+    paint(&mut app);
+    assert!(!app.editor.active().unwrap().shows_text());
+    assert!(app.editor.active().unwrap().edits_text());
+    assert!(app.markdown_live());
+    // Both `sub` folder crumb and `beta` note crumb are clickable in view_header.
+    assert!(app.hits.crumbs.len() >= 2);
+    app.track_navigation();
+
+    assert_eq!(app.editor.documents.len(), 2);
+    assert_eq!(active_name(&app), "beta.md");
+    assert!(app.can_step_workspace_path(false));
+    assert!(!app.can_step_workspace_path(true));
+
+    app.step_workspace_path(false);
+    assert_eq!(active_name(&app), "alpha.md");
+    assert!(app.can_step_workspace_path(true));
+
+    app.step_workspace_path(true);
+    assert_eq!(active_name(&app), "beta.md");
+
+    // Clicking the parent folder crumb opens its folder popup menu.
+    let folder_crumb_index = app.hits.crumbs[0].1;
+    app.open_crumb_menu(folder_crumb_index);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&crate::app::input::context_menu::MenuTarget::Folder)
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// 在 `dir` 中创建一个很长的 Python 文件并返回其路径。
 ///
 /// 开头是一个类，中间隔着 200 行赋值语句，最后是两个函数。
@@ -319,14 +371,24 @@ pub(in crate::app::snapshot) fn press(
 
 #[test]
 fn shortcuts_come_from_the_keymap() {
-    crate::app::snapshot::use_vscode_keys();
     use crate::keymap::KeyCode::{self, Char};
 
     let dir = navigation_folder("keymap");
     let mut app = app_with(&dir, false);
     app.open_path(&dir.join("main.py"));
 
-    // 两段组合键：按下第一段后在状态栏提示等待第二段，`⌘K ⌘S` 打开设置中的「快捷键」页。
+    // 两段组合键（通过自定义配置验证）：按下第一段后在状态栏提示等待第二段，`⌘K ⌘S` 打开设置中的「快捷键」页。
+    let cmd = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    let chord_map = [(
+        "keyboardShortcuts".to_owned(),
+        vec![format!("{cmd}+k {cmd}+s")],
+    )]
+    .into();
+    crate::keymap::install(&crate::keymap::Custom::from_config(&chord_map).0);
     assert!(press(&mut app, &["cmd"], Char('k')));
     assert!(app.pending_chord.is_some());
     assert!(
@@ -359,6 +421,7 @@ fn shortcuts_come_from_the_keymap() {
     press(&mut app, &["cmd"], Char('k'));
     press(&mut app, &[], KeyCode::Escape);
     assert_eq!(app.status.message, None);
+    crate::app::snapshot::restore_default_keys();
 
     // 不是快捷键的按键不拦截：字符仍然输入编辑区。
     assert!(!press(&mut app, &[], Char('g')));
@@ -402,11 +465,11 @@ fn shortcuts_come_from_the_keymap() {
 
 #[test]
 fn editing_commands_from_keys_and_the_palette() {
-    crate::app::snapshot::use_vscode_keys();
     use crate::keymap::KeyCode::{Char, Right};
 
     let dir = navigation_folder("edit-commands");
     let mut app = app_with(&dir, false);
+    crate::app::snapshot::install_editor_test_keys();
     app.open_path(&dir.join("main.py"));
     let text = |app: &App| {
         app.editor
@@ -461,6 +524,7 @@ fn editing_commands_from_keys_and_the_palette() {
     app.run(Command::Undo);
     assert!(text(&app).contains("helper(TOTAL)   \n"));
 
+    crate::app::snapshot::restore_default_keys();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

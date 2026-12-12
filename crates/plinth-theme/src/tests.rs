@@ -500,3 +500,59 @@ fn unsafe_installed_font_names_are_sanitized_before_toml_build() {
         assert!(parse_manifest(&raw_toml).is_ok());
     }
 }
+
+#[test]
+fn fine_grained_chrome_ui_font_and_accent_override_work() {
+    let manifest = format!(
+        r##"{MINIMAL}
+[typography]
+ui_font = ["Inter"]
+ui_cjk_font = ["PingFang SC"]
+
+[[fonts]]
+family = "Inter"
+src = "fonts/Inter.ttf"
+
+[chrome]
+top_bar_bg = "#EAEAEA"
+status_bar_bg = "#E5E5E5"
+group_bg = "#ECECEC"
+group_border = "$border"
+separator = "#CCCCCC"
+control_bg = "#FFFFFF"
+control_border = "#BBBBBB"
+switch_off = "#D0D0D0"
+switch_knob = "#FAFAFA"
+folder = "$accent"
+"##
+    );
+    let (theme, _fonts) = manifest::resolve(
+        parse_manifest(&manifest).expect("fine-grained chrome and ui_font should parse"),
+    )
+    .expect("manifest should resolve");
+    assert_eq!(theme.fonts.ui, ["Inter"]);
+    assert_eq!(theme.fonts.ui_cjk, ["PingFang SC"]);
+    let light = theme.light.as_ref().unwrap();
+    assert_eq!(light.palette.top_bar_bg, Rgba::hex(0xEAEAEA));
+    assert_eq!(light.palette.status_bar_bg, Rgba::hex(0xE5E5E5));
+    assert_eq!(light.palette.group_bg, Rgba::hex(0xECECEC));
+    assert_eq!(light.palette.control_bg, Rgba::hex(0xFFFFFF));
+    assert_eq!(light.palette.control_border, Rgba::hex(0xBBBBBB));
+    assert_eq!(light.palette.folder, light.palette.accent);
+    assert!(validate(&theme).passed());
+
+    assert_eq!(parse_hex_rgb("285e50"), Some(Rgba::hex(0x285E50)));
+    assert_eq!(parse_hex_rgb(" #3975b1 "), Some(Rgba::hex(0x3975B1)));
+    assert_eq!(parse_hex_rgb("#12345"), None);
+    assert_eq!(format_hex_rgb(Rgba::hex(0x285E50)), "#285E50");
+
+    let overridden = light.palette.with_accent(Rgba::hex(0x285E50));
+    assert_eq!(overridden.accent, Rgba::hex(0x285E50));
+    assert!(contrast(overridden.text_on_accent, overridden.accent_fill) >= 4.5);
+
+    let low_group = manifest.replace("group_bg = \"#ECECEC\"", "group_bg = \"#202020\"");
+    let (bad, _) = manifest::resolve(parse_manifest(&low_group).unwrap()).unwrap();
+    let diag = validate(&bad);
+    assert!(!diag.passed());
+    assert!(diag.errors.iter().any(|e| e.contains("text/group_bg")));
+}

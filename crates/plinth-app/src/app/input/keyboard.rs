@@ -154,6 +154,9 @@ impl App {
             if self.focus != Focus::BaseCell && self.preview.base.cell_edit.is_some() {
                 let _ = self.commit_base_cell();
             }
+            if self.focus != Focus::BaseFilterValue {
+                self.commit_base_filter_value();
+            }
             return;
         }
 
@@ -167,6 +170,7 @@ impl App {
             | Focus::Settings
             | Focus::KeySearch
             | Focus::SettingsSearch
+            | Focus::FontSearch
             | Focus::Dialog => {}
             Focus::Tree => self.on_key_tree(&event.logical_key),
             Focus::GlobalQuery
@@ -184,7 +188,7 @@ impl App {
             Focus::TerminalFind | Focus::TerminalRename if cmd && base == "v" => self.paste(),
             Focus::TerminalFind => self.on_key_terminal_find(event, base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, base, cmd),
-            Focus::BaseSearch | Focus::BaseCell => {
+            Focus::BaseSearch | Focus::BaseCell | Focus::BaseFilterValue => {
                 self.base_key(event, base, cmd);
             }
         }
@@ -575,6 +579,26 @@ impl App {
             self.on_key_settings_search(event, base, cmd);
             return;
         }
+        if self.focus == Focus::FontSearch {
+            match &event.logical_key {
+                Key::Named(NamedKey::Enter) => self.font_subpage_submit_custom(),
+                Key::Named(NamedKey::Escape)
+                    if self
+                        .settings
+                        .font_subpage()
+                        .is_some_and(|sub| !sub.search.text().is_empty()) =>
+                {
+                    self.font_subpage_clear_search();
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.focus = Focus::Settings;
+                    self.request_redraw();
+                }
+                _ if cmd && base == "v" => self.paste(),
+                _ => self.on_key_field(event, base, cmd),
+            }
+            return;
+        }
 
         if cmd && matches!(base, "," | "w") {
             self.close_settings();
@@ -594,8 +618,36 @@ impl App {
             return;
         }
 
+        if self.settings.font_subpage().is_some() {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape | NamedKey::Backspace) => {
+                    self.close_font_subpage();
+                }
+                Key::Named(NamedKey::ArrowLeft) if self.pointer.modifiers.alt_key() => {
+                    self.close_font_subpage();
+                }
+                Key::Named(NamedKey::ArrowDown) => self.settings_scroll_by(46.0),
+                Key::Named(NamedKey::ArrowUp) => self.settings_scroll_by(-46.0),
+                Key::Named(NamedKey::PageDown) => {
+                    let page = self.settings_scroll_area().0.h * 0.85;
+                    self.settings_scroll_by(page);
+                }
+                Key::Named(NamedKey::PageUp) => {
+                    let page = self.settings_scroll_area().0.h * 0.85;
+                    self.settings_scroll_by(-page);
+                }
+                _ if cmd && base == "f" => self.font_subpage_focus_search(),
+                _ => {}
+            }
+            return;
+        }
+
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) => self.close_settings(),
+            Key::Named(NamedKey::Escape) => {
+                if !self.close_settings_subpage() {
+                    self.close_settings();
+                }
+            }
             Key::Named(NamedKey::ArrowDown) => self.settings_move(true),
             Key::Named(NamedKey::ArrowUp) => self.settings_move(false),
             Key::Named(NamedKey::Tab) => self.settings_move(!shift),

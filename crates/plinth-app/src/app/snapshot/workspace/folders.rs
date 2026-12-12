@@ -335,7 +335,7 @@ fn a_folder_can_be_added_to_the_window_and_removed() {
     elsewhere.open_project_menu();
     let menu = elsewhere.overlays.context_menu.as_ref().unwrap();
     let group = (menu.entries.iter()).find_map(|entry| match entry {
-        MenuEntry::Submenu(title, items) if title == "数据平台" => Some(items.clone()),
+        MenuEntry::Submenu(title, _, items) if title == "数据平台" => Some(items.clone()),
         _ => None,
     });
     let group = group.expect("一组目录在项目菜单中是子菜单");
@@ -543,14 +543,8 @@ fn a_dropped_folder_is_added_or_opened_as_configured() {
     assert_eq!(app.editor.root(), Some(third.as_path()));
     assert!(app.extra_folders().is_empty());
 
-    // 写作窗口没有附加目录：设置页不再列出这一项（只在旧版标签窗口里生效），菜单文字仍然可用。
-    assert_eq!(Setting::DropFolder.page(), None);
-    assert_eq!(Setting::PreviewOnClick.page(), None);
+    // 写作窗口不再在设置页列出拖入目录和预览标签页，保留 OpenFolder 页归属与配置行为。
     assert_eq!(Setting::OpenFolder.page(), Some(SettingsPage::Workspace));
-    assert_eq!(
-        crate::layout::drop_folder_label(FolderDrop::Open),
-        plinth_i18n::t!("settings-drop-folder-open")
-    );
     for dir in [&main, &other, &third] {
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -93,17 +93,24 @@ impl App {
             self.gutter_width(),
             status_height,
         );
-        let lights = crate::layout::traffic_lights_end();
-        if self.writing_workspace() && lights > 0.0 {
-            // Keep an 8 px outer margin from the native window buttons outside the button's
-            // inner padding in both sidebar states.
+        self.place_app_menu_button();
+        if self.writing_workspace() {
+            let show_app_menu = self.window.app_menu && self.app_menu_button_shown();
+            let lights = crate::layout::traffic_lights_end();
             let l = &mut self.layout;
-            l.sidebar_button.x = lights + 8.0;
+            let closed_x = if show_app_menu {
+                l.app_menu_button.right() + BUTTON_GAP
+            } else if lights > 0.0 {
+                lights + 8.0
+            } else {
+                8.0
+            };
+            l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
+            l.sidebar_button.x = closed_x;
             let right = l.tabs.right();
-            l.tabs.x = (l.top_bar.x + TAB_INSET).max(l.sidebar_button.right() + TAB_GAP);
+            l.tabs.x = (l.top_bar.x + 8.0).max(l.sidebar_button.right() + 6.0);
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
-        self.place_app_menu_button();
         // 差异标签：查找条放在差异的标题栏下面，不盖住标题栏右端的按钮。
         if self.layout.search.h > 0.0 && self.editor.active().is_some_and(|d| d.diff.is_some()) {
             self.layout.search.y += crate::app::diff::DIFF_HEADER;
@@ -111,7 +118,6 @@ impl App {
 
         self.place_terminal();
         self.place_window_controls();
-        self.place_settings_button();
         self.place_terminal_button();
         self.place_panes();
         self.place_editor_parts();
@@ -126,7 +132,6 @@ impl App {
         self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
         self.place_outline();
-        self.sync_sidebar_footer();
         self.clamp_flat_scroll();
         self.sync_library();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。
@@ -138,9 +143,10 @@ impl App {
         self.sync_terminal();
     }
 
-    /// 在编辑区里放置随当前标签变化的部分：标签栏右端的按钮、分栏预览、合并的两侧、缩略图。
+    /// 在编辑区里放置随当前标签变化的部分：二级导航条（`view_header`）、右上角文档操作、分栏预览、
+    /// 合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
-        self.place_focus_mode_button();
+        self.place_view_header();
         self.place_preview_button();
         self.place_browser_button();
         self.place_split();
@@ -169,26 +175,68 @@ impl App {
         l.tabs.w = (right - l.tabs.x).max(0.0);
     }
 
-    /// 写作窗口在顶栏右端留出常驻设置入口按钮，标签栏与其它右端按钮让出这一块。
-    fn place_settings_button(&mut self) {
-        let show = self.writing_workspace() && !self.settings.standalone;
+    /// 写作工作区打开文档且处于标签页模式时，在编辑区上方划出 36 px 二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；
+    /// 单文档极简模式下将 `doc_actions` 退回顶栏右端。
+    fn place_view_header(&mut self) {
+        use crate::app::workspace::doc_chrome::{DOC_ACTIONS_H, DOC_ACTIONS_W, VIEW_HEADER_H};
+
+        let show_doc = self.writing_workspace()
+            && !self.settings.standalone
+            && !self.library_shown()
+            && self
+                .editor
+                .active()
+                .is_some_and(|d| d.reading.is_none() && d.diff.is_none());
+        let standalone = self.window.standalone_doc;
+        let tabbed = self.tab_strip_shown();
         let l = &mut self.layout;
-        l.settings_button = Rect::default();
-        if !show || l.tabs.w < BUTTON * 2.0 {
+        l.view_header = Rect::default();
+        l.doc_actions = Rect::default();
+        if !show_doc {
             return;
         }
-        let tabs = l.tabs;
-        l.settings_button = Rect::new(
-            tabs.right() - BUTTON,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
+        if !standalone && tabbed && l.editor.h > 120.0 {
+            let vh = Rect::new(l.editor.x, l.editor.y, l.editor.w, VIEW_HEADER_H);
+            l.view_header = vh;
+            l.editor.y += VIEW_HEADER_H;
+            l.editor.h = (l.editor.h - VIEW_HEADER_H).max(0.0);
+            l.gutter.y = l.editor.y;
+            l.gutter.h = l.editor.h;
+            l.text.y = l.editor.y;
+            l.text.h = l.editor.h;
+            if l.search.h > 0.0 {
+                l.search.y = l.editor.y + 8.0;
+            }
+            if vh.w >= DOC_ACTIONS_W + 96.0 {
+                let x = vh.right() - 12.0 - DOC_ACTIONS_W;
+                let y = vh.y + (vh.h - DOC_ACTIONS_H) * 0.5;
+                l.doc_actions = Rect::new(x, y, DOC_ACTIONS_W, DOC_ACTIONS_H);
+            }
+            return;
+        }
+        let right = if l.terminal_button.w > 0.0 && l.terminal_button.x < l.top_bar.right() {
+            l.terminal_button.x - BUTTON_GAP
+        } else if l.controls.w > 0.0 && l.controls.x < l.top_bar.right() {
+            l.controls.x - BUTTON_GAP
+        } else {
+            l.top_bar.right() - 8.0
+        };
+        if right - l.tabs.x >= DOC_ACTIONS_W + BUTTON {
+            let x = right - DOC_ACTIONS_W;
+            let y = l.top_bar.y + (l.top_bar.h - DOC_ACTIONS_H) / 2.0;
+            l.doc_actions = Rect::new(x, y, DOC_ACTIONS_W, DOC_ACTIONS_H);
+            if l.tabs.right() > x - BUTTON_GAP {
+                l.tabs.w = (x - BUTTON_GAP - l.tabs.x).max(0.0);
+            }
+        }
     }
 
     /// 终端模块启用时，在顶栏右端留出终端面板开关按钮，标签栏让出这一块。
     fn place_terminal_button(&mut self) {
+        if self.window.standalone_doc {
+            self.layout.terminal_button = Rect::default();
+            return;
+        }
         let enabled = self.terminal_enabled();
         let share = self.motion.module_fx.terminal.share(enabled);
         let l = &mut self.layout;
@@ -204,27 +252,6 @@ impl App {
             BUTTON,
         );
         l.tabs.w = (l.tabs.w - (BUTTON + TAB_GAP) * share).max(0.0);
-    }
-
-    /// 写作窗口编辑 Markdown 文档时，在顶栏右端（设置与终端按钮左侧）放置专注模式开关按钮。
-    fn place_focus_mode_button(&mut self) {
-        let show = self.writing_workspace()
-            && !self.settings.standalone
-            && self.markdown_writing()
-            && !self.library_shown();
-        let l = &mut self.layout;
-        l.focus_mode_button = Rect::default();
-        if !show || l.tabs.w < BUTTON * 2.0 {
-            return;
-        }
-        let tabs = l.tabs;
-        l.focus_mode_button = Rect::new(
-            tabs.right() - BUTTON,
-            tabs.y + (tabs.h - BUTTON) / 2.0,
-            BUTTON,
-            BUTTON,
-        );
-        l.tabs.w = (l.tabs.w - (BUTTON + BUTTON_GAP)).max(0.0);
     }
 
     /// 当前文件能切换预览时，在标签栏右端留出「源代码 / 分栏 / 预览」三个按钮，标签栏

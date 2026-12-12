@@ -16,14 +16,19 @@ mod parse;
 mod query;
 #[cfg(test)]
 mod tests;
+mod write;
 
 pub use parse::{
     BaseError, BaseSpec, FilterNode, GroupRule, PropertyMeta, SortDir, SortRule, SummaryOp,
-    ViewKind, ViewSpec, is_base,
+    ViewKind, ViewSpec, is_base, parse_base_embed_url,
 };
 pub use query::{
     EvaluatedCell, EvaluatedColumn, EvaluatedGroup, EvaluatedRow, EvaluatedView, NewNoteDefaults,
-    ViewOverrides, evaluate_view, format_summary_value, infer_new_note_defaults,
+    ViewOverrides, evaluate_view, evaluate_view_with_this, format_summary_value,
+    infer_new_note_defaults,
+};
+pub use write::{
+    BasePatchOp, FilterCombinator, FilterItem, FilterOp, VisualFilters, patch_base_yaml,
 };
 
 /// Built-in file metadata properties exposed under `file.*`.
@@ -508,6 +513,12 @@ impl NoteRecord {
                 .unwrap_or(&link_norm);
             link_norm == needle || link_stem == needle_stem
         })
+    }
+
+    /// Return a `[[Note]]` link cell pointing to this note.
+    #[must_use]
+    pub fn as_link(&self) -> CellValue {
+        CellValue::Link(self.name.clone())
     }
 }
 

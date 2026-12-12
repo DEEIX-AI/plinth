@@ -82,16 +82,26 @@ pub struct Palette {
     // 底色
     /// 窗口底色：侧栏、编辑区两张卡片四周和之间的留白，以及状态栏。
     pub frame_bg: Rgba,
+    /// 顶栏 / 标签条轨道底色。
+    pub top_bar_bg: Rgba,
     /// 侧栏卡片的底色；所有配色里都与编辑区相同。
     pub sidebar_bg: Rgba,
     /// 编辑区卡片的底色，代码和差异都画在此颜色上。
     pub editor_bg: Rgba,
+    /// 底部状态栏底色。
+    pub status_bar_bg: Rgba,
     /// 浮层底色：快速打开、菜单和设置卡片。
     pub popup_bg: Rgba,
     /// 当前标签的底色和外圈细边，带一点强调色；未选中的标签是凸起的一块灰。
     pub tab_fill: Rgba,
     /// 设置页中一组设置项的底色：叠在编辑区底色之上，浅色配色下比编辑区底色略深，深色配色下略浅。
     pub group_bg: Rgba,
+    /// 设置卡片、贴边边栏与状态栏分割线使用的极淡 `1px` 轮廓色。
+    pub group_border: Rgba,
+    /// 表单控件（按钮、下拉、输入框、步进器）的底色。
+    pub control_bg: Rgba,
+    /// 表单控件（按钮、下拉、输入框、步进器）的描边色。
+    pub control_border: Rgba,
 
     // 线条与阴影
     /// 卡片内部的分隔线、设置项的描边。
@@ -307,6 +317,23 @@ pub fn readable(fg: Rgba, bg: Rgba, min: f32) -> Rgba {
 const WHITE: Rgba = Rgba::hex(0xFFFFFF);
 const BLACK: Rgba = Rgba::hex(0x000000);
 
+/// 解析六位十六进制 RGB 颜色（允许带或不带 `#` 前缀），非法格式返回 `None`。
+pub fn parse_hex_rgb(raw: &str) -> Option<Rgba> {
+    let trimmed = raw.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    Some(Rgba::hex(rgb))
+}
+
+/// 将颜色的不透明 RGB 分量格式化为大写 `#RRGGBB`。
+pub fn format_hex_rgb(color: Rgba) -> String {
+    let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", ch(color.r), ch(color.g), ch(color.b))
+}
+
 // 每个主题只写基本颜色（`Tokens`），其余按同一套规则算（`Palette::build`）：各主题的层次和
 // 对比度一致，换主题只换色相。两张卡片（侧栏、编辑区）在所有主题里是同一个颜色；窗框（四周的
 // 留白、状态栏）由各主题的 `frame` 决定，比卡片深一档或浅一档。
@@ -438,15 +465,25 @@ impl Palette {
             (false, false) => (ink, 0.04),
         };
         let tab_fill = mix(tab, t.card, fill);
+        let derived_border = mix(ink, t.card, if dark { 0.165 } else { 0.145 });
         Palette {
             dark,
             frame_bg: t.frame,
+            top_bar_bg: t.frame,
             sidebar_bg: t.frame,
             editor_bg: t.card,
+            status_bar_bg: t.card,
             popup_bg: t.popup,
             tab_fill,
-            group_bg: mix(ink, t.card, if dark { 0.035 } else { 0.03 }),
-            border: mix(ink, t.card, if dark { 0.07 } else { 0.09 }),
+            group_bg: mix(ink, t.card, if dark { 0.042 } else { 0.038 }),
+            group_border: ink.alpha(if dark { 0.125 } else { 0.115 }),
+            control_bg: if dark {
+                mix(WHITE, t.card, 0.088)
+            } else {
+                t.popup
+            },
+            control_border: derived_border,
+            border: derived_border,
             popup_border: ink.alpha(if dark { 0.09 } else { 0.08 }),
             shadow: BLACK.alpha(if dark { 0.5 } else { 0.14 }),
             tab_divider: ink.alpha(if dark { 0.08 } else { 0.1 }),
@@ -474,7 +511,7 @@ impl Palette {
             },
             switch_off: ink.alpha(if dark { 0.16 } else { 0.14 }),
             switch_knob: WHITE,
-            separator: ink.alpha(if dark { 0.06 } else { 0.07 }),
+            separator: ink.alpha(if dark { 0.08 } else { 0.085 }),
             folder: t.text_muted,
             gutter_text: t.gutter[0],
             gutter_text_current: t.gutter[1],
@@ -523,6 +560,46 @@ impl Palette {
             syntax_property: t.syntax[8],
             ansi: t.ansi,
         }
+    }
+
+    /// 以新的强调色 `accent` 重算界面强调系派生颜色，保留原有底色与语法色。
+    pub fn with_accent(mut self, accent: Rgba) -> Self {
+        let accent = accent.alpha(1.0);
+        let accent_fill = if contrast(accent, WHITE) >= 4.5 {
+            accent
+        } else if accent == WHITE {
+            BLACK
+        } else {
+            readable(accent, WHITE, 4.5)
+        };
+        let ink = if self.dark { WHITE } else { BLACK };
+        self.accent = accent;
+        self.accent_fill = accent_fill;
+        self.text_on_accent = WHITE;
+        self.tab_fill = mix(
+            accent_fill,
+            self.editor_bg,
+            if self.dark { 0.24 } else { 0.10 },
+        );
+        self.selected = mix(
+            accent_fill,
+            self.editor_bg,
+            if self.dark { 0.32 } else { 0.16 },
+        );
+        self.selected_unfocused = mix(
+            accent_fill,
+            self.editor_bg,
+            if self.dark { 0.16 } else { 0.08 },
+        );
+        self.selection = accent.alpha(0.24);
+        self.selection_inactive = mix(
+            self.selection,
+            mix(ink, self.editor_bg, if self.dark { 0.12 } else { 0.08 }),
+            0.3,
+        );
+        self.occurrence = accent.alpha(if self.dark { 0.14 } else { 0.10 });
+        self.drop_target = accent.alpha(if self.dark { 0.14 } else { 0.10 });
+        self
     }
 }
 

@@ -63,9 +63,8 @@ impl App {
         self.request_redraw();
     }
 
-    /// 返回配置中的代码字体、界面字体（固定系统默认）、正文字体和终端字体的列表；未配置时为空。
-    ///
-    /// 未配置时渲染层使用内置的系统字体路径表。终端字体与代码字体相同时同样为空，不重复加载。
+    /// 返回配置中的代码字体、界面字体、正文/标题字体和终端字体的列表；未配置时使用主题默认或
+    /// 渲染层的系统字体路径表。终端字体与代码字体相同时不重复加载。
     pub(in crate::app) fn font_specs(&self) -> [Vec<FontSpec>; 9] {
         self.font_specs_for_theme(&self.active_theme)
     }
@@ -87,6 +86,13 @@ impl App {
         } else {
             terminal
         };
+        let ui = if self.config.ui_font.is_some() {
+            configured_fonts(&self.config.ui_font)
+        } else {
+            let mut specs = themed(&fonts.ui, false);
+            specs.extend(themed(&fonts.ui_cjk, false));
+            specs
+        };
         let (body, body_cjk) = if self.config.markdown_body_font.is_some() {
             (
                 configured_fonts(&self.config.markdown_body_font),
@@ -95,15 +101,26 @@ impl App {
         } else {
             (themed(&fonts.body, false), themed(&fonts.body_cjk, false))
         };
+        let (heading, heading_cjk) = if self.config.markdown_heading_font.is_some() {
+            (
+                configured_fonts(&self.config.markdown_heading_font),
+                Vec::new(),
+            )
+        } else {
+            (
+                themed(&fonts.heading, false),
+                themed(&fonts.heading_cjk, false),
+            )
+        };
         [
             editor,
-            Vec::new(),
+            ui,
             body,
             terminal,
-            themed(&fonts.heading, false),
+            heading,
             themed(&fonts.emphasis, true),
             body_cjk,
-            themed(&fonts.heading_cjk, false),
+            heading_cjk,
             mono_cjk,
         ]
     }
@@ -215,8 +232,14 @@ impl App {
         self.request_redraw();
     }
 
-    /// 切换底部状态栏显示并写回配置。
+    /// 切换底部状态栏显示并写回配置；纯净独立文档窗口仅切换当前窗口显示态。
     pub(in crate::app) fn toggle_status_bar(&mut self) {
+        if self.window.standalone_doc {
+            self.window.standalone_status_bar = !self.window.standalone_status_bar;
+            self.relayout();
+            self.request_redraw();
+            return;
+        }
         self.settings_toggle(crate::layout::Setting::StatusBar);
     }
 
@@ -265,8 +288,15 @@ impl App {
         let Some(variant) = chosen.variant(dark) else {
             return;
         };
-        if self.palette.dark != dark || self.active_theme.as_ref() != chosen.as_ref() {
-            self.palette = Palette(variant.palette);
+        let effective = match self.configured_accent_color() {
+            Some(accent) => variant.palette.with_accent(accent),
+            None => variant.palette,
+        };
+        if self.palette.dark != dark
+            || self.palette.0 != effective
+            || self.active_theme.as_ref() != chosen.as_ref()
+        {
+            self.palette = Palette(effective);
             self.active_theme = chosen;
             self.theme_rev = self.theme_rev.wrapping_add(1);
             self.preview.markdown.memo = plinth_typeset::Memo::default();
@@ -381,6 +411,7 @@ impl App {
         }
 
         self.font_rev = self.font_rev.wrapping_add(1);
+        self.preview.markdown.memo = plinth_typeset::Memo::default();
         self.apply_font_sizes();
         Ok(())
     }

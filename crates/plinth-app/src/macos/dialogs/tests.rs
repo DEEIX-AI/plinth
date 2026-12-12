@@ -314,6 +314,7 @@ fn menu_detail_tab_stop_aligns_to_widest_title() {
         subtitle: None,
         tooltip: None,
         icon: None,
+        sf_symbol: None,
         key: "",
         modifiers: 0,
         enabled: true,
@@ -328,6 +329,7 @@ fn menu_detail_tab_stop_aligns_to_widest_title() {
         subtitle: None,
         tooltip: None,
         icon: None,
+        sf_symbol: None,
         key: "",
         modifiers: 0,
         enabled: true,
@@ -360,5 +362,83 @@ fn menu_detail_tab_stop_aligns_to_widest_title() {
             "attributed narrow option width {} should clear tab stop {tab_x}",
             size_narrow.width
         );
+    }
+}
+
+#[test]
+fn fill_menu_aligns_iconless_sections_only_when_sf_symbols_are_present() {
+    fn plain_item<'a>(title: &'a str, sf_symbol: Option<&'static str>, tag: isize) -> MenuItem<'a> {
+        MenuItem {
+            title,
+            detail: None,
+            subtitle: None,
+            tooltip: None,
+            icon: None,
+            sf_symbol,
+            key: "",
+            modifiers: 0,
+            enabled: true,
+            checked: false,
+            alternate: false,
+            tag,
+            submenu: Vec::new(),
+        }
+    }
+
+    // SAFETY: 测试中创建独立 NSMenu 与 DummyTarget，仅用于验证 `fill_menu` 为无图标分组填充 spacer，
+    // 为同组已含 SF Symbol 的无图标行与纯文字菜单留空 `image`。
+    unsafe {
+        let menu = new_menu().expect("should create NSMenu");
+        let target: *mut AnyObject = msg_send![class!(NSObject), new];
+        let target = Retained::from_raw(target).expect("should create NSObject");
+        let items = [
+            Some(plain_item("New", Some("plus"), 1)),
+            Some(plain_item("Rename", None, 2)),
+            None,
+            Some(plain_item("Copy Path", None, 3)),
+            Some(plain_item("Reveal", None, 4)),
+        ];
+        fill_menu(&menu, &items, &target);
+
+        let image_at = |idx: isize| -> *mut AnyObject {
+            let item: *mut AnyObject = msg_send![&*menu, itemAtIndex: idx];
+            assert!(!item.is_null());
+            msg_send![item, image]
+        };
+        assert!(
+            !image_at(0).is_null(),
+            "anchored item should have SF Symbol"
+        );
+        assert!(
+            image_at(1).is_null(),
+            "unanchored item in an anchored section relies on system section rail"
+        );
+        let sep: *mut AnyObject = msg_send![&*menu, itemAtIndex: 2isize];
+        let is_sep: objc2::runtime::Bool = msg_send![sep, isSeparatorItem];
+        assert!(is_sep.as_bool(), "index 2 should be separator");
+        assert!(
+            !image_at(3).is_null(),
+            "first item of iconless section should carry spacer"
+        );
+        assert!(
+            !image_at(4).is_null(),
+            "every item of iconless section must carry spacer on Tahoe"
+        );
+
+        let text_only = new_menu().expect("should create text-only NSMenu");
+        let text_items = [
+            Some(plain_item("Option A", None, 1)),
+            None,
+            Some(plain_item("Option B", None, 2)),
+        ];
+        fill_menu(&text_only, &text_items, &target);
+        for idx in [0isize, 2isize] {
+            let item: *mut AnyObject = msg_send![&*text_only, itemAtIndex: idx];
+            let image: *mut AnyObject = msg_send![item, image];
+            assert!(
+                image.is_null(),
+                "pure-text menu must not receive spacer images"
+            );
+        }
     }
 }

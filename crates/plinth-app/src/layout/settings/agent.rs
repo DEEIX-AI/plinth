@@ -4,15 +4,14 @@ use plinth_i18n::t;
 use plinth_render::{FontKind, Rect};
 
 use super::{
-    LINK_ICON_W, SETTINGS_BOTTOM, SETTINGS_DESC_LINE, SETTINGS_INSET, SETTINGS_PAD,
-    SETTINGS_SWITCH_H, SETTINGS_SWITCH_W, Setting, SettingsPart, wrap_text,
+    LINK_ICON_W, SETTINGS_BOTTOM, SETTINGS_CONTROL_H, SETTINGS_DESC_LINE, SETTINGS_INSET,
+    SETTINGS_PAD, SETTINGS_SWITCH_H, SETTINGS_SWITCH_W, Setting, SettingsPart, wrap_text,
 };
 use crate::app::App;
 
 pub(crate) const CARD_GAP: f32 = 16.0;
 pub(crate) const CARD_PAD_X: f32 = 20.0;
 pub(crate) const CARD_PAD_Y: f32 = 16.0;
-pub(crate) const CARD_RADIUS: f32 = 10.0;
 pub(crate) const SNIPPET_RADIUS: f32 = 8.0;
 pub(crate) const SNIPPET_PAD_X: f32 = 14.0;
 pub(crate) const SNIPPET_PAD_Y: f32 = 10.0;
@@ -20,18 +19,19 @@ pub(crate) const SNIPPET_LINE_H: f32 = 19.0;
 pub(crate) const COPY_BTN: f32 = 26.0;
 const COPY_SLOT_W: f32 = 34.0;
 const PILL_H: f32 = 20.0;
-const ACTION_BTN_H: f32 = 26.0;
+const ACTION_BTN_H: f32 = SETTINGS_CONTROL_H;
 pub(crate) const TOGGLE_ROW_H: f32 = 40.0;
 
-const SKILL_COMMAND: &str = "npx skills add DEEIX-AI/plinth";
-const AGENT_PROMPT: &str = "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md";
+pub(crate) const SKILL_COMMAND: &str = "npx skills add DEEIX-AI/plinth";
+pub(crate) const AGENT_PROMPT: &str = "Install the Plinth skill and CLI by following https://github.com/DEEIX-AI/plinth/blob/main/docs/AGENT_INSTALL.md";
+pub(crate) const CLI_EXAMPLES_TEXT: &str = "plinth-cli ls\nplinth-cli outline notes/draft.md\nplinth-cli read notes/draft.md --json\nplinth-cli guide";
 const CLI_EXAMPLES: [&str; 4] = [
     "plinth-cli ls",
     "plinth-cli outline notes/draft.md",
     "plinth-cli read notes/draft.md --json",
     "plinth-cli guide",
 ];
-const HOOK_COMMAND: &str =
+pub(crate) const HOOK_COMMAND: &str =
     "plinth-cli attr hook --workspace . --harness claude --event post --json";
 
 pub(crate) struct SnippetBox {
@@ -77,9 +77,35 @@ pub(crate) struct BetaBanner {
     pub(crate) desc_top: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProbeBadgeTone {
+    Ready,
+    Detected,
+    NotFound,
+}
+
+pub(crate) struct ProbeRow {
+    pub(crate) row: Rect,
+    pub(crate) name: &'static str,
+    pub(crate) badge_label: &'static str,
+    pub(crate) badge_rect: Rect,
+    pub(crate) tone: ProbeBadgeTone,
+}
+
+pub(crate) struct EnvCardGeom {
+    pub(crate) rect: Rect,
+    pub(crate) title: &'static str,
+    pub(crate) action: HeaderAction,
+    pub(crate) desc_lines: Vec<String>,
+    pub(crate) desc_top: f32,
+    pub(crate) list_rect: Rect,
+    pub(crate) rows: Vec<ProbeRow>,
+}
+
 /// 「连接 Agent」页的完整几何，供绘制、滚动范围与鼠标点击共用。
 pub(crate) struct AgentLayout {
     pub(crate) banner: BetaBanner,
+    pub(crate) env_card: EnvCardGeom,
     pub(crate) cards: Vec<CardGeom>,
     pub(crate) content_h: f32,
     pub(crate) body: Rect,
@@ -155,7 +181,14 @@ pub(crate) fn compute(
     };
     y = banner.rect.bottom() + CARD_GAP;
 
-    // 1. 安装 Skill（推荐）
+    // 1. 本机 CLI Agent 与 Skill 探测状态卡片
+    let env_card = build_env_card(app, Rect::new(x, y, card_w, 0.0), measure);
+    if let Some(part) = env_card.action.part {
+        parts.push((env_card.action.rect, part));
+    }
+    y = env_card.rect.bottom() + CARD_GAP;
+
+    // 2. 安装 Skill（推荐）
     let skill_card = build_snippet_card(
         CardBuildArgs {
             x,
@@ -250,10 +283,122 @@ pub(crate) fn compute(
     let content_h = (y - start_y) + 4.0 + SETTINGS_BOTTOM;
     AgentLayout {
         banner,
+        env_card,
         cards,
         content_h,
         body,
         parts,
+    }
+}
+
+fn build_env_card(
+    app: &App,
+    card: Rect,
+    measure: &mut dyn FnMut(FontKind, f32, &str) -> f32,
+) -> EnvCardGeom {
+    use crate::app::settings::agent_probe::AgentToolState;
+
+    let (x, y, card_w) = (card.x, card.y, card.w);
+    let inner_w = (card_w - CARD_PAD_X * 2.0).max(0.0);
+    let small_size = app.fonts.ui_small;
+    let title = t!("settings-agent-card-env-title");
+    let btn_label = t!("settings-agent-rescan-btn");
+    let btn_w = measure(FontKind::Ui, small_size, btn_label) + 20.0;
+    let header_y = y + CARD_PAD_Y;
+    let header_h = 22.0_f32.max(ACTION_BTN_H);
+    let action_rect = Rect::new(
+        x + card_w - CARD_PAD_X - btn_w,
+        header_y + (header_h - ACTION_BTN_H) / 2.0,
+        btn_w,
+        ACTION_BTN_H,
+    );
+    let action = HeaderAction {
+        rect: action_rect,
+        label: btn_label,
+        part: Some(SettingsPart::Action(Setting::AgentRescan)),
+        installed_badge: false,
+        is_link: false,
+    };
+
+    let desc_top = header_y + header_h + 6.0;
+    let desc_lines: Vec<String> = wrap_text(t!("settings-agent-card-env-desc"), inner_w, |s| {
+        measure(FontKind::Ui, small_size, s)
+    })
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    let desc_h = (desc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
+    let list_top = desc_top + desc_h + 12.0;
+    let list_x = x + CARD_PAD_X;
+
+    let probe = &app.settings.agent_probe;
+    let status_ready = |state: AgentToolState| match state {
+        AgentToolState::Ready => (t!("settings-agent-status-ready"), ProbeBadgeTone::Ready),
+        AgentToolState::Detected | AgentToolState::NotFound => (
+            t!("settings-agent-status-not-found"),
+            ProbeBadgeTone::NotFound,
+        ),
+    };
+    let status_agent = |state: AgentToolState| match state {
+        AgentToolState::Ready => (t!("settings-agent-status-hooked"), ProbeBadgeTone::Ready),
+        AgentToolState::Detected => (
+            t!("settings-agent-status-detected"),
+            ProbeBadgeTone::Detected,
+        ),
+        AgentToolState::NotFound => (
+            t!("settings-agent-status-not-found"),
+            ProbeBadgeTone::NotFound,
+        ),
+    };
+
+    let items = [
+        (
+            t!("settings-agent-tool-cli"),
+            status_ready(probe.plinth_cli),
+        ),
+        (
+            t!("settings-agent-tool-skill"),
+            status_ready(probe.plinth_skill),
+        ),
+        (
+            t!("settings-agent-tool-claude"),
+            status_agent(probe.claude_code),
+        ),
+        (t!("settings-agent-tool-codex"), status_agent(probe.codex)),
+        (t!("settings-agent-tool-cursor"), status_agent(probe.cursor)),
+    ];
+
+    let mut rows = Vec::with_capacity(items.len());
+    for (idx, (name, (badge_label, tone))) in items.into_iter().enumerate() {
+        let row_y = list_top + idx as f32 * TOGGLE_ROW_H;
+        let row = Rect::new(list_x, row_y, inner_w, TOGGLE_ROW_H);
+        let badge_w = measure(FontKind::Ui, small_size, badge_label) + 14.0;
+        let badge_rect = Rect::new(
+            row.right() - SETTINGS_INSET - badge_w,
+            row.y + (TOGGLE_ROW_H - PILL_H) / 2.0,
+            badge_w,
+            PILL_H,
+        );
+        rows.push(ProbeRow {
+            row,
+            name,
+            badge_label,
+            badge_rect,
+            tone,
+        });
+    }
+
+    let list_rect = Rect::new(list_x, list_top, inner_w, TOGGLE_ROW_H * rows.len() as f32);
+    let card_h = (list_rect.bottom() - y) + CARD_PAD_Y;
+
+    EnvCardGeom {
+        rect: Rect::new(x, y, card_w, card_h),
+        title,
+        action,
+        desc_lines,
+        desc_top,
+        list_rect,
+        rows,
     }
 }
 

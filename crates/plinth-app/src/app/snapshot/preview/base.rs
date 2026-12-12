@@ -2,11 +2,11 @@
 //! surgical frontmatter writeback, and note/base creation.
 
 use super::*;
-use crate::app::input::context_menu::MenuCommand;
-use crate::app::preview::base::Target;
+use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+use crate::app::preview::base::{BasePopover, Target};
 use crate::layout::preview_segments;
 use plinth_editor::{PreviewKind, PreviewMode, TabSurface};
-use plinth_preview::base::{CellValue, SummaryOp, ViewKind};
+use plinth_preview::base::{CellValue, FilterOp, SummaryOp, ViewKind};
 use winit::event::ElementState;
 use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 
@@ -40,6 +40,12 @@ fn press_base_target(app: &mut App, target: Target) {
         .unwrap_or_else(|| panic!("missing Base hit target {target:?}"))
         .0;
     click(app, center(rect));
+    base_paint(app);
+}
+
+fn dismiss_base_popover(app: &mut App) {
+    let body = app.preview.base.layout.body;
+    click(app, (body.x + 16.0, body.bottom() - 16.0));
     base_paint(app);
 }
 
@@ -382,6 +388,330 @@ fn base_new_note_navigation_and_new_base_command_work() {
             .path
             .as_deref()
             .is_some_and(|p| p.extension().is_some_and(|e| e == "base"))
+    );
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn press_popover_target(app: &mut App, target: Target) {
+    let rect = app
+        .preview
+        .base
+        .layout
+        .popover_hits
+        .iter()
+        .rev()
+        .find(|(_, hit)| *hit == target)
+        .unwrap_or_else(|| panic!("missing Base popover hit target {target:?}"))
+        .0;
+    click(app, center(rect));
+    base_paint(app);
+}
+
+fn run_active_base_menu(app: &mut App, cmd: MenuCommand) {
+    let menu = match app.overlays.context_menu.as_ref().map(|m| m.target.clone()) {
+        Some(MenuTarget::Base(menu)) => menu,
+        other => panic!("expected MenuTarget::Base, got {other:?}"),
+    };
+    app.overlays.context_menu = None;
+    app.run_base_menu(menu, cmd);
+    base_paint(app);
+}
+
+fn shoot_if_requested(app: &mut App, name: &str) {
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        super::shoot(app, name);
+    }
+}
+
+fn settle_markdown_images(app: &mut App) {
+    for _ in 0..30 {
+        base_paint(app);
+        let images = &app.preview.markdown.images;
+        let ready = !images.has_loading()
+            && !images.as_typeset_map().is_empty()
+            && images.as_typeset_map().values().all(|slot| match slot {
+                crate::app::preview::markdown::ImageSlot::Ready {
+                    pixels, drawing, ..
+                } => !pixels.is_empty() && drawing.is_empty(),
+                crate::app::preview::markdown::ImageSlot::Failed => true,
+                crate::app::preview::markdown::ImageSlot::Loading => false,
+            });
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn base_visual_config_popovers_resize_views_and_undo() {
+    let dir = sample_folder("base-v2-visual-config");
+    let base_path = write_demo_vault(&dir);
+    let mut app = app_base(&dir, &base_path);
+
+    // 1) Open Filter popover, add a structured rule (`rating >= 4.8`), verify live YAML writeback + Undo.
+    press_base_target(&mut app, Target::FilterButton);
+    assert!(matches!(app.preview.base.popover, BasePopover::Filter(_)));
+    press_popover_target(&mut app, Target::FilterAdd);
+    press_popover_target(&mut app, Target::FilterProp(0));
+    let rating_idx = match app.overlays.context_menu.as_ref().map(|m| &m.target) {
+        Some(MenuTarget::Base(m)) => m.prop_choices.iter().position(|p| p == "rating").unwrap(),
+        _ => panic!("expected filter property menu"),
+    };
+    run_active_base_menu(&mut app, MenuCommand::BaseFilterPickProp(rating_idx));
+    press_popover_target(&mut app, Target::FilterOp(0));
+    run_active_base_menu(&mut app, MenuCommand::BaseFilterPickOp(FilterOp::Gte));
+    press_popover_target(&mut app, Target::FilterValue(0));
+    type_str(&mut app, "4.8");
+    send_named_key(&mut app, NamedKey::Enter, KeyCode::Enter);
+    base_paint(&mut app);
+
+    assert_eq!(app.preview.base.evaluated.as_ref().unwrap().total_rows, 1);
+    let yaml_after_filter = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(yaml_after_filter.contains("rating >= 4.8"));
+    shoot_if_requested(&mut app, "base-v2-filter-popover");
+
+    // Undo reverts filter writeback cleanly.
+    dismiss_base_popover(&mut app);
+    app.run(plinth_editor::Command::Undo);
+    base_paint(&mut app);
+    assert_eq!(app.preview.base.evaluated.as_ref().unwrap().total_rows, 2);
+
+    // 2) Properties popover: reorder and hide columns, persisted to `.base` `order:`.
+    press_base_target(&mut app, Target::PropertiesButton);
+    assert!(matches!(
+        app.preview.base.popover,
+        BasePopover::Properties(_)
+    ));
+    shoot_if_requested(&mut app, "base-v2-properties-popover");
+    let before_col1 = app.preview.base.evaluated.as_ref().unwrap().columns[1]
+        .key
+        .clone();
+    let before_col2 = app.preview.base.evaluated.as_ref().unwrap().columns[2]
+        .key
+        .clone();
+    press_popover_target(&mut app, Target::PropertyMoveUp(2));
+    assert_eq!(
+        app.preview.base.evaluated.as_ref().unwrap().columns[1].key,
+        before_col2
+    );
+    assert_eq!(
+        app.preview.base.evaluated.as_ref().unwrap().columns[2].key,
+        before_col1
+    );
+    let before_cols = app.preview.base.evaluated.as_ref().unwrap().columns.len();
+    press_popover_target(&mut app, Target::PropertyToggle(2));
+    assert_eq!(
+        app.preview.base.evaluated.as_ref().unwrap().columns.len(),
+        before_cols - 1
+    );
+
+    // Close popover, then drag column 0 resize seam to persist `columnSize`.
+    dismiss_base_popover(&mut app);
+    let old_w0 = app.preview.base.layout.col_widths[0];
+    let seam = app
+        .preview
+        .base
+        .layout
+        .hits
+        .iter()
+        .rev()
+        .find(|(_, hit)| *hit == Target::ColumnResize(0))
+        .expect("missing column resize seam 0")
+        .0;
+    let sc = center(seam);
+    app.on_mouse_move(sc.0, sc.1);
+    app.on_mouse_down(winit::event::MouseButton::Left);
+    app.on_mouse_move(sc.0 + 48.0, sc.1);
+    app.on_mouse_up(winit::event::MouseButton::Left);
+    base_paint(&mut app);
+    assert!((app.preview.base.layout.col_widths[0] - (old_w0 + 48.0)).abs() < 2.0);
+    let yaml_after_resize = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .to_string();
+    assert!(yaml_after_resize.contains("columnSize:"));
+
+    // 3) Add view via `+`, switch kind via tab context menu, then delete view.
+    press_base_target(&mut app, Target::AddView);
+    run_active_base_menu(&mut app, MenuCommand::BaseAddView(ViewKind::Cards));
+    assert_eq!(app.preview.base.spec.as_ref().unwrap().views.len(), 4);
+    assert_eq!(app.preview.base.active_view_kind(), ViewKind::Cards);
+    let tab3 = app
+        .preview
+        .base
+        .layout
+        .view_tab_hits
+        .iter()
+        .find(|(_, i)| *i == 3)
+        .expect("new view tab 3")
+        .0;
+    right_click(&mut app, center(tab3));
+    run_active_base_menu(&mut app, MenuCommand::BaseViewKind(ViewKind::List));
+    assert_eq!(app.preview.base.active_view_kind(), ViewKind::List);
+    right_click(&mut app, center(tab3));
+    run_active_base_menu(&mut app, MenuCommand::BaseDeleteView);
+    assert_eq!(app.preview.base.spec.as_ref().unwrap().views.len(), 3);
+
+    // 4) Capture Split mode showing live synced YAML alongside rendered Base table.
+    let split = preview_segments(app.layout.preview)[1];
+    click(&mut app, center(split));
+    base_paint(&mut app);
+    shoot_if_requested(&mut app, "base-v2-split-sync");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn markdown_embedded_bases_support_this_context_view_switch_and_writeback() {
+    let dir = sample_folder("base-v2-markdown-embed");
+    let base_path = write_demo_vault(&dir);
+    let articles = dir.join("Articles");
+    let projects = dir.join("Projects");
+    std::fs::create_dir_all(&articles).unwrap();
+    std::fs::create_dir_all(&projects).unwrap();
+
+    let a1 = articles.join("Engine Notes.md");
+    std::fs::write(
+        &a1,
+        "---\nstatus: draft\nproject: \"[[Plinth Project]]\"\ndone: false\nwords: 1800\ntags:\n  - article\n---\n\n# Engine Notes\n",
+    )
+    .unwrap();
+    let a2 = articles.join("Layout Review.md");
+    std::fs::write(
+        &a2,
+        "---\nstatus: published\nproject: \"[[Plinth Project]]\"\ndone: true\nwords: 3200\ntags:\n  - article\n---\n\n# Layout Review\n",
+    )
+    .unwrap();
+
+    let project_note = projects.join("Plinth Project.md");
+    let project_md = "---\nstatus: active\ntags:\n  - project\n---\n\n# Plinth Project\n\n## Project Tasks (this.* context)\n\n```base\nfilters:\n  and:\n    - 'file.inFolder(\"Articles\")'\n    - 'project == this.file.name'\n    - 'file.hasLink(this.file)'\nviews:\n  - type: table\n    name: Articles Table\n    order:\n      - file.name\n      - status\n      - done\n      - words\n  - type: list\n    name: Compact List\n    order:\n      - file.name\n      - status\n      - done\n```\n\n## Reading Gallery\n\n![[Library.base#Gallery]]\n";
+    std::fs::write(&project_note, project_md).unwrap();
+
+    let mut app = blank_app(false);
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&dir);
+    app.open_path(&project_note);
+    settle_markdown_images(&mut app);
+
+    let laid = app
+        .preview
+        .markdown
+        .session
+        .layout
+        .as_ref()
+        .expect("embedded markdown layout");
+    assert!(laid.height() > 260.0);
+
+    let links = &app.hits.markdown_links;
+    assert!(
+        links
+            .iter()
+            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_VIEW)),
+        "expected inline base view switcher link in {links:?}"
+    );
+    assert!(
+        links
+            .iter()
+            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_CHECK)),
+        "expected interactive checkbox link in embedded table"
+    );
+    assert!(
+        links
+            .iter()
+            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_OPEN)),
+        "expected Open link for ![[Library.base#Gallery]]"
+    );
+    assert!(
+        links
+            .iter()
+            .any(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_NOTE)),
+        "expected note row link in embedded base"
+    );
+
+    shoot_if_requested(&mut app, "base-v2-markdown-embed");
+
+    // 1) Toggle `done` checkbox for closed `Engine Notes.md` inside embedded Base table.
+    let check_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| {
+            u.starts_with(plinth_typeset::BASE_EMBED_CHECK) && u.contains("Engine Notes.md")
+        })
+        .expect("checkbox link for Engine Notes.md")
+        .0;
+    click(&mut app, center(check_rect));
+    base_paint(&mut app);
+    let a1_disk = std::fs::read_to_string(&a1).unwrap();
+    assert!(
+        a1_disk.contains("done: true"),
+        "expected checkbox click in embedded table to write frontmatter, got:\n{a1_disk}"
+    );
+
+    // 2) Switch view tab on embedded ```base block to `Compact List` (index 1).
+    let view_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_VIEW) && u.ends_with("\x001"))
+        .expect("Compact List tab link on inline base")
+        .0;
+    click(&mut app, center(view_rect));
+    base_paint(&mut app);
+    assert!(app.preview.base.embed_views.values().any(|&v| v == 1));
+
+    // 3) Click note link (`Engine Notes`) inside embedded Base -> opens note tab.
+    let note_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_NOTE) && u.contains("Engine Notes"))
+        .expect("note row link")
+        .0;
+    click(&mut app, center(note_rect));
+    base_paint(&mut app);
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("Engine Notes.md"))
+    );
+
+    // 4) Re-open host project note and click `Open` on `![[Library.base#Gallery]]`.
+    app.open_path(&project_note);
+    base_paint(&mut app);
+    let open_rect = app
+        .hits
+        .markdown_links
+        .iter()
+        .find(|(_, u)| u.starts_with(plinth_typeset::BASE_EMBED_OPEN))
+        .expect("open base link")
+        .0;
+    click(&mut app, center(open_rect));
+    base_paint(&mut app);
+    let expected_canon = plinth_config::files::canonicalize(&base_path).ok();
+    assert!(
+        app.editor
+            .active()
+            .unwrap()
+            .path
+            .as_deref()
+            .is_some_and(|p| plinth_config::files::canonicalize(p).ok() == expected_canon)
     );
 
     let _ = std::fs::remove_dir_all(dir);

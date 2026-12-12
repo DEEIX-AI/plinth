@@ -1,5 +1,6 @@
 //! 用户配置的 JSONC 读取和 JSON 写回。
 
+use super::schema::Field;
 use super::*;
 
 impl Config {

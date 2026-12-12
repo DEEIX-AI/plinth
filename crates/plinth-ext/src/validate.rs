@@ -3,14 +3,18 @@
 use std::collections::BTreeSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
+use std::path::{Component, PathBuf};
 
 use serde::Serialize;
 
 use crate::manifest::{
     KeymapFile, Manifest, RunnerKind, RunnerSpec, SCHEMA_VERSION, SnippetsFile, Tier,
 };
-use crate::permissions::{RiskLevel, permissions_hash, risk_level, validate_permissions};
+use crate::permissions::{RiskLevel, validate_permissions};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::permissions::{permissions_hash, risk_level};
 
 /// 单个扩展包的体积上限（20 MiB）。
 pub const PACKAGE_MAX_BYTES: u64 = 20 * 1024 * 1024;

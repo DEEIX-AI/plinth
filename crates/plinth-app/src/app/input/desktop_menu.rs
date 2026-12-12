@@ -38,8 +38,43 @@ impl App {
             && match action {
                 Undo | Redo | Cut | Copy | Paste | SelectAll if modal => field,
                 _ if modal => false,
+                MarkdownTableInsertRowAbove
+                | MarkdownTableInsertRowBelow
+                | MarkdownTableInsertColLeft
+                | MarkdownTableInsertColRight
+                | MarkdownTableDeleteRow
+                | MarkdownTableDeleteCol
+                | MarkdownTableDelete => {
+                    self.focus == Focus::Editor
+                        && self.markdown_live()
+                        && self.live_leaf().is_some_and(|l| l.table)
+                }
+                MarkdownOpenLink | MarkdownCopyLinkAddress => {
+                    self.focus == Focus::Editor
+                        && self.markdown_writing()
+                        && self.markdown_link_at_caret().is_some()
+                }
                 action if action.markdown_only() && action != ToggleAttribution => {
                     self.focus == Focus::Editor && self.markdown_writing()
+                }
+                CheckSpellingNow => self.focus == Focus::Editor && self.markdown_live(),
+                NewNoteFromSelection => {
+                    self.focus == Focus::Editor && doc.is_some_and(|d| !d.selection.is_empty())
+                }
+                ConvertFullHalfWidth => self.focus == Focus::Editor && writable_text,
+                DuplicateFile => {
+                    !cfg!(target_arch = "wasm32")
+                        && (self.shortcut_target().is_some() || doc.is_some())
+                }
+                MoveFile => {
+                    !cfg!(target_arch = "wasm32")
+                        && (self.shortcut_target().is_some()
+                            || doc.is_some_and(|d| d.path.is_some()))
+                }
+                ExportLastSettings => {
+                    !cfg!(target_arch = "wasm32")
+                        && doc.is_some()
+                        && self.tasks.last_export_format.is_some()
                 }
                 Copy | SelectAll => accepts_copy,
                 Paste => {
@@ -68,7 +103,7 @@ impl App {
                     !cfg!(target_arch = "wasm32")
                         && (self.editor.root().is_some() || doc.is_some_and(|d| d.path.is_some()))
                 }
-                Save | SaveAs | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
+                Save | SaveAs | SaveAll | ExportPdf | ExportHtml | ExportImage | ExportMarkdown
                 | ExportDocx | MarkdownCopyPlain | MarkdownCopyHtml | MarkdownCopyRich
                 | CloseTab => doc.is_some(),
                 ClearRecent => !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
@@ -79,6 +114,7 @@ impl App {
                 ReopenWithEncoding => doc.is_some_and(|d| d.path.is_some()),
                 ReloadAll => self.editor.documents.iter().any(|d| d.path.is_some()),
                 MoveTabToWindow => doc.is_some_and(|d| !d.is_pending() && !self.saving(d.id)),
+                RenameFile | DeleteFile => self.shortcut_target().is_some(),
                 ReopenClosed => !self.history.closed.is_empty(),
                 CloseFolder => self.editor.root().is_some(),
                 RevealActiveFile | CopyActivePath | CopyRelativePath | CopyReference => {
@@ -88,16 +124,28 @@ impl App {
                     self.editor.root().is_some() || doc.is_some_and(|d| d.path.is_some())
                 }
                 PreviousTab | NextTab => self.editor.tab_count() > 1,
+                SplitRight | SplitDown => doc.is_some(),
+                Unsplit => self.editor.panes.is_split(),
                 ToggleDiffLayout => doc.is_some_and(|doc| doc.diff.is_some()),
                 Find if self.focus.in_terminal() => self.terminal.tab().is_some(),
                 FindNext | FindPrevious if self.focus.in_terminal() => self.terminal.find.is_some(),
-                Find | FindNext | FindPrevious | GoToLine | GoToSymbol => doc.is_some(),
+                Find | FindNext | FindPrevious | GoToLine | GoToSymbol | GoBack | GoForward
+                | ToggleFold | FoldAll | UnfoldAll => doc.is_some(),
                 Replace => !self.focus.in_terminal() && doc.is_some(),
                 FindInFiles | ReplaceInFiles => self.editor.root().is_some(),
                 ToggleReadOnly => doc.is_some(),
-                ToggleComment | IndentLines | OutdentLines | MoveLinesUp | MoveLinesDown => {
-                    self.focus == Focus::Editor && writable_text
-                }
+                ChangeEndOfLine => writable_text,
+                ToggleComment
+                | IndentLines
+                | OutdentLines
+                | MoveLinesUp
+                | MoveLinesDown
+                | TransformToUppercase
+                | TransformToLowercase
+                | TransformToTitlecase
+                | SortLinesAscending
+                | SortLinesDescending
+                | TrimTrailingWhitespace => self.focus == Focus::Editor && writable_text,
                 _ => true,
             };
         let checked = match action {
@@ -105,6 +153,10 @@ impl App {
             ThemeLight => self.theme_choice == ThemeChoice::Light,
             ThemeDark => self.theme_choice == ThemeChoice::Dark,
             ToggleSidebar => self.panels.sidebar.visible,
+            ShowOutline => {
+                self.panels.sidebar.visible
+                    && self.panels.sidebar.view == crate::layout::SidebarView::Outline
+            }
             ToggleStatusBar => self.status_bar_shown(),
             ToggleTerminalPanel => self.terminal.open,
             ToggleLineNumbers => self.config.line_numbers.unwrap_or(true),
@@ -114,10 +166,23 @@ impl App {
             ToggleDiffLayout => self.config.diff_inline.unwrap_or(false),
             ToggleReadOnly => doc.is_some_and(|doc| doc.is_locked()),
             MarkdownSourceMode => doc.is_some_and(|doc| doc.preview_mode() == PreviewMode::Source),
-            MarkdownFocusMode => self.config.markdown_focus.unwrap_or(false),
+            MarkdownFocusMode => self.config.markdown_focus_mode().is_on(),
+            MarkdownFocusParagraph => {
+                self.config.markdown_focus_mode() == plinth_config::FocusMode::Paragraph
+            }
+            MarkdownFocusSentence => {
+                self.config.markdown_focus_mode() == plinth_config::FocusMode::Sentence
+            }
             MarkdownTypewriterMode => self.config.markdown_typewriter.unwrap_or(false),
-            AlwaysOnTop => self.window.always_on_top,
+            ToggleAutoPair => self.switch_on(crate::layout::Setting::MarkdownAutoPair),
+            ToggleAutoPairCjk => self.switch_on(crate::layout::Setting::AutoPairCjk),
+            ToggleAutoSpaceCjk => self.switch_on(crate::layout::Setting::AutoSpaceCjk),
+            ToggleCjkShortcuts => self.switch_on(crate::layout::Setting::CjkShortcuts),
+            ToggleInsertFinalNewline => self.switch_on(crate::layout::Setting::InsertFinalNewline),
+            ToggleSpellCheck => self.switch_on(crate::layout::Setting::SpellCheck),
+            MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
             ToggleAttribution => doc.is_some_and(|doc| self.attribution_highlights_visible(doc.id)),
+            AlwaysOnTop => self.window.always_on_top,
             _ => false,
         };
         DesktopMenuState {
@@ -168,7 +233,6 @@ impl App {
         let sections = [
             (t!("menu-file"), spec::file_entries(true)),
             (t!("menu-edit"), spec::edit_entries()),
-            (t!("menu-paragraph"), spec::paragraph_entries()),
             (t!("menu-format"), spec::format_entries()),
             (t!("menu-view"), spec::view_entries(true)),
             (t!("menu-help"), spec::help_entries()),
@@ -177,7 +241,7 @@ impl App {
             .into_iter()
             .filter_map(|(title, items)| {
                 let children = self.desktop_popup_section(&items);
-                (!children.is_empty()).then(|| MenuEntry::Submenu(title.to_owned(), children))
+                (!children.is_empty()).then(|| MenuEntry::Submenu(title.to_owned(), None, children))
             })
             .collect();
         entries.push(MenuEntry::Separator);
@@ -187,6 +251,13 @@ impl App {
                 self.desktop_menu_state(action).enabled,
             ));
         }
+        let updates_enabled = self.overlays.alert.is_none()
+            && !self.settings.open
+            && self.overlays.form_dialog.is_none();
+        entries.push(MenuEntry::Item(
+            MenuCommand::CheckForUpdates,
+            updates_enabled,
+        ));
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::Item(
             MenuCommand::DesktopAction(Action::Quit),
@@ -198,17 +269,17 @@ impl App {
     fn desktop_popup_section(&self, raw: &[DesktopEntry]) -> Vec<MenuEntry> {
         let mut items = Vec::new();
         for entry in raw {
-            match *entry {
+            match entry {
                 DesktopEntry::Command(action) => {
-                    let state = self.desktop_menu_state(action);
+                    let state = self.desktop_menu_state(*action);
                     if !state.hidden {
                         items.push(MenuEntry::Item(
-                            MenuCommand::DesktopAction(action),
+                            MenuCommand::DesktopAction(*action),
                             state.enabled,
                         ));
                     }
                 }
-                DesktopEntry::Group(title, actions) => {
+                DesktopEntry::Group(title, icon, actions) => {
                     let children: Vec<MenuEntry> = actions
                         .iter()
                         .filter_map(|&action| {
@@ -220,8 +291,17 @@ impl App {
                         })
                         .collect();
                     if !children.is_empty() {
-                        items.push(MenuEntry::Submenu(title.to_owned(), children));
+                        items.push(MenuEntry::Submenu((*title).to_owned(), *icon, children));
                     }
+                }
+                DesktopEntry::Submenu(title, icon, raw_children) => {
+                    let children = self.desktop_popup_section(raw_children);
+                    if !children.is_empty() {
+                        items.push(MenuEntry::Submenu((*title).to_owned(), *icon, children));
+                    }
+                }
+                DesktopEntry::Planned(title, icon) => {
+                    items.push(MenuEntry::Item(MenuCommand::Planned(title, *icon), false));
                 }
                 DesktopEntry::Link(label, url) => {
                     items.push(MenuEntry::Item(MenuCommand::OpenLink(label, url), true));

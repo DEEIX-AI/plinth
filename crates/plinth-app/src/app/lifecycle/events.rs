@@ -25,25 +25,39 @@ impl ApplicationHandler<UserEvent> for App {
         }
 
         let settings = self.settings.standalone;
+        let standalone_doc = self.window.standalone_doc;
         let title = if settings {
             plinth_i18n::t!("settings-title")
+        } else if standalone_doc {
+            self.editor
+                .active()
+                .and_then(|d| d.path.as_deref()?.file_name()?.to_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(crate::layout::PRODUCT_NAME)
         } else {
             self.editor
                 .workspace
                 .as_ref()
                 .map_or(crate::layout::PRODUCT_NAME, |w| w.name.as_str())
         };
-        let saved = (!settings).then(|| self.saved_window_frame()).flatten();
+        let saved = (!(settings || standalone_doc))
+            .then(|| self.saved_window_frame())
+            .flatten();
         // 从已有窗口打开的新窗口使用记录的大小（没有记录时使用默认大小），位置相对来源窗口向
         // 右下方偏移。偏移后的位置与记录的位置都按当前显示器校验，不在任何显示器上时由系统决定。
+        let (default_w, default_h) = if standalone_doc {
+            (660.0, 880.0)
+        } else {
+            (DEFAULT_WIDTH, DEFAULT_HEIGHT)
+        };
         let cascade = self.opening.cascade.take().map(|(at, scale)| WindowFrame {
             position: Some(at),
             scale,
             maximized: false,
             ..saved.unwrap_or(WindowFrame {
                 position: None,
-                width: DEFAULT_WIDTH,
-                height: DEFAULT_HEIGHT,
+                width: default_w,
+                height: default_h,
                 scale,
                 maximized: false,
             })
@@ -51,9 +65,10 @@ impl ApplicationHandler<UserEvent> for App {
         let frame = cascade.or(saved);
         let placed = frame.map(|frame| place(&frame, &screens(event_loop)));
         let (width, height) = if settings {
-            (800.0, 600.0)
+            let side = f64::from(crate::theme::SETTINGS_W);
+            (side, side)
         } else {
-            placed.map_or((DEFAULT_WIDTH, DEFAULT_HEIGHT), |p| (p.width, p.height))
+            placed.map_or((default_w, default_h), |p| (p.width, p.height))
         };
         let min = if settings {
             (620.0, 410.0)
@@ -183,7 +198,13 @@ impl ApplicationHandler<UserEvent> for App {
         // 列表中的字体逐个检查，提示第一个不可用的；终端字体与编辑区字体相同时不重复提示。
         let missing: Vec<String> = [
             ("editor.font", &self.config.editor_font, true),
+            ("ui.font", &self.config.ui_font, true),
             ("markdown.bodyFont", &self.config.markdown_body_font, true),
+            (
+                "markdown.headingFont",
+                &self.config.markdown_heading_font,
+                true,
+            ),
             (
                 "terminal.font",
                 &self.config.terminal_font,
@@ -522,6 +543,10 @@ impl App {
             | UserEvent::LibraryScanned
             | UserEvent::NotebookSearchScanned
             | UserEvent::NoteLinksScanned
+            | UserEvent::BaseScanned
+            | UserEvent::BaseCoverDecoded
+            | UserEvent::SpellScanned
+            | UserEvent::PasteImagesLocalized
             | UserEvent::Saved
             | UserEvent::Loaded
             | UserEvent::Counted
@@ -604,6 +629,14 @@ impl App {
             }
             UserEvent::OpenSettings => self.open_settings(),
             #[cfg(target_os = "macos")]
+            UserEvent::CheckForUpdates => {
+                if self.can_check_updates() {
+                    self.settings_check_updates();
+                } else {
+                    self.open_settings_page(Some(crate::layout::SettingsPage::General));
+                }
+            }
+            #[cfg(target_os = "macos")]
             UserEvent::DesktopMenuAction(action) => self.run_desktop_menu_action(action),
             // 编号为所弹出菜单中的序号，按记录的菜单查找对应的命令。
             UserEvent::MenuCommand(tag) => {
@@ -615,6 +648,7 @@ impl App {
                 }
             }
             UserEvent::Delete(paths, permanent) => self.delete_entries(&paths, permanent),
+            UserEvent::ApplyLinkRewrites(plan) => self.apply_link_rewrites(*plan),
             UserEvent::DropFileChoice(path, insert_link, remember) => {
                 self.finish_drop_file_choice(&path, insert_link, remember);
             }
@@ -800,6 +834,8 @@ impl App {
         earliest(&mut wake, self.scrollbar_tick(now));
 
         earliest(&mut wake, self.settings_scroll_tick(now));
+
+        earliest(&mut wake, self.settings_demo_tick(now));
 
         earliest(&mut wake, self.bench_wheel_tick(now));
 

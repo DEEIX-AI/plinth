@@ -11,7 +11,6 @@
 
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use web_time::{Duration, Instant};
 
@@ -20,12 +19,127 @@ use crate::tools::shell::process;
 /// 读取系统代理配置命令的超时时间（30 秒）。
 const PROXY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 是否跟随系统代理，见 [`follow_system_proxy`]。
-static FOLLOW: AtomicBool = AtomicBool::new(true);
+/// 联网命令（检查更新、远程图片、Git）的代理策略。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ProxyMode {
+    /// 跟随操作系统代理设置（环境变量已配置时优先尊重环境变量）。
+    #[default]
+    System,
+    /// 直连，不读取也不注入系统代理。
+    Direct,
+    /// 使用指定的自定义代理地址（如 `127.0.0.1:7890`、`http://127.0.0.1:7890`、`socks5h://127.0.0.1:1080`）。
+    Custom(String),
+}
+
+/// 当前生效的代理模式。
+static MODE: Mutex<ProxyMode> = Mutex::new(ProxyMode::System);
+
+/// 设定联网命令的代理策略。
+pub fn set_proxy_mode(mode: ProxyMode) {
+    *MODE.lock().unwrap_or_else(PoisonError::into_inner) = mode;
+}
+
+/// 返回当前生效的代理策略。
+pub fn proxy_mode() -> ProxyMode {
+    MODE.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
 
 /// 设定联网的命令是否跟随系统的代理设置（默认跟随）。
 pub fn follow_system_proxy(follow: bool) {
-    FOLLOW.store(follow, Ordering::Relaxed);
+    set_proxy_mode(if follow {
+        ProxyMode::System
+    } else {
+        ProxyMode::Direct
+    });
+}
+
+/// 按配置文件中的 `network.systemProxy` 与 `network.proxy` 推导出生效的代理模式。
+pub fn mode_from_config(system_proxy: Option<bool>, custom_proxy: Option<&str>) -> ProxyMode {
+    if let Some(raw) = custom_proxy.map(str::trim).filter(|s| !s.is_empty())
+        && validate_custom_proxy(raw).is_some()
+    {
+        return ProxyMode::Custom(raw.to_owned());
+    }
+    if system_proxy == Some(false) {
+        ProxyMode::Direct
+    } else {
+        ProxyMode::System
+    }
+}
+
+/// 校验并规范化用户输入的自定义代理地址；不合法时返回 `None`。
+///
+/// 支持 `scheme://host[:port]`（协议限于 `http`、`https`、`socks4`、`socks4a`、`socks5`、`socks5h`）
+/// 以及裸写的 `host:port`（如 `127.0.0.1:7890`，自动规范化为 `http://host:port`）。
+pub fn validate_custom_proxy(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    if let Some((scheme, authority)) = trimmed.split_once("://") {
+        let lower = scheme.to_ascii_lowercase();
+        if !matches!(
+            lower.as_str(),
+            "http" | "https" | "socks4" | "socks4a" | "socks5" | "socks5h"
+        ) {
+            return None;
+        }
+        let host_port = authority.split('/').next().unwrap_or("");
+        let host_port = host_port.rsplit_once('@').map_or(host_port, |(_, h)| h);
+        if !valid_authority(host_port, false) {
+            return None;
+        }
+        return Some(trimmed.to_owned());
+    }
+    if !valid_authority(trimmed, true) {
+        return None;
+    }
+    Some(format!("http://{trimmed}"))
+}
+
+fn valid_authority(authority: &str, require_port: bool) -> bool {
+    if authority.is_empty() || authority.contains(['/', '\\', '?', '#']) {
+        return false;
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
+            return false;
+        };
+        if host.is_empty() {
+            return false;
+        }
+        if tail.is_empty() {
+            return !require_port;
+        }
+        let Some(port) = tail.strip_prefix(':') else {
+            return false;
+        };
+        return port.parse::<u16>().is_ok_and(|p| p > 0);
+    }
+    if let Some((host, port)) = authority.split_once(':') {
+        !host.is_empty() && !port.contains(':') && port.parse::<u16>().is_ok_and(|p| p > 0)
+    } else {
+        !require_port && !authority.is_empty()
+    }
+}
+
+fn custom_proxy_vars(raw: &str) -> Vec<(&'static str, String)> {
+    let Some(url) = validate_custom_proxy(raw) else {
+        return Vec::new();
+    };
+    let is_socks = url
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.to_ascii_lowercase().starts_with("socks"));
+    if is_socks {
+        vec![("all_proxy", url.clone()), ("ALL_PROXY", url)]
+    } else {
+        vec![
+            ("http_proxy", url.clone()),
+            ("https_proxy", url.clone()),
+            ("HTTP_PROXY", url.clone()),
+            ("HTTPS_PROXY", url),
+        ]
+    }
 }
 
 /// 系统的代理设置中联网的命令用得上的部分。
@@ -226,20 +340,35 @@ const PROXY_VARS: [&str; 6] = [
     "ALL_PROXY",
 ];
 
-/// 给 `command` 设上系统的代理：开着跟随、命令要用的环境里还没有代理变量时才设。
+/// 给 `command` 设上代理环境变量，遵循当前的 [`proxy_mode()`] 策略。
 ///
-/// 命令上设过的变量优先于本进程的；用户自己设的代理（可能带着认证）不被系统的覆盖。
+/// - `System`：当命令自身和本进程环境中都没有代理变量时，读取并注入系统代理。
+/// - `Direct`：不读取也不注入系统代理。
+/// - `Custom`：当命令自身尚未显式设置代理变量时，注入自定义代理（覆盖环境中的代理变量）。
 pub fn apply(command: &mut Command) {
     apply_with(command, |var| std::env::var_os(var));
 }
 
-/// `command` 运行时是否带着代理变量：命令上设过的优先于本进程的。
+/// `command` 运行时是否经过代理：开启了自定义代理，或命令／环境里已带有非空代理变量。
 pub fn configured(command: &Command) -> bool {
     configured_with(command, |var| std::env::var_os(var))
 }
 
+fn command_has_proxy(command: &Command) -> bool {
+    PROXY_VARS.iter().any(|var| {
+        command
+            .get_envs()
+            .find(|(name, _)| name == var)
+            .is_some_and(|(_, value)| value.is_some_and(|v| !v.is_empty()))
+    })
+}
+
 /// 同 [`configured`]，本进程的环境变量由 `inherited` 给出。
 fn configured_with(command: &Command, inherited: impl Fn(&str) -> Option<OsString>) -> bool {
+    matches!(proxy_mode(), ProxyMode::Custom(_)) || env_configured(command, inherited)
+}
+
+fn env_configured(command: &Command, inherited: impl Fn(&str) -> Option<OsString>) -> bool {
     let set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
     PROXY_VARS.iter().any(
         |var| match command.get_envs().find(|(name, _)| name == var) {
@@ -251,11 +380,32 @@ fn configured_with(command: &Command, inherited: impl Fn(&str) -> Option<OsStrin
 
 /// 同 [`apply`]，本进程的环境变量由 `inherited` 给出。
 fn apply_with(command: &mut Command, inherited: impl Fn(&str) -> Option<OsString>) {
-    if !FOLLOW.load(Ordering::Relaxed) || configured_with(command, inherited) {
-        return;
-    }
-    for (name, value) in cached_proxy().vars() {
-        command.env(name, value);
+    apply_with_mode(command, inherited, &proxy_mode());
+}
+
+fn apply_with_mode(
+    command: &mut Command,
+    inherited: impl Fn(&str) -> Option<OsString>,
+    mode: &ProxyMode,
+) {
+    match mode {
+        ProxyMode::Direct => {}
+        ProxyMode::System => {
+            if env_configured(command, inherited) {
+                return;
+            }
+            for (name, value) in cached_proxy().vars() {
+                command.env(name, value);
+            }
+        }
+        ProxyMode::Custom(raw) => {
+            if command_has_proxy(command) {
+                return;
+            }
+            for (name, value) in custom_proxy_vars(raw) {
+                command.env(name, value);
+            }
+        }
     }
 }
 

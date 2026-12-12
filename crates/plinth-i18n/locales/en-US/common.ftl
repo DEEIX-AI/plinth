@@ -32,6 +32,17 @@ common-trash-confirm-items = { $count ->
     }
 common-trash-confirm-detail = You can restore items from the { common-trash }.
 common-trash-move = Move to { common-trash }
+common-trash-workspace-confirm-folder = Move the folder “{ $name }” and its contents to workspace .trash/?
+common-trash-workspace-confirm-item = Move “{ $name }” to workspace .trash/?
+common-trash-workspace-confirm-items = { $count ->
+        [one] Move this item to workspace .trash/?
+       *[other] Move these { $count } items to workspace .trash/?
+    }
+common-trash-workspace-confirm-detail = Items will be kept inside this workspace’s .trash/ directory.
+common-trash-workspace-move = Move to .trash/
+workspace-links-confirm-title = Update links to “{ $name }”?
+workspace-links-confirm-detail = Found { $links } link(s) across { $files } note(s) referencing the previous path.
+workspace-links-confirm-button = Update Links
 common-trash-moved-item = Moved to { common-trash }: { $name }
 common-trash-moved-items = { $count ->
         [one] Moved { $count } item to the { common-trash }

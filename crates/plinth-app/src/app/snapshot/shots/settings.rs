@@ -149,10 +149,14 @@ fn snapshot_english() {
     for page in [
         SettingsPage::Appearance,
         SettingsPage::Editor,
+        SettingsPage::Markdown,
         SettingsPage::Workspace,
+        SettingsPage::Images,
+        SettingsPage::Sync,
         SettingsPage::ImportExport,
         SettingsPage::Terminal,
         SettingsPage::Keys,
+        SettingsPage::About,
     ] {
         app.settings_show_page(page);
         shoot(

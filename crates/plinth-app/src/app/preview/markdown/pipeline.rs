@@ -10,8 +10,14 @@ type Converted = (Markdown, Media, Option<Arc<[TocEntry]>>);
 
 /// 后台任务的结果。
 pub(super) enum Done {
-    /// 文档、所依据的文档版本、解析结果、解析所用的时间。
-    Parsed(DocumentId, u64, bool, Markdown, std::time::Duration),
+    /// 文档、所依据的文档版本、解析选项、解析结果、解析所用的时间。
+    Parsed(
+        DocumentId,
+        u64,
+        markdown::ParseOptions,
+        Markdown,
+        std::time::Duration,
+    ),
     /// docx、EPUB 文档、所依据的文档版本、转换并解析的结果或失败的原因。
     Converted(DocumentId, u64, Result<Converted, String>),
     /// 图片（解析后的本地路径）、探测或读取结果。
@@ -22,6 +28,8 @@ pub(super) enum Done {
     Undrawn(PathBuf, (u32, u32), bool),
     /// 全屏查看器读取原图完成。
     ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
+    /// 全屏查看器生成缩略图完成。
+    ViewerThumbLoaded(PathBuf, u32, Result<Arc<Pixels>, String>),
 }
 
 /// 可编辑的预览在界面线程上解析的时间预算：60 Hz 下一帧（约 16.7 ms）的四分之一。
@@ -97,6 +105,113 @@ impl App {
         self.config.markdown_preserve_line_breaks != Some(false)
     }
 
+    pub(crate) fn markdown_strict_mode_on(&self) -> bool {
+        self.config.markdown_strict_mode == Some(true)
+    }
+
+    pub(crate) fn markdown_front_matter_view(&self) -> plinth_config::FrontMatterView {
+        self.config.markdown_front_matter_view.unwrap_or_default()
+    }
+
+    pub(crate) fn markdown_hide_empty_front_matter_on(&self) -> bool {
+        self.config.markdown_hide_empty_front_matter == Some(true)
+    }
+
+    pub(crate) fn markdown_bullet_marker(&self) -> plinth_config::BulletMarker {
+        self.config.markdown_bullet_marker.unwrap_or_default()
+    }
+
+    pub(crate) fn markdown_ext_highlight_on(&self) -> bool {
+        self.config.markdown_ext_highlight != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_super_sub_on(&self) -> bool {
+        self.config.markdown_ext_super_sub != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_wiki_links_on(&self) -> bool {
+        self.config.markdown_ext_wiki_links != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_footnotes_on(&self) -> bool {
+        self.config.markdown_ext_footnotes != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_callouts_on(&self) -> bool {
+        self.config.markdown_ext_callouts != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_comments_on(&self) -> bool {
+        self.config.markdown_ext_comments != Some(false)
+    }
+
+    pub(crate) fn markdown_code_word_wrap_on(&self) -> bool {
+        self.config.markdown_code_word_wrap != Some(false)
+    }
+
+    pub(crate) fn markdown_math_enabled_on(&self) -> bool {
+        self.config.markdown_math_enabled != Some(false)
+    }
+
+    pub(crate) fn markdown_math_single_dollar_on(&self) -> bool {
+        self.config.markdown_math_single_dollar != Some(false)
+    }
+
+    pub(crate) fn markdown_math_latex_delimiters_on(&self) -> bool {
+        self.config.markdown_math_latex_delimiters != Some(false)
+    }
+
+    pub(crate) fn markdown_task_strikethrough_on(&self) -> bool {
+        self.config.markdown_task_strikethrough != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_emoji_on(&self) -> bool {
+        self.config.markdown_ext_emoji != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_autolink_on(&self) -> bool {
+        self.config.markdown_ext_autolink != Some(false)
+    }
+
+    pub(crate) fn markdown_ext_toc_on(&self) -> bool {
+        self.config.markdown_ext_toc != Some(false)
+    }
+
+    pub(crate) fn markdown_table_horizontal_scroll_on(&self) -> bool {
+        self.config.markdown_table_horizontal_scroll != Some(false)
+    }
+
+    pub(crate) fn markdown_math_align(&self) -> plinth_config::MathAlign {
+        self.config.markdown_math_align.unwrap_or_default()
+    }
+
+    pub(crate) fn markdown_mermaid_enabled_on(&self) -> bool {
+        self.config.markdown_mermaid_enabled != Some(false)
+    }
+
+    pub(crate) fn markdown_diagram_collapse_tall_on(&self) -> bool {
+        self.config.markdown_diagram_collapse_tall != Some(false)
+    }
+
+    pub(crate) fn markdown_parse_options(&self) -> markdown::ParseOptions {
+        markdown::ParseOptions {
+            preserve_line_breaks: self.markdown_preserve_line_breaks(),
+            strict_mode: self.markdown_strict_mode_on(),
+            highlight: self.markdown_ext_highlight_on(),
+            super_sub: self.markdown_ext_super_sub_on(),
+            wiki_links: self.markdown_ext_wiki_links_on(),
+            footnotes: self.markdown_ext_footnotes_on(),
+            callouts: self.markdown_ext_callouts_on(),
+            comments: self.markdown_ext_comments_on(),
+            math_enabled: self.markdown_math_enabled_on(),
+            math_single_dollar: self.markdown_math_single_dollar_on(),
+            math_latex_delimiters: self.markdown_math_latex_delimiters_on(),
+            emoji: self.markdown_ext_emoji_on(),
+            autolink: self.markdown_ext_autolink_on(),
+            toc: self.markdown_ext_toc_on(),
+        }
+    }
+
     /// 实时 Markdown 编辑时是否自动配对行内成对定界符（`markdown.autoPair`，默认开启）。
     pub(in crate::app) fn markdown_auto_pair(&self) -> bool {
         self.config.markdown_auto_pair != Some(false)
@@ -123,21 +238,21 @@ impl App {
             return;
         };
         let (id, revision, path) = (doc.id, doc.revision, doc.path.clone());
-        let breaks = self.markdown_preserve_line_breaks();
+        let opts = self.markdown_parse_options();
         let md = &mut self.preview.markdown;
         if md.doc != Some(id) {
             md.reset(Some(id), path);
-            md.parse_line_breaks = breaks;
-            md.session.set_preserve_line_breaks(breaks);
+            md.parse_options = opts;
+            md.session.set_parse_options(opts);
             self.hits.suggest_card = None;
             self.hits.suggest_token = None;
         } else {
             if md.doc_path != path {
                 md.doc_path = path;
             }
-            if md.parse_line_breaks != breaks {
-                md.parse_line_breaks = breaks;
-                md.session.set_preserve_line_breaks(breaks);
+            if md.parse_options != opts {
+                md.parse_options = opts;
+                md.session.set_parse_options(opts);
                 md.session.parsed = None;
                 md.session.invalidate_parsed();
                 md.session.unmount_view();
@@ -177,13 +292,29 @@ impl App {
                     plinth_editor::Unsupported::Epub => {
                         plinth_preview::epub::load(&path).map(|b| {
                             let contents = Some(Arc::from(b.contents));
-                            (markdown::parse(&b.markdown), b.media, contents)
+                            (
+                                markdown::parse_with_options(&b.markdown, opts),
+                                b.media,
+                                contents,
+                            )
                         })
                     }
-                    plinth_editor::Unsupported::DocxXml => plinth_preview::docxml::load(&path)
-                        .map(|c| (markdown::parse(&c.markdown), c.media, None)),
-                    _ => plinth_preview::docx::load(&path)
-                        .map(|c| (markdown::parse(&c.markdown), c.media, None)),
+                    plinth_editor::Unsupported::DocxXml => {
+                        plinth_preview::docxml::load(&path).map(|c| {
+                            (
+                                markdown::parse_with_options(&c.markdown, opts),
+                                c.media,
+                                None,
+                            )
+                        })
+                    }
+                    _ => plinth_preview::docx::load(&path).map(|c| {
+                        (
+                            markdown::parse_with_options(&c.markdown, opts),
+                            c.media,
+                            None,
+                        )
+                    }),
                 };
                 if sender.send(Done::Converted(id, revision, result)).is_ok()
                     && let Some(proxy) = proxy
@@ -210,8 +341,7 @@ impl App {
         if md.session.parsed.is_none() && md.cost.is_none() && bytes <= INLINE_FIRST_PARSE_BYTES {
             let started = web_time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
-            let parsed =
-                crate::frame_log::time_parse(|| markdown::parse_with_line_breaks(&text, breaks));
+            let parsed = crate::frame_log::time_parse(|| markdown::parse_with_options(&text, opts));
             md.commit_parsed(revision, Some(parsed), Some(started.elapsed()));
             return;
         }
@@ -223,8 +353,8 @@ impl App {
         plinth_editor::background::spawn(move || {
             let started = web_time::Instant::now();
             let text = reading.map_or_else(|| rope.to_string(), |text| text.to_string());
-            let parsed = markdown::parse_with_line_breaks(&text, breaks);
-            let done = Done::Parsed(id, revision, breaks, parsed, started.elapsed());
+            let parsed = markdown::parse_with_options(&text, opts);
+            let done = Done::Parsed(id, revision, opts, parsed, started.elapsed());
             if sender.send(done).is_ok()
                 && let Some(proxy) = proxy
             {
@@ -283,7 +413,7 @@ impl App {
         }
         let started = web_time::Instant::now();
         let parsed = crate::frame_log::time_parse(|| {
-            markdown::parse_with_line_breaks(&rope.to_string(), md.parse_line_breaks)
+            markdown::parse_with_options(&rope.to_string(), md.parse_options)
         });
         md.commit_parsed(revision, Some(parsed), Some(started.elapsed()));
         true
@@ -298,9 +428,7 @@ impl App {
         while let Ok(done) = self.preview.markdown.receiver.try_recv() {
             let md = &mut self.preview.markdown;
             match done {
-                Done::Parsed(id, revision, breaks, parsed, cost)
-                    if breaks == md.parse_line_breaks =>
-                {
+                Done::Parsed(id, revision, opts, parsed, cost) if opts == md.parse_options => {
                     if md.doc != Some(id) || md.pending != Some(revision) {
                         continue;
                     }
@@ -353,6 +481,9 @@ impl App {
                     md.images.cancel_draw(&path, size, read_failed);
                 }
                 Done::ViewerLoaded(path, result) => self.finish_viewer_image_load(&path, result),
+                Done::ViewerThumbLoaded(path, edge, result) => {
+                    self.finish_viewer_thumb_load(&path, edge, result)
+                }
             }
             changed = true;
         }

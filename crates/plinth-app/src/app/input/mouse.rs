@@ -63,7 +63,11 @@ impl App {
         if matches!(button, MouseButton::Left | MouseButton::Middle)
             && let Some(id) = self.pointer.close_pressed.take()
             && let Some((index, _)) = self.tab_at(self.pointer.mouse.0, self.pointer.mouse.1)
-            && self.editor.documents.get(index).is_some_and(|d| d.id == id)
+            && self
+                .editor
+                .documents
+                .get(index)
+                .is_some_and(|d| d.id == id && !d.is_pinned())
         {
             self.tabs.width_lock = self.tabs.widths.get(index).map(|&w| (index, w));
             self.close_tab(index);
@@ -98,6 +102,10 @@ impl App {
         }
         let finish_table_drag = matches!(self.pointer.drag, Drag::TableHandle);
         let finish_col_resize = matches!(self.pointer.drag, Drag::TableColResize);
+        let finish_base_col = match self.pointer.drag {
+            Drag::BaseColumn { col_idx, .. } => Some(col_idx),
+            _ => None,
+        };
         let finish_block_drag = matches!(self.pointer.drag, Drag::BlockHandle);
         let finish_marquee = matches!(self.pointer.drag, Drag::MarginMarquee);
         let mut pending_link = None;
@@ -123,6 +131,11 @@ impl App {
         }
         if button == MouseButton::Left && finish_col_resize {
             self.finish_table_col_resize();
+        }
+        if button == MouseButton::Left
+            && let Some(col_idx) = finish_base_col
+        {
+            self.finish_base_col_resize(col_idx);
         }
         if button == MouseButton::Left && finish_block_drag {
             self.finish_block_handle_drag();

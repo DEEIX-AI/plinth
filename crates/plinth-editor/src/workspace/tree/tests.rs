@@ -1,6 +1,7 @@
 //! 文件树 [`Workspace`] 的测试：按变化只重读受影响的目录、改名与移动保持展开、复制不覆盖、
 //! 选中跟随行变化、自然排序与按需展开的缓存，以及连续单子目录的合并显示和递归展开。
 
+use std::cmp::Ordering;
 use std::fs;
 
 use super::*;
@@ -291,6 +292,11 @@ fn lazy_expand_cache_and_reveal() {
     let names: Vec<_> = ws.rows().iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, vec!["docs", "src", "README.md"]);
     assert_eq!(ws.selected_entry().map(|e| e.name.as_str()), Some("src"));
+
+    // 全部展开后恢复各级子目录。
+    assert!(!ws.expand_all());
+    assert!(ws.has_expanded_subfolders());
+    assert!(ws.row_of(&made).is_some());
 
     fs::remove_dir_all(&root).unwrap();
 }
@@ -835,4 +841,62 @@ fn supported_only_hides_unsupported_binary_files_while_keeping_dirs_and_code() {
         names(&ws),
         ["archive.bin", "cover.png", "main.rs", "note.md"]
     );
+}
+
+#[test]
+fn pinned_notes_float_below_dirs_and_track_relocation_and_pruning() {
+    let root = crate::test_util::scratch("ws-pinned-notes");
+    fs::create_dir_all(root.join("folder")).unwrap();
+    fs::write(root.join("alpha.md"), "# a\n").unwrap();
+    fs::write(root.join("beta.md"), "# b\n").unwrap();
+    fs::write(root.join("zeta.md"), "# z\n").unwrap();
+
+    let mut ws = Workspace::open(&root).unwrap();
+    let root = ws.root.clone();
+    let names =
+        |ws: &Workspace| -> Vec<String> { ws.rows().iter().map(|e| e.name.clone()).collect() };
+    assert_eq!(names(&ws), ["folder", "alpha.md", "beta.md", "zeta.md"]);
+
+    assert!(ws.set_note_pinned(root.join("zeta.md"), true));
+    assert!(ws.is_pinned_note(&root.join("zeta.md")));
+    assert_eq!(names(&ws), ["folder", "zeta.md", "alpha.md", "beta.md"]);
+    assert!(
+        ws.rows()
+            .iter()
+            .find(|e| e.name == "zeta.md")
+            .unwrap()
+            .pinned
+    );
+    assert!(
+        !ws.rows()
+            .iter()
+            .find(|e| e.name == "alpha.md")
+            .unwrap()
+            .pinned
+    );
+
+    // Reverse sort still keeps pinned files at the top of the file section.
+    ws.set_reverse_name_order(true);
+    assert_eq!(names(&ws), ["folder", "zeta.md", "beta.md", "alpha.md"]);
+    ws.set_reverse_name_order(false);
+
+    // Modified sort also keeps pinned files at the top of the file section.
+    ws.set_sort_by_modified(true);
+    let ordered = names(&ws);
+    assert_eq!(ordered[0], "folder");
+    assert_eq!(ordered[1], "zeta.md");
+    ws.set_sort_by_modified(false);
+
+    // Relocation migrates pinned path cleanly.
+    let renamed = ws.rename(&root.join("zeta.md"), "gamma.md").unwrap();
+    assert!(ws.is_pinned_note(&renamed));
+    assert!(!ws.is_pinned_note(&root.join("zeta.md")));
+    assert_eq!(names(&ws), ["folder", "gamma.md", "alpha.md", "beta.md"]);
+
+    // Pruning removes deleted note paths.
+    assert!(ws.prune_pinned_notes(|p| p == renamed));
+    assert!(!ws.is_pinned_note(&renamed));
+    assert_eq!(names(&ws), ["folder", "alpha.md", "beta.md", "gamma.md"]);
+
+    let _ = fs::remove_dir_all(&root);
 }

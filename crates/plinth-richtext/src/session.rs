@@ -955,6 +955,8 @@ pub struct DocumentSession<D> {
     pub parse_serial: usize,
     /// 是否按硬换行模式解析正文中的软换行。
     pub preserve_line_breaks: bool,
+    /// 当前文档会话使用的 Markdown 解析开关。
+    pub parse_options: plinth_markdown::ParseOptions,
     /// 已挂载的排版视图。
     pub layout: Option<Laid>,
 }
@@ -1011,6 +1013,7 @@ impl<D> Default for DocumentSession<D> {
             checked_revision: None,
             parse_serial: 0,
             preserve_line_breaks: false,
+            parse_options: plinth_markdown::ParseOptions::default(),
             layout: None,
         }
     }
@@ -1032,6 +1035,13 @@ impl<D: Copy + Eq> DocumentSession<D> {
     /// 设置软换行是否按硬换行解析。
     pub fn set_preserve_line_breaks(&mut self, preserve: bool) {
         self.preserve_line_breaks = preserve;
+        self.parse_options.preserve_line_breaks = preserve;
+    }
+
+    /// 设置完整的 Markdown 解析开关。
+    pub fn set_parse_options(&mut self, opts: plinth_markdown::ParseOptions) {
+        self.parse_options = opts;
+        self.preserve_line_breaks = opts.preserve_line_breaks;
     }
 
     /// 提交一次完整的解析结果，并同步推进版本号与单调代数。
@@ -1095,12 +1105,10 @@ impl<D: Copy + Eq> DocumentSession<D> {
                     });
                 }
                 if !parsed {
-                    self.parsed = Some(std::sync::Arc::new(
-                        plinth_markdown::parse_with_line_breaks(
-                            &rope.to_string(),
-                            self.preserve_line_breaks,
-                        ),
-                    ));
+                    self.parsed = Some(std::sync::Arc::new(plinth_markdown::parse_with_options(
+                        &rope.to_string(),
+                        self.parse_options,
+                    )));
                 }
                 self.parse_serial = self.parse_serial.wrapping_add(1);
                 None

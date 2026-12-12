@@ -43,6 +43,19 @@ const OUTLINE_MIN: f32 = 3.0 * TREE_ROW;
 /// 与全局搜索合并连续输入的延迟（`SEARCH_DELAY`）相同：连续键入时只在停顿之后提取一次。
 pub(crate) const OUTLINE_DELAY: Duration = super::global::SEARCH_DELAY;
 
+/// 大纲面板展示的标签页：文档结构大纲或反向链接。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutlineMode {
+    /// 当前文档标题或符号结构。
+    #[default]
+    Outline,
+    /// 引用当前笔记的反向链接列表。
+    Backlinks,
+}
+
+/// 每个反向链接行的高度（逻辑像素）。
+pub(crate) const BACKLINK_ROW_H: f32 = 40.0;
+
 /// 大纲里可以点击的位置，绘制时记下矩形（见 [`OutlineState::hits`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutlineTarget {
@@ -54,6 +67,10 @@ pub enum OutlineTarget {
     Header,
     /// 标题行右端的「全部展开」「全部折叠」。
     FoldAll,
+    /// 大纲面板顶部「大纲 / 反向链接」切换分段按钮。
+    Tab(OutlineMode),
+    /// 反向链接列表中的第几条：打开对应的来源笔记。
+    Backlink(usize),
 }
 
 /// 一个符号的下级正在展开或收起：下级的行从它下面逐渐露出（或逐渐收回），再下面的行随之移动，
@@ -166,6 +183,10 @@ pub struct OutlineState {
     pub selected: Option<usize>,
     /// 上次滚动到可见的光标所在符号：光标移到另一个符号时才再次滚动，用户滚动列表后不被拉回。
     revealed: Option<usize>,
+    /// 大纲侧栏视图当前选中的模式（大纲或反向链接）。
+    pub mode: OutlineMode,
+    /// 当前激活 Markdown 笔记的反向链接缓存。
+    pub(crate) backlinks: Vec<crate::app::workspace::note_links::BacklinkEntry>,
 }
 
 impl Default for OutlineState {
@@ -190,6 +211,8 @@ impl Default for OutlineState {
             scroll: 0.0,
             selected: None,
             revealed: None,
+            mode: OutlineMode::Outline,
+            backlinks: Vec::new(),
             kind: OutlineKind::Symbols,
             anchor_tops: std::cell::RefCell::new(None),
         }
@@ -284,23 +307,30 @@ impl App {
     /// 展开时列表高度取 [`OutlineState::height`]，并为文件树至少留下 `OUTLINE_MIN`；过渡途中按
     /// 时钟从起点的高度变到终点。
     pub(in crate::app) fn place_outline(&mut self) {
+        if self.editor.active().is_none() || self.library_shown() {
+            let o = &self.panels.outline;
+            if !o.items.is_empty() || o.empty != Some(OutlineEmpty::NoFile) {
+                self.sync_outline(Instant::now());
+            }
+        }
         let writing = self.writing_workspace();
         let notebook = self.notebook_sidebar();
         let l = &mut self.layout;
         l.outline = Rect::default();
         if self.panels.sidebar.view == SidebarView::Outline {
-            let tree = l.tree;
-            let bottom = if notebook {
-                (tree.bottom() - crate::app::workspace::notebook::FOOTER).max(l.sidebar_header.y)
+            let top = if notebook || self.window.standalone_doc {
+                TOP_BAR_END
             } else {
-                tree.bottom()
+                l.sidebar_header.y
             };
-            l.outline = Rect::new(
-                tree.x,
-                l.sidebar_header.y,
-                tree.w,
-                (bottom - l.sidebar_header.y).max(0.0),
-            );
+            let bottom = if notebook {
+                (l.sidebar.bottom() - super::notebook::FOOTER).max(top)
+            } else if self.window.standalone_doc {
+                l.sidebar.bottom().max(top)
+            } else {
+                l.tree.bottom()
+            };
+            l.outline = Rect::new(l.sidebar.x, top, l.sidebar.w, (bottom - top).max(0.0));
             l.tree.h = 0.0;
             return;
         }
@@ -326,10 +356,20 @@ impl App {
         l.tree.h -= h;
     }
 
+    fn sidebar_outline_header_h(&self) -> f32 {
+        if self.panels.sidebar.view == SidebarView::Outline
+            && (self.notebook_sidebar() || self.window.standalone_doc)
+        {
+            super::notebook::EXPLORER_BAR_H
+        } else {
+            OUTLINE_HEADER
+        }
+    }
+
     /// 大纲的标题行。
     pub(crate) fn outline_header(&self) -> Rect {
         let o = self.layout.outline;
-        Rect::new(o.x, o.y, o.w, OUTLINE_HEADER.min(o.h))
+        Rect::new(o.x, o.y, o.w, self.sidebar_outline_header_h().min(o.h))
     }
 
     /// 标题行上沿可以拖动调整高度的一条（逻辑像素，上下各 3）；大纲收起或不显示时为空。
@@ -372,8 +412,45 @@ impl App {
         }
     }
 
-    /// 打开大纲并将焦点交给大纲（`⌘7`）。
+    /// 打开大纲并将焦点交给大纲（`⌘7`）；独立文档窗口中用作开关纯大纲侧栏。
+    pub(crate) fn outline_shows_backlinks_tabs(&self) -> bool {
+        !self.window.standalone_doc && self.library_root().is_some()
+    }
+
+    pub(in crate::app) fn refresh_outline_backlinks(&mut self) {
+        if self.panels.sidebar.view == SidebarView::Outline && self.outline_shows_backlinks_tabs() {
+            self.ensure_note_links();
+            self.panels.outline.backlinks = if self.panels.outline.mode == OutlineMode::Backlinks {
+                self.active_backlinks().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+        } else if !self.panels.outline.backlinks.is_empty() {
+            self.panels.outline.backlinks.clear();
+        }
+    }
+
+    /// 打开大纲并将焦点交给大纲（`⌘7`）；独立文档窗口中用作开关纯大纲侧栏。
     pub(in crate::app) fn show_outline(&mut self) {
+        if self.window.standalone_doc {
+            if self.panels.sidebar.visible && self.panels.sidebar.view == SidebarView::Outline {
+                self.set_sidebar(false);
+                self.focus = Focus::Editor;
+                return;
+            }
+            if self.panels.sidebar.view != SidebarView::Outline {
+                self.panels.outline.source = None;
+                self.panels.outline.revealed = None;
+            }
+            self.set_sidebar_view(SidebarView::Outline);
+            self.set_sidebar(true);
+            self.relayout();
+            self.focus = Focus::Outline;
+            self.panels.outline.selected = None;
+            self.sync_outline(Instant::now());
+            self.request_redraw();
+            return;
+        }
         if self.config.outline == Some(false) && !self.notebook_sidebar() {
             self.flash(t!("workspace-outline-off"));
             return;
@@ -386,6 +463,7 @@ impl App {
             self.set_sidebar_view(SidebarView::Outline);
             self.remember_sidebar_outline(true);
             self.set_sidebar(true);
+            self.relayout();
             self.focus = Focus::Outline;
             self.panels.outline.selected = None;
             self.sync_outline(Instant::now());
@@ -451,20 +529,25 @@ impl App {
     /// 文档切换后立即提取；同一文档的版本号变化后，等 [`OUTLINE_DELAY`] 内不再变化时提取。大纲
     /// 不显示时不提取，再次显示时按当时的文档更新。
     pub(crate) fn sync_outline(&mut self, now: Instant) -> Option<Instant> {
-        if !self.outline_shown() {
+        let active_is_empty = self.editor.active().is_none() || self.library_shown();
+        let stale_empty = active_is_empty
+            && (!self.panels.outline.items.is_empty()
+                || self.panels.outline.empty != Some(OutlineEmpty::NoFile));
+        if !self.outline_shown() && !stale_empty {
             return None;
         }
+        self.refresh_outline_backlinks();
         // 尚未读取完的文档内容为空，读完后版本号不变：等读完再提取，否则读完后不再更新。
         if self.editor.active().is_some_and(|doc| doc.is_pending()) {
             return None;
         }
         let current = self.editor.active().map(|doc| (doc.id, doc.revision));
         let o = &mut self.panels.outline;
-        if current == o.source {
+        if current == o.source && !stale_empty {
             o.due = None;
             return None;
         }
-        let switched = current.map(|c| c.0) != o.source.map(|s| s.0);
+        let switched = stale_empty || current.map(|c| c.0) != o.source.map(|s| s.0);
         if !switched {
             if current != o.seen {
                 o.seen = current;
@@ -517,6 +600,7 @@ impl App {
     /// 文件过大时直接换上说明；预览的 PDF 列出它的目录。
     fn refresh_outline(&mut self) {
         let notebook = self.panels.sidebar.view == SidebarView::Outline;
+        let library_active = self.library_shown();
         let Some(doc) = self.editor.active() else {
             let o = &mut self.panels.outline;
             o.source = None;
@@ -534,8 +618,8 @@ impl App {
         o.pending = None;
         o.anchor_tops.replace(None);
         o.kind = OutlineKind::Symbols;
-        if notebook
-            && matches!(
+        if library_active
+            || matches!(
                 doc.reading,
                 Some(plinth_editor::Reading::Library | plinth_editor::Reading::NewTab)
             )
@@ -820,13 +904,18 @@ impl App {
     /// 符号列表的区域：标题行以下；大纲收起时高度为 0。
     pub(crate) fn outline_list(&self) -> Rect {
         let o = self.layout.outline;
-        let header = OUTLINE_HEADER.min(o.h);
+        let header = self.sidebar_outline_header_h().min(o.h);
         Rect::new(o.x, o.y + header, o.w, o.h - header)
     }
 
     /// 列表的最大滚动量（逻辑像素）：内容比列表高时多留一行空白。
     pub(crate) fn outline_max_scroll(&self) -> f32 {
-        let content = if self.panels.sidebar.view == SidebarView::Outline {
+        let content = if self.panels.sidebar.view == SidebarView::Outline
+            && self.outline_shows_backlinks_tabs()
+            && self.panels.outline.mode == OutlineMode::Backlinks
+        {
+            self.panels.outline.backlinks.len() as f32 * BACKLINK_ROW_H
+        } else if self.panels.sidebar.view == SidebarView::Outline {
             self.panels
                 .outline
                 .heading_layout
@@ -977,6 +1066,19 @@ impl App {
             }
             OutlineTarget::Header => self.toggle_outline_section(),
             OutlineTarget::FoldAll => self.fold_all_outline(),
+            OutlineTarget::Tab(mode) => {
+                if self.panels.outline.mode != mode {
+                    self.panels.outline.mode = mode;
+                    self.panels.outline.scroll = 0.0;
+                    self.refresh_outline_backlinks();
+                    self.request_redraw();
+                }
+            }
+            OutlineTarget::Backlink(i) => {
+                if let Some(path) = self.panels.outline.backlinks.get(i).map(|e| e.path.clone()) {
+                    self.open_path(&path);
+                }
+            }
         }
     }
 

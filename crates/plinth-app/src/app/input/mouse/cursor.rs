@@ -78,7 +78,6 @@ impl App {
             Target::AppMenuButton => Hover::AppMenuButton,
             Target::SidebarButton => Hover::SidebarButton,
             Target::WorkspaceHistory(forward) => Hover::WorkspaceHistory(forward),
-            Target::FocusMode => Hover::FocusMode,
             Target::Library(target) => Hover::Library(target),
             Target::Json(target) => Hover::Json(target),
             Target::Base(target) => Hover::Base(target),
@@ -87,7 +86,7 @@ impl App {
             Target::Preview(mode) => Hover::Preview(mode),
             Target::Browser => Hover::Browser,
             Target::TerminalButton => Hover::TerminalButton,
-            Target::SettingsButton => Hover::SettingsButton,
+            Target::DocAction(button) => Hover::DocAction(button),
             Target::MarkdownLink(link) => Hover::MarkdownLink(link),
             Target::Suggest(row) => Hover::Suggest(row),
             Target::SelectionTool(tool) => Hover::SelectionTool(tool),
@@ -103,6 +102,7 @@ impl App {
             Target::Crumb(index) => Hover::Crumb(index),
             Target::Status(item) => Hover::Status(item),
             Target::TreeDisclosure(row) => Hover::TreeRow(row),
+            Target::TreeRowAction(row, action) => Hover::TreeRowAction(row, action),
             Target::Tree(row) => row.map_or(Hover::None, |row| {
                 if self
                     .hits
@@ -204,7 +204,7 @@ impl App {
         }
         if self.settings.open {
             // 设置浮层打开时只判断浮层自身：字体名输入框、搜索框和正在编辑的输入框上显示文本光标，
-            // 链接上显示手形，其余位置显示箭头。
+            // 可点击控件上显示手形，其余位置显示箭头。
             let editing = self.settings.editing.as_ref().map(|(s, _)| *s);
             let icon = match self.settings_part_at(x, y) {
                 Some(SettingsPart::Field(s))
@@ -213,19 +213,51 @@ impl App {
                 {
                     CursorIcon::Text
                 }
-                Some(SettingsPart::KeySearch | SettingsPart::SearchField) => CursorIcon::Text,
                 Some(
-                    SettingsPart::Link(_)
+                    SettingsPart::KeySearch
+                    | SettingsPart::SearchField
+                    | SettingsPart::FontCatalogSearch,
+                ) => CursorIcon::Text,
+                Some(
+                    SettingsPart::Close
+                    | SettingsPart::SubpageBack
+                    | SettingsPart::SearchClear
+                    | SettingsPart::KeySearchClear
+                    | SettingsPart::Page(_)
                     | SettingsPart::Result(_)
+                    | SettingsPart::Switch(_)
+                    | SettingsPart::SubpageEntry(_)
+                    | SettingsPart::Action(_)
+                    | SettingsPart::FontMenu(_)
+                    | SettingsPart::Field(_)
+                    | SettingsPart::Segment(..)
+                    | SettingsPart::Decrease(_)
+                    | SettingsPart::Increase(_)
+                    | SettingsPart::Copy(_)
+                    | SettingsPart::Link(_)
+                    | SettingsPart::Record
+                    | SettingsPart::KeyRow(_)
+                    | SettingsPart::KeyClear
+                    | SettingsPart::KeyReset(_)
+                    | SettingsPart::KeyResetAll
+                    | SettingsPart::KeySave
+                    | SettingsPart::KeyCancel
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
-                    | SettingsPart::ExtensionToggle(_),
+                    | SettingsPart::ExtensionToggle(_)
+                    | SettingsPart::FontChainReset
+                    | SettingsPart::FontChainUp(_)
+                    | SettingsPart::FontChainDown(_)
+                    | SettingsPart::FontChainRemove(_)
+                    | SettingsPart::FontCatalogSearchClear
+                    | SettingsPart::FontCatalogFilter(_)
+                    | SettingsPart::FontCatalogRow(_),
                 ) => CursorIcon::Pointer,
-                _ => CursorIcon::Default,
+                None => CursorIcon::Default,
             };
             self.set_cursor_icon(icon);
             return;
@@ -259,12 +291,15 @@ impl App {
 
         let icon = if let Hover::ResizeEdge(direction) = self.pointer.hover {
             resize_cursor(direction)
-        } else if matches!(self.pointer.drag, Drag::ImageResize | Drag::TableColResize)
-            || matches!(
-                self.pointer.hover,
-                Hover::ImageHandle | Hover::TableColResize(..)
-            )
-        {
+        } else if matches!(
+            self.pointer.drag,
+            Drag::ImageResize | Drag::TableColResize | Drag::BaseColumn { .. }
+        ) || matches!(
+            self.pointer.hover,
+            Hover::ImageHandle
+                | Hover::TableColResize(..)
+                | Hover::Base(crate::app::preview::base::Target::ColumnResize(_))
+        ) {
             CursorIcon::ColResize
         } else if let Some(drag) = self.tree_dragging() {
             // 鼠标在文件树内但既不是跨目录目标也不是同目录排序时显示禁止图标；
@@ -312,8 +347,9 @@ impl App {
         } else if let Hover::Base(hit) = self.pointer.hover {
             use crate::app::preview::base::Target;
             match hit {
-                Target::Body => CursorIcon::Default,
-                Target::Search | Target::CellEdit(..) => CursorIcon::Text,
+                Target::Body | Target::FilterPanel | Target::PropertiesPanel => CursorIcon::Default,
+                Target::Search | Target::CellEdit(..) | Target::FilterValue(_) => CursorIcon::Text,
+                Target::ColumnResize(_) => CursorIcon::ColResize,
                 _ => CursorIcon::Pointer,
             }
         } else if in_property_field {
@@ -343,6 +379,13 @@ impl App {
                 | Hover::ImageAction(_)
                 | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
                 | Hover::Library(_)
+                | Hover::DocAction(_)
+                | Hover::Crumb(_)
+                | Hover::Status(_)
+                | Hover::TreeRowAction(..)
+                | Hover::Outline(
+                    crate::app::OutlineTarget::Tab(_) | crate::app::OutlineTarget::Backlink(_),
+                )
         ) || self.terminal.link.is_some()
         {
             // 终端中命令块的色带和吸顶的命令行同样可点击。

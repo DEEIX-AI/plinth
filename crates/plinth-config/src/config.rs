@@ -4,6 +4,7 @@
 
 mod codec;
 mod parse;
+mod schema;
 mod types;
 
 pub use types::*;
@@ -38,8 +39,6 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::ZOOM_RANGE`]。
     pub ui_zoom: Option<u16>,
-    /// 全部文字的字重，默认为 400（各字体自身的字重）；范围见 [`Config::FONT_WEIGHT_RANGE`]。
-    pub ui_font_weight: Option<u16>,
     /// 是否用系统的标题栏（配置中的 `"titleBarStyle": "native"`）。
     ///
     /// 写成 `"custom"` 或没写时，窗口按钮在 plinth 的顶栏中绘制。只影响 macOS 以外的平台。
@@ -54,6 +53,30 @@ pub struct Config {
     pub ui_animations: Option<bool>,
     /// 是否始终显示标签栏（开启后即使只打开一篇文档也显示标签栏，并在新标签页打开侧栏文档）。
     pub ui_persistent_tabs: Option<bool>,
+    /// 界面布局预设（minimal / document / workbench），控制顶栏、状态栏与检查器默认组合。
+    pub ui_layout_preset: Option<LayoutPreset>,
+    /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
+    pub ui_tab_bar_mode: Option<TabBarMode>,
+    /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
+    pub ui_hide_markdown_extension: Option<bool>,
+    /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。
+    pub ui_tree_menu_style: Option<TreeMenuStyle>,
+    /// 自定义界面强调色（十六进制 `#RRGGBB`）；未设置时跟随当前主题强调色。
+    pub ui_accent_color: Option<String>,
+    /// 状态栏与文档统计的字数计算口径，默认为按字/词统计。
+    pub ui_word_count_unit: Option<WordCountUnit>,
+    /// 状态栏是否显示字数统计，默认为是。
+    pub status_bar_show_words: Option<bool>,
+    /// 状态栏是否显示行数，默认为是。
+    pub status_bar_show_lines: Option<bool>,
+    /// 状态栏是否显示预计阅读时间，默认为是。
+    pub status_bar_show_read_time: Option<bool>,
+    /// 状态栏是否显示编辑日期，默认为是。
+    pub status_bar_show_modified: Option<bool>,
+    /// 状态栏是否显示创建日期，默认为否。
+    pub status_bar_show_created: Option<bool>,
+    /// 状态栏创建/编辑日期的显示格式，默认为简洁日期时间（`MM-DD HH:MM`）。
+    pub status_bar_date_format: Option<StatusBarDateFormat>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。
@@ -72,6 +95,10 @@ pub struct Config {
     pub restore_folder: Option<bool>,
     /// 启动时的默认行为：打开新文件、恢复上次的文件夹，或恢复上次的文件和文件夹。
     pub startup_behavior: Option<StartupBehavior>,
+    /// 外部传入单个文档（不属于当前已打开工作区）时的打开方式。
+    pub external_file_open: Option<ExternalFileOpen>,
+    /// macOS 上关闭最后一个窗口时是否自动退出应用（默认为否）。
+    pub quit_on_last_window_close: Option<bool>,
     /// 默认文件位置：在「打开新文件」启动或对话框无当前工作目录时用作默认文件夹，未设置时为空。
     pub default_file_location: Option<String>,
     /// 把目录拖进已打开目录的窗口时怎样处理，默认每次询问。
@@ -117,6 +144,8 @@ pub struct Config {
     pub markdown_text_width: Option<TextWidth>,
     /// Markdown 正文字体；未设置时跟随主题默认字体。
     pub markdown_body_font: Option<String>,
+    /// Markdown 标题字体；未设置时跟随主题或正文字体。
+    pub markdown_heading_font: Option<String>,
     /// Markdown 编辑区是否启用自定义字体大小，默认为否（跟随主题默认字号）。
     pub markdown_custom_font_size: Option<bool>,
     /// Markdown 编辑区自定义字体大小（逻辑像素），默认为 16。
@@ -136,12 +165,76 @@ pub struct Config {
     /// Markdown 文件的源代码是否也使用写作快捷键（标题、列表、链接等），默认为是；可编辑的
     /// 预览总是使用。
     pub markdown_shortcuts: Option<bool>,
-    /// 编辑 Markdown 时是否淡化光标所在段落以外的文字（专注模式），默认为否。
-    pub markdown_focus: Option<bool>,
+    /// 编辑 Markdown 时专注模式范围（关闭 / 当前句 / 当前段），默认为关闭。
+    pub markdown_focus: Option<FocusMode>,
     /// 编辑 Markdown 时是否让光标所在的行停在编辑区中间（打字机模式），默认为否。
     pub markdown_typewriter: Option<bool>,
+    /// 开启或关闭打字机模式时是否同步切换专注模式，默认为否。
+    pub markdown_typewriter_sync_focus: Option<bool>,
+    /// 实时编辑 Markdown 时是否在中英文与数字之间自动插入空格，默认为否。
+    pub markdown_auto_space_cjk: Option<bool>,
+    /// 实时编辑 Markdown 时是否自动配对中文括号与引号，默认为是。
+    pub markdown_auto_pair_cjk: Option<bool>,
+    /// 输入中文双/单引号时是否自动转换为直角引号「」/『』，默认为否。
+    pub markdown_corner_quotes: Option<bool>,
+    /// 行首输入中文全角标点（如 `＃`、`＞`、`1、`）按空格是否转为 Markdown 块语法，默认为是。
+    pub markdown_cjk_shortcuts: Option<bool>,
+    /// 实时编辑 Markdown 时单击正文链接的行为，默认为单击进入编辑（`⌘`/`Ctrl` 单击打开）。
+    pub markdown_link_click: Option<LinkClickBehavior>,
+    /// 实时编辑 Markdown 复制选区时是否默认带 Markdown 语法，默认为是。
+    pub markdown_copy_as_markdown: Option<bool>,
+    /// 从网页或富文本粘贴 HTML 到 Markdown 正文时是否自动转为 Markdown，默认为是。
+    pub markdown_paste_html_as_markdown: Option<bool>,
+    /// 是否在 Markdown 实时排版中检查英文拼写，默认为否。
+    pub markdown_spell_check: Option<bool>,
+    /// 用户自定义的拼写检查白名单词条。
+    pub markdown_spell_check_dictionary: Option<Vec<String>>,
     /// Render ordinary single newlines as visible breaks in Markdown (defaults to `true`).
     pub markdown_preserve_line_breaks: Option<bool>,
+    /// 是否严格遵循 `CommonMark` / GFM（关闭高亮、上下标、Wiki 双链、`%%` 注释与 LaTeX `\(..\)`），默认为否。
+    pub markdown_strict_mode: Option<bool>,
+    /// YAML Front Matter 属性头的展示方式（属性面板 / YAML 源码 / 隐藏），默认为属性面板。
+    pub markdown_front_matter_view: Option<FrontMatterView>,
+    /// 当笔记没有任何 YAML 属性时是否在预览顶部隐藏「添加笔记属性」占位入口，默认为否。
+    pub markdown_hide_empty_front_matter: Option<bool>,
+    /// 插入无序列表或任务项时默认使用的列表符号（`-` / `*` / `+`），默认为 `-`。
+    pub markdown_bullet_marker: Option<BulletMarker>,
+    /// 是否启用 `==高亮==` 扩展行内语法，默认为是。
+    pub markdown_ext_highlight: Option<bool>,
+    /// 是否启用 `^上标^` 与 `~下标~` 扩展行内语法，默认为是。
+    pub markdown_ext_super_sub: Option<bool>,
+    /// 是否启用 `[[Wiki 链接]]` 扩展语法，默认为是。
+    pub markdown_ext_wiki_links: Option<bool>,
+    /// 是否启用 Markdown 脚注（`[^id]`）语法，默认为是。
+    pub markdown_ext_footnotes: Option<bool>,
+    /// 是否启用 `> [!NOTE]` 风格 Callout 提示块，默认为是。
+    pub markdown_ext_callouts: Option<bool>,
+    /// 是否隐藏 `%%行内注释%%` 语法，默认为是。
+    pub markdown_ext_comments: Option<bool>,
+    /// Markdown 代码块长行是否自动折行，默认为是。
+    pub markdown_code_word_wrap: Option<bool>,
+    /// 是否启用数学公式（`$...$`、`$$...$$`、`\(..\)`、`\[..\]`）渲染，默认为是。
+    pub markdown_math_enabled: Option<bool>,
+    /// 是否启用单美元符 `$...$` 行内数学公式，默认为是。
+    pub markdown_math_single_dollar: Option<bool>,
+    /// 是否支持 `\(...\)` 与 `\[...\]` LaTeX 公式定界符，默认为是。
+    pub markdown_math_latex_delimiters: Option<bool>,
+    /// 已勾选任务项 `- [x]` 是否附带删除线样式，默认为是。
+    pub markdown_task_strikethrough: Option<bool>,
+    /// 是否将 `:emoji:` 短码解析为 Unicode 表情符号，默认为是。
+    pub markdown_ext_emoji: Option<bool>,
+    /// 是否自动识别正文中的裸网址与邮箱为可点击链接，默认为是。
+    pub markdown_ext_autolink: Option<bool>,
+    /// 是否将独占一行的 `[TOC]` 展开为文档目录树，默认为是。
+    pub markdown_ext_toc: Option<bool>,
+    /// 宽表格超过正文栏宽时是否允许横向滚动（关闭后压缩并折行），默认为是。
+    pub markdown_table_horizontal_scroll: Option<bool>,
+    /// 块级数学公式的对齐方式（居中 / 左对齐），默认为居中。
+    pub markdown_math_align: Option<MathAlign>,
+    /// 是否将 ```` ```mermaid ```` 围栏代码块渲染为矢量图表，默认为是。
+    pub markdown_mermaid_enabled: Option<bool>,
+    /// 过高的 Mermaid 图表是否按视口比例自动折叠并提供点击展开，默认为是。
+    pub markdown_diagram_collapse_tall: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
     pub markdown_selection_toolbar: Option<bool>,
     /// 实时编辑 Markdown 时是否自动配对行内成对符号（`*`、`_`、`` ` ``、`~`、`$`），默认为是。
@@ -154,6 +247,12 @@ pub struct Config {
     /// 粘贴图片的文件名（不含扩展名），`${filename}` 表示文档主名，`${date}` 表示粘贴时刻，
     /// 未设置时为 `image`。
     pub markdown_image_name: Option<String>,
+    /// 拖入或粘贴本地图片时的默认复制与引用策略，默认为仅复制工作区外图片。
+    pub markdown_image_insert_action: Option<ImageInsertAction>,
+    /// 插入图片链接时使用的路径风格（相对路径 / `./` 前缀 / 绝对路径），默认为紧凑相对路径。
+    pub markdown_image_path_style: Option<ImagePathStyle>,
+    /// 粘贴含网络图片的网页或 Markdown 时是否自动下载到附件目录并改写为本地链接，默认为否。
+    pub markdown_image_localize_remote: Option<bool>,
     /// 向 Markdown 正文拖入非图片文件时的处理方式，默认为直接打开。
     pub markdown_drop_file_action: Option<DropFileAction>,
     /// 是否定时检查更新（启动后 5 秒、之后每天一次），默认为是。
@@ -212,13 +311,13 @@ pub struct Config {
     pub terminal_vertical_tabs: Option<bool>,
     /// 暂停终端内容增强的快捷键，保留终端管理和复制、粘贴；默认关闭。
     pub terminal_application_priority: Option<bool>,
-    /// 键位方案：`idea` 或 `vscode`；没写时用 `idea`。
-    pub keymap: Option<String>,
     /// 改过的快捷键：命令名 → 按键写法的数组，空数组表示不设快捷键。
     pub shortcuts: BTreeMap<String, Vec<String>>,
     /// 联网的命令（检查更新、网络图片）是否跟随系统的代理设置，默认为是；环境里已有代理变量
     /// 时以它们为准。
     pub system_proxy: Option<bool>,
+    /// 自定义网络代理地址（如 `127.0.0.1:7890` 或 `socks5h://127.0.0.1:1080`）；设置后优先使用。
+    pub network_proxy: Option<String>,
     /// 保存时先格式化，默认为否。
     pub format_on_save: Option<bool>,
     /// 保存时不格式化的语言（语言的 id）；手动格式化（`⇧⌥F`）仍然生效。
@@ -233,6 +332,16 @@ pub struct Config {
     pub default_line_ending: Option<DefaultEol>,
     /// 保存时是否在文件末尾补充换行（`.editorconfig` 优先级更高）。
     pub insert_final_newline: Option<bool>,
+    /// 删除文件或目录前是否弹出确认提示，默认为是。
+    pub confirm_delete: Option<bool>,
+    /// 删除文件时的处理去向（系统废纸篓 / 工作区 `.trash` / 永久删除），默认为系统废纸篓。
+    pub trash_destination: Option<TrashDestination>,
+    /// 新建未命名笔记保存时默认使用的扩展名（`.md` / `.markdown` / `.txt`），默认为 `.md`。
+    pub default_file_extension: Option<DefaultNoteExt>,
+    /// 工作区文件树默认排序方式，默认为名称升序。
+    pub file_tree_sort_order: Option<FileTreeSortOrder>,
+    /// 重命名或移动笔记时是否更新工作区内的内部链接（始终 / 询问 / 从不），默认为始终。
+    pub auto_update_links_on_rename: Option<LinkUpdatePolicy>,
     /// 各语言的格式化命令，键是语言的 id。
     ///
     /// 没写的语言自动选择工具。
@@ -247,7 +356,7 @@ pub struct Config {
     pub attribution_enabled: Option<bool>,
     /// 启用 AI 内容归属时，是否在编辑区展示归属视觉标记；未设置时跟随 `attribution_enabled`。
     pub attribution_show_highlights: Option<bool>,
-    /// 是否启用实验性功能（连接 Agent 与 AI 内容归属），默认为否。
+    /// 是否启用实验性功能（连接 Agent 与 AI 内容归属）；默认开启，显式设为 `false` 时关闭。
     pub experimental_agent: Option<bool>,
     /// 是否启用实验性扩展与插件体系（Beta），默认为否。
     pub experimental_extensions: Option<bool>,
@@ -257,10 +366,20 @@ pub struct Config {
     pub import_open_after: Option<bool>,
     /// 导出 PDF 的默认纸张尺寸，默认为 A4。
     pub export_pdf_page_size: Option<PdfPageSize>,
+    /// 导出 PDF 时是否写入书签目录大纲（`/Outlines`），未设置时跟随当前预设。
+    pub export_pdf_include_outline: Option<bool>,
+    /// 导出 PDF 时是否在页脚展示页码与页眉页脚，未设置时跟随当前预设。
+    pub export_pdf_header_footer: Option<bool>,
+    /// 导出 PNG 长图时的像素缩放倍率，未设置时跟随当前预设。
+    pub export_image_scale: Option<ExportImageScale>,
     /// 导出 HTML 时是否默认内联样式与图片资源，默认为是。
     pub export_html_inline_assets: Option<bool>,
     /// 导出标准 Markdown 时如何处理 YAML Front Matter，默认保留。
     pub export_markdown_front_matter: Option<FrontMatterExport>,
+    /// 导出标准 Markdown 时是否将 `[[WikiLink]]` 转为标准相对链接，未设置时跟随当前预设。
+    pub export_markdown_wikilinks_to_relative: Option<bool>,
+    /// 文档导出成功完成后的默认动作（仅提示 / 在文件管理器中显示 / 打开导出文件），默认为仅提示。
+    pub export_after_action: Option<ExportAfterAction>,
     /// 外部 Pandoc 可执行文件路径（为空时由系统按 PATH 探测）。
     pub export_pandoc_path: Option<String>,
     /// 外部或云端同步发生并发修改时的默认冲突处理策略，默认自动合并非冲突段落。
@@ -281,8 +400,6 @@ impl Config {
     /// 下限时 13 点的界面文字约为 9 点，仍可辨认；上限时 4K 屏幕在系统缩放为 100% 的情况下，
     /// 界面与 1080p 屏幕上的原始大小相同。超出范围的值在读入时忽略并报告，小数取整。
     pub const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 70.0..=200.0;
-    /// 字重的合法范围；超出的值在读入时忽略并报告，小数取整。
-    pub const FONT_WEIGHT_RANGE: std::ops::RangeInclusive<f32> = 100.0..=900.0;
     /// 默认的字重。
     pub const FONT_WEIGHT: u16 = 400;
     /// 制表符长度的合法范围（空格数）。
@@ -309,6 +426,11 @@ impl Config {
     pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
     /// Markdown 正文字间距的合法范围（em）。
     pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.25;
+
+    /// 返回生效的 Markdown 专注模式（默认 [`FocusMode::Off`]）。
+    pub fn markdown_focus_mode(&self) -> FocusMode {
+        self.markdown_focus.unwrap_or_default()
+    }
 
     /// 返回生效的启动行为：优先读取 [`Config::startup_behavior`]；若未设置且存在旧版
     /// `restoreFolder: false`，映射为 [`StartupBehavior::NewFile`]；否则默认为
@@ -533,847 +655,6 @@ pub fn config_path() -> Option<PathBuf> {
 /// 返回项目配置文件的路径：`root`（打开的目录）下的 `.plinth/config.json`。
 pub(crate) fn project_config_path(root: &Path) -> PathBuf {
     crate::workspace::WorkspaceLayout::new(root).config_path()
-}
-
-/// 一项设置在配置文件里的写法：键名、读入和写回。
-///
-/// 解析、序列化以及写回时保留不认识的键，都以 [`Config::SECTIONS`] 和 [`Config::TOP_LEVEL`] 两张表
-/// 为准；新增一项设置在对应的表里加一行即可。
-struct Field<T> {
-    /// 键名：节内的键（如 `size`），或顶层的键（如 `theme`）。
-    key: &'static str,
-    /// 把 `value` 读入 `target`；类型不符、超出范围等问题记入 `problems`，文案中用 `name`（如
-    /// `editor.size`）指代这一项。
-    read: fn(target: &mut T, value: &Json, name: &str, problems: &mut Vec<String>),
-    /// 返回要写出的值；`None` 表示用户没写过，不写出。
-    write: fn(target: &T) -> Option<Json>,
-}
-
-/// 布尔设置的 [`Field`]：键名和 [`Config`] 中对应的字段。
-macro_rules! bool_field {
-    ($key:literal, $field:ident) => {
-        Field {
-            key: $key,
-            read: |config, value, name, problems| config.$field = read_bool(value, name, problems),
-            write: |config| config.$field.map(Json::Bool),
-        }
-    };
-}
-
-/// 字符串设置的 [`Field`]：键名和 [`Config`] 中对应的字段，读入规则见 [`read_string`]。
-macro_rules! string_field {
-    ($key:literal, $field:ident) => {
-        Field {
-            key: $key,
-            read: |config, value, name, problems| {
-                config.$field = read_string(value, name, problems)
-            },
-            write: |config| config.$field.clone().map(Json::String),
-        }
-    };
-}
-
-impl Config {
-    /// 配置文件中的各节（顶层值为对象的键）和其中的设置，按写出的顺序排列。
-    const SECTIONS: &[(&str, &[Field<Self>])] = &[
-        ("editor", Self::EDITOR),
-        ("ui", Self::UI),
-        ("tree", Self::TREE),
-        ("files", Self::FILES),
-        ("markdown", Self::MARKDOWN),
-        ("update", Self::UPDATE),
-        ("terminal", Self::TERMINAL),
-        ("network", Self::NETWORK),
-        ("keyboard", Self::KEYBOARD),
-        ("format", Self::FORMAT),
-        ("attribution", Self::ATTRIBUTION),
-        ("import", Self::IMPORT),
-        ("export", Self::EXPORT),
-        ("sync", Self::SYNC),
-        ("experimental", Self::EXPERIMENTAL),
-    ];
-
-    const FILES: &[Field<Self>] = &[
-        Field {
-            key: "exclude",
-            read: |config, value, name, problems| {
-                let Some(items) = value.as_array() else {
-                    problems.push(t!("config-not-array", name = name));
-                    return;
-                };
-                for item in items {
-                    if let Some(pattern) = item.as_str() {
-                        config.files_exclude.push(pattern.to_owned());
-                    } else {
-                        problems.push(t!("config-item-not-string", name = name));
-                    }
-                }
-            },
-            write: |config| {
-                (!config.files_exclude.is_empty()).then(|| {
-                    Json::Array(
-                        config
-                            .files_exclude
-                            .iter()
-                            .cloned()
-                            .map(Json::String)
-                            .collect(),
-                    )
-                })
-            },
-        },
-        bool_field!("rememberRecent", remember_recent_files),
-        Field {
-            key: "visibility",
-            read: |config, value, name, problems| {
-                config.files_visibility = match value.as_str() {
-                    Some("all") => Some(FileTreeVisibility::All),
-                    Some("supported") => Some(FileTreeVisibility::SupportedOnly),
-                    Some("custom") => Some(FileTreeVisibility::Custom),
-                    _ => {
-                        problems.push(t!("config-files-visibility-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .files_visibility
-                    .map(|v| Json::String(v.name().into()))
-            },
-        },
-        Field {
-            key: "eol",
-            read: |config, value, name, problems| {
-                config.default_line_ending = match value.as_str() {
-                    Some("lf") => Some(DefaultEol::Lf),
-                    Some("crlf") => Some(DefaultEol::CrLf),
-                    _ => {
-                        problems.push(t!("config-eol-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .default_line_ending
-                    .map(|eol| Json::String(eol.name().into()))
-            },
-        },
-        bool_field!("insertFinalNewline", insert_final_newline),
-    ];
-
-    /// 顶层的单值设置，写在各节之后。
-    const TOP_LEVEL: &[Field<Self>] = &[
-        Field {
-            key: "theme",
-            read: |config, value, name, problems| {
-                config.theme = match value.as_str() {
-                    Some("auto") => Some(ThemeChoice::Auto),
-                    Some("dark") => Some(ThemeChoice::Dark),
-                    Some("light") => Some(ThemeChoice::Light),
-                    _ => {
-                        problems.push(t!("config-theme-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                let theme = match config.theme? {
-                    ThemeChoice::Auto => "auto",
-                    ThemeChoice::Dark => "dark",
-                    ThemeChoice::Light => "light",
-                };
-                Some(Json::String(theme.to_owned()))
-            },
-        },
-        string_field!("lightTheme", light_theme),
-        string_field!("darkTheme", dark_theme),
-        Field {
-            key: "language",
-            read: |config, value, name, problems| {
-                config.language = value.as_str().and_then(LocaleChoice::from_key);
-                if config.language.is_none() {
-                    problems.push(t!("config-language-invalid", name = name));
-                }
-            },
-            write: |config| Some(Json::String(config.language?.key().to_owned())),
-        },
-    ];
-
-    /// `editor` 一节。
-    const EDITOR: &[Field<Self>] = &[
-        string_field!("font", editor_font),
-        Field {
-            key: "size",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-font-size");
-                config.editor_size =
-                    read_number(value, name, Config::EDITOR_SIZE_RANGE, label, problems)
-            },
-            write: |config| config.editor_size.map(number),
-        },
-        Field {
-            key: "tabWidth",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-tab-width");
-                config.tab_width =
-                    read_number(value, name, Config::TAB_WIDTH_RANGE, label, problems)
-                        .filter(|v| {
-                            let whole = v.fract() == 0.0;
-                            if !whole {
-                                let value = v.to_string();
-                                problems.push(t!("config-not-integer", name = name, value = value));
-                            }
-                            whole
-                        })
-                        .map(|v| v as usize)
-            },
-            write: |config| config.tab_width.map(|width| Json::Number(width as f64)),
-        },
-        Field {
-            key: "autoSave",
-            // 早先的版本是开关：`true` 即切换焦点时保存。
-            read: |config, value, name, problems| {
-                config.auto_save = match (value, value.as_str()) {
-                    (Json::Bool(false), _) | (_, Some("off")) => Some(AutoSave::Off),
-                    (Json::Bool(true), _) | (_, Some("onFocusChange")) => {
-                        Some(AutoSave::OnFocusChange)
-                    }
-                    (_, Some("afterDelay")) => Some(AutoSave::AfterDelay),
-                    _ => {
-                        problems.push(t!("config-auto-save-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                let value = match config.auto_save? {
-                    AutoSave::Off => "off",
-                    AutoSave::OnFocusChange => "onFocusChange",
-                    AutoSave::AfterDelay => "afterDelay",
-                };
-                Some(Json::String(value.into()))
-            },
-        },
-        bool_field!("hotExit", hot_exit),
-        bool_field!("confirmClose", confirm_close),
-        bool_field!("restoreFolder", restore_folder),
-        Field {
-            key: "startupBehavior",
-            read: |config, value, name, problems| {
-                config.startup_behavior = match value.as_str() {
-                    Some("new-file") => Some(StartupBehavior::NewFile),
-                    Some("restore-folders") => Some(StartupBehavior::RestoreFolders),
-                    Some("restore-files-and-folders") => {
-                        Some(StartupBehavior::RestoreFilesAndFolders)
-                    }
-                    _ => {
-                        problems.push(t!("config-startup-behavior-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .startup_behavior
-                    .map(|behavior| Json::String(behavior.name().into()))
-            },
-        },
-        string_field!("defaultFileLocation", default_file_location),
-        bool_field!("openFolderInNewWindow", open_folder_in_new_window),
-        Field {
-            key: "dropFolder",
-            read: |config, value, name, problems| {
-                config.drop_folder = match value.as_str() {
-                    Some("ask") => Some(FolderDrop::Ask),
-                    Some("add") => Some(FolderDrop::Add),
-                    Some("open") => Some(FolderDrop::Open),
-                    _ => {
-                        problems.push(t!("config-drop-folder-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                let value = match config.drop_folder? {
-                    FolderDrop::Ask => "ask",
-                    FolderDrop::Add => "add",
-                    FolderDrop::Open => "open",
-                };
-                Some(Json::String(value.into()))
-            },
-        },
-        bool_field!("stickyScroll", sticky_scroll),
-        bool_field!("wordWrap", word_wrap),
-        bool_field!("wholeLines", whole_lines),
-        bool_field!("minimap", minimap),
-        bool_field!("smoothScrolling", smooth_scrolling),
-        bool_field!("outline", outline),
-        Field {
-            key: "renderWhitespace",
-            read: |config, value, name, problems| {
-                config.render_whitespace = match value.as_str() {
-                    Some("none") => Some(RenderWhitespace::None),
-                    Some("selection") => Some(RenderWhitespace::Selection),
-                    Some("trailing") => Some(RenderWhitespace::Trailing),
-                    Some("all") => Some(RenderWhitespace::All),
-                    _ => {
-                        problems.push(t!("config-render-whitespace-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                let value = match config.render_whitespace? {
-                    RenderWhitespace::None => "none",
-                    RenderWhitespace::Selection => "selection",
-                    RenderWhitespace::Trailing => "trailing",
-                    RenderWhitespace::All => "all",
-                };
-                Some(Json::String(value.to_owned()))
-            },
-        },
-        bool_field!("diffInline", diff_inline),
-        bool_field!("lineNumbers", line_numbers),
-        bool_field!("statusBar", status_bar),
-        bool_field!("restoreWindow", restore_window),
-    ];
-
-    /// `ui` 一节。
-    const UI: &[Field<Self>] = &[
-        string_field!("font", ui_font),
-        bool_field!("animations", ui_animations),
-        bool_field!("persistentTabs", ui_persistent_tabs),
-        bool_field!("menuButton", ui_menu_button),
-        Field {
-            // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。
-            key: "perfHud",
-            read: |_, _, _, _| {},
-            write: |_| None,
-        },
-        Field {
-            key: "size",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-font-size");
-                config.ui_size = read_number(value, name, Config::UI_SIZE_RANGE, label, problems)
-            },
-            write: |config| config.ui_size.map(number),
-        },
-        Field {
-            key: "zoom",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-zoom");
-                config.ui_zoom = read_number(value, name, Config::ZOOM_RANGE, label, problems)
-                    .map(|zoom| zoom.round() as u16);
-            },
-            write: |config| config.ui_zoom.map(|zoom| number(f32::from(zoom))),
-        },
-        Field {
-            key: "fontWeight",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-font-weight");
-                let range = Config::FONT_WEIGHT_RANGE;
-                config.ui_font_weight =
-                    read_number(value, name, range, label, problems).map(|w| w.round() as u16);
-            },
-            write: |config| {
-                config
-                    .ui_font_weight
-                    .map(|weight| number(f32::from(weight)))
-            },
-        },
-        Field {
-            // `titleBarStyle` 在配置中是字符串，读入后只保留是否用系统的标题栏。
-            key: "titleBarStyle",
-            read: |config, value, name, problems| match value.as_str() {
-                Some("custom") => config.ui_native_title_bar = Some(false),
-                Some("native") => config.ui_native_title_bar = Some(true),
-                _ => problems.push(t!("config-title-bar-style-invalid", name = name)),
-            },
-            write: |config| {
-                let native = config.ui_native_title_bar?;
-                Some(Json::String(
-                    if native { "native" } else { "custom" }.into(),
-                ))
-            },
-        },
-    ];
-
-    /// `tree` 一节。
-    const TREE: &[Field<Self>] = &[
-        bool_field!("confirmDragAndDrop", confirm_drag_and_drop),
-        bool_field!("compactFolders", compact_folders),
-        bool_field!("previewOnClick", preview_on_click),
-    ];
-
-    /// `markdown` 一节。
-    const MARKDOWN: &[Field<Self>] = &[
-        string_field!("bodyFont", markdown_body_font),
-        bool_field!("customFontSize", markdown_custom_font_size),
-        Field {
-            key: "fontSize",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-font-size");
-                config.markdown_font_size = read_number(
-                    value,
-                    name,
-                    Config::MARKDOWN_FONT_SIZE_RANGE,
-                    label,
-                    problems,
-                );
-            },
-            write: |config| config.markdown_font_size.map(number),
-        },
-        Field {
-            key: "lineHeight",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-line-height");
-                config.markdown_line_height =
-                    read_number(value, name, Config::LINE_HEIGHT_RANGE, label, problems);
-            },
-            write: |config| config.markdown_line_height.map(number),
-        },
-        Field {
-            key: "contentWidth",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-content-width");
-                config.markdown_content_width =
-                    read_number(value, name, Config::CONTENT_WIDTH_RANGE, label, problems)
-                        .map(|w| w.round() as u16);
-            },
-            write: |config| config.markdown_content_width.map(|w| number(f32::from(w))),
-        },
-        Field {
-            key: "paragraphSpacing",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-paragraph-spacing");
-                config.markdown_paragraph_spacing = read_number(
-                    value,
-                    name,
-                    Config::PARAGRAPH_SPACING_RANGE,
-                    label,
-                    problems,
-                );
-            },
-            write: |config| config.markdown_paragraph_spacing.map(number),
-        },
-        Field {
-            key: "letterSpacing",
-            read: |config, value, name, problems| {
-                config.markdown_letter_spacing = read_number(
-                    value,
-                    name,
-                    Config::LETTER_SPACING_RANGE,
-                    t!("config-label-letter-spacing"),
-                    problems,
-                );
-            },
-            write: |config| config.markdown_letter_spacing.map(number),
-        },
-        bool_field!("remoteImages", markdown_remote_images),
-        bool_field!("lineNumbers", markdown_line_numbers),
-        bool_field!("codeLineNumbers", markdown_code_line_numbers),
-        bool_field!("shortcuts", markdown_shortcuts),
-        bool_field!("focusMode", markdown_focus),
-        bool_field!("typewriterMode", markdown_typewriter),
-        bool_field!("preserveLineBreaks", markdown_preserve_line_breaks),
-        bool_field!("selectionToolbar", markdown_selection_toolbar),
-        bool_field!("autoPair", markdown_auto_pair),
-        bool_field!("tabEscape", markdown_tab_escape),
-        string_field!("imageFolder", markdown_image_folder),
-        string_field!("imageName", markdown_image_name),
-        Field {
-            key: "dropFileAction",
-            read: |config, value, name, problems| {
-                config.markdown_drop_file_action = match value.as_str() {
-                    Some("open") => Some(DropFileAction::Open),
-                    Some("insertLink") => Some(DropFileAction::InsertLink),
-                    Some("ask") => Some(DropFileAction::Ask),
-                    _ => {
-                        problems.push(t!("config-drop-file-action-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_drop_file_action
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
-        Field {
-            key: "textWidth",
-            read: |config, value, name, problems| {
-                config.markdown_text_width = match value.as_str() {
-                    Some("standard") => Some(TextWidth::Standard),
-                    Some("wide") => Some(TextWidth::Wide),
-                    Some("full") => Some(TextWidth::Full),
-                    _ => {
-                        problems.push(t!("config-text-width-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                let value = match config.markdown_text_width? {
-                    TextWidth::Standard => "standard",
-                    TextWidth::Wide => "wide",
-                    TextWidth::Full => "full",
-                };
-                Some(Json::String(value.into()))
-            },
-        },
-    ];
-
-    /// `update` 一节。
-    const UPDATE: &[Field<Self>] = &[
-        bool_field!("autoCheck", update_auto_check),
-        Field {
-            key: "channel",
-            read: |config, value, name, problems| {
-                config.update_channel = match value.as_str() {
-                    Some("stable") => Some(UpdateChannel::Stable),
-                    Some("beta") => Some(UpdateChannel::Beta),
-                    _ => {
-                        problems.push(t!("config-update-channel-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .update_channel
-                    .map(|channel| Json::String(channel.name().to_owned()))
-            },
-        },
-    ];
-
-    /// `terminal` 一节。
-    const TERMINAL: &[Field<Self>] = &[
-        Field {
-            key: "external",
-            // 只有空白视为没写，使用系统默认的终端程序，不报告。
-            read: |config, value, name, problems| match value.as_str() {
-                Some(app) => {
-                    let app = app.trim();
-                    config.external_terminal = (!app.is_empty()).then(|| app.to_owned());
-                }
-                None => problems.push(t!("config-not-string", name = name)),
-            },
-            write: |config| config.external_terminal.clone().map(Json::String),
-        },
-        bool_field!("enabled", terminal_enabled),
-        string_field!("font", terminal_font),
-        Field {
-            key: "size",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-font-size");
-                config.terminal_size =
-                    read_number(value, name, Config::EDITOR_SIZE_RANGE, label, problems)
-            },
-            write: |config| config.terminal_size.map(number),
-        },
-        string_field!("shell", terminal_shell),
-        bool_field!("shellIntegration", terminal_shell_integration),
-        bool_field!("confirmClose", terminal_confirm_close),
-        bool_field!("prompt", terminal_prompt),
-        bool_field!("copyOnSelect", terminal_copy_on_select),
-        bool_field!("boldIsBright", terminal_bold_is_bright),
-        bool_field!("verticalTabs", terminal_vertical_tabs),
-        bool_field!("applicationPriority", terminal_application_priority),
-        Field {
-            // `position` 在配置里是字符串，读入后只保留是否在右边。
-            key: "position",
-            read: |config, value, name, problems| match value.as_str() {
-                Some("bottom") => config.terminal_right = Some(false),
-                Some("right") => config.terminal_right = Some(true),
-                _ => problems.push(t!("config-terminal-position-invalid", name = name)),
-            },
-            write: |config| {
-                let right = config.terminal_right?;
-                Some(Json::String(if right { "right" } else { "bottom" }.into()))
-            },
-        },
-        Field {
-            key: "scrollback",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-lines");
-                config.terminal_scrollback =
-                    read_number(value, name, Config::SCROLLBACK_RANGE, label, problems)
-                        .map(|n| n.round() as u32);
-            },
-            write: |config| config.terminal_scrollback.map(|n| number(n as f32)),
-        },
-        Field {
-            key: "minimumContrast",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-contrast");
-                config.terminal_minimum_contrast =
-                    read_number(value, name, Config::CONTRAST_RANGE, label, problems);
-            },
-            write: |config| config.terminal_minimum_contrast.map(number),
-        },
-        Field {
-            key: "optionAsMeta",
-            read: |config, value, name, problems| {
-                config.option_as_meta = match value.as_str() {
-                    Some("left") => Some(OptionAsMeta::Left),
-                    Some("right") => Some(OptionAsMeta::Right),
-                    Some("both") => Some(OptionAsMeta::Both),
-                    Some("none") => Some(OptionAsMeta::None),
-                    _ => {
-                        problems.push(t!("config-option-as-meta-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                config
-                    .option_as_meta
-                    .map(|o| Json::String(o.name().to_owned()))
-            },
-        },
-    ];
-
-    /// `network` 一节。
-    const NETWORK: &[Field<Self>] = &[bool_field!("systemProxy", system_proxy)];
-
-    /// `keyboard` 一节：键位方案和改过的快捷键；命令名和按键写法由应用检查。
-    const KEYBOARD: &[Field<Self>] = &[
-        Field {
-            key: "keymap",
-            read: |config, value, name, problems| {
-                config.keymap = match value.as_str() {
-                    Some(key @ ("idea" | "vscode")) => Some(key.to_owned()),
-                    _ => {
-                        problems.push(t!("config-keymap-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| config.keymap.clone().map(Json::String),
-        },
-        Field {
-            key: "shortcuts",
-            read: |config, value, name, problems| {
-                let entries = value.as_object().and_then(|object| {
-                    (object.iter())
-                        .map(|(command, keys)| {
-                            let keys = keys.as_array()?.iter().map(|key| key.as_str());
-                            let keys: Option<Vec<&str>> = keys.collect();
-                            Some((
-                                command.clone(),
-                                keys?.into_iter().map(str::to_owned).collect(),
-                            ))
-                        })
-                        .collect::<Option<BTreeMap<String, Vec<String>>>>()
-                });
-                match entries {
-                    Some(entries) => config.shortcuts = entries,
-                    None => problems.push(t!("config-shortcuts-invalid", name = name)),
-                }
-            },
-            write: |config| {
-                (!config.shortcuts.is_empty()).then(|| {
-                    let keys = |keys: &Vec<String>| {
-                        Json::Array(keys.iter().cloned().map(Json::String).collect())
-                    };
-                    let object = config.shortcuts.iter().map(|(k, v)| (k.clone(), keys(v)));
-                    Json::Object(object.collect())
-                })
-            },
-        },
-    ];
-
-    /// `format` 一节，用户配置和项目配置共用。
-    ///
-    /// 语言可以写 id 或状态栏上显示的名字（如 `json`、`JSON`），统一存成 id。
-    const FORMAT: &[Field<Self>] = &[
-        bool_field!("onSave", format_on_save),
-        Field {
-            key: "onSaveExclude",
-            read: |config, value, name, problems| {
-                let Some(items) = value.as_array() else {
-                    problems.push(t!("config-not-array", name = name));
-                    return;
-                };
-                for item in items {
-                    let Some(language) = item.as_str() else {
-                        problems.push(t!("config-item-not-string", name = name));
-                        continue;
-                    };
-                    if let Some(id) = language_id(language, name, problems)
-                        && !config.format_on_save_exclude.contains(&id)
-                    {
-                        config.format_on_save_exclude.push(id);
-                    }
-                }
-            },
-            write: |config| {
-                let ids = &config.format_on_save_exclude;
-                (!ids.is_empty())
-                    .then(|| Json::Array(ids.iter().cloned().map(Json::String).collect()))
-            },
-        },
-        Field {
-            key: "commands",
-            read: |config, value, name, problems| {
-                read_commands(value, name, &mut config.format_commands, problems)
-            },
-            write: |config| commands_json(&config.format_commands),
-        },
-        bool_field!("fixOnSave", fix_on_save),
-        Field {
-            key: "fixCommands",
-            read: |config, value, name, problems| {
-                read_commands(value, name, &mut config.fix_commands, problems)
-            },
-            write: |config| commands_json(&config.fix_commands),
-        },
-    ];
-
-    /// `attribution` 一节，用户配置和项目配置共用。
-    const ATTRIBUTION: &[Field<Self>] = &[
-        bool_field!("enabled", attribution_enabled),
-        bool_field!("showHighlights", attribution_show_highlights),
-    ];
-
-    /// 项目配置 `.plinth/config.json` 允许覆盖的 `markdown` 字段。
-    const PROJECT_MARKDOWN: &[Field<Self>] = &[
-        string_field!("imageFolder", markdown_image_folder),
-        string_field!("imageName", markdown_image_name),
-        Field {
-            key: "dropFileAction",
-            read: |config, value, name, problems| {
-                config.markdown_drop_file_action = match value.as_str() {
-                    Some("open") => Some(DropFileAction::Open),
-                    Some("insertLink") => Some(DropFileAction::InsertLink),
-                    Some("ask") => Some(DropFileAction::Ask),
-                    _ => {
-                        problems.push(t!("config-drop-file-action-invalid", name = name));
-                        None
-                    }
-                };
-            },
-            write: |config| {
-                config
-                    .markdown_drop_file_action
-                    .map(|choice| Json::String(choice.name().into()))
-            },
-        },
-    ];
-
-    /// `import` 一节：导入默认策略。
-    const IMPORT: &[Field<Self>] = &[
-        bool_field!("localizeImages", import_localize_images),
-        bool_field!("openAfter", import_open_after),
-    ];
-
-    /// `export` 一节：导出默认规则与外部工具。
-    const EXPORT: &[Field<Self>] = &[
-        Field {
-            key: "pdfPageSize",
-            read: |config, value, name, problems| {
-                config.export_pdf_page_size = match value.as_str() {
-                    Some("a4") => Some(PdfPageSize::A4),
-                    Some("letter") => Some(PdfPageSize::Letter),
-                    Some("a5") => Some(PdfPageSize::A5),
-                    _ => {
-                        problems.push(t!("config-pdf-page-size-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                config
-                    .export_pdf_page_size
-                    .map(|size| Json::String(size.name().to_owned()))
-            },
-        },
-        bool_field!("htmlInlineAssets", export_html_inline_assets),
-        Field {
-            key: "markdownFrontMatter",
-            read: |config, value, name, problems| {
-                config.export_markdown_front_matter = match value.as_str() {
-                    Some("keep") => Some(FrontMatterExport::Keep),
-                    Some("strip") => Some(FrontMatterExport::Strip),
-                    _ => {
-                        problems.push(t!("config-front-matter-export-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| {
-                config
-                    .export_markdown_front_matter
-                    .map(|mode| Json::String(mode.name().to_owned()))
-            },
-        },
-        string_field!("pandocPath", export_pandoc_path),
-    ];
-
-    /// `sync` 一节：外部冲突处理偏好。
-    const SYNC: &[Field<Self>] = &[Field {
-        key: "conflictPolicy",
-        read: |config, value, name, problems| {
-            config.sync_conflict_policy = match value.as_str() {
-                Some("auto-merge") => Some(SyncConflictPolicy::AutoMerge),
-                Some("always-ask") => Some(SyncConflictPolicy::AlwaysAsk),
-                _ => {
-                    problems.push(t!("config-sync-conflict-policy-invalid", name = name));
-                    None
-                }
-            }
-        },
-        write: |config| {
-            config
-                .sync_conflict_policy
-                .map(|policy| Json::String(policy.name().to_owned()))
-        },
-    }];
-
-    /// `experimental` 一节，存放尚未稳定的实验性功能开关。
-    const EXPERIMENTAL: &[Field<Self>] = &[
-        bool_field!("agent", experimental_agent),
-        bool_field!("extensions", experimental_extensions),
-    ];
-
-    /// 在 `fields` 中找键名为 `key` 的一项。
-    fn find<'a>(fields: &'a [Field<Self>], key: &str) -> Option<&'a Field<Self>> {
-        fields.iter().find(|field| field.key == key)
-    }
-
-    /// 顶层的 `key` 是否是认识的设置：[`Config::SECTIONS`] 中某一节的名字，或 [`Config::TOP_LEVEL`] 中的一项。
-    fn is_known(key: &str) -> bool {
-        Self::SECTIONS.iter().any(|&(name, _)| name == key)
-            || Self::find(Self::TOP_LEVEL, key).is_some()
-    }
-
-    /// 把名为 `name` 的一节读入 `config`：不是对象，或其中有 `fields` 以外的键时，记入 `problems`。
-    fn read_section(
-        config: &mut Self,
-        name: &str,
-        fields: &[Field<Self>],
-        section: &Json,
-        problems: &mut Vec<String>,
-    ) {
-        let Some(values) = section.as_object() else {
-            problems.push(t!("config-not-object", name = name));
-            return;
-        };
-        for (key, value) in values {
-            match Self::find(fields, key) {
-                Some(field) => (field.read)(config, value, &format!("{name}.{key}"), problems),
-                None => problems.push(t!("config-unknown-key", key = format!("{name}.{key}"))),
-            }
-        }
-    }
-}
-
-/// 把 `f32` 转成 JSON 数字，按 `f32` 的最短十进制写法输出：`12.3` 不写成 `12.300000190734863`。
-fn number(value: f32) -> Json {
-    Json::Number(value.to_string().parse().unwrap_or(f64::from(value)))
 }
 
 #[cfg(test)]

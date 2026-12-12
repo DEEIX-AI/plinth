@@ -3,16 +3,16 @@
 use plinth_i18n::t;
 use plinth_render::{FontKind, Rect};
 
-use super::agent::{CARD_GAP, CARD_PAD_X, CARD_PAD_Y};
+use super::agent::{CARD_GAP, CARD_PAD_X, CARD_PAD_Y, TOGGLE_ROW_H, ToggleItem};
 use super::{
-    SETTINGS_BOTTOM, SETTINGS_DESC_LINE, SETTINGS_PAD, SETTINGS_SWITCH_H, SETTINGS_SWITCH_W,
-    Setting, SettingsPart, wrap_text,
+    SETTINGS_BOTTOM, SETTINGS_CONTROL_H, SETTINGS_DESC_LINE, SETTINGS_PAD, SETTINGS_SWITCH_H,
+    SETTINGS_SWITCH_W, Setting, SettingsPart, wrap_text,
 };
 use crate::app::App;
 use crate::extensions::Tier;
 
 const PILL_H: f32 = 20.0;
-const ACTION_BTN_H: f32 = 26.0;
+const ACTION_BTN_H: f32 = SETTINGS_CONTROL_H;
 const BTN_GAP: f32 = 8.0;
 
 pub(crate) struct ExtActionButton {
@@ -27,6 +27,8 @@ pub(crate) struct ExtOverviewCard {
     pub(crate) badge: (&'static str, Rect),
     pub(crate) desc_lines: Vec<String>,
     pub(crate) desc_top: f32,
+    pub(crate) toggle: ToggleItem,
+    pub(crate) toggle_group: Rect,
     pub(crate) buttons: Vec<ExtActionButton>,
 }
 
@@ -148,13 +150,30 @@ pub(crate) fn compute(
             .map(str::to_owned)
             .collect();
     let desc_h = (desc_lines.len().max(1) as f32) * SETTINGS_DESC_LINE;
-    let ov_h = (desc_top + desc_h - y) + CARD_PAD_Y;
+    let toggle_top = desc_top + desc_h + 12.0;
+    let toggle_group = Rect::new(x + CARD_PAD_X, toggle_top, inner_w, TOGGLE_ROW_H);
+    let track = Rect::new(
+        toggle_group.right() - super::SETTINGS_INSET - SETTINGS_SWITCH_W,
+        toggle_group.y + (TOGGLE_ROW_H - SETTINGS_SWITCH_H) / 2.0,
+        SETTINGS_SWITCH_W,
+        SETTINGS_SWITCH_H,
+    );
+    parts.push((track, SettingsPart::Switch(Setting::ExperimentalExtensions)));
+    let toggle = ToggleItem {
+        row: toggle_group,
+        track,
+        setting: Setting::ExperimentalExtensions,
+        label: t!("settings-extensions-enable"),
+    };
+    let ov_h = (toggle_group.bottom() - y) + CARD_PAD_Y;
     let overview = ExtOverviewCard {
         rect: Rect::new(x, y, card_w, ov_h),
         title: ov_title,
         badge: (badge_text, badge_rect),
         desc_lines,
         desc_top,
+        toggle,
+        toggle_group,
         buttons,
     };
     y = overview.rect.bottom() + CARD_GAP;

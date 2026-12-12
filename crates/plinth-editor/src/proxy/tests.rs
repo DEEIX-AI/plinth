@@ -115,6 +115,82 @@ fn a_proxy_already_in_the_environment_is_left_alone() {
 }
 
 #[test]
+fn custom_proxy_validates_and_sets_expected_env_vars() {
+    assert_eq!(
+        validate_custom_proxy("127.0.0.1:7890"),
+        Some("http://127.0.0.1:7890".to_owned())
+    );
+    assert_eq!(
+        validate_custom_proxy("http://127.0.0.1:7890"),
+        Some("http://127.0.0.1:7890".to_owned())
+    );
+    assert_eq!(
+        validate_custom_proxy("socks5h://127.0.0.1:1080"),
+        Some("socks5h://127.0.0.1:1080".to_owned())
+    );
+    assert!(validate_custom_proxy("").is_none());
+    assert!(validate_custom_proxy("127.0.0.1").is_none());
+    assert!(validate_custom_proxy("127.0.0.1:0").is_none());
+    assert!(validate_custom_proxy("ftp://127.0.0.1:21").is_none());
+    assert!(validate_custom_proxy("http://bad host:7890").is_none());
+
+    assert_eq!(mode_from_config(None, None), ProxyMode::System);
+    assert_eq!(mode_from_config(Some(false), None), ProxyMode::Direct);
+    assert_eq!(
+        mode_from_config(Some(false), Some("127.0.0.1:7890")),
+        ProxyMode::Custom("127.0.0.1:7890".to_owned())
+    );
+
+    let mut command = Command::new("curl");
+    apply_with_mode(
+        &mut command,
+        |_| None,
+        &ProxyMode::Custom("127.0.0.1:7890".to_owned()),
+    );
+    let envs: std::collections::HashMap<_, _> = command
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.unwrap().to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        envs.get("http_proxy").map(String::as_str),
+        Some("http://127.0.0.1:7890")
+    );
+    assert_eq!(
+        envs.get("https_proxy").map(String::as_str),
+        Some("http://127.0.0.1:7890")
+    );
+
+    let mut socks = Command::new("curl");
+    apply_with_mode(
+        &mut socks,
+        |_| None,
+        &ProxyMode::Custom("socks5h://127.0.0.1:1080".to_owned()),
+    );
+    let envs: std::collections::HashMap<_, _> = socks
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.unwrap().to_string_lossy().into_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        envs.get("all_proxy").map(String::as_str),
+        Some("socks5h://127.0.0.1:1080")
+    );
+
+    let mut direct = Command::new("curl");
+    apply_with_mode(&mut direct, |_| None, &ProxyMode::Direct);
+    assert_eq!(direct.get_envs().count(), 0);
+}
+
+#[test]
 fn address_prefixes_become_networks_and_odd_patterns_are_dropped() {
     let list = |entries: &[&str]| {
         let entries: Vec<String> = entries.iter().map(|&e| e.to_owned()).collect();

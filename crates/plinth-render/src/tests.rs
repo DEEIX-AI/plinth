@@ -750,3 +750,45 @@ fn visual_clusters_cache_hits_promotes_and_invalidates_on_set_fonts() {
     let after_reset = cache.visual_clusters(FontKind::Body, Faux::default(), 16.0, sample);
     assert!(!Rc::ptr_eq(&still_cached, &after_reset));
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn text_family_renders_requested_family_and_falls_back_cleanly() {
+    let mut r1 = Renderer::offscreen(240.0, 48.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let mut r2 = Renderer::offscreen(240.0, 48.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let mut w_mono = 0.0;
+    let mut w_prop = 0.0;
+    r1.draw(|frame| {
+        let clip = frame.bounds();
+        w_mono = frame.text_family(
+            "Menlo",
+            14.0,
+            10.0,
+            28.0,
+            "iiii WWWW 永字",
+            Color::hex(0x111111),
+            clip,
+        );
+    });
+    r2.draw(|frame| {
+        let clip = frame.bounds();
+        w_prop = frame.text_family(
+            "Helvetica",
+            14.0,
+            10.0,
+            28.0,
+            "iiii WWWW 永字",
+            Color::hex(0x111111),
+            clip,
+        );
+    });
+    assert_ne!(
+        r1.image().unwrap().pixels,
+        r2.image().unwrap().pixels,
+        "Menlo and Helvetica specimens must render distinctly"
+    );
+    assert!(
+        w_mono > w_prop,
+        "Menlo fixed advance should exceed Helvetica 'iiii'"
+    );
+}

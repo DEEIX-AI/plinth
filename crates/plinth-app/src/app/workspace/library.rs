@@ -129,7 +129,7 @@ pub(crate) struct Card {
 }
 
 impl Card {
-    fn is_folder(&self) -> bool {
+    pub(crate) fn is_folder(&self) -> bool {
         matches!(self.content, CardContent::Folder(_))
     }
 
@@ -291,12 +291,6 @@ impl Library {
         self.cards
             .get(card)
             .map_or_else(FolderPose::default, |c| self.folders.pose(&c.path))
-    }
-
-    pub(crate) fn card_hover_unit(&self, card: usize) -> f32 {
-        self.cards
-            .get(card)
-            .map_or(0.0, |c| self.folders.card_hover_unit(&c.path))
     }
 
     pub(crate) fn card_offset(&self, card: usize) -> [f32; 2] {
@@ -543,6 +537,8 @@ impl App {
             }
         }
         self.focus = focus;
+        self.outline_source_changed();
+        self.sync_outline(web_time::Instant::now());
         self.relayout();
         self.remember_workspace_visit();
         self.request_redraw();
@@ -624,8 +620,12 @@ impl App {
             .segment()
             .filter(|_| ws.selected == Some(index))
             .unwrap_or(&entry.path);
-        let browsing = self.library_shown();
         let notebook = self.notebook_sidebar();
+        if notebook && !self.library_shown() {
+            self.set_dir_expanded(index, None);
+            return;
+        }
+        let browsing = self.library_shown();
         let can_browse = (notebook || browsing)
             && self
                 .library_root()

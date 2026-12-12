@@ -29,6 +29,12 @@ pub enum StatusItem {
     Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
+    /// 字数统计：点击弹出字数统计单位切换菜单。
+    Words,
+    /// 界面缩放比例：点击弹出缩放档位选择菜单。
+    Zoom,
+    /// 反向链接计数：点击在侧栏中打开反向链接列表。
+    Backlinks,
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -57,9 +63,32 @@ impl App {
             self.click_update();
             return;
         }
+        if item == StatusItem::Backlinks {
+            self.panels.outline.mode = crate::app::OutlineMode::Backlinks;
+            self.show_outline();
+            self.refresh_outline_backlinks();
+            self.request_redraw();
+            return;
+        }
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };
+        if item == StatusItem::Words {
+            self.open_button_menu(
+                MenuButton::Status(item),
+                MenuTarget::WordCountUnit,
+                (rect.x - MENU_TITLE_INSET, rect.y),
+            );
+            return;
+        }
+        if item == StatusItem::Zoom {
+            self.open_button_menu(
+                MenuButton::Status(item),
+                MenuTarget::Zoom,
+                (rect.x - MENU_TITLE_INSET, rect.y),
+            );
+            return;
+        }
         let target = match (item, self.editor.active().map(|d| d.id)) {
             (_, None) => return,
             (StatusItem::Indent, Some(id)) => MenuTarget::Indent(id),
@@ -67,7 +96,14 @@ impl App {
             (StatusItem::Encoding, Some(id)) => MenuTarget::Encoding(id),
             (StatusItem::Language, Some(id)) => MenuTarget::Language(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
-            (StatusItem::Settings | StatusItem::Update, _) => return,
+            (
+                StatusItem::Settings
+                | StatusItem::Update
+                | StatusItem::Words
+                | StatusItem::Zoom
+                | StatusItem::Backlinks,
+                _,
+            ) => return,
         };
         self.open_button_menu(
             MenuButton::Status(item),

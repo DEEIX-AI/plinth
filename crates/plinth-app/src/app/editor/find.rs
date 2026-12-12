@@ -646,7 +646,7 @@ fn usable_seed(
 #[derive(Default)]
 pub struct FindBar {
     pub(in crate::app) open: bool,
-    pub(in crate::app) replace_open: bool,
+    pub(crate) replace_open: bool,
     /// 查找条上是否开启了「只显示匹配的行」。
     pub(crate) filter_lines: bool,
     /// 上次筛选使用的缓存键，以及筛选后是否隐藏了行。

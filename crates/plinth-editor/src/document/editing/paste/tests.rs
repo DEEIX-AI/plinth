@@ -401,3 +401,91 @@ fn cross_doc_markdown_copies_images_into_per_doc_asset_folder_even_for_siblings(
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn image_insert_policy_and_path_style_behave_as_configured() {
+    use plinth_config::{ImageInsertAction, ImagePathStyle};
+
+    let dir = std::env::temp_dir().join(format!("plinth-img-policy-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let root = dir.join("ws");
+    let docs = root.join("notes");
+    let assets = docs.join("assets");
+    let inside_other = root.join("gallery");
+    let outside = dir.join("external");
+    fs::create_dir_all(&assets).unwrap();
+    fs::create_dir_all(&inside_other).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+
+    let local_img = inside_other.join("diagram.png");
+    let ext_img = outside.join("photo.png");
+    fs::write(&local_img, b"local").unwrap();
+    fs::write(&ext_img, b"ext").unwrap();
+
+    // CopyExternal: 工作区内原图不复制，工作区外原图复制到 assets
+    let res_ext = bring_images_with_policy(
+        &docs,
+        &assets,
+        Some(&root),
+        &[local_img.clone(), ext_img.clone()],
+        ImageInsertAction::CopyExternal,
+    )
+    .unwrap();
+    assert_eq!(res_ext[0], local_img);
+    assert!(res_ext[1].starts_with(&assets));
+
+    // CopyAlways: 即使在工作区内的 gallery/diagram.png 也复制到 assets
+    let res_always = bring_images_with_policy(
+        &docs,
+        &assets,
+        Some(&root),
+        std::slice::from_ref(&local_img),
+        ImageInsertAction::CopyAlways,
+    )
+    .unwrap();
+    assert!(res_always[0].starts_with(&assets));
+    assert!(assets.join("diagram.png").is_file());
+
+    // KeepPath: 工作区外图片也不复制，保留原路径
+    let res_keep = bring_images_with_policy(
+        &docs,
+        &assets,
+        Some(&root),
+        std::slice::from_ref(&ext_img),
+        ImageInsertAction::KeepPath,
+    )
+    .unwrap();
+    assert_eq!(res_keep[0], ext_img);
+
+    let asset_pic = assets.join("diagram.png");
+    assert_eq!(
+        markdown_links_with_style(
+            Some(&docs),
+            Some(&root),
+            std::slice::from_ref(&asset_pic),
+            ImagePathStyle::Relative
+        )
+        .text,
+        "![diagram](assets/diagram.png)"
+    );
+    assert_eq!(
+        markdown_links_with_style(
+            Some(&docs),
+            Some(&root),
+            std::slice::from_ref(&asset_pic),
+            ImagePathStyle::DotSlash
+        )
+        .text,
+        "![diagram](./assets/diagram.png)"
+    );
+    let abs_snippet = markdown_links_with_style(
+        Some(&docs),
+        Some(&root),
+        std::slice::from_ref(&asset_pic),
+        ImagePathStyle::Absolute,
+    )
+    .text;
+    assert!(abs_snippet.starts_with("![diagram](/"), "{abs_snippet}");
+
+    let _ = fs::remove_dir_all(&dir);
+}

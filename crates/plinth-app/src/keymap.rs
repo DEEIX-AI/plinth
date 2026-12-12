@@ -1,6 +1,6 @@
 //! 键位表：每个命令在三个系统上的快捷键。
 //!
-//! 当前的键位表由选用的方案（[`Preset`]）和用户改过的键（[`Custom`]）合成，见 [`install`]。
+//! 当前的键位表由 Plinth 默认写作键位表（[`default_bindings`]）和用户改过的键（[`Custom`]）合成，见 [`install`]。
 //! 按键处理、命令面板、右键菜单、欢迎页和设置中的「快捷键」页都从当前的键位表读取快捷键。
 //!
 //! 一个命令可以对应多个键，每个键在表中占一条 [`Binding`]。
@@ -21,7 +21,7 @@ mod tests;
 pub use action::*;
 pub use custom::*;
 pub use page::*;
-pub use presets::Preset;
+pub use presets::default_bindings;
 pub use spec::*;
 pub use table::*;
 
@@ -270,6 +270,15 @@ impl Stroke {
     ///
     /// macOS 上是 `⌥⇧⌘F`，其他系统上是 `Shift+Alt+F`。
     pub fn label(self, os: Os) -> String {
+        self.format(os, false)
+    }
+
+    /// 返回带视觉留白的按键文字，供设置页胶囊展示（如 macOS 上的 `⌥ ⇧ ⌘ F`，其他系统上的 `Shift + Alt + F`）。
+    pub fn spaced_label(self, os: Os) -> String {
+        self.format(os, true)
+    }
+
+    fn format(self, os: Os, spaced: bool) -> String {
         let key = match self.key {
             KeyCode::Char(c) => c.to_uppercase().collect(),
             KeyCode::Numpad(c) => format!("NumPad{c}"),
@@ -299,18 +308,20 @@ impl Stroke {
         let m = self.mods;
         if os == Os::Mac {
             // macOS 上修饰键的显示顺序：⌃⌥⇧⌘。
-            let mut text = String::new();
-            for (bit, symbol) in [
-                (Mods::CTRL, '⌃'),
-                (Mods::ALT, '⌥'),
-                (Mods::SHIFT, '⇧'),
-                (Mods::META, '⌘'),
-            ] {
-                if m.has(bit) {
-                    text.push(symbol);
-                }
+            let mut parts: Vec<String> = [
+                (Mods::CTRL, "⌃"),
+                (Mods::ALT, "⌥"),
+                (Mods::SHIFT, "⇧"),
+                (Mods::META, "⌘"),
+            ]
+            .into_iter()
+            .filter(|&(bit, _)| m.has(bit))
+            .map(|(_, symbol)| symbol.to_owned())
+            .collect();
+            if !key.is_empty() {
+                parts.push(key);
             }
-            text + &key
+            parts.join(if spaced { " " } else { "" })
         } else {
             let meta = if os == Os::Windows { "Win" } else { "Super" };
             let mut parts: Vec<&str> = [
@@ -326,7 +337,7 @@ impl Stroke {
             if !key.is_empty() {
                 parts.push(&key);
             }
-            parts.join("+")
+            parts.join(if spaced { " + " } else { "+" })
         }
     }
 }
@@ -400,10 +411,6 @@ pub enum When {
     Tree,
     /// 「快捷键」页的搜索框里。
     KeysPage,
-    /// 焦点既不在编辑区也不在查找条的区域（文件树、搜索面板等）。
-    ///
-    /// 查找条与编辑区属于同一范围。
-    NotEditor,
     /// 终端面板里。
     Terminal,
     /// 所有区域。
@@ -440,7 +447,6 @@ impl When {
             When::Panel => PANEL,
             When::Tree => TREE,
             When::KeysPage => KEYS,
-            When::NotEditor => PANEL | TREE | OTHER,
             When::Terminal => TERMINAL,
             When::Everywhere => EDITOR | FIND | REPLACE | PANEL | TREE | OTHER | TERMINAL,
         }
@@ -469,7 +475,6 @@ impl When {
             When::Panel => Some(t!("cmd-when-panel")),
             When::Tree => Some(t!("cmd-when-tree")),
             When::KeysPage => Some(t!("cmd-when-keys-page")),
-            When::NotEditor => Some(t!("cmd-when-not-editor")),
             When::Terminal => Some(t!("cmd-when-terminal")),
             When::Everywhere => None,
         }
@@ -479,55 +484,60 @@ impl When {
 /// 「快捷键」页的分组，顺序与页面中从上到下一致。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
-    /// 常用。
-    General,
-    /// 文件。
-    File,
+    /// 写作与格式。
+    Writing,
     /// 编辑。
     Edit,
-    /// 查找。
-    Find,
-    /// 文件树。
-    Tree,
-    /// 视图。
+    /// 查找与导航。
+    Search,
+    /// 文件与工作区。
+    File,
+    /// 视图与窗口。
     View,
+    /// AI 内容归属。
+    Agent,
+    /// 终端。
+    Terminal,
 }
 
 impl Group {
     /// 全部分组，顺序与页面中从上到下一致。
-    pub const ALL: [Group; 6] = [
-        Group::General,
-        Group::File,
+    pub const ALL: [Group; 7] = [
+        Group::Writing,
         Group::Edit,
-        Group::Find,
-        Group::Tree,
+        Group::Search,
+        Group::File,
         Group::View,
+        Group::Agent,
+        Group::Terminal,
     ];
 
-    /// 组名是否已说明生效区域（编辑、查找、文件树）。
+    /// 组名是否已说明生效区域。
     ///
     /// 组名已说明生效区域时，组内命令不再标注生效范围。
     fn implies_scope(self) -> bool {
-        matches!(self, Group::Edit | Group::Find | Group::Tree)
+        matches!(
+            self,
+            Group::Writing | Group::Edit | Group::Agent | Group::Terminal
+        )
     }
 
     /// 返回分组的标题。
     pub fn title(self) -> &'static str {
         match self {
-            Group::General => t!("cmd-group-general"),
-            Group::File => t!("cmd-group-file"),
+            Group::Writing => t!("cmd-group-writing"),
             Group::Edit => t!("cmd-group-edit"),
-            Group::Find => t!("cmd-group-find"),
-            Group::Tree => t!("cmd-group-tree"),
+            Group::Search => t!("cmd-group-search"),
+            Group::File => t!("cmd-group-file"),
             Group::View => t!("cmd-group-view"),
+            Group::Agent => t!("cmd-group-agent"),
+            Group::Terminal => t!("cmd-group-terminal"),
         }
     }
 }
 
 /// 当前的键位表及按分组列出的「快捷键」页的行。
 struct Active {
-    preset: Preset,
-    label: Option<String>,
     table: std::sync::Arc<[Binding]>,
     rows: std::sync::Arc<[(Group, Vec<Row>)]>,
 }
@@ -543,30 +553,20 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// 改用方案 `preset` 和用户改过的键 `custom` 合成的键位表；同一进程中的各窗口共用。
-pub fn install(preset: Preset, custom: &Custom) {
-    install_with_layer(preset, None, None, custom);
+/// 用默认写作键位和用户改过的键 `custom` 合成键位表；同一进程中的各窗口共用。
+pub fn install(custom: &Custom) {
+    install_with_layer(None, custom);
 }
 
-/// 在方案 `preset` 上先叠加可选的扩展键位层 `layer`，再应用用户改过的键 `custom`。
-pub fn install_with_layer(
-    preset: Preset,
-    layer: Option<&Custom>,
-    label: Option<String>,
-    custom: &Custom,
-) {
+/// 在默认写作键位上先叠加可选的扩展键位层 `layer`，再应用用户改过的键 `custom`。
+pub fn install_with_layer(layer: Option<&Custom>, custom: &Custom) {
     let base = match layer {
-        Some(layer) => layer.apply(preset, Os::CURRENT),
-        None => preset.bindings(Os::CURRENT),
+        Some(layer) => layer.apply(Os::CURRENT),
+        None => default_bindings(Os::CURRENT),
     };
     let table: std::sync::Arc<[Binding]> = custom.apply_to(&base, Os::CURRENT).into();
     let rows = rows(&table, Os::CURRENT).into();
-    let active = std::sync::Arc::new(Active {
-        preset,
-        label,
-        table,
-        rows,
-    });
+    let active = std::sync::Arc::new(Active { table, rows });
     #[cfg(not(test))]
     {
         *ACTIVE
@@ -577,7 +577,7 @@ pub fn install_with_layer(
     ACTIVE.with_borrow_mut(|slot| *slot = Some(active));
 }
 
-/// 返回当前的键位表信息；尚未安装时先安装默认方案。
+/// 返回当前的键位表信息；尚未安装时先安装默认键位。
 fn active() -> std::sync::Arc<Active> {
     #[cfg(not(test))]
     let installed = ACTIVE
@@ -589,32 +589,13 @@ fn active() -> std::sync::Arc<Active> {
     if let Some(active) = installed {
         return active;
     }
-    install(Preset::default(), &Custom::default());
+    install(&Custom::default());
     active()
 }
 
 /// 返回当前编译目标系统上正在使用的绑定表。
 pub fn current() -> std::sync::Arc<[Binding]> {
     active().table.clone()
-}
-
-/// 返回正在使用的方案。
-pub fn current_preset() -> Preset {
-    active().preset
-}
-
-/// 当前是否正在使用扩展贡献的自定义键位方案。
-pub fn is_extension_keymap_active() -> bool {
-    active().label.is_some()
-}
-
-/// 返回当前键位方案在设置页展示的名称（优先显示已激活的扩展键位方案名）。
-pub fn current_keymap_title() -> String {
-    let active = active();
-    active
-        .label
-        .clone()
-        .unwrap_or_else(|| active.preset.title().to_owned())
 }
 
 /// 返回当前的绑定表按分组列出的全部命令的快捷键（见 [`rows`]）。

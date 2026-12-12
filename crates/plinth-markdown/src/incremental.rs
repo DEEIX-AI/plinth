@@ -262,7 +262,7 @@ fn plan_local(
         return None;
     }
 
-    let local = super::parse_with_line_breaks(&window_text, doc.preserve_line_breaks);
+    let local = super::parse_with_options(&window_text, doc.parse_options);
     if local.blocks.is_empty()
         || local.properties.is_some()
         || local.has_link_defs
@@ -543,7 +543,7 @@ pub fn reparse_list_items_local(
         {
             return None;
         }
-        let local = super::parse_with_line_breaks(&raw, doc.preserve_line_breaks);
+        let local = super::parse_with_options(&raw, doc.parse_options);
         let [Block::List(_, items)] = local.blocks.as_slice() else {
             return None;
         };

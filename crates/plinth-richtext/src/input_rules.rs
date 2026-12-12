@@ -51,6 +51,18 @@ pub fn plan_space_input_rule(
     leaf: Option<&LiveLeaf>,
     line_ending: LineEnding,
 ) -> Option<InputRulePlan> {
+    plan_space_input_rule_with(rope, selection, leaf, line_ending, true)
+}
+
+/// 规划空格触发的行首输入规则（如 `[]` / `-[]` / `- [` + 空格 -> `- [ ] `）；
+/// `cjk_shortcuts` 为真时同时支持行首 `＃`、`＞`、`1、`、`【】`、`·` 等全角符号触发。
+pub fn plan_space_input_rule_with(
+    rope: &Rope,
+    selection: Selection,
+    leaf: Option<&LiveLeaf>,
+    line_ending: LineEnding,
+    cjk_shortcuts: bool,
+) -> Option<InputRulePlan> {
     if !selection.is_empty() || leaf.is_some_and(|l| !l.prose) {
         return None;
     }
@@ -65,7 +77,9 @@ pub fn plan_space_input_rule(
             rope.byte_to_char(caret + edit.after),
             edit.text,
         )
-    } else if let Some((before_bytes, replace)) = fullwidth_block_prefix(&text[..at]) {
+    } else if cjk_shortcuts
+        && let Some((before_bytes, replace)) = fullwidth_block_prefix(&text[..at])
+    {
         (rope.byte_to_char(caret - before_bytes), caret_char, replace)
     } else {
         return None;
@@ -116,6 +130,15 @@ fn fullwidth_block_prefix(before: &str) -> Option<(usize, String)> {
                 indent_trimmed.len(),
                 format!("{} ", ">".repeat(quote_count)),
             ));
+        }
+        if matches!(
+            indent_trimmed,
+            "【】" | "-【】" | "- 【】" | "【 】" | "-【 】"
+        ) {
+            return Some((indent_trimmed.len(), "- [ ] ".to_owned()));
+        }
+        if matches!(indent_trimmed, "·" | "•" | "—") {
+            return Some((indent_trimmed.len(), "- ".to_owned()));
         }
     }
     if enter::list_prefix(before).is_some() {

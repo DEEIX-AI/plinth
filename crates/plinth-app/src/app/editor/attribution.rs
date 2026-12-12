@@ -95,22 +95,31 @@ impl App {
             self.attribution.project_enabled = None;
             self.attribution.project_show_highlights = None;
             self.panels.project_image_folder = None;
+            self.panels.project_markdown = Default::default();
             return;
         };
         if let Some((project, _)) = Config::load_project(root) {
             self.attribution.project_enabled = project.attribution_enabled;
             self.attribution.project_show_highlights = project.attribution_show_highlights;
             self.panels.project_image_folder = project.markdown_image_folder;
+            self.panels.project_markdown = crate::app::workspace::ProjectMarkdownOverrides {
+                image_name: project.markdown_image_name,
+                image_insert_action: project.markdown_image_insert_action,
+                image_path_style: project.markdown_image_path_style,
+                localize_remote_images: project.markdown_image_localize_remote,
+                drop_file_action: project.markdown_drop_file_action,
+            };
         } else {
             self.attribution.project_enabled = None;
             self.attribution.project_show_highlights = None;
             self.panels.project_image_folder = None;
+            self.panels.project_markdown = Default::default();
         }
     }
 
-    /// 是否启用实验性「连接 Agent 与 AI 内容归属」模块，默认关闭。
+    /// 是否启用「连接 Agent 与 AI 内容归属」模块（默认可用，可在配置中显式关闭）。
     pub(crate) fn agent_enabled(&self) -> bool {
-        cfg!(feature = "experimental-modules") && self.config.experimental_agent == Some(true)
+        self.config.experimental_agent != Some(false)
     }
 
     /// 当前是否启用了 AI 归属记录与能力（需先启用实验性 Agent 模块，且项目配置优先于用户配置）。

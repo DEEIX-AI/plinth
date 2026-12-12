@@ -2,7 +2,6 @@
 //! 显示，按钮执行对应的写作命令。
 
 use super::*;
-use crate::keymap::Action;
 
 /// 工具栏中的按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,18 +24,6 @@ impl Tool {
         Tool::Code,
         Tool::Link,
     ];
-
-    /// 返回按钮对应的写作命令。
-    pub(crate) fn action(self) -> Action {
-        match self {
-            Tool::Bold => Action::MarkdownBold,
-            Tool::Italic => Action::MarkdownItalic,
-            Tool::Strike => Action::MarkdownStrikethrough,
-            Tool::Code => Action::MarkdownCode,
-            Tool::Highlight => Action::MarkdownHighlight,
-            Tool::Link => Action::MarkdownLink,
-        }
-    }
 
     /// 返回按钮的图标。
     pub(crate) fn glyph(self) -> crate::icons::WritingGlyph {

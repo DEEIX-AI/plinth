@@ -30,6 +30,8 @@ pub struct Raw {
     pub(crate) blank_quote_x: Option<f32>,
     /// Whether ordinary single newlines render as visible breaks when revealing prose.
     pub preserve_line_breaks: bool,
+    /// 实时揭示正文时使用的完整语法开关。
+    pub parse_options: plinth_markdown::ParseOptions,
 }
 
 /// 显示原文的叶子块的种类。
@@ -70,6 +72,7 @@ impl Raw {
             quote_depth: 0,
             blank_quote_x: None,
             preserve_line_breaks: false,
+            parse_options: plinth_markdown::ParseOptions::default(),
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
@@ -84,6 +87,14 @@ impl Raw {
     /// Whether ordinary single newlines render as visible breaks when revealing prose.
     pub fn with_preserve_line_breaks(mut self, preserve: bool) -> Self {
         self.preserve_line_breaks = preserve;
+        self.parse_options.preserve_line_breaks = preserve;
+        self
+    }
+
+    /// 设置实时揭示正文时使用的完整解析配置。
+    pub fn with_parse_options(mut self, opts: plinth_markdown::ParseOptions) -> Self {
+        self.preserve_line_breaks = opts.preserve_line_breaks;
+        self.parse_options = opts;
         self
     }
 
@@ -130,31 +141,22 @@ pub(super) fn quote_blank_prefix(line: &str) -> Option<usize> {
     (quote > 0 && line[quote..].trim().is_empty()).then_some(quote)
 }
 
-/// 从当前正编辑的公式叶子块原文直接提取 LaTeX 内容，消除后台解析延迟。
-fn live_math_tex(raw: &Raw) -> Option<(String, usize)> {
+fn stripped_fenced_lines(raw: &Raw) -> Option<Vec<String>> {
     let text = raw.block.get(raw.leaf.clone())?;
-    let stripped: Vec<String> = text
-        .lines()
-        .map(|l| {
-            let l = l.trim_end_matches('\r');
-            let (q, _) = plinth_markdown::enter::margins(l);
-            l[q..].to_owned()
-        })
-        .collect();
+    Some(
+        text.lines()
+            .map(|l| {
+                let l = l.trim_end_matches('\r');
+                let (q, _) = plinth_markdown::enter::margins(l);
+                l[q..].to_owned()
+            })
+            .collect(),
+    )
+}
+
+fn live_fenced_body(raw: &Raw) -> Option<String> {
+    let stripped = stripped_fenced_lines(raw)?;
     let first = stripped.first()?.trim_start_matches(' ');
-    if let Some(after_open) = first.strip_prefix("$$") {
-        if stripped.len() == 1 {
-            let inner = after_open.trim();
-            let inner = inner.strip_suffix("$$").unwrap_or(inner).trim();
-            return Some((inner.to_owned(), raw.leaf.start));
-        }
-        let end = if stripped.last().is_some_and(|l| l.trim() == "$$") {
-            stripped.len() - 1
-        } else {
-            stripped.len()
-        };
-        return Some((stripped[1..end].join("\n"), raw.leaf.start));
-    }
     let mark = first.chars().next().filter(|&c| matches!(c, '`' | '~'))?;
     let fence_len = first.chars().take_while(|&c| c == mark).count();
     if fence_len < 3 {
@@ -169,7 +171,28 @@ fn live_math_tex(raw: &Raw) -> Option<(String, usize)> {
     } else {
         stripped.len()
     };
-    Some((stripped[1..end].join("\n"), raw.leaf.start))
+    Some(stripped[1..end].join("\n"))
+}
+
+/// 从当前正编辑的公式叶子块原文直接提取 LaTeX 内容，消除后台解析延迟。
+fn live_math_tex(raw: &Raw) -> Option<(String, usize)> {
+    let stripped = stripped_fenced_lines(raw)?;
+    let first = stripped.first()?.trim_start_matches(' ');
+    if let Some(after_open) = first.strip_prefix("$$") {
+        if stripped.len() == 1 {
+            let inner = after_open.trim();
+            let inner = inner.strip_suffix("$$").unwrap_or(inner).trim();
+            return Some((inner.to_owned(), raw.leaf.start));
+        }
+        let end = if stripped.last().is_some_and(|l| l.trim() == "$$") {
+            stripped.len() - 1
+        } else {
+            stripped.len()
+        };
+        return Some((stripped[1..end].join("\n"), raw.leaf.start));
+    }
+    let body = live_fenced_body(raw)?;
+    Some((body, raw.leaf.start))
 }
 
 /// 可编辑的预览中光标所在的单元格：第几行（解析出的行，不含表头下面那一行）、第几列，和这一格
@@ -291,12 +314,12 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
     };
     let at = raw.caret.checked_sub(body_start).filter(|&c| c <= content);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut blocks = plinth_markdown::reveal::reveal_blocks_with_line_breaks(
+    let mut blocks = plinth_markdown::reveal::reveal_blocks_with_options(
         &body_text[..content],
         at,
         preedit,
         leading_quote,
-        raw.preserve_line_breaks,
+        raw.parse_options,
     );
     for block in &mut blocks {
         if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
@@ -478,7 +501,7 @@ impl Cx<'_, '_> {
             && y == 0.0
             && out.items.is_empty()
             && self.raw.as_ref().is_some_and(|r| {
-                matches!(&r.kind, RawKind::Fenced(lang) if !matches!(&**lang, "mermaid" | "latex" | "math"))
+                matches!(&r.kind, RawKind::Fenced(lang) if !matches!(&**lang, "mermaid" | "latex" | "math" | "base"))
             });
         let flow = if can_patch {
             if let Some(RawKind::Fenced(lang)) = self.raw.as_ref().map(|r| r.kind.clone()) {
@@ -510,6 +533,10 @@ impl Cx<'_, '_> {
             None
         };
         let html = self.raw.as_ref().is_some_and(|r| r.kind == RawKind::Html);
+        let is_live_base = self.base_embeds.is_some()
+            && self.raw.as_ref().is_some_and(
+                |r| matches!(&r.kind, RawKind::Fenced(lang) if lang.eq_ignore_ascii_case("base")),
+            );
         let first = out.items.len() as u32;
         let preview = if let Some((tex, source)) = live_tex {
             (!tex.trim().is_empty()).then(|| {
@@ -518,12 +545,22 @@ impl Cx<'_, '_> {
                 self.raw = saved;
                 flow
             })
+        } else if is_live_base {
+            let yaml = self
+                .raw
+                .as_ref()
+                .and_then(live_fenced_body)
+                .unwrap_or_default();
+            let saved = self.raw.take();
+            let flow = self.base_embed_inline(&yaml, x, below, width, out);
+            self.raw = saved;
+            flow
         } else {
             match block {
                 Block::Math(..) => self.preview(block, x, below, width, env, out),
                 Block::Code {
                     lang, text, fence, ..
-                } if lang == "mermaid" => self.diagram(
+                } if out.options.mermaid_enabled && lang == "mermaid" => self.diagram(
                     text,
                     fence.and_then(|f| u32::try_from(f).ok()),
                     x,
@@ -532,6 +569,12 @@ impl Cx<'_, '_> {
                     env,
                     out,
                 ),
+                Block::Code { lang, text, .. } if lang.eq_ignore_ascii_case("base") => {
+                    let saved = self.raw.take();
+                    let flow = self.base_embed_inline(text, x, below, width, out);
+                    self.raw = saved;
+                    flow
+                }
                 _ if html => self.preview(block, x, below, width, env, out),
                 _ => None,
             }

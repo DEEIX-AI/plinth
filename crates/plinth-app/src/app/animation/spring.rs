@@ -5,11 +5,6 @@
 pub(crate) const DEFAULT_STIFFNESS: f32 = 420.0;
 pub(crate) const DEFAULT_DAMPING: f32 = 31.0;
 
-/// Hover wash spring tunings: asymmetric enter, leave, and row-switch (~80 ms).
-pub(crate) const HOVER_IN: (f32, f32) = (1100.0, 66.0);
-pub(crate) const HOVER_OUT: (f32, f32) = (300.0, 35.0);
-pub(crate) const HOVER_SWITCH: (f32, f32) = (2500.0, 100.0);
-
 /// Multi-axis damped spring (`k = 420`, `c = 31`), integrated in 4 substeps relative to `target`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Spring<const N: usize> {
@@ -99,13 +94,8 @@ impl Fade {
         }
     }
 
-    /// Updates stiffness and damping without resetting state.
-    pub(crate) fn set_tuning(&mut self, (k, c): (f32, f32)) {
-        self.k = k;
-        self.c = c;
-    }
-
     /// Clamps current value into `0.0..=1.0`.
+    #[allow(dead_code)]
     pub(crate) fn unit(&self) -> f32 {
         self.p.clamp(0.0, 1.0)
     }

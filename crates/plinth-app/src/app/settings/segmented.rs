@@ -1,0 +1,306 @@
+//! 设置页分段控件的状态读取与切换分发。
+
+use super::*;
+
+impl App {
+    /// 返回分段控件 `setting` 当前选中段的下标（从 0 起）。
+    pub(crate) fn segmented_index(&self, setting: Setting) -> usize {
+        match setting {
+            Setting::Theme => THEME_CHOICES
+                .iter()
+                .position(|(c, _)| *c == self.theme_choice)
+                .unwrap_or(0),
+            Setting::LayoutPreset => match self.effective_layout_preset() {
+                plinth_config::LayoutPreset::Minimal => 0,
+                plinth_config::LayoutPreset::Document => 1,
+                plinth_config::LayoutPreset::Workbench => 2,
+            },
+            Setting::TabBarMode => match self.effective_tab_bar_mode() {
+                plinth_config::TabBarMode::MultiOnly => 0,
+                plinth_config::TabBarMode::Always => 1,
+            },
+            Setting::TreeMenuStyle => match self.effective_tree_menu_style() {
+                plinth_config::TreeMenuStyle::NoteFirst => 0,
+                plinth_config::TreeMenuStyle::FileExplorer => 1,
+            },
+            Setting::StatusBarDateFormat => plinth_config::StatusBarDateFormat::ALL
+                .iter()
+                .position(|&fmt| fmt == self.status_bar_date_format())
+                .unwrap_or(1),
+            Setting::AutoSave => plinth_config::AutoSave::ALL
+                .iter()
+                .position(|&m| m == self.effective_auto_save())
+                .unwrap_or(2),
+            Setting::TrashDestination => plinth_config::TrashDestination::ALL
+                .iter()
+                .position(|&d| d == self.trash_destination())
+                .unwrap_or(0),
+            Setting::DefaultFileExtension => plinth_config::DefaultNoteExt::ALL
+                .iter()
+                .position(|&ext| ext == self.default_file_extension())
+                .unwrap_or(0),
+            Setting::AutoUpdateLinksOnRename => plinth_config::LinkUpdatePolicy::ALL
+                .iter()
+                .position(|&p| p == self.auto_update_links_policy())
+                .unwrap_or(0),
+            Setting::DefaultLineEnding => match self.config.default_line_ending.unwrap_or_default()
+            {
+                plinth_config::DefaultEol::Lf => 0,
+                plinth_config::DefaultEol::CrLf => 1,
+            },
+            Setting::MarkdownFocus => match self.config.markdown_focus_mode() {
+                plinth_config::FocusMode::Off => 0,
+                plinth_config::FocusMode::Sentence => 1,
+                plinth_config::FocusMode::Paragraph => 2,
+            },
+            Setting::MarkdownLinkClick => {
+                match self.config.markdown_link_click.unwrap_or_default() {
+                    plinth_config::LinkClickBehavior::Edit => 0,
+                    plinth_config::LinkClickBehavior::Open => 1,
+                }
+            }
+            Setting::MarkdownFrontMatterView => match self.markdown_front_matter_view() {
+                plinth_config::FrontMatterView::Properties => 0,
+                plinth_config::FrontMatterView::Source => 1,
+                plinth_config::FrontMatterView::Hidden => 2,
+            },
+            Setting::MarkdownBulletMarker => match self.markdown_bullet_marker() {
+                plinth_config::BulletMarker::Dash => 0,
+                plinth_config::BulletMarker::Asterisk => 1,
+                plinth_config::BulletMarker::Plus => 2,
+            },
+            Setting::MarkdownMathAlign => match self.markdown_math_align() {
+                plinth_config::MathAlign::Center => 0,
+                plinth_config::MathAlign::Left => 1,
+            },
+            Setting::ImageInsertAction => plinth_config::ImageInsertAction::ALL
+                .iter()
+                .position(|&a| a == self.image_insert_action())
+                .unwrap_or(0),
+            Setting::ImageRelativePath => plinth_config::ImagePathStyle::ALL
+                .iter()
+                .position(|&s| s == self.image_path_style())
+                .unwrap_or(0),
+            Setting::ExportPdfPageSize => {
+                match self.config.export_pdf_page_size.unwrap_or_default() {
+                    plinth_config::PdfPageSize::A4 => 0,
+                    plinth_config::PdfPageSize::Letter => 1,
+                    plinth_config::PdfPageSize::A5 => 2,
+                }
+            }
+            Setting::ExportSubpagePdfPageSize => match self.export_subpage_preset().pdf_page_size {
+                plinth_config::PdfPageSize::A4 => 0,
+                plinth_config::PdfPageSize::Letter => 1,
+                plinth_config::PdfPageSize::A5 => 2,
+            },
+            Setting::ExportImageScale => plinth_config::ExportImageScale::ALL
+                .iter()
+                .position(|&s| s == self.export_image_scale())
+                .unwrap_or(1),
+            Setting::ExportSubpageImageScale => plinth_config::ExportImageScale::ALL
+                .iter()
+                .position(|&s| {
+                    s == plinth_config::ExportImageScale::from_f32(
+                        self.export_subpage_preset().image_scale,
+                    )
+                })
+                .unwrap_or(1),
+            Setting::ExportAfterAction => plinth_config::ExportAfterAction::ALL
+                .iter()
+                .position(|&a| a == self.export_after_action())
+                .unwrap_or(0),
+            Setting::ExportMarkdownFrontMatter => {
+                match self.config.export_markdown_front_matter.unwrap_or_default() {
+                    plinth_config::FrontMatterExport::Keep => 0,
+                    plinth_config::FrontMatterExport::Strip => 1,
+                }
+            }
+            Setting::ExportSubpageMarkdownFrontMatter => {
+                match self.export_subpage_preset().markdown_front_matter {
+                    plinth_config::FrontMatterExport::Keep => 0,
+                    plinth_config::FrontMatterExport::Strip => 1,
+                }
+            }
+            Setting::SyncConflictPolicy => plinth_config::SyncConflictPolicy::ALL
+                .iter()
+                .position(|&p| p == self.sync_conflict_policy())
+                .unwrap_or(0),
+            Setting::SyncFormChannel => self
+                .settings
+                .sync_subpage()
+                .and_then(|sub| {
+                    plinth_config::sync::SyncChannelKind::ALL
+                        .iter()
+                        .position(|&c| c == sub.draft.channel)
+                })
+                .unwrap_or(0),
+            Setting::TerminalPosition => usize::from(self.terminal_right()),
+            Setting::TerminalTabPosition => {
+                usize::from(self.config.terminal_vertical_tabs == Some(true))
+            }
+            Setting::UpdateChannel => match self.effective_update_channel() {
+                plinth_config::UpdateChannel::Stable => 0,
+                plinth_config::UpdateChannel::Beta => 1,
+            },
+            _ => 0,
+        }
+    }
+
+    /// 切换分段控件 `setting` 到第 `index` 段，并播放滑块过渡动画。
+    pub(in crate::app) fn set_segmented_choice(&mut self, setting: Setting, index: usize) {
+        let prev = self.segmented_index(setting);
+        if setting == Setting::Theme {
+            if let Some(&(choice, _)) = THEME_CHOICES.get(index) {
+                self.set_theme_choice(choice);
+            }
+            return;
+        }
+        if index != prev {
+            self.settings.segment_slide = self
+                .clock(crate::app::animation::VIEW_SLIDE)
+                .map(|clock| (setting, prev, clock));
+        }
+        match setting {
+            Setting::LayoutPreset => {
+                let presets = [
+                    plinth_config::LayoutPreset::Minimal,
+                    plinth_config::LayoutPreset::Document,
+                    plinth_config::LayoutPreset::Workbench,
+                ];
+                if let Some(&preset) = presets.get(index) {
+                    self.apply_layout_preset(preset);
+                }
+            }
+            Setting::TabBarMode => {
+                if let Some(&choice) = plinth_config::TabBarMode::ALL.get(index) {
+                    self.set_tab_bar_mode(choice);
+                }
+            }
+            Setting::TreeMenuStyle => {
+                if let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(index) {
+                    self.set_tree_menu_style(choice);
+                }
+            }
+            Setting::StatusBarDateFormat => {
+                if let Some(&fmt) = plinth_config::StatusBarDateFormat::ALL.get(index) {
+                    self.config.status_bar_date_format = Some(fmt);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
+            Setting::AutoSave => {
+                if let Some(&choice) = plinth_config::AutoSave::ALL.get(index) {
+                    self.set_auto_save_mode(choice);
+                }
+            }
+            Setting::TrashDestination => {
+                if let Some(&choice) = plinth_config::TrashDestination::ALL.get(index) {
+                    self.set_trash_destination(choice);
+                }
+            }
+            Setting::DefaultFileExtension => {
+                if let Some(&choice) = plinth_config::DefaultNoteExt::ALL.get(index) {
+                    self.set_default_file_extension(choice);
+                }
+            }
+            Setting::AutoUpdateLinksOnRename => {
+                if let Some(&choice) = plinth_config::LinkUpdatePolicy::ALL.get(index) {
+                    self.set_auto_update_links_policy(choice);
+                }
+            }
+            Setting::DefaultLineEnding => {
+                if let Some(&choice) = plinth_config::DefaultEol::ALL.get(index) {
+                    self.set_default_line_ending(choice);
+                }
+            }
+            Setting::MarkdownFocus => {
+                if let Some(&choice) = plinth_config::FocusMode::ALL.get(index) {
+                    self.set_markdown_focus_mode(choice);
+                }
+            }
+            Setting::MarkdownLinkClick => {
+                if let Some(&choice) = plinth_config::LinkClickBehavior::ALL.get(index) {
+                    self.set_markdown_link_click(choice);
+                }
+            }
+            Setting::MarkdownFrontMatterView => {
+                if let Some(&choice) = plinth_config::FrontMatterView::ALL.get(index) {
+                    self.set_markdown_front_matter_view(choice);
+                }
+            }
+            Setting::MarkdownBulletMarker => {
+                if let Some(&choice) = plinth_config::BulletMarker::ALL.get(index) {
+                    self.set_markdown_bullet_marker(choice);
+                }
+            }
+            Setting::MarkdownMathAlign => {
+                if let Some(&choice) = plinth_config::MathAlign::ALL.get(index) {
+                    self.set_markdown_math_align(choice);
+                }
+            }
+            Setting::ImageInsertAction => {
+                if let Some(&choice) = plinth_config::ImageInsertAction::ALL.get(index) {
+                    self.set_image_insert_action(choice);
+                }
+            }
+            Setting::ImageRelativePath => {
+                if let Some(&choice) = plinth_config::ImagePathStyle::ALL.get(index) {
+                    self.set_image_path_style(choice);
+                }
+            }
+            Setting::ExportPdfPageSize => {
+                if let Some(&choice) = plinth_config::PdfPageSize::ALL.get(index) {
+                    self.set_export_pdf_page_size(choice);
+                }
+            }
+            Setting::ExportSubpagePdfPageSize => {
+                if let Some(&choice) = plinth_config::PdfPageSize::ALL.get(index) {
+                    self.set_export_subpage_pdf_page_size(choice);
+                }
+            }
+            Setting::ExportImageScale => {
+                if let Some(&choice) = plinth_config::ExportImageScale::ALL.get(index) {
+                    self.set_export_image_scale(choice);
+                }
+            }
+            Setting::ExportSubpageImageScale => {
+                if let Some(&choice) = plinth_config::ExportImageScale::ALL.get(index) {
+                    self.set_export_subpage_image_scale(choice);
+                }
+            }
+            Setting::ExportAfterAction => {
+                if let Some(&choice) = plinth_config::ExportAfterAction::ALL.get(index) {
+                    self.set_export_after_action(choice);
+                }
+            }
+            Setting::ExportMarkdownFrontMatter => {
+                if let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(index) {
+                    self.set_export_markdown_front_matter(choice);
+                }
+            }
+            Setting::ExportSubpageMarkdownFrontMatter => {
+                if let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(index) {
+                    self.set_export_subpage_markdown_front_matter(choice);
+                }
+            }
+            Setting::SyncConflictPolicy => {
+                if let Some(&choice) = plinth_config::SyncConflictPolicy::ALL.get(index) {
+                    self.set_sync_conflict_policy(choice);
+                }
+            }
+            Setting::SyncFormChannel => {
+                if let Some(&choice) = plinth_config::sync::SyncChannelKind::ALL.get(index) {
+                    self.set_sync_form_channel(choice);
+                }
+            }
+            Setting::TerminalPosition => self.set_terminal_position(index == 1),
+            Setting::TerminalTabPosition => self.set_terminal_tab_position(index == 1),
+            Setting::UpdateChannel => {
+                if let Some(&choice) = plinth_config::UpdateChannel::ALL.get(index) {
+                    self.set_update_channel(choice);
+                }
+            }
+            _ => {}
+        }
+    }
+}

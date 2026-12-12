@@ -912,67 +912,43 @@ fn same_name_tabs_add_folders_until_they_differ() {
 }
 
 #[test]
-fn hovering_a_tab_shows_its_path_and_the_close_shortcut() {
-    let dir = search_folder("tabs-tooltip");
+fn hovering_a_tab_does_not_show_a_tooltip() {
+    let dir = search_folder("tabs-no-tooltip");
     let mut app = app_with(&dir.join("src/main.rs"), false);
     app.open_path(&dir.join("a.txt"));
     paint(&mut app);
 
+    // 1. 悬停在文件标签本体时不显示提示，即使停留超过延迟也不会渲染。
     let (x, y) = tab_point(&app, 0);
     app.on_mouse_move(x, y);
-    assert!(app.pointer.hover.has_tooltip());
-    let (rect, text) = crate::view::tests::tooltip(&app).unwrap();
-    assert_eq!(rect, tab_rect(&app, 0));
-    let path = app.editor.documents[0].path.clone().unwrap();
-    assert!(path.ends_with("src/main.rs"));
-    let folder = plinth_editor::display_path(path.parent().unwrap(), None);
-    assert_eq!(text, format!("main.rs\n{folder}"));
+    assert_eq!(app.pointer.hover, Hover::Tab(0, false));
+    assert!(!app.pointer.hover.has_tooltip());
+    assert_eq!(crate::view::tests::tooltip(&app), None);
+    app.overlays.tooltip.since =
+        Some(Instant::now() - TOOLTIP_DELAY - crate::app::animation::TOOLTIP_FADE);
+    app.overlays.tooltip.shown = true;
+    paint(&mut app);
+    assert!(app.overlays.tooltip.last.borrow().is_none());
 
+    // 2. 悬停在文件标签关闭按钮时不显示提示。
     let close = app.hits.tabs.iter().find(|h| h.index == 1).unwrap().close;
     app.on_mouse_move(close.x + close.w / 2.0, close.y + close.h / 2.0);
-    let (rect, text) = crate::view::tests::tooltip(&app).unwrap();
-    assert_eq!(rect, close);
-    assert!(text.starts_with("关闭"), "{text}");
-    // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
-    let key = if cfg!(target_os = "macos") { "W" } else { "F4" };
-    assert!(text.contains(key), "{text}");
-
-    // 按住标签拖动时不显示提示。
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x + 40.0, y);
-    assert!(app.tabs.drag.is_some());
+    assert_eq!(app.pointer.hover, Hover::Tab(1, true));
+    assert!(!app.pointer.hover.has_tooltip());
     assert_eq!(crate::view::tests::tooltip(&app), None);
-    app.on_mouse_up(MouseButton::Left);
-}
 
-#[test]
-fn tabs_without_a_file_show_a_tooltip_only_when_the_name_is_shortened() {
-    let mut app = blank_app(false);
+    // 3. 名称很长且被截短的无文件标签同样不显示提示。
     app.new_file();
-    paint(&mut app);
     let index = app.editor.active.unwrap();
+    app.editor.documents[index].title = Some("很长的标签名称".repeat(12));
+    paint(&mut app);
     let (x, y) = tab_point(&app, index);
     app.on_mouse_move(x, y);
     assert_eq!(app.pointer.hover, Hover::Tab(index, false));
-    assert_eq!(
-        crate::view::tests::tooltip(&app),
-        None,
-        "名称完整显示时不提示"
-    );
+    assert!(!app.pointer.hover.has_tooltip());
+    assert_eq!(crate::view::tests::tooltip(&app), None);
 
-    // 名称超出标签宽度被截短时，提示显示完整名称。
-
-    let long = "很长的标签名称".repeat(12);
-    app.editor.documents[index].title = Some(long.clone());
-    paint(&mut app);
-    let (x, y) = tab_point(&app, index);
-    app.on_mouse_move(x, y);
-    assert_eq!(
-        crate::view::tests::tooltip(&app),
-        Some((tab_rect(&app, index), long))
-    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1009,7 +985,7 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
         crate::view::tests::tooltip(&app)
             .map(|(_, text)| text)
             .as_deref(),
-        Some("显示所有标签页")
+        Some("全部标签")
     );
 
     // 点击「⌄」后按标签顺序列出全部标签，当前标签带勾选标记；
@@ -1027,7 +1003,27 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
         .expect("弹出了标签列表")
         .entries;
     let count = app.editor.documents.len();
-    assert_eq!(entries.len(), count);
+    assert_eq!(entries.len(), count + 5);
+    assert_eq!(
+        entries[count],
+        crate::app::input::context_menu::MenuEntry::Separator
+    );
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseOthers
+    ));
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseSaved
+    ));
+    assert!(crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseAll
+    ));
+    assert!(!crate::app::input::context_menu::MenuEntry::offers(
+        entries,
+        MenuCommand::CloseRight
+    ));
     let active = app.editor.active.unwrap();
     assert_eq!(active, count - 1);
     for i in 0..count {
@@ -1037,6 +1033,7 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
         let path = app.editor.documents[i].path.as_deref().unwrap();
         assert_eq!(label.tooltip, Some(plinth_editor::display_path(path, None)));
     }
+
     let subtitle = |i| app.menu_label(MenuCommand::ShowTab(i)).subtitle;
     assert_eq!(subtitle(0).as_deref(), Some("a"));
     assert_eq!(subtitle(1).as_deref(), Some("b"));
@@ -1051,6 +1048,11 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
     paint(&mut app);
     assert_eq!(app.editor.active, Some(0));
     assert_eq!(app.tabs.scroll, 0.0);
+
+    // 执行标签下拉菜单中的「关闭其他标签」只保留当前标签。
+    app.open_tab_list_menu();
+    app.run_menu_command(MenuCommand::CloseOthers);
+    assert_eq!(app.editor.documents.len(), 1);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1148,28 +1150,60 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
 
         let active = tab_rect(&app, 1);
         let editor_bg = pixel(app.layout.editor.x + 40.0, app.layout.editor.y + 4.0);
-        // 顶栏空白区域应呈现沉下去一层的新标签条底色，区别于编辑区底色。
+        // 侧边栏保持独立的中性浅/深灰底色，区别于编辑区。
+        let sidebar_bg = pixel(
+            app.layout.sidebar.x + 12.0,
+            app.layout.sidebar.bottom() - 60.0,
+        );
+        assert_ne!(sidebar_bg, editor_bg);
+        // 顶栏轨道与侧边栏同为次级底色，下方由极淡 1px 轮廓线分隔编辑区。
         let strip_bg = pixel(app.tabs.new_tab.right() + 24.0, app.layout.top_bar.y + 18.0);
-        assert_ne!(strip_bg, editor_bg);
+        assert_eq!(strip_bg, sidebar_bg);
+        assert_ne!(
+            pixel(
+                app.tabs.new_tab.right() + 24.0,
+                app.layout.top_bar.bottom() - 1.0
+            ),
+            editor_bg
+        );
 
-        // 当前标签中部、底部接缝处以及编辑区顶部接缝处均无缝融合为编辑区底色。
+        // 当前标签中部、底部接缝处以及编辑区顶部接缝处均无缝融合为编辑区底色，顶部则有 1px 轮廓线。
         assert_eq!(
             pixel(active.x + active.w * 0.5, active.bottom() - 2.0),
+            editor_bg
+        );
+        assert_eq!(
+            pixel(active.x + active.w * 0.5, app.layout.top_bar.bottom() - 1.0),
             editor_bg
         );
         assert_eq!(
             pixel(active.x + active.w * 0.5, app.layout.editor.y + 1.0),
             editor_bg
         );
+        assert_ne!(pixel(active.x + active.w * 0.5, active.y - 0.5), editor_bg);
 
-        // 当前标签左下角与右下角外翻的反圆角贴近底边处呈现编辑区底色，而其上方同一列仍为标签条底色。
-        assert_eq!(pixel(active.x - 1.5, active.bottom() - 1.0), editor_bg);
+        // 最左端第一个标签的左下外翻弧线也不应被 `view.x` 裁掉。
+        app.activate_tab(0);
+        paint(&mut app);
+        let image0 = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let pixel0 = |x: f32, y: f32| {
+            let px = (x * scale) as usize;
+            let py = (y * scale) as usize;
+            image0.pixels[py * image0.width as usize + px]
+        };
+        let tab0 = tab_rect(&app, 0);
         assert_eq!(
-            pixel(active.right() + 1.5, active.bottom() - 1.0),
+            pixel0(tab0.x + tab0.w * 0.5, app.layout.top_bar.bottom() - 1.0),
             editor_bg
         );
-        assert_eq!(pixel(active.x - 2.0, active.bottom() - 6.0), strip_bg);
-        assert_eq!(pixel(active.right() + 2.0, active.bottom() - 6.0), strip_bg);
+        let left_flare_has_border = (0..12).any(|dx| {
+            (0..12).any(|dy| {
+                let x = tab0.x - 6.0 + dx as f32 * 0.5;
+                let y = tab0.bottom() - 6.0 + dy as f32 * 0.5;
+                pixel0(x, y) != editor_bg
+            })
+        });
+        assert!(left_flare_has_border);
     }
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -1210,6 +1244,91 @@ fn start_and_home_pages_have_no_top_divider_line_without_tabs() {
     assert!(app.editor.tabs().is_empty());
     assert!(app.layout.sidebar.w > 0.0);
     assert_no_top_strip_or_divider(&app, app.layout.editor.x + app.layout.editor.w * 0.5);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn pinned_tabs_stay_left_survive_closes_and_persist_in_session() {
+    let dir = sample_folder("tabs-pinned");
+    std::fs::write(dir.join("a.md"), "a").unwrap();
+    std::fs::write(dir.join("b.md"), "b").unwrap();
+    std::fs::write(dir.join("c.md"), "c").unwrap();
+    std::fs::write(dir.join("d.md"), "d").unwrap();
+    let dir = plinth_config::files::canonicalize(&dir).unwrap();
+    let (a, b, c, d) = (
+        dir.join("a.md"),
+        dir.join("b.md"),
+        dir.join("c.md"),
+        dir.join("d.md"),
+    );
+
+    let mut app = blank_app(true);
+    app.open_path(&dir);
+    app.open_file(&a, false);
+    app.open_file(&b, false);
+    app.open_file(&c, false);
+    paint(&mut app);
+
+    let tab_names = |app: &App| -> Vec<String> {
+        app.editor
+            .tabs()
+            .iter()
+            .map(|doc| doc.name().into_owned())
+            .collect()
+    };
+    assert_eq!(tab_names(&app), ["a.md", "b.md", "c.md"]);
+
+    // Pinning the third tab (`c.md`) moves it to the front of the tab strip.
+    let c_id = app.editor.documents[2].id;
+    app.set_tab_pinned(c_id, true);
+    paint(&mut app);
+    assert_eq!(tab_names(&app), ["c.md", "a.md", "b.md"]);
+    assert!(app.editor.documents[0].is_pinned());
+    assert!(!app.editor.documents[1].is_pinned());
+
+    // Batch close actions (Action::CloseAllTabs, CloseOtherTabs, CloseLeft, CloseSaved) skip pinned tabs.
+    app.activate_tab(0);
+    app.run_action(crate::keymap::Action::CloseTab);
+    assert_eq!(tab_names(&app), ["c.md", "a.md", "b.md"]);
+    app.run_action(crate::keymap::Action::CloseAllTabs);
+    assert_eq!(tab_names(&app), ["c.md"]);
+
+    // In writing mode (`replaceable_active_tab`), a clean pinned tab is NOT replaced when opening another file.
+    app.panels.sidebar.legacy_chrome = false;
+    app.activate_tab(0);
+    assert!(app.replaceable_active_tab().is_none());
+    app.panels.sidebar.legacy_chrome = true;
+
+    // Middle-click on pinned tab does not close it.
+    app.open_file(&d, false);
+    paint(&mut app);
+    assert_eq!(tab_names(&app), ["c.md", "d.md"]);
+    let pin_tab_rect = tab_rect(&app, 0);
+    app.on_mouse_move(pin_tab_rect.x + 12.0, pin_tab_rect.y + 8.0);
+    app.on_mouse_down(MouseButton::Middle);
+    app.on_mouse_up(MouseButton::Middle);
+    assert_eq!(tab_names(&app), ["c.md", "d.md"]);
+
+    // Pinned tabs round-trip through state.json Session & restore_tabs_with.
+    app.remember_session();
+    let session = app.state.session_for(&dir).unwrap().clone();
+    assert_eq!(session.pinned_tabs, vec![0]);
+    let mut restored = plinth_editor::Editor::default();
+    let _ = crate::app::restore_tabs_with(&mut restored, Some(&session), None, true);
+    assert_eq!(restored.tabs().len(), 2);
+    assert!(restored.documents[0].is_pinned());
+    assert!(!restored.documents[1].is_pinned());
+
+    // Clicking the pin icon in the tab's right action slot unpins it.
+    let close_rect = app.hits.tabs.iter().find(|h| h.index == 0).unwrap().close;
+    app.on_mouse_move(
+        close_rect.x + close_rect.w * 0.5,
+        close_rect.y + close_rect.h * 0.5,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_up(MouseButton::Left);
+    assert!(!app.editor.documents[0].is_pinned());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

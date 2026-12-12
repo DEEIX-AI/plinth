@@ -28,6 +28,8 @@ pub enum SettingsPart {
     Close,
     /// 分类栏顶部的搜索框。
     SearchField,
+    /// 分类栏顶部搜索框中的清除按钮（`×`）。
+    SearchClear,
     /// 分类栏中的一项。
     Page(SettingsPage),
     /// The name on a search result opens its section.
@@ -38,6 +40,8 @@ pub enum SettingsPart {
     FontMenu(Setting),
     /// 开关。
     Switch(Setting),
+    /// 可从开关行行体下钻进入二级设置页的入口区域（仅开关开启时生效）。
+    SubpageEntry(Setting),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 点击后复制到剪贴板的值（版本号）。
@@ -46,42 +50,60 @@ pub enum SettingsPart {
     Link(Setting),
     /// 「快捷键」页的搜索框。
     KeySearch,
+    /// 「快捷键」页搜索框中的清除按钮（`×`）。
+    KeySearchClear,
     /// 搜索框右端的「录制按键」。
     Record,
-    /// 「快捷键」页「键位方案」一行的值：点击后弹出方案和导入的菜单。
-    Keymap,
-    /// 「快捷键」页列表中的一行，参数是该行的命令：点击后修改该命令的快捷键。
+    /// 「快捷键」页顶部「恢复全部默认」按钮（有自定义修改时才出现）。
+    KeyResetAll,
+    /// 「快捷键」页列表中的一行，参数是该行的命令：点击后原位录制新快捷键。
     KeyRow(keymap::Action),
-    /// 悬停在一行上时出现的「编辑」。
-    KeyEdit(keymap::Action),
-    /// 悬停在改过的一行上时出现的「恢复默认」。
+    /// 录制时胶囊右侧的「×」清空按钮。
+    KeyClear,
+    /// 已修改的一行胶囊左侧的「恢复默认」。
     KeyReset(keymap::Action),
-    /// 修改快捷键时第几个已有的键上的 ×。
-    KeyRemove(usize),
-    /// 修改快捷键时的「保存」。
+    /// 存在冲突或纯打字键警告时的「替换 / 保存」。
     KeySave,
-    /// 修改快捷键时的「取消」。
+    /// 存在冲突或纯打字键警告时的「取消」。
     KeyCancel,
     /// 数值的减号。
     Decrease(Setting),
     /// 数值的加号。
     Increase(Setting),
-    /// 外观分段控件中的一段（自动、浅色、深色）。
-    Theme(ThemeChoice),
+    /// 分段控件中的一段（按设置项和段序号标识）。
+    Segment(Setting, usize),
     /// 顶部主题操作条：一键随机主题。
     ThemeMixShuffle,
     /// 顶部主题操作条：保存当前随机主题为本地主题。
     ThemeMixSave,
     /// 顶部主题操作条：还原到已选主题。
     ThemeMixReset,
-    /// 「文件与同步」常用文件夹：点击行直接打开该目录。
+    /// 「同步」常用文件夹：点击行直接打开该目录。
     SyncFolderOpen(usize),
-    /// 「文件与同步」常用文件夹：切换置顶状态。
+    /// 「同步」常用文件夹：切换置顶状态。
     SyncFolderPin(usize),
-    /// 「文件与同步」常用文件夹：从常用列表移除（不删文件）。
+    /// 「同步」常用文件夹：从常用列表移除（不删文件）。
     SyncFolderRemove(usize),
     /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
     ExtensionToggle(usize),
+    /// 字体二级页面顶部标题栏中的「< 槽位名」返回按钮。
+    SubpageBack,
+    /// 字体二级页面：恢复默认（跟随主题）。
+    FontChainReset,
+    /// 字体二级页面：上移第 `usize` 项字体优先级。
+    FontChainUp(usize),
+    /// 字体二级页面：下移第 `usize` 项字体优先级。
+    FontChainDown(usize),
+    /// 字体二级页面：从降级链移除第 `usize` 项。
+    FontChainRemove(usize),
+    /// 字体二级页面：已安装字库搜索与自定义输入栏。
+    FontCatalogSearch,
+    /// 字体二级页面：清空已安装字库搜索框。
+    FontCatalogSearchClear,
+    /// 字体二级页面：切换已安装字库筛选器。
+    FontCatalogFilter(crate::app::settings::FontFilter),
+    /// 字体二级页面：点击已安装字库中的第 `usize` 个字族。
+    FontCatalogRow(usize),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -91,15 +113,13 @@ pub struct SettingsView<'a> {
     pub page: SettingsPage,
     /// 分类栏顶部搜索框中的文字；不为空白时正文换成搜索结果。
     pub query: &'a str,
+    /// 「快捷键」页搜索框是否非空（决定是否显示清除钮）。
+    pub keys_query_non_empty: bool,
+    /// 是否存在用户自定义修改的快捷键（决定是否显示「恢复全部默认」按钮）。
+    pub has_custom_shortcuts: bool,
     /// 分类栏中「终端」一项的显示比例（0 到 1，开关终端模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub terminal: f32,
-    /// 分类栏中「连接 Agent」一项的显示比例（0 到 1，开关实验性 Agent 模块时渐变，见
-    /// [`SettingsPage::listed`]）。
-    pub agent: f32,
-    /// 分类栏中「扩展」一项的显示比例（0 到 1，开关实验性扩展模块时渐变，见
-    /// [`SettingsPage::listed`]）。
-    pub extensions: f32,
     pub modules: Modules,
     /// 正在输入的设置项。
     pub editing: Option<Setting>,
@@ -109,8 +129,20 @@ pub struct SettingsView<'a> {
     pub offset: (f32, f32),
     /// 随机主题当前是否处于未保存的实时预览状态。
     pub theme_mixer_active: bool,
-    /// 「文件与同步」页要展示的常用文件夹列表。
+    /// 「同步」页要展示的常用文件夹列表。
     pub sync_folders: &'a [SyncFolderItem],
+    /// 若已进入字体二级页面，则为对应的字体设置项。
+    pub font_subpage: Option<Setting>,
+    /// 若已进入表单或预设管理类二级详情页面，则为对应的入口设置项。
+    pub detail_subpage: Option<Setting>,
+    /// 当前字体槽位的降级链长度。
+    pub font_chain_len: usize,
+    /// 已安装字库筛选后的下标列表。
+    pub font_catalog_indices: &'a [usize],
+    /// 字体库搜索框是否非空。
+    pub font_search_non_empty: bool,
+    /// 自定义字体输入框是否存在错误提示。
+    pub font_custom_has_error: bool,
 }
 
 /// 设置浮层的整套几何。
@@ -127,6 +159,8 @@ pub struct SettingsLayout {
     pub nav: Rect,
     /// 分类栏顶部的搜索框。
     pub search: Rect,
+    /// 搜索框内的清除（`×`）按钮（有输入时才显示）。
+    pub search_clear: Option<Rect>,
     /// 分类栏中的每一项及其位置。
     pub pages: Vec<(SettingsPage, Rect)>,
     pub nav_row_height: f32,
@@ -149,14 +183,35 @@ pub struct SettingsLayout {
     pub headings: Vec<(Rect, String)>,
     /// 组内行与行之间的细线。
     pub separators: Vec<Rect>,
+    /// 卡片顶部的交互演示横幅区域。
+    pub demos: Vec<SettingDemoSlot>,
     /// 各设置行。
     pub rows: Vec<SettingRow>,
+    /// 各分段控件中每一段的矩形，顺序与 `Setting::segmented_labels` 一致。
+    pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
-    /// 「文件与同步」页常用文件夹列表卡片的布局。
+    /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
+    /// 若处于字体二级页面，则为对应的字体设置项。
+    pub font_subpage: Option<Setting>,
+    /// 若处于通用表单或预设管理类二级详情页面，则为对应的入口设置项。
+    pub detail_subpage: Option<Setting>,
+    /// 标题栏中可点击的「← 外观」返回按钮区域。
+    pub subpage_back: Option<Rect>,
+    /// 字体二级页面正文的完整几何。
+    pub font_subpage_layout: Option<super::fonts::FontSubpageLayout>,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
+}
+
+/// 一组设置行之外的演示横幅定位。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingDemoSlot {
+    /// 演示动画类型。
+    pub kind: SettingDemo,
+    /// 横幅占据的逻辑矩形（与所在分组卡片同宽，位于设置行上方）。
+    pub rect: Rect,
 }
 
 /// 一行设置：名称在左，控件靠右。
@@ -172,11 +227,12 @@ pub struct SettingRow {
     pub control: Rect,
 }
 
-/// 要测量的设置页文字，包括当前选中的下拉值。
+/// 要测量的设置页文字，包括当前选中的下拉值和按钮文字。
 pub(crate) enum SettingsMeasure<'a> {
     SmallText(&'a str),
     UiText(&'a str),
     Popup(Setting),
+    Button(Setting),
 }
 
 impl SettingsLayout {
@@ -210,17 +266,24 @@ impl SettingsLayout {
         let &SettingsView {
             page,
             query,
+            keys_query_non_empty,
+            has_custom_shortcuts,
             terminal,
-            agent,
-            extensions,
             modules,
             editing,
             scroll,
             offset: _,
             theme_mixer_active,
             sync_folders: sync_items,
+            font_subpage,
+            detail_subpage,
+            font_chain_len,
+            font_catalog_indices,
+            font_search_non_empty,
+            font_custom_has_error,
         } = view;
         let searching = !query.trim().is_empty();
+        let standalone = chrome.is_some();
 
         let nav = Rect::new(card.x, card.y, SETTINGS_NAV_W.min(card.w * 0.38), card.h);
         let top = card.y + chrome.unwrap_or_default().min(card.h);
@@ -232,8 +295,9 @@ impl SettingsLayout {
             (nav.w - 16.0).max(0.0),
             SETTINGS_CONTROL_H,
         );
+        let search_clear = (!query.is_empty()).then(|| search_clear_button(search, search.right()));
         let mut y = search.bottom() + 8.0;
-        let nav_items = (SettingsPage::ALL.len() - 3) as f32 + terminal + agent + extensions;
+        let nav_items = (SettingsPage::ALL.len() - 1) as f32 + terminal;
         let nav_row_height =
             ((nav.bottom() - y - 6.0) / nav_items - 2.0).clamp(0.0, SETTINGS_NAV_ROW);
         let pages = SettingsPage::ALL
@@ -241,8 +305,6 @@ impl SettingsLayout {
             .filter_map(|page| {
                 let share = match page {
                     SettingsPage::Terminal => terminal,
-                    SettingsPage::Agent => agent,
-                    SettingsPage::Extensions => extensions,
                     _ => 1.0,
                 };
                 let h = nav_row_height * share;
@@ -276,28 +338,80 @@ impl SettingsLayout {
             (right.bottom() - header.bottom()).max(0.0),
         );
         let keys_header = if page == SettingsPage::Keys {
-            let preset_title = keymap::current_keymap_title();
-            let value_w = measure(SettingsMeasure::UiText(&preset_title));
-            let label_w = measure(SettingsMeasure::UiText(t!("settings-keys-keymap")));
-            KeysLayout::header(body, value_w, label_w)
+            let reset_all_w = has_custom_shortcuts
+                .then(|| measure(SettingsMeasure::SmallText(t!("settings-keys-reset-all"))));
+            KeysLayout::header(body, standalone, keys_query_non_empty, reset_all_w)
         } else {
-            KeysLayout::header(body, 0.0, 0.0)
+            KeysLayout::header(body, standalone, false, None)
         };
 
         let (x, group_w) = (
             body.x + SETTINGS_PAD,
             (body.w - SETTINGS_PAD * 2.0).max(0.0),
         );
-        let mut y = body.y - super::super::drawn_scroll(scroll);
+        let drawn = super::super::drawn_scroll(scroll);
+        let mut y = body.y - drawn;
         let mut groups = Vec::new();
         let mut headings = Vec::new();
         let mut separators = Vec::new();
+        let mut demos = Vec::new();
         let mut rows = Vec::new();
+        let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
 
-        let sections = if searching {
+        let active_font_subpage = (!searching && page == SettingsPage::Appearance)
+            .then_some(font_subpage)
+            .flatten()
+            .filter(|s| s.opens_font_subpage());
+        let active_detail_subpage = (!searching
+            && page != SettingsPage::Keys
+            && active_font_subpage.is_none())
+        .then_some(detail_subpage)
+        .flatten()
+        .filter(|s| {
+            (*s == Setting::StatusBar && page == SettingsPage::Appearance)
+                || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
+                || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
+        });
+        let subpage_back = active_font_subpage
+            .or(active_detail_subpage)
+            .map(|sub_setting| {
+                let back_w = measure(SettingsMeasure::UiText(sub_setting.label())) + 30.0;
+                let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
+                Rect::new(
+                    header.x + SETTINGS_PAD - 6.0,
+                    header.y + (header.h - back_h) / 2.0,
+                    back_w,
+                    back_h,
+                )
+            });
+        let font_subpage_layout = active_font_subpage.map(|sub_setting| {
+            let reset_w = measure(SettingsMeasure::SmallText(t!("settings-font-reset")));
+            let filter_widths = crate::app::settings::FontFilter::ALL
+                .map(|f| measure(SettingsMeasure::SmallText(f.label())));
+            super::fonts::FontSubpageLayout::compute(
+                body,
+                sub_setting,
+                font_chain_len,
+                font_catalog_indices,
+                font_search_non_empty,
+                font_custom_has_error,
+                scroll,
+                reset_w,
+                filter_widths,
+            )
+        });
+
+        let sections = if font_subpage_layout.is_some() {
+            Vec::new()
+        } else if let Some(sub) = active_detail_subpage {
+            super::pages::subpage_sections(sub)
+                .into_iter()
+                .map(|section| (page, section))
+                .collect()
+        } else if searching {
             search_sections(query, modules)
         } else {
             page.sections()
@@ -331,9 +445,7 @@ impl SettingsLayout {
             let has_theme_bar = !searching && items.contains(&Setting::Theme);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
-            let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
-                .into_iter()
-                .partition(|s| s.control() != SettingControl::Action);
+            let in_group = items;
 
             if has_theme_bar {
                 theme_bar = themes::compute(
@@ -355,6 +467,19 @@ impl SettingsLayout {
             let _ = sync_items;
 
             let top = y;
+            if !searching
+                && !in_group.is_empty()
+                && let Some(kind) = section.demo
+            {
+                let demo_h = kind.height();
+                demos.push(SettingDemoSlot {
+                    kind,
+                    rect: Rect::new(x, y, group_w, demo_h),
+                });
+                y += demo_h;
+                let inner = group_w - SETTINGS_INSET * 2.0;
+                separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
+            }
             for (n, setting) in in_group.into_iter().enumerate() {
                 if n > 0 {
                     let inner = group_w - SETTINGS_INSET * 2.0;
@@ -362,11 +487,27 @@ impl SettingsLayout {
                 }
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
-                let mut control = control_rect(setting, row, editing, measure);
+                let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
+                    && let Some(labels) = setting.segmented_labels()
+                {
+                    let (track, segs) = compute_segments(row, labels, &mut |text| {
+                        measure(SettingsMeasure::SmallText(text))
+                    });
+                    (track, Some(segs))
+                } else {
+                    (control_rect(setting, row, editing, measure), None)
+                };
                 row.h = row_height(setting, row, control, &mut |text| {
                     measure(SettingsMeasure::SmallText(text))
                 });
-                control.y += (row.h - SETTINGS_ROW) / 2.0;
+                let dy = (row.h - SETTINGS_ROW) / 2.0;
+                control.y += dy;
+                if let Some(mut segs) = seg_rects.take() {
+                    for seg in &mut segs {
+                        seg.y += dy;
+                    }
+                    segments.push((setting, segs));
+                }
                 rows.push(SettingRow {
                     setting,
                     row,
@@ -393,24 +534,13 @@ impl SettingsLayout {
                     });
                 }
             }
-
-            // 组下方的文字按钮：左边与组对齐，悬停底色只覆盖按钮自身的大小。
-            for setting in below {
-                y += 8.0;
-                let row = Rect::new(x, y, SETTINGS_LINK_W.min(group_w), SETTINGS_LINK_H);
-                rows.push(SettingRow {
-                    setting,
-                    row,
-                    control: row,
-                });
-                y += SETTINGS_LINK_H;
-            }
         }
 
         SettingsLayout {
             card,
             nav,
             search,
+            search_clear,
             pages,
             nav_row_height,
             page,
@@ -422,10 +552,16 @@ impl SettingsLayout {
             groups,
             headings,
             separators,
+            demos,
             rows,
+            segments,
             theme_bar,
             sync_folders,
-            content_h: y + scroll - body.y + SETTINGS_BOTTOM,
+            font_subpage: active_font_subpage,
+            detail_subpage: active_detail_subpage,
+            subpage_back,
+            font_subpage_layout,
+            content_h: y + drawn - body.y + SETTINGS_BOTTOM,
         }
     }
 
@@ -434,8 +570,19 @@ impl SettingsLayout {
         self.rows.iter().find(|r| r.setting == setting)
     }
 
+    /// 返回分段控件 `setting` 各段的矩形列表。
+    pub fn segment_rects(&self, setting: Setting) -> Option<&[Rect]> {
+        self.segments
+            .iter()
+            .find(|(s, _)| *s == setting)
+            .map(|(_, rects)| rects.as_slice())
+    }
+
     /// 返回正文的最大滚动量（像素）。
     pub fn max_scroll(&self) -> f32 {
+        if let Some(sub) = &self.font_subpage_layout {
+            return sub.max_scroll();
+        }
         (self.content_h - self.body.h).max(0.0)
     }
 
@@ -449,6 +596,12 @@ impl SettingsLayout {
         if self.close.contains(x, y) {
             return Some(SettingsPart::Close);
         }
+        if self.subpage_back.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::SubpageBack);
+        }
+        if self.search_clear.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::SearchClear);
+        }
         if self.search.contains(x, y) {
             return Some(SettingsPart::SearchField);
         }
@@ -459,6 +612,9 @@ impl SettingsLayout {
 
         if !self.body.contains(x, y) {
             return None;
+        }
+        if let Some(sub) = &self.font_subpage_layout {
+            return sub.part_at(x, y);
         }
 
         let bar = &self.theme_bar;
@@ -487,6 +643,9 @@ impl SettingsLayout {
         if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
             return Some(SettingsPart::Result(row.setting));
         }
+        if !self.searching && row.setting == Setting::StatusBar && !row.control.contains(x, y) {
+            return Some(SettingsPart::SubpageEntry(Setting::StatusBar));
+        }
         if !row.control.contains(x, y) {
             return None;
         }
@@ -499,7 +658,7 @@ impl SettingsLayout {
                 Some(SettingsPart::Field(row.setting))
             }
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
-            SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
+            SettingControl::Choice | SettingControl::Button => {
                 Some(SettingsPart::Action(row.setting))
             }
             SettingControl::Stepper => {
@@ -512,9 +671,10 @@ impl SettingsLayout {
                     None
                 }
             }
-            SettingControl::Themes => (0..THEME_CHOICES.len())
-                .find(|&i| theme_segment(row.control, i).contains(x, y))
-                .map(|i| SettingsPart::Theme(THEME_CHOICES[i].0)),
+            SettingControl::Segmented => self
+                .segment_rects(row.setting)
+                .and_then(|segs| segs.iter().position(|r| r.contains(x, y)))
+                .map(|i| SettingsPart::Segment(row.setting, i)),
             SettingControl::CopyValue => Some(SettingsPart::Copy(row.setting)),
             SettingControl::Link => Some(SettingsPart::Link(row.setting)),
             SettingControl::Search => None,

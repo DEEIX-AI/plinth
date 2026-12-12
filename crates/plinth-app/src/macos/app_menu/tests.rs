@@ -89,6 +89,32 @@ fn settings_action_is_added_once_and_runs() {
 }
 
 #[test]
+fn check_updates_action_is_added_once_and_runs() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    extern "C-unwind" fn count(_: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    let class = AnyClass::get(c"NSLengthFormatter").unwrap();
+    let selector = Sel::register(CHECK_UPDATES_ACTION);
+    assert!(class.instance_method(selector).is_none());
+    assert!(add_method(class, CHECK_UPDATES_ACTION, count));
+    assert!(!add_method(class, CHECK_UPDATES_ACTION, count));
+
+    // SAFETY: `class` 的实例已有刚添加的方法，按其类型编码 `v@:@` 调用，sender 传 nil；
+    // `new` 创建的对象（引用计数 +1）用完后 `release`。
+    unsafe {
+        let object: *mut AnyObject = msg_send![class, new];
+        let null = std::ptr::null_mut::<AnyObject>();
+        let () = msg_send![object, plinthCheckUpdates: null];
+        let () = msg_send![object, release];
+    }
+    assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+}
+
+#[test]
 fn opened_urls_reach_the_handler_as_targets() {
     use crate::cli::Target;
     use std::sync::Mutex;

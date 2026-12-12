@@ -55,12 +55,15 @@ fn compute_near(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn with_layout_input<R>(
     app: &mut App,
     colors: plinth_typeset::Colors,
     style: &plinth_theme::TypesetStyle,
     preedit: &str,
     properties: Option<plinth_preview::markdown::Block>,
+    base_embeds: Option<&dyn plinth_typeset::BaseEmbedResolver>,
+    base_embeds_rev: u64,
     f: impl FnOnce(LayoutInput<'_>) -> R,
 ) -> R {
     let p = app.palette;
@@ -97,6 +100,8 @@ fn with_layout_input<R>(
         decorations: Some(&md.session.decorations),
         table_widths: active_doc_id.and_then(|id| md.table_col_widths.get(&id)),
         table_widths_rev: md.table_widths_rev,
+        base_embeds,
+        base_embeds_rev,
     };
     f(input)
 }
@@ -128,7 +133,34 @@ pub(super) fn resolve_layout(
     let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
+    let active_doc_path = app.editor.active().and_then(|d| d.path.clone());
+    let has_base_embeds = crate::app::preview::base::markdown_has_base_embeds(parsed);
+    let base_embeds_rev = if has_base_embeds {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        app.preview.base.embed_rev.hash(&mut h);
+        active_doc_path.hash(&mut h);
+        if let Some((line_end, fields)) = &parsed.properties {
+            line_end.hash(&mut h);
+            fields.len().hash(&mut h);
+            for field in fields {
+                field.name.hash(&mut h);
+                field.input.hash(&mut h);
+            }
+        }
+        h.finish() | 1
+    } else {
+        0
+    };
+    let mut base_resolver = None;
     let (images_version, loaded) = app.begin_markdown_layout(width, current_rev, live_key.as_ref());
+    let hide_front_matter = app.markdown_front_matter_view()
+        == plinth_config::FrontMatterView::Hidden
+        || (app.markdown_hide_empty_front_matter_on()
+            && parsed
+                .properties
+                .as_ref()
+                .is_some_and(|(_, fields)| fields.is_empty()));
     let key = Key {
         theme_rev: app.theme_rev,
         width,
@@ -141,8 +173,19 @@ pub(super) fn resolve_layout(
         background: p.editor_bg,
         images: images_version,
         numbers: app.markdown_code_line_numbers_on(),
-        tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
+        tall: if app.markdown_diagram_collapse_tall_on() {
+            (area.h * TALL_SHARE).round().max(TALL_MIN)
+        } else {
+            f32::INFINITY
+        },
         horizontal_scroll: true,
+        code_word_wrap: app.markdown_code_word_wrap_on(),
+        table_horizontal_scroll: app.markdown_table_horizontal_scroll_on(),
+        task_strikethrough: app.markdown_task_strikethrough_on(),
+        mermaid_enabled: app.markdown_mermaid_enabled_on(),
+        math_left_align: app.markdown_math_align() == plinth_config::MathAlign::Left,
+        hide_front_matter,
+        base_embeds_rev,
     };
     let blank = live.as_ref().is_some_and(|l| l.blank);
     let toggled = app.preview.markdown.toggled_now.take();
@@ -192,13 +235,25 @@ pub(super) fn resolve_layout(
             let properties = parsed
                 .properties
                 .as_ref()
-                .filter(|_| app.note_properties_available())
+                .filter(|_| app.note_properties_available() && !hide_front_matter)
                 .map(|(_, fields)| app.property_panel(fields));
             let preedit = app.preedit_at(Focus::Editor).to_owned();
-            let wanted_images =
-                with_layout_input(app, colors, &style, &preedit, properties, |input| {
-                    laid.refresh_near(input, frame, parsed, live.as_ref(), near)
-                });
+            if has_base_embeds && base_resolver.is_none() {
+                base_resolver =
+                    app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
+            }
+            let wanted_images = with_layout_input(
+                app,
+                colors,
+                &style,
+                &preedit,
+                properties,
+                base_resolver
+                    .as_ref()
+                    .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                base_embeds_rev,
+                |input| laid.refresh_near(input, frame, parsed, live.as_ref(), near),
+            );
             request_wanted_images(app, wanted_images);
             laid
         }
@@ -257,7 +312,7 @@ pub(super) fn resolve_layout(
             let properties = parsed
                 .properties
                 .as_ref()
-                .filter(|_| app.note_properties_available())
+                .filter(|_| app.note_properties_available() && !hide_front_matter)
                 .map(|(_, fields)| app.property_panel(fields));
             let preedit = app.preedit_at(Focus::Editor).to_owned();
             let mut old = old;
@@ -271,17 +326,32 @@ pub(super) fn resolve_layout(
                 && old.as_ref().is_some_and(|l| {
                     l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
                 }) {
+                if has_base_embeds && base_resolver.is_none() {
+                    base_resolver =
+                        app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
+                }
                 let mut candidate = old.take().unwrap();
-                let result = with_layout_input(app, colors, &style, &preedit, None, |input| {
-                    candidate.patch_edited(
-                        input,
-                        frame,
-                        parsed,
-                        source,
-                        live.as_ref(),
-                        near.clone(),
-                    )
-                });
+                let result = with_layout_input(
+                    app,
+                    colors,
+                    &style,
+                    &preedit,
+                    None,
+                    base_resolver
+                        .as_ref()
+                        .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                    base_embeds_rev,
+                    |input| {
+                        candidate.patch_edited(
+                            input,
+                            frame,
+                            parsed,
+                            source,
+                            live.as_ref(),
+                            near.clone(),
+                        )
+                    },
+                );
                 match result {
                     Some(wanted_images) => {
                         request_wanted_images(app, wanted_images);
@@ -326,6 +396,10 @@ pub(super) fn resolve_layout(
                 });
                 let deadline = app.preview.markdown.catch_up_deadline();
                 // 视口上方的块高度变化后，视口内的块可能与排版前估计的不同：仍有未排的块时再排一轮。
+                if has_base_embeds && base_resolver.is_none() {
+                    base_resolver =
+                        app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
+                }
                 let mut laid = loop {
                     let later = (kept.as_deref().zip(window.clone())).map(|(old, window)| Later {
                         old,
@@ -339,6 +413,10 @@ pub(super) fn resolve_layout(
                         &style,
                         &preedit,
                         properties.clone(),
+                        base_resolver
+                            .as_ref()
+                            .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                        base_embeds_rev,
                         |input| {
                             Laid::build(
                                 input,

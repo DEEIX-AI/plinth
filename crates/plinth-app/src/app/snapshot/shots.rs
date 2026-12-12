@@ -159,7 +159,7 @@ fn snapshot_top_left() {
                 view::draw(&mut app, frame);
                 let lights = [0xFF5F57, 0xFEBC2E, 0x28C840];
                 for (i, color) in lights.into_iter().enumerate() {
-                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * 23.0;
+                    let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING;
                     let y = ISLAND_MARGIN + (TOP_BAR - 14.0) / 2.0;
                     let circle = Rect::new(x, y, 14.0, 14.0);
                     frame.rect_clipped(circle, Color::hex(color), 7.0, circle);

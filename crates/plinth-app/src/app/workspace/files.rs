@@ -14,6 +14,7 @@ use plinth_i18n::t;
 use super::*;
 use crate::system;
 
+mod pick;
 mod picker;
 
 /// 写作窗口从第一次修改计时；其他窗口在「停止输入后」从最后一次修改计时。
@@ -52,11 +53,17 @@ pub enum Pick {
     /// Export a document to the given target format and save path.
     #[cfg(not(target_arch = "wasm32"))]
     Export(crate::app::export::ExportFormat, DocumentId),
+    /// Export an arbitrary Markdown file path in the tree to the given target format and save path.
+    #[cfg(not(target_arch = "wasm32"))]
+    ExportPath(crate::app::export::ExportFormat, PathBuf),
     /// Import notes from a file, archive, or folder using the specified importer mode.
     #[cfg(not(target_arch = "wasm32"))]
     Import(crate::app::import::ImportFormat),
     /// 选择要加为附加目录的目录。
     AddFolder,
+    /// Choose a destination directory for moving selected files or folders.
+    #[cfg(not(target_arch = "wasm32"))]
+    MoveTo(Vec<PathBuf>),
     /// 选择要加入「常用文件夹与同步」列表的目录。
     #[cfg(not(target_arch = "wasm32"))]
     AddSyncFolder,
@@ -105,8 +112,6 @@ pub struct TabHit {
     pub tab: Rect,
     /// 关闭按钮的矩形（窗口坐标，逻辑像素）。
     pub close: Rect,
-    /// 标签上的名称是否被截短；没有对应文件的标签据此决定是否显示提示。
-    pub elided: bool,
 }
 
 /// 标签栏的滚动位置，以及绘制时记录的几何信息，供点击和滚轮使用。
@@ -190,7 +195,9 @@ impl App {
 
         // 被拖动的标签最后绘制、压在其他标签之上，因此从后向前查找，先判断被拖动的标签。
         let hit = self.hits.tabs.iter().rev().find(|h| h.tab.contains(x, y))?;
-        Some((hit.index, hit.close.inset(-2.0, -2.0).contains(x, y)))
+        let on_close =
+            hit.close.w > 0.0 && hit.close.h > 0.0 && hit.close.inset(-2.0, -2.0).contains(x, y);
+        Some((hit.index, on_close))
     }
 
     /// 打开文件或目录 `path`（拖入窗口的，或在「打开」面板中选择的）。
@@ -231,7 +238,7 @@ impl App {
         let id = self.preview_tab.filter(|_| self.preview_on_click())?;
         let index = self.editor.index_of(id)?;
         let doc = &self.editor.documents[index];
-        (!doc.history.has_changes()).then_some(index)
+        (!doc.is_pinned() && !doc.history.has_changes()).then_some(index)
     }
 
     /// 第 `index` 个标签是预览标签时，使其成为普通标签。
@@ -371,6 +378,7 @@ impl App {
                             let doc = &self.editor.documents[i];
                             doc.path.is_none()
                                 && !doc.is_dirty()
+                                && !doc.is_pinned()
                                 && doc.text().rope().is_some_and(|r| r.len_chars() == 0)
                                 && doc.reading.is_none()
                         })
@@ -438,10 +446,11 @@ impl App {
             .active
             .filter(|&i| i < self.editor.tab_count())?;
         let doc = &self.editor.documents[index];
-        let replaceable = matches!(
-            doc.reading,
-            Some(plinth_editor::Reading::NewTab | plinth_editor::Reading::Library)
-        ) || !doc.is_dirty();
+        let replaceable = !doc.is_pinned()
+            && (matches!(
+                doc.reading,
+                Some(plinth_editor::Reading::NewTab | plinth_editor::Reading::Library)
+            ) || !doc.is_dirty());
         replaceable.then_some((index, doc.id))
     }
 
@@ -496,6 +505,16 @@ impl App {
                 };
             }
         };
+        let pin_relocated = self
+            .editor
+            .workspace
+            .as_mut()
+            .is_some_and(|ws| ws.relocate_pinned_notes(from, to))
+            || self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.pinned_notes().iter().any(|pin| pin.starts_with(to)));
         self.history.files.iter_mut().for_each(relocate);
         if self
             .state
@@ -513,6 +532,9 @@ impl App {
         self.jumps.navigation.relocate(from, to);
         self.jumps.paths.relocate(from, to);
         self.relocate_workspace_references(from, to);
+        if pin_relocated {
+            self.remember_session();
+        }
         let moved = vec![from.to_path_buf(), to.to_path_buf()];
         self.notebook_search_changed(false, &moved);
         self.picker_touched(moved);
@@ -549,6 +571,40 @@ impl App {
         };
         doc.set_locked(on);
         self.remember_session();
+        self.request_redraw();
+    }
+
+    /// Pin or unpin tab `id`, keeping pinned tabs grouped at the left of the active pane.
+    pub(in crate::app) fn set_tab_pinned(&mut self, id: DocumentId, pinned: bool) {
+        let Some(index) = self
+            .editor
+            .index_of(id)
+            .filter(|&i| i < self.editor.tab_count())
+        else {
+            return;
+        };
+        if self.editor.documents[index].is_pinned() == pinned {
+            return;
+        }
+        if pinned && self.preview_tab == Some(id) {
+            self.preview_tab = None;
+        }
+        let pinned_before = self.editor.tabs().iter().filter(|d| d.is_pinned()).count();
+        self.editor.documents[index].set_pinned(pinned);
+        let target = if pinned {
+            pinned_before
+        } else {
+            pinned_before.saturating_sub(1)
+        };
+        if index != target {
+            self.editor.move_document(index, target);
+        }
+        self.tabs.widths.clear();
+        if self.tabs.revealed == Some(id) {
+            self.tabs.revealed = None;
+        }
+        self.remember_session();
+        self.relayout();
         self.request_redraw();
     }
 
@@ -898,12 +954,13 @@ impl App {
         Some(root_canon)
     }
 
-    /// 直接在 `dir` 中创建一篇空笔记（`untitled.md` / `untitled-2.md` …）并在编辑区打开；
+    /// 直接在 `dir` 中创建一篇空笔记（默认扩展名由 `files.defaultExtension` 决定）并在编辑区打开；
     /// `new_tab` 为 `true` 时保留已有标签页并新建标签页。
     pub(in crate::app) fn create_note_in_dir(&mut self, dir: PathBuf, new_tab: bool) -> bool {
         let Some(root) = self.editor.root().map(Path::to_path_buf) else {
             return false;
         };
+        let default_ext = self.default_file_extension().dot_ext();
         let created = (|| {
             let root = plinth_config::files::canonicalize(&root)?;
             let dir = plinth_config::files::canonicalize(&dir)?;
@@ -912,9 +969,9 @@ impl App {
             }
             for n in 1..=1000 {
                 let name = if n == 1 {
-                    "untitled.md".to_owned()
+                    format!("untitled{default_ext}")
                 } else {
-                    format!("untitled-{n}.md")
+                    format!("untitled-{n}{default_ext}")
                 };
                 match plinth_editor::create_at(&root, &dir, &name, EntryKind::File, &[]) {
                     Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -1351,121 +1408,21 @@ impl App {
         }
     }
 
-    /// 另存为沿用已有文件名，未命名的笔记默认加上 `.md`。
+    /// 另存为沿用已有文件名，未命名的笔记默认加上 `files.defaultExtension` 指定的扩展名。
     pub(in crate::app) fn save_as_name(&self, id: DocumentId) -> String {
+        let default_ext = self.default_file_extension().dot_ext();
         self.editor.document(id).map_or_else(
             || "untitled.txt".into(),
             |doc| {
                 if doc.path.is_none()
                     && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
                 {
-                    "untitled.md".into()
+                    format!("untitled{default_ext}")
                 } else {
                     doc.name().into_owned()
                 }
             },
         )
-    }
-
-    /// 选择面板打不开：按取消处理，并说明原因；没有门户（`error` 为 `None`）时说明替代的办法。
-    #[cfg(all(unix, not(target_os = "macos")))]
-    pub(in crate::app) fn pick_failed(&mut self, kind: Pick, error: Option<&str>) {
-        self.on_picked(kind, None);
-        self.notify(
-            NoticeKind::Error,
-            match error {
-                Some(error) => t!("workspace-picker-failed", error = error),
-                None => t!("workspace-picker-unavailable").to_owned(),
-            },
-        );
-    }
-
-    /// 处理系统面板的选择结果：`path` 为选中的路径，用户取消时为 `None`。
-    pub(in crate::app) fn on_picked(&mut self, kind: Pick, path: Option<PathBuf>) {
-        // 关闭流程中的「保存」在等待这次另存为：保存成功后继续处理剩下的文档；
-        // 取消或保存失败时放弃整个关闭。
-        let continuation = match kind {
-            Pick::SaveAs(_) => self.closing.continuation.take(),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme
-            | Pick::AddSyncFolder
-            | Pick::DefaultFileLocation
-            | Pick::Export(..)
-            | Pick::Import(..) => None,
-            Pick::Open
-            | Pick::OpenFolder
-            | Pick::AddFolder
-            | Pick::InsertImage(_)
-            | Pick::ReplaceImage(..)
-            | Pick::AttachFile(_) => None,
-        };
-
-        let batch_draft =
-            matches!(kind, Pick::SaveAs(id) if self.disk.save_all_drafts.front() == Some(&id));
-        let Some(path) = path else {
-            if batch_draft {
-                self.disk.save_all_drafts.clear();
-            }
-            return;
-        };
-
-        match kind {
-            Pick::Open => {
-                self.open_path(&path);
-                self.note_opened_file(&path);
-            }
-            Pick::OpenFolder => self.open_path(&path),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::InstallTheme => self.install_theme_file(&path),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::AddSyncFolder => self.add_sync_folder(&path),
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::DefaultFileLocation => self.set_default_file_location(Some(path)),
-            Pick::AddFolder => self.add_folder(&path),
-            Pick::InsertImage(id) | Pick::AttachFile(id) => {
-                if self.editor.active().is_none_or(|d| d.id != id) {
-                    let Some(index) = self.editor.documents.iter().position(|d| d.id == id) else {
-                        return;
-                    };
-                    self.activate_tab(index);
-                }
-                self.focus = Focus::Editor;
-                if self.markdown_live() {
-                    self.start_live_editing();
-                }
-                self.insert_picked_file(&path);
-                if self.markdown_live() {
-                    self.finish_live_edit();
-                }
-            }
-            Pick::ReplaceImage(id, expected_rev, start, end) => {
-                self.replace_picked_image(id, expected_rev, start, end, &path);
-            }
-            Pick::SaveAs(id) => {
-                let saved = self.save_document(id, Some(path));
-                if saved && let Some(prompt) = continuation {
-                    self.save_then_close(prompt);
-                }
-                if batch_draft {
-                    if saved {
-                        self.disk.save_all_drafts.pop_front();
-                        self.pick_next_draft();
-                    } else {
-                        self.disk.save_all_drafts.clear();
-                    }
-                }
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::Export(format, id) => {
-                self.finish_export(format, id, path);
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Pick::Import(format) => {
-                self.finish_import(format, path);
-            }
-        }
-
-        self.request_redraw();
     }
 
     /// 窗口重新获得焦点时检查外部修改。

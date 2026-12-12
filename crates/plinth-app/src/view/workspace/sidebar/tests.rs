@@ -1,6 +1,7 @@
 //! `sidebar` 的测试：合并显示的目录放不下时的折叠。
 
 use super::*;
+use crate::view::controls::list::fold_chain;
 
 /// 十级、每级宽 40、分隔符宽 10、折叠记号宽 10：全部显示共宽 490。
 fn folded(current: usize, room: f32) -> (Vec<Option<usize>>, f32) {
@@ -45,4 +46,36 @@ fn the_last_level_gives_way_when_room_is_very_tight() {
     assert_eq!(folded(5, 120.0).0, [Some(0), None, Some(5), None]);
     // 再窄也不丢掉这两级，由绘制时裁掉放不下的部分。
     assert_eq!(folded(5, 10.0).0, [Some(0), None, Some(5), None]);
+}
+
+#[test]
+fn notebook_file_badges_format_non_markdown_extensions_only() {
+    assert_eq!(
+        split_notebook_file_badge(true, "手冲咖啡笔记.md"),
+        ("手冲咖啡笔记", None)
+    );
+    assert_eq!(
+        split_notebook_file_badge(true, "README.MARKDOWN"),
+        ("README", None)
+    );
+    assert_eq!(
+        split_notebook_file_badge(false, "README.md"),
+        ("README.md", None)
+    );
+    assert_eq!(
+        split_notebook_file_badge(true, "img_001.png"),
+        ("img_001", Some("PNG".to_owned()))
+    );
+    assert_eq!(
+        split_notebook_file_badge(true, "cover.webp"),
+        ("cover", Some("WEBP".to_owned()))
+    );
+    assert_eq!(
+        split_notebook_file_badge(true, "自定义笔记.txt"),
+        ("自定义笔记", Some("TXT".to_owned()))
+    );
+    assert_eq!(
+        split_notebook_file_badge(true, ".hidden"),
+        (".hidden", None)
+    );
 }

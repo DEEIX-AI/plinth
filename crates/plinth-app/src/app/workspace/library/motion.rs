@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use web_time::{Duration, Instant};
 
 use super::{Attachments, Card};
-use crate::app::animation::spring::{Fade, HOVER_IN, HOVER_OUT, HOVER_SWITCH, Spring};
+use crate::app::animation::spring::{Fade, Spring};
 use crate::app::animation::{
     Clock, LIBRARY_ENTER_ANIMATION, LIBRARY_EXIT_ANIMATION, LIBRARY_SWITCH_ANIMATION, stage,
 };
@@ -132,10 +132,8 @@ impl FolderFx {
 #[derive(Default)]
 pub(in crate::app::workspace) struct FolderMotion {
     hot: Option<PathBuf>,
-    hot_card: Option<PathBuf>,
     over: Option<PathBuf>,
     affected: HashMap<PathBuf, FolderFx>,
-    card_hovers: HashMap<PathBuf, (Fade, Instant)>,
     pub(in crate::app::workspace) card_offsets: HashMap<PathBuf, (Spring<2>, Instant)>,
     moving: bool,
     #[cfg(test)]
@@ -146,7 +144,7 @@ impl FolderMotion {
     pub(in crate::app::workspace) fn update(
         &mut self,
         hot_folder: Option<PathBuf>,
-        hot_card: Option<PathBuf>,
+        _hot_card: Option<PathBuf>,
         over_folder: Option<PathBuf>,
         card_size: (f32, f32),
         enabled: bool,
@@ -158,13 +156,10 @@ impl FolderMotion {
         }
         let previous = self.hot.clone();
         self.hot = hot_folder.clone();
-        let prev_card = self.hot_card.clone();
-        self.hot_card = hot_card.clone();
         self.over = over_folder.clone();
         self.moving = false;
         if !enabled {
             self.affected.clear();
-            self.card_hovers.clear();
             self.card_offsets.clear();
             return;
         }
@@ -183,33 +178,6 @@ impl FolderMotion {
             let moving = fx.advance(open, mouth, card_size.0, card_size.1, now);
             self.moving |= moving;
             open || mouth || moving
-        });
-
-        // Subtle hover wash/lift for non-folder cards.
-        if let Some(path) = &hot_card {
-            self.card_hovers
-                .entry(path.clone())
-                .or_insert_with(|| (Fade::new(0.0, HOVER_IN.0, HOVER_IN.1), now));
-        }
-        let switched_card = hot_card.is_some() && hot_card != prev_card;
-        self.card_hovers.retain(|path, (fade, last)| {
-            let is_hot = hot_card.as_ref() == Some(path);
-            fade.to = if is_hot { 1.0 } else { 0.0 };
-            if is_hot {
-                fade.set_tuning(HOVER_IN);
-            } else if switched_card {
-                fade.set_tuning(HOVER_SWITCH);
-            } else {
-                fade.set_tuning(HOVER_OUT);
-            }
-            let dt = now
-                .saturating_duration_since(*last)
-                .as_secs_f32()
-                .min(0.032);
-            *last = now;
-            let moving = fade.step(dt);
-            self.moving |= moving;
-            is_hot || moving
         });
 
         self.card_offsets.retain(|_, (spring, last)| {
@@ -239,12 +207,6 @@ impl FolderMotion {
         } else {
             FolderPose::default()
         }
-    }
-
-    pub(in crate::app::workspace) fn card_hover_unit(&self, path: &Path) -> f32 {
-        self.card_hovers
-            .get(path)
-            .map_or(0.0, |(fade, _)| fade.unit())
     }
 
     pub(in crate::app::workspace) fn card_offset(&self, path: &Path) -> [f32; 2] {

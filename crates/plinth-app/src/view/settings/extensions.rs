@@ -3,10 +3,11 @@
 use plinth_i18n::t;
 use plinth_render::{Faux, FontKind, Frame, Rect};
 
+use super::widgets::{self, BadgeTone};
 use super::*;
-use crate::layout::settings::agent::{CARD_PAD_X, CARD_PAD_Y, CARD_RADIUS};
+use crate::layout::settings::agent::{CARD_PAD_X, CARD_PAD_Y, SNIPPET_RADIUS};
 use crate::layout::settings::extensions::{ExtItemCard, compute};
-use crate::layout::{SettingsPage, settings_thumb};
+use crate::layout::{SettingsPage, SettingsPart, settings_thumb};
 use crate::theme::SETTINGS_DESC_LINE;
 
 const BOLD: Faux = Faux {
@@ -21,14 +22,13 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         frame.measure(font, size, text)
     });
     let max_scroll = layout.max_scroll();
-    app.settings.extensions_content_h = layout.content_h;
 
     draw_overview(app, frame, &layout.overview, body);
     if let Some((rect, lines, desc_top)) = &layout.empty_card {
         draw_empty_card(app, frame, *rect, lines, *desc_top, body);
     }
-    for card in &layout.items {
-        draw_item_card(app, frame, card, body);
+    for (idx, card) in layout.items.iter().enumerate() {
+        draw_item_card(app, frame, idx, card, body);
     }
 
     let page = SettingsPage::Extensions as u64;
@@ -48,23 +48,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     None
 }
 
-fn draw_card_box(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
-    let p = &app.palette;
-    frame.rect_clipped(rect, p.editor_bg, CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, CARD_RADIUS);
-    frame.stroke(&outline, 1.0, p.border, clip);
-}
-
-fn draw_pill(app: &App, frame: &mut Frame<'_>, rect: Rect, text: &str, clip: Rect) {
-    let p = &app.palette;
-    frame.rect_clipped(rect, p.group_bg, rect.h / 2.0, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0);
-    frame.stroke(&outline, 1.0, p.border, clip);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
-    let x = rect.x + (rect.w - w) / 2.0;
-    ui_text_small(frame, app, x, rect, text, p.text_muted, clip);
-}
-
 fn draw_overview(
     app: &App,
     frame: &mut Frame<'_>,
@@ -75,7 +58,7 @@ fn draw_overview(
         return;
     }
     let p = &app.palette;
-    draw_card_box(app, frame, card.rect, clip);
+    widgets::card_surface(frame, p, card.rect, clip);
 
     let title_row = Rect::new(
         card.rect.x + CARD_PAD_X,
@@ -92,22 +75,32 @@ fn draw_overview(
         title_row.x,
         title_baseline,
         card.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
-    draw_pill(app, frame, card.badge.1, card.badge.0, clip);
+    widgets::badge(
+        app,
+        frame,
+        card.badge.1,
+        card.badge.0,
+        BadgeTone::Neutral,
+        clip,
+    );
 
     for btn in &card.buttons {
         let hovered = app.settings.hover == Some(btn.part);
-        let bg = if hovered { p.hover } else { p.editor_bg };
-        frame.rect_clipped(btn.rect, bg, RADIUS_ROW, clip);
-        let border =
-            icons::rounded_outline(btn.rect.x, btn.rect.y, btn.rect.w, btn.rect.h, RADIUS_ROW);
-        frame.stroke(&border, 1.0, p.border, clip);
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, btn.label);
-        let x = btn.rect.x + (btn.rect.w - w) / 2.0;
-        ui_text_small(frame, app, x, btn.rect, btn.label, p.text, clip);
+        widgets::button_sized(
+            app,
+            frame,
+            btn.rect,
+            btn.label,
+            app.fonts.ui_small,
+            ButtonRole::Normal,
+            true,
+            hovered,
+            clip,
+        );
     }
 
     for (i, line) in card.desc_lines.iter().enumerate() {
@@ -117,8 +110,31 @@ fn draw_overview(
             card.rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
     }
+
+    widgets::inset_surface(frame, p, card.toggle_group, SNIPPET_RADIUS, clip);
+    let toggle = &card.toggle;
+    widgets::ui_text_medium(
+        frame,
+        app,
+        toggle.row.x + crate::view::SETTINGS_INSET,
+        toggle.row,
+        toggle.label,
+        widgets::title_color(p),
+        clip,
+    );
+    let hovered = app.settings.hover == Some(SettingsPart::Switch(toggle.setting));
+    widgets::switch(
+        app,
+        frame,
+        toggle.track,
+        Some(toggle.setting),
+        app.switch_on(toggle.setting),
+        hovered,
+        true,
+        clip,
+    );
 }
 
 fn draw_empty_card(
@@ -133,15 +149,15 @@ fn draw_empty_card(
         return;
     }
     let p = &app.palette;
-    draw_card_box(app, frame, rect, clip);
+    widgets::card_surface(frame, p, rect, clip);
     let title_row = Rect::new(rect.x + CARD_PAD_X, rect.y + CARD_PAD_Y, rect.w, 22.0);
-    ui_text(
+    widgets::label_bold(
         frame,
         app,
-        title_row.x,
-        title_row,
+        app.fonts.ui,
+        (title_row.x, title_row),
         t!("settings-extensions-empty-title"),
-        p.text,
+        widgets::title_color(p),
         clip,
     );
     for (i, line) in lines.iter().enumerate() {
@@ -151,16 +167,16 @@ fn draw_empty_card(
             rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
     }
 }
 
-fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Rect) {
+fn draw_item_card(app: &App, frame: &mut Frame<'_>, idx: usize, card: &ExtItemCard, clip: Rect) {
     if card.rect.bottom() < clip.y || card.rect.y > clip.bottom() {
         return;
     }
     let p = &app.palette;
-    draw_card_box(app, frame, card.rect, clip);
+    widgets::card_surface(frame, p, card.rect, clip);
 
     let title_row = Rect::new(
         card.rect.x + CARD_PAD_X,
@@ -177,14 +193,22 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Re
         title_row.x,
         title_baseline,
         &card.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
-    draw_pill(app, frame, card.tier_badge.1, card.tier_badge.0, clip);
+    widgets::badge(
+        app,
+        frame,
+        card.tier_badge.1,
+        card.tier_badge.0,
+        BadgeTone::Neutral,
+        clip,
+    );
 
     if let Some((track, on)) = card.toggle {
-        super::controls::switch(frame, p, track, if on { 1.0 } else { 0.0 }, clip);
+        let hovered = app.settings.hover == Some(SettingsPart::ExtensionToggle(idx));
+        widgets::switch(app, frame, track, None, on, hovered, true, clip);
     }
 
     let meta_row = Rect::new(
@@ -200,7 +224,7 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Re
     let desc_color = if card.status_is_error {
         p.error
     } else {
-        p.text_muted
+        widgets::desc_color(p)
     };
     for (i, line) in card.desc_lines.iter().enumerate() {
         let color = if card.status_note.is_some() && i + 1 == card.desc_lines.len() {

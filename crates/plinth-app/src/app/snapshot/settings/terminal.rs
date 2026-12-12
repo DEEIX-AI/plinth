@@ -147,41 +147,31 @@ fn the_terminal_font_size_and_switches_write_the_config() {
 fn the_position_and_meta_key_are_chosen_from_menus() {
     let (mut app, dir) = terminal_settings("settings-terminal-choices");
     assert_eq!(
+        Setting::TerminalPosition.control(),
+        SettingControl::Segmented
+    );
+    assert_eq!(
         Setting::TerminalTabPosition.control(),
-        SettingControl::Choice
+        SettingControl::Segmented
     );
 
-    app.settings_open_menu(Setting::TerminalPosition);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(&MenuTarget::TerminalPosition)
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::TerminalPosition, 1),
     );
-    assert!(app.menu_checked(MenuCommand::TerminalPosition(false)));
-    app.run_menu_command(MenuCommand::TerminalPosition(true));
     assert_eq!(app.config.terminal_right, Some(true));
     assert!(app.terminal_right());
 
-    app.settings_open_menu(Setting::TerminalTabPosition);
-    assert_eq!(
-        app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(&MenuTarget::TerminalTabPosition)
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::TerminalTabPosition, 1),
     );
-    assert_eq!(
-        app.menu_label(MenuCommand::TerminalTabPosition(false))
-            .title,
-        "顶部"
-    );
-    assert_eq!(
-        app.menu_label(MenuCommand::TerminalTabPosition(true)).title,
-        "右侧"
-    );
-    assert!(app.menu_checked(MenuCommand::TerminalTabPosition(false)));
-    app.run_menu_command(MenuCommand::TerminalTabPosition(true));
     assert_eq!(app.config.terminal_vertical_tabs, Some(true));
-    assert!(app.menu_checked(MenuCommand::TerminalTabPosition(true)));
     assert!(app.terminal_right());
-    app.settings_open_menu(Setting::TerminalTabPosition);
-    app.run_menu_command(MenuCommand::TerminalTabPosition(false));
+    click_part(
+        &mut app,
+        SettingsPart::Segment(Setting::TerminalTabPosition, 0),
+    );
     assert_eq!(app.config.terminal_vertical_tabs, Some(false));
     assert!(app.terminal_right());
 
@@ -267,7 +257,6 @@ fn freeze_terminal_page(app: &mut App, on: bool, at: std::time::Duration) {
 #[test]
 fn the_terminal_page_slides_in_and_out_with_the_module() {
     use crate::app::animation::{EXIT_FADE, MODULE_FADE};
-    use crate::theme::SETTINGS_NAV_ROW;
 
     let dir = search_folder("settings-terminal-slide");
     let mut app = app_with(&dir, false);
@@ -276,33 +265,31 @@ fn the_terminal_page_slides_in_and_out_with_the_module() {
         let pages = app.settings_layout().pages;
         pages.into_iter().find(|&(p, _)| p == page).map(|(_, r)| r)
     };
-    app.config.experimental_agent = Some(true);
     let keys = row(&app, SettingsPage::Keys).unwrap();
     let agent = row(&app, SettingsPage::Agent).unwrap();
+    let extensions = row(&app, SettingsPage::Extensions).unwrap();
+    let about = row(&app, SettingsPage::About).unwrap();
+    let step = agent.h + 2.0;
     assert!(row(&app, SettingsPage::Terminal).is_none());
 
-    // 终端从零高度展开，下面的 Agent 随之下移，快捷键位置保持不变。
+    // 终端从零高度展开，上方的快捷键、Agent 与扩展保持不动，下方的「关于」随之下移。
     app.settings_toggle(Setting::TerminalModule);
     freeze_terminal_page(&mut app, true, MODULE_FADE / 2);
     let terminal = row(&app, SettingsPage::Terminal).unwrap();
-    assert!(terminal.h > 0.0 && terminal.h < SETTINGS_NAV_ROW);
+    assert!(terminal.h > 0.0 && terminal.h < agent.h);
     assert_eq!(row(&app, SettingsPage::Keys), Some(keys));
-    let moved = row(&app, SettingsPage::Agent).unwrap();
-    assert!(moved.y > agent.y && moved.y < agent.y + SETTINGS_NAV_ROW + 2.0);
+    assert_eq!(row(&app, SettingsPage::Agent), Some(agent));
+    assert_eq!(row(&app, SettingsPage::Extensions), Some(extensions));
+    let moved = row(&app, SettingsPage::About).unwrap();
+    assert!(moved.y > about.y && moved.y < about.y + step);
     assert!(app.motion.module_fx.terminal.opacity(true) < 1.0);
     freeze_terminal_page(&mut app, true, MODULE_FADE);
-    assert_eq!(
-        row(&app, SettingsPage::Terminal).unwrap().h,
-        SETTINGS_NAV_ROW
-    );
+    assert_eq!(row(&app, SettingsPage::Terminal).unwrap().h, agent.h);
 
     // 关闭：内容先在整行高度内淡出，之后高度收起；淡出途中点击该项不切换过去。
     app.settings_toggle(Setting::TerminalModule);
     freeze_terminal_page(&mut app, false, EXIT_FADE / 2);
-    assert_eq!(
-        row(&app, SettingsPage::Terminal).unwrap().h,
-        SETTINGS_NAV_ROW
-    );
+    assert_eq!(row(&app, SettingsPage::Terminal).unwrap().h, agent.h);
     let opacity = app.motion.module_fx.terminal.opacity(false);
     assert!(opacity > 0.0 && opacity < 1.0);
     app.settings_show_page(SettingsPage::Terminal);
@@ -310,6 +297,7 @@ fn the_terminal_page_slides_in_and_out_with_the_module() {
     freeze_terminal_page(&mut app, false, EXIT_FADE + MODULE_FADE);
     assert!(row(&app, SettingsPage::Terminal).is_none());
     assert_eq!(row(&app, SettingsPage::Agent), Some(agent));
+    assert_eq!(row(&app, SettingsPage::About), Some(about));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

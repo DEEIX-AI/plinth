@@ -11,7 +11,7 @@ use plinth_config::ThemeChoice;
 
 use crate::app::{PICKER_PAD, PICKER_ROW, PLACES_FOOTER};
 use crate::icons;
-use crate::keymap::{self, Action, KeyCode, Mods, Os, Stroke};
+use crate::keymap;
 use crate::theme::*;
 
 mod dialog;
@@ -59,10 +59,10 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
-    /// 顶栏右端的设置入口按钮；由 `App::relayout` 放置。
-    pub settings_button: Rect,
-    /// 顶栏右端的 Markdown 专注模式切换按钮；由 `App::relayout` 放置。
-    pub focus_mode_button: Rect,
+    /// 顶栏右端的浮动文档操作胶囊（`ⓘ` · `⋯`）；在写作双行顶栏中放入 `view_header`。
+    pub doc_actions: Rect,
+    /// 编辑区上方的二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；仅写作工作区启用。
+    pub view_header: Rect,
     /// 顶栏中放置标签和新建按钮的区域。
     pub tabs: Rect,
     /// 标签栏右端切换「源代码 / 分栏 / 预览」的三个按钮（仅 SVG 等可预览的文件有，见
@@ -213,8 +213,8 @@ impl Layout {
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
-            settings_button: Rect::default(),
-            focus_mode_button: Rect::default(),
+            doc_actions: Rect::default(),
+            view_header: Rect::default(),
             tabs,
             preview: Rect::default(),
             browser: Rect::default(),

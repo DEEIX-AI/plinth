@@ -2,7 +2,7 @@
 
 cmd-show-commands = Show All Commands
 cmd-quick-open = Go to File…
-cmd-go-to-symbol = Go to Symbol in File…
+cmd-go-to-symbol = Go to Heading…
 cmd-go-to-line = Go to Line…
 cmd-go-back = Back
 cmd-go-forward = Forward
@@ -67,33 +67,34 @@ cmd-copy = Copy
 cmd-paste = Paste
 cmd-select-all = Select All
 cmd-toggle-comment = Toggle Line Comment
-cmd-markdown-bold = Markdown: Toggle Bold
-cmd-markdown-italic = Markdown: Toggle Italic
-cmd-markdown-code = Markdown: Toggle Inline Code
-cmd-markdown-strikethrough = Markdown: Toggle Strikethrough
-cmd-markdown-highlight = Markdown: Toggle Highlight
-cmd-markdown-heading-1 = Markdown: Heading 1
-cmd-markdown-heading-2 = Markdown: Heading 2
-cmd-markdown-heading-3 = Markdown: Heading 3
-cmd-markdown-heading-4 = Markdown: Heading 4
-cmd-markdown-heading-5 = Markdown: Heading 5
-cmd-markdown-heading-6 = Markdown: Heading 6
-cmd-markdown-paragraph = Markdown: Paragraph
-cmd-markdown-quote = Markdown: Toggle Quote
-cmd-markdown-ordered-list = Markdown: Toggle Ordered List
-cmd-markdown-bullet-list = Markdown: Toggle Bulleted List
-cmd-markdown-code-block = Markdown: Code Block
-cmd-markdown-math-block = Markdown: Math Block
-cmd-markdown-table = Markdown: Insert Table
-cmd-markdown-link = Markdown: Insert Link
-cmd-markdown-image = Markdown: Insert Image
-cmd-markdown-focus-mode = Markdown: Toggle Focus Mode
-cmd-markdown-typewriter-mode = Markdown: Toggle Typewriter Mode
-cmd-markdown-paste-plain = Markdown: Paste as Plain Text
+cmd-markdown-bold = Bold
+cmd-markdown-italic = Italic
+cmd-markdown-code = Inline Code
+cmd-markdown-strikethrough = Strikethrough
+cmd-markdown-highlight = Highlight
+cmd-markdown-heading-1 = Heading 1
+cmd-markdown-heading-2 = Heading 2
+cmd-markdown-heading-3 = Heading 3
+cmd-markdown-heading-4 = Heading 4
+cmd-markdown-heading-5 = Heading 5
+cmd-markdown-heading-6 = Heading 6
+cmd-markdown-paragraph = Paragraph
+cmd-markdown-quote = Quote
+cmd-markdown-ordered-list = Ordered List
+cmd-markdown-bullet-list = Bulleted List
+cmd-markdown-code-block = Code Block
+cmd-markdown-math-block = Math Block
+cmd-markdown-table = Insert Table
+cmd-markdown-link = Insert Link
+cmd-markdown-image = Insert Image
+cmd-markdown-focus-mode = Focus Mode
+cmd-markdown-typewriter-mode = Typewriter Mode
+cmd-markdown-paste-plain = Paste as Plain Text
 cmd-markdown-copy = Copy as Markdown
 cmd-markdown-copy-plain = Copy as Plain Text
 cmd-markdown-copy-html = Copy as HTML
 cmd-markdown-copy-rich = Copy as Rich Text
+cmd-format-cjk-spacing = Format CJK & Latin Spacing
 cmd-toggle-attribution = AI Attribution: Toggle Highlights
 cmd-paste-as-ai = AI Attribution: Paste as AI
 cmd-paste-edits-from-ai = AI Attribution: Paste Edits From AI
@@ -245,7 +246,7 @@ cmd-send-to-terminal = Terminal: Run Selected Code
 cmd-toggle-read-only-all = Toggle Read-Only for All Files
 cmd-toggle-read-only = Toggle Read-Only
 cmd-toggle-preview = Toggle Preview
-cmd-markdown-source-mode = Markdown: Toggle Source Mode
+cmd-markdown-source-mode = Toggle Source Mode
 
 ## Command feedback
 
@@ -281,20 +282,20 @@ cmd-cli-event-loop-failed = Couldn’t create the event loop: { $error }
 ## Keyboard Shortcuts page: command scopes and groups
 
 cmd-when-editor = Editor
-cmd-when-markdown = Markdown preview
+cmd-when-markdown = Writing View
 cmd-when-editor-or-find = Editor, Find Bar
 cmd-when-replace-input = Replace Field
 cmd-when-panel = Search View
 cmd-when-tree = File Tree
 cmd-when-keys-page = Shortcut Search
-cmd-when-not-editor = Outside Editor
 cmd-when-terminal = Terminal
-cmd-group-general = General
-cmd-group-file = File
+cmd-group-writing = Writing & Formatting
 cmd-group-edit = Edit
-cmd-group-find = Find
-cmd-group-tree = File Tree
-cmd-group-view = View
+cmd-group-search = Search & Navigation
+cmd-group-file = Files & Workspace
+cmd-group-view = View & Window
+cmd-group-agent = AI Attribution
+cmd-group-terminal = Terminal
 
 cmd-save-all = Save All
 cmd-reload-all = Reload All Files from Disk
@@ -302,8 +303,8 @@ cmd-always-on-top = Toggle Always on Top
 
 cmd-recent-files = Recent Files in Workspace
 
-cmd-markdown-toggle-task = Markdown: Toggle Task Checkboxes
-cmd-markdown-preserve-line-breaks = Markdown: Toggle Visible Line Breaks
+cmd-markdown-toggle-task = Task List
+cmd-markdown-preserve-line-breaks = Toggle Visible Line Breaks
 
 cmd-move-tab-to-window = Move Tab to New Window
 cmd-open-in-new-tab = Open in New Tab

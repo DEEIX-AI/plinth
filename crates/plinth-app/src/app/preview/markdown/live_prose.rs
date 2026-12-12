@@ -312,6 +312,7 @@ impl App {
         if !self.preedit_at(Focus::Editor).is_empty() {
             return false;
         }
+        let cjk_shortcuts = self.config.markdown_cjk_shortcuts != Some(false);
         let leaf = self.live_leaf();
         let Some(doc) = self.editor.active() else {
             return false;
@@ -322,9 +323,13 @@ impl App {
         let Some(rope) = doc.text().rope() else {
             return false;
         };
-        let Some(rule) =
-            input_rules::plan_space_input_rule(rope, doc.selection, leaf.as_ref(), doc.line_ending)
-        else {
+        let Some(rule) = input_rules::plan_space_input_rule_with(
+            rope,
+            doc.selection,
+            leaf.as_ref(),
+            doc.line_ending,
+            cjk_shortcuts,
+        ) else {
             return false;
         };
         self.apply_input_rule(rule)
@@ -364,9 +369,11 @@ impl App {
         self.apply_input_rule(rule)
     }
 
-    /// 当光标位于空的自动配对定界符之间（如 `*|`*）按退格时，成对删除左右符号。
+    /// 当光标位于空的自动配对定界符之间（如 `*|`*、`（|）`）按退格时，成对删除左右符号。
     fn live_inline_pair_backspace(&mut self) -> bool {
-        if !self.markdown_auto_pair() || !self.preedit_at(Focus::Editor).is_empty() {
+        let md_pair = self.markdown_auto_pair();
+        let cjk_pair = self.config.markdown_auto_pair_cjk != Some(false);
+        if (!md_pair && !cjk_pair) || !self.preedit_at(Focus::Editor).is_empty() {
             return false;
         }
         let leaf = self.live_leaf();
@@ -380,7 +387,15 @@ impl App {
             return false;
         };
         let Some(tx) =
-            input_rules::plan_inline_pair_backspace(rope, doc.selection, leaf.as_ref(), true)
+            input_rules::plan_inline_pair_backspace(rope, doc.selection, leaf.as_ref(), md_pair)
+                .or_else(|| {
+                    plinth_richtext::plan_cjk_pair_backspace(
+                        rope,
+                        doc.selection,
+                        leaf.as_ref(),
+                        cjk_pair,
+                    )
+                })
         else {
             return false;
         };
@@ -419,8 +434,30 @@ impl App {
         commands::inline_format_available_in(rope, doc.selection, parsed, leaf.as_ref())
     }
 
-    /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`）。
+    /// 对选区切换行内格式的标记 `mark`（`**`、`*`、`` ` ``、`~~`、`==`、`$`）。
     pub(in crate::app) fn live_format(&mut self, mark: &str) {
+        self.live_format_with(|rope, selection, parsed, leaf, crlf| {
+            commands::plan_inline_format_in(rope, selection, parsed, leaf, mark, crlf)
+        });
+    }
+
+    /// 对选区切换非对称成对标签（如 `<u>` 与 `</u>`）。
+    pub(in crate::app) fn live_format_pair(&mut self, open: &str, close: &str) {
+        self.live_format_with(|rope, selection, parsed, leaf, crlf| {
+            commands::plan_inline_format_pair_in(rope, selection, parsed, leaf, open, close, crlf)
+        });
+    }
+
+    fn live_format_with(
+        &mut self,
+        plan_fn: impl FnOnce(
+            &ropey::Rope,
+            plinth_core::Selection,
+            Option<&markdown::Markdown>,
+            Option<&LiveLeaf>,
+            bool,
+        ) -> Option<plinth_richtext::EditPlan>,
+    ) {
         self.parse_markdown_inline();
         if !self.inline_format_available() {
             return;
@@ -442,9 +479,7 @@ impl App {
             .doc
             .filter(|&id| id == doc.id)
             .and(self.preview.markdown.session.parsed.as_deref());
-        let Some(plan) =
-            commands::plan_inline_format_in(rope, doc.selection, parsed, leaf.as_ref(), mark, crlf)
-        else {
+        let Some(plan) = plan_fn(rope, doc.selection, parsed, leaf.as_ref(), crlf) else {
             return;
         };
         self.apply_edit_plan(plan, false);

@@ -7,6 +7,7 @@ mod folder_drag;
 mod settings_button;
 mod showcase;
 mod tabs_and_home;
+mod tooltip;
 
 #[test]
 fn notebook_places_icloud_badges_to_the_right_and_marks_an_opening_file() {
@@ -80,7 +81,19 @@ fn notebook_folder_arrow_toggles_without_opening_the_folder() {
     }
     assert_eq!(std::fs::read_to_string(&note).unwrap(), original);
 
-    // 点中目录名：在保留未保存标签的同时打开笔记库。
+    // 点中目录行：在文档视图下直接原地展开/收起文件夹，保留未保存标签不打断写作；
+    // 进入笔记库浏览视图后再点中目录行，则会切换库视图并保留未保存标签。
+    let at = tree_row_center(&app, row_of(&app, "Recipes"));
+    click(&mut app, at);
+    paint(&mut app);
+    assert!(app.closing.prompt.is_none());
+    assert!(!app.library_shown());
+    assert!(app.editor.workspace.as_ref().unwrap().rows()[row_of(&app, "Recipes")].expanded);
+    assert_eq!(app.editor.documents.len(), 1);
+    assert!(app.editor.documents[0].is_dirty());
+
+    app.browse_library();
+    paint(&mut app);
     let at = tree_row_center(&app, row_of(&app, "Recipes"));
     click(&mut app, at);
     paint(&mut app);
@@ -115,6 +128,7 @@ fn notebook_toolbar_steps_through_visited_files_and_folders() {
     press(&mut app, folder_card);
     app.open_path(&tea);
     app.open_path(&mint);
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     paint(&mut app);
     assert_eq!(app.hits.tabs.len(), 1);
     let tab = app.hits.tabs[0].tab;
@@ -153,7 +167,6 @@ fn notebook_toolbar_steps_through_visited_files_and_folders() {
 fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
     use crate::app::animation::{Clock, SIDEBAR_ANIMATION};
     use crate::app::workspace::tree::SidebarMotion;
-    use crate::theme::{BUTTON_GAP, TAB_GAP};
 
     let (mut app, root) = note_app("minc-sidebar-toggle");
     app.restore_panel_width();
@@ -164,26 +177,24 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
     let lights = crate::layout::traffic_lights_end();
     if lights > 0.0 {
         assert_eq!(toggle.x, lights + 8.0);
-        let icon_left = toggle.x + (toggle.w - crate::icons::SIDEBAR_WIDTH) / 2.0;
-        assert_eq!(
-            icon_left,
-            lights + 8.0 + (toggle.w - crate::icons::SIDEBAR_WIDTH) / 2.0
-        );
     }
-    assert_eq!(nav.tree_menu.right(), app.layout.sidebar.right() - 12.0);
-    assert_eq!(nav.outline.right() + BUTTON_GAP, nav.tree_menu.x);
-    assert_eq!(nav.search.right() + BUTTON_GAP, nav.outline.x);
-    assert!(nav.search.x >= toggle.right() + BUTTON_GAP);
-    assert_eq!(nav.tree_menu.y, toggle.y);
+    assert!(toggle.right() + crate::layout::SEGMENT_GAP <= nav.files_tab.x - 2.0);
+    assert!(nav.files_tab.right() < nav.search.x && nav.search.right() < nav.outline.x);
+    assert!(nav.outline.right() <= app.layout.sidebar.right() - 10.0);
+    assert_eq!(
+        nav.files_tab.y,
+        (crate::theme::TOP_BAR - nav.files_tab.h) * 0.5
+    );
     let controls = app.caption_controls();
     assert!(
-        controls.contains(&nav.tree_menu)
-            && controls.contains(&nav.outline)
+        controls.contains(&nav.files_tab)
             && controls.contains(&nav.search)
+            && controls.contains(&nav.outline)
     );
 
     for open in [false, true] {
-        press(&mut app, toggle);
+        let cur_toggle = app.layout.sidebar_button;
+        press(&mut app, cur_toggle);
         assert_eq!(app.sidebar_open(), open);
         app.panels.sidebar.motion = Some(SidebarMotion {
             from: if open { 0.0 } else { 1.0 },
@@ -191,14 +202,25 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
         });
         paint(&mut app);
         assert!((0.0..1.0).contains(&app.sidebar_shown()));
-        assert_eq!(app.layout.sidebar_button, toggle);
-        assert_eq!(app.pointer.hover, Hover::SidebarButton);
+        if lights > 0.0 {
+            assert_eq!(app.layout.sidebar_button.x, lights + 8.0);
+        }
 
         app.panels.sidebar.motion = None;
         paint(&mut app);
-        assert_eq!(app.layout.sidebar_button, toggle);
-        assert_eq!(app.pointer.hover, Hover::SidebarButton);
-        assert!(app.layout.tabs.x >= toggle.right() + TAB_GAP);
+        if lights > 0.0 {
+            assert_eq!(app.layout.sidebar_button.x, lights + 8.0);
+        }
+        if open {
+            assert!(app.layout.tabs.x >= app.layout.sidebar.right() + 6.0);
+        } else {
+            app.on_mouse_move(
+                app.layout.sidebar_button.x + app.layout.sidebar_button.w * 0.5,
+                app.layout.sidebar_button.y + app.layout.sidebar_button.h * 0.5,
+            );
+            assert_eq!(app.pointer.hover, Hover::SidebarButton);
+            assert!(app.layout.tabs.x >= app.layout.sidebar_button.right() + 6.0);
+        }
     }
 
     app.panels.sidebar.width = crate::theme::DEFAULT_PANEL_WIDTH;
@@ -207,7 +229,10 @@ fn notebook_sidebar_toggle_stays_beside_the_window_buttons() {
     click(&mut app, at);
     click(&mut app, at);
     assert_eq!(app.panels.sidebar.width, crate::theme::MIN_PANEL_WIDTH);
-    assert_eq!(app.layout.sidebar_button, toggle);
+    if lights > 0.0 {
+        assert_eq!(app.layout.sidebar_button.x, lights + 8.0);
+    }
+    assert!(app.layout.sidebar_button.right() < app.layout.sidebar.right());
 
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
@@ -232,23 +257,31 @@ fn notebook_menu_has_a_full_width_trigger_and_a_single_workspace_path_row() {
     paint(&mut app);
     let heading = app.panels.sidebar.navigation.folder_menu;
     let footer = app.panels.sidebar.navigation.footer;
+    let settings = app.panels.sidebar.navigation.settings;
+    let files_tab = app.panels.sidebar.navigation.files_tab;
+    let explorer_bar = app.panels.sidebar.navigation.explorer_bar;
     let view_mode = app.panels.sidebar.navigation.view_mode;
-    assert_eq!(heading.x, footer.x);
-    assert_eq!(heading.y, footer.y + 1.0);
-    assert_eq!(heading.bottom(), footer.bottom());
-    assert!(heading.right() < view_mode.x);
-    assert_eq!(view_mode.bottom(), footer.bottom());
-    let corner_pixel = |app: &App| {
+    assert_eq!(heading.x, footer.x + 6.0);
+    assert_eq!(heading.y, footer.y + 4.0);
+    assert_eq!(heading.bottom(), footer.bottom() - 3.0);
+    assert!(heading.right() < settings.x);
+    assert!(settings.bottom() <= footer.bottom());
+    assert!(files_tab.y < crate::theme::TOP_BAR_END);
+    assert_eq!(explorer_bar.y, crate::theme::TOP_BAR_END);
+    assert!(
+        view_mode.y >= crate::theme::TOP_BAR_END && view_mode.bottom() <= explorer_bar.bottom()
+    );
+    let heading_pixel = |app: &App| {
         let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
-        let x = ((footer.x + 1.0) * SCALE) as usize;
-        let y = ((footer.bottom() - 1.0) * SCALE) as usize;
+        let x = ((heading.x + 3.0) * SCALE) as usize;
+        let y = ((heading.y + heading.h * 0.5) * SCALE) as usize;
         image.pixels[y * image.width as usize + x]
     };
-    let idle_corner = corner_pixel(&app);
+    let idle_heading = heading_pixel(&app);
     app.on_mouse_move(heading.x + heading.w / 2.0, heading.y + heading.h / 2.0);
     paint(&mut app);
-    let hover_corner = corner_pixel(&app);
-    assert_ne!(hover_corner, idle_corner);
+    let hover_heading = heading_pixel(&app);
+    assert_ne!(hover_heading, idle_heading);
     if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
         shoot(&mut app, "notebook-workspace-hover");
     }
@@ -326,15 +359,18 @@ fn notebook_menu_has_a_full_width_trigger_and_a_single_workspace_path_row() {
             ..
         }
     ));
-    assert!(super::menu_commands(&app).contains(&(MenuCommand::NotebookSettings, true)));
+    assert!(
+        !super::menu_commands(&app)
+            .iter()
+            .any(|(cmd, _)| matches!(cmd, MenuCommand::NewFile | MenuCommand::NewFolder))
+    );
     assert!(super::menu_commands(&app).contains(&(MenuCommand::NotebookTypora, true)));
     app.run_menu_command(MenuCommand::NotebookTypora);
     assert_eq!(app.library_root(), Some(root.as_path()));
-    app.open_context_menu(root_menu(), (heading.x, heading.y - 4.0));
-    app.run_menu_command(MenuCommand::NotebookSettings);
+    app.dismiss_popup();
+    press(&mut app, settings);
     assert!(app.settings.open);
     app.close_settings();
-    app.dismiss_popup();
     paint(&mut app);
     assert!(
         !app.frame.backdrop.is_valid(),
@@ -381,10 +417,12 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
     assert!(app.layout.outline.h == 0.0);
     assert!(app.sidebar_tabs().is_empty());
     let nav = &app.panels.sidebar.navigation;
-    assert_eq!(nav.root_row.y, TOP_BAR_END + 4.0);
-    assert_eq!(app.layout.tree.y, TOP_BAR_END + 4.0 + app.tree_row_height());
+    assert_eq!(nav.explorer_bar.y, TOP_BAR_END);
+    assert_eq!(app.layout.tree.y, nav.explorer_bar.bottom() + 4.0);
     assert!(nav.footer.bottom() <= app.layout.sidebar.bottom());
-    assert!(nav.search.right() < nav.outline.x && nav.outline.right() < nav.tree_menu.x);
+    assert!(nav.files_tab.right() <= nav.search.x && nav.search.right() <= nav.outline.x);
+    assert!(nav.new_note.right() < nav.new_folder.x && nav.new_folder.right() < nav.tree_menu.x);
+    assert!(nav.tree_menu.right() < nav.view_mode.x && nav.view_mode.right() < nav.collapse_all.x);
     let search = nav.search;
     let menu = nav.tree_menu;
     assert_eq!(
@@ -415,8 +453,14 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
     assert_eq!(app.panels.sidebar.navigation.search, search);
     let parts = app.panel_parts();
     assert_eq!(parts.details.w, 0.0);
-    assert!(parts.scope_label.h > 0.0 && parts.scope_label.y > parts.query.bottom());
-    assert!(parts.scope.iter().all(|rect| rect.w > 0.0));
+    assert_eq!(parts.scope_label.h, 0.0);
+    assert!(
+        parts
+            .scope
+            .iter()
+            .all(|rect| rect.w > 0.0 && rect.y > parts.query.bottom())
+    );
+    assert!((parts.scope[0].w - parts.scope[1].w).abs() <= 1.0);
     assert!(parts.tools.iter().all(|(rect, _)| rect.w == 0.0));
 
     app.panels.global.query.set_text("薄荷");
@@ -456,15 +500,15 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
         .row_of(&folder)
         .unwrap();
     let (x, y) = tree_row_center(&app, row);
-    app.on_mouse_move(x, y);
-    let (_, add, more) = app.notebook_folder_actions(x, y).unwrap();
-    press(&mut app, more);
+    right_click(&mut app, (x, y));
+    paint(&mut app);
     assert_eq!(
         app.overlays.context_menu.as_ref().unwrap().target,
         MenuTarget::Tree(Some(folder.clone()))
     );
     app.dismiss_popup();
-    press(&mut app, add);
+    let new_folder_btn = app.panels.sidebar.navigation.new_folder;
+    press(&mut app, new_folder_btn);
     assert_eq!(app.panels.name_input.as_ref().unwrap().dir, folder);
     app.close_name_input();
 
@@ -487,10 +531,22 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
         .collect();
     assert_eq!(items, [(0, "茶"), (1, "冲泡"), (2, "时间")]);
     assert!(
+        app.hits.outline.iter().any(
+            |(_, hit)| *hit == crate::app::OutlineTarget::Tab(crate::app::OutlineMode::Outline)
+        )
+    );
+    assert!(
         app.hits
             .outline
             .iter()
-            .all(|(_, hit)| matches!(hit, OutlineTarget::Row(_)))
+            .any(|(_, hit)| *hit
+                == crate::app::OutlineTarget::Tab(crate::app::OutlineMode::Backlinks))
+    );
+    assert!(
+        app.hits
+            .outline
+            .iter()
+            .all(|(_, hit)| matches!(hit, OutlineTarget::Row(_) | OutlineTarget::Tab(_)))
     );
     let row = app
         .hits
@@ -605,14 +661,14 @@ fn notebook_links_with_equally_near_targets_open_a_choice_not_a_note() {
 fn notebook_save_shortcut_clears_the_title_dot_without_a_notice() {
     use crate::keymap::{KeyCode, Mods, Os, Stroke};
 
-    use_vscode_keys();
     let (mut app, root) = note_app("minc-writing-manual-save");
     app.config.auto_save = Some(plinth_config::AutoSave::Off);
     let note = root.join("薄荷.md");
     let original = std::fs::read_to_string(&note).unwrap();
     app.open_path(&note);
     paint(&mut app);
-    assert_eq!(app.hits.tabs.len(), 1);
+    assert!(!app.tab_strip_shown());
+    assert!(app.tabs.new_tab.w > 0.0);
     assert!(!app.editor.active().unwrap().is_dirty());
     app.run(Command::Insert("manual edit\n".into()));
     paint(&mut app);
@@ -712,7 +768,9 @@ fn notebook_preserves_the_open_document_if_switching_cannot_save_it() {
         "An external process replaced this note.\n"
     );
 
-    // 再次从文件树切换到目录：不丢失冲突中的标签。
+    // 进入库浏览页后再从文件树切换到目录：不丢失冲突中的标签。
+    app.browse_library();
+    paint(&mut app);
     let recipes = root.join("Recipes");
     let row = app
         .editor
@@ -869,12 +927,17 @@ fn shoot_notebook_navigation() {
 #[test]
 fn clicking_blank_sidebar_area_returns_to_library_home() {
     let (mut app, root) = note_app("minc-sidebar-blank-home");
-    let folder = root.join("Recipes");
     let note = root.join("薄荷.md");
 
     app.open_path(&note);
     paint(&mut app);
     assert!(!app.library_shown());
+
+    let row = row_of(&app, "Recipes");
+    let at = tree_row_center(&app, row);
+    click(&mut app, at);
+    paint(&mut app);
+    assert_eq!(app.editor.workspace.as_ref().unwrap().selected, Some(row));
 
     let tree = app.layout.tree;
     let blank = (
@@ -883,26 +946,17 @@ fn clicking_blank_sidebar_area_returns_to_library_home() {
     );
     assert!(app.tree_blank_at(blank.1));
 
-    // 从笔记点击侧栏空白处：回到笔记库主页并取消文件树选中。
+    // 点击侧栏空白处：仅取消文件树选中，不跳回笔记库主页、双击也不弹出新建输入框。
     click(&mut app, blank);
     paint(&mut app);
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_ref(), Some(&root));
+    assert!(!app.library_shown());
     assert_eq!(app.editor.workspace.as_ref().unwrap().selected, None);
-
-    // 从子目录点击侧栏空白处：同样回到笔记库根目录主页，双击不弹出新建输入框。
-    let row = row_of(&app, "Recipes");
-    let at = tree_row_center(&app, row);
-    click(&mut app, at);
-    paint(&mut app);
-    assert_eq!(app.library.folder.as_ref(), Some(&folder));
 
     app.pointer.last_click = None;
     click(&mut app, blank);
     click(&mut app, blank);
     paint(&mut app);
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_ref(), Some(&root));
+    assert!(!app.library_shown());
     assert_eq!(app.editor.workspace.as_ref().unwrap().selected, None);
     assert!(app.panels.name_input.is_none());
 
@@ -910,7 +964,7 @@ fn clicking_blank_sidebar_area_returns_to_library_home() {
 }
 
 #[test]
-fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
+fn notebook_footer_appears_and_toggles_flat_list() {
     use crate::app::workspace::SidebarFileMode;
 
     let (mut app, root) = note_app("minc-footer-flat");
@@ -919,12 +973,9 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
     std::fs::write(root.join("data.json"), "{\"a\":1}\n").unwrap();
     paint(&mut app);
 
-    // 默认未悬停在侧栏时底部栏以低透明度常驻显示，且不遮挡文件树底部、支持直接点击。
-    assert!(!app.sidebar_footer_wanted());
-    assert_eq!(
-        app.sidebar_footer_opacity(),
-        crate::app::workspace::notebook::FOOTER_IDLE_OPACITY
-    );
+    // 底部栏常驻显示，且不遮挡文件树底部、支持直接点击。
+    assert!(app.sidebar_footer_present());
+    assert_eq!(app.sidebar_footer_opacity(), 1.0);
     assert!(app.layout.tree.bottom() <= app.panels.sidebar.navigation.footer.y);
     let view_btn = app.panels.sidebar.navigation.view_mode;
     assert_eq!(
@@ -932,10 +983,9 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
         Some(crate::app::workspace::notebook::SidebarTarget::ViewModeToggle)
     );
 
-    // 悬停到侧栏任意位置时底部栏出现，点击右侧切换按钮切换到平铺列表。
+    // 悬停到侧栏任意位置时底部栏保持完全不透明，点击右侧切换按钮切换到平铺列表。
     app.on_mouse_move(app.layout.sidebar.x + 24.0, app.layout.sidebar.y + 80.0);
     paint(&mut app);
-    assert!(app.sidebar_footer_wanted());
     assert_eq!(app.sidebar_footer_opacity(), 1.0);
     press(&mut app, view_btn);
     paint(&mut app);
@@ -963,14 +1013,10 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
     paint(&mut app);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&paths[0]));
 
-    // 鼠标移出侧栏后底部栏回到常驻低透明度。
+    // 鼠标移出侧栏后底部栏仍常驻保持不透明。
     app.on_mouse_move(app.layout.editor.x + 40.0, app.layout.editor.y + 40.0);
     paint(&mut app);
-    assert!(!app.sidebar_footer_wanted());
-    assert_eq!(
-        app.sidebar_footer_opacity(),
-        crate::app::workspace::notebook::FOOTER_IDLE_OPACITY
-    );
+    assert_eq!(app.sidebar_footer_opacity(), 1.0);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -1051,23 +1097,12 @@ fn notebook_new_tab_button_opens_empty_tab_and_preserves_existing_tabs() {
 }
 
 #[test]
-fn notebook_footer_animates_with_curve_and_new_tab_is_icon_only_with_tooltip() {
-    use crate::app::animation::{Clock, FOOTER_FADE_IN};
-
+fn notebook_footer_stays_opaque_and_new_tab_is_icon_only_with_tooltip() {
     let (mut app, root) = note_app("minc-footer-curve-newtab");
     app.config.ui_animations = Some(true);
     paint(&mut app);
 
-    // 验证底部栏淡入使用三次缓出曲线（从 idle 淡入至 1.0：0.55 + 0.45 * 0.875）。
-    let idle = crate::app::workspace::notebook::FOOTER_IDLE_OPACITY;
-    assert_eq!(app.sidebar_footer_opacity(), idle);
-    app.panels.sidebar.footer_shown = true;
-    app.panels.sidebar.footer_fade = Some((
-        idle,
-        1.0,
-        Clock::stopped(FOOTER_FADE_IN, FOOTER_FADE_IN / 2),
-    ));
-    assert!((app.sidebar_footer_opacity() - (idle + (1.0 - idle) * 0.875)).abs() < 1e-6);
+    assert_eq!(app.sidebar_footer_opacity(), 1.0);
 
     // 新建标签页为纯图标按钮并带有悬停提示。
     let new_tab = app.tabs.new_tab;
@@ -1161,36 +1196,47 @@ fn notebook_root_row_returns_home_and_collapses_all_subfolders() {
     paint(&mut app);
     assert!(!app.library_shown());
 
-    let root_row = app.panels.sidebar.navigation.root_row;
-    assert!(root_row.h > 0.0 && root_row.w > 0.0);
-    assert!(app.layout.tree.y >= root_row.bottom());
+    let collapse_all = app.panels.sidebar.navigation.collapse_all;
+    assert!(collapse_all.h > 0.0 && collapse_all.w > 0.0);
+    assert!(app.layout.tree.y >= app.panels.sidebar.navigation.explorer_bar.bottom());
 
     let ws = app.editor.workspace.as_ref().unwrap();
     for directory in [&folder, &nested, &other] {
         assert!(ws.rows()[ws.row_of(directory).unwrap()].expanded);
     }
 
-    // 点击根级目录行：主区域返回库主页，侧栏只显示顶层目录和文件。
-    click(&mut app, (root_row.x + 18.0, root_row.y + root_row.h / 2.0));
-    paint(&mut app);
+    // 点击资源管理器工具条的“全部折叠”按钮：保持当前文档打开，并收起所有展开的子目录。
+    press(&mut app, collapse_all);
 
-    assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_deref(), Some(root.as_path()));
+    assert!(!app.library_shown());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(note.as_path())
+    );
     let ws = app.editor.workspace.as_ref().unwrap();
+    assert!(!ws.has_expanded_subfolders());
     assert!(ws.rows().iter().all(|row| row.depth == 0 && !row.expanded));
     assert!(ws.row_of(&folder).is_some());
     assert!(ws.row_of(&other).is_some());
     assert!(ws.row_of(&nested).is_none());
     assert!(ws.row_of(&idea).is_none());
 
-    // 目录已收起时，从子目录再点根级目录行也能回到根目录主页。
+    // 在库浏览页下全部收起后再次点击该切换按钮：全部展开所有子目录，再点击则全部收起。
     app.browse_library_folder(folder.clone(), crate::app::Focus::Editor);
     paint(&mut app);
     assert_eq!(app.library.folder.as_deref(), Some(folder.as_path()));
-    press(&mut app, root_row);
-    paint(&mut app);
+    assert!(!app.tree_has_expanded_folders());
+    press(&mut app, collapse_all);
     assert!(app.library_shown());
-    assert_eq!(app.library.folder.as_deref(), Some(root.as_path()));
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert!(ws.has_expanded_subfolders());
+    for directory in [&folder, &nested, &other] {
+        assert!(ws.rows()[ws.row_of(directory).unwrap()].expanded);
+    }
+    assert!(ws.row_of(&idea).is_some());
+
+    press(&mut app, collapse_all);
+    assert!(app.library_shown());
     assert!(
         !app.editor
             .workspace
@@ -1299,15 +1345,13 @@ fn single_file_open_and_drop_keep_empty_sidebar_closed() {
 }
 
 #[test]
-fn focus_mode_button_hides_sidebar_dims_chrome_and_restores_on_exit() {
+fn focus_mode_hides_sidebar_dims_chrome_and_restores_on_exit() {
     let (mut app, root) = note_app("minc-focus-mode-button");
     app.open_path(&root.join("Recipes/茶.md"));
     paint(&mut app);
     assert!(app.sidebar_open());
 
-    let button = app.hits.focus_mode;
-    assert!(button.w > 0.0);
-    press(&mut app, button);
+    assert!(app.run_action(crate::keymap::Action::MarkdownFocusMode));
     paint(&mut app);
 
     assert!(app.markdown_focus());
@@ -1316,11 +1360,11 @@ fn focus_mode_button_hides_sidebar_dims_chrome_and_restores_on_exit() {
     app.on_mouse_move(app.layout.editor.x + 20.0, crate::theme::TOP_BAR_END + 40.0);
     assert!(app.focus_chrome_dimmed());
 
-    let button = app.hits.focus_mode;
-    app.on_mouse_move(button.x + button.w / 2.0, button.y + button.h / 2.0);
+    let capsule = app.layout.doc_actions;
+    app.on_mouse_move(capsule.x + capsule.w / 2.0, capsule.y + capsule.h / 2.0);
     assert!(!app.focus_chrome_dimmed());
 
-    press(&mut app, button);
+    assert!(app.run_action(crate::keymap::Action::MarkdownFocusMode));
     paint(&mut app);
     assert!(!app.markdown_focus());
     assert!(app.sidebar_open());

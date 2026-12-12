@@ -13,6 +13,9 @@ use plinth_markdown::{Alert, Align, Block, Inline, Item as ListItem, SourceMap, 
 use plinth_render::{Color, Faux, FontKind, Frame, Rect, Stroke};
 use plinth_syntax::TokenKind;
 
+mod out;
+pub use out::{BlockLayoutOptions, Out};
+
 /// 排版阶段所需的单张图片加载状态与尺寸元数据，不携带像素或解码对象。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageStatus {
@@ -49,6 +52,7 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
     }
 }
 
+mod base_embed;
 mod block;
 mod code;
 mod colors;
@@ -61,6 +65,10 @@ mod properties;
 mod raw;
 mod table;
 
+pub use base_embed::{
+    BASE_EMBED_CHECK, BASE_EMBED_NOTE, BASE_EMBED_OPEN, BASE_EMBED_VIEW, BaseEmbedData,
+    BaseEmbedResolver, BaseEmbedResult, summary_short_label,
+};
 use block::is_fence;
 pub use block::{CALLOUT, LaidBlock, Scroller};
 pub use colors::Colors;
@@ -610,6 +618,8 @@ pub struct Cx<'a, 'f> {
     pub horizontal_scroll: bool,
     /// 当前表格块自定义的各列宽度覆盖值（逻辑像素），未覆盖或列数不匹配时为 `None`。
     pub table_widths: Option<&'a [f32]>,
+    /// Optional resolver for embedded Obsidian Bases (```` ```base ```` & `![[...base]]`).
+    pub base_embeds: Option<&'a dyn BaseEmbedResolver>,
     /// 当前顶层块是文中第几个内容相同的块（从 0 起），见 `Cx::toggle_id`。
     pub repeat: u32,
     /// 当前顶层块中各开合标识出现的次数，见 `Cx::toggle_id`。
@@ -735,9 +745,10 @@ impl Cx<'_, '_> {
         if !checked || !matches!(blocks.first(), Some(Block::Paragraph(_))) {
             return self.blocks(blocks, x, y, width, env, out);
         }
+        let strike = out.options.task_strikethrough;
         let own_env = Env {
-            color: self.colors.muted,
-            strike: true,
+            color: if strike { self.colors.muted } else { env.color },
+            strike,
             ..env
         };
         if blocks.len() == 1 {
@@ -888,7 +899,20 @@ impl Cx<'_, '_> {
                 .extend(inline.ids.iter().map(|id| (id.clone(), y)));
         }
         let flow = match block {
-            Block::Paragraph(inline) => self.flow(inline, x, y, width, para, &mut out.items),
+            Block::Paragraph(inline) => {
+                if self.base_embeds.is_some()
+                    && inline.images.len() == 1
+                    && inline.text.trim() == "\u{FFFC}"
+                    && let Some((target, view_name)) =
+                        plinth_markdown::base::parse_base_embed_url(&inline.images[0].url)
+                    && let Some(flow) =
+                        self.base_embed_file(&target, view_name.as_deref(), x, y, width, out)
+                {
+                    flow
+                } else {
+                    self.flow(inline, x, y, width, para, &mut out.items)
+                }
+            }
             Block::Heading(level, inline) => self.heading(*level, inline, x, y, width, env, out),
             Block::Code {
                 lang,
@@ -896,13 +920,17 @@ impl Cx<'_, '_> {
                 map,
                 fence,
             } => {
-                let fence = fence.and_then(|f| u32::try_from(f).ok());
-                let diagram = (lang == "mermaid")
-                    .then(|| self.diagram(text, fence, x, y, width, env, out))
-                    .flatten();
-                diagram.unwrap_or_else(|| {
-                    self.code(lang, text, map, fence, x, y, width, &mut out.items)
-                })
+                if lang.eq_ignore_ascii_case("base")
+                    && let Some(flow) = self.base_embed_inline(text, x, y, width, out)
+                {
+                    flow
+                } else {
+                    let fence = fence.and_then(|f| u32::try_from(f).ok());
+                    let diagram = (out.options.mermaid_enabled && lang == "mermaid")
+                        .then(|| self.diagram(text, fence, x, y, width, env, out))
+                        .flatten();
+                    diagram.unwrap_or_else(|| self.code(lang, text, map, fence, x, y, width, out))
+                }
             }
             Block::Quote(alert, blocks) => self.quote(*alert, blocks, x, y, width, env, out),
             Block::List(start, items) => self.list(*start, items, x, y, width, env, out),
@@ -1298,25 +1326,6 @@ impl Cx<'_, '_> {
     }
 }
 
-/// 收集一个块里要画的项和标题锚点。
-#[derive(Default)]
-pub struct Out {
-    /// Height added for the live editing caret's blank rows.
-    pub editing_blank_height: f32,
-    /// 要画的项，按绘制先后排列。
-    pub items: Vec<Item>,
-    /// 锚点（标题、脚注和 HTML 写的锚点）和所在高度（逻辑像素，相对块的左上角）。
-    pub anchors: Vec<(String, f32)>,
-    /// 比正文宽、可以横向滚动的表格。
-    pub scrolls: Vec<Scroller>,
-    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
-    pub list_blanks: Vec<(f32, f32)>,
-    /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
-    pub preview: Option<(u32, f32)>,
-    /// 超大单块的原位修补索引（小块为 `None`）。
-    pub(crate) patch: Option<Box<block::PatchIndex>>,
-}
-
 /// Vertical rhythm shared by prose, editable blank lines and empty lists.
 pub const BODY_LINE: f32 = plinth_theme::TypesetStyle::BUILTIN.line_height;
 /// 默认段落间距（em）。
@@ -1389,73 +1398,6 @@ pub const DETAILS: &str = "\u{1}details:";
 /// 返回折叠块的内容哈希（见 [`Cx::toggle_id`]）。
 fn details_id(block: &Block) -> u64 {
     memo::key(|h| block.hash(h))
-}
-
-impl Cx<'_, '_> {
-    /// 返回折叠块、高图的开合标识：由内容哈希 `base`、顶层块的重复序号和块中的出现次数得出。
-    pub(crate) fn toggle_id(&mut self, base: u64) -> u64 {
-        let repeat = self.repeat;
-        let n = self.toggles.entry(base).or_default();
-        let id = memo::key(|h| (base, repeat, *n).hash(h));
-        *n += 1;
-        id
-    }
-
-    /// 排一个顶层块并返回完整的 [`LaidBlock`]；`raw` 为 `Some` 时对光标所在叶子块显示原文，
-    /// 若叶子块未命中常规路径则退回整块原文加渲染预览。
-    pub fn layout_block(
-        &mut self,
-        block: &Block,
-        width: f32,
-        env: Env,
-        raw: Option<&Raw>,
-    ) -> LaidBlock {
-        let mut out = Out::default();
-        self.text.clear();
-        self.chars = 0;
-        self.memo.take_touched();
-        self.raw = raw.cloned();
-        self.preedit = false;
-        self.cell = None;
-        let mut flow = self.block(block, 0.0, 0.0, width, env, &mut out);
-        // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：整个
-        // 顶层块显示原文。
-        if let Some(raw) = self.raw.as_mut().filter(|r| !r.done) {
-            raw.leaf = 0..raw.block.len();
-            raw.parsed_end = raw.block.len();
-            raw.kind = raw.guess();
-            out = Out::default();
-            self.text.clear();
-            self.chars = 0;
-            flow = self.raw_with_preview(block, 0.0, 0.0, width, env, &mut out);
-        }
-        self.raw = None;
-        LaidBlock::from_layout(
-            flow.height,
-            out,
-            self.text.as_str().into(),
-            self.chars,
-            self.memo.take_touched(),
-            self.preedit,
-        )
-    }
-
-    /// 排一个仅包含原文的可编辑块（如全空白文档的占位行），返回完整的 [`LaidBlock`]。
-    pub fn layout_raw(&mut self, raw: Raw, width: f32) -> LaidBlock {
-        self.raw = Some(raw);
-        let mut items = Vec::new();
-        self.memo.take_touched();
-        let flow = self.raw(0.0, 0.0, width, &mut items);
-        self.raw = None;
-        LaidBlock::new(
-            flow.height,
-            items,
-            Vec::new(),
-            "".into(),
-            0,
-            self.memo.take_touched(),
-        )
-    }
 }
 
 pub(crate) use plinth_markdown::slug;

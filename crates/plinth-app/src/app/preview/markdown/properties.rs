@@ -79,6 +79,25 @@ pub struct PropertyMenu {
     pub(crate) sibling_pos: Option<(usize, usize)>,
 }
 
+#[cfg(test)]
+impl PropertyMenu {
+    pub(crate) fn dummy(doc: DocumentId) -> Self {
+        Self {
+            doc,
+            revision: 0,
+            index: Some(0),
+            options: Vec::new(),
+            chosen: Vec::new(),
+            block_list: false,
+            nested_path: Vec::new(),
+            value_kind: None,
+            can_toggle_flow: false,
+            flow_active: false,
+            sibling_pos: None,
+        }
+    }
+}
+
 impl PropertyEdit {
     pub(crate) fn view(&self) -> QuestionView {
         let mut values = Vec::new();
@@ -298,7 +317,7 @@ impl App {
         let id = self.editor.active().map(|doc| doc.id);
         let md = &self.preview.markdown;
         let source = id
-            .filter(|id| md.property_source.contains(id))
+            .filter(|&id| self.property_shows_source(id))
             .and_then(|_| self.property_source_text());
         let format_date = |year: i32, month: u32, day: u32| {
             t!(
@@ -357,6 +376,11 @@ impl App {
         self.invalidate_property_panel();
     }
 
+    pub(in crate::app) fn property_shows_source(&self, id: DocumentId) -> bool {
+        (self.markdown_front_matter_view() == plinth_config::FrontMatterView::Source)
+            ^ self.preview.markdown.property_source.contains(&id)
+    }
+
     pub(in crate::app) fn show_property_source(
         &mut self,
         source: bool,
@@ -365,8 +389,15 @@ impl App {
         let Some(id) = self.editor.active().map(|doc| doc.id) else {
             return;
         };
+        let default_source =
+            self.markdown_front_matter_view() == plinth_config::FrontMatterView::Source;
+        let flip = source != default_source;
         if source {
-            self.preview.markdown.property_source.insert(id);
+            if flip {
+                self.preview.markdown.property_source.insert(id);
+            } else {
+                self.preview.markdown.property_source.remove(&id);
+            }
             self.open_property_source(anchor);
         } else {
             if self
@@ -379,7 +410,11 @@ impl App {
             {
                 return;
             }
-            self.preview.markdown.property_source.remove(&id);
+            if flip {
+                self.preview.markdown.property_source.insert(id);
+            } else {
+                self.preview.markdown.property_source.remove(&id);
+            }
         }
         self.invalidate_property_panel();
     }
@@ -567,7 +602,11 @@ impl App {
                         .collect();
                 let mut menu = vec![MenuEntry::Item(MenuCommand::EditProperty, field.editable)];
                 if field.editable {
-                    menu.push(MenuEntry::Submenu(t!("properties-type").into(), kinds));
+                    menu.push(MenuEntry::Submenu(
+                        t!("properties-type").into(),
+                        None,
+                        kinds,
+                    ));
                     let kind = self.property_kind(&field);
                     if kind == Kind::Checkbox {
                         menu.extend([

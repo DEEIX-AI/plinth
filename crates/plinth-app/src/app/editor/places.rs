@@ -88,6 +88,8 @@ impl App {
         self.overlays.picker.places_in = self.clock(POPUP_IN);
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.themes = false;
+        self.overlays.picker.theme_rows.clear();
         self.overlays.picker.places = Some(Places {
             kind,
             items,
@@ -143,7 +145,7 @@ impl App {
 
     /// 跳转到当前文件第 `line` 行、第 `col` 列；文档还在加载时等载入完成后再跳，
     /// 如果用户期间切到别的文件则取消。`len > 0` 时选中目标名称。
-    pub(in crate::app) fn jump_to(&mut self, line: usize, col: usize, len: usize) {
+    pub(crate) fn jump_to(&mut self, line: usize, col: usize, len: usize) {
         if self.editor.active().is_none() {
             return;
         }

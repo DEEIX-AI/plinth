@@ -45,6 +45,59 @@ impl App {
         self.request_redraw();
     }
 
+    /// 切换滚动粘滞标题栏（命令面板与快捷键用）。
+    pub(in crate::app) fn toggle_sticky_scroll(&mut self) {
+        let next = self.config.sticky_scroll == Some(false);
+        self.config.sticky_scroll = Some(next);
+        self.caches.sticky_cache = None;
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 切换编辑区右侧缩略图（命令面板与快捷键用）。
+    pub(in crate::app) fn toggle_minimap(&mut self) {
+        let next = self.config.minimap != Some(true);
+        self.config.minimap = Some(next);
+        self.relayout();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定写作专注模式（关闭 / 当前句 / 当前段），并同步切换侧栏专注态。
+    pub(in crate::app) fn set_markdown_focus_mode(&mut self, mode: plinth_config::FocusMode) {
+        let was_on = self.config.markdown_focus_mode().is_on();
+        self.config.markdown_focus = Some(mode);
+        let is_on = mode.is_on();
+        if was_on != is_on {
+            self.apply_markdown_focus(is_on);
+        }
+        if self.config.markdown_typewriter_sync_focus == Some(true) {
+            self.config.markdown_typewriter = Some(is_on);
+        }
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 按命令快捷键在「关闭 ↔ 当前段」（或已开启当前句时切回关闭）间切换专注模式。
+    pub(in crate::app) fn toggle_markdown_focus_mode(&mut self) {
+        let next = if self.config.markdown_focus_mode().is_on() {
+            plinth_config::FocusMode::Off
+        } else {
+            plinth_config::FocusMode::Paragraph
+        };
+        self.set_markdown_focus_mode(next);
+    }
+
+    /// 设定实时排版视图单击链接时的行为（编辑 vs 打开）。
+    pub(in crate::app) fn set_markdown_link_click(
+        &mut self,
+        behavior: plinth_config::LinkClickBehavior,
+    ) {
+        self.config.markdown_link_click = Some(behavior);
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置文件树的可见范围预设。
     pub(in crate::app) fn set_files_visibility(
         &mut self,
@@ -55,44 +108,363 @@ impl App {
         self.save_config();
         self.request_redraw();
     }
+
+    /// 返回当前是否开启「删除文件前先确认」。
+    pub(crate) fn confirm_delete_on(&self) -> bool {
+        self.config.confirm_delete != Some(false)
+    }
+
+    /// 返回删除文件后的默认去向（系统废纸篓 / 工作区 `.trash/` / 彻底删除）。
+    pub(crate) fn trash_destination(&self) -> plinth_config::TrashDestination {
+        self.config.trash_destination.unwrap_or_default()
+    }
+
+    /// 返回新建笔记与「另存为」的默认扩展名。
+    pub(crate) fn default_file_extension(&self) -> plinth_config::DefaultNoteExt {
+        self.config.default_file_extension.unwrap_or_default()
+    }
+
+    /// 返回工作区文件树排序规则。
+    pub(crate) fn file_tree_sort_order(&self) -> plinth_config::FileTreeSortOrder {
+        self.config.file_tree_sort_order.unwrap_or_default()
+    }
+
+    /// 返回重命名或移动笔记时的内部链接更新策略。
+    pub(crate) fn auto_update_links_policy(&self) -> plinth_config::LinkUpdatePolicy {
+        self.config.auto_update_links_on_rename.unwrap_or_default()
+    }
+
+    /// 把 `files.sortOrder` 应用到当前文件树排序。
+    pub(in crate::app) fn apply_file_tree_sort_order(&mut self) {
+        let (reverse, by_modified, by_created) = match self.file_tree_sort_order() {
+            plinth_config::FileTreeSortOrder::NameAsc => (false, false, false),
+            plinth_config::FileTreeSortOrder::NameDesc => (true, false, false),
+            plinth_config::FileTreeSortOrder::ModifiedDesc => (false, true, false),
+            plinth_config::FileTreeSortOrder::CreatedDesc => (false, false, true),
+        };
+        self.panels.sidebar.reverse_name_order = reverse;
+        self.panels.sidebar.sort_by_modified = by_modified;
+        self.panels.sidebar.sort_by_created = by_created;
+        if let Some(ws) = &mut self.editor.workspace {
+            ws.set_manual_sort(false);
+            ws.set_reverse_name_order(reverse);
+            ws.set_sort_by_modified(by_modified);
+            ws.set_sort_by_created(by_created);
+        }
+    }
+
+    /// 设定自动保存策略（关闭 / 延迟后自动保存 / 失焦时保存）。
+    pub(in crate::app) fn set_auto_save_mode(&mut self, mode: plinth_config::AutoSave) {
+        self.config.auto_save = Some(mode);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定删除后移入位置。
+    pub(in crate::app) fn set_trash_destination(&mut self, dest: plinth_config::TrashDestination) {
+        self.config.trash_destination = Some(dest);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定新建笔记默认扩展名。
+    pub(in crate::app) fn set_default_file_extension(
+        &mut self,
+        ext: plinth_config::DefaultNoteExt,
+    ) {
+        self.config.default_file_extension = Some(ext);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定工作区文件树排序规则并刷新文件树与设置页演示。
+    pub(in crate::app) fn set_file_tree_sort_order(
+        &mut self,
+        order: plinth_config::FileTreeSortOrder,
+    ) {
+        self.config.file_tree_sort_order = Some(order);
+        self.panels.sidebar.manual_sort = false;
+        self.apply_file_tree_sort_order();
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定重命名或移动笔记时是否自动更新内部链接。
+    pub(in crate::app) fn set_auto_update_links_policy(
+        &mut self,
+        policy: plinth_config::LinkUpdatePolicy,
+    ) {
+        self.config.auto_update_links_on_rename = Some(policy);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 返回拖入/粘贴本地图片时的默认复制策略。
+    pub(crate) fn image_insert_action(&self) -> plinth_config::ImageInsertAction {
+        self.config.markdown_image_insert_action.unwrap_or_default()
+    }
+
+    /// 返回插入图片链接时的路径格式风格（相对路径 / `./` 前缀 / 绝对路径）。
+    pub(crate) fn image_path_style(&self) -> plinth_config::ImagePathStyle {
+        self.config.markdown_image_path_style.unwrap_or_default()
+    }
+
+    /// 返回粘贴含网络图片的 Markdown/HTML 时是否自动下载并本地化。
+    pub(crate) fn image_localize_remote_on(&self) -> bool {
+        self.config.markdown_image_localize_remote == Some(true)
+    }
+
+    /// 返回当前生效的粘贴图片命名规则（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_name(&self) -> Option<&str> {
+        self.panels
+            .project_markdown
+            .image_name
+            .as_deref()
+            .or(self.config.markdown_image_name.as_deref())
+    }
+
+    /// 返回当前生效的插入本地图片策略（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_insert_action(&self) -> plinth_config::ImageInsertAction {
+        self.panels
+            .project_markdown
+            .image_insert_action
+            .or(self.config.markdown_image_insert_action)
+            .unwrap_or_default()
+    }
+
+    /// 返回当前生效的图片链接路径风格（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_path_style(&self) -> plinth_config::ImagePathStyle {
+        self.panels
+            .project_markdown
+            .image_path_style
+            .or(self.config.markdown_image_path_style)
+            .unwrap_or_default()
+    }
+
+    /// 返回当前生效的网络图片本地化开关（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_image_localize_remote(&self) -> bool {
+        self.panels
+            .project_markdown
+            .localize_remote_images
+            .or(self.config.markdown_image_localize_remote)
+            == Some(true)
+    }
+
+    /// 返回当前生效的拖入普通文件动作（工作区 `.plinth/config.json` 优先于全局配置）。
+    pub(crate) fn effective_drop_file_action(&self) -> plinth_config::DropFileAction {
+        self.panels
+            .project_markdown
+            .drop_file_action
+            .or(self.config.markdown_drop_file_action)
+            .unwrap_or_default()
+    }
+
+    /// 设定拖入/粘贴本地图片时的默认策略。
+    pub(in crate::app) fn set_image_insert_action(
+        &mut self,
+        action: plinth_config::ImageInsertAction,
+    ) {
+        self.config.markdown_image_insert_action = Some(action);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定图片链接路径风格。
+    pub(in crate::app) fn set_image_path_style(&mut self, style: plinth_config::ImagePathStyle) {
+        self.config.markdown_image_path_style = Some(style);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 返回当前生效的「同步与磁盘冲突策略」。
+    pub(crate) fn sync_conflict_policy(&self) -> plinth_config::SyncConflictPolicy {
+        self.config.sync_conflict_policy.unwrap_or_default()
+    }
+
+    /// 设定同步与磁盘冲突策略（自动三方合并 / 始终弹窗询问）。
+    pub(in crate::app) fn set_sync_conflict_policy(
+        &mut self,
+        policy: plinth_config::SyncConflictPolicy,
+    ) {
+        self.config.sync_conflict_policy = Some(policy);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 返回当前生效的「导出 PDF 书签目录大纲」开关状态。
+    pub(crate) fn export_pdf_outline_on(&self) -> bool {
+        self.config
+            .export_pdf_include_outline
+            .unwrap_or(self.active_export_preset().pdf_include_outline)
+    }
+
+    /// 返回当前生效的「导出 PDF 页眉页脚与页码」开关状态。
+    pub(crate) fn export_pdf_header_footer_on(&self) -> bool {
+        self.config
+            .export_pdf_header_footer
+            .unwrap_or(self.active_export_preset().pdf_header_footer)
+    }
+
+    /// 返回当前生效的 PNG 长图导出像素倍率（1x / 2x / 3x）。
+    pub(crate) fn export_image_scale(&self) -> plinth_config::ExportImageScale {
+        self.config.export_image_scale.unwrap_or_else(|| {
+            plinth_config::ExportImageScale::from_f32(self.active_export_preset().image_scale)
+        })
+    }
+
+    /// 返回导出标准 Markdown 时是否将 `[[双链]]` 转为相对链接。
+    pub(crate) fn export_markdown_wikilinks_on(&self) -> bool {
+        self.config
+            .export_markdown_wikilinks_to_relative
+            .unwrap_or(self.active_export_preset().markdown_wikilinks_to_relative)
+    }
+
+    /// 返回文档导出成功后的默认动作。
+    pub(crate) fn export_after_action(&self) -> plinth_config::ExportAfterAction {
+        self.config.export_after_action.unwrap_or_default()
+    }
+
+    /// 设定 PNG 长图导出像素倍率。
+    pub(in crate::app) fn set_export_image_scale(
+        &mut self,
+        scale: plinth_config::ExportImageScale,
+    ) {
+        self.config.export_image_scale = Some(scale);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定文档导出成功后的默认动作。
+    pub(in crate::app) fn set_export_after_action(
+        &mut self,
+        action: plinth_config::ExportAfterAction,
+    ) {
+        self.config.export_after_action = Some(action);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定笔记 YAML 属性头默认展示方式（属性面板 / YAML 源码 / 隐藏）。
+    pub(in crate::app) fn set_markdown_front_matter_view(
+        &mut self,
+        view: plinth_config::FrontMatterView,
+    ) {
+        self.config.markdown_front_matter_view = Some(view);
+        self.preview.markdown.property_source.clear();
+        self.preview.markdown.property_layout_dirty = true;
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定无序列表自动切换与格式化时使用的项目符号（`-` / `*` / `+`）。
+    pub(in crate::app) fn set_markdown_bullet_marker(
+        &mut self,
+        marker: plinth_config::BulletMarker,
+    ) {
+        self.config.markdown_bullet_marker = Some(marker);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设定块级数学公式的对齐方式（居中 / 左对齐）。
+    pub(in crate::app) fn set_markdown_math_align(&mut self, align: plinth_config::MathAlign) {
+        self.config.markdown_math_align = Some(align);
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 当主依赖开关处于冲突状态（如严格模式开启、数学公式或 Mermaid 总开关关闭）时弱化显示从属项。
+    pub(crate) fn setting_dimmed(&self, setting: Setting) -> bool {
+        match setting {
+            Setting::MarkdownExtHighlight
+            | Setting::MarkdownExtSuperSub
+            | Setting::MarkdownExtWikiLinks
+            | Setting::MarkdownExtCallouts
+            | Setting::MarkdownExtComments
+            | Setting::MarkdownExtEmoji
+            | Setting::MarkdownExtToc => self.markdown_strict_mode_on(),
+            Setting::MarkdownMathSingleDollar
+            | Setting::MarkdownMathLatexDelimiters
+            | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
+            Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
+            Setting::StatusBarDateFormat => {
+                !self.status_bar_show_modified() && !self.status_bar_show_created()
+            }
+            setting if setting.is_sync_form_input() => !self.sync_form_can_edit(),
+            _ => false,
+        }
+    }
     /// 开关 `setting` 当前是否开启。
     pub(crate) fn switch_on(&self, setting: Setting) -> bool {
         match setting {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
+            Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
             Setting::StatusBar => self.status_bar_shown(),
+            Setting::StatusBarShowWords => self.status_bar_show_words(),
+            Setting::StatusBarShowLines => self.status_bar_show_lines(),
+            Setting::StatusBarShowReadTime => self.status_bar_show_read_time(),
+            Setting::StatusBarShowModified => self.status_bar_show_modified(),
+            Setting::StatusBarShowCreated => self.status_bar_show_created(),
+            Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
+            Setting::UiAnimations => self.animations_on(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
             Setting::MarkdownAutoPair => self.markdown_auto_pair(),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape != Some(false),
-            Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
+            Setting::AutoSpaceCjk => self.config.markdown_auto_space_cjk == Some(true),
+            Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk != Some(false),
+            Setting::CornerQuotes => self.config.markdown_corner_quotes == Some(true),
+            Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts != Some(false),
+            Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
+            Setting::MarkdownTypewriterSyncFocus => {
+                self.config.markdown_typewriter_sync_focus == Some(true)
+            }
+            Setting::MarkdownCopyAsMarkdown => self.config.markdown_copy_as_markdown != Some(false),
+            Setting::MarkdownPasteHtmlAsMarkdown => {
+                self.config.markdown_paste_html_as_markdown != Some(false)
+            }
+            Setting::SpellCheck => self.config.markdown_spell_check == Some(true),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
+            Setting::ConfirmDelete => self.confirm_delete_on(),
+            Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close == Some(true),
             Setting::RememberRecentFiles => self.config.remember_recent_files != Some(false),
             Setting::InsertFinalNewline => self.config.insert_final_newline == Some(true),
-            Setting::StickyScroll => self.config.sticky_scroll != Some(false),
             Setting::WordWrap => self.config.word_wrap == Some(true),
-            Setting::WholeLines => self.config.whole_lines == Some(true),
-            Setting::Minimap => self.config.minimap == Some(true),
             Setting::Outline => self.config.outline != Some(false),
             Setting::LineNumbers => self.config.line_numbers != Some(false),
             Setting::DiffInline => self.config.diff_inline == Some(true),
-            Setting::ExperimentalAgent => self.agent_enabled(),
             Setting::ExperimentalExtensions => self.extensions_enabled(),
             Setting::AttributionEnabled => self.config.attribution_enabled == Some(true),
             Setting::AttributionShowHighlights => {
                 self.config.attribution_show_highlights != Some(false)
             }
             Setting::CompactFolders => self.config.compact_folders != Some(false),
-            Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
-            Setting::MarkdownFocus => self.config.markdown_focus == Some(true),
-            Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
+            Setting::MarkdownStrictMode => self.markdown_strict_mode_on(),
+            Setting::MarkdownHideEmptyFrontMatter => self.markdown_hide_empty_front_matter_on(),
+            Setting::MarkdownExtHighlight => self.markdown_ext_highlight_on(),
+            Setting::MarkdownExtSuperSub => self.markdown_ext_super_sub_on(),
+            Setting::MarkdownExtWikiLinks => self.markdown_ext_wiki_links_on(),
+            Setting::MarkdownExtFootnotes => self.markdown_ext_footnotes_on(),
+            Setting::MarkdownExtCallouts => self.markdown_ext_callouts_on(),
+            Setting::MarkdownExtComments => self.markdown_ext_comments_on(),
+            Setting::MarkdownCodeWordWrap => self.markdown_code_word_wrap_on(),
+            Setting::MarkdownMathEnabled => self.markdown_math_enabled_on(),
+            Setting::MarkdownMathSingleDollar => self.markdown_math_single_dollar_on(),
+            Setting::MarkdownMathLatexDelimiters => self.markdown_math_latex_delimiters_on(),
+            Setting::MarkdownTaskStrikethrough => self.markdown_task_strikethrough_on(),
+            Setting::MarkdownExtEmoji => self.markdown_ext_emoji_on(),
+            Setting::MarkdownExtAutolink => self.markdown_ext_autolink_on(),
+            Setting::MarkdownExtToc => self.markdown_ext_toc_on(),
+            Setting::MarkdownTableHorizontalScroll => self.markdown_table_horizontal_scroll_on(),
+            Setting::MarkdownMermaidEnabled => self.markdown_mermaid_enabled_on(),
+            Setting::MarkdownDiagramCollapseTall => self.markdown_diagram_collapse_tall_on(),
             Setting::CheckUpdates => self.config.update_auto_check != Some(false),
-            Setting::SystemProxy => self.config.system_proxy != Some(false),
             Setting::TerminalModule => self.terminal_enabled(),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select == Some(true),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close != Some(false),
@@ -106,15 +478,31 @@ impl App {
             Setting::ImportLocalizeImages => self.config.import_localize_images != Some(false),
             Setting::ImportOpenAfter => self.config.import_open_after != Some(false),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets != Some(false),
+            Setting::ExportPdfOutline => self.export_pdf_outline_on(),
+            Setting::ExportPdfHeaderFooter => self.export_pdf_header_footer_on(),
+            Setting::ExportMarkdownWikilinks => self.export_markdown_wikilinks_on(),
+            Setting::ExportSubpagePdfOutline => self.export_subpage_preset().pdf_include_outline,
+            Setting::ExportSubpagePdfHeaderFooter => self.export_subpage_preset().pdf_header_footer,
+            Setting::ExportSubpageHtmlInlineAssets => {
+                self.export_subpage_preset().html_inline_assets
+            }
+            Setting::ExportSubpageMarkdownWikilinks => {
+                self.export_subpage_preset().markdown_wikilinks_to_relative
+            }
+            Setting::SyncFormEnabled => self
+                .settings
+                .sync_subpage()
+                .is_some_and(|sub| sub.draft.enabled),
+            Setting::SyncFormE2ee => self
+                .settings
+                .sync_subpage()
+                .is_some_and(|sub| sub.draft.e2ee_enabled),
             _ => false,
         }
     }
 
     /// 切换开关 `setting` 的状态。
     pub(in crate::app) fn settings_toggle(&mut self, setting: Setting) {
-        if setting == Setting::StickyScroll {
-            self.caches.sticky_cache = None;
-        }
         self.settings_set_switch(setting, !self.switch_on(setting));
     }
 
@@ -123,54 +511,72 @@ impl App {
             return;
         }
         match setting {
+            Setting::ExportSubpagePdfOutline => {
+                self.set_export_subpage_pdf_outline(on);
+                return;
+            }
+            Setting::ExportSubpagePdfHeaderFooter => {
+                self.set_export_subpage_pdf_header_footer(on);
+                return;
+            }
+            Setting::ExportSubpageHtmlInlineAssets => {
+                self.set_export_subpage_html_inline_assets(on);
+                return;
+            }
+            Setting::ExportSubpageMarkdownWikilinks => {
+                self.set_export_subpage_markdown_wikilinks(on);
+                return;
+            }
+            Setting::SyncFormEnabled => {
+                self.set_sync_form_enabled(on);
+                return;
+            }
+            Setting::SyncFormE2ee => {
+                self.set_sync_form_e2ee(on);
+                return;
+            }
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::RemoteImages => {
                 self.config.markdown_remote_images = Some(on);
                 self.preview.markdown.forget_images();
             }
-            Setting::StatusBar => self.config.status_bar = Some(on),
+            Setting::ImageLocalizeRemote => {
+                self.config.markdown_image_localize_remote = Some(on);
+            }
+            Setting::StatusBar => {
+                self.config.status_bar = Some(on);
+                if !on && self.detail_subpage_setting() == Some(Setting::StatusBar) {
+                    self.exit_settings_subpage();
+                }
+            }
+            Setting::StatusBarShowWords => self.config.status_bar_show_words = Some(on),
+            Setting::StatusBarShowLines => self.config.status_bar_show_lines = Some(on),
+            Setting::StatusBarShowReadTime => self.config.status_bar_show_read_time = Some(on),
+            Setting::StatusBarShowModified => self.config.status_bar_show_modified = Some(on),
+            Setting::StatusBarShowCreated => self.config.status_bar_show_created = Some(on),
+            Setting::HideMarkdownExt => {
+                self.config.ui_hide_markdown_extension = Some(on);
+            }
+            Setting::UiAnimations => self.config.ui_animations = Some(on),
             Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
             Setting::MarkdownAutoPair => self.config.markdown_auto_pair = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape = Some(on),
-            Setting::AutoSave => {
-                self.config.auto_save = Some(if on {
-                    plinth_config::AutoSave::AfterDelay
-                } else {
-                    plinth_config::AutoSave::Off
-                });
-            }
+            Setting::AutoSpaceCjk => self.config.markdown_auto_space_cjk = Some(on),
+            Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk = Some(on),
+            Setting::CornerQuotes => self.config.markdown_corner_quotes = Some(on),
+            Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts = Some(on),
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
+            Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
+            Setting::QuitOnLastWindowClose => self.config.quit_on_last_window_close = Some(on),
             Setting::RememberRecentFiles => self.config.remember_recent_files = Some(on),
             Setting::InsertFinalNewline => self.config.insert_final_newline = Some(on),
-            Setting::StickyScroll => self.config.sticky_scroll = Some(on),
             Setting::WordWrap => self.config.word_wrap = Some(on),
-            Setting::WholeLines => self.config.whole_lines = Some(on),
-            Setting::Minimap => self.config.minimap = Some(on),
             Setting::Outline => self.config.outline = Some(on),
             Setting::LineNumbers => self.config.line_numbers = Some(on),
             Setting::DiffInline => self.config.diff_inline = Some(on),
-            Setting::ExperimentalAgent => {
-                self.config.experimental_agent = Some(on);
-                if on {
-                    if self.attribution_enabled() {
-                        let ids: Vec<DocumentId> =
-                            self.editor.documents.iter().map(|d| d.id).collect();
-                        for id in ids {
-                            self.load_document_attribution(id);
-                        }
-                    }
-                } else {
-                    self.attribution.last_paste = None;
-                    if self.settings.open
-                        && self.settings.selected.page() == Some(SettingsPage::Agent)
-                    {
-                        self.settings_show_page(SettingsPage::General);
-                    }
-                }
-            }
             Setting::ExperimentalExtensions => self.set_experimental_extensions(on),
             Setting::AttributionEnabled => {
                 self.config.attribution_enabled = Some(on);
@@ -185,20 +591,123 @@ impl App {
                 self.config.attribution_show_highlights = Some(on);
             }
             Setting::CompactFolders => self.config.compact_folders = Some(on),
-            Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownCodeLineNumbers => self.config.markdown_code_line_numbers = Some(on),
             Setting::MarkdownPreserveLineBreaks => {
                 self.config.markdown_preserve_line_breaks = Some(on);
                 self.advance_markdown();
             }
-            Setting::MarkdownFocus => self.config.markdown_focus = Some(on),
-            Setting::MarkdownTypewriter => self.config.markdown_typewriter = Some(on),
-            Setting::CheckUpdates => self.config.update_auto_check = Some(on),
-            Setting::SystemProxy => {
-                self.config.system_proxy = Some(on);
-                plinth_editor::proxy::follow_system_proxy(on);
+            Setting::MarkdownStrictMode => {
+                self.config.markdown_strict_mode = Some(on);
+                self.advance_markdown();
             }
+            Setting::MarkdownHideEmptyFrontMatter => {
+                self.config.markdown_hide_empty_front_matter = Some(on);
+                self.preview.markdown.property_layout_dirty = true;
+            }
+            Setting::MarkdownExtHighlight => {
+                self.config.markdown_ext_highlight = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtSuperSub => {
+                self.config.markdown_ext_super_sub = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtWikiLinks => {
+                self.config.markdown_ext_wiki_links = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtFootnotes => {
+                self.config.markdown_ext_footnotes = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtCallouts => {
+                self.config.markdown_ext_callouts = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtComments => {
+                self.config.markdown_ext_comments = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownCodeWordWrap => {
+                self.config.markdown_code_word_wrap = Some(on);
+            }
+            Setting::MarkdownMathEnabled => {
+                self.config.markdown_math_enabled = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownMathSingleDollar => {
+                self.config.markdown_math_single_dollar = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownMathLatexDelimiters => {
+                self.config.markdown_math_latex_delimiters = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownTaskStrikethrough => {
+                self.config.markdown_task_strikethrough = Some(on);
+            }
+            Setting::MarkdownExtEmoji => {
+                self.config.markdown_ext_emoji = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtAutolink => {
+                self.config.markdown_ext_autolink = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownExtToc => {
+                self.config.markdown_ext_toc = Some(on);
+                self.advance_markdown();
+            }
+            Setting::MarkdownTableHorizontalScroll => {
+                self.config.markdown_table_horizontal_scroll = Some(on);
+            }
+            Setting::MarkdownMermaidEnabled => {
+                self.config.markdown_mermaid_enabled = Some(on);
+            }
+            Setting::MarkdownDiagramCollapseTall => {
+                self.config.markdown_diagram_collapse_tall = Some(on);
+            }
+            Setting::MarkdownTypewriter => {
+                self.config.markdown_typewriter = Some(on);
+                if self.config.markdown_typewriter_sync_focus == Some(true) {
+                    let target = if on {
+                        if self.config.markdown_focus_mode().is_on() {
+                            self.config.markdown_focus_mode()
+                        } else {
+                            plinth_config::FocusMode::Paragraph
+                        }
+                    } else {
+                        plinth_config::FocusMode::Off
+                    };
+                    let was_on = self.config.markdown_focus_mode().is_on();
+                    self.config.markdown_focus = Some(target);
+                    if was_on != target.is_on() {
+                        self.apply_markdown_focus(target.is_on());
+                    }
+                }
+            }
+            Setting::MarkdownTypewriterSyncFocus => {
+                self.config.markdown_typewriter_sync_focus = Some(on);
+                if on
+                    && self.config.markdown_typewriter == Some(true)
+                    && !self.config.markdown_focus_mode().is_on()
+                {
+                    self.config.markdown_focus = Some(plinth_config::FocusMode::Paragraph);
+                    self.apply_markdown_focus(true);
+                }
+            }
+            Setting::MarkdownCopyAsMarkdown => {
+                self.config.markdown_copy_as_markdown = Some(on);
+            }
+            Setting::MarkdownPasteHtmlAsMarkdown => {
+                self.config.markdown_paste_html_as_markdown = Some(on);
+            }
+            Setting::SpellCheck => {
+                self.config.markdown_spell_check = Some(on);
+                self.preview.markdown.spell_deco_key = None;
+            }
+            Setting::CheckUpdates => self.config.update_auto_check = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),
             Setting::TerminalCopyOnSelect => self.config.terminal_copy_on_select = Some(on),
             Setting::TerminalConfirmClose => self.config.terminal_confirm_close = Some(on),
@@ -210,7 +719,18 @@ impl App {
             Setting::ImportLocalizeImages => self.config.import_localize_images = Some(on),
             Setting::ImportOpenAfter => self.config.import_open_after = Some(on),
             Setting::ExportHtmlInlineAssets => self.config.export_html_inline_assets = Some(on),
+            Setting::ExportPdfOutline => self.config.export_pdf_include_outline = Some(on),
+            Setting::ExportPdfHeaderFooter => self.config.export_pdf_header_footer = Some(on),
+            Setting::ExportMarkdownWikilinks => {
+                self.config.export_markdown_wikilinks_to_relative = Some(on);
+            }
             _ => return,
+        }
+        if matches!(
+            setting,
+            Setting::MarkdownAutoPair | Setting::MarkdownTabEscape
+        ) {
+            self.reset_settings_demos();
         }
         // 由命令切换（如 ⌥Z 自动换行）时只在设置可见时播放开关动画。
         let visible = self.settings.open && setting.page().is_some();
@@ -223,8 +743,7 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::Minimap
-                | Setting::LineNumbers
+            Setting::LineNumbers
                 | Setting::Outline
                 | Setting::StatusBar
                 | Setting::AppMenuButton
@@ -238,19 +757,12 @@ impl App {
         if setting == Setting::DiffInline {
             self.apply_diff_layout();
         }
-        // 关闭预览标签时，现有的预览标签成为普通标签。
-        if setting == Setting::PreviewOnClick && !on {
-            self.preview_tab = None;
-        }
         if setting == Setting::CompactFolders {
             self.apply_compact_folders();
         }
         // 关闭终端模块时辅助进程和里面的 shell 一起结束；开着时等用户按 ⌃` 再启动。
         if setting == Setting::TerminalModule && !on {
             self.stop_terminal();
-        }
-        if setting == Setting::MarkdownFocus {
-            self.apply_markdown_focus(on);
         }
         self.save_config();
         self.request_redraw();

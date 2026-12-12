@@ -11,6 +11,7 @@
 //! - [`input_rules`]：可单步撤销的两段式输入规则引擎（[`InputRulePlan`]）；
 //! - [`clipboard`]：隐藏标记选区扩展、富文本复制载荷与智能粘贴改写规划器。
 
+pub mod cjk;
 pub mod clipboard;
 pub mod commands;
 pub mod coords;
@@ -21,8 +22,13 @@ pub mod mapping;
 pub mod overlay;
 pub mod selection;
 pub mod session;
+pub mod spell;
 pub mod table;
 
+pub use cjk::{
+    CjkInsertOptions, format_cjk_spacing, is_cjk, plan_cjk_insert_rule, plan_cjk_pair_backspace,
+    plan_cjk_pair_skip, protected_ranges, sentence_range_at,
+};
 pub use clipboard::{CopyPayload, PasteSpot};
 pub use commands::{
     Alert, BackspaceAction, CalloutBadgeTarget, CodeLanguageBadgeTarget, DeleteAction, EditPlan,

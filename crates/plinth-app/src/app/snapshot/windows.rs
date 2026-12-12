@@ -780,7 +780,7 @@ fn concentric_island_corners_diagonal_resize_and_window_frame_pixels() {
     );
     let editor_corners = app.island_corners(editor_card);
     assert_eq!(editor_corners[0], RADIUS_ISLAND);
-    assert_eq!(editor_corners[1], 6.0);
+    assert_eq!(editor_corners[1], 12.0);
     assert_eq!(editor_corners[2], 12.0);
     assert_eq!(editor_corners[3], RADIUS_ISLAND);
 
@@ -859,6 +859,7 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
     {
         let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
         settings.frame.renderer = blank_app(false).frame.renderer.take();
+        settings.settings_scroll_setting_into_view(Setting::StatusBar);
         paint(settings);
         assert!(!settings.switch_on(Setting::StatusBar));
         click_part(settings, SettingsPart::Switch(Setting::StatusBar));
@@ -881,7 +882,12 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
             .collect();
         assert_eq!(
             keys,
-            [StatusKey::Words, StatusKey::Lines, StatusKey::ReadTime]
+            [
+                StatusKey::ModifiedDate,
+                StatusKey::Words,
+                StatusKey::Lines,
+                StatusKey::ReadTime,
+            ]
         );
         assert!(
             !app.hits
@@ -894,6 +900,7 @@ fn standalone_settings_status_bar_toggle_updates_markdown_writing_window() {
     // 再次关闭开关，主窗口状态栏应恢复隐藏。
     {
         let settings = plinth.settings_for_test(main, Some(SettingsPage::Appearance));
+        settings.settings_scroll_setting_into_view(Setting::StatusBar);
         paint(settings);
         assert!(settings.switch_on(Setting::StatusBar));
         click_part(settings, SettingsPart::Switch(Setting::StatusBar));

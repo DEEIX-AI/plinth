@@ -48,7 +48,10 @@ fn the_text_width_has_three_levels() {
 
     let area = app.preview.markdown.area;
     let choose = |app: &mut App, cmd: MenuCommand| {
-        right_click(app, (area.x + area.w / 2.0, area.y + 40.0));
+        app.open_context_menu(
+            crate::app::input::context_menu::MenuTarget::DocumentMore,
+            (20.0, 20.0),
+        );
         app.run_menu_command(cmd);
         settle(app);
     };
@@ -192,10 +195,7 @@ fn code_blocks_have_independent_line_numbers() {
         settle(&mut app);
         assert!(key(&app));
         assert!(app.menu_checked(MenuCommand::MarkdownCodeLineNumbers));
-        let area = app.preview.markdown.area;
-        right_click(&mut app, (area.x + area.w / 2.0, area.y + 40.0));
-        assert!(menu_commands(&app).contains(&(MenuCommand::MarkdownCodeLineNumbers, true)));
-        app.run_menu_command(MenuCommand::MarkdownCodeLineNumbers);
+        app.settings_toggle(Setting::MarkdownCodeLineNumbers);
         settle(&mut app);
         assert_eq!(app.config.markdown_code_line_numbers, Some(false));
         assert!(!key(&app) && !app.menu_checked(MenuCommand::MarkdownCodeLineNumbers));

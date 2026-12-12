@@ -772,3 +772,52 @@ fn clicking_markdown_outline_positions_headings_with_top_padding_and_recovers_af
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn outline_clears_when_switching_from_note_to_folder_or_closing_doc() {
+    let dir = sample_folder("outline-clear-on-folder");
+    let sub = dir.join("Sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let note = sub.join("note.md");
+    std::fs::write(&note, "# Title\n\n## Details\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&note);
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.items.len(), 2);
+    assert_eq!(app.panels.outline.empty, None);
+
+    // 从笔记切换到文件夹视图时，大纲应立即清空而非残留上一篇文章的标题。
+    app.browse_library_folder(sub.clone(), Focus::Editor);
+    paint(&mut app);
+    assert!(app.panels.outline.items.is_empty());
+    assert_eq!(app.panels.outline.empty, Some(OutlineEmpty::NoFile));
+
+    // 打开笔记看侧栏大纲后关闭全部文档，也必须刷新为空状态（含独立窗 active=None 与工作区回到主页）。
+    app.open_path(&note);
+    app.run_action(Action::ShowOutline);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.items.len(), 2);
+    while !app.editor.documents.is_empty() {
+        app.close_tab(0);
+    }
+    paint(&mut app);
+    assert!(app.panels.outline.items.is_empty());
+    assert_eq!(app.panels.outline.empty, Some(OutlineEmpty::NoFile));
+
+    let mut solo = blank_app(false);
+    solo.panels.sidebar.legacy_chrome = false;
+    solo.open_path(&note);
+    solo.run_action(Action::ShowOutline);
+    paint(&mut solo);
+    assert_eq!(solo.panels.outline.items.len(), 2);
+    solo.close_tab(0);
+    paint(&mut solo);
+    assert!(solo.editor.active().is_none());
+    assert!(solo.panels.outline.items.is_empty());
+    assert_eq!(solo.panels.outline.empty, Some(OutlineEmpty::NoFile));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

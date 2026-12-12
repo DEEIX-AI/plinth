@@ -93,6 +93,8 @@ fn validate_variant(d: &mut Diagnostics, name: &'static str, variant: &ThemeVari
     let frame = p.frame_bg.over(canvas);
     let editor = p.editor_bg.over(frame);
     let sidebar = p.sidebar_bg.over(frame);
+    let group = p.group_bg.over(editor);
+    let status_bar = p.status_bar_bg.over(frame);
     let ratio = |fg: Rgba, bg: Rgba| fg.over(bg).contrast(bg);
     let mut check = |pair: &str, fg: Rgba, bg: Rgba, minimum: f32| {
         let ratio = ratio(fg, bg);
@@ -110,6 +112,9 @@ fn validate_variant(d: &mut Diagnostics, name: &'static str, variant: &ThemeVari
     };
     check("text/editor_bg", p.text, editor, 4.5);
     check("text_muted/editor_bg", p.text_muted, editor, 4.5);
+    check("text/group_bg", p.text, group, 4.5);
+    check("text_muted/group_bg", p.text_muted, group, 3.5);
+    check("text/status_bar_bg", p.text, status_bar, 4.5);
     check(
         "link/editor_bg",
         variant.colors.link.unwrap_or(p.accent),

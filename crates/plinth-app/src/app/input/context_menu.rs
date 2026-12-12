@@ -17,6 +17,7 @@ use super::*;
 use crate::icons;
 use crate::keymap::{self, Action, Context, Stroke};
 
+mod anchors;
 mod labels;
 mod menus;
 mod popup;
@@ -99,6 +100,8 @@ pub enum MenuButton {
     Crumb(usize),
     /// 状态栏右侧的缩进、行尾等项。
     Status(StatusItem),
+    /// 文档右上角胶囊中的更多操作按钮（`⋮`）。
+    DocMore,
 }
 
 /// 菜单中的一条命令。
@@ -110,13 +113,12 @@ pub enum MenuCommand {
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     AddNotebookWorkspace,
-    NotebookSettings,
-    NotebookCloseWindow,
     NotebookCloud,
-    NotebookSearch,
     NotebookOutline,
     NotebookNameOrder(bool),
     TreeModifiedOrder,
+    /// 按创建时间降序排列文件树。
+    TreeCreatedOrder,
     TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
@@ -131,6 +133,10 @@ pub enum MenuCommand {
     OpenGroup(usize),
     /// 最近列表第几项这一组中的第几个目录（0 为打开的目录）：单独打开它。
     GroupFolder(usize, usize),
+    /// 在文件树中导出指定路径的 Markdown 笔记。
+    TreeExport(crate::app::export::ExportFormat),
+    /// 合并文件树中多选的 Markdown 笔记。
+    TreeMergeNotes,
     /// 在系统文件管理器中显示。
     Reveal,
     OpenInTerminal,
@@ -170,20 +176,14 @@ pub enum MenuCommand {
     ReadOnly(bool),
     /// 把窗口里的全部标签设为只读（`true`）或恢复。
     ReadOnlyAll(bool),
+    /// Pin (`true`) or unpin (`false`) an editor tab at the left of the tab strip.
+    PinTab(bool),
     /// 「快捷键」页：按新键取代命令原有的快捷键。
     ShortcutChange,
-    /// 「快捷键」页：给命令再加一个快捷键。
-    ShortcutAdd,
     /// 「快捷键」页：移除命令的全部快捷键。
     ShortcutRemove,
-    /// 「快捷键」页：恢复命令在键位方案中的快捷键。
+    /// 「快捷键」页：恢复命令的默认快捷键。
     ShortcutReset,
-    /// 「快捷键」页：改用一个键位方案。
-    KeymapPreset(crate::keymap::Preset),
-    /// 设置快捷键页中「键位方案」菜单的扩展键位方案（下标指向 `ExtensionRegistry::keymaps`）。
-    ExtensionKeymap(usize),
-    /// 「快捷键」页：恢复全部命令的默认快捷键。
-    ResetAllShortcuts,
     /// 在文件树中显示并选中该文件。
     RevealInTree,
     /// 标签列表：切换到指定标签，参数为 `documents` 的下标。
@@ -210,9 +210,12 @@ pub enum MenuCommand {
     RemoveBookmark,
     /// 列出当前文档的全部书签。
     ListBookmarks,
-    /// 设置中「空白符」菜单的一项，参数为
-    /// [`RenderWhitespace::ALL`](plinth_config::RenderWhitespace::ALL) 中的序号（从 0 起）。
-    Whitespace(usize),
+    /// 拼写检查右键菜单：用第 `0..` 条建议词替换错词。
+    SpellReplace(usize),
+    /// 拼写检查右键菜单：暂无建议占位（禁用）。
+    SpellNoSuggestions,
+    /// 拼写检查右键菜单：添加到用户词典白名单。
+    SpellAddToDictionary,
     /// 设置中「启动选项」菜单的一项，参数为
     /// [`StartupBehavior::ALL`](plinth_config::StartupBehavior::ALL) 中的序号（从 0 起）。
     StartupBehavior(usize),
@@ -223,32 +226,31 @@ pub enum MenuCommand {
     /// 设置中「默认文件位置」菜单的「选择文件夹…」。
     #[cfg(not(target_arch = "wasm32"))]
     DefaultFileLocationChoose,
-    /// 设置中「拖入目录」菜单的一项，参数为
-    /// [`FolderDrop::ALL`](plinth_config::FolderDrop::ALL) 中的序号（从 0 起）。
-    DropFolder(usize),
     /// 设置中「向正文拖入普通文件」菜单的一项，参数为
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
     MarkdownDropFileAction(usize),
-    /// 设置中「默认换行符」菜单的一项，参数为
-    /// [`DefaultEol::ALL`](plinth_config::DefaultEol::ALL) 中的序号（从 0 起）。
-    DefaultLineEnding(usize),
     /// 设置中「文件树可见性」菜单的一项，参数为
     /// [`FileTreeVisibility::ALL`](plinth_config::FileTreeVisibility::ALL) 中的序号（从 0 起）。
     FilesVisibility(usize),
-    /// 设置中「同步冲突策略」菜单的一项，参数为
-    /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
-    SyncConflictPolicy(usize),
-    /// 设置中「更新通道」菜单的一项，参数为
-    /// [`UpdateChannel::ALL`](plinth_config::UpdateChannel::ALL) 中的序号（从 0 起）。
-    UpdateChannel(usize),
+    /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
+    /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
+    FileTreeSortOrder(usize),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
-    ExportPdfPageSize(usize),
-    ExportMarkdownFrontMatter(usize),
+    /// Preset selected for editing in the Export Presets Manager subpage.
+    ExportSubpagePreset(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
     OpenFolderMode(Option<bool>),
+    /// 设置通用页中「外部文件打开方式」菜单的一项。
+    ExternalFileOpen(usize),
+    /// 设置通用页中「网络代理」菜单：跟随系统。
+    NetworkProxySystem,
+    /// 设置通用页中「网络代理」菜单：直连（不使用代理）。
+    NetworkProxyDirect,
+    /// 设置通用页中「网络代理」菜单：输入自定义代理地址。
+    NetworkProxyCustom,
     /// 设置中「默认 Shell」菜单的一项：`None` 为系统默认，`Some(i)` 为检测到的第 `i` 个 shell
     /// （从 0 起）。
     DefaultShell(Option<usize>),
@@ -264,14 +266,15 @@ pub enum MenuCommand {
     ThemeBuiltin(usize),
     /// 设置外观页中「浅色/深色主题」菜单的一项自定义主题。
     ThemeCustom(usize),
-    /// 设置外观页中「正文字体」菜单的「自动（跟随主题）」。
-    BodyFontDefault,
-    /// 设置外观页中「正文字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
-    BodyFont(usize),
-    /// 设置外观页中「代码字体」菜单的「自动（跟随主题）」。
-    CodeFontDefault,
-    /// 设置外观页中「代码字体」菜单的一项，参数为 [`plinth_render::installed_fonts`] 中的序号。
-    CodeFont(usize),
+    /// 设置外观页中「强调色」菜单的「自动（跟随主题）」。
+    AccentColorDefault,
+    /// 设置外观页中「强调色」菜单的一项预置颜色（下标指向 `ACCENT_PRESETS`）。
+    AccentColorPreset(usize),
+    /// 设置外观页中「强调色」菜单的「自定义…」，进入输入框。
+    AccentColorCustom,
+    /// 设置外观页中「字数统计单位」菜单的一项，参数为
+    /// [`WordCountUnit::ALL`](plinth_config::WordCountUnit::ALL) 中的序号。
+    WordCountUnit(usize),
     /// 设置外观页中「字体大小」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     MarkdownFontSize(Option<usize>),
     /// 设置外观页中「字体大小」菜单的「自定义…」，进入输入框。
@@ -293,10 +296,6 @@ pub enum MenuCommand {
     ParagraphSpacing(Option<usize>),
     /// 设置外观页中「段落间距」菜单的「自定义…」，进入输入框。
     ParagraphSpacingCustom,
-    /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
-    TerminalPosition(bool),
-    /// 设置中终端「标签位置」菜单的一项：`true` 为右侧，`false` 为顶部。
-    TerminalTabPosition(bool),
     /// 设置中「Meta 键」菜单的一项，参数为
     /// [`OptionAsMeta::ALL`](plinth_config::OptionAsMeta::ALL) 中的序号（从 0 起）。
     OptionAsMeta(usize),
@@ -381,6 +380,8 @@ pub enum MenuCommand {
     CopyRichText,
     CopyPlainText,
     CopyHtml,
+    /// 界面缩放比例选项（百分比）。
+    ZoomPercent(u16),
     EditProperty,
     PropertyExportYaml,
     PropertyImportYaml,
@@ -413,10 +414,37 @@ pub enum MenuCommand {
     ToggleAttribution,
     /// 桌面主菜单里的编辑器/应用命令。
     DesktopAction(Action),
+    /// 桌面主菜单里的「待实现」占位项（始终禁用）。
+    Planned(
+        &'static str,
+        Option<crate::app::desktop_menu::spec::MenuAnchorIcon>,
+    ),
+    /// 桌面主菜单里的「检查更新…」。
+    CheckForUpdates,
     /// 桌面主菜单里的帮助链接（标题与网址）。
     OpenLink(&'static str, &'static str),
     /// 桌面主菜单里的全屏切换。
     ToggleFullscreen,
+    /// 在无侧栏、无标签栏的独立文档窗口中打开文件。
+    OpenInStandaloneWindow,
+    /// 一键应用界面布局预设。
+    LayoutPreset(plinth_config::LayoutPreset),
+    /// 在右侧分栏中打开笔记。
+    TreeOpenSplitRight,
+    /// 拷贝笔记 `[[标题]]` 双链。
+    TreeCopyNoteLink,
+    /// Pin (`true`) or unpin (`false`) a note in the file tree and flat list.
+    TreePinNote(bool),
+    /// 复制为富文本。
+    TreeCopyAsRichText,
+    /// 复制为 HTML。
+    TreeCopyAsHtml,
+    /// 复制为纯文本。
+    TreeCopyAsPlainText,
+    /// Duplicate note or file.
+    TreeDuplicateNote,
+    /// Move note or file to another folder.
+    TreeMoveTo,
     /// `.base` 数据库表头菜单：升序排序。
     BaseSortAsc,
     /// `.base` 数据库表头菜单：降序排序。
@@ -431,6 +459,24 @@ pub enum MenuCommand {
     BaseGroupProperty(usize),
     /// `.base` 数据库表头「汇总」子菜单选项。
     BaseSummary(Option<plinth_preview::base::SummaryOp>),
+    /// `.base` 数据库表头「隐藏列」。
+    BaseHideColumn,
+    /// `.base` 数据库表头「左移一列」。
+    BaseMoveColumnLeft,
+    /// `.base` 数据库表头「右移一列」。
+    BaseMoveColumnRight,
+    /// `.base` 数据库切换视图类型（Table / Cards / List）。
+    BaseViewKind(plinth_preview::base::ViewKind),
+    /// `.base` 数据库新建指定类型视图。
+    BaseAddView(plinth_preview::base::ViewKind),
+    /// `.base` 数据库复制当前视图。
+    BaseDuplicateView,
+    /// `.base` 数据库删除当前视图。
+    BaseDeleteView,
+    /// `.base` 数据库筛选器选择第 `i` 个属性。
+    BaseFilterPickProp(usize),
+    /// `.base` 数据库筛选器选择比较操作符。
+    BaseFilterPickOp(plinth_preview::base::FilterOp),
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -448,15 +494,24 @@ impl MenuCommand {
             MenuCommand::NewFolder => t!("menu-new-folder"),
             MenuCommand::AddFolder => t!("cmd-add-folder"),
             MenuCommand::AddNotebookWorkspace => t!("workspace-add-notebook"),
-            MenuCommand::NotebookSettings => t!("cmd-settings"),
-            MenuCommand::NotebookCloseWindow => t!("cmd-close-window"),
             MenuCommand::NotebookCloud => t!("workspace-file-sync"),
-            MenuCommand::NotebookSearch => t!("workspace-notebook-search"),
             MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
             MenuCommand::TreeModifiedOrder => t!("workspace-tree-modified-order"),
+            MenuCommand::TreeCreatedOrder => t!("workspace-tree-created-order"),
             MenuCommand::TreeManualOrder => t!("workspace-tree-manual-order"),
+            MenuCommand::TreeExport(format) => {
+                use crate::app::export::ExportFormat::*;
+                match format {
+                    Pdf => Action::ExportPdf.title(),
+                    Html => Action::ExportHtml.title(),
+                    Png => Action::ExportImage.title(),
+                    Markdown => Action::ExportMarkdown.title(),
+                    Docx => Action::ExportDocx.title(),
+                }
+            }
+            MenuCommand::TreeMergeNotes => t!("menu-tree-merge-notes"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
             MenuCommand::SwitchNotebookWorkspace(_)
             | MenuCommand::OpenNotebookWorkspaceInNewWindow(_) => "",
@@ -494,13 +549,11 @@ impl MenuCommand {
             MenuCommand::ReadOnly(false) => t!("menu-clear-read-only"),
             MenuCommand::ReadOnlyAll(true) => t!("menu-set-read-only-all"),
             MenuCommand::ReadOnlyAll(false) => t!("menu-clear-read-only-all"),
+            MenuCommand::PinTab(true) => t!("menu-tab-pin"),
+            MenuCommand::PinTab(false) => t!("menu-tab-unpin"),
             MenuCommand::ShortcutChange => t!("menu-shortcut-change"),
-            MenuCommand::ShortcutAdd => t!("menu-shortcut-add"),
             MenuCommand::ShortcutRemove => t!("menu-shortcut-remove"),
             MenuCommand::ShortcutReset => t!("menu-shortcut-reset"),
-            MenuCommand::KeymapPreset(preset) => preset.title(),
-            MenuCommand::ExtensionKeymap(_) => "",
-            MenuCommand::ResetAllShortcuts => t!("menu-shortcuts-reset-all"),
             MenuCommand::CloseAll => t!("cmd-close-all-tabs"),
             MenuCommand::RevealInTree => t!("menu-reveal-in-tree"),
             MenuCommand::OpenRecent(_)
@@ -511,10 +564,14 @@ impl MenuCommand {
             | MenuCommand::OpenRecentInNewWindow(_) => "",
             MenuCommand::DefaultShell(None) => t!("settings-terminal-shell-default"),
             MenuCommand::DefaultShellCustom => t!("settings-terminal-shell-custom"),
-            MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
-            MenuCommand::TerminalPosition(true) => t!("settings-terminal-position-right"),
-            MenuCommand::TerminalTabPosition(false) => t!("settings-terminal-tab-position-top"),
-            MenuCommand::TerminalTabPosition(true) => t!("settings-terminal-tab-position-right"),
+            MenuCommand::ExternalFileOpen(i) => plinth_config::ExternalFileOpen::ALL
+                .get(i)
+                .map_or("", |&choice| {
+                    crate::layout::external_file_open_label(choice)
+                }),
+            MenuCommand::NetworkProxySystem => t!("settings-network-proxy-system"),
+            MenuCommand::NetworkProxyDirect => t!("settings-network-proxy-direct"),
+            MenuCommand::NetworkProxyCustom => t!("settings-network-proxy-custom"),
             MenuCommand::OptionAsMeta(i) => plinth_config::OptionAsMeta::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::option_as_meta_label(choice)),
@@ -564,9 +621,9 @@ impl MenuCommand {
                 "delete" => t!("preview-table-delete"),
                 _ => "",
             },
-            MenuCommand::Whitespace(i) => plinth_config::RenderWhitespace::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::whitespace_label(choice)),
+            MenuCommand::SpellReplace(_) => "",
+            MenuCommand::SpellNoSuggestions => t!("menu-spell-no-suggestions"),
+            MenuCommand::SpellAddToDictionary => t!("menu-spell-add-dictionary"),
             MenuCommand::StartupBehavior(i) => plinth_config::StartupBehavior::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::startup_behavior_label(choice)),
@@ -574,37 +631,20 @@ impl MenuCommand {
             MenuCommand::DefaultFileLocationPreset(_) => "",
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::DefaultFileLocationChoose => t!("settings-default-file-location-choose"),
-            MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
-            MenuCommand::DefaultLineEnding(i) => plinth_config::DefaultEol::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::default_eol_label(choice)),
             MenuCommand::FilesVisibility(i) => plinth_config::FileTreeVisibility::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::files_visibility_label(choice)),
+            MenuCommand::FileTreeSortOrder(i) => plinth_config::FileTreeSortOrder::ALL
+                .get(i)
+                .map_or("", |&choice| {
+                    crate::layout::file_tree_sort_order_label(choice)
+                }),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             MenuCommand::SettingsExternalLocale(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
-            MenuCommand::SyncConflictPolicy(i) => plinth_config::SyncConflictPolicy::ALL
-                .get(i)
-                .map_or("", |&choice| {
-                    crate::layout::sync_conflict_policy_label(choice)
-                }),
-            MenuCommand::UpdateChannel(i) => plinth_config::UpdateChannel::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::update_channel_label(choice)),
-            MenuCommand::ExportPdfPageSize(i) => plinth_config::PdfPageSize::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::pdf_page_size_label(choice)),
-            MenuCommand::ExportMarkdownFrontMatter(i) => plinth_config::FrontMatterExport::ALL
-                .get(i)
-                .map_or("", |&choice| {
-                    crate::layout::front_matter_export_label(choice)
-                }),
             MenuCommand::FontDefault => t!("settings-font-default"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
@@ -612,29 +652,29 @@ impl MenuCommand {
             MenuCommand::RemoveTheme => t!("settings-theme-remove"),
             MenuCommand::ThemeBuiltin(_)
             | MenuCommand::ThemeCustom(_)
-            | MenuCommand::ExportPreset(_) => "",
-            MenuCommand::BodyFontDefault
-            | MenuCommand::CodeFontDefault
+            | MenuCommand::ExportPreset(_)
+            | MenuCommand::ExportSubpagePreset(_) => "",
+            MenuCommand::AccentColorDefault
             | MenuCommand::MarkdownFontSize(None)
             | MenuCommand::LineHeight(None)
             | MenuCommand::LetterSpacing(None)
             | MenuCommand::ContentWidth(None)
             | MenuCommand::ParagraphSpacing(None) => t!("settings-follow-theme"),
-            MenuCommand::MarkdownFontSizeCustom
+            MenuCommand::AccentColorCustom
+            | MenuCommand::MarkdownFontSizeCustom
             | MenuCommand::LineHeightCustom
             | MenuCommand::LetterSpacingCustom
             | MenuCommand::ContentWidthCustom
             | MenuCommand::ParagraphSpacingCustom => t!("settings-custom-value"),
-            MenuCommand::MarkdownFontSize(Some(_))
+            MenuCommand::AccentColorPreset(_)
+            | MenuCommand::WordCountUnit(_)
+            | MenuCommand::MarkdownFontSize(Some(_))
             | MenuCommand::LineHeight(Some(_))
             | MenuCommand::LetterSpacing(Some(_))
             | MenuCommand::ContentWidth(Some(_))
             | MenuCommand::ContentWidthFull
             | MenuCommand::ParagraphSpacing(Some(_)) => "",
-            MenuCommand::Font(i)
-            | MenuCommand::FallbackFont(i)
-            | MenuCommand::BodyFont(i)
-            | MenuCommand::CodeFont(i) => plinth_render::installed_fonts()
+            MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => plinth_render::installed_fonts()
                 .get(i)
                 .map_or("", |family| family.name.as_str()),
             MenuCommand::NewWindow => t!("cmd-new-window"),
@@ -651,8 +691,25 @@ impl MenuCommand {
             MenuCommand::DesktopAction(action) => {
                 crate::app::input::desktop_menu::spec::action_title(action)
             }
+            MenuCommand::Planned(..) => "",
+            MenuCommand::CheckForUpdates => t!("menu-check-updates"),
             MenuCommand::OpenLink(title, _) => title,
             MenuCommand::ToggleFullscreen => t!("menu-fullscreen"),
+            MenuCommand::OpenInStandaloneWindow => t!("menu-open-in-standalone-window"),
+            MenuCommand::LayoutPreset(preset) => match preset {
+                plinth_config::LayoutPreset::Minimal => t!("menu-layout-preset-minimal"),
+                plinth_config::LayoutPreset::Document => t!("menu-layout-preset-document"),
+                plinth_config::LayoutPreset::Workbench => t!("menu-layout-preset-workbench"),
+            },
+            MenuCommand::TreeOpenSplitRight => t!("menu-tree-open-split-right"),
+            MenuCommand::TreeCopyNoteLink => t!("menu-tree-copy-note-link"),
+            MenuCommand::TreePinNote(true) => t!("menu-tree-pin-note"),
+            MenuCommand::TreePinNote(false) => t!("menu-tree-unpin-note"),
+            MenuCommand::TreeCopyAsRichText => t!("menu-tree-copy-as-rich-text"),
+            MenuCommand::TreeCopyAsHtml => t!("menu-tree-copy-as-html"),
+            MenuCommand::TreeCopyAsPlainText => t!("menu-tree-copy-as-plain-text"),
+            MenuCommand::TreeDuplicateNote => t!("menu-tree-duplicate-note"),
+            MenuCommand::TreeMoveTo => t!("menu-move-to"),
             MenuCommand::EditProperty => t!("properties-edit"),
             MenuCommand::PropertyType(kind) => {
                 crate::app::preview::markdown::properties::kind_label(kind)
@@ -733,6 +790,22 @@ impl MenuCommand {
                     SummaryOp::Unchecked => t!("base-summary-unchecked"),
                 }
             }
+            MenuCommand::BaseHideColumn => t!("base-col-hide"),
+            MenuCommand::BaseMoveColumnLeft => t!("base-col-move-left"),
+            MenuCommand::BaseMoveColumnRight => t!("base-col-move-right"),
+            MenuCommand::BaseViewKind(kind) | MenuCommand::BaseAddView(kind) => {
+                use plinth_preview::base::ViewKind;
+                match kind {
+                    ViewKind::Table => t!("base-view-table"),
+                    ViewKind::Cards => t!("base-view-cards"),
+                    ViewKind::List => t!("base-view-list"),
+                }
+            }
+            MenuCommand::BaseDuplicateView => t!("base-view-duplicate"),
+            MenuCommand::BaseDeleteView => t!("base-view-delete"),
+            MenuCommand::BaseFilterPickProp(_) => "",
+            MenuCommand::ZoomPercent(_) => "",
+            MenuCommand::BaseFilterPickOp(op) => crate::app::preview::base::filter_op_label(op),
         }
     }
 
@@ -868,32 +941,26 @@ pub enum MenuTarget {
     Diff(DocumentId, bool),
     /// 侧栏顶部的项目名。
     Project,
-    /// 设置的编辑器页中的「空白符」。
-    Whitespace,
     /// 设置的工作区页中的「启动选项」。
     StartupBehavior,
     /// 设置的工作区页中的「默认文件位置」。
     DefaultFileLocation,
-    /// 设置的工作区页中的「拖入目录」。
-    DropFolder,
     /// 设置的工作区页中的「向正文拖入文件」。
     MarkdownDropFileAction,
-    /// 设置的编辑器页中的「默认换行符」。
-    DefaultLineEnding,
     /// 设置的工作区页中的「文件树可见性」。
     FilesVisibility,
-    /// 设置的「文件与同步」页中的「同步冲突策略」。
-    SyncConflictPolicy,
-    /// 设置的「通用」页中的「更新通道」。
-    UpdateChannel,
+    /// 设置工作区页中的「文件树排序方式」。
+    FileTreeSortOrder,
     /// Active export preset dropdown in Import & Export settings.
     ExportPreset,
-    /// 设置的「导入与导出」页中的「默认 PDF 纸张尺寸」。
-    ExportPdfPageSize,
-    /// 设置的「导入与导出」页中的「导出 Markdown YAML 属性」。
-    ExportMarkdownFrontMatter,
+    /// Preset selector dropdown inside the Export Presets Manager subpage.
+    ExportSubpagePreset,
     SettingsLanguage,
     OpenFolderMode,
+    /// 设置通用页中的「外部文件打开方式」。
+    ExternalFileOpen,
+    /// 设置通用页中的「网络代理」。
+    NetworkProxy,
     /// 外观设置中右键自定义主题弹出操作菜单（索引指向 `ThemeRegistry::custom`）。
     #[cfg(not(target_arch = "wasm32"))]
     CustomTheme(usize),
@@ -901,10 +968,12 @@ pub enum MenuTarget {
     LightTheme,
     /// 设置外观页中的「深色主题」。
     DarkTheme,
-    /// 设置外观页中的「正文字体」。
-    BodyFont,
-    /// 设置外观页中的「代码字体」。
-    CodeFont,
+    /// 设置外观页中的「强调色」。
+    AccentColor,
+    /// 设置外观页中的「字数统计单位」。
+    WordCountUnit,
+    /// 状态栏中的界面缩放比例菜单。
+    Zoom,
     /// 设置外观页中的「字体大小」。
     MarkdownFontSize,
     /// 设置外观页中的「行高」。
@@ -916,10 +985,6 @@ pub enum MenuTarget {
     ParagraphSpacing,
     /// 设置的终端页中的「默认 Shell」。
     DefaultShell,
-    /// 设置的终端页中的「位置」。
-    TerminalPosition,
-    /// 设置的终端页中的「标签位置」。
-    TerminalTabPosition,
     /// 设置的终端页中的「Meta 键」。
     OptionAsMeta,
     /// 设置中字体一行的下拉按钮。
@@ -942,8 +1007,6 @@ pub enum MenuTarget {
     ReadOnly(DocumentId),
     /// 「快捷键」页中一个命令的一行。
     Shortcut(Action),
-    /// 「快捷键」页「键位方案」一行的值。
-    Keymap,
     /// 状态栏中一个文档的语言。
     Language(DocumentId),
     /// 文件树工具栏的「⋯」：收起的各个工具。
@@ -961,6 +1024,8 @@ pub enum MenuTarget {
     SearchResult(PathBuf, Option<usize>),
     /// 状态栏路径一段的目录菜单（没有系统菜单时，各行是文件和目录，见 `PopupRow::Entry`）。
     Folder,
+    /// 文档右上角「⋮」更多操作下拉菜单。
+    DocumentMore,
     /// Obsidian Bases (`.base`) 列标题或分组菜单。
     Base(crate::app::preview::base::BaseMenu),
 }
@@ -976,8 +1041,12 @@ pub enum MenuEntry {
     Alternate(MenuCommand, bool),
     /// 分隔线。
     Separator,
-    /// 子菜单，参数为标题和子项。
-    Submenu(String, Vec<MenuEntry>),
+    /// 子菜单，参数为标题、可选语义锚点图标和子项。
+    Submenu(
+        String,
+        Option<crate::app::desktop_menu::spec::MenuAnchorIcon>,
+        Vec<MenuEntry>,
+    ),
 }
 
 impl MenuEntry {
@@ -997,7 +1066,7 @@ impl MenuEntry {
                             return Some(*command);
                         }
                     }
-                    MenuEntry::Submenu(_, items) => {
+                    MenuEntry::Submenu(_, _, items) => {
                         if let Some(command) = walk(items, seen, tag) {
                             return Some(command);
                         }
@@ -1011,12 +1080,12 @@ impl MenuEntry {
     }
 
     /// `entries`（含子菜单）中是否包含可用的 `command`。
-    pub(in crate::app) fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
+    pub(crate) fn offers(entries: &[MenuEntry], command: MenuCommand) -> bool {
         entries.iter().any(|entry| match entry {
             MenuEntry::Item(c, enabled) | MenuEntry::Alternate(c, enabled) => {
                 *c == command && *enabled
             }
-            MenuEntry::Submenu(_, items) => MenuEntry::offers(items, command),
+            MenuEntry::Submenu(_, _, items) => MenuEntry::offers(items, command),
             MenuEntry::Separator | MenuEntry::Heading(_) => false,
         })
     }

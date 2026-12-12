@@ -13,6 +13,7 @@ pub(super) mod background_save;
 pub(crate) mod cloud;
 pub(super) mod compare;
 pub(super) mod copying;
+pub(crate) mod doc_chrome;
 pub(super) mod file_drop;
 pub(super) mod files;
 pub(crate) mod flat_list;
@@ -20,6 +21,7 @@ pub(super) mod folders;
 pub(super) mod global;
 pub(super) mod history;
 pub(crate) mod library;
+pub(in crate::app) mod link_rewrite;
 pub(super) mod loading;
 pub(crate) mod local_history;
 pub(crate) mod note_links;
@@ -66,14 +68,10 @@ pub struct Sidebar {
     pub(crate) view_slide: Option<(SidebarView, crate::app::animation::Clock)>,
     pub(crate) navigation: notebook::Navigation,
     pub(crate) flat_notes: flat_list::FlatNotes,
-    /// 指针当前是否悬停在侧栏区域内（用于控制底部工作区切换栏的显隐）。
-    pub(crate) hovered: bool,
-    /// 侧栏底部工作区切换浮栏当前的目标可见态与淡入淡出过渡 `(起点, 终点, 时钟)`。
-    pub(crate) footer_shown: bool,
-    pub(crate) footer_fade: Option<(f32, f32, crate::app::animation::Clock)>,
     pub(in crate::app) show_hidden_files: bool,
     pub(in crate::app) reverse_name_order: bool,
     pub(in crate::app) sort_by_modified: bool,
+    pub(in crate::app) sort_by_created: bool,
     pub(in crate::app) manual_sort: bool,
     pub(in crate::app) manual_orders: HashMap<PathBuf, Vec<String>>,
     pub(in crate::app) quick_open_outline: bool,
@@ -95,12 +93,10 @@ impl Default for Sidebar {
             view_slide: None,
             navigation: notebook::Navigation::default(),
             flat_notes: flat_list::FlatNotes::default(),
-            hovered: false,
-            footer_shown: false,
-            footer_fade: None,
             show_hidden_files: false,
             reverse_name_order: false,
             sort_by_modified: false,
+            sort_by_created: false,
             manual_sort: false,
             manual_orders: HashMap::new(),
             quick_open_outline: false,
@@ -165,6 +161,16 @@ pub(crate) struct History {
     pub(crate) local_history_root: Option<PathBuf>,
 }
 
+/// 当前工作区 `.plinth/config.json` 中的 Markdown 局部覆盖项（除已在 `Panels::project_image_folder` 中维护的目录配置外）。
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ProjectMarkdownOverrides {
+    pub image_name: Option<String>,
+    pub image_insert_action: Option<plinth_config::ImageInsertAction>,
+    pub image_path_style: Option<plinth_config::ImagePathStyle>,
+    pub localize_remote_images: Option<bool>,
+    pub drop_file_action: Option<plinth_config::DropFileAction>,
+}
+
 /// 侧栏及其中的面板：文件树、搜索、大纲，以及文件树中的重命名和拖入。
 pub(crate) struct Panels {
     /// 文件树的界面状态。
@@ -179,6 +185,8 @@ pub(crate) struct Panels {
     pub(in crate::app) file_hover_image: bool,
     /// 当前工作区 `.plinth/config.json` 中缓存的 `markdown.imageFolder`。
     pub(crate) project_image_folder: Option<String>,
+    /// 当前工作区 `.plinth/config.json` 中缓存的其余 `markdown.*` 覆盖项。
+    pub(crate) project_markdown: ProjectMarkdownOverrides,
     /// 侧栏搜索面板的状态。
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。

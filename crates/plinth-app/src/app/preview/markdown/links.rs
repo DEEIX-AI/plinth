@@ -54,6 +54,9 @@ impl LinkChecks {
 impl App {
     /// 返回正文链接 `url` 无法打开的原因，结果按文档版本号缓存；网址、脚注和远端文件不检查。
     pub(crate) fn check_markdown_link(&mut self, url: &str) -> Option<Broken> {
+        if url.starts_with('\u{1}') {
+            return None;
+        }
         let doc = self.editor.active()?;
         let of = Some((doc.id, doc.revision, self.preview.markdown.checked));
         if self.preview.markdown.links.of != of {
@@ -123,11 +126,22 @@ impl App {
     /// 勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, TABLE, TASK};
+        use plinth_typeset::{BASE_EMBED_CHECK, BASE_EMBED_NOTE, BASE_EMBED_OPEN, BASE_EMBED_VIEW};
         self.hits.markdown_controls.contains_key(&index)
             || self.hits.markdown_links.get(index).is_some_and(|(_, url)| {
-                [COPY, DETAILS, EXPAND, TABLE, TASK]
-                    .iter()
-                    .any(|prefix| url.starts_with(prefix))
+                [
+                    COPY,
+                    DETAILS,
+                    EXPAND,
+                    TABLE,
+                    TASK,
+                    BASE_EMBED_VIEW,
+                    BASE_EMBED_CHECK,
+                    BASE_EMBED_OPEN,
+                    BASE_EMBED_NOTE,
+                ]
+                .iter()
+                .any(|prefix| url.starts_with(prefix))
             })
     }
 
@@ -195,6 +209,56 @@ impl App {
                 self.preview.markdown.toggled.insert(id);
             }
             self.preview.markdown.toggled_now = Some(url);
+            return;
+        }
+        if let Some(rest) = url.strip_prefix(plinth_typeset::BASE_EMBED_VIEW) {
+            if let Some((embed_key, idx_str)) = rest.split_once('\0')
+                && let Ok(view_idx) = idx_str.parse::<usize>()
+            {
+                self.preview
+                    .base
+                    .embed_views
+                    .insert(embed_key.to_owned(), view_idx);
+                self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
+                self.request_redraw();
+            }
+            return;
+        }
+        if let Some(rest) = url.strip_prefix(plinth_typeset::BASE_EMBED_CHECK) {
+            let mut parts = rest.splitn(3, '\0');
+            if let (Some(rel_path), Some(prop_name), Some(next_val)) =
+                (parts.next(), parts.next(), parts.next())
+            {
+                let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+                if let Some(root) = self.base_query_root(active_path) {
+                    let target = root.join(rel_path);
+                    let kind = self
+                        .preview
+                        .base
+                        .field_kinds
+                        .get(prop_name)
+                        .copied()
+                        .unwrap_or(plinth_preview::markdown::properties::Kind::Checkbox);
+                    self.write_note_property(&target, prop_name, kind, next_val);
+                }
+            }
+            return;
+        }
+        if let Some(target) = url.strip_prefix(plinth_typeset::BASE_EMBED_OPEN) {
+            let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+            if let Some(path) = self.resolve_base_file_path(active_path, target) {
+                self.open_path(&path);
+            } else {
+                self.flash(t!("preview-markdown-link-file-not-found"));
+            }
+            return;
+        }
+        if let Some(rel_path) = url.strip_prefix(plinth_typeset::BASE_EMBED_NOTE) {
+            let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+            if let Some(root) = self.base_query_root(active_path) {
+                let target = root.join(rel_path);
+                self.open_markdown_file(&target, "");
+            }
             return;
         }
         self.open_markdown_link_target(&url);
@@ -274,10 +338,38 @@ impl App {
                         self.choose_wiki_note(&paths, anchor);
                     }
                     None if self.library_root().is_some() && self.note_links.index.is_none() => {
+                        let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+                        if let Some(root) = self.base_query_root(active_path) {
+                            let direct = root.join(name);
+                            if plinth_backend::fs::is_file(&direct) {
+                                self.open_markdown_file(
+                                    &direct,
+                                    anchor.as_deref().unwrap_or_default(),
+                                );
+                                return;
+                            }
+                            let with_md = root.join(format!("{name}.md"));
+                            if plinth_backend::fs::is_file(&with_md) {
+                                self.open_markdown_file(
+                                    &with_md,
+                                    anchor.as_deref().unwrap_or_default(),
+                                );
+                                return;
+                            }
+                        }
                         self.ensure_note_links();
                         self.flash(t!("workspace-note-links-loading"));
                     }
-                    Some(WikiResult::Missing) | None => self.flash(Broken::File.reason()),
+                    Some(WikiResult::Missing) | None => {
+                        let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+                        if plinth_preview::base::is_base(Path::new(name))
+                            && let Some(path) = self.resolve_base_file_path(active_path, name)
+                        {
+                            self.open_path(&path);
+                            return;
+                        }
+                        self.flash(Broken::File.reason());
+                    }
                 }
             }
             Wiki::Missing => self.flash(Broken::File.reason()),
@@ -381,28 +473,7 @@ pub(crate) fn local_target(doc: Option<&Path>, url: &str) -> Option<PathBuf> {
 
 /// 还原网址里 `%xx` 形式的转义；不是合法 UTF-8 时原样返回。
 pub(crate) fn percent_decode(text: &str) -> String {
-    if !text.contains('%') {
-        return text.to_owned();
-    }
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        if bytes[i] == b'%'
-            && let (Some(hi), Some(lo)) = (
-                bytes.get(i + 1).copied().and_then(hex),
-                bytes.get(i + 2).copied().and_then(hex),
-            )
-        {
-            out.push((hi * 16 + lo) as u8);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+    plinth_core::percent::decode(text).into_owned()
 }
 
 impl App {
@@ -467,5 +538,56 @@ impl App {
             .live
             .sync_after_programmatic_edit(editing, true, current);
         self.request_redraw();
+    }
+
+    /// Returns the link destination under the caret in the active Markdown document, if any.
+    pub(in crate::app) fn markdown_link_at_caret(&self) -> Option<String> {
+        let doc = self.editor.active()?;
+        let caret = self.live_caret_source()?;
+        if self.preview.markdown.doc == Some(doc.id)
+            && self.preview.markdown.checked == Some(doc.revision)
+            && let Some(parsed) = self.preview.markdown.session.parsed.as_ref()
+        {
+            return parsed
+                .links_with_ranges()
+                .into_iter()
+                .find(|(range, url)| {
+                    !url.starts_with('\u{1}') && range.start <= caret && caret <= range.end
+                })
+                .map(|(_, url)| url.to_owned());
+        }
+        let rope = doc.text().rope()?;
+        let line_idx = rope.byte_to_line(caret.min(rope.len_bytes()));
+        let line_start = rope.line_to_byte(line_idx);
+        let line = rope.line(line_idx).to_string();
+        let local_caret = caret.saturating_sub(line_start);
+        plinth_preview::markdown::parse(&line)
+            .links_with_ranges()
+            .into_iter()
+            .find(|(range, url)| {
+                !url.starts_with('\u{1}') && range.start <= local_caret && local_caret <= range.end
+            })
+            .map(|(_, url)| url.to_owned())
+    }
+
+    /// Opens the Markdown link or wiki link at the caret.
+    pub(in crate::app) fn open_link_at_caret(&mut self) {
+        let Some(url) = self.markdown_link_at_caret() else {
+            return;
+        };
+        self.open_markdown_link_target(&url);
+    }
+
+    /// Copies the Markdown link destination at the caret to the clipboard.
+    pub(in crate::app) fn copy_link_address_at_caret(&mut self) {
+        let Some(url) = self.markdown_link_at_caret() else {
+            return;
+        };
+        let address = url
+            .strip_prefix(plinth_preview::note_links::WIKI_TARGET)
+            .unwrap_or(&url)
+            .to_owned();
+        self.set_clipboard(address, false);
+        self.flash(t!("settings-copied"));
     }
 }

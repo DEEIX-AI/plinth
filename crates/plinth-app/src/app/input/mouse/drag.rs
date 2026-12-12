@@ -72,9 +72,6 @@ impl App {
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }
-        self.panels.sidebar.hovered =
-            self.panels.sidebar.visible && self.layout.sidebar.contains(x, y);
-        self.sync_sidebar_footer();
         self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
 
@@ -471,6 +468,11 @@ impl App {
             }
             Drag::ImageResize => self.drag_image_resize(x),
             Drag::TableColResize => self.drag_table_col_resize(x),
+            Drag::BaseColumn {
+                col_idx,
+                start_x,
+                start_w,
+            } => self.drag_base_col_resize(col_idx, start_x, start_w, x),
             Drag::TableCells => self.drag_table(x, y),
             Drag::TableHandle => self.drag_table_handle(x, y),
             Drag::BlockHandle => self.drag_block_handle(x, y),

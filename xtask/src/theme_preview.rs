@@ -143,6 +143,7 @@ fn render(
             repeat: 0,
             table_widths: None,
             toggles: HashMap::new(),
+            base_embeds: None,
         };
         let mut prior: Option<f32> = None;
         for block in &markdown.blocks {

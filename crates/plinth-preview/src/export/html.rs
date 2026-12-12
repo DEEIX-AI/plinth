@@ -56,6 +56,8 @@ pub struct HtmlExportOptions<'a> {
     pub inline_assets: bool,
     /// Render ordinary single newlines as visible `<br>` line breaks.
     pub preserve_line_breaks: bool,
+    /// Markdown syntax parsing options.
+    pub parse_options: crate::markdown::ParseOptions,
     /// 主题外观配置。
     pub theme: HtmlTheme<'a>,
 }
@@ -84,7 +86,9 @@ pub fn render_html(
     let mut assets = Vec::new();
     let mut inlined_images = 0usize;
 
-    let parser = Parser::new_ext(body, crate::markdown_options());
+    let effective_opts = options.parse_options.effective();
+    let preserve_line_breaks = options.preserve_line_breaks || effective_opts.preserve_line_breaks;
+    let parser = Parser::new_ext(body, options.parse_options.cmark_options());
     let events = parser.map(|mut event| {
         match &mut event {
             Event::Start(Tag::Link { dest_url, .. }) => {
@@ -107,7 +111,7 @@ pub fn render_html(
                     }
                 }
             }
-            Event::SoftBreak if options.preserve_line_breaks => {
+            Event::SoftBreak if preserve_line_breaks => {
                 event = Event::HardBreak;
             }
             _ => {}

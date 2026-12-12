@@ -23,6 +23,8 @@ pub enum DecorationLayer {
     Search,
     /// 断链或语法校验提示。
     Diagnostic,
+    /// 英文拼写检查提示。
+    SpellCheck,
     /// 批注与审阅高亮。
     Annotation,
     /// AI 原位补全与修订预览。
@@ -40,6 +42,8 @@ pub enum MarkStyle {
     DashedUnderline(Color),
     /// 底部实线下划线（如批注/建议锚点）。
     SolidUnderline(Color),
+    /// 底部波浪下划线（如英文拼写错误提示）。
+    WavyUnderline(Color),
     /// 中部删除线（如 AI 修订建议中的待删片段）。
     Strikethrough(Color),
     /// 降低文字不透明度以弱化前景对比度（如 iA Writer 风格的 AI 归属文字淡化）。

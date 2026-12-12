@@ -13,6 +13,10 @@ impl Setting {
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
             Setting::StatusBar => t!("settings-status-bar"),
+            Setting::LayoutPreset => t!("settings-layout-preset"),
+            Setting::TabBarMode => t!("settings-tab-bar-mode"),
+            Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
+            Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
             Setting::SelectionToolbar => t!("settings-selection-toolbar"),
             Setting::MarkdownAutoPair => t!("settings-markdown-auto-pair"),
@@ -48,11 +52,14 @@ impl Setting {
             Setting::Theme => t!("settings-theme"),
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
+            Setting::AccentColor => t!("settings-accent-color"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::InstallTheme => t!("settings-install-theme"),
+            Setting::UiFont => t!("settings-ui-font"),
             Setting::BodyFont => t!("settings-body-font"),
+            Setting::HeadingFont => t!("settings-heading-font"),
             Setting::CodeFont => t!("settings-code-font"),
             Setting::MarkdownFontSize => t!("settings-markdown-font-size"),
             Setting::LineHeight => t!("settings-line-height"),
@@ -70,14 +77,9 @@ impl Setting {
             Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
-            Setting::DropFolder => t!("settings-drop-folder"),
-            Setting::StickyScroll => t!("settings-sticky-scroll"),
             Setting::WordWrap => t!("settings-word-wrap"),
-            Setting::WholeLines => t!("settings-whole-lines"),
-            Setting::Minimap => t!("settings-minimap"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
-            Setting::ExperimentalAgent => t!("settings-experimental-agent"),
             Setting::ExperimentalExtensions => t!("settings-experimental-extensions"),
             Setting::ExtensionsDirectory => t!("settings-extensions-directory"),
             Setting::ExtensionsReload => t!("settings-extensions-reload"),
@@ -89,12 +91,11 @@ impl Setting {
             Setting::AgentInstallCli => t!("settings-agent-install-cli"),
             Setting::AgentCliExamples => t!("settings-agent-cli-examples"),
             Setting::AgentHookCommand => t!("settings-agent-hook-cmd"),
-            Setting::RenderWhitespace => t!("settings-render-whitespace"),
+            Setting::AgentRescan => t!("settings-agent-rescan"),
             Setting::Outline => t!("settings-outline"),
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
             Setting::FilesExclude => t!("settings-files-exclude"),
-            Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownCodeLineNumbers => t!("settings-markdown-code-line-numbers"),
@@ -120,9 +121,106 @@ impl Setting {
             Setting::TerminalShellIntegration => t!("settings-terminal-shell-integration"),
             Setting::TerminalApplicationPriority => t!("settings-terminal-application-priority"),
             Setting::TerminalOptionAsMeta => t!("settings-terminal-option-as-meta"),
-            Setting::SystemProxy => t!("settings-system-proxy"),
+            Setting::NetworkProxy => t!("settings-network-proxy"),
+            Setting::ResetWarnings => t!("settings-reset-warnings"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => t!("settings-shell-command"),
+            Setting::FinderService => t!("settings-finder-service"),
             Setting::TerminalModule => t!("settings-enable-terminal-module"),
             Setting::KeySearch => t!("settings-key-search"),
+            Setting::ExternalFileOpen => t!("settings-external-file-open"),
+            Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window"),
+            Setting::WordCountUnit => t!("settings-word-count-unit"),
+            Setting::UiAnimations => t!("settings-ui-animations"),
+            Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
+            Setting::AutoPairCjk => t!("settings-auto-pair-cjk"),
+            Setting::CornerQuotes => t!("settings-corner-quotes"),
+            Setting::CjkShortcuts => t!("settings-cjk-shortcuts"),
+            Setting::MarkdownTypewriterSyncFocus => t!("settings-typewriter-sync-focus"),
+            Setting::MarkdownLinkClick => t!("settings-link-click"),
+            Setting::MarkdownCopyAsMarkdown => t!("settings-copy-as-markdown"),
+            Setting::MarkdownPasteHtmlAsMarkdown => t!("settings-paste-html-as-markdown"),
+            Setting::SpellCheck => t!("settings-spell-check"),
+            Setting::SpellCheckDictionary => t!("settings-spell-dict"),
+            Setting::MarkdownStrictMode => t!("settings-markdown-strict-mode"),
+            Setting::MarkdownBulletMarker => t!("settings-markdown-bullet-marker"),
+            Setting::MarkdownFrontMatterView => t!("settings-markdown-front-matter-view"),
+            Setting::MarkdownHideEmptyFrontMatter => {
+                t!("settings-markdown-hide-empty-front-matter")
+            }
+            Setting::MarkdownExtHighlight => t!("settings-markdown-ext-highlight"),
+            Setting::MarkdownExtSuperSub => t!("settings-markdown-ext-super-sub"),
+            Setting::MarkdownExtWikiLinks => t!("settings-markdown-ext-wiki-links"),
+            Setting::MarkdownExtFootnotes => t!("settings-markdown-ext-footnotes"),
+            Setting::MarkdownExtCallouts => t!("settings-markdown-ext-callouts"),
+            Setting::MarkdownExtComments => t!("settings-markdown-ext-comments"),
+            Setting::MarkdownCodeWordWrap => t!("settings-markdown-code-word-wrap"),
+            Setting::MarkdownMathEnabled => t!("settings-markdown-math-enabled"),
+            Setting::MarkdownMathSingleDollar => t!("settings-markdown-math-single-dollar"),
+            Setting::MarkdownMathLatexDelimiters => {
+                t!("settings-markdown-math-latex-delimiters")
+            }
+            Setting::MarkdownTaskStrikethrough => t!("settings-markdown-task-strikethrough"),
+            Setting::MarkdownExtEmoji => t!("settings-markdown-ext-emoji"),
+            Setting::MarkdownExtAutolink => t!("settings-markdown-ext-autolink"),
+            Setting::MarkdownExtToc => t!("settings-markdown-ext-toc"),
+            Setting::MarkdownTableHorizontalScroll => {
+                t!("settings-markdown-table-horizontal-scroll")
+            }
+            Setting::MarkdownMathAlign => t!("settings-markdown-math-align"),
+            Setting::MarkdownMermaidEnabled => t!("settings-markdown-mermaid-enabled"),
+            Setting::MarkdownDiagramCollapseTall => {
+                t!("settings-markdown-diagram-collapse-tall")
+            }
+            Setting::ConfirmDelete => t!("settings-confirm-delete"),
+            Setting::TrashDestination => t!("settings-trash-destination"),
+            Setting::DefaultFileExtension => t!("settings-default-file-extension"),
+            Setting::FileTreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::AutoUpdateLinksOnRename => t!("settings-auto-update-links"),
+            Setting::ImageInsertAction => t!("settings-image-insert-action"),
+            Setting::ImageRelativePath => t!("settings-image-path-style"),
+            Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
+            Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
+            Setting::SyncProfileForm => t!("settings-sync-profile-form"),
+            Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
+            Setting::ExportAfterAction => t!("settings-export-after-action"),
+            Setting::ExportPdfOutline => t!("settings-export-pdf-outline"),
+            Setting::ExportPdfHeaderFooter => t!("settings-export-pdf-header-footer"),
+            Setting::ExportImageScale => t!("settings-export-image-scale"),
+            Setting::ExportMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
+            Setting::ExportPresetsManager => t!("settings-export-presets-manager"),
+            Setting::ExportSubpagePreset => t!("settings-export-subpage-preset"),
+            Setting::ExportSubpageName => t!("settings-export-subpage-name"),
+            Setting::ExportSubpageApply => t!("settings-export-subpage-apply"),
+            Setting::ExportSubpageDuplicate => t!("settings-export-subpage-duplicate"),
+            Setting::ExportSubpageDelete => t!("settings-export-subpage-delete"),
+            Setting::ExportSubpagePdfPageSize => t!("settings-export-pdf-page-size"),
+            Setting::ExportSubpagePdfOutline => t!("settings-export-pdf-outline"),
+            Setting::ExportSubpagePdfHeaderFooter => t!("settings-export-pdf-header-footer"),
+            Setting::ExportSubpageImageScale => t!("settings-export-image-scale"),
+            Setting::ExportSubpageHtmlInlineAssets => t!("settings-export-html-inline-assets"),
+            Setting::ExportSubpageMarkdownFrontMatter => {
+                t!("settings-export-markdown-front-matter")
+            }
+            Setting::ExportSubpageMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
+            Setting::StatusBarShowWords => t!("settings-status-bar-show-words"),
+            Setting::StatusBarShowLines => t!("settings-status-bar-show-lines"),
+            Setting::StatusBarShowReadTime => t!("settings-status-bar-show-read-time"),
+            Setting::StatusBarShowModified => t!("settings-status-bar-show-modified"),
+            Setting::StatusBarShowCreated => t!("settings-status-bar-show-created"),
+            Setting::StatusBarDateFormat => t!("settings-status-bar-date-format"),
+            Setting::SyncFormWorkspace => t!("settings-sync-form-workspace"),
+            Setting::SyncFormEnabled => t!("settings-sync-form-enabled"),
+            Setting::SyncFormChannel => t!("settings-sync-form-channel"),
+            Setting::SyncFormRemoteUrl => t!("settings-sync-form-remote-url"),
+            Setting::SyncFormBucketOrRepo => t!("settings-sync-form-bucket-or-repo"),
+            Setting::SyncFormPrefixOrBranch => t!("settings-sync-form-prefix-or-branch"),
+            Setting::SyncFormRegion => t!("settings-sync-form-region"),
+            Setting::SyncFormE2ee => t!("settings-sync-form-e2ee"),
+            Setting::SyncFormSave => t!("settings-sync-form-save"),
+            Setting::SyncFormRemove => t!("settings-sync-form-remove"),
+            Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
+            Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
         }
     }
 
@@ -132,7 +230,6 @@ impl Setting {
             Setting::Language if cfg!(target_os = "macos") => {
                 Some(t!("settings-language-menu-desc"))
             }
-            Setting::RestoreWindow => Some(t!("settings-restore-window-desc")),
             Setting::RemoteImages => Some(t!("settings-remote-images-desc")),
             Setting::AppMenuButton => Some(t!("settings-app-menu-button-desc")),
             Setting::SelectionToolbar => Some(t!("settings-selection-toolbar-desc")),
@@ -174,6 +271,10 @@ impl Setting {
             Setting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
+            Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
+            Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
+            Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
+            Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
             Setting::AutoSave => Some(t!("settings-auto-save-desc")),
             Setting::HotExit => Some(t!("settings-hot-exit-desc")),
@@ -185,21 +286,14 @@ impl Setting {
             Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
             Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
-            Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
-            Setting::StickyScroll => Some(t!("settings-sticky-scroll-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
-            Setting::WholeLines => Some(t!("settings-whole-lines-desc")),
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
-            Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
-            Setting::Minimap => Some(t!("settings-minimap-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
-            Setting::ExperimentalAgent => Some(t!("settings-experimental-agent-desc")),
-            Setting::ExperimentalExtensions => Some(t!("settings-experimental-extensions-desc")),
             Setting::ExtensionsDirectory => Some(t!("settings-extensions-directory-desc")),
             Setting::ExtensionsReload => Some(t!("settings-extensions-reload-desc")),
             Setting::AttributionEnabled => Some(t!("settings-attribution-enabled-desc")),
@@ -209,12 +303,14 @@ impl Setting {
             Setting::AgentInstallCli => Some(t!("settings-agent-install-cli-desc")),
             Setting::AgentCliExamples => Some(t!("settings-agent-cli-examples-desc")),
             Setting::AgentHookCommand => Some(t!("settings-agent-hook-cmd-desc")),
-            Setting::RenderWhitespace => Some(t!("settings-render-whitespace-desc")),
-            Setting::CheckUpdates => Some(t!("settings-check-updates-desc")),
-            Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
+            Setting::AgentRescan => Some(t!("settings-agent-rescan-desc")),
             // 绘制时换成当前的更新状态（`UpdateState`）。
             Setting::Updates => Some(t!("settings-updates-off")),
-            Setting::SystemProxy => Some(t!("settings-system-proxy-desc")),
+            Setting::NetworkProxy => Some(t!("settings-network-proxy-desc")),
+            Setting::ResetWarnings => Some(t!("settings-reset-warnings-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => Some(t!("settings-shell-command-desc")),
+            Setting::FinderService => Some(t!("settings-finder-service-desc")),
             Setting::TerminalShell => Some(t!("settings-terminal-shell-desc")),
             Setting::TerminalCopyOnSelect => Some(t!("settings-terminal-copy-on-select-desc")),
             Setting::TerminalConfirmClose => Some(t!("settings-terminal-confirm-close-desc")),
@@ -226,6 +322,88 @@ impl Setting {
             Setting::TerminalApplicationPriority => {
                 Some(t!("settings-terminal-application-priority-desc"))
             }
+            Setting::ExternalFileOpen => Some(t!("settings-external-file-open-desc")),
+            Setting::AutoSpaceCjk => Some(t!("settings-auto-space-cjk-desc")),
+            Setting::AutoPairCjk => Some(t!("settings-auto-pair-cjk-desc")),
+            Setting::CornerQuotes => Some(t!("settings-corner-quotes-desc")),
+            Setting::CjkShortcuts => Some(t!("settings-cjk-shortcuts-desc")),
+            Setting::MarkdownFocus => Some(t!("settings-markdown-focus-desc")),
+            Setting::MarkdownTypewriterSyncFocus => Some(t!("settings-typewriter-sync-focus-desc")),
+            Setting::MarkdownLinkClick => Some(t!("settings-link-click-desc")),
+            Setting::MarkdownCopyAsMarkdown => Some(t!("settings-copy-as-markdown-desc")),
+            Setting::MarkdownPasteHtmlAsMarkdown => {
+                Some(t!("settings-paste-html-as-markdown-desc"))
+            }
+            Setting::SpellCheck => Some(t!("settings-spell-check-desc")),
+            Setting::SpellCheckDictionary => Some(t!("settings-spell-dict-desc")),
+            Setting::MarkdownStrictMode => Some(t!("settings-markdown-strict-mode-desc")),
+            Setting::MarkdownBulletMarker => Some(t!("settings-markdown-bullet-marker-desc")),
+            Setting::MarkdownFrontMatterView => {
+                Some(t!("settings-markdown-front-matter-view-desc"))
+            }
+            Setting::MarkdownHideEmptyFrontMatter => {
+                Some(t!("settings-markdown-hide-empty-front-matter-desc"))
+            }
+            Setting::MarkdownExtHighlight => Some(t!("settings-markdown-ext-highlight-desc")),
+            Setting::MarkdownExtSuperSub => Some(t!("settings-markdown-ext-super-sub-desc")),
+            Setting::MarkdownExtWikiLinks => Some(t!("settings-markdown-ext-wiki-links-desc")),
+            Setting::MarkdownExtFootnotes => Some(t!("settings-markdown-ext-footnotes-desc")),
+            Setting::MarkdownExtCallouts => Some(t!("settings-markdown-ext-callouts-desc")),
+            Setting::MarkdownExtComments => Some(t!("settings-markdown-ext-comments-desc")),
+            Setting::MarkdownCodeWordWrap => Some(t!("settings-markdown-code-word-wrap-desc")),
+            Setting::MarkdownMathEnabled => Some(t!("settings-markdown-math-enabled-desc")),
+            Setting::MarkdownMathSingleDollar => {
+                Some(t!("settings-markdown-math-single-dollar-desc"))
+            }
+            Setting::MarkdownMathLatexDelimiters => {
+                Some(t!("settings-markdown-math-latex-delimiters-desc"))
+            }
+            Setting::MarkdownTaskStrikethrough => {
+                Some(t!("settings-markdown-task-strikethrough-desc"))
+            }
+            Setting::MarkdownExtEmoji => Some(t!("settings-markdown-ext-emoji-desc")),
+            Setting::MarkdownExtAutolink => Some(t!("settings-markdown-ext-autolink-desc")),
+            Setting::MarkdownExtToc => Some(t!("settings-markdown-ext-toc-desc")),
+            Setting::MarkdownTableHorizontalScroll => {
+                Some(t!("settings-markdown-table-horizontal-scroll-desc"))
+            }
+            Setting::MarkdownMathAlign => Some(t!("settings-markdown-math-align-desc")),
+            Setting::MarkdownMermaidEnabled => Some(t!("settings-markdown-mermaid-enabled-desc")),
+            Setting::MarkdownDiagramCollapseTall => {
+                Some(t!("settings-markdown-diagram-collapse-tall-desc"))
+            }
+            Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
+            Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
+            Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
+            Setting::FileTreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::AutoUpdateLinksOnRename => Some(t!("settings-auto-update-links-desc")),
+            Setting::ImageInsertAction => Some(t!("settings-image-insert-action-desc")),
+            Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
+            Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
+            Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
+            Setting::SyncProfileForm => Some(t!("settings-sync-profile-form-desc")),
+            Setting::SyncStatusOverview => Some(t!("settings-sync-status-overview-desc")),
+            Setting::ExportAfterAction => Some(t!("settings-export-after-action-desc")),
+            Setting::ExportPdfOutline => Some(t!("settings-export-pdf-outline-desc")),
+            Setting::ExportPdfHeaderFooter => Some(t!("settings-export-pdf-header-footer-desc")),
+            Setting::ExportImageScale => Some(t!("settings-export-image-scale-desc")),
+            Setting::ExportMarkdownWikilinks => Some(t!("settings-export-markdown-wikilinks-desc")),
+            Setting::ExportPresetsManager => Some(t!("settings-export-presets-manager-desc")),
+            Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
+            Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
+            Setting::StatusBarShowWords => Some(t!("settings-status-bar-show-words-desc")),
+            Setting::StatusBarShowLines => Some(t!("settings-status-bar-show-lines-desc")),
+            Setting::StatusBarShowReadTime => Some(t!("settings-status-bar-show-read-time-desc")),
+            Setting::StatusBarShowModified => Some(t!("settings-status-bar-show-modified-desc")),
+            Setting::StatusBarShowCreated => Some(t!("settings-status-bar-show-created-desc")),
+            Setting::StatusBarDateFormat => Some(t!("settings-status-bar-date-format-desc")),
+            Setting::SyncFormWorkspace => Some(t!("settings-sync-form-workspace-desc")),
+            Setting::SyncFormEnabled => Some(t!("settings-sync-form-enabled-desc")),
+            Setting::SyncFormChannel => Some(t!("settings-sync-form-channel-desc")),
+            Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
+            Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
+            Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
+            Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
             _ => None,
         }
     }
@@ -238,6 +416,28 @@ impl Setting {
         false
     }
 
+    /// 是否进入字体与降级链二级页面。
+    pub const fn opens_font_subpage(self) -> bool {
+        matches!(
+            self,
+            Setting::UiFont | Setting::BodyFont | Setting::HeadingFont | Setting::CodeFont
+        )
+    }
+
+    /// 是否属于「同步通道表单」二级页内受当前工作区托管条件约束的输入控件。
+    pub const fn is_sync_form_input(self) -> bool {
+        matches!(
+            self,
+            Setting::SyncFormEnabled
+                | Setting::SyncFormChannel
+                | Setting::SyncFormRemoteUrl
+                | Setting::SyncFormBucketOrRepo
+                | Setting::SyncFormPrefixOrBranch
+                | Setting::SyncFormRegion
+                | Setting::SyncFormE2ee
+        )
+    }
+
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
@@ -248,44 +448,101 @@ impl Setting {
             Setting::WorkspaceImageFolder
             | Setting::ImageFolder
             | Setting::ImageName
-            | Setting::FilesExclude => SettingControl::Text,
+            | Setting::FilesExclude
+            | Setting::SpellCheckDictionary
+            | Setting::ExportSubpageName
+            | Setting::SyncFormRemoteUrl
+            | Setting::SyncFormBucketOrRepo
+            | Setting::SyncFormPrefixOrBranch
+            | Setting::SyncFormRegion => SettingControl::Text,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
-            Setting::Theme => SettingControl::Themes,
+            Setting::Theme
+            | Setting::LayoutPreset
+            | Setting::TabBarMode
+            | Setting::TreeMenuStyle
+            | Setting::DefaultLineEnding
+            | Setting::MarkdownFocus
+            | Setting::MarkdownLinkClick
+            | Setting::MarkdownFrontMatterView
+            | Setting::MarkdownBulletMarker
+            | Setting::MarkdownMathAlign
+            | Setting::AutoSave
+            | Setting::TrashDestination
+            | Setting::DefaultFileExtension
+            | Setting::AutoUpdateLinksOnRename
+            | Setting::ImageInsertAction
+            | Setting::ImageRelativePath
+            | Setting::SyncConflictPolicy
+            | Setting::SyncFormChannel
+            | Setting::ExportAfterAction
+            | Setting::ExportPdfPageSize
+            | Setting::ExportImageScale
+            | Setting::ExportMarkdownFrontMatter
+            | Setting::ExportSubpagePdfPageSize
+            | Setting::ExportSubpageImageScale
+            | Setting::ExportSubpageMarkdownFrontMatter
+            | Setting::StatusBarDateFormat
+            | Setting::TerminalPosition
+            | Setting::TerminalTabPosition
+            | Setting::UpdateChannel => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
             Setting::RestoreWindow
             | Setting::RemoteImages
             | Setting::StatusBar
             | Setting::AppMenuButton
+            | Setting::HideMarkdownExt
             | Setting::SelectionToolbar
             | Setting::MarkdownAutoPair
             | Setting::MarkdownShortcuts
             | Setting::MarkdownTabEscape
-            | Setting::AutoSave
             | Setting::HotExit
             | Setting::ConfirmClose
+            | Setting::ConfirmDelete
             | Setting::RememberRecentFiles
             | Setting::InsertFinalNewline
             | Setting::CompactFolders
-            | Setting::PreviewOnClick
-            | Setting::StickyScroll
             | Setting::WordWrap
-            | Setting::WholeLines
-            | Setting::Minimap
             | Setting::Outline
             | Setting::LineNumbers
             | Setting::DiffInline
-            | Setting::ExperimentalAgent
+            | Setting::UiAnimations
             | Setting::ExperimentalExtensions
+            | Setting::QuitOnLastWindowClose
             | Setting::AttributionEnabled
             | Setting::AttributionShowHighlights
             | Setting::MarkdownLineNumbers
             | Setting::MarkdownCodeLineNumbers
             | Setting::MarkdownPreserveLineBreaks
-            | Setting::MarkdownFocus
+            | Setting::MarkdownStrictMode
+            | Setting::MarkdownHideEmptyFrontMatter
+            | Setting::MarkdownExtHighlight
+            | Setting::MarkdownExtSuperSub
+            | Setting::MarkdownExtWikiLinks
+            | Setting::MarkdownExtFootnotes
+            | Setting::MarkdownExtCallouts
+            | Setting::MarkdownExtComments
+            | Setting::MarkdownCodeWordWrap
+            | Setting::MarkdownMathEnabled
+            | Setting::MarkdownMathSingleDollar
+            | Setting::MarkdownMathLatexDelimiters
+            | Setting::MarkdownTaskStrikethrough
+            | Setting::MarkdownExtEmoji
+            | Setting::MarkdownExtAutolink
+            | Setting::MarkdownExtToc
+            | Setting::MarkdownTableHorizontalScroll
+            | Setting::MarkdownMermaidEnabled
+            | Setting::MarkdownDiagramCollapseTall
             | Setting::MarkdownTypewriter
+            | Setting::MarkdownTypewriterSyncFocus
+            | Setting::AutoSpaceCjk
+            | Setting::AutoPairCjk
+            | Setting::CornerQuotes
+            | Setting::CjkShortcuts
+            | Setting::MarkdownCopyAsMarkdown
+            | Setting::MarkdownPasteHtmlAsMarkdown
+            | Setting::SpellCheck
             | Setting::CheckUpdates
-            | Setting::SystemProxy
             | Setting::TerminalModule
             | Setting::TerminalCopyOnSelect
             | Setting::TerminalConfirmClose
@@ -293,35 +550,51 @@ impl Setting {
             | Setting::TerminalShellIntegration
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
+            | Setting::ImageLocalizeRemote
             | Setting::ImportOpenAfter
-            | Setting::ExportHtmlInlineAssets => SettingControl::Switch,
+            | Setting::ExportHtmlInlineAssets
+            | Setting::ExportPdfOutline
+            | Setting::ExportPdfHeaderFooter
+            | Setting::ExportMarkdownWikilinks
+            | Setting::ExportSubpagePdfOutline
+            | Setting::ExportSubpagePdfHeaderFooter
+            | Setting::ExportSubpageHtmlInlineAssets
+            | Setting::ExportSubpageMarkdownWikilinks
+            | Setting::StatusBarShowWords
+            | Setting::StatusBarShowLines
+            | Setting::StatusBarShowReadTime
+            | Setting::StatusBarShowModified
+            | Setting::StatusBarShowCreated
+            | Setting::SyncFormEnabled
+            | Setting::SyncFormE2ee => SettingControl::Switch,
             Setting::TerminalShell
+            | Setting::NetworkProxy
+            | Setting::AccentColor
             | Setting::MarkdownFontSize
             | Setting::LineHeight
             | Setting::LetterSpacing
             | Setting::ContentWidth
             | Setting::ParagraphSpacing => SettingControl::Command,
-            Setting::BodyFont
+            Setting::UiFont
+            | Setting::BodyFont
+            | Setting::HeadingFont
             | Setting::CodeFont
-            | Setting::RenderWhitespace
-            | Setting::TerminalPosition
-            | Setting::TerminalTabPosition
+            | Setting::WordCountUnit
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
-            | Setting::DropFolder
             | Setting::MarkdownDropFileAction
-            | Setting::DefaultLineEnding
             | Setting::FilesVisibility
+            | Setting::FileTreeSortOrder
+            | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
-            | Setting::SyncConflictPolicy
-            | Setting::UpdateChannel
             | Setting::ExportPreset
-            | Setting::ExportPdfPageSize
-            | Setting::ExportMarkdownFrontMatter => SettingControl::Choice,
+            | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version => SettingControl::CopyValue,
+            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
+                SettingControl::CopyValue
+            }
             Setting::ReleaseNotes
             | Setting::Website
             | Setting::Repository
@@ -336,16 +609,31 @@ impl Setting {
             | Setting::SyncProfilesFile
             | Setting::DiscardedDraftsFolder
             | Setting::ExportPresetsFile => SettingControl::Button,
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::ShellCommand => SettingControl::Button,
             Setting::Updates
             | Setting::DefaultMarkdownApp
+            | Setting::ResetWarnings
+            | Setting::FinderService
             | Setting::WorkspaceConfig
+            | Setting::CleanUnusedImages
             | Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentInstallCli
             | Setting::AgentCliExamples
             | Setting::AgentHookCommand
+            | Setting::AgentRescan
+            | Setting::CopyDiagnostics
+            | Setting::OpenLogsDirectory
             | Setting::ExtensionsDirectory
-            | Setting::ExtensionsReload => SettingControl::Button,
+            | Setting::ExtensionsReload
+            | Setting::ExportPresetsManager
+            | Setting::ExportSubpageApply
+            | Setting::ExportSubpageDuplicate
+            | Setting::ExportSubpageDelete
+            | Setting::SyncProfileForm
+            | Setting::SyncFormSave
+            | Setting::SyncFormRemove => SettingControl::Button,
         }
     }
 }
@@ -370,17 +658,6 @@ pub fn startup_behavior_label(choice: plinth_config::StartupBehavior) -> &'stati
     }
 }
 
-/// 返回「拖入目录」设置中选项 `choice` 的名字。
-pub fn drop_folder_label(choice: plinth_config::FolderDrop) -> &'static str {
-    use plinth_config::FolderDrop::{Add, Ask, Open};
-
-    match choice {
-        Ask => t!("settings-drop-folder-ask"),
-        Add => t!("settings-drop-folder-add"),
-        Open => t!("settings-drop-folder-open"),
-    }
-}
-
 /// 返回「拖入普通文件到正文」设置中选项 `choice` 的显示文字。
 pub fn drop_file_action_label(choice: plinth_config::DropFileAction) -> &'static str {
     use plinth_config::DropFileAction::{Ask, InsertLink, Open};
@@ -392,17 +669,6 @@ pub fn drop_file_action_label(choice: plinth_config::DropFileAction) -> &'static
     }
 }
 
-/// 返回「空白符」设置中选项 `choice` 的名字。
-pub fn whitespace_label(choice: plinth_config::RenderWhitespace) -> &'static str {
-    use plinth_config::RenderWhitespace::{All, None, Selection, Trailing};
-    match choice {
-        None => t!("settings-render-whitespace-none"),
-        Selection => t!("settings-render-whitespace-selection"),
-        Trailing => t!("settings-render-whitespace-trailing"),
-        All => t!("settings-render-whitespace-all"),
-    }
-}
-
 /// 返回「Meta 键」设置中选项 `choice` 的名字。
 pub fn option_as_meta_label(choice: plinth_config::OptionAsMeta) -> &'static str {
     use plinth_config::OptionAsMeta::{Both, Left, None, Right};
@@ -411,6 +677,16 @@ pub fn option_as_meta_label(choice: plinth_config::OptionAsMeta) -> &'static str
         Right => t!("settings-terminal-option-as-meta-right"),
         Both => t!("settings-terminal-option-as-meta-both"),
         None => t!("settings-terminal-option-as-meta-none"),
+    }
+}
+
+/// 返回「字体大小 / 正文字号」中「跟随主题」以外的「字数统计单位」选项名称。
+pub fn word_count_unit_label(choice: plinth_config::WordCountUnit) -> &'static str {
+    use plinth_config::WordCountUnit::{Characters, CharactersWithSpaces, Words};
+    match choice {
+        Words => t!("settings-word-count-words"),
+        Characters => t!("settings-word-count-chars"),
+        CharactersWithSpaces => t!("settings-word-count-chars-spaces"),
     }
 }
 
@@ -442,15 +718,6 @@ pub fn sync_conflict_policy_label(choice: plinth_config::SyncConflictPolicy) -> 
     }
 }
 
-/// 返回「更新通道」选项 `choice` 的显示文字。
-pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static str {
-    use plinth_config::UpdateChannel::{Beta, Stable};
-    match choice {
-        Stable => t!("settings-update-channel-stable"),
-        Beta => t!("settings-update-channel-beta"),
-    }
-}
-
 /// 返回「默认换行符」选项 `choice` 的显示文字。
 pub fn default_eol_label(choice: plinth_config::DefaultEol) -> &'static str {
     use plinth_config::DefaultEol::{CrLf, Lf};
@@ -467,5 +734,63 @@ pub fn files_visibility_label(choice: plinth_config::FileTreeVisibility) -> &'st
         All => t!("settings-files-visibility-all"),
         SupportedOnly => t!("settings-files-visibility-supported"),
         Custom => t!("settings-files-visibility-custom"),
+    }
+}
+
+/// 返回「布局预设」选项 `choice` 的显示文字。
+pub fn layout_preset_label(choice: plinth_config::LayoutPreset) -> &'static str {
+    use plinth_config::LayoutPreset::{Document, Minimal, Workbench};
+    match choice {
+        Minimal => t!("settings-layout-preset-minimal"),
+        Document => t!("settings-layout-preset-document"),
+        Workbench => t!("settings-layout-preset-workbench"),
+    }
+}
+
+/// 返回「标签栏显示模式」选项 `choice` 的显示文字。
+pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
+    use plinth_config::TabBarMode::{Always, MultiOnly};
+    match choice {
+        MultiOnly => t!("settings-tab-bar-mode-multi-only"),
+        Always => t!("settings-tab-bar-mode-always"),
+    }
+}
+
+/// 返回「侧栏右键菜单风格」选项 `choice` 的显示文字。
+pub fn tree_menu_style_label(choice: plinth_config::TreeMenuStyle) -> &'static str {
+    use plinth_config::TreeMenuStyle::{FileExplorer, NoteFirst};
+    match choice {
+        NoteFirst => t!("settings-tree-menu-style-note-first"),
+        FileExplorer => t!("settings-tree-menu-style-file-explorer"),
+    }
+}
+
+/// 返回「文件树排序方式」选项 `choice` 的显示文字。
+pub fn file_tree_sort_order_label(choice: plinth_config::FileTreeSortOrder) -> &'static str {
+    use plinth_config::FileTreeSortOrder::{CreatedDesc, ModifiedDesc, NameAsc, NameDesc};
+    match choice {
+        NameAsc => t!("settings-tree-sort-name-asc"),
+        NameDesc => t!("settings-tree-sort-name-desc"),
+        ModifiedDesc => t!("settings-tree-sort-modified-desc"),
+        CreatedDesc => t!("settings-tree-sort-created-desc"),
+    }
+}
+
+/// 返回「外部文件打开方式」选项 `choice` 的显示文字。
+pub fn external_file_open_label(choice: plinth_config::ExternalFileOpen) -> &'static str {
+    use plinth_config::ExternalFileOpen::{NewTab, NewWindow, Standalone};
+    match choice {
+        Standalone => t!("settings-external-file-open-standalone"),
+        NewTab => t!("settings-external-file-open-new-tab"),
+        NewWindow => t!("settings-external-file-open-new-window"),
+    }
+}
+
+/// 返回「更新通道」选项 `choice` 的显示文字。
+pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static str {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+    match choice {
+        Stable => t!("settings-update-channel-stable"),
+        Beta => t!("settings-update-channel-beta"),
     }
 }

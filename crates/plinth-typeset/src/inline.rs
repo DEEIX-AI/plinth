@@ -6,7 +6,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plinth_markdown::{Align, IMAGE_MARK, Inline, Length, Style};
+use plinth_markdown::{
+    Align, IMAGE_MARK, Inline, Length, Style, is_cjk, is_cjk_letter as is_cjk_ideograph,
+};
 use plinth_render::{Color, Faux, FontKind, Rect, Stroke};
 use unicode_bidi::{BidiInfo, Level};
 use unicode_segmentation::UnicodeSegmentation;
@@ -1352,27 +1354,6 @@ fn break_lines(atoms: &[Atom], width: f32) -> Vec<std::ops::Range<usize>> {
 
 fn is_space(c: char) -> bool {
     c == ' ' || c == '\t'
-}
-
-/// 中日韩文字和全角标点：每个字前后都可以换行。
-fn is_cjk(c: char) -> bool {
-    matches!(c as u32,
-        0x2E80..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFFEF
-        | 0x20000..=0x2FA1F)
-}
-
-/// 中日韩表意文字与假名/谚文（不含全角标点）：与西文/数字相邻时自动加视觉间距。
-fn is_cjk_ideograph(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x3041..=0x309F
-            | 0x30A0..=0x30FF
-            | 0x3400..=0x4DBF
-            | 0x4E00..=0x9FFF
-            | 0xAC00..=0xD7A3
-            | 0xF900..=0xFAFF
-            | 0x20000..=0x2FA1F
-    )
 }
 
 /// 拉丁字母或 ASCII 数字：与中日韩文字相邻时自动加视觉间距。

@@ -18,7 +18,7 @@ pub fn indent_menu(size_title: &str, editable: bool) -> Vec<MenuEntry> {
         Item(IndentUsingSpaces, true),
         Item(IndentUsingTabs, true),
         Separator,
-        Submenu(size_title.to_owned(), sizes),
+        Submenu(size_title.to_owned(), None, sizes),
         Separator,
         Item(ConvertToSpaces, editable),
         Item(ConvertToTabs, editable),
@@ -40,10 +40,12 @@ pub fn encoding_menu(
     vec![
         Submenu(
             t!("menu-reopen-with-encoding").to_owned(),
+            None,
             encoding_reopen_menu(reopen),
         ),
         Submenu(
             t!("menu-save-with-encoding").to_owned(),
+            None,
             encoding_save_menu(save),
         ),
     ]
@@ -94,21 +96,10 @@ pub fn read_only_menu(own: bool, all: bool) -> Vec<MenuEntry> {
 pub fn shortcut_menu(has_keys: bool, customized: bool) -> Vec<MenuEntry> {
     vec![
         MenuEntry::Item(MenuCommand::ShortcutChange, true),
-        MenuEntry::Item(MenuCommand::ShortcutAdd, has_keys),
         MenuEntry::Item(MenuCommand::ShortcutRemove, has_keys),
         MenuEntry::Separator,
         MenuEntry::Item(MenuCommand::ShortcutReset, customized),
     ]
-}
-
-/// 返回「键位方案」菜单的菜单项：各方案与恢复全部默认（`customized` 表示改过快捷键，否则不可选）。
-pub fn keymap_menu(customized: bool) -> Vec<MenuEntry> {
-    let mut entries: Vec<MenuEntry> = (crate::keymap::Preset::ALL.into_iter())
-        .map(|preset| MenuEntry::Item(MenuCommand::KeymapPreset(preset), true))
-        .collect();
-    entries.push(MenuEntry::Separator);
-    entries.push(MenuEntry::Item(MenuCommand::ResetAllShortcuts, customized));
-    entries
 }
 
 /// 返回状态栏语言菜单的菜单项：有文件名（`named`）时第一项是按文件名识别，然后是纯文本，
@@ -145,7 +136,12 @@ pub fn tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry> {
     } else if kind == Some(EntryKind::Dir) {
         menu.extend([Item(OpenInNewWindow, true), Separator]);
     }
-    menu.extend([Item(NewFile, true), Item(NewFolder, true), Separator]);
+    menu.extend([
+        Item(NewFile, true),
+        Item(NewBase, true),
+        Item(NewFolder, true),
+        Separator,
+    ]);
     menu.push(Item(Reveal, true));
     menu.push(Item(OpenInTerminal, true));
     if kind != Some(EntryKind::File) {
@@ -208,12 +204,15 @@ pub fn tab_menu(
     has_path: bool,
     in_workspace: bool,
     any_saved: bool,
+    pinned: bool,
 ) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
     vec![
-        Item(Close, true),
+        Item(PinTab(!pinned), true),
+        Separator,
+        Item(Close, !pinned),
         Item(CloseOthers, selected < count),
         Item(CloseLeft, first > 0),
         Item(CloseRight, last + 1 < count),
@@ -359,28 +358,26 @@ pub(in crate::app) fn menu_below(button: Rect) -> (f32, f32) {
     (button.x, button.bottom() + MENU_GAP + MENU_TOP_PADDING)
 }
 
-/// 返回外观页「正文字体」菜单的菜单项：第一项为「自动（跟随主题）」，其后为本地已安装的字族。
-pub fn body_font_menu() -> Vec<MenuEntry> {
-    let mut menu = vec![MenuEntry::Item(MenuCommand::BodyFontDefault, true)];
-    menu.extend(
-        (0..plinth_render::installed_fonts().len())
-            .map(|i| MenuEntry::Item(MenuCommand::BodyFont(i), true)),
-    );
-    menu
+/// 返回外观页「强调色」菜单的菜单项。
+pub fn accent_color_menu() -> Vec<MenuEntry> {
+    std::iter::once(MenuEntry::Item(MenuCommand::AccentColorDefault, true))
+        .chain(std::iter::once(MenuEntry::Separator))
+        .chain(
+            (0..crate::app::settings::themes::ACCENT_PRESETS.len())
+                .map(|i| MenuEntry::Item(MenuCommand::AccentColorPreset(i), true)),
+        )
+        .chain([
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::AccentColorCustom, true),
+        ])
+        .collect()
 }
 
-/// 返回外观页「代码字体」菜单的菜单项：第一项为「自动（跟随主题）」，其后为本地已安装的等宽字族。
-pub fn code_font_menu(current: Option<&str>) -> Vec<MenuEntry> {
-    let primary = plinth_config::font_list(current).first().copied();
-    let mut menu = vec![MenuEntry::Item(MenuCommand::CodeFontDefault, true)];
-    menu.extend(
-        plinth_render::installed_fonts()
-            .iter()
-            .enumerate()
-            .filter(|(_, family)| family.monospace || primary == Some(family.name.as_str()))
-            .map(|(i, _)| MenuEntry::Item(MenuCommand::CodeFont(i), true)),
-    );
-    menu
+/// 返回外观页「字数统计单位」菜单的菜单项。
+pub fn word_count_unit_menu() -> Vec<MenuEntry> {
+    (0..plinth_config::WordCountUnit::ALL.len())
+        .map(|i| MenuEntry::Item(MenuCommand::WordCountUnit(i), true))
+        .collect()
 }
 
 /// 返回外观页「字体大小」菜单的菜单项。
@@ -463,27 +460,6 @@ pub fn paragraph_spacing_menu() -> Vec<MenuEntry> {
         .collect()
 }
 
-/// 返回「空白符」菜单的菜单项，当前的选择打勾。
-pub fn whitespace_menu() -> Vec<MenuEntry> {
-    (0..plinth_config::RenderWhitespace::ALL.len())
-        .map(|i| MenuEntry::Item(MenuCommand::Whitespace(i), true))
-        .collect()
-}
-
-/// 返回终端「位置」菜单的菜单项：底部、右侧，当前的选择打勾。
-pub fn terminal_position_menu() -> Vec<MenuEntry> {
-    [false, true]
-        .map(|right| MenuEntry::Item(MenuCommand::TerminalPosition(right), true))
-        .into()
-}
-
-/// 返回终端「标签位置」菜单的菜单项：顶部、右侧，当前的选择打勾。
-pub fn terminal_tab_position_menu() -> Vec<MenuEntry> {
-    [false, true]
-        .map(|right| MenuEntry::Item(MenuCommand::TerminalTabPosition(right), true))
-        .into()
-}
-
 /// 返回「Meta 键」菜单的菜单项，当前的选择打勾。
 pub fn option_as_meta_menu() -> Vec<MenuEntry> {
     (0..plinth_config::OptionAsMeta::ALL.len())
@@ -502,6 +478,17 @@ pub fn default_shell_menu(shells: usize) -> Vec<MenuEntry> {
     }
     menu.extend([Separator, Item(MenuCommand::DefaultShellCustom, true)]);
     menu
+}
+
+/// 返回「网络代理」菜单项：跟随系统、不使用代理（直连）、自定义代理…。
+pub fn network_proxy_menu() -> Vec<MenuEntry> {
+    use MenuEntry::{Item, Separator};
+    vec![
+        Item(MenuCommand::NetworkProxySystem, true),
+        Item(MenuCommand::NetworkProxyDirect, true),
+        Separator,
+        Item(MenuCommand::NetworkProxyCustom, true),
+    ]
 }
 
 /// 字体菜单中直接列出的常用编程字体：各平台自带的等宽字体和常见的开源编程字体，按字母顺序。
@@ -555,10 +542,11 @@ pub fn font_menu(_setting: Setting, current: Option<&str>) -> Vec<MenuEntry> {
             others.push(Separator);
         }
         others.extend(other.into_iter().map(item));
-        menu.push(Submenu(t!("settings-font-others").to_owned(), others));
+        menu.push(Submenu(t!("settings-font-others").to_owned(), None, others));
     }
     menu.push(Submenu(
         t!("settings-font-fallbacks").to_owned(),
+        None,
         fallback_font_menu(current),
     ));
     menu

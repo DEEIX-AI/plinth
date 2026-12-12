@@ -54,6 +54,7 @@ pub(crate) mod properties;
 pub(crate) mod resize;
 mod scroll;
 pub(crate) mod slash;
+pub(crate) mod spell;
 pub(crate) mod suggest;
 pub(crate) mod table;
 pub(crate) use table::{TableBar, TableHover, TableSelection};
@@ -65,7 +66,9 @@ use plinth_richtext::DocumentSession;
 pub(crate) use plinth_richtext::paragraph_lines;
 pub(crate) use viewer::{
     DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
-    MIN_ZOOM, ViewerContent,
+    MIN_ZOOM, THUMB_GAP, THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H,
+    ThumbState, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
+    image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 
 /// 一张图片最多保留的已绘制尺寸数（种）；超出时移除最早绘制的尺寸。
@@ -92,7 +95,7 @@ pub(crate) struct MarkdownPreview {
     pub(crate) parse_serial: usize,
     /// 最新解析过的文档版本号（`revision`）。
     checked: Option<u64>,
-    parse_line_breaks: bool,
+    parse_options: markdown::ParseOptions,
     /// 正在后台解析的版本号（`revision`）。
     pending: Option<u64>,
     /// 首次为当前文档发起后台解析的时刻：在该文档拿到第一份解析结果前，用于配合
@@ -207,6 +210,10 @@ pub(crate) struct MarkdownPreview {
     pub(crate) menu_link: Option<(String, String)>,
     /// 右键点击的图片，供菜单「图片大小」使用。
     pub(crate) menu_image: Option<resize::ImageAt>,
+    /// 右键点击拼写波浪线单词时的纠错上下文。
+    pub(crate) menu_spell: Option<spell::SpellContextMenu>,
+    /// 拼写检查单词缓存（小写词形 → 是否正确）。
+    pub(crate) spell_cache: spell::SpellCache,
     /// 正在拖动把手的图片。
     pub(crate) resizing: Option<resize::Resizing>,
     /// 当前会话内各文档、各表格块自定义的列宽（按顶层块序号索引，仅保存在内存中）。
@@ -224,6 +231,13 @@ pub(crate) struct MarkdownPreview {
     diag_deco_key: Option<(DocumentId, usize, u64, [u32; 4])>,
     /// `DecorationLayer::Attribution` 最近一次同步时的缓存键（文档、版本号、归属摘要）。
     attribution_deco_key: Option<(DocumentId, u64, u64)>,
+    /// `DecorationLayer::SpellCheck` 最近一次同步时的缓存键（文档、版本号、词典摘要、颜色）。
+    pub(crate) spell_deco_key: Option<(DocumentId, u64, u64, [u32; 4])>,
+    /// 后台正在扫描的拼写检查键与结果通道。
+    pub(crate) spell_pending_key: Option<(DocumentId, u64, u64, [u32; 4])>,
+    pub(crate) spell_rx: Option<mpsc::Receiver<spell::SpellScanResult>>,
+    /// 用户主动触发「立即检查文档」后，扫描结束时在状态栏播报检查结果。
+    pub(crate) spell_announce_result: bool,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -286,7 +300,7 @@ impl Default for MarkdownPreview {
             doc_path: None,
             parse_serial: 0,
             checked: None,
-            parse_line_breaks: false,
+            parse_options: markdown::ParseOptions::default(),
             pending: None,
             first_parse_since: None,
             auto_focus_seen: None,
@@ -342,6 +356,8 @@ impl Default for MarkdownPreview {
             menu_picture: None,
             menu_link: None,
             menu_image: None,
+            menu_spell: None,
+            spell_cache: Default::default(),
             resizing: None,
             table_col_widths: HashMap::new(),
             table_widths_rev: 0,
@@ -350,6 +366,10 @@ impl Default for MarkdownPreview {
             search_deco_key: None,
             diag_deco_key: None,
             attribution_deco_key: None,
+            spell_deco_key: None,
+            spell_pending_key: None,
+            spell_rx: None,
+            spell_announce_result: false,
         }
     }
 }

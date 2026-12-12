@@ -125,19 +125,14 @@ impl App {
         if self.sidebar_button_shown() && l.sidebar_button.contains(x, y) {
             return Target::SidebarButton;
         }
-        if let Some(index) = self
-            .hits
-            .workspace_history
-            .iter()
-            .position(|r| r.contains(x, y))
+        if self.hits.workspace_history.iter().any(|r| r.contains(x, y))
+            && let Some(index) = self
+                .hits
+                .workspace_history
+                .iter()
+                .position(|r| r.contains(x, y))
         {
             return Target::WorkspaceHistory(index == 1);
-        }
-        if self.hits.document_title.contains(x, y) {
-            return Target::Blocked;
-        }
-        if self.hits.focus_mode.contains(x, y) {
-            return Target::FocusMode;
         }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -164,11 +159,33 @@ impl App {
         if l.terminal_button.contains(x, y) && self.terminal_enabled() {
             return Target::TerminalButton;
         }
-        if l.settings_button.contains(x, y) {
-            return Target::SettingsButton;
+        if l.doc_actions.contains(x, y) {
+            if let Some((_, button)) = self
+                .doc_action_rects()
+                .into_iter()
+                .find(|(rect, _)| rect.contains(x, y))
+            {
+                return Target::DocAction(button);
+            }
+            return Target::Blocked;
+        }
+        if let Some(index) = hit(&self.hits.crumbs, x, y) {
+            return Target::Crumb(index);
+        }
+        if l.view_header.contains(x, y) {
+            return Target::Blocked;
         }
         if let Some((index, on_close)) = self.tab_at(x, y) {
             return Target::Tab(index, on_close);
+        }
+        if let Some(&(_, row, action)) = self
+            .hits
+            .tree_row_actions
+            .iter()
+            .rev()
+            .find(|(rect, _, _)| rect.contains(x, y))
+        {
+            return Target::TreeRowAction(row, action);
         }
         // 展开的行覆盖文件树的滚动条，鼠标进入滚动条时该行不收起。
         if let Some((bar, grab)) = self
@@ -179,9 +196,6 @@ impl App {
         }
         if l.minimap.contains(x, y) {
             return Target::Minimap;
-        }
-        if let Some(index) = hit(&self.hits.crumbs, x, y) {
-            return Target::Crumb(index);
         }
         if let Some(item) = hit(&self.hits.status, x, y) {
             return Target::Status(item);
@@ -229,12 +243,20 @@ impl App {
                     .and_then(|ws| ws.rows().get(row))
                 && entry.kind == plinth_editor::EntryKind::Dir
             {
-                let left = crate::layout::tree_indent_x(
-                    l.tree.x,
-                    entry.depth + self.tree_depth_offset(),
-                    self.panels.tree.scroll_x,
-                );
-                if (left - 2.0..left + 18.0).contains(&x) {
+                let left = if self.notebook_sidebar() {
+                    l.tree.x
+                        + 10.0
+                        + (entry.depth + self.tree_depth_offset()) as f32
+                            * crate::theme::TREE_INDENT
+                        - self.panels.tree.scroll_x
+                } else {
+                    crate::layout::tree_indent_x(
+                        l.tree.x,
+                        entry.depth + self.tree_depth_offset(),
+                        self.panels.tree.scroll_x,
+                    )
+                };
+                if (left..left + 16.0).contains(&x) {
                     return Target::TreeDisclosure(row);
                 }
             }
@@ -291,17 +313,20 @@ impl App {
         if let Some((block, col)) = self.table_col_resize_at(x, y) {
             return Target::TableColResize(block, col);
         }
-        // 可编辑的预览中单击正文链接（含 `#锚点` 与 `[[#标题]]`）用于放置光标编辑文字，按住
-        // `⌘`（其他平台为 `Ctrl`）点击才打开或跳转。预览控件与 `[TOC]` 目录项保持直接单击生效。
+        // 可编辑的预览中默认单击正文链接用于放置光标编辑文字、按住 `⌘`/`Ctrl` 单击打开，
+        // 设为「直接打开」时相反；预览控件与 `[TOC]` 目录项始终保持直接单击生效。
+        let open_on_click =
+            self.config.markdown_link_click == Some(plinth_config::LinkClickBehavior::Open);
+        let cmd_held = if cfg!(target_os = "macos") {
+            self.pointer.modifiers.super_key()
+        } else {
+            self.pointer.modifiers.control_key()
+        };
         if let Some(link) = self.markdown_link_at(x, y)
             && (!self.markdown_live()
                 || self.markdown_link_is_control(link)
                 || self.markdown_link_is_anchor(link)
-                || if cfg!(target_os = "macos") {
-                    self.pointer.modifiers.super_key()
-                } else {
-                    self.pointer.modifiers.control_key()
-                })
+                || (open_on_click ^ cmd_held))
         {
             return Target::MarkdownLink(link);
         }
@@ -458,6 +483,11 @@ impl App {
             .base
             .active_search_field_ref()
             .map(|f| (Focus::BaseSearch, self.base_visible(), f));
+        let base_filter = self
+            .preview
+            .base
+            .active_filter_field_ref()
+            .map(|f| (Focus::BaseFilterValue, self.base_visible(), f));
 
         visible
             .into_iter()
@@ -466,6 +496,7 @@ impl App {
             .chain(terminal_find)
             .chain(base_cell)
             .chain(base_search)
+            .chain(base_filter)
             .chain(panel)
             .find(|(_, shown, f)| *shown && f.view.area.contains(x, y))
             .map(|(focus, ..)| focus)
@@ -502,7 +533,6 @@ pub(super) enum Target {
     AppMenuButton,
     SidebarButton,
     WorkspaceHistory(bool),
-    FocusMode,
     Library(crate::app::workspace::library::LibraryTarget),
     Json(crate::app::preview::json::Target),
     Base(crate::app::preview::base::Target),
@@ -515,8 +545,8 @@ pub(super) enum Target {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端的设置入口按钮。
-    SettingsButton,
+    /// 文档操作按钮（`⋯`）。
+    DocAction(crate::app::workspace::doc_chrome::DocActionButton),
     /// Markdown 预览中的链接，参数为其在本帧 `links` 中的下标。
     MarkdownLink(usize),
     /// 链接地址补全列表的一行，参数为行号。
@@ -553,6 +583,8 @@ pub(super) enum Target {
     ResizeEdge(winit::window::ResizeDirection),
     /// 文件树（含向右展开显示全名的区域），参数为鼠标所在的行。
     Tree(Option<usize>),
+    /// Directory row hover quick action button (`+` or `…`).
+    TreeRowAction(usize, crate::app::TreeRowAction),
     TreeDisclosure(usize),
     Placeholder(crate::app::PlaceholderAction),
     Diff(crate::app::DiffTarget),

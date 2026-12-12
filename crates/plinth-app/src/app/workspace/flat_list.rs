@@ -39,6 +39,7 @@ pub(crate) struct FlatNoteItem {
     pub(crate) ext: String,
     pub(crate) excerpt: [String; 2],
     pub(crate) modified_secs: Option<u64>,
+    pub(crate) pinned: bool,
 }
 
 /// 侧栏平铺笔记列表的缓存与滚动状态。
@@ -71,7 +72,13 @@ impl FlatNotes {
     }
 
     /// 如果目录或设置变化或缓存已脏，重新扫描 `root` 下的平铺笔记列表。
-    pub(crate) fn sync(&mut self, root: &Path, show_hidden: bool, reverse: bool) {
+    pub(crate) fn sync(
+        &mut self,
+        root: &Path,
+        show_hidden: bool,
+        reverse: bool,
+        pinned_notes: &[PathBuf],
+    ) {
         if !self.dirty
             && self.root.as_deref() == Some(root)
             && self.show_hidden == show_hidden
@@ -79,31 +86,43 @@ impl FlatNotes {
         {
             return;
         }
-        self.refresh(root, show_hidden, reverse);
+        self.refresh(root, show_hidden, reverse, pinned_notes);
     }
 
-    /// 扫描工作区 `root` 并按最近修改时间倒序排序（无修改时间时按路径排序）。
-    pub(crate) fn refresh(&mut self, root: &Path, show_hidden: bool, reverse: bool) {
+    /// 扫描工作区 `root` 并按置顶优先、最近修改时间倒序排序（无修改时间时按路径排序）。
+    pub(crate) fn refresh(
+        &mut self,
+        root: &Path,
+        show_hidden: bool,
+        reverse: bool,
+        pinned_notes: &[PathBuf],
+    ) {
         self.root = Some(root.to_path_buf());
         self.show_hidden = show_hidden;
         self.reverse = reverse;
         self.dirty = false;
         self.items.clear();
 
+        let pinned_set: std::collections::HashSet<&Path> =
+            pinned_notes.iter().map(PathBuf::as_path).collect();
         let mut items = Vec::new();
-        collect_dir(root, root, 0, show_hidden, &mut items);
+        collect_dir(root, root, 0, show_hidden, &pinned_set, &mut items);
 
-        items.sort_by(|a, b| match (b.modified_secs, a.modified_secs) {
-            (Some(bt), Some(at)) if bt != at => bt.cmp(&at),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            _ => {
-                if reverse {
-                    b.relative.cmp(&a.relative)
-                } else {
-                    a.relative.cmp(&b.relative)
-                }
-            }
+        items.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| match (b.modified_secs, a.modified_secs) {
+                    (Some(bt), Some(at)) if bt != at => bt.cmp(&at),
+                    (Some(_), None) => Ordering::Less,
+                    (None, Some(_)) => Ordering::Greater,
+                    _ => {
+                        if reverse {
+                            b.relative.cmp(&a.relative)
+                        } else {
+                            a.relative.cmp(&b.relative)
+                        }
+                    }
+                })
         });
         self.items = items;
     }
@@ -118,6 +137,7 @@ fn collect_dir(
     dir: &Path,
     depth: usize,
     show_hidden: bool,
+    pinned_set: &std::collections::HashSet<&Path>,
     out: &mut Vec<FlatNoteItem>,
 ) {
     if depth > MAX_DEPTH || out.len() >= MAX_ITEMS {
@@ -140,16 +160,22 @@ fn collect_dir(
             continue;
         }
         match entry.kind {
-            EntryKind::Dir => collect_dir(root, &entry.path, depth + 1, show_hidden, out),
+            EntryKind::Dir => {
+                collect_dir(root, &entry.path, depth + 1, show_hidden, pinned_set, out)
+            }
             EntryKind::File if is_flat_note(&entry.path) => {
-                out.push(build_item(root, &entry.path, &entry.name));
+                let pinned = pinned_set.contains(entry.path.as_path())
+                    || plinth_config::files::canonicalize(&entry.path)
+                        .ok()
+                        .is_some_and(|canon| pinned_set.contains(canon.as_path()));
+                out.push(build_item(root, &entry.path, &entry.name, pinned));
             }
             EntryKind::File => {}
         }
     }
 }
 
-fn build_item(root: &Path, path: &Path, file_name: &str) -> FlatNoteItem {
+fn build_item(root: &Path, path: &Path, file_name: &str, pinned: bool) -> FlatNoteItem {
     let rel = path.strip_prefix(root).ok();
     let relative = rel
         .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -170,7 +196,7 @@ fn build_item(root: &Path, path: &Path, file_name: &str) -> FlatNoteItem {
                 .metadata
                 .modified
                 .and_then(|stamp| u64::try_from(stamp.secs).ok());
-            (extract_excerpt(&text), modified)
+            (extract_excerpt(&text, &stem), modified)
         }
         Err(_) => ([String::new(), String::new()], None),
     };
@@ -182,6 +208,7 @@ fn build_item(root: &Path, path: &Path, file_name: &str) -> FlatNoteItem {
         ext,
         excerpt,
         modified_secs,
+        pinned,
     }
 }
 
@@ -194,16 +221,22 @@ fn split_stem_ext(name: &str) -> (String, String) {
     (name.to_owned(), String::new())
 }
 
-fn extract_excerpt(text: &str) -> [String; 2] {
+fn extract_excerpt(text: &str, stem: &str) -> [String; 2] {
+    let stem = stem.trim();
     let mut lines = text.lines();
     let mut in_frontmatter = false;
+    let mut skipped_title = false;
     if let Some(first) = lines.next() {
         let trimmed = first.trim();
         if trimmed == "---" {
             in_frontmatter = true;
         } else if let Some(clean) = clean_preview_line(trimmed) {
-            let second = find_next_clean_line(&mut lines);
-            return [clean, second];
+            if !stem.is_empty() && clean.eq_ignore_ascii_case(stem) {
+                skipped_title = true;
+            } else {
+                let second = find_next_clean_line(&mut lines);
+                return [clean, second];
+            }
         }
     }
     if in_frontmatter {
@@ -214,7 +247,10 @@ fn extract_excerpt(text: &str) -> [String; 2] {
             }
         }
     }
-    let first = find_next_clean_line(&mut lines);
+    let mut first = find_next_clean_line(&mut lines);
+    if !skipped_title && !stem.is_empty() && first.eq_ignore_ascii_case(stem) {
+        first = find_next_clean_line(&mut lines);
+    }
     let second = if first.is_empty() {
         String::new()
     } else {
@@ -240,6 +276,9 @@ fn clean_preview_line(line: &str) -> Option<String> {
     if s.chars().all(|c| matches!(c, '-' | '*' | '_' | ' ')) && s.len() >= 3 {
         return None;
     }
+    if s.starts_with("![") && (s.ends_with(')') || s.ends_with("]]")) {
+        return None;
+    }
     s = s.trim_start_matches('#').trim_start();
     while let Some(rest) = s.strip_prefix('>') {
         s = rest.trim_start();
@@ -250,12 +289,61 @@ fn clean_preview_line(line: &str) -> Option<String> {
             break;
         }
     }
-    let collapsed = s
-        .replace('`', "")
+    let cleaned = strip_inline_markdown(s);
+    let collapsed = cleaned
         .split_ascii_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
     (!collapsed.is_empty()).then_some(collapsed)
+}
+
+/// 剥离行内 Markdown 语法（图片、链接、双链、粗体/斜体/删除线/行内代码），保留可读纯文本。
+fn strip_inline_markdown(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        if rest.starts_with("![[")
+            && let Some(end) = rest.find("]]")
+        {
+            i += end + 2;
+            continue;
+        }
+        if rest.starts_with("![")
+            && let Some(mid) = rest.find("](")
+            && let Some(end) = rest[mid + 2..].find(')')
+        {
+            i += mid + 2 + end + 1;
+            continue;
+        }
+        if rest.starts_with("[[")
+            && let Some(end) = rest[2..].find("]]")
+        {
+            let inner = &rest[2..2 + end];
+            let shown = inner.split_once('|').map_or(inner, |(_, alias)| alias);
+            out.push_str(shown);
+            i += 2 + end + 2;
+            continue;
+        }
+        if rest.starts_with('[')
+            && let Some(mid) = rest[1..].find("](")
+            && let Some(end) = rest[1 + mid + 2..].find(')')
+        {
+            out.push_str(&rest[1..1 + mid]);
+            i += 1 + mid + 2 + end + 1;
+            continue;
+        }
+        if rest.starts_with("**") || rest.starts_with("__") || rest.starts_with("~~") {
+            i += 2;
+            continue;
+        }
+        let ch = rest.chars().next().unwrap_or(' ');
+        if ch != '`' {
+            out.push(ch);
+        }
+        i += ch.len_utf8();
+    }
+    out
 }
 
 /// 将 Unix 秒时间戳格式化为相对时间或 `YYYY-MM-DD` 日期字符串。
@@ -298,4 +386,22 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     (y, m as u32, d as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excerpt_skips_matching_title_images_and_strips_links() {
+        let md = "---\ntitle: 手冲咖啡笔记\n---\n\n# 手冲咖啡笔记\n\n![手冲](assets/coffee.png)\n\n参见 [[城市漫步指南|散步路线]] 与 [README](README.md) 的 **要点**。\n";
+        let excerpt = extract_excerpt(md, "手冲咖啡笔记");
+        assert_eq!(
+            excerpt,
+            [
+                "参见 散步路线 与 README 的 要点。".to_owned(),
+                String::new()
+            ]
+        );
+    }
 }

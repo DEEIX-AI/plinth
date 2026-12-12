@@ -65,34 +65,6 @@ fn relative_posix(from_dir: &Path, to_path: &Path) -> Option<String> {
     }
 }
 
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn percent_decode(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
-        {
-            out.push((h << 4) | l);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
-}
-
 fn has_url_scheme_or_non_relative(dest: &str) -> bool {
     let trimmed = dest.trim();
     if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('/') {
@@ -136,9 +108,9 @@ impl RewriteCtx<'_> {
         if path_part.is_empty() {
             return None;
         }
-        let decoded = percent_decode(path_part);
+        let decoded = plinth_core::percent::decode(path_part);
         let src_base = canonical_dir(self.src_dir);
-        let resolved = normalize_lexical(&src_base.join(&decoded));
+        let resolved = normalize_lexical(&src_base.join(decoded.as_ref()));
 
         let treat_as_image = is_image_ctx || is_markdown_image(&resolved);
         let should_copy = is_image_ctx

@@ -135,39 +135,6 @@ pub(in crate::view) fn center(rect: Rect) -> (f32, f32) {
     (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
 }
 
-/// 绘制对话框、提示框底部的一个按钮，文字居中。
-///
-/// `enabled` 为假时按钮不响应悬停。主按钮不可用时改为灰底淡字，而不用减淡的强调色填充：
-/// 减淡后的强调色与可用状态不易区分。
-pub(in crate::view) fn draw_action_button(
-    app: &App,
-    frame: &mut Frame<'_>,
-    rect: Rect,
-    text: &str,
-    role: ButtonRole,
-    enabled: bool,
-    hovered: bool,
-) {
-    let p = &app.palette;
-    let hovered = enabled && hovered;
-    let ink = match role {
-        ButtonRole::Destructive => p.error,
-        _ => p.text,
-    };
-    let (fill, color) = match (role == ButtonRole::Primary, enabled, hovered) {
-        (true, false, _) => (p.hover, p.text_dim),
-        (true, true, false) => (p.accent_fill, p.text_on_accent),
-        (true, true, true) => (p.accent_fill.alpha(0.85), p.text_on_accent),
-        (false, false, _) => (p.hover, p.text_dim),
-        (false, _, false) => (p.hover, ink),
-        (false, _, true) => (p.selected_inactive, ink),
-    };
-    frame.rounded(rect, fill, RADIUS_ROW);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui, text);
-    let at = (center(rect).0 - w / 2.0).round();
-    ui_text(frame, app, at, rect, text, color, rect);
-}
-
 /// 在 `row` 中绘制一行勾选项，返回名称右端的 x 坐标。
 ///
 /// 绘制按钮底色：按下（`on`）时用中性的选中色，悬停时再叠加一层浅色；超出 `clip` 的部分不绘制。

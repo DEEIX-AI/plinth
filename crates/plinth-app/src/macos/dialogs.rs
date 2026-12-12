@@ -150,6 +150,8 @@ pub struct MenuItem<'a> {
     pub tooltip: Option<&'a str>,
     /// 标题左边的图标。
     pub icon: Option<MenuIcon<'a>>,
+    /// 标题左边原生 SF Symbol 名称（`icon` 为 `None` 时显示，仅用于高辨识度锚点项）。
+    pub sf_symbol: Option<&'static str>,
     /// `NSMenuItem` 的 `keyEquivalent`：显示在菜单项右侧，菜单打开时也可按下。
     pub key: &'a str,
     /// `key` 的修饰键，取 `NSEventModifierFlags` 的位（见 `MOD_*`）。
@@ -266,66 +268,87 @@ unsafe fn fill_menu(
     });
     let mut checked = None;
 
+    let align_sf_sections = items.iter().flatten().any(|item| item.sf_symbol.is_some())
+        && !items.iter().flatten().any(|item| item.icon.is_some());
+    let spacer = if align_sf_sections {
+        // SAFETY: `spacer_image` 仅构建 14×14 空白模板 NSImage，由调用方保证在主线程调用。
+        unsafe { super::desktop_menu::spacer_image() }
+    } else {
+        None
+    };
+
     // SAFETY: NSMenuItem、NSMenu 的公开 API，由调用方保证 `menu`、`target` 有效且在主线程调用；
     // 菜单项、子菜单加进去以后由菜单持有。
     unsafe {
-        for item in items {
-            let Some(item) = item else {
+        for (section_index, section) in items.split(Option::is_none).enumerate() {
+            if section_index > 0 {
                 add_separator(menu);
-                continue;
-            };
-            let parent = !item.submenu.is_empty();
-            let detail = item.detail.filter(|_| !parent && item.subtitle.is_none());
-            let title = match item.subtitle {
-                Some(subtitle) if !subtitles => format!("{} — {subtitle}", item.title),
-                None => match detail {
-                    Some(detail) => format!("{} ({detail})", item.title),
-                    None => item.title.to_owned(),
-                },
-                _ => item.title.to_owned(),
-            };
-            let Some(entry) = menu_item(&title, (!parent).then_some(action), item.key) else {
-                continue;
-            };
-            if let (Some(detail), Some(font), Some(tab_x)) =
-                (detail, menu_font.as_deref(), detail_tab_x)
-                && let Some(attr) = aligned_attributed_title(item.title, detail, font, tab_x)
-            {
-                let () = msg_send![&*entry, setAttributedTitle: &*attr];
             }
-            if subtitles && let Some(subtitle) = item.subtitle.and_then(ns_string) {
-                let () = msg_send![&*entry, setSubtitle: &*subtitle];
-            }
-            if let Some(image) = item.icon.as_ref().and_then(icon_image) {
-                let () = msg_send![&*entry, setImage: &*image];
-            }
-            if let Some(tooltip) = item.tooltip.and_then(ns_string) {
-                let () = msg_send![&*entry, setToolTip: &*tooltip];
-            }
-            let modifiers = if item.alternate {
-                MOD_OPTION
-            } else {
-                item.modifiers
-            };
-            let () = msg_send![&*entry, setKeyEquivalentModifierMask: modifiers];
-            if item.alternate {
-                let () = msg_send![&*entry, setAlternate: true];
-            }
-            let () = msg_send![&*entry, setTag: item.tag];
-            let () = msg_send![&*entry, setEnabled: item.enabled];
-            // NSControlStateValueOn = 1。
-            let () = msg_send![&*entry, setState: isize::from(item.checked)];
-            if parent {
-                if let Some(submenu) = new_menu() {
-                    fill_menu(&submenu, &item.submenu, target);
-                    let () = msg_send![&*entry, setSubmenu: &*submenu];
+            let section_needs_spacer = align_sf_sections
+                && !section
+                    .iter()
+                    .flatten()
+                    .any(|item| item.sf_symbol.is_some());
+            for item in section.iter().flatten() {
+                let parent = !item.submenu.is_empty();
+                let detail = item.detail.filter(|_| !parent && item.subtitle.is_none());
+                let title = match item.subtitle {
+                    Some(subtitle) if !subtitles => format!("{} — {subtitle}", item.title),
+                    None => match detail {
+                        Some(detail) => format!("{} ({detail})", item.title),
+                        None => item.title.to_owned(),
+                    },
+                    _ => item.title.to_owned(),
+                };
+                let Some(entry) = menu_item(&title, (!parent).then_some(action), item.key) else {
+                    continue;
+                };
+                if let (Some(detail), Some(font), Some(tab_x)) =
+                    (detail, menu_font.as_deref(), detail_tab_x)
+                    && let Some(attr) = aligned_attributed_title(item.title, detail, font, tab_x)
+                {
+                    let () = msg_send![&*entry, setAttributedTitle: &*attr];
                 }
-            } else {
-                let () = msg_send![&*entry, setTarget: target];
-            }
-            let () = msg_send![menu, addItem: &*entry];
-            if item.checked && checked.is_none() {
-                checked = Some(entry);
+                if subtitles && let Some(subtitle) = item.subtitle.and_then(ns_string) {
+                    let () = msg_send![&*entry, setSubtitle: &*subtitle];
+                }
+                if let Some(image) = item.icon.as_ref().and_then(icon_image) {
+                    let () = msg_send![&*entry, setImage: &*image];
+                } else if let Some(symbol) = item.sf_symbol {
+                    if let Some(image) = super::desktop_menu::sf_symbol_image(symbol) {
+                        let () = msg_send![&*entry, setImage: &*image];
+                    }
+                } else if section_needs_spacer && let Some(spacer) = spacer.as_deref() {
+                    let () = msg_send![&*entry, setImage: spacer];
+                }
+                if let Some(tooltip) = item.tooltip.and_then(ns_string) {
+                    let () = msg_send![&*entry, setToolTip: &*tooltip];
+                }
+                let modifiers = if item.alternate {
+                    MOD_OPTION
+                } else {
+                    item.modifiers
+                };
+                let () = msg_send![&*entry, setKeyEquivalentModifierMask: modifiers];
+                if item.alternate {
+                    let () = msg_send![&*entry, setAlternate: true];
+                }
+                let () = msg_send![&*entry, setTag: item.tag];
+                let () = msg_send![&*entry, setEnabled: item.enabled];
+                // NSControlStateValueOn = 1。
+                let () = msg_send![&*entry, setState: isize::from(item.checked)];
+                if parent {
+                    if let Some(submenu) = new_menu() {
+                        fill_menu(&submenu, &item.submenu, target);
+                        let () = msg_send![&*entry, setSubmenu: &*submenu];
+                    }
+                } else {
+                    let () = msg_send![&*entry, setTarget: target];
+                }
+                let () = msg_send![menu, addItem: &*entry];
+                if item.checked && checked.is_none() {
+                    checked = Some(entry);
+                }
             }
         }
     }

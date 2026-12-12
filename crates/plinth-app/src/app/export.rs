@@ -7,7 +7,8 @@ mod raster;
 
 use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 use plinth_config::ExportPreset;
 #[cfg(not(target_arch = "wasm32"))]
@@ -116,6 +117,14 @@ pub(in crate::app) struct ExportSnapshot {
     pub(super) content_width: f32,
     pub(super) code_line_numbers: bool,
     pub(super) preserve_line_breaks: bool,
+    pub(super) parse_options: plinth_preview::markdown::ParseOptions,
+    pub(super) code_word_wrap: bool,
+    pub(super) task_strikethrough: bool,
+    pub(super) mermaid_enabled: bool,
+    pub(super) math_left_align: bool,
+    pub(super) hide_front_matter: bool,
+    pub(super) remote_images: bool,
+    pub(super) base_resolver: Option<crate::app::preview::base::MarkdownBaseEmbedResolver>,
     pub(super) body_font_stack: String,
     pub(super) code_font_stack: String,
 }
@@ -173,8 +182,15 @@ impl App {
             return;
         }
         self.config.export_pdf_page_size = Some(preset.pdf_page_size);
+        self.config.export_pdf_include_outline = Some(preset.pdf_include_outline);
+        self.config.export_pdf_header_footer = Some(preset.pdf_header_footer);
+        self.config.export_image_scale = Some(plinth_config::ExportImageScale::from_f32(
+            preset.image_scale,
+        ));
         self.config.export_html_inline_assets = Some(preset.html_inline_assets);
         self.config.export_markdown_front_matter = Some(preset.markdown_front_matter);
+        self.config.export_markdown_wikilinks_to_relative =
+            Some(preset.markdown_wikilinks_to_relative);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = plinth_config::export_presets_path()
             && let Err(error) = self.export_presets.save_to(&path)
@@ -223,18 +239,31 @@ impl App {
                 .config
                 .export_pdf_page_size
                 .unwrap_or(preset.pdf_page_size),
-            pdf_include_outline: preset.pdf_include_outline,
-            pdf_header_footer: preset.pdf_header_footer,
+            pdf_include_outline: self
+                .config
+                .export_pdf_include_outline
+                .unwrap_or(preset.pdf_include_outline),
+            pdf_header_footer: self
+                .config
+                .export_pdf_header_footer
+                .unwrap_or(preset.pdf_header_footer),
             html_inline_assets: self
                 .config
                 .export_html_inline_assets
                 .unwrap_or(preset.html_inline_assets),
-            image_scale: preset.image_scale.clamp(1.0, 3.0),
+            image_scale: self
+                .config
+                .export_image_scale
+                .map_or(preset.image_scale, plinth_config::ExportImageScale::as_f32)
+                .clamp(1.0, 3.0),
             markdown_front_matter: self
                 .config
                 .export_markdown_front_matter
                 .unwrap_or(preset.markdown_front_matter),
-            markdown_wikilinks_to_relative: preset.markdown_wikilinks_to_relative,
+            markdown_wikilinks_to_relative: self
+                .config
+                .export_markdown_wikilinks_to_relative
+                .unwrap_or(preset.markdown_wikilinks_to_relative),
         }
     }
 
@@ -244,6 +273,7 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
+        self.tasks.last_export_format = Some(format);
         let doc_id = doc.id;
         #[cfg(not(target_arch = "wasm32"))]
         self.pick(Pick::Export(format, doc_id));
@@ -251,6 +281,30 @@ impl App {
         {
             let _ = (format, doc_id);
             self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
+        }
+    }
+
+    /// 触发文件树中指定路径 Markdown 笔记的导出：弹出系统保存面板（桌面端）。
+    pub(in crate::app) fn start_export_path(&mut self, format: ExportFormat, source_path: PathBuf) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.tasks.exporting {
+            self.flash(t!("export-in-progress"));
+            return;
+        }
+        self.tasks.last_export_format = Some(format);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pick(Pick::ExportPath(format, source_path));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (format, source_path);
+            self.notify(NoticeKind::Warning, t!("export-web-unsupported"));
+        }
+    }
+
+    /// 使用最近一次使用的导出格式与当前设置重新触发导出。
+    pub(crate) fn export_last_settings(&mut self) {
+        if let Some(format) = self.tasks.last_export_format {
+            self.start_export(format);
         }
     }
 
@@ -283,8 +337,73 @@ impl App {
             .filter(|s| !s.is_empty())
             .unwrap_or("Untitled")
             .to_owned();
-        let snapshot =
-            self.export_snapshot(format, source, doc_path, default_title, target.clone());
+        self.finish_export_source(format, source, doc_path, default_title, target);
+    }
+
+    /// 按磁盘或已打开文档中的源码内容完成指定路径笔记的导出。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn finish_export_path(
+        &mut self,
+        format: ExportFormat,
+        source_path: PathBuf,
+        target: PathBuf,
+    ) {
+        if self.tasks.exporting {
+            self.flash(t!("export-in-progress"));
+            return;
+        }
+        let open_source = self
+            .editor
+            .documents
+            .iter()
+            .find(|d| d.holds_file_text() && d.path.as_deref() == Some(source_path.as_path()))
+            .and_then(|d| d.text().rope().map(ToString::to_string));
+        let source = match open_source {
+            Some(text) => text,
+            None => match plinth_backend::fs::read_to_string(&source_path) {
+                Ok(text) => text,
+                Err(error) => {
+                    self.notify(
+                        NoticeKind::Error,
+                        t!("export-failed", error = error.to_string()),
+                    );
+                    return;
+                }
+            },
+        };
+        let default_title = source_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Document")
+            .to_owned();
+        self.finish_export_source(format, source, Some(source_path), default_title, target);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_export_source(
+        &mut self,
+        format: ExportFormat,
+        source: String,
+        doc_path: Option<PathBuf>,
+        default_title: String,
+        target: PathBuf,
+    ) {
+        let mut snapshot = self.export_snapshot(
+            format,
+            source,
+            doc_path.clone(),
+            default_title,
+            target.clone(),
+        );
+        if matches!(format, ExportFormat::Pdf | ExportFormat::Png) {
+            let parsed = plinth_preview::markdown::parse_with_options(
+                &snapshot.source,
+                snapshot.parse_options,
+            );
+            snapshot.base_resolver =
+                self.prepare_markdown_base_resolver(doc_path.as_deref(), &parsed);
+        }
 
         if let Some(proxy) = self.link.proxy.clone() {
             let name = target
@@ -331,6 +450,15 @@ impl App {
             content_width: self.markdown_content_width(),
             code_line_numbers: self.markdown_code_line_numbers_on(),
             preserve_line_breaks: self.markdown_preserve_line_breaks(),
+            parse_options: self.markdown_parse_options(),
+            code_word_wrap: self.markdown_code_word_wrap_on(),
+            task_strikethrough: self.markdown_task_strikethrough_on(),
+            mermaid_enabled: self.markdown_mermaid_enabled_on(),
+            math_left_align: self.markdown_math_align() == plinth_config::MathAlign::Left,
+            hide_front_matter: self.markdown_front_matter_view()
+                == plinth_config::FrontMatterView::Hidden,
+            remote_images: self.config.markdown_remote_images != Some(false),
+            base_resolver: None,
             body_font_stack: self.export_body_font_stack(),
             code_font_stack: self.export_code_font_stack(),
         }
@@ -348,6 +476,16 @@ impl App {
                     .map(ToString::to_string)
                     .unwrap_or_else(|| outcome.target.display().to_string());
                 self.flash_done(t!("export-done", name = name));
+                #[cfg(not(test))]
+                match self.export_after_action() {
+                    plinth_config::ExportAfterAction::None => {}
+                    plinth_config::ExportAfterAction::RevealInFolder => {
+                        let _ = crate::system::reveal_in_file_manager(&outcome.target);
+                    }
+                    plinth_config::ExportAfterAction::OpenFile => {
+                        let _ = crate::system::open_with_default_app(&outcome.target);
+                    }
+                }
             }
             Err(error) => {
                 self.notify(NoticeKind::Error, t!("export-failed", error = error));
@@ -386,6 +524,11 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
+        self.copy_markdown_source_as_rich_text(&source);
+    }
+
+    /// 将给定 Markdown 文本渲染为便携内联样式 HTML 写入系统剪贴板。
+    pub(in crate::app) fn copy_markdown_source_as_rich_text(&mut self, source: &str) {
         let p = self.palette;
         let fg = rgba_hex(p.text);
         let muted = rgba_hex(p.text_muted);
@@ -405,11 +548,8 @@ impl App {
             body_font: &body_font,
             code_font: &code_font,
         };
-        let (plain, html) = render_rich_html_with_line_breaks(
-            &source,
-            &style,
-            self.markdown_preserve_line_breaks(),
-        );
+        let (plain, html) =
+            render_rich_html_with_line_breaks(source, &style, self.markdown_preserve_line_breaks());
         let plain_key = plain.clone();
         let html_key = html.clone();
         let copied = self.clipboard.set_formatted(html, plain.clone())
@@ -429,8 +569,17 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
-        let (plain, _) = plinth_preview::markdown::clipboard::formatted(&source);
-        let text = if plain.is_empty() { source } else { plain };
+        self.copy_markdown_source_as_plain_text(&source);
+    }
+
+    /// 将给定 Markdown 文本去除语法标记后以纯文本复制到剪贴板。
+    pub(in crate::app) fn copy_markdown_source_as_plain_text(&mut self, source: &str) {
+        let (plain, _) = plinth_preview::markdown::clipboard::formatted(source);
+        let text = if plain.is_empty() {
+            source.to_owned()
+        } else {
+            plain
+        };
         if self.clipboard.set_text(text, false) {
             self.flash_done(t!("export-copied-plain"));
         } else {
@@ -444,7 +593,12 @@ impl App {
             self.notify(NoticeKind::Warning, t!("export-no-document"));
             return;
         };
-        let (_, html) = plinth_preview::markdown::clipboard::formatted(&source);
+        self.copy_markdown_source_as_html(&source);
+    }
+
+    /// 将给定 Markdown 文本渲染为干净 HTML 源码并以文本形式复制到剪贴板。
+    pub(in crate::app) fn copy_markdown_source_as_html(&mut self, source: &str) {
+        let (_, html) = plinth_preview::markdown::clipboard::formatted(source);
         if self.clipboard.set_text(html, false) {
             self.flash_done(t!("export-copied-html"));
         } else {
@@ -497,6 +651,7 @@ fn export_html(snapshot: &ExportSnapshot) -> Result<(), String> {
         source_dir: snapshot.doc_path.as_deref().and_then(Path::parent),
         inline_assets: snapshot.options.html_inline_assets,
         preserve_line_breaks: snapshot.preserve_line_breaks,
+        parse_options: snapshot.parse_options,
         theme: HtmlTheme {
             bg: &bg,
             fg: &fg,

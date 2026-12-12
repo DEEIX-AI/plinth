@@ -195,7 +195,7 @@ fn write_output_file(target: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDoc, String> {
-    let parsed = markdown::parse_with_line_breaks(&snapshot.source, snapshot.preserve_line_breaks);
+    let parsed = markdown::parse_with_options(&snapshot.source, snapshot.parse_options);
     let p = snapshot.palette;
     let variant = &snapshot.theme_variant;
     let style = variant.style;
@@ -227,15 +227,26 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         background: p.editor_bg,
         images: version,
         numbers,
-        tall: 400.0,
+        tall: f32::INFINITY,
         horizontal_scroll: false,
+        code_word_wrap: snapshot.code_word_wrap,
+        table_horizontal_scroll: false,
+        task_strikethrough: snapshot.task_strikethrough,
+        mermaid_enabled: snapshot.mermaid_enabled,
+        math_left_align: snapshot.math_left_align,
+        hide_front_matter: snapshot.hide_front_matter,
+        base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
     };
 
     // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.
     let mut wanted = Vec::new();
     measure.draw(|frame| {
         let image_path = |url: &str| {
-            crate::app::preview::markdown::image_path(doc_path_owned.as_deref(), url, false)
+            crate::app::preview::markdown::image_path(
+                doc_path_owned.as_deref(),
+                url,
+                snapshot.remote_images,
+            )
         };
         let token = |kind| p.token(kind);
         let input = LayoutInput {
@@ -257,6 +268,11 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             decorations: None,
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: snapshot
+                .base_resolver
+                .as_ref()
+                .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+            base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
         };
         let (_, need) = Laid::build(
             input,
@@ -299,7 +315,11 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
     let mut built = None;
     measure.draw(|frame| {
         let image_path = |url: &str| {
-            crate::app::preview::markdown::image_path(doc_path_owned.as_deref(), url, false)
+            crate::app::preview::markdown::image_path(
+                doc_path_owned.as_deref(),
+                url,
+                snapshot.remote_images,
+            )
         };
         let token = |kind| p.token(kind);
         let input = LayoutInput {
@@ -321,6 +341,11 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             decorations: None,
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: snapshot
+                .base_resolver
+                .as_ref()
+                .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+            base_embeds_rev: u64::from(snapshot.base_resolver.is_some()),
         };
         let (laid, _) = Laid::build(
             input,

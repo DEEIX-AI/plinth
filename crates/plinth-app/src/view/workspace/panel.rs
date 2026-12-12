@@ -6,12 +6,10 @@ use plinth_i18n::t;
 use plinth_render::{Faux, Frame, Rect};
 
 use super::*;
-use crate::app::{
-    CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, Focus, OutlineTarget, ResultRow,
-};
+use crate::app::{CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, Focus, ResultRow};
 use crate::layout::{
     PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
-    SearchButton, SidebarView, row_actions,
+    SidebarView, row_actions,
 };
 
 mod overflow;
@@ -49,7 +47,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         first.0.h + 4.0,
     );
     frame.rect_clipped(track, p.hover, RADIUS_TAB, clip);
-    let track_bg = over(p.sidebar_bg, p.hover);
+    let track_bg = over(crate::view::workspace_sidebar_bg(app), p.hover);
     let (raised, edge) = segment_colors(p, track_bg);
 
     // 凸起的那一段：切换视图时从上一个视图的位置滑过来（`Sidebar::view_slide`），先绘制，图标压在上面。
@@ -89,7 +87,20 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
         };
         match view {
             SidebarView::Files => icons::files(frame, center(rect), scale, color, clip),
-            SidebarView::Outline => icons::list_view(frame, center(rect), color, clip),
+            SidebarView::Outline => {
+                if app.window.app_menu {
+                    icons::lucide(
+                        frame,
+                        super::notebook::outline_tab_icon(app),
+                        center(rect),
+                        14.5 * scale,
+                        color,
+                        clip,
+                    );
+                } else {
+                    icons::list_view(frame, center(rect), color, clip);
+                }
+            }
             SidebarView::Search => icons::search(frame, center(rect), scale, color, clip),
         }
     }
@@ -148,47 +159,78 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
             r.x,
             r,
             t!("workspace-search-scope"),
-            app.palette.text_dim,
+            app.palette.text_muted,
             r,
         );
     }
-    for (file_names, r) in [true, false].into_iter().zip(parts.scope) {
-        if r.w <= 0.0 {
-            continue;
-        }
-        let selected = app.panels.global.file_names == file_names;
-        let hot = app.pointer.hover == Hover::Panel(PanelButton::Scope { file_names });
-        let label = if file_names {
-            t!("workspace-search-scope-name")
-        } else {
-            t!("workspace-search-scope-content")
-        };
-        let x = center(r).0 - frame.measure(FontKind::Ui, app.fonts.ui_small, label) / 2.0;
-        draw_button(frame, &app.palette, r, app.layout.sidebar, hot, selected);
-        let color = if selected || hot {
-            app.palette.text
-        } else {
-            app.palette.text_muted
-        };
-        ui_text_small(frame, app, x, r, label, color, r);
-    }
     if parts.scope[0].w > 0.0 && parts.scope[1].w > 0.0 {
-        let gap = Rect::new(
-            parts.scope[0].right(),
-            parts.scope[0].y,
-            (parts.scope[1].x - parts.scope[0].right()).max(0.0),
-            parts.scope[0].h,
+        let p = &app.palette;
+        let track = Rect::new(
+            parts.scope[0].x - 2.0,
+            parts.scope[0].y - 2.0,
+            parts.scope[1].right() - parts.scope[0].x + 4.0,
+            parts.scope[0].h + 4.0,
         );
-        let slash_w = frame.measure(FontKind::Ui, app.fonts.ui_small, "/");
-        ui_text_small(
-            frame,
-            app,
-            center(gap).0 - slash_w / 2.0,
-            gap,
-            "/",
-            app.palette.text_dim,
-            app.layout.sidebar,
-        );
+        let track_tint = if p.dark {
+            Color::hex(0x000000).alpha(0.32)
+        } else {
+            Color::hex(0x000000).alpha(0.065)
+        };
+        frame.rect_clipped(track, track_tint, RADIUS_ROW + 2.0, app.layout.sidebar);
+        let track_bg = over(crate::view::workspace_sidebar_bg(app), track_tint);
+        let (raised, edge) = segment_colors(p, track_bg);
+        let scope_medium = Faux {
+            bold: false,
+            italic: false,
+            weight: Some(500),
+        };
+        for (file_names, r) in [true, false].into_iter().zip(parts.scope) {
+            if r.w <= 0.0 {
+                continue;
+            }
+            let selected = app.panels.global.file_names == file_names;
+            let hot = app.pointer.hover == Hover::Panel(PanelButton::Scope { file_names });
+            let label = if file_names {
+                t!("workspace-search-scope-name")
+            } else {
+                t!("workspace-search-scope-content")
+            };
+            if selected {
+                frame.rect_clipped(r, edge, RADIUS_ROW, app.layout.sidebar);
+                frame.rect_clipped(
+                    r.inset(0.5, 0.5),
+                    raised,
+                    RADIUS_ROW - 0.5,
+                    app.layout.sidebar,
+                );
+            } else if hot {
+                frame.rect_clipped(r, p.hover, RADIUS_ROW, app.layout.sidebar);
+            }
+            let color = if selected || hot {
+                p.text
+            } else {
+                p.text_muted
+            };
+            if selected {
+                let tw = frame.measure_faux(FontKind::Ui, scope_medium, app.fonts.ui_small, label);
+                let x = (center(r).0 - tw / 2.0).round();
+                frame.text_faux(
+                    FontKind::Ui,
+                    scope_medium,
+                    app.fonts.ui_small,
+                    x,
+                    ui_baseline(app, r, app.fonts.ui_small),
+                    label,
+                    color,
+                    r,
+                );
+            } else {
+                let x = (center(r).0
+                    - frame.measure(FontKind::Ui, app.fonts.ui_small, label) / 2.0)
+                    .round();
+                ui_text_small(frame, app, x, r, label, color, r);
+            }
+        }
     }
     draw_summary(app, frame, &parts);
     draw_results(app, frame, &parts);
@@ -232,7 +274,22 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 
 /// 侧栏里的输入框，见 [`field_box`]。
 fn draw_field_box(app: &App, frame: &mut Frame<'_>, rect: Rect, focused: bool, error: bool) {
-    field_box(app, frame, rect, app.palette.editor_bg, focused, error);
+    if app.notebook_sidebar() && !focused && !error {
+        let p = &app.palette;
+        let scale = frame.scale();
+        let snap = |v: f32| (v * scale).round() / scale;
+        let (x, y) = (snap(rect.x), snap(rect.y));
+        let snapped = Rect::new(x, y, snap(rect.right()) - x, snap(rect.bottom()) - y);
+        let stroke = scale.round().max(1.0) / scale;
+        frame.rounded(snapped, p.chrome_border(), RADIUS_ROW);
+        frame.rounded(
+            snapped.inset(stroke, stroke),
+            p.editor_bg,
+            (RADIUS_ROW - stroke).max(0.0),
+        );
+    } else {
+        field_box(app, frame, rect, app.palette.editor_bg, focused, error);
+    }
 }
 
 /// 绘制查找、替换、包含、排除四个输入框及其旁边的按钮，返回有焦点的输入框的光标矩形。
@@ -269,7 +326,7 @@ fn draw_panel_inputs(
                 parts.query.x + 13.0,
                 parts.query.y + crate::layout::PANEL_FIELD / 2.0,
             ),
-            p.text_muted,
+            p.chrome_icon(),
             parts.query,
         );
     } else {
@@ -279,7 +336,11 @@ fn draw_panel_inputs(
             center(parts.expand),
             6.5,
             turned,
-            p.text_muted,
+            if hovered(PanelButton::Expand) {
+                p.text
+            } else {
+                p.chrome_icon()
+            },
             parts.expand,
         );
     }
@@ -499,7 +560,7 @@ fn draw_summary(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
 fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
     let area = parts.results;
     if app.notebook_sidebar() && app.panels.global.query.text().is_empty() {
-        let row = Rect::new(area.x + 12.0, area.y + 24.0, (area.w - 24.0).max(0.0), 24.0);
+        let row = Rect::new(area.x + 12.0, area.y + 32.0, (area.w - 24.0).max(0.0), 24.0);
         let hint = if app.panels.global.file_names {
             t!("workspace-search-start-name")
         } else {
@@ -513,7 +574,7 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             x,
             row,
             &hint,
-            app.palette.text_dim,
+            app.palette.text_muted,
             row.intersect(area),
         );
         return;
@@ -524,11 +585,13 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             frame,
             (area, sidebar_span(app)),
             t!("workspace-search-no-results"),
-            Some(if app.panels.global.include_ignored {
-                t!("workspace-search-no-results-hint")
-            } else {
-                t!("workspace-search-no-results-hint-ignored")
-            }),
+            Some(
+                if app.panels.global.include_ignored || app.notebook_sidebar() {
+                    t!("workspace-search-no-results-hint")
+                } else {
+                    t!("workspace-search-no-results-hint-ignored")
+                },
+            ),
         );
         return;
     }
@@ -598,7 +661,13 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             .filter(|_| !shared.library_shown())
             .and_then(|d| d.path.as_deref());
 
-        // Pass 1：按文件分组绘制整张圆角卡片底色（选中/当前文档亮底，悬停淡底）。
+        // Pass 1：按文件分组绘制编辑风卡片底色与细边（选中/当前文档高亮与左侧强调条）。
+        let ink = if p.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        let rest_card = ink.alpha(if p.dark { 0.032 } else { 0.024 });
         let mut i = 0;
         while i < rows {
             let f = shared.panels.global.rows()[i].file();
@@ -622,10 +691,35 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             );
             let active_doc = active_path
                 .is_some_and(|path| path == shared.panels.global.engine.results[f].path.as_path());
-            if selected_file == Some(f) || active_doc {
-                frame.rect_clipped(card, p.hover, RADIUS_CARD, area);
+            let selected_card = selected_file == Some(f) || active_doc;
+            let fill = if selected_card {
+                p.sidebar_selected()
             } else if hovered_file == Some(f) {
-                frame.rect_clipped(card, p.hover.alpha(p.hover.a * 0.55), RADIUS_CARD, area);
+                p.tab_strip_hover()
+            } else {
+                rest_card
+            };
+            frame.rect_clipped(card, fill, RADIUS_TAB, area);
+            let outline = icons::rounded_outline(
+                card.x + 0.5,
+                card.y + 0.5,
+                (card.w - 1.0).max(0.0),
+                (card.h - 1.0).max(0.0),
+                (RADIUS_TAB - 0.5).max(1.0),
+            );
+            frame.stroke(&outline, 1.0, p.chrome_border(), area);
+            if selected_card {
+                frame.rect_clipped(
+                    Rect::new(
+                        card.x + 5.0,
+                        top_rect.y + (FILE_HEADER_H - 14.0) * 0.5,
+                        2.5,
+                        14.0,
+                    ),
+                    p.accent,
+                    1.25,
+                    area,
+                );
             }
         }
 
@@ -709,9 +803,9 @@ fn draw_result_row(
         None
     } else if notebook {
         if is_selected {
-            row_color(p, true, cx.focused, hovered)
+            Some(p.sidebar_selected())
         } else if hovered {
-            Some(p.hover.alpha(p.hover.a * 0.65))
+            Some(p.tab_strip_hover())
         } else {
             None
         }
@@ -719,7 +813,12 @@ fn draw_result_row(
         row_color(p, is_selected, cx.focused, hovered)
     };
     if let Some(color) = background {
-        frame.rect_clipped(pill, color, RADIUS_ROW, area);
+        let radius = if notebook {
+            (RADIUS_ROW - 1.0).max(4.0)
+        } else {
+            RADIUS_ROW
+        };
+        frame.rect_clipped(pill, color, radius, area);
     }
 
     // 写全名的那一行：按钮跟在全名之后，随名字展开滑出；名字在按钮之前截断，不用遮盖。
@@ -738,7 +837,7 @@ fn draw_result_row(
         _ => None,
     };
     match kind {
-        ResultRow::File(f) => draw_file_row(app, frame, row, area, cx, f, (&end, moved)),
+        ResultRow::File(f) => draw_file_row(app, frame, row, area, f, (&end, moved)),
         ResultRow::Match(f, m) => {
             draw_match_row(app, frame, row, area, (f, m), &end, cx.replacement);
         }
@@ -754,7 +853,7 @@ fn draw_result_row(
     {
         let left = replace_rect.map_or(dismiss_rect.x, |r| r.x) - 4.0;
         if moved.is_none() {
-            let solid = over(p.sidebar_bg, background);
+            let solid = over(crate::view::workspace_sidebar_bg(app), background);
             let cover = Rect::new(left, pill.y, pill.right() - left, pill.h);
             let r = RADIUS_ROW;
             frame.rect_corners(cover, solid, [0.0, r, r, 0.0], area);
@@ -802,7 +901,7 @@ fn draw_more_row(
     } else {
         app.palette.text_muted
     };
-    ui_text_small(frame, app, row.x + 16.0, row, &label, color, clip);
+    ui_text_small(frame, app, row.x + 21.0, row, &label, color, clip);
 }
 
 /// 结果行右端那一格：匹配数、行号和悬停时浮出的按钮共用一条右边和一条上下中线，按钮出来时
@@ -825,7 +924,6 @@ fn draw_file_row(
     frame: &mut Frame<'_>,
     row: Rect,
     clip: Rect,
-    cx: &ResultContext,
     f: usize,
     (end, moved): (&RowEnd, Option<(Option<Rect>, Rect)>),
 ) {
@@ -837,16 +935,20 @@ fn draw_file_row(
 
     if app.notebook_sidebar() {
         let top_row = Rect::new(row.x, row.y, row.w, FILE_HEADER_H);
-        let cy = icon_center_y(app, top_row, app.fonts.ui);
-        draw_file_icon(frame, p, (row.x + 16.0, cy), text.name, clip);
-        let x = row.x + 34.0;
+        let x = row.x + 21.0;
+        let display_name = app.note_display_name(text.name);
+        let ink = if p.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
 
         let mut badge_right = row.right() - 14.0;
         if !end.covered && !file.matches.is_empty() {
             let count = file.matches.len().to_string();
             let size = app.fonts.ui_small;
             let count_w = frame.measure(FontKind::Ui, size, &count);
-            let badge_h = 18.0;
+            let badge_h = 16.0;
             let badge_w = (count_w + 10.0).max(20.0);
             let badge = Rect::new(
                 badge_right - badge_w,
@@ -854,7 +956,12 @@ fn draw_file_row(
                 badge_w,
                 badge_h,
             );
-            frame.rect_clipped(badge, p.hover, badge_h / 2.0, clip);
+            frame.rect_clipped(
+                badge,
+                ink.alpha(if p.dark { 0.075 } else { 0.055 }),
+                badge_h / 2.0,
+                clip,
+            );
             let cx_num = badge.x + (badge.w - count_w) / 2.0;
             caps_label(
                 frame,
@@ -870,23 +977,14 @@ fn draw_file_row(
             badge_right = end.slot.x - 6.0;
         }
 
-        let active_doc = app
-            .editor
-            .active()
-            .filter(|_| !app.library_shown())
-            .and_then(|d| d.path.as_deref())
-            .is_some_and(|path| path == file.path.as_path());
-        let card_active = cx.selected.map(ResultRow::file) == Some(f) || active_doc;
-        let title_color = if card_active { p.accent } else { p.text };
-
         let bold = Faux {
             bold: true,
             italic: false,
-            weight: None,
+            weight: Some(600),
         };
         let ui_size = app.fonts.ui;
         let name_max = (badge_right - x).max(0.0);
-        let name = truncate_end(frame, text.name, ui_size, name_max);
+        let name = truncate_end(frame, display_name, ui_size, name_max);
         let baseline = ui_baseline(app, top_row, ui_size);
         if app.panels.global.file_names && !app.panels.global.regex {
             let query = app.panels.global.query.text();
@@ -912,7 +1010,7 @@ fn draw_file_row(
             x,
             baseline,
             &name,
-            title_color,
+            p.text,
             clip,
         );
 
@@ -1032,13 +1130,21 @@ fn draw_match_row(
     let found = &app.panels.global.engine.results[f].matches[m];
     let notebook = app.notebook_sidebar();
     let (x0, right, snippet_size) = if notebook {
-        let num_x = row.x + 14.0;
+        let num_x = row.x + 21.0;
         let num_w = end.numbers.max(18.0);
         let number = (found.line + 1).to_string();
         let size = app.fonts.ui_small;
         let x = num_x + num_w - frame.measure(FontKind::Ui, size, &number);
         let num_rect = Rect::new(num_x, row.y, num_w, row.h);
-        caps_label(frame, app, size, (x, num_rect), &number, p.text_dim, clip);
+        caps_label(
+            frame,
+            app,
+            size,
+            (x, num_rect),
+            &number,
+            p.text_dim.alpha(0.75),
+            clip,
+        );
         let right = if end.covered {
             end.slot.x - 6.0
         } else {
@@ -1148,259 +1254,4 @@ fn draw_match_row(
     }
 
     draw_snip(frame, x, after, p.text_muted, clip);
-}
-
-/// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
-pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
-    use crate::app::DiffTarget;
-    use crate::keymap::Action;
-    use crate::layout::with_key;
-    match app.pointer.hover {
-        Hover::NotebookNav(target) => {
-            use crate::app::workspace::notebook::SidebarTarget::*;
-            let nav = &app.panels.sidebar.navigation;
-            match target {
-                Search => {
-                    let tip = if app.panels.sidebar.view == SidebarView::Search {
-                        with_key(t!("cmd-show-files"), Some(Action::ShowFiles))
-                    } else {
-                        with_key(t!("cmd-find-in-files"), Some(Action::FindInFiles))
-                    };
-                    Some((nav.search, tip))
-                }
-                OutlineToggle => {
-                    let key = if app.panels.sidebar.view == SidebarView::Outline {
-                        with_key(t!("cmd-show-files"), Some(Action::ShowFiles))
-                    } else {
-                        with_key(t!("workspace-outline-title"), Some(Action::ShowOutline))
-                    };
-                    Some((nav.outline, key))
-                }
-                TreeMenu => Some((nav.tree_menu, t!("workspace-notebook-tree-menu").to_owned())),
-                ViewModeToggle => {
-                    let label = if app.panels.sidebar.file_mode
-                        == crate::app::workspace::SidebarFileMode::FlatList
-                    {
-                        t!("workspace-notebook-tree-view")
-                    } else {
-                        t!("workspace-notebook-flat-list")
-                    };
-                    Some((nav.view_mode, label.to_owned()))
-                }
-                FolderMenu => app.library_root().map(|root| {
-                    (
-                        nav.folder_menu,
-                        plinth_editor::display_name(root).into_owned(),
-                    )
-                }),
-                _ => None,
-            }
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::New) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, t!("terminal-new").to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Tab(i))
-            if app.terminal_tab_list().is_some() =>
-        {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, app.terminal.tabs.get(i)?.label().to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::ShellMenu) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, t!("terminal-shell-select").to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Find(part)) => {
-            use crate::app::terminal::FindPart;
-            let label = match part {
-                FindPart::Bar => return None,
-                FindPart::Previous => t!("cmd-find-previous"),
-                FindPart::Next => t!("cmd-find-next"),
-                FindPart::Close => t!("workspace-find-close"),
-                FindPart::Case => t!("workspace-find-match-case"),
-                FindPart::Word => t!("workspace-find-whole-word"),
-                FindPart::Regex => t!("workspace-find-use-regex"),
-            };
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((rect, label.to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Maximize) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            let label = if app.terminal.maximized {
-                t!("terminal-restore-panel")
-            } else {
-                t!("terminal-maximize-panel")
-            };
-            Some((rect, with_key(label, Some(Action::MaximizeTerminal))))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Position) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            let label = if app.terminal_right() {
-                t!("terminal-dock-bottom")
-            } else {
-                t!("terminal-dock-right")
-            };
-            Some((rect, label.to_owned()))
-        }
-        Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Hide) => {
-            let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((
-                rect,
-                with_key(t!("terminal-hide-panel"), Some(Action::ToggleTerminalPanel)),
-            ))
-        }
-        Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = with_key(t!("cmd-toggle-read-only"), Some(Action::ToggleReadOnly));
-            Some((rect, label))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Update) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, crate::view::status::update_tooltip(app)?))
-        }
-        Hover::Status(item @ crate::app::StatusItem::Settings) => {
-            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, with_key(t!("cmd-settings"), Some(Action::Settings))))
-        }
-        Hover::Outline(target @ OutlineTarget::FoldAll) => {
-            let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
-            let label = if app.outline_any_expanded() {
-                t!("workspace-outline-tool-collapse-all")
-            } else {
-                t!("workspace-outline-tool-expand-all")
-            };
-            Some((rect, label.to_owned()))
-        }
-        Hover::Diff(target) => {
-            let rect = app.hits.diff.iter().find(|(_, t)| *t == target)?.0;
-            let label = match target {
-                DiffTarget::Previous => with_key(
-                    t!("workspace-tip-previous-change"),
-                    Some(Action::PreviousDifference),
-                ),
-                DiffTarget::Next => with_key(
-                    t!("workspace-tip-next-change"),
-                    Some(Action::NextDifference),
-                ),
-                DiffTarget::Layout if app.editor.diff_unified => {
-                    t!("workspace-tip-diff-side-by-side").to_owned()
-                }
-                DiffTarget::Layout => t!("workspace-tip-diff-inline").to_owned(),
-                _ if app.editor.active()?.diff.as_deref()?.collapses() => {
-                    t!("workspace-tip-expand-unchanged").to_owned()
-                }
-                _ => t!("workspace-tip-collapse-unchanged").to_owned(),
-            };
-            Some((rect, label))
-        }
-        // 标签提示显示完整名称和所在目录，便于确认被截短的文件名；
-        // 关闭按钮显示快捷键。按住或拖动标签时不显示提示。
-        Hover::Tab(index, close) => {
-            if app.tabs.drag.is_some() {
-                return None;
-            }
-            let hit = app.hits.tabs.iter().find(|h| h.index == index)?;
-            if close {
-                return Some((
-                    hit.close,
-                    with_key(t!("workspace-tip-close-tab"), Some(Action::CloseTab)),
-                ));
-            }
-            let doc = app.editor.documents.get(index)?;
-            let title = doc.name();
-            let path = (doc.path.as_deref()).or_else(|| {
-                doc.diff
-                    .as_deref()
-                    .and_then(plinth_editor::diff_view::DiffView::file_path)
-            });
-            let label = match path.and_then(std::path::Path::parent) {
-                Some(dir) => format!("{title}\n{}", plinth_editor::display_path(dir, None)),
-                // 没有对应文件的标签（未命名文件等）只在名称被截短时提示完整名称。
-                None if hit.elided => title.into_owned(),
-                None => return None,
-            };
-            Some((hit.tab, label))
-        }
-        Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
-        Hover::NewTab => (app.tabs.new_tab.w > 0.0).then(|| {
-            (
-                app.tabs.new_tab,
-                t!("workspace-notebook-new-tab").to_owned(),
-            )
-        }),
-        Hover::SettingsButton => (app.layout.settings_button.w > 0.0).then(|| {
-            (
-                app.layout.settings_button,
-                with_key(t!("cmd-settings"), Some(Action::Settings)),
-            )
-        }),
-        Hover::ViewTab(view) => {
-            let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
-            Some((rect, view.label()))
-        }
-        Hover::Panel(PanelButton::Tool(tool)) => {
-            let parts = app.panel_parts();
-            let rect = parts.tools.iter().find(|(_, t)| *t == tool)?.0;
-            let label = match tool {
-                PanelTool::Refresh => t!("workspace-search-tool-refresh"),
-                PanelTool::Clear => t!("workspace-search-tool-clear"),
-                PanelTool::CollapseAll if app.panels.global.all_collapsed() => {
-                    t!("workspace-search-tool-expand-all")
-                }
-                PanelTool::CollapseAll => t!("workspace-search-tool-collapse-all"),
-            };
-            Some((rect, label.to_owned()))
-        }
-        Hover::Panel(
-            button @ (PanelButton::Expand
-            | PanelButton::Case
-            | PanelButton::Word
-            | PanelButton::Regex
-            | PanelButton::ReplaceAll),
-        ) => {
-            // 提示文本沿用查找条上对应按钮的文本。
-            let parts = app.panel_parts();
-            let (rect, same) = match button {
-                PanelButton::Expand => (parts.expand, SearchButton::Expand),
-                PanelButton::Case => (parts.case_toggle, SearchButton::Case),
-                PanelButton::Word => (parts.word_toggle, SearchButton::Word),
-                PanelButton::Regex => (parts.regex_toggle, SearchButton::Regex),
-                _ => (parts.replace_all, SearchButton::ReplaceAll),
-            };
-            Some((rect, same.label()))
-        }
-        Hover::Panel(PanelButton::Ignored) => Some((
-            app.panel_parts().ignored_toggle,
-            t!("workspace-search-include-ignored").to_owned(),
-        )),
-        Hover::Panel(PanelButton::Details) => {
-            let label = if app.panels.global.details_open {
-                t!("workspace-search-hide-filters")
-            } else {
-                t!("workspace-search-filter-files")
-            };
-            Some((app.panel_parts().details, label.to_owned()))
-        }
-        Hover::RowAction(index, action) => {
-            let (replace, dismiss) = app.result_actions(index);
-            let is_file = matches!(
-                app.panels.global.rows().get(index),
-                Some(ResultRow::File(_) | ResultRow::More(..))
-            );
-            match action {
-                RowAction::Replace => {
-                    let label = if is_file {
-                        t!("workspace-search-row-replace-all")
-                    } else {
-                        t!("workspace-search-row-replace")
-                    };
-                    Some((replace?, label.to_owned()))
-                }
-                RowAction::Dismiss => {
-                    Some((dismiss, t!("workspace-search-row-dismiss").to_owned()))
-                }
-            }
-        }
-        _ => None,
-    }
 }

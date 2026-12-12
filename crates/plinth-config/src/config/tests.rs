@@ -259,14 +259,27 @@ fn round_trips_through_json() {
         ui_menu_button: Some(false),
         ui_animations: Some(false),
         ui_persistent_tabs: Some(true),
+        ui_layout_preset: Some(LayoutPreset::Workbench),
+        ui_tab_bar_mode: Some(TabBarMode::Always),
+        ui_hide_markdown_extension: Some(true),
+        ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
+        ui_accent_color: Some("#285E50".to_string()),
+        ui_word_count_unit: Some(WordCountUnit::Characters),
+        status_bar_show_words: Some(false),
+        status_bar_show_lines: Some(false),
+        status_bar_show_read_time: Some(false),
+        status_bar_show_modified: Some(false),
+        status_bar_show_created: Some(true),
+        status_bar_date_format: Some(StatusBarDateFormat::FullDateTime),
         smooth_scrolling: Some(false),
-        ui_font_weight: Some(500),
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
         hot_exit: Some(false),
         confirm_close: Some(true),
         restore_folder: Some(false),
         startup_behavior: Some(StartupBehavior::RestoreFolders),
+        external_file_open: Some(ExternalFileOpen::NewWindow),
+        quit_on_last_window_close: Some(true),
         default_file_location: Some("/tmp/notes".to_string()),
         open_folder_in_new_window: Some(true),
         sticky_scroll: Some(false),
@@ -286,6 +299,7 @@ fn round_trips_through_json() {
         markdown_remote_images: Some(false),
         markdown_text_width: Some(TextWidth::Wide),
         markdown_body_font: Some("PingFang SC".to_string()),
+        markdown_heading_font: Some("Noto Serif CJK SC".to_string()),
         markdown_custom_font_size: Some(true),
         markdown_font_size: Some(18.0),
         markdown_line_height: Some(1.7),
@@ -295,14 +309,49 @@ fn round_trips_through_json() {
         markdown_line_numbers: Some(false),
         markdown_code_line_numbers: Some(true),
         markdown_shortcuts: Some(false),
-        markdown_focus: Some(true),
+        markdown_focus: Some(FocusMode::Paragraph),
         markdown_typewriter: Some(true),
+        markdown_typewriter_sync_focus: Some(true),
+        markdown_auto_space_cjk: Some(true),
+        markdown_auto_pair_cjk: Some(false),
+        markdown_corner_quotes: Some(true),
+        markdown_cjk_shortcuts: Some(false),
+        markdown_link_click: Some(LinkClickBehavior::Open),
+        markdown_copy_as_markdown: Some(false),
+        markdown_paste_html_as_markdown: Some(false),
+        markdown_spell_check: Some(true),
+        markdown_spell_check_dictionary: Some(vec!["Plinth".to_owned()]),
         markdown_preserve_line_breaks: Some(true),
+        markdown_strict_mode: Some(false),
+        markdown_front_matter_view: Some(FrontMatterView::Source),
+        markdown_hide_empty_front_matter: Some(true),
+        markdown_bullet_marker: Some(BulletMarker::Asterisk),
+        markdown_ext_highlight: Some(false),
+        markdown_ext_super_sub: Some(true),
+        markdown_ext_wiki_links: Some(false),
+        markdown_ext_footnotes: Some(false),
+        markdown_ext_callouts: Some(false),
+        markdown_ext_comments: Some(false),
+        markdown_code_word_wrap: Some(false),
+        markdown_math_enabled: Some(true),
+        markdown_math_single_dollar: Some(false),
+        markdown_math_latex_delimiters: Some(false),
+        markdown_task_strikethrough: Some(false),
+        markdown_ext_emoji: Some(false),
+        markdown_ext_autolink: Some(false),
+        markdown_ext_toc: Some(false),
+        markdown_table_horizontal_scroll: Some(false),
+        markdown_math_align: Some(MathAlign::Left),
+        markdown_mermaid_enabled: Some(false),
+        markdown_diagram_collapse_tall: Some(false),
         markdown_selection_toolbar: Some(false),
         markdown_auto_pair: Some(false),
         markdown_tab_escape: Some(false),
         markdown_image_folder: Some("${filename}.assets".to_string()),
         markdown_image_name: Some("${date}".to_string()),
+        markdown_image_insert_action: Some(ImageInsertAction::CopyAlways),
+        markdown_image_path_style: Some(ImagePathStyle::DotSlash),
+        markdown_image_localize_remote: Some(true),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
         update_channel: Some(UpdateChannel::Beta),
@@ -327,7 +376,7 @@ fn round_trips_through_json() {
         terminal_application_priority: Some(true),
         drop_folder: Some(FolderDrop::Add),
         system_proxy: Some(false),
-        keymap: Some("vscode".to_owned()),
+        network_proxy: Some("http://127.0.0.1:7890".to_owned()),
         shortcuts: [
             ("quickOpen".to_owned(), vec!["cmd+p".to_owned()]),
             ("format".to_owned(), Vec::new()),
@@ -340,6 +389,11 @@ fn round_trips_through_json() {
         files_visibility: Some(FileTreeVisibility::SupportedOnly),
         default_line_ending: Some(DefaultEol::CrLf),
         insert_final_newline: Some(true),
+        confirm_delete: Some(false),
+        trash_destination: Some(TrashDestination::WorkspaceTrash),
+        default_file_extension: Some(DefaultNoteExt::Markdown),
+        file_tree_sort_order: Some(FileTreeSortOrder::ModifiedDesc),
+        auto_update_links_on_rename: Some(LinkUpdatePolicy::Ask),
         format_commands: BTreeMap::from([(
             "python".to_string(),
             "sh -c 'ruff format - | cat'".to_string(),
@@ -353,8 +407,13 @@ fn round_trips_through_json() {
         import_localize_images: Some(false),
         import_open_after: Some(false),
         export_pdf_page_size: Some(PdfPageSize::A5),
+        export_pdf_include_outline: Some(false),
+        export_pdf_header_footer: Some(false),
+        export_image_scale: Some(ExportImageScale::ThreeX),
         export_html_inline_assets: Some(false),
         export_markdown_front_matter: Some(FrontMatterExport::Strip),
+        export_markdown_wikilinks_to_relative: Some(false),
+        export_after_action: Some(ExportAfterAction::RevealInFolder),
         export_pandoc_path: Some("/usr/local/bin/pandoc".to_string()),
         sync_conflict_policy: Some(SyncConflictPolicy::AlwaysAsk),
     };
@@ -674,12 +733,46 @@ fn import_and_export_settings_round_trip_and_reject_invalid_values() {
 
 #[test]
 fn legacy_perf_hud_is_ignored_silently_and_not_serialized() {
-    let (parsed, problems) = Config::parse(r#"{"ui": {"perfHud": true, "persistentTabs": true}}"#);
+    let (parsed, problems) = Config::parse(
+        r#"{"ui": {"perfHud": true, "fontWeight": 500, "persistentTabs": true}, "keyboard": {"keymap": "vscode"}}"#,
+    );
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(parsed.ui_persistent_tabs, Some(true));
     let json = parsed.to_json();
     assert!(!json.contains("perfHud"));
+    assert!(!json.contains("fontWeight"));
+    assert!(!json.contains("keymap"));
     assert!(json.contains("persistentTabs"));
+}
+
+#[test]
+fn layout_ui_fields_round_trip_and_validate() {
+    let (parsed, problems) = Config::parse(
+        r#"{
+  "ui": {
+    "layoutPreset": "workbench",
+    "tabBarMode": "multi-only",
+    "hideMarkdownExtension": false,
+    "treeMenuStyle": "file-explorer"
+  }
+}"#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.ui_layout_preset, Some(LayoutPreset::Workbench));
+    assert_eq!(parsed.ui_tab_bar_mode, Some(TabBarMode::MultiOnly));
+    assert_eq!(parsed.ui_hide_markdown_extension, Some(false));
+    assert_eq!(parsed.ui_tree_menu_style, Some(TreeMenuStyle::FileExplorer));
+
+    let reparsed = Config::parse(&parsed.to_json()).0;
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) = Config::parse(
+        r#"{"ui": {"layoutPreset": "bad", "tabBarMode": "bad", "treeMenuStyle": "bad"}}"#,
+    );
+    assert_eq!(invalid.ui_layout_preset, None);
+    assert_eq!(invalid.ui_tab_bar_mode, None);
+    assert_eq!(invalid.ui_tree_menu_style, None);
+    assert_eq!(problems.len(), 3);
 }
 
 #[test]
@@ -760,14 +853,363 @@ fn startup_behavior_and_default_location_round_trip_and_fallback() {
 }
 
 #[test]
+fn general_window_and_proxy_fields_round_trip_and_validate() {
+    let raw = r#"{
+        "editor": {
+            "externalFileOpen": "new-tab",
+            "quitOnLastWindowClose": true
+        },
+        "network": {
+            "systemProxy": false,
+            "proxy": "127.0.0.1:7890"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.external_file_open, Some(ExternalFileOpen::NewTab));
+    assert_eq!(parsed.quit_on_last_window_close, Some(true));
+    assert_eq!(parsed.system_proxy, Some(false));
+    assert_eq!(parsed.network_proxy.as_deref(), Some("127.0.0.1:7890"));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) =
+        Config::parse(r#"{"editor": {"externalFileOpen": "popup"}, "network": {"proxy": "  "}}"#);
+    assert_eq!(invalid.external_file_open, None);
+    assert_eq!(invalid.network_proxy, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn appearance_accent_heading_font_and_word_count_unit_validate_and_round_trip() {
+    let raw = r##"{
+        "ui": {
+            "accentColor": "285e50",
+            "wordCountUnit": "characters-with-spaces"
+        },
+        "markdown": {
+            "headingFont": "Songti SC"
+        }
+    }"##;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.ui_accent_color.as_deref(), Some("#285E50"));
+    assert_eq!(
+        parsed.ui_word_count_unit,
+        Some(WordCountUnit::CharactersWithSpaces)
+    );
+    assert_eq!(parsed.markdown_heading_font.as_deref(), Some("Songti SC"));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) =
+        Config::parse(r#"{"ui": {"accentColor": "not-a-hex", "wordCountUnit": "pages"}}"#);
+    assert_eq!(invalid.ui_accent_color, None);
+    assert_eq!(invalid.ui_word_count_unit, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn editor_writing_fields_validate_round_trip_and_keep_legacy_focus_bool() {
+    let raw = r#"{
+        "markdown": {
+            "focusMode": "sentence",
+            "typewriterSyncFocus": true,
+            "autoSpaceCjk": true,
+            "autoPairCjk": false,
+            "cornerQuotes": true,
+            "cjkShortcuts": false,
+            "linkClick": "open",
+            "copyAsMarkdown": false,
+            "pasteHtmlAsMarkdown": false,
+            "spellCheck": true,
+            "spellCheckDictionary": [" Plinth ", "plinth", "", "Typora"]
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.markdown_focus, Some(FocusMode::Sentence));
+    assert_eq!(parsed.markdown_typewriter_sync_focus, Some(true));
+    assert_eq!(parsed.markdown_auto_space_cjk, Some(true));
+    assert_eq!(parsed.markdown_auto_pair_cjk, Some(false));
+    assert_eq!(parsed.markdown_corner_quotes, Some(true));
+    assert_eq!(parsed.markdown_cjk_shortcuts, Some(false));
+    assert_eq!(parsed.markdown_link_click, Some(LinkClickBehavior::Open));
+    assert_eq!(parsed.markdown_copy_as_markdown, Some(false));
+    assert_eq!(parsed.markdown_paste_html_as_markdown, Some(false));
+    assert_eq!(parsed.markdown_spell_check, Some(true));
+    assert_eq!(
+        parsed.markdown_spell_check_dictionary,
+        Some(vec!["Plinth".to_owned(), "Typora".to_owned()])
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (legacy_on, problems) = Config::parse(r#"{"markdown": {"focusMode": true}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(legacy_on.markdown_focus, Some(FocusMode::Paragraph));
+
+    let (legacy_off, problems) = Config::parse(r#"{"markdown": {"focusMode": false}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(legacy_off.markdown_focus, Some(FocusMode::Off));
+
+    let (invalid, problems) = Config::parse(
+        r#"{"markdown": {"focusMode": "word", "linkClick": "double", "spellCheckDictionary": "bad"}}"#,
+    );
+    assert_eq!(invalid.markdown_focus, None);
+    assert_eq!(invalid.markdown_link_click, None);
+    assert_eq!(invalid.markdown_spell_check_dictionary, None);
+    assert_eq!(problems.len(), 3);
+}
+
+#[test]
+fn markdown_syntax_and_math_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "markdown": {
+            "strictMode": true,
+            "frontMatterView": "hidden",
+            "hideEmptyFrontMatter": true,
+            "bulletMarker": "*",
+            "highlight": false,
+            "superSub": false,
+            "wikiLinks": false,
+            "footnotes": false,
+            "callouts": false,
+            "comments": false,
+            "codeWordWrap": false,
+            "mathEnabled": true,
+            "mathSingleDollar": false,
+            "mathLatexDelimiters": false,
+            "taskStrikethrough": false,
+            "emoji": false,
+            "autolink": false,
+            "toc": false,
+            "tableHorizontalScroll": false,
+            "mathAlign": "left",
+            "mermaidEnabled": false,
+            "diagramCollapseTall": false
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.markdown_strict_mode, Some(true));
+    assert_eq!(
+        parsed.markdown_front_matter_view,
+        Some(FrontMatterView::Hidden)
+    );
+    assert_eq!(parsed.markdown_hide_empty_front_matter, Some(true));
+    assert_eq!(parsed.markdown_bullet_marker, Some(BulletMarker::Asterisk));
+    assert_eq!(parsed.markdown_ext_highlight, Some(false));
+    assert_eq!(parsed.markdown_ext_super_sub, Some(false));
+    assert_eq!(parsed.markdown_ext_wiki_links, Some(false));
+    assert_eq!(parsed.markdown_ext_footnotes, Some(false));
+    assert_eq!(parsed.markdown_ext_callouts, Some(false));
+    assert_eq!(parsed.markdown_ext_comments, Some(false));
+    assert_eq!(parsed.markdown_code_word_wrap, Some(false));
+    assert_eq!(parsed.markdown_math_enabled, Some(true));
+    assert_eq!(parsed.markdown_math_single_dollar, Some(false));
+    assert_eq!(parsed.markdown_math_latex_delimiters, Some(false));
+    assert_eq!(parsed.markdown_task_strikethrough, Some(false));
+    assert_eq!(parsed.markdown_ext_emoji, Some(false));
+    assert_eq!(parsed.markdown_ext_autolink, Some(false));
+    assert_eq!(parsed.markdown_ext_toc, Some(false));
+    assert_eq!(parsed.markdown_table_horizontal_scroll, Some(false));
+    assert_eq!(parsed.markdown_math_align, Some(MathAlign::Left));
+    assert_eq!(parsed.markdown_mermaid_enabled, Some(false));
+    assert_eq!(parsed.markdown_diagram_collapse_tall, Some(false));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (alias, problems) = Config::parse(r#"{"markdown": {"bulletMarker": "plus"}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(alias.markdown_bullet_marker, Some(BulletMarker::Plus));
+
+    let (invalid, problems) = Config::parse(
+        r#"{"markdown": {"frontMatterView": "raw", "bulletMarker": "dot", "mathAlign": "right"}}"#,
+    );
+    assert_eq!(invalid.markdown_front_matter_view, None);
+    assert_eq!(invalid.markdown_bullet_marker, None);
+    assert_eq!(invalid.markdown_math_align, None);
+    assert_eq!(problems.len(), 3);
+}
+
+#[test]
+fn workspace_delete_sort_and_link_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "files": {
+            "confirmDelete": false,
+            "trashDestination": "workspace-trash",
+            "defaultExtension": ".markdown",
+            "sortOrder": "created-desc",
+            "autoUpdateLinks": "never"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.confirm_delete, Some(false));
+    assert_eq!(
+        parsed.trash_destination,
+        Some(TrashDestination::WorkspaceTrash)
+    );
+    assert_eq!(
+        parsed.default_file_extension,
+        Some(DefaultNoteExt::Markdown)
+    );
+    assert_eq!(
+        parsed.file_tree_sort_order,
+        Some(FileTreeSortOrder::CreatedDesc)
+    );
+    assert_eq!(
+        parsed.auto_update_links_on_rename,
+        Some(LinkUpdatePolicy::Never)
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) = Config::parse(
+        r#"{"files": {"trashDestination": "void", "defaultExtension": "org", "sortOrder": "random", "autoUpdateLinks": "maybe"}}"#,
+    );
+    assert_eq!(invalid.trash_destination, None);
+    assert_eq!(invalid.default_file_extension, None);
+    assert_eq!(invalid.file_tree_sort_order, None);
+    assert_eq!(invalid.auto_update_links_on_rename, None);
+    assert_eq!(problems.len(), 4);
+}
+
+#[test]
+fn image_insert_path_and_localize_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "markdown": {
+            "imageInsertAction": "keep-path",
+            "imagePathStyle": "dot-slash",
+            "localizeRemoteImages": true
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        parsed.markdown_image_insert_action,
+        Some(ImageInsertAction::KeepPath)
+    );
+    assert_eq!(
+        parsed.markdown_image_path_style,
+        Some(ImagePathStyle::DotSlash)
+    );
+    assert_eq!(parsed.markdown_image_localize_remote, Some(true));
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (invalid, problems) = Config::parse(
+        r#"{"markdown": {"imageInsertAction": "upload", "imagePathStyle": "mixed"}}"#,
+    );
+    assert_eq!(invalid.markdown_image_insert_action, None);
+    assert_eq!(invalid.markdown_image_path_style, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn export_layout_scale_and_after_action_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "export": {
+            "pdfIncludeOutline": false,
+            "pdfHeaderFooter": false,
+            "imageScale": "3x",
+            "markdownWikilinksToRelative": false,
+            "afterAction": "reveal"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.export_pdf_include_outline, Some(false));
+    assert_eq!(parsed.export_pdf_header_footer, Some(false));
+    assert_eq!(parsed.export_image_scale, Some(ExportImageScale::ThreeX));
+    assert_eq!(parsed.export_markdown_wikilinks_to_relative, Some(false));
+    assert_eq!(
+        parsed.export_after_action,
+        Some(ExportAfterAction::RevealInFolder)
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    let (numeric_scale, problems) = Config::parse(r#"{"export": {"imageScale": 1}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        numeric_scale.export_image_scale,
+        Some(ExportImageScale::OneX)
+    );
+
+    let (invalid, problems) =
+        Config::parse(r#"{"export": {"imageScale": "4x", "afterAction": "email"}}"#);
+    assert_eq!(invalid.export_image_scale, None);
+    assert_eq!(invalid.export_after_action, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn status_bar_customization_fields_validate_and_round_trip() {
+    let raw = r#"{
+        "ui": {
+            "statusBarShowWords": false,
+            "statusBarShowLines": true,
+            "statusBarShowReadTime": false,
+            "statusBarShowModified": true,
+            "statusBarShowCreated": true,
+            "statusBarDateFormat": "relative"
+        }
+    }"#;
+    let (parsed, problems) = Config::parse(raw);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(parsed.status_bar_show_words, Some(false));
+    assert_eq!(parsed.status_bar_show_lines, Some(true));
+    assert_eq!(parsed.status_bar_show_read_time, Some(false));
+    assert_eq!(parsed.status_bar_show_modified, Some(true));
+    assert_eq!(parsed.status_bar_show_created, Some(true));
+    assert_eq!(
+        parsed.status_bar_date_format,
+        Some(StatusBarDateFormat::Relative)
+    );
+
+    let (reparsed, problems) = Config::parse(&parsed.to_json());
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(reparsed, parsed);
+
+    for fmt in StatusBarDateFormat::ALL {
+        let json = format!(r#"{{"ui":{{"statusBarDateFormat":"{}"}}}}"#, fmt.name());
+        let (cfg, probs) = Config::parse(&json);
+        assert!(probs.is_empty(), "{probs:?}");
+        assert_eq!(cfg.status_bar_date_format, Some(fmt));
+    }
+
+    let (invalid, problems) =
+        Config::parse(r#"{"ui": {"statusBarShowWords": "yes", "statusBarDateFormat": "iso8601"}}"#);
+    assert_eq!(invalid.status_bar_show_words, None);
+    assert_eq!(invalid.status_bar_date_format, None);
+    assert_eq!(problems.len(), 2);
+}
+
+#[test]
 fn update_channel_defaults_by_version_validates_and_round_trips() {
     let default_cfg = Config::default();
     assert_eq!(
-        default_cfg.effective_update_channel("0.0.8"),
+        default_cfg.effective_update_channel("0.1.0"),
         UpdateChannel::Stable
     );
     assert_eq!(
-        default_cfg.effective_update_channel("0.1.0-beta.1"),
+        default_cfg.effective_update_channel("0.1.0-beta.2"),
         UpdateChannel::Beta
     );
 
@@ -776,8 +1218,8 @@ fn update_channel_defaults_by_version_validates_and_round_trips() {
         let (parsed, problems) = Config::parse(&json);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(parsed.update_channel, Some(channel));
-        assert_eq!(parsed.effective_update_channel("0.0.8"), channel);
-        assert_eq!(parsed.effective_update_channel("0.1.0-beta.1"), channel);
+        assert_eq!(parsed.effective_update_channel("0.1.0"), channel);
+        assert_eq!(parsed.effective_update_channel("0.1.0-beta.2"), channel);
     }
 
     let (invalid, problems) = Config::parse(r#"{"update": {"channel": "nightly"}}"#);

@@ -45,6 +45,7 @@ impl App {
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
+            Focus::FontSearch => self.settings.font_subpage_mut().map(|sub| &mut sub.search),
             Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
                 crate::layout::DialogPart::Second => &mut d.second,
                 crate::layout::DialogPart::Third => &mut d.third,
@@ -54,6 +55,7 @@ impl App {
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
             Focus::BaseSearch => self.preview.base.active_search_field(),
             Focus::BaseCell => self.preview.base.cell_edit.as_mut().map(|e| &mut e.field),
+            Focus::BaseFilterValue => self.preview.base.active_filter_field(),
             Focus::Editor
             | Focus::Tree
             | Focus::Results
@@ -94,9 +96,20 @@ impl App {
                     self.settings.scroll = 0.0;
                     self.settings.keys_recorded = false;
                 }
+                Focus::FontSearch => {
+                    self.settings.scroll = 0.0;
+                    if let Some(sub) = self.settings.font_subpage_mut() {
+                        sub.custom_error = None;
+                    }
+                }
                 Focus::Dialog => {
                     if let Some(dialog) = &mut self.overlays.form_dialog {
                         dialog.error = None;
+                    }
+                }
+                Focus::Prompt => {
+                    if let Some(entry) = &mut self.panels.name_input {
+                        entry.error = None;
                     }
                 }
                 _ => {}

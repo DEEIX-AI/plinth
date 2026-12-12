@@ -1,0 +1,171 @@
+//! 顶层块级排版参数（[`BlockLayoutOptions`]）与每块输出的渲染/交互容器（[`Out`]）。
+
+use super::*;
+
+/// 由设置与文档上下文共同决定的单个顶层块排版开关（无需扩大 [`Cx`] 字段集合）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BlockLayoutOptions {
+    /// 代码块是否自动软折行；为 `false` 时长行保留单行并可横向滚动。
+    pub code_word_wrap: bool,
+    /// 超宽表格是否保留可读列宽并启用横向滚动。
+    pub table_horizontal_scroll: bool,
+    /// 已勾选任务列表项 `- [x]` 是否绘制删除线及淡化文字。
+    pub task_strikethrough: bool,
+    /// 是否将 ```` ```mermaid ```` 代码块渲染为流程图/时序图等矢量图表。
+    pub mermaid_enabled: bool,
+    /// 块级数学公式是否左对齐；为 `false` 时居中对齐。
+    pub math_left_align: bool,
+}
+
+impl Default for BlockLayoutOptions {
+    fn default() -> Self {
+        Self {
+            code_word_wrap: true,
+            table_horizontal_scroll: true,
+            task_strikethrough: true,
+            mermaid_enabled: true,
+            math_left_align: false,
+        }
+    }
+}
+
+/// 收集一个块里要画的项和标题锚点。
+pub struct Out {
+    /// Height added for the live editing caret's blank rows.
+    pub editing_blank_height: f32,
+    /// 要画的项，按绘制先后排列。
+    pub items: Vec<Item>,
+    /// 锚点（标题、脚注和 HTML 写的锚点）和所在高度（逻辑像素，相对块的左上角）。
+    pub anchors: Vec<(String, f32)>,
+    /// 比正文宽、可以横向滚动的表格与代码块。
+    pub scrolls: Vec<Scroller>,
+    /// Intra-list blank gaps `(top, height)` relative to block top, in document order.
+    pub list_blanks: Vec<(f32, f32)>,
+    /// 显示原文的块中渲染结果的第一项和上边缘（相对块的左上角）。
+    pub preview: Option<(u32, f32)>,
+    /// 超大单块的原位修补索引（小块为 `None`）。
+    pub(crate) patch: Option<Box<block::PatchIndex>>,
+    /// 当前顶层块生效的排版行为开关。
+    pub options: BlockLayoutOptions,
+}
+
+impl Default for Out {
+    fn default() -> Self {
+        Self {
+            editing_blank_height: 0.0,
+            items: Vec::new(),
+            anchors: Vec::new(),
+            scrolls: Vec::new(),
+            list_blanks: Vec::new(),
+            preview: None,
+            patch: None,
+            options: BlockLayoutOptions::default(),
+        }
+    }
+}
+
+impl Cx<'_, '_> {
+    /// 返回折叠块、高图的开合标识：由内容哈希 `base`、顶层块的重复序号和块中的出现次数得出。
+    pub(crate) fn toggle_id(&mut self, base: u64) -> u64 {
+        let repeat = self.repeat;
+        let n = self.toggles.entry(base).or_default();
+        let id = memo::key(|h| (base, repeat, *n).hash(h));
+        *n += 1;
+        id
+    }
+
+    /// 排一个顶层块并返回完整的 [`LaidBlock`]；`raw` 为 `Some` 时对光标所在叶子块显示原文，
+    /// 若叶子块未命中常规路径则退回整块原文加渲染预览。
+    pub fn layout_block(
+        &mut self,
+        block: &Block,
+        width: f32,
+        env: Env,
+        raw: Option<&Raw>,
+    ) -> LaidBlock {
+        self.layout_block_with_options(block, width, env, raw, BlockLayoutOptions::default())
+    }
+
+    /// 排一个顶层块并指定代码块是否自动折行。
+    pub fn layout_block_with(
+        &mut self,
+        block: &Block,
+        width: f32,
+        env: Env,
+        raw: Option<&Raw>,
+        code_word_wrap: bool,
+    ) -> LaidBlock {
+        self.layout_block_with_options(
+            block,
+            width,
+            env,
+            raw,
+            BlockLayoutOptions {
+                code_word_wrap,
+                ..BlockLayoutOptions::default()
+            },
+        )
+    }
+
+    /// 排一个顶层块并传入完整的块级排版行为选项 [`BlockLayoutOptions`]。
+    pub fn layout_block_with_options(
+        &mut self,
+        block: &Block,
+        width: f32,
+        env: Env,
+        raw: Option<&Raw>,
+        options: BlockLayoutOptions,
+    ) -> LaidBlock {
+        let mut out = Out {
+            options,
+            ..Out::default()
+        };
+        self.text.clear();
+        self.chars = 0;
+        self.memo.take_touched();
+        self.raw = raw.cloned();
+        self.preedit = false;
+        self.cell = None;
+        let mut flow = self.block(block, 0.0, 0.0, width, env, &mut out);
+        // 光标所在的叶子块在块里没有找到（写在列表里的公式这类没有原文对照的块）：整个
+        // 顶层块显示原文。
+        if let Some(raw) = self.raw.as_mut().filter(|r| !r.done) {
+            raw.leaf = 0..raw.block.len();
+            raw.parsed_end = raw.block.len();
+            raw.kind = raw.guess();
+            out = Out {
+                options,
+                ..Out::default()
+            };
+            self.text.clear();
+            self.chars = 0;
+            flow = self.raw_with_preview(block, 0.0, 0.0, width, env, &mut out);
+        }
+        self.raw = None;
+        LaidBlock::from_layout(
+            flow.height,
+            out,
+            self.text.as_str().into(),
+            self.chars,
+            self.memo.take_touched(),
+            self.preedit,
+        )
+    }
+
+    /// 排一个仅包含原文的可编辑块（如全空白文档的占位行），返回完整的 [`LaidBlock`]。
+    pub fn layout_raw(&mut self, raw: Raw, width: f32) -> LaidBlock {
+        self.raw = Some(raw);
+        let mut items = Vec::new();
+        self.memo.take_touched();
+        let flow = self.raw(0.0, 0.0, width, &mut items);
+        self.raw = None;
+        LaidBlock::new(
+            flow.height,
+            items,
+            Vec::new(),
+            "".into(),
+            0,
+            self.memo.take_touched(),
+        )
+    }
+}

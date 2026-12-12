@@ -239,6 +239,7 @@ impl App {
                     && !self.picker_lists_symbols()
                     && !self.overlays.picker.folders
                     && !self.overlays.picker.languages
+                    && !self.overlays.picker.themes
                     && !self.overlays.picker.local_history
                 {
                     self.close_picker();
@@ -290,6 +291,15 @@ impl App {
                     self.pick(Pick::SaveAs(id));
                 }
             }
+            DuplicateFile => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.duplicate_active_or_selected();
+            }
+            MoveFile => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.move_active_or_selected();
+            }
+            NewNoteFromSelection => self.new_note_from_selection(),
             LocalHistory => self.open_local_history(),
             ImportAuto => self.start_import(crate::app::import::ImportFormat::Auto),
             ImportNotion => self.start_import(crate::app::import::ImportFormat::Notion),
@@ -303,22 +313,43 @@ impl App {
             ExportImage => self.start_export(crate::app::export::ExportFormat::Png),
             ExportMarkdown => self.start_export(crate::app::export::ExportFormat::Markdown),
             ExportDocx => self.start_export(crate::app::export::ExportFormat::Docx),
+            ExportLastSettings => self.export_last_settings(),
+            OpenExportSettings => {
+                self.open_settings_page(Some(crate::layout::SettingsPage::ImportExport));
+            }
+            OpenImageSettings => {
+                self.open_settings_page(Some(crate::layout::SettingsPage::Images));
+            }
             SyncWorkspace => self.sync_active_workspace(),
             CleanUnusedImages => self.clean_unused_images(),
             CloseTab => {
-                if let Some(index) = self.editor.active {
+                if let Some(index) = self.editor.active
+                    && !self.editor.documents[index].is_pinned()
+                {
                     self.close_tab(index);
                 }
             }
             CloseOtherTabs => {
                 if let Some(id) = self.editor.active().map(|d| d.id) {
-                    let others = self.editor.documents.iter().map(|d| d.id);
-                    self.close_tabs(others.filter(|&other| other != id).collect());
+                    let others = self
+                        .editor
+                        .documents
+                        .iter()
+                        .filter(|d| !d.is_pinned() && d.id != id)
+                        .map(|d| d.id)
+                        .collect();
+                    self.close_tabs(others);
                 }
             }
             CloseAllTabs => {
-                let all = self.editor.documents.iter().map(|d| d.id).collect();
-                self.close_tabs(all);
+                let closable = self
+                    .editor
+                    .documents
+                    .iter()
+                    .filter(|d| !d.is_pinned())
+                    .map(|d| d.id)
+                    .collect();
+                self.close_tabs(closable);
             }
             ReopenClosed => self.reopen_closed(),
             SplitRight => self.split_editor(Axis::Row),
@@ -407,6 +438,9 @@ impl App {
             MarkdownCode => self.live_format("`"),
             MarkdownStrikethrough => self.live_format("~~"),
             MarkdownHighlight => self.live_format("=="),
+            MarkdownInlineMath => self.live_format("$"),
+            MarkdownUnderline => self.live_format_pair("<u>", "</u>"),
+            MarkdownClearFormatting => self.markdown_clear_formatting(),
             MarkdownHeading1 => self.markdown_paragraph(Kind::Heading(1)),
             MarkdownHeading2 => self.markdown_paragraph(Kind::Heading(2)),
             MarkdownHeading3 => self.markdown_paragraph(Kind::Heading(3)),
@@ -424,9 +458,59 @@ impl App {
             MarkdownCodeBlock => self.markdown_fenced("```"),
             MarkdownMathBlock => self.markdown_fenced("$$"),
             MarkdownTable => self.markdown_table(),
+            MarkdownTableInsertRowAbove => {
+                self.live_table_tool("row-above");
+            }
+            MarkdownTableInsertRowBelow => {
+                self.live_table_tool("row");
+            }
+            MarkdownTableInsertColLeft => {
+                self.live_table_tool("column-left");
+            }
+            MarkdownTableInsertColRight => {
+                self.live_table_tool("column");
+            }
+            MarkdownTableDeleteRow => {
+                self.live_table_tool("delete-row");
+            }
+            MarkdownTableDeleteCol => {
+                self.live_table_tool("delete-column");
+            }
+            MarkdownTableDelete => {
+                self.live_table_tool("delete");
+            }
+            MarkdownTaskList => self.markdown_paragraph(Kind::Task),
+            MarkdownPromoteHeading => self.markdown_paragraph(Kind::PromoteHeading),
+            MarkdownDemoteHeading => self.markdown_paragraph(Kind::DemoteHeading),
+            MarkdownCalloutNote => self.markdown_callout(plinth_preview::markdown::Alert::Note),
+            MarkdownCalloutTip => self.markdown_callout(plinth_preview::markdown::Alert::Tip),
+            MarkdownCalloutImportant => {
+                self.markdown_callout(plinth_preview::markdown::Alert::Important);
+            }
+            MarkdownCalloutWarning => {
+                self.markdown_callout(plinth_preview::markdown::Alert::Warning);
+            }
+            MarkdownCalloutCaution => {
+                self.markdown_callout(plinth_preview::markdown::Alert::Caution);
+            }
+            MarkdownFrontMatter => self.markdown_front_matter(),
+            MarkdownInsertParagraphAbove => self.markdown_insert_paragraph(true),
+            MarkdownInsertParagraphBelow => self.markdown_insert_paragraph(false),
+            MarkdownHorizontalRule => self.markdown_horizontal_rule(),
+            MarkdownFootnote => self.markdown_insert_footnote(),
+            MarkdownToc => self.markdown_toc(),
+            MarkdownInsertDate => self.markdown_insert_date(),
             MarkdownLink => self.markdown_link(false),
             MarkdownImage => self.markdown_link(true),
-            MarkdownFocusMode => self.settings_toggle(crate::layout::Setting::MarkdownFocus),
+            MarkdownOpenLink => self.open_link_at_caret(),
+            MarkdownCopyLinkAddress => self.copy_link_address_at_caret(),
+            MarkdownFocusMode => self.toggle_markdown_focus_mode(),
+            MarkdownFocusParagraph => {
+                self.set_markdown_focus_mode(plinth_config::FocusMode::Paragraph);
+            }
+            MarkdownFocusSentence => {
+                self.set_markdown_focus_mode(plinth_config::FocusMode::Sentence);
+            }
             MarkdownPastePlain => self.paste_plain(),
             MarkdownCopy => {
                 self.copy_note_selection(true);
@@ -434,6 +518,7 @@ impl App {
             MarkdownCopyPlain => self.copy_as_plain_text(),
             MarkdownCopyHtml => self.copy_as_html(),
             MarkdownCopyRich => self.copy_as_rich_text(),
+            FormatCjkSpacing => self.format_cjk_spacing(),
             ToggleAttribution => self.toggle_attribution_display(),
             PasteAsAi => self.paste_as_ai(),
             PasteEditsFromAi => self.paste_edits_from_ai(),
@@ -487,6 +572,16 @@ impl App {
             SortLinesAscending => editing(self, Command::SortLines { descending: false }),
             SortLinesDescending => editing(self, Command::SortLines { descending: true }),
             TrimTrailingWhitespace => editing(self, Command::TrimTrailingWhitespace),
+            ConvertFullHalfWidth => editing(self, Command::ConvertFullHalfWidth),
+            ToggleAutoPair => self.settings_toggle(crate::layout::Setting::MarkdownAutoPair),
+            ToggleAutoPairCjk => self.settings_toggle(crate::layout::Setting::AutoPairCjk),
+            ToggleAutoSpaceCjk => self.settings_toggle(crate::layout::Setting::AutoSpaceCjk),
+            ToggleCjkShortcuts => self.settings_toggle(crate::layout::Setting::CjkShortcuts),
+            ToggleInsertFinalNewline => {
+                self.settings_toggle(crate::layout::Setting::InsertFinalNewline);
+            }
+            ToggleSpellCheck => self.settings_toggle(crate::layout::Setting::SpellCheck),
+            CheckSpellingNow => self.check_spelling_now(),
             IndentUsingSpaces => self.use_indent(false),
             IndentUsingTabs => self.use_indent(true),
             ConvertIndentationToSpaces => self.convert_indentation(false),
@@ -585,7 +680,9 @@ impl App {
             ThemeAuto => self.set_theme_choice(ThemeChoice::Auto),
             ThemeLight => self.set_theme_choice(ThemeChoice::Light),
             ThemeDark => self.set_theme_choice(ThemeChoice::Dark),
-            ToggleStickyScroll => self.settings_toggle(crate::layout::Setting::StickyScroll),
+            SwitchInstalledTheme => self.open_theme_picker(),
+            MarkdownReference => self.open_markdown_reference(),
+            ToggleStickyScroll => self.toggle_sticky_scroll(),
             TogglePreview => self.toggle_preview(),
             MarkdownSourceMode => {
                 let mode = if self
@@ -611,7 +708,7 @@ impl App {
                 let all = self.config.render_whitespace == Some(All);
                 self.set_render_whitespace(if all { None } else { All });
             }
-            ToggleMinimap => self.settings_toggle(crate::layout::Setting::Minimap),
+            ToggleMinimap => self.toggle_minimap(),
             // 差异标签里在两侧的改动之间跳。
             NextDifference | PreviousDifference => {
                 let forward = action == NextDifference;
@@ -683,6 +780,11 @@ impl App {
             {
                 return false;
             }
+            Action::AddFolder | Action::ShowFiles
+                if self.writing_workspace() && self.window.standalone_doc =>
+            {
+                return false;
+            }
             Action::AddFolder if self.writing_workspace() => return false,
             Action::TogglePreview if !self.preview_switch_available() => return false,
             Action::MarkdownSourceMode | Action::ToggleAttribution
@@ -698,7 +800,10 @@ impl App {
             // 写作命令只在编辑 Markdown 时可用；其余位置同一个键执行其他命令。专注、打字机模式
             // 与 AI 归属标注不受 `markdown.shortcuts` 影响。
             Action::MarkdownFocusMode
+            | Action::MarkdownFocusParagraph
+            | Action::MarkdownFocusSentence
             | Action::MarkdownTypewriterMode
+            | Action::FormatCjkSpacing
             | Action::PasteAsAi
             | Action::PasteEditsFromAi
             | Action::MarkSelectionAsAi
@@ -712,6 +817,8 @@ impl App {
             | Action::MarkdownItalic
             | Action::MarkdownStrikethrough
             | Action::MarkdownHighlight
+            | Action::MarkdownInlineMath
+            | Action::MarkdownUnderline
             | Action::MarkdownCode
             | Action::MarkdownLink
             | Action::MarkdownImage
@@ -719,6 +826,29 @@ impl App {
             {
                 return false;
             }
+            Action::MarkdownTableInsertRowAbove
+            | Action::MarkdownTableInsertRowBelow
+            | Action::MarkdownTableInsertColLeft
+            | Action::MarkdownTableInsertColRight
+            | Action::MarkdownTableDeleteRow
+            | Action::MarkdownTableDeleteCol
+            | Action::MarkdownTableDelete
+                if !self.markdown_live() || !self.live_leaf().is_some_and(|l| l.table) =>
+            {
+                return false;
+            }
+            Action::MarkdownOpenLink | Action::MarkdownCopyLinkAddress
+                if self.markdown_link_at_caret().is_none() =>
+            {
+                return false;
+            }
+            Action::NewNoteFromSelection
+                if self.editor.active().is_none_or(|d| d.selection.is_empty()) =>
+            {
+                return false;
+            }
+            Action::CheckSpellingNow if !self.markdown_live() => return false,
+            Action::ExportLastSettings if self.tasks.last_export_format.is_none() => return false,
             // 窗格的命令只在有东西可拆、可换时可用，否则同一个键执行其他命令或交给终端。
             Action::SplitRight | Action::SplitDown if self.editor.active.is_none() => {
                 return false;
@@ -788,6 +918,9 @@ impl App {
 
     /// 将焦点移到侧栏（`⌘0`）：侧栏已收起时先展开，焦点落在当前显示的视图上。
     fn focus_sidebar(&mut self) {
+        if self.window.standalone_doc {
+            self.panels.sidebar.view = SidebarView::Outline;
+        }
         if !self.panels.sidebar.visible {
             self.set_sidebar(true);
         }

@@ -6,15 +6,95 @@
 #[cfg(test)]
 mod tests;
 
+/// Markdown 字数与字符统计口径。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Unit {
+    /// 中日韩按字、西文按词统计。
+    #[default]
+    Words,
+    /// 正文非空白字符数（跳过链接地址与 HTML 标签）。
+    Characters,
+    /// 正文含行内空格字符数（跳过换行、链接地址与 HTML 标签）。
+    CharactersWithSpaces,
+}
+
 /// 数 `chunks` 拼起来的原文有多少字。
 pub fn count<'a>(chunks: impl IntoIterator<Item = &'a str>) -> usize {
-    let mut counter = Counter::default();
+    count_unit(chunks, Unit::Words)
+}
+
+/// 按指定统计口径 `unit` 统计 `chunks` 的字数或字符数。
+pub fn count_unit<'a>(chunks: impl IntoIterator<Item = &'a str>, unit: Unit) -> usize {
+    if unit == Unit::Words {
+        let mut counter = Counter::default();
+        for chunk in chunks {
+            for c in chunk.chars() {
+                counter.push(c);
+            }
+        }
+        return counter.finish();
+    }
+    let include_spaces = unit == Unit::CharactersWithSpaces;
+    let mut skip = Skip::None;
+    let mut prev = '\0';
+    let mut pending_bracket_chars = 0usize;
+    let mut count = 0usize;
     for chunk in chunks {
         for c in chunk.chars() {
-            counter.push(c);
+            match skip {
+                Skip::Destination(depth) => {
+                    skip = match c {
+                        '\n' => Skip::None,
+                        '(' => Skip::Destination(depth + 1),
+                        ')' if depth == 0 => Skip::None,
+                        ')' => Skip::Destination(depth - 1),
+                        _ => skip,
+                    };
+                    prev = c;
+                    continue;
+                }
+                Skip::Tag => {
+                    if matches!(c, '>' | '\n') {
+                        skip = Skip::None;
+                    }
+                    prev = c;
+                    continue;
+                }
+                Skip::None => {}
+            }
+            if c == '(' && prev == ']' {
+                skip = Skip::Destination(0);
+                prev = c;
+                continue;
+            }
+            if prev == '<' && (c.is_ascii_alphabetic() || matches!(c, '/' | '!')) {
+                // 前一个 `<` 当时计了 1，发现是 HTML 标签时扣回。
+                count = count.saturating_sub(pending_bracket_chars);
+                pending_bracket_chars = 0;
+                skip = Skip::Tag;
+                prev = c;
+                continue;
+            }
+            pending_bracket_chars = 0;
+            if c == '\r' || c == '\n' {
+                prev = c;
+                continue;
+            }
+            let counted = if c.is_whitespace() {
+                include_spaces
+            } else {
+                true
+            };
+            if counted {
+                count += 1;
+                if c == '<' {
+                    pending_bracket_chars = 1;
+                }
+            }
+            prev = c;
         }
     }
-    counter.finish()
+    count
 }
 
 /// 跳过不算的内容时在等什么。
@@ -93,7 +173,7 @@ impl Counter {
             self.skip = Skip::Tag;
             return self.next(c);
         }
-        if cjk(c) {
+        if crate::is_cjk_letter(c) {
             self.end_word(c);
             self.words += 1;
         } else if c.is_alphanumeric() {
@@ -147,17 +227,4 @@ impl Counter {
         }
         self.words
     }
-}
-
-/// 是否为按字计数的中日韩文字：汉字、假名和谚文。
-fn cjk(c: char) -> bool {
-    matches!(
-        c,
-        '\u{3040}'..='\u{30FF}'
-            | '\u{3400}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{AC00}'..='\u{D7AF}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{20000}'..='\u{2FA1F}'
-    )
 }

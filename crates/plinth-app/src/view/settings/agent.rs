@@ -5,10 +5,12 @@ use web_time::Instant;
 
 use plinth_render::{Faux, FontKind, Frame, Rect};
 
+use super::widgets::{self, BadgeTone};
 use super::*;
 use crate::layout::settings::agent::{
-    BetaBanner, CARD_PAD_X, CARD_PAD_Y, CARD_RADIUS, CardGeom, HeaderAction, SNIPPET_LINE_H,
-    SNIPPET_PAD_X, SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H, compute,
+    BetaBanner, CARD_PAD_X, CARD_PAD_Y, CardGeom, EnvCardGeom, HeaderAction, ProbeBadgeTone,
+    SNIPPET_LINE_H, SNIPPET_PAD_X, SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H,
+    compute,
 };
 use crate::layout::{Setting, SettingsPage, SettingsPart, settings_thumb};
 
@@ -24,7 +26,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         frame.measure(font, size, text)
     });
     let max_scroll = layout.max_scroll();
-    app.settings.agent_content_h = layout.content_h;
 
     let now = Instant::now();
     let copied_setting = app
@@ -33,6 +34,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         .and_then(|(s, until)| (now < until).then_some(s));
 
     draw_beta_banner(app, frame, &layout.banner, body);
+    draw_env_card(app, frame, &layout.env_card, body);
     for card in &layout.cards {
         draw_card(app, frame, card, body, copied_setting);
     }
@@ -59,15 +61,7 @@ fn draw_beta_banner(app: &App, frame: &mut Frame<'_>, banner: &BetaBanner, clip:
         return;
     }
     let p = &app.palette;
-    frame.rect_clipped(banner.rect, p.editor_bg, CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(
-        banner.rect.x,
-        banner.rect.y,
-        banner.rect.w,
-        banner.rect.h,
-        CARD_RADIUS,
-    );
-    frame.stroke(&outline, 1.0, p.border, clip);
+    widgets::card_surface(frame, p, banner.rect, clip);
 
     let title_row = Rect::new(
         banner.rect.x + CARD_PAD_X,
@@ -84,17 +78,12 @@ fn draw_beta_banner(app: &App, frame: &mut Frame<'_>, banner: &BetaBanner, clip:
         title_row.x,
         title_baseline,
         banner.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
     let (badge, rect) = banner.badge;
-    frame.rect_clipped(rect, p.group_bg, rect.h / 2.0, clip);
-    let pill_outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0);
-    frame.stroke(&pill_outline, 1.0, p.border, clip);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, badge);
-    let x = rect.x + (rect.w - w) / 2.0;
-    ui_text_small(frame, app, x, rect, badge, p.text_muted, clip);
+    widgets::badge(app, frame, rect, badge, BadgeTone::Neutral, clip);
 
     for (i, line) in banner.desc_lines.iter().enumerate() {
         let row = Rect::new(
@@ -103,7 +92,73 @@ fn draw_beta_banner(app: &App, frame: &mut Frame<'_>, banner: &BetaBanner, clip:
             banner.rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
+    }
+}
+
+fn draw_env_card(app: &App, frame: &mut Frame<'_>, card: &EnvCardGeom, clip: Rect) {
+    if card.rect.bottom() < clip.y || card.rect.y > clip.bottom() {
+        return;
+    }
+    let p = &app.palette;
+    widgets::card_surface(frame, p, card.rect, clip);
+
+    let title_y = card.rect.y + CARD_PAD_Y;
+    let title_row = Rect::new(card.rect.x + CARD_PAD_X, title_y, card.rect.w, 22.0);
+    let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
+    let title_baseline = baseline_in(title_row, metrics.ascent, metrics.descent);
+    frame.text_faux(
+        FontKind::Ui,
+        BOLD,
+        app.fonts.ui,
+        title_row.x,
+        title_baseline,
+        card.title,
+        widgets::title_color(p),
+        clip,
+    );
+    draw_header_action(app, frame, &card.action, clip);
+
+    for (i, line) in card.desc_lines.iter().enumerate() {
+        let row = Rect::new(
+            card.rect.x + CARD_PAD_X,
+            card.desc_top + i as f32 * SETTINGS_DESC_LINE,
+            card.rect.w - CARD_PAD_X * 2.0,
+            SETTINGS_DESC_LINE,
+        );
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
+    }
+
+    widgets::inset_surface(frame, p, card.list_rect, SNIPPET_RADIUS, clip);
+    for (idx, item) in card.rows.iter().enumerate() {
+        if idx > 0 {
+            frame.rect_clipped(
+                Rect::new(
+                    card.list_rect.x + SETTINGS_INSET,
+                    item.row.y,
+                    (card.list_rect.w - SETTINGS_INSET * 2.0).max(0.0),
+                    1.0,
+                ),
+                widgets::row_divider(p),
+                0.0,
+                clip,
+            );
+        }
+        widgets::ui_text_medium(
+            frame,
+            app,
+            item.row.x + SETTINGS_INSET,
+            item.row,
+            item.name,
+            widgets::title_color(p),
+            clip,
+        );
+        let tone = match item.tone {
+            ProbeBadgeTone::Ready => BadgeTone::Success,
+            ProbeBadgeTone::Detected => BadgeTone::Accent,
+            ProbeBadgeTone::NotFound => BadgeTone::Neutral,
+        };
+        widgets::badge(app, frame, item.badge_rect, item.badge_label, tone, clip);
     }
 }
 
@@ -118,15 +173,7 @@ fn draw_card(
         return;
     }
     let p = &app.palette;
-    frame.rect_clipped(card.rect, p.editor_bg, CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(
-        card.rect.x,
-        card.rect.y,
-        card.rect.w,
-        card.rect.h,
-        CARD_RADIUS,
-    );
-    frame.stroke(&outline, 1.0, p.border, clip);
+    widgets::card_surface(frame, p, card.rect, clip);
 
     let title_y = card.rect.y + CARD_PAD_Y;
     let title_row = Rect::new(card.rect.x + CARD_PAD_X, title_y, card.rect.w, 22.0);
@@ -139,17 +186,12 @@ fn draw_card(
         title_row.x,
         title_baseline,
         card.title,
-        p.text,
+        widgets::title_color(p),
         clip,
     );
 
     if let Some((badge, rect)) = card.badge {
-        frame.rect_clipped(rect, p.group_bg, rect.h / 2.0, clip);
-        let pill_outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, rect.h / 2.0);
-        frame.stroke(&pill_outline, 1.0, p.border, clip);
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, badge);
-        let x = rect.x + (rect.w - w) / 2.0;
-        ui_text_small(frame, app, x, rect, badge, p.text_muted, clip);
+        widgets::badge(app, frame, rect, badge, BadgeTone::Neutral, clip);
     }
 
     if let Some(action) = &card.action {
@@ -163,11 +205,11 @@ fn draw_card(
             card.rect.w - CARD_PAD_X * 2.0,
             SETTINGS_DESC_LINE,
         );
-        ui_text_small(frame, app, row.x, row, line, p.text_muted, clip);
+        ui_text_small(frame, app, row.x, row, line, widgets::desc_color(p), clip);
     }
 
     if let Some(group) = card.toggle_group {
-        frame.rect_clipped(group, p.group_bg, SNIPPET_RADIUS, clip);
+        widgets::inset_surface(frame, p, group, SNIPPET_RADIUS, clip);
         let sep_y = group.y + TOGGLE_ROW_H;
         frame.rect_clipped(
             Rect::new(
@@ -176,30 +218,31 @@ fn draw_card(
                 (group.w - SETTINGS_INSET * 2.0).max(0.0),
                 1.0,
             ),
-            p.separator,
+            widgets::row_divider(p),
             0.0,
             clip,
         );
         for toggle in &card.toggles {
-            ui_text(
+            widgets::ui_text_medium(
                 frame,
                 app,
                 toggle.row.x + SETTINGS_INSET,
                 toggle.row,
                 toggle.label,
-                p.text,
+                widgets::title_color(p),
                 clip,
             );
-            let on = if app.switch_on(toggle.setting) {
-                1.0
-            } else {
-                0.0
-            };
-            let t = match app.settings.switch_slide {
-                Some((setting, clock)) if setting == toggle.setting => clock.between(1.0 - on, on),
-                _ => on,
-            };
-            super::controls::switch(frame, p, toggle.track, t, clip);
+            let hovered = app.settings.hover == Some(SettingsPart::Switch(toggle.setting));
+            widgets::switch(
+                app,
+                frame,
+                toggle.track,
+                Some(toggle.setting),
+                app.switch_on(toggle.setting),
+                hovered,
+                true,
+                clip,
+            );
         }
     }
 
@@ -242,40 +285,34 @@ fn draw_header_action(app: &App, frame: &mut Frame<'_>, action: &HeaderAction, c
     }
 
     if action.installed_badge {
-        frame.rect_clipped(
+        widgets::badge(
+            app,
+            frame,
             action.rect,
-            p.git_added.alpha(0.12),
-            action.rect.h / 2.0,
+            action.label,
+            BadgeTone::Success,
             clip,
         );
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, action.label);
-        let x = action.rect.x + (action.rect.w - w) / 2.0;
-        ui_text_small(frame, app, x, action.rect, action.label, p.git_added, clip);
         return;
     }
 
-    if hovered {
-        frame.rect_clipped(action.rect, p.hover, RADIUS_ROW, clip);
-    } else {
-        frame.rect_clipped(action.rect, p.editor_bg, RADIUS_ROW, clip);
-    }
-    let border = icons::rounded_outline(
-        action.rect.x,
-        action.rect.y,
-        action.rect.w,
-        action.rect.h,
-        RADIUS_ROW,
+    widgets::button_sized(
+        app,
+        frame,
+        action.rect,
+        action.label,
+        app.fonts.ui_small,
+        ButtonRole::Normal,
+        true,
+        hovered,
+        clip,
     );
-    frame.stroke(&border, 1.0, p.border, clip);
-    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, action.label);
-    let x = action.rect.x + (action.rect.w - w) / 2.0;
-    ui_text_small(frame, app, x, action.rect, action.label, p.text, clip);
 }
 
 fn draw_snippet(app: &App, frame: &mut Frame<'_>, snippet: &SnippetBox, clip: Rect, copied: bool) {
     let p = &app.palette;
     let hovered = app.settings.hover == Some(SettingsPart::Action(snippet.setting));
-    frame.rect_clipped(snippet.rect, p.group_bg, SNIPPET_RADIUS, clip);
+    widgets::inset_surface(frame, p, snippet.rect, SNIPPET_RADIUS, clip);
     if hovered {
         frame.rect_clipped(
             snippet.rect,

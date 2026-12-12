@@ -67,4 +67,12 @@ impl Plinth {
     ) -> Result<WindowKey, Option<PathBuf>> {
         self.file_window_plan(file)
     }
+
+    /// 测试用：返回外部传入 `targets` 时的窗口分配方案。
+    pub(crate) fn external_open_plan_for_test(
+        &mut self,
+        targets: &[Target],
+    ) -> standalone::ExternalOpenPlan {
+        self.external_open_plan(targets)
+    }
 }

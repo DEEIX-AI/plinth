@@ -83,15 +83,17 @@ pub(super) fn draw_post_overlays(
         else {
             continue;
         };
-        draw_table_fades(
-            frame,
-            p,
-            scroller,
-            entry.strip,
-            entry.off,
-            entry.content_left,
-            area,
-        );
+        if !scroller.clip_to_rect {
+            draw_table_fades(
+                frame,
+                p,
+                scroller,
+                entry.strip,
+                entry.off,
+                entry.content_left,
+                area,
+            );
+        }
         let track = entry.track.intersect(area);
         if track.w <= 0.0 || entry.max <= 0.0 {
             continue;

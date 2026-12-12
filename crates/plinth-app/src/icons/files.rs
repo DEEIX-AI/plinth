@@ -171,16 +171,8 @@ pub fn cloud(frame: &mut Frame<'_>, (x, y): (f32, f32), color: Color, clip: Rect
     frame.rect_clipped(Rect::new(x + 4.0, y + 2.0, 7.0, 7.0), color, 3.5, clip);
 }
 
-pub fn cloud_outline(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let x = cx - 7.5;
-    let bottom = cy + 4.0;
-    let strokes = [
-        Stroke::Arc(x + 3.7, cy + 0.8, 3.2, FRAC_PI_2, 3.0 * FRAC_PI_2),
-        Stroke::Arc(x + 7.2, cy - 0.6, 4.0, -2.68, -0.1),
-        Stroke::Arc(x + 11.2, cy + 1.5, 2.5, -FRAC_PI_2, FRAC_PI_2),
-        Stroke::Line(x + 3.7, bottom, x + 11.2, bottom),
-    ];
-    frame.stroke(&strokes, 1.2, color, clip);
+pub fn cloud_outline(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Cloud, center, 14.0, color, clip);
 }
 
 /// 绘制一组目录的图标，15×12，左上角在 `(x, y)`：下面一个圆角矩形，上面两道逐渐变短的横线，
@@ -216,28 +208,9 @@ pub fn link_badge(
     frame.stroke(&shapes, STROKE, color, clip);
 }
 
-/// 绘制小号目录图标，12×10，以 `(cx, cy)` 为中心：形状和合上的 [`folder`] 相同，线条和小号分支
-/// 图标一样细，用于侧栏小号文字旁。
-pub fn folder_small(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    const WIDTH: f32 = 1.25;
-    let h = WIDTH / 2.0;
-    let (l, t, r, b) = (cx - 6.0 + h, cy - 5.0 + h, cx + 6.0 - h, cy + 5.0 - h);
-    let c = 1.5;
-    let tab_end = l + 4.0;
-    let lid = t + 1.5;
-    let shapes = [
-        Stroke::Line(l, b - c, l, t + c),
-        Stroke::Arc(l + c, t + c, c, -PI, -FRAC_PI_2),
-        Stroke::Line(l + c, t, tab_end, t),
-        Stroke::Line(tab_end, t, tab_end + 1.25, lid),
-        Stroke::Line(tab_end + 1.25, lid, r - c, lid),
-        Stroke::Arc(r - c, lid + c, c, -FRAC_PI_2, 0.0),
-        Stroke::Line(r, lid + c, r, b - c),
-        Stroke::Arc(r - c, b - c, c, 0.0, FRAC_PI_2),
-        Stroke::Line(r - c, b, l + c, b),
-        Stroke::Arc(l + c, b - c, c, FRAC_PI_2, PI),
-    ];
-    frame.stroke(&shapes, WIDTH, color, clip);
+/// 绘制小号目录图标（Lucide `folder`）。
+pub fn folder_small(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Folder, center, 14.0, color, clip);
 }
 
 /// 绘制「新建文件」图标，占 12×15 的位置（左上角 `(x, y)`）：和文件树工具栏的 [`add_file`] 是
@@ -563,6 +536,33 @@ pub fn file(frame: &mut Frame<'_>, (x, y): (f32, f32), glyph: FileGlyph, color: 
         // 没认出来的类型：一张空白的折角的纸。
         FileGlyph::Plain => page(frame),
     }
+}
+
+/// 齿轮的笔画：齿圈是一条闭合折线，八个梯形的齿，齿根在半径 `root`、齿顶在半径 `tip`，齿顶比
+/// 齿根窄；中间半径 `hub` 的轴孔。
+///
+/// 齿画成梯形而不是径向短线：短线围成一圈时形似放射状的光晕，看不出是齿。
+fn gear_shape((cx, cy): (f32, f32), (root, tip, hub): (f32, f32, f32)) -> [Stroke; 33] {
+    let step = PI / 4.0;
+    let (base, top) = (step * 0.3, step * 0.17);
+    let at = |angle: f32, r: f32| (cx + r * angle.cos(), cy + r * angle.sin());
+    // 每个齿四个点：齿根左、齿顶左、齿顶右、齿根右。
+    let points: [(f32, f32); 32] = std::array::from_fn(|j| {
+        let a = (j / 4) as f32 * step;
+        match j % 4 {
+            0 => at(a - base, root),
+            1 => at(a - top, tip),
+            2 => at(a + top, tip),
+            _ => at(a + base, root),
+        }
+    });
+    std::array::from_fn(|i| match points.get(i) {
+        Some(&p) => {
+            let q = points[(i + 1) % points.len()];
+            Stroke::Line(p.0, p.1, q.0, q.1)
+        }
+        None => Stroke::Circle(cx, cy, hub),
+    })
 }
 
 /// 用线条画的编程语言缩写（`FileGlyph::Letters`），整体居中在 `(cx, cy)`。

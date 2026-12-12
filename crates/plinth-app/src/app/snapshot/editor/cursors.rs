@@ -67,8 +67,8 @@ fn caret(pos: (usize, usize)) -> ((usize, usize), (usize, usize)) {
 
 #[test]
 fn cursors_are_added_with_the_keymap_and_removed_with_escape() {
-    crate::app::snapshot::use_vscode_keys();
     let (mut app, dir) = cursors_app("cursor-keys", false);
+    crate::app::snapshot::install_editor_test_keys();
     let line = app.editor.active().unwrap().text().line_start(1);
     app.select(line + 8, line + 8);
 
@@ -224,13 +224,14 @@ fn copy_and_paste_with_several_cursors() {
         )
     );
 
+    crate::app::snapshot::restore_default_keys();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn line_ends_cursor_undo_and_keyboard_columns() {
-    crate::app::snapshot::use_vscode_keys();
     let (mut app, dir) = cursors_app("cursor-more", false);
+    crate::app::snapshot::install_editor_test_keys();
     let start = |app: &App, line| app.editor.active().unwrap().text().line_start(line);
 
     // ⇧⌥I：选中第 1 到第 3 行，每一行行尾各一个光标，同时插入注释。
@@ -298,6 +299,7 @@ fn line_ends_cursor_undo_and_keyboard_columns() {
     app.close_search();
     assert!(!press(&mut app, &["alt"], KeyCode::Enter));
 
+    crate::app::snapshot::restore_default_keys();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

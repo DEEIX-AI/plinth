@@ -2,7 +2,7 @@
 
 cmd-show-commands = 显示所有命令
 cmd-quick-open = 转到文件…
-cmd-go-to-symbol = 转到文件中的符号…
+cmd-go-to-symbol = 转到大纲标题…
 cmd-go-to-line = 转到行…
 cmd-go-back = 后退
 cmd-go-forward = 前进
@@ -67,33 +67,34 @@ cmd-copy = 复制
 cmd-paste = 粘贴
 cmd-select-all = 全选
 cmd-toggle-comment = 切换行注释
-cmd-markdown-bold = Markdown：切换粗体
-cmd-markdown-italic = Markdown：切换斜体
-cmd-markdown-code = Markdown：切换行内代码
-cmd-markdown-strikethrough = Markdown：切换删除线
-cmd-markdown-highlight = Markdown：切换高亮
-cmd-markdown-heading-1 = Markdown：一级标题
-cmd-markdown-heading-2 = Markdown：二级标题
-cmd-markdown-heading-3 = Markdown：三级标题
-cmd-markdown-heading-4 = Markdown：四级标题
-cmd-markdown-heading-5 = Markdown：五级标题
-cmd-markdown-heading-6 = Markdown：六级标题
-cmd-markdown-paragraph = Markdown：正文
-cmd-markdown-quote = Markdown：切换引用
-cmd-markdown-ordered-list = Markdown：切换有序列表
-cmd-markdown-bullet-list = Markdown：切换无序列表
-cmd-markdown-code-block = Markdown：代码块
-cmd-markdown-math-block = Markdown：公式块
-cmd-markdown-table = Markdown：插入表格
-cmd-markdown-link = Markdown：插入链接
-cmd-markdown-image = Markdown：插入图片
-cmd-markdown-focus-mode = Markdown：切换专注模式
-cmd-markdown-typewriter-mode = Markdown：切换打字机模式
-cmd-markdown-paste-plain = Markdown：粘贴为纯文本
+cmd-markdown-bold = 粗体
+cmd-markdown-italic = 斜体
+cmd-markdown-code = 行内代码
+cmd-markdown-strikethrough = 删除线
+cmd-markdown-highlight = 高亮
+cmd-markdown-heading-1 = 一级标题
+cmd-markdown-heading-2 = 二级标题
+cmd-markdown-heading-3 = 三级标题
+cmd-markdown-heading-4 = 四级标题
+cmd-markdown-heading-5 = 五级标题
+cmd-markdown-heading-6 = 六级标题
+cmd-markdown-paragraph = 正文
+cmd-markdown-quote = 引用
+cmd-markdown-ordered-list = 有序列表
+cmd-markdown-bullet-list = 无序列表
+cmd-markdown-code-block = 代码块
+cmd-markdown-math-block = 公式块
+cmd-markdown-table = 插入表格
+cmd-markdown-link = 插入链接
+cmd-markdown-image = 插入图片
+cmd-markdown-focus-mode = 专注模式
+cmd-markdown-typewriter-mode = 打字机模式
+cmd-markdown-paste-plain = 粘贴为纯文本
 cmd-markdown-copy = 复制为 Markdown
 cmd-markdown-copy-plain = 复制为纯文本
 cmd-markdown-copy-html = 复制为 HTML 代码
 cmd-markdown-copy-rich = 复制为富文本
+cmd-format-cjk-spacing = 整理文本空格
 cmd-toggle-attribution = AI 归属：切换显示或开启
 cmd-paste-as-ai = AI 归属：粘贴为 AI 生成内容
 cmd-paste-edits-from-ai = AI 归属：粘贴自 AI 的修改
@@ -245,7 +246,7 @@ cmd-send-to-terminal = 终端：运行选中的代码
 cmd-toggle-read-only-all = 切换全部只读
 cmd-toggle-read-only = 切换只读
 cmd-toggle-preview = 切换预览
-cmd-markdown-source-mode = Markdown：切换源码模式
+cmd-markdown-source-mode = 切换源码模式
 
 ## 执行命令时的提示
 
@@ -281,20 +282,20 @@ cmd-cli-event-loop-failed = 无法创建事件循环：{ $error }
 ## 「快捷键」页：命令的生效范围和分组
 
 cmd-when-editor = 编辑区
-cmd-when-markdown = Markdown 预览
+cmd-when-markdown = 写作视图
 cmd-when-editor-or-find = 编辑区、查找栏
 cmd-when-replace-input = 替换框
 cmd-when-panel = 搜索视图
 cmd-when-tree = 文件树
 cmd-when-keys-page = 快捷键搜索
-cmd-when-not-editor = 非编辑区
 cmd-when-terminal = 终端
-cmd-group-general = 常用
-cmd-group-file = 文件
+cmd-group-writing = 写作与格式
 cmd-group-edit = 编辑
-cmd-group-find = 查找
-cmd-group-tree = 文件树
-cmd-group-view = 视图
+cmd-group-search = 查找与导航
+cmd-group-file = 文件与工作区
+cmd-group-view = 视图与窗口
+cmd-group-agent = AI 归属
+cmd-group-terminal = 终端
 
 cmd-save-all = 保存全部
 cmd-reload-all = 从磁盘重新加载所有文件
@@ -302,8 +303,8 @@ cmd-always-on-top = 切换窗口置顶
 
 cmd-recent-files = 工作区最近打开的文件
 
-cmd-markdown-toggle-task = Markdown 切换所选任务框
-cmd-markdown-preserve-line-breaks = Markdown 切换普通换行显示
+cmd-markdown-toggle-task = 任务列表
+cmd-markdown-preserve-line-breaks = 切换普通换行显示
 
 cmd-move-tab-to-window = 将标签移到新窗口
 cmd-open-in-new-tab = 在新标签页中打开

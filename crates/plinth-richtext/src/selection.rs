@@ -267,6 +267,13 @@ mod tests {
             numbers: false,
             tall: 400.0,
             horizontal_scroll: true,
+            code_word_wrap: true,
+            table_horizontal_scroll: true,
+            task_strikethrough: true,
+            mermaid_enabled: true,
+            math_left_align: false,
+            hide_front_matter: false,
+            base_embeds_rev: 0,
         };
         let mut laid = None;
         renderer.draw(|frame| {
@@ -291,6 +298,8 @@ mod tests {
                 decorations: None,
                 table_widths: None,
                 table_widths_rev: 0,
+                base_embeds: None,
+                base_embeds_rev: 0,
             };
             let (mut built, _) =
                 Laid::build(input, frame, &parsed, key, 1, None, Vec::new(), None, None);
@@ -302,5 +311,85 @@ mod tests {
         assert_eq!(tx, 0.0);
         assert!(ty > laid.body_bottom());
         assert!(th > 0.0);
+    }
+
+    #[test]
+    fn hide_front_matter_collapses_block_zero_to_zero_height() {
+        use plinth_render::{Color, Renderer};
+        use plinth_theme::TypesetStyle;
+
+        use crate::Laid;
+        use crate::layout::LayoutInput;
+
+        let doc = "---\ntitle: Hello\ntags: [a, b]\n---\n\n# Body Heading\n";
+        let rope = ropey::Rope::from_str(doc);
+        let parsed = plinth_markdown::parse(doc);
+        assert!(parsed.properties.is_some());
+
+        let mut renderer =
+            Renderer::offscreen(600.0, 400.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+        let mut memo = plinth_typeset::Memo::default();
+        let toggled = std::collections::HashSet::new();
+        let key = Key {
+            width: 536.0,
+            base: 16.0,
+            line_height: 1.5,
+            paragraph_gap: 0.7,
+            letter_spacing: 0.0,
+            fonts: 1,
+            theme_rev: 1,
+            text: Color::hex(0x202020),
+            background: Color::hex(0xffffff),
+            images: 0,
+            numbers: false,
+            tall: 400.0,
+            horizontal_scroll: true,
+            code_word_wrap: true,
+            table_horizontal_scroll: true,
+            task_strikethrough: true,
+            mermaid_enabled: true,
+            math_left_align: false,
+            hide_front_matter: true,
+            base_embeds_rev: 0,
+        };
+        let mut laid = None;
+        renderer.draw(|frame| {
+            let token = |_| Color::hex(0);
+            let image_path = |_: &str| None;
+            let input = LayoutInput {
+                style: &TypesetStyle::BUILTIN,
+                rope: Some(&rope),
+                preedit: "",
+                surface: key.background,
+                accent: Color::hex(0x3574f0),
+                colors: plinth_typeset::Colors::new(
+                    key.text,
+                    Color::hex(0x707070),
+                    Color::hex(0x3574f0),
+                    false,
+                ),
+                dark: false,
+                token: &token,
+                images: &(),
+                image_path: &image_path,
+                memo: &mut memo,
+                toggled: &toggled,
+                editable: false,
+                checked: true,
+                properties: None,
+                decorations: None,
+                table_widths: None,
+                table_widths_rev: 0,
+                base_embeds: None,
+                base_embeds_rev: 0,
+            };
+            let (built, _) =
+                Laid::build(input, frame, &parsed, key, 1, None, Vec::new(), None, None);
+            laid = Some(built);
+        });
+        let laid = laid.unwrap();
+        assert_eq!(laid.block_at(0).unwrap().height, 0.0);
+        assert_eq!(laid.top(1), 0.0);
+        assert!(laid.block_at(1).unwrap().height > 0.0);
     }
 }

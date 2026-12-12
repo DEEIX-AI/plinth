@@ -8,6 +8,31 @@ use plinth_theme::{Scheme, ThemeLocks, ThemeRecipe};
 use super::*;
 use crate::theme::registry::ThemeRegistry;
 
+/// 外观设置页预置的高可读性强调色表。
+pub(crate) const ACCENT_PRESETS: &[(&str, &str)] = &[
+    ("steel", "#3975B1"),
+    ("cobalt", "#3B5B94"),
+    ("pine", "#285E50"),
+    ("amber", "#B45309"),
+    ("terracotta", "#B84A39"),
+    ("iris", "#6D4C9D"),
+    ("plum", "#9D3B72"),
+];
+
+/// 返回预置强调色的本地化显示名称。
+pub(crate) fn accent_preset_label(id: &str) -> &'static str {
+    match id {
+        "steel" => t!("settings-accent-color-steel"),
+        "cobalt" => t!("settings-accent-color-cobalt"),
+        "pine" => t!("settings-accent-color-pine"),
+        "amber" => t!("settings-accent-color-amber"),
+        "terracotta" => t!("settings-accent-color-terracotta"),
+        "iris" => t!("settings-accent-color-iris"),
+        "plum" => t!("settings-accent-color-plum"),
+        _ => "",
+    }
+}
+
 /// 外观设置页「随机主题」的临时预览状态。
 #[derive(Debug, Default)]
 pub(crate) struct ThemeMixerState {
@@ -16,6 +41,28 @@ pub(crate) struct ThemeMixerState {
 }
 
 impl App {
+    /// 返回用户显式覆盖的强调色；临时随机主题预览期间不覆盖主题自身的配色。
+    pub(crate) fn configured_accent_color(&self) -> Option<plinth_theme::Rgba> {
+        if self.theme_preview.is_some() {
+            return None;
+        }
+        self.config
+            .ui_accent_color
+            .as_deref()
+            .and_then(plinth_theme::parse_hex_rgb)
+    }
+
+    /// 设置自定义强调色（`None` 表示自动跟随当前主题）并写回配置。
+    pub(in crate::app) fn set_accent_color(&mut self, hex: Option<String>) {
+        self.config.ui_accent_color = hex
+            .as_deref()
+            .and_then(plinth_theme::parse_hex_rgb)
+            .map(plinth_theme::format_hex_rgb);
+        self.select_theme(self.palette.dark);
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 返回「浅色主题 / 深色主题」下拉框当前展示的名称。
     pub(crate) fn theme_dropdown_label(&self, dark: bool) -> String {
         if let Some(recipe) = &self.settings.theme_mixer.recipe
@@ -33,7 +80,6 @@ impl App {
     }
 
     /// 若当前槽位选用的是已安装的自定义主题，返回它在 `ThemeRegistry::custom` 中的索引。
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn active_custom_theme_index(&self, dark: bool) -> Option<usize> {
         let active_id = self
             .themes
@@ -297,6 +343,159 @@ impl App {
                     t!("settings-theme-remove-failed", error = error),
                 );
             }
+        }
+    }
+
+    /// Opens the quick-picker listing all installed built-in and custom themes.
+    pub(in crate::app) fn open_theme_picker(&mut self) {
+        use crate::app::workspace::picker::ThemePickerRow;
+
+        self.finish_name_input();
+        let mut rows = Vec::new();
+        for dark in [self.palette.dark, !self.palette.dark] {
+            for (index, theme) in ThemeRegistry::builtins(dark).iter().enumerate() {
+                rows.push(ThemePickerRow {
+                    dark,
+                    custom_index: None,
+                    builtin_index: Some(index),
+                    id: theme.meta.id.clone(),
+                    name: theme.meta.name.clone(),
+                });
+            }
+            let mut customs: Vec<(usize, String, String)> = self
+                .themes
+                .custom_entries(dark)
+                .map(|(index, theme)| (index, theme.meta.id.clone(), theme.meta.name.clone()))
+                .collect();
+            customs.sort_by_key(|a| a.2.to_lowercase());
+            for (index, id, name) in customs {
+                rows.push(ThemePickerRow {
+                    dark,
+                    custom_index: Some(index),
+                    builtin_index: None,
+                    id,
+                    name,
+                });
+            }
+        }
+        let picker = &mut self.overlays.picker;
+        picker.places = None;
+        picker.notebook = None;
+        picker.property = None;
+        picker.folders = false;
+        picker.languages = false;
+        picker.recent_only = false;
+        picker.local_history = false;
+        picker.history_entries.clear();
+        picker.theme_rows = rows;
+        picker.themes = true;
+        picker.open = true;
+        picker.doc = self.editor.active().map(|d| d.id);
+        picker.input.set_text("");
+        self.focus = Focus::Picker;
+        self.picker_refresh();
+        if let Some(at) = self.overlays.picker.hits.iter().position(|&hit| {
+            self.overlays.picker.theme_rows.get(hit).is_some_and(|row| {
+                row.dark == self.palette.dark && self.theme_picker_is_active(row)
+            })
+        }) {
+            self.overlays.picker.selected = at;
+        }
+        self.relayout();
+        self.reset_blink();
+        self.request_redraw();
+    }
+
+    /// Re-filters the installed theme picker rows against the current search query.
+    pub(in crate::app) fn theme_picker_refresh(&mut self) {
+        use crate::app::input::palette::{needle, rate};
+
+        let query = needle(self.overlays.picker.input.text());
+        if query.is_empty() {
+            self.overlays.picker.hits = (0..self.overlays.picker.theme_rows.len()).collect();
+        } else {
+            let mut ranked: Vec<_> = self
+                .overlays
+                .picker
+                .theme_rows
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| {
+                    let by_name = rate(&query, &row.name);
+                    let by_id = rate(&query, &row.id);
+                    let best = match (by_name, by_id) {
+                        (Some(a), Some(b)) => a.min(b),
+                        (Some(a), None) | (None, Some(a)) => a,
+                        (None, None) => return None,
+                    };
+                    Some((best, index))
+                })
+                .collect();
+            ranked.sort_by_key(|&(score, index)| (score, index));
+            self.overlays.picker.hits = ranked.into_iter().map(|(_, index)| index).collect();
+        }
+        if self.overlays.picker.hits.is_empty() {
+            self.overlays.picker.selected = 0;
+        } else {
+            self.overlays.picker.selected = self
+                .overlays
+                .picker
+                .selected
+                .min(self.overlays.picker.hits.len() - 1);
+        }
+        self.overlays.picker.scroll = 0.0;
+    }
+
+    /// Character indices in the visible theme row's name matched by the picker query.
+    pub(crate) fn theme_matched(&self, visible_index: usize) -> Vec<usize> {
+        use crate::app::input::palette::{matched, needle};
+
+        let Some(&hit) = self.overlays.picker.hits.get(visible_index) else {
+            return Vec::new();
+        };
+        let Some(row) = self.overlays.picker.theme_rows.get(hit) else {
+            return Vec::new();
+        };
+        matched(&needle(self.overlays.picker.input.text()), &row.name)
+    }
+
+    /// Returns whether `row` is currently selected for its light/dark polarity.
+    pub(crate) fn theme_picker_is_active(
+        &self,
+        row: &crate::app::workspace::picker::ThemePickerRow,
+    ) -> bool {
+        if row.custom_index.is_some() {
+            return self.active_custom_theme_index(row.dark) == row.custom_index;
+        }
+        if self.active_custom_theme_index(row.dark).is_some() {
+            return false;
+        }
+        let configured = if row.dark {
+            self.config.dark_theme.as_deref()
+        } else {
+            self.config.light_theme.as_deref()
+        };
+        row.builtin_index == Some(plinth_theme::theme_index(row.dark, configured))
+    }
+
+    /// Applies the selected theme row and closes the quick-picker.
+    pub(in crate::app) fn theme_picker_accept(&mut self) {
+        let row = self
+            .overlays
+            .picker
+            .hits
+            .get(self.overlays.picker.selected)
+            .copied()
+            .and_then(|hit| self.overlays.picker.theme_rows.get(hit))
+            .cloned();
+        self.close_picker();
+        let Some(row) = row else {
+            return;
+        };
+        if let Some(index) = row.custom_index {
+            self.select_custom_theme(row.dark, index);
+        } else if let Some(index) = row.builtin_index {
+            self.select_builtin_theme(row.dark, index);
         }
     }
 }

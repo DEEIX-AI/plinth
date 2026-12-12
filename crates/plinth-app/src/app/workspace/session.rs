@@ -173,11 +173,20 @@ impl App {
             .unwrap_or_default();
         if self.panels.sidebar.manual_sort {
             self.panels.sidebar.sort_by_modified = false;
+            self.panels.sidebar.sort_by_created = false;
         }
         let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
+        let pinned_notes = session
+            .as_ref()
+            .map(|s| s.pinned_notes.clone())
+            .unwrap_or_default();
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
             ws.set_manual_sort(manual_sort);
+            ws.set_pinned_notes(pinned_notes);
+        }
+        if !manual_sort {
+            self.apply_file_tree_sort_order();
         }
         // 单独打开一组中的打开的目录时不恢复附加的目录，这一组仍记在会话里。
         let alone = self.disk.open_alone.take().is_some_and(|path| path == root);
@@ -427,11 +436,15 @@ impl App {
     /// 内容包括：有路径且仍在磁盘上的标签、有备份的未保存内容、书签、折叠的块、大纲里收起的
     /// 符号、各 PDF 文件的阅读位置，以及当前标签。
     pub(in crate::app) fn remember_session(&mut self) {
+        if self.window.standalone_doc || self.settings.standalone {
+            return;
+        }
         let folder = self.editor.root().map(Path::to_path_buf);
 
         let mut tabs = Vec::new();
         let mut active = None;
         let mut slots = Vec::new();
+        let mut pinned_tabs = Vec::new();
         for (i, doc) in self.editor.documents.iter().enumerate() {
             let Some(tab) = self.session_tab(doc) else {
                 continue;
@@ -439,10 +452,19 @@ impl App {
             if self.editor.active == Some(i) {
                 active = Some(tabs.len());
             }
+            if doc.is_pinned() {
+                pinned_tabs.push(tabs.len());
+            }
             slots.push((doc.id, tabs.len()));
             tabs.push(tab);
         }
         let panes = self.session_panes(&slots);
+        let pinned_notes = self
+            .editor
+            .workspace
+            .as_ref()
+            .map(plinth_editor::Workspace::pinned_notes)
+            .unwrap_or_default();
 
         let terminal = folder.as_ref().and_then(|_| self.terminal_session());
         let mut folders = self.extra_folders();
@@ -539,6 +561,8 @@ impl App {
                 sidebar_hidden,
                 manual_sort,
                 manual_orders,
+                pinned_notes,
+                pinned_tabs,
                 window,
                 panes,
             };

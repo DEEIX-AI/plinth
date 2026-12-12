@@ -2,19 +2,19 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use plinth_core::{Change, EditKind, Selection, Transaction};
 use plinth_i18n::t;
 use plinth_preview::note_links::{LinkSyntax, ReferenceKind, extract_references, is_web};
 
 use crate::app::preview::markdown::{local_target, percent_decode};
 
+use super::link_rewrite::{LinkRewriteFile, LinkRewritePlan};
 use super::*;
 
 const MAX_LINK_REWRITE_BYTES: u64 = 4 << 20;
 
 impl App {
     /// 同步重命名/移动后的预览缓存、`.plinth/attribution/` 元数据、断链索引，以及受影响的
-    /// `[[双链]]` 与相对 Markdown 链接/图片路径。
+    /// `[[双链]]` 与相对 Markdown 链接/图片路径（遵循 `files.autoUpdateLinks` 策略）。
     pub(super) fn relocate_workspace_references(&mut self, from: &Path, to: &Path) {
         self.preview.markdown.relocate_paths(from, to);
         let touched = [from.to_path_buf(), to.to_path_buf()];
@@ -29,86 +29,90 @@ impl App {
         let from_canon = plinth_editor::canonical_source(from, &to_canon);
 
         self.relocate_attribution(&root, &root_canon, from, &from_canon, to, &to_canon);
-        let Some((from_rel, to_rel)) =
+
+        let policy = self.auto_update_links_policy();
+        if policy == plinth_config::LinkUpdatePolicy::Never {
+            return;
+        }
+        let Some((_from_rel, _to_rel)) =
             relative_pair(&root, &root_canon, from, &from_canon, to, &to_canon)
         else {
             return;
         };
-        let _ = (from_rel, to_rel);
 
-        let md_files = collect_markdown_notes(&root_canon);
-        if md_files.is_empty() {
+        let Some(plan) =
+            self.plan_relocated_links(from, to, &root_canon, &from_canon, &to_canon, dir_move)
+        else {
+            return;
+        };
+        if plan.edits.is_empty() {
             return;
         }
 
-        let mut updated_notes = 0usize;
-        let mut updated_links = 0usize;
-        let moving_markdown = !dir_move && is_markdown_file(&to_canon);
+        if policy == plinth_config::LinkUpdatePolicy::Ask && self.window.handle.is_some() {
+            let files = plan.edits.len();
+            let links: usize = plan.edits.iter().map(|e| e.replacements).sum();
+            let name = plinth_editor::display_name(&plan.new_path);
+            let message = t!("workspace-links-confirm-title", name = name);
+            let detail = t!(
+                "workspace-links-confirm-detail",
+                files = files,
+                links = links
+            );
+            let confirm = t!("workspace-links-confirm-button");
+            self.show_confirm(&message, &detail, confirm, move |ok| {
+                ok.then(|| UserEvent::ApplyLinkRewrites(Box::new(plan.clone())))
+            });
+            return;
+        }
+
+        self.apply_link_rewrites(plan);
+    }
+
+    /// 扫描工作区笔记，构造重命名/移动 `from -> to` 的链接改写计划。
+    fn plan_relocated_links(
+        &self,
+        from: &Path,
+        to: &Path,
+        root_canon: &Path,
+        from_canon: &Path,
+        to_canon: &Path,
+        dir_move: bool,
+    ) -> Option<LinkRewritePlan> {
+        let md_files = collect_markdown_notes(root_canon);
+        if md_files.is_empty() {
+            return None;
+        }
+        let moving_markdown = !dir_move && is_markdown_file(to_canon);
+        let mut edits = Vec::new();
 
         for note_path in md_files {
             let Some(text) = self.note_text_for_relocate(&note_path) else {
                 continue;
             };
-            let old_note_path =
-                rebase(&note_path, &to_canon, &from_canon).unwrap_or_else(|| note_path.clone());
-            let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
-
-            for r in extract_references(&text) {
-                if let Some(replacement) = match r.syntax {
-                    LinkSyntax::Wiki => rewrite_wiki_reference(
-                        &text[r.source.clone()],
-                        &root_canon,
-                        &old_note_path,
-                        &from_canon,
-                        &to_canon,
-                        moving_markdown,
-                        dir_move,
-                    ),
-                    LinkSyntax::Markdown => rewrite_markdown_reference(
-                        &text[r.source.clone()],
-                        r.kind,
-                        &old_note_path,
-                        &note_path,
-                        &from_canon,
-                        &to_canon,
-                    ),
-                } && replacement != text[r.source.clone()]
-                {
-                    edits.push((r.source, replacement));
-                }
-            }
-
-            if edits.is_empty() {
+            let Some((next_text, replacements)) = rewrite_relocated_note_text(
+                &text,
+                root_canon,
+                &note_path,
+                from_canon,
+                to_canon,
+                moving_markdown,
+                dir_move,
+            ) else {
                 continue;
-            }
-            edits.sort_by_key(|(range, _)| range.start);
-            // 防御性过滤重叠替换范围，避免生成非法 UTF-8 偏移。
-            let mut non_overlapping = Vec::with_capacity(edits.len());
-            let mut last_end = 0usize;
-            for (range, repl) in edits {
-                if range.start >= last_end && range.end <= text.len() {
-                    last_end = range.end;
-                    non_overlapping.push((range, repl));
-                }
-            }
-            if non_overlapping.is_empty() {
-                continue;
-            }
-            let count = non_overlapping.len();
-            if self.apply_relocated_links(&note_path, &text, non_overlapping) {
-                updated_links += count;
-                updated_notes += 1;
-            }
+            };
+            edits.push(LinkRewriteFile {
+                path: note_path,
+                next_text,
+                replacements,
+            });
         }
 
-        if updated_links > 0 {
-            self.note_links_changed(true, &touched);
-            self.flash(t!(
-                "workspace-links-updated",
-                links = updated_links,
-                files = updated_notes
-            ));
-        }
+        Some(LinkRewritePlan {
+            old_path: from.to_path_buf(),
+            new_path: to.to_path_buf(),
+            edits,
+        })
     }
 
     fn relocate_attribution(
@@ -134,12 +138,12 @@ impl App {
     }
 
     fn note_text_for_relocate(&self, note_path: &Path) -> Option<String> {
-        if let Some(doc) = self
-            .editor
-            .documents
-            .iter()
-            .find(|doc| doc.path.as_deref() == Some(note_path) && doc.holds_file_text())
-        {
+        if let Some(doc) = self.editor.documents.iter().find(|doc| {
+            doc.holds_file_text()
+                && doc.path.as_deref().is_some_and(|p| {
+                    p == note_path || plinth_editor::canonical_path(p) == note_path
+                })
+        }) {
             return doc.text().rope().map(ToString::to_string);
         }
         let meta = plinth_backend::fs::metadata(note_path).ok()?;
@@ -148,60 +152,74 @@ impl App {
         }
         plinth_backend::fs::read_to_string(note_path).ok()
     }
+}
 
-    fn apply_relocated_links(
-        &mut self,
-        note_path: &Path,
-        original: &str,
-        edits: Vec<(std::ops::Range<usize>, String)>,
-    ) -> bool {
-        if let Some(doc) = self
-            .editor
-            .documents
-            .iter_mut()
-            .find(|doc| doc.path.as_deref() == Some(note_path) && doc.holds_file_text())
-            && doc.text_editable()
+/// 根据 `from_canon -> to_canon` 的移动改写单篇笔记中的双链与相对链接，无变化时返回 `None`。
+pub(super) fn rewrite_relocated_note_text(
+    text: &str,
+    root_canon: &Path,
+    note_path: &Path,
+    from_canon: &Path,
+    to_canon: &Path,
+    moving_markdown: bool,
+    dir_move: bool,
+) -> Option<(String, usize)> {
+    let old_note_path =
+        rebase(note_path, to_canon, from_canon).unwrap_or_else(|| note_path.to_path_buf());
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+
+    for r in extract_references(text) {
+        if let Some(replacement) = match r.syntax {
+            LinkSyntax::Wiki => rewrite_wiki_reference(
+                &text[r.source.clone()],
+                root_canon,
+                &old_note_path,
+                from_canon,
+                to_canon,
+                moving_markdown,
+                dir_move,
+            ),
+            LinkSyntax::Markdown => rewrite_markdown_reference(
+                &text[r.source.clone()],
+                r.kind,
+                &old_note_path,
+                note_path,
+                from_canon,
+                to_canon,
+            ),
+        } && replacement != text[r.source.clone()]
         {
-            let before = doc.selection;
-            let changes: Vec<Change> = edits
-                .into_iter()
-                .rev()
-                .map(|(range, insert)| {
-                    let start = original[..range.start].chars().count();
-                    Change {
-                        start,
-                        removed: original[range].to_owned(),
-                        inserted: insert,
-                    }
-                })
-                .collect();
-            let mapped = plinth_core::diff::map_positions(&changes, &[before.anchor, before.head]);
-            let end_after = original.chars().count() as isize
-                + changes
-                    .iter()
-                    .map(|c| {
-                        c.inserted.chars().count() as isize - c.removed.chars().count() as isize
-                    })
-                    .sum::<isize>();
-            let clamp_end = end_after.max(0) as usize;
-            let after = Selection {
-                anchor: mapped[0].min(clamp_end),
-                head: mapped[1].min(clamp_end),
-            };
-            doc.apply(Transaction::new(changes, before, after, EditKind::Other));
-            return true;
+            edits.push((r.source, replacement));
         }
-
-        let mut rebuilt = String::with_capacity(original.len());
-        let mut cursor = 0usize;
-        for (range, insert) in edits {
-            rebuilt.push_str(&original[cursor..range.start]);
-            rebuilt.push_str(&insert);
-            cursor = range.end;
-        }
-        rebuilt.push_str(&original[cursor..]);
-        plinth_config::files::write_atomic_bytes(note_path, rebuilt.as_bytes()).is_ok()
     }
+
+    if edits.is_empty() {
+        return None;
+    }
+    edits.sort_by_key(|(range, _)| range.start);
+    // 防御性过滤重叠替换范围，避免生成非法 UTF-8 偏移。
+    let mut non_overlapping = Vec::with_capacity(edits.len());
+    let mut last_end = 0usize;
+    for (range, repl) in edits {
+        if range.start >= last_end && range.end <= text.len() {
+            last_end = range.end;
+            non_overlapping.push((range, repl));
+        }
+    }
+    if non_overlapping.is_empty() {
+        return None;
+    }
+
+    let replacements = non_overlapping.len();
+    let mut rebuilt = String::with_capacity(text.len());
+    let mut cursor = 0usize;
+    for (range, insert) in non_overlapping {
+        rebuilt.push_str(&text[cursor..range.start]);
+        rebuilt.push_str(&insert);
+        cursor = range.end;
+    }
+    rebuilt.push_str(&text[cursor..]);
+    (rebuilt != text).then_some((rebuilt, replacements))
 }
 
 fn relative_pair(
@@ -249,7 +267,7 @@ fn collect_markdown_notes(root: &Path) -> Vec<PathBuf> {
 fn is_markdown_file(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
 fn rewrite_wiki_reference(

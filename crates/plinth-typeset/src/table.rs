@@ -54,10 +54,12 @@ impl Cx<'_, '_> {
             self.column_bounds_cached(rows, cols, &live, pad_x, has_images, |r, c| {
                 para(head && r == 0, c)
             });
-        let readable_size = if self.horizontal_scroll { base } else { 0.0 };
+        let allow_hscroll = self.horizontal_scroll && out.options.table_horizontal_scroll;
+        let readable_size = if allow_hscroll { base } else { 0.0 };
         let widths = column_widths(&min, &max, width, readable_size, has_images, custom);
         let total: f32 = widths.iter().sum::<f32>() + 1.0;
         let record = record_patch
+            && allow_hscroll
             && custom.is_none()
             && self.style.table == plinth_theme::TableStyle::Grid
             && rows.len() >= block::HUGE_TABLE_ROWS
@@ -169,13 +171,14 @@ impl Cx<'_, '_> {
         });
         let mut height = top - y + 1.0;
         // 比正文宽：记下表格的各项，绘制时横向平移；下方留出滚动条的位置。
-        if total > width + 0.5 {
+        if allow_hscroll && total > width + 0.5 {
             height += SCROLL_BAR_ROOM;
             out.scrolls.push(Scroller {
                 items: u32::try_from(first_item).unwrap_or(u32::MAX)
                     ..u32::try_from(out.items.len()).unwrap_or(u32::MAX),
                 rect: Rect::new(x, y, width, height),
                 content: total,
+                clip_to_rect: false,
             });
         }
         if record && let Some(col_bounds) = col_bounds {
@@ -364,7 +367,12 @@ impl Cx<'_, '_> {
         let cell = (!content.is_empty()).then(|| {
             let caret = raw.caret.saturating_sub(start).min(content.len());
             let preedit = raw.preedit.as_deref();
-            let mut inline = plinth_markdown::reveal::reveal_table_cell(content, caret, preedit);
+            let mut inline = plinth_markdown::reveal::reveal_table_cell_with_options(
+                content,
+                caret,
+                preedit,
+                raw.parse_options,
+            );
             inline.source = start;
             inline
         });

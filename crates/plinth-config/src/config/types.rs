@@ -50,6 +50,15 @@ pub enum AutoSave {
 impl AutoSave {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Off, Self::OnFocusChange, Self::AfterDelay];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::OnFocusChange => "onFocusChange",
+            Self::AfterDelay => "afterDelay",
+        }
+    }
 }
 
 /// 把目录拖进已打开目录的窗口时怎样处理。
@@ -67,6 +76,15 @@ pub enum FolderDrop {
 impl FolderDrop {
     /// 全部取值，按设置菜单中的顺序排列。
     pub const ALL: [Self; 3] = [Self::Ask, Self::Add, Self::Open];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Add => "add",
+            Self::Open => "open",
+        }
+    }
 }
 
 /// 将非图片文件拖入 Markdown 正文编辑区时的默认动作。
@@ -105,6 +123,58 @@ pub enum StartupBehavior {
     /// 恢复上次打开的文件夹和文件标签。
     #[default]
     RestoreFilesAndFolders,
+}
+
+/// 外部传入单个文档（不属于当前已打开工作区）时的打开方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExternalFileOpen {
+    /// 在无侧栏、无标签栏、无状态栏的纯净独立窗口中打开（默认）。
+    #[default]
+    Standalone,
+    /// 在当前活动窗口的新标签页中打开。
+    NewTab,
+    /// 在新建的完整工作区窗口中打开。
+    NewWindow,
+}
+
+impl ExternalFileOpen {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Standalone, Self::NewTab, Self::NewWindow];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::NewTab => "new-tab",
+            Self::NewWindow => "new-window",
+        }
+    }
+}
+
+/// 状态栏与文档统计的字数计算口径（`ui.wordCountUnit`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WordCountUnit {
+    /// 中日韩按字、西文按词统计（默认）。
+    #[default]
+    Words,
+    /// 统计正文可见非空白字符数。
+    Characters,
+    /// 统计正文字符数（含行内空格，不含换行）。
+    CharactersWithSpaces,
+}
+
+impl WordCountUnit {
+    /// 全部取值，按设置菜单中的顺序排列。
+    pub const ALL: [Self; 3] = [Self::Words, Self::Characters, Self::CharactersWithSpaces];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Words => "words",
+            Self::Characters => "characters",
+            Self::CharactersWithSpaces => "characters-with-spaces",
+        }
+    }
 }
 
 impl StartupBehavior {
@@ -147,6 +217,16 @@ impl RenderWhitespace {
         RenderWhitespace::Trailing,
         RenderWhitespace::All,
     ];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Selection => "selection",
+            Self::Trailing => "trailing",
+            Self::All => "all",
+        }
+    }
 }
 
 /// Markdown 预览正文的最大宽度：更宽的预览中正文居中、两侧留白。
@@ -164,6 +244,15 @@ pub enum TextWidth {
 impl TextWidth {
     /// 全部选项，顺序与设置中菜单的顺序一致。
     pub const ALL: [TextWidth; 3] = [TextWidth::Standard, TextWidth::Wide, TextWidth::Full];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Wide => "wide",
+            Self::Full => "full",
+        }
+    }
 }
 
 /// 配色方案的选择。
@@ -175,6 +264,20 @@ pub enum ThemeChoice {
     Dark,
     /// 强制使用浅色配色。
     Light,
+}
+
+impl ThemeChoice {
+    /// 全部选项。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Dark, Self::Light];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
 }
 
 /// 导出 PDF 的默认纸张尺寸。
@@ -306,6 +409,495 @@ impl FileTreeVisibility {
     }
 }
 
+/// 整体界面布局预设：按使用场景切换顶栏、侧栏与状态栏组合。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LayoutPreset {
+    /// 极简沉浸（Bear / iA Writer 风格）：隐藏杂项，单文件面包屑，专注正文。
+    Minimal,
+    /// 清透文档（QuietMD 风格，默认）：单文件面包屑，多文件自动切换标签栏，隐藏 `.md` 扩展名。
+    #[default]
+    Document,
+    /// 全面工作台（Obsidian / IDE 风格）：常驻多标签与完整底部状态栏。
+    Workbench,
+}
+
+impl LayoutPreset {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 3] = [Self::Minimal, Self::Document, Self::Workbench];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Document => "document",
+            Self::Workbench => "workbench",
+        }
+    }
+}
+
+/// 顶栏标签页的展示策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabBarMode {
+    /// 仅在打开多个标签或分栏时显示标签栏；单文件时展示简洁路径面包屑。
+    #[default]
+    MultiOnly,
+    /// 始终显示标签栏，并在点击侧栏文档时以新标签打开。
+    Always,
+}
+
+impl TabBarMode {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::MultiOnly, Self::Always];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MultiOnly => "multi-only",
+            Self::Always => "always",
+        }
+    }
+}
+
+/// 侧栏文件树右键菜单风格。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TreeMenuStyle {
+    /// 笔记优先（Bear 风格）：笔记操作置顶，文件管理操作折叠到「文件与路径」子菜单。
+    #[default]
+    NoteFirst,
+    /// 传统文件树（Obsidian / IDE 风格）：直接展开文件与路径管理操作。
+    FileExplorer,
+}
+
+impl TreeMenuStyle {
+    /// 全部选项，顺序与设置中菜单的顺序一致。
+    pub const ALL: [Self; 2] = [Self::NoteFirst, Self::FileExplorer];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NoteFirst => "note-first",
+            Self::FileExplorer => "file-explorer",
+        }
+    }
+}
+
+/// 写作专注模式范围：关闭、高亮当前句或当前段（淡化周围内容）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FocusMode {
+    /// 关闭专注模式。
+    #[default]
+    Off,
+    /// 仅高亮光标所在句。
+    Sentence,
+    /// 仅高亮光标所在段。
+    Paragraph,
+}
+
+impl FocusMode {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Off, Self::Sentence, Self::Paragraph];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Sentence => "sentence",
+            Self::Paragraph => "paragraph",
+        }
+    }
+
+    /// 是否开启了任一粒度的专注模式。
+    pub fn is_on(self) -> bool {
+        self != Self::Off
+    }
+}
+
+/// 实时排版视图中单击正文链接时的行为。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkClickBehavior {
+    /// 单击进入编辑文字，按住 `⌘`/`Ctrl` 单击打开链接（默认）。
+    #[default]
+    Edit,
+    /// 直接单击打开链接。
+    Open,
+}
+
+impl LinkClickBehavior {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 2] = [Self::Edit, Self::Open];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Open => "open",
+        }
+    }
+}
+
+/// YAML Front Matter 属性头展示模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FrontMatterView {
+    /// 结构化可编辑属性卡片（默认）。
+    #[default]
+    Properties,
+    /// 保留并渲染为高亮 YAML 源码代码块。
+    Source,
+    /// 在写作与预览视图中隐藏文档首部的 YAML 属性块。
+    Hidden,
+}
+
+impl FrontMatterView {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Properties, Self::Source, Self::Hidden];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Properties => "properties",
+            Self::Source => "source",
+            Self::Hidden => "hidden",
+        }
+    }
+}
+
+/// 快捷键或工具栏新建无序列表时默认使用的项目符号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BulletMarker {
+    /// 连字符 `-`（默认）。
+    #[default]
+    Dash,
+    /// 星号 `*`。
+    Asterisk,
+    /// 加号 `+`。
+    Plus,
+}
+
+impl BulletMarker {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Dash, Self::Asterisk, Self::Plus];
+
+    /// 返回实际写入 Markdown 正文的 ASCII 标记字符。
+    pub const fn as_char(self) -> char {
+        match self {
+            Self::Dash => '-',
+            Self::Asterisk => '*',
+            Self::Plus => '+',
+        }
+    }
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Dash => "-",
+            Self::Asterisk => "*",
+            Self::Plus => "+",
+        }
+    }
+}
+
+/// 块级数学公式的默认水平对齐方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MathAlign {
+    /// 居中对齐（默认）。
+    #[default]
+    Center,
+    /// 左对齐。
+    Left,
+}
+
+impl MathAlign {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 2] = [Self::Center, Self::Left];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Center => "center",
+            Self::Left => "left",
+        }
+    }
+}
+
+/// 删除文件树条目时的处理去向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TrashDestination {
+    /// 移至系统废纸篓 / 回收站（默认）。
+    #[default]
+    SystemTrash,
+    /// 移至当前工作区根目录下的 `.trash/` 目录。
+    WorkspaceTrash,
+    /// 直接从磁盘永久删除。
+    Permanent,
+}
+
+impl TrashDestination {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::SystemTrash, Self::WorkspaceTrash, Self::Permanent];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SystemTrash => "system-trash",
+            Self::WorkspaceTrash => "workspace-trash",
+            Self::Permanent => "permanent",
+        }
+    }
+}
+
+/// 新建纯文本或 Markdown 笔记时默认使用的文件扩展名。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefaultNoteExt {
+    /// `.md`（默认）。
+    #[default]
+    Md,
+    /// `.markdown`。
+    Markdown,
+    /// `.txt`。
+    Txt,
+}
+
+impl DefaultNoteExt {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Md, Self::Markdown, Self::Txt];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Md => "md",
+            Self::Markdown => "markdown",
+            Self::Txt => "txt",
+        }
+    }
+
+    /// 返回带前缀点号的扩展名字符串。
+    pub const fn dot_ext(self) -> &'static str {
+        match self {
+            Self::Md => ".md",
+            Self::Markdown => ".markdown",
+            Self::Txt => ".txt",
+        }
+    }
+}
+
+/// 工作区文件树默认排序规则。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileTreeSortOrder {
+    /// 按名称升序 A → Z（默认）。
+    #[default]
+    NameAsc,
+    /// 按名称降序 Z → A。
+    NameDesc,
+    /// 按最近修改时间由新到旧。
+    ModifiedDesc,
+    /// 按最近创建时间由新到旧。
+    CreatedDesc,
+}
+
+impl FileTreeSortOrder {
+    /// 全部选项，顺序与设置下拉菜单一致。
+    pub const ALL: [Self; 4] = [
+        Self::NameAsc,
+        Self::NameDesc,
+        Self::ModifiedDesc,
+        Self::CreatedDesc,
+    ];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NameAsc => "name-asc",
+            Self::NameDesc => "name-desc",
+            Self::ModifiedDesc => "modified-desc",
+            Self::CreatedDesc => "created-desc",
+        }
+    }
+}
+
+/// 重命名或移动文档时是否同步更新工作区内指向该文档的内部链接。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkUpdatePolicy {
+    /// 自动静默更新所有双链与相对 Markdown 链接（默认）。
+    #[default]
+    Always,
+    /// 检测到引用时弹窗询问用户是否更新。
+    Ask,
+    /// 不修改其他文档中的链接。
+    Never,
+}
+
+impl LinkUpdatePolicy {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Always, Self::Ask, Self::Never];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Always => "always",
+            Self::Ask => "ask",
+            Self::Never => "never",
+        }
+    }
+}
+
+/// 拖入或粘贴本地图片时的默认处理策略。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImageInsertAction {
+    /// 仅把工作区外图片复制到附件目录，工作区内图片直接引用（默认）。
+    #[default]
+    CopyExternal,
+    /// 无论原图位置在哪，统一复制到当前附件目录。
+    CopyAlways,
+    /// 不复制文件，直接写入指向原路径的链接。
+    KeepPath,
+}
+
+impl ImageInsertAction {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::CopyExternal, Self::CopyAlways, Self::KeepPath];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CopyExternal => "copy-external",
+            Self::CopyAlways => "copy-always",
+            Self::KeepPath => "keep-path",
+        }
+    }
+}
+
+/// 插入图片时写入 Markdown 的路径格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ImagePathStyle {
+    /// 相对当前文档目录的紧凑相对路径（如 `assets/pic.png`，默认）。
+    #[default]
+    Relative,
+    /// 强制附带 `./` 前缀的相对路径（如 `./assets/pic.png`）。
+    DotSlash,
+    /// 规范化后的绝对路径（如 `/Users/.../assets/pic.png`）。
+    Absolute,
+}
+
+impl ImagePathStyle {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::Relative, Self::DotSlash, Self::Absolute];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Relative => "relative",
+            Self::DotSlash => "dot-slash",
+            Self::Absolute => "absolute",
+        }
+    }
+}
+
+/// 导出 PNG 长图时使用的像素缩放倍率。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportImageScale {
+    /// 1x 标准分辨率。
+    OneX,
+    /// 2x 高清视网膜分辨率（默认）。
+    #[default]
+    TwoX,
+    /// 3x 超清打印倍率。
+    ThreeX,
+}
+
+impl ExportImageScale {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::OneX, Self::TwoX, Self::ThreeX];
+
+    /// 返回数值倍率（`1.0` / `2.0` / `3.0`）。
+    pub const fn as_f32(self) -> f32 {
+        match self {
+            Self::OneX => 1.0,
+            Self::TwoX => 2.0,
+            Self::ThreeX => 3.0,
+        }
+    }
+
+    /// 把浮点倍率对齐到最近的标准档位。
+    pub fn from_f32(scale: f32) -> Self {
+        if scale < 1.5 {
+            Self::OneX
+        } else if scale < 2.5 {
+            Self::TwoX
+        } else {
+            Self::ThreeX
+        }
+    }
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OneX => "1x",
+            Self::TwoX => "2x",
+            Self::ThreeX => "3x",
+        }
+    }
+}
+
+/// 导出成功完成后的默认后置动作。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ExportAfterAction {
+    /// 仅在状态栏提示导出完成（默认）。
+    #[default]
+    None,
+    /// 在系统文件管理器（访达 / 资源管理器）中显示导出文件。
+    RevealInFolder,
+    /// 使用系统默认应用直接打开导出文件。
+    OpenFile,
+}
+
+impl ExportAfterAction {
+    /// 全部选项，顺序与设置中分段胶囊一致。
+    pub const ALL: [Self; 3] = [Self::None, Self::RevealInFolder, Self::OpenFile];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::RevealInFolder => "reveal",
+            Self::OpenFile => "open",
+        }
+    }
+}
+
+/// 状态栏创建日期 / 编辑日期的显示格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusBarDateFormat {
+    /// 相对时间（`刚刚`、`3 分钟前`、`今天 14:18`、`昨天 09:30`）。
+    Relative,
+    /// 简洁日期时间（`MM-DD HH:MM`，默认）。
+    #[default]
+    ShortDateTime,
+    /// 完整日期时间（`YYYY-MM-DD HH:MM`）。
+    FullDateTime,
+    /// 仅日期（`YYYY-MM-DD`）。
+    DateOnly,
+}
+
+impl StatusBarDateFormat {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 4] = [
+        Self::Relative,
+        Self::ShortDateTime,
+        Self::FullDateTime,
+        Self::DateOnly,
+    ];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Relative => "relative",
+            Self::ShortDateTime => "short",
+            Self::FullDateTime => "full",
+            Self::DateOnly => "date",
+        }
+    }
+}
+
 /// 应用内更新检查使用的版本通道。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UpdateChannel {
@@ -317,7 +909,7 @@ pub enum UpdateChannel {
 }
 
 impl UpdateChannel {
-    /// 全部选项，顺序与设置中菜单一致。
+    /// 全部选项，顺序与设置中分段控件一致。
     pub const ALL: [Self; 2] = [Self::Stable, Self::Beta];
 
     /// 返回该变体在配置文件里的写法。

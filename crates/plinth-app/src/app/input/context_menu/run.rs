@@ -30,6 +30,13 @@ impl App {
         match menu.target {
             MenuTarget::AppMenu => match command {
                 MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::CheckForUpdates => {
+                    if self.can_check_updates() {
+                        self.settings_check_updates();
+                    } else {
+                        self.open_settings_page(Some(crate::layout::SettingsPage::General));
+                    }
+                }
                 MenuCommand::OpenLink(_, url) => {
                     if let Err(error) = crate::system::open_url(url) {
                         self.flash(error.to_string());
@@ -38,12 +45,54 @@ impl App {
                 MenuCommand::ToggleFullscreen => self.toggle_fullscreen(),
                 _ => {}
             },
-            MenuTarget::Tree(path) => self.run_tree_command(command, path),
-            MenuTarget::Picture(path) => {
-                if command == MenuCommand::CopyImagePixels {
-                    self.copy_image_pixels(path);
+            MenuTarget::DocumentMore => match command {
+                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::LayoutPreset(preset) => self.apply_layout_preset(preset),
+                MenuCommand::ContentWidth(None) => self.set_markdown_content_width(None),
+                MenuCommand::ContentWidth(Some(i)) => {
+                    if let Some(&v) = crate::layout::CONTENT_WIDTH_OPTIONS.get(i) {
+                        self.set_markdown_content_width(Some(v));
+                    }
                 }
-            }
+                MenuCommand::ContentWidthFull => self.set_markdown_content_width_full(),
+                MenuCommand::OpenInStandaloneWindow => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.link
+                            .shared
+                            .request(crate::plinth::Request::OpenStandaloneFile(path));
+                    }
+                }
+                MenuCommand::CopyPath => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.copy_path(&path, false);
+                    }
+                }
+                MenuCommand::PropertyType(_) => {
+                    if let Some(doc) = self.editor.active() {
+                        self.run_property_menu(doc.id, doc.revision, None, command);
+                    }
+                }
+                MenuCommand::PropertyAddKind(kind) => self.start_add_property_kind(kind),
+                MenuCommand::PropertyImportYaml => self.paste_property_yaml(),
+                _ => {}
+            },
+            MenuTarget::Tree(path) => self.run_tree_command(command, path),
+            MenuTarget::Picture(path) => match command {
+                MenuCommand::CopyImagePixels => self.copy_image_pixels(path),
+                MenuCommand::Reveal => self.reveal_in_file_manager(&path),
+                MenuCommand::OpenDefaultApp => {
+                    if let Err(error) = crate::system::open_with_default_app(&path) {
+                        self.notify(
+                            NoticeKind::Error,
+                            t!(
+                                "workspace-open-default-app-failed",
+                                error = error.to_string()
+                            ),
+                        );
+                    }
+                }
+                _ => {}
+            },
             MenuTarget::NotebookWorkspaces { roots, typora } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
                 MenuCommand::SwitchNotebookWorkspace(i) => {
@@ -83,9 +132,6 @@ impl App {
                         ));
                     }
                 }
-                MenuCommand::NotebookSearch => self.focus_global_search(false, None),
-                MenuCommand::NotebookSettings => self.open_settings(),
-                MenuCommand::NotebookCloseWindow => self.request_close_window(),
                 MenuCommand::NotebookCloud => {
                     if self.library_root() == roots.first().map(PathBuf::as_path)
                         && let Err(error) =
@@ -94,22 +140,9 @@ impl App {
                         self.flash(error.to_string());
                     }
                 }
-                MenuCommand::NewFile
-                | MenuCommand::NewBase
-                | MenuCommand::NewFolder
-                | MenuCommand::Reveal
-                | MenuCommand::CopyPath
+                MenuCommand::Reveal | MenuCommand::CopyPath
                     if self.library_root() == roots.first().map(PathBuf::as_path) =>
                 {
-                    if matches!(
-                        command,
-                        MenuCommand::NewFile | MenuCommand::NewBase | MenuCommand::NewFolder
-                    ) {
-                        self.show_files();
-                        if let Some(ws) = &mut self.editor.workspace {
-                            ws.select(None);
-                        }
-                    }
                     self.run_tree_command(command, None);
                 }
                 _ => {}
@@ -118,6 +151,18 @@ impl App {
             MenuTarget::SearchResult(path, m) => self.run_search_result_command(command, path, m),
             MenuTarget::Editor(id) => self.run_editor_command(command, id),
             MenuTarget::Markdown => match command {
+                MenuCommand::SpellReplace(i) => {
+                    if let Some(spell) = self.preview.markdown.menu_spell.take()
+                        && let Some(word) = spell.suggestions.get(i)
+                    {
+                        self.replace_misspelled_word(spell.range, word);
+                    }
+                }
+                MenuCommand::SpellAddToDictionary => {
+                    if let Some(spell) = self.preview.markdown.menu_spell.take() {
+                        self.add_spell_dictionary_word(&spell.word);
+                    }
+                }
                 MenuCommand::Cut => self.copy(true),
                 MenuCommand::Copy => self.copy(false),
                 MenuCommand::Paste => self.paste(),
@@ -181,6 +226,12 @@ impl App {
                 MenuCommand::OpenImage => {
                     if let Some(path) = self.preview.markdown.menu_picture.take() {
                         self.open_path(&path);
+                    }
+                }
+                MenuCommand::RevealInTree => {
+                    if let Some(path) = self.editor.active().and_then(|d| d.path.clone()) {
+                        self.show_files();
+                        self.reveal_path(&path);
                     }
                 }
                 MenuCommand::PasteAsAi => self.paste_as_ai(),
@@ -256,13 +307,6 @@ impl App {
                 MenuCommand::CloseFolder => self.close_folder(),
                 _ => {}
             },
-            MenuTarget::Whitespace => {
-                if let MenuCommand::Whitespace(i) = command
-                    && let Some(&choice) = plinth_config::RenderWhitespace::ALL.get(i)
-                {
-                    self.set_render_whitespace(choice);
-                }
-            }
             MenuTarget::StartupBehavior => {
                 if let MenuCommand::StartupBehavior(i) = command
                     && let Some(&choice) = plinth_config::StartupBehavior::ALL.get(i)
@@ -284,13 +328,6 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::DropFolder => {
-                if let MenuCommand::DropFolder(i) = command
-                    && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
-                {
-                    self.set_drop_folder(choice);
-                }
-            }
             MenuTarget::MarkdownDropFileAction => {
                 if let MenuCommand::MarkdownDropFileAction(i) = command
                     && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
@@ -300,18 +337,18 @@ impl App {
                     self.request_redraw();
                 }
             }
-            MenuTarget::DefaultLineEnding => {
-                if let MenuCommand::DefaultLineEnding(i) = command
-                    && let Some(&choice) = plinth_config::DefaultEol::ALL.get(i)
-                {
-                    self.set_default_line_ending(choice);
-                }
-            }
             MenuTarget::FilesVisibility => {
                 if let MenuCommand::FilesVisibility(i) = command
                     && let Some(&choice) = plinth_config::FileTreeVisibility::ALL.get(i)
                 {
                     self.set_files_visibility(choice);
+                }
+            }
+            MenuTarget::FileTreeSortOrder => {
+                if let MenuCommand::FileTreeSortOrder(i) = command
+                    && let Some(&choice) = plinth_config::FileTreeSortOrder::ALL.get(i)
+                {
+                    self.set_file_tree_sort_order(choice);
                 }
             }
             MenuTarget::SettingsLanguage => match command {
@@ -326,43 +363,43 @@ impl App {
                     self.request_redraw();
                 }
             }
-            MenuTarget::SyncConflictPolicy => {
-                if let MenuCommand::SyncConflictPolicy(i) = command
-                    && let Some(&choice) = plinth_config::SyncConflictPolicy::ALL.get(i)
+            MenuTarget::ExternalFileOpen => {
+                if let MenuCommand::ExternalFileOpen(i) = command
+                    && let Some(&choice) = plinth_config::ExternalFileOpen::ALL.get(i)
                 {
-                    self.config.sync_conflict_policy = Some(choice);
+                    self.config.external_file_open = Some(choice);
                     self.save_config();
                     self.request_redraw();
                 }
             }
-            MenuTarget::UpdateChannel => {
-                if let MenuCommand::UpdateChannel(i) = command
-                    && let Some(&choice) = plinth_config::UpdateChannel::ALL.get(i)
-                {
-                    self.set_update_channel(choice);
+            MenuTarget::NetworkProxy => match command {
+                MenuCommand::NetworkProxySystem => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = Some(true);
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::System);
+                    self.save_config();
+                    self.request_redraw();
                 }
-            }
+                MenuCommand::NetworkProxyDirect => {
+                    self.config.network_proxy = None;
+                    self.config.system_proxy = Some(false);
+                    plinth_editor::proxy::set_proxy_mode(plinth_editor::proxy::ProxyMode::Direct);
+                    self.save_config();
+                    self.request_redraw();
+                }
+                MenuCommand::NetworkProxyCustom => {
+                    self.settings_start_editing(Setting::NetworkProxy);
+                }
+                _ => {}
+            },
             MenuTarget::ExportPreset => {
                 if let MenuCommand::ExportPreset(i) = command {
                     self.select_export_preset(i);
                 }
             }
-            MenuTarget::ExportPdfPageSize => {
-                if let MenuCommand::ExportPdfPageSize(i) = command
-                    && let Some(&choice) = plinth_config::PdfPageSize::ALL.get(i)
-                {
-                    self.config.export_pdf_page_size = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
-            MenuTarget::ExportMarkdownFrontMatter => {
-                if let MenuCommand::ExportMarkdownFrontMatter(i) = command
-                    && let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(i)
-                {
-                    self.config.export_markdown_front_matter = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
+            MenuTarget::ExportSubpagePreset => {
+                if let MenuCommand::ExportSubpagePreset(i) = command {
+                    self.export_subpage_select_preset(i);
                 }
             }
             MenuTarget::DefaultShell => match command {
@@ -377,16 +414,6 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::TerminalPosition => {
-                if let MenuCommand::TerminalPosition(right) = command {
-                    self.set_terminal_position(right);
-                }
-            }
-            MenuTarget::TerminalTabPosition => {
-                if let MenuCommand::TerminalTabPosition(right) = command {
-                    self.set_terminal_tab_position(right);
-                }
-            }
             MenuTarget::OptionAsMeta => {
                 if let MenuCommand::OptionAsMeta(i) = command
                     && let Some(&choice) = plinth_config::OptionAsMeta::ALL.get(i)
@@ -408,24 +435,30 @@ impl App {
                     _ => {}
                 }
             }
-            MenuTarget::BodyFont => match command {
-                MenuCommand::BodyFontDefault => self.settings_choose_font(Setting::BodyFont, None),
-                MenuCommand::BodyFont(i) => {
-                    if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        self.settings_choose_font(Setting::BodyFont, Some(family.name.clone()));
+            MenuTarget::AccentColor => match command {
+                MenuCommand::AccentColorDefault => self.set_accent_color(None),
+                MenuCommand::AccentColorPreset(i) => {
+                    if let Some(&(_, hex)) = crate::app::settings::themes::ACCENT_PRESETS.get(i) {
+                        self.set_accent_color(Some(hex.to_owned()));
                     }
+                }
+                MenuCommand::AccentColorCustom => {
+                    self.settings_start_editing(Setting::AccentColor);
                 }
                 _ => {}
             },
-            MenuTarget::CodeFont => match command {
-                MenuCommand::CodeFontDefault => self.settings_choose_font(Setting::CodeFont, None),
-                MenuCommand::CodeFont(i) => {
-                    if let Some(family) = plinth_render::installed_fonts().get(i) {
-                        self.settings_choose_font(Setting::CodeFont, Some(family.name.clone()));
-                    }
+            MenuTarget::WordCountUnit => {
+                if let MenuCommand::WordCountUnit(i) = command
+                    && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)
+                {
+                    self.set_word_count_unit(unit);
                 }
-                _ => {}
-            },
+            }
+            MenuTarget::Zoom => {
+                if let MenuCommand::ZoomPercent(pct) = command {
+                    self.set_zoom(pct);
+                }
+            }
             MenuTarget::MarkdownFontSize => match command {
                 MenuCommand::MarkdownFontSize(None) => self.set_markdown_font_size(None),
                 MenuCommand::MarkdownFontSize(Some(i)) => {
@@ -501,15 +534,8 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::Keymap => match command {
-                MenuCommand::KeymapPreset(preset) => self.set_keymap_preset(preset),
-                MenuCommand::ExtensionKeymap(i) => self.set_extension_keymap(i),
-                MenuCommand::ResetAllShortcuts => self.reset_all_shortcuts(),
-                _ => {}
-            },
             MenuTarget::Shortcut(action) => match command {
-                MenuCommand::ShortcutChange => self.start_key_edit(action, false),
-                MenuCommand::ShortcutAdd => self.start_key_edit(action, true),
+                MenuCommand::ShortcutChange => self.start_key_edit(action),
                 MenuCommand::ShortcutRemove => self.remove_shortcuts(action),
                 MenuCommand::ShortcutReset => self.reset_shortcuts(action),
                 _ => {}
@@ -531,11 +557,18 @@ impl App {
                 MenuCommand::OpenInNewWindow => self.open_sync_folder_in_new_window(index),
                 _ => {}
             },
-            MenuTarget::TabList => {
-                if let MenuCommand::ShowTab(i) = command {
-                    self.activate_tab(i);
+            MenuTarget::TabList => match command {
+                MenuCommand::ShowTab(i) => self.activate_tab(i),
+                MenuCommand::CloseOthers
+                | MenuCommand::CloseRight
+                | MenuCommand::CloseSaved
+                | MenuCommand::CloseAll => {
+                    if let Some(active) = self.editor.active {
+                        self.run_tab_batch_close(active, command);
+                    }
                 }
-            }
+                _ => {}
+            },
             MenuTarget::TerminalShells => {
                 if let MenuCommand::NewTerminalShell(i) = command {
                     self.new_terminal_with_shell(i);
@@ -546,15 +579,25 @@ impl App {
                 MenuCommand::NotebookNameOrder(_)
                 | MenuCommand::NotebookShowHidden
                 | MenuCommand::TreeModifiedOrder
+                | MenuCommand::TreeCreatedOrder
                 | MenuCommand::TreeManualOrder => {
                     match command {
                         MenuCommand::NotebookNameOrder(reverse) => {
                             self.panels.sidebar.reverse_name_order = reverse;
                             self.panels.sidebar.sort_by_modified = false;
+                            self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.manual_sort = false;
                         }
                         MenuCommand::TreeModifiedOrder => {
                             self.panels.sidebar.sort_by_modified = true;
+                            self.panels.sidebar.sort_by_created = false;
+                            self.panels.sidebar.manual_sort = false;
+                            self.panels.sidebar.file_mode =
+                                crate::app::workspace::SidebarFileMode::Tree;
+                        }
+                        MenuCommand::TreeCreatedOrder => {
+                            self.panels.sidebar.sort_by_created = true;
+                            self.panels.sidebar.sort_by_modified = false;
                             self.panels.sidebar.manual_sort = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
@@ -562,6 +605,7 @@ impl App {
                         MenuCommand::TreeManualOrder => {
                             self.panels.sidebar.manual_sort = true;
                             self.panels.sidebar.sort_by_modified = false;
+                            self.panels.sidebar.sort_by_created = false;
                             self.panels.sidebar.file_mode =
                                 crate::app::workspace::SidebarFileMode::Tree;
                         }
@@ -639,6 +683,15 @@ impl App {
         }
     }
 
+    fn run_tab_batch_close(&mut self, index: usize, command: MenuCommand) {
+        let docs = self.editor.tabs();
+        let Some(doc) = docs.get(index) else {
+            return;
+        };
+        let ids = tab_batch_close_ids(docs, index, index, doc.id, command);
+        self.close_tabs(ids);
+    }
+
     fn run_tab_command(&mut self, command: MenuCommand, id: DocumentId) {
         let Some(index) = self
             .editor
@@ -656,10 +709,21 @@ impl App {
         let (first, last) = self.tab_span(id, index);
         if selection.len() > 1 && selection.contains(&id) {
             match command {
-                MenuCommand::Close => return self.close_tabs(selection),
+                MenuCommand::Close => {
+                    let closable = selection
+                        .into_iter()
+                        .filter(|tab_id| {
+                            self.editor
+                                .document(*tab_id)
+                                .is_some_and(|d| !d.is_pinned())
+                        })
+                        .collect();
+                    return self.close_tabs(closable);
+                }
                 MenuCommand::CloseOthers => {
                     let ids = docs
                         .iter()
+                        .filter(|d| !d.is_pinned())
                         .map(|d| d.id)
                         .filter(|d| !selection.contains(d))
                         .collect();
@@ -670,7 +734,12 @@ impl App {
         }
 
         match command {
-            MenuCommand::Close => self.close_tab(index),
+            MenuCommand::PinTab(pin) => self.set_tab_pinned(id, pin),
+            MenuCommand::Close => {
+                if !docs[index].is_pinned() {
+                    self.close_tab(index);
+                }
+            }
             MenuCommand::SplitRight | MenuCommand::SplitDown => {
                 self.activate_tab(index);
                 let down = command == MenuCommand::SplitDown;
@@ -686,29 +755,12 @@ impl App {
                 self.move_active_to_new_window();
             }
             MenuCommand::ReadOnly(on) => self.set_read_only(id, on),
-            MenuCommand::CloseOthers => {
-                let ids = docs.iter().filter(|d| d.id != id).map(|d| d.id).collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseRight => {
-                let ids = docs[last + 1..].iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseLeft => {
-                let ids = docs[..first].iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseSaved => {
-                let ids = docs
-                    .iter()
-                    .filter(|d| !d.is_dirty())
-                    .map(|d| d.id)
-                    .collect();
-                self.close_tabs(ids);
-            }
-            MenuCommand::CloseAll => {
-                let ids = docs.iter().map(|d| d.id).collect();
-                self.close_tabs(ids);
+            MenuCommand::CloseOthers
+            | MenuCommand::CloseRight
+            | MenuCommand::CloseLeft
+            | MenuCommand::CloseSaved
+            | MenuCommand::CloseAll => {
+                self.close_tabs(tab_batch_close_ids(docs, first, last, id, command));
             }
             MenuCommand::CopyPath | MenuCommand::CopyRelativePath => {
                 if let Some(path) = path {
@@ -907,6 +959,39 @@ impl App {
         field.set_caret(0, false);
         field.set_caret(stem, true);
 
+        if self.panels.sidebar.visible
+            && self.panels.sidebar.view == crate::layout::SidebarView::Files
+            && !self.sidebar_flat_list()
+            && let Some((index, depth)) = row_index.and_then(|i| {
+                self.editor
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.rows().get(i))
+                    .filter(|e| e.path == path)
+                    .map(|e| (i, e.depth))
+            })
+        {
+            self.panels.tree.motion = None;
+            self.panels.tree.scroll_x = 0.0;
+            self.panels.name_input = Some(crate::app::workspace::tree::NameInput {
+                dir: path.parent().unwrap_or(path).to_path_buf(),
+                kind,
+                index,
+                depth,
+                field,
+                error: None,
+                contents: None,
+                renaming: Some(path.to_path_buf()),
+            });
+            self.focus = Focus::Prompt;
+            self.ime.field_preedit.clear();
+            self.scroll_tree_to(index, false);
+            self.relayout();
+            self.reset_blink();
+            self.request_redraw();
+            return;
+        }
+
         if let Some(index) = row_index {
             self.scroll_tree_to(index, false);
         }
@@ -978,7 +1063,9 @@ impl App {
             return;
         }
 
-        if self.window.handle.is_some() {
+        let permanent =
+            permanent || self.trash_destination() == plinth_config::TrashDestination::Permanent;
+        if self.window.handle.is_some() && self.confirm_delete_on() {
             let (message, detail, button) = self.delete_prompt(&paths, permanent);
             self.show_confirm(&message, &detail, &button, move |ok| {
                 ok.then(|| UserEvent::Delete(paths.clone(), permanent))
@@ -986,7 +1073,7 @@ impl App {
             return;
         }
 
-        // 没有窗口（测试中）时直接删除。
+        // 没有窗口（测试中）或关闭「删除前确认」时直接执行删除。
         self.delete_entries(&paths, permanent);
     }
 
@@ -996,25 +1083,37 @@ impl App {
         paths: &[PathBuf],
         permanent: bool,
     ) -> (String, String, String) {
+        let workspace_trash = !permanent
+            && self.trash_destination() == plinth_config::TrashDestination::WorkspaceTrash;
         let message = match paths {
             [path] => {
                 let name = plinth_editor::display_name(path);
                 // 类别取自文件树：远端的路径不能在界面线程上查询。
                 let folder = self.is_folder(path);
-                match (folder, permanent) {
-                    (true, false) => t!("common-trash-confirm-folder", name = name),
-                    (false, false) => t!("common-trash-confirm-item", name = name),
-                    (true, true) => t!("common-delete-confirm-folder", name = name),
-                    (false, true) => t!("common-delete-confirm-item", name = name),
+                match (folder, permanent, workspace_trash) {
+                    (true, true, _) => t!("common-delete-confirm-folder", name = name),
+                    (false, true, _) => t!("common-delete-confirm-item", name = name),
+                    (true, false, true) => t!("common-trash-workspace-confirm-folder", name = name),
+                    (false, false, true) => t!("common-trash-workspace-confirm-item", name = name),
+                    (true, false, false) => t!("common-trash-confirm-folder", name = name),
+                    (false, false, false) => t!("common-trash-confirm-item", name = name),
                 }
             }
             many if permanent => t!("common-delete-confirm-items", count = many.len()),
+            many if workspace_trash => {
+                t!("common-trash-workspace-confirm-items", count = many.len())
+            }
             many => t!("common-trash-confirm-items", count = many.len()),
         };
         let (detail, button) = if permanent {
             (
                 t!("common-delete-confirm-detail"),
                 t!("common-delete-button"),
+            )
+        } else if workspace_trash {
+            (
+                t!("common-trash-workspace-confirm-detail"),
+                t!("common-trash-workspace-move"),
             )
         } else {
             (t!("common-trash-confirm-detail"), t!("common-trash-move"))
@@ -1042,12 +1141,23 @@ impl App {
             .map(|p| (p.clone(), plinth_editor::canonical_path(p)))
             .collect();
         let trash = self.trash;
+        let workspace_trash_root = (!permanent
+            && self.trash_destination() == plinth_config::TrashDestination::WorkspaceTrash)
+            .then(|| self.editor.workspace.as_ref().map(|w| w.root.to_path_buf()))
+            .flatten();
         let run = move || {
             let results: Vec<std::io::Result<()>> = targets
                 .iter()
-                .map(|(path, _)| match permanent {
-                    true => plinth_backend::fs::remove_all(path),
-                    false => trash(path),
+                .map(|(path, _)| {
+                    if permanent {
+                        plinth_backend::fs::remove_all(path)
+                    } else if let Some(root) = workspace_trash_root.as_deref()
+                        && path.strip_prefix(root).is_ok()
+                    {
+                        crate::app::workspace::link_rewrite::move_to_workspace_trash(root, path)
+                    } else {
+                        trash(path)
+                    }
                 })
                 .collect();
             TrashOutcome {
@@ -1134,7 +1244,13 @@ impl App {
         }
 
         // 选中原位置上的下一行，便于继续用 `⌘⌫` 连续删除。
+        let mut pruned_pins = false;
         if let Some(ws) = &mut self.editor.workspace {
+            pruned_pins = ws.prune_pinned_notes(|pin| {
+                deleted
+                    .iter()
+                    .any(|(orig, canon)| pin.starts_with(orig) || pin.starts_with(canon))
+            });
             let was = ws.rows().iter().position(|e| {
                 deleted_orig.contains(&e.path) || e.chain().iter().any(|p| deleted_orig.contains(p))
             });
@@ -1143,6 +1259,10 @@ impl App {
             ws.select(was.filter(|_| count > 0).map(|i| i.min(count - 1)));
             self.panels.tree.motion = None;
             self.clamp_tree_scroll();
+        }
+        if pruned_pins {
+            self.invalidate_flat_notes();
+            self.remember_session();
         }
 
         let message = match deleted_orig.as_slice() {
@@ -1213,4 +1333,45 @@ fn tree_tool_of(command: MenuCommand) -> Option<TreeTool> {
 /// 返回复制路径时给出的文字。
 fn path_to_copy(path: &Path) -> String {
     path.to_string_lossy().into_owned()
+}
+
+fn tab_batch_close_ids(
+    docs: &[plinth_editor::Document],
+    first: usize,
+    last: usize,
+    id: DocumentId,
+    command: MenuCommand,
+) -> Vec<DocumentId> {
+    match command {
+        MenuCommand::CloseOthers => docs
+            .iter()
+            .filter(|d| !d.is_pinned() && d.id != id)
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseRight => docs
+            .get(last + 1..)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|d| !d.is_pinned())
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseLeft => docs
+            .get(..first)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|d| !d.is_pinned())
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseSaved => docs
+            .iter()
+            .filter(|d| !d.is_pinned() && !d.is_dirty())
+            .map(|d| d.id)
+            .collect(),
+        MenuCommand::CloseAll => docs
+            .iter()
+            .filter(|d| !d.is_pinned())
+            .map(|d| d.id)
+            .collect(),
+        _ => Vec::new(),
+    }
 }

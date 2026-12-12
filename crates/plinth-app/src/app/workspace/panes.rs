@@ -18,7 +18,7 @@ const GRIP: f32 = 3.0;
 /// 拆分后每一侧的最小宽度或高度（逻辑像素，经验值）。
 const PANE_MIN: f32 = 160.0;
 /// 拖动标签时，鼠标离窗格边缘不足窗格宽或高的这一比例就拆分，否则放进窗格。
-const DROP_EDGE: f32 = 1.0 / 3.0;
+const DROP_EDGE: f32 = 0.25;
 
 /// 一个窗格的位置。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -371,6 +371,7 @@ impl App {
         self.focus = focus;
         self.pointer.drag = drag;
         self.pointer.hover = if elsewhere { Hover::None } else { hover };
+        self.advance_previews();
         draw(self, true);
         self.pointer.hover = hover;
     }
@@ -439,7 +440,7 @@ impl App {
             return None;
         }
         let l = &self.layout;
-        if l.settings_button.contains(x, y)
+        if l.doc_actions.contains(x, y)
             || l.terminal_button.contains(x, y)
             || l.controls.contains(x, y)
             || (self.sidebar_button_shown() && l.sidebar_button.contains(x, y))
@@ -571,9 +572,9 @@ impl App {
             return;
         }
         self.focus_pane(pane);
-        let canonical = plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.into());
+        let canonical = plinth_editor::canonical_path(path);
         let had = (self.editor.tabs().iter()).any(|d| d.path.as_deref() == Some(&*canonical));
-        self.open_path(path);
+        self.open_file_with(path, false, true);
         // 没打开（读不了、被拒绝）时当前标签还是原来的，不拆。
         let Some(doc) = (self.editor.active())
             .filter(|d| d.path.as_deref() == Some(&*canonical))
@@ -593,6 +594,7 @@ impl App {
         self.panes.dropped_into = Some(self.editor.panes.focused);
         self.focus = Focus::Editor;
         self.relayout();
+        self.advance_previews();
         self.request_redraw();
     }
 
@@ -671,6 +673,7 @@ impl App {
         }
         self.focus = Focus::Editor;
         self.relayout();
+        self.advance_previews();
         self.request_redraw();
     }
 
@@ -745,6 +748,7 @@ impl App {
         self.park_pane_ui(old);
         self.focus = Focus::Editor;
         self.relayout();
+        self.advance_previews();
         self.request_redraw();
     }
 

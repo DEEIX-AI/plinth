@@ -77,11 +77,21 @@ pub(super) fn apply(inline: &mut Inline, source: &str) {
         return;
     }
 
-    // 去掉的标记和保留的文字段。
+    // 去掉的标记或整段范围。
     let removed: Vec<Range<usize>> = found.iter().flatten().cloned().collect();
+    strip_spans(inline, &removed, Some((&found, Style::MARK)));
+}
+
+/// 从 `inline` 中移除 `removed` 所覆盖的字节范围，并按需在 `mark` 配对区间内附加样式位 `flag`。
+pub(super) fn strip_spans(
+    inline: &mut Inline,
+    removed: &[Range<usize>],
+    mark: Option<(&[Pair], u16)>,
+) {
+    let styles: Vec<(Range<usize>, Style)> = inline.runs().collect();
     let mut keep = Vec::with_capacity(removed.len() + 1);
     let mut at = 0;
-    for range in &removed {
+    for range in removed {
         if at < range.start {
             keep.push(at..range.start);
         }
@@ -91,15 +101,15 @@ pub(super) fn apply(inline: &mut Inline, source: &str) {
         keep.push(at..inline.text.len());
     }
 
-    // 文字：去掉标记，保留的段按原顺序接起来。
+    // 文字：去掉指定范围，保留的段按原顺序接起来。
     let old = std::mem::take(&mut inline.text);
     let mut text = String::with_capacity(old.len());
     for range in &keep {
         text.push_str(&old[range.clone()]);
     }
 
-    // 样式段：按保留的段切开，落在标记之间的一段加上高亮。
-    let mut runs: Vec<Run> = Vec::with_capacity(styles.len() + found.len());
+    // 样式段：按保留的段切开，若传入高亮/附加配对区间则附加样式位。
+    let mut runs: Vec<Run> = Vec::with_capacity(styles.len() + removed.len());
     let mut end = 0;
     for piece in &keep {
         let mut start = piece.start;
@@ -109,11 +119,12 @@ pub(super) fn apply(inline: &mut Inline, source: &str) {
                 continue;
             }
             let mut style = *style;
-            if found
-                .iter()
-                .any(|pair| pair[0].end <= from && to <= pair[1].start)
+            if let Some((pairs, flag)) = mark
+                && pairs
+                    .iter()
+                    .any(|pair| pair[0].end <= from && to <= pair[1].start)
             {
-                style.flags |= Style::MARK;
+                style.flags |= flag;
             }
             end += to - from;
             match runs.last_mut() {

@@ -136,17 +136,14 @@ pub enum SidebarView {
 }
 
 impl SidebarView {
-    /// 返回悬停提示文字（含快捷键）。
+    /// 返回简洁的悬停提示文字。
     pub fn label(self) -> String {
         match self {
-            SidebarView::Files => with_key(t!("workspace-sidebar-files"), Some(Action::ShowFiles)),
-            SidebarView::Outline => {
-                with_key(t!("workspace-outline-title"), Some(Action::ShowOutline))
-            }
-            SidebarView::Search => {
-                with_key(t!("workspace-sidebar-search"), Some(Action::FindInFiles))
-            }
+            SidebarView::Files => t!("workspace-sidebar-files"),
+            SidebarView::Outline => t!("workspace-outline-title"),
+            SidebarView::Search => t!("workspace-sidebar-search"),
         }
+        .to_owned()
     }
 }
 

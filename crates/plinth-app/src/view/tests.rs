@@ -4,9 +4,9 @@ use plinth_render::Renderer;
 
 use super::*;
 
-/// 返回鼠标所在元素的提示（提示所依附的区域与文字）；见 `workspace::panel::tooltip`。
+/// 返回鼠标所在元素的提示（提示所依附的区域与文字）；见 `view::tooltip::panel_tooltip`。
 pub(crate) fn tooltip(app: &App) -> Option<(Rect, String)> {
-    workspace::panel::tooltip(app)
+    super::tooltip::panel_tooltip(app)
 }
 
 pub(crate) use super::settings::draw_cached as settings_draw_cached;
@@ -138,13 +138,12 @@ fn tooltip_lines_wrap_to_the_room_and_keep_continuations_in_the_body() {
     // 每个字符宽 10 逻辑像素。
     let measure = |s: &str| s.chars().count() as f32 * 10.0;
     assert_eq!(
-        super::tip_lines("abcdef ghij\nsrc", 60.0, 0.0, measure),
+        super::tip_lines("abcdef ghij\nsrc", 60.0, measure),
         vec![("abcdef", true), ("ghij", true), ("src", false)]
     );
-    // 快捷键只占第一行：第一段的宽度减去快捷键一栏，其余各段仍按整行宽度折行。
     assert_eq!(
-        super::tip_lines("abc def\nabc def", 70.0, 20.0, measure),
-        vec![("abc", true), ("def", true), ("abc def", false)]
+        super::tip_lines("abc def\nabc def", 50.0, measure),
+        vec![("abc", true), ("def", true), ("abc", false), ("def", false)]
     );
 }
 

@@ -17,10 +17,10 @@ mod lifecycle;
 pub(crate) mod preview;
 mod release_notes;
 pub(crate) mod scroll;
-mod settings;
+pub(crate) mod settings;
 #[cfg(test)]
 mod snapshot;
-mod status;
+pub(crate) mod status;
 pub(crate) mod sync;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
@@ -41,12 +41,12 @@ pub(crate) use editor::folding::fold_column;
 pub(crate) use editor::scrollbar::{ScrollArea, Scrollbars, ThumbLook};
 pub use editor::sticky::StickyRow;
 pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
+pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupLevel, PopupMenu, PopupRow,
     folder_rows,
 };
 pub use input::context_menu::{ContextMenu, MenuButton, MenuCommand, MenuTarget, TableMenuKind};
-#[cfg(target_os = "macos")]
 pub(crate) use input::desktop_menu;
 pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
@@ -65,7 +65,7 @@ pub(crate) use scroll::ScrollTarget;
 pub(crate) use settings::shortcuts::KeyEdit;
 pub use settings::{DefaultMarkdownStatus, DialogCache, SettingsState};
 pub(crate) use status::language_picker::LanguageRow;
-pub use status::motion::{StatusEntry, StatusKey, StatusMotion};
+pub use status::motion::{StatusEntry, StatusKey, StatusMotion, StatusRow};
 pub use status::status_bar::{StatusItem, indent_label};
 pub use workspace::file_drop::DropZone;
 pub use workspace::files::{Pick, PlaceholderAction, TabBar, TabHit};
@@ -74,9 +74,9 @@ pub(crate) use workspace::global::{
 };
 pub use workspace::global::{GlobalSearch, ResultRow};
 pub(crate) use workspace::outline::{
-    OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
+    BACKLINK_ROW_H, OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
 };
-pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineState, OutlineTarget};
+pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineMode, OutlineState, OutlineTarget};
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PickerFilter, PickerPart, PlacesGhost,
@@ -147,6 +147,9 @@ pub enum UserEvent {
     /// 菜单栏的「设置…」（或 ⌘,）被触发；设置已打开时关闭设置。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     OpenSettings,
+    /// macOS 应用菜单中的「检查更新…」被触发。
+    #[cfg(target_os = "macos")]
+    CheckForUpdates,
     /// macOS 标题栏重排或全屏过渡后，校正红绿灯位置并重新布局（见 `crate::macos::TrafficLights`）。
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     TrafficLightsMoved,
@@ -179,6 +182,8 @@ pub enum UserEvent {
     DesktopMenuAction(crate::keymap::Action),
     /// 删除确认框中确认了删除，参数是要删除的各个路径，以及是否不经废纸篓直接删除。
     Delete(Vec<PathBuf>, bool),
+    /// 重命名确认框中确认了跨笔记内部链接改写计划。
+    ApplyLinkRewrites(Box<crate::app::workspace::link_rewrite::LinkRewritePlan>),
     /// 「要保存修改吗」提示框中的一个按钮被点击。
     SaveChoice(SaveChoice),
     /// 状态栏路径的目录菜单中选中了一个文件。
@@ -278,6 +283,15 @@ pub enum UserEvent {
     NotebookSearchScanned,
     /// 笔记链接索引已在后台更新。
     NoteLinksScanned,
+    /// Bases 工作区笔记索引已在后台扫描完成。
+    BaseScanned,
+    /// Bases 视图封面缩略图已在后台解码完成。
+    BaseCoverDecoded,
+    /// Markdown 英文拼写候选扫描已在后台完成。
+    SpellScanned,
+    /// 粘贴内容中的网络图片已在后台完成本地化。
+    #[cfg_attr(any(target_arch = "wasm32", test), allow(dead_code))]
+    PasteImagesLocalized,
     /// 后台已保存一个大文件。
     Saved,
     /// 后台已读取一个刚打开的文件。
@@ -345,6 +359,8 @@ pub enum Focus {
     KeySearch,
     /// 设置浮层分类栏顶部的搜索框。
     SettingsSearch,
+    /// 外观 → 字体二级页的字体库搜索与自定义输入栏。
+    FontSearch,
     /// 文件视图底部大纲的符号列表。
     Outline,
     /// 表单对话框里的输入框。
@@ -353,6 +369,8 @@ pub enum Focus {
     BaseSearch,
     /// `.base` 数据库表格或卡片中正在内联编辑的单元格。
     BaseCell,
+    /// `.base` 数据库筛选器弹窗中的比较值输入框。
+    BaseFilterValue,
 }
 
 impl Focus {
@@ -413,7 +431,6 @@ pub enum Hover {
     PickerPart(PickerPart),
     NotebookNav(workspace::notebook::SidebarTarget),
     WorkspaceHistory(bool),
-    FocusMode,
     NewTab,
     /// 标签栏无法容纳全部标签时显示在最右端的「⌄」，用于列出全部标签。
     TabList,
@@ -423,8 +440,8 @@ pub enum Hover {
     Browser,
     /// 顶栏右端的终端面板开关按钮。
     TerminalButton,
-    /// 顶栏右端的设置入口按钮。
-    SettingsButton,
+    /// 浮动/编辑区导航栏中的文档操作按钮（`⋯`）。
+    DocAction(workspace::doc_chrome::DocActionButton),
     /// Markdown 预览里的链接（`MarkdownPreview::links` 的序号）。
     MarkdownLink(usize),
     /// 链接地址补全列表的第几行。
@@ -447,6 +464,8 @@ pub enum Hover {
     PdfTool(crate::app::preview::pdf::PdfTool),
     Search(SearchButton),
     TreeRow(usize),
+    /// Hovering over a directory row's `+` / `…` quick action button.
+    TreeRowAction(usize, TreeRowAction),
     CloudBadge(usize),
     /// 标签序号，以及是否悬停在该标签的关闭按钮上。
     Tab(usize, bool),
@@ -517,25 +536,37 @@ impl Hover {
                         | terminal::HeaderHit::Find(_)
                         | terminal::HeaderHit::Hide,
                 )
-                | Hover::Status(StatusItem::Settings | StatusItem::ReadOnly | StatusItem::Update)
+                | Hover::Status(
+                    StatusItem::Settings
+                        | StatusItem::ReadOnly
+                        | StatusItem::Update
+                        | StatusItem::Words
+                        | StatusItem::Zoom
+                        | StatusItem::Backlinks,
+                )
                 | Hover::TreeMore
+                | Hover::TreeRowAction(..)
                 | Hover::CloudBadge(_)
                 | Hover::AppMenuButton
                 | Hover::SidebarButton
-                | Hover::Tab(..)
+                | Hover::WorkspaceHistory(_)
                 | Hover::TabList
-                | Hover::FocusMode
                 | Hover::NewTab
                 | Hover::Preview(_)
                 | Hover::Browser
                 | Hover::TerminalButton
-                | Hover::SettingsButton
+                | Hover::DocAction(_)
                 | Hover::ViewTab(_)
                 | Hover::NotebookNav(
-                    workspace::notebook::SidebarTarget::Search
+                    workspace::notebook::SidebarTarget::FilesTab
+                        | workspace::notebook::SidebarTarget::Search
                         | workspace::notebook::SidebarTarget::OutlineToggle
+                        | workspace::notebook::SidebarTarget::NewNote
+                        | workspace::notebook::SidebarTarget::NewFolder
+                        | workspace::notebook::SidebarTarget::CollapseAll
                         | workspace::notebook::SidebarTarget::TreeMenu
                         | workspace::notebook::SidebarTarget::ViewModeToggle
+                        | workspace::notebook::SidebarTarget::Settings
                 )
                 | Hover::Outline(OutlineTarget::FoldAll)
                 | Hover::MarkdownLink(_)
@@ -545,6 +576,7 @@ impl Hover {
                 | Hover::Panel(
                     PanelButton::Tool(_)
                         | PanelButton::Details
+                        | PanelButton::Ignored
                         | PanelButton::Expand
                         | PanelButton::Case
                         | PanelButton::Word
@@ -615,6 +647,12 @@ enum Drag {
     ImageResize,
     /// 拖动 Markdown 表格列分隔线调整列宽（`App::drag_table_col_resize`）。
     TableColResize,
+    /// 拖动 `.base` 数据库表格列分隔线调整列宽。
+    BaseColumn {
+        col_idx: usize,
+        start_x: f32,
+        start_w: f32,
+    },
     /// 在表格中拖选单元格（`App::drag_table`）。
     TableCells,
     /// 拖动表格行或列手柄调整顺序（`App::drag_table_handle`）。
@@ -956,6 +994,10 @@ impl App {
             UserEvent::CloudRows => self.poll_cloud_rows(),
             UserEvent::NotebookSearchScanned => self.poll_notebook_search(),
             UserEvent::NoteLinksScanned => self.poll_note_links(),
+            UserEvent::BaseScanned => self.poll_base_scans(),
+            UserEvent::BaseCoverDecoded => self.poll_base_covers(),
+            UserEvent::SpellScanned => self.poll_spell_scan(),
+            UserEvent::PasteImagesLocalized => self.poll_paste_localized(),
             UserEvent::Saved => self.poll_saves(),
             UserEvent::Loaded => self.poll_loads(),
             UserEvent::Counted => self.poll_words(),
@@ -995,18 +1037,22 @@ impl App {
     /// 目标是带提示的按钮时记录悬停开始的时刻，悬停足够久后才显示提示。
     pub(super) fn set_hover(&mut self, hover: Hover) {
         // 窗口内的菜单覆盖在上方时，下方的部件均不视为悬停（`hover_at` 同样如此）。
-        let hover = if self.popup().is_some() {
-            Hover::None
-        } else {
-            hover
-        };
+        let popup_open = self.popup().is_some();
+        let hover = if popup_open { Hover::None } else { hover };
         if hover == self.pointer.hover {
             return;
         }
 
-        if hover != self.pointer.hover {
-            self.leave_tooltip();
+        let now = Instant::now();
+        if popup_open {
+            self.overlays.tooltip.warm_until = None;
         }
+        let was_shown = self.overlays.tooltip.shown
+            || (self.overlays.tooltip.since)
+                .is_some_and(|s| now.saturating_duration_since(s) >= crate::theme::TOOLTIP_DELAY);
+        let is_warm =
+            was_shown || (self.overlays.tooltip.warm_until).is_some_and(|until| now <= until);
+
         let picker_only =
             |h: Hover| matches!(h, Hover::None | Hover::PickerRow(_) | Hover::PickerPart(_));
         let overlay_only = self.picker_backdrop_eligible()
@@ -1015,8 +1061,36 @@ impl App {
             && !hover.has_tooltip()
             && !self.pointer.hover.has_tooltip();
         self.pointer.hover = hover;
-        self.overlays.tooltip.since = hover.has_tooltip().then(Instant::now);
-        self.overlays.tooltip.shown = false;
+
+        if hover.has_tooltip() && is_warm {
+            // 已展示或刚离开提示不久时直接切换到新按钮的提示，无需重新等待停留延迟。
+            self.overlays.tooltip.link.take();
+            self.overlays.tooltip.last.take();
+            self.overlays.tooltip.leaving = None;
+            self.overlays.tooltip.warm_until = None;
+            let full = crate::theme::TOOLTIP_DELAY + crate::app::animation::TOOLTIP_FADE;
+            self.overlays.tooltip.since = Some(now.checked_sub(full).unwrap_or(now));
+            self.overlays.tooltip.shown = true;
+        } else if !hover.has_tooltip() && was_shown {
+            self.leave_tooltip();
+            self.overlays.tooltip.warm_until = Some(now + crate::theme::TOOLTIP_WARM_WINDOW);
+            self.overlays.tooltip.since = None;
+            self.overlays.tooltip.shown = false;
+        } else {
+            self.leave_tooltip();
+            self.overlays.tooltip.since = hover.has_tooltip().then_some(now);
+            self.overlays.tooltip.shown = false;
+            if !hover.has_tooltip()
+                && self
+                    .overlays
+                    .tooltip
+                    .warm_until
+                    .is_some_and(|until| now > until)
+            {
+                self.overlays.tooltip.warm_until = None;
+            }
+        }
+
         if overlay_only {
             self.request_overlay_redraw();
         } else {
@@ -1078,10 +1152,15 @@ impl App {
 
     /// 专注写作模式下鼠标不在顶部栏附近时，自动淡化顶部 chrome 以减少视觉干扰。
     pub(crate) fn focus_chrome_dimmed(&self) -> bool {
+        let chrome_bottom = if self.layout.view_header.h > 0.0 {
+            self.layout.view_header.bottom()
+        } else {
+            TOP_BAR_END + 12.0
+        };
         self.markdown_focus()
             && !self.settings.open
             && self.overlays.context_menu.is_none()
-            && self.pointer.mouse.1 > TOP_BAR_END + 12.0
+            && self.pointer.mouse.1 > chrome_bottom + 2.0
     }
 
     /// 在每帧绘制之前推进搜索：继续搜索一个时间片；等待中的跳转已有结果时执行跳转，并按

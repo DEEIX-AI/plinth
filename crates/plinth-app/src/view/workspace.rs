@@ -2,6 +2,7 @@
 
 use super::*;
 
+pub(super) mod doc_chrome;
 pub(super) mod flat_list;
 pub(super) mod library;
 pub(super) mod note_search;

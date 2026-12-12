@@ -125,10 +125,37 @@ pub struct Key {
     pub images: u64,
     /// 代码块是否显示行号。
     pub numbers: bool,
-    /// 预览视口高度，用于长图/公式比例控制。
+    /// Preview viewport height used to scale tall diagrams/math.
     pub tall: f32,
     /// Whether wide elements can scroll independently in this view.
     pub horizontal_scroll: bool,
+    /// 代码块是否自动软折行；为 `false` 时长行可横向滚动。
+    pub code_word_wrap: bool,
+    /// 超宽表格是否允许横向滚动（关闭时压缩折行）。
+    pub table_horizontal_scroll: bool,
+    /// 已勾选任务项 `- [x]` 是否绘制删除线。
+    pub task_strikethrough: bool,
+    /// 是否将 `mermaid` 代码块渲染为图表。
+    pub mermaid_enabled: bool,
+    /// 块级公式是否左对齐。
+    pub math_left_align: bool,
+    /// 是否隐藏文档开头的 YAML 属性头块（`i == 0` 且 `parsed.properties.is_some()`）。
+    pub hide_front_matter: bool,
+    /// Embedded Base context & data generation (`0` when no embedded Bases exist).
+    pub base_embeds_rev: u64,
+}
+
+impl Key {
+    /// 提取传给块级排版器的行为选项。
+    pub fn block_options(&self) -> plinth_typeset::BlockLayoutOptions {
+        plinth_typeset::BlockLayoutOptions {
+            code_word_wrap: self.code_word_wrap,
+            table_horizontal_scroll: self.table_horizontal_scroll,
+            task_strikethrough: self.task_strikethrough,
+            mermaid_enabled: self.mermaid_enabled,
+            math_left_align: self.math_left_align,
+        }
+    }
 }
 
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
@@ -170,6 +197,10 @@ pub struct LayoutInput<'a> {
     pub table_widths: Option<&'a std::collections::HashMap<usize, Vec<f32>>>,
     /// `table_widths` 的单调版本号，用于在复用排版缓存时检测列宽变更。
     pub table_widths_rev: u64,
+    /// Optional resolver for embedded Obsidian Bases inside Markdown.
+    pub base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
+    /// Revision for embedded Base data (`0` when absent).
+    pub base_embeds_rev: u64,
 }
 
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。
@@ -222,7 +253,7 @@ pub(super) fn build_live_raw(
     preedit: &str,
     live: Option<&LiveLeaf>,
     parsed_len: usize,
-    preserve_line_breaks: bool,
+    parse_options: plinth_markdown::ParseOptions,
 ) -> Option<(usize, Raw)> {
     let live = live?;
     let rope = rope?;
@@ -238,7 +269,7 @@ pub(super) fn build_live_raw(
         live.block,
         Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
             .with_source_delta(rope.len_bytes() as isize - parsed_len as isize)
-            .with_preserve_line_breaks(preserve_line_breaks),
+            .with_parse_options(parse_options),
     ))
 }
 
@@ -263,6 +294,12 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
         key.theme_rev.hash(h);
         key.images.hash(h);
         key.numbers.hash(h);
+        key.code_word_wrap.hash(h);
+        key.table_horizontal_scroll.hash(h);
+        key.task_strikethrough.hash(h);
+        key.mermaid_enabled.hash(h);
+        key.math_left_align.hash(h);
+        key.base_embeds_rev.hash(h);
     }));
 }
 
@@ -300,6 +337,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         horizontal_scroll: key.horizontal_scroll,
         repeat: 0,
         table_widths: None,
+        base_embeds: input.base_embeds,
         toggles: HashMap::new(),
     }
 }
@@ -320,6 +358,7 @@ pub(super) fn build_cx<'a, 'f>(
     let images = input.images;
     let image_path = input.image_path;
     let toggled = input.toggled;
+    let base_embeds = input.base_embeds;
     let cx = Cx {
         style,
         frame,
@@ -348,6 +387,7 @@ pub(super) fn build_cx<'a, 'f>(
         horizontal_scroll: key.horizontal_scroll,
         repeat: 0,
         table_widths: None,
+        base_embeds,
         toggles: HashMap::new(),
     };
     (cx, properties)

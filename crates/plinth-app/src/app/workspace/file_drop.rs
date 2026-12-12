@@ -75,8 +75,7 @@ impl App {
     fn should_insert_dropped_file_link(&self) -> bool {
         self.pointer.modifiers.alt_key()
             || self.pointer.modifiers.shift_key()
-            || self.config.markdown_drop_file_action
-                == Some(plinth_config::DropFileAction::InsertLink)
+            || self.effective_drop_file_action() == plinth_config::DropFileAction::InsertLink
     }
 
     fn path_drop_zone(&self, x: f32, y: f32, directory: bool, image: bool) -> DropZone {
@@ -288,8 +287,7 @@ impl App {
                     && plinth_backend::fs::is_file(path)
                     && drop.is_none_or(|d| d.edge.is_none())
                     && self.can_embed_dropped_image()
-                    && self.config.markdown_drop_file_action
-                        == Some(plinth_config::DropFileAction::Ask)
+                    && self.effective_drop_file_action() == plinth_config::DropFileAction::Ask
                 {
                     self.ask_drop_file_action(path);
                     return;

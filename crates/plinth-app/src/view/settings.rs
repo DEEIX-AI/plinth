@@ -4,22 +4,24 @@
 //! 几何绘制，并记录当前页中各控件的可点击区域。
 
 pub(crate) mod agent;
+pub(crate) mod demo;
 mod extensions;
+mod fonts;
 mod keys;
 mod sync;
 mod themes;
+mod widgets;
 
 use std::borrow::Cow;
 
-use plinth_render::{Color, FontKind, Frame, Rect};
+use plinth_render::{FontKind, Frame, Rect};
 
 use super::*;
 use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, SettingsPart, StepperParts,
-    THEME_CHOICES, settings_thumb, theme_segment,
+    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, SettingsPart, settings_thumb,
 };
 use plinth_config::ThemeChoice;
 use plinth_i18n::t;
@@ -119,19 +121,25 @@ pub(super) fn draw_window(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
+    let canvas = widgets::canvas_bg(p);
 
-    // 分为两栏：左侧用窗口底色，右侧用编辑区底色，中间不绘制分隔线。阴影和细边另行绘制。
+    // 分为两栏：左侧用微冷导航灰底色，右侧用轻量纸面画布底色，使纯白设置卡片清晰浮起。
+    let nav_bg = widgets::sidebar_bg(p);
     if app.settings.standalone {
-        frame.rect(layout.card, p.editor_bg);
-        frame.rect(layout.nav, p.frame_bg);
+        frame.rect(layout.card, canvas);
+        frame.rect(layout.nav, nav_bg);
         frame.rect(
             Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
-            p.separator,
+            widgets::hairline(p),
         );
     } else {
-        frame.rounded(layout.card, p.editor_bg, RADIUS_CARD);
+        frame.rounded(layout.card, canvas, RADIUS_CARD);
         let r = RADIUS_CARD;
-        frame.rect_corners(layout.nav, p.frame_bg, [r, 0.0, 0.0, r], layout.card);
+        frame.rect_corners(layout.nav, nav_bg, [r, 0.0, 0.0, r], layout.card);
+        frame.rect(
+            Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
+            widgets::hairline(p),
+        );
     }
 
     let search_caret = draw_search(app, frame, layout);
@@ -162,23 +170,22 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 /// 样式与「快捷键」页的搜索框相同：编辑区底色，有焦点时外圈为强调色，没有焦点时一圈细边，
 /// 左侧是放大镜图标。
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
-    let p = &app.palette;
-    let search = layout.search;
     let focused = app.focus == Focus::SettingsSearch;
-    if focused {
-        frame.rounded(search.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5);
-    }
-    frame.rounded(search, p.editor_bg, RADIUS_ROW);
-    if !focused {
-        keys::outline(frame, p.border, search);
-    }
-    let cy = search.y + search.h / 2.0;
-    icons::magnifier(frame, (search.x + 14.0, cy), p.text_dim, search);
-    let x = search.x + 26.0;
-    let area = Rect::new(x, search.y, (search.right() - 8.0 - x).max(0.0), search.h);
+    let clear = layout.search_clear;
+    let clear_hovered = app.settings.hover == Some(SettingsPart::SearchClear);
     let placeholder = t!("settings-search-placeholder");
     let mut field = std::mem::take(&mut app.settings.search);
-    let caret = crate::view::draw_bar_field(app, frame, area, &mut field, placeholder, focused);
+    let caret = widgets::search_field(
+        app,
+        frame,
+        layout.search,
+        &mut field,
+        placeholder,
+        focused,
+        clear,
+        clear_hovered,
+        layout.search.right() - 8.0,
+    );
     app.settings.search = field;
     caret
 }
@@ -194,12 +201,6 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 .module_fx
                 .terminal
                 .opacity(app.terminal_enabled()),
-            SettingsPage::Agent => app.motion.module_fx.agent.opacity(app.agent_enabled()),
-            SettingsPage::Extensions => app
-                .motion
-                .module_fx
-                .extensions
-                .opacity(app.extensions_enabled()),
             _ => 1.0,
         };
         let full = Rect::new(row.x, row.y, row.w, layout.nav_row_height);
@@ -210,7 +211,6 @@ fn draw_nav(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 }
 
 fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Rect) {
-    let p = &app.palette;
     let label = t!("settings-badge-beta");
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
     let h = 18.0_f32.min((row.h - 4.0).max(14.0));
@@ -219,10 +219,7 @@ fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Re
     if rect.right() > clip.right() {
         return;
     }
-    frame.rect_clipped(rect, p.group_bg, h / 2.0, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, h / 2.0);
-    frame.stroke(&outline, 1.0, p.border, clip);
-    ui_text_small(frame, app, rect.x + 6.0, rect, label, p.text_muted, clip);
+    widgets::badge(app, frame, rect, label, widgets::BadgeTone::Neutral, clip);
 }
 
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（图标、文字）。
@@ -238,101 +235,168 @@ fn draw_nav_row(
     // 搜索时正文是各页的结果，不标出当前页。
     let current = page == layout.page && !layout.searching;
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
-    // 当前分类使用与顶栏视图切换相同的选中样式：凸起底色（深色配色亮一档）加一圈细边；
-    // 悬停只铺浅色。两者仅靠底色深浅区分时难以辨认当前页，因此选中项额外加细边。
     if current {
-        let (raised, edge) = super::controls::segment_colors(p, p.sidebar_bg);
-        frame.rect_clipped(row, edge, RADIUS_ROW, layout.nav);
-        frame.rect_clipped(row.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, layout.nav);
+        let active_bg = if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.105)
+        } else {
+            Color::hex(0x000000).alpha(0.068)
+        };
+        frame.rect_clipped(row, active_bg, RADIUS_ROW, layout.nav);
     } else if hovered {
-        frame.rect_clipped(row, p.hover, RADIUS_ROW, layout.nav);
+        let hover_bg = if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.055)
+        } else {
+            Color::hex(0x000000).alpha(0.038)
+        };
+        frame.rect_clipped(row, hover_bg, RADIUS_ROW, layout.nav);
     }
 
+    let icon_color = widgets::nav_icon_color(p, current);
     let icon = (full.x + 16.0, full.y + full.h / 2.0);
     match page {
-        SettingsPage::Appearance => icons::appearance(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Editor => icons::code(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Agent => icons::brackets(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Extensions => icons::code(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Terminal => icons::console(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Keys => icons::keyboard(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::General => icons::gear(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Workspace => icons::folder_small(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::ImportExport => icons::import_export(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
+        SettingsPage::Appearance => icons::appearance(frame, icon, icon_color, layout.nav),
+        SettingsPage::Editor => icons::pencil(frame, icon, icon_color, layout.nav),
+        SettingsPage::Markdown => icons::markdown(frame, icon, icon_color, layout.nav),
+        SettingsPage::Workspace => icons::folder_small(frame, icon, icon_color, layout.nav),
+        SettingsPage::Images => icons::image(frame, icon, icon_color, layout.nav),
+        SettingsPage::Sync => icons::cloud_outline(frame, icon, icon_color, layout.nav),
+        SettingsPage::ImportExport => icons::import_export(frame, icon, icon_color, layout.nav),
+        SettingsPage::Keys => icons::keyboard(frame, icon, icon_color, layout.nav),
+        SettingsPage::Agent => icons::brackets(frame, icon, icon_color, layout.nav),
+        SettingsPage::Extensions => icons::puzzle(frame, icon, icon_color, layout.nav),
+        SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
+        SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
     }
-    let color = if current { p.text } else { p.text_muted };
-    let beta_reserve = if page == SettingsPage::Agent {
+    let beta_reserve = if page.is_beta() {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
     } else {
         0.0
     };
-    let title = truncate_end(
-        frame,
-        page.title(),
-        app.fonts.ui,
-        (full.w - 38.0 - beta_reserve).max(0.0),
-    );
-    let end = ui_text(frame, app, full.x + 32.0, full, &title, color, layout.nav);
-    if page == SettingsPage::Agent {
+    let room = (full.w - 38.0 - beta_reserve).max(0.0);
+    let end = if current {
+        let title = widgets::truncate_medium_end(frame, page.title(), app.fonts.ui, room);
+        widgets::ui_text_medium(
+            frame,
+            app,
+            full.x + 32.0,
+            full,
+            &title,
+            widgets::title_color(p),
+            layout.nav,
+        )
+    } else {
+        let title = truncate_end(frame, page.title(), app.fonts.ui, room);
+        ui_text(
+            frame,
+            app,
+            full.x + 32.0,
+            full,
+            &title,
+            widgets::nav_label_color(p),
+            layout.nav,
+        )
+    };
+    if page.is_beta() {
         draw_beta_badge(app, frame, end + 6.0, full, layout.nav);
     }
 }
 
-/// 绘制标题「设置 › 外观」和右上角的关闭按钮；标题各段之间用箭头隔开，与状态栏中的路径样式相同。
-///
-/// 标题下方不画分隔线：内容滚到标题下面时直接被裁去。
+/// 绘制右栏顶部页面大标题（与右上角关闭按钮）；静止时不画底部分隔线，仅在内容滚动后补一条发丝细线。
 fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
+    if let (Some(sub_setting), Some(back)) = (
+        layout.font_subpage.or(layout.detail_subpage),
+        layout.subpage_back,
+    ) && !layout.searching
+    {
+        let back_hovered = app.settings.hover == Some(SettingsPart::SubpageBack);
+        if back_hovered {
+            frame.rect_clipped(back, p.hover, RADIUS_ROW, header);
+        }
+        let icon_color = if back_hovered {
+            widgets::title_color(p)
+        } else {
+            p.text_muted
+        };
+        icons::chevron(
+            frame,
+            (back.x + 11.0, back.y + back.h / 2.0),
+            6.5,
+            Direction::Left,
+            icon_color,
+            header,
+        );
+        let sub_size = (app.fonts.ui + 2.0).round();
+        widgets::label_bold(
+            frame,
+            app,
+            sub_size,
+            (back.x + 22.0, back),
+            sub_setting.label(),
+            widgets::title_color(p),
+            header,
+        );
+        if !app.settings.standalone {
+            let close = layout.close;
+            let hovered = app.settings.hover == Some(SettingsPart::Close);
+            draw_button(frame, p, close, layout.card, hovered, false);
+            icons::close(frame, center(close), 7.0, p.text_muted, close);
+        }
+        if app.settings.scroll > 2.0 {
+            frame.rect(
+                Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
+                widgets::hairline(p),
+            );
+        }
+        return;
+    }
+
     let page = if layout.searching {
         t!("settings-search-results")
     } else {
         layout.page.title()
     };
-    if app.settings.standalone {
-        let size = (app.fonts.ui * 1.85).clamp(20.0, 29.0);
-        let metrics = frame.metrics(FontKind::Ui, size);
-        let y = baseline_in(header, metrics.ascent, metrics.descent);
-        frame.text_faux(
-            FontKind::Ui,
-            Faux {
-                bold: true,
-                italic: false,
-                weight: None,
-            },
-            size,
-            x,
-            y,
-            page,
-            p.text,
-            header,
-        );
-        if !layout.searching && layout.page == SettingsPage::Agent {
-            let page_w = frame.measure(FontKind::Ui, size, page);
-            draw_beta_badge(app, frame, x + page_w + 10.0, header, header);
-        }
-        return;
-    }
-    let title = t!("settings-title");
-    let x = ui_text(frame, app, x, header, title, p.text_muted, header);
-    let arrow = (x + 10.0, header.y + header.h / 2.0);
-    icons::chevron(frame, arrow, 6.5, Direction::Right, p.text_dim, header);
-    let end = ui_text(frame, app, x + 20.0, header, page, p.text, header);
-    if !layout.searching && layout.page == SettingsPage::Agent {
-        draw_beta_badge(app, frame, end + 8.0, header, header);
+    let title_size = (app.fonts.ui + 5.0).round();
+    let end = widgets::label_bold(
+        frame,
+        app,
+        title_size,
+        (x, header),
+        page,
+        widgets::title_color(p),
+        header,
+    );
+    if !layout.searching && layout.page.is_beta() {
+        draw_beta_badge(app, frame, end + 10.0, header, header);
     }
 
-    let close = layout.close;
-    let hovered = app.settings.hover == Some(SettingsPart::Close);
-    draw_button(frame, p, close, layout.card, hovered, false);
-    icons::close(frame, center(close), 7.0, p.text_muted, close);
+    if !app.settings.standalone {
+        let close = layout.close;
+        let hovered = app.settings.hover == Some(SettingsPart::Close);
+        draw_button(frame, p, close, layout.card, hovered, false);
+        icons::close(frame, center(close), 7.0, p.text_muted, close);
+    }
+    if app.settings.scroll > 2.0 {
+        frame.rect(
+            Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
+            widgets::hairline(p),
+        );
+    }
 }
 
 /// 绘制标题下方的各组设置：组上方是小标题，每组一块圆角底色，行与行之间一条细线。
 ///
 /// 返回输入框内光标的矩形（供输入法候选框定位）。
 fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
+    if let Some(sub) = &layout.font_subpage_layout
+        && !layout.searching
+    {
+        return fonts::draw(app, frame, layout, sub);
+    }
+
     let p = &{ app.palette };
     let body = layout.body;
 
@@ -347,14 +411,14 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
 
     // 组标题使用小字号和淡色，避免与设置项争夺视觉重心。
     for (rect, title) in &layout.headings {
-        let label = truncate_end(frame, title, app.fonts.ui_small, rect.w);
-        ui_text_small(frame, app, rect.x, *rect, &label, p.text_muted, body);
+        widgets::section_heading(app, frame, *rect, title, body);
     }
     for &group in &layout.groups {
-        frame.rect_clipped(group, p.group_bg, RADIUS_BAR, body);
+        widgets::card_surface(frame, p, group, body);
     }
+    let divider = widgets::row_divider(p);
     for &line in &layout.separators {
-        frame.rect_clipped(line, p.separator, 0.0, body);
+        frame.rect_clipped(line, divider, 0.0, body);
     }
 
     let mut caret = None;
@@ -362,10 +426,11 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         if row.row.bottom() < body.y || row.row.y > body.bottom() {
             continue;
         }
-        caret = caret.or(draw_row(app, frame, row, body));
+        caret = caret.or(draw_row(app, frame, layout, row, body));
     }
     themes::draw(app, frame, layout);
     sync::draw(app, frame, layout);
+    demo::draw(app, frame, layout);
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -398,12 +463,17 @@ fn matches_theme_directory(_: Setting) -> bool {
     false
 }
 
-fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
+fn draw_row(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    layout: &SettingsLayout,
+    row: &SettingRow,
+    clip: Rect,
+) -> Option<Rect> {
     let p = &app.palette;
     let selected = app.settings.keyboard
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
-    let action = row.setting.control() == SettingControl::Action;
     let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
     if row.setting.is_theme_action() && !app.settings_searching() {
         let label = if matches_theme_directory(row.setting) {
@@ -411,27 +481,24 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         } else {
             row.setting.label()
         };
-        frame.within(clip, |frame| {
-            draw_action_button(
-                app,
-                frame,
-                row.control,
-                label,
-                ButtonRole::Normal,
-                true,
-                hovered || selected,
-            );
-        });
+        widgets::button(
+            app,
+            frame,
+            row.control,
+            label,
+            ButtonRole::Normal,
+            true,
+            hovered || selected,
+            clip,
+        );
         return None;
     }
-    if action && (hovered || selected) {
-        let color = if selected {
-            p.selected_inactive
-        } else {
-            p.hover
-        };
-        frame.rect_clipped(row.row, color, RADIUS_ROW, clip);
-    } else if selected {
+    let status_subpage_entry = row.setting == Setting::StatusBar
+        && app.switch_on(Setting::StatusBar)
+        && !app.settings_searching();
+    let entry_hovered = status_subpage_entry
+        && app.settings.hover == Some(SettingsPart::SubpageEntry(Setting::StatusBar));
+    if selected {
         // 内缩 4 逻辑像素，使圆角在组的底色上清晰可见。
         frame.rect_clipped(
             row.row.inset(4.0, 4.0),
@@ -439,24 +506,36 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             RADIUS_ROW,
             clip,
         );
-    }
-
-    if action {
-        let icon = (row.row.x + 14.0, icon_center_y(app, row.row, app.fonts.ui));
-        icons::plus(frame, icon, 9.0, p.accent, clip);
-        let text = row.setting.label();
-        ui_text(frame, app, row.row.x + 26.0, row.row, text, p.accent, clip);
-        return None;
+    } else if entry_hovered {
+        frame.rect_clipped(row.row.inset(4.0, 4.0), p.hover, RADIUS_ROW, clip);
     }
 
     let x = row.row.x + SETTINGS_INSET;
+    let dimmed = app.setting_dimmed(row.setting);
     let label_color = if app.settings.hover == Some(SettingsPart::Result(row.setting)) {
         p.accent
+    } else if dimmed {
+        p.text_muted
     } else {
-        p.text
+        widgets::title_color(p)
     };
-    let room = crate::layout::description_room(row.row, row.control);
-    let badge_reserve = if row.setting == Setting::ExperimentalAgent {
+    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
+    let accent_swatch_pad = if row.setting == Setting::AccentColor && !editing {
+        18.0
+    } else if row.setting.opens_font_subpage() {
+        30.0
+    } else if status_subpage_entry {
+        frame.measure(
+            FontKind::Ui,
+            app.fonts.ui_small,
+            t!("settings-status-bar-customize"),
+        ) + 26.0
+    } else {
+        0.0
+    };
+    let room = (crate::layout::description_room(row.row, row.control) - accent_swatch_pad).max(0.0);
+    let is_beta_setting = row.setting == Setting::ExperimentalExtensions;
+    let badge_reserve = if is_beta_setting {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
     } else {
         0.0
@@ -466,8 +545,8 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     } else {
         (room - badge_reserve).max(0.0)
     };
-    let label = truncate_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
-    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
+    let label =
+        widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -477,9 +556,15 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
     match row.setting.control() {
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
-            let end = ui_text(frame, app, x, top, &label, label_color, clip);
-            if row.setting == Setting::ExperimentalAgent {
+            let end = widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
+            if is_beta_setting {
                 draw_beta_badge(app, frame, end + 8.0, top, clip);
+            } else if let Some(error) = error {
+                let err_room = (row.control.x - 12.0 - end - 16.0).max(0.0);
+                let error = ellipsize(frame, &error, app.fonts.ui_small, err_room);
+                let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &error);
+                let at = row.control.x - 12.0 - w;
+                ui_text_small(frame, app, at, top, &error, p.error, clip);
             }
             let bottom = Rect::new(x, bottom.y, room, bottom.h);
             match row.setting {
@@ -491,24 +576,23 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                 }
                 // 说明按布局时的宽度折行，最后一行仍放不下时在末尾截短。
                 setting => {
-                    let text = if setting == Setting::AgentInstallCli {
-                        if crate::shell_command::agent_cli_installed() {
-                            t!("settings-agent-install-cli-done")
-                        } else if crate::shell_command::bundled_agent_cli().is_some() {
-                            t!("settings-agent-install-cli-desc")
-                        } else {
-                            t!("settings-agent-install-cli-missing")
+                    let text = match setting {
+                        Setting::AgentInstallCli => {
+                            if crate::shell_command::agent_cli_installed() {
+                                t!("settings-agent-install-cli-done")
+                            } else if crate::shell_command::bundled_agent_cli().is_some() {
+                                t!("settings-agent-install-cli-desc")
+                            } else {
+                                t!("settings-agent-install-cli-missing")
+                            }
                         }
-                    } else if setting == Setting::WorkspaceImageFolder
-                        && app.workspace_config_root().is_none()
-                    {
-                        t!("settings-workspace-image-folder-no-workspace")
-                    } else if setting == Setting::WorkspaceConfig
-                        && app.settings_workspace_config().is_none()
-                    {
-                        t!("settings-workspace-config-no-folder")
-                    } else if setting == Setting::DefaultMarkdownApp {
-                        match app.settings.default_markdown_status {
+                        Setting::WorkspaceImageFolder if app.workspace_config_root().is_none() => {
+                            t!("settings-workspace-image-folder-no-workspace")
+                        }
+                        Setting::WorkspaceConfig if app.settings_workspace_config().is_none() => {
+                            t!("settings-workspace-config-no-folder")
+                        }
+                        Setting::DefaultMarkdownApp => match app.settings.default_markdown_status {
                             crate::app::DefaultMarkdownStatus::Default => {
                                 t!("settings-default-markdown-app-done")
                             }
@@ -518,9 +602,19 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                             crate::app::DefaultMarkdownStatus::Unavailable => {
                                 t!("settings-default-markdown-app-missing")
                             }
-                        }
-                    } else {
-                        setting.description().unwrap_or_default()
+                        },
+                        #[cfg(not(target_arch = "wasm32"))]
+                        Setting::ShellCommand => match crate::shell_command::placement() {
+                            Some(placement) if crate::shell_command::is_installed(&placement) => {
+                                t!("settings-shell-command-installed")
+                            }
+                            Some(_) => t!("settings-shell-command-desc"),
+                            None if cfg!(target_os = "macos") => {
+                                t!("settings-shell-command-unbundled")
+                            }
+                            None => t!("settings-shell-command-managed"),
+                        },
+                        _ => setting.description().unwrap_or_default(),
                     };
                     let size = app.fonts.ui_small;
                     let mut measure = |s: &str| frame.measure(FontKind::Ui, size, s);
@@ -534,18 +628,20 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
                         };
                         let at =
                             Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
-                        ui_text_small(frame, app, x, at, &line, p.text_muted, clip);
+                        let desc_color = widgets::desc_color(p);
+                        ui_text_small(frame, app, x, at, &line, desc_color, clip);
                     }
                 }
             }
         }
         _ => {
-            let end = ui_text(frame, app, x, row.row, &label, label_color, clip);
+            let end = widgets::ui_text_medium(frame, app, x, row.row, &label, label_color, clip);
             if let Some(error) = error {
-                let room = (row.control.x - 12.0 - end - 16.0).max(0.0);
+                let right_edge = row.control.x - 12.0 - accent_swatch_pad;
+                let room = (right_edge - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, room);
                 let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &error);
-                let at = row.control.x - 12.0 - w;
+                let at = right_edge - w;
                 ui_text_small(frame, app, at, row.row, &error, p.error, clip);
             }
         }
@@ -555,25 +651,74 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
         SettingControl::Font | SettingControl::Text => draw_field(app, frame, row, clip),
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
         SettingControl::Command | SettingControl::Choice => {
+            if row.setting == Setting::AccentColor {
+                let swatch = Rect::new(
+                    row.control.x - 20.0,
+                    row.control.y + (row.control.h - 12.0) / 2.0,
+                    12.0,
+                    12.0,
+                );
+                frame.rect_clipped(swatch, p.control_border, 6.0, clip);
+                frame.rect_clipped(swatch.inset(1.0, 1.0), p.accent, 5.0, clip);
+            }
             let text = app.settings_popup_label(row.setting);
-            let dim = matches!(
+            let enabled = !matches!(
                 (row.setting, app.theme_choice),
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
             let hovered = hovered || app.settings.hover == Some(SettingsPart::Field(row.setting));
-            super::controls::popup_value(
-                app,
-                frame,
-                row.control,
-                &text,
-                dim,
-                hovered && !dim,
-                clip,
-            );
+            if row.setting.opens_font_subpage() {
+                draw_font_kind_chip(app, frame, row.setting, row.control, clip);
+                widgets::subpage_trigger(app, frame, row.control, &text, enabled, hovered, clip);
+            } else {
+                let open = app.settings_menu_open(row.setting);
+                widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
+            }
             None
         }
         SettingControl::Switch => {
-            draw_switch(app, frame, row, clip);
+            if status_subpage_entry {
+                let cue = t!("settings-status-bar-customize");
+                let cue_w = frame.measure(FontKind::Ui, app.fonts.ui_small, cue);
+                let chevron_x = row.control.x - 14.0;
+                let cy = row.row.y + row.row.h / 2.0;
+                let cue_color = if entry_hovered {
+                    p.accent
+                } else {
+                    p.text_muted
+                };
+                let chevron_color = if entry_hovered { p.accent } else { p.text_dim };
+                ui_text_small(
+                    frame,
+                    app,
+                    chevron_x - 8.0 - cue_w,
+                    row.row,
+                    cue,
+                    cue_color,
+                    clip,
+                );
+                icons::chevron(
+                    frame,
+                    (chevron_x, cy),
+                    6.0,
+                    Direction::Right,
+                    chevron_color,
+                    clip,
+                );
+            }
+            let hovered = app.settings.hover == Some(SettingsPart::Switch(row.setting));
+            let on = app.switch_on(row.setting);
+            widgets::switch(
+                app,
+                frame,
+                row.control,
+                Some(row.setting),
+                on,
+                hovered,
+                !app.setting_dimmed(row.setting)
+                    && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
+                clip,
+            );
             None
         }
         SettingControl::Search => {
@@ -581,161 +726,31 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
             icons::chevron(frame, icon, 7.0, Direction::Right, p.text_dim, clip);
             None
         }
-        SettingControl::Action => None,
         SettingControl::Link | SettingControl::CopyValue => {
             draw_link(app, frame, row, clip);
             None
         }
         SettingControl::Button => {
-            match row.setting {
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::ThemesDirectory | Setting::InstallTheme => {
-                    let label = match row.setting {
-                        Setting::InstallTheme => t!("settings-install-theme"),
-                        _ => t!("settings-themes-open"),
-                    };
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                // 不支持应用内更新时说明行已写明原因，不显示按钮；正在检查、下载时按钮变淡。
-                Setting::Updates => {
-                    if app.updates_supported() {
-                        let update = app.settings_update_action();
-                        let enabled = update.is_some() || app.can_check_updates();
-                        let label = update.unwrap_or_else(|| t!("settings-check-now"));
-                        let role = ButtonRole::Normal;
-                        draw_action_button(app, frame, row.control, label, role, enabled, hovered);
-                    }
-                }
-                Setting::AgentInstallCli => {
-                    let installed = crate::shell_command::agent_cli_installed();
-                    let bundled = crate::shell_command::bundled_agent_cli().is_some();
-                    let label = if installed {
-                        t!("settings-cli-installed")
-                    } else {
-                        t!("settings-install-cli")
-                    };
-                    let enabled = !installed && bundled;
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        enabled,
-                        hovered,
-                    );
-                }
-                Setting::ExtensionsDirectory => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-extensions-open-dir"),
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                Setting::ExtensionsReload => {
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-extensions-reload"),
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                Setting::WorkspaceConfig => {
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-workspace-config-open"),
-                        ButtonRole::Normal,
-                        app.settings_workspace_config().is_some(),
-                        hovered,
-                    );
-                }
-                Setting::DefaultMarkdownApp => {
-                    let status = app.settings.default_markdown_status;
-                    let label = if status == crate::app::DefaultMarkdownStatus::Default {
-                        t!("settings-is-default")
-                    } else {
-                        t!("settings-set-default")
-                    };
-                    let enabled = status == crate::app::DefaultMarkdownStatus::Available;
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        enabled,
-                        hovered,
-                    );
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                Setting::SyncAddICloudFolder
-                | Setting::SyncAddFolder
-                | Setting::SyncNow
-                | Setting::SyncProfilesFile
-                | Setting::DiscardedDraftsFolder
-                | Setting::ExportPresetsFile => {
-                    let label = match row.setting {
-                        Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud-btn"),
-                        Setting::SyncNow => t!("settings-sync-now-btn"),
-                        Setting::SyncProfilesFile => t!("settings-sync-profiles-file-btn"),
-                        Setting::DiscardedDraftsFolder => {
-                            t!("settings-discarded-drafts-folder-btn")
-                        }
-                        Setting::ExportPresetsFile => t!("settings-export-presets-file-btn"),
-                        _ => t!("settings-sync-add-folder-btn"),
-                    };
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        label,
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                Setting::AgentInstallSkill
-                | Setting::AgentSetupPrompt
-                | Setting::AgentCliExamples
-                | Setting::AgentHookCommand => {
-                    draw_action_button(
-                        app,
-                        frame,
-                        row.control,
-                        t!("settings-copy"),
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                    );
-                }
-                _ => {}
+            if let Some(spec) = app.settings_button_spec(row.setting) {
+                widgets::button(
+                    app,
+                    frame,
+                    row.control,
+                    spec.label,
+                    spec.role,
+                    spec.enabled,
+                    hovered,
+                    clip,
+                );
             }
             None
         }
         SettingControl::Stepper => {
-            draw_stepper(app, frame, row, clip);
+            widgets::stepper(app, frame, row.control, row.setting, clip);
             None
         }
-        SettingControl::Themes => {
-            draw_mode(app, frame, row, clip);
+        SettingControl::Segmented => {
+            widgets::segmented(app, frame, row.setting, row.control, layout, clip);
             None
         }
     }
@@ -746,7 +761,7 @@ fn draw_row(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) 
 /// 悬停时只在内容处铺悬停底色（[`crate::layout::value_area`]），点击范围与之相同。
 fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let p = &app.palette;
-    let text = crate::layout::about_value(row.setting).unwrap_or_default();
+    let text = app.settings_copy_text(row.setting).unwrap_or_default();
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text);
     let icon_w = crate::layout::LINK_ICON_W;
     let area = crate::layout::value_area(row.control, text_w + icon_w);
@@ -757,7 +772,9 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let right = area.right() - SETTINGS_GLYPH_PAD;
     let center = (right - 4.5, area.y + area.h / 2.0);
     match row.setting {
-        Setting::Version => icons::copy(frame, center, p.text_dim, clip),
+        Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
+            icons::copy(frame, center, p.text_dim, clip)
+        }
         Setting::ReleaseNotes => {
             icons::chevron(frame, center, 6.5, Direction::Right, p.text_dim, clip)
         }
@@ -776,23 +793,23 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 
 /// 返回两行高的设置行中，名称所在的行和下方说明所在的行。
 fn two_lines(row: Rect) -> (Rect, Rect) {
-    let top = Rect::new(row.x, row.y + 5.0, row.w, 26.0);
-    let bottom = Rect::new(row.x, top.bottom() - 2.0, row.w, 20.0);
+    let top = Rect::new(row.x, row.y + 7.0, row.w, 24.0);
+    let bottom = Rect::new(row.x, top.bottom(), row.w, 20.0);
     (top, bottom)
 }
 
-/// 绘制字体名和正在输入的命令：平时是右对齐的一段文本（未设置时显示「系统默认」），
-/// 悬停时铺输入框底色，点击后变成输入框，外圈为强调色（字体名无效时为错误色）。
-///
-/// 正在编辑时返回光标矩形，否则返回 `None`。
 fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
-    let p = &app.palette;
-    let rect = row.control;
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
     let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
-    let font = row.setting.control() == SettingControl::Font;
-    let on_menu = font && app.settings.hover == Some(SettingsPart::FontMenu(row.setting));
-    let hovered = hovered || on_menu;
+    let font_combo = row.setting.control() == SettingControl::Font;
+    let menu_hovered =
+        font_combo && app.settings.hover == Some(SettingsPart::FontMenu(row.setting));
+    let enabled = !(row.setting == Setting::WorkspaceImageFolder
+        && app.workspace_config_root().is_none())
+        && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
+    let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
+    let menu_open = app.settings_menu_open(row.setting);
+
     let (configured, placeholder) = match row.setting {
         Setting::TerminalFont => (
             app.config.terminal_font.clone(),
@@ -804,6 +821,8 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         | Setting::ContentWidth
         | Setting::ParagraphSpacing => (None, t!("settings-follow-theme")),
         Setting::TerminalShell => (None, t!("settings-terminal-shell-placeholder")),
+        Setting::NetworkProxy => (None, t!("settings-network-proxy-placeholder")),
+        Setting::AccentColor => (None, t!("settings-accent-color-placeholder")),
         Setting::WorkspaceImageFolder => (
             app.panels.project_image_folder.clone(),
             t!("settings-workspace-image-folder-placeholder"),
@@ -814,192 +833,89 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             (!app.config.files_exclude.is_empty()).then(|| app.config.files_exclude.join(", ")),
             t!("settings-files-exclude-placeholder"),
         ),
+        Setting::SpellCheckDictionary => (
+            app.config
+                .markdown_spell_check_dictionary
+                .as_ref()
+                .filter(|v| !v.is_empty())
+                .map(|v| v.join(", ")),
+            t!("settings-spell-dict-placeholder"),
+        ),
         #[cfg(not(target_arch = "wasm32"))]
         Setting::ExportPandocPath => (
             app.config.export_pandoc_path.clone(),
             t!("settings-export-pandoc-placeholder"),
         ),
+        Setting::ExportSubpageName
+        | Setting::SyncFormRemoteUrl
+        | Setting::SyncFormBucketOrRepo
+        | Setting::SyncFormPrefixOrBranch
+        | Setting::SyncFormRegion => app.detail_subpage_field_display(row.setting),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
-    // 字体输入框的文字不进入右端的下拉按钮。
-    let area = if font {
-        let button = crate::layout::font_menu_button(rect);
-        Rect::new(
-            rect.x + 10.0,
-            rect.y,
-            (button.x - rect.x - 10.0).max(0.0),
-            rect.h,
-        )
-    } else {
-        rect.inset(10.0, 0.0)
-    };
-    let draw_arrows = |app: &App, frame: &mut Frame<'_>| {
-        if font {
-            let arrows = (
-                rect.right() - SETTINGS_GLYPH_PAD - 3.0,
-                rect.y + rect.h / 2.0,
-            );
-            icons::up_down(frame, arrows, app.palette.text_dim, clip);
-        }
-    };
 
-    if editing {
-        let ring = if matches!(&app.settings.error, Some((s, _)) if *s == row.setting) {
-            p.error
-        } else {
-            p.accent
-        };
-        frame.rect_clipped(rect.inset(-1.5, -1.5), ring, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.editor_bg, RADIUS_ROW, clip);
-
-        let focused = app.focus == Focus::Setting;
-        let (setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
-        let caret = draw_bar_field(app, frame, area, &mut field, placeholder, focused);
-        app.settings.editing = Some((setting, field));
-        if on_menu {
-            let button = crate::layout::font_menu_button(rect);
-            frame.rect_clipped(button, p.hover, RADIUS_ROW, clip);
-        }
-        draw_arrows(app, frame);
-        return caret;
-    }
-
-    if hovered {
-        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
-    }
-
-    // 未设置时显示的「系统默认」「跟随编辑器」是菜单中的一项，与其他取值同色。
-    let text = configured.map_or(Cow::Borrowed(placeholder), Cow::Owned);
-    let color = p.text_muted;
-    let size = app.fonts.ui;
-    // 字体列表只写第一个字体，其后的后备字体以淡色的「+N」计数；字体名放不下时截去末尾，文件
-    // 路径从中间截短以保留文件名。
-    let list = if font {
-        plinth_config::font_list(Some(&text))
-    } else {
-        Vec::new()
-    };
-    let (main, more) = match list.split_first() {
-        Some((first, rest)) if !rest.is_empty() => (*first, format!(" +{}", rest.len())),
-        Some((first, _)) => (*first, String::new()),
-        None => (text.as_ref(), String::new()),
-    };
-    let more_w = frame.measure(FontKind::Ui, size, &more);
-    let room = (area.w - more_w).max(0.0);
-    let path = main.contains(['/', '\\']);
-    let main = if font && !path {
-        truncate_end(frame, main, size, room)
-    } else {
-        ellipsize(frame, main, size, room)
-    };
-    let w = frame.measure(FontKind::Ui, size, &main) + more_w;
-    // 没有下拉按钮时文字的右缘与组内分隔线的右端对齐。
-    let (right, area) = if font {
-        (area.right(), area)
-    } else {
-        (rect.right() - SETTINGS_GLYPH_PAD, rect)
-    };
-    let x = right - w;
-    let end = ui_text(frame, app, x, area, &main, color, area);
-    if !more.is_empty() {
-        ui_text(frame, app, end, area, &more, p.text_dim, area);
-    }
-    draw_arrows(app, frame);
-    None
-}
-
-/// 绘制开关：圆角底色，开启时为强调色、圆钮在右侧，关闭时为灰色、圆钮在左侧。
-///
-/// 刚切换时圆钮滑到另一侧，强调色随之淡入或淡出。
-fn draw_switch(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = &app.palette;
-    let track = row.control;
-    let on = if app.switch_on(row.setting) { 1.0 } else { 0.0 };
-    // 开启程度：0 为关闭，1 为开启，切换途中从原状态过渡到新状态。
-    let t = match app.settings.switch_slide {
-        Some((setting, clock)) if setting == row.setting => clock.between(1.0 - on, on),
-        _ => on,
-    };
-    super::controls::switch(frame, p, track, t, clip);
-}
-
-/// 绘制数值步进控件：「− 13 ＋」。
-///
-/// 按钮平时没有底色，悬停时才有；到达可调范围的上下限时，对应一侧的按钮变淡。
-fn draw_stepper(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
-    let p = &app.palette;
-    let parts = StepperParts::new(row.control);
-    let (value, at_min, at_max) = app.setting_value(row.setting);
-
-    for (button, part, enabled) in [
-        (parts.minus, SettingsPart::Decrease(row.setting), !at_min),
-        (parts.plus, SettingsPart::Increase(row.setting), !at_max),
-    ] {
-        let hovered = enabled && app.settings.hover == Some(part);
-        draw_button(frame, p, button, clip, hovered, false);
-
-        let color = if enabled {
-            p.text_muted
-        } else {
-            p.text_dim.alpha(p.text_dim.a * 0.5)
-        };
-        let c = center(button);
-        match part {
-            SettingsPart::Decrease(_) => icons::minus(frame, c, 8.0, color, clip),
-            _ => icons::plus(frame, c, 8.0, color, clip),
-        }
-    }
-
-    let w = frame.measure(FontKind::Ui, app.fonts.ui, &value);
-    let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
-    caps_label(
-        frame,
+    widgets::text_input(
         app,
-        app.fonts.ui,
-        (x, parts.value),
-        &value,
-        p.text,
+        frame,
+        row.control,
+        widgets::InputState {
+            placeholder,
+            configured,
+            font_combo,
+            enabled,
+            editing,
+            hovered,
+            menu_hovered,
+            menu_open,
+            has_error,
+        },
         clip,
-    );
+    )
 }
 
-/// 绘制「模式」：跟随系统、浅色、深色三段的分段控件，样式与顶栏的视图切换相同——一条底槽，
-/// 选中的那一段凸起，悬停的那一段铺浅色。
-fn draw_mode(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
+/// 在外观 → 字体触发器左侧绘制 24×20 实时字体字形徽标（Aa / 永 / H1 / {}）。
+fn draw_font_kind_chip(
+    app: &App,
+    frame: &mut Frame<'_>,
+    setting: Setting,
+    control: Rect,
+    clip: Rect,
+) {
     let p = &app.palette;
-    let track = row.control;
-    // 凸起的那一段：换了模式时从原来那一段滑过来（宽度也跟着变），先绘制，字压在上面。
-    let index = |choice: ThemeChoice| THEME_CHOICES.iter().position(|c| c.0 == choice);
-    let slot = index(app.theme_choice)
-        .map(|i| theme_segment(track, i))
-        .map(|to| match app.settings.mode_slide {
-            Some((from, clock)) => match index(from).map(|i| theme_segment(track, i)) {
-                Some(from) => Rect::new(
-                    clock.between(from.x, to.x),
-                    to.y,
-                    clock.between(from.w, to.w),
-                    to.h,
-                ),
-                None => to,
-            },
-            None => to,
-        });
-    super::controls::segment_track(frame, p, track, p.group_bg, slot, clip);
-    for (i, &(choice, label)) in THEME_CHOICES.iter().enumerate() {
-        let label = label();
-        let segment = theme_segment(track, i);
-        let selected = app.theme_choice == choice;
-        let hovered = app.settings.hover == Some(SettingsPart::Theme(choice));
-        if hovered && !selected {
-            frame.rect_clipped(segment, p.hover, RADIUS_ROW, clip);
-        }
-        let color = if selected || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-        let x = (segment.x + (segment.w - w) / 2.0).round();
-        ui_text_small(frame, app, x, segment, label, color, clip);
+    let chip = Rect::new(
+        control.x - 30.0,
+        control.y + (control.h - 20.0) / 2.0,
+        24.0,
+        20.0,
+    );
+    if chip.right() < clip.x || chip.x > clip.right() {
+        return;
     }
+    frame.rect_clipped(chip, widgets::pill_bg(p, false), RADIUS_ROW + 1.0, clip);
+
+    let (kind, glyph, bold) = match setting {
+        Setting::UiFont => (FontKind::Ui, "Aa", false),
+        Setting::BodyFont => (FontKind::Body, "永", false),
+        Setting::HeadingFont => (FontKind::Heading, "H1", true),
+        _ => (FontKind::Mono, "{}", false),
+    };
+    let size = app.fonts.ui_small;
+    let w = frame.measure(kind, size, glyph);
+    let metrics = frame.metrics(kind, size);
+    let x = chip.x + ((chip.w - w) / 2.0).max(0.0);
+    let y = baseline_in(chip, metrics.ascent, metrics.descent);
+    frame.text_faux(
+        kind,
+        crate::view::Faux {
+            bold,
+            italic: false,
+            weight: None,
+        },
+        size,
+        x,
+        y,
+        glyph,
+        p.text_dim,
+        chip.intersect(clip),
+    );
 }

@@ -92,9 +92,17 @@ impl Palette {
         }
     }
 
-    /// 返回标签栏轨道的底色：与窗口底色 `frame_bg` 一致，使侧栏、顶栏与未选中标签融为同一底面；
-    /// 若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
+    /// 返回写作者次级边栏 / 标签条轨道的底色（对齐 Obsidian `--background-secondary`）。
+    pub(crate) fn secondary_bg(&self) -> Color {
+        self.tab_strip_bg()
+    }
+
+    /// 返回标签栏轨道的底色：若主题显式定制了 `top_bar_bg`，优先使用；否则与窗口底色 `frame_bg`
+    /// 一致，若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
     pub(crate) fn tab_strip_bg(&self) -> Color {
+        if self.top_bar_bg != self.frame_bg {
+            return self.top_bar_bg;
+        }
         let diff = (self.frame_bg.r - self.editor_bg.r).abs()
             + (self.frame_bg.g - self.editor_bg.g).abs()
             + (self.frame_bg.b - self.editor_bg.b).abs();
@@ -112,7 +120,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.075 } else { 0.06 })
+        ink.alpha(if self.dark { 0.06 } else { 0.045 })
     }
 
     /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
@@ -122,7 +130,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(0.14)
+        ink.alpha(if self.dark { 0.075 } else { 0.065 })
     }
 
     /// 侧栏列表在失焦或按钮处于激活态时的克制中性底色（基于透明墨色叠加，在 `frame_bg` 上不过分抢眼）。
@@ -132,7 +140,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.10 } else { 0.075 })
+        ink.alpha(if self.dark { 0.09 } else { 0.062 })
     }
 
     /// 侧栏列表在拥有键盘焦点时的强调色浅底。
@@ -147,7 +155,17 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.10 } else { 0.095 })
+        ink.alpha(if self.dark { 0.09 } else { 0.07 })
+    }
+
+    /// 顶栏、侧栏工具条与文档操作区静息状态下的克制中性图标色（悬停或激活时抬升为 `self.text`）。
+    pub(crate) fn chrome_icon(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.50 } else { 0.46 })
     }
 }
 
@@ -311,16 +329,16 @@ impl Default for ViewFonts {
 }
 
 // 区域尺寸（逻辑像素）：按三档字号下的界面比例调参得出。
-/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行，位于两张卡片的顶部。
+/// 顶栏高度：红绿灯、侧栏开关和标签都在这一行（对齐 Obsidian `--header-height: 40px`）。
 pub const TOP_BAR: f32 = 40.0;
-/// 窗口边缘到侧栏、编辑区两张卡片的留白；卡片底边贴着状态栏，下方不留。
-pub const ISLAND_MARGIN: f32 = 6.0;
+/// 窗口边缘到侧栏、编辑区的留白；采用贴边紧凑线框布局。
+pub const ISLAND_MARGIN: f32 = 0.0;
 /// 贴边模式下编辑区与终端面板之间的 `1 px` 分隔缝。
 pub const TERMINAL_GAP: f32 = 1.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
-/// 状态栏高度。
-pub const STATUS_HEIGHT: f32 = 26.0;
+/// 状态栏高度（为写作模式右下角悬浮微胶囊保留上下呼吸留白）。
+pub const STATUS_HEIGHT: f32 = 28.0;
 /// 侧栏第二行（项目、分支和当前视图的工具）的高度。
 pub const SIDEBAR_HEADER: f32 = 32.0;
 /// 侧栏里上下相邻两块（第二行的按钮、输入框、「提交」按钮）之间看得见的间距，各个视图统一。
@@ -334,7 +352,7 @@ pub const SIDEBAR_FIRST: f32 = SIDEBAR_GAP - (SIDEBAR_HEADER - BUTTON_SMALL) / 2
 /// 文件树紧接在第二行下方，间距也是该值。
 pub const SIDEBAR_LIST_GAP: f32 = SIDEBAR_GAP / 2.0;
 /// 侧栏的默认宽度。
-pub const DEFAULT_PANEL_WIDTH: f32 = 300.0;
+pub const DEFAULT_PANEL_WIDTH: f32 = 260.0;
 /// 侧栏的最小宽度。
 ///
 /// macOS 上要恰好放下顶部的红绿灯（右端 80）、侧栏开关和靠右的视图切换（文件、搜索、提交三段
@@ -411,8 +429,12 @@ pub const SCROLLBAR_THUMB: f32 = 6.0;
 pub const SCROLLBAR_INSET: f32 = 1.0;
 /// 鼠标悬停在按钮上多久后显示提示（毫秒）。
 ///
-/// 与 macOS 的悬停提示一致：指针停留约 0.5 s 后出现，扫过按钮时不弹出。
-pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+/// 指针停留约 0.4 s 后出现，扫过按钮时不弹出。
+pub const TOOLTIP_DELAY: Duration = Duration::from_millis(400);
+/// 提示已显示后离开按钮时保留「热切换」状态的宽限时长（毫秒）。
+///
+/// 在此窗口内滑过相邻按钮之间的空隙或移动到另一枚带提示的按钮时，无需重新等待 [`TOOLTIP_DELAY`]。
+pub const TOOLTIP_WARM_WINDOW: Duration = Duration::from_millis(350);
 /// 悬停提示的最大宽度（逻辑像素，含内边距）。
 ///
 /// 较长的路径和说明在此宽度内折行，提示保持易读的行长，也不会横跨整个窗口；窗口更窄时以窗口
@@ -432,20 +454,20 @@ pub const SETTINGS_MARGIN: f32 = 32.0;
 pub const SETTINGS_NAV_W: f32 = 180.0;
 /// 分类栏中每一项的高度。
 pub const SETTINGS_NAV_ROW: f32 = 30.0;
-/// 右侧顶部标题行（「设置 › 外观」和关闭按钮）的高度。
-pub const SETTINGS_HEADER: f32 = 52.0;
+/// 右侧顶部标题行（「外观」「通用」等大标题和关闭按钮）的高度。
+pub const SETTINGS_HEADER: f32 = 50.0;
 /// 组与右栏左右边缘的距离；行内的名称和控件再向内缩进 `SETTINGS_INSET`。
 pub const SETTINGS_PAD: f32 = 24.0;
 /// 行内名称和控件相对组边缘的内缩距离。
-pub const SETTINGS_INSET: f32 = 14.0;
+pub const SETTINGS_INSET: f32 = 16.0;
 /// 两组之间的间距。
-pub const SETTINGS_GROUP_GAP: f32 = 16.0;
+pub const SETTINGS_GROUP_GAP: f32 = 20.0;
 /// 最后一组下方的留白。
 pub const SETTINGS_BOTTOM: f32 = 24.0;
 /// 一行的高度（名称下方没有说明文字时）。
-pub const SETTINGS_ROW: f32 = 40.0;
+pub const SETTINGS_ROW: f32 = 44.0;
 /// 名称下方还有一行说明文字时的行高。
-pub const SETTINGS_ROW_TALL: f32 = 54.0;
+pub const SETTINGS_ROW_TALL: f32 = 58.0;
 /// 文字、图标类控件（菜单的值、字体名、数值步进、版本号）的底色在可见内容右侧留出的边距。
 ///
 /// 可见内容的右缘与组内分隔线的右端对齐，开关、分段控件、按钮这类有底色的控件右缘也对齐到
@@ -456,12 +478,12 @@ pub const SETTINGS_DESC_LINE: f32 = 18.0;
 /// 说明文字最多折成的行数；更窄时最后一行在末尾截短。
 pub const SETTINGS_DESC_LINES: usize = 3;
 
+/// 设置页卡片圆角半径（逻辑像素），统一普通分组、Sync、Keys、Agent 与扩展卡片。
+pub const SETTINGS_CARD_RADIUS: f32 = 10.0;
+/// 嵌在设置卡片顶部的交互演示横幅高度（逻辑像素）。
+pub const SETTINGS_DEMO_H: f32 = 64.0;
 /// 组上方标题行的高度（含与组之间的间距）。
-pub const SETTINGS_TITLE: f32 = 26.0;
-/// 组下方文字按钮（如「添加语言…」）的宽度。
-pub const SETTINGS_LINK_W: f32 = 120.0;
-/// 组下方文字按钮（如「添加语言…」）的高度。
-pub const SETTINGS_LINK_H: f32 = 30.0;
+pub const SETTINGS_TITLE: f32 = 28.0;
 /// 控件的高度。
 pub const SETTINGS_CONTROL_H: f32 = 28.0;
 /// 下拉菜单触发器文字左侧的内边距。
@@ -470,18 +492,22 @@ pub const SETTINGS_POPUP_INSET: f32 = 10.0;
 pub const SETTINGS_POPUP_ARROW_W: f32 = 16.0;
 /// 设置行右侧的文本输入框和链接控件的宽度。
 pub const SETTINGS_FIELD_W: f32 = 172.0;
-/// 设置行右侧按钮（「检查更新」）的宽度。
+/// 设置行右侧按钮的最小宽度（按文字自适应加宽）。
+pub const SETTINGS_BUTTON_MIN_W: f32 = 68.0;
+/// 设置行右侧按钮（「检查更新」）的默认宽度。
 pub const SETTINGS_BUTTON_W: f32 = 96.0;
 /// 加减控件中单个按钮的宽度。
 pub const SETTINGS_STEP_W: f32 = 28.0;
 /// 加减控件中数值区域的宽度。
-pub const SETTINGS_VALUE_W: f32 = 36.0;
+pub const SETTINGS_VALUE_W: f32 = 44.0;
 /// 开关的宽度。
-pub const SETTINGS_SWITCH_W: f32 = 32.0;
+pub const SETTINGS_SWITCH_W: f32 = 34.0;
 /// 开关的高度。
-pub const SETTINGS_SWITCH_H: f32 = 18.0;
-/// 「外观」分段控件（自动、浅色、深色）每一段的宽度。
-pub const SETTINGS_SEGMENT_W: [f32; 3] = [48.0, 48.0, 48.0];
+pub const SETTINGS_SWITCH_H: f32 = 20.0;
+/// 分段控件每一段的最小宽度（逻辑像素）。
+pub const SETTINGS_SEGMENT_MIN_W: f32 = 44.0;
+/// 分段控件每一段的水平内边距（逻辑像素）。
+pub const SETTINGS_SEGMENT_PAD_X: f32 = 10.0;
 
 // 功能对话框（新建工作树）的尺寸（逻辑像素）：标题行、边距、按钮高度沿用设置浮层的值，
 // 下面几项是对话框自己的表单：左边是名称，右边是框。
@@ -500,40 +526,41 @@ pub const DIALOG_GAP: f32 = 10.0;
 pub const DIALOG_BUTTON_W: f32 = 72.0;
 
 /// 「快捷键」页标题行中搜索框的宽度（逻辑像素）。
-pub const KEYS_SEARCH_W: f32 = 240.0;
+pub const KEYS_SEARCH_W: f32 = 220.0;
 /// 搜索框右端「录制按键」按钮的边长（逻辑像素）：上下各离搜索框边缘 3。
 pub const KEYS_RECORD: f32 = SETTINGS_CONTROL_H - 6.0;
-/// 「快捷键」页列表一行的高度（逻辑像素）。
-pub const KEYS_ROW: f32 = 34.0;
-/// 「快捷键」页修改快捷键时录入框的最小宽度（逻辑像素），与设置页中字体输入框相同。
-pub const KEYS_FIELD_W: f32 = 160.0;
-/// 「快捷键」页修改快捷键时录入框和键帽的高度（逻辑像素）。
+/// 「快捷键」页列表一行的高度（逻辑像素），与普通设置行对齐。
+pub const KEYS_ROW: f32 = SETTINGS_ROW;
+/// 「快捷键」页右侧等宽快捷键胶囊的宽度（逻辑像素）。
+pub const KEYS_CAPSULE_W: f32 = 148.0;
+/// 「快捷键」页右侧等宽快捷键胶囊的高度（逻辑像素）。
+pub const KEYS_CAPSULE_H: f32 = SETTINGS_CONTROL_H;
+/// 「快捷键」页右侧等宽快捷键胶囊的圆角半径（逻辑像素）。
+pub const KEYS_CAPSULE_RADIUS: f32 = 7.0;
+/// 「快捷键」页修改快捷键时按钮与胶囊高度（逻辑像素）。
 pub const KEYS_FIELD_H: f32 = 26.0;
-/// 「快捷键」页中正在修改快捷键的一行展开后的高度（逻辑像素）：名称、键帽和按钮、说明各一行。
-pub const KEYS_EDIT_H: f32 = 108.0;
+/// 「快捷键」页存在冲突或纯打字键警告时展开后的行高（逻辑像素）。
+pub const KEYS_EDIT_H: f32 = KEYS_ROW + 38.0;
 
 /// 快速打开面板的宽度（逻辑像素）；列表中要放下「路径 + 文件名」，比查找条宽。
 pub const PICKER_WIDTH: f32 = 560.0;
 
-/// 红绿灯第一个按钮距窗口左边缘的距离（逻辑像素）：卡片左侧的留白加 14，按钮到卡片左边缘的
-/// 距离与到顶栏上下边缘的距离相近。
-pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 14.0;
-/// 红绿灯右端（最后一个按钮的右边缘）距窗口左边缘的距离（逻辑像素）的默认值：macOS 26 的
-/// 按钮边长 14、间距 23，即 `TRAFFIC_LIGHT_LEFT + 23 × 2 + 14`。
+/// 红绿灯第一个按钮距窗口左边缘的距离（逻辑像素）：紧凑贴近窗口左上角。
+pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 12.0;
+/// 红绿灯相邻按钮之间的紧凑中心步距（逻辑像素）。
+pub const TRAFFIC_LIGHT_SPACING: f32 = 20.0;
+/// 红绿灯右端（最后一个按钮的右边缘）距窗口左边缘的距离（逻辑像素）的默认值：按钮边长 14、
+/// 步距 20，即 `TRAFFIC_LIGHT_LEFT + TRAFFIC_LIGHT_SPACING × 2 + 14`。
 ///
-/// 窗口创建后按系统实际摆放的
-/// 位置更新（[`crate::layout::set_traffic_lights_end`]），macOS 15 及更早的间距是 20。非 macOS
+/// 窗口创建后按系统实际摆放的位置更新（[`crate::layout::set_traffic_lights_end`]）。非 macOS
 /// 没有红绿灯，为 0。
 pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
-    TRAFFIC_LIGHT_LEFT + 23.0 * 2.0 + 14.0
+    TRAFFIC_LIGHT_LEFT + TRAFFIC_LIGHT_SPACING * 2.0 + 14.0
 } else {
     0.0
 };
 /// 红绿灯与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
-///
-/// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，
-/// 加上按钮间的 `BUTTON_GAP`，共 16。
-pub const LIGHTS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
+pub const LIGHTS_GAP: f32 = 12.0;
 
 #[cfg(test)]
 mod tests;

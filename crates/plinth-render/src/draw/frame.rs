@@ -557,6 +557,89 @@ impl<'a> Frame<'a> {
         self.text_faux(kind, Faux::default(), size, x, baseline, text, color, clip)
     }
 
+    /// 与 [`Self::text`] 相同，但优先按指定的字族名或字体路径 `family` 渲染；该字体缺失的字符自动
+    /// 回退到当前界面字体链。
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_family(
+        &mut self,
+        family: &str,
+        size: f32,
+        x: f32,
+        baseline: f32,
+        text: &str,
+        color: Color,
+        clip: Rect,
+    ) -> f32 {
+        let faded = self.faded(color);
+        let effective_clip = clip.intersect(self.limit);
+        let clip_px = effective_clip.to_pixels_outer(self.scale);
+        if faded.a <= 0.0 || effective_clip.w <= 0.0 || effective_clip.h <= 0.0 {
+            return x + self.measure_family(family, size, text);
+        }
+        let mut pen = x;
+        let s = self.scale;
+        let baseline_px = (baseline * s).round() as i32;
+        for c in text.chars() {
+            if let Some((id, glyph_id, advance)) = self.glyphs.preview.lookup(family, size, c) {
+                if !c.is_whitespace() && !c.is_control() {
+                    let quarters = if full_width(c) {
+                        (pen * s).round() * 4.0
+                    } else {
+                        (pen * s * 4.0).round()
+                    };
+                    let snapped = (quarters / 4.0).floor();
+                    let subpixel = (quarters - snapped * 4.0) as u8;
+                    if let Some(glyph) = self.glyphs.preview.rasterize(
+                        &mut self.glyphs.scaler,
+                        self.glyphs.hinting,
+                        id,
+                        family,
+                        glyph_id,
+                        size * s,
+                        subpixel,
+                        self.dark,
+                        self.gamma,
+                    ) {
+                        let area = IRect::new(
+                            snapped as i32 + glyph.left as i32,
+                            baseline_px - glyph.top as i32,
+                            glyph.width as i32,
+                            glyph.height as i32,
+                        );
+                        Self::paint_bitmap(&mut self.canvas, area, glyph, faded, clip_px);
+                    }
+                }
+                pen += advance;
+            } else {
+                let resolved = self.glyphs.lookup(FontKind::Ui, size, c);
+                self.draw_glyph(
+                    FontKind::Ui,
+                    Faux::default(),
+                    size,
+                    (pen, baseline),
+                    c,
+                    resolved,
+                    color,
+                    clip,
+                );
+                pen += resolved.advance;
+            }
+        }
+        pen
+    }
+
+    /// 测量 [`Self::text_family`] 渲染 `text` 后的前进宽度（逻辑像素）。
+    pub fn measure_family(&mut self, family: &str, size: f32, text: &str) -> f32 {
+        let mut width = 0.0;
+        for c in text.chars() {
+            width += match self.glyphs.preview.lookup(family, size, c) {
+                Some((_, _, advance)) => advance,
+                None => self.glyphs.lookup(FontKind::Ui, size, c).advance,
+            };
+        }
+        width
+    }
+
     /// 与 [`Self::text`] 相同，但按 `faux` 模拟粗体、斜体。
     #[allow(clippy::too_many_arguments)]
     pub fn text_faux(
@@ -1017,11 +1100,21 @@ impl<'a> Frame<'a> {
             glyph.height as i32,
         );
 
+        Self::paint_bitmap(&mut self.canvas, area, glyph, color, clip);
+    }
+
+    fn paint_bitmap(
+        canvas: &mut Canvas<'_>,
+        area: IRect,
+        glyph: &Glyph,
+        color: Color,
+        clip: IRect,
+    ) {
         if glyph.color {
             let opacity = (color.a.clamp(0.0, 1.0) * 255.0) as u32;
-            self.canvas.rgba(area, &glyph.data, opacity, clip);
+            canvas.rgba(area, &glyph.data, opacity, clip);
         } else {
-            self.canvas.coverage(area, &glyph.data, color.argb(), clip);
+            canvas.coverage(area, &glyph.data, color.argb(), clip);
         }
     }
 }

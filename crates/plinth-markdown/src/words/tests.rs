@@ -24,3 +24,20 @@ fn markup_link_addresses_and_list_numbers_are_left_out() {
     // 片段的边界不影响结果。
     assert_eq!(count(["[文", "档](http", "s://x) do", "n't"]), 3);
 }
+
+#[test]
+fn character_units_count_visible_characters_and_inline_spaces_without_links_or_tags() {
+    let sample = "你好 hi\n<br/>看 [文档](https://example.com)";
+    // 可见非空白字符：「你好hi看[文档]」共 9 个，跳过换行、空格、`<br/>` 与链接 URL。
+    assert_eq!(count_unit([sample], Unit::Characters), 9);
+    // 含行内空格：多出 `你好` 与 `hi` 之间 1 个空格，以及 `看` 与 `[` 之间 1 个空格，共 11 个（不含 `\n`）。
+    assert_eq!(count_unit([sample], Unit::CharactersWithSpaces), 11);
+    // 分块边界同样一致。
+    assert_eq!(
+        count_unit(
+            ["你好 ", "hi\n<br", "/>看 [文档](https://x)"],
+            Unit::Characters
+        ),
+        9
+    );
+}

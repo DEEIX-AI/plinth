@@ -174,3 +174,18 @@ fn wiki_link_targets_and_callout_headers_are_detected() {
     assert_eq!(&"> [!Tip] 自定义标题"[header.trailing], " 自定义标题");
     assert!(callout_header("> [!UNKNOWN]").is_none());
 }
+
+#[test]
+fn promote_and_demote_heading_and_clear_block_prefix() {
+    assert_eq!(
+        texts(&["### 标题", "# 一级", "正文"], Kind::PromoteHeading),
+        ["## 标题", "一级", "正文"]
+    );
+    assert_eq!(
+        texts(&["正文", "# 一级", "###### 六级"], Kind::DemoteHeading),
+        ["# 正文", "## 一级", "###### 六级"]
+    );
+    assert_eq!(clear_block_prefix("> - [ ] ## 标题"), ("标题", 11));
+    assert_eq!(clear_block_prefix("### Hello"), ("Hello", 4));
+    assert_eq!(clear_block_prefix("Plain"), ("Plain", 0));
+}

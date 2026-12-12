@@ -1,4 +1,4 @@
-//! `keymap` 的测试：三个系统上绑定表不冲突、组合键等第二段、「快捷键」页的行合并与搜索，
+//! `keymap` 的测试：三个系统上绑定表不冲突、留白胶囊写法、「快捷键」页分组与筛选，
 //! 差异标签接手的命令清单，以及输入法接管的按键。
 
 use super::*;
@@ -17,15 +17,20 @@ fn terminal_switching_uses_one_key_set_and_leaves_program_paging() {
                 Some(action)
             );
         }
-        // macOS 上编辑区沿用同一组键切换编辑区标签；其他系统上这组键在编辑区用于折叠。
-        for (ch, tab, fold) in [
-            ('[', Action::PreviousTab, Action::Fold),
-            (']', Action::NextTab, Action::Unfold),
-        ] {
-            assert_eq!(
-                runs(os, cmd | Mods::SHIFT, KeyCode::Char(ch), Context::Editor),
-                Some(if os == Os::Mac { tab } else { fold })
-            );
+        if os == Os::Mac {
+            for (ch, tab) in [('[', Action::PreviousTab), (']', Action::NextTab)] {
+                assert_eq!(
+                    runs(os, cmd | Mods::SHIFT, KeyCode::Char(ch), Context::Editor),
+                    Some(tab)
+                );
+            }
+        } else {
+            for (key, tab) in [
+                (KeyCode::PageUp, Action::PreviousTab),
+                (KeyCode::PageDown, Action::NextTab),
+            ] {
+                assert_eq!(runs(os, cmd, key, Context::Editor), Some(tab));
+            }
         }
         for key in [KeyCode::PageUp, KeyCode::PageDown] {
             assert_eq!(press(os, Mods::CTRL, key, Context::Terminal), Lookup::None);
@@ -121,9 +126,8 @@ fn filtered_bindings_do_not_reserve_a_chord_prefix() {
 
 const ALL_OS: [Os; 3] = [Os::Mac, Os::Windows, Os::Linux];
 
-/// VS Code 方案在 `os` 上的绑定表；下面逐键检查的测试都针对这套方案。
 fn bindings(os: Os) -> Vec<Binding> {
-    Preset::VsCode.bindings(os)
+    default_bindings(os)
 }
 
 fn press(os: Os, mods: Mods, key: KeyCode, context: Context) -> Lookup {
@@ -139,27 +143,18 @@ fn runs(os: Os, mods: Mods, key: KeyCode, context: Context) -> Option<Action> {
 
 #[test]
 fn no_two_bindings_fight_over_a_key() {
-    for (os, preset) in ALL_OS
-        .into_iter()
-        .flat_map(|os| Preset::ALL.map(|p| (os, p)))
-    {
-        let table = preset.bindings(os);
+    for os in ALL_OS {
+        let table = bindings(os);
         for (i, a) in table.iter().enumerate() {
             for b in &table[i + 1..] {
                 let same_key = a.first == b.first && a.second == b.second;
                 if !same_key || a.when.mask() & b.when.mask() == 0 {
                     continue;
                 }
-                // 范围重叠时，前面那条的范围必须更小（优先匹配），且两者不能完全相同；
-                // 前一个执行不了时才执行后一个的除外。
+                // 范围重叠时，前面那条的范围必须更小（优先匹配），且两者不能完全相同。
                 let narrower = a.when.mask() & !b.when.mask() == 0 && a.when != b.when;
-                let fallback = matches!(
-                    (a.action, b.action),
-                    (Action::RemoveSecondaryCursors, Action::ClearWordHighlights)
-                        | (Action::MarkdownSourceMode, Action::ToggleComment)
-                );
                 assert!(
-                    narrower || fallback || a.action == b.action,
+                    narrower || a.action == b.action,
                     "{os:?}: {} 同时是 {:?}（{:?}）和 {:?}（{:?}）",
                     a.label(os),
                     a.action,
@@ -168,8 +163,6 @@ fn no_two_bindings_fight_over_a_key() {
                     b.when
                 );
             }
-            // 组合键的第一段不能同时对应一个命令，否则永远等不到第二段。终端里自己的单键
-            // （⌘K 清屏）例外：在终端里本来就不等第二段，单键优先（`lookup`）。
             if a.second.is_some() {
                 assert!(
                     !table.iter().any(|b| b.first == a.first
@@ -185,17 +178,22 @@ fn no_two_bindings_fight_over_a_key() {
 }
 
 #[test]
-fn mac_source_mode_takes_priority_over_the_comment_shortcut() {
-    let stroke = Stroke {
-        key: KeyCode::Char('/'),
-        mods: Mods::META,
-    };
-    for preset in Preset::ALL {
-        let table = preset.bindings(Os::Mac);
+fn source_mode_shortcut_works_across_platforms() {
+    for (os, mods) in [
+        (Os::Mac, Mods::META),
+        (Os::Windows, Mods::CTRL),
+        (Os::Linux, Mods::CTRL),
+    ] {
+        let stroke = Stroke {
+            key: KeyCode::Char('/'),
+            mods,
+        };
+        let table = bindings(os);
         for context in [Context::Markdown, Context::Editor] {
             assert_eq!(
                 lookup(&table, stroke, None, context),
-                Lookup::Run(vec![Action::MarkdownSourceMode, Action::ToggleComment])
+                Lookup::Run(vec![Action::MarkdownSourceMode]),
+                "{os:?} {context:?}"
             );
         }
     }
@@ -207,25 +205,23 @@ fn every_action_is_listed_once_in_order() {
         assert!(!ACTIONS[i + 1..].contains(a), "{a:?}");
     }
     for os in ALL_OS {
-        for preset in Preset::ALL {
-            for b in preset.bindings(os) {
-                assert!(ACTIONS.contains(&b.action), "{:?}", b.action);
-            }
+        for b in bindings(os) {
+            assert!(ACTIONS.contains(&b.action), "{:?}", b.action);
         }
     }
 }
 
 #[test]
 fn zoom_keys_are_separate_from_font_size_and_work_in_the_terminal() {
-    let (ctrl, shift, alt) = (Mods::CTRL, Mods::SHIFT, Mods::ALT);
-    for (os, mods) in [
-        (Os::Mac, ctrl | alt),
-        (Os::Windows, alt | shift),
-        (Os::Linux, ctrl | alt | shift),
+    for (os, cmd) in [
+        (Os::Mac, Mods::META),
+        (Os::Windows, Mods::CTRL),
+        (Os::Linux, Mods::CTRL),
     ] {
+        let zoom_mods = cmd | Mods::SHIFT;
         for context in [Context::Editor, Context::Terminal] {
-            let table = Preset::Idea.bindings(os);
-            let run = |key| match lookup(
+            let table = bindings(os);
+            let run = |mods, key| match lookup(
                 &table,
                 Stroke {
                     key: KeyCode::Char(key),
@@ -237,15 +233,23 @@ fn zoom_keys_are_separate_from_font_size_and_work_in_the_terminal() {
                 Lookup::Run(actions) => actions.first().copied(),
                 _ => None,
             };
-            assert_eq!(run('='), Some(Action::ZoomIn), "{os:?}");
-            assert_eq!(run('-'), Some(Action::ZoomOut), "{os:?}");
-            assert_eq!(run('0'), Some(Action::ResetZoom), "{os:?}");
+            assert_eq!(run(zoom_mods, '='), Some(Action::ZoomIn), "{os:?}");
+            assert_eq!(run(zoom_mods, '-'), Some(Action::ZoomOut), "{os:?}");
+            assert_eq!(run(zoom_mods, '0'), Some(Action::ResetZoom), "{os:?}");
         }
+        assert_eq!(
+            runs(os, cmd, KeyCode::Char('='), Context::Editor),
+            Some(Action::IncreaseFontSize)
+        );
+        assert_eq!(
+            runs(os, cmd, KeyCode::Char('-'), Context::Editor),
+            Some(Action::DecreaseFontSize)
+        );
     }
 }
 
 #[test]
-fn vscode_key_labels_per_system() {
+fn writing_key_labels_and_spaced_labels_per_system() {
     let (cmd, ctrl, shift, alt) = (Mods::META, Mods::CTRL, Mods::SHIFT, Mods::ALT);
     let label = |os: Os, action: Action| {
         bindings(os)
@@ -254,70 +258,47 @@ fn vscode_key_labels_per_system() {
             .map(|b| b.label(os))
             .collect::<Vec<_>>()
     };
-    assert_eq!(label(Os::Mac, Action::ShowCommands), ["⇧⌘P", "F1"]);
-    // 多光标的默认键位。
-    assert_eq!(label(Os::Mac, Action::AddCursorBelow), ["⌥⌘↓"]);
-    assert_eq!(label(Os::Windows, Action::AddCursorAbove), ["Ctrl+Alt+↑"]);
-    assert_eq!(label(Os::Mac, Action::NextDifference)[0], "F7");
-    assert_eq!(label(Os::Mac, Action::PreviousDifference)[0], "⇧F7");
+    let spaced = |os: Os, action: Action| {
+        bindings(os)
+            .iter()
+            .filter(|b| b.action == action)
+            .map(|b| b.spaced_label(os))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(label(Os::Mac, Action::ShowCommands), ["⇧⌘P"]);
+    assert_eq!(spaced(Os::Mac, Action::ShowCommands), ["⇧ ⌘ P"]);
+    assert_eq!(label(Os::Windows, Action::ShowCommands), ["Ctrl+Shift+P"]);
+    assert_eq!(
+        spaced(Os::Windows, Action::ShowCommands),
+        ["Ctrl + Shift + P"]
+    );
+    assert_eq!(label(Os::Mac, Action::ToggleSidebar), ["⌘\\"]);
+    assert_eq!(spaced(Os::Mac, Action::ToggleSidebar), ["⌘ \\"]);
+    assert_eq!(label(Os::Windows, Action::ToggleSidebar), ["Ctrl+\\"]);
+    assert_eq!(label(Os::Mac, Action::Settings), ["⌘,"]);
+    assert_eq!(label(Os::Windows, Action::Settings), ["Ctrl+,"]);
+    assert_eq!(label(Os::Mac, Action::MarkdownLink), ["⌘K"]);
+    assert_eq!(label(Os::Windows, Action::MarkdownLink), ["Ctrl+K"]);
+    assert_eq!(label(Os::Mac, Action::MarkdownCode), ["⌘E"]);
+    assert_eq!(label(Os::Windows, Action::MarkdownCode), ["Ctrl+E"]);
+    assert_eq!(label(Os::Mac, Action::MarkdownStrikethrough), ["⇧⌘X"]);
+    assert_eq!(label(Os::Mac, Action::MarkdownHighlight), ["⇧⌘H"]);
+    assert_eq!(label(Os::Mac, Action::MarkdownOrderedList), ["⌥⌘O"]);
+    assert_eq!(
+        label(Os::Windows, Action::MarkdownOrderedList),
+        ["Ctrl+Alt+O"]
+    );
+    assert_eq!(label(Os::Mac, Action::MarkdownBulletList), ["⌥⌘U"]);
+    assert_eq!(label(Os::Mac, Action::MarkdownToggleTask), ["⌥⌘X"]);
+    assert_eq!(label(Os::Mac, Action::MarkdownSourceMode), ["⌘/"]);
+    assert_eq!(label(Os::Windows, Action::MarkdownSourceMode), ["Ctrl+/"]);
     assert_eq!(label(Os::Mac, Action::CloseTerminal), ["⌘W"]);
     assert_eq!(label(Os::Windows, Action::CloseTerminal), ["Ctrl+Shift+W"]);
     assert_eq!(label(Os::Linux, Action::CloseTerminal), ["Ctrl+Shift+W"]);
-    assert_eq!(label(Os::Linux, Action::AddCursorAbove), ["Shift+Alt+↑"]);
-    assert_eq!(label(Os::Mac, Action::AddNextOccurrence), ["⌘D"]);
-    assert_eq!(label(Os::Mac, Action::SkipToNextOccurrence), ["⌘K ⌘D"]);
-    assert_eq!(label(Os::Mac, Action::SelectAllOccurrences), ["⇧⌘L"]);
-    assert_eq!(
-        label(Os::Windows, Action::SelectAllOccurrences),
-        ["Ctrl+Shift+L"]
-    );
-    assert_eq!(label(Os::Mac, Action::RemoveSecondaryCursors), ["⎋"]);
-    assert_eq!(label(Os::Mac, Action::AddCursorsToLineEnds), ["⌥⇧I"]);
-    assert_eq!(label(Os::Mac, Action::CursorUndo), ["⌘U"]);
-    assert_eq!(label(Os::Mac, Action::ColumnSelectDown), ["⌥⇧⌘↓"]);
-    assert_eq!(
-        label(Os::Windows, Action::ColumnSelectLeft),
-        ["Ctrl+Shift+Alt+←"]
-    );
-    assert!(label(Os::Linux, Action::ColumnSelectUp).is_empty());
-    assert_eq!(label(Os::Mac, Action::SelectAllMatches), ["⌥↩"]);
-    assert_eq!(
-        label(Os::Windows, Action::ShowCommands),
-        ["Ctrl+Shift+P", "F1"]
-    );
-    assert_eq!(label(Os::Mac, Action::Settings), ["⌘,"]);
-    assert_eq!(label(Os::Windows, Action::Settings), ["Ctrl+,"]);
-    assert_eq!(label(Os::Linux, Action::Settings), ["Ctrl+,"]);
-    assert_eq!(label(Os::Mac, Action::ToggleFold), ["⌘K ⌘L"]);
-    assert_eq!(label(Os::Mac, Action::GoBack), ["⌃-"]);
-    assert_eq!(label(Os::Windows, Action::GoBack), ["Alt+←"]);
-    assert_eq!(label(Os::Linux, Action::GoBack), ["Ctrl+Alt+-"]);
-    assert_eq!(label(Os::Mac, Action::CopyPath), ["⌥⌘C", "⌘K ⌥⌘C"]);
-    assert_eq!(label(Os::Linux, Action::RevealInFinder), ["Ctrl+Alt+R"]);
-    assert_eq!(label(Os::Windows, Action::CloseTab), ["Ctrl+F4", "Ctrl+W"]);
-    assert!(label(Os::Mac, Action::OpenFolder).is_empty());
-    assert_eq!(label(Os::Linux, Action::OpenFolder), ["Ctrl+K Ctrl+O"]);
-    assert_eq!(label(Os::Mac, Action::OpenRecent), ["⌃R"]);
-    assert_eq!(label(Os::Windows, Action::OpenRecent), ["Ctrl+R"]);
-    assert_eq!(label(Os::Mac, Action::NextTab), ["⌥⌘→", "⇧⌘]"]);
     assert!(label(Os::Windows, Action::Quit).is_empty());
-    assert_eq!(label(Os::Mac, Action::JoinLines), ["⌃J"]);
-    assert!(label(Os::Windows, Action::JoinLines).is_empty());
-    assert_eq!(label(Os::Mac, Action::TrimTrailingWhitespace), ["⌘K ⌘X"]);
-    assert_eq!(
-        label(Os::Linux, Action::TrimTrailingWhitespace),
-        ["Ctrl+K Ctrl+X"]
-    );
-    assert_eq!(label(Os::Mac, Action::JumpToBracket), ["⇧⌘\\"]);
-    assert_eq!(label(Os::Mac, Action::Fold), ["⌥⌘["]);
-    assert_eq!(label(Os::Windows, Action::Unfold), ["Ctrl+Shift+]"]);
-    assert_eq!(label(Os::Mac, Action::FoldAll), ["⌘K ⌘0"]);
-    assert_eq!(label(Os::Linux, Action::FoldLevel3), ["Ctrl+K Ctrl+3"]);
-    assert_eq!(label(Os::Windows, Action::JumpToBracket), ["Ctrl+Shift+\\"]);
-    assert_eq!(label(Os::Mac, Action::ExpandSelection), ["⌃⇧⌘→", "⌃⇧→"]);
-    assert_eq!(label(Os::Linux, Action::ShrinkSelection), ["Shift+Alt+←"]);
-    assert!(label(Os::Mac, Action::SortLinesAscending).is_empty());
-    assert!(label(Os::Mac, Action::NextBookmark).is_empty());
+    assert_eq!(label(Os::Linux, Action::Quit), ["Ctrl+Q"]);
+    assert!(label(Os::Mac, Action::OpenFolder).is_empty());
 
     // 按键事件里的字母总是小写（`Stroke::from_event`），表里写大写的那条永远按不到。
     for os in ALL_OS {
@@ -346,22 +327,14 @@ fn vscode_key_labels_per_system() {
         None
     );
 
-    // ⌃R（其他系统上 Ctrl+R）打开最近的项目；终端里交给 shell，用于反向搜索历史。
-    for os in ALL_OS {
-        let ctrl_r = |context| runs(os, Mods::CTRL, KeyCode::Char('r'), context);
-        assert_eq!(ctrl_r(Context::Editor), Some(Action::OpenRecent));
-        assert_eq!(ctrl_r(Context::Other), Some(Action::OpenRecent));
-        assert_eq!(ctrl_r(Context::Terminal), None);
-    }
-
-    // 同一个键在不同的地方。
+    // 同一个键在不同区域下的语义。
+    assert_eq!(
+        runs(Os::Mac, cmd | alt, KeyCode::Char('c'), Context::Markdown),
+        Some(Action::MarkdownCodeBlock)
+    );
     assert_eq!(
         runs(Os::Mac, cmd | alt, KeyCode::Char('c'), Context::Find),
         Some(Action::ToggleCase)
-    );
-    assert_eq!(
-        runs(Os::Mac, cmd | alt, KeyCode::Char('c'), Context::Tree),
-        Some(Action::CopyPath)
     );
     assert_eq!(
         runs(Os::Mac, cmd | alt, KeyCode::Char('c'), Context::Panel),
@@ -375,7 +348,6 @@ fn vscode_key_labels_per_system() {
         runs(Os::Mac, cmd, KeyCode::Backspace, Context::Tree),
         Some(Action::DeleteFile)
     );
-    // 永久删除跟随系统的文件管理器；编辑区中 Shift+Delete 仍是原来的操作。
     assert_eq!(
         runs(Os::Mac, cmd | alt, KeyCode::Backspace, Context::Tree),
         Some(Action::DeleteFilePermanently)
@@ -391,21 +363,6 @@ fn vscode_key_labels_per_system() {
             Some(Action::DeleteFilePermanently)
         );
     }
-    // IDEA 方案中 Shift+Delete 是剪切，文件树里不绑定永久删除；macOS 上仍是 ⌥⌘⌫。
-    let idea = |os, mods, key| match lookup(
-        &Preset::Idea.bindings(os),
-        Stroke { key, mods },
-        None,
-        Context::Tree,
-    ) {
-        Lookup::Run(actions) => actions.first().copied(),
-        _ => None,
-    };
-    assert_eq!(idea(Os::Windows, Mods::SHIFT, KeyCode::Delete), None);
-    assert_eq!(
-        idea(Os::Mac, cmd | alt, KeyCode::Backspace),
-        Some(Action::DeleteFilePermanently)
-    );
     assert_eq!(
         runs(Os::Mac, Mods::NONE, KeyCode::Enter, Context::Tree),
         Some(Action::RenameFile)
@@ -418,18 +375,17 @@ fn vscode_key_labels_per_system() {
         runs(Os::Windows, Mods::NONE, KeyCode::Enter, Context::Tree),
         Some(Action::OpenSelected)
     );
-    // ⌘- 缩小界面，⌃- 后退；Linux 上 Ctrl+⇧- 前进。
     assert_eq!(
         runs(Os::Mac, cmd, KeyCode::Char('-'), Context::Editor),
-        Some(Action::ZoomOut)
+        Some(Action::DecreaseFontSize)
     );
     assert_eq!(
-        runs(Os::Mac, ctrl, KeyCode::Char('-'), Context::Editor),
+        runs(Os::Mac, cmd | alt, KeyCode::Left, Context::Editor),
         Some(Action::GoBack)
     );
     assert_eq!(
-        runs(Os::Linux, ctrl | shift, KeyCode::Char('-'), Context::Editor),
-        Some(Action::GoForward)
+        runs(Os::Windows, alt, KeyCode::Left, Context::Editor),
+        Some(Action::GoBack)
     );
     // 不带修饰键的字符是打字。
     assert_eq!(
@@ -440,42 +396,43 @@ fn vscode_key_labels_per_system() {
         press(Os::Mac, alt, KeyCode::Char('c'), Context::Editor),
         Lookup::None
     );
+    let _ = (ctrl, shift);
 }
 
 #[test]
-fn chords_wait_for_the_second_key() {
-    let table = bindings(Os::Mac);
-    let k = Stroke {
-        key: KeyCode::Char('k'),
-        mods: Mods::META,
-    };
-    assert_eq!(lookup(&table, k, None, Context::Editor), Lookup::Chord);
-    let s = Stroke {
-        key: KeyCode::Char('s'),
-        mods: Mods::META,
-    };
-    assert_eq!(
-        lookup(&table, s, Some(k), Context::Editor),
-        Lookup::Run(vec![Action::KeyboardShortcuts])
-    );
-    // 第二段对不上：不执行任何命令。
-    assert_eq!(
-        lookup(&table, k, Some(k), Context::Editor),
-        Lookup::Run(Vec::new())
-    );
-    // 编辑区用 `⌘K ⌥⌘C` 复制路径，文件树中没有该组合。
-    let copy = Stroke {
-        key: KeyCode::Char('c'),
-        mods: Mods::META | Mods::ALT,
-    };
-    assert_eq!(
-        lookup(&table, copy, Some(k), Context::Editor),
-        Lookup::Run(vec![Action::CopyPath])
-    );
-    assert_eq!(
-        lookup(&table, copy, Some(k), Context::Tree),
-        Lookup::Run(Vec::new())
-    );
+fn ide_actions_are_excluded_from_shortcuts_page() {
+    let grouped = rows(&bindings(Os::Mac), Os::Mac);
+    let groups: Vec<Group> = grouped.iter().map(|(g, _)| *g).collect();
+    assert_eq!(groups, Group::ALL);
+    let listed: Vec<Action> = grouped
+        .iter()
+        .flat_map(|(_, r)| r.iter().map(|row| row.action))
+        .collect();
+    for hidden in [
+        Action::ToggleComment,
+        Action::Fold,
+        Action::FoldLevel1,
+        Action::AddCursorBelow,
+        Action::ColumnSelectDown,
+        Action::ToggleMinimap,
+        Action::ToggleLineNumbers,
+        Action::CopyReference,
+        Action::InstallShellCommand,
+        Action::ToggleDiffLayout,
+    ] {
+        assert!(!listed.contains(&hidden), "{hidden:?} should be hidden");
+    }
+    for visible in [
+        Action::MarkdownBold,
+        Action::MarkdownSourceMode,
+        Action::Undo,
+        Action::Find,
+        Action::Save,
+        Action::ShowCommands,
+        Action::ToggleSidebar,
+    ] {
+        assert!(listed.contains(&visible), "{visible:?} should be listed");
+    }
 }
 
 #[test]
@@ -489,24 +446,18 @@ fn rows_merge_identical_keys_and_split_different_ones() {
             .filter(|r| r.action == action)
             .collect::<Vec<_>>()
     };
-    // 查找条和搜索面板里都是 ⌥⌘C：一行。
+    // 查找条和搜索面板里都是 ⌥⌘C：合并为一行。
     let case = of(Action::ToggleCase);
     assert_eq!(case.len(), 1);
     assert_eq!(case[0].keys, ["⌥⌘C"]);
+    assert_eq!(case[0].display_keys, ["⌥ ⌘ C"]);
     assert_eq!(case[0].when, When::Global);
-    // 复制路径在编辑区与非编辑区的键不同：拆成两行，各自标注生效范围。
-    let copy = of(Action::CopyPath);
-    assert_eq!(copy.len(), 2);
-    assert_eq!(copy[0].when.note(), Some("非编辑区"));
-    assert_eq!(copy[1].when.note(), Some("编辑区、查找栏"));
-    // 没有键的也列。
+    // 没有键的命令也列出，显示为空。
     assert!(of(Action::OpenFolder)[0].keys.is_empty());
-    // 「常用」组中只在特定区域生效的命令标注生效范围；「编辑」组的命令不标注。
-    assert_eq!(
-        of(Action::RecordKeys)[0].when.note(),
-        Some(plinth_i18n::t!("cmd-when-keys-page"))
-    );
-    assert_eq!(of(Action::ToggleComment)[0].when.note(), None);
+    assert!(of(Action::OpenFolder)[0].display_keys.is_empty());
+    // 写作与编辑组的组名已说明生效范围，不再标注范围说明。
+    assert_eq!(of(Action::MarkdownBold)[0].when.note(), None);
+    assert_eq!(of(Action::Undo)[0].when.note(), None);
 }
 
 #[test]
@@ -522,9 +473,8 @@ fn search_matches_names_and_keys() {
             .collect::<Vec<_>>()
     };
     assert!(found("保存").contains(&Action::Save));
-    assert!(found("trim trail").contains(&Action::TrimTrailingWhitespace));
-    assert_eq!(found("⌘K ⌘S"), [Action::KeyboardShortcuts]);
-    assert!(found("cmd k").contains(&Action::CloseAllTabs));
+    assert!(found("toggle bold").contains(&Action::MarkdownBold));
+    assert!(found("cmd k").contains(&Action::MarkdownLink));
     assert!(found("shift cmd p").contains(&Action::ShowCommands));
     assert!(found("没有这个").is_empty());
     // 录制的键：只匹配以所录各段开头的键，⌘K 不会匹配 ⌥⌘K。
@@ -534,18 +484,17 @@ fn search_matches_names_and_keys() {
             .map(|r| r.action)
             .collect::<Vec<_>>()
     };
-    assert_eq!(recorded("⌘K ⌘S"), [Action::KeyboardShortcuts]);
-    assert!(recorded("⌘K").contains(&Action::CloseAllTabs));
-    assert!(!recorded("⌘K").contains(&Action::RecordKeys));
+    assert!(recorded("⌘K").contains(&Action::MarkdownLink));
+    assert!(!recorded("⌘K").contains(&Action::MarkdownCodeBlock));
     assert!(recorded("⌘S").contains(&Action::Save));
-    assert!(!recorded("⌘S").contains(&Action::KeyboardShortcuts));
+    assert!(!recorded("⌘S").contains(&Action::SaveAs));
     let linux: Vec<Row> = rows(&bindings(Os::Linux), Os::Linux)
         .into_iter()
         .flat_map(|(_, r)| r)
         .collect();
     assert!(
-        linux.iter().any(|r| r.action == Action::RevealInFinder
-            && row_matches(r, "ctrl+alt+r", Os::Linux, false))
+        linux.iter().any(|r| r.action == Action::MarkdownCodeBlock
+            && row_matches(r, "ctrl+alt+c", Os::Linux, false))
     );
 }
 
@@ -607,8 +556,6 @@ fn edits_in_diff_matches_the_diff_command_list() {
 
 #[test]
 fn the_tree_gets_plain_letters_and_paging_keys() {
-    // 以下按键由文件树自行处理：键入字母、数字跳到对应行，`PageUp`、`PageDown` 翻一屏。
-    // `Home`、`End` 在键位表中没有绑定。
     for os in ALL_OS {
         for key in [
             KeyCode::Char('d'),
@@ -682,122 +629,13 @@ fn non_latin_shortcuts_use_the_physical_letter_without_intercepting_altgr() {
     );
 }
 
-#[test]
-fn diff_navigation_keys_reach_their_commands_from_key_events() {
-    use winit::keyboard::{
-        Key, KeyCode as Code, KeyLocation, ModifiersState, NamedKey, PhysicalKey,
-    };
-
-    let shift = ModifiersState::SHIFT;
-    let alt = ModifiersState::ALT;
-    let cases = [
-        (
-            NamedKey::F7,
-            Code::F7,
-            ModifiersState::empty(),
-            Action::NextDifference,
-        ),
-        (NamedKey::F7, Code::F7, shift, Action::PreviousDifference),
-        (NamedKey::F5, Code::F5, alt, Action::NextDifference),
-        (
-            NamedKey::F5,
-            Code::F5,
-            alt | shift,
-            Action::PreviousDifference,
-        ),
-    ];
-    for os in ALL_OS {
-        let table = bindings(os);
-        for (named, code, mods, action) in cases {
-            let stroke = Stroke::from_event(
-                &Key::Named(named),
-                "",
-                PhysicalKey::Code(code),
-                KeyLocation::Standard,
-                mods,
-            )
-            .unwrap();
-            let found = lookup(&table, stroke, None, Context::Editor);
-            assert!(
-                matches!(&found, Lookup::Run(actions) if actions.contains(&action)),
-                "{os:?} {named:?} {mods:?}"
-            );
-        }
-    }
-}
-
-/// IDEA 方案取 IDEA 在各系统上的默认键；Linux 与 Windows 只在少数几个键上不同。
-#[test]
-fn idea_key_labels_per_system() {
-    let label = |os: Os, action: Action| {
-        (Preset::Idea.bindings(os).iter())
-            .filter(|b| b.action == action)
-            .map(|b| b.label(os))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(label(Os::Mac, Action::ShowCommands), ["⇧⌘A"]);
-    assert_eq!(label(Os::Windows, Action::ShowCommands), ["Ctrl+Shift+A"]);
-    assert_eq!(label(Os::Mac, Action::QuickOpen), ["⌘P", "⇧⌘O", "⇧⇧"]);
-    assert_eq!(
-        label(Os::Windows, Action::QuickOpen),
-        ["Ctrl+Shift+N", "Shift Shift"]
-    );
-    assert_eq!(label(Os::Mac, Action::CopyLinesDown), ["⌘D"]);
-    assert_eq!(label(Os::Mac, Action::DeleteLine), ["⌘⌫"]);
-    assert_eq!(label(Os::Windows, Action::DeleteLine), ["Ctrl+Y"]);
-    assert_eq!(label(Os::Mac, Action::GoToLine), ["⌘L"]);
-    assert_eq!(label(Os::Mac, Action::ExpandSelection), ["⌥↑"]);
-    assert_eq!(label(Os::Windows, Action::ExpandSelection), ["Ctrl+W"]);
-    assert_eq!(label(Os::Mac, Action::ToggleTerminal), ["⌥F12"]);
-    assert_eq!(label(Os::Windows, Action::CloseTab), ["Ctrl+F4"]);
-    assert_eq!(label(Os::Linux, Action::ZoomIn), ["Ctrl+Shift+Alt+="]);
-    assert_eq!(label(Os::Windows, Action::ZoomIn), ["Shift+Alt+="]);
-    assert!(label(Os::Mac, Action::OpenRecent).is_empty());
-    assert!(label(Os::Windows, Action::Quit).is_empty());
-
-    // 编辑区里按 ⌘P 快速打开，可编辑的 Markdown 预览里 ⌘B 加粗。
-    let table = Preset::Idea.bindings(Os::Mac);
-    let first = |mods, key, context| match lookup(&table, Stroke { key, mods }, None, context) {
-        Lookup::Run(actions) => actions.first().copied(),
-        _ => None,
-    };
-    let b = KeyCode::Char('b');
-    assert_eq!(
-        first(Mods::META, KeyCode::Char('p'), Context::Markdown),
-        Some(Action::QuickOpen)
-    );
-    assert_eq!(
-        first(Mods::META, b, Context::Markdown),
-        Some(Action::MarkdownBold)
-    );
-    // ⌘T 在终端里新建标签，在编辑区没有默认绑定。
-    let t = KeyCode::Char('t');
-    assert_eq!(
-        first(Mods::META, t, Context::Terminal),
-        Some(Action::NewTerminal)
-    );
-    assert_eq!(first(Mods::META, t, Context::Editor), None);
-    // 连按两下 Shift 是两段组合键，第一下单按不执行命令。
-    let tap = Stroke {
-        key: KeyCode::Tap,
-        mods: Mods::SHIFT,
-    };
-    assert_eq!(lookup(&table, tap, None, Context::Editor), Lookup::Chord);
-    assert_eq!(
-        lookup(&table, tap, Some(tap), Context::Editor),
-        Lookup::Run(vec![Action::QuickOpen])
-    );
-}
-
 /// 按键的写法读入后再写出不变；写法不对时读不出来。
 #[test]
 fn key_specs_round_trip() {
     for os in ALL_OS {
-        for preset in Preset::ALL {
-            for b in preset.bindings(os) {
-                let text = binding_spec(b.first, b.second, os);
-                assert_eq!(parse_spec(&text), Some((b.first, b.second)), "{text}");
-            }
+        for b in bindings(os) {
+            let text = binding_spec(b.first, b.second, os);
+            assert_eq!(parse_spec(&text), Some((b.first, b.second)), "{text}");
         }
     }
     let ctrl_plus = Stroke {
@@ -825,12 +663,12 @@ fn key_specs_round_trip() {
     }
 }
 
-/// 改过的键整组替换命令在方案中的键，并从其他命令上拿走同一个键；配置中的写法读写一致。
+/// 改过的键整组替换默认键位，并从其他命令上拿走同一个键；配置中的写法读写一致。
 #[test]
-fn custom_keys_replace_the_preset_and_take_the_key() {
+fn custom_keys_replace_the_default_and_take_the_key() {
     let mut map = std::collections::BTreeMap::new();
-    map.insert("quickOpen".to_owned(), vec!["cmd+p".to_owned()]);
-    map.insert("toggleComment".to_owned(), vec![]);
+    map.insert("quickOpen".to_owned(), vec!["cmd+o".to_owned()]);
+    map.insert("markdownBold".to_owned(), vec![]);
     map.insert("noSuchCommand".to_owned(), vec!["cmd+j".to_owned()]);
     map.insert(
         "save".to_owned(),
@@ -838,41 +676,42 @@ fn custom_keys_replace_the_preset_and_take_the_key() {
     );
     let (custom, problems) = Custom::from_config(&map);
     assert_eq!(problems.len(), 2, "{problems:?}");
-    let table = custom.apply(Preset::Idea, Os::Mac);
+    let table = custom.apply(Os::Mac);
     let keys = |action| {
         (table.iter())
             .filter(|b| b.action == action)
             .map(|b| b.label(Os::Mac))
             .collect::<Vec<_>>()
     };
-    assert_eq!(keys(Action::QuickOpen), ["⌘P"]);
-    assert!(keys(Action::ToggleComment).is_empty());
+    assert_eq!(keys(Action::QuickOpen), ["⌘O"]);
+    assert!(keys(Action::OpenFile).is_empty());
+    assert!(keys(Action::MarkdownBold).is_empty());
     assert_eq!(keys(Action::Save), ["⌘S"]);
     let mut written = map.clone();
     written.remove("noSuchCommand");
     written.insert("save".to_owned(), vec!["cmd+s".to_owned()]);
     assert_eq!(custom.to_config(Os::Mac), written);
 
-    // ⌘D 改给「添加下一处匹配」后，「复制行」不再占用它。
+    // ⌘D 改给「斜体」后，「向下复制行」或新冲突方按优先级只保留一个命令。
     let mut custom = Custom::default();
     let cmd_d = parse_spec("cmd+d").unwrap();
-    custom.set(Action::AddNextOccurrence, vec![cmd_d]);
-    let table = custom.apply(Preset::Idea, Os::Mac);
-    let found = lookup(&table, cmd_d.0, None, Context::Editor);
-    assert_eq!(found, Lookup::Run(vec![Action::AddNextOccurrence]));
+    custom.set(Action::MarkdownItalic, vec![cmd_d]);
+    let table = custom.apply(Os::Mac);
+    let found = lookup(&table, cmd_d.0, None, Context::Markdown);
+    assert_eq!(found, Lookup::Run(vec![Action::MarkdownItalic]));
     // 两个改过的命令抢同一个键时，只有一个命令得到它；去掉其中一个后另一个得到。
-    custom.set(Action::ToggleComment, vec![cmd_d]);
-    let table = custom.apply(Preset::Idea, Os::Mac);
-    let Lookup::Run(found) = lookup(&table, cmd_d.0, None, Context::Editor) else {
+    custom.set(Action::MarkdownBold, vec![cmd_d]);
+    let table = custom.apply(Os::Mac);
+    let Lookup::Run(found) = lookup(&table, cmd_d.0, None, Context::Markdown) else {
         panic!("⌘D 应有命令");
     };
     assert_eq!(found.len(), 1);
     custom.release(found[0], cmd_d);
-    let table = custom.apply(Preset::Idea, Os::Mac);
-    let other = lookup(&table, cmd_d.0, None, Context::Editor);
+    let table = custom.apply(Os::Mac);
+    let other = lookup(&table, cmd_d.0, None, Context::Markdown);
     assert!(matches!(other, Lookup::Run(ref a) if a.len() == 1 && a[0] != found[0]));
-    custom.reset(Action::ToggleComment);
-    custom.reset(Action::AddNextOccurrence);
+    custom.reset(Action::MarkdownBold);
+    custom.reset(Action::MarkdownItalic);
     assert!(custom.is_empty());
     for (i, action) in ACTIONS.iter().enumerate() {
         assert_eq!(Action::from_id(&action.id()), Some(*action));

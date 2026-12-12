@@ -6,38 +6,16 @@
 )]
 
 use std::collections::BTreeMap;
-#[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-#[cfg(feature = "experimental-modules")]
 use plinth_ext::ExtensionsState;
-#[cfg(feature = "experimental-modules")]
 pub(crate) use plinth_ext::Tier;
-#[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 use plinth_ext::{LoadedExtension, Manifest, TargetOs};
 use plinth_theme::Theme;
-
-#[cfg(not(feature = "experimental-modules"))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub(crate) enum Tier {
-    L0,
-    L1,
-}
-
-#[cfg(not(feature = "experimental-modules"))]
-#[derive(Default)]
-pub(crate) struct ExtensionsState {
-    pub(crate) active_locale: Option<String>,
-    pub(crate) active_keymap: Option<String>,
-}
-
-#[cfg(not(feature = "experimental-modules"))]
-impl ExtensionsState {
-    pub(crate) fn set_enabled(&mut self, _id: &str, _enabled: bool) {}
-}
 
 /// 扩展目录中扫描出的一条扩展条目（含有效 L0/L1 与损坏诊断）。
 #[derive(Debug, Clone)]
@@ -92,8 +70,6 @@ pub(crate) struct LoadedSnippetEntry {
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedKeymapEntry {
     pub(crate) key: String,
-    pub(crate) title: String,
-    pub(crate) base: Option<String>,
     pub(crate) shortcuts: BTreeMap<String, Vec<String>>,
 }
 
@@ -108,64 +84,10 @@ pub(crate) struct ExtensionRegistry {
     pub(crate) snippets: Vec<LoadedSnippetEntry>,
     pub(crate) keymaps: Vec<LoadedKeymapEntry>,
     pub(crate) tex_macros: BTreeMap<String, String>,
-    #[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
-#[cfg(not(feature = "experimental-modules"))]
-impl ExtensionRegistry {
-    pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
-        plinth_config::files::extensions_dir()
-    }
-
-    /// 停用并清空已汇入的所有活跃扩展资源（当 Beta 开关关闭或禁用时调用）。
-    pub(crate) fn deactivate(&mut self) {
-        self.entries.clear();
-        self.themes.clear();
-        self.localizations.clear();
-        self.templates.clear();
-        self.snippets.clear();
-        self.keymaps.clear();
-        self.tex_macros.clear();
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn ensure_watcher(&mut self, _proxy: Option<&crate::plinth::WindowProxy>) {}
-
-    /// 原子保存 `extensions-state.json`（未启用实验扩展模块时为无操作）。
-    pub(crate) fn save_state(&self) {}
-
-    /// 扫描扩展目录并加载所有已启用 L0 扩展的能力（未启用实验扩展模块时清空）。
-    pub(crate) fn reload(&mut self) {
-        self.deactivate();
-    }
-
-    pub(crate) fn active_localization(&self) -> Option<(usize, &LoadedLocalizationEntry)> {
-        let key = self.state.active_locale.as_deref()?;
-        self.localizations
-            .iter()
-            .enumerate()
-            .find(|(_, item)| item.key == key)
-    }
-
-    pub(crate) fn active_keymap(&self) -> Option<(usize, &LoadedKeymapEntry)> {
-        let key = self.state.active_keymap.as_deref()?;
-        self.keymaps
-            .iter()
-            .enumerate()
-            .find(|(_, item)| item.key == key)
-    }
-
-    pub(crate) fn active_keymap_index(&self) -> Option<usize> {
-        self.active_keymap().map(|(i, _)| i)
-    }
-
-    pub(crate) fn active_localization_index(&self) -> Option<usize> {
-        self.active_localization().map(|(i, _)| i)
-    }
-}
-
-#[cfg(feature = "experimental-modules")]
 impl ExtensionRegistry {
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
         plinth_config::files::extensions_dir()
@@ -424,8 +346,6 @@ impl ExtensionRegistry {
             let key = format!("{ext_id}:{}", km.id);
             self.keymaps.push(LoadedKeymapEntry {
                 key,
-                title: km.title,
-                base: km.file.base,
                 shortcuts: km.file.shortcuts,
             });
         }
@@ -453,22 +373,18 @@ impl ExtensionRegistry {
             .find(|(_, item)| item.key == key)
     }
 
-    pub(crate) fn active_keymap_index(&self) -> Option<usize> {
-        self.active_keymap().map(|(i, _)| i)
-    }
-
     pub(crate) fn active_localization_index(&self) -> Option<usize> {
         self.active_localization().map(|(i, _)| i)
     }
 }
 
-#[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn try_read_raw_header(dir: &Path) -> Option<Manifest> {
     let text = std::fs::read_to_string(dir.join("plinth-extension.toml")).ok()?;
     plinth_ext::parse_manifest(&text).ok()
 }
 
-#[cfg(all(feature = "experimental-modules", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn watch(root: PathBuf, proxy: crate::plinth::WindowProxy) -> Option<notify::RecommendedWatcher> {
     use notify::{Event, RecursiveMode, Watcher};
     use std::{sync::mpsc, time::Duration};

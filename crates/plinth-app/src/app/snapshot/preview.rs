@@ -9,6 +9,7 @@ mod backport;
 mod base;
 mod caret;
 mod combination_matrix;
+mod editor_writing;
 mod epub;
 mod images;
 mod invariants;
@@ -1129,7 +1130,9 @@ fn command_slash_toggles_markdown_source_and_still_comments_code() {
     std::fs::write(&code, "print('hello')\n").unwrap();
     app.open_path(&code);
     paint(&mut app);
-    assert!(app.on_shortcut(slash));
+    assert!(!app.on_shortcut(slash));
+    assert_eq!(doc_text(&app), "print('hello')\n");
+    assert!(app.run_action(crate::keymap::Action::ToggleComment));
     assert_eq!(doc_text(&app), "# print('hello')\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

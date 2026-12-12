@@ -15,11 +15,6 @@ impl App {
             MenuCommand::Reveal if workspace_menu && cfg!(target_os = "macos") => {
                 MenuLabel::plain(t!("workspace-show-in-finder"))
             }
-            MenuCommand::NewFolder | MenuCommand::NewFile | MenuCommand::NewBase
-                if workspace_menu =>
-            {
-                MenuLabel::plain(command.label().trim_end_matches('…'))
-            }
             MenuCommand::CopyPath
                 if matches!(
                     self.overlays.context_menu.as_ref().map(|m| &m.target),
@@ -132,7 +127,7 @@ impl App {
                     .collect();
                 MenuLabel::plain(&title)
             }
-            MenuCommand::ExportPreset(index) => {
+            MenuCommand::ExportPreset(index) | MenuCommand::ExportSubpagePreset(index) => {
                 let title = self.export_preset_label(index);
                 MenuLabel::plain(title.as_ref())
             }
@@ -154,15 +149,6 @@ impl App {
                     .localizations
                     .get(index)
                     .map(|l| l.name.as_str())
-                    .unwrap_or_default();
-                MenuLabel::plain(title)
-            }
-            MenuCommand::ExtensionKeymap(index) => {
-                let title = self
-                    .extensions
-                    .keymaps
-                    .get(index)
-                    .map(|k| k.title.as_str())
                     .unwrap_or_default();
                 MenuLabel::plain(title)
             }
@@ -199,6 +185,20 @@ impl App {
                     tooltip: None,
                 }
             }
+            MenuCommand::AccentColorPreset(i) => {
+                match crate::app::settings::themes::ACCENT_PRESETS.get(i) {
+                    Some(&(id, hex)) => MenuLabel::with_detail(
+                        crate::app::settings::themes::accent_preset_label(id),
+                        hex.to_owned(),
+                    ),
+                    None => MenuLabel::plain(""),
+                }
+            }
+            MenuCommand::WordCountUnit(i) => match plinth_config::WordCountUnit::ALL.get(i) {
+                Some(&choice) => MenuLabel::plain(crate::layout::word_count_unit_label(choice)),
+                None => MenuLabel::plain(""),
+            },
+            MenuCommand::ZoomPercent(pct) => MenuLabel::plain(&format!("{pct}%")),
             MenuCommand::MarkdownFontSize(Some(i)) => {
                 match crate::layout::font_size_option_parts(i) {
                     Some((tier, value)) => MenuLabel::with_detail(tier, value),
@@ -271,10 +271,30 @@ impl App {
                     ..label
                 }
             }
+            MenuCommand::Planned(title, _) => {
+                MenuLabel::plain(&crate::app::input::desktop_menu::spec::planned_title(title))
+            }
             MenuCommand::BaseGroupProperty(i) => {
                 let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
                     Some(MenuTarget::Base(menu)) => {
                         menu.note_keys.get(i).map_or("", String::as_str)
+                    }
+                    _ => "",
+                };
+                MenuLabel::plain(value)
+            }
+            MenuCommand::SpellReplace(i) => MenuLabel::plain(
+                self.preview
+                    .markdown
+                    .menu_spell
+                    .as_ref()
+                    .and_then(|spell| spell.suggestions.get(i))
+                    .map_or("", String::as_str),
+            ),
+            MenuCommand::BaseFilterPickProp(i) => {
+                let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::Base(menu)) => {
+                        menu.prop_choices.get(i).map_or("", String::as_str)
                     }
                     _ => "",
                 };

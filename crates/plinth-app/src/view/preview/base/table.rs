@@ -50,7 +50,25 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
     app.preview.base.layout.table_body = table_body;
 
     let aligns = column_alignments(app, eval);
-    let widths = measure_columns(app, frame, eval, &aligns, body.w);
+    let cache_key = (
+        app.preview.base.eval_key,
+        app.font_rev,
+        app.fonts.ui.to_bits(),
+        app.fonts.ui_small.to_bits(),
+        body.w.to_bits(),
+    );
+    let widths = if app.preview.base.col_width_preview.is_none()
+        && let Some((k, cached)) = &app.preview.base.layout.col_widths_cache
+        && *k == cache_key
+    {
+        cached.clone()
+    } else {
+        let measured = measure_columns(app, frame, eval, &aligns, body.w);
+        if app.preview.base.col_width_preview.is_none() {
+            app.preview.base.layout.col_widths_cache = Some((cache_key, measured.clone()));
+        }
+        measured
+    };
     let mut edges = Vec::with_capacity(widths.len() + 1);
     edges.push(0.0);
     for &w in &widths {
@@ -91,6 +109,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
     // Sticky column header.
     frame.rect_clipped(header, p.group_bg, 0.0, header);
     let sort_rule = eval.active_sort.first();
+    let mut resize_seams = Vec::with_capacity(eval.columns.len());
     for (col_idx, col) in eval.columns.iter().enumerate() {
         let x0 = header.x + edges[col_idx] - vis_sx;
         let w = edges[col_idx + 1] - edges[col_idx];
@@ -106,7 +125,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
         if hovered {
             frame.rect_clipped(cell, p.hover, 0.0, hclip);
         }
-        let sorted = sort_rule.filter(|s| s.property == col.key);
+        let sorted = sort_rule.filter(|s| {
+            plinth_preview::base::PropRef::parse(&s.property).canonical_key() == col.key
+        });
         let arrow_w = if sorted.is_some() { 12.0 } else { 0.0 };
         let room = (w - PAD_X * 2.0 - arrow_w).max(0.0);
         let label = ellipsize(frame, &col.label, app.fonts.ui_small, room);
@@ -147,12 +168,31 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
             };
             frame.stroke(&strokes, 1.2, p.accent, hclip);
         }
+        let dragging_col = app
+            .preview
+            .base
+            .col_width_preview
+            .is_some_and(|(c, _)| c == col_idx);
+        let resizing = dragging_col
+            || matches!(
+                app.pointer.hover,
+                Hover::Base(Target::ColumnResize(c)) if c == col_idx
+            );
+        let div_color = if resizing { p.accent } else { p.separator };
         frame.rect_clipped(
-            Rect::new(cell.right() - 1.0, header.y + 7.0, 1.0, header.h - 14.0),
-            p.separator,
+            Rect::new(cell.right() - 1.0, header.y + 5.0, 1.0, header.h - 10.0),
+            div_color,
             0.0,
             header,
         );
+        if dragging_col {
+            frame.rect_clipped(
+                Rect::new(cell.right() - 1.0, table_body.y, 1.0, table_body.h),
+                p.accent.alpha(if p.dark { 0.45 } else { 0.35 }),
+                0.0,
+                table_body,
+            );
+        }
         let hit_rect = hclip;
         app.preview
             .base
@@ -164,7 +204,14 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect, eval: &Eval
             .layout
             .header_hits
             .push((hit_rect, col_idx));
+        let seam = Rect::new(cell.right() - 3.0, header.y, 6.0, header.h).intersect(header);
+        if seam.w > 0.0 && cell.right() >= header.x + 16.0 {
+            resize_seams.push((seam, Target::ColumnResize(col_idx)));
+        }
     }
+    // Push resize seams after all column headers so `.rev().find(...)` prioritizes seams over
+    // neighboring `ColumnHeader` cells.
+    app.preview.base.layout.hits.extend(resize_seams);
     frame.rect(
         Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0),
         p.separator,
@@ -370,17 +417,35 @@ fn measure_columns(
 ) -> Vec<f32> {
     let size = app.fonts.ui;
     let small = app.fonts.ui_small;
+    let col_sizes = app
+        .preview
+        .base
+        .spec
+        .as_ref()
+        .and_then(|s| s.views.get(eval.view_index))
+        .map(|v| &v.column_sizes);
+    let preview_drag = app.preview.base.col_width_preview;
+    let mut customized = Vec::with_capacity(eval.columns.len());
     let mut widths: Vec<f32> = eval
         .columns
         .iter()
         .enumerate()
         .map(|(col_idx, col)| {
-            let align = aligns[col_idx];
-            let arrow_extra = if eval
-                .active_sort
-                .first()
-                .is_some_and(|s| s.property == col.key)
+            if let Some((dc, dw)) = preview_drag
+                && dc == col_idx
             {
+                customized.push(true);
+                return dw.clamp(54.0, 480.0);
+            }
+            if let Some(&saved) = col_sizes.and_then(|m| m.get(&col.key)) {
+                customized.push(true);
+                return (saved as f32).clamp(54.0, 480.0);
+            }
+            customized.push(false);
+            let align = aligns[col_idx];
+            let arrow_extra = if eval.active_sort.first().is_some_and(|s| {
+                plinth_preview::base::PropRef::parse(&s.property).canonical_key() == col.key
+            }) {
                 14.0
             } else {
                 0.0
@@ -437,14 +502,17 @@ fn measure_columns(
         })
         .collect();
 
-    if widths.len() == 1 {
-        widths[0] = widths[0].max(avail_w);
-    } else if !widths.is_empty() {
-        let total: f32 = widths.iter().sum();
-        if total < avail_w && avail_w > 0.0 {
-            let extra = (avail_w - total) / widths.len() as f32;
-            for w in &mut widths {
-                *w += extra;
+    let total: f32 = widths.iter().sum();
+    if total < avail_w && avail_w > 0.0 && !widths.is_empty() {
+        let flex_indices: Vec<usize> = customized
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &is_custom)| (!is_custom).then_some(i))
+            .collect();
+        if !flex_indices.is_empty() && preview_drag.is_none() {
+            let extra = (avail_w - total) / flex_indices.len() as f32;
+            for i in flex_indices {
+                widths[i] += extra;
             }
         }
     }
@@ -452,19 +520,5 @@ fn measure_columns(
 }
 
 fn summary_short_label(op: plinth_preview::base::SummaryOp) -> &'static str {
-    use plinth_preview::base::SummaryOp::*;
-    match op {
-        Count => plinth_i18n::t!("base-summary-count"),
-        Empty => plinth_i18n::t!("base-summary-empty"),
-        Filled => plinth_i18n::t!("base-summary-filled"),
-        Unique => plinth_i18n::t!("base-summary-unique"),
-        Sum => plinth_i18n::t!("base-summary-sum"),
-        Average => plinth_i18n::t!("base-summary-average"),
-        Min => plinth_i18n::t!("base-summary-min"),
-        Max => plinth_i18n::t!("base-summary-max"),
-        Median => plinth_i18n::t!("base-summary-median"),
-        Range => plinth_i18n::t!("base-summary-range"),
-        Checked => plinth_i18n::t!("base-summary-checked"),
-        Unchecked => plinth_i18n::t!("base-summary-unchecked"),
-    }
+    plinth_typeset::summary_short_label(op)
 }

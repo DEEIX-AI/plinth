@@ -49,6 +49,10 @@ pub struct FontAsset {
 /// 各排版槽位的首选字体列表及随包字体。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThemeFonts {
+    /// 界面字体（含西文与通用回退）。
+    pub ui: Vec<String>,
+    /// 界面中日韩文字优先字体。
+    pub ui_cjk: Vec<String>,
     /// 正文字体（含西文与通用回退）。
     pub body: Vec<String>,
     /// 正文中日韩文字优先字体。

@@ -1141,7 +1141,7 @@ fn intra_list_blank_lines_allocate_visible_editable_space() {
 fn focus_mode_dims_all_blocks_on_blank_line_and_virtual_tail() {
     let source = "FirstBlockText\n\n\nSecondBlockText\n";
     let (mut app, dir) = live_doc("md-focus-blank-line", source);
-    app.config.markdown_focus = Some(true);
+    app.config.markdown_focus = Some(plinth_config::FocusMode::Paragraph);
     app.focus = crate::app::Focus::Editor;
     put_caret(&mut app, "FirstBlockText", false);
     settle(&mut app);

@@ -42,10 +42,6 @@ const REVEAL_FROM: f32 = 0.7;
 ///
 /// 取自调参：该淡入仅用于缓和内容的突然替换，因此短于视图切换的动画。
 pub(super) const DETAILS_FADE: Duration = Duration::from_millis(120);
-/// 侧栏底部工作区切换栏淡入时长。
-pub(crate) const FOOTER_FADE_IN: Duration = Duration::from_millis(200);
-/// 侧栏底部工作区切换栏淡出时长。
-pub(crate) const FOOTER_FADE_OUT: Duration = Duration::from_millis(160);
 /// 在 Markdown 预览中点击锚点后，正文中该目标底色淡出的时长。
 ///
 /// 取自调参：取 1.2 秒时，滚动结束后仍能看清被标出的目标，底色也不会长时间停留。
@@ -345,7 +341,6 @@ impl App {
         }
 
         settle(&mut self.panels.sidebar.motion, |m| m.clock);
-        settle(&mut self.panels.sidebar.footer_fade, |f| f.2);
         settle(&mut self.panels.tree.motion, |m| m.clock);
         self.panels.tree.labels.settle();
         self.panels.global.names.settle();
@@ -385,7 +380,7 @@ impl App {
         if self.settings.motion.is_none() {
             self.settings.cache = None;
         }
-        settle(&mut self.settings.mode_slide, |s| s.1);
+        settle(&mut self.settings.segment_slide, |s| s.2);
         settle(&mut self.overlays.tooltip.leaving, |l| l.3);
         if let Some(bar) = &mut self.disk.loads.bar {
             bar.settle();
@@ -436,9 +431,7 @@ impl App {
     /// 是否有动画正在进行，包括滚动条的淡入、淡出和变色。
     pub(crate) fn animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
-            || self.panels.sidebar.footer_fade.is_some()
             || self.panels.tree.motion.is_some()
-            || self.panels.tree.fx.moving()
             || (self
                 .hits
                 .cloud_badges
@@ -480,7 +473,7 @@ impl App {
             || self.motion.bar_card.motion.is_some()
             || self.motion.dialog_card.motion.is_some()
             || self.motion.alert_card.motion.is_some()
-            || self.settings.mode_slide.is_some()
+            || self.settings.segment_slide.is_some()
             || self.settings.switch_slide.is_some()
             || self.settings.key_slide.is_some()
             || !self.tabs.slides.is_empty()
@@ -517,6 +510,8 @@ pub struct Tooltip {
     pub(crate) link: std::cell::RefCell<Option<LinkTooltip>>,
     /// 鼠标离开后正在淡出的提示和淡出的时钟。
     pub(crate) leaving: Option<(Rect, String, bool, Clock)>,
+    /// 已显示提示后移出按钮时保留热切换状态的截止时刻。
+    pub(crate) warm_until: Option<Instant>,
 }
 
 /// A visible link tooltip and the gap the pointer crosses to reach it.
@@ -582,6 +577,16 @@ impl App {
             let clock = self.clock(TOOLTIP_FADE);
             self.overlays.tooltip.leaving = clock.map(|c| (rect, label, beside, c));
         }
+    }
+
+    /// 立即收起当前提示并清除热切换状态（用于鼠标点击后立刻退场）。
+    pub(crate) fn dismiss_tooltip(&mut self) {
+        self.overlays.tooltip.link.take();
+        self.overlays.tooltip.last.take();
+        self.overlays.tooltip.leaving = None;
+        self.overlays.tooltip.since = None;
+        self.overlays.tooltip.shown = false;
+        self.overlays.tooltip.warm_until = None;
     }
 }
 

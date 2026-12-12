@@ -168,6 +168,7 @@ impl App {
                 file_hover_directory: false,
                 file_hover_image: false,
                 project_image_folder: None,
+                project_markdown: Default::default(),
                 name_input: None,
                 global: GlobalSearch::default(),
                 outline: OutlineState::default(),
@@ -282,9 +283,9 @@ impl App {
     /// 运行的程序）时，`⌘Q` 的拦截回调返回 `true`，允许退出；否则返回 `false` 取消本次退出，并
     /// 发送 `QuitRequested`，由事件循环询问。
     pub(super) fn install_system_hooks(&mut self) {
-        self.sync_update_channel();
         // 其他平台：以 AppImage 运行或由安装包安装时由应用自行更新（`updates.rs`），
         // 结果同样交给应用层。
+        self.sync_update_channel();
         #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
         if let Some(proxy) = self
             .link
@@ -319,6 +320,10 @@ impl App {
             let settings = proxy.clone();
             crate::macos::add_settings_menu(move || {
                 let _ = settings.send_event(UserEvent::OpenSettings);
+            });
+            let updates = proxy.clone();
+            crate::macos::add_check_updates_menu(move || {
+                let _ = updates.send_event(UserEvent::CheckForUpdates);
             });
             // 菜单在事件回调中弹出，选中结果不能在该回调内直接处理，因此转成用户事件。
             let menu = proxy.clone();

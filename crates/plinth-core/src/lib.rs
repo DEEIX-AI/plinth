@@ -10,6 +10,7 @@ pub mod diff;
 mod editing;
 pub mod graph;
 pub mod hash;
+pub mod percent;
 pub mod text;
 
 pub use editing::edit::{Change, EditKind, History, Restored, Transaction};

@@ -1,6 +1,7 @@
 //! 各区域的点击：全局搜索面板、设置浮层、快速打开、输入框、文件树、编辑区。
 
 use super::*;
+use crate::layout::Setting;
 
 impl App {
     /// 处理设置浮层打开时的点击。
@@ -48,6 +49,22 @@ impl App {
 
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
+            Some(SettingsPart::SubpageBack) => {
+                self.close_settings_subpage();
+            }
+            Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
+            Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),
+            Some(SettingsPart::FontChainDown(i)) => self.font_subpage_move(i, 1),
+            Some(SettingsPart::FontChainRemove(i)) => self.font_subpage_remove(i),
+            Some(SettingsPart::FontCatalogSearch) => {
+                self.focus = Focus::FontSearch;
+                self.click_field(x, y);
+            }
+            Some(SettingsPart::FontCatalogSearchClear) => self.font_subpage_clear_search(),
+            Some(SettingsPart::FontCatalogFilter(filter)) => {
+                self.font_subpage_set_filter(filter);
+            }
+            Some(SettingsPart::FontCatalogRow(idx)) => self.font_subpage_toggle_family(idx),
             Some(SettingsPart::Page(page)) => self.settings_show_page(page),
             Some(SettingsPart::Result(setting)) => self.settings_open_result(setting),
             Some(SettingsPart::Field(setting)) => {
@@ -71,10 +88,6 @@ impl App {
                 self.settings.selected = setting;
                 self.settings_adjust(setting, true);
             }
-            Some(SettingsPart::Theme(choice)) => {
-                self.settings.selected = crate::layout::Setting::Theme;
-                self.set_theme_choice(choice);
-            }
             Some(SettingsPart::ThemeMixShuffle) => {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.shuffle_theme_mix();
@@ -86,6 +99,10 @@ impl App {
             Some(SettingsPart::ThemeMixReset) => {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.reset_theme_mix();
+            }
+            Some(SettingsPart::Segment(setting, index)) => {
+                self.settings.selected = setting;
+                self.set_segmented_choice(setting, index);
             }
             Some(SettingsPart::SyncFolderOpen(i)) => {
                 if self.pointer.modifiers.alt_key() {
@@ -101,14 +118,18 @@ impl App {
                 self.settings.selected = setting;
                 self.settings_toggle(setting);
             }
+            Some(SettingsPart::SubpageEntry(Setting::StatusBar)) => {
+                self.settings.selected = Setting::StatusBar;
+                self.open_status_bar_subpage();
+            }
+            Some(SettingsPart::SubpageEntry(_)) => {}
             Some(SettingsPart::Action(setting)) => self.settings_open_menu(setting),
             Some(SettingsPart::Record) => self.toggle_recording(),
-            Some(SettingsPart::Keymap) => self.open_keymap_menu(),
             Some(
                 part @ (SettingsPart::KeyRow(_)
-                | SettingsPart::KeyEdit(_)
+                | SettingsPart::KeyClear
                 | SettingsPart::KeyReset(_)
-                | SettingsPart::KeyRemove(_)
+                | SettingsPart::KeyResetAll
                 | SettingsPart::KeySave
                 | SettingsPart::KeyCancel),
             ) => self.click_keys_part(part),
@@ -117,11 +138,27 @@ impl App {
                 self.focus = Focus::KeySearch;
                 self.click_field(x, y);
             }
+            Some(SettingsPart::KeySearchClear) => {
+                self.settings.keys_query.set_text("");
+                self.settings.keys_recorded = false;
+                self.settings.scroll = 0.0;
+                self.set_recording(false);
+                self.focus = Focus::KeySearch;
+                self.reset_blink();
+            }
             Some(SettingsPart::SearchField) => {
                 self.settings_leave_field();
                 self.set_recording(false);
                 self.focus = Focus::SettingsSearch;
                 self.click_field(x, y);
+            }
+            Some(SettingsPart::SearchClear) => {
+                self.settings_leave_field();
+                self.set_recording(false);
+                self.settings.search.set_text("");
+                self.settings_search_changed();
+                self.focus = Focus::SettingsSearch;
+                self.reset_blink();
             }
             Some(SettingsPart::Copy(setting)) => self.settings_copy_value(setting),
             Some(SettingsPart::Link(setting)) => self.settings_open_link(setting),
@@ -130,7 +167,7 @@ impl App {
                 if let Some(row) = layout.rows.iter().find(|r| r.row.contains(x, y)) {
                     self.settings.selected = row.setting;
                 }
-                if self.focus == Focus::Setting {
+                if matches!(self.focus, Focus::Setting | Focus::FontSearch) {
                     self.focus = Focus::Settings;
                 }
             }
@@ -328,7 +365,6 @@ impl App {
                 }
                 ws.select(None);
                 if self.notebook_sidebar() {
-                    self.browse_library();
                     return;
                 }
                 if count == 2 {

@@ -264,7 +264,7 @@ fn paragraph_end(text: &str, from: usize) -> usize {
 fn verbatim(text: &str, options: Options) -> Vec<Range<usize>> {
     let mut skip: Vec<Range<usize>> = Vec::new();
     for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-        let event = super::filter_dollar_digit(event, &range, text);
+        let event = super::math_source::filter_math_event(event, &range, text, true);
         let whole = matches!(
             event,
             Event::Start(

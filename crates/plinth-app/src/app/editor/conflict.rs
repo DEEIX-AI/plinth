@@ -288,6 +288,7 @@ impl App {
     }
 
     pub(in crate::app) fn reload_files(&mut self, files: Vec<(DocumentId, u64)>) {
+        self.invalidate_file_dates();
         for (id, revision) in files {
             if self
                 .editor

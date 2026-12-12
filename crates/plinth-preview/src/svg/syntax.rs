@@ -881,21 +881,5 @@ pub(super) fn base64(text: &str) -> Option<Vec<u8>> {
 
 /// 解码百分号转义（如 `%20`），非法的转义原样保留。
 pub(super) fn percent_decode(text: &str) -> Vec<u8> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(v) = text
-                .get(i + 1..i + 3)
-                .and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(v);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    out
+    plinth_core::percent::decode_bytes(text.as_bytes())
 }

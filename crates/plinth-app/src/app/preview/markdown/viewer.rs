@@ -4,11 +4,12 @@
 //! 滚动，以鼠标处为中心缩放；`Esc` 或点击图片外遮罩关闭。绘制见
 //! `view::preview::markdown::viewer`。
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plinth_editor::DocumentId;
-use plinth_preview::image::{Picture, Pixels};
+use plinth_preview::image::{Picture, Pixels, Source};
 use plinth_render::{Color, Rect};
 use plinth_typeset::Item;
 use winit::keyboard::{Key, NamedKey};
@@ -34,6 +35,89 @@ const ZOOM_STEP: f32 = 1.25;
 /// 取自调参：滚动 100 逻辑像素缩放约 1.6 倍，触控板一次滑动的缩放幅度与按钮缩放两级相近。
 const WHEEL_ZOOM: f32 = 0.005;
 
+/// 全屏查看工具栏与查看区边缘间距（逻辑像素）。
+pub(crate) const VIEWER_INSET: f32 = 12.0;
+/// 右上角与底部信息条留出的四周空白（逻辑像素）。
+pub(crate) const VIEWER_MARGIN: f32 = VIEWER_INSET + 28.0 + 4.0 * 2.0;
+/// 底部图片信息胶囊的高度（逻辑像素）。
+pub(crate) const FOOTER_H: f32 = 30.0;
+/// 底部缩略图条单个缩略图的边长（逻辑像素）。
+pub(crate) const THUMB_SIZE: f32 = 56.0;
+/// 底部缩略图之间的水平间距（逻辑像素）。
+pub(crate) const THUMB_GAP: f32 = 8.0;
+/// 底部缩略图圆角半径（逻辑像素）。
+pub(crate) const THUMB_RADIUS: f32 = 7.0;
+/// 底部缩略图轨道左右内边距（逻辑像素）。
+pub(crate) const THUMB_PAD_X: f32 = 12.0;
+/// 底部缩略图轨道上下内边距（逻辑像素）。
+pub(crate) const THUMB_PAD_Y: f32 = 10.0;
+/// 底部缩略图架总高度（逻辑像素）。
+pub(crate) const THUMB_STRIP_H: f32 = THUMB_SIZE + THUMB_PAD_Y * 2.0;
+/// 后台并发生成灯箱缩略图的上限。
+const MAX_THUMB_INFLIGHT: usize = 4;
+
+/// 返回图片灯箱主图可用舞台矩形：预留顶部工具栏、底部信息胶囊以及多图时的缩略图条。
+pub(crate) fn image_stage(area: Rect, multi: bool) -> Rect {
+    let top = VIEWER_MARGIN;
+    let side = VIEWER_MARGIN;
+    let bottom = (if multi { THUMB_STRIP_H } else { 0.0 }) + FOOTER_H + VIEWER_INSET * 2.0 + 4.0;
+    Rect::new(
+        area.x + side,
+        area.y + top,
+        (area.w - side * 2.0).max(1.0),
+        (area.h - top - bottom).max(1.0),
+    )
+}
+
+/// 返回底部缩略图条内容的总宽度（逻辑像素）。
+pub(crate) fn thumb_content_width(count: usize) -> f32 {
+    if count == 0 {
+        0.0
+    } else {
+        count as f32 * THUMB_SIZE + count.saturating_sub(1) as f32 * THUMB_GAP
+    }
+}
+
+/// 返回底部缩略图条的最大水平滚动偏移（逻辑像素）。
+pub(crate) fn thumb_max_scroll(count: usize, strip_w: f32) -> f32 {
+    let track_w = (strip_w - THUMB_PAD_X * 2.0).max(0.0);
+    (thumb_content_width(count) - track_w).max(0.0)
+}
+
+/// 计算把第 `index` 项滚动到可见区域的 `thumb_scroll`。
+pub(crate) fn reveal_thumb_scroll(
+    index: usize,
+    count: usize,
+    strip_w: f32,
+    current: f32,
+    center_if_far: bool,
+) -> f32 {
+    let track_w = (strip_w - THUMB_PAD_X * 2.0).max(0.0);
+    let max = thumb_max_scroll(count, strip_w);
+    if max <= 0.0 || track_w <= 0.0 || count == 0 {
+        return 0.0;
+    }
+    let idx = index.min(count - 1);
+    let item_left = idx as f32 * (THUMB_SIZE + THUMB_GAP);
+    let item_right = item_left + THUMB_SIZE;
+    let current = current.clamp(0.0, max);
+    if center_if_far || item_right < current || item_left > current + track_w {
+        let item_center = item_left + THUMB_SIZE * 0.5;
+        return (item_center - track_w * 0.5).clamp(0.0, max);
+    }
+    let pad = THUMB_SIZE * 0.5;
+    let desired_left = (item_left - pad).max(0.0);
+    let desired_right = (item_right + pad).min(thumb_content_width(count));
+    let next = if desired_left < current {
+        desired_left
+    } else if desired_right > current + track_w {
+        desired_right - track_w
+    } else {
+        current
+    };
+    next.clamp(0.0, max)
+}
+
 /// 全屏查看时工具栏与切换栏的按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DiagramTool {
@@ -41,6 +125,8 @@ pub(crate) enum DiagramTool {
     Prev,
     /// 下一张图片（仅图片灯箱有多张图时显示）。
     Next,
+    /// 底部缩略图条中的第 `usize` 项。
+    Thumb(usize),
     /// 缩小一级。
     ZoomOut,
     /// 显示当前倍数；点击后恢复适应查看区域的倍数，图居中。
@@ -49,6 +135,14 @@ pub(crate) enum DiagramTool {
     ZoomIn,
     /// 关闭全屏查看。
     Close,
+}
+
+/// 底部缩略图缓存项状态。
+#[derive(Clone)]
+pub(crate) enum ThumbState {
+    Loading,
+    Ready(Arc<Pixels>),
+    Failed,
 }
 
 /// 图片灯箱中的一张文档图片。
@@ -74,6 +168,18 @@ pub(crate) struct ImageLightbox {
     pub(crate) rendered: Option<(u32, u32, Arc<Pixels>)>,
     /// 上一帧图片主体在窗口中的范围，用于点击背景关闭和指针命中。
     pub(crate) shown_rect: Rect,
+    /// 底部缩略图缓存，按图片路径索引。
+    pub(crate) thumbs: HashMap<PathBuf, ThumbState>,
+    /// 当前缓存缩略图对应的物理像素边长。
+    pub(crate) thumb_edge: u32,
+    /// 底部缩略图条当前水平滚动偏移（逻辑像素）。
+    pub(crate) thumb_scroll: f32,
+    /// 是否需要在下一帧把当前图片滚动进缩略图可视区。
+    pub(crate) thumb_reveal: bool,
+    /// 上一帧底部缩略图条在窗口中的范围（单图时为空矩形）。
+    pub(crate) strip_rect: Rect,
+    /// 上一帧底部信息胶囊在窗口中的范围。
+    pub(crate) footer_rect: Rect,
 }
 
 /// 全屏查看器的内容：Mermaid 图或图片灯箱。
@@ -204,6 +310,12 @@ impl App {
                 pixel_size,
                 rendered: None,
                 shown_rect: Rect::default(),
+                thumbs: HashMap::new(),
+                thumb_edge: 0,
+                thumb_scroll: 0.0,
+                thumb_reveal: true,
+                strip_rect: Rect::default(),
+                footer_rect: Rect::default(),
             }),
             zoom: None,
             fit: 1.0,
@@ -287,6 +399,24 @@ impl App {
 
     /// 在多图灯箱中切换上一张（`delta = -1`）或下一张（`delta = 1`）。
     fn step_viewer_image(&mut self, delta: isize) {
+        let target = {
+            let Some(view) = self.preview.markdown.diagram.as_ref() else {
+                return;
+            };
+            let ViewerContent::Image(img) = &view.content else {
+                return;
+            };
+            if img.gallery.len() <= 1 {
+                return;
+            }
+            let len = img.gallery.len() as isize;
+            (img.index as isize + delta).rem_euclid(len) as usize
+        };
+        self.select_viewer_image(target);
+    }
+
+    /// 切换到图片灯箱中第 `idx` 张图片，并请求在缩略图条中显现该项。
+    pub(crate) fn select_viewer_image(&mut self, idx: usize) {
         let next = {
             let Some(view) = self.preview.markdown.diagram.as_mut() else {
                 return;
@@ -294,11 +424,14 @@ impl App {
             let ViewerContent::Image(img) = &mut view.content else {
                 return;
             };
-            if img.gallery.len() <= 1 {
+            if idx >= img.gallery.len() {
                 return;
             }
-            let len = img.gallery.len() as isize;
-            let idx = (img.index as isize + delta).rem_euclid(len) as usize;
+            img.thumb_reveal = true;
+            if idx == img.index {
+                self.request_redraw();
+                return;
+            }
             img.index = idx;
             view.zoom = None;
             view.pan = (0.0, 0.0);
@@ -323,6 +456,97 @@ impl App {
         self.request_redraw();
     }
 
+    /// 异步生成并缓存可视区域及邻近缩略图的居中裁切正方形像素，控制并发上限为 `MAX_THUMB_INFLIGHT`。
+    pub(crate) fn load_viewer_thumbnails(
+        &mut self,
+        items: Vec<(PathBuf, String)>,
+        edge: u32,
+        radius_px: f32,
+    ) {
+        let mut to_spawn = Vec::new();
+        {
+            let Some(DiagramView {
+                content: ViewerContent::Image(img),
+                ..
+            }) = self.preview.markdown.diagram.as_mut()
+            else {
+                return;
+            };
+            if img.thumb_edge != edge {
+                return;
+            }
+            let in_flight = img
+                .thumbs
+                .values()
+                .filter(|state| matches!(state, ThumbState::Loading))
+                .count();
+            let slots = MAX_THUMB_INFLIGHT.saturating_sub(in_flight);
+            if slots == 0 {
+                return;
+            }
+            let mut seen = HashSet::new();
+            for (path, url) in items {
+                if to_spawn.len() >= slots {
+                    break;
+                }
+                if !seen.insert(path.clone()) || img.thumbs.contains_key(&path) {
+                    continue;
+                }
+                img.thumbs.insert(path.clone(), ThumbState::Loading);
+                to_spawn.push((path, url));
+            }
+        }
+        for (path, url) in to_spawn {
+            let read = self.markdown_image_reader(&path, &url);
+            let (sender, proxy) = (
+                self.preview.markdown.sender.clone(),
+                self.link.proxy.clone(),
+            );
+            let remote = url.starts_with("http://") || url.starts_with("https://");
+            let load = move || {
+                let result =
+                    read().map(|pic| Arc::new(build_thumbnail_from_picture(&pic, edge, radius_px)));
+                if sender
+                    .send(super::Done::ViewerThumbLoaded(path, edge, result))
+                    .is_ok()
+                    && let Some(proxy) = proxy
+                {
+                    let _ = proxy.send_event(UserEvent::ImageReady);
+                }
+            };
+            if remote {
+                plinth_editor::background::spawn_blocking(load);
+            } else {
+                plinth_editor::background::spawn(load);
+            }
+        }
+    }
+
+    /// 接收后台缩略图生成结果。
+    pub(super) fn finish_viewer_thumb_load(
+        &mut self,
+        path: &Path,
+        edge: u32,
+        result: Result<Arc<Pixels>, String>,
+    ) {
+        let Some(DiagramView {
+            content: ViewerContent::Image(img),
+            ..
+        }) = self.preview.markdown.diagram.as_mut()
+        else {
+            return;
+        };
+        if img.thumb_edge != edge {
+            return;
+        }
+        let state = match result {
+            Ok(px) => ThumbState::Ready(px),
+            Err(_) => ThumbState::Failed,
+        };
+        img.thumbs.insert(path.to_path_buf(), state);
+        self.request_redraw();
+    }
+
     /// 关闭全屏查看。
     pub(crate) fn close_diagram_view(&mut self) {
         if self.preview.markdown.diagram.take().is_some() {
@@ -344,10 +568,11 @@ impl App {
         };
         let from = view.scale();
         let to = (from * factor).clamp(min_zoom, max_zoom);
-        let center = (
-            view.area.x + view.area.w / 2.0,
-            view.area.y + view.area.h / 2.0,
-        );
+        let stage = match &view.content {
+            ViewerContent::Image(img) => image_stage(view.area, img.gallery.len() > 1),
+            ViewerContent::Mermaid { .. } => view.area,
+        };
+        let center = (stage.x + stage.w / 2.0, stage.y + stage.h / 2.0);
         // 图按倍数等比缩放，各点相对缩放中心的偏移同比例变化，因此缩放中心处的内容位置不变。
         let (cx, cy) = around.map_or((0.0, 0.0), |(x, y)| (x - center.0, y - center.1));
         let k = to / from;
@@ -370,7 +595,7 @@ impl App {
     ///
     /// 返回是否已处理；按在查看区域以外（标签栏、侧栏）时返回 `false`，由调用方按常规处理。
     pub(crate) fn diagram_view_mouse_down(&mut self, x: f32, y: f32) -> bool {
-        let (tool, is_image, outside_image) = {
+        let (tool, is_image, on_chrome, outside_image) = {
             let Some(view) = self.preview.markdown.diagram.as_ref() else {
                 return false;
             };
@@ -378,14 +603,16 @@ impl App {
                 return false;
             }
             let tool = view.tool_at(x, y);
-            let (is_image, outside) = match &view.content {
-                ViewerContent::Image(img) => (
-                    true,
-                    img.shown_rect.w > 0.0 && !img.shown_rect.contains(x, y),
-                ),
-                ViewerContent::Mermaid { .. } => (false, false),
+            let (is_image, on_chrome, outside) = match &view.content {
+                ViewerContent::Image(img) => {
+                    let on_chrome = img.strip_rect.contains(x, y) || img.footer_rect.contains(x, y);
+                    let outside =
+                        img.shown_rect.w > 0.0 && !img.shown_rect.contains(x, y) && !on_chrome;
+                    (true, on_chrome, outside)
+                }
+                ViewerContent::Mermaid { .. } => (false, false, false),
             };
-            (tool, is_image, outside)
+            (tool, is_image, on_chrome, outside)
         };
         match tool {
             Some(DiagramTool::Prev) => {
@@ -394,6 +621,10 @@ impl App {
             }
             Some(DiagramTool::Next) => {
                 self.step_viewer_image(1);
+                return true;
+            }
+            Some(DiagramTool::Thumb(idx)) => {
+                self.select_viewer_image(idx);
                 return true;
             }
             Some(DiagramTool::ZoomOut) => {
@@ -413,6 +644,9 @@ impl App {
                 return true;
             }
             None => {}
+        }
+        if is_image && on_chrome {
+            return true;
         }
         if is_image && outside_image {
             self.close_diagram_view();
@@ -491,6 +725,16 @@ impl App {
         if !view.area.contains(x, y) {
             return false;
         }
+        if let ViewerContent::Image(img) = &mut view.content
+            && img.gallery.len() > 1
+            && img.strip_rect.contains(x, y)
+        {
+            let along = if dx.abs() > dy.abs() { dx } else { dy };
+            let max = thumb_max_scroll(img.gallery.len(), img.strip_rect.w);
+            img.thumb_scroll = (img.thumb_scroll - along).clamp(0.0, max);
+            self.request_redraw();
+            return true;
+        }
         let zooming = if cfg!(target_os = "macos") {
             self.pointer.modifiers.super_key()
         } else {
@@ -546,6 +790,138 @@ impl App {
             _ => return !cmd && self.focus == crate::app::Focus::Editor,
         }
         true
+    }
+}
+
+/// 从已解码或绘制好的 [`Pixels`] 生成居中裁切、抗锯齿圆角遮罩的 `edge × edge` 正方形缩略图。
+pub(crate) fn build_thumbnail_from_pixels(src: &Pixels, edge: u32, radius_px: f32) -> Pixels {
+    let edge = edge.max(1);
+    let expected = (src.width as usize).saturating_mul(src.height as usize) * 4;
+    if src.width == 0 || src.height == 0 || src.rgba.len() < expected {
+        return Pixels {
+            width: edge,
+            height: edge,
+            rgba: vec![0u8; (edge as usize) * (edge as usize) * 4],
+        };
+    }
+    let mut out = if src.width == src.height {
+        if src.width == edge {
+            src.clone()
+        } else {
+            plinth_preview::image::resize(src, edge, edge)
+        }
+    } else {
+        let cropped = crop_center_square(src);
+        if cropped.width == edge {
+            cropped
+        } else {
+            plinth_preview::image::resize(&cropped, edge, edge)
+        }
+    };
+    mask_rounded_corners(&mut out, radius_px);
+    out
+}
+
+/// 从 [`Picture`] 生成居中裁切、抗锯齿圆角遮罩的 `edge × edge` 正方形缩略图。
+pub(crate) fn build_thumbnail_from_picture(pic: &Picture, edge: u32, radius_px: f32) -> Pixels {
+    let edge = edge.max(1);
+    match &pic.source {
+        Source::Raster(px) => build_thumbnail_from_pixels(px, edge, radius_px),
+        Source::Vector(drawing) => {
+            let vw = drawing.width.max(1.0);
+            let vh = drawing.height.max(1.0);
+            let short = vw.min(vh);
+            let rw = ((vw / short) * edge as f32)
+                .round()
+                .clamp(edge as f32, (edge * 4) as f32) as u32;
+            let rh = ((vh / short) * edge as f32)
+                .round()
+                .clamp(edge as f32, (edge * 4) as f32) as u32;
+            let rendered = drawing.render(rw, rh);
+            build_thumbnail_from_pixels(&rendered, edge, radius_px)
+        }
+    }
+}
+
+/// 按中心裁出最大正方形像素。
+fn crop_center_square(src: &Pixels) -> Pixels {
+    let (sw, sh) = (src.width, src.height);
+    let side = sw.min(sh).max(1);
+    let ox = (sw - side) / 2;
+    let oy = (sh - side) / 2;
+    let row_len = (side as usize) * 4;
+    let src_stride = (sw as usize) * 4;
+    let x_byte = (ox as usize) * 4;
+    let mut rgba = Vec::with_capacity(row_len * (side as usize));
+    for row in 0..side as usize {
+        let start = (oy as usize + row) * src_stride + x_byte;
+        rgba.extend_from_slice(&src.rgba[start..start + row_len]);
+    }
+    Pixels {
+        width: side,
+        height: side,
+        rgba,
+    }
+}
+
+/// 按物理像素圆角半径 `radius_px` 对四个角落应用抗锯齿 alpha 遮罩。
+fn mask_rounded_corners(px: &mut Pixels, radius_px: f32) {
+    if radius_px <= 0.0 || px.width == 0 || px.height == 0 {
+        return;
+    }
+    let w = px.width as f32;
+    let h = px.height as f32;
+    let r = radius_px.min(w * 0.5).min(h * 0.5);
+    let span = (r.ceil() as u32).min(px.width).min(px.height);
+    let stride = (px.width as usize) * 4;
+    let corners = [
+        (0..span, 0..span, r, r, -1.0_f32, -1.0_f32),
+        (
+            px.width.saturating_sub(span)..px.width,
+            0..span,
+            w - r,
+            r,
+            1.0,
+            -1.0,
+        ),
+        (
+            0..span,
+            px.height.saturating_sub(span)..px.height,
+            r,
+            h - r,
+            -1.0,
+            1.0,
+        ),
+        (
+            px.width.saturating_sub(span)..px.width,
+            px.height.saturating_sub(span)..px.height,
+            w - r,
+            h - r,
+            1.0,
+            1.0,
+        ),
+    ];
+    for (xs, ys, cx0, cy0, sx, sy) in corners {
+        for y in ys {
+            let cy = y as f32 + 0.5;
+            let dy = (cy - cy0) * sy;
+            if dy <= 0.0 {
+                continue;
+            }
+            for x in xs.clone() {
+                let cx = x as f32 + 0.5;
+                let dx = (cx - cx0) * sx;
+                if dx <= 0.0 {
+                    continue;
+                }
+                let dist = (dx * dx + dy * dy).sqrt() - r;
+                let cov = (0.5 - dist).clamp(0.0, 1.0);
+                if cov < 1.0 {
+                    let a_idx = (y as usize) * stride + (x as usize) * 4 + 3;
+                    px.rgba[a_idx] = (px.rgba[a_idx] as f32 * cov).round() as u8;
+                }
+            }
+        }
     }
 }
 

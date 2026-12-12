@@ -378,10 +378,18 @@ impl App {
         };
         let _ = rope_len;
         let folder = self.markdown_image_folder();
+        let insert_action = self.image_insert_action();
+        let path_style = self.image_path_style();
         let files = [picked.to_path_buf()];
         let (target, copied) = match (&doc_dir, &folder) {
             (Some(dir), Some(folder)) => {
-                match plinth_editor::paste::bring_images(dir, folder, root.as_deref(), &files) {
+                match plinth_editor::paste::bring_images_with_policy(
+                    dir,
+                    folder,
+                    root.as_deref(),
+                    &files,
+                    insert_action,
+                ) {
                     Ok(mut targets) => {
                         let target = targets.pop().unwrap_or_else(|| picked.to_path_buf());
                         let mut copied = if target != picked {
@@ -410,8 +418,12 @@ impl App {
             }
             _ => (picked.to_path_buf(), Vec::new()),
         };
-        let rel_src =
-            plinth_editor::paste::raw_link_path(doc_dir.as_deref(), root.as_deref(), &target);
+        let rel_src = plinth_editor::paste::format_link_path(
+            doc_dir.as_deref(),
+            root.as_deref(),
+            &target,
+            path_style,
+        );
         let Some((range, new)) = resize::replace_src(&text, &rel_src) else {
             self.files_created(copied);
             return;

@@ -120,7 +120,7 @@ fn the_minimap_takes_room_from_the_text_and_scrolls_the_editor() {
     // 默认不显示；开启后占用文字区右侧的宽度，紧邻文字区。
     let before = app.layout.text.w;
     assert_eq!(app.layout.minimap.w, 0.0);
-    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::ToggleMinimap);
     paint(&mut app);
     let map = app.layout.minimap;
     assert!(map.w > 0.0);
@@ -157,7 +157,7 @@ fn the_minimap_takes_room_from_the_text_and_scrolls_the_editor() {
     paint(&mut app);
 
     // 关闭后文字区恢复原宽度。
-    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::ToggleMinimap);
     assert_eq!(app.layout.minimap.w, 0.0);
     assert_eq!(app.layout.text.w, before);
 
@@ -182,7 +182,7 @@ fn pressing_the_minimap_puts_the_slider_under_the_pointer_once() {
         let file = dir.join(name);
         std::fs::write(&file, text).unwrap();
         let mut app = app_with(&file, true);
-        app.settings_toggle(Setting::Minimap);
+        app.run_action(crate::keymap::Action::ToggleMinimap);
         paint(&mut app);
         let map = app.layout.minimap;
         let x = map.x + 8.0;
@@ -221,7 +221,7 @@ fn dragging_the_minimap_slider_follows_the_pointer() {
     let file = dir.join("long.rs");
     std::fs::write(&file, text).unwrap();
     let mut app = app_with(&file, true);
-    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::ToggleMinimap);
     paint(&mut app);
     let map = app.layout.minimap;
     let x = map.x + 8.0;
@@ -255,7 +255,7 @@ fn wrapped_lines_fill_their_rows_in_the_minimap() {
     let path = dir.join("wrap.txt");
     std::fs::write(&path, format!("{}\nend\n", "word ".repeat(2000))).unwrap();
     let mut app = app_with(&path, false);
-    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::ToggleMinimap);
     app.settings_toggle(Setting::WordWrap);
     let mut filled = 0;
     let map = app.layout.minimap;
@@ -289,7 +289,7 @@ fn the_minimap_shows_the_later_rows_of_long_wrapped_lines() {
     let count = plinth_editor::LARGE_FILE as usize / line.len() + 2;
     std::fs::write(&path, line.repeat(count)).unwrap();
     let mut app = app_with(&path, false);
-    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::ToggleMinimap);
     app.settings_toggle(Setting::WordWrap);
     paint(&mut app);
     let doc = app.editor.active().unwrap();
@@ -333,7 +333,7 @@ fn shoot_minimap() {
             .as_path(),
         false,
     );
-    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::ToggleMinimap);
     app.editor.active_mut().unwrap().scroll_line = 300.0;
     shoot(&mut app, "minimap");
     app.set_theme_choice(ThemeChoice::Dark);
@@ -356,7 +356,7 @@ fn measure_minimap_jump() {
             let mut app = app_with(&path, false);
             app.config.sticky_scroll = Some(sticky);
             if on {
-                app.settings_toggle(Setting::Minimap);
+                app.run_action(crate::keymap::Action::ToggleMinimap);
             }
             paint(&mut app);
             for target in [0.9, 0.2, 0.6] {
@@ -398,7 +398,7 @@ fn measure_minimap() {
         started.elapsed() / frames
     };
     let off = run(&mut app);
-    app.settings_toggle(Setting::Minimap);
+    app.run_action(crate::keymap::Action::ToggleMinimap);
     let on = run(&mut app);
     println!("每帧绘制：关闭 {off:?}，打开 {on:?}");
     std::fs::remove_dir_all(&dir).unwrap();

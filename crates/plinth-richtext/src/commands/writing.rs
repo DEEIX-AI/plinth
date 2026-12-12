@@ -15,6 +15,13 @@ use crate::mapping::{LiveLeaf, SourceBridge, is_url, line_end, line_text};
 pub enum WritingCommand<'a> {
     /// 切换选中各行的段落/标题/列表/引用类型。
     Paragraph(ParagraphKind),
+    /// 切换选中各行的段落/标题/列表/引用类型，并指定新建无序列表使用的项目符号字符。
+    ParagraphWithBullet {
+        /// 目标段落类型。
+        kind: ParagraphKind,
+        /// 无序列表项目符号字符（`'-'`、`'*'` 或 `'+'`）。
+        bullet_marker: char,
+    },
     /// 将选中行包裹进围栏代码块或数学公式块。
     Fenced(&'a str),
     /// 插入两列 Markdown 表格。
@@ -46,6 +53,23 @@ pub enum WritingCommand<'a> {
         /// 光标相对 `block` 起点的字节偏移。
         caret_byte: usize,
     },
+    /// 插入或切换 Callout 提示块（`> [!NOTE]` 等）。
+    Callout(plinth_markdown::Alert),
+    /// 清除选区或当前行的行内样式（无选区时同时将块级前缀还原为普通正文）。
+    ClearFormatting,
+    /// 在当前块/行上方或下方插入空行段落并移动光标到新段落。
+    InsertParagraph {
+        /// 为真时插在上方，否则插在下方。
+        above: bool,
+        /// 所在非正文叶子块的起止行号（含两端）。
+        block_lines: Option<Range<usize>>,
+    },
+    /// 插入水平分割线 `---`。
+    HorizontalRule,
+    /// 插入 `[TOC]` 目录占位。
+    Toc,
+    /// 在当前选区处插入指定文本并把光标放在插入内容末尾。
+    InsertText(&'a str),
 }
 
 /// 按统一入口规划写作命令，产出原子 [`EditPlan`]。
@@ -57,6 +81,16 @@ pub fn plan_writing(
 ) -> Option<EditPlan> {
     match command {
         WritingCommand::Paragraph(kind) => Some(plan_paragraph_kind(rope, selection, kind, crlf)),
+        WritingCommand::ParagraphWithBullet {
+            kind,
+            bullet_marker,
+        } => Some(plan_paragraph_kind_with_bullet(
+            rope,
+            selection,
+            kind,
+            bullet_marker,
+            crlf,
+        )),
         WritingCommand::Fenced(fence) => Some(plan_insert_fenced(rope, selection, fence, crlf)),
         WritingCommand::Table => Some(plan_insert_table(rope, selection, crlf)),
         WritingCommand::Link {
@@ -81,6 +115,18 @@ pub fn plan_writing(
             block,
             caret_byte,
         } => Some(plan_insert_below(rope, line, block, caret_byte, crlf)),
+        WritingCommand::Callout(alert) => Some(plan_callout(rope, selection, alert, crlf)),
+        WritingCommand::ClearFormatting => plan_clear_formatting(rope, selection, crlf),
+        WritingCommand::InsertParagraph { above, block_lines } => Some(plan_insert_paragraph(
+            rope,
+            selection,
+            above,
+            block_lines,
+            crlf,
+        )),
+        WritingCommand::HorizontalRule => Some(plan_horizontal_rule(rope, selection, crlf)),
+        WritingCommand::Toc => Some(plan_toc(rope, selection, crlf)),
+        WritingCommand::InsertText(text) => Some(plan_insert_text(rope, selection, text, crlf)),
     }
 }
 
@@ -240,13 +286,42 @@ pub fn inline_format_available(
     inline_format_available_in(rope, selection, None, live_leaf)
 }
 
-/// 规划行内格式切换（`**`、`*`、`` ` ``、`~~`、`==`），支持单行及跨行正文。
-pub fn plan_inline_format_in(
+#[derive(Clone, Copy)]
+enum InlineDelim<'a> {
+    Symmetric(&'a str),
+    Pair(&'a str, &'a str),
+}
+
+impl InlineDelim<'_> {
+    fn is_active(self, text: &str, range: Range<usize>) -> bool {
+        match self {
+            Self::Symmetric(mark) => format::active(text, range, mark),
+            Self::Pair(open, close) => format::active_pair(text, range, open, close),
+        }
+    }
+
+    fn toggle(self, text: &str, range: Range<usize>) -> format::Toggle {
+        match self {
+            Self::Symmetric(mark) => format::toggle(text, range, mark),
+            Self::Pair(open, close) => format::toggle_pair(text, range, open, close),
+        }
+    }
+
+    fn set(self, text: &str, range: Range<usize>, enable: bool) -> format::Toggle {
+        match self {
+            Self::Symmetric(mark) => format::set_mark(text, range, mark, enable),
+            Self::Pair(open, close) => format::set_pair(text, range, open, close, enable),
+        }
+    }
+}
+
+/// 按共享的折行/跨行选区管线切换行内样式：支持对称 `mark` 或非对称成对标签。
+fn plan_inline_with(
     rope: &Rope,
     selection: Selection,
     parsed: Option<&Markdown>,
     live_leaf: Option<&LiveLeaf>,
-    mark: &str,
+    delim: InlineDelim<'_>,
     crlf: bool,
 ) -> Option<EditPlan> {
     if !inline_format_available_in(rope, selection, parsed, live_leaf) {
@@ -259,7 +334,7 @@ pub fn plan_inline_format_in(
         let start = rope.line_to_byte(line);
         let text = line_text(rope, line);
         let local = |c: usize| (rope.char_to_byte(c) - start).min(text.len());
-        let toggled = format::toggle(&text, local(from)..local(to), mark);
+        let toggled = delim.toggle(&text, local(from)..local(to));
         let first = rope.line_to_char(line);
         let chars_to = |s: &str, byte: usize| first + s[..byte].chars().count();
         let (a, b) = (
@@ -288,7 +363,7 @@ pub fn plan_inline_format_in(
     let segments = multiline_inline_segments(rope, selection, parsed, live_leaf)?;
     let enable = !segments
         .iter()
-        .all(|(_, text, range)| format::active(text, range.clone(), mark));
+        .all(|(_, text, range)| delim.is_active(text, range.clone()));
     let (first_line, last_line, _) = selected_lines(rope, Selection::new(from, to));
 
     let mut out = String::new();
@@ -301,7 +376,7 @@ pub fn plan_inline_format_in(
         }
         let line_offset = out.len();
         if let Some((_, text, range)) = seg_iter.next_if(|(idx, _, _)| *idx == line_idx) {
-            let toggled = format::set_mark(&text, range, mark, enable);
+            let toggled = delim.set(&text, range, enable);
             out.push_str(&text[..toggled.range.start]);
             out.push_str(&toggled.text);
             out.push_str(&text[toggled.range.end..]);
@@ -322,6 +397,45 @@ pub fn plan_inline_format_in(
         sel_start..sel_end,
         crlf,
     ))
+}
+
+/// 规划行内格式切换（`**`、`*`、`` ` ``、`~~`、`==`、`$`），支持单行及跨行正文。
+pub fn plan_inline_format_in(
+    rope: &Rope,
+    selection: Selection,
+    parsed: Option<&Markdown>,
+    live_leaf: Option<&LiveLeaf>,
+    mark: &str,
+    crlf: bool,
+) -> Option<EditPlan> {
+    plan_inline_with(
+        rope,
+        selection,
+        parsed,
+        live_leaf,
+        InlineDelim::Symmetric(mark),
+        crlf,
+    )
+}
+
+/// 规划非对称成对标签的行内格式切换（如 `<u>` / `</u>`），支持单行及跨行正文。
+pub fn plan_inline_format_pair_in(
+    rope: &Rope,
+    selection: Selection,
+    parsed: Option<&Markdown>,
+    live_leaf: Option<&LiveLeaf>,
+    open: &str,
+    close: &str,
+    crlf: bool,
+) -> Option<EditPlan> {
+    plan_inline_with(
+        rope,
+        selection,
+        parsed,
+        live_leaf,
+        InlineDelim::Pair(open, close),
+        crlf,
+    )
 }
 
 /// 规划行内格式切换（`**`、`*`、`` ` ``、`~~`、`==`）。
@@ -402,10 +516,21 @@ pub fn plan_paragraph_kind(
     kind: ParagraphKind,
     crlf: bool,
 ) -> EditPlan {
+    plan_paragraph_kind_with_bullet(rope, selection, kind, '-', crlf)
+}
+
+/// 规划段落类型切换，并指定新建无序列表时使用的项目符号字符（`'-'`、`'*'` 或 `'+'`）。
+pub fn plan_paragraph_kind_with_bullet(
+    rope: &Rope,
+    selection: Selection,
+    kind: ParagraphKind,
+    bullet_marker: char,
+    crlf: bool,
+) -> EditPlan {
     let (first, last, caret) = selected_lines(rope, selection);
     let lines: Vec<String> = (first..=last).map(|l| line_text(rope, l)).collect();
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let changed = paragraph::change(&refs, kind);
+    let changed = paragraph::change_with_bullet(&refs, kind, bullet_marker);
     let text = changed
         .iter()
         .map(|l| l.text.as_str())
@@ -483,6 +608,224 @@ pub fn plan_insert_link(
         paste: true,
         slide: false,
     })
+}
+
+fn plan_callout(
+    rope: &Rope,
+    selection: Selection,
+    alert: plinth_markdown::Alert,
+    crlf: bool,
+) -> EditPlan {
+    let tag = alert.tag();
+    let (first, last, caret) = selected_lines(rope, selection);
+    let first_line = line_text(rope, first);
+    if first == last
+        && let Some(header) = paragraph::callout_header(&first_line)
+    {
+        let replacement = format!("[!{tag}]");
+        let text = format!(
+            "{}{}{}",
+            &first_line[..header.marker.start],
+            replacement,
+            &first_line[header.marker.end..]
+        );
+        let new_marker_end = header.marker.start + replacement.len();
+        let at = caret.map_or(text.len(), |at| {
+            if at <= header.marker.end {
+                new_marker_end
+            } else {
+                at + new_marker_end - header.marker.end
+            }
+        });
+        let at = at.min(text.len());
+        return plan_replace_lines(rope, first, first, text, at..at, crlf);
+    }
+
+    if caret.is_some() && first_line.trim().is_empty() {
+        let text = format!("> [!{tag}]\n> ");
+        let end = text.len();
+        return plan_replace_lines(rope, first, first, text, end..end, crlf);
+    }
+
+    let mut out = format!("> [!{tag}]");
+    let mut first_body_end = None;
+    for l in first..=last {
+        out.push('\n');
+        let raw = line_text(rope, l);
+        let body = paragraph::quote_parts(&raw)
+            .map(|(_, _, rest)| rest)
+            .unwrap_or(raw.as_str());
+        if body.is_empty() {
+            out.push('>');
+        } else {
+            out.push_str("> ");
+            out.push_str(body);
+        }
+        if first_body_end.is_none() {
+            first_body_end = Some(out.len());
+        }
+    }
+    let select = if caret.is_some() {
+        let at = first_body_end.unwrap_or(out.len());
+        at..at
+    } else {
+        0..out.len()
+    };
+    plan_replace_lines(rope, first, last, out, select, crlf)
+}
+
+fn plan_clear_formatting(rope: &Rope, selection: Selection, crlf: bool) -> Option<EditPlan> {
+    let chars = rope.len_chars();
+    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    if from < to {
+        let raw = rope.slice(from..to).to_string();
+        let cleared = format::clear_inline(&raw);
+        if cleared == raw {
+            return None;
+        }
+        let new_chars = cleared.chars().count();
+        return Some(EditPlan {
+            replace: from..to,
+            insert: cleared,
+            selection: Selection::new(from, from + new_chars),
+            paste: true,
+            slide: false,
+        });
+    }
+
+    let line = rope.char_to_line(from);
+    let raw = line_text(rope, line);
+    let (body, _) = paragraph::clear_block_prefix(&raw);
+    let cleared = format::clear_inline(body);
+    if cleared == raw {
+        return None;
+    }
+    let end = cleared.len();
+    Some(plan_replace_lines(
+        rope,
+        line,
+        line,
+        cleared,
+        end..end,
+        crlf,
+    ))
+}
+
+fn plan_insert_paragraph(
+    rope: &Rope,
+    selection: Selection,
+    above: bool,
+    block_lines: Option<Range<usize>>,
+    crlf: bool,
+) -> EditPlan {
+    let (first, last, _) = selected_lines(rope, selection);
+    let target_first = block_lines.as_ref().map_or(first, |r| r.start);
+    let target_last = block_lines
+        .as_ref()
+        .map_or(last, |r| r.end.min(rope.len_lines().saturating_sub(1)));
+    let line_idx = if above { target_first } else { target_last };
+    let existing = line_text(rope, line_idx);
+    if above {
+        let text = format!("\n{existing}");
+        plan_replace_lines(rope, line_idx, line_idx, text, 0..0, crlf)
+    } else {
+        let text = format!("{existing}\n");
+        let end = text.len();
+        plan_replace_lines(rope, line_idx, line_idx, text, end..end, crlf)
+    }
+}
+
+fn plan_horizontal_rule(rope: &Rope, selection: Selection, crlf: bool) -> EditPlan {
+    let (first, _, _) = selected_lines(rope, selection);
+    if line_text(rope, first).trim().is_empty() {
+        plan_replace_lines(rope, first, first, "---\n".to_owned(), 4..4, crlf)
+    } else {
+        plan_insert_below(rope, first, "---\n", 4, crlf)
+    }
+}
+
+fn plan_toc(rope: &Rope, selection: Selection, crlf: bool) -> EditPlan {
+    let (first, _, _) = selected_lines(rope, selection);
+    if line_text(rope, first).trim().is_empty() {
+        plan_replace_lines(rope, first, first, "[TOC]".to_owned(), 5..5, crlf)
+    } else {
+        plan_insert_below(rope, first, "[TOC]", 5, crlf)
+    }
+}
+
+fn plan_insert_text(rope: &Rope, selection: Selection, text: &str, _crlf: bool) -> EditPlan {
+    let chars = rope.len_chars();
+    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let at = from + text.chars().count();
+    EditPlan {
+        replace: from..to,
+        insert: text.to_owned(),
+        selection: Selection::point(at),
+        paste: true,
+        slide: false,
+    }
+}
+
+/// 规划原子脚注插入：在当前选区末尾插入 `[^N]`，同时在文末追加 `[^N]: ` 并把光标移至定义末尾。
+pub fn plan_insert_footnote(
+    rope: &Rope,
+    selection: Selection,
+    crlf: bool,
+) -> plinth_core::Transaction {
+    let source = rope.to_string();
+    let max_num = scan_max_footnote_number(&source);
+    let next = max_num + 1;
+    let marker = format!("[^{next}]");
+    let nl = if crlf { "\r\n" } else { "\n" };
+    let suffix = if source.is_empty() || source.ends_with("\n\n") || source.ends_with("\r\n\r\n") {
+        format!("[^{next}]: ")
+    } else if source.ends_with('\n') || source.ends_with('\r') {
+        format!("{nl}[^{next}]: ")
+    } else {
+        format!("{nl}{nl}[^{next}]: ")
+    };
+
+    let chars = rope.len_chars();
+    let (from, to) = (selection.from().min(chars), selection.to().min(chars));
+    let removed = rope.slice(from..to).to_string();
+    let marker_chars = marker.chars().count();
+    let delta = marker_chars as isize - (to - from) as isize;
+    let eof = (chars as isize + delta) as usize;
+    let caret = eof + suffix.chars().count();
+
+    plinth_core::Transaction::new(
+        vec![
+            plinth_core::Change {
+                start: from,
+                removed,
+                inserted: marker,
+            },
+            plinth_core::Change {
+                start: eof,
+                removed: String::new(),
+                inserted: suffix,
+            },
+        ],
+        selection,
+        Selection::point(caret),
+        plinth_core::EditKind::Other,
+    )
+}
+
+fn scan_max_footnote_number(source: &str) -> usize {
+    let mut max = 0usize;
+    let mut rest = source;
+    while let Some(pos) = rest.find("[^") {
+        let after = &rest[pos + 2..];
+        let Some(close) = after.find(']') else {
+            break;
+        };
+        if let Ok(n) = after[..close].parse::<usize>() {
+            max = max.max(n);
+        }
+        rest = &after[close + 1..];
+    }
+    max
 }
 
 /// 虚拟空尾激活时，按内核动作路由结果执行的状态迁移与宿主动作。
@@ -688,5 +1031,65 @@ mod tests {
         assert_eq!(plain.text, "abc");
         assert_eq!(plain.caret_byte, 3);
         assert_eq!(plain.caret_chars, 3);
+    }
+
+    #[test]
+    fn callout_clear_insert_and_footnote_commands_produce_expected_plans() {
+        let rope = Rope::from_str("hello world");
+        let plan = plan_writing(
+            &rope,
+            Selection::point(5),
+            WritingCommand::Callout(plinth_markdown::Alert::Tip),
+            false,
+        )
+        .unwrap();
+        assert_eq!(plan.insert, "> [!TIP]\n> hello world");
+
+        let swap_rope = Rope::from_str("> [!NOTE] Title\n> Body");
+        let swap = plan_writing(
+            &swap_rope,
+            Selection::point(12),
+            WritingCommand::Callout(plinth_markdown::Alert::Warning),
+            false,
+        )
+        .unwrap();
+        assert_eq!(swap.insert, "> [!WARNING] Title");
+
+        let styled = Rope::from_str("## **Bold** *Title*");
+        let cleared = plan_writing(
+            &styled,
+            Selection::point(5),
+            WritingCommand::ClearFormatting,
+            false,
+        )
+        .unwrap();
+        assert_eq!(cleared.insert, "Bold Title");
+
+        let para = Rope::from_str("| a | b |\n| --- | --- |");
+        let below = plan_writing(
+            &para,
+            Selection::point(2),
+            WritingCommand::InsertParagraph {
+                above: false,
+                block_lines: Some(0..1),
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(below.insert, "| --- | --- |\n");
+
+        let fn_rope = Rope::from_str("Text[^2]\n\n[^2]: old");
+        let tx = plan_insert_footnote(&fn_rope, Selection::point(4), false);
+        let mut out = fn_rope.clone();
+        tx.apply(&mut out);
+        assert_eq!(out.to_string(), "Text[^3][^2]\n\n[^2]: old\n\n[^3]: ");
+        assert_eq!(tx.after, Selection::point(out.len_chars()));
+
+        let eof_rope = Rope::from_str("Hello");
+        let eof_tx = plan_insert_footnote(&eof_rope, Selection::point(eof_rope.len_chars()), false);
+        let mut eof_out = eof_rope.clone();
+        eof_tx.apply(&mut eof_out);
+        assert_eq!(eof_out.to_string(), "Hello[^1]\n\n[^1]: ");
+        assert_eq!(eof_tx.after, Selection::point(eof_out.len_chars()));
     }
 }

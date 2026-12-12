@@ -190,7 +190,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
 }
 
 #[derive(Clone, Debug)]
-enum Expr {
+pub(crate) enum Expr {
     Literal(CellValue),
     Ident(String),
     Call {
@@ -218,13 +218,13 @@ enum Expr {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum UnaryOp {
+pub(crate) enum UnaryOp {
     Not,
     Neg,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum BinOp {
+pub(crate) enum BinOp {
     Or,
     And,
     Eq,
@@ -473,18 +473,47 @@ fn parse_expression(src: &str) -> Result<Expr, String> {
     Ok(expr)
 }
 
-pub(crate) struct EvalContext<'a> {
-    pub record: &'a NoteRecord,
-    pub formulas: &'a BTreeMap<String, String>,
-    pub this_file: Option<&'a str>,
+pub(crate) enum CompiledFilter {
+    And(Vec<CompiledFilter>),
+    Or(Vec<CompiledFilter>),
+    Not(Vec<CompiledFilter>),
+    Expr(Option<Expr>),
 }
 
-pub(crate) fn eval_filter_node(node: &FilterNode, ctx: &EvalContext<'_>) -> bool {
+impl CompiledFilter {
+    pub(crate) fn compile(node: &FilterNode) -> Self {
+        match node {
+            FilterNode::And(children) => Self::And(children.iter().map(Self::compile).collect()),
+            FilterNode::Or(children) => Self::Or(children.iter().map(Self::compile).collect()),
+            FilterNode::Not(children) => Self::Not(children.iter().map(Self::compile).collect()),
+            FilterNode::Expr(raw) => Self::Expr(parse_expression(raw).ok()),
+        }
+    }
+}
+
+pub(crate) fn compile_formulas(
+    formulas: &BTreeMap<String, String>,
+) -> BTreeMap<String, Option<Expr>> {
+    formulas
+        .iter()
+        .map(|(k, v)| (k.clone(), parse_expression(v).ok()))
+        .collect()
+}
+
+pub(crate) struct EvalContext<'a> {
+    pub record: &'a NoteRecord,
+    pub formulas: &'a BTreeMap<String, Option<Expr>>,
+    pub this_record: Option<&'a NoteRecord>,
+}
+
+pub(crate) fn eval_compiled_filter(node: &CompiledFilter, ctx: &EvalContext<'_>) -> bool {
     match node {
-        FilterNode::And(children) => children.iter().all(|c| eval_filter_node(c, ctx)),
-        FilterNode::Or(children) => children.iter().any(|c| eval_filter_node(c, ctx)),
-        FilterNode::Not(children) => !children.iter().any(|c| eval_filter_node(c, ctx)),
-        FilterNode::Expr(raw) => eval_expression(raw, ctx, 0).is_truthy(),
+        CompiledFilter::And(children) => children.iter().all(|c| eval_compiled_filter(c, ctx)),
+        CompiledFilter::Or(children) => children.iter().any(|c| eval_compiled_filter(c, ctx)),
+        CompiledFilter::Not(children) => !children.iter().any(|c| eval_compiled_filter(c, ctx)),
+        CompiledFilter::Expr(expr) => expr
+            .as_ref()
+            .is_some_and(|parsed| eval_ast(parsed, ctx, 0).is_truthy()),
     }
 }
 
@@ -500,32 +529,46 @@ pub(crate) fn eval_formula(name: &str, ctx: &EvalContext<'_>, depth: usize) -> C
     if depth >= MAX_FORMULA_DEPTH {
         return CellValue::Null;
     }
-    let Some(expr) = ctx.formulas.get(name) else {
+    let Some(Some(expr)) = ctx.formulas.get(name) else {
         return CellValue::Null;
     };
-    eval_expression(expr, ctx, depth + 1)
-}
-
-pub(crate) fn eval_expression(raw: &str, ctx: &EvalContext<'_>, depth: usize) -> CellValue {
-    let Ok(expr) = parse_expression(raw) else {
-        return CellValue::Null;
-    };
-    eval_ast(&expr, ctx, depth)
+    eval_ast(expr, ctx, depth + 1)
 }
 
 fn eval_ast(expr: &Expr, ctx: &EvalContext<'_>, depth: usize) -> CellValue {
     match expr {
         Expr::Literal(val) => val.clone(),
-        Expr::Ident(name) => ctx.record.note_value(name),
+        Expr::Ident(name) => match name.as_str() {
+            "file" => ctx.record.as_link(),
+            "this" => ctx.this_record.map_or(CellValue::Null, NoteRecord::as_link),
+            _ => ctx.record.note_value(name),
+        },
         Expr::Member { object, field } => match &**object {
             Expr::Ident(root) if root == "file" => {
                 FileProp::from_name(field).map_or(CellValue::Null, |p| ctx.record.file_value(p))
             }
             Expr::Ident(root) if root == "note" => ctx.record.note_value(field),
             Expr::Ident(root) if root == "formula" => eval_formula(field, ctx, depth),
-            Expr::Ident(root) if root == "this" && field == "file" => ctx
-                .this_file
-                .map_or(CellValue::Null, |f| CellValue::Text(f.to_owned())),
+            Expr::Ident(root) if root == "this" => match field.as_str() {
+                "file" => ctx.this_record.map_or(CellValue::Null, NoteRecord::as_link),
+                other => ctx
+                    .this_record
+                    .map_or(CellValue::Null, |r| r.note_value(other)),
+            },
+            Expr::Member {
+                object: inner_obj,
+                field: inner_field,
+            } if matches!(&**inner_obj, Expr::Ident(r) if r == "this") => {
+                let Some(this_rec) = ctx.this_record else {
+                    return CellValue::Null;
+                };
+                match inner_field.as_str() {
+                    "file" => FileProp::from_name(field)
+                        .map_or(CellValue::Null, |p| this_rec.file_value(p)),
+                    "note" => this_rec.note_value(field),
+                    _ => CellValue::Null,
+                }
+            }
             _ => {
                 let obj = eval_ast(object, ctx, depth);
                 eval_member(&obj, field)
@@ -540,7 +583,18 @@ fn eval_ast(expr: &Expr, ctx: &EvalContext<'_>, depth: usize) -> CellValue {
             if let Expr::Ident(root) = &**object
                 && root == "file"
             {
-                return eval_file_method(method, args, ctx, depth);
+                return eval_file_method_on(ctx.record, method, args, ctx, depth);
+            }
+            if let Expr::Member {
+                object: inner_obj,
+                field: inner_field,
+            } = &**object
+                && matches!(&**inner_obj, Expr::Ident(r) if r == "this")
+                && inner_field == "file"
+            {
+                return ctx.this_record.map_or(CellValue::Null, |this_rec| {
+                    eval_file_method_on(this_rec, method, args, ctx, depth)
+                });
             }
             let receiver = eval_ast(object, ctx, depth);
             eval_value_method(&receiver, method, args, ctx, depth)
@@ -609,7 +663,13 @@ fn eval_call(name: &str, args: &[Expr], ctx: &EvalContext<'_>, depth: usize) -> 
     }
 }
 
-fn eval_file_method(method: &str, args: &[Expr], ctx: &EvalContext<'_>, depth: usize) -> CellValue {
+fn eval_file_method_on(
+    target_record: &NoteRecord,
+    method: &str,
+    args: &[Expr],
+    ctx: &EvalContext<'_>,
+    depth: usize,
+) -> CellValue {
     let first_text = args
         .first()
         .map(|a| eval_ast(a, ctx, depth))
@@ -622,12 +682,12 @@ fn eval_file_method(method: &str, args: &[Expr], ctx: &EvalContext<'_>, depth: u
         "inFolder" => {
             let matched = first_text
                 .as_deref()
-                .is_some_and(|folder| ctx.record.in_folder(folder));
+                .is_some_and(|folder| target_record.in_folder(folder));
             CellValue::Bool(matched)
         }
         "hasTag" => {
             let matched = args.iter().any(|arg| match eval_ast(arg, ctx, depth) {
-                CellValue::Text(tag) => ctx.record.has_tag(&tag),
+                CellValue::Text(tag) => target_record.has_tag(&tag),
                 _ => false,
             });
             CellValue::Bool(matched)
@@ -635,15 +695,16 @@ fn eval_file_method(method: &str, args: &[Expr], ctx: &EvalContext<'_>, depth: u
         "hasLink" => {
             let matched = first_text
                 .as_deref()
-                .is_some_and(|target| ctx.record.has_link(target));
+                .is_some_and(|target| target_record.has_link(target));
             CellValue::Bool(matched)
         }
         "hasProperty" => {
             let matched = first_text
                 .as_deref()
-                .is_some_and(|key| ctx.record.field(key).is_some());
+                .is_some_and(|key| target_record.field(key).is_some());
             CellValue::Bool(matched)
         }
+        "asLink" => target_record.as_link(),
         _ => CellValue::Null,
     }
 }

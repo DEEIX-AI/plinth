@@ -65,6 +65,13 @@ impl Harness {
             numbers: false,
             tall: 400.0,
             horizontal_scroll: true,
+            code_word_wrap: true,
+            table_horizontal_scroll: true,
+            task_strikethrough: true,
+            mermaid_enabled: true,
+            math_left_align: false,
+            hide_front_matter: false,
+            base_embeds_rev: 0,
         }
     }
 
@@ -108,6 +115,8 @@ impl Harness {
                 decorations: Some(&self.session.decorations),
                 table_widths: None,
                 table_widths_rev: 0,
+                base_embeds: None,
+                base_embeds_rev: 0,
             };
             let (mut laid, wanted) = Laid::build(
                 input,
@@ -273,6 +282,8 @@ fn standalone_host_incremental_settle_patch_and_ime_preedit() {
             decorations: Some(&host.session.decorations),
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
         };
         let near = Near {
             rows: (0.0, 520.0),

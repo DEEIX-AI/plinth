@@ -2,27 +2,34 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
 
 use plinth_backend::fs::{self, Stamp};
 use plinth_core::Lines as _;
 use plinth_editor::{DocumentId, PreviewKind, PreviewMode};
 use plinth_preview::base::{
-    self, BaseSpec, EvaluatedView, GroupRule, NoteRecord, PropRef, SortDir, SortRule, SummaryOp,
-    ViewKind, ViewOverrides, evaluate_view,
+    self, BaseSpec, EvaluatedView, FilterCombinator, FilterOp, GroupRule, NoteRecord, PropRef,
+    SortDir, SortRule, SummaryOp, ViewKind, ViewOverrides, evaluate_view,
 };
 use plinth_preview::image::{self, Pixels};
 use plinth_preview::markdown::properties::{self, Kind};
-use plinth_preview::svg;
 use plinth_render::Rect;
 
 use crate::app::App;
 use crate::field::TextField;
 
+mod config;
 mod edit;
+mod embed;
+mod records;
 
-const COVER_EDGE: u32 = 448;
-const COVER_MAX_BYTES: usize = 4 * 1024 * 1024;
-const MAX_SCANNED_NOTES: usize = 4000;
+pub(crate) use embed::{MarkdownBaseEmbedResolver, markdown_has_base_embeds};
+
+pub(crate) type ColWidthsCacheKey = (Option<(DocumentId, usize, u64)>, u64, u32, u32, u32);
+
+pub(super) const COVER_EDGE: u32 = 448;
+pub(super) const COVER_MAX_BYTES: usize = 4 * 1024 * 1024;
+pub(super) const MAX_SCANNED_NOTES: usize = 4000;
 
 /// Interactive target inside an open `.base` preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,16 +38,24 @@ pub enum Target {
     Body,
     /// View switcher tab at index.
     ViewTab(usize),
+    /// `+` add-view button right next to view tabs.
+    AddView,
     /// Quick search input field in toolbar.
     Search,
     /// Clear quick search input button.
     SearchClear,
+    /// Filter builder popover toggle button in toolbar.
+    FilterButton,
+    /// Properties visibility & order popover toggle button in toolbar.
+    PropertiesButton,
     /// Group menu button in toolbar.
     GroupButton,
     /// `+ New` button in toolbar.
     NewNote,
     /// Clickable column header at column index.
     ColumnHeader(usize),
+    /// Right-edge column width drag handle at column index.
+    ColumnResize(usize),
     /// Collapsible group header at group index.
     GroupToggle(usize),
     /// Clickable note link (`file.name` / card title / list title) for record index.
@@ -51,18 +66,50 @@ pub enum Target {
     CellEdit(usize, usize),
     /// Option row inside an active inline Select/MultiSelect choice popover.
     ChoiceOption(usize),
+    /// Background surface inside the active Filter popover.
+    FilterPanel,
+    /// `Match: All / Any` combinator pill in Filter popover.
+    FilterCombinator,
+    /// Property dropdown pill for Filter row `idx`.
+    FilterProp(usize),
+    /// Operator dropdown pill for Filter row `idx`.
+    FilterOp(usize),
+    /// Comparison value input field for Filter row `idx`.
+    FilterValue(usize),
+    /// Delete button (`×`) for Filter row `idx`.
+    FilterRemove(usize),
+    /// `+ Add filter` button inside Filter popover.
+    FilterAdd,
+    /// `Clear` button inside Filter popover.
+    FilterClearAll,
+    /// Background surface inside the active Properties popover.
+    PropertiesPanel,
+    /// Visibility checkbox row inside Properties popover.
+    PropertyToggle(usize),
+    /// Move property up inside Properties popover.
+    PropertyMoveUp(usize),
+    /// Move property down inside Properties popover.
+    PropertyMoveDown(usize),
 }
 
 /// Which context menu was opened on a Base view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BaseMenuKind {
-    /// Column header menu (sort + summary + group by this column).
+    /// Column header menu (sort + summary + group + column visibility/order).
     Column(usize),
     /// Toolbar `Group` menu (choose grouping property or clear grouping).
     Group,
+    /// View tab context menu (change layout kind / duplicate / delete view).
+    ViewTab(usize),
+    /// Toolbar `+` add view menu (pick Table / Cards / List).
+    AddView,
+    /// Property picker menu for Filter row `idx`.
+    FilterProperty(usize),
+    /// Operator picker menu for Filter row `idx`.
+    FilterOperator(usize),
 }
 
-/// Context menu payload captured when right-clicking a Base column or clicking `Group`.
+/// Context menu payload captured when right-clicking a Base column or opening toolbar menus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BaseMenu {
     pub doc: DocumentId,
@@ -71,11 +118,62 @@ pub struct BaseMenu {
     pub kind: BaseMenuKind,
     pub col_key: String,
     pub col_label: String,
+    pub col_index: usize,
+    pub col_count: usize,
     pub is_note_prop: bool,
     pub note_keys: Vec<String>,
     pub active_group: Option<String>,
     pub active_sort: Option<SortDir>,
     pub active_summary: Option<SummaryOp>,
+    pub view_kind: ViewKind,
+    pub view_count: usize,
+    pub prop_choices: Vec<String>,
+    pub active_filter_prop: Option<String>,
+    pub active_filter_op: Option<FilterOp>,
+}
+
+/// Editable visual filter row inside [`FilterPopoverState`].
+#[derive(Clone, Debug)]
+pub(crate) struct FilterRowUi {
+    pub(crate) property: String,
+    pub(crate) op: FilterOp,
+    pub(crate) field: TextField,
+    pub(crate) is_raw: bool,
+}
+
+/// State backing the visual Filter popover.
+#[derive(Clone, Debug)]
+pub(crate) struct FilterPopoverState {
+    pub(crate) doc: DocumentId,
+    pub(crate) view_index: usize,
+    pub(crate) combinator: FilterCombinator,
+    pub(crate) rows: Vec<FilterRowUi>,
+    pub(crate) editing_row: Option<usize>,
+}
+
+/// One column item in the Properties visibility/order popover.
+#[derive(Clone, Debug)]
+pub(crate) struct PropertyToggleItem {
+    pub(crate) key: String,
+    pub(crate) label: String,
+    pub(crate) visible: bool,
+}
+
+/// State backing the Properties visibility/order popover.
+#[derive(Clone, Debug)]
+pub(crate) struct PropertiesPopoverState {
+    pub(crate) doc: DocumentId,
+    pub(crate) view_index: usize,
+    pub(crate) items: Vec<PropertyToggleItem>,
+}
+
+/// Currently open Base toolbar popover.
+#[derive(Clone, Debug, Default)]
+pub(crate) enum BasePopover {
+    #[default]
+    None,
+    Filter(FilterPopoverState),
+    Properties(PropertiesPopoverState),
 }
 
 /// Active inline cell editor state.
@@ -141,15 +239,26 @@ pub(crate) struct BaseLayout {
     pub(crate) header: Rect,
     pub(crate) summary_bar: Rect,
     pub(crate) search_rect: Rect,
+    pub(crate) filter_btn_rect: Rect,
+    pub(crate) props_btn_rect: Rect,
+    pub(crate) add_view_rect: Rect,
+    pub(crate) popover_rect: Rect,
     pub(crate) col_widths: Vec<f32>,
+    pub(crate) col_widths_cache: Option<(ColWidthsCacheKey, Vec<f32>)>,
     pub(crate) col_edges: Vec<f32>,
     pub(crate) max_scroll: (f32, f64),
     pub(crate) hits: Vec<(Rect, Target)>,
+    pub(crate) popover_hits: Vec<(Rect, Target)>,
+    pub(crate) view_tab_hits: Vec<(Rect, usize)>,
     pub(crate) header_hits: Vec<(Rect, usize)>,
     pub(crate) cell_rects: Vec<(usize, usize, Rect)>,
 }
 
 /// Per-pane Obsidian Bases preview state.
+type EmbedBaseDiskEntry = (Option<Stamp>, u64, Result<(String, BaseSpec), String>);
+pub(super) type ResolvedEmbedSpec =
+    Result<(String, String, BaseSpec), (String, String, Option<String>)>;
+
 pub(crate) struct BaseView {
     pub(crate) doc: Option<DocumentId>,
     checked_rev: Option<u64>,
@@ -157,17 +266,27 @@ pub(crate) struct BaseView {
     pub(crate) parse_error: Option<String>,
     pub(crate) query_root: Option<PathBuf>,
     records_dirty: bool,
-    pub(crate) records: Vec<NoteRecord>,
-    pub(crate) record_paths: Vec<PathBuf>,
+    pub(crate) records: Arc<Vec<NoteRecord>>,
+    pub(crate) record_paths: Arc<Vec<PathBuf>>,
     disk_cache: HashMap<PathBuf, (Option<Stamp>, u64, NoteRecord)>,
+    scan_gen: u64,
+    scan_pending_gen: Option<u64>,
+    scan_rx: Option<mpsc::Receiver<records::BaseScanResult>>,
+    cover_pending: HashSet<String>,
+    cover_rxs: Vec<mpsc::Receiver<records::BaseCoverResult>>,
     open_revs: Vec<(PathBuf, u64)>,
     pub(crate) field_kinds: HashMap<String, Kind>,
     pub(crate) field_options: HashMap<String, Vec<String>>,
     pub(crate) covers: HashMap<String, Option<Pixels>>,
     pub(crate) doc_states: HashMap<DocumentId, BaseDocState>,
     pub(crate) cell_edit: Option<CellEdit>,
+    pub(crate) popover: BasePopover,
+    pub(crate) col_width_preview: Option<(usize, f32)>,
+    pub(crate) embed_views: HashMap<String, usize>,
+    pub(crate) embed_rev: u64,
+    pub(crate) embed_base_cache: HashMap<PathBuf, EmbedBaseDiskEntry>,
     pub(crate) evaluated: Option<EvaluatedView>,
-    eval_key: Option<(DocumentId, usize, u64)>,
+    pub(crate) eval_key: Option<(DocumentId, usize, u64)>,
     eval_gen: u64,
     pub(crate) layout: BaseLayout,
 }
@@ -181,15 +300,25 @@ impl Default for BaseView {
             parse_error: None,
             query_root: None,
             records_dirty: true,
-            records: Vec::new(),
-            record_paths: Vec::new(),
+            records: Arc::default(),
+            record_paths: Arc::default(),
             disk_cache: HashMap::new(),
+            scan_gen: 0,
+            scan_pending_gen: None,
+            scan_rx: None,
+            cover_pending: HashSet::new(),
+            cover_rxs: Vec::new(),
             open_revs: Vec::new(),
             field_kinds: HashMap::new(),
             field_options: HashMap::new(),
             covers: HashMap::new(),
             doc_states: HashMap::new(),
             cell_edit: None,
+            popover: BasePopover::None,
+            col_width_preview: None,
+            embed_views: HashMap::new(),
+            embed_rev: 1,
+            embed_base_cache: HashMap::new(),
             evaluated: None,
             eval_key: None,
             eval_gen: 1,
@@ -206,7 +335,13 @@ impl BaseView {
         self.layout.header = Rect::default();
         self.layout.summary_bar = Rect::default();
         self.layout.search_rect = Rect::default();
+        self.layout.filter_btn_rect = Rect::default();
+        self.layout.props_btn_rect = Rect::default();
+        self.layout.add_view_rect = Rect::default();
+        self.layout.popover_rect = Rect::default();
         self.layout.hits.clear();
+        self.layout.popover_hits.clear();
+        self.layout.view_tab_hits.clear();
         self.layout.header_hits.clear();
         self.layout.cell_rects.clear();
     }
@@ -219,26 +354,34 @@ impl BaseView {
         if rescan {
             self.records_dirty = true;
             self.disk_cache.clear();
+            self.embed_base_cache.clear();
             self.covers.clear();
+            self.embed_rev = self.embed_rev.wrapping_add(1);
             self.bump_eval();
             return;
         }
         let mut changed = false;
         for path in paths {
             self.disk_cache.remove(path);
+            self.embed_base_cache.remove(path);
             let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(str::to_ascii_lowercase);
-            if matches!(ext.as_deref(), Some("md" | "markdown" | "mdx" | "json")) {
+            if matches!(
+                ext.as_deref(),
+                Some("md" | "markdown" | "mdx" | "json" | "base")
+            ) {
                 changed = true;
             }
             if image::is_image(path) || image::is_svg(path) {
                 self.covers.clear();
+                changed = true;
             }
         }
         if changed {
             self.records_dirty = true;
+            self.embed_rev = self.embed_rev.wrapping_add(1);
             self.bump_eval();
         }
     }
@@ -304,6 +447,22 @@ impl BaseView {
         self.doc_states.get(&doc)?.view_ui(idx).map(|v| &v.search)
     }
 
+    pub(crate) fn active_filter_field(&mut self) -> Option<&mut TextField> {
+        let BasePopover::Filter(state) = &mut self.popover else {
+            return None;
+        };
+        let row_idx = state.editing_row?;
+        state.rows.get_mut(row_idx).map(|r| &mut r.field)
+    }
+
+    pub(crate) fn active_filter_field_ref(&self) -> Option<&TextField> {
+        let BasePopover::Filter(state) = &self.popover else {
+            return None;
+        };
+        let row_idx = state.editing_row?;
+        state.rows.get(row_idx).map(|r| &r.field)
+    }
+
     pub(crate) fn prop_kind(&self, prop: &PropRef) -> Option<Kind> {
         match prop {
             PropRef::Note(name) => self.field_kinds.get(name).copied(),
@@ -360,6 +519,25 @@ impl App {
                 return Some(Target::CellEdit(edit.record_index, edit.col_index));
             }
         }
+        let pop_rect = self.preview.base.layout.popover_rect;
+        if !matches!(self.preview.base.popover, BasePopover::None) && pop_rect.contains(x, y) {
+            if let Some(&(_, target)) = self
+                .preview
+                .base
+                .layout
+                .popover_hits
+                .iter()
+                .rev()
+                .find(|(r, _)| r.contains(x, y))
+            {
+                return Some(target);
+            }
+            return Some(match self.preview.base.popover {
+                BasePopover::Filter(_) => Target::FilterPanel,
+                BasePopover::Properties(_) => Target::PropertiesPanel,
+                BasePopover::None => Target::Body,
+            });
+        }
         if !area.contains(x, y) {
             return None;
         }
@@ -391,6 +569,20 @@ impl App {
             .map(|&(_, col)| col)
     }
 
+    pub(in crate::app) fn base_view_tab_at(&self, x: f32, y: f32) -> Option<usize> {
+        if !self.base_visible() {
+            return None;
+        }
+        self.preview
+            .base
+            .layout
+            .view_tab_hits
+            .iter()
+            .rev()
+            .find(|(r, _)| r.contains(x, y))
+            .map(|&(_, idx)| idx)
+    }
+
     pub(in crate::app) fn advance_base(&mut self) {
         let active = self.editor.active().filter(|doc| {
             !doc.is_pending()
@@ -401,11 +593,16 @@ impl App {
                 )
         });
         let Some(doc) = active else {
-            if self.preview.base.cell_edit.is_some() {
+            if self.preview.base.cell_edit.is_some()
+                || !matches!(self.preview.base.popover, BasePopover::None)
+            {
                 self.preview.base.cell_edit = None;
+                self.preview.base.popover = BasePopover::None;
                 if matches!(
                     self.focus,
-                    crate::app::Focus::BaseCell | crate::app::Focus::BaseSearch
+                    crate::app::Focus::BaseCell
+                        | crate::app::Focus::BaseSearch
+                        | crate::app::Focus::BaseFilterValue
                 ) {
                     self.focus = crate::app::Focus::Editor;
                 }
@@ -427,6 +624,7 @@ impl App {
             self.preview.base.checked_rev = Some(rev);
             if doc_changed {
                 self.preview.base.cell_edit = None;
+                self.preview.base.popover = BasePopover::None;
             }
             match BaseSpec::parse(&source) {
                 Ok(spec) => {
@@ -441,34 +639,7 @@ impl App {
             self.preview.base.bump_eval();
         }
 
-        let desired_root = self.base_query_root(doc_path.as_deref());
-        if self.preview.base.query_root != desired_root {
-            self.preview.base.query_root = desired_root;
-            self.preview.base.records_dirty = true;
-            self.preview.base.disk_cache.clear();
-            self.preview.base.covers.clear();
-            self.preview.base.bump_eval();
-        }
-
-        if let Some(root) = self.preview.base.query_root.clone() {
-            let current_open = self.collect_open_note_revs(&root);
-            if current_open != self.preview.base.open_revs {
-                self.preview.base.open_revs = current_open;
-                self.preview.base.records_dirty = true;
-                self.preview.base.bump_eval();
-            }
-            if self.preview.base.records_dirty {
-                self.rebuild_base_records(&root);
-                self.preview.base.records_dirty = false;
-                self.preview.base.bump_eval();
-            }
-        } else if !self.preview.base.records.is_empty() {
-            self.preview.base.records.clear();
-            self.preview.base.record_paths.clear();
-            self.preview.base.field_kinds.clear();
-            self.preview.base.field_options.clear();
-            self.preview.base.bump_eval();
-        }
+        self.sync_base_records(doc_path.as_deref());
 
         let view_idx = self.preview.base.active_view_index();
         let eval_key = (doc_id, view_idx, self.preview.base.eval_gen);
@@ -492,7 +663,38 @@ impl App {
         }
     }
 
-    fn base_query_root(&self, doc_path: Option<&Path>) -> Option<PathBuf> {
+    pub(crate) fn sync_base_records(&mut self, doc_path: Option<&Path>) {
+        let desired_root = self.base_query_root(doc_path);
+        if self.preview.base.query_root != desired_root {
+            self.preview.base.query_root = desired_root;
+            self.preview.base.records_dirty = true;
+            self.preview.base.disk_cache.clear();
+            self.preview.base.embed_base_cache.clear();
+            self.preview.base.covers.clear();
+            self.preview.base.bump_eval();
+        }
+
+        if let Some(root) = self.preview.base.query_root.clone() {
+            let current_open = self.collect_open_note_revs(&root);
+            if current_open != self.preview.base.open_revs {
+                self.preview.base.open_revs = current_open;
+                self.preview.base.records_dirty = true;
+                self.preview.base.bump_eval();
+            }
+            if self.preview.base.records_dirty {
+                self.preview.base.records_dirty = false;
+                self.schedule_base_scan(&root);
+            }
+        } else if !self.preview.base.records.is_empty() {
+            self.preview.base.records = Arc::default();
+            self.preview.base.record_paths = Arc::default();
+            self.preview.base.field_kinds.clear();
+            self.preview.base.field_options.clear();
+            self.preview.base.bump_eval();
+        }
+    }
+
+    pub(crate) fn base_query_root(&self, doc_path: Option<&Path>) -> Option<PathBuf> {
         let lib = self.library_root().map(Path::to_path_buf);
         match (lib, doc_path) {
             (Some(root), Some(path)) => {
@@ -531,94 +733,6 @@ impl App {
             .collect();
         revs.sort_by(|a, b| a.0.cmp(&b.0));
         revs
-    }
-
-    fn rebuild_base_records(&mut self, root: &Path) {
-        let canon_root =
-            plinth_config::files::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        let mut open_docs: HashMap<PathBuf, (String, u64)> = HashMap::new();
-        for doc in &self.editor.documents {
-            if let Some(path) = doc.path.as_deref()
-                && plinth_preview::markdown::is_markdown(path)
-            {
-                let canon =
-                    plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-                if canon.starts_with(&canon_root) || path.starts_with(root) {
-                    open_docs.insert(
-                        canon,
-                        (doc.text().substring(0, doc.text().end_pos()), doc.revision),
-                    );
-                }
-            }
-        }
-
-        let mut paths = Vec::new();
-        collect_markdown_files(root, &mut paths);
-        paths.sort();
-
-        let mut records = Vec::with_capacity(paths.len());
-        let mut record_paths = Vec::with_capacity(paths.len());
-        for path in paths {
-            let canon = plinth_config::files::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            let rel = path
-                .strip_prefix(root)
-                .ok()
-                .or_else(|| canon.strip_prefix(&canon_root).ok())
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|| {
-                    path.file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                });
-
-            let meta = fs::metadata(&path).ok();
-            let len = meta.map_or(0, |m| m.len);
-            let stamp = meta.and_then(|m| m.modified);
-            let mtime_secs = stamp.map_or(0, |s| s.secs);
-            let mtime_display = stamp.map_or_else(String::new, format_stamp);
-
-            if let Some((text, _)) = open_docs.get(&canon) {
-                let rec = NoteRecord::from_source(
-                    rel,
-                    text.len() as u64,
-                    mtime_secs,
-                    mtime_display,
-                    text,
-                );
-                records.push(rec);
-                record_paths.push(path);
-                continue;
-            }
-
-            if meta.is_some_and(|m| m.cloud_placeholder) {
-                continue;
-            }
-
-            if let Some((cached_stamp, cached_len, cached_rec)) =
-                self.preview.base.disk_cache.get(&path)
-                && *cached_stamp == stamp
-                && *cached_len == len
-            {
-                records.push(cached_rec.clone());
-                record_paths.push(path);
-                continue;
-            }
-
-            if let Ok(text) = fs::read_to_string(&path) {
-                let rec = NoteRecord::from_source(rel, len, mtime_secs, mtime_display, &text);
-                self.preview
-                    .base
-                    .disk_cache
-                    .insert(path.clone(), (stamp, len, rec.clone()));
-                records.push(rec);
-                record_paths.push(path);
-            }
-        }
-
-        self.compute_field_metadata(&records);
-        self.preview.base.records = records;
-        self.preview.base.record_paths = record_paths;
     }
 
     fn compute_field_metadata(&mut self, records: &[NoteRecord]) {
@@ -715,56 +829,7 @@ impl App {
     }
 
     fn ensure_base_covers(&mut self, eval: &EvaluatedView) {
-        let Some(root) = self.preview.base.query_root.clone() else {
-            return;
-        };
-        let canon_root = plinth_config::files::canonicalize(&root).unwrap_or_else(|_| root.clone());
-        for group in &eval.groups {
-            for row in &group.rows {
-                let Some(raw) = &row.cover else {
-                    continue;
-                };
-                if self.preview.base.covers.contains_key(raw) {
-                    continue;
-                }
-                let note_parent = self
-                    .preview
-                    .base
-                    .record_paths
-                    .get(row.record_index)
-                    .and_then(|p| p.parent())
-                    .unwrap_or(&root);
-                let resolved = resolve_cover_path(&root, &canon_root, note_parent, raw);
-                let pixels = resolved.and_then(|p| decode_cover(&p));
-                self.preview.base.covers.insert(raw.clone(), pixels);
-            }
-        }
-    }
-}
-
-fn collect_markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    if out.len() >= MAX_SCANNED_NOTES {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name_str = entry.name.to_string_lossy();
-        if name_str.starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        match entry.kind {
-            fs::Kind::Dir => collect_markdown_files(&path, out),
-            fs::Kind::File if plinth_preview::markdown::is_markdown(&path) => {
-                out.push(path);
-                if out.len() >= MAX_SCANNED_NOTES {
-                    return;
-                }
-            }
-            _ => {}
-        }
+        self.schedule_base_covers(eval);
     }
 }
 
@@ -781,7 +846,25 @@ fn dominant_kind(votes: &[Kind]) -> Kind {
     best
 }
 
-fn resolve_cover_path(
+/// Return a `[[Note]]` style translated label for a visual [`FilterOp`].
+pub(crate) fn filter_op_label(op: FilterOp) -> &'static str {
+    use FilterOp::*;
+    match op {
+        Is => plinth_i18n::t!("base-op-is"),
+        IsNot => plinth_i18n::t!("base-op-is-not"),
+        Contains => plinth_i18n::t!("base-op-contains"),
+        NotContains => plinth_i18n::t!("base-op-not-contains"),
+        IsEmpty => plinth_i18n::t!("base-op-is-empty"),
+        IsNotEmpty => plinth_i18n::t!("base-op-is-not-empty"),
+        Gt => plinth_i18n::t!("base-op-gt"),
+        Gte => plinth_i18n::t!("base-op-gte"),
+        Lt => plinth_i18n::t!("base-op-lt"),
+        Lte => plinth_i18n::t!("base-op-lte"),
+        InFolder => plinth_i18n::t!("base-op-in-folder"),
+    }
+}
+
+pub(in crate::app) fn resolve_cover_path(
     root: &Path,
     canon_root: &Path,
     note_dir: &Path,
@@ -814,7 +897,11 @@ fn resolve_cover_path(
     None
 }
 
-fn find_asset_in_dir(dir: &Path, target: &std::ffi::OsStr, depth: usize) -> Option<PathBuf> {
+pub(super) fn find_asset_in_dir(
+    dir: &Path,
+    target: &std::ffi::OsStr,
+    depth: usize,
+) -> Option<PathBuf> {
     if depth > 6 {
         return None;
     }
@@ -840,48 +927,4 @@ fn find_asset_in_dir(dir: &Path, target: &std::ffi::OsStr, depth: usize) -> Opti
         }
     }
     None
-}
-
-fn decode_cover(path: &Path) -> Option<Pixels> {
-    let meta = fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.cloud_placeholder || meta.len as usize > COVER_MAX_BYTES {
-        return None;
-    }
-    let bytes = fs::read(path).ok()?;
-    if image::is_svg(path) {
-        let text = std::str::from_utf8(&bytes).ok()?;
-        svg::thumbnail(
-            text,
-            Some(crate::app::preview::images::system_glyphs()),
-            COVER_EDGE,
-        )
-        .ok()
-    } else if image::is_image(path) {
-        image::decode_thumbnail(path, &bytes, COVER_EDGE).ok()
-    } else {
-        None
-    }
-}
-
-fn format_stamp(stamp: Stamp) -> String {
-    let secs = stamp.secs;
-    if secs <= 0 {
-        return String::new();
-    }
-    let days = secs.div_euclid(86_400);
-    let rem = secs.rem_euclid(86_400);
-    let hour = rem / 3_600;
-    let min = (rem % 3_600) / 60;
-    // Civil date from Unix days (Howard Hinnant).
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = mp + if mp < 10 { 3 } else { -9 };
-    let y = y + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}")
 }

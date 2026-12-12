@@ -121,6 +121,8 @@ pub enum Command {
     },
     /// 改变选区的大小写；没有选区时改变光标所在的词。
     ChangeCase(Case),
+    /// 在全角与半角 ASCII（含空格）之间转换选区或当前行。
+    ConvertFullHalfWidth,
     /// 对选中的行排序；选区在一行之内时对整个文件排序。
     SortLines {
         /// 是否按降序排列。
@@ -450,6 +452,7 @@ impl Document {
             &Command::MoveLines { down } => edit::move_lines(text, sel, down),
             &Command::CopyLines { down } => Some(edit::copy_lines(text, sel, down, &options)),
             &Command::ChangeCase(case) => transform::change_case(text, sel, case),
+            Command::ConvertFullHalfWidth => transform::convert_full_half_width(text, sel),
             &Command::SortLines { descending } => transform::sort_lines(text, sel, descending),
             Command::JoinLines => transform::join_lines(text, sel),
             Command::TrimTrailingWhitespace => transform::trim_trailing_whitespace(text, sel),

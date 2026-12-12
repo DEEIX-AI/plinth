@@ -505,6 +505,8 @@ pub struct Document {
     pub readonly: bool,
     /// 用户是否把文档设为只读：不接受编辑，已有的修改仍可保存。
     locked: bool,
+    /// Whether this tab is pinned at the left of its tab strip.
+    pinned: bool,
     /// 所在的窗口是否把全部文档设为只读（见 [`Editor::set_all_locked`](crate::Editor)）。
     all_locked: bool,
     /// 无法显示的文件：标签中只显示原因。
@@ -649,6 +651,7 @@ impl Document {
             tab_width_override: None,
             readonly: false,
             locked: false,
+            pinned: false,
             all_locked: false,
             unsupported: None,
             picture: None,
@@ -971,6 +974,16 @@ impl Document {
     /// 由用户把文档设为只读或恢复为可以编辑。
     pub fn set_locked(&mut self, locked: bool) {
         self.locked = locked;
+    }
+
+    /// Returns whether this document tab is pinned.
+    pub fn is_pinned(&self) -> bool {
+        self.pinned
+    }
+
+    /// Marks or unmarks this document tab as pinned.
+    pub fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
     }
 
     /// 所在的窗口是否把全部文档设为只读。

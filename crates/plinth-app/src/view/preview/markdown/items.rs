@@ -46,6 +46,7 @@ pub(super) struct BlockDrawCtx<'a> {
     pub(super) selection_color: Color,
     pub(super) live_caret: Option<usize>,
     pub(super) focused: Option<usize>,
+    pub(super) focus_sentence: Option<std::ops::Range<usize>>,
     pub(super) focus_active: bool,
     pub(super) live: bool,
     pub(super) can_pick_code_lang: bool,
@@ -558,6 +559,22 @@ fn draw_text_item(
                         }
                     }
                 }
+            }
+        }
+        if ctx.focus_active
+            && ctx.focused == Some(block_idx)
+            && let Some(sent) = &ctx.focus_sentence
+            && let Some(first) = span.source_of(text, 0)
+            && let Some(last) = span.source_of(text, span.advances.len())
+        {
+            let (s0, s1) = (start + first, start + last);
+            let a = local(sent.start.clamp(s0, s1)).min(span.advances.len());
+            let b = local(sent.end.clamp(s0, s1)).min(span.advances.len());
+            if a > 0 {
+                dimmed_ranges.push((0, a, crate::theme::FOCUS_DIM));
+            }
+            if b < span.advances.len() {
+                dimmed_ranges.push((b, span.advances.len(), crate::theme::FOCUS_DIM));
             }
         }
         if let Some((a, b)) = ctx.live_selection

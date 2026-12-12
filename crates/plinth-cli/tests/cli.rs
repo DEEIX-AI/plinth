@@ -430,7 +430,7 @@ fn theme_init_and_check_report_json_and_errors() {
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(output.status.success(), "{json}");
     assert!(json["errors"].as_array().unwrap().is_empty());
-    assert_eq!(json["contrast_ratios"].as_array().unwrap().len(), 60);
+    assert_eq!(json["contrast_ratios"].as_array().unwrap().len(), 66);
 
     let manifest = directory.join("theme.toml");
     let source = std::fs::read_to_string(&manifest).unwrap();

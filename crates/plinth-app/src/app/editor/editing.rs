@@ -493,7 +493,7 @@ impl App {
         if !cut
             && self.markdown_live()
             && self.focus == Focus::Editor
-            && self.copy_note_selection(true)
+            && self.copy_note_selection(self.config.markdown_copy_as_markdown != Some(false))
         {
             return;
         }
@@ -626,6 +626,13 @@ impl App {
 
     fn execute_text_command(&mut self, mut command: Command, target: EditTarget) {
         let property_patch = target == EditTarget::PropertyPatch;
+        if target == EditTarget::Selection
+            && self.focus == Focus::Editor
+            && let Command::Insert(ref text) = command
+            && self.live_cjk_insert(text)
+        {
+            return;
+        }
         if self.virtual_tail_active() {
             let materialize = if !property_patch && self.focus == Focus::Editor {
                 match &command {
@@ -693,8 +700,10 @@ impl App {
             }
         }
         // 没有可编辑文本的文档（无法打开的文件、图片、SVG 的预览）不处理编辑命令；Markdown 的
-        // 预览可以直接编辑。
-        if !doc.edits_text() {
+        // 预览可以直接编辑，`.base` 预览允许通过撤销/重做回退可视化写回。
+        let base_history = matches!(command, Command::Undo | Command::Redo)
+            && doc.preview_kind() == Some(plinth_editor::PreviewKind::Base);
+        if !doc.edits_text() && !base_history {
             return;
         }
 
@@ -711,6 +720,10 @@ impl App {
             doc.apply(repair);
         } else {
             doc.execute(command, page, tab_width);
+        }
+        if base_history {
+            self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
+            self.advance_base();
         }
 
         // 行数变化可能改变行号的位数，因此需要重新布局行号栏。

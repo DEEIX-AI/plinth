@@ -3,6 +3,7 @@
 
 use super::*;
 
+pub(super) mod doc_chrome;
 pub(super) mod folders;
 mod library;
 pub(super) mod loading;

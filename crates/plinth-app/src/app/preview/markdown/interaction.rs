@@ -266,20 +266,49 @@ impl App {
                 .unwrap_or_default();
             Some((target, text))
         });
+        self.preview.markdown.menu_spell = None;
         if !self.preview.markdown.area.contains(x, y) {
             return false;
         }
         self.focus = crate::app::Focus::Editor;
         if self.markdown_live() {
             self.preview.markdown.menu_image = self.image_at(x, y);
-            if let Some(source) = self.preview.markdown.source_at(x, y)
-                && let Some(doc) = self.editor.active_mut()
-                && let Some(rope) = doc.text().rope()
-            {
-                let pos = rope.byte_to_char(source.min(rope.len_bytes()));
-                if !(doc.selection.from()..=doc.selection.to()).contains(&pos) {
-                    doc.selection = plinth_core::Selection::point(pos);
-                    doc.goal_cell = None;
+            if let Some(source) = self.preview.markdown.source_at(x, y) {
+                let spell_hit = self
+                    .editor
+                    .active()
+                    .filter(|doc| doc.readonly_reason().is_none() && doc.edits_text())
+                    .and_then(|doc| {
+                        let dec = self
+                            .preview
+                            .markdown
+                            .session
+                            .decorations
+                            .in_layer(plinth_richtext::DecorationLayer::SpellCheck)
+                            .into_iter()
+                            .find(|d| d.range.start.0 <= source && source <= d.range.end.0)?;
+                        let rope = doc.text().rope()?;
+                        let len = rope.len_bytes();
+                        let s0 = dec.range.start.0.min(len);
+                        let s1 = dec.range.end.0.min(len).max(s0);
+                        (s0 < s1).then(|| (s0..s1, rope.byte_slice(s0..s1).to_string()))
+                    });
+                if let Some((range, word)) = spell_hit {
+                    let suggestions = self.spell_suggestions(&word);
+                    self.preview.markdown.menu_spell = Some(super::spell::SpellContextMenu {
+                        range,
+                        word,
+                        suggestions,
+                    });
+                }
+                if let Some(doc) = self.editor.active_mut()
+                    && let Some(rope) = doc.text().rope()
+                {
+                    let pos = rope.byte_to_char(source.min(rope.len_bytes()));
+                    if !(doc.selection.from()..=doc.selection.to()).contains(&pos) {
+                        doc.selection = plinth_core::Selection::point(pos);
+                        doc.goal_cell = None;
+                    }
                 }
             }
             self.request_redraw();

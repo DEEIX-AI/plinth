@@ -23,7 +23,6 @@ fn listed(app: &App) -> (Vec<Setting>, Vec<String>) {
     (rows, titles)
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn search_finds_settings_on_every_page() {
     let dir = search_folder("settings-search");
@@ -31,13 +30,27 @@ fn search_finds_settings_on_every_page() {
     app.config.terminal_enabled = Some(true);
     app.open_settings();
 
-    // 名称含「字号」的设置项分布在编辑器、终端两页：按页分组，以页名为标题，选中第一条。
+    // 名称含「字号」的设置项分布在外观、编辑与写作、终端三页：按页分组，以页名为标题，选中第一条。
     search(&mut app, "字号");
     assert!(app.settings_layout().searching);
     let (rows, titles) = listed(&app);
-    assert_eq!(rows, [Setting::EditorSize, Setting::TerminalSize]);
-    assert_eq!(titles, ["编辑器 › 源码与纯文本", "终端 › 布局与字体"]);
-    assert_eq!(app.settings.selected, Setting::EditorSize);
+    assert_eq!(
+        rows,
+        [
+            Setting::MarkdownFontSize,
+            Setting::EditorSize,
+            Setting::TerminalSize
+        ]
+    );
+    assert_eq!(
+        titles,
+        [
+            "外观 › 排版",
+            "编辑与写作 › 源码与差异对比",
+            "终端 › 布局与字体"
+        ]
+    );
+    assert_eq!(app.settings.selected, Setting::MarkdownFontSize);
 
     // 说明也参与匹配，不区分大小写：「导出」出现在外观页「内容宽度」的说明中。
     search(&mut app, "导出");
@@ -53,11 +66,11 @@ fn search_finds_settings_on_every_page() {
     );
     assert!(titles.iter().any(|title| title == "外观 › 主题"));
 
-    // 已撤下的设置页也不参与搜索。
-    for query in ["拼写检查", "严格模式", "SSH 远程"] {
-        search(&mut app, query);
-        assert!(listed(&app).0.is_empty(), "{query}");
-    }
+    // 「严格模式」已作为 Markdown 页正式设置回归；已撤下的旧页文案仍不参与搜索。
+    search(&mut app, "严格模式");
+    assert!(listed(&app).0.contains(&Setting::MarkdownStrictMode));
+    search(&mut app, "SSH 远程");
+    assert!(listed(&app).0.is_empty(), "SSH 远程");
 
     // 没有匹配时正文为空，键盘移动不做任何事。
     search(&mut app, "没有这一项");
@@ -67,11 +80,13 @@ fn search_finds_settings_on_every_page() {
     // 终端模块关闭时不列出终端页的设置项。
     app.config.terminal_enabled = Some(false);
     search(&mut app, "字号");
-    assert_eq!(listed(&app).0, [Setting::EditorSize]);
+    assert_eq!(
+        listed(&app).0,
+        [Setting::MarkdownFontSize, Setting::EditorSize]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-#[cfg(feature = "experimental-modules")]
 #[test]
 fn keyboard_and_clicks_move_in_and_out_of_search() {
     let dir = search_folder("settings-search-keys");
@@ -126,17 +141,17 @@ fn keyboard_and_clicks_move_in_and_out_of_search() {
 fn search_matches_sections_and_opens_the_selected_row() {
     let mut app = blank_app(false);
     app.open_settings();
-    search(&mut app, "文件与同步 图片命名");
+    search(&mut app, "图像与附件 图片命名");
     assert_eq!(
         listed(&app),
         (
             vec![Setting::ImageName],
-            vec!["文件与同步 › 图片与附件".to_owned()]
+            vec!["图像与附件 › 目录与命名".to_owned()]
         )
     );
     click_part(&mut app, SettingsPart::Result(Setting::ImageName));
     let layout = app.settings_layout();
-    assert_eq!(layout.page, SettingsPage::Workspace);
+    assert_eq!(layout.page, SettingsPage::Images);
     assert_eq!(app.settings.selected, Setting::ImageName);
     assert!(!layout.searching);
     let row = layout.row(Setting::ImageName).unwrap().row;

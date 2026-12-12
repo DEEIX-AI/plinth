@@ -248,6 +248,14 @@ pub enum Setting {
     RemoteImages,
     UiZoom,
     StatusBar,
+    /// 整体界面布局预设（极简沉浸 / 清透文档 / 全面工作台）。
+    LayoutPreset,
+    /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
+    TabBarMode,
+    /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
+    HideMarkdownExt,
+    /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
+    TreeMenuStyle,
     /// 非 macOS 桌面端在顶栏左上角显示主菜单按钮（`ui.menuButton`）。
     AppMenuButton,
     SelectionToolbar,
@@ -298,14 +306,20 @@ pub enum Setting {
     LightTheme,
     /// 深色外观使用的主题。
     DarkTheme,
+    /// 界面与文档强调色覆盖（自动跟随主题、预设色板或自定义 #RRGGBB）。
+    AccentColor,
     /// 打开用户主题目录。
     #[cfg(not(target_arch = "wasm32"))]
     ThemesDirectory,
     /// 从本机安装主题包。
     #[cfg(not(target_arch = "wasm32"))]
     InstallTheme,
+    /// 界面字体（侧栏、标签页与菜单）。
+    UiFont,
     /// 正文字体（Markdown 正文）。
     BodyFont,
+    /// 标题字体（Markdown H1–H6）。
+    HeadingFont,
     /// 代码字体（Markdown 代码块、行内代码与源码）。
     CodeFont,
     /// 字体大小。
@@ -347,26 +361,16 @@ pub enum Setting {
     FilesVisibility,
     /// 工作区排除匹配模式（逗号分隔）。
     FilesExclude,
-    /// 粘滞滚动：滚动时在编辑区顶部钉住当前所在的函数、类和标题。
-    StickyScroll,
     /// 自动换行。
     WordWrap,
-    /// 超长行显示全部内容（`wholeLines`）。
-    WholeLines,
-    /// 编辑区右侧的缩略图。
-    Minimap,
     /// 文件视图底部的大纲。
     Outline,
     /// 显示行号。
     LineNumbers,
     /// 差异单栏显示。
     DiffInline,
-    /// 何时显示空格和制表符。
-    RenderWhitespace,
     /// 文件树把连续的单子目录合并显示为一行。
     CompactFolders,
-    /// 预览标签：在文件树中单击文件时在预览标签中打开。
-    PreviewOnClick,
     /// macOS 上将 Plinth 设为 `.md` / `.markdown` 的系统默认打开方式。
     DefaultMarkdownApp,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
@@ -383,19 +387,26 @@ pub enum Setting {
     CheckUpdates,
     /// 应用内更新检查使用的版本通道（稳定版 / 测试版）。
     UpdateChannel,
-    /// 联网的命令跟随系统的代理设置（`network.systemProxy`）。
-    SystemProxy,
-    /// 「通用」页的版本号，只读。
+    /// 联网命令的代理策略（跟随系统 / 直连 / 自定义地址）。
+    NetworkProxy,
+    /// 重置所有确认弹窗的「不再询问」记录。
+    ResetWarnings,
+    /// 将 `plinth` 命令行工具安装到系统 PATH 或卸载。
+    #[cfg(not(target_arch = "wasm32"))]
+    ShellCommand,
+    /// 打开 macOS 系统设置管理「访达」服务菜单入口。
+    FinderService,
+    /// 「关于」页的版本号，只读。
     Version,
     /// 「通用」页的更新状态和「检查更新」按钮。
     Updates,
-    /// 「通用」页的「更新日志」：在阅读标签中打开，列出各版的更改。
+    /// 「关于」页的「更新日志」：在阅读标签中打开，列出各版的更改。
     ReleaseNotes,
-    /// 「通用」页的官网链接。
+    /// 「关于」页的官网链接。
     Website,
-    /// 「通用」页的源代码仓库（GitHub）链接。
+    /// 「关于」页的源代码仓库（GitHub）链接。
     Repository,
-    /// 「通用」页的开源许可：许可证名称，链接到许可证全文。
+    /// 「关于」页的开源许可：许可证名称，链接到许可证全文。
     License,
     /// 新建终端时运行的 shell（`terminal.shell`）。
     TerminalShell,
@@ -419,13 +430,9 @@ pub enum Setting {
     TerminalApplicationPriority,
     /// 终端中用作 Meta 键的 ⌥（只在 macOS 上列出）。
     TerminalOptionAsMeta,
-    /// 把目录拖进已打开目录的窗口时怎样处理（`dropFolder`）。
-    DropFolder,
     /// 终端模块的开关。
     TerminalModule,
-    /// 实验性功能开关：连接 Agent 与 AI 内容归属（`experimental.agent`）。
-    ExperimentalAgent,
-    /// 实验性功能开关：扩展与插件体系 Beta（`experimental.extensions`）。
+    /// 扩展与插件体系总开关（`experimental.extensions`）。
     ExperimentalExtensions,
     /// 「扩展」页：打开本地扩展目录。
     ExtensionsDirectory,
@@ -447,10 +454,178 @@ pub enum Setting {
     AgentCliExamples,
     /// 「连接 Agent」页：复制 Agent Hook 接入命令。
     AgentHookCommand,
+    /// 「连接 Agent」页：重新扫描本机 CLI Agent 与 Skill 安装状态。
+    AgentRescan,
     /// 「快捷键」页顶部的搜索框。
     ///
     /// 该页没有设置项，选中这一项即表示停留在该页。
     KeySearch,
+    /// 通用页：外部传入文件打开方式。
+    ExternalFileOpen,
+    /// 通用页（macOS）：关闭最后一个窗口时退出应用。
+    QuitOnLastWindowClose,
+    /// 外观页：状态栏和统计弹窗的字数统计单位。
+    WordCountUnit,
+    /// 外观页：界面过渡与微交互动效开关。
+    UiAnimations,
+    /// 编辑与写作页：中文与英文数字间自动加空格。
+    AutoSpaceCjk,
+    /// 编辑与写作页：中文全角括号、书名号、直角引号自动配对。
+    AutoPairCjk,
+    /// 编辑与写作页：中文引号优先输入「」和『』直角引号。
+    CornerQuotes,
+    /// 编辑与写作页：全角井号、大于号、顿号等中文快捷前缀转换为 Markdown 块。
+    CjkShortcuts,
+    /// 编辑与写作页：打字机模式与专注模式开关联动。
+    MarkdownTypewriterSyncFocus,
+    /// 编辑与写作页：实时预览中单击链接的行为（进入编辑或直接打开）。
+    MarkdownLinkClick,
+    /// 编辑与写作页：复制纯文本时保留 Markdown 标记。
+    MarkdownCopyAsMarkdown,
+    /// 编辑与写作页：粘贴富文本/HTML 时自动转为 Markdown。
+    MarkdownPasteHtmlAsMarkdown,
+    /// 编辑与写作页：英文拼写检查与波浪线提示。
+    SpellCheck,
+    /// 编辑与写作页：自定义拼写检查词典词条（逗号分隔）。
+    SpellCheckDictionary,
+    /// Markdown 页：严格 `CommonMark` / GFM 模式（关闭非标准扩展语法）。
+    MarkdownStrictMode,
+    /// Markdown 页：无序列表默认标记符号（`-` / `*` / `+`）。
+    MarkdownBulletMarker,
+    /// Markdown 页：YAML Front Matter 默认展示方式（属性面板 / YAML 源码 / 隐藏）。
+    MarkdownFrontMatterView,
+    /// Markdown 页：文档没有 YAML 属性时隐藏空属性头面板。
+    MarkdownHideEmptyFrontMatter,
+    /// Markdown 页：扩展行内高亮语法 `==文本==`。
+    MarkdownExtHighlight,
+    /// Markdown 页：扩展行内上标与下标语法 `^sup^` / `~sub~`。
+    MarkdownExtSuperSub,
+    /// Markdown 页：Obsidian 风格双链 `[[...]]` 与嵌入语法。
+    MarkdownExtWikiLinks,
+    /// Markdown 页：行内/尾注脚注语法 `[^id]`。
+    MarkdownExtFootnotes,
+    /// Markdown 页：提示块语法 `> [!NOTE]`。
+    MarkdownExtCallouts,
+    /// Markdown 页：隐藏注释语法 `%%...%%`。
+    MarkdownExtComments,
+    /// Markdown 页：代码块长行自动折行；关闭后改为横向滚动。
+    MarkdownCodeWordWrap,
+    /// Markdown 页：数学公式总开关。
+    MarkdownMathEnabled,
+    /// Markdown 页：允许单 `$ ... $` 行内公式定界符。
+    MarkdownMathSingleDollar,
+    /// Markdown 页：支持 `\( ... \)` 与 `\[ ... \]` LaTeX 数学定界符。
+    MarkdownMathLatexDelimiters,
+    /// Markdown 页：已完成任务列表项 `- [x]` 附带删除线。
+    MarkdownTaskStrikethrough,
+    /// Markdown 页：`:emoji:` 短码表情替换。
+    MarkdownExtEmoji,
+    /// Markdown 页：自动识别裸网址与邮箱为链接（Autolink）。
+    MarkdownExtAutolink,
+    /// Markdown 页：将 `[TOC]` 展开为文内目录。
+    MarkdownExtToc,
+    /// Markdown 页：超宽表格保留列宽并横向滚动。
+    MarkdownTableHorizontalScroll,
+    /// Markdown 页：块级数学公式对齐方式（居中 / 左对齐）。
+    MarkdownMathAlign,
+    /// Markdown 页：启用 `mermaid` 代码块矢量图表渲染。
+    MarkdownMermaidEnabled,
+    /// Markdown 页：过高的 Mermaid 图表按视口比例自动折叠。
+    MarkdownDiagramCollapseTall,
+    /// 文件与工作区页：删除文件或目录前先弹出二次确认。
+    ConfirmDelete,
+    /// 文件与工作区页：删除后的回收站去向（系统废纸篓 / 工作区 `.trash/` / 彻底删除）。
+    TrashDestination,
+    /// 文件与工作区页：新建笔记与「另存为」默认扩展名（`.md` / `.markdown` / `.txt`）。
+    DefaultFileExtension,
+    /// 文件与工作区页：工作区文件树排序规则。
+    FileTreeSortOrder,
+    /// 文件与工作区页：移动或重命名笔记时自动或确认更新双链与相对 Markdown 链接。
+    AutoUpdateLinksOnRename,
+    /// 图像与附件页：拖入或粘贴本地图片时的默认复制策略（复制外部 / 始终复制 / 保留路径）。
+    ImageInsertAction,
+    /// 图像与附件页：图片链接路径格式（相对路径 / `./` 前缀 / 绝对路径）。
+    ImageRelativePath,
+    /// 图像与附件页：粘贴含网络图片的网页或 Markdown 时自动下载并本地化。
+    ImageLocalizeRemote,
+    /// 图像与附件页：扫描工作区并安全清理未被任何笔记引用的本地图片。
+    CleanUnusedImages,
+    /// 同步页：打开「同步通道配置」表单二级页面。
+    SyncProfileForm,
+    /// 同步页：当前工作区云盘托管、常用目录数量与同步安全状态只读概览。
+    SyncStatusOverview,
+    /// 导入与导出页：导出完成后的后置动作（仅提示 / 显示所在目录 / 打开文件）。
+    ExportAfterAction,
+    /// 导入与导出页：导出 PDF 时生成书签目录大纲（`/Outlines`）。
+    ExportPdfOutline,
+    /// 导入与导出页：导出 PDF 时展示页眉页脚与页码。
+    ExportPdfHeaderFooter,
+    /// 导入与导出页：导出 PNG 长图时的像素倍率（1x / 2x / 3x）。
+    ExportImageScale,
+    /// 导入与导出页：导出标准 Markdown 时将 `[[WikiLink]]` 转为相对链接。
+    ExportMarkdownWikilinks,
+    /// 导入与导出页：图形化导出预设管理入口（下钻二级页面）。
+    ExportPresetsManager,
+    /// 导入与导出二级页：选择要编辑的预设。
+    ExportSubpagePreset,
+    /// 导入与导出二级页：预设名称。
+    ExportSubpageName,
+    /// 导入与导出二级页：设为当前默认预设。
+    ExportSubpageApply,
+    /// 导入与导出二级页：复制为新预设。
+    ExportSubpageDuplicate,
+    /// 导入与导出二级页：删除当前自定义预设。
+    ExportSubpageDelete,
+    /// 导入与导出二级页：预设 PDF 纸张尺寸。
+    ExportSubpagePdfPageSize,
+    /// 导入与导出二级页：预设 PDF 书签大纲。
+    ExportSubpagePdfOutline,
+    /// 导入与导出二级页：预设 PDF 页眉页脚与页码。
+    ExportSubpagePdfHeaderFooter,
+    /// 导入与导出二级页：预设 PNG 导出倍率。
+    ExportSubpageImageScale,
+    /// 导入与导出二级页：预设 HTML 内联资源。
+    ExportSubpageHtmlInlineAssets,
+    /// 导入与导出二级页：预设 Markdown Front Matter 策略。
+    ExportSubpageMarkdownFrontMatter,
+    /// 导入与导出二级页：预设 Markdown 双链转相对链接。
+    ExportSubpageMarkdownWikilinks,
+    /// 外观 → 状态栏二级页：显示字数统计。
+    StatusBarShowWords,
+    /// 外观 → 状态栏二级页：显示行数。
+    StatusBarShowLines,
+    /// 外观 → 状态栏二级页：显示预计阅读时间。
+    StatusBarShowReadTime,
+    /// 外观 → 状态栏二级页：显示编辑日期。
+    StatusBarShowModified,
+    /// 外观 → 状态栏二级页：显示创建日期。
+    StatusBarShowCreated,
+    /// 外观 → 状态栏二级页：创建/编辑日期格式。
+    StatusBarDateFormat,
+    /// 同步二级页：当前工作区与托管状态摘要。
+    SyncFormWorkspace,
+    /// 同步二级页：启用该工作区远端同步绑定。
+    SyncFormEnabled,
+    /// 同步二级页：远端同步通道类型（Git / GitHub / S3 / `WebDAV`）。
+    SyncFormChannel,
+    /// 同步二级页：远端地址或 API 基准 URL。
+    SyncFormRemoteUrl,
+    /// 同步二级页：存储桶名称或 `owner/repo`。
+    SyncFormBucketOrRepo,
+    /// 同步二级页：远端对象前缀或 Git 分支名。
+    SyncFormPrefixOrBranch,
+    /// 同步二级页：S3 / R2 区域标识。
+    SyncFormRegion,
+    /// 同步二级页：启用客户端端到端加密（E2EE）。
+    SyncFormE2ee,
+    /// 同步二级页：保存当前工作区同步通道配置。
+    SyncFormSave,
+    /// 同步二级页：移除当前工作区同步绑定。
+    SyncFormRemove,
+    /// 关于页：一键复制环境与版本诊断信息。
+    CopyDiagnostics,
+    /// 关于页：打开本地日志与崩溃记录目录。
+    OpenLogsDirectory,
 }
 
 impl Setting {
@@ -504,6 +679,18 @@ impl Setting {
                     }
                 }
             }
+            for (entry, page) in [
+                (Setting::StatusBar, SettingsPage::Appearance),
+                (Setting::ExportPresetsManager, SettingsPage::ImportExport),
+                (Setting::SyncProfileForm, SettingsPage::Sync),
+            ] {
+                for section in super::pages::subpage_sections(entry) {
+                    for setting in section.items {
+                        let previous = pages.insert(setting, page);
+                        debug_assert!(previous.is_none(), "二级页设置项重复：{setting:?}");
+                    }
+                }
+            }
             pages
         });
         PAGES.get(&self).copied()
@@ -519,14 +706,12 @@ pub enum SettingControl {
     Text,
     /// 加减数值。
     Stepper,
-    /// 外观（自动、浅色、深色）分段控件。
-    Themes,
+    /// 分段控件（2–3 项短枚举选项）。
+    Segmented,
     /// 开关。
     Switch,
     /// 默认 shell、Git 程序：点击后弹出菜单或直接输入的值。
     Command,
-    /// 组下方的文字按钮。
-    Action,
     /// 点击后弹出菜单的值，显示当前选择。
     Choice,
     /// 「快捷键」页的搜索框；不按设置行排列，整页单独布局（[`KeysLayout`]）。
@@ -548,3 +733,192 @@ pub const THEME_CHOICES: [(ThemeChoice, Label); 3] = [
     (ThemeChoice::Light, || t!("settings-theme-light")),
     (ThemeChoice::Dark, || t!("settings-theme-dark")),
 ];
+
+const THEME_SEGMENT_LABELS: [Label; 3] = [
+    || t!("settings-theme-auto"),
+    || t!("settings-theme-light"),
+    || t!("settings-theme-dark"),
+];
+
+const LAYOUT_PRESET_LABELS: [Label; 3] = [
+    || t!("settings-layout-preset-minimal"),
+    || t!("settings-layout-preset-document"),
+    || t!("settings-layout-preset-workbench"),
+];
+
+const TAB_BAR_MODE_LABELS: [Label; 2] = [
+    || t!("settings-tab-bar-mode-multi-only-short"),
+    || t!("settings-tab-bar-mode-always-short"),
+];
+
+const TREE_MENU_STYLE_LABELS: [Label; 2] = [
+    || t!("settings-tree-menu-style-note-first"),
+    || t!("settings-tree-menu-style-file-explorer"),
+];
+
+const DEFAULT_LINE_ENDING_LABELS: [Label; 2] = [
+    || t!("settings-default-eol-lf"),
+    || t!("settings-default-eol-crlf"),
+];
+
+const AUTO_SAVE_LABELS: [Label; 3] = [
+    || t!("settings-auto-save-off"),
+    || t!("settings-auto-save-focus"),
+    || t!("settings-auto-save-delay"),
+];
+
+const TRASH_DESTINATION_LABELS: [Label; 3] = [
+    || t!("settings-trash-dest-system"),
+    || t!("settings-trash-dest-workspace"),
+    || t!("settings-trash-dest-permanent"),
+];
+
+const DEFAULT_FILE_EXT_LABELS: [Label; 3] = [
+    || t!("settings-default-ext-md"),
+    || t!("settings-default-ext-markdown"),
+    || t!("settings-default-ext-txt"),
+];
+
+const LINK_UPDATE_POLICY_LABELS: [Label; 3] = [
+    || t!("settings-auto-update-links-always"),
+    || t!("settings-auto-update-links-ask"),
+    || t!("settings-auto-update-links-never"),
+];
+
+const IMAGE_INSERT_ACTION_LABELS: [Label; 3] = [
+    || t!("settings-image-insert-external"),
+    || t!("settings-image-insert-always"),
+    || t!("settings-image-insert-keep"),
+];
+
+const IMAGE_PATH_STYLE_LABELS: [Label; 3] = [
+    || t!("settings-image-path-relative"),
+    || t!("settings-image-path-dot-slash"),
+    || t!("settings-image-path-absolute"),
+];
+
+const MARKDOWN_FOCUS_LABELS: [Label; 3] = [
+    || t!("settings-markdown-focus-off"),
+    || t!("settings-markdown-focus-sentence"),
+    || t!("settings-markdown-focus-paragraph"),
+];
+
+const MARKDOWN_LINK_CLICK_LABELS: [Label; 2] = [
+    || t!("settings-link-click-edit"),
+    || t!("settings-link-click-open"),
+];
+
+const FRONT_MATTER_VIEW_LABELS: [Label; 3] = [
+    || t!("settings-markdown-front-matter-properties"),
+    || t!("settings-markdown-front-matter-source"),
+    || t!("settings-markdown-front-matter-hidden"),
+];
+
+const BULLET_MARKER_LABELS: [Label; 3] = [
+    || t!("settings-markdown-bullet-dash"),
+    || t!("settings-markdown-bullet-asterisk"),
+    || t!("settings-markdown-bullet-plus"),
+];
+
+const MATH_ALIGN_LABELS: [Label; 2] = [
+    || t!("settings-markdown-math-align-center"),
+    || t!("settings-markdown-math-align-left"),
+];
+
+const EXPORT_PDF_PAGE_SIZE_LABELS: [Label; 3] = [
+    || t!("settings-export-pdf-a4"),
+    || t!("settings-export-pdf-letter"),
+    || t!("settings-export-pdf-a5"),
+];
+
+const EXPORT_FRONT_MATTER_LABELS: [Label; 2] = [
+    || t!("settings-export-front-matter-keep"),
+    || t!("settings-export-front-matter-strip"),
+];
+
+const SYNC_CONFLICT_POLICY_LABELS: [Label; 2] = [
+    || t!("settings-sync-conflict-auto-short"),
+    || t!("settings-sync-conflict-ask-short"),
+];
+
+const EXPORT_IMAGE_SCALE_LABELS: [Label; 3] = [
+    || t!("settings-export-image-scale-1x"),
+    || t!("settings-export-image-scale-2x"),
+    || t!("settings-export-image-scale-3x"),
+];
+
+const EXPORT_AFTER_ACTION_LABELS: [Label; 3] = [
+    || t!("settings-export-after-none"),
+    || t!("settings-export-after-reveal"),
+    || t!("settings-export-after-open"),
+];
+
+const TERMINAL_POSITION_LABELS: [Label; 2] = [
+    || t!("settings-terminal-position-bottom"),
+    || t!("settings-terminal-position-right"),
+];
+
+const TERMINAL_TAB_POSITION_LABELS: [Label; 2] = [
+    || t!("settings-terminal-tab-position-top"),
+    || t!("settings-terminal-tab-position-right"),
+];
+
+const SYNC_CHANNEL_LABELS: [Label; 4] = [
+    || t!("settings-sync-channel-git"),
+    || t!("settings-sync-channel-github"),
+    || t!("settings-sync-channel-s3"),
+    || t!("settings-sync-channel-webdav"),
+];
+
+const STATUS_BAR_DATE_FORMAT_LABELS: [Label; 4] = [
+    || t!("settings-status-bar-date-format-relative"),
+    || t!("settings-status-bar-date-format-short"),
+    || t!("settings-status-bar-date-format-full"),
+    || t!("settings-status-bar-date-format-date"),
+];
+
+const UPDATE_CHANNEL_LABELS: [Label; 2] = [
+    || t!("settings-update-channel-stable"),
+    || t!("settings-update-channel-beta"),
+];
+
+impl Setting {
+    /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
+    pub fn segmented_labels(self) -> Option<&'static [Label]> {
+        match self {
+            Setting::Theme => Some(&THEME_SEGMENT_LABELS),
+            Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
+            Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
+            Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
+            Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
+            Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
+            Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
+            Setting::AutoUpdateLinksOnRename => Some(&LINK_UPDATE_POLICY_LABELS),
+            Setting::ImageInsertAction => Some(&IMAGE_INSERT_ACTION_LABELS),
+            Setting::ImageRelativePath => Some(&IMAGE_PATH_STYLE_LABELS),
+            Setting::DefaultLineEnding => Some(&DEFAULT_LINE_ENDING_LABELS),
+            Setting::MarkdownFocus => Some(&MARKDOWN_FOCUS_LABELS),
+            Setting::MarkdownLinkClick => Some(&MARKDOWN_LINK_CLICK_LABELS),
+            Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
+            Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
+            Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
+            Setting::ExportPdfPageSize | Setting::ExportSubpagePdfPageSize => {
+                Some(&EXPORT_PDF_PAGE_SIZE_LABELS)
+            }
+            Setting::ExportImageScale | Setting::ExportSubpageImageScale => {
+                Some(&EXPORT_IMAGE_SCALE_LABELS)
+            }
+            Setting::ExportAfterAction => Some(&EXPORT_AFTER_ACTION_LABELS),
+            Setting::ExportMarkdownFrontMatter | Setting::ExportSubpageMarkdownFrontMatter => {
+                Some(&EXPORT_FRONT_MATTER_LABELS)
+            }
+            Setting::SyncConflictPolicy => Some(&SYNC_CONFLICT_POLICY_LABELS),
+            Setting::SyncFormChannel => Some(&SYNC_CHANNEL_LABELS),
+            Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
+            Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
+            Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
+            _ => None,
+        }
+    }
+}
