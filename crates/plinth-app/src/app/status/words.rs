@@ -59,7 +59,6 @@ impl App {
         self.status.words.unit = unit;
         self.status.words.done = None;
         self.status.words.running = None;
-        self.reset_settings_demos();
         self.save_config();
         self.track_words();
         self.request_redraw();

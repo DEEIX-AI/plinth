@@ -23,14 +23,64 @@ pub(super) enum BadgeTone {
     Success,
 }
 
-/// 绘制统一圆角设置卡片底面与 1 像素轮廓线。
-pub(super) fn card_surface(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
-    frame.rect_clipped(rect, p.group_bg, SETTINGS_CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, SETTINGS_CARD_RADIUS);
-    frame.stroke(&outline, 1.0, p.chrome_border(), clip);
+/// 右栏设置页面画布底色：浅色为极轻微的纸面灰白，深色保持编辑区底色，使卡片自然浮起。
+pub(super) fn canvas_bg(p: &Palette) -> Color {
+    if p.dark {
+        p.editor_bg
+    } else {
+        over(p.editor_bg, Color::hex(0x000000).alpha(0.018))
+    }
 }
 
-/// 绘制卡片内部嵌入底面（如开关组与命令块），在 `p.group_bg` 卡片之上呈现清晰的层级对比。
+/// 设置分组卡片底色：浅色用纯白卡片衬在轻微灰画布上，深色用微提亮表面。
+pub(super) fn card_bg(p: &Palette) -> Color {
+    if p.dark { p.group_bg } else { p.editor_bg }
+}
+
+/// 设置分组卡片极细轮廓线颜色。
+pub(super) fn card_border(p: &Palette) -> Color {
+    if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.085)
+    } else {
+        Color::hex(0x000000).alpha(0.068)
+    }
+}
+
+/// 卡片内部行分隔线颜色：极克制的发丝细线。
+pub(super) fn row_divider(p: &Palette) -> Color {
+    if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.065)
+    } else {
+        Color::hex(0x000000).alpha(0.055)
+    }
+}
+
+/// 区域边界线（如侧栏分界、顶栏滚动画线）颜色。
+pub(super) fn hairline(p: &Palette) -> Color {
+    if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.08)
+    } else {
+        Color::hex(0x000000).alpha(0.075)
+    }
+}
+
+/// 无边框柔和控件底色（按钮、下拉选择器、步进器、字形胶囊等）。
+pub(super) fn pill_bg(p: &Palette, hovered: bool) -> Color {
+    if p.dark {
+        Color::hex(0xFFFFFF).alpha(if hovered { 0.125 } else { 0.075 })
+    } else {
+        Color::hex(0x000000).alpha(if hovered { 0.085 } else { 0.048 })
+    }
+}
+
+/// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线。
+pub(super) fn card_surface(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
+    frame.rect_clipped(rect, card_bg(p), SETTINGS_CARD_RADIUS, clip);
+    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, SETTINGS_CARD_RADIUS);
+    frame.stroke(&outline, 1.0, card_border(p), clip);
+}
+
+/// 绘制卡片内部嵌入底面（如开关组与命令块），呈现柔和紧凑的内嵌层次。
 pub(super) fn inset_surface(
     frame: &mut Frame<'_>,
     p: &Palette,
@@ -38,9 +88,9 @@ pub(super) fn inset_surface(
     radius: f32,
     clip: Rect,
 ) {
-    frame.rect_clipped(rect, p.control_bg, radius, clip);
+    frame.rect_clipped(rect, pill_bg(p, false), radius, clip);
     let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
-    frame.stroke(&outline, 1.0, p.control_border, clip);
+    frame.stroke(&outline, 1.0, card_border(p), clip);
 }
 
 /// 绘制设置分组上方的小标题。
@@ -74,13 +124,21 @@ pub(super) fn badge(
 ) {
     let p = &app.palette;
     let (bg, border, text_color) = match tone {
-        BadgeTone::Neutral => (p.control_bg, Some(p.control_border), p.text_muted),
+        BadgeTone::Neutral => (pill_bg(p, false), None, p.text_muted),
         BadgeTone::Accent => (
             p.accent.alpha(if p.dark { 0.18 } else { 0.11 }),
             Some(p.accent.alpha(0.32)),
             p.accent,
         ),
-        BadgeTone::Planned => (p.group_bg, Some(p.border), p.text_dim),
+        BadgeTone::Planned => (
+            if p.dark {
+                Color::hex(0xFFFFFF).alpha(0.05)
+            } else {
+                Color::hex(0x000000).alpha(0.04)
+            },
+            None,
+            p.text_dim,
+        ),
         BadgeTone::Success => (p.git_added.alpha(0.12), None, p.git_added),
     };
     let radius = rect.h / 2.0;
@@ -137,32 +195,41 @@ pub(super) fn button_sized(
     }
     let p = &app.palette;
     let hovered = enabled && hovered;
+    let radius = RADIUS_ROW + 1.0;
     let (fill, border, color) = match (role, enabled, hovered) {
         (ButtonRole::Primary, false, _) => (p.hover, None, p.text_dim),
         (ButtonRole::Primary, true, false) => (p.accent_fill, None, p.text_on_accent),
         (ButtonRole::Primary, true, true) => (p.accent_fill.alpha(0.88), None, p.text_on_accent),
         (ButtonRole::Destructive, false, _) => (
-            p.group_bg,
-            Some(p.border.alpha(p.border.a * 0.5)),
+            pill_bg(p, false),
+            Some(p.error.alpha(p.error.a * 0.25)),
             p.text_dim,
         ),
-        (ButtonRole::Destructive, true, false) => {
-            (p.editor_bg, Some(p.error.alpha(p.error.a * 0.45)), p.error)
-        }
-        (ButtonRole::Destructive, true, true) => {
-            (p.hover, Some(p.error.alpha(p.error.a * 0.65)), p.error)
-        }
+        (ButtonRole::Destructive, true, false) => (
+            p.error.alpha(if p.dark { 0.12 } else { 0.08 }),
+            Some(p.error.alpha(p.error.a * 0.35)),
+            p.error,
+        ),
+        (ButtonRole::Destructive, true, true) => (
+            p.error.alpha(if p.dark { 0.20 } else { 0.14 }),
+            Some(p.error.alpha(p.error.a * 0.50)),
+            p.error,
+        ),
         (ButtonRole::Normal, false, _) => (
-            p.group_bg,
-            Some(p.control_border.alpha(p.control_border.a * 0.5)),
+            if p.dark {
+                Color::hex(0xFFFFFF).alpha(0.04)
+            } else {
+                Color::hex(0x000000).alpha(0.03)
+            },
+            None,
             p.text_dim,
         ),
-        (ButtonRole::Normal, true, false) => (p.control_bg, Some(p.control_border), p.text),
-        (ButtonRole::Normal, true, true) => (p.hover, Some(p.text_dim), p.text),
+        (ButtonRole::Normal, true, false) => (pill_bg(p, false), None, p.text),
+        (ButtonRole::Normal, true, true) => (pill_bg(p, true), None, p.text),
     };
-    frame.rect_clipped(rect, fill, RADIUS_ROW, clip);
+    frame.rect_clipped(rect, fill, radius, clip);
     if let Some(border) = border {
-        let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
+        let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
         frame.stroke(&outline, 1.0, border, clip);
     }
     let text_room = (rect.w - 12.0).max(0.0);
@@ -200,7 +267,7 @@ pub(super) fn switch(
             (track.h - 1.0).max(0.0),
             (radius - 0.5).max(0.0),
         );
-        frame.stroke(&outline, 1.0, p.chrome_border(), clip);
+        frame.stroke(&outline, 1.0, card_border(p), clip);
     }
     if t > 0.0 {
         let fill = if enabled {
@@ -222,6 +289,10 @@ pub(super) fn switch(
     let left = track.x + 2.0;
     let x = left + (track.right() - 2.0 - knob - left) * t;
     let knob_rect = Rect::new(x, track.y + 2.0, knob, knob);
+    if !p.dark && enabled {
+        let shadow = Rect::new(knob_rect.x, knob_rect.y + 0.5, knob_rect.w, knob_rect.h);
+        frame.rect_clipped(shadow, Color::hex(0x000000).alpha(0.08), knob / 2.0, clip);
+    }
     let knob_color = if enabled {
         p.switch_knob
     } else {
@@ -302,15 +373,12 @@ pub(super) fn segmented_pills(
     let slot = slot_override.or_else(|| segs.get(active).copied());
 
     let track_tint = if p.dark {
-        Color::hex(0x000000).alpha(0.24)
+        Color::hex(0x000000).alpha(0.28)
     } else {
         Color::hex(0x000000).alpha(0.055)
     };
     frame.rect_clipped(track, track_tint, RADIUS_ROW + 2.0, clip);
-    let track_outline =
-        icons::rounded_outline(track.x, track.y, track.w, track.h, RADIUS_ROW + 2.0);
-    frame.stroke(&track_outline, 1.0, p.chrome_border(), clip);
-    let track_bg = over(p.group_bg, track_tint);
+    let track_bg = over(card_bg(p), track_tint);
     let (raised, edge) = segment_colors(p, track_bg);
     if let Some(slot) = slot {
         frame.rect_clipped(slot, edge, RADIUS_ROW, clip);
@@ -386,27 +454,26 @@ fn picker_trigger(
     }
     let p = &app.palette;
     let hovered = enabled && hovered;
+    let radius = RADIUS_ROW + 1.0;
     if open && enabled {
-        frame.rect_clipped(rect.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
+        frame.rect_clipped(
+            rect.inset(-1.5, -1.5),
+            p.accent.alpha(0.8),
+            radius + 1.5,
+            clip,
+        );
+        frame.rect_clipped(rect, card_bg(p), radius, clip);
     } else {
         let bg = if !enabled {
-            p.group_bg
-        } else if hovered {
-            over(p.control_bg, p.hover)
+            if p.dark {
+                Color::hex(0xFFFFFF).alpha(0.04)
+            } else {
+                Color::hex(0x000000).alpha(0.025)
+            }
         } else {
-            p.control_bg
+            pill_bg(p, hovered)
         };
-        let border = if !enabled {
-            p.control_border.alpha(p.control_border.a * 0.5)
-        } else if hovered {
-            p.text_dim
-        } else {
-            p.control_border
-        };
-        frame.rect_clipped(rect, bg, RADIUS_ROW, clip);
-        let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
-        frame.stroke(&outline, 1.0, border, clip);
+        frame.rect_clipped(rect, bg, radius, clip);
     }
 
     let right = rect.right() - SETTINGS_GLYPH_PAD;
@@ -415,19 +482,19 @@ fn picker_trigger(
     } else {
         p.text_dim.alpha(p.text_dim.a * 0.5)
     };
-    if chevron_right {
-        icons::chevron(
-            frame,
-            (right - 4.0, rect.y + rect.h / 2.0),
-            6.5,
-            Direction::Right,
-            arrow_color,
-            clip,
-        );
+    let dir = if chevron_right {
+        Direction::Right
     } else {
-        let arrows = (right - 3.0, rect.y + rect.h / 2.0);
-        icons::up_down(frame, arrows, arrow_color, clip);
-    }
+        Direction::Down
+    };
+    icons::chevron(
+        frame,
+        (right - 4.0, rect.y + rect.h / 2.0),
+        6.0,
+        dir,
+        arrow_color,
+        clip,
+    );
 
     let x = rect.x + SETTINGS_POPUP_INSET;
     let room = Rect::new(
@@ -465,34 +532,49 @@ pub(super) fn text_input(
     let p = &app.palette;
     let hovered = state.enabled && state.hovered;
     let menu_hovered = state.enabled && state.menu_hovered;
+    let radius = RADIUS_ROW + 1.0;
 
     if state.editing {
-        let ring = if state.has_error { p.error } else { p.accent };
-        frame.rect_clipped(rect.inset(-1.5, -1.5), ring, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
+        let ring = if state.has_error {
+            p.error
+        } else {
+            p.accent.alpha(0.85)
+        };
+        frame.rect_clipped(rect.inset(-1.5, -1.5), ring, radius + 1.5, clip);
+        frame.rect_clipped(rect, card_bg(p), radius, clip);
     } else if state.menu_open && state.enabled {
-        frame.rect_clipped(rect.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5, clip);
-        frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
+        frame.rect_clipped(
+            rect.inset(-1.5, -1.5),
+            p.accent.alpha(0.8),
+            radius + 1.5,
+            clip,
+        );
+        frame.rect_clipped(rect, card_bg(p), radius, clip);
     } else {
         let bg = if !state.enabled {
-            p.group_bg
-        } else if hovered && !menu_hovered {
-            over(p.control_bg, p.hover)
+            if p.dark {
+                Color::hex(0xFFFFFF).alpha(0.04)
+            } else {
+                Color::hex(0x000000).alpha(0.025)
+            }
         } else {
-            p.control_bg
+            pill_bg(p, hovered && !menu_hovered)
         };
-        let border = if state.has_error {
-            p.error
-        } else if !state.enabled {
-            p.control_border.alpha(p.control_border.a * 0.5)
+        frame.rect_clipped(rect, bg, radius, clip);
+        if state.has_error || !state.enabled || !p.dark {
+            let border = if state.has_error {
+                p.error
+            } else if !state.enabled {
+                card_border(p).alpha(0.5)
+            } else {
+                card_border(p)
+            };
+            let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
+            frame.stroke(&outline, 1.0, border, clip);
         } else if hovered || menu_hovered {
-            p.text_dim
-        } else {
-            p.control_border
-        };
-        frame.rect_clipped(rect, bg, RADIUS_ROW, clip);
-        let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
-        frame.stroke(&outline, 1.0, border, clip);
+            let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
+            frame.stroke(&outline, 1.0, card_border(p), clip);
+        }
     }
 
     let area = if state.font_combo {
@@ -513,19 +595,25 @@ pub(super) fn text_input(
         }
         let button = crate::layout::font_menu_button(rect);
         if menu_hovered {
-            frame.rect_clipped(button, p.hover, RADIUS_ROW, clip);
+            frame.rect_clipped(button, p.hover, radius, clip);
         }
         frame.rect_clipped(
-            Rect::new(button.x, rect.y + 5.0, 1.0, (rect.h - 10.0).max(0.0)),
-            p.separator,
+            Rect::new(button.x, rect.y + 6.0, 1.0, (rect.h - 12.0).max(0.0)),
+            row_divider(p),
             0.0,
             clip,
         );
-        let arrows = (
-            rect.right() - SETTINGS_GLYPH_PAD - 3.0,
-            rect.y + rect.h / 2.0,
+        icons::chevron(
+            frame,
+            (
+                rect.right() - SETTINGS_GLYPH_PAD - 4.0,
+                rect.y + rect.h / 2.0,
+            ),
+            6.0,
+            Direction::Down,
+            p.text_muted,
+            clip,
         );
-        icons::up_down(frame, arrows, p.text_dim, clip);
     };
 
     if state.editing {
@@ -578,10 +666,9 @@ pub(super) fn stepper(app: &App, frame: &mut Frame<'_>, rect: Rect, setting: Set
     let p = &app.palette;
     let parts = StepperParts::new(rect);
     let (value, at_min, at_max) = app.setting_value(setting);
+    let radius = RADIUS_ROW + 1.0;
 
-    frame.rect_clipped(rect, p.control_bg, RADIUS_ROW, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW);
-    frame.stroke(&outline, 1.0, p.control_border, clip);
+    frame.rect_clipped(rect, pill_bg(p, false), radius, clip);
 
     for (button_rect, part, enabled, is_left) in [
         (parts.minus, SettingsPart::Decrease(setting), !at_min, true),
@@ -590,11 +677,11 @@ pub(super) fn stepper(app: &App, frame: &mut Frame<'_>, rect: Rect, setting: Set
         let hovered = enabled && app.settings.hover == Some(part);
         if hovered {
             let corners = if is_left {
-                [RADIUS_ROW, 0.0, 0.0, RADIUS_ROW]
+                [radius, 0.0, 0.0, radius]
             } else {
-                [0.0, RADIUS_ROW, RADIUS_ROW, 0.0]
+                [0.0, radius, radius, 0.0]
             };
-            frame.rect_corners(button_rect.inset(0.5, 0.5), p.hover, corners, clip);
+            frame.rect_corners(button_rect, p.hover, corners, clip);
         }
 
         let color = if enabled {
@@ -612,17 +699,17 @@ pub(super) fn stepper(app: &App, frame: &mut Frame<'_>, rect: Rect, setting: Set
     frame.rect_clipped(
         Rect::new(
             parts.minus.right(),
-            rect.y + 4.0,
+            rect.y + 6.0,
             1.0,
-            (rect.h - 8.0).max(0.0),
+            (rect.h - 12.0).max(0.0),
         ),
-        p.separator,
+        row_divider(p),
         0.0,
         clip,
     );
     frame.rect_clipped(
-        Rect::new(parts.plus.x, rect.y + 4.0, 1.0, (rect.h - 8.0).max(0.0)),
-        p.separator,
+        Rect::new(parts.plus.x, rect.y + 6.0, 1.0, (rect.h - 12.0).max(0.0)),
+        row_divider(p),
         0.0,
         clip,
     );
@@ -654,13 +741,19 @@ pub(super) fn search_field(
     trailing_limit: f32,
 ) -> Option<Rect> {
     let p = &app.palette;
+    let radius = RADIUS_ROW + 1.0;
     if focused {
-        frame.rounded(search.inset(-1.5, -1.5), p.accent, RADIUS_ROW + 1.5);
+        frame.rounded(search.inset(-1.5, -1.5), p.accent.alpha(0.85), radius + 1.5);
     }
-    frame.rounded(search, p.control_bg, RADIUS_ROW);
+    let fill = if p.dark {
+        Color::hex(0xFFFFFF).alpha(0.06)
+    } else {
+        p.editor_bg
+    };
+    frame.rounded(search, fill, radius);
     if !focused {
-        let shapes = icons::rounded_outline(search.x, search.y, search.w, search.h, RADIUS_ROW);
-        frame.stroke(&shapes, 1.0, p.control_border, search.inset(-1.0, -1.0));
+        let shapes = icons::rounded_outline(search.x, search.y, search.w, search.h, radius);
+        frame.stroke(&shapes, 1.0, hairline(p), search.inset(-1.0, -1.0));
     }
     let cy = search.y + search.h / 2.0;
     icons::magnifier(frame, (search.x + 14.0, cy), p.text_muted, search);

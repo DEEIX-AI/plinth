@@ -337,7 +337,6 @@ fn appearance_page_has_theme_fonts_and_typography_sections() {
         .map(|(_, title)| title.as_str())
         .collect();
     assert_eq!(headings, ["主题", "字体", "排版", "窗口与界面"]);
-    assert!(layout.typography_preview.is_some());
     assert_eq!(
         Setting::AppMenuButton.page(),
         Some(SettingsPage::Appearance)
@@ -1045,7 +1044,7 @@ fn ui_font_and_heading_font_populate_independent_font_slots() {
 }
 
 #[test]
-fn word_count_unit_and_animations_and_typography_preview_work() {
+fn word_count_unit_and_animations_work() {
     use crate::app::input::context_menu::{MenuCommand, MenuTarget};
     use plinth_config::WordCountUnit;
 
@@ -1058,12 +1057,6 @@ fn word_count_unit_and_animations_and_typography_preview_work() {
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
     paint(&mut app);
-
-    // 实时排版预览卡片紧贴在「排版」分组之后。
-    let layout = app.settings_layout();
-    let preview = layout.typography_preview.unwrap();
-    assert_eq!(preview.h, crate::layout::SETTINGS_TYPOGRAPHY_PREVIEW_H);
-    assert!((preview.y - (layout.groups[2].bottom() + 10.0)).abs() < 0.5);
 
     // 界面动效开关直接映射 ui.animations。
     let initial_anim = app.switch_on(Setting::UiAnimations);
@@ -1299,65 +1292,19 @@ fn font_subpage_manages_ordered_fallback_chain_filters_and_renders_live_previews
 }
 
 #[test]
-fn appearance_page_renders_scripted_timeline_demos_for_theme_layout_and_status() {
-    use crate::layout::{DEMO_CYCLE_MS, SettingDemo};
-    use crate::view::settings::demo::appearance::{
-        sample_appearance_layout, sample_appearance_status, sample_appearance_theme,
-    };
-    use plinth_config::{LayoutPreset, TabBarMode, ThemeChoice, WordCountUnit};
+fn appearance_page_renders_without_demo_banners_across_themes() {
+    use plinth_config::ThemeChoice;
 
-    // 纯采样器验证：主题分屏、多标签展开与状态栏/动效状态反映准确。
-    let auto_start = sample_appearance_theme(0, ThemeChoice::Auto);
-    let auto_mid = sample_appearance_theme(1200, ThemeChoice::Auto);
-    assert!(auto_start.split_ratio > 0.0 && auto_start.split_ratio < 1.0);
-    assert!((auto_start.split_ratio - auto_mid.split_ratio).abs() > 0.05);
-    assert_eq!(
-        sample_appearance_theme(500, ThemeChoice::Light).split_ratio,
-        1.0
-    );
-    assert_eq!(
-        sample_appearance_theme(500, ThemeChoice::Dark).split_ratio,
-        0.0
-    );
-
-    let multi_early =
-        sample_appearance_layout(0, LayoutPreset::Workbench, TabBarMode::MultiOnly, true);
-    let multi_late =
-        sample_appearance_layout(1500, LayoutPreset::Workbench, TabBarMode::MultiOnly, true);
-    let always_early =
-        sample_appearance_layout(0, LayoutPreset::Minimal, TabBarMode::Always, false);
-    assert_eq!(multi_early.rail_frac, 1.0);
-    assert_eq!(multi_early.inspector_frac, 1.0);
-    assert_eq!(multi_early.tab_strip_frac, 0.0);
-    assert_eq!(multi_late.tab_strip_frac, 1.0);
-    assert_eq!(always_early.tab_strip_frac, 1.0);
-    assert_eq!(always_early.sidebar_frac, 0.0);
-
-    let static_status = sample_appearance_status(0, false, WordCountUnit::Characters, false);
-    assert_eq!(static_status.word_delta, 36);
-    assert_eq!(static_status.popover_t, 1.0);
-    assert!(!static_status.status_bar);
-
-    let dir = search_folder("settings-appearance-demos");
+    let dir = search_folder("settings-appearance-clean");
     let mut app = app_with(&dir, false);
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
 
     let layout = app.settings_layout();
-    assert_eq!(layout.demos.len(), 3);
-    assert_eq!(layout.demos[0].kind, SettingDemo::AppearanceTheme);
-    assert_eq!(layout.demos[1].kind, SettingDemo::AppearanceLayout);
-    assert_eq!(layout.demos[2].kind, SettingDemo::AppearanceStatus);
+    assert!(layout.demos.is_empty());
 
-    // 验证不同外观选项与时间轴关键帧离线渲染均正常，不崩溃、不越界。
-    for (choice, ms, animations) in [
-        (ThemeChoice::Auto, 900, true),
-        (ThemeChoice::Light, 2400 % DEMO_CYCLE_MS, true),
-        (ThemeChoice::Dark, 2400 % DEMO_CYCLE_MS, false),
-    ] {
+    for choice in [ThemeChoice::Auto, ThemeChoice::Light, ThemeChoice::Dark] {
         app.set_theme_choice(choice);
-        app.config.ui_animations = Some(animations);
-        app.settings.demo_elapsed_ms = Some(ms);
         app.settings_scroll_setting_into_view(Setting::StatusBar);
         paint(&mut app);
     }

@@ -242,9 +242,6 @@ impl App {
             Setting::TerminalTabPosition => self.set_terminal_tab_position(index == 1),
             _ => {}
         }
-        if setting.page() == Some(crate::layout::SettingsPage::Appearance) {
-            self.reset_settings_demos();
-        }
     }
 
     pub(in crate::app) fn set_settings_language(&mut self, choice: plinth_i18n::LocaleChoice) {

@@ -3,9 +3,6 @@
 use super::*;
 use plinth_i18n::t;
 
-/// 外观页嵌入在「排版」卡片下方的实时排版预览卡片高度（逻辑像素）。
-pub const SETTINGS_TYPOGRAPHY_PREVIEW_H: f32 = 152.0;
-
 /// 设置页滚动条的轨道：贴着滚动区域 `area`（正文或快捷键列表）的右边，宽 4，上下各让出 4。
 pub fn settings_track(area: Rect) -> Rect {
     Rect::new(area.right() - 7.0, area.y + 4.0, 4.0, area.h - 8.0)
@@ -196,8 +193,6 @@ pub struct SettingsLayout {
     pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
-    /// 外观页「排版」卡片下方的实时排版预览卡片矩形。
-    pub typography_preview: Option<Rect>,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
@@ -365,7 +360,6 @@ impl SettingsLayout {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
-        let mut typography_preview = None;
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
 
@@ -434,9 +428,6 @@ impl SettingsLayout {
                 .into_iter()
                 .partition(|setting| !searching && setting.is_theme_action());
             let has_theme_bar = !searching && items.contains(&Setting::Theme);
-            let has_typography_preview = !searching
-                && source == SettingsPage::Appearance
-                && items.contains(&Setting::MarkdownFontSize);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
             let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
@@ -514,11 +505,6 @@ impl SettingsLayout {
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
             }
-            if has_typography_preview {
-                y += 10.0;
-                typography_preview = Some(Rect::new(x, y, group_w, SETTINGS_TYPOGRAPHY_PREVIEW_H));
-                y += SETTINGS_TYPOGRAPHY_PREVIEW_H;
-            }
             for setting in theme_actions {
                 let button = match setting {
                     #[cfg(not(target_arch = "wasm32"))]
@@ -569,7 +555,6 @@ impl SettingsLayout {
             rows,
             segments,
             theme_bar,
-            typography_preview,
             sync_folders,
             font_subpage: active_font_subpage,
             subpage_back,

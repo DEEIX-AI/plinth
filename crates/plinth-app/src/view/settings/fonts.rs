@@ -77,12 +77,13 @@ fn draw_chain_section(
     let inner_r = (SETTINGS_CARD_RADIUS - 1.0).max(0.0);
     frame.rect_corners(
         sub.chain_preview.inset(1.0, 0.0),
-        p.editor_bg,
+        widgets::canvas_bg(p),
         [inner_r, inner_r, 0.0, 0.0],
         clip,
     );
+    let divider = widgets::row_divider(p);
     for &sep in &sub.chain_separators {
-        frame.rect_clipped(sep, p.separator, 0.0, clip);
+        frame.rect_clipped(sep, divider, 0.0, clip);
     }
 
     if sub.chain_preview.bottom() >= clip.y && sub.chain_preview.y <= clip.bottom() {
@@ -319,9 +320,10 @@ fn draw_catalog_section(
         ui_text_small(frame, app, err_rect.x, err_rect, &shown, p.error, clip);
     }
 
-    frame.rect_clipped(sub.catalog_toolbar_sep, p.separator, 0.0, clip);
+    let divider = widgets::row_divider(p);
+    frame.rect_clipped(sub.catalog_toolbar_sep, divider, 0.0, clip);
     for &sep in &sub.catalog_separators {
-        frame.rect_clipped(sep, p.separator, 0.0, clip);
+        frame.rect_clipped(sep, divider, 0.0, clip);
     }
 
     if sub.catalog_rows.is_empty() {

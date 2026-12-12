@@ -8,7 +8,6 @@ pub(crate) mod demo;
 mod extensions;
 mod fonts;
 mod keys;
-mod preview_card;
 mod sync;
 mod themes;
 mod widgets;
@@ -122,19 +121,24 @@ pub(super) fn draw_window(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制设置卡片：两栏、标题和当前页的内容。
 fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
+    let canvas = widgets::canvas_bg(p);
 
-    // 分为两栏：左侧用窗口底色，右侧用编辑区底色，中间不绘制分隔线。阴影和细边另行绘制。
+    // 分为两栏：左侧用窗口底色，右侧用轻量纸面画布底色，使白底设置卡片自然浮起。
     if app.settings.standalone {
-        frame.rect(layout.card, p.editor_bg);
+        frame.rect(layout.card, canvas);
         frame.rect(layout.nav, p.frame_bg);
         frame.rect(
             Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
-            p.separator,
+            widgets::hairline(p),
         );
     } else {
-        frame.rounded(layout.card, p.editor_bg, RADIUS_CARD);
+        frame.rounded(layout.card, canvas, RADIUS_CARD);
         let r = RADIUS_CARD;
         frame.rect_corners(layout.nav, p.frame_bg, [r, 0.0, 0.0, r], layout.card);
+        frame.rect(
+            Rect::new(layout.nav.right() - 1.0, layout.nav.y, 1.0, layout.nav.h),
+            widgets::hairline(p),
+        );
     }
 
     let search_caret = draw_search(app, frame, layout);
@@ -241,31 +245,48 @@ fn draw_nav_row(
     // 搜索时正文是各页的结果，不标出当前页。
     let current = page == layout.page && !layout.searching;
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
-    // 当前分类使用与顶栏视图切换相同的选中样式：凸起底色（深色配色亮一档）加一圈细边；
-    // 悬停只铺浅色。两者仅靠底色深浅区分时难以辨认当前页，因此选中项额外加细边。
     if current {
-        let (raised, edge) = super::controls::segment_colors(p, p.sidebar_bg);
-        frame.rect_clipped(row, edge, RADIUS_ROW, layout.nav);
-        frame.rect_clipped(row.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, layout.nav);
+        let active_bg = if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.10)
+        } else {
+            Color::hex(0x000000).alpha(0.075)
+        };
+        frame.rect_clipped(row, active_bg, RADIUS_ROW, layout.nav);
+        let bar_h = 14.0_f32.min((row.h - 8.0).max(0.0));
+        if bar_h > 0.0 {
+            let indicator = Rect::new(
+                row.x + 2.0,
+                (row.y + (row.h - bar_h) / 2.0).round(),
+                2.5,
+                bar_h,
+            );
+            frame.rect_clipped(indicator, p.accent, 1.25, layout.nav);
+        }
     } else if hovered {
-        frame.rect_clipped(row, p.hover, RADIUS_ROW, layout.nav);
+        let hover_bg = if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.055)
+        } else {
+            Color::hex(0x000000).alpha(0.04)
+        };
+        frame.rect_clipped(row, hover_bg, RADIUS_ROW, layout.nav);
     }
 
+    let icon_color = if current { p.text } else { p.text_muted };
     let icon = (full.x + 16.0, full.y + full.h / 2.0);
     match page {
-        SettingsPage::General => icons::gear(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Appearance => icons::appearance(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Editor => icons::pencil(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Markdown => icons::markdown(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Workspace => icons::folder_small(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Images => icons::image(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Sync => icons::cloud_outline(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::ImportExport => icons::import_export(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Keys => icons::keyboard(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Agent => icons::brackets(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Extensions => icons::code(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::Terminal => icons::console(frame, icon, p.text_muted, layout.nav),
-        SettingsPage::About => icons::info(frame, icon, p.text_muted, layout.nav),
+        SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
+        SettingsPage::Appearance => icons::appearance(frame, icon, icon_color, layout.nav),
+        SettingsPage::Editor => icons::pencil(frame, icon, icon_color, layout.nav),
+        SettingsPage::Markdown => icons::markdown(frame, icon, icon_color, layout.nav),
+        SettingsPage::Workspace => icons::folder_small(frame, icon, icon_color, layout.nav),
+        SettingsPage::Images => icons::image(frame, icon, icon_color, layout.nav),
+        SettingsPage::Sync => icons::cloud_outline(frame, icon, icon_color, layout.nav),
+        SettingsPage::ImportExport => icons::import_export(frame, icon, icon_color, layout.nav),
+        SettingsPage::Keys => icons::keyboard(frame, icon, icon_color, layout.nav),
+        SettingsPage::Agent => icons::brackets(frame, icon, icon_color, layout.nav),
+        SettingsPage::Extensions => icons::code(frame, icon, icon_color, layout.nav),
+        SettingsPage::Terminal => icons::console(frame, icon, icon_color, layout.nav),
+        SettingsPage::About => icons::info(frame, icon, icon_color, layout.nav),
     }
     let color = if current { p.text } else { p.text_muted };
     let beta_reserve = if page.is_beta() {
@@ -331,30 +352,6 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         layout.page.title()
     };
-    if app.settings.standalone {
-        let size = (app.fonts.ui * 1.85).clamp(20.0, 29.0);
-        let metrics = frame.metrics(FontKind::Ui, size);
-        let y = baseline_in(header, metrics.ascent, metrics.descent);
-        frame.text_faux(
-            FontKind::Ui,
-            Faux {
-                bold: true,
-                italic: false,
-                weight: None,
-            },
-            size,
-            x,
-            y,
-            page,
-            p.text,
-            header,
-        );
-        if !layout.searching && layout.page.is_beta() {
-            let page_w = frame.measure(FontKind::Ui, size, page);
-            draw_beta_badge(app, frame, x + page_w + 10.0, header, header);
-        }
-        return;
-    }
     let title = t!("settings-title");
     let x = ui_text(frame, app, x, header, title, p.text_muted, header);
     let arrow = (x + 10.0, header.y + header.h / 2.0);
@@ -364,10 +361,19 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         draw_beta_badge(app, frame, end + 8.0, header, header);
     }
 
-    let close = layout.close;
-    let hovered = app.settings.hover == Some(SettingsPart::Close);
-    draw_button(frame, p, close, layout.card, hovered, false);
-    icons::close(frame, center(close), 7.0, p.text_muted, close);
+    if !app.settings.standalone {
+        let close = layout.close;
+        let hovered = app.settings.hover == Some(SettingsPart::Close);
+        draw_button(frame, p, close, layout.card, hovered, false);
+        icons::close(frame, center(close), 7.0, p.text_muted, close);
+    }
+    let header_divider = Rect::new(header.x, header.bottom() - 1.0, header.w, 1.0);
+    let divider_color = if app.settings.scroll > 0.5 {
+        widgets::hairline(p)
+    } else {
+        widgets::row_divider(p)
+    };
+    frame.rect(header_divider, divider_color);
 }
 
 /// 绘制标题下方的各组设置：组上方是小标题，每组一块圆角底色，行与行之间一条细线。
@@ -399,8 +405,9 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     for &group in &layout.groups {
         widgets::card_surface(frame, p, group, body);
     }
+    let divider = widgets::row_divider(p);
     for &line in &layout.separators {
-        frame.rect_clipped(line, p.separator, 0.0, body);
+        frame.rect_clipped(line, divider, 0.0, body);
     }
 
     let mut caret = None;
@@ -411,17 +418,8 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         caret = caret.or(draw_row(app, frame, layout, row, body));
     }
     themes::draw(app, frame, layout);
-    preview_card::draw(app, frame, layout);
     sync::draw(app, frame, layout);
     demo::draw(app, frame, layout);
-    if app.settings.scroll > 0.5 {
-        frame.rect_clipped(
-            Rect::new(body.x, body.y, body.w, 1.0),
-            p.chrome_border(),
-            0.0,
-            body,
-        );
-    }
 
     // 窗口太矮、内容放不下时，右侧有一条细滚动条，滚动时或鼠标移到右边缘时显示。
     let page = layout.page as u64;
@@ -759,8 +757,8 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
 
 /// 返回两行高的设置行中，名称所在的行和下方说明所在的行。
 fn two_lines(row: Rect) -> (Rect, Rect) {
-    let top = Rect::new(row.x, row.y + 5.0, row.w, 26.0);
-    let bottom = Rect::new(row.x, top.bottom() - 2.0, row.w, 20.0);
+    let top = Rect::new(row.x, row.y + 7.0, row.w, 24.0);
+    let bottom = Rect::new(row.x, top.bottom(), row.w, 20.0);
     (top, bottom)
 }
 
@@ -843,9 +841,7 @@ fn draw_font_kind_chip(
     if chip.right() < clip.x || chip.x > clip.right() {
         return;
     }
-    frame.rect_clipped(chip, p.control_bg, RADIUS_ROW, clip);
-    let outline = icons::rounded_outline(chip.x, chip.y, chip.w, chip.h, RADIUS_ROW);
-    frame.stroke(&outline, 1.0, p.control_border, clip);
+    frame.rect_clipped(chip, widgets::pill_bg(p, false), RADIUS_ROW + 1.0, clip);
 
     let (kind, glyph, bold) = match setting {
         Setting::UiFont => (FontKind::Ui, "Aa", false),
@@ -869,7 +865,7 @@ fn draw_font_kind_chip(
         x,
         y,
         glyph,
-        p.text_muted,
+        p.text_dim,
         chip.intersect(clip),
     );
 }

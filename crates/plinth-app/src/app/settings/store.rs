@@ -94,7 +94,6 @@ impl App {
         }
         self.config.theme = Some(choice);
         self.apply_theme(choice);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }

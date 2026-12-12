@@ -8,8 +8,6 @@ use crate::plinth::{ExternalOpenPlan, Plinth};
 
 #[test]
 fn general_page_groups_and_platform_items_match_design() {
-    use crate::layout::SettingDemo;
-
     let macos = SettingsPage::General.sections_for_platform(true);
     let titles: Vec<Option<&'static str>> = macos.iter().map(|s| s.title).collect();
     assert_eq!(
@@ -17,96 +15,65 @@ fn general_page_groups_and_platform_items_match_design() {
         [
             Some(t!("settings-section-language")),
             Some(t!("settings-section-application")),
-            None,
-            None,
-            #[cfg(not(target_arch = "wasm32"))]
-            None,
-            None,
             Some(t!("settings-section-updates")),
             #[cfg(not(target_arch = "wasm32"))]
             Some(t!("settings-section-os")),
         ]
     );
+    assert!(macos.iter().all(|s| s.demo.is_none()));
     assert_eq!(macos[0].items, [Setting::Language]);
-    assert_eq!(macos[1].demo, Some(SettingDemo::ExternalFileOpen));
-    assert_eq!(macos[1].items, [Setting::ExternalFileOpen]);
-    assert_eq!(macos[2].demo, Some(SettingDemo::RestoreWindow));
-    assert_eq!(macos[2].items, [Setting::RestoreWindow]);
-    assert_eq!(macos[3].demo, Some(SettingDemo::QuitOnLastWindowClose));
-    assert_eq!(macos[3].items, [Setting::QuitOnLastWindowClose]);
-
+    assert_eq!(
+        macos[1].items,
+        [
+            Setting::ExternalFileOpen,
+            Setting::RestoreWindow,
+            Setting::QuitOnLastWindowClose,
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::TerminalModule,
+            Setting::ResetWarnings,
+        ]
+    );
+    assert_eq!(
+        macos[2].items,
+        [
+            Setting::CheckUpdates,
+            Setting::Updates,
+            Setting::NetworkProxy,
+        ]
+    );
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        assert_eq!(macos[4].demo, Some(SettingDemo::TerminalModule));
-        assert_eq!(macos[4].items, [Setting::TerminalModule]);
-        assert_eq!(macos[5].demo, None);
-        assert_eq!(macos[5].items, [Setting::ResetWarnings]);
-        assert_eq!(
-            macos[6].items,
-            [
-                Setting::CheckUpdates,
-                Setting::Updates,
-                Setting::NetworkProxy,
-            ]
-        );
-        assert_eq!(
-            macos[7].items,
-            [
-                Setting::DefaultMarkdownApp,
-                Setting::ShellCommand,
-                Setting::FinderService,
-            ]
-        );
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        assert_eq!(macos[4].demo, None);
-        assert_eq!(macos[4].items, [Setting::ResetWarnings]);
-        assert_eq!(
-            macos[5].items,
-            [
-                Setting::CheckUpdates,
-                Setting::Updates,
-                Setting::NetworkProxy,
-            ]
-        );
-    }
+    assert_eq!(
+        macos[3].items,
+        [
+            Setting::DefaultMarkdownApp,
+            Setting::ShellCommand,
+            Setting::FinderService,
+        ]
+    );
 
     let other = SettingsPage::General.sections_for_platform(false);
+    assert!(other.iter().all(|s| s.demo.is_none()));
     assert_eq!(other[0].items, [Setting::Language]);
-    assert_eq!(other[1].demo, Some(SettingDemo::ExternalFileOpen));
-    assert_eq!(other[1].items, [Setting::ExternalFileOpen]);
-    assert_eq!(other[2].demo, Some(SettingDemo::RestoreWindow));
-    assert_eq!(other[2].items, [Setting::RestoreWindow]);
+    assert_eq!(
+        other[1].items,
+        [
+            Setting::ExternalFileOpen,
+            Setting::RestoreWindow,
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::TerminalModule,
+            Setting::ResetWarnings,
+        ]
+    );
+    assert_eq!(
+        other[2].items,
+        [
+            Setting::CheckUpdates,
+            Setting::Updates,
+            Setting::NetworkProxy,
+        ]
+    );
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        assert_eq!(other[3].demo, Some(SettingDemo::TerminalModule));
-        assert_eq!(other[3].items, [Setting::TerminalModule]);
-        assert_eq!(other[4].demo, None);
-        assert_eq!(other[4].items, [Setting::ResetWarnings]);
-        assert_eq!(
-            other[5].items,
-            [
-                Setting::CheckUpdates,
-                Setting::Updates,
-                Setting::NetworkProxy,
-            ]
-        );
-        assert_eq!(other[6].items, [Setting::ShellCommand]);
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        assert_eq!(other[3].demo, None);
-        assert_eq!(other[3].items, [Setting::ResetWarnings]);
-        assert_eq!(
-            other[4].items,
-            [
-                Setting::CheckUpdates,
-                Setting::Updates,
-                Setting::NetworkProxy,
-            ]
-        );
-    }
+    assert_eq!(other[3].items, [Setting::ShellCommand]);
 }
 
 #[test]
@@ -409,41 +376,17 @@ fn shell_command_and_finder_service_rows_render_and_click_safely() {
 }
 
 #[test]
-fn general_demo_banners_and_samplers_reflect_setting_states() {
-    use crate::layout::{DEMO_CYCLE_MS, SettingDemo};
-    use crate::view::settings::demo::STATIC_HERO_MS;
-    use crate::view::settings::demo::general::{
-        sample_external_file_open, sample_quit_on_last_window, sample_restore_window,
-        sample_terminal_module,
-    };
-
-    let dir = search_folder("settings-general-demos");
+fn general_page_renders_without_demo_banners_across_external_open_modes() {
+    let dir = search_folder("settings-general-clean");
     let mut app = app_with(&dir, false);
     app.open_settings();
     app.settings_show_page(SettingsPage::General);
     paint(&mut app);
 
     let layout = app.settings_layout();
-    let expected = [
-        (SettingDemo::ExternalFileOpen, Setting::ExternalFileOpen),
-        (SettingDemo::RestoreWindow, Setting::RestoreWindow),
-        #[cfg(target_os = "macos")]
-        (
-            SettingDemo::QuitOnLastWindowClose,
-            Setting::QuitOnLastWindowClose,
-        ),
-        #[cfg(not(target_arch = "wasm32"))]
-        (SettingDemo::TerminalModule, Setting::TerminalModule),
-    ];
-    assert_eq!(layout.demos.len(), expected.len());
-    for (slot, (kind, setting)) in layout.demos.iter().zip(expected) {
-        assert_eq!(slot.kind, kind);
-        assert_eq!(slot.rect.h, crate::theme::SETTINGS_SCENE_DEMO_H);
-        let row = layout.row(setting).unwrap().row;
-        assert_eq!(slot.rect.bottom(), row.y);
-    }
+    assert!(layout.demos.is_empty());
 
-    // 搜索「应用程序」仍可命中无独立标题的续接卡片项，并折叠演示横幅。
+    // 搜索「应用程序」仍可命中分组下的各项。
     app.settings
         .search
         .set_text(t!("settings-section-application"));
@@ -456,42 +399,10 @@ fn general_demo_banners_and_samplers_reflect_setting_states() {
     app.settings.search.set_text("");
     app.settings_search_changed();
 
-    // 验证 4 个纯时间轴采样器均随配置枚举 / 开关变化，且静态关键帧可直接作为无动效静帧。
-    let open_click = sample_external_file_open(520, ExternalFileOpen::Standalone);
-    assert!(open_click.click_pulse > 0.0);
-    let open_hero = sample_external_file_open(STATIC_HERO_MS, ExternalFileOpen::NewWindow);
-    assert_eq!(open_hero.open_t, 1.0);
-    assert_eq!(open_hero.mode, ExternalFileOpen::NewWindow);
-
-    let restore_on = sample_restore_window(STATIC_HERO_MS, true);
-    let restore_off = sample_restore_window(STATIC_HERO_MS, false);
-    assert!(restore_on.is_custom_pose);
-    assert!(!restore_off.is_custom_pose);
-    assert_ne!(restore_on.rect, restore_off.rect);
-    assert!(restore_off.ghost_opacity > 0.4);
-
-    let quit_on = sample_quit_on_last_window(STATIC_HERO_MS, true);
-    let quit_off = sample_quit_on_last_window(STATIC_HERO_MS, false);
-    assert_eq!(quit_on.dock_dot_alpha, 0.0);
-    assert_eq!(quit_off.dock_dot_alpha, 1.0);
-    assert_eq!(quit_on.status_alpha, 1.0);
-
-    let term_on = sample_terminal_module(STATIC_HERO_MS, true);
-    let term_off = sample_terminal_module(STATIC_HERO_MS, false);
-    assert_eq!(term_on.drawer_t, 1.0);
-    assert_eq!(term_off.drawer_t, 0.0);
-
-    let fade_out = sample_terminal_module(DEMO_CYCLE_MS - 100, true);
-    assert!(fade_out.opacity < 0.5);
-
-    // 滚动并切换状态与深浅主题渲染验证不崩溃。
     app.settings.motion = None;
     for mode in ExternalFileOpen::ALL {
         app.config.external_file_open = Some(mode);
-        for animations in [true, false] {
-            app.config.ui_animations = Some(animations);
-            paint(&mut app);
-        }
+        paint(&mut app);
     }
 
     let _ = std::fs::remove_dir_all(&dir);

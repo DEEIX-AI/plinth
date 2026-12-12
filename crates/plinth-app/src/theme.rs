@@ -435,19 +435,19 @@ pub const SETTINGS_NAV_W: f32 = 180.0;
 /// 分类栏中每一项的高度。
 pub const SETTINGS_NAV_ROW: f32 = 30.0;
 /// 右侧顶部标题行（「设置 › 外观」和关闭按钮）的高度。
-pub const SETTINGS_HEADER: f32 = 52.0;
+pub const SETTINGS_HEADER: f32 = 48.0;
 /// 组与右栏左右边缘的距离；行内的名称和控件再向内缩进 `SETTINGS_INSET`。
 pub const SETTINGS_PAD: f32 = 24.0;
 /// 行内名称和控件相对组边缘的内缩距离。
-pub const SETTINGS_INSET: f32 = 14.0;
+pub const SETTINGS_INSET: f32 = 16.0;
 /// 两组之间的间距。
-pub const SETTINGS_GROUP_GAP: f32 = 16.0;
+pub const SETTINGS_GROUP_GAP: f32 = 20.0;
 /// 最后一组下方的留白。
 pub const SETTINGS_BOTTOM: f32 = 24.0;
 /// 一行的高度（名称下方没有说明文字时）。
-pub const SETTINGS_ROW: f32 = 40.0;
+pub const SETTINGS_ROW: f32 = 44.0;
 /// 名称下方还有一行说明文字时的行高。
-pub const SETTINGS_ROW_TALL: f32 = 54.0;
+pub const SETTINGS_ROW_TALL: f32 = 58.0;
 /// 文字、图标类控件（菜单的值、字体名、数值步进、版本号）的底色在可见内容右侧留出的边距。
 ///
 /// 可见内容的右缘与组内分隔线的右端对齐，开关、分段控件、按钮这类有底色的控件右缘也对齐到
@@ -462,10 +462,8 @@ pub const SETTINGS_DESC_LINES: usize = 3;
 pub const SETTINGS_CARD_RADIUS: f32 = 10.0;
 /// 嵌在设置卡片顶部的交互演示横幅高度（逻辑像素）。
 pub const SETTINGS_DEMO_H: f32 = 64.0;
-/// 设置页中场景/窗口示意类交互演示横幅的高度（逻辑像素）。
-pub const SETTINGS_SCENE_DEMO_H: f32 = 96.0;
 /// 组上方标题行的高度（含与组之间的间距）。
-pub const SETTINGS_TITLE: f32 = 26.0;
+pub const SETTINGS_TITLE: f32 = 28.0;
 /// 组下方文字按钮（如「添加语言…」）的宽度。
 pub const SETTINGS_LINK_W: f32 = 120.0;
 /// 组下方文字按钮（如「添加语言…」）的高度。

@@ -151,7 +151,7 @@ fn draw_card(
                 (group.w - SETTINGS_INSET * 2.0).max(0.0),
                 1.0,
             ),
-            p.separator,
+            widgets::row_divider(p),
             0.0,
             clip,
         );

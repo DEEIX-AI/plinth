@@ -389,7 +389,6 @@ impl App {
                     && let Some(&choice) = plinth_config::ExternalFileOpen::ALL.get(i)
                 {
                     self.config.external_file_open = Some(choice);
-                    self.reset_settings_demos();
                     self.save_config();
                     self.request_redraw();
                 }

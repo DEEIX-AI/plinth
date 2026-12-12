@@ -80,18 +80,13 @@ impl App {
             self.settings.demo_next_wake = None;
             return None;
         }
-        let page = self
-            .settings
-            .selected
-            .page()
-            .unwrap_or(SettingsPage::General);
         if let Some(due) = self.settings.demo_next_wake {
             if now < due {
                 return Some(due);
             }
             let epoch = *self.settings.demo_epoch.get_or_insert(now);
             let elapsed_ms = now.saturating_duration_since(epoch).as_millis() as u64;
-            let delay_ms = crate::layout::demo_next_tick_delay_ms_for(page, elapsed_ms);
+            let delay_ms = crate::layout::demo_next_tick_delay_ms(elapsed_ms);
             let next = now + Duration::from_millis(delay_ms);
             self.settings.demo_next_wake = Some(next);
             self.request_redraw();
@@ -99,7 +94,7 @@ impl App {
         } else {
             let epoch = *self.settings.demo_epoch.get_or_insert(now);
             let elapsed_ms = now.saturating_duration_since(epoch).as_millis() as u64;
-            let delay_ms = crate::layout::demo_next_tick_delay_ms_for(page, elapsed_ms);
+            let delay_ms = crate::layout::demo_next_tick_delay_ms(elapsed_ms);
             let next = now + Duration::from_millis(delay_ms);
             self.settings.demo_next_wake = Some(next);
             Some(next)

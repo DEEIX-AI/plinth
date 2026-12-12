@@ -26,8 +26,9 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 
     frame.within(clip, |frame| {
         super::widgets::card_surface(frame, p, sync.card, clip);
+        let divider = super::widgets::row_divider(p);
         for &sep in &sync.separators {
-            frame.rect_clipped(sep, p.separator, 0.0, clip);
+            frame.rect_clipped(sep, divider, 0.0, clip);
         }
 
         if items.is_empty() {

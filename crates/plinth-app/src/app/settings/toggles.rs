@@ -197,15 +197,7 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::MarkdownAutoPair
-                | Setting::MarkdownTabEscape
-                | Setting::RestoreWindow
-                | Setting::QuitOnLastWindowClose
-                | Setting::TerminalModule
-                | Setting::HideMarkdownExt
-                | Setting::StatusBar
-                | Setting::UiAnimations
-                | Setting::AppMenuButton
+            Setting::MarkdownAutoPair | Setting::MarkdownTabEscape
         ) {
             self.reset_settings_demos();
         }

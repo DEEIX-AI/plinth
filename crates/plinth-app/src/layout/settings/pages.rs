@@ -44,35 +44,12 @@ pub enum SettingDemo {
     AutoPair,
     /// 按 `Tab` 跳出行内格式演示。
     TabEscape,
-    /// 外部文件打开方式场景演示。
-    ExternalFileOpen,
-    /// 记住窗口大小和位置场景演示。
-    RestoreWindow,
-    /// 关闭最后一个窗口时退出（macOS Dock 指示点）演示。
-    QuitOnLastWindowClose,
-    /// 启用内置终端抽屉演示。
-    TerminalModule,
-    /// 外观 → 主题：亮暗分屏对比与强调色实时预览。
-    AppearanceTheme,
-    /// 外观 → 窗口与界面：三档预设、标签栏多标签展开、后缀显示与缩放预览。
-    AppearanceLayout,
-    /// 外观 → 状态栏与动效：状态栏字数口径与弹性浮窗动画预览。
-    AppearanceStatus,
 }
 
 impl SettingDemo {
     /// 返回该交互演示横幅在设置卡片中的逻辑高度。
     pub fn height(self) -> f32 {
-        match self {
-            Self::AutoPair | Self::TabEscape => SETTINGS_DEMO_H,
-            Self::ExternalFileOpen
-            | Self::RestoreWindow
-            | Self::QuitOnLastWindowClose
-            | Self::TerminalModule => SETTINGS_SCENE_DEMO_H,
-            Self::AppearanceTheme => 116.0,
-            Self::AppearanceLayout => 102.0,
-            Self::AppearanceStatus => 86.0,
-        }
+        SETTINGS_DEMO_H
     }
 }
 
@@ -97,46 +74,25 @@ const DEMO_ACTIVE_WINDOWS_MS: [(u64, u64); 11] = [
     (DEMO_FADE_OUT_START_MS, DEMO_CYCLE_MS),
 ];
 
-const GENERAL_DEMO_ACTIVE_WINDOWS_MS: [(u64, u64); 4] = [
-    (0, DEMO_FADE_IN_MS),
-    (450, 1450),
-    (1650, 2200),
-    (DEMO_FADE_OUT_START_MS, DEMO_CYCLE_MS),
-];
-
-fn next_tick_in_windows(windows: &[(u64, u64)], t_ms: u64) -> u64 {
+/// 返回交互演示在循环时刻 `t_ms` 之后下一次需要唤醒重绘的延迟毫秒数。
+///
+/// 活动动画窗口（按键按下/回弹、光标滑动、首尾淡入淡出）内按约 60fps（16 ms）唤醒；
+/// 静止等待段落直接休眠到下一关键动作起点，实现待机零 CPU 空转。
+pub fn demo_next_tick_delay_ms(t_ms: u64) -> u64 {
     let t = t_ms % DEMO_CYCLE_MS;
-    if let Some((_, end)) = windows
+    if let Some((_, end)) = DEMO_ACTIVE_WINDOWS_MS
         .iter()
         .copied()
         .find(|&(start, end)| t >= start && t < end)
     {
         return 16.min(end - t).max(1);
     }
-    let next_start = windows
+    let next_start = DEMO_ACTIVE_WINDOWS_MS
         .iter()
         .map(|&(start, _)| start)
         .find(|&start| start > t)
         .unwrap_or(DEMO_CYCLE_MS);
     (next_start - t).max(16)
-}
-
-/// 返回交互演示在循环时刻 `t_ms` 之后下一次需要唤醒重绘的延迟毫秒数。
-///
-/// 活动动画窗口（按键按下/回弹、光标滑动、首尾淡入淡出）内按约 60fps（16 ms）唤醒；
-/// 静止等待段落直接休眠到下一关键动作起点，实现待机零 CPU 空转。
-pub fn demo_next_tick_delay_ms(t_ms: u64) -> u64 {
-    next_tick_in_windows(&DEMO_ACTIVE_WINDOWS_MS, t_ms)
-}
-
-/// 返回指定设置页下一次演示刷新唤醒的延迟毫秒数。
-pub fn demo_next_tick_delay_ms_for(page: SettingsPage, t_ms: u64) -> u64 {
-    match page {
-        SettingsPage::General | SettingsPage::Appearance => {
-            next_tick_in_windows(&GENERAL_DEMO_ACTIVE_WINDOWS_MS, t_ms)
-        }
-        _ => demo_next_tick_delay_ms(t_ms),
-    }
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -170,10 +126,7 @@ impl SettingsPage {
 
     /// 返回该分页是否包含脚本化交互演示横幅。
     pub fn has_demos(self) -> bool {
-        matches!(
-            self,
-            SettingsPage::General | SettingsPage::Appearance | SettingsPage::Editor
-        )
+        self == SettingsPage::Editor
     }
 
     /// 返回该分页是否显示 Beta 徽标。
@@ -226,46 +179,27 @@ impl SettingsPage {
         };
         match self {
             SettingsPage::General => {
+                let mut app_items = vec![Setting::ExternalFileOpen, Setting::RestoreWindow];
+                if macos {
+                    app_items.push(Setting::QuitOnLastWindowClose);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                app_items.push(Setting::TerminalModule);
+                app_items.push(Setting::ResetWarnings);
+
                 #[allow(unused_mut)]
                 let mut sections = vec![
                     group(t!("settings-section-language"), vec![Setting::Language]),
-                    group_with_demo(
-                        t!("settings-section-application"),
-                        SettingDemo::ExternalFileOpen,
-                        vec![Setting::ExternalFileOpen],
+                    group(t!("settings-section-application"), app_items),
+                    group(
+                        t!("settings-section-updates"),
+                        vec![
+                            Setting::CheckUpdates,
+                            Setting::Updates,
+                            Setting::NetworkProxy,
+                        ],
                     ),
-                    Section {
-                        title: None,
-                        demo: Some(SettingDemo::RestoreWindow),
-                        items: vec![Setting::RestoreWindow],
-                    },
                 ];
-                if macos {
-                    sections.push(Section {
-                        title: None,
-                        demo: Some(SettingDemo::QuitOnLastWindowClose),
-                        items: vec![Setting::QuitOnLastWindowClose],
-                    });
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                sections.push(Section {
-                    title: None,
-                    demo: Some(SettingDemo::TerminalModule),
-                    items: vec![Setting::TerminalModule],
-                });
-                sections.push(Section {
-                    title: None,
-                    demo: None,
-                    items: vec![Setting::ResetWarnings],
-                });
-                sections.push(group(
-                    t!("settings-section-updates"),
-                    vec![
-                        Setting::CheckUpdates,
-                        Setting::Updates,
-                        Setting::NetworkProxy,
-                    ],
-                ));
 
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -283,19 +217,23 @@ impl SettingsPage {
                 sections
             }
             SettingsPage::Appearance => {
-                let mut status_items = vec![
+                let mut interface_items = vec![
+                    Setting::LayoutPreset,
+                    Setting::TabBarMode,
+                    Setting::HideMarkdownExt,
+                    Setting::TreeMenuStyle,
+                    Setting::UiZoom,
                     Setting::StatusBar,
                     Setting::WordCountUnit,
                     Setting::UiAnimations,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 if !macos {
-                    status_items.push(Setting::AppMenuButton);
+                    interface_items.push(Setting::AppMenuButton);
                 }
                 vec![
-                    group_with_demo(
+                    group(
                         t!("settings-section-theme"),
-                        SettingDemo::AppearanceTheme,
                         vec![
                             Setting::Theme,
                             Setting::LightTheme,
@@ -326,22 +264,7 @@ impl SettingsPage {
                             Setting::ContentWidth,
                         ],
                     ),
-                    group_with_demo(
-                        t!("settings-section-interface"),
-                        SettingDemo::AppearanceLayout,
-                        vec![
-                            Setting::LayoutPreset,
-                            Setting::TabBarMode,
-                            Setting::HideMarkdownExt,
-                            Setting::TreeMenuStyle,
-                            Setting::UiZoom,
-                        ],
-                    ),
-                    Section {
-                        title: None,
-                        demo: Some(SettingDemo::AppearanceStatus),
-                        items: status_items,
-                    },
+                    group(t!("settings-section-interface"), interface_items),
                 ]
             }
             SettingsPage::Editor => vec![

@@ -116,8 +116,9 @@ fn draw_list(
     for &group in &keys.groups {
         super::widgets::card_surface(frame, p, group, list);
     }
+    let divider = super::widgets::row_divider(p);
     for &line in &keys.separators {
-        frame.rect_clipped(line, p.separator, 0.0, list);
+        frame.rect_clipped(line, divider, 0.0, list);
     }
 
     let editing = app.settings.key_edit.as_ref();
@@ -306,15 +307,12 @@ fn draw_capsule(
         return;
     }
 
-    let bg = if row_hovered { p.hover } else { p.control_bg };
-    let border = if row_hovered {
-        p.text_dim
-    } else {
-        p.control_border
-    };
+    let bg = super::widgets::pill_bg(p, row_hovered);
     frame.rect_clipped(capsule, bg, r, clip);
-    let outline = icons::rounded_outline(capsule.x, capsule.y, capsule.w, capsule.h, r);
-    frame.stroke(&outline, 1.0, border, clip);
+    if row_hovered {
+        let outline = icons::rounded_outline(capsule.x, capsule.y, capsule.w, capsule.h, r);
+        frame.stroke(&outline, 1.0, super::widgets::card_border(p), clip);
+    }
 
     let (text, color) =
         if let (Some(spaced), Some(compact)) = (row.display_keys.first(), row.keys.first()) {

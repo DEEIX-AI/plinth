@@ -3,9 +3,6 @@
 //! 演示完全由无副作用的纯采样函数 [`sample`] 驱动，直接联动下方开关状态与当前界面语言及主题色；
 //! 配合 [`next_tick_delay_ms`] 仅在按键按下/光标滑动/循环淡出窗口安排刷新，静态停留期零重绘。
 
-pub(crate) mod appearance;
-pub(crate) mod general;
-
 use plinth_i18n::t;
 use plinth_render::{FontKind, Frame, Rect};
 
@@ -64,11 +61,7 @@ fn key_press_pulse(local_ms: u64) -> f32 {
     (1.0 - u).powi(3)
 }
 
-pub(super) fn ease_out_cubic(u: f32) -> f32 {
-    1.0 - (1.0 - u.clamp(0.0, 1.0)).powi(3)
-}
-
-pub(super) fn cycle_opacity(t: u64) -> f32 {
+fn cycle_opacity(t: u64) -> f32 {
     if t < DEMO_FADE_IN_MS {
         t as f32 / DEMO_FADE_IN_MS as f32
     } else if t >= DEMO_FADE_OUT_START_MS {
@@ -87,19 +80,6 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
     match kind {
         SettingDemo::AutoPair => sample_auto_pair(t, opacity, enabled),
         SettingDemo::TabEscape => sample_tab_escape(t, opacity, enabled),
-        SettingDemo::ExternalFileOpen
-        | SettingDemo::RestoreWindow
-        | SettingDemo::QuitOnLastWindowClose
-        | SettingDemo::TerminalModule
-        | SettingDemo::AppearanceTheme
-        | SettingDemo::AppearanceLayout
-        | SettingDemo::AppearanceStatus => DemoFrame {
-            spans: Vec::new(),
-            cursor_chars: 0.0,
-            keycap: "",
-            key_press: 0.0,
-            opacity,
-        },
     }
 }
 
@@ -226,27 +206,11 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
     } else {
         STATIC_HERO_MS
     };
-    match kind {
-        SettingDemo::AutoPair | SettingDemo::TabEscape => {
-            let enabled = match kind {
-                SettingDemo::AutoPair => app.switch_on(Setting::MarkdownAutoPair),
-                SettingDemo::TabEscape => app.switch_on(Setting::MarkdownTabEscape),
-                _ => unreachable!(),
-            };
-            draw_text_slot(app, frame, kind, t_ms, enabled, rect, clip);
-        }
-        SettingDemo::ExternalFileOpen
-        | SettingDemo::RestoreWindow
-        | SettingDemo::QuitOnLastWindowClose
-        | SettingDemo::TerminalModule => {
-            general::draw_slot(app, frame, kind, t_ms, rect, clip);
-        }
-        SettingDemo::AppearanceTheme
-        | SettingDemo::AppearanceLayout
-        | SettingDemo::AppearanceStatus => {
-            appearance::draw_slot(app, frame, kind, t_ms, rect, clip);
-        }
-    }
+    let enabled = match kind {
+        SettingDemo::AutoPair => app.switch_on(Setting::MarkdownAutoPair),
+        SettingDemo::TabEscape => app.switch_on(Setting::MarkdownTabEscape),
+    };
+    draw_text_slot(app, frame, kind, t_ms, enabled, rect, clip);
 }
 
 fn draw_text_slot(
@@ -275,9 +239,9 @@ fn draw_text_slot(
     );
 
     // 模拟输入框外壳保持满不透明度，避免循环衔接时边框闪烁。
-    frame.rect_clipped(input_box, p.editor_bg, 7.0, clip);
+    frame.rect_clipped(input_box, super::widgets::canvas_bg(p), 7.0, clip);
     let outline = icons::rounded_outline(input_box.x, input_box.y, input_box.w, input_box.h, 7.0);
-    frame.stroke(&outline, 1.0, p.border, clip);
+    frame.stroke(&outline, 1.0, super::widgets::card_border(p), clip);
 
     let text_x = input_box.x + 14.0;
     let text_clip = input_box.inset(4.0, 0.0).intersect(clip);
@@ -370,7 +334,7 @@ fn draw_keycap(
     let key_y = (slot.y + (slot.h - key_h) / 2.0 + 1.5 * press).round();
     let key_rect = Rect::new(x.round(), key_y, key_w.round(), key_h);
 
-    frame.rect_clipped(key_rect, p.editor_bg, 6.0, clip);
+    frame.rect_clipped(key_rect, super::widgets::canvas_bg(p), 6.0, clip);
     if press > 0.0 {
         frame.rect_clipped(key_rect, p.accent.alpha(0.14 * press), 6.0, clip);
     }
@@ -382,12 +346,12 @@ fn draw_keycap(
             key_rect.w - 4.0,
             1.0,
         );
-        frame.rect_clipped(bevel, p.chrome_border(), 0.5, clip);
+        frame.rect_clipped(bevel, super::widgets::card_border(p), 0.5, clip);
     }
     let (border_color, text_color) = if press > 0.35 {
         (p.accent, p.accent)
     } else {
-        (p.border, p.text_muted)
+        (super::widgets::card_border(p), p.text_muted)
     };
     let outline = icons::rounded_outline(key_rect.x, key_rect.y, key_rect.w, key_rect.h, 6.0);
     frame.stroke(&outline, 1.0, border_color, clip);
