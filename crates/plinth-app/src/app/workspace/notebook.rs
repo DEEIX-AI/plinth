@@ -4,8 +4,8 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 const ROW: f32 = 30.0;
-pub(crate) const FOOTER: f32 = 34.0;
-pub(crate) const EXPLORER_BAR_H: f32 = 34.0;
+pub(crate) const FOOTER: f32 = 36.0;
+pub(crate) const EXPLORER_BAR_H: f32 = 30.0;
 pub(crate) const FOOTER_IDLE_OPACITY: f32 = 1.0;
 const RECENT_LIMIT: usize = 2;
 
@@ -155,7 +155,7 @@ impl App {
                         Rect::new(side.x, TOP_BAR_END, side.w, EXPLORER_BAR_H).intersect(side);
                     nav.explorer_bar = exp;
                     let exp_btn = 26.0_f32;
-                    let gap = ((exp.w - 20.0 - 5.0 * exp_btn) / 4.0).clamp(2.0, 6.0);
+                    let gap = ((exp.w - 20.0 - 5.0 * exp_btn) / 4.0).clamp(2.0, 8.0);
                     let btn_step = exp_btn + gap;
                     let exp_start = exp.x + 10.0;
                     let exp_y = exp.y + (exp.h - exp_btn) * 0.5;
@@ -168,7 +168,7 @@ impl App {
                     nav.tree_menu = exp_slot(2);
                     nav.view_mode = exp_slot(3);
                     nav.collapse_all = exp_slot(4);
-                    let tree_top = exp.bottom() + 2.0;
+                    let tree_top = exp.bottom() + 4.0;
                     self.layout.tree =
                         Rect::new(side.x, tree_top, side.w, (footer.y - tree_top).max(0.0));
                 }
@@ -456,7 +456,7 @@ impl App {
             SidebarTarget::NewNote => self.new_file(),
             SidebarTarget::NewFolder => self.start_new_entry(true),
             SidebarTarget::CollapseAll => {
-                self.run_tree_tool(crate::layout::TreeTool::CollapseAll);
+                self.toggle_tree_expand_all();
             }
             SidebarTarget::FolderMenu => {
                 let menu = self.panels.sidebar.navigation.folder_menu;

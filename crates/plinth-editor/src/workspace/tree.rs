@@ -440,7 +440,7 @@ impl Workspace {
         };
         let path = entry.path.clone();
         #[cfg(not(target_arch = "wasm32"))]
-        let (limited, expanded) = {
+        {
             let listed = path.parent().is_some_and(|parent| {
                 walker(parent)
                     .max_depth(Some(1))
@@ -453,43 +453,60 @@ impl Workspace {
                 self.rebuild();
                 return false;
             }
+        }
+        let (mut dirs_left, mut entries_left) = (dirs, entries);
+        let limited = self.collect_expanded_subdirs(&path, &mut dirs_left, &mut entries_left);
+        self.rebuild();
+        limited
+    }
 
-            let mut walk = walker(&path);
+    /// Walk `dir` within the remaining `dirs_left` and `entries_left` budgets, marking
+    /// subdirectories as expanded. Returns `true` if traversal was truncated by either budget.
+    fn collect_expanded_subdirs(
+        &mut self,
+        dir: &Path,
+        dirs_left: &mut usize,
+        entries_left: &mut usize,
+    ) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut walk = walker(dir);
             if self.hide_dot_entries {
                 walk.hidden(true);
             }
             walk.sort_by_file_name(|a, b| a.cmp(b));
-            let (mut expanded, mut seen, mut limited) = (0, 0, false);
             for item in walk.build().filter_map(Result::ok) {
-                seen += 1;
-                let dir = item.file_type().is_some_and(|kind| kind.is_dir());
-                if seen > entries || (dir && expanded == dirs) {
-                    limited = true;
-                    break;
+                if *entries_left == 0 {
+                    return true;
                 }
-                if dir {
-                    expanded += 1;
+                *entries_left -= 1;
+                if item.file_type().is_some_and(|kind| kind.is_dir()) {
+                    if *dirs_left == 0 {
+                        return true;
+                    }
+                    *dirs_left -= 1;
                     self.expanded.insert(item.into_path());
                 }
             }
-            (limited, expanded)
-        };
+            false
+        }
         #[cfg(target_arch = "wasm32")]
-        let (limited, expanded) = {
-            let mut stack = vec![path.clone()];
-            let (mut expanded, mut seen, mut limited) = (0, 0, false);
-            while let Some(dir) = stack.pop() {
-                if seen > entries || expanded >= dirs {
-                    limited = true;
-                    break;
+        {
+            let mut stack = vec![dir.to_path_buf()];
+            while let Some(current) = stack.pop() {
+                if *entries_left == 0 || *dirs_left == 0 {
+                    return true;
                 }
-                expanded += 1;
-                self.expanded.insert(dir.clone());
-                let Ok(items) = plinth_backend::fs::read_dir(&dir) else {
+                *dirs_left -= 1;
+                self.expanded.insert(current.clone());
+                let Ok(items) = plinth_backend::fs::read_dir(&current) else {
                     continue;
                 };
                 for item in items.flatten() {
-                    seen += 1;
+                    if *entries_left == 0 {
+                        return true;
+                    }
+                    *entries_left -= 1;
                     let Some(name) = item.name.to_str() else {
                         continue;
                     };
@@ -501,11 +518,8 @@ impl Workspace {
                     }
                 }
             }
-            (limited, expanded)
-        };
-        let _ = expanded;
-        self.rebuild();
-        limited
+            false
+        }
     }
 
     /// 收起第 `index` 行的目录和它下面的各级目录，不访问磁盘；文件行和越界下标不做任何事。
@@ -602,6 +616,23 @@ impl Workspace {
         let (root, extra) = (&self.root, &self.extra);
         self.expanded.retain(|p| p == root || extra.contains(p));
         self.rebuild();
+    }
+
+    /// 展开工作区根目录与附加目录下的各级目录，超出上限时停止（见 [`EXPAND_DIRS`]）。
+    pub fn expand_all(&mut self) -> bool {
+        let roots: Vec<PathBuf> = std::iter::once(self.root.clone())
+            .chain(self.extra.iter().cloned())
+            .collect();
+        let (mut dirs_left, mut entries_left) = (EXPAND_DIRS, EXPAND_ENTRIES);
+        let mut limited = false;
+        for root in roots {
+            if self.collect_expanded_subdirs(&root, &mut dirs_left, &mut entries_left) {
+                limited = true;
+                break;
+            }
+        }
+        self.rebuild();
+        limited
     }
 
     /// 返回选中的行；没有选中或下标越界时返回 `None`。

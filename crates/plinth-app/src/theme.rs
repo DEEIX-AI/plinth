@@ -120,12 +120,17 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.075 } else { 0.06 })
+        ink.alpha(if self.dark { 0.06 } else { 0.045 })
     }
 
     /// 返回未选中标签之间的竖线分隔符颜色，叠在 `tab_strip_bg` 之上。
     pub(crate) fn tab_strip_divider(&self) -> Color {
-        self.tab_divider
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.075 } else { 0.065 })
     }
 
     /// 侧栏列表在失焦或按钮处于激活态时的克制中性底色（基于透明墨色叠加，在 `frame_bg` 上不过分抢眼）。
@@ -135,7 +140,7 @@ impl Palette {
         } else {
             Color::hex(0x000000)
         };
-        ink.alpha(if self.dark { 0.10 } else { 0.075 })
+        ink.alpha(if self.dark { 0.09 } else { 0.062 })
     }
 
     /// 侧栏列表在拥有键盘焦点时的强调色浅底。
@@ -145,7 +150,22 @@ impl Palette {
 
     /// 贴边纸面、活页标签、状态栏分隔线与空侧栏描边使用的极淡 `1 px` 轮廓色。
     pub(crate) fn chrome_border(&self) -> Color {
-        self.group_border
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.09 } else { 0.07 })
+    }
+
+    /// 顶栏、侧栏工具条与文档操作区静息状态下的克制中性图标色（悬停或激活时抬升为 `self.text`）。
+    pub(crate) fn chrome_icon(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.50 } else { 0.46 })
     }
 }
 
@@ -529,25 +549,22 @@ pub const KEYS_EDIT_H: f32 = KEYS_ROW + 38.0;
 /// 快速打开面板的宽度（逻辑像素）；列表中要放下「路径 + 文件名」，比查找条宽。
 pub const PICKER_WIDTH: f32 = 560.0;
 
-/// 红绿灯第一个按钮距窗口左边缘的距离（逻辑像素）：卡片左侧的留白加 14，按钮到卡片左边缘的
-/// 距离与到顶栏上下边缘的距离相近。
-pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 14.0;
-/// 红绿灯右端（最后一个按钮的右边缘）距窗口左边缘的距离（逻辑像素）的默认值：macOS 26 的
-/// 按钮边长 14、间距 23，即 `TRAFFIC_LIGHT_LEFT + 23 × 2 + 14`。
+/// 红绿灯第一个按钮距窗口左边缘的距离（逻辑像素）：紧凑贴近窗口左上角。
+pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 12.0;
+/// 红绿灯相邻按钮之间的紧凑中心步距（逻辑像素）。
+pub const TRAFFIC_LIGHT_SPACING: f32 = 20.0;
+/// 红绿灯右端（最后一个按钮的右边缘）距窗口左边缘的距离（逻辑像素）的默认值：按钮边长 14、
+/// 步距 20，即 `TRAFFIC_LIGHT_LEFT + TRAFFIC_LIGHT_SPACING × 2 + 14`。
 ///
-/// 窗口创建后按系统实际摆放的
-/// 位置更新（[`crate::layout::set_traffic_lights_end`]），macOS 15 及更早的间距是 20。非 macOS
+/// 窗口创建后按系统实际摆放的位置更新（[`crate::layout::set_traffic_lights_end`]）。非 macOS
 /// 没有红绿灯，为 0。
 pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(any(target_os = "macos", target_arch = "wasm32")) {
-    TRAFFIC_LIGHT_LEFT + 23.0 * 2.0 + 14.0
+    TRAFFIC_LIGHT_LEFT + TRAFFIC_LIGHT_SPACING * 2.0 + 14.0
 } else {
     0.0
 };
 /// 红绿灯与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
-///
-/// 与顶栏上并排的两个图标之间的距离相同：14 宽的图标在 `BUTTON` 宽的按钮里两侧各留 7，
-/// 加上按钮间的 `BUTTON_GAP`，共 16。
-pub const LIGHTS_GAP: f32 = (BUTTON - 14.0) + BUTTON_GAP;
+pub const LIGHTS_GAP: f32 = 12.0;
 
 #[cfg(test)]
 mod tests;

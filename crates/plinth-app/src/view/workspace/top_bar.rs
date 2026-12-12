@@ -32,7 +32,7 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
         let lights = [0xFF5F57, 0xFEBC2E, 0x28C840];
         let y = ISLAND_MARGIN + (TOP_BAR - 12.0) / 2.0;
         for (i, color) in lights.into_iter().enumerate() {
-            let x = TRAFFIC_LIGHT_LEFT + i as f32 * 23.0 + 1.0;
+            let x = TRAFFIC_LIGHT_LEFT + i as f32 * TRAFFIC_LIGHT_SPACING + 1.0;
             let circle = Rect::new(x, y, 12.0, 12.0);
             frame.rect_clipped(circle, Color::hex(color), 6.0, circle);
         }
@@ -123,7 +123,7 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
             let folder = (counts[name] > 1)
                 .then(|| tab_folder(docs, index))
                 .flatten();
-            let has_icon = !compact || doc.reading.is_some();
+            let has_icon = !compact || doc.reading == Some(plinth_editor::Reading::Library);
             let chrome = if has_icon {
                 TAB_CHROME
             } else {
@@ -198,7 +198,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let button_y = top + (tab_h - BUTTON) / 2.0;
 
     app.note_opened_tabs();
-    let strip_bg = p.editor_bg;
+    let strip_bg = p.secondary_bg();
     if !app.editor.tabs().is_empty() {
         frame.rect(app.layout.top_bar, strip_bg);
     }
@@ -461,15 +461,19 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         frame.with_opacity(rest, |frame| fade(frame, right, strip_bg, false));
     }
 
-    draw_button(
+    let new_tab_hovered = app.pointer.hover == Hover::NewTab;
+    draw_button(frame, p, new_tab, area, new_tab_hovered, false);
+    icons::plus(
         frame,
-        p,
-        new_tab,
+        center(new_tab),
+        9.0,
+        if new_tab_hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        },
         area,
-        app.pointer.hover == Hover::NewTab,
-        false,
     );
-    icons::plus(frame, center(new_tab), 9.0, p.text_muted, area);
     if let Some(list) = list {
         // 菜单打开时按钮显示为按下状态。
         let open = app.overlays.menu_button == Some(MenuButton::TabList);
@@ -478,7 +482,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         let color = if hovered || open {
             p.text
         } else {
-            p.text_muted
+            p.chrome_icon()
         };
         icons::chevron(
             frame,
@@ -634,7 +638,7 @@ fn draw_tab(
         let c = (icon.0 + icons::FILE_WIDTH / 2.0, icon.1);
         super::library::home_icon(frame, c, p.accent, view);
         icon.0 + icons::FILE_WIDTH + 7.0
-    } else if doc.reading == Some(plinth_editor::Reading::NewTab) {
+    } else if doc.reading == Some(plinth_editor::Reading::NewTab) && !app.writing_workspace() {
         icons::new_file(
             frame,
             (icon.0 + 1.0, icon.1 - 7.5),
@@ -812,9 +816,9 @@ fn draw_editor_tab_close(
     let color = if on {
         p.text
     } else if emphasized {
-        p.text_muted
+        p.chrome_icon()
     } else {
-        p.text_dim.alpha(0.75)
+        p.chrome_icon().alpha(0.65)
     };
     icons::close(frame, center(close), 6.5, color, clip);
 }
@@ -877,14 +881,43 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
+    let show_history = app.writing_workspace()
+        && !app.window.standalone_doc
+        && app
+            .editor
+            .active()
+            .is_some_and(|d| d.reading.is_none() && d.diff.is_none())
+        && area.w >= BUTTON * 3.0 + 40.0;
+    let text_x = if show_history {
+        let nav_y = area.y + (area.h - BUTTON_SMALL) * 0.5;
+        let back_rect = Rect::new(area.x + 2.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(area);
+        let fwd_rect = Rect::new(area.x + 28.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(area);
+        app.hits.workspace_history = [back_rect, fwd_rect];
+        for (forward, rect) in [(false, back_rect), (true, fwd_rect)] {
+            if rect.w <= 0.0 {
+                continue;
+            }
+            let enabled = app.can_step_workspace_path(forward);
+            let hovered = enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
+            draw_button(frame, p, rect, area, hovered, false);
+            let color = if !enabled {
+                p.chrome_icon().alpha(0.32)
+            } else if hovered {
+                p.text
+            } else {
+                p.chrome_icon()
+            };
+            icons::nav_arrow(frame, center(rect), forward, color, rect);
+        }
+        area.x + 58.0
+    } else {
+        app.hits.workspace_history = [Rect::default(); 2];
+        area.x + 6.0
+    };
+
     let segments = writing_breadcrumb_segments(app);
-    let max_text_right = (area.right() - BUTTON - 8.0).max(area.x + 8.0);
-    let row = Rect::new(
-        area.x + 6.0,
-        area.y,
-        (max_text_right - (area.x + 6.0)).max(0.0),
-        tab_h,
-    );
+    let max_text_right = (area.right() - BUTTON - 8.0).max(text_x + 8.0);
+    let row = Rect::new(text_x, area.y, (max_text_right - text_x).max(0.0), tab_h);
     let mut x = row.x;
     let sep_w: f32 = 14.0;
     let cy = row.y + row.h * 0.5;
@@ -934,15 +967,19 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let plus_x = (x + 8.0).min(area.right() - BUTTON).max(area.x);
     let new_tab = Rect::new(plus_x, button_y, BUTTON, BUTTON);
     app.tabs.new_tab = new_tab;
-    draw_button(
+    let new_tab_hovered = app.pointer.hover == Hover::NewTab;
+    draw_button(frame, p, new_tab, area, new_tab_hovered, false);
+    icons::plus(
         frame,
-        p,
-        new_tab,
+        center(new_tab),
+        9.0,
+        if new_tab_hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        },
         area,
-        app.pointer.hover == Hover::NewTab,
-        false,
     );
-    icons::plus(frame, center(new_tab), 9.0, p.text_muted, area);
 }
 
 pub(in crate::view) fn writing_breadcrumb_segments(app: &App) -> Vec<String> {

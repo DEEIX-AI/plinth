@@ -353,6 +353,7 @@ workspace-conflict-modified = “{ $name }” was changed by another app
 workspace-tip-expand = Expand
 workspace-tip-collapse = Collapse
 workspace-tip-collapse-all = Collapse All
+workspace-tip-expand-all = Expand All
 workspace-tip-files = Files
 workspace-tip-search = Search
 workspace-tip-outline = Outline

@@ -33,13 +33,6 @@ use crate::view::controls::list::{
 ///   面板或提交视图。
 pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
     panel::draw_view_tabs(app, frame);
-    if app.writing_workspace() {
-        let top_y = (TOP_BAR_END - 1.0).max(0.0);
-        frame.rect(
-            Rect::new(app.layout.sidebar.x, top_y, app.layout.sidebar.w, 1.0),
-            app.palette.chrome_border(),
-        );
-    }
 
     if app.panels.sidebar.view == SidebarView::Search {
         if app.notebook_sidebar() {
@@ -629,9 +622,9 @@ fn draw_tree_entry(
     let pill = if notebook {
         (
             Rect::new(
-                row.x + 6.0,
+                row.x + 8.0,
                 row.y + 1.0,
-                (row.w - 12.0).max(0.0),
+                (row.w - 16.0).max(0.0),
                 (row.h - 2.0).max(0.0),
             ),
             [5.0; 4],
@@ -678,7 +671,7 @@ fn draw_tree_entry(
         let rows = ws.map(|w| w.rows());
         for level in 0..entry.depth {
             let gx =
-                (row.x + 18.0 + (level + depth_offset) as f32 * TREE_INDENT - scroll_x).round();
+                (row.x + 19.0 + (level + depth_offset) as f32 * TREE_INDENT - scroll_x).round();
             if gx >= clip.x && gx < clip.right() {
                 let is_first = index
                     .and_then(|i| rows.map(|r| i == 0 || r[i - 1].depth <= level))
@@ -709,18 +702,18 @@ fn draw_tree_entry(
         frame.rect_corners(pill.0, fill, pill.1, clip);
     }
     if focused_ring && !retracting {
-        let ring = pill.0.inset(0.75, 0.75);
-        let outline = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.25);
+        let ring = pill.0.inset(0.625, 0.625);
+        let outline = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
         let border = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.18)
+            Color::hex(0xFFFFFF).alpha(0.15)
         } else {
-            Color::hex(0x000000).alpha(0.15)
+            Color::hex(0x000000).alpha(0.12)
         };
-        frame.stroke(&outline, 1.5, border, clip);
+        frame.stroke(&outline, 1.25, border, clip);
     }
 
     let mut x = if notebook {
-        row.x + 13.0 + (depth as f32 * TREE_INDENT) - scroll_x
+        row.x + 14.0 + (depth as f32 * TREE_INDENT) - scroll_x
     } else {
         tree_indent_x(row.x, depth, scroll_x)
     };
@@ -738,10 +731,10 @@ fn draw_tree_entry(
             } else if hovered {
                 p.text_muted
             } else {
-                p.text_dim
+                p.text_dim.alpha(0.75)
             };
             let angle = open * FRAC_PI_2;
-            icons::chevron_turned(frame, (x + 5.0, cy), 5.5, angle, chevron_color, clip);
+            icons::chevron_turned(frame, (x + 5.0, cy), 4.8, angle, chevron_color, clip);
         }
     } else {
         if entry.kind == EntryKind::Dir {
@@ -991,7 +984,14 @@ fn draw_name_input(
 
     if app.notebook_sidebar() {
         if kind == EntryKind::Dir {
-            icons::chevron_turned(frame, (x + 5.0, cy), 5.5, 0.0, p.text_dim, row_clip);
+            icons::chevron_turned(
+                frame,
+                (x + 5.0, cy),
+                4.8,
+                0.0,
+                p.text_dim.alpha(0.75),
+                row_clip,
+            );
         }
     } else if kind == EntryKind::Dir {
         icons::folder(frame, (x, (cy - 6.0).round()), true, p.folder, row_clip);
@@ -1030,7 +1030,7 @@ const CHAIN_DIM: f32 = 0.6;
 ///
 /// 目录和文件的图标同宽。
 fn tree_label_x(app: &App, row: Rect, depth: usize, shift: f32) -> f32 {
-    let base = if app.notebook_sidebar() { 28.0 } else { 48.0 };
+    let base = if app.notebook_sidebar() { 29.0 } else { 48.0 };
     row.x + base + depth as f32 * TREE_INDENT + shift
 }
 
@@ -1540,7 +1540,14 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
 
     let hovered = app.pointer.hover == Hover::SidebarButton;
     draw_button(frame, p, button, app.layout.window, hovered, false);
-    icons::sidebar(frame, center(button), open, p.text_muted, button);
+    let color = if hovered {
+        p.text
+    } else if app.writing_workspace() {
+        p.chrome_icon()
+    } else {
+        p.text_muted
+    };
+    icons::sidebar(frame, center(button), open, color, button);
 }
 
 #[cfg(test)]

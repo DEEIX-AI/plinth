@@ -397,7 +397,8 @@ impl Lights {
 
             let close_frame: CGRect = msg_send![close, frame];
             let minimize_frame: CGRect = msg_send![minimize, frame];
-            let spacing = minimize_frame.origin.x - close_frame.origin.x;
+            let native_spacing = minimize_frame.origin.x - close_frame.origin.x;
+            let spacing = native_spacing.min(f64::from(crate::theme::TRAFFIC_LIGHT_SPACING) * zoom);
 
             let mut end = left;
             for (i, button) in [close, minimize, maximize].into_iter().enumerate() {

@@ -303,3 +303,67 @@ fn notebook_tree_menu_split_down_opens_target_file_in_bottom_pane() {
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn notebook_split_drag_renders_new_pane_content_and_actions_immediately() {
+    let (mut app, root) = note_app("minc-split-immediate-render");
+    let mint = root.join("薄荷.md");
+    let lemon = root.join("柠檬.md");
+    std::fs::write(&lemon, "# 柠檬\n\n第一段测试正文。\n").unwrap();
+    if let Some(ws) = &mut app.editor.workspace {
+        ws.refresh();
+    }
+    app.open_path(&mint);
+    paint(&mut app);
+
+    let editor = app.layout.editor;
+    let from = tree_row_center(&app, row_of(&app, "柠檬.md"));
+    app.on_mouse_move(from.0, from.1);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(editor.x + editor.w * 0.5, editor.bottom() - 16.0);
+    app.on_mouse_up(MouseButton::Left);
+    // Single frame paint after drop: bottom pane preview must already be built (not blank).
+    paint_once(&mut app);
+
+    assert_eq!(app.panes.rects.len(), 2);
+
+    let top = app.panes.rects[0];
+    let bottom = app.panes.rects[1];
+    assert!(top.editor.w > 0.0 && bottom.editor.w > 0.0);
+
+    let renderer = app.frame.renderer.as_ref().unwrap();
+    let image = renderer.image().unwrap();
+    let scale = renderer.scale_factor();
+    let editor_bg = app.palette.editor_bg;
+    let to_u32 = |c: Color| {
+        let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u32;
+        0xff00_0000 | (ch(c.r) << 16) | (ch(c.g) << 8) | ch(c.b)
+    };
+    let bg_px = to_u32(editor_bg);
+    // Background pane's view header retains right-side doc action icons (non-bg pixels).
+    let mut top_action_pixels = 0usize;
+    let mut bottom_body_pixels = 0usize;
+    let w = image.width as usize;
+    for dy in 8..28 {
+        for dx in ((top.editor.right() - 70.0) as usize)..((top.editor.right() - 12.0) as usize) {
+            let py = ((top.editor.y + dy as f32) * scale) as usize;
+            let px = (dx as f32 * scale) as usize;
+            if image.pixels[py * w + px] != bg_px {
+                top_action_pixels += 1;
+            }
+        }
+    }
+    for dy in 12..140 {
+        for dx in ((bottom.editor.x + 24.0) as usize)..((bottom.editor.x + 260.0) as usize) {
+            let py = ((bottom.editor.y + dy as f32) * scale) as usize;
+            let px = (dx as f32 * scale) as usize;
+            if image.pixels[py * w + px] != bg_px {
+                bottom_body_pixels += 1;
+            }
+        }
+    }
+    assert!(top_action_pixels > 0);
+    assert!(bottom_body_pixels > 0);
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}

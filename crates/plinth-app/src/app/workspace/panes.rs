@@ -371,6 +371,7 @@ impl App {
         self.focus = focus;
         self.pointer.drag = drag;
         self.pointer.hover = if elsewhere { Hover::None } else { hover };
+        self.advance_previews();
         draw(self, true);
         self.pointer.hover = hover;
     }
@@ -594,6 +595,7 @@ impl App {
         self.panes.dropped_into = Some(self.editor.panes.focused);
         self.focus = Focus::Editor;
         self.relayout();
+        self.advance_previews();
         self.request_redraw();
     }
 
@@ -672,6 +674,7 @@ impl App {
         }
         self.focus = Focus::Editor;
         self.relayout();
+        self.advance_previews();
         self.request_redraw();
     }
 
@@ -746,6 +749,7 @@ impl App {
         self.park_pane_ui(old);
         self.focus = Focus::Editor;
         self.relayout();
+        self.advance_previews();
         self.request_redraw();
     }
 

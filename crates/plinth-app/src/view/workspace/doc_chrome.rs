@@ -3,14 +3,58 @@
 use std::borrow::Cow;
 
 use plinth_i18n::t;
-use plinth_render::{FontKind, Stroke};
+use plinth_render::{Faux, FontKind};
 
 use super::*;
+use crate::app::ScrollArea;
 use crate::app::workspace::doc_chrome::{
-    DocActionButton, DocPopoverTab, POPOVER_HEADER_H, POPOVER_TAB_H,
+    DocActionButton, DocPopoverTab, POPOVER_OUTLINE_PAD_BOTTOM, POPOVER_OUTLINE_PAD_TOP,
+    POPOVER_OUTLINE_ROW, POPOVER_TOP_H,
 };
 use crate::app::workspace::outline::{OutlineEmpty, OutlineTarget};
 use crate::layout::scrollbar_thumb;
+
+fn weighted_faux(weight: u16) -> Faux {
+    Faux {
+        bold: weight >= 600,
+        italic: false,
+        weight: Some(weight),
+    }
+}
+
+fn text_weighted(
+    frame: &mut Frame<'_>,
+    app: &App,
+    (size, weight): (f32, u16),
+    (x, row): (f32, Rect),
+    text: &str,
+    color: Color,
+    clip: Rect,
+) -> f32 {
+    frame.text_faux(
+        FontKind::Ui,
+        weighted_faux(weight),
+        size,
+        x,
+        ui_baseline(app, row, size),
+        text,
+        color,
+        clip,
+    )
+}
+
+fn ellipsize_weighted<'a>(
+    frame: &mut Frame<'_>,
+    text: &'a str,
+    size: f32,
+    weight: u16,
+    max_w: f32,
+) -> Cow<'a, str> {
+    let faux = weighted_faux(weight);
+    crate::layout::fit_text(text, max_w, false, |s| {
+        frame.measure_faux(FontKind::Ui, faux, size, s)
+    })
+}
 
 fn wrap_text<'a>(frame: &mut Frame<'_>, text: &'a str, size: f32, max_w: f32) -> Vec<&'a str> {
     let limit = max_w.max(24.0);
@@ -63,39 +107,49 @@ fn format_number(n: usize) -> String {
     out
 }
 
-/// 绘制右上角平坦式文档操作按钮（`BIU` · `ⓘ` · `⋮`）。
+/// 绘制右上角平坦式文档操作按钮（`ⓘ` · `⋮`）。
 pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
+    draw_doc_actions_for_pane(app, frame, true);
+}
+
+fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
     let capsule = app.layout.doc_actions;
     if capsule.w <= 0.0 || capsule.h <= 0.0 {
         return;
     }
     let p = &app.palette;
-    let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
+    let rects = app.doc_action_rects();
+    let any_hovered = rects
+        .iter()
+        .any(|&(_, button)| app.pointer.hover == Hover::DocAction(button));
+    let base_dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
+    let pane_dim = if front || any_hovered { 1.0 } else { 0.72 };
     let clip = capsule.intersect(app.layout.window);
 
-    frame.with_opacity(dim, |frame| {
-        for (rect, button) in app.doc_action_rects() {
+    frame.with_opacity(base_dim * pane_dim, |frame| {
+        for (rect, button) in rects {
             let hovered = app.pointer.hover == Hover::DocAction(button);
-            let active = match button {
-                DocActionButton::Info => app.panels.doc_chrome.info_open,
-                DocActionButton::More => app.overlays.menu_button == Some(MenuButton::DocMore),
-            };
+            let active = front
+                && match button {
+                    DocActionButton::Info => app.panels.doc_chrome.info_open,
+                    DocActionButton::More => app.overlays.menu_button == Some(MenuButton::DocMore),
+                };
             draw_button(frame, p, rect, clip, hovered, active);
             let color = if active || hovered {
                 p.text
             } else {
-                p.text_muted
+                p.chrome_icon()
             };
             let icon = match button {
                 DocActionButton::Info => icons::LucideIcon::Info,
                 DocActionButton::More => icons::LucideIcon::Ellipsis,
             };
-            icons::lucide(frame, icon, center(rect), 15.0, color, clip);
+            icons::lucide(frame, icon, center(rect), 14.5, color, clip);
         }
     });
 }
 
-/// 绘制右上角「ⓘ」点击后展开的 Bear 风格浮动信息卡（统计 / 大纲 / 反向链接）。
+/// 绘制右上角「ⓘ」点击后展开的编辑排版风浮动信息卡（统计 / 大纲 / 反向链接）。
 pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     if !app.panels.doc_chrome.info_open {
         return;
@@ -104,53 +158,76 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     if card.w <= 0.0 || card.h <= 0.0 {
         return;
     }
-    let p = &app.palette;
-    draw_card(frame, p, card, 12.0, p.popup_bg);
+    let p = &{ app.palette };
+    draw_card(frame, p, card, 16.0, p.popup_bg);
 
-    // 1. 顶部居中标题。
-    let header = Rect::new(
-        card.x + 12.0,
-        card.y,
-        (card.w - 24.0).max(0.0),
-        POPOVER_HEADER_H,
+    // 顶部极简下划线标签栏（统计 · 大纲 · 反向链接）。
+    frame.rect_clipped(
+        Rect::new(
+            card.x + 1.0,
+            card.y + POPOVER_TOP_H - 1.0,
+            (card.w - 2.0).max(0.0),
+            1.0,
+        ),
+        p.chrome_border(),
+        0.0,
+        card,
     );
-    let title = app.panels.doc_chrome.info_tab.title();
-    let title_w = frame.measure(FontKind::Ui, app.fonts.ui, title);
-    let title_x = header.x + ((header.w - title_w) / 2.0).max(0.0);
-    ui_text(frame, app, title_x, header, title, p.text, card);
 
-    // 2. 三段图标切换条（统计 | 大纲 | 反向链接）。
-    let track = Rect::new(
+    let strip = Rect::new(
         card.x + 12.0,
-        card.y + POPOVER_HEADER_H + 2.0,
+        card.y + 4.0,
         (card.w - 24.0).max(40.0),
-        POPOVER_TAB_H - 6.0,
+        POPOVER_TOP_H - 5.0,
     );
-    frame.rect_clipped(track, p.group_bg, 8.0, card);
-    let slot_w = track.w / DocPopoverTab::ALL.len() as f32;
-    let (raised, edge) = segment_colors(p, p.group_bg);
+    let slot_w = strip.w / DocPopoverTab::ALL.len() as f32;
     for (idx, &tab) in DocPopoverTab::ALL.iter().enumerate() {
-        let slot = Rect::new(
-            track.x + idx as f32 * slot_w,
-            track.y + 2.0,
-            slot_w,
-            track.h - 4.0,
-        )
-        .inset(2.0, 0.0);
+        let slot = Rect::new(strip.x + idx as f32 * slot_w, strip.y, slot_w, strip.h);
         let active = app.panels.doc_chrome.info_tab == tab;
         let hovered = app.pointer.hover == Hover::DocPopoverTab(tab);
-        if active {
-            frame.rect_clipped(slot, edge, 6.0, card);
-            frame.rect_clipped(slot.inset(0.5, 0.5), raised, 5.5, card);
-        } else if hovered {
-            frame.rect_clipped(slot, p.hover, 6.0, card);
+        if !active && hovered {
+            frame.rect_clipped(slot.inset(4.0, 4.0), p.hover, 6.0, card);
         }
         let color = if active || hovered {
             p.text
         } else {
             p.text_muted
         };
-        draw_popover_tab_icon(frame, tab, center(slot), color, slot);
+        let weight = if active { 600 } else { 400 };
+        let title = ellipsize_weighted(
+            frame,
+            tab.title(),
+            app.fonts.ui,
+            weight,
+            (slot.w - 12.0).max(16.0),
+        );
+        let tw = if active {
+            frame.measure_faux(FontKind::Ui, weighted_faux(weight), app.fonts.ui, &title)
+        } else {
+            frame.measure(FontKind::Ui, app.fonts.ui, &title)
+        };
+        let tx = slot.x + ((slot.w - tw) * 0.5).max(0.0);
+        if active {
+            text_weighted(
+                frame,
+                app,
+                (app.fonts.ui, weight),
+                (tx, slot),
+                &title,
+                color,
+                slot,
+            );
+            let bar_w = (tw + 12.0).min((slot.w - 12.0).max(12.0));
+            let bar_x = slot.x + ((slot.w - bar_w) * 0.5).max(0.0);
+            frame.rect_clipped(
+                Rect::new(bar_x, card.y + POPOVER_TOP_H - 2.0, bar_w, 2.0),
+                p.text,
+                1.0,
+                card,
+            );
+        } else {
+            ui_text(frame, app, tx, slot, &title, color, slot);
+        }
         app.hits.doc_popover_tabs.push((slot, tab));
     }
 
@@ -165,149 +242,189 @@ pub(in crate::view) fn draw_doc_popover(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
-fn draw_popover_tab_icon(
-    frame: &mut Frame<'_>,
-    tab: DocPopoverTab,
-    (cx, cy): (f32, f32),
-    color: Color,
-    clip: Rect,
-) {
-    match tab {
-        DocPopoverTab::Stats => {
-            let y_base = cy + 4.5;
-            for (x, h) in [(cx - 5.1, 5.5), (cx - 1.1, 9.0), (cx + 2.9, 7.0)] {
-                frame.rect_clipped(Rect::new(x, y_base - h, 2.2, h), color, 0.9, clip);
-            }
-        }
-        DocPopoverTab::Outline => {
-            let rows = [
-                (cy - 3.6, cx - 2.1, cx + 5.2),
-                (cy, cx - 0.9, cx + 5.2),
-                (cy + 3.6, cx - 0.9, cx + 4.0),
-            ];
-            for (y, _, _) in rows {
-                frame.rect_clipped(Rect::new(cx - 5.65, y - 0.85, 1.7, 1.7), color, 0.85, clip);
-            }
-            let strokes = [
-                Stroke::Line(rows[0].1, rows[0].0, rows[0].2, rows[0].0),
-                Stroke::Line(rows[1].1, rows[1].0, rows[1].2, rows[1].0),
-                Stroke::Line(rows[2].1, rows[2].0, rows[2].2, rows[2].0),
-            ];
-            frame.stroke(&strokes, 1.3, color, clip);
-        }
-        DocPopoverTab::Backlinks => {
-            let strokes = [
-                Stroke::Line(cx - 0.5, cy + 4.0, cx + 1.8, cy + 4.0),
-                Stroke::Arc(
-                    cx + 1.8,
-                    cy + 1.0,
-                    3.0,
-                    -std::f32::consts::FRAC_PI_2,
-                    std::f32::consts::FRAC_PI_2,
-                ),
-                Stroke::Line(cx + 1.8, cy - 2.0, cx - 4.6, cy - 2.0),
-                Stroke::Line(cx - 2.1, cy - 4.4, cx - 4.6, cy - 2.0),
-                Stroke::Line(cx - 2.1, cy + 0.4, cx - 4.6, cy - 2.0),
-            ];
-            frame.stroke(&strokes, 1.3, color, clip);
-        }
-    }
-}
-
 fn draw_stats_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
     let Some(stats) = app.document_stats() else {
         draw_empty_state(app, frame, (body, body), t!("doc-stats-empty"), None);
         return;
     };
     let p = &app.palette;
-    let pad = 12.0;
-    let gap = 8.0;
-    let tile_w = ((body.w - pad * 2.0 - gap) / 2.0).max(40.0);
-    let tile_h = 56.0;
+    let ink = if p.dark {
+        Color::hex(0xFFFFFF)
+    } else {
+        Color::hex(0x000000)
+    };
+    let surface = ink.alpha(if p.dark { 0.055 } else { 0.036 });
+    let pad = 16.0;
+    let inner_w = (body.w - pad * 2.0).max(80.0);
 
-    let words_val = format_number(stats.words);
+    // 1. Hero 字数主视觉卡 + 状态胶囊。
+    let hero = Rect::new(body.x + pad, body.y + 14.0, inner_w, 78.0);
+    frame.rect_clipped(hero, surface, 12.0, body);
+
+    let pill_font = 11.0_f32;
+    let pill_tw = frame.measure(FontKind::Ui, pill_font, stats.status);
+    let pill_w = (pill_tw + 24.0).min(hero.w * 0.48);
+    let pill_rect = Rect::new(hero.right() - 12.0 - pill_w, hero.y + 12.0, pill_w, 22.0);
+    let pill_fill = ink.alpha(if p.dark { 0.075 } else { 0.05 });
+    frame.rect_clipped(pill_rect, pill_fill, 11.0, body);
+
+    let dot_color = if stats.readonly {
+        p.text_dim
+    } else if stats.dirty {
+        p.warning
+    } else {
+        Color::hex(0x34C759)
+    };
+    frame.rect_clipped(
+        Rect::new(pill_rect.x + 8.0, pill_rect.y + 8.5, 5.0, 5.0),
+        dot_color,
+        2.5,
+        body,
+    );
+    let status_x = pill_rect.x + 17.0;
+    let status_room = (pill_rect.right() - 7.0 - status_x).max(8.0);
+    let status_text = ellipsize(frame, stats.status, pill_font, status_room);
+    label(
+        frame,
+        app,
+        pill_font,
+        (status_x, pill_rect),
+        &status_text,
+        p.text_muted,
+        pill_rect,
+    );
+
+    let hero_num_x = hero.x + 14.0;
+    let hero_num_room = (pill_rect.x - 10.0 - hero_num_x).max(24.0);
+    let words_raw = format_number(stats.words);
+    let words_shown = ellipsize_weighted(frame, &words_raw, 28.0, 700, hero_num_room);
+    let hero_num_row = Rect::new(hero_num_x, hero.y + 8.0, hero_num_room, 38.0);
+    text_weighted(
+        frame,
+        app,
+        (28.0, 700),
+        (hero_num_row.x, hero_num_row),
+        &words_shown,
+        p.text,
+        body,
+    );
+
+    let hero_sub_row = Rect::new(hero_num_x, hero.y + 49.0, (hero.w - 28.0).max(20.0), 18.0);
+    ui_text_small(
+        frame,
+        app,
+        hero_sub_row.x,
+        hero_sub_row,
+        t!("doc-stats-words"),
+        p.text_muted,
+        body,
+    );
+
+    // 2. 三列次级指标 Bento 行（字符 · 段落 · 阅读时间）。
+    let trio_top = hero.bottom() + 8.0;
+    let gap = 8.0;
+    let col_w = ((inner_w - gap * 2.0) / 3.0).max(40.0);
+    let trio_h = 62.0;
+
     let chars_val = format_number(stats.chars);
     let para_val = format_number(stats.paragraphs);
     let read_val = t!("doc-stats-read-minutes", minutes = stats.read_minutes);
 
-    let tiles = [
-        (0, 0, words_val.as_str(), t!("doc-stats-words")),
-        (1, 0, chars_val.as_str(), t!("doc-stats-chars")),
-        (0, 1, para_val.as_str(), t!("doc-stats-paragraphs")),
-        (1, 1, read_val.as_str(), t!("doc-stats-read-time")),
+    let trio = [
+        (0, chars_val.as_str(), t!("doc-stats-chars")),
+        (1, para_val.as_str(), t!("doc-stats-paragraphs")),
+        (2, read_val.as_str(), t!("doc-stats-read-time")),
     ];
-
-    for (col, row, val, title) in tiles {
+    for (idx, val, cap) in trio {
         let tile = Rect::new(
-            body.x + pad + col as f32 * (tile_w + gap),
-            body.y + 6.0 + row as f32 * (tile_h + gap),
-            tile_w,
-            tile_h,
+            body.x + pad + idx as f32 * (col_w + gap),
+            trio_top,
+            col_w,
+            trio_h,
         );
-        frame.rect_clipped(tile, p.group_bg, 8.0, body);
-        let num_rect = Rect::new(tile.x + 10.0, tile.y + 8.0, (tile.w - 20.0).max(0.0), 22.0);
-        let label_rect = Rect::new(tile.x + 10.0, tile.y + 30.0, (tile.w - 20.0).max(0.0), 18.0);
-        let num_text = ellipsize(frame, val, app.fonts.ui + 3.0, num_rect.w);
-        label(
+        frame.rect_clipped(tile, surface, 10.0, body);
+        let tx = tile.x + 10.0;
+        let tw = (tile.w - 20.0).max(12.0);
+        let val_row = Rect::new(tx, tile.y + 10.0, tw, 22.0);
+        let cap_row = Rect::new(tx, tile.y + 35.0, tw, 16.0);
+        let val_shown = ellipsize_weighted(frame, val, 15.5, 600, tw);
+        text_weighted(
             frame,
             app,
-            app.fonts.ui + 3.0,
-            (num_rect.x, num_rect),
-            &num_text,
+            (15.5, 600),
+            (val_row.x, val_row),
+            &val_shown,
             p.text,
             body,
         );
-        ui_text_small(
+        let cap_shown = ellipsize(frame, cap, 11.0, tw);
+        label(
             frame,
             app,
-            label_rect.x,
-            label_rect,
-            title,
-            p.text_muted,
+            11.0,
+            (cap_row.x, cap_row),
+            &cap_shown,
+            p.text_dim,
             body,
         );
     }
 
-    let meta_top = body.y + 6.0 + tile_h * 2.0 + gap + 10.0;
-    let meta_h = (body.bottom() - meta_top - 10.0).clamp(0.0, 96.0);
-    if meta_h < 42.0 {
-        return;
-    }
-    let meta = Rect::new(
-        body.x + pad,
-        meta_top,
-        (body.w - pad * 2.0).max(40.0),
-        meta_h,
+    // 3. 底部文件时间元信息（轻量日历图标 + 右对齐粗体时间）。
+    let meta_div_y = trio_top + trio_h + 14.0;
+    frame.rect_clipped(
+        Rect::new(body.x + pad, meta_div_y, inner_w, 1.0),
+        p.chrome_border(),
+        0.0,
+        body,
     );
-    frame.rect_clipped(meta, p.group_bg, 8.0, body);
 
     let modified_value = stats.modified.as_deref().unwrap_or(stats.status);
     let created_value = stats.created.as_deref().unwrap_or("—");
     let rows = [
-        (modified_value, t!("doc-stats-modified")),
-        (created_value, t!("doc-stats-created")),
+        (t!("doc-stats-modified"), modified_value),
+        (t!("doc-stats-created"), created_value),
     ];
-    let row_h = (meta.h - 12.0) / 2.0;
-    for (idx, (primary, secondary)) in rows.into_iter().enumerate() {
-        let y = meta.y + 6.0 + idx as f32 * row_h;
-        if idx == 1 {
-            frame.rect_clipped(
-                Rect::new(meta.x + 10.0, y - 0.5, (meta.w - 20.0).max(0.0), 1.0),
-                p.chrome_border(),
-                0.0,
-                body,
-            );
-        }
-        let top_row = Rect::new(meta.x + 10.0, y, (meta.w - 20.0).max(0.0), row_h * 0.52);
-        let bot_row = Rect::new(
-            meta.x + 10.0,
-            top_row.bottom(),
-            (meta.w - 20.0).max(0.0),
-            row_h * 0.48,
+    for (idx, (key, val)) in rows.into_iter().enumerate() {
+        let row_rect = Rect::new(
+            body.x + pad,
+            meta_div_y + 8.0 + idx as f32 * 28.0,
+            inner_w,
+            26.0,
         );
-        let p_text = ellipsize(frame, primary, app.fonts.ui_small, top_row.w);
-        ui_text_small(frame, app, top_row.x, top_row, &p_text, p.text, body);
-        ui_text_small(frame, app, bot_row.x, bot_row, secondary, p.text_dim, body);
+        if row_rect.bottom() > body.bottom() - 4.0 {
+            break;
+        }
+        let cy = row_rect.y + row_rect.h * 0.5;
+        icons::lucide(
+            frame,
+            icons::LucideIcon::Calendar,
+            (row_rect.x + 6.5, cy),
+            12.5,
+            p.chrome_icon(),
+            body,
+        );
+        let key_x = row_rect.x + 20.0;
+        let key_w = frame.measure(FontKind::Ui, app.fonts.ui_small, key);
+        ui_text_small(frame, app, key_x, row_rect, key, p.text_muted, body);
+
+        let val_room = (row_rect.right() - key_x - key_w - 10.0).max(24.0);
+        let val_shown = ellipsize_weighted(frame, val, app.fonts.ui_small, 500, val_room);
+        let val_w = frame.measure_faux(
+            FontKind::Ui,
+            weighted_faux(500),
+            app.fonts.ui_small,
+            &val_shown,
+        );
+        let val_x = (row_rect.right() - val_w).max(key_x + key_w + 10.0);
+        text_weighted(
+            frame,
+            app,
+            (app.fonts.ui_small, 500),
+            (val_x, row_rect),
+            &val_shown,
+            p.text,
+            body,
+        );
     }
 }
 
@@ -317,6 +434,8 @@ fn draw_outline_body(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
     if app.panels.outline.items.is_empty() {
         app.panels.doc_chrome.outline_content_h = 0.0;
         app.panels.doc_chrome.outline_scroll = 0.0;
+        app.panels.doc_chrome.outline_needs_reveal = false;
+        let _ = app.scrollbar_look(ScrollArea::DocPopover, 0, 0.0, None);
         let empty = match app.panels.outline.empty {
             Some(OutlineEmpty::NoFile) | None => t!("workspace-outline-no-file"),
             Some(OutlineEmpty::NotText) => t!("workspace-outline-unsupported"),
@@ -330,51 +449,87 @@ fn draw_outline_body(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         return;
     }
 
-    let p = &app.palette;
-    let pad_y = 6.0;
+    let p = &{ app.palette };
     let total = app.panels.outline.items.len();
-    let content_h = pad_y * 2.0 + total as f32 * TREE_ROW;
+    let content_h =
+        POPOVER_OUTLINE_PAD_TOP + POPOVER_OUTLINE_PAD_BOTTOM + total as f32 * POPOVER_OUTLINE_ROW;
     app.panels.doc_chrome.outline_content_h = content_h;
     let max_scroll = (content_h - body.h).max(0.0);
-    app.panels.doc_chrome.outline_scroll =
-        app.panels.doc_chrome.outline_scroll.clamp(0.0, max_scroll);
-    let scroll = app.panels.doc_chrome.outline_scroll;
 
     let rows: Vec<usize> = (0..total).collect();
     let current = app.outline_current(&rows);
+    if app.panels.doc_chrome.outline_needs_reveal {
+        app.panels.doc_chrome.outline_needs_reveal = false;
+        if let Some(idx) = current {
+            let item_top = POPOVER_OUTLINE_PAD_TOP + idx as f32 * POPOVER_OUTLINE_ROW;
+            let item_bottom = item_top + POPOVER_OUTLINE_ROW;
+            app.panels.doc_chrome.outline_scroll = crate::layout::scroll_to_show(
+                app.panels.doc_chrome.outline_scroll,
+                (item_top - POPOVER_OUTLINE_PAD_TOP).max(0.0),
+                (item_bottom + POPOVER_OUTLINE_PAD_BOTTOM).min(content_h),
+                body.h,
+            );
+        }
+    }
+    app.panels.doc_chrome.outline_scroll =
+        app.panels.doc_chrome.outline_scroll.clamp(0.0, max_scroll);
+    let scroll = drawn_scroll(app.panels.doc_chrome.outline_scroll);
+    let right_pad = if max_scroll > 0.0 { 18.0 } else { 16.0 };
+    let list_clip = Rect::new(body.x, body.y + 2.0, body.w, (body.h - 8.0).max(0.0));
 
     for i in 0..total {
-        let row_y = body.y + pad_y + i as f32 * TREE_ROW - scroll;
-        if row_y + TREE_ROW <= body.y || row_y >= body.bottom() {
+        let row_y = body.y + POPOVER_OUTLINE_PAD_TOP + i as f32 * POPOVER_OUTLINE_ROW - scroll;
+        if row_y + POPOVER_OUTLINE_ROW <= list_clip.y || row_y >= list_clip.bottom() {
             continue;
         }
-        let row = Rect::new(body.x, row_y, body.w, TREE_ROW);
-        let pill = row.inset(8.0, 1.0);
+        let row = Rect::new(body.x, row_y, body.w, POPOVER_OUTLINE_ROW);
+        let pill = Rect::new(
+            row.x + 10.0,
+            row.y + 1.0,
+            (row.w - 20.0).max(0.0),
+            (row.h - 2.0).max(0.0),
+        );
         let selected = current == Some(i);
         let hovered = app.pointer.hover == Hover::DocPopoverOutline(OutlineTarget::Row(i));
-        if let Some(bg) = row_color(p, selected, false, hovered) {
-            frame.rect_clipped(pill, bg, RADIUS_ROW, body);
+        if selected {
+            frame.rect_clipped(pill, p.sidebar_selected(), 6.0, list_clip);
+            frame.rect_clipped(
+                Rect::new(pill.x + 4.0, pill.y + (pill.h - 14.0) * 0.5, 2.5, 14.0),
+                p.accent,
+                1.25,
+                list_clip,
+            );
+        } else if hovered {
+            frame.rect_clipped(pill, p.tab_strip_hover(), 6.0, list_clip);
         }
 
         let symbol = &app.panels.outline.items[i];
-        let indent = 14.0 + (symbol.depth.min(5) as f32) * 12.0;
+        let indent = 18.0 + (symbol.depth.min(5) as f32) * 12.0;
         let text_x = row.x + indent;
-        let max_w = (row.right() - 14.0 - text_x).max(16.0);
-        let display: Cow<'_, str> = if symbol.heading == 0 {
-            Cow::Borrowed(symbol.name.as_str())
+        let max_w = (row.right() - right_pad - text_x).max(16.0);
+        if selected || symbol.heading == 1 {
+            let shown = ellipsize_weighted(frame, symbol.name.as_str(), app.fonts.ui, 600, max_w);
+            text_weighted(
+                frame,
+                app,
+                (app.fonts.ui, 600),
+                (text_x, row),
+                &shown,
+                p.text,
+                list_clip,
+            );
+        } else if symbol.heading == 2 {
+            let size = (app.fonts.ui - 0.5).max(11.0);
+            let shown = ellipsize(frame, symbol.name.as_str(), size, max_w);
+            let color = if hovered { p.text } else { p.text.alpha(0.86) };
+            label(frame, app, size, (text_x, row), &shown, color, list_clip);
         } else {
-            let marks = "#".repeat(usize::from(symbol.heading));
-            Cow::Owned(format!("{marks} {}", symbol.name))
-        };
-        let shown = ellipsize(frame, &display, app.fonts.ui_small, max_w);
-        let color = if selected || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
-        ui_text_small(frame, app, text_x, row, &shown, color, body);
+            let shown = ellipsize(frame, symbol.name.as_str(), app.fonts.ui_small, max_w);
+            let color = if hovered { p.text } else { p.text_muted };
+            ui_text_small(frame, app, text_x, row, &shown, color, list_clip);
+        }
 
-        let hit_rect = pill.intersect(body);
+        let hit_rect = pill.intersect(list_clip);
         if hit_rect.w > 0.0 && hit_rect.h > 0.0 {
             app.hits
                 .doc_popover_outline
@@ -383,32 +538,57 @@ fn draw_outline_body(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
     }
 
     if let Some(thumb) = scrollbar_thumb(body, scroll, content_h) {
-        frame.rect_clipped(thumb, p.scrollbar, thumb.w / 2.0, body);
+        let mut look = app.scrollbar_look(ScrollArea::DocPopover, 0, scroll, Some(body));
+        look.opacity = look.opacity.max(0.42);
+        crate::view::primitives::draw_thumb(frame, p, thumb, look);
+    } else {
+        let _ = app.scrollbar_look(ScrollArea::DocPopover, 0, scroll, None);
     }
 }
 
 fn draw_backlinks_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
     let p = &app.palette;
+    let ink = if p.dark {
+        Color::hex(0xFFFFFF)
+    } else {
+        Color::hex(0x000000)
+    };
     let empty_title = t!("doc-backlinks-empty");
     let badge = t!("settings-badge-planned");
     let desc = t!("doc-backlinks-planned-desc");
 
     let badge_w = frame.measure(FontKind::Ui, app.fonts.ui_small, badge) + 12.0;
     let badge_h = 18.0;
-    let wrapped = wrap_text(frame, desc, app.fonts.ui_small, (body.w - 32.0).max(40.0));
-    let total_h = 22.0 + 6.0 + badge_h + 8.0 + wrapped.len() as f32 * 18.0;
+    let wrapped = wrap_text(frame, desc, app.fonts.ui_small, (body.w - 36.0).max(40.0));
+    let total_h = 44.0 + 22.0 + 6.0 + badge_h + 8.0 + wrapped.len() as f32 * 18.0;
     let top = (body.y + (body.h - total_h) / 2.0).max(body.y + 12.0);
 
-    let title_w = frame.measure(FontKind::Ui, app.fonts.ui, empty_title);
-    let title_row = Rect::new(body.x, top, body.w, 22.0);
+    let circle = Rect::new(body.x + (body.w - 36.0) * 0.5, top, 36.0, 36.0);
+    frame.rect_clipped(
+        circle,
+        ink.alpha(if p.dark { 0.07 } else { 0.045 }),
+        18.0,
+        body,
+    );
+    icons::lucide(
+        frame,
+        icons::LucideIcon::Link,
+        center(circle),
+        16.0,
+        p.chrome_icon(),
+        body,
+    );
+
+    let title_w = frame.measure_faux(FontKind::Ui, weighted_faux(600), app.fonts.ui, empty_title);
+    let title_row = Rect::new(body.x, top + 44.0, body.w, 22.0);
     let title_x = body.x + ((body.w - title_w) / 2.0).max(12.0);
-    ui_text(
+    text_weighted(
         frame,
         app,
-        title_x,
-        title_row,
+        (app.fonts.ui, 600),
+        (title_x, title_row),
         empty_title,
-        p.text_muted,
+        p.text,
         body,
     );
 
@@ -418,9 +598,14 @@ fn draw_backlinks_body(app: &App, frame: &mut Frame<'_>, body: Rect) {
         badge_w.min(body.w - 16.0),
         badge_h,
     );
-    frame.rect_clipped(pill, p.group_bg, badge_h / 2.0, body);
+    frame.rect_clipped(
+        pill,
+        ink.alpha(if p.dark { 0.06 } else { 0.036 }),
+        badge_h / 2.0,
+        body,
+    );
     let outline = icons::rounded_outline(pill.x, pill.y, pill.w, pill.h, badge_h / 2.0);
-    frame.stroke(&outline, 1.0, p.border, body);
+    frame.stroke(&outline, 1.0, p.chrome_border(), body);
     let bw = frame.measure(FontKind::Ui, app.fonts.ui_small, badge);
     ui_text_small(
         frame,
@@ -476,16 +661,16 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
             let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
             draw_button(frame, p, rect, vh, hovered, false);
             let color = if !enabled {
-                p.text_dim.alpha(0.45)
+                p.chrome_icon().alpha(0.32)
             } else if hovered {
                 p.text
             } else {
-                p.text_muted
+                p.chrome_icon()
             };
             icons::nav_arrow(frame, center(rect), forward, color, rect);
         }
 
-        let actions_left = if front && app.layout.doc_actions.w > 0.0 {
+        let actions_left = if app.layout.doc_actions.w > 0.0 {
             app.layout.doc_actions.x - 10.0
         } else {
             vh.right() - 12.0
@@ -511,9 +696,9 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
                 let room = (remaining - reserve).max(24.0).min(remaining);
                 let text = ellipsize(frame, seg, app.fonts.ui, room);
                 let seg_color = if is_last && front {
-                    p.text
-                } else {
                     p.text_muted
+                } else {
+                    p.text_dim
                 };
                 x = ui_text(frame, app, x, row, &text, seg_color, row);
                 if !is_last && x + sep_w < row.right() {
@@ -539,21 +724,9 @@ pub(in crate::view) fn draw_view_header(app: &mut App, frame: &mut Frame<'_>, fr
                 frame.rect_clipped(Rect::new(x + 6.0, cy - 3.0, 6.0, 6.0), dot_color, 3.0, row);
             }
         }
-        let rule_w = (vh.w - 36.0).max(0.0);
-        if rule_w > 0.0 {
-            frame.rect_clipped(
-                Rect::new(vh.x + 18.0, (vh.bottom() - 1.0).max(vh.y), rule_w, 1.0),
-                p.text.alpha(if p.dark { 0.06 } else { 0.055 }),
-                0.0,
-                vh,
-            );
-        }
     });
 
-    if front
-        && app.layout.view_header.h > 0.0
-        && app.layout.doc_actions.y >= app.layout.view_header.y
-    {
-        draw_doc_actions(app, frame);
+    if app.layout.view_header.h > 0.0 && app.layout.doc_actions.y >= app.layout.view_header.y {
+        draw_doc_actions_for_pane(app, frame, front);
     }
 }

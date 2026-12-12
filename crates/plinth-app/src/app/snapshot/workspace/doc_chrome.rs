@@ -340,3 +340,138 @@ fn layout_overhaul_adaptive_topbar_popover_and_note_menu_work() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn doc_popover_outline_scrolls_by_wheel_and_scrollbar_drag() {
+    use std::fmt::Write;
+    use winit::dpi::PhysicalPosition;
+    use winit::event::MouseScrollDelta;
+
+    let dir = sample_folder("doc-chrome-outline-scroll");
+    let file = dir.join("long.md");
+    let mut text = String::from("# Root Heading\n\nIntro\n\n");
+    for idx in 1..=25 {
+        let _ = writeln!(text, "## Heading {idx:02}\n\nParagraph {idx}\n");
+    }
+    std::fs::write(&file, &text).unwrap();
+
+    let mut app = writing_app(&file);
+    if app.panels.sidebar.visible {
+        app.toggle_sidebar();
+    }
+    paint(&mut app);
+
+    let info_btn = app.doc_action_rects()[0].0;
+    click(&mut app, center(info_btn));
+    paint(&mut app);
+
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        shoot(&mut app, "popover-stats-light");
+    }
+
+    let outline_tab = app
+        .hits
+        .doc_popover_tabs
+        .iter()
+        .find(|(_, t)| *t == DocPopoverTab::Outline)
+        .unwrap()
+        .0;
+    click(&mut app, center(outline_tab));
+    paint(&mut app);
+
+    assert!(app.panels.doc_chrome.info_open);
+    assert_eq!(app.panels.doc_chrome.info_tab, DocPopoverTab::Outline);
+    assert_eq!(app.panels.outline.items.len(), 26);
+    assert!(app.doc_popover_outline_max_scroll() > 100.0);
+
+    let body = app.doc_popover_body_rect();
+    assert!(app.hits.doc_popover_outline.len() < 26);
+
+    // 1. 滚轮/触控板落在弹出卡内时直接滚动大纲。
+    app.on_mouse_move(body.x + body.w * 0.5, body.y + body.h * 0.5);
+    assert_eq!(
+        app.scroll_target_at(body.x + body.w * 0.5, body.y + body.h * 0.5),
+        crate::app::scroll::ScrollTarget::DocPopover
+    );
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        0.0, -140.0,
+    )));
+    paint(&mut app);
+    let after_wheel = app.panels.doc_chrome.outline_scroll;
+    assert!(after_wheel > 50.0);
+
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        shoot(&mut app, "popover-outline-light");
+    }
+
+    // 2. 拖动弹出卡右侧滚动条不会关闭浮层且可继续向下拖动到底。
+    let thumb = crate::layout::scrollbar_thumb(
+        body,
+        app.panels.doc_chrome.outline_scroll,
+        app.doc_popover_outline_content_height(),
+    )
+    .expect("outline scrollbar thumb");
+    let grab_x = thumb.x + thumb.w * 0.5;
+    let grab_y = thumb.y + thumb.h * 0.5;
+    app.on_mouse_move(grab_x, grab_y);
+    assert_eq!(app.pointer.hover, Hover::Scrollbar(Scrollbar::DocPopover));
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(grab_x, body.bottom() - 8.0);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert!(app.panels.doc_chrome.info_open);
+    assert!(app.panels.doc_chrome.outline_scroll > after_wheel);
+
+    let last_target = app.hits.doc_popover_outline.last().unwrap().1;
+    assert_eq!(
+        last_target,
+        crate::app::workspace::outline::OutlineTarget::Row(25)
+    );
+
+    let backlinks_tab = app
+        .hits
+        .doc_popover_tabs
+        .iter()
+        .find(|(_, t)| *t == DocPopoverTab::Backlinks)
+        .unwrap()
+        .0;
+    click(&mut app, center(backlinks_tab));
+    paint(&mut app);
+    if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+        shoot(&mut app, "popover-backlinks-light");
+
+        let mut dark = app_with(&file, true);
+        dark.panels.sidebar.legacy_chrome = false;
+        dark.relayout();
+        if dark.panels.sidebar.visible {
+            dark.toggle_sidebar();
+        }
+        paint(&mut dark);
+        let dark_info = dark.doc_action_rects()[0].0;
+        click(&mut dark, center(dark_info));
+        paint(&mut dark);
+        shoot(&mut dark, "popover-stats-dark");
+
+        let dark_outline = dark
+            .hits
+            .doc_popover_tabs
+            .iter()
+            .find(|(_, t)| *t == DocPopoverTab::Outline)
+            .unwrap()
+            .0;
+        click(&mut dark, center(dark_outline));
+        paint(&mut dark);
+        let dark_body = dark.doc_popover_body_rect();
+        dark.on_mouse_move(
+            dark_body.x + dark_body.w * 0.5,
+            dark_body.y + dark_body.h * 0.5,
+        );
+        dark.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            0.0, -140.0,
+        )));
+        paint(&mut dark);
+        shoot(&mut dark, "popover-outline-dark");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

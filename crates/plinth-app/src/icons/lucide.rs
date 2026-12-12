@@ -215,11 +215,13 @@ lucide_table! {
 #[inline]
 fn stroke_for_size(size: f32) -> f32 {
     if size <= 10.5 {
-        1.18
+        1.05
     } else if size <= 13.5 {
-        1.25
+        1.15
+    } else if size <= 16.5 {
+        1.22
     } else {
-        1.35
+        1.30
     }
 }
 

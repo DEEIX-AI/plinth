@@ -21,12 +21,15 @@ const DOC_ACTIONS_GAP: f32 = 2.0;
 const DOC_ICON_W: f32 = 26.0;
 
 /// 浮动信息卡尺寸常量（逻辑像素）。
-pub(crate) const POPOVER_W: f32 = 272.0;
-pub(crate) const POPOVER_HEADER_H: f32 = 34.0;
-pub(crate) const POPOVER_TAB_H: f32 = 34.0;
-const POPOVER_STATS_H: f32 = 304.0;
-const POPOVER_OUTLINE_H: f32 = 320.0;
-const POPOVER_BACKLINKS_H: f32 = 196.0;
+pub(crate) const POPOVER_W: f32 = 292.0;
+pub(crate) const POPOVER_TOP_H: f32 = 44.0;
+pub(crate) const POPOVER_OUTLINE_ROW: f32 = 30.0;
+pub(crate) const POPOVER_OUTLINE_PAD_TOP: f32 = 8.0;
+pub(crate) const POPOVER_OUTLINE_PAD_BOTTOM: f32 = 12.0;
+const POPOVER_STATS_H: f32 = 296.0;
+const POPOVER_OUTLINE_MIN_H: f32 = 156.0;
+const POPOVER_OUTLINE_MAX_H: f32 = 384.0;
+const POPOVER_BACKLINKS_H: f32 = 208.0;
 
 /// 右上角浮动操作胶囊中的两个按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,11 +77,15 @@ pub struct DocChromeState {
     pub(crate) outline_scroll: f32,
     /// 绘制期间记录的大纲内容高度（逻辑像素）。
     pub(crate) outline_content_h: f32,
+    /// 下次绘制弹出卡大纲时自动将当前标题滚动到可见范围内。
+    pub(crate) outline_needs_reveal: bool,
 }
 
 /// 浮动信息卡「统计」标签页展示的活动文档只读摘要。
 pub(crate) struct DocumentStats {
     pub status: &'static str,
+    pub dirty: bool,
+    pub readonly: bool,
     pub words: usize,
     pub chars: usize,
     pub paragraphs: usize,
@@ -152,6 +159,8 @@ impl App {
             self.overlays.menu_button = None;
             if self.panels.doc_chrome.info_tab == DocPopoverTab::Outline {
                 self.sync_outline(Instant::now());
+                self.panels.doc_chrome.outline_scroll = 0.0;
+                self.panels.doc_chrome.outline_needs_reveal = true;
             }
         }
         self.request_redraw();
@@ -188,6 +197,7 @@ impl App {
         }
         self.panels.doc_chrome.info_tab = tab;
         self.panels.doc_chrome.outline_scroll = 0.0;
+        self.panels.doc_chrome.outline_needs_reveal = tab == DocPopoverTab::Outline;
         if tab == DocPopoverTab::Outline {
             self.sync_outline(Instant::now());
         }
@@ -201,6 +211,18 @@ impl App {
         }
     }
 
+    /// 弹出卡「大纲」标签页的内容总高度（逻辑像素）。
+    pub(crate) fn doc_popover_outline_content_height(&self) -> f32 {
+        let count = self.panels.outline.items.len();
+        if count == 0 {
+            0.0
+        } else {
+            POPOVER_OUTLINE_PAD_TOP
+                + POPOVER_OUTLINE_PAD_BOTTOM
+                + count as f32 * POPOVER_OUTLINE_ROW
+        }
+    }
+
     /// 弹出卡「大纲」标签页的最大滚动量（逻辑像素）。
     pub(crate) fn doc_popover_outline_max_scroll(&self) -> f32 {
         if !self.panels.doc_chrome.info_open
@@ -209,7 +231,12 @@ impl App {
             return 0.0;
         }
         let body = self.doc_popover_body_rect();
-        (self.panels.doc_chrome.outline_content_h - body.h).max(0.0)
+        let content = self
+            .panels
+            .doc_chrome
+            .outline_content_h
+            .max(self.doc_popover_outline_content_height());
+        (content - body.h).max(0.0)
     }
 
     /// 右上角胶囊内 2 个按钮（`ⓘ`、`⋮`）各自的命中矩形。
@@ -240,7 +267,14 @@ impl App {
         let w = POPOVER_W.min((win.w - 20.0).max(120.0));
         let target_h = match self.panels.doc_chrome.info_tab {
             DocPopoverTab::Stats => POPOVER_STATS_H,
-            DocPopoverTab::Outline => POPOVER_OUTLINE_H,
+            DocPopoverTab::Outline => {
+                let content = self.doc_popover_outline_content_height();
+                if content <= 0.0 {
+                    POPOVER_OUTLINE_MIN_H
+                } else {
+                    (POPOVER_TOP_H + content).clamp(POPOVER_OUTLINE_MIN_H, POPOVER_OUTLINE_MAX_H)
+                }
+            }
             DocPopoverTab::Backlinks => POPOVER_BACKLINKS_H,
         };
         let top = (self.layout.doc_actions.bottom() + 4.0)
@@ -253,13 +287,13 @@ impl App {
         Rect::new(x, top, w, h)
     }
 
-    /// 浮动信息卡内容区（从标题与 3 段切换条以下开始）。
+    /// 浮动信息卡内容区（从 3 段切换条以下开始）。
     pub(crate) fn doc_popover_body_rect(&self) -> Rect {
         let card = self.doc_popover_rect();
         if card.w <= 0.0 || card.h <= 0.0 {
             return Rect::default();
         }
-        let top = card.y + POPOVER_HEADER_H + POPOVER_TAB_H;
+        let top = card.y + POPOVER_TOP_H;
         Rect::new(card.x, top, card.w, (card.bottom() - top).max(0.0))
     }
 
@@ -378,9 +412,11 @@ impl App {
     /// 计算当前活动文档的「统计」卡片数据。
     pub(crate) fn document_stats(&self) -> Option<DocumentStats> {
         let doc = self.editor.active()?;
-        let status = if doc.readonly {
+        let dirty = doc.is_dirty();
+        let readonly = doc.readonly;
+        let status = if readonly {
             t!("doc-stats-status-readonly")
-        } else if doc.is_dirty() {
+        } else if dirty {
             t!("doc-stats-status-modified")
         } else {
             t!("doc-stats-status-saved")
@@ -401,6 +437,8 @@ impl App {
         let (modified, created) = file_timestamps(doc.path.as_deref());
         Some(DocumentStats {
             status,
+            dirty,
+            readonly,
             words,
             chars,
             paragraphs,

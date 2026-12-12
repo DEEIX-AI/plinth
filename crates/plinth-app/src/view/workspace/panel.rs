@@ -524,11 +524,13 @@ fn draw_results(app: &mut App, frame: &mut Frame<'_>, parts: &PanelParts) {
             frame,
             (area, sidebar_span(app)),
             t!("workspace-search-no-results"),
-            Some(if app.panels.global.include_ignored {
-                t!("workspace-search-no-results-hint")
-            } else {
-                t!("workspace-search-no-results-hint-ignored")
-            }),
+            Some(
+                if app.panels.global.include_ignored || app.notebook_sidebar() {
+                    t!("workspace-search-no-results-hint")
+                } else {
+                    t!("workspace-search-no-results-hint-ignored")
+                },
+            ),
         );
         return;
     }
@@ -1165,7 +1167,12 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),
                 CollapseAll => Some((
                     nav.collapse_all,
-                    t!("workspace-tip-collapse-all").to_owned(),
+                    if app.tree_has_expanded_folders() {
+                        t!("workspace-tip-collapse-all")
+                    } else {
+                        t!("workspace-tip-expand-all")
+                    }
+                    .to_owned(),
                 )),
                 TreeMenu => Some((nav.tree_menu, t!("workspace-tip-sort").to_owned())),
                 ViewModeToggle => {

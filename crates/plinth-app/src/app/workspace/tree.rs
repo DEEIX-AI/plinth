@@ -1052,6 +1052,33 @@ impl App {
         );
     }
 
+    /// 工作区文件树当前是否存在已展开的目录行。
+    pub(crate) fn tree_has_expanded_folders(&self) -> bool {
+        self.editor.workspace.as_ref().is_some_and(|ws| {
+            ws.rows()
+                .iter()
+                .any(|e| e.kind == EntryKind::Dir && e.expanded)
+        })
+    }
+
+    /// 切换文件树全部收起/全部展开：有展开目录时全部收起，全部收起时展开各级目录。
+    pub(in crate::app) fn toggle_tree_expand_all(&mut self) {
+        if self.tree_has_expanded_folders() {
+            self.run_tree_tool(TreeTool::CollapseAll);
+            return;
+        }
+        let Some(ws) = &mut self.editor.workspace else {
+            return;
+        };
+        let limited = ws.expand_all();
+        self.panels.tree.motion = None;
+        self.clamp_tree_scroll();
+        if limited {
+            self.flash(t!("workspace-tree-expand-limit", count = EXPAND_DIRS));
+        }
+        self.request_redraw();
+    }
+
     /// 执行文件树工具栏上的工具 `tool`。
     pub(in crate::app) fn run_tree_tool(&mut self, tool: TreeTool) {
         match tool {
@@ -1117,7 +1144,7 @@ impl App {
 
     pub(crate) fn tree_row_height(&self) -> f32 {
         if self.notebook_sidebar() {
-            30.0
+            27.0
         } else {
             TREE_ROW
         }

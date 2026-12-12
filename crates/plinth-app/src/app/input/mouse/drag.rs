@@ -343,6 +343,19 @@ impl App {
                 self.request_redraw();
             }
             Drag::Scrollbar {
+                bar: Scrollbar::DocPopover,
+                grab,
+            } => {
+                let body = self.doc_popover_body_rect();
+                let max = self.doc_popover_outline_max_scroll();
+                if let Some(thumb) = scrollbar_thumb(body, 0.0, max + body.h) {
+                    self.settle_glide_of(crate::app::scroll::ScrollTarget::DocPopover);
+                    self.panels.doc_chrome.outline_scroll =
+                        scroll_for_thumb(body.y, body.h, thumb.h, y, grab, max);
+                }
+                self.request_redraw();
+            }
+            Drag::Scrollbar {
                 bar: Scrollbar::Terminal,
                 grab,
             } => self.drag_terminal_scrollbar(y, grab),

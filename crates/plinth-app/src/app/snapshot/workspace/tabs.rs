@@ -1130,9 +1130,9 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
             app.layout.sidebar.bottom() - 60.0,
         );
         assert_ne!(sidebar_bg, editor_bg);
-        // 顶栏轨道与编辑区同色，下方由极淡 1px 轮廓线分隔。
+        // 顶栏轨道与侧边栏同为次级底色，下方由极淡 1px 轮廓线分隔编辑区。
         let strip_bg = pixel(app.tabs.new_tab.right() + 24.0, app.layout.top_bar.y + 18.0);
-        assert_eq!(strip_bg, editor_bg);
+        assert_eq!(strip_bg, sidebar_bg);
         assert_ne!(
             pixel(
                 app.tabs.new_tab.right() + 24.0,

@@ -12,8 +12,9 @@ use crate::app::animation::SCROLL_GLIDE;
 use crate::app::scroll::editor::GLIDE_MIN_ROWS;
 
 /// 只保存一个竖直滚动位置的区域，见 [`App::pane_scroll`]；绘制前逐一对齐。
-const PANES: [ScrollTarget; 7] = [
+const PANES: [ScrollTarget; 8] = [
     ScrollTarget::Picker,
+    ScrollTarget::DocPopover,
     ScrollTarget::Tabs,
     ScrollTarget::Outline,
     ScrollTarget::Results,
@@ -160,6 +161,7 @@ impl App {
     fn pane_row(&self, target: ScrollTarget) -> f32 {
         match target {
             ScrollTarget::Picker => PICKER_ROW,
+            ScrollTarget::DocPopover => crate::app::workspace::doc_chrome::POPOVER_OUTLINE_ROW,
             ScrollTarget::Markdown | ScrollTarget::Pdf => self.fonts.line_height,
             _ => TREE_ROW,
         }

@@ -31,6 +31,20 @@ impl App {
             if let Some(tab) = hit(&self.hits.doc_popover_tabs, x, y) {
                 return Target::DocPopoverTab(tab);
             }
+            if self.doc_popover_outline_shown() {
+                let body = self.doc_popover_body_rect();
+                let content = self.doc_popover_outline_content_height();
+                if body.contains(x, y)
+                    && x >= body.right() - SCROLLBAR_HIT
+                    && let Some(thumb) =
+                        scrollbar_thumb(body, self.panels.doc_chrome.outline_scroll, content)
+                {
+                    return Target::Scrollbar(
+                        Scrollbar::DocPopover,
+                        thumb_grab(y, thumb.y, thumb.h),
+                    );
+                }
+            }
             if let Some(target) = hit(&self.hits.doc_popover_outline, x, y) {
                 return Target::DocPopoverOutline(target);
             }

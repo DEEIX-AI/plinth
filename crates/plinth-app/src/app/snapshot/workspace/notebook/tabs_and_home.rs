@@ -212,3 +212,49 @@ fn notebook_sidebar_focus_ring_requires_second_click_and_trims_guides() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+fn notebook_single_tab_breadcrumb_exposes_history_navigation_buttons() {
+    let dir = sample_folder("minc-single-tab-history");
+    let root = dir.join("Notebook");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = plinth_config::files::canonicalize(&root).unwrap();
+    let alpha = root.join("alpha.md");
+    let beta = root.join("beta.md");
+    std::fs::write(&alpha, "# Alpha\n").unwrap();
+    std::fs::write(&beta, "# Beta\n").unwrap();
+
+    let mut app = blank_app(false);
+    app.panels.sidebar.legacy_chrome = false;
+    App::apply_preview_state(&mut app.editor, &app.state);
+    app.open_path(&root);
+    paint(&mut app);
+
+    let alpha_at = tree_row_center(&app, row_of(&app, "alpha.md"));
+    app.pointer.last_click = None;
+    click(&mut app, alpha_at);
+    paint(&mut app);
+
+    let beta_at = tree_row_center(&app, row_of(&app, "beta.md"));
+    app.pointer.last_click = None;
+    click(&mut app, beta_at);
+    paint(&mut app);
+
+    assert!(!app.tab_strip_shown());
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(beta.as_path())
+    );
+    let [back, fwd] = app.hits.workspace_history;
+    assert!(back.w > 0.0 && fwd.w > 0.0);
+    assert!(app.can_step_workspace_path(false));
+
+    click(&mut app, (back.x + back.w * 0.5, back.y + back.h * 0.5));
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_deref()),
+        Some(alpha.as_path())
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

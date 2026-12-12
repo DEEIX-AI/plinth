@@ -418,7 +418,7 @@ fn notebook_sidebar_reaches_search_creation_and_outline() {
     assert!(app.sidebar_tabs().is_empty());
     let nav = &app.panels.sidebar.navigation;
     assert_eq!(nav.explorer_bar.y, TOP_BAR_END);
-    assert_eq!(app.layout.tree.y, nav.explorer_bar.bottom() + 2.0);
+    assert_eq!(app.layout.tree.y, nav.explorer_bar.bottom() + 4.0);
     assert!(nav.footer.bottom() <= app.layout.sidebar.bottom());
     assert!(nav.files_tab.right() <= nav.search.x && nav.search.right() <= nav.outline.x);
     assert!(nav.new_note.right() < nav.new_folder.x && nav.new_folder.right() < nav.tree_menu.x);
@@ -1222,10 +1222,20 @@ fn notebook_root_row_returns_home_and_collapses_all_subfolders() {
     assert!(ws.row_of(&nested).is_none());
     assert!(ws.row_of(&idea).is_none());
 
-    // 在库浏览页下点击“全部折叠”同样只收起目录树，保持当前库浏览状态与无展开目录。
+    // 在库浏览页下全部收起后再次点击该切换按钮：全部展开所有子目录，再点击则全部收起。
     app.browse_library_folder(folder.clone(), crate::app::Focus::Editor);
     paint(&mut app);
     assert_eq!(app.library.folder.as_deref(), Some(folder.as_path()));
+    assert!(!app.tree_has_expanded_folders());
+    press(&mut app, collapse_all);
+    assert!(app.library_shown());
+    let ws = app.editor.workspace.as_ref().unwrap();
+    assert!(ws.has_expanded_subfolders());
+    for directory in [&folder, &nested, &other] {
+        assert!(ws.rows()[ws.row_of(directory).unwrap()].expanded);
+    }
+    assert!(ws.row_of(&idea).is_some());
+
     press(&mut app, collapse_all);
     assert!(app.library_shown());
     assert!(

@@ -114,8 +114,13 @@ fn tooltip_uses_concise_stateful_labels_and_inverted_tag_with_arrow() {
     check_tip(&mut app, new_folder, "新建文件夹");
     check_tip(&mut app, tree_menu, "排序");
     check_tip(&mut app, view_mode, "平铺");
-    check_tip(&mut app, collapse_all, "全部收起");
+    check_tip(&mut app, collapse_all, "全部展开");
     check_tip(&mut app, settings, "设置");
+
+    app.toggle_tree_expand_all();
+    check_tip(&mut app, collapse_all, "全部收起");
+    app.toggle_tree_expand_all();
+    check_tip(&mut app, collapse_all, "全部展开");
 
     app.panels.sidebar.file_mode = SidebarFileMode::FlatList;
     check_tip(&mut app, view_mode, "树形");

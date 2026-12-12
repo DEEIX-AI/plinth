@@ -280,6 +280,7 @@ workspace-conflict-modified = 「{ $name }」已被其他程序修改
 workspace-tip-expand = 展开
 workspace-tip-collapse = 收起
 workspace-tip-collapse-all = 全部收起
+workspace-tip-expand-all = 全部展开
 workspace-tip-files = 文件
 workspace-tip-search = 搜索
 workspace-tip-outline = 大纲

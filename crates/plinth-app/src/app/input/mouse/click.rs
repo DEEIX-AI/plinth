@@ -271,6 +271,9 @@ impl App {
             Target::Scrollbar(Scrollbar::Picker, grab) => {
                 self.grab_scrollbar(Scrollbar::Picker, grab)
             }
+            Target::Scrollbar(Scrollbar::DocPopover, grab) => {
+                self.grab_scrollbar(Scrollbar::DocPopover, grab)
+            }
             _ if self.overlays.picker.open => self.close_picker(),
             Target::Scrollbar(bar @ (Scrollbar::Panel | Scrollbar::Outline), grab) => {
                 self.grab_scrollbar(bar, grab);

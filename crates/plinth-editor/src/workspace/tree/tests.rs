@@ -292,6 +292,11 @@ fn lazy_expand_cache_and_reveal() {
     assert_eq!(names, vec!["docs", "src", "README.md"]);
     assert_eq!(ws.selected_entry().map(|e| e.name.as_str()), Some("src"));
 
+    // 全部展开后恢复各级子目录。
+    assert!(!ws.expand_all());
+    assert!(ws.has_expanded_subfolders());
+    assert!(ws.row_of(&made).is_some());
+
     fs::remove_dir_all(&root).unwrap();
 }
 
