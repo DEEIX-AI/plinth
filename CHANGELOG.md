@@ -1,4 +1,4 @@
-## 0.1.0-beta.1 · 2026-12-13
+## 0.1.0-beta.2 · 2026-12-13
 
 ### ✨ Feature
 
@@ -15,8 +15,9 @@
 ### 🐛 Fixed
 
 - Fix offline English negative contraction recognition in spell checking and eliminate a single-pane preview scheduling race ([#272](https://github.com/DEEIX-AI/plinth/issues/272))
+- Fix Linux RPM and Debian prerelease package version formatting ([#277](https://github.com/DEEIX-AI/plinth/issues/277))
 
-[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.1)
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.2)
 
 ## 0.0.8 · 2026-12-12
 

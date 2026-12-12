@@ -1,4 +1,4 @@
-## 0.1.0-beta.1 · 2026-12-13
+## 0.1.0-beta.2 · 2026-12-13
 
 ### ✨ 新功能
 
@@ -15,8 +15,9 @@
 ### 🐛 问题修复
 
 - 修复离线英文拼写检查中否定缩写的识别问题，并消除单窗格预览后台解析竞态（[#272](https://github.com/DEEIX-AI/plinth/issues/272)）
+- 修复 Linux RPM 与 Debian 测试版安装包的版本号格式化问题（[#277](https://github.com/DEEIX-AI/plinth/issues/277)）
 
-[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.1)
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.2)
 
 ## 0.0.8 · 2026-12-12
 
