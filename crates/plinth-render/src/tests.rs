@@ -1183,3 +1183,167 @@ fn within_damage_and_cell_painter_skip_off_damage_content() {
     );
     assert!(partial_px[70 * 200..].iter().all(|&p| p == bg.argb()));
 }
+
+#[test]
+fn subpixel_antialias_renders_rgb_fringes_and_falls_back_on_transparent() {
+    let mut renderer = Renderer::offscreen(200.0, 48.0, 1.0, Color::hex(0xffffff), None, None)
+        .expect("系统里有界面字体");
+    renderer.set_text_antialias(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+    assert_eq!(
+        renderer.text_antialias(),
+        TextAntialias::Subpixel(SubpixelOrder::Rgb)
+    );
+    renderer.draw(|frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    let subpixel = &renderer.image().unwrap().pixels;
+    assert!(
+        subpixel.iter().any(|&p| ((p >> 16) & 0xff) != (p & 0xff)),
+        "LCD subpixel rendering should differ between R and B channels on glyph edges"
+    );
+
+    renderer.set_text_antialias(TextAntialias::Grayscale);
+    renderer.draw(|frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    let gray = &renderer.image().unwrap().pixels;
+    assert!(
+        gray.iter()
+            .all(|&p| ((p >> 16) & 0xff) == ((p >> 8) & 0xff) && ((p >> 8) & 0xff) == (p & 0xff))
+    );
+
+    renderer.set_text_antialias(TextAntialias::Subpixel(SubpixelOrder::Rgb));
+    let transparent = renderer.draw_transparent(200.0, 48.0, |frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    assert!(transparent.pixels.iter().any(|&p| (p >> 24) > 0));
+    assert!(
+        transparent
+            .pixels
+            .iter()
+            .all(|&p| ((p >> 16) & 0xff) == ((p >> 8) & 0xff) && ((p >> 8) & 0xff) == (p & 0xff))
+    );
+}
+
+#[test]
+fn desktop_monochrome_antialias_thresholds_coverage() {
+    let mut renderer = Renderer::offscreen(200.0, 48.0, 1.0, Color::hex(0xffffff), None, None)
+        .expect("系统里有界面字体");
+    renderer.set_text_antialias(TextAntialias::System);
+    assert!(renderer.set_desktop_text_settings(DesktopTextSettings {
+        antialias: Some(DesktopAntialias::None),
+        hinting: Some(true),
+    }));
+    assert!(!renderer.set_desktop_text_settings(DesktopTextSettings {
+        antialias: Some(DesktopAntialias::None),
+        hinting: Some(true),
+    }));
+    renderer.draw(|frame| {
+        let all = frame.bounds();
+        frame.text(
+            FontKind::Ui,
+            14.0,
+            10.0,
+            28.0,
+            "Sharp",
+            Color::hex(0x000000),
+            all,
+        );
+    });
+    let px = &renderer.image().unwrap().pixels;
+    assert!(px.contains(&0xff00_0000));
+    assert!(px.iter().all(|&p| p == 0xffff_ffff || p == 0xff00_0000));
+}
+
+#[test]
+fn context_sliced_text_in_keeps_consistency_across_split_ranges() {
+    let text = "中文“引用”Hello";
+    let split = "中文".len();
+    let bg = Color::hex(0x1e1e1e);
+    let fg = Color::hex(0xe5e7eb);
+
+    let mut whole_r = Renderer::offscreen(300.0, 48.0, 2.0, bg, None, None).unwrap();
+    let mut whole_w = 0.0;
+    whole_r.draw(|frame| {
+        let all = frame.bounds();
+        whole_w = frame.text_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            (8.0, 30.0),
+            text,
+            0..text.len(),
+            fg,
+            all,
+        );
+    });
+
+    let mut split_r = Renderer::offscreen(300.0, 48.0, 2.0, bg, None, None).unwrap();
+    split_r.draw(|frame| {
+        let all = frame.bounds();
+        let m_all = frame.measure_in(FontKind::Ui, Faux::default(), 16.0, text, 0..text.len());
+        let m_1 = frame.measure_in(FontKind::Ui, Faux::default(), 16.0, text, 0..split);
+        let m_2 = frame.measure_in(FontKind::Ui, Faux::default(), 16.0, text, split..text.len());
+        let adv_2: f32 = frame
+            .advances_in(FontKind::Ui, Faux::default(), 16.0, text, split..text.len())
+            .iter()
+            .sum();
+        assert!((m_all - (m_1 + m_2)).abs() < 1e-4);
+        assert!((m_2 - adv_2).abs() < 1e-4);
+
+        let mid = frame.text_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            (8.0, 30.0),
+            text,
+            0..split,
+            fg,
+            all,
+        );
+        let end = frame.text_in(
+            FontKind::Ui,
+            Faux::default(),
+            16.0,
+            (mid, 30.0),
+            text,
+            split..text.len(),
+            fg,
+            all,
+        );
+        assert!((mid - 8.0 - m_1).abs() < 1e-4);
+        assert!((end - whole_w).abs() < 1e-4);
+    });
+
+    assert_eq!(
+        whole_r.image().unwrap().pixels,
+        split_r.image().unwrap().pixels
+    );
+}

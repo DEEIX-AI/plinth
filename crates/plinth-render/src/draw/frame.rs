@@ -6,11 +6,13 @@ use std::sync::Arc;
 
 use super::*;
 use crate::draw::canvas::BLEND_COST;
-use crate::text::complex::{Cluster, needs_bidi, needs_shaping};
+use crate::text::antialias::Raster;
+use crate::text::complex::{Cluster, needs_shaping};
 use plinth_emoji as sequence;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod cells;
+mod text;
 
 pub use cells::CellPainter;
 
@@ -22,7 +24,7 @@ struct GlyphOp {
     area: IRect,
     clip: IRect,
     color: u32,
-    color_glyph: bool,
+    format: GlyphFormat,
 }
 
 /// 延迟并发混合的字形队列；遇到重叠的非字形绘制或帧结束时统一按行带冲刷。
@@ -72,6 +74,10 @@ pub struct Frame<'a> {
     pub(crate) toward: Option<(Color, f32)>,
     /// 背景色，`0xAARRGGBB`。
     pub(crate) background: u32,
+    /// 文字抗锯齿策略。
+    pub(crate) antialias: TextAntialias,
+    /// 画布是否不透明（透明离屏画布退回灰度文字抗锯齿）。
+    pub(crate) opaque: bool,
     /// 已随背景色绘制的底色矩形（物理像素），见 [`Frame::base`]。
     pub(crate) based: &'a [(IRect, u32)],
     /// 待并发混合的字形队列；单线程或透明离屏帧为 `None`。
@@ -96,11 +102,7 @@ impl<'a> Frame<'a> {
         crate::parallel::bands(lines, stride, threads, work, |first, band| {
             let mut band = Canvas::band(band, bounds.y0 as usize + first, shape);
             for op in ops {
-                if op.color_glyph {
-                    band.rgba(op.area, &op.data, op.color, op.clip);
-                } else {
-                    band.coverage(op.area, &op.data, op.color, op.clip);
-                }
+                band.glyph(op.format, op.area, &op.data, op.color, op.clip);
             }
         });
         pending.ops.clear();
@@ -123,22 +125,19 @@ impl<'a> Frame<'a> {
         area: IRect,
         clip: IRect,
         data: Arc<[u8]>,
-        color_glyph: bool,
+        format: GlyphFormat,
         packed_color: u32,
     ) {
         let visible = area.intersect(clip).intersect(self.canvas.region);
-        if visible.is_empty()
-            || (color_glyph && packed_color == 0)
-            || (!color_glyph && (packed_color >> 24) == 0)
-        {
+        let transparent = match format {
+            GlyphFormat::Color => packed_color == 0,
+            GlyphFormat::Coverage | GlyphFormat::Subpixel => (packed_color >> 24) == 0,
+        };
+        if visible.is_empty() || transparent {
             return;
         }
         let Some(pending) = self.pending.as_deref_mut() else {
-            if color_glyph {
-                self.canvas.rgba(area, &data, packed_color, clip);
-            } else {
-                self.canvas.coverage(area, &data, packed_color, clip);
-            }
+            self.canvas.glyph(format, area, &data, packed_color, clip);
             return;
         };
         pending.bounds = Some(pending.bounds.map_or(visible, |b| b.union(visible)));
@@ -148,7 +147,7 @@ impl<'a> Frame<'a> {
             area,
             clip,
             color: packed_color,
-            color_glyph,
+            format,
         });
         if pending.ops.len() >= PENDING_LIMIT {
             self.flush();
@@ -693,6 +692,9 @@ impl<'a> Frame<'a> {
             ..
         } = self.glyphs.lookup_faux(kind, faux, size, c);
         let s = self.scale;
+        let (_, hinted) = self
+            .glyphs
+            .raster_for(slot, size * s, self.antialias, self.opaque);
         let key = GlyphKey {
             slot,
             glyph,
@@ -702,6 +704,8 @@ impl<'a> Frame<'a> {
             bold: faux_bold,
             dark: self.dark,
             squeeze: 0,
+            raster: Raster::Grayscale,
+            hinted,
         };
         let glyph = self.glyphs.get(key, size * s, self.gamma)?;
         (glyph.height > 0).then(|| {
@@ -792,9 +796,20 @@ impl<'a> Frame<'a> {
                     };
                     let snapped = (quarters / 4.0).floor();
                     let subpixel = (quarters - snapped * 4.0) as u8;
+                    let (raster, hinted) = self.glyphs.raster_for(
+                        0,
+                        size * s,
+                        if self.antialias == TextAntialias::System {
+                            TextAntialias::Grayscale
+                        } else {
+                            self.antialias
+                        },
+                        self.opaque,
+                    );
                     if let Some(glyph) = self.glyphs.preview.rasterize(
                         &mut self.glyphs.scalers,
-                        self.glyphs.hinting,
+                        hinted,
+                        raster,
                         id,
                         family,
                         glyph_id,
@@ -809,13 +824,13 @@ impl<'a> Frame<'a> {
                             glyph.width as i32,
                             glyph.height as i32,
                         );
-                        let (data, color_glyph) = (Arc::clone(&glyph.data), glyph.color);
-                        let packed = if color_glyph {
+                        let (data, format) = (Arc::clone(&glyph.data), glyph.format);
+                        let packed = if format == GlyphFormat::Color {
                             (faded.a.clamp(0.0, 1.0) * 255.0) as u32
                         } else {
                             faded.argb()
                         };
-                        self.push_glyph(area, clip_px, data, color_glyph, packed);
+                        self.push_glyph(area, clip_px, data, format, packed);
                     }
                 }
                 pen += advance;
@@ -862,45 +877,16 @@ impl<'a> Frame<'a> {
         color: Color,
         clip: Rect,
     ) -> f32 {
-        let clip_px = clip
-            .intersect(self.limit)
-            .to_pixels_outer(self.scale)
-            .intersect(self.canvas.region);
-        if clip_px.is_empty() {
-            return x + self.measure_faux(kind, faux, size, text);
-        }
-        let mut pen = x;
-        if text.chars().any(|c| needs_shaping(c) || needs_bidi(c)) {
-            let clusters = self.glyphs.visual_clusters(kind, faux, size, text);
-            for cluster in clusters.iter() {
-                self.paint_cluster(kind, faux, size, (pen, baseline), cluster, color, clip);
-                pen += cluster.width;
-            }
-            return pen;
-        }
-
-        for unit in sequence::units(text) {
-            // 超出裁剪框右边的部分只累加宽度，不光栅化。
-            let visible = pen <= clip.right().min(self.limit.right());
-            match unit {
-                sequence::Unit::Char(c) => {
-                    let resolved = self.glyphs.lookup_faux(kind, faux, size, c);
-                    if visible {
-                        let at = (pen, baseline);
-                        self.draw_glyph(kind, faux, size, at, c, resolved, color, clip);
-                    }
-                    pen += resolved.advance;
-                }
-                sequence::Unit::Sequence(unit) if visible => {
-                    pen += self.draw_sequence(kind, faux, size, (pen, baseline), unit, color, clip);
-                }
-                sequence::Unit::Sequence(unit) => {
-                    pen += self.glyphs.sequence_advance(kind, faux, size, unit);
-                }
-            }
-        }
-
-        pen
+        self.text_in(
+            kind,
+            faux,
+            size,
+            (x, baseline),
+            text,
+            0..text.len(),
+            color,
+            clip,
+        )
     }
 
     /// 按排版阶段算好的逐字前进宽度 `advances` 与首字左移量 `lead_shift` 绘制一段文字，
@@ -1311,6 +1297,9 @@ impl<'a> Frame<'a> {
             return;
         }
 
+        let (raster, hinted) = self
+            .glyphs
+            .raster_for(slot, size * s, self.antialias, self.opaque);
         let key = GlyphKey {
             slot,
             glyph,
@@ -1322,6 +1311,8 @@ impl<'a> Frame<'a> {
             bold: faux_bold,
             dark: self.dark,
             squeeze: 0,
+            raster,
+            hinted,
         };
         let Some(glyph) = self.glyphs.get(key, size * s, self.gamma) else {
             return;
@@ -1333,13 +1324,13 @@ impl<'a> Frame<'a> {
             glyph.width as i32,
             glyph.height as i32,
         );
-        let (data, color_glyph) = (Arc::clone(&glyph.data), glyph.color);
-        let packed = if color_glyph {
+        let (data, format) = (Arc::clone(&glyph.data), glyph.format);
+        let packed = if format == GlyphFormat::Color {
             (color.a.clamp(0.0, 1.0) * 255.0) as u32
         } else {
             color.argb()
         };
-        self.push_glyph(area, clip, data, color_glyph, packed);
+        self.push_glyph(area, clip, data, format, packed);
     }
 }
 

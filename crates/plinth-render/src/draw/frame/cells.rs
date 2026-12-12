@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{Frame, full_width};
 use crate::CanvasColor;
 use crate::draw::canvas::IRect;
-use crate::text::glyphs::{CellGlyph, GlyphKey, MAX_SQUEEZE, squeeze_for};
+use crate::text::glyphs::{CellGlyph, GlyphFormat, GlyphKey, MAX_SQUEEZE, squeeze_for};
 use crate::{Color, FontKind, Rect};
 
 /// 单行等宽网格文字的批量绘制上下文（由 [`Frame::cell_painter`] 创建）。
@@ -67,6 +67,12 @@ impl CellPainter<'_, '_> {
             (snapped as i32, (quarters - snapped * 4.0) as u8)
         };
 
+        let (raster, hinted) = self.frame.glyphs.raster_for(
+            info.slot,
+            self.size_px,
+            self.frame.antialias,
+            self.frame.opaque,
+        );
         let key = GlyphKey {
             slot: info.slot,
             glyph: info.glyph,
@@ -76,6 +82,8 @@ impl CellPainter<'_, '_> {
             bold: false,
             dark: self.frame.dark,
             squeeze: 0,
+            raster,
+            hinted,
         };
         let Some(glyph) = self.frame.glyphs.get(key, self.size_px, self.frame.gamma) else {
             return;
@@ -87,10 +95,14 @@ impl CellPainter<'_, '_> {
             glyph.width as i32,
             glyph.height as i32,
         );
-        let (data, color_glyph) = (Arc::clone(&glyph.data), glyph.color);
-        let packed = if color_glyph { alpha } else { argb };
+        let (data, format) = (Arc::clone(&glyph.data), glyph.format);
+        let packed = if format == GlyphFormat::Color {
+            alpha
+        } else {
+            argb
+        };
         self.frame
-            .push_glyph(area, self.clip_px, data, color_glyph, packed);
+            .push_glyph(area, self.clip_px, data, format, packed);
     }
 
     /// 把前进宽度超出其格宽的字符压窄或按四分之一像素步进缩字号后放进 `x..x + width`，
@@ -113,6 +125,12 @@ impl CellPainter<'_, '_> {
             return;
         }
         let orig_q = (self.size * 4.0).round().max(1.0) as u32;
+        let (raster, hinted) = self.frame.glyphs.raster_for(
+            info.slot,
+            self.size_px,
+            self.frame.antialias,
+            self.frame.opaque,
+        );
         let mut key = GlyphKey {
             slot: info.slot,
             glyph: info.glyph,
@@ -122,6 +140,8 @@ impl CellPainter<'_, '_> {
             bold: false,
             dark: self.frame.dark,
             squeeze: 0,
+            raster,
+            hinted,
         };
         let mut draw_size_px = self.size_px;
         let Some(measured) = self.frame.glyphs.get(key, draw_size_px, self.frame.gamma) else {
@@ -133,14 +153,14 @@ impl CellPainter<'_, '_> {
         let ink_x0 = (x * s).floor() as i32 + left;
         let ink_x1 = (x * s).ceil() as i32 + left + width_px;
 
-        let (pen_x_px, draw_baseline_px, data, color_glyph) = if ink_x0 >= cell_x0
+        let (pen_x_px, draw_baseline_px, data, format) = if ink_x0 >= cell_x0
             && ink_x1 <= cell_x0 + room
         {
             (
                 (x * s).round() as i32,
                 self.baseline_px,
                 Arc::clone(&measured.data),
-                measured.color,
+                measured.format,
             )
         } else {
             let mut draw_baseline_px = self.baseline_px;
@@ -172,6 +192,14 @@ impl CellPainter<'_, '_> {
                     let draw_size = q as f32 / 4.0;
                     draw_size_px = draw_size * s;
                     key.size = (draw_size_px * 4.0) as u32;
+                    let (raster, hinted) = self.frame.glyphs.raster_for(
+                        info.slot,
+                        draw_size_px,
+                        self.frame.antialias,
+                        self.frame.opaque,
+                    );
+                    key.raster = raster;
+                    key.hinted = hinted;
                     let Some(scaled) = self.frame.glyphs.get(key, draw_size_px, self.frame.gamma)
                     else {
                         return;
@@ -200,14 +228,18 @@ impl CellPainter<'_, '_> {
                 target - left,
                 draw_baseline_px,
                 Arc::clone(&final_glyph.data),
-                final_glyph.color,
+                final_glyph.format,
             )
         };
 
         let area = IRect::new(pen_x_px + left, draw_baseline_px - top, width_px, height_px);
-        let packed = if color_glyph { alpha } else { argb };
+        let packed = if format == GlyphFormat::Color {
+            alpha
+        } else {
+            argb
+        };
         self.frame
-            .push_glyph(area, self.clip_px, data, color_glyph, packed);
+            .push_glyph(area, self.clip_px, data, format, packed);
     }
 
     /// 在等宽网格上绘制 emoji 序列 `unit`（占 `cells` 格）；返回是否已合成绘制。

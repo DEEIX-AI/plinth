@@ -23,6 +23,7 @@ use winit::window::Window;
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
 pub use draw::frame::{CellPainter, Frame};
 pub use draw::snap::snap_stroke_width;
+pub use text::antialias::{DesktopAntialias, DesktopTextSettings, SubpixelOrder, TextAntialias};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};
@@ -31,7 +32,7 @@ pub use text::font_list::{
 };
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
-use cache::{FastMap, Generations};
+use cache::Generations;
 use draw::canvas::{Canvas, IRect};
 use draw::frame::Pending;
 use draw::stroke_cache::StrokeCache;
@@ -331,6 +332,8 @@ pub struct Renderer {
     has_hardware_carets: bool,
     /// 当前硬件光标层是否应当显示。
     caret_visible: bool,
+    /// 文字抗锯齿模式（默认为跟随系统）。
+    antialias: TextAntialias,
 }
 
 /// 脏区面积达到窗口总像素的 6/10 时直接整帧重绘。
@@ -476,6 +479,7 @@ impl Renderer {
             seam: Vec::new(),
             has_hardware_carets: false,
             caret_visible: true,
+            antialias: TextAntialias::System,
         })
     }
 
@@ -551,6 +555,7 @@ impl Renderer {
             seam: Vec::new(),
             has_hardware_carets: false,
             caret_visible: true,
+            antialias: TextAntialias::System,
         }
     }
 
@@ -596,6 +601,29 @@ impl Renderer {
             Target::Window(..) => None,
             Target::Image(images) => Some(&images.images[images.last]),
         }
+    }
+
+    /// 设置文字抗锯齿方式（见 [`TextAntialias`]）；模式改变时标记下一帧整帧重绘。
+    pub fn set_text_antialias(&mut self, antialias: TextAntialias) {
+        if self.antialias != antialias {
+            self.antialias = antialias;
+            self.stale = true;
+        }
+    }
+
+    /// 返回当前生效的文字抗锯齿策略。
+    pub fn text_antialias(&self) -> TextAntialias {
+        self.antialias
+    }
+
+    /// 更新桌面环境上报的文字渲染偏好（仅在 [`TextAntialias::System`] 下生效）；
+    /// 若设置变化则返回 `true` 并触发整帧重绘。
+    pub fn set_desktop_text_settings(&mut self, settings: DesktopTextSettings) -> bool {
+        let changed = self.glyphs.borrow_mut().set_desktop_settings(settings);
+        if changed {
+            self.stale = true;
+        }
+        changed
     }
 
     /// 设置背景色并重新计算覆盖率映射表，例如切换深浅主题时。
@@ -952,7 +980,7 @@ impl Renderer {
         glyphs.new_frame();
         let glyphs = &mut *glyphs;
         let (strokes, gamma, dark) = (&mut self.strokes, &self.gamma, self.dark);
-        let (scale, background) = (self.scale, self.background);
+        let (scale, background, antialias) = (self.scale, self.background, self.antialias);
         let cover = self.cover.take().map(|rect| {
             let mut area = rect.to_pixels(scale);
             (area.x0, area.y0, area.x1, area.y1) =
@@ -1008,6 +1036,8 @@ impl Renderer {
                         opacity: 1.0,
                         toward: None,
                         background,
+                        antialias,
+                        opaque: true,
                         based,
                         pending: (sub_threads > 1).then_some(&mut *pending),
                         hardware_carets: hardware_carets.take(),
@@ -1037,6 +1067,8 @@ impl Renderer {
                 opacity: 1.0,
                 toward: None,
                 background,
+                antialias,
+                opaque: true,
                 based,
                 pending: (full_threads > 1).then_some(pending),
                 hardware_carets,
@@ -1134,6 +1166,8 @@ impl Renderer {
                 opacity: 1.0,
                 toward: None,
                 background,
+                antialias: self.antialias,
+                opaque: false,
                 based: &[],
                 pending: None,
                 hardware_carets: None,

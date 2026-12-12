@@ -133,6 +133,36 @@ pub(crate) fn is_mark(c: char) -> bool {
     )
 }
 
+/// 字符 `c` 是否为字母（含表意文字）或十进制数字。
+pub(crate) fn is_letter_or_digit(c: char) -> bool {
+    matches!(
+        c.general_category(),
+        GeneralCategory::LowercaseLetter
+            | GeneralCategory::ModifierLetter
+            | GeneralCategory::OtherLetter
+            | GeneralCategory::TitlecaseLetter
+            | GeneralCategory::UppercaseLetter
+            | GeneralCategory::DecimalNumber
+    )
+}
+
+/// 字符 `c` 是否属于中日韩符号、偏旁部首、假名或兼容形式区段。
+pub(crate) fn in_cjk_block(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2E80..=0x2EFF
+            | 0x2F00..=0x2FDF
+            | 0x2FF0..=0x2FFF
+            | 0x3000..=0x30FF
+            | 0x3190..=0x319F
+            | 0x31C0..=0x31EF
+            | 0x3200..=0x33FF
+            | 0xFE10..=0xFE1F
+            | 0xFE30..=0xFE6F
+            | 0x1F200..=0x1F2FF
+    )
+}
+
 /// 返回双向文本中括号、尖括号等镜像字符的配对字符；没有镜像时返回 `None`。
 pub(crate) fn mirror(c: char) -> Option<char> {
     unicode_bidi_mirroring::get_mirrored(c)

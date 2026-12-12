@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use super::antialias::Raster;
 use super::face::Face;
 use super::font_list::{FontSpec, find_family};
 use super::glyphs::{Glyph, GlyphKey, Scalers, rasterize_with_gamma};
@@ -34,6 +35,8 @@ struct PreviewGlyphKey {
     size: u32,
     subpixel: u8,
     dark: bool,
+    raster: Raster,
+    hinted: bool,
 }
 
 /// 按需打开系统或自定义字体并为预览文字缓存前进宽度和字形位图。
@@ -150,6 +153,7 @@ impl PreviewFontCache {
         &mut self,
         scaler: &mut Scalers,
         hinting: bool,
+        raster: Raster,
         id: u32,
         spec: &str,
         glyph: u16,
@@ -168,6 +172,8 @@ impl PreviewFontCache {
             size: (size_px * 4.0) as u32,
             subpixel,
             dark,
+            raster,
+            hinted: hinting,
         };
         let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(PreviewGlyphKey, Glyph)>();
         let glyph_key = GlyphKey {
@@ -179,9 +185,11 @@ impl PreviewFontCache {
             bold: false,
             dark,
             squeeze: 0,
+            raster,
+            hinted: hinting,
         };
         let entry = glyphs.get_or_insert_with(key, cost, || {
-            rasterize_with_gamma(face, scaler, glyph_key, size_px, hinting, gamma)
+            rasterize_with_gamma(face, scaler, glyph_key, size_px, gamma)
         });
         (entry.width > 0 && entry.height > 0).then_some(&*entry)
     }

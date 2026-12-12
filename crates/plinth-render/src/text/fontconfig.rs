@@ -10,10 +10,18 @@ mod linux {
     use std::time::Duration;
 
     use ::fontconfig::{
-        FC_FAMILY, FC_SLANT, FC_SLANT_ITALIC, FC_WEIGHT, FC_WEIGHT_BOLD, Fontconfig, Pattern,
-        list_fonts,
+        FC_ANTIALIAS, FC_FAMILY, FC_HINT_NONE, FC_HINT_STYLE, FC_HINTING, FC_LCD_FILTER,
+        FC_LCD_LIGHT, FC_LCD_NONE, FC_PIXEL_SIZE, FC_RGBA, FC_RGBA_BGR, FC_RGBA_NONE, FC_RGBA_RGB,
+        FC_RGBA_VBGR, FC_RGBA_VRGB, FC_SLANT, FC_SLANT_ITALIC, FC_SLANT_OBLIQUE, FC_SLANT_ROMAN,
+        FC_WEIGHT, FC_WEIGHT_BOLD, Fontconfig, Pattern, list_fonts,
     };
+    use skrifa::Font;
+    use skrifa::font::attribute::Style;
 
+    use super::super::antialias::{
+        DesktopAntialias, DesktopTextSettings, LcdFilter, Rendering, SubpixelOrder,
+    };
+    use super::super::font_list::family_name;
     use crate::text::font_path::FontFile;
 
     pub(crate) struct Match {
@@ -114,6 +122,116 @@ mod linux {
             .iter()
             .any(|name| is_generic(name) || names_family(&found.families, name));
         (!added.is_empty() && installed).then_some(found)
+    }
+
+    pub(crate) fn rendering(
+        font: &Font,
+        pixel_size: f32,
+        desktop: DesktopTextSettings,
+        default_hinting: bool,
+    ) -> Option<Rendering> {
+        let config = current()?;
+        let attributes = font.default_attributes();
+        let slant = match attributes.style {
+            Style::Normal => FC_SLANT_ROMAN,
+            Style::Italic => FC_SLANT_ITALIC,
+            Style::Oblique(_) => FC_SLANT_OBLIQUE,
+        };
+        let mut pattern = Pattern::new(config).ok()?;
+        let name = CString::new(family_name(font)?).ok()?;
+        pattern.add_string(FC_FAMILY, &name).ok()?;
+        pattern
+            .add_integer(FC_WEIGHT, weight(attributes.weight.value().round() as u16))
+            .ok()?;
+        pattern.add_integer(FC_SLANT, slant).ok()?;
+        raw::add_double(&mut pattern, FC_PIXEL_SIZE, f64::from(pixel_size))?;
+        let rgba = match desktop.antialias {
+            Some(DesktopAntialias::None) | None => None,
+            Some(DesktopAntialias::Grayscale) => Some(FC_RGBA_NONE),
+            Some(DesktopAntialias::Subpixel(order)) => Some(match order {
+                SubpixelOrder::Rgb => FC_RGBA_RGB,
+                SubpixelOrder::Bgr => FC_RGBA_BGR,
+                SubpixelOrder::VerticalRgb => FC_RGBA_VRGB,
+                SubpixelOrder::VerticalBgr => FC_RGBA_VBGR,
+            }),
+        };
+        if let Some(antialias) = desktop.antialias {
+            raw::add_bool(
+                &mut pattern,
+                FC_ANTIALIAS,
+                antialias != DesktopAntialias::None,
+            )?;
+        }
+        if let Some(rgba) = rgba {
+            pattern.add_integer(FC_RGBA, rgba).ok()?;
+        }
+        if let Some(hinting) = desktop.hinting {
+            raw::add_bool(&mut pattern, FC_HINTING, hinting)?;
+        }
+        let found = raw::font_match(config, &mut pattern)?;
+        Some(rendering_of(
+            raw::boolean(&found, FC_ANTIALIAS),
+            raw::boolean(&found, FC_HINTING),
+            found.get_int(FC_HINT_STYLE).ok(),
+            found.get_int(FC_RGBA).ok(),
+            found.get_int(FC_LCD_FILTER).ok(),
+            default_hinting,
+        ))
+    }
+
+    fn rendering_of(
+        antialias: Option<bool>,
+        hinting: Option<bool>,
+        hint_style: Option<i32>,
+        rgba: Option<i32>,
+        lcd_filter: Option<i32>,
+        default_hinting: bool,
+    ) -> Rendering {
+        let subpixel = match rgba {
+            Some(FC_RGBA_RGB) => Some(SubpixelOrder::Rgb),
+            Some(FC_RGBA_BGR) => Some(SubpixelOrder::Bgr),
+            Some(FC_RGBA_VRGB) => Some(SubpixelOrder::VerticalRgb),
+            Some(FC_RGBA_VBGR) => Some(SubpixelOrder::VerticalBgr),
+            _ => None,
+        };
+        let filter = match lcd_filter {
+            Some(FC_LCD_NONE) => LcdFilter::None,
+            Some(FC_LCD_LIGHT) => LcdFilter::Light,
+            _ => LcdFilter::Default,
+        };
+        Rendering {
+            antialias: antialias.unwrap_or(true),
+            hinting: hinting.unwrap_or(default_hinting) && hint_style != Some(FC_HINT_NONE),
+            subpixel,
+            filter,
+        }
+    }
+
+    fn weight(opentype: u16) -> i32 {
+        const STEPS: [(i32, i32); 12] = [
+            (100, 0),
+            (200, 40),
+            (300, 50),
+            (350, 55),
+            (380, 75),
+            (400, 80),
+            (500, 100),
+            (600, 180),
+            (700, 200),
+            (800, 205),
+            (900, 210),
+            (1000, 215),
+        ];
+        let w = i32::from(opentype).clamp(100, 1000);
+        let i = STEPS
+            .iter()
+            .position(|&(ot, _)| ot >= w)
+            .unwrap_or(STEPS.len() - 1);
+        if i == 0 || STEPS[i].0 == w {
+            return STEPS[i].1;
+        }
+        let ((a, fa), (b, fb)) = (STEPS[i - 1], STEPS[i]);
+        fa + (fb - fa) * (w - a) / (b - a)
     }
 
     fn request<'a>(
@@ -416,6 +534,43 @@ mod linux {
             // SAFETY: `value` 为非空且以 NUL 结尾，生命周期不短于 `pattern`。
             Some(unsafe { CStr::from_ptr(value as *const c_char) })
         }
+
+        pub(super) fn add_double(pattern: &mut Pattern<'_>, name: &CStr, value: f64) -> Option<()> {
+            if LIB_RESULT.is_err() {
+                return None;
+            }
+            // SAFETY: libfontconfig 已加载，`pattern` 有效，属性名以 NUL 结尾。
+            let added =
+                unsafe { (LIB.FcPatternAddDouble)(pattern.as_mut_ptr(), name.as_ptr(), value) };
+            (added != 0).then_some(())
+        }
+
+        pub(super) fn add_bool(pattern: &mut Pattern<'_>, name: &CStr, value: bool) -> Option<()> {
+            if LIB_RESULT.is_err() {
+                return None;
+            }
+            // SAFETY: libfontconfig 已加载，`pattern` 有效，属性名以 NUL 结尾。
+            let added = unsafe {
+                (LIB.FcPatternAddBool)(
+                    pattern.as_mut_ptr(),
+                    name.as_ptr(),
+                    sys::FcBool::from(value),
+                )
+            };
+            (added != 0).then_some(())
+        }
+
+        pub(super) fn boolean(pattern: &Pattern<'_>, name: &CStr) -> Option<bool> {
+            if LIB_RESULT.is_err() {
+                return None;
+            }
+            let mut value: sys::FcBool = 0;
+            // SAFETY: libfontconfig 已加载，`pattern` 有效，属性名以 NUL 结尾，`value` 为可写局部变量。
+            let result = unsafe {
+                (LIB.FcPatternGetBool)(pattern.as_ptr() as *mut _, name.as_ptr(), 0, &mut value)
+            };
+            (result == sys::FcResultMatch).then_some(value != 0)
+        }
     }
 }
 
@@ -424,6 +579,9 @@ mod linux {
 mod stub {
     use std::path::PathBuf;
 
+    use skrifa::Font;
+
+    use super::super::antialias::{DesktopTextSettings, Rendering};
     use crate::text::font_path::FontFile;
 
     pub(crate) struct Match {
@@ -453,11 +611,20 @@ mod stub {
     pub(crate) fn lookup(_family: &str, _bold: bool, _italic: bool) -> Option<Match> {
         None
     }
+
+    pub(crate) fn rendering(
+        _font: &Font,
+        _pixel_size: f32,
+        _desktop: DesktopTextSettings,
+        _default_hinting: bool,
+    ) -> Option<Rendering> {
+        None
+    }
 }
 
 #[cfg(target_os = "linux")]
 #[allow(unused_imports)]
-pub(crate) use linux::{Match, available, best, files, for_char, lookup, sorted};
+pub(crate) use linux::{Match, available, best, files, for_char, lookup, rendering, sorted};
 #[cfg(not(target_os = "linux"))]
 #[allow(unused_imports)]
-pub(crate) use stub::{available, best, files, for_char, lookup, sorted};
+pub(crate) use stub::{available, best, files, for_char, lookup, rendering, sorted};
