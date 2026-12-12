@@ -2,30 +2,7 @@
 
 use super::*;
 
-impl SplitPreview {
-    /// 测试用：后台是否正在解析。
-    pub(crate) fn is_pending(&self) -> bool {
-        self.pending.is_some()
-    }
-}
-
 impl App {
-    /// 测试用：等分栏预览把当前的文字解析完。
-    pub(crate) fn wait_for_split(&mut self) {
-        let wait = std::time::Duration::from_secs(10);
-        self.advance_split();
-        while self.preview.split.pending.is_some() {
-            let done = self
-                .preview
-                .images
-                .split_done
-                .recv_timeout(wait)
-                .expect("分栏预览超时");
-            self.accept_split(done);
-            self.advance_split();
-        }
-    }
-
     /// 阻塞等待后台任务全部完成（仅用于测试）。
     ///
     /// 先等待图片加载完成，再反复绘制一帧并等待该帧提交的 SVG 绘制完成，直到绘制不再提交新的

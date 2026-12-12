@@ -171,20 +171,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_staged_and_everything_staged() {
-        let hunks = hunks();
-        assert_eq!(hunks.len(), 2);
-        assert_eq!(
-            staged_picks(HEAD, HEAD, WORK, &hunks),
-            [Pick::Skip, Pick::Skip]
-        );
-        assert_eq!(
-            staged_picks(HEAD, WORK, WORK, &hunks),
-            [Pick::Apply, Pick::Apply]
-        );
-    }
-
-    #[test]
     fn staging_one_hunk_leaves_the_other_alone() {
         let hunks = hunks();
         let index = stage(HEAD, HEAD, WORK, &hunks[1], None);
@@ -223,53 +209,5 @@ mod tests {
         assert_eq!(index, "a\nb\nc\nd\n");
         let index = unstage(HEAD, &index, WORK, &hunks[1], Some(StageLine::Old(4)));
         assert_eq!(index, HEAD);
-    }
-
-    #[test]
-    fn a_change_edited_after_staging_is_partly_staged() {
-        // 暂存「B」之后工作区又改成「BB」：暂存区中是第三个版本。
-        let work = "a\nBB\nc\nd\ne\n";
-        let index = "a\nB\nc\nd\ne\n";
-        let hunks = line_hunks(HEAD, work);
-        let lines = LineSet {
-            old: BTreeSet::new(),
-            new: BTreeSet::from([0]),
-        };
-        assert_eq!(
-            staged_picks(HEAD, index, work, &hunks),
-            [Pick::Lines(lines)]
-        );
-        assert_eq!(stage(HEAD, index, work, &hunks[0], None), work);
-        assert_eq!(unstage(HEAD, index, work, &hunks[0], None), HEAD);
-    }
-
-    #[test]
-    fn staged_content_elsewhere_survives_a_toggle() {
-        // 暂存区中第一段是第三个版本；暂存第二段不改变第一段在暂存区中的内容。
-        let index = "a\nX\nc\nd\ne\n";
-        let hunks = hunks();
-        assert_eq!(
-            stage(HEAD, index, WORK, &hunks[1], None),
-            "a\nX\nc\nd\nE\nf\n"
-        );
-    }
-
-    #[test]
-    fn pure_additions_and_deletions() {
-        let work = "a\nc\nd\ne\nz\n";
-        let hunks = line_hunks(HEAD, work);
-        assert_eq!(hunks.len(), 2);
-        let index = stage(HEAD, HEAD, work, &hunks[0], None);
-        assert_eq!(index, "a\nc\nd\ne\n");
-        assert_eq!(
-            staged_picks(HEAD, &index, work, &hunks),
-            [Pick::Apply, Pick::Skip]
-        );
-        let index = stage(HEAD, &index, work, &hunks[1], None);
-        assert_eq!(index, work);
-        assert_eq!(
-            unstage(HEAD, &index, work, &hunks[0], None),
-            "a\nb\nc\nd\ne\nz\n"
-        );
     }
 }

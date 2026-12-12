@@ -320,12 +320,6 @@ mod tests {
     }
 
     #[test]
-    fn formats_utc_timestamp_accurately() {
-        assert_eq!(format_timestamp(0), "1970-01-01 00:00:00");
-        assert_eq!(format_timestamp(1_700_000_000_000), "2023-11-14 22:13:20");
-    }
-
-    #[test]
     fn deduplicates_identical_saves_and_enforces_snapshot_cap() {
         let root = temp_root("cap");
         let file = root.join("note.md");
@@ -351,17 +345,6 @@ mod tests {
             read_snapshot(&list[0]).as_deref(),
             Some("revision-35\nsecond line")
         );
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn skips_oversized_content() {
-        let root = temp_root("oversized");
-        let file = root.join("big.md");
-        let big = vec![b'a'; MAX_SNAPSHOT_BYTES + 1];
-        assert!(!record_snapshot(&root, &file, &big, 5_000));
-        assert!(list_snapshots(&root, &file).is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

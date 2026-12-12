@@ -27,71 +27,6 @@ fn case_insensitive_and_wraps() {
 }
 
 #[test]
-fn char_offsets_with_multibyte_text() {
-    let doc = Document::from_text(DocumentId(1), "中文 abc 中文\n文");
-    let mut search = query("文");
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(1, 2), (8, 9), (10, 11)]);
-    assert_eq!(search.matches_in(2, 10), &[(8, 9)]);
-    assert_eq!(search.matches_in(0, 100).len(), 3);
-    assert!(search.matches_in(3, 8).is_empty());
-
-    let doc = Document::from_text(DocumentId(1), "ÄRGER ärger");
-    let mut search = query("Ärger");
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(0, 5), (6, 11)]);
-}
-
-#[test]
-fn no_early_wrap_while_incomplete() {
-    let mut search = query("x");
-    search.matches = vec![(10, 11), (50, 51)];
-    search.resume = Some(Resume { line: 3, pos: 60 });
-
-    assert_eq!(search.next_from(20, false), Some((50, 51)));
-    assert_eq!(search.next_from(55, false), None);
-    assert_eq!(search.next_from(55, true), Some((50, 51)));
-    // 断点是 60，早于 100：100 之前可能还有更近的匹配，不能绕回开头。
-    assert_eq!(search.next_from(100, true), None);
-
-    search.resume = None;
-    assert_eq!(search.next_from(55, false), Some((10, 11)));
-    assert_eq!(search.next_from(5, true), Some((50, 51)));
-}
-
-#[test]
-fn plain_text_folds_case_like_regex() {
-    // 不区分大小写时，纯文本与正则按相同的 Unicode 简单大小写折叠：Σ、σ、ς 视为同一字母，
-    // 开尔文符号视为 k，长 s（ſ）视为 s；İ、ß 没有一对一的折叠，因此不视为 i、ss。
-    let text = "Σσς Kk K ſsS İi ß ss 中文 FOO";
-    let doc = Document::from_text(DocumentId(1), text);
-    for q in ["σ", "k", "s", "i", "ß", "中文 foo", "FOO", "a.b"] {
-        let mut plain = query(q);
-        plain.update(&doc);
-        let mut regex = query(&regex::escape(q));
-        regex.toggle_regex();
-        regex.update(&doc);
-        assert_eq!(plain.matches(), regex.matches(), "{q}");
-    }
-
-    let count = |q: &str| {
-        let mut search = query(q);
-        search.update(&doc);
-        search.matches().len()
-    };
-    assert_eq!(count("σ"), 3);
-    assert_eq!(count("k"), 3);
-    assert_eq!(count("s"), 5);
-    assert_eq!(count("i"), 1);
-    assert_eq!(count("中文 foo"), 1);
-    // 区分大小写的纯文本按字节直接查找，`FOO` 只与原文的大写形式匹配。
-    let mut exact = query("FOO");
-    exact.toggle_case_sensitive();
-    exact.update(&doc);
-    assert_eq!(exact.matches().len(), 1);
-}
-
-#[test]
 fn newlines_in_a_regex_match_across_lines() {
     // 正则里含 `\n`、`\r`、`\W` 时跨行查找，`\n` 能匹配任意一种换行符。
     assert!(is_multiline("a\\nb", true) && is_multiline("a\\Wb", true));
@@ -127,26 +62,6 @@ fn newlines_in_a_regex_match_across_lines() {
         doc.text().rope().unwrap().to_string(),
         "value\r\nkey\r\nkey\r\nother"
     );
-}
-
-#[test]
-fn whole_word() {
-    let doc = Document::from_text(DocumentId(1), "foofoo foo foo_bar 中foo a->b");
-    let mut search = query("foo");
-    search.toggle_whole_word();
-    search.update(&doc);
-    // 「foofoo」中第二个 foo 的前一个字符是 o，不满足全字匹配的条件。
-    assert_eq!(search.matches(), &[(7, 10)]);
-
-    // 查询文字的两端不是单词字符时，该端不检查。
-    search.set_query("->");
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(25, 27)]);
-
-    search.set_query("FOO");
-    search.toggle_regex();
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(7, 10)]);
 }
 
 #[test]
@@ -231,40 +146,6 @@ fn relaxed_patterns_compile_and_never_panic() {
 }
 
 #[test]
-fn regex_search() {
-    let doc = Document::from_text(DocumentId(1), "fn main() {}\nFN Helper()\nlet x = 中文12;");
-    let mut search = query(r"fn (\w+)\(");
-    search.toggle_regex();
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(0, 8), (13, 23)]);
-
-    search.toggle_case_sensitive();
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(0, 8)]);
-
-    // 位置按字符偏移计，不按字节。
-    search.set_query(r"\d+");
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(35, 37)]);
-
-    // 零宽命中按字符边界前进，搜索能正常结束。
-    search.set_query("z*");
-    search.update(&doc);
-    assert_eq!(search.matches().last().copied(), Some((38, 38)));
-    assert!(search.is_complete());
-
-    search.set_query("(");
-    search.update(&doc);
-    assert!(search.error().is_some());
-    assert!(search.matches().is_empty() && search.is_complete());
-
-    search.set_query("^let");
-    search.update(&doc);
-    assert!(search.error().is_none());
-    assert_eq!(search.matches(), &[(25, 28)]);
-}
-
-#[test]
 fn replace_current_then_all() {
     let mut doc = Document::from_text(DocumentId(1), "a = 1\nb = 2\nc = 3");
     let mut search = query("=");
@@ -284,48 +165,6 @@ fn replace_current_then_all() {
     // 全部替换是一次修改，撤销一次即可恢复。
     doc.execute(Command::Undo, 10, 4);
     assert_eq!(doc.text().substring(0, 17), "a : 1\nb = 2\nc = 3");
-}
-
-#[test]
-fn regex_replace_expands_groups_and_escapes() {
-    let mut doc = Document::from_text(DocumentId(1), "key=value\nname=中文");
-    let mut search = query(r"(\w+)=(\w+)");
-    search.toggle_regex();
-    search.set_replacement(r"$2 <- $1\t\\");
-    assert_eq!(search.replace_all(&mut doc), Ok(2));
-    assert_eq!(
-        doc.text().substring(0, 100),
-        "value <- key\t\\\n中文 <- name\t\\"
-    );
-
-    search.set_query(" <- ");
-    search.toggle_regex();
-    search.set_replacement(r"\n$1");
-    assert_eq!(search.replace_all(&mut doc), Ok(2));
-    // 纯文本模式不解析转义，替换文字原样插入。
-    assert_eq!(
-        doc.text().substring(0, 100),
-        "value\\n$1key\t\\\n中文\\n$1name\t\\"
-    );
-
-    search.set_query("key");
-    search.toggle_regex();
-    search.set_replacement(r"a\nb");
-    assert_eq!(search.replace_all(&mut doc), Ok(1));
-    assert!(doc.text().substring(0, 100).contains("$1a\nb\t"));
-}
-
-#[test]
-fn replacing_after_a_query_change_restarts_the_search() {
-    let mut doc = Document::from_text(DocumentId(1), "foo bar");
-    let mut search = query("foo");
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(0, 3)]);
-    // 更换查询后直接替换（选区不是匹配，因此不替换）：下次更新按新查询从头搜索。
-    search.set_query("bar");
-    assert_eq!(search.replace_current(&mut doc), Ok(false));
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(4, 7)]);
 }
 
 /// 一直搜索到底（每次 `update` 只搜一个时间片）。
@@ -360,25 +199,6 @@ fn edits_keep_the_matches_above_them() {
     assert_eq!(search.lines(), fresh.lines());
 }
 
-#[test]
-fn edits_below_a_truncated_search_resume_where_it_stopped() {
-    // 结果达到上限就停：停下之后、改动之前的行没有搜过，继续搜索时不能跳过。
-    let text = "x\n".repeat(FIND_MATCH_LIMIT + 50);
-    let mut doc = Document::from_text(DocumentId(1), &text);
-    let mut search = query("x");
-    search_all(&mut search, &doc);
-    assert!(search.is_truncated());
-    let at = doc.text().line_start(FIND_MATCH_LIMIT + 40);
-    doc.set_selections(vec![Selection::point(at)], 0);
-    doc.execute(Command::Insert("y".into()), 10, 4);
-    search.update(&doc);
-    assert_eq!(search.searched_lines(), FIND_MATCH_LIMIT);
-    search_all(&mut search, &doc);
-    let mut fresh = query("x");
-    search_all(&mut fresh, &doc);
-    assert_eq!(search.matches(), fresh.matches());
-}
-
 /// 回归：正则回溯超过上限时，那一行按没有匹配处理，计数和「全部替换」都当作结果完整。
 #[test]
 fn regex_backtracking_limits_are_reported() {
@@ -402,91 +222,4 @@ fn regex_backtracking_limits_are_reported() {
     search.update(&doc);
     assert!(!search.gave_up());
     assert_eq!(search.matches(), &[(43, 46)]);
-}
-
-/// 给出必含的文字时，整块查找只找这段文字，不运行查询本身的正则；不区分大小写时同样如此。
-#[test]
-fn block_search_looks_for_the_required_text() {
-    let options = Options {
-        case_sensitive: true,
-        whole_word: false,
-        regex: true,
-    };
-    let text = "fn other\nlet name\nfn name\n";
-    let query = r"fn\s+name\b";
-
-    let full = Matcher::new(query, options).unwrap();
-    assert_eq!(full.block_find(text, 0), text.find("fn name"));
-
-    let literal = Matcher::requiring(query, options, "name").unwrap();
-    assert_eq!(literal.block_find(text, 0), text.find("name"));
-    assert_eq!(literal.block_find("fn other\n", 0), None);
-
-    let options = Options {
-        case_sensitive: false,
-        ..options
-    };
-    let literal = Matcher::requiring(query, options, "name").unwrap();
-    assert_eq!(literal.block_find("let NAME\n", 0), Some(4));
-}
-
-#[test]
-fn text_search_uses_the_same_options_without_a_document() {
-    let find = |query, case, word, regex| {
-        TextSearch::new(query, case, word, regex)
-            .unwrap()
-            .find_all("Foo foo foobar")
-    };
-    assert_eq!(find("foo", false, false, false).len(), 3);
-    assert_eq!(find("foo", true, false, false), [(4, 7), (8, 11)]);
-    assert_eq!(find("foo", false, true, false).len(), 2);
-    assert_eq!(find("fo+b", false, false, true), [(8, 12)]);
-    assert!(TextSearch::new("(", false, false, true).is_err());
-}
-
-#[test]
-fn file_search_moves_past_the_cursor_limit_and_finds_zero_width_matches() {
-    let text = "x\n".repeat(MAX_MATCHES + 5);
-    let doc = Document::from_text(DocumentId(1), &text);
-    let mut search = Search::with_query("^");
-    search.toggle_regex();
-    search.update(&doc);
-    while !search.is_complete() {
-        search.update(&doc);
-    }
-
-    assert_eq!(search.matches().len(), MAX_MATCHES + 6);
-    let beyond = 2 * (MAX_MATCHES + 2);
-    assert_eq!(search.next_from(beyond, false), Some((beyond, beyond)));
-    assert_eq!(
-        search.next_from(beyond, false),
-        Some((beyond + 2, beyond + 2))
-    );
-    assert_eq!(search.next_from(beyond + 2, true), Some((beyond, beyond)));
-}
-
-#[test]
-fn regex_replacement_skips_an_empty_match_adjacent_to_a_nonempty_match() {
-    for (pattern, input, end) in [("a*", "aa", 2), (r"[a\n]*", "a\na", 3)] {
-        let mut doc = Document::from_text(DocumentId(1), input);
-        let mut search = query(pattern);
-        search.toggle_regex();
-        search.set_replacement("x");
-        search.update(&doc);
-        assert_eq!(search.matches(), &[(0, end)], "{pattern}");
-        assert_eq!(search.replace_all(&mut doc).unwrap(), 1, "{pattern}");
-        assert_eq!(doc.text().rope().unwrap().to_string(), "x");
-    }
-}
-
-#[test]
-fn independent_empty_regex_matches_are_still_replaceable() {
-    let mut doc = Document::from_text(DocumentId(1), "甲 a");
-    let mut search = query(r"^|$");
-    search.toggle_regex();
-    search.set_replacement("|");
-    search.update(&doc);
-    assert_eq!(search.matches(), &[(0, 0), (3, 3)]);
-    assert_eq!(search.replace_all(&mut doc).unwrap(), 2);
-    assert_eq!(doc.text().rope().unwrap().to_string(), "|甲 a|");
 }

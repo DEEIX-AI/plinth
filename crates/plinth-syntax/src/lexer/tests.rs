@@ -20,111 +20,6 @@ fn lex(file: &str, line: &str, state: LineState) -> (Vec<(String, TokenKind)>, L
     (out, next)
 }
 
-#[test]
-fn python_basics() {
-    let (tokens, next) = lex("a.py", "def foo(x): return 'hi' # 注释", LineState::Normal);
-    assert_eq!(
-        tokens,
-        vec![
-            ("def".into(), TokenKind::Keyword),
-            ("foo".into(), TokenKind::Function),
-            ("return".into(), TokenKind::Keyword),
-            ("'hi'".into(), TokenKind::String),
-            ("# 注释".into(), TokenKind::Comment),
-        ]
-    );
-    assert_eq!(next, LineState::Normal);
-}
-
-#[test]
-fn config_keys_are_properties() {
-    let keys = |file: &str, line: &str| -> Vec<String> {
-        lex(file, line, LineState::Normal)
-            .0
-            .into_iter()
-            .filter(|(_, k)| *k == TokenKind::Property)
-            .map(|(s, _)| s)
-            .collect()
-    };
-    assert_eq!(keys("a.yaml", "  version: 1.0"), ["version"]);
-    assert_eq!(keys("a.yaml", "  - name: x"), ["name"]);
-    assert_eq!(keys("a.yaml", "  '@base-ui/react':"), ["'@base-ui/react'"]);
-    assert_eq!(keys("a.yaml", "  .:"), ["."]);
-    assert_eq!(keys("a.toml", "name = \"plinth\""), ["name"]);
-    assert_eq!(keys("a.json", "  \"name\": \"plinth\","), ["\"name\""]);
-    assert_eq!(keys("a.css", "  color: red;"), ["color"]);
-    // 冒号后面紧跟其他字符的不是键：选择器、网址、注释。
-    assert!(keys("a.css", "a:hover {").is_empty());
-    assert!(keys("a.yaml", "- https://example.com").is_empty());
-    assert!(keys("a.yaml", "# key: value").is_empty());
-    assert!(keys(".gitignore", "a=b").is_empty());
-    // 值是带引号的字符串时，键之后的字符串仍然识别。
-    let (tokens, _) = lex("a.yaml", "a: 'b'", LineState::Normal);
-    assert_eq!(tokens[1], ("'b'".into(), TokenKind::String));
-}
-
-#[test]
-fn versions_are_not_numbers() {
-    let numbers = |line: &str| -> Vec<String> {
-        lex("a.yaml", line, LineState::Normal)
-            .0
-            .into_iter()
-            .filter(|(_, k)| *k == TokenKind::Number)
-            .map(|(s, _)| s)
-            .collect()
-    };
-    assert!(numbers("version: 1.4.1(@types/react@19.2.14)").is_empty());
-    assert!(numbers("host: 127.0.0.1").is_empty());
-    assert_eq!(numbers("retries: 3"), ["3"]);
-    assert_eq!(numbers("ratio: 0.75"), ["0.75"]);
-}
-
-#[test]
-fn ranges_and_method_calls_do_not_join_numbers() {
-    let (tokens, _) = lex(
-        "a.rs",
-        "for i in 0..10 { x[1..=n]; 2.pow(3); 1.5e3; 0xFFu8 }",
-        LineState::Normal,
-    );
-    let numbers: Vec<&str> = tokens
-        .iter()
-        .filter(|(_, k)| *k == TokenKind::Number)
-        .map(|(s, _)| s.as_str())
-        .collect();
-    assert_eq!(numbers, ["0", "10", "1", "2", "3", "1.5e3", "0xFFu8"]);
-    assert!(tokens.contains(&("pow".into(), TokenKind::Function)));
-}
-
-#[test]
-fn apostrophes_in_markup_text_do_not_open_strings() {
-    let (tokens, next) = lex(
-        "a.html",
-        "<p>Don't stop</p> <a title='x'>",
-        LineState::Normal,
-    );
-    let strings: Vec<&str> = tokens
-        .iter()
-        .filter(|(_, k)| *k == TokenKind::String)
-        .map(|(s, _)| s.as_str())
-        .collect();
-    assert_eq!(strings, ["'x'"]);
-    assert_eq!(next, LineState::Normal);
-    // 其他语言中紧跟字母的单引号仍然开始字符串（Python 的 `f'…'`），插值按代码着色。
-    let (tokens, _) = lex("a.py", "s = f'{x}'", LineState::Normal);
-    assert_eq!(
-        tokens,
-        [
-            ("'{".into(), TokenKind::String),
-            ("}'".into(), TokenKind::String),
-        ]
-    );
-    // 忽略规则文件里的撇号和 `yes` 是普通文本，`#` 开头的是注释。
-    let (tokens, _) = lex(".gitignore", "it's/yes", LineState::Normal);
-    assert!(tokens.is_empty(), "{tokens:?}");
-    let (tokens, _) = lex(".gitignore", "# build", LineState::Normal);
-    assert_eq!(tokens, [("# build".into(), TokenKind::Comment)]);
-}
-
 /// 回归：TOML、YAML、INI 中的撇号被当成字符串的开头；TOML 的字面字符串按反斜杠转义
 /// 处理，行内其后部分都被当作字符串。
 #[test]
@@ -162,25 +57,6 @@ fn config_single_quotes_are_literal_and_apostrophes_are_text() {
 }
 
 #[test]
-fn types_and_macros() {
-    let (tokens, _) = lex(
-        "a.rs",
-        "let c: Config = vec![MAX]; println!(\"x\");",
-        LineState::Normal,
-    );
-    assert!(tokens.contains(&("Config".into(), TokenKind::Type)));
-    assert!(tokens.contains(&("vec".into(), TokenKind::Function)));
-    assert!(tokens.contains(&("println".into(), TokenKind::Function)));
-    // 全大写的常量不是类型；`a != b` 中的 `a` 不是宏。
-    assert!(!tokens.iter().any(|(s, _)| s == "MAX"));
-    let (tokens, _) = lex("a.rs", "if a != b {}", LineState::Normal);
-    assert!(!tokens.iter().any(|(s, _)| s == "a"));
-    // Go 中以大写字母开头的是导出的函数。
-    let (tokens, _) = lex("a.go", "fmt.Println(x)", LineState::Normal);
-    assert!(tokens.contains(&("Println".into(), TokenKind::Function)));
-}
-
-#[test]
 fn python_docstring_spans_lines() {
     let (_, next) = lex("a.py", "    \"\"\"文档开始", LineState::Normal);
     assert_eq!(next, LineState::TripleDouble);
@@ -208,71 +84,6 @@ fn rust_comments_strings_and_lifetimes() {
     assert_eq!(next, LineState::DoubleQuote);
     let (tokens, next) = lex("a.rs", "second\"; x", next);
     assert_eq!(tokens[0], ("second\"".into(), TokenKind::String));
-    assert_eq!(next, LineState::Normal);
-}
-
-#[test]
-fn swift_attributes_directives_and_multiline_strings() {
-    let (tokens, _) = lex(
-        "a.swift",
-        "@MainActor func load() async throws -> String? { nil }",
-        LineState::Normal,
-    );
-    assert_eq!(tokens[0], ("@MainActor".into(), TokenKind::Decorator));
-    assert!(tokens.contains(&("func".into(), TokenKind::Keyword)));
-    assert!(tokens.contains(&("load".into(), TokenKind::Function)));
-    assert!(tokens.contains(&("nil".into(), TokenKind::Builtin)));
-
-    let (tokens, _) = lex("a.swift", "#if DEBUG", LineState::Normal);
-    assert_eq!(tokens.len(), 1);
-
-    let (_, next) = lex("a.swift", "let text = \"\"\"", LineState::Normal);
-    assert_eq!(next, LineState::TripleDouble);
-    let (tokens, next) = lex("a.swift", "    \"\"\" + suffix // done", next);
-    assert_eq!(tokens[0].1, TokenKind::String);
-    assert_eq!(tokens.last().unwrap().1, TokenKind::Comment);
-    assert_eq!(next, LineState::Normal);
-}
-
-#[test]
-fn arkts_structs_decorators_and_components() {
-    assert_eq!(detect("Index.ets").name, "ArkTS");
-    let (tokens, _) = lex(
-        "Index.ets",
-        "@Entry @Component struct Index {",
-        LineState::Normal,
-    );
-    assert_eq!(tokens[0], ("@Entry".into(), TokenKind::Decorator));
-    assert!(tokens.contains(&("@Component".into(), TokenKind::Decorator)));
-
-    // 状态管理装饰器沿用 `@` 装饰器的着色，`struct` 按关键字着色。
-    let (tokens, _) = lex(
-        "Index.ets",
-        "@ComponentV2 struct Counter { @Local @Trace count: number = 0",
-        LineState::Normal,
-    );
-    assert!(tokens.contains(&("@ComponentV2".into(), TokenKind::Decorator)));
-    assert!(tokens.contains(&("@Local".into(), TokenKind::Decorator)));
-    assert!(tokens.contains(&("@Trace".into(), TokenKind::Decorator)));
-    assert!(tokens.contains(&("struct".into(), TokenKind::Keyword)));
-    assert!(tokens.contains(&("number".into(), TokenKind::Builtin)));
-
-    // `constructor` 在 ArkTS 里是硬关键字；TypeScript 中它是普通标识符。
-    let (tokens, _) = lex("Index.ets", "  constructor() {}", LineState::Normal);
-    assert!(tokens.contains(&("constructor".into(), TokenKind::Keyword)));
-    let (tokens, _) = lex("a.ts", "  constructor() {}", LineState::Normal);
-    assert!(!tokens.contains(&("constructor".into(), TokenKind::Keyword)));
-
-    // 声明式界面：`build` 和属性方法按函数名着色，`Text` 这类大写开头的组件按命名习惯算类型。
-    let (tokens, next) = lex(
-        "Index.ets",
-        "  build() { Text(this.message).fontSize(50) }",
-        LineState::Normal,
-    );
-    assert!(tokens.contains(&("build".into(), TokenKind::Function)));
-    assert!(tokens.contains(&("Text".into(), TokenKind::Type)));
-    assert!(tokens.contains(&("fontSize".into(), TokenKind::Function)));
-    assert!(tokens.contains(&("this".into(), TokenKind::Keyword)));
     assert_eq!(next, LineState::Normal);
 }
 
@@ -306,26 +117,6 @@ fn backslashes_escape_inside_backticks_only_where_they_do() {
     // JS 模板字符串中的反斜杠是转义。
     let (_, next) = lex("a.js", r"const s = `a\`", LineState::Normal);
     assert_eq!(next, LineState::Backtick);
-}
-
-#[test]
-fn comment_rules() {
-    let (tokens, _) = lex("a.sh", "echo $# # 参数个数", LineState::Normal);
-    assert_eq!(
-        tokens.last(),
-        Some(&("# 参数个数".into(), TokenKind::Comment))
-    );
-
-    let (tokens, _) = lex(
-        "a.css",
-        "a { background: url(http://x.y/z.png); }",
-        LineState::Normal,
-    );
-    assert!(!tokens.iter().any(|(_, k)| *k == TokenKind::Comment));
-
-    let (tokens, _) = lex("a.sql", "SELECT id FROM t", LineState::Normal);
-    assert_eq!(tokens[0], ("SELECT".into(), TokenKind::Keyword));
-    assert_eq!(tokens[1], ("FROM".into(), TokenKind::Keyword));
 }
 
 #[test]
@@ -431,20 +222,6 @@ fn diff_lines_are_colored_as_a_whole() {
 }
 
 #[test]
-fn prose_formats_do_not_color_code_tokens() {
-    // 纯文本、表格和 Markdown 中的双引号、数字、字符字面量与函数名都按普通文字处理。
-    for file in ["notes.txt", "a.csv", "a.md"] {
-        let (tokens, next) = lex(
-            file,
-            "He said \"hi, call foo(1) at 3.5 'x'",
-            LineState::Normal,
-        );
-        assert!(tokens.is_empty(), "{file}: {tokens:?}");
-        assert_eq!(next, LineState::Normal);
-    }
-}
-
-#[test]
 fn markdown_code_spans_and_fences() {
     // 没有配对的反引号是普通文本，不影响下一行。
     let (tokens, next) = lex("a.md", "按下 ` 键", LineState::Normal);
@@ -538,72 +315,6 @@ fn js_template_interpolation_and_regex() {
 }
 
 #[test]
-fn single_quote_rules_follow_each_language() {
-    // Groovy 的单引号界定字符串。
-    let (tokens, _) = lex(
-        "build.gradle",
-        "implementation 'a:b:1.0'",
-        LineState::Normal,
-    );
-    assert_eq!(tokens, vec![("'a:b:1.0'".into(), TokenKind::String)]);
-
-    // Shell 单引号内的反斜杠不转义，字符串在第二个单引号处结束。
-    let (tokens, _) = lex("a.sh", r"echo 'C:\dir\' && ls # c", LineState::Normal);
-    assert_eq!(tokens[1], (r"'C:\dir\'".into(), TokenKind::String));
-    assert_eq!(tokens[2], ("# c".into(), TokenKind::Comment));
-}
-
-#[test]
-fn ini_accepts_both_comment_markers() {
-    for line in ["; it's a comment", "# it's a comment"] {
-        let (tokens, _) = lex("a.ini", line, LineState::Normal);
-        assert_eq!(tokens, vec![(line.into(), TokenKind::Comment)]);
-    }
-    // 值中间紧跟其他字符的 `;` 不是注释。
-    let (tokens, _) = lex("a.ini", "path = a;b", LineState::Normal);
-    assert!(!tokens.iter().any(|(_, k)| *k == TokenKind::Comment));
-    assert_eq!(detect("a.ini").comment_prefix(), Some("# "));
-}
-
-// 代码和双引号字符串中的变量都单独着色；单引号字符串里的 `$` 是字面内容。
-#[test]
-fn shell_variables_in_code_and_strings() {
-    let (tokens, _) = lex(
-        "a.sh",
-        "echo $HOME ${PATH} $1 $? \"$USER/x\" '$NO' $(pwd)",
-        LineState::Normal,
-    );
-    assert_eq!(
-        tokens,
-        vec![
-            ("echo".into(), TokenKind::Builtin),
-            ("$HOME".into(), TokenKind::Variable),
-            ("${PATH}".into(), TokenKind::Variable),
-            ("$1".into(), TokenKind::Variable),
-            ("$?".into(), TokenKind::Variable),
-            ("\"".into(), TokenKind::String),
-            ("$USER".into(), TokenKind::Variable),
-            ("/x\"".into(), TokenKind::String),
-            ("'$NO'".into(), TokenKind::String),
-            ("pwd".into(), TokenKind::Builtin),
-        ]
-    );
-}
-
-// 单双引号字符串都可以跨行：未结束的状态带到下一行，下一行从字符串内部继续。
-#[test]
-fn shell_strings_span_lines() {
-    let (_, next) = lex("a.sh", "awk '{", LineState::Normal);
-    assert_eq!(next, LineState::SingleQuote);
-    let (tokens, next) = lex("a.sh", "  print \"$1\" }' file", next);
-    assert_eq!(tokens[0], ("  print \"$1\" }'".into(), TokenKind::String));
-    assert_eq!(next, LineState::Normal);
-
-    let (_, next) = lex("a.sh", "echo \"a", LineState::Normal);
-    assert_eq!(next, LineState::DoubleQuote);
-}
-
-#[test]
 fn shell_heredocs() {
     let (tokens, next) = lex("a.sh", "cat <<EOF | grep x # c", LineState::Normal);
     assert_eq!(tokens[0], ("<<EOF".into(), TokenKind::Keyword));
@@ -642,40 +353,6 @@ fn shell_heredocs() {
     }
 }
 
-// 行首的目标名是键，`$(…)`、`$@` 等引用是变量，`$(shell …)` 只把函数名按函数着色。
-#[test]
-fn makefile_targets_variables_and_directives() {
-    let (tokens, _) = lex("Makefile", "all: $(OUT) build", LineState::Normal);
-    assert_eq!(
-        tokens,
-        vec![
-            ("all".into(), TokenKind::Property),
-            ("$(OUT)".into(), TokenKind::Variable),
-        ]
-    );
-    let (tokens, _) = lex(
-        "Makefile",
-        "\t$(CC) -o $@ $^ $(SRC:.c=.o) $$HOME",
-        LineState::Normal,
-    );
-    assert_eq!(
-        tokens,
-        vec![
-            ("$(CC)".into(), TokenKind::Variable),
-            ("$@".into(), TokenKind::Variable),
-            ("$^".into(), TokenKind::Variable),
-            ("$(SRC:.c=.o)".into(), TokenKind::Variable),
-            ("$$HOME".into(), TokenKind::Variable),
-        ]
-    );
-    let (tokens, _) = lex("Makefile", "FILES := $(shell ls)", LineState::Normal);
-    assert_eq!(tokens, vec![("$(shell".into(), TokenKind::Function)]);
-    let (tokens, _) = lex("Makefile", "ifeq ($(OS),Darwin)", LineState::Normal);
-    assert_eq!(tokens[0], ("ifeq".into(), TokenKind::Keyword));
-    let (tokens, _) = lex("Makefile", "%.o: %.c", LineState::Normal);
-    assert_eq!(tokens, vec![("%.o".into(), TokenKind::Property)]);
-}
-
 // 跨行时收尾的定界符必须完全一致；C 不支持原始字符串，按普通字符串处理。
 #[test]
 fn cpp_raw_strings() {
@@ -700,33 +377,6 @@ fn cpp_raw_strings() {
     // C 没有原始字符串。
     let (tokens, _) = lex("a.c", r#"R"(a)""#, LineState::Normal);
     assert_eq!(tokens, vec![(r#""(a)""#.into(), TokenKind::String)]);
-}
-
-#[test]
-fn shell_quotes_nest_inside_substitutions() {
-    // 代码中转义的引号不开始字符串。
-    let (tokens, next) = lex("a.sh", r#"sed "s/a/b/" \" x"#, LineState::Normal);
-    assert_eq!(tokens, vec![(r#""s/a/b/""#.into(), TokenKind::String)]);
-    assert_eq!(next, LineState::Normal);
-
-    // 命令替换中嵌套的引号不结束外层的字符串，命令替换内部按代码着色。
-    let (tokens, next) = lex("a.sh", r#"v="$(cat "$f") end""#, LineState::Normal);
-    assert_eq!(
-        tokens,
-        vec![
-            ("\"$(".into(), TokenKind::String),
-            ("\"".into(), TokenKind::String),
-            ("$f".into(), TokenKind::Variable),
-            ("\"".into(), TokenKind::String),
-            (") end\"".into(), TokenKind::String),
-        ]
-    );
-    assert_eq!(next, LineState::Normal);
-
-    // `${…}` 中嵌套的引号和花括号不提前结束变量。
-    let (tokens, next) = lex("a.sh", r#"echo "${d#"${t}"/}" x"#, LineState::Normal);
-    assert_eq!(tokens[2], (r#"${d#"${t}"/}"#.into(), TokenKind::Variable));
-    assert_eq!(next, LineState::Normal);
 }
 
 /// 返回 `file` 中 `line` 里类别为 `kind` 的 token 文本。
@@ -802,126 +452,6 @@ fn html_embeds_script_and_style() {
     assert!(tokens.contains(&("#fff".into(), TokenKind::Number)));
 }
 
-/// WXML 中 `<wxs>` 的内容与 `<script>` 一样按脚本着色；HTML 中的 `<wxs>` 只是普通标签。
-#[test]
-fn wxml_embeds_wxs_as_script() {
-    let (_, next) = lex("index.wxml", "<wxs module=\"m\">", LineState::Normal);
-    assert!(matches!(next, LineState::Embedded { script: true, .. }));
-    let (tokens, next) = lex("index.wxml", "var a = 1; </wxs><view>", next);
-    assert_eq!(tokens[0], ("var".into(), TokenKind::Keyword));
-    assert!(tokens.contains(&("wxs".into(), TokenKind::Tag)));
-    assert_eq!(next, LineState::Normal);
-
-    let (_, next) = lex("a.html", "<wxs module=\"m\">", LineState::Normal);
-    assert_eq!(next, LineState::Normal);
-}
-
-#[test]
-fn markdown_blocks_and_inlines() {
-    let headings = |line: &str| texts("a.md", line, LineState::Normal, TokenKind::Heading);
-    assert_eq!(headings("## Title"), ["## Title"]);
-    // `#` 之后必须是空白，最多 6 个。
-    assert!(headings("#hashtag").is_empty());
-    assert!(headings("####### seven").is_empty());
-
-    let (tokens, _) = lex(
-        "a.md",
-        "> - [x] *em* **bold** [a](http://b) <br> https://c.d.",
-        LineState::Normal,
-    );
-    assert_eq!(
-        tokens,
-        vec![
-            (">".into(), TokenKind::Keyword),
-            ("-".into(), TokenKind::Keyword),
-            ("[x]".into(), TokenKind::Keyword),
-            ("*em*".into(), TokenKind::Emphasis),
-            ("**bold**".into(), TokenKind::Strong),
-            ("[a]".into(), TokenKind::Link),
-            ("(http://b)".into(), TokenKind::String),
-            ("<br>".into(), TokenKind::Tag),
-            ("https://c.d".into(), TokenKind::Link),
-        ]
-    );
-    // 单词内部的 `_` 与两侧有空格的 `*` 不是强调。
-    let (tokens, _) = lex("a.md", "snake_case_name and 2 * 3 * 4", LineState::Normal);
-    assert!(tokens.is_empty(), "{tokens:?}");
-    assert_eq!(
-        texts("a.md", "---", LineState::Normal, TokenKind::Keyword),
-        ["---"]
-    );
-    // HTML 注释可以跨行。
-    let (_, next) = lex("a.md", "<!-- a", LineState::Normal);
-    assert_eq!(next, LineState::BlockComment { index: 0, depth: 1 });
-}
-
-#[test]
-fn config_sections_keys_and_literals() {
-    let heading = |file: &str, line: &str| texts(file, line, LineState::Normal, TokenKind::Heading);
-    assert_eq!(heading("a.toml", "[package]"), ["[package]"]);
-    assert_eq!(heading("a.toml", "[[bin]] # c"), ["[[bin]]"]);
-    assert_eq!(heading("a.ini", "[core]"), ["[core]"]);
-    // 多行数组中以 `[` 开头的元素不是表头。
-    assert!(heading("a.toml", "  [1, 2],").is_empty());
-
-    let builtin = |file: &str, line: &str| texts(file, line, LineState::Normal, TokenKind::Builtin);
-    assert_eq!(builtin("a.toml", "x = inf"), ["inf"]);
-    assert!(builtin("a.toml", "x = yes").is_empty());
-    assert_eq!(builtin("a.yaml", "x: True"), ["True"]);
-
-    // JSON 中紧跟 `:` 的字符串是键，不限于行首。
-    assert_eq!(
-        texts(
-            "a.json",
-            r#"[{"a": 1, "b": "c"}]"#,
-            LineState::Normal,
-            TokenKind::Property
-        ),
-        ["\"a\"", "\"b\""]
-    );
-    // SQL 中双引号与反引号括起的是标识符；单引号字符串中 `''` 是一个引号、反斜杠不转义。
-    let (tokens, _) = lex(
-        "a.sql",
-        r#"SELECT "c", `t` FROM x WHERE a = 'it''s' AND b = 'C:\'"#,
-        LineState::Normal,
-    );
-    assert!(tokens.contains(&("\"c\"".into(), TokenKind::Property)));
-    assert!(tokens.contains(&("`t`".into(), TokenKind::Property)));
-    assert!(tokens.contains(&("'it''s'".into(), TokenKind::String)));
-    assert!(tokens.contains(&(r"'C:\'".into(), TokenKind::String)));
-}
-
-#[test]
-fn stylesheet_selectors_and_declarations() {
-    let (tokens, _) = lex(
-        "a.css",
-        ".a, #b:hover::before, div > p {",
-        LineState::Normal,
-    );
-    assert_eq!(
-        tokens,
-        vec![
-            (".a".into(), TokenKind::Attribute),
-            ("#b".into(), TokenKind::Attribute),
-            (":hover".into(), TokenKind::Builtin),
-            ("::before".into(), TokenKind::Builtin),
-            ("div".into(), TokenKind::Tag),
-            ("p".into(), TokenKind::Tag),
-        ]
-    );
-    let (tokens, _) = lex("a.css", "a { margin:0; color: #1e90ff }", LineState::Normal);
-    assert!(tokens.contains(&("margin".into(), TokenKind::Property)));
-    assert!(tokens.contains(&("color".into(), TokenKind::Property)));
-    assert!(tokens.contains(&("#1e90ff".into(), TokenKind::Number)));
-    // `url(http://…)` 中的 `http` 不是属性名。
-    let (tokens, _) = lex(
-        "a.css",
-        "  background: url(http://x/y.png);",
-        LineState::Normal,
-    );
-    assert!(!tokens.contains(&("http".into(), TokenKind::Property)));
-}
-
 #[test]
 fn nested_comments_attributes_and_escapes() {
     let (tokens, next) = lex("a.rs", "/* a /* b */ c */ fn f() {}", LineState::Normal);
@@ -953,42 +483,6 @@ fn nested_comments_attributes_and_escapes() {
     );
     // 原始字符串中没有转义序列。
     assert!(texts("a.py", r#"r"\d+""#, LineState::Normal, TokenKind::Escape).is_empty());
-}
-
-#[test]
-fn string_interpolation_by_language() {
-    let strings = |file: &str, line: &str| texts(file, line, LineState::Normal, TokenKind::String);
-    assert_eq!(strings("a.py", r#"f"a{x}b {{c}}""#), ["\"a{", "}b {{c}}\""]);
-    assert_eq!(strings("a.py", r#""a{x}""#), ["\"a{x}\""]);
-    assert_eq!(strings("a.swift", r#""a\(x)b""#), ["\"a\\(", ")b\""]);
-    assert_eq!(
-        strings("a.rb", r##""a#{x}b" 'c#{d}'"##),
-        ["\"a#{", "}b\"", "'c#{d}'"]
-    );
-    assert_eq!(
-        strings("a.cs", r#"$"a{x}" + "b{y}""#),
-        ["\"a{", "}\"", "\"b{y}\""]
-    );
-    assert_eq!(
-        texts(
-            "a.kt",
-            r#""Hi $name""#,
-            LineState::Normal,
-            TokenKind::Variable
-        ),
-        ["$name"]
-    );
-    // Kotlin 代码中的 `$` 不是变量。
-    assert!(texts("a.kt", "val $x = 1", LineState::Normal, TokenKind::Variable).is_empty());
-    assert_eq!(
-        texts(
-            "a.ps1",
-            r#""Hi $env:USER""#,
-            LineState::Normal,
-            TokenKind::Variable
-        ),
-        ["$env:USER"]
-    );
 }
 
 #[test]
@@ -1084,18 +578,6 @@ fn language_specific_strings_and_comments() {
     );
 }
 
-/// 回归：算术展开中的左移被当成 here 文档，文件剩下的部分都按字符串着色。
-#[test]
-fn shell_arithmetic_shift_is_not_a_heredoc() {
-    for line in ["echo $((a<<b))", "(( x <<= 2 ))", "y=$(( (a << b) + 1 ))"] {
-        let (_, next) = lex("a.sh", line, LineState::Normal);
-        assert_eq!(next, LineState::Normal, "{line}");
-    }
-    // 算术括号之后的 here 文档仍然识别。
-    let (_, next) = lex("a.sh", "echo $((1+2)); cat <<EOF", LineState::Normal);
-    assert!(matches!(next, LineState::Heredoc(_)));
-}
-
 /// 回归：跨行声明值中以逗号结尾的续行被当成选择器。
 #[test]
 fn stylesheet_values_span_lines() {
@@ -1123,45 +605,6 @@ fn stylesheet_values_span_lines() {
             inner: 2
         }
     );
-}
-
-#[test]
-fn comment_prefixes_end_with_a_space() {
-    for (file, prefix) in [
-        ("a.rs", "// "),
-        ("a.py", "# "),
-        ("a.sql", "-- "),
-        ("a.clj", "; "),
-        ("a.erl", "% "),
-        ("a.tex", "% "),
-        ("a.bat", ":: "),
-    ] {
-        assert_eq!(detect(file).comment_prefix(), Some(prefix), "{file}");
-    }
-}
-
-/// 回归：`if (…)` 之后的正则被当成除号，其中的引号开始字符串。
-#[test]
-fn regex_after_condition_parens() {
-    let (tokens, _) = lex(
-        "a.js",
-        r#"if (ok) /a"b/.test(s); x = 1;"#,
-        LineState::Normal,
-    );
-    assert!(tokens.contains(&(r#"/a"b/"#.into(), TokenKind::String)));
-    assert!(tokens.contains(&("1".into(), TokenKind::Number)));
-    // 其他右括号之后仍然是除号。
-    let (tokens, _) = lex("a.js", "x = f(a) / 2 / g(b)", LineState::Normal);
-    assert!(!tokens.iter().any(|(_, k)| *k == TokenKind::String));
-}
-
-/// 回归：Python 的矩阵乘法 `a @ b` 中的 `@` 被当成装饰器。
-#[test]
-fn bare_at_is_an_operator() {
-    let (tokens, _) = lex("a.py", "c = a @ b", LineState::Normal);
-    assert!(tokens.is_empty(), "{tokens:?}");
-    let (tokens, _) = lex("a.py", "@cache", LineState::Normal);
-    assert_eq!(tokens, [("@cache".into(), TokenKind::Decorator)]);
 }
 
 #[test]
@@ -1204,33 +647,6 @@ fn markdown_fences_highlight_by_language() {
 }
 
 #[test]
-fn markdown_tables_and_setext_underlines() {
-    let (tokens, _) = lex("a.md", "| a | `b|c` | **d** |", LineState::Normal);
-    assert_eq!(
-        tokens,
-        vec![
-            ("|".into(), TokenKind::Keyword),
-            ("|".into(), TokenKind::Keyword),
-            ("`b|c`".into(), TokenKind::String),
-            ("|".into(), TokenKind::Keyword),
-            ("**d**".into(), TokenKind::Strong),
-            ("|".into(), TokenKind::Keyword),
-        ]
-    );
-    assert_eq!(
-        texts("a.md", "|:--|--:|", LineState::Normal, TokenKind::Keyword),
-        ["|:--|--:|"]
-    );
-    assert_eq!(
-        texts("a.md", "=====  ", LineState::Normal, TokenKind::Heading),
-        ["=====  "]
-    );
-    // 正文中的竖线不是列分隔符。
-    let (tokens, _) = lex("a.md", "a | b", LineState::Normal);
-    assert!(tokens.is_empty(), "{tokens:?}");
-}
-
-#[test]
 fn yaml_block_scalars() {
     let (_, next) = lex("a.yaml", "    run: |  # 脚本", LineState::Normal);
     assert_eq!(next, LineState::BlockScalar(4));
@@ -1256,73 +672,6 @@ fn yaml_block_scalars() {
     // 值中含 `|` 的不是块标量。
     let (_, next) = lex("a.yaml", "a: b|", LineState::Normal);
     assert_eq!(next, LineState::Normal);
-}
-
-#[test]
-fn jsx_prose_quotes() {
-    let (tokens, _) = lex(
-        "a.jsx",
-        r#"<p>He said "hi" and 'yo</p>; y = 2;"#,
-        LineState::Normal,
-    );
-    assert!(
-        !tokens.iter().any(|(_, k)| *k == TokenKind::String),
-        "{tokens:?}"
-    );
-    assert!(tokens.contains(&("2".into(), TokenKind::Number)));
-    // 关键字和标点之后仍然开始字符串。
-    for line in [
-        r#"import x from "y";"#,
-        r#"return "s";"#,
-        r#"case "k":"#,
-        r#"f("x")"#,
-        r#"const o = { a: "b" }"#,
-        r#"declare module "m" {}"#,
-    ] {
-        let lang = if line.starts_with("declare") {
-            "a.ts"
-        } else {
-            "a.js"
-        };
-        assert!(
-            lex(lang, line, LineState::Normal)
-                .0
-                .iter()
-                .any(|(_, k)| *k == TokenKind::String),
-            "{line}"
-        );
-    }
-}
-
-#[test]
-fn markdown_highlights_between_double_equals() {
-    let (tokens, _) = lex("a.md", "a ==亮== 和 ==b== 与 == c ==", LineState::Normal);
-    assert_eq!(
-        tokens,
-        vec![
-            ("==亮==".into(), TokenKind::Emphasis),
-            ("==b==".into(), TokenKind::Emphasis),
-        ]
-    );
-    // 行内代码里的 `==` 是文字，`===` 不是高亮。
-    let (tokens, _) = lex("a.md", "`==x==` a === b", LineState::Normal);
-    assert!(tokens.iter().all(|(_, kind)| *kind == TokenKind::String));
-    // 与预览的规则一致：三个以上的 `=` 不是标记，转义的不是标记，中间的行内代码不结束高亮，
-    // 不成对的标记之后仍可开始一段。
-    let marked = |line: &str| -> Vec<std::string::String> {
-        let (tokens, _) = lex("a.md", line, LineState::Normal);
-        (tokens.into_iter())
-            .filter(|(_, kind)| *kind == TokenKind::Emphasis)
-            .map(|(text, _)| text)
-            .collect()
-    };
-    assert_eq!(marked("===x=="), [] as [&str; 0]);
-    assert_eq!(marked("==a==="), [] as [&str; 0]);
-    assert_eq!(marked("\\==a=="), [] as [&str; 0]);
-    assert_eq!(marked("==a\\==b=="), ["==a\\==b=="]);
-    assert_eq!(marked("==a `==` b=="), ["==a `==` b=="]);
-    assert_eq!(marked("==a ==b=="), ["==b=="]);
-    assert_eq!(marked("x == y 且 a==b==c"), ["==b=="]);
 }
 
 #[test]

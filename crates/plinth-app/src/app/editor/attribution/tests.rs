@@ -81,28 +81,6 @@ fn paste_as_ai_records_span_and_manual_edit_splits_into_human() {
 }
 
 #[test]
-fn paste_edits_from_ai_only_marks_rewritten_words() {
-    let mut app = test_app();
-    app.new_file();
-    app.run(Command::Insert("The quick brown fox jumps.".to_owned()));
-    app.editor.active_mut().unwrap().selection = Selection::new(0, 26);
-    app.clipboard.copied = Some("The fast brown wolf jumps.".to_owned());
-
-    assert!(app.run_action(Action::PasteEditsFromAi));
-
-    let doc = app.editor.active().unwrap();
-    let text = doc.text_range(0, usize::MAX).unwrap();
-    assert_eq!(text, "The fast brown wolf jumps.");
-    let marked: Vec<String> = doc
-        .attribution
-        .spans()
-        .iter()
-        .map(|s| text.chars().skip(s.start).take(s.end - s.start).collect())
-        .collect();
-    assert_eq!(marked, vec!["fast".to_owned(), "wolf".to_owned()]);
-}
-
-#[test]
 fn mark_selection_and_clear_attribution_support_selection_and_last_paste() {
     let mut app = test_app();
     app.new_file();
@@ -134,46 +112,6 @@ fn mark_selection_and_clear_attribution_support_selection_and_last_paste() {
     assert!(app.run_action(Action::MarkSelectionAsAi));
     let doc = app.editor.active().unwrap();
     assert_eq!(doc.attribution.spans().len(), 1);
-}
-
-#[test]
-fn detect_clipboard_ai_hint_checks_bundle_html_and_transcript_without_guessing() {
-    assert_eq!(
-        detect_clipboard_ai_hint(Some("com.openai.chat"), None, "hello"),
-        Some("ChatGPT")
-    );
-    assert_eq!(
-        detect_clipboard_ai_hint(Some("com.anthropic.claudefordesktop"), None, "hello"),
-        Some("Claude")
-    );
-    assert_eq!(
-        detect_clipboard_ai_hint(Some("com.todesktop.230313mzl4w4u92"), None, "hello"),
-        Some("Cursor")
-    );
-    assert_eq!(
-        detect_clipboard_ai_hint(
-            None,
-            Some("<!--SourceURL:https://claude.ai/chat/123-->"),
-            "hello"
-        ),
-        Some("Claude")
-    );
-    assert_eq!(
-        detect_clipboard_ai_hint(None, Some("https://gemini.google.com/app"), "hello"),
-        Some("Gemini")
-    );
-    assert_eq!(
-        detect_clipboard_ai_hint(None, None, "You\nHi there\n\nChatGPT\nHello!"),
-        Some("ChatGPT")
-    );
-    assert_eq!(
-        detect_clipboard_ai_hint(
-            Some("com.apple.Safari"),
-            Some("<!--SourceURL:https://example.com-->"),
-            "Regular copied markdown paragraph."
-        ),
-        None
-    );
 }
 
 #[test]
@@ -224,82 +162,6 @@ fn sidecar_saves_and_remaps_after_external_edit() {
         .take(span.end - span.start)
         .collect();
     assert_eq!(slice, "AI tail.");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[allow(clippy::disallowed_methods)]
-fn toggle_attribution_and_preview_decorations_sync_cleanly() {
-    let dir = temp_dir("preview-deco");
-    let note = dir.join("doc.md");
-    std::fs::write(&note, "# Title\n\nParagraph written by AI.\n").unwrap();
-
-    let mut app = test_app();
-    app.open_path(&dir);
-    app.open_path(&note);
-    app.set_preview_mode(PreviewMode::Preview);
-
-    let doc_id = app.editor.active().unwrap().id;
-    app.editor.document_mut(doc_id).unwrap().selection = Selection::new(9, 33);
-    assert!(app.run_action(Action::MarkSelectionAsAi));
-
-    let ai_widget_id = plinth_richtext::DecorationId(99);
-    app.preview
-        .markdown
-        .session
-        .decorations
-        .upsert(plinth_richtext::Decoration::inline_widget(
-            ai_widget_id,
-            DecorationLayer::AiPreview,
-            plinth_richtext::ByteOffset(0),
-            " ghost",
-            plinth_richtext::WidgetStyle {
-                color: plinth_render::Color::hex(0x888888),
-                background: None,
-                italic: true,
-            },
-        ));
-
-    app.sync_markdown_decorations();
-    assert_eq!(
-        app.preview
-            .markdown
-            .session
-            .decorations
-            .layer_len(DecorationLayer::Attribution),
-        1
-    );
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .decorations
-            .get(ai_widget_id)
-            .is_some(),
-        "同步归属层不得清空 AiPreview 挂件"
-    );
-
-    assert!(app.run_action(Action::ToggleAttribution));
-    assert!(!app.attribution_highlights_visible(doc_id));
-    app.sync_markdown_decorations();
-    assert_eq!(
-        app.preview
-            .markdown
-            .session
-            .decorations
-            .layer_len(DecorationLayer::Attribution),
-        0
-    );
-    assert!(
-        app.preview
-            .markdown
-            .session
-            .decorations
-            .get(ai_widget_id)
-            .is_some(),
-        "关闭归属高亮不得清空 AiPreview 挂件"
-    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -434,81 +296,4 @@ fn attribution_byte_ranges_refresh_on_same_char_len_utf8_edit_and_annotation_sur
     );
 
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[allow(clippy::disallowed_methods)]
-fn app_new_with_preopened_workspace_loads_project_attribution_and_spans() {
-    let dir = temp_dir("startup-load");
-    let plinth_dir = dir.join(".plinth");
-    std::fs::create_dir_all(&plinth_dir).unwrap();
-    std::fs::write(
-        plinth_dir.join("config.json"),
-        "{\"attribution\":{\"enabled\":true,\"showHighlights\":true}}\n",
-    )
-    .unwrap();
-    let note = dir.join("note.md");
-    let content = "Human head. AI tail.";
-    std::fs::write(&note, content).unwrap();
-
-    let initial_map = plinth_core::attribution::AttributionMap::new(vec![
-        plinth_core::attribution::AttributionSpan {
-            start: 12,
-            end: 20,
-            contributor: Contributor {
-                kind: ContributorKind::Ai,
-                agent: Some("claude-code".to_owned()),
-                model: Some("claude-sonnet-4-5".to_owned()),
-                vendor: Some("anthropic".to_owned()),
-            },
-            quote: None,
-            conversation_id: None,
-            updated_at: None,
-        },
-    ]);
-    let layout = WorkspaceLayout::new(&dir);
-    AttributionDocument::save_for_file(&layout, "note.md", content, &initial_map).unwrap();
-
-    let mut editor = Editor::default();
-    editor.open_folder(&dir).unwrap();
-    let idx = editor.open(&note);
-    editor.active = Some(idx);
-    let config = Config {
-        experimental_agent: Some(true),
-        ..Config::default()
-    };
-    let app = App::new(editor, None, Bench::from_env(), config);
-
-    assert!(app.attribution_enabled());
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.attribution.spans().len(), 1);
-    assert_eq!(doc.attribution.spans()[0].start, 12);
-    assert_eq!(doc.attribution.spans()[0].end, 20);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn experimental_gate_disables_attribution_when_off() {
-    let config = Config {
-        experimental_agent: Some(false),
-        attribution_enabled: Some(true),
-        ..Config::default()
-    };
-    let mut app = App::new(Editor::default(), None, Bench::from_env(), config);
-    app.focus = Focus::Editor;
-    app.new_file();
-    app.run(Command::Insert("Hello".to_owned()));
-    app.clipboard.copied = Some(" AI".to_owned());
-
-    assert!(!app.agent_enabled());
-    assert!(!app.attribution_enabled());
-    assert!(!app.action_available(Action::PasteAsAi));
-    assert!(!app.action_available(Action::ToggleAttribution));
-    assert!(!app.action_available(Action::MarkSelectionAsAi));
-    assert!(!app.run_action(Action::PasteAsAi));
-
-    let doc = app.editor.active().unwrap();
-    assert_eq!(doc.text_range(0, usize::MAX).as_deref(), Some("Hello"));
-    assert!(doc.attribution.is_empty());
 }

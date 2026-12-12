@@ -553,40 +553,9 @@ impl ImagePool {
     }
 
     #[cfg(test)]
-    pub(crate) fn iter(&self) -> std::collections::hash_map::Iter<'_, PathBuf, ImageSlot> {
-        self.slots.iter()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn first_slot(&self) -> Option<&ImageSlot> {
-        self.slots.values().next()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn first_key(&self) -> Option<PathBuf> {
-        self.slots.keys().next().cloned()
-    }
-
-    #[cfg(test)]
     pub(crate) fn insert_for_test(&mut self, path: PathBuf, slot: ImageSlot) {
         self.slots.insert(path, slot);
         self.recount_loading();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn mark_loaded_for_test(&mut self, path: PathBuf) {
-        self.loaded.push(path);
-        self.loaded_since.get_or_insert_with(web_time::Instant::now);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_height_for_test(&mut self, path: &Path, new_height: u32) {
-        if let Some(ImageSlot::Ready { height, .. }) = self.slots.get_mut(path) {
-            *height = new_height;
-        }
-        self.loaded.push(path.to_path_buf());
-        self.loaded_since.get_or_insert_with(web_time::Instant::now);
-        self.version += 1;
     }
 }
 

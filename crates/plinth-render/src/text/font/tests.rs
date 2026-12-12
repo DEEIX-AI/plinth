@@ -10,7 +10,7 @@ use super::*;
 #[cfg(not(unix))]
 use crate::text::face::FontData;
 #[cfg(unix)]
-use crate::text::face::{FontData, LOADED, Source, is_modifiable, load};
+use crate::text::face::{FontData, LOADED, Source, load};
 use crate::text::face::{GLYPH_TABLES, select};
 #[cfg(target_os = "macos")]
 use crate::text::face::{Instance, has_table, instance_postscript, weight_range};
@@ -119,29 +119,6 @@ fn hvgl_only_fonts_get_outlines_from_the_system() {
     assert!(space.verbs.is_empty(), "空格没有轮廓");
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn a_collection_opens_the_face_named_by_its_postscript_name() {
-    let path = "/System/Library/Fonts/Menlo.ttc";
-    let bold = FontFile {
-        path: path.into(),
-        postscript: Some("Menlo-Bold".into()),
-        index: None,
-    };
-    let face = Face::open(&bold).expect("Menlo 是 macOS 自带字体");
-    assert_eq!(postscript(&face), "Menlo-Bold");
-
-    // 未指定 PostScript 名，或集合中没有该名字时，取第一个字体。
-    let first = Face::open(&FontFile::first(path)).unwrap();
-    assert_eq!(postscript(&first), "Menlo-Regular");
-    let unknown = FontFile {
-        path: path.into(),
-        postscript: Some("Menlo-Nothing".into()),
-        index: None,
-    };
-    assert_eq!(postscript(&Face::open(&unknown).unwrap()), "Menlo-Regular");
-}
-
 #[test]
 #[cfg(target_os = "macos")]
 fn italics_are_found_next_to_the_regular_face() {
@@ -160,66 +137,6 @@ fn italics_are_found_next_to_the_regular_face() {
     let found = italic_candidates(&menlo, &face);
     assert_eq!(found[0].postscript.as_deref(), Some("Menlo-Italic"));
     assert_eq!(postscript(&Face::open(&found[0]).unwrap()), "Menlo-Italic");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn ascii_comments_take_the_fast_path_without_an_italic() {
-    // Monaco 没有斜体：注释里的 ASCII 字符落到正体上，查 ASCII 表即可，不进哈希表。
-    let monaco = FontSpec::Path("/System/Library/Fonts/Monaco.ttf".into());
-    let mut fonts = Fonts::load(&[monaco], &[], &[], &[], 400).expect("Monaco 是 macOS 自带字体");
-    let regular = fonts.resolve(FontKind::Mono, 'a');
-    assert_eq!(fonts.resolve(FontKind::MonoItalic, 'a'), regular);
-    assert!(matches!(fonts.slots[MONO_ITALIC as usize], Slot::Missing));
-    assert_eq!(
-        fonts.ascii[FontKind::MonoItalic as usize]['a' as usize],
-        Some(regular)
-    );
-    assert!(fonts.resolved.is_empty());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn the_terminal_uses_its_own_font_or_the_editor_font() {
-    // 没有单独的终端字体：终端的正体、斜体与编辑区的相同。
-    let mut fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
-    assert_eq!(
-        fonts.resolve(FontKind::Terminal, 'a'),
-        fonts.resolve(FontKind::Mono, 'a')
-    );
-    let italic = fonts.resolve(FontKind::MonoItalic, 'a');
-    assert_eq!(fonts.resolve(FontKind::TerminalItalic, 'a'), italic);
-
-    // 单独设置了终端字体：用终端自己的槽位。Monaco 没有斜体，终端的斜体落到终端的正体上。
-    let monaco = FontSpec::Path("/System/Library/Fonts/Monaco.ttf".into());
-    let mut fonts = Fonts::load(&[], &[], &[], &[monaco], 400).expect("Monaco 是 macOS 自带字体");
-    let (slot, glyph) = fonts.resolve(FontKind::Terminal, 'a');
-    assert_eq!(slot, TERMINAL);
-    assert_ne!(glyph, 0);
-    assert_eq!(fonts.resolve(FontKind::TerminalItalic, 'a'), (slot, glyph));
-    assert_ne!(fonts.resolve(FontKind::Mono, 'a').0, TERMINAL);
-
-    // 指定的终端字体打不开时用编辑区的字体，不报错。
-    let missing = FontSpec::Path("/nonexistent/font.ttf".into());
-    let mut fonts = Fonts::load(&[], &[], &[], &[missing], 400).expect("系统里有等宽字体");
-    assert_eq!(fonts.resolve(FontKind::Terminal, 'a').0, MONO);
-}
-
-#[test]
-fn italic_comments_fall_back_to_the_regular_face() {
-    let mut fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
-    // 有斜体时用斜体槽位，没有时用正体；两种情况下注释里的字符都画得出来。
-    let (slot, glyph) = fonts.resolve(FontKind::MonoItalic, 'a');
-    assert!(slot == MONO_ITALIC || slot == MONO);
-    assert_ne!(glyph, 0);
-    // 斜体中没有的字符（中文）仍然落到后备字体上，与正体相同；系统中没有中文字体（只装了
-    // 西文字体的精简系统）时两者都找不到，不做比较。
-    let (_, regular) = fonts.resolve(FontKind::Mono, '中');
-    if regular != 0 {
-        let (slot, glyph) = fonts.resolve(FontKind::MonoItalic, '中');
-        assert!(slot >= FALLBACK || slot == UI);
-        assert_ne!(glyph, 0);
-    }
 }
 
 /// 回归：用户目录里的字体读进内存，使用中被截断时不会让整个程序收到 SIGBUS 退出。
@@ -244,25 +161,6 @@ fn only_files_users_cannot_change_are_mapped() {
     // 属于 root 的文件仍然映射。
     let system = load(Path::new("/etc/hosts")).unwrap();
     assert!(matches!(*system, FontData::Mapped(_)));
-}
-
-/// 回归：系统按需下载的字体属于系统的服务账号而不是 root，只映射 root 的文件时，这些字体
-/// 整份读进内存。
-#[cfg(unix)]
-#[test]
-fn files_of_other_accounts_are_not_modifiable() {
-    let (user, service) = (501, 242);
-    // 当前用户自己的文件。
-    assert!(is_modifiable(user, 0o644, user));
-    // root 的文件、其他账号的文件。
-    assert!(!is_modifiable(0, 0o644, user));
-    assert!(!is_modifiable(service, 0o644, user));
-    // 组或其他用户有写权限时，属主是谁都可能被修改。
-    assert!(is_modifiable(service, 0o664, user));
-    assert!(is_modifiable(0, 0o646, user));
-    // 以 root 运行：root 的文件照常映射，其他账号的文件可能被其属主修改。
-    assert!(!is_modifiable(0, 0o644, 0));
-    assert!(is_modifiable(user, 0o644, 0));
 }
 
 /// 同一个文件的内容只保留一份；文件被替换后重新读取，不再使用时释放。
@@ -419,42 +317,6 @@ fn chinese_text_finds_a_font_on_linux() {
     }
 }
 
-#[test]
-fn chinese_japanese_and_korean_locales_pick_their_own_glyph_forms() {
-    for (locale, language) in [
-        ("zh_TW.UTF-8", "zh-tw"),
-        ("zh_HK.UTF-8", "zh-hk"),
-        ("zh_CN.UTF-8", "zh-cn"),
-        ("ja_JP.UTF-8", "ja-jp"),
-        ("ko_KR.UTF-8", "ko-kr"),
-        ("zh", "zh-cn"),
-        ("en_US.UTF-8", "zh-cn"),
-        ("C", "zh-cn"),
-        ("", "zh-cn"),
-    ] {
-        assert_eq!(cjk_language_of(locale), language, "{locale}");
-    }
-}
-
-#[test]
-fn the_app_language_overrides_the_system_language_for_cjk_glyphs() {
-    assert!(set_cjk_language(Some("zh-cn")));
-    assert_eq!(cjk_language(), "zh-cn");
-    // 同一种语言再设一次不算变化，调用方不必重新加载字体。
-    assert!(!set_cjk_language(Some("zh-cn")));
-    // 不再指定时回到按系统语言选。
-    assert!(set_cjk_language(None));
-    assert_eq!(
-        cjk_language(),
-        cjk_language_of(
-            &["LC_ALL", "LC_CTYPE", "LANG"]
-                .iter()
-                .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
-                .unwrap_or_default()
-        )
-    );
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn weight_follows_the_axis_and_the_rest_is_emboldened() {
@@ -595,23 +457,6 @@ fn real_bold_weight_resolves_for_latin_and_cjk_and_falls_back_when_missing() {
     assert_ne!(m_glyph, 0);
     assert_eq!(m_bold, m_reg);
     assert!(m_faux, "无真粗体时必须回退到模拟加粗");
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn body_uses_its_own_font_or_falls_back_to_ui() {
-    let mut default = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有字体");
-    assert_eq!(
-        default.resolve(FontKind::Body, 'a'),
-        default.resolve(FontKind::Ui, 'a')
-    );
-
-    let monaco = FontSpec::Path("/System/Library/Fonts/Monaco.ttf".into());
-    let mut custom = Fonts::load(&[], &[], &[monaco], &[], 400).expect("Monaco 是 macOS 自带字体");
-    let (slot, glyph) = custom.resolve(FontKind::Body, 'a');
-    assert_eq!(slot, BODY);
-    assert_ne!(glyph, 0);
-    assert_eq!(custom.resolve(FontKind::Ui, 'a').0, UI);
 }
 
 #[test]

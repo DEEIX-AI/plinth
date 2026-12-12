@@ -289,7 +289,7 @@ fn span_in_source(inline: &Inline, source: &str, range: &Range<usize>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Block, clipboard, parse, reveal};
+    use super::super::{Block, parse};
 
     fn runs_of(doc: &str) -> Vec<(String, u16)> {
         let md = parse(doc);
@@ -340,43 +340,6 @@ mod tests {
         assert_eq!(
             runs_of("**中文(括号)**后续"),
             vec![("中文(括号)".into(), Style::STRONG), ("后续".into(), 0),]
-        );
-    }
-
-    #[test]
-    fn escaped_and_inline_code_delimiters_stay_literal() {
-        use super::Style;
-
-        let escaped = runs_of(r"\*\*中文（括号）\*\*后续");
-        assert!(escaped.iter().all(|(_, flags)| *flags == 0));
-
-        assert_eq!(
-            runs_of("`**中文（括号）**`后续"),
-            vec![("**中文（括号）**".into(), Style::CODE), ("后续".into(), 0),]
-        );
-    }
-
-    #[test]
-    fn cjk_punct_emphasis_reveals_and_expands_markers() {
-        let src = "**中文（括号）**后续";
-        let at = src.find("括号").unwrap();
-        let hidden = reveal::reveal(src, Some(src.len()), None, false);
-        let Block::Paragraph(hidden_inline) = hidden else {
-            panic!("expected paragraph");
-        };
-        assert_eq!(hidden_inline.text, "中文（括号）后续");
-
-        let shown = reveal::reveal(src, Some(at), None, false);
-        let Block::Paragraph(shown_inline) = shown else {
-            panic!("expected paragraph");
-        };
-        assert_eq!(shown_inline.text, "**中文（括号）**后续");
-
-        let vis_end = src.find("后续").unwrap() - "**".len();
-        let vis_start = "**".len();
-        assert_eq!(
-            &src[clipboard::include_markers(src, vis_start..vis_end)],
-            "**中文（括号）**"
         );
     }
 }

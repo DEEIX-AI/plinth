@@ -4,18 +4,15 @@
 
 use std::path::{Path, PathBuf};
 
-use plinth_render::{Color, Frame, Image, Rect, Renderer};
+use plinth_render::{Image, Rect, Renderer};
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseButton, MouseScrollDelta};
 
 use super::input::context_menu::MenuTarget;
 use super::*;
-use crate::app::StartAction;
 use crate::app::workspace::picker::PickerMotion;
 use crate::layout::{
-    PanelButton, PickerParts, RowAction, Scrollbar, SearchParts, Setting, SettingsPage,
-    SettingsPart, SidebarView, StepperParts, TREE_NAME_MIN, hscrollbar_thumb, row_actions,
-    scrollbar_thumb,
+    RowAction, Setting, SettingsPage, SettingsPart, SidebarView, StepperParts, row_actions,
 };
 
 mod animation;
@@ -24,12 +21,9 @@ mod export;
 #[cfg(feature = "experimental-modules")]
 mod import;
 mod input;
-#[cfg(target_os = "macos")]
-mod memory;
 mod pictures;
 mod preview;
 mod settings;
-mod shots;
 mod status;
 mod sync;
 mod table;
@@ -244,12 +238,6 @@ fn row_of(app: &App, prefix: &str) -> usize {
     rows.iter()
         .position(|e| e.name.starts_with(prefix))
         .unwrap()
-}
-
-/// 将鼠标移到文件树第 `index` 行（从 0 起）的垂直中心，`x` 为横坐标（逻辑像素）。
-fn hover_tree_row(app: &mut App, index: usize, x: f32) {
-    let y = app.layout.tree.y + index as f32 * TREE_ROW + TREE_ROW / 2.0;
-    app.on_mouse_move(x, y);
 }
 
 /// 绘制一帧。

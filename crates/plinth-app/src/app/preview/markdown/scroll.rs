@@ -57,16 +57,6 @@ impl MarkdownPreview {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_catch_up_budget(&mut self, budget: Option<Duration>) {
-        self.catch_up.budget = budget;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn is_catch_up_pending(&self) -> bool {
-        self.catch_up.pending
-    }
-
     /// 窗口坐标 `(x, y)` 是否落在预览正文栏内，或落在可横向展开的宽表格可视区域内。
     pub(crate) fn in_content_at(&self, x: f32, y: f32) -> bool {
         let (area_y, scroll) = (self.area.y, self.scroll());

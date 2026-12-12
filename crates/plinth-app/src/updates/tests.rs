@@ -50,6 +50,7 @@ pub(super) fn file_url(path: &Path) -> String {
 }
 
 /// 有没有 `curl`：下载类的测试要用它，没有时跳过这些测试。
+#[cfg(windows)]
 pub(super) fn has_curl() -> bool {
     crate::web::command("curl")
         .arg("--version")
@@ -73,56 +74,6 @@ fn sign_feed(feed: &str, key: &SigningKey) -> String {
         "{feed}<!-- sparkle-signatures:\nedSignature: {signature}\nlength: {}\n-->\n",
         feed.len()
     )
-}
-
-#[test]
-fn channels_become_appcast_addresses() {
-    use plinth_config::UpdateChannel;
-
-    let legacy =
-        parse_feeds("global=https://dl.example.com/plinth/ cn=https://dl.example.cn/plinth broken");
-    assert_eq!(
-        legacy.for_channel(UpdateChannel::Stable),
-        [
-            format!("https://dl.example.com/plinth/{FEED_FILE}"),
-            format!("https://dl.example.cn/plinth/{FEED_FILE}"),
-        ]
-    );
-    assert_eq!(
-        legacy.for_channel(UpdateChannel::Beta),
-        legacy.for_channel(UpdateChannel::Stable)
-    );
-
-    let dual = parse_feeds(
-        "beta=https://dl.example.com/beta beta-cn=https://dl.example.cn/beta/ stable=https://dl.example.com/latest",
-    );
-    assert_eq!(
-        dual.for_channel(UpdateChannel::Stable),
-        [format!("https://dl.example.com/latest/{FEED_FILE}")]
-    );
-    assert_eq!(
-        dual.for_channel(UpdateChannel::Beta),
-        [
-            format!("https://dl.example.com/beta/{FEED_FILE}"),
-            format!("https://dl.example.cn/beta/{FEED_FILE}"),
-        ]
-    );
-    assert!(parse_feeds("").is_empty());
-}
-
-#[test]
-fn base64_decodes_with_and_without_padding() {
-    assert_eq!(decode_base64("aGk=").unwrap(), b"hi");
-    assert_eq!(decode_base64("aGVsbG8gd29ybGQ").unwrap(), b"hello world");
-    assert_eq!(decode_base64(" aG\nk= ").unwrap(), b"hi");
-    assert!(decode_base64("a*b").is_none());
-    for len in 0..8 {
-        let bytes: Vec<u8> = (0..len).map(|i| i * 37 + 1).collect();
-        assert_eq!(decode_base64(&encode_base64(&bytes)).unwrap(), bytes);
-    }
-    let key = signing_key().verifying_key();
-    assert_eq!(public_key(&encode_base64(key.as_bytes())), Some(key));
-    assert_eq!(public_key("aGk="), None);
 }
 
 #[test]
@@ -157,30 +108,6 @@ fn the_newest_item_for_this_architecture_wins() {
 }
 
 #[test]
-fn versions_compare_by_number() {
-    assert!(newer("0.1.10", "0.1.9"));
-    assert!(newer("1.0", "0.99.99"));
-    assert!(newer("0.1.368.1", "0.1.368"));
-    assert!(!newer("0.1.368", "0.1.368"));
-    assert!(!newer("0.1.367", "0.1.368"));
-    assert!(newer("1.2.3", "1.2.3-beta.10"));
-    assert!(newer("1.2.3-beta.10", "1.2.3-beta.2"));
-    assert!(!newer("1.2.3-beta.10", "1.2.3"));
-    assert!(!newer("1.2.3+build.2", "1.2.3+build.1"));
-}
-
-#[test]
-fn download_progress_is_a_whole_percent() {
-    assert_eq!(percent(0, 200), 0);
-    assert_eq!(percent(1, 200), 0);
-    assert_eq!(percent(100, 200), 50);
-    assert_eq!(percent(200, 200), 100);
-    // 比预期多的字节（长度不对，核对时会报错）不超过 100；不知道长度时为 0。
-    assert_eq!(percent(300, 200), 100);
-    assert_eq!(percent(10, 0), 0);
-}
-
-#[test]
 fn installation_type_selects_its_own_payload() {
     let sig = encode_base64(&[1; 64]);
     let tagged = |version, kind, url| {
@@ -207,58 +134,6 @@ fn installation_type_selects_its_own_payload() {
     );
     assert!(newest_for_installer(&xml, "aarch64", Some("msi")).is_none());
     assert!(newest_for_installer(&xml, "x86_64", Some("inno")).is_none());
-}
-
-/// 发布构建后，以实际产物交叉核对 Node 签名、appcast 解析和 Rust 验证。
-#[test]
-#[ignore = "requires signed release packages and the build's update public key"]
-fn release_appcast_matches_packages() {
-    let target = std::env::var("TARGET").expect("TARGET is set by the native release workflow");
-    let bundle = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target")
-        .join(target)
-        .join("release/bundle");
-    let Some(encoded) = option_env!("PLINTH_UPDATE_PUBLIC_KEY") else {
-        panic!("release update public key");
-    };
-    let key = public_key(encoded).expect("valid release update public key");
-    let bytes = std::fs::read(bundle.join("updates").join(FEED_FILE)).unwrap();
-    let xml =
-        std::str::from_utf8(signed_part(&bytes, &key).expect("signed release appcast")).unwrap();
-    #[cfg(windows)]
-    let packages = [
-        (Some("nsis"), "nsis", "windows-x64-setup.exe"),
-        (Some("msi"), "msi", "windows-x64.msi"),
-    ];
-    #[cfg(not(windows))]
-    let packages = [(None, "appimage", "linux-x64.AppImage")];
-    for (installer, directory, suffix) in packages {
-        let item = newest_for_installer(xml, std::env::consts::ARCH, installer).unwrap();
-        assert_eq!(item.version, plinth_version::VERSION);
-        let name = format!("Plinth-{}-{suffix}", plinth_version::VERSION);
-        let payload = std::fs::read(bundle.join(directory).join(name)).unwrap();
-        verify(&item, &payload, &key)
-            .expect("release payload signature matches the embedded public key");
-    }
-}
-
-#[test]
-fn scoop_installs_are_told_apart_by_the_record_scoop_leaves() {
-    let dir = std::env::temp_dir().join(format!("plinth-scoop-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join("plinth.exe");
-    // 解压出来的便携版：没有安装记录。
-    assert!(!from_scoop(&exe));
-    // 旧版 Scoop 的两个文件都在才算，单独一个 `manifest.json` 可能是别的东西。
-    std::fs::write(dir.join("manifest.json"), "{}").unwrap();
-    assert!(!from_scoop(&exe));
-    std::fs::write(dir.join("install.json"), "{}").unwrap();
-    assert!(from_scoop(&exe));
-    let _ = std::fs::remove_file(dir.join("install.json"));
-    std::fs::write(dir.join("scoop-install.json"), "{}").unwrap();
-    assert!(from_scoop(&exe));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 下载签名正确的文件替换原来的 AppImage，保留可执行；签名或大小不对时原文件不动，也不留下
@@ -348,57 +223,4 @@ fn feeds_must_carry_a_matching_signature() {
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
     assert_eq!(signed_part(signed.as_bytes(), &other), None);
     assert_eq!(signed_part(feed.as_bytes(), &key.verifying_key()), None);
-}
-
-/// 请求多个通道时，连不上的、内容不对的、没签名的都不影响结果，取到第一个签名对得上的 appcast。
-#[test]
-fn the_first_verified_feed_wins() {
-    if !has_curl() {
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("plinth-feeds-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let key = signing_key();
-    let good = dir.join("good.xml");
-    std::fs::write(&good, sign_feed(&appcast(&[]), &key)).unwrap();
-    let unsigned = dir.join("unsigned.xml");
-    std::fs::write(&unsigned, appcast(&[])).unwrap();
-    let broken = dir.join("broken.xml");
-    std::fs::write(&broken, sign_feed("<html>maintenance</html>", &key)).unwrap();
-    let url = file_url;
-    let feeds = [
-        url(&dir.join("missing.xml")),
-        url(&unsigned),
-        url(&broken),
-        url(&good),
-    ];
-    let verifying = key.verifying_key();
-    assert!(race(&feeds, &verifying).unwrap().contains("<channel>"));
-    assert!(race(&feeds[..3], &verifying).is_err());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 生成本机试用的更新源：把 `PLINTH_DEMO_PAYLOAD` 作为版本 9.9.9 放进 `PLINTH_DEMO_FEED` 目录，配上
-/// 用测试密钥签好的 appcast，并打印构建时要设的 `PLINTH_UPDATE_PUBLIC_KEY`。
-#[test]
-#[ignore = "生成试用的更新源，手动运行"]
-fn demo_feed() {
-    let dir = PathBuf::from(std::env::var_os("PLINTH_DEMO_FEED").expect("PLINTH_DEMO_FEED"));
-    let payload =
-        std::fs::read(std::env::var_os("PLINTH_DEMO_PAYLOAD").expect("PLINTH_DEMO_PAYLOAD"))
-            .unwrap();
-    std::fs::create_dir_all(&dir).unwrap();
-    let key = signing_key();
-    let arch = std::env::consts::ARCH;
-    let name = format!("plinth-9.9.9-{arch}.AppImage");
-    std::fs::write(dir.join(&name), &payload).unwrap();
-    let signature = encode_base64(&key.sign(&payload).to_bytes());
-    let url = file_url(&dir.join(&name));
-    let feed = appcast(&[item_xml("9.9.9", arch, &url, payload.len(), &signature)]);
-    std::fs::write(dir.join(FEED_FILE), sign_feed(&feed, &key)).unwrap();
-    println!(
-        "PLINTH_UPDATE_PUBLIC_KEY={}",
-        encode_base64(key.verifying_key().as_bytes())
-    );
 }

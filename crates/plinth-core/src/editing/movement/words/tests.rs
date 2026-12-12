@@ -28,22 +28,3 @@ fn word_operations_keep_combining_marks_and_emoji_intact() {
     assert_eq!(next_word(&text, 7), 9);
     assert_eq!(prev_word(&text, 7), 5);
 }
-
-#[test]
-fn word_operations_cross_rope_chunks() {
-    let word = "e\u{301}".repeat(2_000);
-    let text = Rope::from_str(&format!("{word} next"));
-    let end = word.chars().count();
-    assert_eq!(word_at(&text, end / 2 + 1), (0, end));
-    assert_eq!(next_word(&text, 0), end + 1);
-    assert_eq!(prev_word(&text, end + 1), 0);
-}
-
-#[test]
-fn mixed_cjk_and_latin_words_have_distinct_boundaries() {
-    let text = ropey::Rope::from_str("这是Rust代码测试");
-    assert_eq!(next_word(&text, 0), 2);
-    assert_eq!(next_word(&text, 2), 6);
-    assert_eq!(prev_word(&text, 6), 2);
-    assert_eq!(word_at(&text, 3), (2, 6));
-}

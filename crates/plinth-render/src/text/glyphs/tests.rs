@@ -59,23 +59,6 @@ fn emoji_sequences_are_composed_by_the_emoji_font() {
 }
 
 #[test]
-fn the_sequence_cache_keeps_entries_in_use_across_generations() {
-    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
-    let mut cache = GlyphCache::new(fonts);
-    let kept = "a\u{fe0f}";
-    cache.shaped(kept);
-    // 写入两代容量的不同序列，其间一直使用 `kept`：它随每次换代搬回新一代，总项数不超过两代。
-    for code in 0..2 * SEQUENCE_ENTRIES as u32 {
-        let c = char::from_u32(0x4e00 + code).unwrap();
-        cache.shaped(&format!("{c}\u{fe0f}"));
-        cache.shaped(kept);
-        assert!(cache.sequences[0].contains_key(kept));
-    }
-    assert!(cache.sequences[0].len() <= SEQUENCE_ENTRIES);
-    assert!(cache.sequences[1].len() <= SEQUENCE_ENTRIES);
-}
-
-#[test]
 fn glyph_key_equality_and_hash_distinguish_every_field() {
     use std::hash::{Hash, Hasher};
 

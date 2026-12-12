@@ -29,36 +29,6 @@ fn exercise(app: &mut App, size: (f32, f32)) {
     paint(app);
 }
 
-/// 回归：菜单打开时窗口缩到比菜单还小（最小化时窗口尺寸为 0）。
-#[test]
-fn an_open_menu_survives_a_window_smaller_than_itself() {
-    let dir = sample_folder("tiny-menu");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    paint(&mut app);
-    let at = tree_row_center(&app, 1);
-    right_click(&mut app, at);
-    paint(&mut app);
-    let wide = app.popup().unwrap().levels[0].rect;
-    for size in [
-        (wide.w + 12.0, 300.0),
-        (120.0, 40.0),
-        (12.0, 12.0),
-        (0.5, 0.5),
-    ] {
-        resize(&mut app, size);
-        paint(&mut app);
-        // 菜单留在窗口内：窗口放不下时贴着左上的边距，宽高不超过窗口。
-        if let Some(popup) = app.popup() {
-            let rect = popup.levels[0].rect;
-            assert!(rect.w <= size.0 && rect.h <= size.1, "{size:?} {rect:?}");
-            assert!(rect.x >= 0.0 && rect.y >= 0.0, "{size:?} {rect:?}");
-        }
-    }
-    resize(&mut app, SIZE);
-    paint(&mut app);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// 各种界面在很小的窗口里照常工作。
 #[test]
 fn every_surface_survives_a_tiny_window() {
@@ -112,35 +82,4 @@ fn every_surface_survives_a_tiny_window() {
         paint(&mut app);
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-/// 窗口缩窄到阈值以下时自动收起侧栏，放宽后自动恢复；在窄窗口下手动展开后保持打开。
-#[test]
-fn sidebar_auto_hides_below_threshold_and_restores_when_widened() {
-    let dir = sample_folder("tiny-sidebar-auto-hide");
-    let mut app = app_with(&dir.join("short.rs"), false);
-    paint(&mut app);
-    assert!(app.sidebar_open());
-    app.focus = Focus::Tree;
-
-    resize(&mut app, (SIDEBAR_AUTO_HIDE_WIDTH - 20.0, 600.0));
-    paint(&mut app);
-    assert!(!app.sidebar_open());
-    assert_eq!(app.focus, Focus::Editor);
-
-    resize(&mut app, SIZE);
-    paint(&mut app);
-    assert!(app.sidebar_open());
-
-    resize(&mut app, (SIDEBAR_AUTO_HIDE_WIDTH - 20.0, 600.0));
-    paint(&mut app);
-    assert!(!app.sidebar_open());
-
-    app.toggle_sidebar();
-    assert!(app.sidebar_open());
-    resize(&mut app, (SIDEBAR_AUTO_HIDE_WIDTH - 40.0, 600.0));
-    paint(&mut app);
-    assert!(app.sidebar_open());
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

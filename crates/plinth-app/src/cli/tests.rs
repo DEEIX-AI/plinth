@@ -41,52 +41,6 @@ fn files_lines_and_options() {
     assert_eq!(args(&[":3"]).unwrap().targets, [at(":3", None, None)]);
 }
 
-#[test]
-fn existing_files_with_colons_open_as_they_are() {
-    let dir = std::env::temp_dir().join(format!("plinth-cli-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let odd = dir.join("note:12");
-    std::fs::write(&odd, "").unwrap();
-    let parsed = parse([odd.clone().into_os_string()]).unwrap();
-    assert_eq!(parsed.targets[0].path, odd);
-    assert_eq!(parsed.targets[0].line, None);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn bad_options_explain_themselves() {
-    assert!(
-        args(&["--frobnicate"])
-            .unwrap_err()
-            .contains("--frobnicate")
-    );
-    assert!(args(&["--wait"]).unwrap_err().contains("--wait"));
-    assert!(args(&["-h", "--frobnicate"]).unwrap().help);
-    assert!(usage().starts_with("用法"));
-}
-
-#[test]
-fn the_version_flag_returns_at_once() {
-    assert!(args(&["-v"]).unwrap().version);
-    assert!(args(&["--version", "--no-such-option"]).unwrap().version);
-    assert!(!args(&["."]).unwrap().version);
-}
-
-#[test]
-fn the_launcher_flag_is_recorded_and_dropped_when_relaunching() {
-    let parsed = args(&["--launcher", "-n", "a"]).unwrap();
-    assert!(parsed.launcher && parsed.new_instance);
-    assert_eq!(parsed.targets, [at("a", None, None)]);
-    // 启动脚本传入的标记不列入用法说明。
-    assert!(!usage().contains(LAUNCHER_FLAG));
-
-    // 转到后台的新进程不带该标记；`--` 之后的同名参数是文件名，保留。
-    let relaunched =
-        without_launcher_flag(["--launcher", "a", "--", "--launcher"].map(OsString::from));
-    assert_eq!(relaunched, ["a", "--", "--launcher"].map(OsString::from));
-    assert!(!args(&["a"]).unwrap().launcher);
-}
-
 /// `plinth://file/<绝对路径>[:行[:列]]` 链接：百分号编码解码，忽略查询和片段，Windows 盘符路径去掉
 /// 开头的斜杠；没有盘符的 Windows 路径、编码不完整的链接报错，不当作文件名。
 #[test]

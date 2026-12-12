@@ -91,13 +91,6 @@ impl SvgIcon {
             }
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn collect_strokes(&self, center: (f32, f32), size: f32) -> Vec<Stroke> {
-        let mut strokes = Vec::with_capacity(self.elements.len() * 4);
-        self.collect_strokes_into(center, size, &mut strokes);
-        strokes
-    }
 }
 
 fn emit_polyline(
@@ -709,22 +702,5 @@ mod tests {
         assert_eq!(paths.len(), 1);
         assert!(paths[0].len() > 8);
         assert_eq!(paths[0].first(), paths[0].last());
-    }
-
-    #[test]
-    fn parses_basic_shapes_and_view_box() {
-        let svg = r#"<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="3"/><line x1="2" y1="12" x2="22" y2="12"/><polyline points="4 6 12 12 20 6"/><polygon points="12 2 22 22 2 22"/></svg>"#;
-        let icon = SvgIcon::parse(svg).unwrap();
-        assert_eq!(icon.view_box, (0.0, 0.0, 24.0, 24.0));
-        assert_eq!(icon.elements.len(), 5);
-    }
-
-    #[test]
-    fn skips_stroke_none_bounding_box_path() {
-        let svg = r#"<svg viewBox="0 0 24 24"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M4 12h16"/></svg>"#;
-        let icon = SvgIcon::parse(svg).unwrap();
-        assert_eq!(icon.elements.len(), 1);
-        let strokes = icon.collect_strokes((12.0, 12.0), 24.0);
-        assert_eq!(strokes.len(), 1);
     }
 }

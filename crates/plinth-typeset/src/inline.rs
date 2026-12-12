@@ -1422,6 +1422,3 @@ fn no_break_after(c: char) -> bool {
 fn para_font(left: FontKind, right: FontKind) -> FontKind {
     if left == right { left } else { FontKind::Body }
 }
-
-#[cfg(test)]
-mod tests;

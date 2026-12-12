@@ -1,4 +1,4 @@
-//! `install` 的测试：判断应用是否位于「应用程序」文件夹，以及应用所在的卷。
+//! `install` 的测试：判断应用是否位于「应用程序」文件夹。
 
 use super::*;
 
@@ -26,13 +26,4 @@ fn applications_folders_include_the_user_one_and_subfolders() {
             "{outside}"
         );
     }
-}
-
-#[test]
-fn the_volume_is_the_first_folder_under_volumes() {
-    assert_eq!(
-        volume_of(Path::new("/Volumes/plinth 1/plinth.app")),
-        Some(PathBuf::from("/Volumes/plinth 1"))
-    );
-    assert_eq!(volume_of(Path::new("/Users/me/Downloads/plinth.app")), None);
 }

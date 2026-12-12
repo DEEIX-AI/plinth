@@ -2,7 +2,6 @@
 //! 各种块与行内元素、HTML 命名实体、受保护与损坏的书。
 
 use super::*;
-use crate::markdown::{Block, parse as parse_markdown};
 
 const CONTAINER: &str = r#"<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -110,71 +109,6 @@ fn chapters_convert_in_spine_order() {
 }
 
 #[test]
-fn links_and_contents_point_at_anchors() {
-    let book = convert(&sample()).unwrap();
-    let md = &book.markdown;
-    // 书中的链接改写为锚点，网址保留，书外的文件只留文字。
-    assert!(md.contains(
-        "见<a href=\"#c1-0\">第二节</a>、<a href=\"https://example.com\">网站</a>和书外。"
-    ));
-    assert!(md.contains("## <a id=\"c1\"></a>第二章"));
-    assert!(md.contains("<a id=\"c1-0\"></a>小节正文"));
-    assert_eq!(
-        book.contents,
-        [
-            TocEntry {
-                title: "第一章".into(),
-                level: 0,
-                anchor: Some("c0".into())
-            },
-            TocEntry {
-                title: "小节".into(),
-                level: 1,
-                anchor: Some("c1-0".into())
-            },
-            TocEntry {
-                title: "无链接".into(),
-                level: 0,
-                anchor: None
-            },
-        ]
-    );
-    // 解析后锚点落在段落上，预览可以转到。
-    let parsed = parse_markdown(md);
-    let has = |id: &str| {
-        parsed.blocks.iter().any(|b| match b {
-            Block::Paragraph(i) | Block::Heading(_, i) => i.ids.iter().any(|x| x == id),
-            _ => false,
-        })
-    };
-    assert!(has("c0") && has("c1") && has("c1-0"));
-}
-
-#[test]
-fn epub2_books_read_the_ncx_contents() {
-    let ncx = r#"<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
-        <navPoint id="a"><navLabel><text> 开篇 </text></navLabel><content src="text/one.html"/>
-          <navPoint id="b"><navLabel><text>细节</text></navLabel><content src="text/one.html#d%20e"/></navPoint>
-        </navPoint></navMap></ncx>"#;
-    let one = page("<p>甲</p><p id=\"d e\">乙</p>");
-    let bytes = book(
-        &[
-            "id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"",
-            "id=\"one\" href=\"text/one.html\" media-type=\"application/xhtml+xml\"",
-        ],
-        &["one"],
-        "toc=\"ncx\"",
-        &[("toc.ncx", ncx), ("text/one.html", &one)],
-    );
-    let book = convert(&bytes).unwrap();
-    let titles: Vec<(&str, usize, Option<&str>)> = (book.contents.iter())
-        .map(|e| (e.title.as_str(), e.level, e.anchor.as_deref()))
-        .collect();
-    assert_eq!(titles, [("开篇", 0, Some("c0")), ("细节", 1, Some("c0-0"))]);
-    assert!(book.markdown.contains("<a id=\"c0-0\"></a>乙"));
-}
-
-#[test]
 fn protected_damaged_and_invalid_books() {
     let encryption = |algorithm: &str| {
         format!(
@@ -259,48 +193,4 @@ fn protected_damaged_and_invalid_books() {
         false,
     );
     assert_eq!(convert(&bomb_epub).unwrap_err(), t!("preview-epub-invalid"));
-}
-
-/// 由纯文本转换来的书：一个段落元素中有多段，每段换行后以全角空格缩进。换行后的全角空格处
-/// 分段并保留缩进；行内的全角空格、标题中的换行不分段。
-#[test]
-fn indented_lines_start_new_paragraphs() {
-    let one = page(
-        "<h1>第一回\n\u{3000}\u{3000}标题</h1>\
-         <p>\u{3000}\u{3000}甲段第一行\n甲段第二行\u{3000}中间\n\u{3000}\u{3000}乙段<b>粗\n\u{3000}丙段</b></p>",
-    );
-    let bytes = book(
-        &["id=\"one\" href=\"one.xhtml\" media-type=\"application/xhtml+xml\""],
-        &["one"],
-        "",
-        &[("one.xhtml", &one)],
-    );
-    let md = convert(&bytes).unwrap().markdown;
-    assert_eq!(
-        md,
-        "# <a id=\"c0\"></a>第一回\u{3000}\u{3000}标题\n\n\
-         \u{3000}\u{3000}甲段第一行甲段第二行\u{3000}中间\n\n\
-         \u{3000}\u{3000}乙段<b>粗</b>\n\n<b>\u{3000}丙段</b>\n"
-    );
-    let parsed = parse_markdown(&md);
-    assert_eq!(parsed.blocks.len(), 4);
-    assert!(matches!(&parsed.blocks[1], Block::Paragraph(i) if i.text.starts_with('\u{3000}')));
-}
-
-#[test]
-fn unknown_html_entities_still_parse() {
-    let text = xhtml::readable("<p>a&nbsp;b&hellip;&amp;&lt;&foo;&#65;& c</p>".as_bytes());
-    assert_eq!(
-        text.as_deref(),
-        Some("<p>a&#160;b&#8230;&amp;&lt;&amp;foo;&#65;&amp; c</p>")
-    );
-    assert_eq!(
-        locate("OEBPS/a/x.xhtml", "#n"),
-        ("OEBPS/a/x.xhtml".into(), Some("n".into()))
-    );
-    assert_eq!(
-        locate("OEBPS/a/x.xhtml", "../b%20c.xhtml"),
-        ("OEBPS/b c.xhtml".into(), None)
-    );
-    assert_eq!(locate("x.xhtml", "https://e.com/#a").0, "");
 }

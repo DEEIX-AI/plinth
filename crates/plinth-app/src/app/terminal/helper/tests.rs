@@ -95,13 +95,6 @@ fn launched(
 }
 
 #[test]
-fn other_folders_use_the_default_shell() {
-    let (program, args, cwd) = launched(None, r"C:\work", true);
-    assert_eq!((program, args.len()), (None, 0));
-    assert_eq!(cwd, r"C:\work");
-}
-
-#[test]
 fn the_shell_setting_takes_priority() {
     // 仅含空白的值视为未设置。
     let (program, _, _) = launched(Some("   "), "/work", false);

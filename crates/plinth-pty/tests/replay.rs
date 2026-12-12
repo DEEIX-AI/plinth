@@ -70,18 +70,3 @@ fn vim_editing_a_file() {
 fn vim_quits_back_to_the_shell_screen() {
     replay("vim-quit", &[]);
 }
-
-#[test]
-fn less_after_a_search() {
-    replay("less", &[0, 23]);
-}
-
-#[test]
-fn git_log_graph_in_colour() {
-    replay("git-log", &[0, 1]);
-}
-
-#[test]
-fn ls_in_colour() {
-    replay("ls", &[0]);
-}

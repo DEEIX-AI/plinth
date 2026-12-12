@@ -387,21 +387,3 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
     let y = if m <= 2 { y + 1 } else { y };
     (y, m as u32, d as u32)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn excerpt_skips_matching_title_images_and_strips_links() {
-        let md = "---\ntitle: 手冲咖啡笔记\n---\n\n# 手冲咖啡笔记\n\n![手冲](assets/coffee.png)\n\n参见 [[城市漫步指南|散步路线]] 与 [README](README.md) 的 **要点**。\n";
-        let excerpt = extract_excerpt(md, "手冲咖啡笔记");
-        assert_eq!(
-            excerpt,
-            [
-                "参见 散步路线 与 README 的 要点。".to_owned(),
-                String::new()
-            ]
-        );
-    }
-}

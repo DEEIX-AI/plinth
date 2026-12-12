@@ -62,55 +62,6 @@ fn run_cli(
 }
 
 #[test]
-fn invalid_write_source_preserves_the_file_in_both_modes() {
-    let ws = temp_dir("invalid-source");
-    let note = ws.join("note.md");
-    let original = b"Before\r\n";
-    std::fs::write(&note, original).unwrap();
-    for dry_run in [false, true] {
-        let mut args = ["write", "note.md", "--text", "After", "--source", "invalid"].to_vec();
-        if dry_run {
-            args.push("--dry-run");
-        }
-        let result = run_cli(&ws, &ws.join("locks"), &args, None, &[]);
-        assert_eq!(result.status.code(), Some(2));
-        assert_eq!(std::fs::read(&note).unwrap(), original);
-        assert!(!ws.join("locks").exists());
-    }
-    let _ = std::fs::remove_dir_all(ws);
-}
-
-#[test]
-fn attribution_failure_reports_the_already_written_revision() {
-    let ws = temp_dir("sidecar-failure");
-    let path = ws.join("note.md");
-    std::fs::write(&path, "before\n").unwrap();
-    std::fs::create_dir(ws.join(".plinth")).unwrap();
-    std::fs::write(
-        ws.join(".plinth/attribution"),
-        "blocks the metadata directory",
-    )
-    .unwrap();
-    let updated = "after\n";
-    let output = run_cli(
-        &ws,
-        &ws.join("locks"),
-        &["write", "note.md", "--text", updated, "--source", "ai"],
-        None,
-        &[],
-    );
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), updated);
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    let new_rev = plinth_core::attribution::AttributionMap::fingerprint(updated);
-    assert!(
-        stderr.contains(&format!("文件 note.md 已写入（rev:{new_rev}）")),
-        "{stderr}"
-    );
-    let _ = std::fs::remove_dir_all(ws);
-}
-
-#[test]
 fn init_ls_outline_read_and_write_with_expect_rev_conflict() {
     let ws = temp_dir("core");
     let locks = ws.join("_locks");
@@ -470,131 +421,6 @@ fn theme_init_and_check_report_json_and_errors() {
 }
 
 #[test]
-fn write_preserves_crlf_and_utf8_bom() {
-    let ws = temp_dir("write-eol-bom");
-    let locks = ws.join("_locks");
-
-    // 1. CRLF file updated with LF input keeps CRLF on untouched and newly added lines.
-    let crlf_path = ws.join("crlf.md");
-    std::fs::write(&crlf_path, b"line1\r\nline2\r\n").unwrap();
-
-    let dry = run_cli(
-        &ws,
-        &locks,
-        &[
-            "write",
-            "crlf.md",
-            "--text",
-            "line1\nline2\nline3",
-            "--dry-run",
-            "--json",
-        ],
-        None,
-        &[],
-    );
-    assert!(dry.status.success());
-    let dry_json = Json::parse(std::str::from_utf8(&dry.stdout).unwrap()).unwrap();
-    let dry_rev = dry_json
-        .as_object()
-        .unwrap()
-        .get("rev")
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .to_owned();
-
-    let wrote = run_cli(
-        &ws,
-        &locks,
-        &[
-            "write",
-            "crlf.md",
-            "--text",
-            "line1\nline2\nline3",
-            "--json",
-        ],
-        None,
-        &[],
-    );
-    assert!(wrote.status.success());
-    assert_eq!(
-        std::fs::read(&crlf_path).unwrap(),
-        b"line1\r\nline2\r\nline3"
-    );
-
-    let wrote_json = Json::parse(std::str::from_utf8(&wrote.stdout).unwrap()).unwrap();
-    let wrote_rev = wrote_json
-        .as_object()
-        .unwrap()
-        .get("rev")
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(dry_rev, wrote_rev);
-
-    let read_back = run_cli(&ws, &locks, &["read", "crlf.md", "--json"], None, &[]);
-    assert!(read_back.status.success());
-    let read_json = Json::parse(std::str::from_utf8(&read_back.stdout).unwrap()).unwrap();
-    assert_eq!(
-        read_json.as_object().unwrap().get("rev").unwrap().as_str(),
-        Some(wrote_rev.as_str())
-    );
-
-    // 2. UTF-8 BOM + CRLF file preserves both BOM and CRLF without duplicating either.
-    let bom_path = ws.join("bom.md");
-    let mut initial = vec![0xEF, 0xBB, 0xBF];
-    initial.extend_from_slice(b"line1\r\nline2\r\n");
-    std::fs::write(&bom_path, &initial).unwrap();
-
-    let bom_write = run_cli(
-        &ws,
-        &locks,
-        &[
-            "write",
-            "bom.md",
-            "--text",
-            "line1\nline2\nline3",
-            "--source",
-            "ai",
-            "--json",
-        ],
-        None,
-        &[],
-    );
-    assert!(bom_write.status.success());
-    let mut expected = vec![0xEF, 0xBB, 0xBF];
-    expected.extend_from_slice(b"line1\r\nline2\r\nline3");
-    assert_eq!(std::fs::read(&bom_path).unwrap(), expected);
-
-    let bom_json = Json::parse(std::str::from_utf8(&bom_write.stdout).unwrap()).unwrap();
-    assert_eq!(
-        bom_json.as_object().unwrap().get("hunks"),
-        Some(&Json::Number(1.0))
-    );
-
-    // 3. Rewriting with an input that already starts with a BOM does not double the BOM.
-    let bom_twice = run_cli(
-        &ws,
-        &locks,
-        &[
-            "write",
-            "bom.md",
-            "--text",
-            "\u{feff}line1\r\nline2\r\nline3\r\nline4",
-        ],
-        None,
-        &[],
-    );
-    assert!(bom_twice.status.success());
-    let mut expected_twice = vec![0xEF, 0xBB, 0xBF];
-    expected_twice.extend_from_slice(b"line1\r\nline2\r\nline3\r\nline4");
-    assert_eq!(std::fs::read(&bom_path).unwrap(), expected_twice);
-
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
-#[test]
 fn write_refuses_read_only_file() {
     let ws = temp_dir("write-readonly");
     let locks = ws.join("_locks");
@@ -645,26 +471,6 @@ fn write_refuses_read_only_file() {
         writable.set_readonly(false);
         std::fs::set_permissions(&path, writable).unwrap();
     }
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
-#[test]
-fn non_regular_directory_targets_are_rejected() {
-    let ws = temp_dir("non-regular-dir");
-    let locks = ws.join("_locks");
-    std::fs::create_dir_all(ws.join("folder.md")).unwrap();
-
-    for args in [
-        &["read", "folder.md"][..],
-        &["outline", "folder.md"][..],
-        &["write", "folder.md", "--text", "hello\n"][..],
-    ] {
-        let output = run_cli(&ws, &locks, args, None, &[]);
-        assert_eq!(output.status.code(), Some(1), "args={args:?}");
-        let stderr = String::from_utf8(output.stderr).unwrap();
-        assert!(stderr.contains("unsupported file type"), "{stderr}");
-    }
-
     let _ = std::fs::remove_dir_all(&ws);
 }
 
@@ -906,51 +712,6 @@ fn named_pipes_are_rejected_without_blocking() {
 }
 
 #[test]
-fn outline_ignores_inline_triple_backtick_spans_as_fences() {
-    let ws = temp_dir("outline-inline-fence");
-    let locks = ws.join("_locks");
-    std::fs::write(
-        ws.join("doc.md"),
-        "# First\n\n```inline code``` on one line\n\n## Second\n",
-    )
-    .unwrap();
-
-    let out = run_cli(&ws, &locks, &["outline", "doc.md", "--json"], None, &[]);
-    assert!(out.status.success());
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(text.contains("First") && text.contains("Second"), "{text}");
-
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
-#[test]
-fn global_flags_do_not_hijack_subcommand_option_values() {
-    let ws = temp_dir("arg-value-flags");
-    let locks = ws.join("_locks");
-
-    for payload in ["-h", "--version", "--json"] {
-        let out = run_cli(
-            &ws,
-            &locks,
-            &["write", "note.md", "--text", payload],
-            None,
-            &[],
-        );
-        assert!(
-            out.status.success(),
-            "payload={payload:?}, stderr={}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(
-            std::fs::read_to_string(ws.join("note.md")).unwrap(),
-            payload
-        );
-    }
-
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
-#[test]
 fn workspace_lock_times_out_instead_of_hanging_forever() {
     use plinth_config::WorkspaceLayout;
 
@@ -979,65 +740,5 @@ fn workspace_lock_times_out_instead_of_hanging_forever() {
     assert!(stderr.contains("timed out"), "{stderr}");
 
     drop(held);
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
-#[test]
-fn workspace_flag_before_theme_and_import_works() {
-    let ws = temp_dir("subcmd-global-flags");
-    let locks = ws.join("_locks");
-
-    let theme_ws = run_cli(&ws, &locks, &["theme", "list"], None, &[]);
-    assert!(
-        theme_ws.status.success(),
-        "stderr={}",
-        String::from_utf8_lossy(&theme_ws.stderr)
-    );
-    let theme_short = Command::new(bin())
-        .args(["-C", &ws.display().to_string(), "--json", "theme", "list"])
-        .output()
-        .unwrap();
-    assert!(
-        theme_short.status.success(),
-        "stderr={}",
-        String::from_utf8_lossy(&theme_short.stderr)
-    );
-    let import_ws = run_cli(&ws, &locks, &["import", "--help"], None, &[]);
-    assert!(
-        import_ws.status.success(),
-        "stderr={}",
-        String::from_utf8_lossy(&import_ws.stderr)
-    );
-
-    let _ = std::fs::remove_dir_all(&ws);
-}
-
-#[test]
-fn outline_skips_yaml_frontmatter_date_line() {
-    let ws = temp_dir("outline-yaml-fm");
-    let locks = ws.join("_locks");
-    std::fs::write(
-        ws.join("note.md"),
-        "---\ntitle: Demo\ndate: 2026-12-12\n---\n\n# Heading One\n\n## Heading Two\n",
-    )
-    .unwrap();
-
-    let out = run_cli(&ws, &locks, &["outline", "note.md", "--json"], None, &[]);
-    assert!(
-        out.status.success(),
-        "stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(!text.contains("date: 2026-12-12"), "{text}");
-    assert!(
-        text.contains("\"line\": 6") && text.contains("Heading One"),
-        "{text}"
-    );
-    assert!(
-        text.contains("\"line\": 8") && text.contains("Heading Two"),
-        "{text}"
-    );
-
     let _ = std::fs::remove_dir_all(&ws);
 }

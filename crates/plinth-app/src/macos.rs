@@ -8,6 +8,7 @@
 #![allow(unsafe_code)] // Objective-C 消息发送和运行时
 
 mod app_menu;
+#[cfg_attr(test, allow(dead_code))]
 mod default_app;
 mod desktop_menu;
 mod dialogs;

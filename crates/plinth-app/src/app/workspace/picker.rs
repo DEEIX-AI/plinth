@@ -1000,12 +1000,6 @@ impl App {
     }
 }
 
-/// 返回快速打开卡片（或位置浮窗）中结果列表可显示区域的高度（逻辑像素）。
-#[cfg(test)]
-pub(crate) fn picker_span(app: &App) -> f32 {
-    picker_parts(app, app.picker_rect()).list.h
-}
-
 /// 返回卡片 `card` 的各部件：列出位置（定义、用法、书签）时是带底栏的位置浮窗，否则是快速
 /// 打开面板。
 ///

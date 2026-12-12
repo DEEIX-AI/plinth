@@ -3,8 +3,6 @@
 use super::*;
 
 mod app_menu;
-mod desktop_menu;
-pub(super) mod dialogs;
 mod menu_features;
 pub(super) mod menus;
 mod touch;

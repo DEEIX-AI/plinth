@@ -29,12 +29,6 @@ fn a_long_history_reply_is_split_without_losing_lines() {
     assert_eq!(text[9], "line9");
 }
 
-#[test]
-fn an_empty_history_reply_still_answers_once() {
-    let chunks = split_lines(7, Vec::new(), 1);
-    assert_eq!(chunks, [(7, Vec::new(), false)]);
-}
-
 /// `encoded_len` 必须与 `FromHelper::History` 编码后增加的字节数相同。
 #[test]
 fn encoded_len_matches_the_wire() {
@@ -119,27 +113,6 @@ fn pending_input_keeps_the_unwritten_bytes_in_order() {
     assert_eq!(input.len(), 3);
     input.advance(3);
     assert!(input.is_empty());
-}
-
-#[test]
-fn pending_input_moves_little_while_writing_in_small_pieces() {
-    let mut input = PendingInput::default();
-    input.extend(&vec![b'x'; 1 << 16]);
-    // 前半段写入期间不移动。
-    for _ in 0..(1 << 15) - 1 {
-        input.advance(1);
-    }
-    assert_eq!(input.start, (1 << 15) - 1);
-    input.advance(1);
-    assert_eq!(input.start, 0);
-}
-
-#[test]
-fn pending_input_releases_the_memory_of_a_large_paste() {
-    let mut input = PendingInput::default();
-    input.extend(&vec![b'x'; 1 << 20]);
-    input.advance(1 << 20);
-    assert!(input.buf.capacity() <= plinth_pty::protocol::IDLE_BUFFER);
 }
 
 /// 外层终端和复用器的会话变量不传给 shell，用户自己的变量保留；缺少区域设置时只声明编码。

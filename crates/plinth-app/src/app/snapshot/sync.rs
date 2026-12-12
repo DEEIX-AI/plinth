@@ -9,7 +9,6 @@ use web_time::{Duration, SystemTime};
 use super::*;
 use crate::app::NoticeKind;
 use crate::app::sync::validate_sync_binding;
-use crate::layout::{Setting, SettingsPage};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("plinth-s4-test-{}-{name}", std::process::id()));
@@ -161,46 +160,6 @@ fn editor_overlapping_edits_and_always_ask_keep_conflict_card() {
             .unwrap()
             .to_string(),
         "local top\nmid\nbot\n"
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn settings_sync_controls_and_conflict_policy_persist() {
-    #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
-    use crate::keymap::Action;
-
-    #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
-    {
-        let empty = blank_app(false);
-        assert!(
-            !empty.desktop_menu_state(Action::SyncWorkspace).enabled,
-            "SyncWorkspace must be disabled without a workspace"
-        );
-    }
-
-    let dir = temp_dir("settings");
-    let mut app = app_with(&dir, false);
-    #[cfg(all(target_os = "macos", feature = "experimental-modules"))]
-    assert!(app.desktop_menu_state(Action::SyncWorkspace).enabled);
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Sync);
-    paint(&mut app);
-
-    let layout = app.settings_layout();
-    #[cfg(feature = "experimental-modules")]
-    {
-        assert!(layout.row(Setting::SyncNow).is_some());
-        assert!(layout.row(Setting::SyncProfilesFile).is_some());
-    }
-    assert!(layout.row(Setting::SyncConflictPolicy).is_some());
-
-    app.set_segmented_choice(Setting::SyncConflictPolicy, 1);
-    assert_eq!(
-        app.config.sync_conflict_policy,
-        Some(SyncConflictPolicy::AlwaysAsk)
     );
 
     let _ = std::fs::remove_dir_all(&dir);

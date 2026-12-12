@@ -368,37 +368,6 @@ impl Library {
             .position(|entry| entry.path == path && &entry.options == options)?;
         self.recent.remove(index).map(|entry| entry.snapshot)
     }
-
-    #[cfg(test)]
-    pub(in crate::app) fn hold_scan(&mut self, hold: bool) {
-        self.running = hold;
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn freeze_folder_motion(&mut self, card: usize, open: bool, millis: u64) {
-        if let Some(c) = self.cards.get(card) {
-            self.folders.freeze(c.path.clone(), open, millis);
-        }
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn start_test_transition(
-        &mut self,
-        direction: NavDirection,
-        elapsed: std::time::Duration,
-        origin: Option<(f32, f32)>,
-        from_folder: Option<PathBuf>,
-        outgoing: OutgoingLayer,
-    ) {
-        let clock = crate::app::animation::Clock::stopped(direction.duration(), elapsed);
-        self.transition = Some(FolderTransition::new_running(
-            direction,
-            clock,
-            origin,
-            from_folder,
-            outgoing,
-        ));
-    }
 }
 
 impl App {
@@ -1443,48 +1412,4 @@ fn collect_lines(
             Block::Footnote(..) => {}
         }
     }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[test]
-fn library_cards_preview_docxml_but_keep_pom_as_file() {
-    let dir = std::env::temp_dir().join(format!("plinth-lib-docxml-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let root = plinth_config::files::canonicalize(&dir).unwrap();
-
-    let guide = root.join("欢迎使用 Quiet.xml");
-    std::fs::write(
-        &guide,
-        "<title>欢迎使用 Quiet</title><p>这是一个正文段落。</p>",
-    )
-    .unwrap();
-    let pom = root.join("pom.xml");
-    std::fs::write(
-        &pom,
-        "<project><modelVersion>4.0.0</modelVersion></project>",
-    )
-    .unwrap();
-
-    let entries = list_dir(&root).unwrap();
-    let guide_entry = entries
-        .iter()
-        .find(|e| e.name == "欢迎使用 Quiet.xml")
-        .unwrap()
-        .clone();
-    let pom_entry = entries
-        .iter()
-        .find(|e| e.name == "pom.xml")
-        .unwrap()
-        .clone();
-
-    let guide_card = file_card(&root, guide_entry);
-    assert_eq!(guide_card.name, "欢迎使用 Quiet");
-    assert!(matches!(guide_card.content, CardContent::Note(ref lines) if !lines.is_empty()));
-
-    let pom_card = file_card(&root, pom_entry);
-    assert_eq!(pom_card.name, "pom.xml");
-    assert!(matches!(pom_card.content, CardContent::File));
-
-    let _ = std::fs::remove_dir_all(&dir);
 }

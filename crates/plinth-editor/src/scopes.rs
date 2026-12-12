@@ -259,12 +259,6 @@ impl ScopeMemo {
         }
     }
 
-    /// 是否没有记录任何结果。
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.found.is_empty()
-    }
-
     /// 丢弃本次记录的结果：高亮尚未推算到位时，字符串中的行可能被当作代码。
     pub(crate) fn discard(&mut self) {
         self.found.clear();

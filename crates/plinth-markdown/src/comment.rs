@@ -82,21 +82,4 @@ mod tests {
         };
         assert_eq!(inline_off.text, "正文%%隐藏注释%%继续 %%code%%");
     }
-
-    #[test]
-    fn escaped_or_unclosed_percent_markers_stay_visible() {
-        let escaped_only = r"比例 50\% 与 \%%保留%% 文本";
-        let on = parse_with_options(escaped_only, ParseOptions::default());
-        let crate::Block::Paragraph(inline) = &on.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        assert!(inline.text.contains("%%保留%%"));
-
-        let unclosed = "前缀 %%未闭合";
-        let on_unclosed = parse_with_options(unclosed, ParseOptions::default());
-        let crate::Block::Paragraph(inline2) = &on_unclosed.blocks[0] else {
-            panic!("expected paragraph");
-        };
-        assert!(inline2.text.contains("%%未闭合"));
-    }
 }

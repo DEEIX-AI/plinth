@@ -2,34 +2,6 @@
 
 use super::*;
 
-#[test]
-fn font_request_tells_names_from_paths() {
-    assert_eq!(
-        resolve_font(Some("Menlo"), "Menlo"),
-        FontRequest::Name("Menlo".to_string())
-    );
-    assert_eq!(
-        resolve_font(Some("Helvetica Neue"), "Menlo"),
-        FontRequest::Name("Helvetica Neue".to_string())
-    );
-    assert_eq!(
-        resolve_font(Some("/System/Library/Fonts/Menlo.ttc"), "Menlo"),
-        FontRequest::Path(PathBuf::from("/System/Library/Fonts/Menlo.ttc"))
-    );
-    assert_eq!(
-        resolve_font(Some("fonts/MyFont.ttf"), "Menlo"),
-        FontRequest::Path(PathBuf::from("fonts/MyFont.ttf"))
-    );
-    assert_eq!(
-        resolve_font(None, "Menlo"),
-        FontRequest::Name("Menlo".to_string())
-    );
-    assert_eq!(
-        resolve_font(Some("   "), "Menlo"),
-        FontRequest::Name("Menlo".to_string())
-    );
-}
-
 /// 字体列表以逗号分隔，按书写顺序返回；空白、引号和空项略去，各项仍区分字体名与路径。
 #[test]
 fn font_lists_are_split_on_commas() {

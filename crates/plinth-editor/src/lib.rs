@@ -209,11 +209,6 @@ impl Editor {
         self.preview_defaults[kind as usize]
     }
 
-    #[cfg(test)]
-    fn unopened_mark_counts(&self) -> (usize, usize) {
-        (self.bookmarks.len(), self.folds.len())
-    }
-
     /// 打开文件并切换到其标签，返回标签序号（从 0 起）。
     ///
     /// 路径规范化后与已打开文档相同时直接切换到已有标签，不重复读取。无法打开的文件（二进制、

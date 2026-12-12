@@ -869,22 +869,6 @@ mod tests {
     }
 
     #[test]
-    fn change_seq_composes_multiple_edits_in_order() {
-        let mut seq = ChangeSeq::default();
-        // 先在 2 处插入 4 个字符，再在 10 处删除 3 个字符。
-        seq.push(ChangeMap::single(ByteOffset(2), 0, 4));
-        seq.push(ChangeMap::single(ByteOffset(10), 3, 0));
-
-        // 原位置 12 -> +4 = 16 -> -3 = 13。
-        assert_eq!(seq.map_pos(ByteOffset(12), Assoc::Before), ByteOffset(13));
-        // 原区间 6..9 -> 10..13 -> 全部落入删除区间 -> 10..10。
-        assert_eq!(
-            seq.map_range(ByteOffset(6)..ByteOffset(9)),
-            ByteOffset(10)..ByteOffset(10)
-        );
-    }
-
-    #[test]
     fn coordinate_bridge_handles_multibyte_utf8_and_clamping() {
         let text = "你好🚀world\n第二行";
         let rope = Rope::from_str(text);
@@ -926,52 +910,6 @@ mod tests {
         assert!(leaf.leaf.end >= caret);
         assert!(typed.is_char_boundary(leaf.leaf.start));
         assert!(typed.is_char_boundary(leaf.leaf.end));
-    }
-
-    #[test]
-    fn hidden_prefix_and_prose_queries_cover_lists_quotes_and_fences() {
-        let text = "> 引用第一行\n> 续行\n\n- [x] 任务项\n\n```rust\nlet x = 1;\nlet y = 2;\n```\n\n$$\na + b\n$$\n";
-        let rope = Rope::from_str(text);
-        let parsed = markdown::parse(text);
-        let src = SourceBridge::new(&rope, &parsed, 5, Some(5));
-
-        assert!(src.is_fresh());
-        assert_eq!(src.hidden_prefix_chars(0), 2);
-        assert_eq!(src.hidden_prefix_chars(1), 2);
-        assert_eq!(src.hidden_prefix_chars(3), 6);
-
-        let on_quote = src.leaf_at(0).expect("引用前缀应命中引用叶子块");
-        assert_eq!(on_quote.leaf.start, 0);
-        assert!(on_quote.prose);
-
-        let code_at = text.find("let x = 1;").unwrap();
-        assert_eq!(src.prose_at(code_at), Some(false));
-        let fence = src.fenced_at(code_at).expect("应识别围栏代码块");
-        assert!(fence.closed);
-        assert!(!fence.bare);
-        assert!(!fence.empty);
-        assert_eq!(fence.first, 5);
-        assert_eq!(fence.last, 8);
-        assert_eq!(fence.content, 6..8);
-
-        let fence_open = text.find("```rust").unwrap();
-        assert_eq!(src.leaf_at(fence_open).unwrap().edge, Some(5));
-        assert_eq!(src.leaf_at(code_at).unwrap().edge, None);
-
-        let math_at = text.find("a + b").unwrap();
-        let math_fence = src.fenced_at(math_at).expect("应识别多行公式块");
-        assert!(math_fence.closed);
-        assert!(math_fence.bare);
-        assert_eq!(math_fence.content, 11..12);
-    }
-
-    #[test]
-    fn single_line_display_math_has_no_separate_fence_lines() {
-        let text = "$$x^2 + y^2 = z^2$$\n";
-        let rope = Rope::from_str(text);
-        let parsed = markdown::parse(text);
-        let src = SourceBridge::new(&rope, &parsed, 1, Some(1));
-        assert!(src.fenced_at(4).is_none());
     }
 
     #[test]

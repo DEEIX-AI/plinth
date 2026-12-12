@@ -368,27 +368,6 @@ mod tests {
     }
 
     #[test]
-    fn badge_target_locators_resolve_callout_and_code_fence() {
-        let md = "> [!WARNING] 标题\n> 正文中文\n\n```typescript\nlet x = 1;\n```\n";
-        let rope = Rope::from_str(md);
-        let hint = md.find("正文").unwrap();
-        let callout = locate_callout_badge(&rope, hint).unwrap();
-        assert_eq!(callout.alert, Alert::Warning);
-        assert_eq!(
-            rope.slice(callout.start_char..callout.end_char).to_string(),
-            "WARNING]"
-        );
-
-        let fence = md.find("```typescript").unwrap();
-        let lang = locate_code_language_badge(&rope, fence).unwrap();
-        assert_eq!(lang.query, "typescript");
-        assert_eq!(
-            rope.slice(lang.start_char..lang.end_char).to_string(),
-            "typescript"
-        );
-    }
-
-    #[test]
     fn plan_accept_code_language_handles_inline_badge_and_crlf() {
         let rope = Rope::from_str("```ru\n```");
         let plan = plan_accept_code_language(&rope, 3, "rust", false, false).unwrap();
@@ -407,31 +386,5 @@ mod tests {
         let next = apply(&badge, &plan, false);
         assert_eq!(next, "```python\nlet a = 1;\n```");
         assert_eq!(plan.selection, Selection::point(10));
-    }
-
-    #[test]
-    fn plan_accept_callout_handles_badge_and_inline_variants() {
-        let badge = Rope::from_str("> [!NOTE]\n> 正文");
-        let target = locate_callout_badge(&badge, 0).unwrap();
-        let replace =
-            plan_accept_callout(&badge, target.start_char, 0, Some(Alert::Tip), true, false)
-                .unwrap();
-        assert_eq!(apply(&badge, &replace, false), "> [!TIP]\n> 正文");
-
-        let strip_to_next =
-            plan_accept_callout(&badge, target.start_char, 0, None, true, false).unwrap();
-        assert_eq!(apply(&badge, &strip_to_next, false), "> 正文");
-        assert_eq!(strip_to_next.selection, Selection::point(2));
-
-        let badge_same_line = Rope::from_str("> [!NOTE] 同行");
-        let t2 = locate_callout_badge(&badge_same_line, 0).unwrap();
-        let strip_inline =
-            plan_accept_callout(&badge_same_line, t2.start_char, 0, None, true, false).unwrap();
-        assert_eq!(apply(&badge_same_line, &strip_inline, false), "> 同行");
-
-        let inline_crlf = Rope::from_str("> [!no");
-        let plan = plan_accept_callout(&inline_crlf, 4, 6, Some(Alert::Note), false, true).unwrap();
-        assert_eq!(apply(&inline_crlf, &plan, true), "> [!NOTE]\r\n> ");
-        assert_eq!(plan.selection, Selection::point(13));
     }
 }

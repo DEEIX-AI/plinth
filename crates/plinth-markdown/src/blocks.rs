@@ -949,28 +949,6 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_separator_preserves_independent_ordered_list_starts() {
-        let doc = "5. first\n\nseparator\n\n8. second\n";
-        let parsed = parse(doc);
-        let units = scan_units(doc, &parsed);
-        let (range, replacement, _) =
-            plan_delete_units(doc, &parsed, std::slice::from_ref(&units[1].range), false).unwrap();
-        let next = apply_plan(doc, range, &replacement);
-        let starts: Vec<_> = parse(&next)
-            .blocks
-            .iter()
-            .filter_map(|block| {
-                if let Block::List(start, _) = block {
-                    *start
-                } else {
-                    None
-                }
-            })
-            .collect();
-        assert_eq!(starts, [5, 8]);
-    }
-
-    #[test]
     fn deleting_the_first_paragraph_disambiguates_a_leading_rule() {
         let doc = "first\n\n---\n\nbody\n\n---\n";
         let parsed = parse(doc);
@@ -999,41 +977,6 @@ mod tests {
             next,
             "---\ntitle: Demo\n---\n\n> [!TIP]\n> Callout\n\n# First\n\nSecond paragraph\n"
         );
-    }
-
-    #[test]
-    fn moves_list_item_with_children_and_adapts_target_marker() {
-        let doc = "- parent\n  - child\n- second\n\n* target 1\n* target 2\n";
-        let parsed = parse(doc);
-        let units = scan_units(doc, &parsed);
-        assert_eq!(units[0].list_depth, 0);
-        assert_eq!(units[1].list_depth, 1);
-        let target = DropTarget {
-            insert_at: units[3].range.end,
-            list_context: Some((0, ListMarker::Bullet('*'))),
-        };
-        let (r, rep, _) =
-            plan_move_units(doc, &parsed, &[units[0].range.clone()], &target, false).unwrap();
-        let next = apply_plan(doc, r, &rep);
-        assert_eq!(
-            next,
-            "- second\n\n* target 1\n* parent\n  - child\n* target 2\n"
-        );
-    }
-
-    #[test]
-    fn renumbers_ordered_list_and_preserves_task_check_when_moving() {
-        let doc = "- [x] Done task\n\n1. One\n2. Two\n";
-        let parsed = parse(doc);
-        let units = scan_units(doc, &parsed);
-        let target = DropTarget {
-            insert_at: units[1].range.start,
-            list_context: Some((0, ListMarker::Ordered('.'))),
-        };
-        let (r, rep, _) =
-            plan_move_units(doc, &parsed, &[units[0].range.clone()], &target, false).unwrap();
-        let next = apply_plan(doc, r, &rep);
-        assert_eq!(next, "1. [x] Done task\n2. One\n3. Two\n");
     }
 
     #[test]

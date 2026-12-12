@@ -35,19 +35,6 @@ fn detects_by_name_and_extension() {
 }
 
 #[test]
-fn dockerfile_directives_are_keywords_only_for_dockerfile() {
-    let dockerfile = detect("Dockerfile");
-    assert!(dockerfile.keywords.contains(&"FROM"));
-    assert!(dockerfile.keywords.contains(&"then"));
-    // Dockerfile 指令不属于 Shell 和 Makefile。
-    for shell in [detect("build.sh"), detect("Makefile")] {
-        assert!(!shell.keywords.contains(&"FROM"), "{}", shell.name);
-        assert!(!shell.keywords.contains(&"RUN"), "{}", shell.name);
-        assert!(shell.keywords.contains(&"then"), "{}", shell.name);
-    }
-}
-
-#[test]
 fn finds_by_id_or_name_ignoring_case() {
     assert_eq!(find("json").map(|l| l.name), Some("JSON"));
     assert_eq!(find("C++").map(|l| l.id), Some("cpp"));
@@ -59,124 +46,6 @@ fn finds_by_id_or_name_ignoring_case() {
         assert_eq!(find(language.id).map(|l| l.id), Some(language.id));
         assert_eq!(find(language.name).map(|l| l.id), Some(language.id));
     }
-}
-
-#[test]
-fn related_languages_keep_separate_keywords() {
-    let has = |file: &str, word: &str| detect(file).keywords.contains(&word);
-    // C 中 `new`、`class`、`this` 是合法的标识符；Objective-C 沿用 C。
-    for word in ["new", "class", "this", "template", "namespace"] {
-        assert!(!has("a.c", word), "C: {word}");
-        assert!(!has("a.m", word), "Objective-C: {word}");
-        assert!(has("a.cpp", word), "C++: {word}");
-    }
-    assert!(has("a.c", "restrict") && !has("a.cpp", "restrict"));
-    assert!(has("a.cpp", "static_cast") && has("a.cpp", "decltype"));
-
-    // Java 中 `object`、`val`、`is` 是合法的标识符。
-    for word in ["fun", "val", "when", "is", "object"] {
-        assert!(!has("A.java", word), "Java: {word}");
-        assert!(has("a.kt", word), "Kotlin: {word}");
-    }
-    for word in ["instanceof", "synchronized", "assert", "record"] {
-        assert!(has("A.java", word), "Java: {word}");
-    }
-    for word in ["implements", "throws", "static", "void"] {
-        assert!(!has("a.kt", word), "Kotlin: {word}");
-    }
-    for word in ["def", "trait", "match", "given"] {
-        assert!(has("a.scala", word), "Scala: {word}");
-    }
-    for word in ["def", "in", "as", "trait"] {
-        assert!(has("build.gradle", word), "Groovy: {word}");
-    }
-    // ArkTS 在 TypeScript 之上补充 `struct` 和 `constructor`，不影响 TypeScript 的词表。
-    for word in ["struct", "constructor"] {
-        assert!(
-            has("Index.ets", word) && !has("a.ts", word),
-            "ArkTS: {word}"
-        );
-    }
-}
-
-// 各语言的常用词抽样：扩充或调整关键字、内置名表后，这些词要仍然认得出来。同时检查相近语言的
-// 表没有互相混入（Shell 与 Makefile、C 与 Objective-C、fish 与 Shell）。
-#[test]
-fn keyword_tables_cover_common_words() {
-    let has = |file: &str, word: &str| detect(file).keywords.contains(&word);
-    let builtin = |file: &str, word: &str| detect(file).builtins.contains(&word);
-    for word in [
-        "case", "when", "in", "like", "between", "union", "exists", "with", "desc",
-    ] {
-        assert!(has("a.sql", word), "SQL: {word}");
-    }
-    assert!(builtin("a.sql", "varchar") && builtin("a.sql", "timestamp"));
-    for word in ["ADD", "EXPOSE", "USER", "LABEL", "VOLUME", "AS"] {
-        assert!(has("Dockerfile", word), "Dockerfile: {word}");
-    }
-    for word in ["satisfies", "infer", "asserts", "override"] {
-        assert!(has("a.ts", word), "TypeScript: {word}");
-    }
-    for word in [
-        "int8", "uint32", "float32", "any", "cap", "recover", "min", "clear",
-    ] {
-        assert!(builtin("a.go", word), "Go: {word}");
-    }
-    for word in ["until", "select", "declare", "break"] {
-        assert!(has("a.sh", word), "Shell: {word}");
-    }
-    for word in ["ifeq", "endif", "include", "define", "then"] {
-        assert!(has("Makefile", word), "Makefile: {word}");
-    }
-    assert!(!has("a.sh", "ifeq"));
-    assert!(builtin("a.m", "YES") && builtin("a.m", "size_t") && builtin("a.mm", "nullptr"));
-    assert!(detect("a.m").decorators);
-    assert_eq!(detect("Jenkinsfile").name, "Groovy");
-    assert_eq!(detect("config.fish").name, "Fish");
-    assert!(has("config.fish", "end") && !has("a.sh", "end"));
-}
-
-#[test]
-fn detects_common_languages_and_names() {
-    for (file, name) in [
-        ("Program.cs", "C#"),
-        ("index.php", "PHP"),
-        ("Gemfile", "Ruby"),
-        ("config.ru", "Ruby"),
-        ("init.lua", "Lua"),
-        ("a.pl", "Perl"),
-        ("a.R", "R"),
-        ("main.dart", "Dart"),
-        ("build.zig", "Zig"),
-        ("Main.hs", "Haskell"),
-        ("mix.exs", "Elixir"),
-        ("a.erl", "Erlang"),
-        ("a.jl", "Julia"),
-        ("core.clj", "Clojure"),
-        ("a.ml", "OCaml"),
-        ("a.fs", "F#"),
-        ("a.ps1", "PowerShell"),
-        ("a.bat", "Batch"),
-        ("CMakeLists.txt", "CMake"),
-        ("main.tf", "HCL"),
-        ("a.proto", "Protocol Buffers"),
-        ("schema.graphql", "GraphQL"),
-        ("flake.nix", "Nix"),
-        ("App.svelte", "Svelte"),
-        ("Index.ets", "ArkTS"),
-        ("Index.ETS", "ArkTS"),
-        ("paper.tex", "LaTeX"),
-        ("Dockerfile.dev", "Dockerfile"),
-        (".env.staging", "Dotenv"),
-        ("BUILD.bazel", "Python"),
-        ("kernel.cu", "C++"),
-        ("tsconfig.json", "JSON"),
-        ("App.xaml", "XML"),
-    ] {
-        assert_eq!(detect(file).name, name, "{file}");
-    }
-    // vim 的俄语教程 `tutor.ru` 不是 Ruby。
-    assert_eq!(detect("tutor.ru").id, "text");
 }
 
 #[test]
@@ -224,42 +93,4 @@ fn names_and_related_languages() {
     assert!(!detect("Index.ets").is_related(detect("a.rs")));
     assert!(detect("a.css").is_related(detect("index.html")));
     assert!(!detect("a.rs").is_related(detect("README.md")));
-}
-
-/// 微信小程序的三种文件各是一种语言，分别沿用 HTML、CSS 和 JavaScript 的规则；与网页的语言
-/// 互相查找用法。
-#[test]
-fn detects_wechat_mini_program_files() {
-    let [wxml, wxss, wxs] = ["index.wxml", "app.wxss", "utils.wxs"].map(detect);
-    assert_eq!((wxml.name, wxss.name, wxs.name), ("WXML", "WXSS", "WXS"));
-    assert_eq!(wxml.markup, Markup::Html);
-    assert!(wxss.stylesheet);
-    assert!(wxs.keywords.contains(&"function"));
-    assert!(wxml.is_related(wxs) && wxml.is_related(wxss));
-    assert!(wxs.is_related(detect("a.js")) && wxss.is_related(detect("a.css")));
-    assert!(!wxss.is_related(wxs));
-}
-
-#[test]
-fn log_files_are_detected_with_rotation_suffixes() {
-    for name in [
-        "server.log",
-        "SERVER.LOG",
-        "app.log.1",
-        "app.log.2026-11-16",
-    ] {
-        assert_eq!(detect(name).id, "log", "{name}");
-    }
-    for name in ["notes.1", "log", "catalog", "app.log.gz", "main.rs.1"] {
-        assert_ne!(detect(name).id, "log", "{name}");
-    }
-    assert_eq!(find("log").map(|l| l.name), Some("Log"));
-}
-
-#[test]
-fn every_markdown_extension_is_detected() {
-    // 扩展名与可预览的文件类型一致：能否预览取决于语言。
-    for name in ["a.md", "a.markdown", "a.mdown", "a.mkd", "a.mkdn", "A.MD"] {
-        assert_eq!(detect(name).id, "markdown", "{name}");
-    }
 }

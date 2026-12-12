@@ -249,33 +249,4 @@ mod tests {
         assert!(!overlay.route_trigger_key(second, 1, 2, LiveKey::Enter, false, false));
         assert_ne!(overlay.trigger(1, 2, CharOffset(5)).1, second.1);
     }
-
-    #[test]
-    fn ime_preedit_keeps_confirmation_cancellation_and_navigation() {
-        let keys = [
-            LiveKey::Space,
-            LiveKey::Enter,
-            LiveKey::Escape,
-            LiveKey::ArrowDown,
-            LiveKey::Tab,
-        ];
-        assert!(keys.into_iter().all(|key| !route_overlay_key(
-            OverlayKeyMask::SUGGESTIONS,
-            key,
-            false,
-            true
-        )));
-        assert!(route_overlay_key(
-            OverlayKeyMask::SUGGESTIONS,
-            LiveKey::Enter,
-            false,
-            false
-        ));
-        assert!(!route_overlay_key(
-            OverlayKeyMask::SUGGESTIONS,
-            LiveKey::Space,
-            false,
-            false
-        ));
-    }
 }

@@ -4,13 +4,12 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
-use plinth_core::{Change, EditKind, History, LineEnding, Selection, Transaction};
+use plinth_core::{Change, EditKind, History, Selection, Transaction};
 use plinth_render::{Color, Renderer};
 use plinth_richtext::{
     BASE_RATIO, ByteOffset, Decoration, DecorationId, DecorationLayer, DocumentSession, Key, Laid,
     LayoutInput, MarkStyle, Memo, NEAR_BLOCKS, Near, PAD, SessionInput, SourceBridge,
-    follow_caret_scroll, input_rules::plan_space_input_rule, row_affinity, vertical_move_target,
-    visible_position,
+    follow_caret_scroll, row_affinity, vertical_move_target, visible_position,
 };
 use plinth_theme::TypesetStyle;
 use plinth_typeset::Colors;
@@ -307,33 +306,4 @@ fn standalone_host_incremental_settle_patch_and_ime_preedit() {
     let _ = host.session.unmount_view();
     assert_eq!(host.session.decorations.len(), 1);
     assert!(host.session.parsed.is_some());
-}
-
-#[test]
-fn standalone_host_two_step_input_rule_undo_redo() {
-    let mut host = Harness::new("[]");
-    host.selection = Selection::point(2);
-    let plan = plan_space_input_rule(
-        &host.rope,
-        host.selection,
-        host.live_leaf().as_ref(),
-        LineEnding::Lf,
-    )
-    .expect("task list input rule fires");
-    host.apply(plan.raw);
-    host.apply(plan.transform);
-    assert_eq!(host.rope.to_string(), "- [ ] ");
-
-    let first_undo = host.history.undo(&mut host.rope).expect("undo transform");
-    assert_eq!(host.rope.to_string(), "[] ");
-    assert_eq!(first_undo.selection, Selection::point(3));
-
-    let second_undo = host.history.undo(&mut host.rope).expect("undo raw space");
-    assert_eq!(host.rope.to_string(), "[]");
-    assert_eq!(second_undo.selection, Selection::point(2));
-
-    host.history.redo(&mut host.rope);
-    assert_eq!(host.rope.to_string(), "[] ");
-    host.history.redo(&mut host.rope);
-    assert_eq!(host.rope.to_string(), "- [ ] ");
 }

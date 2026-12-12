@@ -41,13 +41,6 @@ pub(crate) struct CloudRows {
     probe: Probe,
 }
 
-#[cfg(test)]
-impl CloudRows {
-    pub(in crate::app) fn set_status(&mut self, path: PathBuf, status: CloudStatus) {
-        self.statuses.insert(path, status);
-    }
-}
-
 impl App {
     pub(crate) fn cloud_status(&self, path: &Path) -> Option<CloudStatus> {
         let status = *self.panels.tree.cloud.statuses.get(path)?;

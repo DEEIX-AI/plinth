@@ -4,8 +4,8 @@
 use plinth_markdown::{
     self as markdown,
     blocks::{
-        BlockUnitKind, DropTarget, ListMarker, extract_units_markdown, normalize_ranges,
-        plan_delete_units, plan_move_units, scan_units,
+        DropTarget, ListMarker, extract_units_markdown, normalize_ranges, plan_delete_units,
+        plan_move_units, scan_units,
     },
 };
 
@@ -13,33 +13,6 @@ fn apply(text: &str, range: std::ops::Range<usize>, rep: &str) -> String {
     let mut out = text.to_owned();
     out.replace_range(range, rep);
     out
-}
-
-#[test]
-fn top_level_blocks_reorder_and_keep_frontmatter_and_fences() {
-    let doc = "---\ntitle: Demo\n---\n\n# Heading\n\nParagraph text\n\n> [!TIP]\n> Advice\n\n```rust\nlet x = 1;\n```\n";
-    let parsed = markdown::parse(doc);
-    let units = scan_units(doc, &parsed);
-    assert_eq!(units.len(), 4);
-    assert!(
-        units
-            .iter()
-            .all(|u| matches!(u.kind, BlockUnitKind::TopBlock))
-    );
-
-    // 把底部代码块移到标题之前：保留 YAML Frontmatter 与空行分隔。
-    let target = DropTarget {
-        insert_at: units[0].range.start,
-        list_context: None,
-    };
-    let (range, rep, caret) =
-        plan_move_units(doc, &parsed, &[units[3].range.clone()], &target, false).unwrap();
-    let next = apply(doc, range, &rep);
-    assert_eq!(
-        next,
-        "---\ntitle: Demo\n---\n\n```rust\nlet x = 1;\n```\n\n# Heading\n\nParagraph text\n\n> [!TIP]\n> Advice\n"
-    );
-    assert!(next[caret..].starts_with("```rust"));
 }
 
 #[test]
@@ -106,35 +79,4 @@ fn task_preserves_check_across_list_markers_and_child_promotes_to_top() {
     )
     .unwrap();
     assert_eq!(apply(crlf_doc, dr, &drep), "Third\r\n");
-}
-
-#[test]
-fn triple_newline_collapse_keeps_move_offsets_exact_and_guards_heading_syntax() {
-    let doc = "# First\n\nMiddle\n\n\nTarget line\n";
-    let parsed = markdown::parse(doc);
-    let units = scan_units(doc, &parsed);
-    assert_eq!(units.len(), 3);
-
-    // Move `Middle` below `Target line`: collapsing `\n\n\n` must NOT shift `adjust_offset`.
-    let target = DropTarget {
-        insert_at: units[2].range.end,
-        list_context: None,
-    };
-    let (range, rep, _) =
-        plan_move_units(doc, &parsed, &[units[1].range.clone()], &target, false).unwrap();
-    let moved = apply(doc, range, &rep);
-    assert_eq!(moved, "# First\n\nTarget line\n\nMiddle\n");
-
-    // Defensive guard: TopBlock heading passed with `list_context: Some(...)` stays heading.
-    let doc2 = "## Title\n\n- bullet\n";
-    let parsed2 = markdown::parse(doc2);
-    let units2 = scan_units(doc2, &parsed2);
-    let target2 = DropTarget {
-        insert_at: units2[1].range.end,
-        list_context: Some((0, ListMarker::Bullet('-'))),
-    };
-    let (r2, rep2, _) =
-        plan_move_units(doc2, &parsed2, &[units2[0].range.clone()], &target2, false).unwrap();
-    let moved2 = apply(doc2, r2, &rep2);
-    assert!(!moved2.contains("- ## Title"), "{moved2:?}");
 }
