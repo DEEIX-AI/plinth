@@ -313,9 +313,9 @@ mod linux {
         use std::ptr::{self, NonNull};
 
         use ::fontconfig::{FC_FAMILY, FC_FILE, FC_POSTSCRIPT_NAME, Fontconfig, Pattern};
-        use yeslogic_fontconfig_sys as sys;
-        use yeslogic_fontconfig_sys::constants::FC_CHARSET;
-        use yeslogic_fontconfig_sys::statics::{LIB, LIB_RESULT};
+        use fontconfig_sys as sys;
+        use fontconfig_sys::constants::FC_CHARSET;
+        use fontconfig_sys::statics::{LIB, LIB_RESULT};
 
         use crate::text::font_path::FontFile;
 

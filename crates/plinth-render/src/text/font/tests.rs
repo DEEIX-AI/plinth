@@ -2,8 +2,9 @@
 
 #[cfg(unix)]
 use std::path::Path;
+use std::sync::Arc;
 #[cfg(unix)]
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 
 use super::*;
 #[cfg(not(unix))]
