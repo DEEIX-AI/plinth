@@ -378,9 +378,9 @@ fn right_click_add_property_creates_frontmatter_on_note_without_properties() {
         ),
     ] {
         let (mut app, dir) = live_doc(name, initial);
+        app.panels.sidebar.legacy_chrome = false;
         settle(&mut app);
-        let area = app.preview.markdown.area;
-        right_click(&mut app, (area.x + area.w * 0.5, area.y + area.h * 0.5));
+        app.open_doc_more_menu();
 
         let kind = if key == "score" {
             ValueKind::Number

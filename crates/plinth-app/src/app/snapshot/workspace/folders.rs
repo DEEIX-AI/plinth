@@ -68,7 +68,8 @@ fn notebook_switches_roots_and_creates_in_the_selected_folder() {
     assert!(shows(&app, &wiki_note) && !shows(&app, &child));
     assert!(app.extra_folders().is_empty());
 
-    menu(&mut app);
+    let tree = app.layout.tree;
+    super::right_click(&mut app, (tree.x + 10.0, tree.bottom() - 10.0));
     app.run_menu_command(MenuCommand::NewFile);
     let input = app.panels.name_input.as_mut().unwrap();
     assert_eq!(input.dir, wiki);

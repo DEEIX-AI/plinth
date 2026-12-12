@@ -66,24 +66,31 @@ fn command_palette_runs_commands_and_remembers_them() {
     // Markdown 的写作命令只在编辑 Markdown 时列出。
     let installable = |a: &&crate::keymap::Action| {
         use crate::keymap::Action::{
-            InstallShellCommand, MarkdownSourceMode, MoveTabToWindow, MoveToSplitDown,
-            MoveToSplitRight, NextPane, PreviousPane, TogglePreview, UninstallShellCommand,
-            Unsplit,
+            CheckSpellingNow, ExportLastSettings, FormatCjkSpacing, InstallShellCommand,
+            MarkdownFocusParagraph, MarkdownFocusSentence, MarkdownSourceMode, MoveTabToWindow,
+            MoveToSplitDown, MoveToSplitRight, NewNoteFromSelection, NextPane, PreviousPane,
+            TogglePreview, UninstallShellCommand, Unsplit,
         };
-        // Python 没有预览切换；窗格命令也只在有对应对象时列出。
+        // Python 没有预览切换、Markdown 写作扩展命令；窗格与选区/导出命令也只在有对应对象时列出。
         !a.markdown_only()
             && !matches!(
                 a,
-                InstallShellCommand
-                    | UninstallShellCommand
-                    | Unsplit
-                    | NextPane
-                    | PreviousPane
-                    | MoveToSplitRight
+                CheckSpellingNow
+                    | ExportLastSettings
+                    | FormatCjkSpacing
+                    | InstallShellCommand
+                    | MarkdownFocusParagraph
+                    | MarkdownFocusSentence
+                    | MarkdownSourceMode
                     | MoveTabToWindow
                     | MoveToSplitDown
+                    | MoveToSplitRight
+                    | NewNoteFromSelection
+                    | NextPane
+                    | PreviousPane
                     | TogglePreview
-                    | MarkdownSourceMode
+                    | UninstallShellCommand
+                    | Unsplit
             )
     };
     let always = (palette().iter())
@@ -448,16 +455,16 @@ fn shortcuts_come_from_the_keymap() {
         app.select(end, end);
         assert!(press(&mut app, &["cmd"], KeyCode::Backspace));
         assert_eq!(app.editor.active().unwrap().text().line_len(0), 0);
-        // 文件树中 ↩ 触发重命名。
+        // 文件树中 ↩ 触发原地重命名。
         app.focus = Focus::Tree;
         assert!(press(&mut app, &[], KeyCode::Enter));
         assert!(
-            app.overlays.form_dialog.as_ref().is_some_and(|d| matches!(
-                d.kind,
-                crate::app::dialog::FormKind::RenameEntry { .. }
-            ))
+            app.panels
+                .name_input
+                .as_ref()
+                .is_some_and(|n| n.renaming.as_ref().is_some_and(|p| p.ends_with("main.py")))
         );
-        assert_eq!(app.focus, Focus::Dialog);
+        assert_eq!(app.focus, Focus::Prompt);
     }
 
     std::fs::remove_dir_all(&dir).unwrap();
