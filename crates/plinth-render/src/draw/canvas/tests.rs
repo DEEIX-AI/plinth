@@ -866,3 +866,79 @@ fn window_frame_rounds_corners_premultiplied_and_draws_single_border() {
         assert_eq!(opaque_px[h * w - 1], want_edge);
     }
 }
+
+#[test]
+fn move_rect_shifts_pixels_in_all_directions_and_clips() {
+    let (w, h) = (10usize, 8usize);
+    let mut base = vec![0u32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            base[y * w + x] = 0xff00_0000 | ((y as u32) << 8) | x as u32;
+        }
+    }
+    let rect = IRect::new(2, 1, 6, 5);
+    let mut seam = Vec::new();
+    for (dx, dy) in [(0, -2), (0, 2), (-1, 0), (2, -1)] {
+        let mut got = base.clone();
+        Canvas::new(&mut got, w, h, w).move_rect(rect, (dx, dy), &mut seam);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let p = got[y as usize * w + x as usize];
+                let dest_x0 = rect.x0 + dx.max(0);
+                let dest_x1 = rect.x1 + dx.min(0);
+                let dest_y0 = rect.y0 + dy.max(0);
+                let dest_y1 = rect.y1 + dy.min(0);
+                let in_dest = (dest_x0..dest_x1).contains(&x) && (dest_y0..dest_y1).contains(&y);
+                if in_dest {
+                    let sx = (x - dx) as usize;
+                    let sy = (y - dy) as usize;
+                    assert_eq!(p, base[sy * w + sx], "({dx},{dy}) at ({x},{y})");
+                } else {
+                    assert_eq!(p, base[y as usize * w + x as usize], "untouched ({x},{y})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn limited_canvas_prevents_writes_outside_region() {
+    let (w, h) = (40usize, 30usize);
+    let bg = 0xff22_3344u32;
+    let region = IRect::new(8, 6, 16, 14);
+    let full_area = IRect::new(0, 0, w as i32, h as i32);
+    let layer = vec![0xffff_0000u32; w * h];
+
+    let mut px = vec![bg; w * h];
+    {
+        let mut canvas = Canvas::new(&mut px, w, h, w);
+        let mut sub = canvas.limited(region);
+        sub.rect(full_area, 0xff11_2233, full_area, None);
+        sub.paste_tinted(full_area, &layer, 0x8000_ff00);
+        sub.blend_layer(full_area, &layer, 0.5, 0.9, 6.0);
+        sub.blend_layer_at(
+            full_area,
+            &layer,
+            (20.0, 15.0),
+            (1.0, 1.0),
+            1.0,
+            4.0,
+            0.5,
+            full_area,
+        );
+        sub.window_frame(8.0, 1.0, 0x80ff_ffff, true);
+    }
+
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let inside = (region.x0..region.x1).contains(&x) && (region.y0..region.y1).contains(&y);
+            if !inside {
+                assert_eq!(
+                    px[y as usize * w + x as usize],
+                    bg,
+                    "pixel outside region modified at ({x}, {y})"
+                );
+            }
+        }
+    }
+}

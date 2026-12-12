@@ -964,3 +964,223 @@ fn parallel_pending_glyphs_match_single_threaded_output_bit_for_bit() {
         "parallel glyph queue must produce identical pixels to serial drawing"
     );
 }
+
+#[test]
+fn partial_damage_matches_full_redraw_across_triple_buffers() {
+    let bg = Color::hex(0x1e1e1e);
+    let paint_state = |frame: &mut Frame<'_>, step: usize| {
+        let clip = frame.bounds();
+        frame.rounded(
+            Rect::new(10.0, 10.0, 100.0, 50.0),
+            Color::hex(0x252526),
+            4.0,
+        );
+        frame.text(
+            FontKind::Ui,
+            13.0,
+            18.0,
+            38.0,
+            if step.is_multiple_of(2) {
+                "Alpha"
+            } else {
+                "Beta!"
+            },
+            Color::hex(0xe4e4e7),
+            clip,
+        );
+
+        let badge = Rect::new(150.0, 20.0, 90.0, 40.0);
+        let badge_color = match step {
+            1 => Color::hex(0x3574f0),
+            2 | 3 => Color::hex(0x2ea043),
+            _ => Color::hex(0xd29922),
+        };
+        frame.rounded(badge, badge_color, 6.0);
+
+        let footer = Rect::new(20.0, 110.0, 220.0, 40.0);
+        frame.rect(footer, Color::hex(0x2d2d30));
+        if step >= 3 {
+            frame.rect(
+                Rect::new(30.0, 120.0, 20.0 * step as f32, 16.0),
+                Color::hex(0xffffff),
+            );
+        }
+    };
+
+    let mut partial = Renderer::offscreen(280.0, 180.0, 1.0, bg, None, None)
+        .unwrap()
+        .with_buffers(3);
+    let mut reference = Renderer::offscreen(280.0, 180.0, 1.0, bg, None, None).unwrap();
+
+    partial.draw(|frame| paint_state(frame, 0));
+    reference.draw(|frame| paint_state(frame, 0));
+    assert_eq!(
+        partial.image().unwrap().pixels,
+        reference.image().unwrap().pixels,
+    );
+
+    let damages: [&[Rect]; 5] = [
+        &[
+            Rect::new(148.0, 18.0, 94.0, 44.0),
+            Rect::new(8.0, 8.0, 104.0, 54.0),
+        ],
+        &[Rect::new(148.0, 18.0, 94.0, 44.0)],
+        &[
+            Rect::new(18.0, 108.0, 224.0, 44.0),
+            Rect::new(8.0, 8.0, 104.0, 54.0),
+        ],
+        &[
+            Rect::new(148.0, 18.0, 94.0, 44.0),
+            Rect::new(18.0, 108.0, 224.0, 44.0),
+        ],
+        &[
+            Rect::new(8.0, 8.0, 104.0, 54.0),
+            Rect::new(148.0, 18.0, 94.0, 44.0),
+        ],
+    ];
+
+    for (i, rects) in damages.iter().enumerate() {
+        let step = i + 1;
+        for &r in *rects {
+            partial.damage_next_frame(r);
+        }
+        partial.draw(|frame| paint_state(frame, step));
+        reference.draw(|frame| paint_state(frame, step));
+        assert_eq!(
+            partial.image().unwrap().pixels,
+            reference.image().unwrap().pixels,
+            "partial damage mismatch on step {step}"
+        );
+    }
+}
+
+#[test]
+fn scroll_next_frame_matches_full_redraw_across_triple_buffers() {
+    let bg = Color::hex(0x18181b);
+    let scroll_area = Rect::new(20.0, 20.0, 260.0, 220.0);
+    let paint_scrolled = |frame: &mut Frame<'_>, scroll_y: f32| {
+        let clip = frame.bounds();
+        // 滚动区外框线与固定徽章保持不动。
+        frame.rect(Rect::new(0.0, 0.0, 320.0, 18.0), Color::hex(0x27272a));
+        frame.rect(Rect::new(0.0, 0.0, 18.0, 260.0), Color::hex(0x27272a));
+        frame.rect(Rect::new(284.0, 20.0, 20.0, 220.0), Color::hex(0x3f3f46));
+
+        let cell = frame.metrics(FontKind::Mono, 13.0).cell;
+        frame.within(scroll_area, |frame| {
+            frame.rect(scroll_area, Color::hex(0x1e1e1e));
+            for row in 0..40usize {
+                let y = scroll_area.y + 8.0 + row as f32 * 20.0 - scroll_y;
+                if y + 20.0 <= scroll_area.y || y >= scroll_area.bottom() {
+                    continue;
+                }
+                let tag = Rect::new(scroll_area.x + 8.0, y + 3.0, 12.0, 14.0);
+                let color = if row.is_multiple_of(2) {
+                    Color::hex(0x3574f0)
+                } else {
+                    Color::hex(0xd97706)
+                };
+                frame.rect_clipped(tag, color, 2.0, scroll_area);
+                let mut p = frame.cell_painter(13.0, y + 15.0, cell, scroll_area);
+                for (i, ch) in "line_0123456789_abcd".chars().enumerate() {
+                    p.draw_char(
+                        FontKind::Mono,
+                        scroll_area.x + 28.0 + i as f32 * cell,
+                        1,
+                        ch,
+                        Color::hex(0xe4e4e7),
+                    );
+                }
+            }
+        });
+        let _ = clip;
+    };
+
+    let mut blitted = Renderer::offscreen(320.0, 260.0, 1.0, bg, None, None)
+        .unwrap()
+        .with_buffers(3);
+    let mut reference = Renderer::offscreen(320.0, 260.0, 1.0, bg, None, None).unwrap();
+
+    let mut scroll_y = 60.0f32;
+    blitted.draw(|frame| paint_scrolled(frame, scroll_y));
+    reference.draw(|frame| paint_scrolled(frame, scroll_y));
+    assert_eq!(
+        blitted.image().unwrap().pixels,
+        reference.image().unwrap().pixels
+    );
+
+    // 涵盖向下、向上，以及非整数物理像素滚动自动回退全区标脏。
+    for delta_y in [-24.0f32, -12.0, 16.0, -7.3, 20.0] {
+        scroll_y -= delta_y;
+        blitted.scroll_next_frame(scroll_area, 0.0, delta_y);
+        blitted.damage_next_frame(Rect::new(284.0, 20.0, 20.0, 220.0));
+        blitted.draw(|frame| paint_scrolled(frame, scroll_y));
+        reference.draw(|frame| paint_scrolled(frame, scroll_y));
+        assert_eq!(
+            blitted.image().unwrap().pixels,
+            reference.image().unwrap().pixels,
+            "scroll blit mismatch after delta_y={delta_y}"
+        );
+    }
+}
+
+#[test]
+fn unchanged_frame_with_empty_damage_is_skipped() {
+    let mut renderer = Renderer::offscreen(120.0, 80.0, 1.0, Color::hex(0xffffff), None, None)
+        .unwrap()
+        .with_buffers(2);
+    renderer.draw(|frame| frame.rect(Rect::new(10.0, 10.0, 30.0, 20.0), Color::hex(0x2563eb)));
+    let before = renderer.image().unwrap().pixels.clone();
+
+    renderer.damage_next_frame(Rect::new(0.0, 0.0, 0.0, 0.0));
+    let mut called = false;
+    assert!(renderer.draw(|_| called = true));
+    assert!(!called);
+    assert_eq!(renderer.image().unwrap().pixels, before);
+}
+
+#[test]
+fn within_damage_and_cell_painter_skip_off_damage_content() {
+    let bg = Color::hex(0x111827);
+    let paint_scene =
+        |frame: &mut Frame<'_>, off_called: &mut bool, on_called: &mut bool, bounds: Rect| {
+            frame.within_damage(Rect::new(100.0, 80.0, 50.0, 20.0), |_| *off_called = true);
+            frame.within_damage(Rect::new(10.0, 10.0, 50.0, 20.0), |frame| {
+                *on_called = true;
+                assert!(frame.intersects_damage(Rect::new(12.0, 12.0, 20.0, 10.0)));
+                assert!(!frame.intersects_damage(Rect::new(120.0, 85.0, 10.0, 10.0)));
+                assert!(frame.damage_rect().w > 0.0);
+            });
+            let cell = frame.metrics(FontKind::Mono, 13.0).cell;
+            let mut inside = frame.cell_painter(13.0, 24.0, cell, bounds);
+            inside.draw_char(FontKind::Mono, 14.0, 1, 'A', Color::hex(0xf9fafb));
+            let mut outside = frame.cell_painter(13.0, 96.0, cell, bounds);
+            outside.draw_char(FontKind::Mono, 14.0, 1, 'Z', Color::hex(0xf9fafb));
+        };
+
+    let mut r = Renderer::offscreen(200.0, 120.0, 1.0, bg, None, None).unwrap();
+    r.draw(|_| {});
+
+    r.damage_next_frame(Rect::new(10.0, 10.0, 60.0, 30.0));
+    let (mut off_called, mut on_called) = (false, false);
+    r.draw(|frame| {
+        let bounds = frame.bounds();
+        paint_scene(frame, &mut off_called, &mut on_called, bounds);
+    });
+    assert!(!off_called);
+    assert!(on_called);
+
+    // 脏区内的文字像素与整帧绘制完全一致；脏区外（y=96 行）未被修改。
+    let mut full = Renderer::offscreen(200.0, 120.0, 1.0, bg, None, None).unwrap();
+    let (mut dummy_off, mut dummy_on) = (false, false);
+    full.draw(|frame| {
+        let bounds = frame.bounds();
+        paint_scene(frame, &mut dummy_off, &mut dummy_on, bounds);
+    });
+    let partial_px = &r.image().unwrap().pixels;
+    let full_px = &full.image().unwrap().pixels;
+    assert_eq!(
+        &partial_px[10 * 200..40 * 200],
+        &full_px[10 * 200..40 * 200]
+    );
+    assert!(partial_px[70 * 200..].iter().all(|&p| p == bg.argb()));
+}

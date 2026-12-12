@@ -964,10 +964,10 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             density: 1,
         },
     );
-    let moved_near = Near {
+    let mut moved_near = Some(Near {
         rows: (top521_before - 100.0, top521_before + 100.0),
         blocks: std::iter::once(518..525).collect(),
-    };
+    });
     renderer.draw(|frame| {
         let input = LayoutInput {
             style: &style,
@@ -996,7 +996,9 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             base_embeds: None,
             base_embeds_rev: 0,
         };
-        let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);
+        if let Some(moved_near) = moved_near.take() {
+            let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);
+        }
     });
 
     let top521_after = laid.iter_blocks().nth(521).unwrap().1;

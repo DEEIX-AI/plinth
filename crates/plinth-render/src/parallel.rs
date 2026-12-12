@@ -7,6 +7,7 @@
 mod pool {
     #![allow(unsafe_code)]
 
+    use std::ops::Range;
     use std::panic::AssertUnwindSafe;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -16,6 +17,12 @@ mod pool {
 
     /// 每个行带的最小重写像素工作量。
     const MIN_BAND_PIXELS: usize = 1 << 20;
+
+    /// 启动多线程并行搬运所需的最小移动像素量。
+    const MIN_MOVE_PIXELS: usize = 1 << 20;
+
+    /// 相邻行带接缝临时缓冲允许占用的最大像素数。
+    const MAX_SEAM_PIXELS: usize = 1 << 20;
 
     /// 辅助线程栈大小（字节）；仅运行像素混合循环，256 KiB 足够。
     const STACK_SIZE: usize = 256 << 10;
@@ -225,10 +232,136 @@ mod pool {
             f(index * per, band);
         });
     }
+
+    /// 把 `rows` 范围内列 `x0..x0 + width` 的像素纵向移动 `dy` 行（正数向下，负数向上）。
+    ///
+    /// 各行带在自身内部并行拷贝；会读取相邻行带并被其覆盖的 `|dy|` 行接缝先保存到 `seam`。
+    /// 当移动面积太小、行带高度不足或超出接缝/缓冲边界时返回 `false` 且不修改 `px`。
+    pub(crate) fn move_rows(
+        px: &mut [u32],
+        stride: usize,
+        threads: usize,
+        (x0, width): (usize, usize),
+        rows: Range<usize>,
+        dy: i32,
+        seam: &mut Vec<u32>,
+    ) -> bool {
+        let (shift, count) = (dy.unsigned_abs() as usize, rows.len());
+        let tiles = threads
+            .min(width.saturating_mul(count) / MIN_MOVE_PIXELS)
+            .min(MAX_THREADS);
+        if width == 0 || shift == 0 || tiles <= 1 {
+            return false;
+        }
+        let band = count.div_ceil(tiles);
+        // 每个行带至少自行复制一行，最后一行带不额外吃入下一接缝之后再写入。
+        let last = count.checked_sub((tiles - 1) * band);
+        if band <= shift || last.is_none_or(|last| last < shift) {
+            return false;
+        }
+        let seam_len = (tiles - 1) * shift * width;
+        let Some(from) = rows.start.checked_add_signed(-(dy as isize)) else {
+            return false;
+        };
+        let end = rows.end.max(from + count);
+        if seam_len > MAX_SEAM_PIXELS || (end - 1) * stride + x0 + width > px.len() {
+            return false;
+        }
+
+        // 保存相邻行带交界处会被对方先行改写的 `shift` 行像素。
+        seam.clear();
+        for b in 0..tiles - 1 {
+            let meet = rows.start + (b + 1) * band;
+            let first = if dy < 0 { meet } else { meet - shift };
+            for y in first..first + shift {
+                seam.extend_from_slice(&px[y * stride + x0..][..width]);
+            }
+        }
+        let (base, seam) = (Base(px.as_mut_ptr()), &seam[..]);
+        let saved = |b: usize| &seam[b * shift * width..][..shift * width];
+        run(tiles, &|t| {
+            let y0 = rows.start + t * band;
+            let y1 = (y0 + band).min(rows.end);
+            // SAFETY: 行带 `t` 只写入 `y0..y1` 行，读取范围均在已校验的 `px` 与只读 `seam` 内，
+            // 且各行带目标行范围互不重叠。
+            unsafe {
+                if dy < 0 {
+                    let own = if t + 1 == tiles {
+                        y1 - y0
+                    } else {
+                        y1 - y0 - shift
+                    };
+                    copy_rows(&base, stride, (x0, width), y0 + shift, y0, own);
+                    if t + 1 < tiles {
+                        write_rows(&base, stride, (x0, width), y0 + own, saved(t));
+                    }
+                } else {
+                    let own = if t == 0 { y1 - y0 } else { y1 - y0 - shift };
+                    copy_rows(&base, stride, (x0, width), y1 - own - shift, y1 - own, own);
+                    if t > 0 {
+                        write_rows(&base, stride, (x0, width), y0, saved(t - 1));
+                    }
+                }
+            }
+        });
+        true
+    }
+
+    /// 把列 `x0..x0 + width` 从 `from` 起连续 `count` 行复制到 `to`。
+    ///
+    /// # Safety
+    ///
+    /// 源与目标行区间都必须在缓冲范围内，且调用期间无其他线程同时访问这些区间。
+    unsafe fn copy_rows(
+        base: &Base,
+        stride: usize,
+        (x0, width): (usize, usize),
+        from: usize,
+        to: usize,
+        count: usize,
+    ) {
+        let row = |y: usize| y * stride + x0;
+        // SAFETY: 由调用方保证不越界且无并发访问；`std::ptr::copy` 允许同缓冲重叠区域。
+        unsafe {
+            if x0 == 0 && width == stride {
+                std::ptr::copy(base.at(row(from)), base.at(row(to)), count * stride);
+            } else if to < from {
+                for r in 0..count {
+                    std::ptr::copy(base.at(row(from + r)), base.at(row(to + r)), width);
+                }
+            } else {
+                for r in (0..count).rev() {
+                    std::ptr::copy(base.at(row(from + r)), base.at(row(to + r)), width);
+                }
+            }
+        }
+    }
+
+    /// 将 `rows`（每行 `width` 像素）从第 `to` 行、`x0` 列起写入画布。
+    ///
+    /// # Safety
+    ///
+    /// 目标行区间必须在缓冲内，且调用期间无其他线程同时访问。
+    unsafe fn write_rows(
+        base: &Base,
+        stride: usize,
+        (x0, width): (usize, usize),
+        to: usize,
+        rows: &[u32],
+    ) {
+        for (r, row) in rows.chunks_exact(width).enumerate() {
+            // SAFETY: 由调用方保证目标切片独占且不与只读临时缓冲 `rows` 重叠。
+            unsafe {
+                std::ptr::copy_nonoverlapping(row.as_ptr(), base.at((to + r) * stride + x0), width)
+            };
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 mod pool {
+    use std::ops::Range;
+
     /// `wasm32` 目标始终使用单线程顺序执行。
     pub(crate) fn threads() -> usize {
         1
@@ -244,9 +377,22 @@ mod pool {
     ) {
         f(0, px);
     }
+
+    /// `wasm32` 目标退回串行 `copy_within` 路径。
+    pub(crate) fn move_rows(
+        _px: &mut [u32],
+        _stride: usize,
+        _threads: usize,
+        _columns: (usize, usize),
+        _rows: Range<usize>,
+        _dy: i32,
+        _seam: &mut Vec<u32>,
+    ) -> bool {
+        false
+    }
 }
 
-pub(crate) use pool::{bands, threads};
+pub(crate) use pool::{bands, move_rows, threads};
 
 #[cfg(test)]
 mod tests {
@@ -287,6 +433,46 @@ mod tests {
                     .iter()
                     .all(|&p| p == r as u32 + 7)
             );
+        }
+    }
+
+    #[test]
+    fn move_rows_up_and_down_matches_serial_copy_bit_for_bit() {
+        let (stride, height) = (1600, 1500);
+        let (x0, width) = (40, 1500);
+        let src: Vec<u32> = (0..stride * height)
+            .map(|i| (i as u32).wrapping_mul(2654435761))
+            .collect();
+
+        for (dy, rows) in [(-17, 30..1450), (23, 30..1450)] {
+            let mut par = src.clone();
+            let mut serial = src.clone();
+            let mut seam = Vec::new();
+            let moved = move_rows(
+                &mut par,
+                stride,
+                4,
+                (x0, width),
+                rows.clone(),
+                dy,
+                &mut seam,
+            );
+            assert!(moved);
+
+            let copy_row = |buf: &mut [u32], y: usize| {
+                let from = (y as isize - dy as isize) as usize * stride + x0;
+                buf.copy_within(from..from + width, y * stride + x0);
+            };
+            if dy > 0 {
+                for y in rows.clone().rev() {
+                    copy_row(&mut serial, y);
+                }
+            } else {
+                for y in rows.clone() {
+                    copy_row(&mut serial, y);
+                }
+            }
+            assert_eq!(par, serial, "mismatch for dy={dy}");
         }
     }
 }

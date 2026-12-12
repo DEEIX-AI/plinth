@@ -22,6 +22,7 @@ use objc2_quartz_core::{CALayer, CATransaction, kCAGravityTopLeft};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
+use crate::region::Region;
 use crate::{CaretOverlay, Color, Rect, draw::canvas::Canvas};
 
 /// 像素格式 `kCVPixelFormatType_32BGRA`（四字符码 `BGRA`），每像素 4 字节。
@@ -63,6 +64,8 @@ struct Surface {
     stride: usize,
     /// 是否已标成可清除：不计入进程内存，系统可以收回内容。
     purgeable: bool,
+    /// 最近一次绘制到该 surface 时的帧序号；0 表示尚未绘制过。
+    drawn: u64,
 }
 
 impl Surface {
@@ -101,6 +104,7 @@ impl Surface {
             surface,
             stride,
             purgeable: false,
+            drawn: 0,
         }
     }
 
@@ -148,6 +152,8 @@ pub(crate) struct Presenter {
     spare: Option<usize>,
     /// 从这时起没有再绘制（或者上次没能把空闲的都标成可清除），过 [`PURGEABLE_IDLE`] 再标。
     idle_since: Option<Instant>,
+    /// 已成功提交的帧计数，用于计算每个 surface 的 buffer age。
+    serial: u64,
     /// 取用时内容已被系统收回的 surface 的块数。
     reclaimed: u32,
     /// 复用的硬件光标子层（主编辑区多光标各自对应一个子层）。
@@ -202,6 +208,7 @@ impl Presenter {
             shown: None,
             idle_since: None,
             spare: None,
+            serial: 0,
             reclaimed: 0,
             carets: Vec::new(),
             active_carets: 0,
@@ -269,11 +276,14 @@ impl Presenter {
         carets: &mut Vec<CaretOverlay>,
         zoom: f32,
         caret_visible: bool,
-        paint: impl FnOnce(Canvas<'_>, &mut Vec<CaretOverlay>),
+        paint: impl FnOnce(Canvas<'_>, Option<u32>, &mut Vec<CaretOverlay>) -> Option<Region>,
     ) -> Option<Duration> {
         let acquire_start = timed.then(Instant::now);
         let index = self.acquire()?;
-        self.reclaimed += u32::from(self.surfaces[index].set_purgeable(false));
+        let lost = self.surfaces[index].set_purgeable(false);
+        self.reclaimed += u32::from(lost);
+        let drawn = self.surfaces[index].drawn;
+        let age = (!lost && drawn != 0).then(|| (self.serial + 1 - drawn) as u32);
         let surface = &self.surfaces[index];
         // SAFETY: `surface` 是有效的 IOSurface；`seed` 参数允许传 null；上锁后直到本函数下面
         // 解锁之前，只有交给 `paint` 的画布会写入该 surface。
@@ -306,13 +316,14 @@ impl Presenter {
         // 的画布都要能用，存不下这个切片，切片在 `paint` 返回后、解锁之前就不再被使用。
         let px = unsafe { std::slice::from_raw_parts_mut(base, len) };
         let pre_present = acquire_start.map_or(Duration::ZERO, |t| t.elapsed());
-        paint(
+        let _ = paint(
             Canvas::new(
                 px,
                 self.width as usize,
                 self.height as usize,
                 surface.stride,
             ),
+            age,
             carets,
         );
 
@@ -334,6 +345,8 @@ impl Presenter {
         self.apply_carets(carets, zoom, caret_visible);
         CATransaction::commit();
         let present = pre_present + commit_start.map_or(Duration::ZERO, |t| t.elapsed());
+        self.serial += 1;
+        self.surfaces[index].drawn = self.serial;
         self.spare = self.shown.filter(|&k| k != index);
         self.shown = Some(index);
         self.idle_since = Some(Instant::now());
@@ -471,19 +484,21 @@ impl Presenter {
         }
     }
 
+    /// 当前呈现器是否仍持有上一帧有效画面（未因从未提交或表面被回收而失效）。
+    pub(crate) fn retains(&self) -> bool {
+        self.shown.is_some()
+    }
+
     /// 设置窗口是否完全看不见（被别的窗口整个挡住、最小化、在别的桌面上）。
     ///
-    /// 看不见时屏幕上显示着的那块也标成可清除：一块为整个窗口大小（2× 屏上约 16 MB），多个
-    /// 窗口同时可见时只有前台窗口的那块需要常驻内存。重新可见时标回不可清除；内容被系统收回
-    /// 也没关系，调用方马上重画一帧。
-    pub(crate) fn set_occluded(&mut self, occluded: bool) {
+    /// 看不见时屏幕上显示着的那块也标成可清除；返回其内容在重新恢复时是否已丢失。
+    pub(crate) fn set_occluded(&mut self, occluded: bool) -> bool {
         if occluded {
             self.idle_since = None;
             self.make_idle_purgeable();
         }
-        if let Some(surface) = self.shown.and_then(|k| self.surfaces.get_mut(k)) {
-            surface.set_purgeable(occluded);
-        }
+        let shown = self.shown.and_then(|k| self.surfaces.get_mut(k));
+        shown.is_some_and(|surface| surface.set_purgeable(occluded))
     }
 
     /// 返回应当把空闲的 surface 标成可清除的时刻；都已标好时返回 `None`。

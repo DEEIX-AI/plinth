@@ -192,6 +192,41 @@ impl<'a> Frame<'a> {
         result
     }
 
+    /// 仅当 `clip` 与当前帧脏区存在交集时才缩窄裁剪框并执行 `paint`。
+    pub fn within_damage(&mut self, clip: Rect, paint: impl FnOnce(&mut Self)) {
+        self.within(clip, |frame| {
+            if !frame
+                .limit
+                .to_pixels_outer(frame.scale)
+                .intersect(frame.canvas.region)
+                .is_empty()
+            {
+                paint(frame);
+            }
+        });
+    }
+
+    /// 判断 `rect`（受当前裁剪限束）是否与当前绘制脏区相交。
+    pub fn intersects_damage(&self, rect: Rect) -> bool {
+        !rect
+            .intersect(self.limit)
+            .to_pixels_outer(self.scale)
+            .intersect(self.canvas.region)
+            .is_empty()
+    }
+
+    /// 返回当前绘制脏区（逻辑像素）。
+    pub fn damage_rect(&self) -> Rect {
+        let r = self.canvas.region;
+        let s = self.scale;
+        Rect::new(
+            r.x0 as f32 / s,
+            r.y0 as f32 / s,
+            r.width() as f32 / s,
+            r.height() as f32 / s,
+        )
+    }
+
     /// 以整体不透明度 `opacity`（0–1，与外层的相乘）执行 `paint`，用于浮层的淡入淡出。
     ///
     /// 其中绘制的矩形、描边、阴影、文字和图片都按比例变淡。各部分分别变淡后再叠加，重叠处会比
@@ -293,7 +328,13 @@ impl<'a> Frame<'a> {
             return;
         }
         let s = self.scale;
-        let clip = clip.intersect(self.limit).to_pixels_outer(s);
+        let clip = clip
+            .intersect(self.limit)
+            .to_pixels_outer(s)
+            .intersect(self.canvas.region);
+        if clip.is_empty() {
+            return;
+        }
         self.settle(clip);
         self.canvas.blend_layer_at(
             snapshot.area,
@@ -535,7 +576,13 @@ impl<'a> Frame<'a> {
             return;
         }
 
-        let clip = clip.intersect(self.limit).to_pixels_outer(self.scale);
+        let clip = clip
+            .intersect(self.limit)
+            .to_pixels_outer(self.scale)
+            .intersect(self.canvas.region);
+        if clip.is_empty() {
+            return;
+        }
         self.settle(clip);
         match self.strokes.get(shapes, width, self.scale) {
             // 描边的覆盖率已是线性值，不经过文字使用的覆盖率映射。
@@ -582,7 +629,13 @@ impl<'a> Frame<'a> {
         }
         let s = self.scale;
         let scaled: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (x * s, y * s)).collect();
-        let clip = clip.intersect(self.limit).to_pixels_outer(s);
+        let clip = clip
+            .intersect(self.limit)
+            .to_pixels_outer(s)
+            .intersect(self.canvas.region);
+        if clip.is_empty() {
+            return;
+        }
         self.settle(clip);
         self.canvas.polygon(&scaled, color.argb(), clip);
     }
@@ -601,7 +654,13 @@ impl<'a> Frame<'a> {
         }
         let s = self.scale;
         let scaled: Vec<_> = points.iter().map(|&(x, y)| (x * s, y * s)).collect();
-        let clip = clip.intersect(self.limit).to_pixels_outer(s);
+        let clip = clip
+            .intersect(self.limit)
+            .to_pixels_outer(s)
+            .intersect(self.canvas.region);
+        if clip.is_empty() {
+            return;
+        }
         self.settle(clip);
         let start = top * s;
         let length = ((bottom - top) * s).max(f32::EPSILON);
@@ -713,9 +772,11 @@ impl<'a> Frame<'a> {
         clip: Rect,
     ) -> f32 {
         let faded = self.faded(color);
-        let effective_clip = clip.intersect(self.limit);
-        let clip_px = effective_clip.to_pixels_outer(self.scale);
-        if faded.a <= 0.0 || effective_clip.w <= 0.0 || effective_clip.h <= 0.0 {
+        let clip_px = clip
+            .intersect(self.limit)
+            .to_pixels_outer(self.scale)
+            .intersect(self.canvas.region);
+        if faded.a <= 0.0 || clip_px.is_empty() {
             return x + self.measure_family(family, size, text);
         }
         let mut pen = x;
@@ -801,6 +862,13 @@ impl<'a> Frame<'a> {
         color: Color,
         clip: Rect,
     ) -> f32 {
+        let clip_px = clip
+            .intersect(self.limit)
+            .to_pixels_outer(self.scale)
+            .intersect(self.canvas.region);
+        if clip_px.is_empty() {
+            return x + self.measure_faux(kind, faux, size, text);
+        }
         let mut pen = x;
         if text.chars().any(|c| needs_shaping(c) || needs_bidi(c)) {
             let clusters = self.glyphs.visual_clusters(kind, faux, size, text);
@@ -1105,9 +1173,20 @@ impl<'a> Frame<'a> {
     ) -> CellPainter<'f, 'a> {
         let s = self.scale;
         let size_px = size * s;
+        let baseline_px = (baseline * s).round() as i32;
+        let mut clip_px = clip
+            .intersect(self.limit)
+            .to_pixels_outer(s)
+            .intersect(self.canvas.region);
+        let band_margin = (size_px * 1.6).ceil() as i32 + 2;
+        if !clip_px.is_empty()
+            && (baseline_px + band_margin < clip_px.y0 || baseline_px - band_margin > clip_px.y1)
+        {
+            clip_px = IRect::new(0, 0, 0, 0);
+        }
         CellPainter {
-            clip_px: clip.intersect(self.limit).to_pixels_outer(s),
-            baseline_px: (baseline * s).round() as i32,
+            clip_px,
+            baseline_px,
             size,
             size_px,
             size_q: (size_px * 4.0) as u32,
@@ -1224,7 +1303,13 @@ impl<'a> Frame<'a> {
         let snapped = (quarters / 4.0).floor();
         let subpixel = (quarters - snapped * 4.0) as u8;
         let baseline_px = (baseline * s).round() as i32;
-        let clip = clip.intersect(self.limit).to_pixels_outer(s);
+        let clip = clip
+            .intersect(self.limit)
+            .to_pixels_outer(s)
+            .intersect(self.canvas.region);
+        if clip.is_empty() {
+            return;
+        }
 
         let key = GlyphKey {
             slot,

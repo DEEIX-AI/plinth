@@ -42,7 +42,7 @@ impl CellPainter<'_, '_> {
     /// 在等宽网格上绘制单个字符 `c`（占 `cells` 格）。
     #[inline]
     pub fn draw_char(&mut self, kind: FontKind, x: f32, cells: usize, c: char, color: Color) {
-        if c.is_whitespace() || c.is_control() {
+        if self.clip_px.is_empty() || c.is_whitespace() || c.is_control() {
             return;
         }
         let argb = self.color_argb(color);
@@ -220,6 +220,9 @@ impl CellPainter<'_, '_> {
         unit: &str,
         color: Color,
     ) -> bool {
+        if self.clip_px.is_empty() {
+            return true;
+        }
         self.frame.cell_sequence(
             kind,
             self.size,

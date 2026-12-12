@@ -903,6 +903,24 @@ impl App {
             renderer.set_hardware_caret_visible(visible);
             return;
         }
+        if self.hardware_caret_eligible()
+            && let Some(doc) = self.editor.active()
+            && matches!(doc.tab_surface(), plinth_editor::TabSurface::Text)
+            && doc.extra_selections().is_empty()
+            && let Some(cursor) = self.ime.cursor
+        {
+            let band = Rect::new(
+                self.layout.text.x,
+                cursor.y - 2.0,
+                self.layout.text.w,
+                cursor.h + 4.0,
+            )
+            .intersect(self.layout.text);
+            if band.w > 0.0 && band.h > 0.0 {
+                self.request_damage_redraw(band);
+                return;
+            }
+        }
         if (self.focus == Focus::Dialog && self.overlays.form_dialog.is_some())
             || (self.focus == Focus::Picker && self.picker_backdrop_eligible())
         {
