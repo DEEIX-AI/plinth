@@ -70,3 +70,4 @@ config-image-insert-action-invalid = { $name } 的值只能是 "copy-external"�
 config-image-path-style-invalid = { $name } 的值只能是 "relative"、"dot-slash" 或 "absolute"，已忽略
 config-export-image-scale-invalid = { $name } 的值只能是 "1x"、"2x"、"3x" 或数字 1～3，已忽略
 config-export-after-action-invalid = { $name } 的值只能是 "none"、"reveal" 或 "open"，已忽略
+config-update-channel-invalid = { $name } 的值只能是 "stable" 或 "beta"，已忽略

@@ -64,7 +64,9 @@ pub(crate) use spell::{
     guesses_for_word as spell_guesses, is_word_correct as spell_is_word_correct,
 };
 pub use text_input::{capture_inserted_text, with_inserted_text};
-pub use updates::{check as check_for_updates, start as start_updates};
+pub use updates::{
+    check as check_for_updates, set_channel as set_update_channel, start as start_updates,
+};
 pub use window::hide_titlebar_separator;
 pub use window::{
     TrafficLights, has_sheet, keep_title_bar_drags, make_invisible, mouse_location,

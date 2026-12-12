@@ -5,8 +5,9 @@ use super::*;
 use crate::layout::description_room;
 use crate::theme::{SETTINGS_BUTTON_MIN_W, SETTINGS_INSET, SETTINGS_PAD};
 
-const SEGMENTED_SETTINGS: [Setting; 23] = [
+const SEGMENTED_SETTINGS: [Setting; 24] = [
     Setting::Theme,
+    Setting::UpdateChannel,
     Setting::LayoutPreset,
     Setting::TabBarMode,
     Setting::TreeMenuStyle,

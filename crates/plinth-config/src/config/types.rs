@@ -898,6 +898,38 @@ impl StatusBarDateFormat {
     }
 }
 
+/// 应用内更新检查使用的版本通道。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UpdateChannel {
+    /// 稳定版通道（跟随 GitHub `latest` 正式版）。
+    #[default]
+    Stable,
+    /// 测试版通道（跟随滚动 `beta` 预发布通道；正式版发布后自动衔接升级）。
+    Beta,
+}
+
+impl UpdateChannel {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 2] = [Self::Stable, Self::Beta];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+
+    /// 按当前应用版本号推断默认更新通道（带预发布后缀 `-` 时为 [`Self::Beta`]）。
+    pub fn for_version(version: &str) -> Self {
+        if version.contains('-') {
+            Self::Beta
+        } else {
+            Self::Stable
+        }
+    }
+}
+
 /// 写回之前另存的原文件（同目录下的 `config.json.bak`）。
 #[derive(Debug, PartialEq)]
 pub struct Backup {

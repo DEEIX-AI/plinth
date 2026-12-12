@@ -610,7 +610,13 @@ impl Config {
     ];
 
     /// `update` 一节。
-    const UPDATE: &[Field<Self>] = &[bool_field!("autoCheck", update_auto_check)];
+    const UPDATE: &[Field<Self>] = &[
+        bool_field!("autoCheck", update_auto_check),
+        enum_field!("channel", update_channel, UpdateChannel, |name| t!(
+            "config-update-channel-invalid",
+            name = name
+        )),
+    ];
 
     /// `terminal` 一节。
     const TERMINAL: &[Field<Self>] = &[

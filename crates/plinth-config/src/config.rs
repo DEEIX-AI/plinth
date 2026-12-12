@@ -259,6 +259,8 @@ pub struct Config {
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
     pub update_auto_check: Option<bool>,
+    /// 更新检查订阅的发布通道；未设置时按当前构建版本（正式版 / Beta 预发布版）推断。
+    pub update_channel: Option<UpdateChannel>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。
     ///
     /// 提示框上勾选「不再询问」后写成 `false`。
@@ -441,6 +443,13 @@ impl Config {
             return StartupBehavior::NewFile;
         }
         StartupBehavior::RestoreFilesAndFolders
+    }
+
+    /// 返回当前生效的更新通道：优先使用 [`Config::update_channel`]，未配置时按
+    /// `current_version` 是否为预发布版本推断。
+    pub fn effective_update_channel(&self, current_version: &str) -> UpdateChannel {
+        self.update_channel
+            .unwrap_or_else(|| UpdateChannel::for_version(current_version))
     }
 
     /// 读取用户级配置，返回配置和读取过程中发现的问题（可能有多条）。

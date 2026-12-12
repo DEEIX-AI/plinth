@@ -226,6 +226,7 @@ pub fn run() {
         app.config.system_proxy,
         app.config.network_proxy.as_deref(),
     ));
+    app.sync_update_channel();
     app.store.config_path = config_path;
     app.editor.diff_unified = app.config.diff_inline == Some(true);
     app.state = state;

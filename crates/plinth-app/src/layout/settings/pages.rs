@@ -200,6 +200,7 @@ impl SettingsPage {
                         t!("settings-section-updates"),
                         vec![
                             Setting::CheckUpdates,
+                            Setting::UpdateChannel,
                             Setting::Updates,
                             Setting::NetworkProxy,
                         ],

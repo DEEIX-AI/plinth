@@ -103,6 +103,7 @@ impl Setting {
             Setting::MarkdownFocus => t!("settings-markdown-focus"),
             Setting::MarkdownTypewriter => t!("settings-markdown-typewriter"),
             Setting::CheckUpdates => t!("settings-check-updates"),
+            Setting::UpdateChannel => t!("settings-update-channel"),
             Setting::Version => t!("settings-version"),
             Setting::Website => t!("settings-website"),
             Setting::Repository => "GitHub",
@@ -402,6 +403,7 @@ impl Setting {
             Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
+            Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
             _ => None,
         }
     }
@@ -482,7 +484,8 @@ impl Setting {
             | Setting::ExportSubpageMarkdownFrontMatter
             | Setting::StatusBarDateFormat
             | Setting::TerminalPosition
-            | Setting::TerminalTabPosition => SettingControl::Segmented,
+            | Setting::TerminalTabPosition
+            | Setting::UpdateChannel => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
             Setting::RestoreWindow
             | Setting::RemoteImages
@@ -780,5 +783,14 @@ pub fn external_file_open_label(choice: plinth_config::ExternalFileOpen) -> &'st
         Standalone => t!("settings-external-file-open-standalone"),
         NewTab => t!("settings-external-file-open-new-tab"),
         NewWindow => t!("settings-external-file-open-new-window"),
+    }
+}
+
+/// 返回「更新通道」选项 `choice` 的显示文字。
+pub fn update_channel_label(choice: plinth_config::UpdateChannel) -> &'static str {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+    match choice {
+        Stable => t!("settings-update-channel-stable"),
+        Beta => t!("settings-update-channel-beta"),
     }
 }

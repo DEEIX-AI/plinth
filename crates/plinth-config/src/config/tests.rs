@@ -354,6 +354,7 @@ fn round_trips_through_json() {
         markdown_image_localize_remote: Some(true),
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
+        update_channel: Some(UpdateChannel::Beta),
         confirm_drag_and_drop: Some(false),
         compact_folders: Some(false),
         preview_on_click: Some(true),
@@ -1198,4 +1199,30 @@ fn status_bar_customization_fields_validate_and_round_trip() {
     assert_eq!(invalid.status_bar_show_words, None);
     assert_eq!(invalid.status_bar_date_format, None);
     assert_eq!(problems.len(), 2);
+}
+
+#[test]
+fn update_channel_defaults_by_version_validates_and_round_trips() {
+    let default_cfg = Config::default();
+    assert_eq!(
+        default_cfg.effective_update_channel("0.1.0"),
+        UpdateChannel::Stable
+    );
+    assert_eq!(
+        default_cfg.effective_update_channel("0.1.0-beta.2"),
+        UpdateChannel::Beta
+    );
+
+    for channel in UpdateChannel::ALL {
+        let json = format!(r#"{{"update":{{"channel":"{}"}}}}"#, channel.name());
+        let (parsed, problems) = Config::parse(&json);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(parsed.update_channel, Some(channel));
+        assert_eq!(parsed.effective_update_channel("0.1.0"), channel);
+        assert_eq!(parsed.effective_update_channel("0.1.0-beta.2"), channel);
+    }
+
+    let (invalid, problems) = Config::parse(r#"{"update": {"channel": "nightly"}}"#);
+    assert_eq!(invalid.update_channel, None);
+    assert_eq!(problems.len(), 1);
 }

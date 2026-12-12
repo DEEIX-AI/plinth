@@ -385,6 +385,8 @@ pub enum Setting {
     MarkdownTypewriter,
     /// 定时检查更新。
     CheckUpdates,
+    /// 应用内更新检查使用的版本通道（稳定版 / 测试版）。
+    UpdateChannel,
     /// 联网命令的代理策略（跟随系统 / 直连 / 自定义地址）。
     NetworkProxy,
     /// 重置所有确认弹窗的「不再询问」记录。
@@ -875,6 +877,11 @@ const STATUS_BAR_DATE_FORMAT_LABELS: [Label; 4] = [
     || t!("settings-status-bar-date-format-date"),
 ];
 
+const UPDATE_CHANNEL_LABELS: [Label; 2] = [
+    || t!("settings-update-channel-stable"),
+    || t!("settings-update-channel-beta"),
+];
+
 impl Setting {
     /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
@@ -910,6 +917,7 @@ impl Setting {
             Setting::SyncFormChannel => Some(&SYNC_CHANNEL_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
+            Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
             _ => None,
         }
     }

@@ -155,9 +155,9 @@ impl UpdateConfig {
 
     /// 返回写进 `Info.plist` 的更新配置项；更新未启用时返回空字符串。
     ///
-    /// 应用按时自行检查（`SUEnableAutomaticChecks` 为 false），检查时同时请求各通道的 appcast。
-    /// 只安装与公钥签名匹配的更新，appcast 本身也必须签名（`SURequireSignedFeed`），解压前
-    /// 校验（`SUVerifyUpdateBeforeExtraction`），不提供自动下载并安装的选项
+    /// 应用按时自行检查（`SUEnableAutomaticChecks` 为 false），检查时按当前选择的发布通道并发请求
+    /// 该通道下的 appcast 镜像。只安装与公钥签名匹配的更新，appcast 本身也必须签名
+    /// （`SURequireSignedFeed`），解压前校验（`SUVerifyUpdateBeforeExtraction`），不提供自动下载并安装的选项
     /// （`SUAllowsAutomaticUpdates`）。
     ///
     /// `arch` 是应用的架构，取 `arm64` 或 `x86_64`；两种架构各有一份 appcast，见 [`feed_url`]。
@@ -165,16 +165,43 @@ impl UpdateConfig {
         if !self.enabled() {
             return String::new();
         }
-        let feeds: String = self
+        let format_feeds = |items: &[(&String, &String)]| -> String {
+            items
+                .iter()
+                .map(|(_, base)| {
+                    format!(
+                        "\t\t<string>{}</string>\n",
+                        xml_escape(&feed_url(base, arch))
+                    )
+                })
+                .collect()
+        };
+        let stable: Vec<_> = self
             .channels
             .iter()
-            .map(|(_, base)| {
-                format!(
-                    "\t\t<string>{}</string>\n",
-                    xml_escape(&feed_url(base, arch))
-                )
-            })
+            .filter(|(name, _)| !is_beta_channel_name(name))
+            .map(|(name, base)| (name, base))
             .collect();
+        let beta: Vec<_> = self
+            .channels
+            .iter()
+            .filter(|(name, _)| is_beta_channel_name(name))
+            .map(|(name, base)| (name, base))
+            .collect();
+        let primary_feeds: Vec<_> = if stable.is_empty() {
+            self.channels.iter().map(|(n, b)| (n, b)).collect()
+        } else {
+            stable
+        };
+        let feeds = format_feeds(&primary_feeds);
+        let beta_entry = if beta.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\t<key>PlinthUpdateBetaFeeds</key>\n\t<array>\n{}\t</array>\n",
+                format_feeds(&beta)
+            )
+        };
         let first = feed_url(&self.channels[0].1, arch);
         format!(
             "\t<key>SUAllowsAutomaticUpdates</key>\n\t<false/>\n\
@@ -183,11 +210,18 @@ impl UpdateConfig {
              \t<key>SUPublicEDKey</key>\n\t<string>{}</string>\n\
              \t<key>SURequireSignedFeed</key>\n\t<true/>\n\
              \t<key>SUVerifyUpdateBeforeExtraction</key>\n\t<true/>\n\
-             \t<key>PlinthUpdateFeeds</key>\n\t<array>\n{feeds}\t</array>\n",
+             \t<key>PlinthUpdateFeeds</key>\n\t<array>\n{feeds}\t</array>\n{beta_entry}",
             xml_escape(&first),
             xml_escape(&self.public_key),
         )
     }
+}
+
+/// 通道名是否属于 Beta 预发布通道（`beta`、`beta-*` 或 `beta_*`，不区分大小写）。
+fn is_beta_channel_name(name: &str) -> bool {
+    name.get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("beta"))
+        && matches!(name.as_bytes().get(4), None | Some(b'-' | b'_'))
 }
 
 /// 返回通道 `base` 中 macOS 版架构 `arch` 的 appcast 地址。
