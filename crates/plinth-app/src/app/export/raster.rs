@@ -229,6 +229,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         numbers,
         tall: 400.0,
         horizontal_scroll: false,
+        base_embeds_rev: 0,
     };
 
     // Pass 1: discover all local images and decode synchronously so Pass 2 gets exact heights.
@@ -257,6 +258,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             decorations: None,
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
         };
         let (_, need) = Laid::build(
             input,
@@ -321,6 +324,8 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
             decorations: None,
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
         };
         let (laid, _) = Laid::build(
             input,

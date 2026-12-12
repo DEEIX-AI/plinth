@@ -54,6 +54,9 @@ impl LinkChecks {
 impl App {
     /// 返回正文链接 `url` 无法打开的原因，结果按文档版本号缓存；网址、脚注和远端文件不检查。
     pub(crate) fn check_markdown_link(&mut self, url: &str) -> Option<Broken> {
+        if url.starts_with('\u{1}') {
+            return None;
+        }
         let doc = self.editor.active()?;
         let of = Some((doc.id, doc.revision, self.preview.markdown.checked));
         if self.preview.markdown.links.of != of {
@@ -123,11 +126,22 @@ impl App {
     /// 勾选框），而非正文中的链接。
     pub(crate) fn markdown_link_is_control(&self, index: usize) -> bool {
         use crate::app::preview::markdown::laid::{COPY, DETAILS, EXPAND, TABLE, TASK};
+        use plinth_typeset::{BASE_EMBED_CHECK, BASE_EMBED_NOTE, BASE_EMBED_OPEN, BASE_EMBED_VIEW};
         self.hits.markdown_controls.contains_key(&index)
             || self.hits.markdown_links.get(index).is_some_and(|(_, url)| {
-                [COPY, DETAILS, EXPAND, TABLE, TASK]
-                    .iter()
-                    .any(|prefix| url.starts_with(prefix))
+                [
+                    COPY,
+                    DETAILS,
+                    EXPAND,
+                    TABLE,
+                    TASK,
+                    BASE_EMBED_VIEW,
+                    BASE_EMBED_CHECK,
+                    BASE_EMBED_OPEN,
+                    BASE_EMBED_NOTE,
+                ]
+                .iter()
+                .any(|prefix| url.starts_with(prefix))
             })
     }
 
@@ -195,6 +209,56 @@ impl App {
                 self.preview.markdown.toggled.insert(id);
             }
             self.preview.markdown.toggled_now = Some(url);
+            return;
+        }
+        if let Some(rest) = url.strip_prefix(plinth_typeset::BASE_EMBED_VIEW) {
+            if let Some((embed_key, idx_str)) = rest.split_once('\0')
+                && let Ok(view_idx) = idx_str.parse::<usize>()
+            {
+                self.preview
+                    .base
+                    .embed_views
+                    .insert(embed_key.to_owned(), view_idx);
+                self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
+                self.request_redraw();
+            }
+            return;
+        }
+        if let Some(rest) = url.strip_prefix(plinth_typeset::BASE_EMBED_CHECK) {
+            let mut parts = rest.splitn(3, '\0');
+            if let (Some(rel_path), Some(prop_name), Some(next_val)) =
+                (parts.next(), parts.next(), parts.next())
+            {
+                let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+                if let Some(root) = self.base_query_root(active_path) {
+                    let target = root.join(rel_path);
+                    let kind = self
+                        .preview
+                        .base
+                        .field_kinds
+                        .get(prop_name)
+                        .copied()
+                        .unwrap_or(plinth_preview::markdown::properties::Kind::Checkbox);
+                    self.write_note_property(&target, prop_name, kind, next_val);
+                }
+            }
+            return;
+        }
+        if let Some(target) = url.strip_prefix(plinth_typeset::BASE_EMBED_OPEN) {
+            let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+            if let Some(path) = self.resolve_base_file_path(active_path, target) {
+                self.open_path(&path);
+            } else {
+                self.flash(t!("preview-markdown-link-file-not-found"));
+            }
+            return;
+        }
+        if let Some(rel_path) = url.strip_prefix(plinth_typeset::BASE_EMBED_NOTE) {
+            let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+            if let Some(root) = self.base_query_root(active_path) {
+                let target = root.join(rel_path);
+                self.open_markdown_file(&target, "");
+            }
             return;
         }
         self.open_markdown_link_target(&url);
@@ -274,10 +338,38 @@ impl App {
                         self.choose_wiki_note(&paths, anchor);
                     }
                     None if self.library_root().is_some() && self.note_links.index.is_none() => {
+                        let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+                        if let Some(root) = self.base_query_root(active_path) {
+                            let direct = root.join(name);
+                            if plinth_backend::fs::is_file(&direct) {
+                                self.open_markdown_file(
+                                    &direct,
+                                    anchor.as_deref().unwrap_or_default(),
+                                );
+                                return;
+                            }
+                            let with_md = root.join(format!("{name}.md"));
+                            if plinth_backend::fs::is_file(&with_md) {
+                                self.open_markdown_file(
+                                    &with_md,
+                                    anchor.as_deref().unwrap_or_default(),
+                                );
+                                return;
+                            }
+                        }
                         self.ensure_note_links();
                         self.flash(t!("workspace-note-links-loading"));
                     }
-                    Some(WikiResult::Missing) | None => self.flash(Broken::File.reason()),
+                    Some(WikiResult::Missing) | None => {
+                        let active_path = self.editor.active().and_then(|d| d.path.as_deref());
+                        if plinth_preview::base::is_base(Path::new(name))
+                            && let Some(path) = self.resolve_base_file_path(active_path, name)
+                        {
+                            self.open_path(&path);
+                            return;
+                        }
+                        self.flash(Broken::File.reason());
+                    }
                 }
             }
             Wiki::Missing => self.flash(Broken::File.reason()),

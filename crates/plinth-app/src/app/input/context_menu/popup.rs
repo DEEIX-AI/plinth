@@ -909,6 +909,12 @@ impl App {
                         && menu.note_keys.get(i) == menu.active_group.as_ref()
                 }
                 MenuCommand::BaseSummary(op) => menu.active_summary == op,
+                MenuCommand::BaseViewKind(kind) => menu.view_kind == kind,
+                MenuCommand::BaseFilterPickProp(i) => {
+                    menu.prop_choices.get(i).is_some()
+                        && menu.prop_choices.get(i) == menu.active_filter_prop.as_ref()
+                }
+                MenuCommand::BaseFilterPickOp(op) => menu.active_filter_op == Some(op),
                 _ => false,
             };
         }

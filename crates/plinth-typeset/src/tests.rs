@@ -157,6 +157,7 @@ fn draw_typeset(
             horizontal_scroll: true,
             repeat: 0,
             table_widths: None,
+            base_embeds: None,
             toggles: HashMap::new(),
         };
         draw(
@@ -297,6 +298,7 @@ fn focused_empty_table_never_degrades_to_raw_source() {
                 horizontal_scroll: true,
                 repeat: 0,
                 table_widths: None,
+                base_embeds: None,
                 toggles: HashMap::new(),
             };
             let env = Env {

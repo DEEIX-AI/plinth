@@ -267,6 +267,7 @@ mod tests {
             numbers: false,
             tall: 400.0,
             horizontal_scroll: true,
+            base_embeds_rev: 0,
         };
         let mut laid = None;
         renderer.draw(|frame| {
@@ -291,6 +292,8 @@ mod tests {
                 decorations: None,
                 table_widths: None,
                 table_widths_rev: 0,
+                base_embeds: None,
+                base_embeds_rev: 0,
             };
             let (mut built, _) =
                 Laid::build(input, frame, &parsed, key, 1, None, Vec::new(), None, None);

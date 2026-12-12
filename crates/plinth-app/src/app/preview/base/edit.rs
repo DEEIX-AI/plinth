@@ -4,17 +4,14 @@ use std::path::{Path, PathBuf};
 
 use plinth_backend::fs;
 use plinth_core::{Change, EditKind, Selection, Transaction};
-use plinth_editor::PreviewKind;
 use plinth_i18n::t;
-use plinth_preview::base::{
-    CellValue, GroupRule, PropRef, SortDir, SortRule, SummaryOp, infer_new_note_defaults,
-};
+use plinth_preview::base::{CellValue, FilterCombinator, infer_new_note_defaults};
 use plinth_preview::markdown::properties::{self, Kind};
 use plinth_richtext::{ByteOffset, SourceBridge};
 use winit::keyboard::{Key, NamedKey};
 
-use super::{BaseMenu, BaseMenuKind, CellEdit, Target};
-use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+use super::{BasePopover, CellEdit, Target};
+use crate::app::input::context_menu::MenuTarget;
 use crate::app::input::keyboard::KeyPress;
 use crate::app::scroll::ScrollTarget;
 use crate::app::{App, Focus, NoticeKind};
@@ -40,10 +37,32 @@ impl App {
         {
             self.focus = Focus::Editor;
         }
+        if !matches!(target, Target::FilterValue(_)) && self.focus == Focus::BaseFilterValue {
+            self.commit_base_filter_value();
+            self.focus = Focus::Editor;
+        }
+        let inside_popover = matches!(
+            target,
+            Target::FilterPanel
+                | Target::FilterCombinator
+                | Target::FilterProp(_)
+                | Target::FilterOp(_)
+                | Target::FilterValue(_)
+                | Target::FilterRemove(_)
+                | Target::FilterAdd
+                | Target::FilterClearAll
+                | Target::PropertiesPanel
+                | Target::PropertyToggle(_)
+                | Target::PropertyMoveUp(_)
+                | Target::PropertyMoveDown(_)
+        );
+        if !inside_popover && !matches!(target, Target::FilterButton | Target::PropertiesButton) {
+            self.close_base_popover();
+        }
 
         match target {
-            Target::Body => {
-                if self.focus != Focus::BaseCell {
+            Target::Body | Target::FilterPanel | Target::PropertiesPanel => {
+                if !matches!(self.focus, Focus::BaseCell | Focus::BaseFilterValue) {
                     self.focus = Focus::Editor;
                 }
             }
@@ -59,6 +78,17 @@ impl App {
                     self.advance_base();
                 }
             }
+            Target::AddView => {
+                if let Some(menu) = self.build_base_add_view_menu() {
+                    let anchor = self.preview.base.layout.add_view_rect;
+                    let pos = if anchor.w > 0.0 {
+                        (anchor.x, anchor.bottom() + 4.0)
+                    } else {
+                        (x, y)
+                    };
+                    self.open_context_menu(MenuTarget::Base(menu), pos);
+                }
+            }
             Target::Search => {
                 self.focus = Focus::BaseSearch;
                 self.click_field(x, y);
@@ -69,6 +99,20 @@ impl App {
                 }
                 self.base_search_changed();
             }
+            Target::FilterButton => {
+                if matches!(self.preview.base.popover, BasePopover::Filter(_)) {
+                    self.close_base_popover();
+                } else {
+                    self.open_base_filter_popover();
+                }
+            }
+            Target::PropertiesButton => {
+                if matches!(self.preview.base.popover, BasePopover::Properties(_)) {
+                    self.close_base_popover();
+                } else {
+                    self.open_base_properties_popover();
+                }
+            }
             Target::GroupButton => {
                 if let Some(menu) = self.build_base_group_menu() {
                     self.open_context_menu(MenuTarget::Base(menu), (x, y));
@@ -76,6 +120,21 @@ impl App {
             }
             Target::NewNote => self.create_base_new_note(),
             Target::ColumnHeader(col_idx) => self.cycle_base_column_sort(col_idx),
+            Target::ColumnResize(col_idx) => {
+                let start_w = self
+                    .preview
+                    .base
+                    .layout
+                    .col_widths
+                    .get(col_idx)
+                    .copied()
+                    .unwrap_or(120.0);
+                self.pointer.drag = crate::app::Drag::BaseColumn {
+                    col_idx,
+                    start_x: x,
+                    start_w,
+                };
+            }
             Target::GroupToggle(group_idx) => self.toggle_base_group(group_idx),
             Target::NoteLink(rec_idx) => {
                 if let Some(path) = self.preview.base.record_paths.get(rec_idx).cloned() {
@@ -90,6 +149,68 @@ impl App {
             }
             Target::ChoiceOption(opt_idx) => {
                 self.select_base_choice(opt_idx);
+            }
+            Target::FilterCombinator => {
+                if let BasePopover::Filter(state) = &mut self.preview.base.popover {
+                    state.combinator = match state.combinator {
+                        FilterCombinator::All => FilterCombinator::Any,
+                        FilterCombinator::Any => FilterCombinator::All,
+                    };
+                    self.persist_filter_popover();
+                }
+            }
+            Target::FilterProp(row_idx) => {
+                if let Some(menu) = self.build_base_filter_menu(row_idx, true) {
+                    self.open_context_menu(MenuTarget::Base(menu), (x, y));
+                }
+            }
+            Target::FilterOp(row_idx) => {
+                if let Some(menu) = self.build_base_filter_menu(row_idx, false) {
+                    self.open_context_menu(MenuTarget::Base(menu), (x, y));
+                }
+            }
+            Target::FilterValue(row_idx) => {
+                if let BasePopover::Filter(state) = &mut self.preview.base.popover
+                    && row_idx < state.rows.len()
+                {
+                    state.editing_row = Some(row_idx);
+                    self.focus = Focus::BaseFilterValue;
+                    self.click_field(x, y);
+                }
+            }
+            Target::FilterRemove(row_idx) => {
+                if let BasePopover::Filter(state) = &mut self.preview.base.popover
+                    && row_idx < state.rows.len()
+                {
+                    state.rows.remove(row_idx);
+                    state.editing_row = None;
+                    if self.focus == Focus::BaseFilterValue {
+                        self.focus = Focus::Editor;
+                    }
+                    self.persist_filter_popover();
+                }
+            }
+            Target::FilterAdd => {
+                self.add_base_filter_row();
+            }
+            Target::FilterClearAll => {
+                if let BasePopover::Filter(state) = &mut self.preview.base.popover {
+                    state.rows.clear();
+                    state.editing_row = None;
+                    if self.focus == Focus::BaseFilterValue {
+                        self.focus = Focus::Editor;
+                    }
+                    self.persist_filter_popover();
+                }
+            }
+            Target::PropertyToggle(idx) => {
+                self.toggle_base_property(idx);
+            }
+            Target::PropertyMoveUp(idx) => {
+                self.move_base_property(idx, true);
+            }
+            Target::PropertyMoveDown(idx) => {
+                self.move_base_property(idx, false);
             }
         }
         self.request_redraw();
@@ -146,187 +267,23 @@ impl App {
                 self.request_redraw();
                 true
             }
+            Focus::BaseFilterValue => {
+                match &event.logical_key {
+                    Key::Named(NamedKey::Escape) => {
+                        self.close_base_popover();
+                    }
+                    Key::Named(NamedKey::Enter) => {
+                        self.commit_base_filter_value();
+                        self.focus = Focus::Editor;
+                    }
+                    _ if cmd && base == "v" => self.paste(),
+                    _ => self.on_key_field(event, base, cmd),
+                }
+                self.request_redraw();
+                true
+            }
             _ => false,
         }
-    }
-
-    pub(in crate::app) fn base_context_menu(&mut self, x: f32, y: f32) -> Option<BaseMenu> {
-        let col_idx = self.base_header_at(x, y)?;
-        let doc = self.editor.active()?;
-        let eval = self.preview.base.evaluated.as_ref()?;
-        let col = eval.columns.get(col_idx)?;
-        let active_sort = eval
-            .active_sort
-            .first()
-            .filter(|s| PropRef::parse(&s.property).canonical_key() == col.key)
-            .map(|s| s.direction);
-        let active_summary = eval.summary_ops.get(col_idx).copied().flatten();
-        let active_group = eval
-            .active_group
-            .as_ref()
-            .map(|g| PropRef::parse(&g.property).canonical_key());
-        Some(BaseMenu {
-            doc: doc.id,
-            revision: doc.revision,
-            view_index: eval.view_index,
-            kind: BaseMenuKind::Column(col_idx),
-            col_key: col.key.clone(),
-            col_label: col.label.clone(),
-            is_note_prop: col.prop.note_key().is_some(),
-            note_keys: eval.available_note_keys.clone(),
-            active_group,
-            active_sort,
-            active_summary,
-        })
-    }
-
-    fn build_base_group_menu(&self) -> Option<BaseMenu> {
-        let doc = self.editor.active()?;
-        if doc.preview_kind() != Some(PreviewKind::Base) {
-            return None;
-        }
-        let eval = self.preview.base.evaluated.as_ref()?;
-        let active_group = eval
-            .active_group
-            .as_ref()
-            .map(|g| PropRef::parse(&g.property).canonical_key());
-        Some(BaseMenu {
-            doc: doc.id,
-            revision: doc.revision,
-            view_index: eval.view_index,
-            kind: BaseMenuKind::Group,
-            col_key: String::new(),
-            col_label: String::new(),
-            is_note_prop: false,
-            note_keys: eval.available_note_keys.clone(),
-            active_group,
-            active_sort: None,
-            active_summary: None,
-        })
-    }
-
-    pub(in crate::app) fn base_menu_entries(&self, menu: &BaseMenu) -> Vec<MenuEntry> {
-        use MenuCommand::*;
-        use MenuEntry::{Item, Separator, Submenu};
-
-        match menu.kind {
-            BaseMenuKind::Column(_) => {
-                let mut entries = vec![
-                    Item(BaseSortAsc, true),
-                    Item(BaseSortDesc, true),
-                    Item(BaseSortClear, menu.active_sort.is_some()),
-                    Separator,
-                    Item(BaseGroupColumn, true),
-                    Item(BaseGroupClear, menu.active_group.is_some()),
-                ];
-                let mut sum_entries = vec![Item(BaseSummary(None), true), Separator];
-                sum_entries.extend(
-                    SummaryOp::ALL
-                        .into_iter()
-                        .map(|op| Item(BaseSummary(Some(op)), true)),
-                );
-                entries.push(Separator);
-                entries.push(Submenu(t!("base-summary").into(), sum_entries));
-                entries
-            }
-            BaseMenuKind::Group => {
-                let mut entries = vec![Item(BaseGroupClear, true)];
-                if !menu.note_keys.is_empty() {
-                    entries.push(Separator);
-                    entries.extend(
-                        (0..menu.note_keys.len()).map(|i| Item(BaseGroupProperty(i), true)),
-                    );
-                }
-                entries
-            }
-        }
-    }
-
-    pub(in crate::app) fn run_base_menu(&mut self, menu: BaseMenu, command: MenuCommand) {
-        if self.preview.base.doc != Some(menu.doc) {
-            return;
-        }
-        let view_idx = menu.view_index;
-        let state = self.preview.base.doc_states.entry(menu.doc).or_default();
-        let ui = state.view_ui_mut(view_idx);
-        match command {
-            MenuCommand::BaseSortAsc => {
-                ui.sort = Some(SortRule {
-                    property: menu.col_key,
-                    direction: SortDir::Asc,
-                });
-            }
-            MenuCommand::BaseSortDesc => {
-                ui.sort = Some(SortRule {
-                    property: menu.col_key,
-                    direction: SortDir::Desc,
-                });
-            }
-            MenuCommand::BaseSortClear => {
-                ui.sort = None;
-            }
-            MenuCommand::BaseGroupColumn => {
-                ui.group_by = Some(Some(GroupRule {
-                    property: menu.col_key,
-                    direction: SortDir::Asc,
-                }));
-            }
-            MenuCommand::BaseGroupClear => {
-                ui.group_by = Some(None);
-            }
-            MenuCommand::BaseGroupProperty(idx) => {
-                if let Some(key) = menu.note_keys.get(idx) {
-                    ui.group_by = Some(Some(GroupRule {
-                        property: key.clone(),
-                        direction: SortDir::Asc,
-                    }));
-                }
-            }
-            MenuCommand::BaseSummary(op) => {
-                ui.summaries.insert(menu.col_key, op);
-            }
-            _ => return,
-        }
-        self.preview.base.bump_eval();
-        self.advance_base();
-        self.request_redraw();
-    }
-
-    fn cycle_base_column_sort(&mut self, col_idx: usize) {
-        let Some(doc) = self.preview.base.doc else {
-            return;
-        };
-        let Some(eval) = &self.preview.base.evaluated else {
-            return;
-        };
-        let Some(col) = eval.columns.get(col_idx) else {
-            return;
-        };
-        let col_key = col.key.clone();
-        let view_idx = eval.view_index;
-        let ui = self
-            .preview
-            .base
-            .doc_states
-            .entry(doc)
-            .or_default()
-            .view_ui_mut(view_idx);
-        let next = match &ui.sort {
-            Some(rule) if rule.property == col_key && rule.direction == SortDir::Asc => {
-                Some(SortRule {
-                    property: col_key,
-                    direction: SortDir::Desc,
-                })
-            }
-            Some(rule) if rule.property == col_key && rule.direction == SortDir::Desc => None,
-            _ => Some(SortRule {
-                property: col_key,
-                direction: SortDir::Asc,
-            }),
-        };
-        ui.sort = next;
-        self.preview.base.bump_eval();
-        self.advance_base();
     }
 
     fn toggle_base_group(&mut self, group_idx: usize) {
@@ -728,6 +685,7 @@ impl App {
         }
 
         self.preview.base.records_dirty = true;
+        self.preview.base.embed_rev = self.preview.base.embed_rev.wrapping_add(1);
         self.preview.base.bump_eval();
         self.advance_base();
         self.request_redraw();

@@ -428,6 +428,24 @@ pub enum MenuCommand {
     BaseGroupProperty(usize),
     /// `.base` 数据库表头「汇总」子菜单选项。
     BaseSummary(Option<plinth_preview::base::SummaryOp>),
+    /// `.base` 数据库表头「隐藏列」。
+    BaseHideColumn,
+    /// `.base` 数据库表头「左移一列」。
+    BaseMoveColumnLeft,
+    /// `.base` 数据库表头「右移一列」。
+    BaseMoveColumnRight,
+    /// `.base` 数据库切换视图类型（Table / Cards / List）。
+    BaseViewKind(plinth_preview::base::ViewKind),
+    /// `.base` 数据库新建指定类型视图。
+    BaseAddView(plinth_preview::base::ViewKind),
+    /// `.base` 数据库复制当前视图。
+    BaseDuplicateView,
+    /// `.base` 数据库删除当前视图。
+    BaseDeleteView,
+    /// `.base` 数据库筛选器选择第 `i` 个属性。
+    BaseFilterPickProp(usize),
+    /// `.base` 数据库筛选器选择比较操作符。
+    BaseFilterPickOp(plinth_preview::base::FilterOp),
 }
 
 /// 行尾菜单中可列出的行尾；CR 只在文件本来就是 CR 时才列出。
@@ -727,6 +745,21 @@ impl MenuCommand {
                     SummaryOp::Unchecked => t!("base-summary-unchecked"),
                 }
             }
+            MenuCommand::BaseHideColumn => t!("base-col-hide"),
+            MenuCommand::BaseMoveColumnLeft => t!("base-col-move-left"),
+            MenuCommand::BaseMoveColumnRight => t!("base-col-move-right"),
+            MenuCommand::BaseViewKind(kind) | MenuCommand::BaseAddView(kind) => {
+                use plinth_preview::base::ViewKind;
+                match kind {
+                    ViewKind::Table => t!("base-view-table"),
+                    ViewKind::Cards => t!("base-view-cards"),
+                    ViewKind::List => t!("base-view-list"),
+                }
+            }
+            MenuCommand::BaseDuplicateView => t!("base-view-duplicate"),
+            MenuCommand::BaseDeleteView => t!("base-view-delete"),
+            MenuCommand::BaseFilterPickProp(_) => "",
+            MenuCommand::BaseFilterPickOp(op) => crate::app::preview::base::filter_op_label(op),
         }
     }
 

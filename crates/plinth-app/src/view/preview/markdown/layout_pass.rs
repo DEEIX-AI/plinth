@@ -55,12 +55,15 @@ fn compute_near(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn with_layout_input<R>(
     app: &mut App,
     colors: plinth_typeset::Colors,
     style: &plinth_theme::TypesetStyle,
     preedit: &str,
     properties: Option<plinth_preview::markdown::Block>,
+    base_embeds: Option<&dyn plinth_typeset::BaseEmbedResolver>,
+    base_embeds_rev: u64,
     f: impl FnOnce(LayoutInput<'_>) -> R,
 ) -> R {
     let p = app.palette;
@@ -97,6 +100,8 @@ fn with_layout_input<R>(
         decorations: Some(&md.session.decorations),
         table_widths: active_doc_id.and_then(|id| md.table_col_widths.get(&id)),
         table_widths_rev: md.table_widths_rev,
+        base_embeds,
+        base_embeds_rev,
     };
     f(input)
 }
@@ -128,6 +133,18 @@ pub(super) fn resolve_layout(
     let live = (!block_selected).then(|| app.live_layout_leaf()).flatten();
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
+    let active_doc_path = app.editor.active().and_then(|d| d.path.clone());
+    let base_resolver = app.prepare_markdown_base_resolver(active_doc_path.as_deref(), parsed);
+    let base_embeds_rev = if base_resolver.is_some() {
+        (app.preview
+            .base
+            .embed_rev
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ current_rev.unwrap_or(0))
+            | 1
+    } else {
+        0
+    };
     let (images_version, loaded) = app.begin_markdown_layout(width, current_rev, live_key.as_ref());
     let key = Key {
         theme_rev: app.theme_rev,
@@ -143,6 +160,7 @@ pub(super) fn resolve_layout(
         numbers: app.markdown_code_line_numbers_on(),
         tall: (area.h * TALL_SHARE).round().max(TALL_MIN),
         horizontal_scroll: true,
+        base_embeds_rev,
     };
     let blank = live.as_ref().is_some_and(|l| l.blank);
     let toggled = app.preview.markdown.toggled_now.take();
@@ -195,10 +213,18 @@ pub(super) fn resolve_layout(
                 .filter(|_| app.note_properties_available())
                 .map(|(_, fields)| app.property_panel(fields));
             let preedit = app.preedit_at(Focus::Editor).to_owned();
-            let wanted_images =
-                with_layout_input(app, colors, &style, &preedit, properties, |input| {
-                    laid.refresh_near(input, frame, parsed, live.as_ref(), near)
-                });
+            let wanted_images = with_layout_input(
+                app,
+                colors,
+                &style,
+                &preedit,
+                properties,
+                base_resolver
+                    .as_ref()
+                    .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                base_embeds_rev,
+                |input| laid.refresh_near(input, frame, parsed, live.as_ref(), near),
+            );
             request_wanted_images(app, wanted_images);
             laid
         }
@@ -272,16 +298,27 @@ pub(super) fn resolve_layout(
                     l.key == key && !l.pending() && l.block_count() == parsed.blocks.len()
                 }) {
                 let mut candidate = old.take().unwrap();
-                let result = with_layout_input(app, colors, &style, &preedit, None, |input| {
-                    candidate.patch_edited(
-                        input,
-                        frame,
-                        parsed,
-                        source,
-                        live.as_ref(),
-                        near.clone(),
-                    )
-                });
+                let result = with_layout_input(
+                    app,
+                    colors,
+                    &style,
+                    &preedit,
+                    None,
+                    base_resolver
+                        .as_ref()
+                        .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                    base_embeds_rev,
+                    |input| {
+                        candidate.patch_edited(
+                            input,
+                            frame,
+                            parsed,
+                            source,
+                            live.as_ref(),
+                            near.clone(),
+                        )
+                    },
+                );
                 match result {
                     Some(wanted_images) => {
                         request_wanted_images(app, wanted_images);
@@ -339,6 +376,10 @@ pub(super) fn resolve_layout(
                         &style,
                         &preedit,
                         properties.clone(),
+                        base_resolver
+                            .as_ref()
+                            .map(|r| r as &dyn plinth_typeset::BaseEmbedResolver),
+                        base_embeds_rev,
                         |input| {
                             Laid::build(
                                 input,

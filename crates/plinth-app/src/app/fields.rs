@@ -54,6 +54,7 @@ impl App {
             Focus::TerminalRename => self.terminal.rename.as_mut().map(|(_, field)| field),
             Focus::BaseSearch => self.preview.base.active_search_field(),
             Focus::BaseCell => self.preview.base.cell_edit.as_mut().map(|e| &mut e.field),
+            Focus::BaseFilterValue => self.preview.base.active_filter_field(),
             Focus::Editor
             | Focus::Tree
             | Focus::Results

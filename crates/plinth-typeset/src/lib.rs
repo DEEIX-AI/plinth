@@ -49,6 +49,7 @@ impl ImageMetrics for HashMap<PathBuf, ImageStatus> {
     }
 }
 
+mod base_embed;
 mod block;
 mod code;
 mod colors;
@@ -61,6 +62,10 @@ mod properties;
 mod raw;
 mod table;
 
+pub use base_embed::{
+    BASE_EMBED_CHECK, BASE_EMBED_NOTE, BASE_EMBED_OPEN, BASE_EMBED_VIEW, BaseEmbedData,
+    BaseEmbedResolver, BaseEmbedResult,
+};
 use block::is_fence;
 pub use block::{CALLOUT, LaidBlock, Scroller};
 pub use colors::Colors;
@@ -610,6 +615,8 @@ pub struct Cx<'a, 'f> {
     pub horizontal_scroll: bool,
     /// 当前表格块自定义的各列宽度覆盖值（逻辑像素），未覆盖或列数不匹配时为 `None`。
     pub table_widths: Option<&'a [f32]>,
+    /// Optional resolver for embedded Obsidian Bases (```` ```base ```` & `![[...base]]`).
+    pub base_embeds: Option<&'a dyn BaseEmbedResolver>,
     /// 当前顶层块是文中第几个内容相同的块（从 0 起），见 `Cx::toggle_id`。
     pub repeat: u32,
     /// 当前顶层块中各开合标识出现的次数，见 `Cx::toggle_id`。
@@ -888,7 +895,20 @@ impl Cx<'_, '_> {
                 .extend(inline.ids.iter().map(|id| (id.clone(), y)));
         }
         let flow = match block {
-            Block::Paragraph(inline) => self.flow(inline, x, y, width, para, &mut out.items),
+            Block::Paragraph(inline) => {
+                if self.base_embeds.is_some()
+                    && inline.images.len() == 1
+                    && inline.text.trim() == "\u{FFFC}"
+                    && let Some((target, view_name)) =
+                        plinth_markdown::base::parse_base_embed_url(&inline.images[0].url)
+                    && let Some(flow) =
+                        self.base_embed_file(&target, view_name.as_deref(), x, y, width, out)
+                {
+                    flow
+                } else {
+                    self.flow(inline, x, y, width, para, &mut out.items)
+                }
+            }
             Block::Heading(level, inline) => self.heading(*level, inline, x, y, width, env, out),
             Block::Code {
                 lang,
@@ -896,13 +916,19 @@ impl Cx<'_, '_> {
                 map,
                 fence,
             } => {
-                let fence = fence.and_then(|f| u32::try_from(f).ok());
-                let diagram = (lang == "mermaid")
-                    .then(|| self.diagram(text, fence, x, y, width, env, out))
-                    .flatten();
-                diagram.unwrap_or_else(|| {
-                    self.code(lang, text, map, fence, x, y, width, &mut out.items)
-                })
+                if lang.eq_ignore_ascii_case("base")
+                    && let Some(flow) = self.base_embed_inline(text, x, y, width, out)
+                {
+                    flow
+                } else {
+                    let fence = fence.and_then(|f| u32::try_from(f).ok());
+                    let diagram = (lang == "mermaid")
+                        .then(|| self.diagram(text, fence, x, y, width, env, out))
+                        .flatten();
+                    diagram.unwrap_or_else(|| {
+                        self.code(lang, text, map, fence, x, y, width, &mut out.items)
+                    })
+                }
             }
             Block::Quote(alert, blocks) => self.quote(*alert, blocks, x, y, width, env, out),
             Block::List(start, items) => self.list(*start, items, x, y, width, env, out),

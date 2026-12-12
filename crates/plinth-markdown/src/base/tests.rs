@@ -218,3 +218,261 @@ fn upsert_patch_updates_inserts_and_creates_frontmatter() {
     assert_eq!(rec2.note_value("status"), CellValue::Text("draft".into()));
     assert!(with_fm.ends_with("# Just a heading\n"));
 }
+
+#[test]
+fn parses_column_size_view_lookup_and_embed_urls() {
+    let yaml = r#"views:
+  - type: table
+    name: All Books
+    columnSize:
+      file.name: 240
+      note.rating: 90
+  - type: cards
+    name: Gallery View
+"#;
+    let spec = BaseSpec::parse(yaml).unwrap();
+    assert_eq!(spec.views[0].column_sizes.get("file.name"), Some(&240));
+    assert_eq!(spec.views[0].column_sizes.get("rating"), Some(&90));
+    assert_eq!(spec.resolve_view_index(Some("gallery view")), 1);
+    assert_eq!(spec.resolve_view_index(Some("missing")), 0);
+    assert_eq!(spec.resolve_view_index(None), 0);
+
+    assert_eq!(
+        parse_base_embed_url("阅读与书单.base"),
+        Some(("阅读与书单.base".into(), None))
+    );
+    assert_eq!(
+        parse_base_embed_url("\u{0}wiki:Projects/写作与任务排期.base#按状态分组"),
+        Some((
+            "Projects/写作与任务排期.base".into(),
+            Some("按状态分组".into())
+        ))
+    );
+    assert_eq!(
+        parse_base_embed_url("My%20Bases/Books.base#Card%20View"),
+        Some(("My Bases/Books.base".into(), Some("Card View".into())))
+    );
+    assert_eq!(parse_base_embed_url("Books/Rust.md"), None);
+}
+
+#[test]
+fn evaluates_this_context_in_embedded_base() {
+    let mut records = sample_records();
+    records.push(NoteRecord::from_source(
+        "Projects/Plinth 架构打磨.md",
+        600,
+        400,
+        "2026-12-01 12:00",
+        "---\nstatus: active\nowner: Kai\ntags:\n  - project\n---\n# Plinth 架构打磨\n\n[[Rust 程序设计语言]]\n",
+    ));
+    let this_rec = records.last().unwrap().clone();
+
+    let yaml = r#"filters:
+  and:
+    - 'file.inFolder("Articles")'
+    - 'project == this.file.name'
+
+views:
+  - type: table
+    name: Project Articles
+    order:
+      - file.name
+      - status
+      - priority
+"#;
+    let spec = BaseSpec::parse(yaml).unwrap();
+    let res = evaluate_view_with_this(
+        &spec,
+        0,
+        &records,
+        &ViewOverrides::default(),
+        Some(&this_rec),
+    );
+    assert_eq!(res.total_rows, 2);
+    assert_eq!(res.groups[0].rows[0].name, "复制粘贴实战边界清单");
+    assert_eq!(res.groups[0].rows[1].name, "纯 Rust CPU 渲染架构复盘");
+
+    let link_yaml = r#"filters:
+  and:
+    - 'file.hasLink(this.file)'
+    - 'this.file.hasTag("project")'
+    - 'this.status == "active"'
+    - 'this.note.owner == "Kai"'
+
+views:
+  - type: list
+    name: Linked
+    order:
+      - file.name
+"#;
+    let link_spec = BaseSpec::parse(link_yaml).unwrap();
+    let linked = evaluate_view_with_this(
+        &link_spec,
+        0,
+        &records,
+        &ViewOverrides::default(),
+        Some(&this_rec),
+    );
+    assert_eq!(linked.total_rows, 2);
+
+    // Reverse link lookup via this.file.hasLink(file.name) + file.asLink()
+    let rev_yaml = r#"formulas:
+  self_link: 'file.asLink()'
+filters:
+  and:
+    - 'this.file.hasLink(file.name)'
+views:
+  - type: list
+    name: Outgoing
+    order:
+      - formula.self_link
+"#;
+    let rev_spec = BaseSpec::parse(rev_yaml).unwrap();
+    let out = evaluate_view_with_this(
+        &rev_spec,
+        0,
+        &records,
+        &ViewOverrides::default(),
+        Some(&this_rec),
+    );
+    assert_eq!(out.total_rows, 1);
+    assert_eq!(out.groups[0].rows[0].name, "Rust 程序设计语言");
+    assert_eq!(
+        out.groups[0].rows[0].cells[0].value,
+        CellValue::Link("Rust 程序设计语言".into())
+    );
+}
+
+#[test]
+fn visual_filters_and_patch_base_yaml_round_trip() {
+    let original = "# Header comment\nviews:\n  - type: table\n    name: Main\n    filters:\n      and:\n        - file.inFolder(\"Books\")\n        - rating >= 4.5\n        - '(price > 50 || done == true)'\n    order:\n      - file.name\n      - rating\n";
+    let spec = BaseSpec::parse(original).unwrap();
+    let vf = VisualFilters::from_node(spec.views[0].filters.as_ref());
+    assert_eq!(vf.combinator, FilterCombinator::All);
+    assert_eq!(vf.items.len(), 3);
+    assert!(matches!(
+        &vf.items[0],
+        FilterItem::Structured {
+            property,
+            op: FilterOp::InFolder,
+            value,
+        } if property == "file.folder" && value == "Books"
+    ));
+    assert!(matches!(
+        &vf.items[1],
+        FilterItem::Structured {
+            property,
+            op: FilterOp::Gte,
+            value,
+        } if property == "rating" && value == "4.5"
+    ));
+    assert!(matches!(&vf.items[2], FilterItem::Raw(s) if s.contains("price > 50")));
+
+    let rebuilt_node = vf.to_node();
+    let mut updated = patch_base_yaml(
+        original,
+        BasePatchOp::SetViewFilters {
+            view_index: 0,
+            filters: rebuilt_node,
+        },
+    )
+    .unwrap();
+    assert!(updated.starts_with("# Header comment\n"));
+
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::SetSort {
+            view_index: 0,
+            sort: vec![SortRule {
+                property: "rating".into(),
+                direction: SortDir::Desc,
+            }],
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::SetGroupBy {
+            view_index: 0,
+            group_by: Some(GroupRule {
+                property: "category".into(),
+                direction: SortDir::Asc,
+            }),
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::SetSummary {
+            view_index: 0,
+            prop_key: "rating".into(),
+            op: Some(SummaryOp::Average),
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::SetColumnSize {
+            view_index: 0,
+            prop_key: "file.name".into(),
+            width: 210,
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::SetOrder {
+            view_index: 0,
+            order: vec!["file.name".into(), "rating".into(), "price".into()],
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::AddView {
+            kind: ViewKind::Cards,
+            name: "画廊".into(),
+            order: vec!["file.name".into()],
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::DuplicateView {
+            view_index: 1,
+            new_name: "画廊副本".into(),
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(
+        &updated,
+        BasePatchOp::SetViewKind {
+            view_index: 2,
+            kind: ViewKind::List,
+        },
+    )
+    .unwrap();
+    updated = patch_base_yaml(&updated, BasePatchOp::DeleteView { view_index: 2 }).unwrap();
+
+    let final_spec = BaseSpec::parse(&updated).unwrap();
+    assert_eq!(final_spec.views.len(), 2);
+    assert_eq!(final_spec.views[0].sort[0].direction, SortDir::Desc);
+    assert_eq!(
+        final_spec.views[0]
+            .group_by
+            .as_ref()
+            .map(|g| g.property.as_str()),
+        Some("category")
+    );
+    assert_eq!(
+        final_spec.views[0].summaries.get("rating"),
+        Some(&SummaryOp::Average)
+    );
+    assert_eq!(
+        final_spec.views[0].column_sizes.get("file.name"),
+        Some(&210)
+    );
+    assert_eq!(final_spec.views[0].order.len(), 3);
+    assert_eq!(final_spec.views[1].name, "画廊");
+    assert_eq!(final_spec.views[1].kind, ViewKind::Cards);
+}

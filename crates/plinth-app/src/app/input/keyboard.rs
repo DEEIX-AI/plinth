@@ -154,6 +154,9 @@ impl App {
             if self.focus != Focus::BaseCell && self.preview.base.cell_edit.is_some() {
                 let _ = self.commit_base_cell();
             }
+            if self.focus != Focus::BaseFilterValue {
+                self.commit_base_filter_value();
+            }
             return;
         }
 
@@ -184,7 +187,7 @@ impl App {
             Focus::TerminalFind | Focus::TerminalRename if cmd && base == "v" => self.paste(),
             Focus::TerminalFind => self.on_key_terminal_find(event, base, cmd),
             Focus::TerminalRename => self.on_key_terminal_rename(event, base, cmd),
-            Focus::BaseSearch | Focus::BaseCell => {
+            Focus::BaseSearch | Focus::BaseCell | Focus::BaseFilterValue => {
                 self.base_key(event, base, cmd);
             }
         }

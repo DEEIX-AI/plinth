@@ -171,8 +171,8 @@ impl Document {
 
     /// 换成 `mode` 显示。
     ///
-    /// 只看 SVG、表格或 JSON 的预览时文档只读，离开时恢复原来的只读状态；Markdown 的
-    /// 预览可以直接编辑，不改只读状态。不满足 [`Document::can_preview`] 时不切换，返回 `false`。
+    /// 只看 SVG、表格、JSON 或 Mermaid 的预览时文档只读，离开时恢复原来的只读状态；Markdown 和
+    /// `.base` 的预览支持交互编辑，不改只读状态。不满足 [`Document::can_preview`] 时不切换，返回 `false`。
     pub fn set_preview_mode(&mut self, mode: PreviewMode) -> bool {
         let Some(kind) = self.preview_kind() else {
             return false;
@@ -191,7 +191,7 @@ impl Document {
         }
         if mode == PreviewMode::Preview {
             self.readonly_before_preview = self.readonly;
-            if kind != PreviewKind::Markdown {
+            if !matches!(kind, PreviewKind::Markdown | PreviewKind::Base) {
                 self.readonly = true;
             }
             match kind {

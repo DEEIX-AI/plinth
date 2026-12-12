@@ -280,6 +280,15 @@ impl App {
                 };
                 MenuLabel::plain(value)
             }
+            MenuCommand::BaseFilterPickProp(i) => {
+                let value = match self.overlays.context_menu.as_ref().map(|m| &m.target) {
+                    Some(MenuTarget::Base(menu)) => {
+                        menu.prop_choices.get(i).map_or("", String::as_str)
+                    }
+                    _ => "",
+                };
+                MenuLabel::plain(value)
+            }
             _ => MenuLabel::plain(command.label()),
         }
     }

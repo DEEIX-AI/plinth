@@ -129,6 +129,8 @@ pub struct Key {
     pub tall: f32,
     /// Whether wide elements can scroll independently in this view.
     pub horizontal_scroll: bool,
+    /// Embedded Base context & data generation (`0` when no embedded Bases exist).
+    pub base_embeds_rev: u64,
 }
 
 /// [`super::Laid::build`] 所需的外部上下文：只传入排版真正依赖的原文、配色、图片池与缓存，
@@ -170,6 +172,10 @@ pub struct LayoutInput<'a> {
     pub table_widths: Option<&'a std::collections::HashMap<usize, Vec<f32>>>,
     /// `table_widths` 的单调版本号，用于在复用排版缓存时检测列宽变更。
     pub table_widths_rev: u64,
+    /// Optional resolver for embedded Obsidian Bases inside Markdown.
+    pub base_embeds: Option<&'a dyn plinth_typeset::BaseEmbedResolver>,
+    /// Revision for embedded Base data (`0` when absent).
+    pub base_embeds_rev: u64,
 }
 
 /// 基线为 `baseline`、字号为 `size` 的一行文字铺底色时的上边缘和高度（逻辑像素）。
@@ -263,6 +269,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
         key.theme_rev.hash(h);
         key.images.hash(h);
         key.numbers.hash(h);
+        key.base_embeds_rev.hash(h);
     }));
 }
 
@@ -300,6 +307,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         horizontal_scroll: key.horizontal_scroll,
         repeat: 0,
         table_widths: None,
+        base_embeds: input.base_embeds,
         toggles: HashMap::new(),
     }
 }
@@ -320,6 +328,7 @@ pub(super) fn build_cx<'a, 'f>(
     let images = input.images;
     let image_path = input.image_path;
     let toggled = input.toggled;
+    let base_embeds = input.base_embeds;
     let cx = Cx {
         style,
         frame,
@@ -348,6 +357,7 @@ pub(super) fn build_cx<'a, 'f>(
         horizontal_scroll: key.horizontal_scroll,
         repeat: 0,
         table_widths: None,
+        base_embeds,
         toggles: HashMap::new(),
     };
     (cx, properties)

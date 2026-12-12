@@ -761,6 +761,7 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
         numbers: false,
         tall: 400.0,
         horizontal_scroll: true,
+        base_embeds_rev: 0,
     };
     let mut laid = None;
     renderer.draw(|frame| {
@@ -788,6 +789,8 @@ fn upstream_caret_affinity_does_not_cross_between_consecutive_list_items_and_hit
             decorations: None,
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
         };
         let (built, _) = plinth_richtext::Laid::build(
             input,
@@ -881,6 +884,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         numbers: false,
         tall: 400.0,
         horizontal_scroll: true,
+        base_embeds_rev: 0,
     };
     let mut images = std::collections::HashMap::new();
     let img_path = std::path::PathBuf::from("img.png");
@@ -916,6 +920,8 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             decorations: Some(&decorations),
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
         };
         let (built, _) = Laid::build(
             input,
@@ -975,6 +981,8 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
             decorations: Some(&decorations),
             table_widths: None,
             table_widths_rev: 0,
+            base_embeds: None,
+            base_embeds_rev: 0,
         };
         let _ = laid.refresh_near(input, frame, &parsed, None, moved_near);
     });
