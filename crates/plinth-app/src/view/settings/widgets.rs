@@ -14,11 +14,18 @@ use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{Setting, SettingsLayout, SettingsPart, StepperParts};
 
-/// 设置页标题、导航选中态与分类大标题使用的统一半粗/粗体字形参数。
+/// 页面大标题与卡片标题使用的半粗/粗体字形参数。
 pub(super) const BOLD: Faux = Faux {
     bold: true,
     italic: false,
     weight: None,
+};
+
+/// 设置项标题与当前导航项使用的中等字重（Medium 500）字形参数，兼顾清晰度与克制感。
+pub(super) const MEDIUM: Faux = Faux {
+    bold: false,
+    italic: false,
+    weight: Some(500),
 };
 
 /// 在 `row` 内以指定字号加粗居中绘制一段界面文本，返回末尾 x 坐标。
@@ -35,8 +42,8 @@ pub(super) fn label_bold(
     frame.text_faux(FontKind::Ui, BOLD, size, x, baseline, text, color, clip)
 }
 
-/// 在 `row` 内以正文字号加粗居中绘制一段界面文本，返回末尾 x 坐标。
-pub(super) fn ui_text_bold(
+/// 在 `row` 内以正文字号 Medium 500 居中绘制一段界面文本，返回末尾 x 坐标。
+pub(super) fn ui_text_medium(
     frame: &mut Frame<'_>,
     app: &App,
     x: f32,
@@ -45,18 +52,28 @@ pub(super) fn ui_text_bold(
     color: Color,
     clip: Rect,
 ) -> f32 {
-    label_bold(frame, app, app.fonts.ui, (x, row), text, color, clip)
+    let baseline = ui_baseline(app, row, app.fonts.ui);
+    frame.text_faux(
+        FontKind::Ui,
+        MEDIUM,
+        app.fonts.ui,
+        x,
+        baseline,
+        text,
+        color,
+        clip,
+    )
 }
 
-/// 按加粗字形测量宽度，在超出 `max`（逻辑像素）时从末尾截断并接上「…」。
-pub(super) fn truncate_bold_end<'a>(
+/// 按 Medium 500 字形测量宽度，在超出 `max`（逻辑像素）时从末尾截断并接上「…」。
+pub(super) fn truncate_medium_end<'a>(
     frame: &mut Frame<'_>,
     text: &'a str,
     size: f32,
     max: f32,
 ) -> Cow<'a, str> {
     crate::layout::fit_text(text, max, false, |s| {
-        frame.measure_faux(FontKind::Ui, BOLD, size, s)
+        frame.measure_faux(FontKind::Ui, MEDIUM, size, s)
     })
 }
 
@@ -69,28 +86,28 @@ pub(super) enum BadgeTone {
     Success,
 }
 
-/// 左侧导航栏底色：浅色略沉于画布形成冷灰分栏，深色沿用窗口底色。
+/// 左侧导航栏底色：浅色温和冷灰，深色沿用窗口底色。
 pub(super) fn sidebar_bg(p: &Palette) -> Color {
     if p.dark {
         p.frame_bg
     } else {
-        over(p.frame_bg, Color::hex(0x000000).alpha(0.022))
+        over(p.frame_bg, Color::hex(0x000000).alpha(0.010))
     }
 }
 
-/// 右栏设置页面画布底色：浅色为明显微灰画布，深色保持编辑区底色，使卡片清晰浮起。
+/// 右栏设置页面画布底色：浅色为通透柔和的纸面灰白，深色保持编辑区底色，使纯白卡片轻盈浮起。
 pub(super) fn canvas_bg(p: &Palette) -> Color {
     if p.dark {
         p.editor_bg
     } else {
-        over(p.editor_bg, Color::hex(0x000000).alpha(0.036))
+        over(p.popup_bg, Color::hex(0x000000).alpha(0.022))
     }
 }
 
-/// 设置分组卡片底色：浅色使用纯白，深色较画布明显提亮一阶，拉开卡片与画布层次。
+/// 设置分组卡片底色：浅色使用纯白，深色较画布适度提亮。
 pub(super) fn card_bg(p: &Palette) -> Color {
     if p.dark {
-        over(p.editor_bg, Color::hex(0xFFFFFF).alpha(0.048))
+        over(p.editor_bg, Color::hex(0xFFFFFF).alpha(0.036))
     } else {
         p.popup_bg
     }
@@ -99,75 +116,80 @@ pub(super) fn card_bg(p: &Palette) -> Color {
 /// 设置分组卡片极细轮廓线颜色。
 pub(super) fn card_border(p: &Palette) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.10)
+        Color::hex(0xFFFFFF).alpha(0.085)
     } else {
-        Color::hex(0x000000).alpha(0.085)
+        Color::hex(0x000000).alpha(0.068)
     }
 }
 
-/// 卡片内部行分隔线颜色：克制而可辨识的发丝细线。
+/// 卡片内部行分隔线颜色：极克制的发丝细线。
 pub(super) fn row_divider(p: &Palette) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.07)
+        Color::hex(0xFFFFFF).alpha(0.06)
     } else {
-        Color::hex(0x000000).alpha(0.065)
+        Color::hex(0x000000).alpha(0.055)
     }
 }
 
 /// 区域边界线（如侧栏分界、顶栏滚动分隔线）颜色。
 pub(super) fn hairline(p: &Palette) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.09)
+        Color::hex(0xFFFFFF).alpha(0.08)
     } else {
-        Color::hex(0x000000).alpha(0.09)
+        Color::hex(0x000000).alpha(0.075)
     }
 }
 
 /// 无边框柔和控件底色（按钮、下拉选择器、步进器、字形胶囊等）。
 pub(super) fn pill_bg(p: &Palette, hovered: bool) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(if hovered { 0.135 } else { 0.085 })
+        Color::hex(0xFFFFFF).alpha(if hovered { 0.115 } else { 0.072 })
     } else {
-        Color::hex(0x000000).alpha(if hovered { 0.095 } else { 0.058 })
+        Color::hex(0x000000).alpha(if hovered { 0.082 } else { 0.048 })
     }
 }
 
 /// 菜单展开或触发器按下态使用的柔和无边框加深底色。
 pub(super) fn pill_bg_active(p: &Palette) -> Color {
     if p.dark {
-        Color::hex(0xFFFFFF).alpha(0.17)
+        Color::hex(0xFFFFFF).alpha(0.145)
     } else {
-        Color::hex(0x000000).alpha(0.125)
+        Color::hex(0x000000).alpha(0.105)
     }
 }
 
-/// 主标题、页面大标题与设置项标题颜色：浅色沉稳近黑，深色清晰提亮。
+/// 主标题、页面大标题与设置项标题颜色：温和稳重不过分刺眼。
 pub(super) fn title_color(p: &Palette) -> Color {
     if p.dark {
-        over(p.text, Color::hex(0xFFFFFF).alpha(0.28))
+        over(p.text, Color::hex(0xFFFFFF).alpha(0.16))
     } else {
-        over(p.text, Color::hex(0x000000).alpha(0.45))
+        over(p.text, Color::hex(0x000000).alpha(0.25))
     }
 }
 
-/// 设置行下方说明文字颜色：明显轻于粗体标题，不争夺视觉焦点。
+/// 设置行下方说明文字颜色：轻盈柔和，不抢标题重心。
 pub(super) fn desc_color(p: &Palette) -> Color {
     let base = card_bg(p);
     if p.dark {
-        over(base, Color::hex(0xFFFFFF).alpha(0.46))
+        over(base, Color::hex(0xFFFFFF).alpha(0.48))
     } else {
-        over(base, Color::hex(0x000000).alpha(0.42))
+        over(base, Color::hex(0x000000).alpha(0.44))
     }
 }
 
-/// 分组小标题颜色：贴近画布上方，弱化但保持稳重对比。
+/// 分组小标题颜色：安静贴合画布上方。
 pub(super) fn section_heading_color(p: &Palette) -> Color {
     let base = canvas_bg(p);
     if p.dark {
-        over(base, Color::hex(0xFFFFFF).alpha(0.56))
+        over(base, Color::hex(0xFFFFFF).alpha(0.48))
     } else {
-        over(base, Color::hex(0x000000).alpha(0.54))
+        over(base, Color::hex(0x000000).alpha(0.44))
     }
+}
+
+/// 左侧分类栏未选中项文字颜色。
+pub(super) fn nav_label_color(p: &Palette) -> Color {
+    over(sidebar_bg(p), p.text.alpha(0.86))
 }
 
 /// 左侧分类栏图标颜色。
@@ -175,17 +197,17 @@ pub(super) fn nav_icon_color(p: &Palette, current: bool) -> Color {
     if current {
         title_color(p)
     } else if p.dark {
-        over(sidebar_bg(p), p.text.alpha(0.72))
+        over(sidebar_bg(p), p.text.alpha(0.68))
     } else {
-        over(sidebar_bg(p), Color::hex(0x000000).alpha(0.62))
+        over(sidebar_bg(p), Color::hex(0x000000).alpha(0.54))
     }
 }
 
-/// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线；浅色模式下在底缘补一条极轻投影线增强浮起感。
+/// 绘制统一圆角设置卡片底面与 1 像素发丝轮廓线；浅色模式下在底缘补一条极轻投影线。
 pub(super) fn card_surface(frame: &mut Frame<'_>, p: &Palette, rect: Rect, clip: Rect) {
     if !p.dark {
         let lift = Rect::new(rect.x + 2.0, rect.bottom(), (rect.w - 4.0).max(0.0), 1.0);
-        frame.rect_clipped(lift, Color::hex(0x000000).alpha(0.045), 0.5, clip);
+        frame.rect_clipped(lift, Color::hex(0x000000).alpha(0.025), 0.5, clip);
     }
     frame.rect_clipped(rect, card_bg(p), SETTINGS_CARD_RADIUS, clip);
     let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, SETTINGS_CARD_RADIUS);
@@ -205,7 +227,7 @@ pub(super) fn inset_surface(
     frame.stroke(&outline, 1.0, card_border(p), clip);
 }
 
-/// 绘制设置分组上方的小标题（半粗弱化）。
+/// 绘制设置分组上方的小标题（常规轻字重，克制弱化）。
 pub(super) fn section_heading(
     app: &App,
     frame: &mut Frame<'_>,
@@ -213,12 +235,12 @@ pub(super) fn section_heading(
     title: &str,
     clip: Rect,
 ) {
-    let label = truncate_bold_end(frame, title, app.fonts.ui_small, rect.w);
-    label_bold(
+    let label = truncate_end(frame, title, app.fonts.ui_small, rect.w);
+    ui_text_small(
         frame,
         app,
-        app.fonts.ui_small,
-        (rect.x, rect),
+        rect.x,
+        rect,
         &label,
         section_heading_color(&app.palette),
         clip,

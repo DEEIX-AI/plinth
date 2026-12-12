@@ -455,7 +455,7 @@ pub const SETTINGS_NAV_W: f32 = 180.0;
 /// 分类栏中每一项的高度。
 pub const SETTINGS_NAV_ROW: f32 = 30.0;
 /// 右侧顶部标题行（「外观」「通用」等大标题和关闭按钮）的高度。
-pub const SETTINGS_HEADER: f32 = 54.0;
+pub const SETTINGS_HEADER: f32 = 50.0;
 /// 组与右栏左右边缘的距离；行内的名称和控件再向内缩进 `SETTINGS_INSET`。
 pub const SETTINGS_PAD: f32 = 24.0;
 /// 行内名称和控件相对组边缘的内缩距离。

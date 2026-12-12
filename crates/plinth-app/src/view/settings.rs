@@ -248,16 +248,16 @@ fn draw_nav_row(
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
     if current {
         let active_bg = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.13)
+            Color::hex(0xFFFFFF).alpha(0.105)
         } else {
-            Color::hex(0x000000).alpha(0.095)
+            Color::hex(0x000000).alpha(0.068)
         };
         frame.rect_clipped(row, active_bg, RADIUS_ROW, layout.nav);
     } else if hovered {
         let hover_bg = if p.dark {
-            Color::hex(0xFFFFFF).alpha(0.065)
+            Color::hex(0xFFFFFF).alpha(0.055)
         } else {
-            Color::hex(0x000000).alpha(0.048)
+            Color::hex(0x000000).alpha(0.038)
         };
         frame.rect_clipped(row, hover_bg, RADIUS_ROW, layout.nav);
     }
@@ -286,8 +286,8 @@ fn draw_nav_row(
     };
     let room = (full.w - 38.0 - beta_reserve).max(0.0);
     let end = if current {
-        let title = widgets::truncate_bold_end(frame, page.title(), app.fonts.ui, room);
-        widgets::ui_text_bold(
+        let title = widgets::truncate_medium_end(frame, page.title(), app.fonts.ui, room);
+        widgets::ui_text_medium(
             frame,
             app,
             full.x + 32.0,
@@ -298,7 +298,15 @@ fn draw_nav_row(
         )
     } else {
         let title = truncate_end(frame, page.title(), app.fonts.ui, room);
-        ui_text(frame, app, full.x + 32.0, full, &title, p.text, layout.nav)
+        ui_text(
+            frame,
+            app,
+            full.x + 32.0,
+            full,
+            &title,
+            widgets::nav_label_color(p),
+            layout.nav,
+        )
     };
     if page.is_beta() {
         draw_beta_badge(app, frame, end + 6.0, full, layout.nav);
@@ -330,7 +338,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             icon_color,
             header,
         );
-        let sub_size = (app.fonts.ui + 3.0).round();
+        let sub_size = (app.fonts.ui + 2.0).round();
         widgets::label_bold(
             frame,
             app,
@@ -360,7 +368,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     } else {
         layout.page.title()
     };
-    let title_size = (app.fonts.ui + 7.0).round();
+    let title_size = (app.fonts.ui + 5.0).round();
     let end = widgets::label_bold(
         frame,
         app,
@@ -551,7 +559,7 @@ fn draw_row(
         (room - badge_reserve).max(0.0)
     };
     let label =
-        widgets::truncate_bold_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
+        widgets::truncate_medium_end(frame, row.setting.label(), app.fonts.ui, max_label_width);
     // 字体名无法识别时，用红色小字写在输入框左侧。
     let error = match &app.settings.error {
         Some((setting, error)) if *setting == row.setting => Some(error.clone()),
@@ -561,7 +569,7 @@ fn draw_row(
     match row.setting.control() {
         _ if tall => {
             let (top, bottom) = two_lines(row.row);
-            let end = widgets::ui_text_bold(frame, app, x, top, &label, label_color, clip);
+            let end = widgets::ui_text_medium(frame, app, x, top, &label, label_color, clip);
             if is_beta_setting {
                 draw_beta_badge(app, frame, end + 8.0, top, clip);
             } else if let Some(error) = error {
@@ -644,7 +652,7 @@ fn draw_row(
             }
         }
         _ => {
-            let end = widgets::ui_text_bold(frame, app, x, row.row, &label, label_color, clip);
+            let end = widgets::ui_text_medium(frame, app, x, row.row, &label, label_color, clip);
             if let Some(error) = error {
                 let right_edge = row.control.x - 12.0 - accent_swatch_pad;
                 let room = (right_edge - end - 16.0).max(0.0);

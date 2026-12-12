@@ -145,7 +145,7 @@ fn draw_env_card(app: &App, frame: &mut Frame<'_>, card: &EnvCardGeom, clip: Rec
                 clip,
             );
         }
-        widgets::ui_text_bold(
+        widgets::ui_text_medium(
             frame,
             app,
             item.row.x + SETTINGS_INSET,
@@ -224,7 +224,7 @@ fn draw_card(
             clip,
         );
         for toggle in &card.toggles {
-            widgets::ui_text_bold(
+            widgets::ui_text_medium(
                 frame,
                 app,
                 toggle.row.x + SETTINGS_INSET,

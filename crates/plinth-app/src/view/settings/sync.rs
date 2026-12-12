@@ -76,8 +76,8 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             let name_x = left_x + 22.0;
             let name_room = (right_limit - name_x - badge_w - 8.0).max(40.0);
             let name =
-                super::widgets::truncate_bold_end(frame, &item.name, app.fonts.ui, name_room);
-            let name_end = super::widgets::ui_text_bold(
+                super::widgets::truncate_medium_end(frame, &item.name, app.fonts.ui, name_room);
+            let name_end = super::widgets::ui_text_medium(
                 frame,
                 app,
                 name_x,

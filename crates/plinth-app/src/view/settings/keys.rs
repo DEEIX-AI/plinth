@@ -226,8 +226,8 @@ fn draw_name(
     let size = app.fonts.ui_small;
     let x = rect.x + SETTINGS_INSET;
     let room = (right - x).max(0.0);
-    let title = super::widgets::truncate_bold_end(frame, action.title(), app.fonts.ui, room);
-    let end = super::widgets::ui_text_bold(
+    let title = super::widgets::truncate_medium_end(frame, action.title(), app.fonts.ui, room);
+    let end = super::widgets::ui_text_medium(
         frame,
         app,
         x,

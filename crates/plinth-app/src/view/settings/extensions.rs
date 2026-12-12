@@ -116,7 +116,7 @@ fn draw_overview(
 
     widgets::inset_surface(frame, p, card.toggle_group, SNIPPET_RADIUS, clip);
     let toggle = &card.toggle;
-    widgets::ui_text_bold(
+    widgets::ui_text_medium(
         frame,
         app,
         toggle.row.x + crate::view::SETTINGS_INSET,
@@ -152,11 +152,11 @@ fn draw_empty_card(
     let p = &app.palette;
     widgets::card_surface(frame, p, rect, clip);
     let title_row = Rect::new(rect.x + CARD_PAD_X, rect.y + CARD_PAD_Y, rect.w, 22.0);
-    widgets::ui_text_bold(
+    widgets::label_bold(
         frame,
         app,
-        title_row.x,
-        title_row,
+        app.fonts.ui,
+        (title_row.x, title_row),
         t!("settings-extensions-empty-title"),
         widgets::title_color(p),
         clip,
