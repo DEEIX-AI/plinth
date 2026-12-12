@@ -53,6 +53,7 @@ pub(crate) use pipeline::INLINE_FIRST_PARSE_BYTES;
 pub(crate) mod properties;
 pub(crate) mod resize;
 mod scroll;
+pub(crate) mod seamless;
 pub(crate) mod slash;
 pub(crate) mod spell;
 pub(crate) mod suggest;
@@ -203,6 +204,14 @@ pub(crate) struct MarkdownPreview {
     /// 鼠标选中文字后的选区，选区不变时显示格式工具栏。
     pub(crate) toolbar: Option<(DocumentId, plinth_core::Selection)>,
     pub(crate) toolbar_left: Option<f32>,
+    /// 纯净写作模式下光标停留处的待应用行内格式状态。
+    pub(crate) seamless: plinth_richtext::seamless::SeamlessState<DocumentId>,
+    /// 纯净写作模式下鼠标悬停链接时弹出的轻量操作条。
+    pub(crate) link_hover: Option<seamless::LinkHoverCard>,
+    /// 纯净写作模式下打开的链接编辑浮层。
+    pub(crate) link_popover: Option<seamless::LinkPopover>,
+    /// 纯净写作模式下打开的公式编辑浮层。
+    pub(crate) math_popover: Option<seamless::MathPopover>,
     /// 正文链接的检查结果。
     pub(crate) links: links::LinkChecks,
     /// 右键点击的本地图片文件，供菜单「在新标签中打开图片」使用。
@@ -351,6 +360,10 @@ impl Default for MarkdownPreview {
             links: Default::default(),
             toolbar: None,
             toolbar_left: None,
+            seamless: Default::default(),
+            link_hover: None,
+            link_popover: None,
+            math_popover: None,
             menu_picture: None,
             menu_link: None,
             menu_image: None,
@@ -458,6 +471,10 @@ impl MarkdownPreview {
             self.selection = None;
             self.toolbar = None;
             self.toolbar_left = None;
+            self.seamless.clear();
+            self.link_hover = None;
+            self.link_popover = None;
+            self.math_popover = None;
             self.find_doc = None;
             self.motion = None;
             self.decorations_revision = None;
@@ -624,6 +641,10 @@ impl MarkdownPreview {
         self.suggest.reset_for_doc_change();
         self.toolbar = None;
         self.toolbar_left = None;
+        self.seamless.clear();
+        self.link_hover = None;
+        self.link_popover = None;
+        self.math_popover = None;
         self.selection = None;
         self.find_doc = None;
         self.motion = None;
@@ -666,6 +687,11 @@ impl App {
     /// 代码块行号独立于预览左侧的原文行号，默认关闭。
     pub(crate) fn markdown_code_line_numbers_on(&self) -> bool {
         self.config.markdown_code_line_numbers == Some(true)
+    }
+
+    /// 富文本写作时是否隐藏 Markdown 原始语法符号（`*`、`#`、链接地址等）。
+    pub(crate) fn markdown_hide_syntax(&self) -> bool {
+        self.config.markdown_hide_syntax == Some(true)
     }
 
     /// 当前标签是否为可直接编辑的 Markdown 预览（只看预览）。

@@ -227,3 +227,4 @@ menu-current-date = 当前日期与时间
 menu-fold-group = 折叠
 menu-editor-options-group = 编辑器与源码选项
 menu-markdown-reference = Markdown 参考
+menu-hide-markdown-syntax = 隐藏 Markdown 语法标记

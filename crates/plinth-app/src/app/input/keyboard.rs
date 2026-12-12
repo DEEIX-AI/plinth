@@ -143,6 +143,10 @@ impl App {
         if self.diagram_view_key(&event.logical_key, base, cmd) {
             return;
         }
+        if self.seamless_popover_key(event, base, cmd) {
+            return;
+        }
+
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key) {
             return;
@@ -1122,7 +1126,7 @@ impl App {
             // 组字文字只属于焦点所在的一处，另一处的清空。
             Ime::Preedit(text, range) => {
                 self.ime.preedit_cursor = range.map(|(start, _)| start);
-                if self.focus.is_field() {
+                if self.focus.is_field() || self.has_seamless_popover() {
                     self.ime.field_preedit = text;
                     self.ime.preedit.clear();
                 } else {
@@ -1142,7 +1146,9 @@ impl App {
 
                 let focus = self.focus;
                 match focus {
-                    focus if focus.is_field() => self.edit_field(|field| field.insert(&text)),
+                    focus if focus.is_field() || self.has_seamless_popover() => {
+                        self.edit_field(|field| field.insert(&text))
+                    }
                     Focus::Editor if self.diff_edit_text(&text) => {}
                     Focus::Editor => self.run(Command::Insert(text)),
                     Focus::Terminal => self.terminal_commit(&text),

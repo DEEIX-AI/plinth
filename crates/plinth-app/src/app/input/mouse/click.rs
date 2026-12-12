@@ -220,6 +220,9 @@ impl App {
         if !matches!(target, Target::Splitter) && self.diagram_view_mouse_down(x, y) {
             return;
         }
+        if self.seamless_popover_mouse_down(x, y) {
+            return;
+        }
 
         // 点在预览以外：预览的选区和焦点不要了（`click_markdown` 再拿回来）。拖预览的滚动条不算。
         let keeps_preview = matches!(

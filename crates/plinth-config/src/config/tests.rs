@@ -339,6 +339,7 @@ fn round_trips_through_json() {
         markdown_mermaid_enabled: Some(false),
         markdown_diagram_collapse_tall: Some(false),
         markdown_selection_toolbar: Some(false),
+        markdown_hide_syntax: Some(true),
         markdown_auto_pair: Some(false),
         markdown_tab_escape: Some(false),
         markdown_image_folder: Some("${filename}.assets".to_string()),

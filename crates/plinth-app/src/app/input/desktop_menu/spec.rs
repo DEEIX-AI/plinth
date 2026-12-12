@@ -296,6 +296,7 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         AlwaysOnTop => t!("menu-always-on-top"),
         ToggleReadOnly => t!("menu-read-only"),
         MarkdownSourceMode => t!("menu-source-mode"),
+        ToggleHideMarkdownSyntax => t!("menu-hide-markdown-syntax"),
         ToggleAttribution => t!("menu-display-attribution"),
         _ => {
             let title = action.title();
@@ -694,6 +695,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ),
         Divider,
         MarkdownSourceMode.into(),
+        ToggleHideMarkdownSyntax.into(),
         ToggleReadOnly.into(),
         Submenu(
             t!("menu-focus-mode-group"),

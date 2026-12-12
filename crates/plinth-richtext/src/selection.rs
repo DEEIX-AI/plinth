@@ -273,6 +273,7 @@ mod tests {
             mermaid_enabled: true,
             math_left_align: false,
             hide_front_matter: false,
+            hide_syntax: false,
             base_embeds_rev: 0,
         };
         let mut laid = None;
@@ -350,6 +351,7 @@ mod tests {
             mermaid_enabled: true,
             math_left_align: false,
             hide_front_matter: true,
+            hide_syntax: false,
             base_embeds_rev: 0,
         };
         let mut laid = None;

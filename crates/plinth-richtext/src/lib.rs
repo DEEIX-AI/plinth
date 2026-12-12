@@ -20,6 +20,7 @@ pub mod input_rules;
 pub mod layout;
 pub mod mapping;
 pub mod overlay;
+pub mod seamless;
 pub mod selection;
 pub mod session;
 pub mod spell;

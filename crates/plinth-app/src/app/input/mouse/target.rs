@@ -51,6 +51,27 @@ impl App {
             return Target::Blocked;
         }
         // 链接地址的补全列表浮在文字上。
+        if self
+            .preview
+            .markdown
+            .link_hover
+            .as_ref()
+            .is_some_and(|h| h.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .link_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
+            || self
+                .preview
+                .markdown
+                .math_popover
+                .as_ref()
+                .is_some_and(|p| p.card.contains(x, y))
+        {
+            return Target::Blocked;
+        }
         if let Some(card) = self.hits.suggest_card
             && card.contains(x, y)
         {

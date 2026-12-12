@@ -230,3 +230,19 @@ base-view-delete = 删除此视图
 base-embed-open = 打开
 base-embed-not-found = 找不到引用的数据库文件
 base-embed-more = 其余 { $count } 项未展开
+
+## 纯净写作模式（隐藏语法）与浮层编辑
+
+preview-syntax-hidden-on = 已切换为纯净写作模式（隐藏语法标记）
+preview-syntax-hidden-off = 已切换为即时预览模式（显示光标处语法）
+popover-link-title = 编辑链接
+popover-link-text = 文字
+popover-link-url = 链接
+popover-link-apply = 确定
+popover-link-copied = 已复制链接
+popover-link-remove = 取消链接
+popover-math-title = 编辑公式
+popover-math-latex = 公式
+popover-math-placeholder = 输入 LaTeX 公式…
+popover-math-apply = 确定
+popover-cancel = 取消

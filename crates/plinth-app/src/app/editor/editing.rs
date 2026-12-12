@@ -629,9 +629,13 @@ impl App {
         if target == EditTarget::Selection
             && self.focus == Focus::Editor
             && let Command::Insert(ref text) = command
-            && self.live_cjk_insert(text)
         {
-            return;
+            if self.seamless_insert(text) {
+                return;
+            }
+            if self.live_cjk_insert(text) {
+                return;
+            }
         }
         if self.virtual_tail_active() {
             let materialize = if !property_patch && self.focus == Focus::Editor {

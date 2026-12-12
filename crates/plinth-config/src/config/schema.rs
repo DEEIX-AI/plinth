@@ -584,6 +584,7 @@ impl Config {
         bool_field!("mermaidEnabled", markdown_mermaid_enabled),
         bool_field!("diagramCollapseTall", markdown_diagram_collapse_tall),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
+        bool_field!("hideSyntax", markdown_hide_syntax),
         bool_field!("autoPair", markdown_auto_pair),
         bool_field!("tabEscape", markdown_tab_escape),
         IMAGE_FOLDER_FIELD,

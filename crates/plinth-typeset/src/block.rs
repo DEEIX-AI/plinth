@@ -691,6 +691,9 @@ pub(crate) fn first_block_source(blocks: &[Block]) -> Option<usize> {
 /// `` ` `` 等行内格式开头导致 `raw.leaf.start < inline.source`，只要原文切片本身不以对应列表
 /// 记号开头，仍返回 `false` 以保留外侧列表标记。
 pub(crate) fn raw_shows_list_marker(raw: &crate::Raw, blocks: &[Block], ordered: bool) -> bool {
+    if raw.hide_syntax {
+        return false;
+    }
     let Some(body_start) = first_block_source(blocks) else {
         return false;
     };

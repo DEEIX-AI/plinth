@@ -227,3 +227,4 @@ menu-current-date = Current Date & Time
 menu-fold-group = Folding
 menu-editor-options-group = Editor & Source Options
 menu-markdown-reference = Markdown Reference
+menu-hide-markdown-syntax = Hide Markdown Syntax

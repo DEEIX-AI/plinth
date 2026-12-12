@@ -401,6 +401,7 @@ impl App {
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::UiAnimations => self.animations_on(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
+            Setting::MarkdownHideSyntax => self.markdown_hide_syntax(),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar != Some(false),
             Setting::MarkdownAutoPair => self.markdown_auto_pair(),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts != Some(false),
@@ -542,6 +543,10 @@ impl App {
             Setting::UiAnimations => self.config.ui_animations = Some(on),
             Setting::AppMenuButton => self.config.ui_menu_button = Some(on),
             Setting::SelectionToolbar => self.config.markdown_selection_toolbar = Some(on),
+            Setting::MarkdownHideSyntax => {
+                self.config.markdown_hide_syntax = Some(on);
+                self.on_markdown_hide_syntax_changed();
+            }
             Setting::MarkdownAutoPair => self.config.markdown_auto_pair = Some(on),
             Setting::MarkdownShortcuts => self.config.markdown_shortcuts = Some(on),
             Setting::MarkdownTabEscape => self.config.markdown_tab_escape = Some(on),

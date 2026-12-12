@@ -112,6 +112,9 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 let Some((rect, url)) = app.hits.markdown_links.get(i) else {
                     return;
                 };
+                if app.markdown_live() && app.markdown_hide_syntax() && !url.starts_with("#fn") {
+                    return;
+                }
                 let source = app.editor.active().map(|doc| (doc.id, doc.revision));
                 let (x, y) = app.mouse();
                 if !rect.contains(x, y)

@@ -141,6 +141,8 @@ pub struct Key {
     pub math_left_align: bool,
     /// 是否隐藏文档开头的 YAML 属性头块（`i == 0` 且 `parsed.properties.is_some()`）。
     pub hide_front_matter: bool,
+    /// 纯净写作模式下隐藏所有 Markdown 原始语法符号。
+    pub hide_syntax: bool,
     /// Embedded Base context & data generation (`0` when no embedded Bases exist).
     pub base_embeds_rev: u64,
 }
@@ -254,6 +256,7 @@ pub(super) fn build_live_raw(
     live: Option<&LiveLeaf>,
     parsed_len: usize,
     parse_options: plinth_markdown::ParseOptions,
+    hide_syntax: bool,
 ) -> Option<(usize, Raw)> {
     let live = live?;
     let rope = rope?;
@@ -269,7 +272,8 @@ pub(super) fn build_live_raw(
         live.block,
         Raw::new(text, leaf, parsed_end, caret, live.prose, preedit)
             .with_source_delta(rope.len_bytes() as isize - parsed_len as isize)
-            .with_parse_options(parse_options),
+            .with_parse_options(parse_options)
+            .with_hide_syntax(hide_syntax),
     ))
 }
 
@@ -299,6 +303,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
         key.task_strikethrough.hash(h);
         key.mermaid_enabled.hash(h);
         key.math_left_align.hash(h);
+        key.hide_syntax.hash(h);
         key.base_embeds_rev.hash(h);
     }));
 }
