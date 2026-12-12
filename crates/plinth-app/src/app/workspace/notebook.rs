@@ -499,8 +499,14 @@ impl App {
                         .shared
                         .request(crate::plinth::Request::OpenStandaloneFile(path));
                 } else {
-                    self.open_path(&path);
-                    self.focus = Focus::Editor;
+                    let already_active = self.editor.active().and_then(|d| d.path.as_deref())
+                        == Some(path.as_path());
+                    if already_active {
+                        self.focus = Focus::Tree;
+                    } else {
+                        self.open_path(&path);
+                        self.focus = Focus::Editor;
+                    }
                 }
             }
             SidebarTarget::TreeMenu => {

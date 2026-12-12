@@ -198,14 +198,10 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     let button_y = top + (tab_h - BUTTON) / 2.0;
 
     app.note_opened_tabs();
-    let has_tabs = !app.editor.tabs().is_empty();
-    let strip_bg = if has_tabs {
-        let bg = p.tab_strip_bg();
-        frame.rect(app.layout.top_bar, bg);
-        bg
-    } else {
-        p.editor_bg
-    };
+    let strip_bg = p.editor_bg;
+    if !app.editor.tabs().is_empty() {
+        frame.rect(app.layout.top_bar, strip_bg);
+    }
 
     let mut labels = tab_labels(app, frame);
     // 刚打开的标签按长出来的程度算宽度：右边的标签、新建按钮跟着逐步让开
@@ -569,12 +565,7 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
     let opacity = app.motion.module_fx.preview.opacity(present);
     let segments = crate::layout::preview_segments(group);
     let hover = app.pointer.hover;
-    let under =
-        if !app.window.standalone_doc && app.tab_strip_shown() && !app.editor.tabs().is_empty() {
-            p.tab_strip_bg()
-        } else {
-            p.editor_bg
-        };
+    let under = p.editor_bg;
     let modes = [Source, Split, Preview];
     let active_slot = modes
         .into_iter()

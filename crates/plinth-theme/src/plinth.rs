@@ -18,7 +18,7 @@ const fn hex(rgb: u32) -> Rgba {
 /// 避免长时间阅读时纯黑底与亮字之间的强对比。
 pub static PLINTH_NIGHT: Palette = Palette::build(Tokens {
     dark: true,
-    frame: hex(0x15171C),
+    frame: hex(0x171717),
     card: hex(0x1B1E24),
     popup: hex(0x23272E),
     text: hex(0xD4D8DF),
@@ -118,7 +118,7 @@ pub static PLINTH_SLATE: Palette = Palette::build(Tokens {
 /// 深绿字符串、靛紫数字、橄榄装饰器、梅红属性名；底色不用纯白，以降低屏幕亮度高时的眩光。
 pub static PLINTH_DAY: Palette = Palette::build(Tokens {
     dark: false,
-    frame: hex(0xF3F4F6),
+    frame: hex(0xF6F6F6),
     card: hex(0xFBFBFC),
     popup: hex(0xFFFFFF),
     text: hex(0x333333),

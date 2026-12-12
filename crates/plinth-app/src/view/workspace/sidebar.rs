@@ -397,7 +397,10 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 收起的子行，因此 `removed` 总是空的。
     let target = match app.file_hover() {
         Some(DropZone::Tree(dir)) => Some(dir),
-        _ => app.tree_dragging().and_then(|d| d.target.as_ref()),
+        _ => app
+            .tree_dragging()
+            .filter(|d| d.reorder.is_none())
+            .and_then(|d| d.target.as_ref()),
     };
     if let Some(dir) = target.filter(|_| removed.is_empty()) {
         let area = if *dir == ws.root {
@@ -434,6 +437,14 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         };
         if let Some(area) = area {
             frame.rect_clipped(area, p.drop_target, RADIUS_ROW, tree);
+            let outline = icons::rounded_outline(
+                area.x + 0.75,
+                area.y + 0.75,
+                (area.w - 1.5).max(0.0),
+                (area.h - 1.5).max(0.0),
+                (RADIUS_ROW - 0.75).max(1.0),
+            );
+            frame.stroke(&outline, 1.5, p.accent.alpha(0.55), tree);
         }
     }
 
@@ -442,12 +453,6 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
     let shift = -app.panels.tree.scroll_x;
     let mut segments = Vec::new();
-
-    let hiding_dragged = app
-        .tree_dragging()
-        .is_some_and(|d| d.reorder.is_some())
-        .then(|| app.tree_dragging().map(|d| d.from.clone()))
-        .flatten();
 
     for v in first..(first + visible).min(total) {
         let (mut row, row_clip) =
@@ -475,20 +480,11 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             continue;
         }
 
-        if let Some(dragged) = &hiding_dragged
-            && (entry.path == *dragged || entry.path.starts_with(dragged))
-        {
-            if entry.path == *dragged {
-                let slot = Rect::new(
-                    row.x + 8.0,
-                    row.y + 1.0,
-                    (row.w - 16.0).max(0.0),
-                    (row.h - 2.0).max(0.0),
-                );
-                frame.rect_clipped(slot, p.hover, RADIUS_ROW, row_clip);
-            }
-            continue;
-        }
+        let is_dragged_row = app.tree_dragging().is_some_and(|d| {
+            d.paths
+                .iter()
+                .any(|p| entry.path == *p || entry.path.starts_with(p))
+        });
 
         // 正在展开或收起的目录，箭头随动画进度转动。
         let open = match motion {
@@ -497,7 +493,13 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             _ => 0.0,
         };
         let parts = (row, row_clip, open);
-        draw_tree_entry(app, frame, entry, index, parts, &mut segments);
+        if is_dragged_row {
+            frame.with_opacity(0.38, |frame| {
+                draw_tree_entry(app, frame, entry, index, parts, &mut segments);
+            });
+        } else {
+            draw_tree_entry(app, frame, entry, index, parts, &mut segments);
+        }
         if let Some(status) = app.cloud_status(&entry.path) {
             let badge = cloud_badge_rect(tree, row);
             draw_cloud_badge(app, frame, status, badge, row_clip);
@@ -505,6 +507,37 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
                 .cloud_badges
                 .push((badge.intersect(row_clip), status));
         }
+    }
+
+    if let Some(reorder) = app.tree_dragging().and_then(|d| d.reorder.as_ref()) {
+        let insert_row_idx = if let Some(idx) = reorder.before.as_ref().and_then(|b| ws.row_of(b)) {
+            idx
+        } else if reorder.parent_dir == ws.root {
+            rows.len()
+        } else if let Some(dir_idx) = ws.row_of(&reorder.parent_dir) {
+            rows[dir_idx].end
+        } else {
+            rows.len()
+        };
+        let line_y = (tree.y + insert_row_idx as f32 * row_height - scroll)
+            .clamp(tree.y + 1.5, (tree.bottom() - 1.5).max(tree.y + 1.5));
+        let depth = if reorder.parent_dir == ws.root {
+            0
+        } else {
+            ws.row_of(&reorder.parent_dir)
+                .map_or(0, |d| rows[d].depth + 1)
+        };
+        let line_x =
+            (tree.x + 12.0 + depth as f32 * TREE_INDENT).min((tree.right() - 24.0).max(tree.x));
+        let bar = Rect::new(
+            line_x,
+            line_y - 1.0,
+            (tree.right() - 10.0 - line_x).max(0.0),
+            2.0,
+        );
+        frame.rect_clipped(bar, p.accent, 1.0, tree);
+        let dot = Rect::new(line_x - 3.0, line_y - 3.0, 6.0, 6.0);
+        frame.rect_clipped(dot, p.accent, 3.0, tree);
     }
 
     draw_sticky(app, frame, rows, &mut segments);
@@ -536,6 +569,7 @@ fn draw_tree_entry(
     let shift = -app.panels.tree.scroll_x;
     let ws = app.editor.workspace.as_ref();
     let selected = index.is_some_and(|i| ws.is_some_and(|w| w.is_selected(i)));
+    let primary_selected = index.is_some_and(|i| ws.is_some_and(|w| w.selected == Some(i)));
     let hovered = index.is_some_and(|i| {
         use crate::app::workspace::notebook::SidebarTarget;
         matches!(app.pointer.hover,
@@ -607,6 +641,11 @@ fn draw_tree_entry(
     };
 
     let focused = app.focus == Focus::Tree;
+    let focused_selected = focused && selected;
+    let pending_new_file = notebook
+        && app.tree_open_pending()
+        && app.editor.active().and_then(|d| d.path.as_deref()) != Some(entry.path.as_path());
+    let focused_ring = notebook && focused && primary_selected && !pending_new_file;
     let retracting = !hovered && view.progress < 1.0 && label_x + view.width > tree.right() - 12.0;
     let active_file = notebook
         && !app.tree_open_pending()
@@ -614,13 +653,9 @@ fn draw_tree_entry(
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
     } else if notebook {
-        if active_file {
-            Some(if p.dark {
-                p.text.alpha(0.11)
-            } else {
-                p.popup_bg
-            })
-        } else if selected || hovered {
+        if active_file || focused_selected {
+            Some(p.sidebar_selected())
+        } else if hovered {
             Some(p.tab_strip_hover())
         } else {
             None
@@ -633,28 +668,55 @@ fn draw_tree_entry(
     let cy = icon_center_y(app, row, app.fonts.ui);
 
     if notebook {
+        const GUIDE_END_INSET: f32 = 4.0;
         let depth_offset = app.tree_depth_offset();
-        let guide_color = p.chrome_border();
+        let guide_color = if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.07)
+        } else {
+            Color::hex(0x000000).alpha(0.065)
+        };
+        let rows = ws.map(|w| w.rows());
         for level in 0..entry.depth {
             let gx =
                 (row.x + 18.0 + (level + depth_offset) as f32 * TREE_INDENT - scroll_x).round();
             if gx >= clip.x && gx < clip.right() {
-                frame.rect_clipped(Rect::new(gx, row.y, 1.0, row.h), guide_color, 0.0, clip);
+                let is_first = index
+                    .and_then(|i| rows.map(|r| i == 0 || r[i - 1].depth <= level))
+                    .unwrap_or(false);
+                let is_last = index
+                    .and_then(|i| rows.map(|r| i + 1 >= r.len() || r[i + 1].depth <= level))
+                    .unwrap_or(false);
+                let top = row.y + if is_first { GUIDE_END_INSET } else { 0.0 };
+                let bottom = row.bottom() - if is_last { GUIDE_END_INSET } else { 0.0 };
+                if bottom > top {
+                    frame.rect_clipped(
+                        Rect::new(gx, top, 1.0, bottom - top),
+                        guide_color,
+                        0.0,
+                        clip,
+                    );
+                }
             }
         }
     }
 
     if let Some(color) = background {
-        frame.rect_corners(pill.0, color, pill.1, clip);
-        if active_file && !retracting {
-            let outline = icons::rounded_outline(pill.0.x, pill.0.y, pill.0.w, pill.0.h, 5.0);
-            let rim = if p.dark {
-                Color::hex(0xFFFFFF).alpha(0.09)
-            } else {
-                Color::hex(0x000000).alpha(0.07)
-            };
-            frame.stroke(&outline, 1.0, rim, clip);
-        }
+        let fill = if notebook {
+            over(side_bg, color)
+        } else {
+            color
+        };
+        frame.rect_corners(pill.0, fill, pill.1, clip);
+    }
+    if focused_ring && !retracting {
+        let ring = pill.0.inset(0.75, 0.75);
+        let outline = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.25);
+        let border = if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.18)
+        } else {
+            Color::hex(0x000000).alpha(0.15)
+        };
+        frame.stroke(&outline, 1.5, border, clip);
     }
 
     let mut x = if notebook {
@@ -665,7 +727,11 @@ fn draw_tree_entry(
 
     if notebook {
         let is_drop_target = app.file_hover() == Some(&DropZone::Tree(entry.path.clone()))
-            || app.tree_dragging().and_then(|d| d.target.as_ref()) == Some(&entry.path);
+            || app
+                .tree_dragging()
+                .filter(|d| d.reorder.is_none())
+                .and_then(|d| d.target.as_ref())
+                == Some(&entry.path);
         if entry.kind == EntryKind::Dir {
             let chevron_color = if is_drop_target {
                 p.accent
@@ -744,14 +810,14 @@ fn draw_tree_entry(
                 let chip_y = row.y + (row.h - chip_h) * 0.5;
                 let chip_rect = Rect::new(chip_x, chip_y, chip_w, chip_h);
                 if chip_rect.right() <= text_clip.right() + 1.0 && chip_x > label_x {
-                    let chip_fill = p.text.alpha(if active_file || selected || hovered {
+                    let chip_fill = p.text.alpha(if active_file || focused_selected || hovered {
                         0.065
                     } else {
                         0.045
                     });
                     frame.rect_clipped(chip_rect, chip_fill, 3.0, clip);
                     let baseline = ui_baseline(app, chip_rect, badge_font);
-                    let tag_color = if active_file || selected || hovered {
+                    let tag_color = if active_file || focused_selected || hovered {
                         p.text_muted
                     } else {
                         p.text_dim
@@ -999,7 +1065,7 @@ fn tree_entry_color(app: &App, entry: &Entry, selected: bool, hovered: bool) -> 
     let active = app.editor.active().and_then(|d| d.path.as_deref());
     let is_active = !app.tree_open_pending() && active == Some(entry.path.as_path());
     let color = if app.notebook_sidebar() {
-        if is_active || selected || hovered {
+        if is_active || (app.focus == Focus::Tree && selected) || hovered {
             p.text
         } else {
             p.text_muted

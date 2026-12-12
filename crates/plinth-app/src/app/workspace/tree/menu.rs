@@ -147,8 +147,22 @@ impl App {
                 self.open_file_with(&target, false, true);
             }
             MenuCommand::TreeOpenSplitRight => {
-                let _ = self.run_action(crate::keymap::Action::SplitRight);
-                self.open_file_with(&target, false, false);
+                self.panes.dropped_into = None;
+                self.open_dropped_in_split(
+                    &target,
+                    self.editor.panes.focused,
+                    (plinth_editor::panes::Axis::Row, false),
+                );
+                self.panes.dropped_into = None;
+            }
+            MenuCommand::SplitDown => {
+                self.panes.dropped_into = None;
+                self.open_dropped_in_split(
+                    &target,
+                    self.editor.panes.focused,
+                    (plinth_editor::panes::Axis::Column, false),
+                );
+                self.panes.dropped_into = None;
             }
             MenuCommand::TreeCopyNoteLink => {
                 let name = target
@@ -253,6 +267,8 @@ fn notebook_tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry
     if kind == Some(EntryKind::File) {
         menu.extend([
             Item(OpenInNewTab, true),
+            Item(TreeOpenSplitRight, true),
+            Item(SplitDown, true),
             Item(OpenInNewWindow, true),
             Separator,
         ]);
@@ -335,6 +351,7 @@ fn notebook_note_first_file_menu(
     menu.extend([
         Item(OpenInNewTab, true),
         Item(TreeOpenSplitRight, true),
+        Item(SplitDown, true),
         Separator,
         Item(TreeCopyNoteLink, true),
         Submenu(t!("menu-tree-copy-as-group").to_owned(), copy_as),

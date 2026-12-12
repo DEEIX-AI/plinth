@@ -1124,28 +1124,37 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
 
         let active = tab_rect(&app, 1);
         let editor_bg = pixel(app.layout.editor.x + 40.0, app.layout.editor.y + 4.0);
-        // 顶栏空白区域应呈现沉下去一层的新标签条底色，区别于编辑区底色。
+        // 侧边栏保持独立的中性浅/深灰底色，区别于编辑区。
+        let sidebar_bg = pixel(
+            app.layout.sidebar.x + 12.0,
+            app.layout.sidebar.bottom() - 60.0,
+        );
+        assert_ne!(sidebar_bg, editor_bg);
+        // 顶栏轨道与编辑区同色，下方由极淡 1px 轮廓线分隔。
         let strip_bg = pixel(app.tabs.new_tab.right() + 24.0, app.layout.top_bar.y + 18.0);
-        assert_ne!(strip_bg, editor_bg);
+        assert_eq!(strip_bg, editor_bg);
+        assert_ne!(
+            pixel(
+                app.tabs.new_tab.right() + 24.0,
+                app.layout.top_bar.bottom() - 1.0
+            ),
+            editor_bg
+        );
 
-        // 当前标签中部、底部接缝处以及编辑区顶部接缝处均无缝融合为编辑区底色。
+        // 当前标签中部、底部接缝处以及编辑区顶部接缝处均无缝融合为编辑区底色，顶部则有 1px 轮廓线。
         assert_eq!(
             pixel(active.x + active.w * 0.5, active.bottom() - 2.0),
+            editor_bg
+        );
+        assert_eq!(
+            pixel(active.x + active.w * 0.5, app.layout.top_bar.bottom() - 1.0),
             editor_bg
         );
         assert_eq!(
             pixel(active.x + active.w * 0.5, app.layout.editor.y + 1.0),
             editor_bg
         );
-
-        // 当前标签左下角与右下角外翻的反圆角贴近底边处呈现编辑区底色，而其上方同一列仍为标签条底色。
-        assert_eq!(pixel(active.x - 1.5, active.bottom() - 1.0), editor_bg);
-        assert_eq!(
-            pixel(active.right() + 1.5, active.bottom() - 1.0),
-            editor_bg
-        );
-        assert_eq!(pixel(active.x - 2.0, active.bottom() - 6.0), strip_bg);
-        assert_eq!(pixel(active.right() + 2.0, active.bottom() - 6.0), strip_bg);
+        assert_ne!(pixel(active.x + active.w * 0.5, active.y - 0.5), editor_bg);
 
         // 最左端第一个标签的左下外翻弧线也不应被 `view.x` 裁掉。
         app.activate_tab(0);
@@ -1157,9 +1166,18 @@ fn connected_tab_bar_merges_active_tab_into_editor_surface() {
             image0.pixels[py * image0.width as usize + px]
         };
         let tab0 = tab_rect(&app, 0);
-        assert_eq!(pixel0(tab0.x - 1.5, tab0.bottom() - 1.0), editor_bg);
-        assert_eq!(pixel0(tab0.right() + 1.5, tab0.bottom() - 1.0), editor_bg);
-        assert_eq!(pixel0(tab0.x - 2.0, tab0.bottom() - 6.0), strip_bg);
+        assert_eq!(
+            pixel0(tab0.x + tab0.w * 0.5, app.layout.top_bar.bottom() - 1.0),
+            editor_bg
+        );
+        let left_flare_has_border = (0..12).any(|dx| {
+            (0..12).any(|dy| {
+                let x = tab0.x - 6.0 + dx as f32 * 0.5;
+                let y = tab0.bottom() - 6.0 + dy as f32 * 0.5;
+                pixel0(x, y) != editor_bg
+            })
+        });
+        assert!(left_flare_has_border);
     }
 
     let _ = std::fs::remove_dir_all(&dir);
