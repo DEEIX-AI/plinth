@@ -502,8 +502,6 @@ fn settings_pages_are_listed_on_the_left() {
             keys_query_non_empty: false,
             has_custom_shortcuts: false,
             terminal: 1.0,
-            agent: 1.0,
-            extensions: 1.0,
             modules: app.settings_modules(),
             editing: None,
             scroll: 0.0,
@@ -524,10 +522,7 @@ fn settings_pages_are_listed_on_the_left() {
                 .groups
                 .iter()
                 .any(|g| g.contains(row.row.x + 1.0, row.row.y + 1.0));
-            assert_eq!(
-                in_group,
-                row.setting.control() != SettingControl::Action && !row.setting.is_theme_action()
-            );
+            assert_eq!(in_group, !row.setting.is_theme_action());
             assert!(row.row.x >= layout.nav.right(), "设置项不压到分类栏上");
         }
         listed.extend(layout.rows.iter().map(|r| r.setting));
@@ -1033,9 +1028,7 @@ fn about_page_copies_diagnostics_and_opens_logs_directory() {
     paint(&mut app);
 
     assert_eq!(Setting::CopyDiagnostics.control(), SettingControl::Button);
-    assert!(!Setting::CopyDiagnostics.is_planned());
     assert_eq!(Setting::OpenLogsDirectory.control(), SettingControl::Button);
-    assert!(!Setting::OpenLogsDirectory.is_planned());
 
     click_part(&mut app, SettingsPart::Action(Setting::CopyDiagnostics));
     let copied = app.clipboard.copied.as_deref().unwrap_or("");

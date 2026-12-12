@@ -39,8 +39,6 @@ pub struct Config {
     ///
     /// 可用范围见 [`Config::ZOOM_RANGE`]。
     pub ui_zoom: Option<u16>,
-    /// 全部文字的字重，默认为 400（各字体自身的字重）；范围见 [`Config::FONT_WEIGHT_RANGE`]。
-    pub ui_font_weight: Option<u16>,
     /// 是否用系统的标题栏（配置中的 `"titleBarStyle": "native"`）。
     ///
     /// 写成 `"custom"` 或没写时，窗口按钮在 plinth 的顶栏中绘制。只影响 macOS 以外的平台。
@@ -299,8 +297,6 @@ pub struct Config {
     pub terminal_vertical_tabs: Option<bool>,
     /// 暂停终端内容增强的快捷键，保留终端管理和复制、粘贴；默认关闭。
     pub terminal_application_priority: Option<bool>,
-    /// 键位方案：`idea` 或 `vscode`；没写时用 `idea`。
-    pub keymap: Option<String>,
     /// 改过的快捷键：命令名 → 按键写法的数组，空数组表示不设快捷键。
     pub shortcuts: BTreeMap<String, Vec<String>>,
     /// 联网的命令（检查更新、网络图片）是否跟随系统的代理设置，默认为是；环境里已有代理变量
@@ -346,7 +342,7 @@ pub struct Config {
     pub attribution_enabled: Option<bool>,
     /// 启用 AI 内容归属时，是否在编辑区展示归属视觉标记；未设置时跟随 `attribution_enabled`。
     pub attribution_show_highlights: Option<bool>,
-    /// 是否启用实验性功能（连接 Agent 与 AI 内容归属），默认为否。
+    /// 是否启用实验性功能（连接 Agent 与 AI 内容归属）；默认开启，显式设为 `false` 时关闭。
     pub experimental_agent: Option<bool>,
     /// 是否启用实验性扩展与插件体系（Beta），默认为否。
     pub experimental_extensions: Option<bool>,
@@ -390,8 +386,6 @@ impl Config {
     /// 下限时 13 点的界面文字约为 9 点，仍可辨认；上限时 4K 屏幕在系统缩放为 100% 的情况下，
     /// 界面与 1080p 屏幕上的原始大小相同。超出范围的值在读入时忽略并报告，小数取整。
     pub const ZOOM_RANGE: std::ops::RangeInclusive<f32> = 70.0..=200.0;
-    /// 字重的合法范围；超出的值在读入时忽略并报告，小数取整。
-    pub const FONT_WEIGHT_RANGE: std::ops::RangeInclusive<f32> = 100.0..=900.0;
     /// 默认的字重。
     pub const FONT_WEIGHT: u16 = 400;
     /// 制表符长度的合法范围（空格数）。

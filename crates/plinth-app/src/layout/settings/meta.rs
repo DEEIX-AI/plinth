@@ -77,7 +77,6 @@ impl Setting {
             Setting::InsertFinalNewline => t!("settings-insert-final-newline"),
             Setting::StartupBehavior => t!("settings-startup-behavior"),
             Setting::DefaultFileLocation => t!("settings-default-file-location"),
-            Setting::DropFolder => t!("settings-drop-folder"),
             Setting::WordWrap => t!("settings-word-wrap"),
             Setting::LineNumbers => t!("settings-line-numbers"),
             Setting::DiffInline => t!("settings-diff-inline"),
@@ -97,7 +96,6 @@ impl Setting {
             Setting::CompactFolders => t!("settings-compact-folders"),
             Setting::FilesVisibility => t!("settings-files-visibility"),
             Setting::FilesExclude => t!("settings-files-exclude"),
-            Setting::PreviewOnClick => t!("settings-preview-on-click"),
             Setting::DefaultMarkdownApp => t!("settings-default-markdown-app"),
             Setting::MarkdownLineNumbers => t!("settings-markdown-line-numbers"),
             Setting::MarkdownCodeLineNumbers => t!("settings-markdown-code-line-numbers"),
@@ -281,13 +279,11 @@ impl Setting {
             Setting::InsertFinalNewline => Some(t!("settings-insert-final-newline-desc")),
             Setting::StartupBehavior => Some(t!("settings-startup-behavior-desc")),
             Setting::DefaultFileLocation => Some(t!("settings-default-file-location-desc")),
-            Setting::DropFolder => Some(t!("settings-drop-folder-desc")),
             Setting::WordWrap => Some(t!("settings-word-wrap-desc")),
             Setting::Outline => Some(t!("settings-outline-desc")),
             Setting::CompactFolders => Some(t!("settings-compact-folders-desc")),
             Setting::FilesVisibility => Some(t!("settings-files-visibility-desc")),
             Setting::FilesExclude => Some(t!("settings-files-exclude-desc")),
-            Setting::PreviewOnClick => Some(t!("settings-preview-on-click-desc")),
             Setting::DefaultMarkdownApp => Some(t!("settings-default-markdown-app-desc")),
             Setting::LineNumbers => Some(t!("settings-line-numbers-desc")),
             Setting::DiffInline => Some(t!("settings-diff-inline-desc")),
@@ -490,7 +486,6 @@ impl Setting {
             | Setting::RememberRecentFiles
             | Setting::InsertFinalNewline
             | Setting::CompactFolders
-            | Setting::PreviewOnClick
             | Setting::WordWrap
             | Setting::Outline
             | Setting::LineNumbers
@@ -567,7 +562,6 @@ impl Setting {
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation
-            | Setting::DropFolder
             | Setting::MarkdownDropFileAction
             | Setting::FilesVisibility
             | Setting::FileTreeSortOrder
@@ -640,17 +634,6 @@ pub fn startup_behavior_label(choice: plinth_config::StartupBehavior) -> &'stati
         NewFile => t!("settings-startup-behavior-new-file"),
         RestoreFolders => t!("settings-startup-behavior-restore-folders"),
         RestoreFilesAndFolders => t!("settings-startup-behavior-restore-files-and-folders"),
-    }
-}
-
-/// 返回「拖入目录」设置中选项 `choice` 的名字。
-pub fn drop_folder_label(choice: plinth_config::FolderDrop) -> &'static str {
-    use plinth_config::FolderDrop::{Add, Ask, Open};
-
-    match choice {
-        Ask => t!("settings-drop-folder-ask"),
-        Add => t!("settings-drop-folder-add"),
-        Open => t!("settings-drop-folder-open"),
     }
 }
 

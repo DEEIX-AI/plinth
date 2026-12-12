@@ -583,7 +583,6 @@ impl App {
         if self.popup().is_some() {
             self.overlays.context_menu = None;
             self.overlays.menu_button = None;
-            self.sync_sidebar_footer();
             self.refresh_pointer_hover();
             self.request_redraw();
         }
@@ -604,7 +603,6 @@ impl App {
         }
         self.overlays.context_menu = None;
         self.overlays.menu_button = None;
-        self.sync_sidebar_footer();
         self.request_redraw();
     }
 
@@ -1014,17 +1012,9 @@ impl App {
                             .zip(plinth_config::files::canonicalize(option_path).ok())
                             .is_some_and(|(a, b)| a == b)
                 }),
-            MenuCommand::DropFolder(i) => {
-                plinth_config::FolderDrop::ALL.get(i)
-                    == Some(&self.config.drop_folder.unwrap_or_default())
-            }
             MenuCommand::MarkdownDropFileAction(i) => {
                 plinth_config::DropFileAction::ALL.get(i)
                     == Some(&self.config.markdown_drop_file_action.unwrap_or_default())
-            }
-            MenuCommand::DefaultLineEnding(i) => {
-                plinth_config::DefaultEol::ALL.get(i)
-                    == Some(&self.config.default_line_ending.unwrap_or_default())
             }
             MenuCommand::FilesVisibility(i) => {
                 plinth_config::FileTreeVisibility::ALL.get(i)
@@ -1032,12 +1022,6 @@ impl App {
             }
             MenuCommand::FileTreeSortOrder(i) => {
                 plinth_config::FileTreeSortOrder::ALL.get(i) == Some(&self.file_tree_sort_order())
-            }
-            MenuCommand::TabBarMode(i) => {
-                plinth_config::TabBarMode::ALL.get(i) == Some(&self.effective_tab_bar_mode())
-            }
-            MenuCommand::TreeMenuStyle(i) => {
-                plinth_config::TreeMenuStyle::ALL.get(i) == Some(&self.effective_tree_menu_style())
             }
             MenuCommand::SettingsLanguage(choice) => {
                 (!self.extensions_enabled()
@@ -1079,24 +1063,12 @@ impl App {
                     plinth_editor::proxy::ProxyMode::Custom(_)
                 )
             }
-            MenuCommand::SyncConflictPolicy(i) => {
-                plinth_config::SyncConflictPolicy::ALL.get(i)
-                    == Some(&self.config.sync_conflict_policy.unwrap_or_default())
-            }
             MenuCommand::ExportPreset(i) => self
                 .export_presets
                 .presets
                 .get(i)
                 .is_some_and(|p| p.id == self.export_presets.active_id),
             MenuCommand::ExportSubpagePreset(i) => i == self.export_subpage_selected_index(),
-            MenuCommand::ExportPdfPageSize(i) => {
-                plinth_config::PdfPageSize::ALL.get(i)
-                    == Some(&self.config.export_pdf_page_size.unwrap_or_default())
-            }
-            MenuCommand::ExportMarkdownFrontMatter(i) => {
-                plinth_config::FrontMatterExport::ALL.get(i)
-                    == Some(&self.config.export_markdown_front_matter.unwrap_or_default())
-            }
             MenuCommand::DefaultShell(i) => {
                 let configured = self.configured_shell().map(|shell| shell.command);
                 let listed = i.and_then(|i| self.terminal.shells.get(i));
@@ -1105,10 +1077,6 @@ impl App {
             MenuCommand::DefaultShellCustom => self.configured_shell().is_some_and(|configured| {
                 (self.terminal.shells.iter()).all(|shell| shell.command != configured.command)
             }),
-            MenuCommand::TerminalPosition(right) => self.terminal_right() == right,
-            MenuCommand::TerminalTabPosition(right) => {
-                (self.config.terminal_vertical_tabs == Some(true)) == right
-            }
             MenuCommand::OptionAsMeta(i) => {
                 let current =
                     (self.config.option_as_meta).unwrap_or(plinth_config::OptionAsMeta::Left);

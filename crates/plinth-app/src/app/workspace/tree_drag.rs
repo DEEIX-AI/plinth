@@ -3,15 +3,14 @@
 //!
 //! 从系统文件管理器等来源拖入窗口的文件和目录见 `file_drop.rs`。
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use web_time::{Duration, Instant};
 
 use plinth_editor::{EntryKind, Workspace};
 use plinth_i18n::t;
 
 use super::*;
-use crate::app::animation::spring::{Fade, HOVER_IN, HOVER_OUT, HOVER_SWITCH, Spring};
+use crate::app::animation::spring::Spring;
 
 /// 判定为拖动的鼠标移动距离（逻辑像素，经验值）：按下后移动不足此距离时，松开按单击处理。
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -35,37 +34,6 @@ pub struct TreeReorder {
     pub before: Option<PathBuf>,
     /// 当前指针命中的树行索引。
     pub row_index: usize,
-}
-
-/// 侧栏文件树的物理动效状态：悬停图标切换淡入淡出。
-#[derive(Default)]
-pub(crate) struct TreeFx {
-    hot: Option<PathBuf>,
-    row_hovers: HashMap<PathBuf, (Fade, Instant)>,
-    pub(crate) row_springs: HashMap<PathBuf, (Spring<1>, Instant)>,
-    moving: bool,
-}
-
-impl TreeFx {
-    #[allow(dead_code)]
-    pub(crate) fn row_hover(&self, path: &Path) -> f32 {
-        if let Some((fade, _)) = self.row_hovers.get(path) {
-            return fade.unit();
-        }
-        if self.hot.as_deref() == Some(path) {
-            1.0
-        } else {
-            0.0
-        }
-    }
-
-    pub(crate) fn row_offset(&self, path: &Path) -> f32 {
-        self.row_springs.get(path).map_or(0.0, |(s, _)| s.p[0])
-    }
-
-    pub(crate) fn moving(&self) -> bool {
-        self.moving
-    }
 }
 
 /// 文件树中被按住的项。
@@ -161,68 +129,9 @@ impl App {
             .is_some_and(|d| !d.active && d.kind == EntryKind::File)
     }
 
-    /// 每帧推进侧栏行悬停渐变、拖拽排序让位弹簧及浮卡回归动画。
+    /// 更新拖拽浮卡的坐标；无 `TreeDrag` 时为空操作。
     pub(crate) fn track_tree_motion(&mut self) {
-        let hot = if self.tree_dragging().is_some() || self.file_hover().is_some() {
-            None
-        } else {
-            let row = match self.pointer.hover {
-                Hover::TreeRow(i) | Hover::CloudBadge(i) => Some(i),
-                Hover::NotebookNav(
-                    crate::app::workspace::notebook::SidebarTarget::FolderNew(i)
-                    | crate::app::workspace::notebook::SidebarTarget::FolderContext(i),
-                ) => Some(i),
-                _ => None,
-            };
-            row.and_then(|i| self.editor.workspace.as_ref()?.rows().get(i))
-                .map(|e| e.path.clone())
-        };
-        let animate = (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
-            && self.animations_on()
-            && self.panels.sidebar.visible;
         let now = Instant::now();
-        let prev_hot = self.panels.tree.fx.hot.clone();
-        self.panels.tree.fx.hot = hot.clone();
-        self.panels.tree.fx.moving = false;
-
-        if !animate {
-            self.panels.tree.fx.row_hovers.clear();
-        } else {
-            if let Some(path) = &hot {
-                self.panels
-                    .tree
-                    .fx
-                    .row_hovers
-                    .entry(path.clone())
-                    .or_insert_with(|| (Fade::new(0.0, HOVER_IN.0, HOVER_IN.1), now));
-            }
-            let switched = hot.is_some() && hot != prev_hot;
-            let mut hover_moving = false;
-            self.panels.tree.fx.row_hovers.retain(|path, (fade, last)| {
-                let is_hot = hot.as_ref() == Some(path);
-                fade.to = if is_hot { 1.0 } else { 0.0 };
-                if is_hot {
-                    fade.set_tuning(HOVER_IN);
-                } else if switched {
-                    fade.set_tuning(HOVER_SWITCH);
-                } else {
-                    fade.set_tuning(HOVER_OUT);
-                }
-                let dt = now
-                    .saturating_duration_since(*last)
-                    .as_secs_f32()
-                    .min(0.032);
-                *last = now;
-                let m = fade.step(dt);
-                hover_moving |= m;
-                is_hot || m
-            });
-            self.panels.tree.fx.moving |= hover_moving;
-        }
-
-        // 拖拽期间保持文件树各行位置静止（仅画清晰的插缝指示线），避免反复错位和抖动。
-        self.panels.tree.fx.row_springs.clear();
-
         let mouse = [self.pointer.mouse.0, self.pointer.mouse.1];
         if let Some(drag) = self.panels.tree.drag.as_mut().filter(|d| d.active) {
             drag.last = Some(now);
@@ -507,11 +416,8 @@ impl App {
                 self.request_redraw();
                 return;
             }
-            self.panels.tree.fx.row_springs.clear();
         } else if let Some(dir) = drag.target {
             self.ask_move(drag.paths, dir);
-        } else {
-            self.panels.tree.fx.row_springs.clear();
         }
         self.refresh_pointer_hover();
         self.request_redraw();
@@ -559,7 +465,6 @@ impl App {
         }
 
         self.apply_manual_reorder(&reorder.parent_dir, next_names);
-        self.panels.tree.fx.row_springs.clear();
         true
     }
 
@@ -596,7 +501,6 @@ impl App {
     /// 取消拖动（按下 Esc 或窗口失去焦点），不移动任何文件。
     pub(in crate::app) fn cancel_tree_drag(&mut self) {
         if self.panels.tree.drag.take().is_some_and(|d| d.active) {
-            self.panels.tree.fx.row_springs.clear();
             self.refresh_pointer_hover();
             self.request_redraw();
         }

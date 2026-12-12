@@ -42,10 +42,6 @@ const REVEAL_FROM: f32 = 0.7;
 ///
 /// 取自调参：该淡入仅用于缓和内容的突然替换，因此短于视图切换的动画。
 pub(super) const DETAILS_FADE: Duration = Duration::from_millis(120);
-/// 侧栏底部工作区切换栏淡入时长。
-pub(crate) const FOOTER_FADE_IN: Duration = Duration::from_millis(200);
-/// 侧栏底部工作区切换栏淡出时长。
-pub(crate) const FOOTER_FADE_OUT: Duration = Duration::from_millis(160);
 /// 在 Markdown 预览中点击锚点后，正文中该目标底色淡出的时长。
 ///
 /// 取自调参：取 1.2 秒时，滚动结束后仍能看清被标出的目标，底色也不会长时间停留。
@@ -345,7 +341,6 @@ impl App {
         }
 
         settle(&mut self.panels.sidebar.motion, |m| m.clock);
-        settle(&mut self.panels.sidebar.footer_fade, |f| f.2);
         settle(&mut self.panels.tree.motion, |m| m.clock);
         self.panels.tree.labels.settle();
         self.panels.global.names.settle();
@@ -436,9 +431,7 @@ impl App {
     /// 是否有动画正在进行，包括滚动条的淡入、淡出和变色。
     pub(crate) fn animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
-            || self.panels.sidebar.footer_fade.is_some()
             || self.panels.tree.motion.is_some()
-            || self.panels.tree.fx.moving()
             || (self
                 .hits
                 .cloud_badges

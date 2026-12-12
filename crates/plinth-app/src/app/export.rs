@@ -190,7 +190,6 @@ impl App {
         self.config.export_markdown_front_matter = Some(preset.markdown_front_matter);
         self.config.export_markdown_wikilinks_to_relative =
             Some(preset.markdown_wikilinks_to_relative);
-        self.reset_settings_demos();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = plinth_config::export_presets_path()
             && let Err(error) = self.export_presets.save_to(&path)

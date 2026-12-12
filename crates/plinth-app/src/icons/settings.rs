@@ -68,33 +68,6 @@ pub fn gear(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect)
     lucide(frame, LucideIcon::Settings, center, 15.0, color, clip);
 }
 
-/// 齿轮的笔画：齿圈是一条闭合折线，八个梯形的齿，齿根在半径 `root`、齿顶在半径 `tip`，齿顶比
-/// 齿根窄；中间半径 `hub` 的轴孔。
-///
-/// 齿画成梯形而不是径向短线：短线围成一圈时形似放射状的光晕，看不出是齿。
-pub(super) fn gear_shape((cx, cy): (f32, f32), (root, tip, hub): (f32, f32, f32)) -> [Stroke; 33] {
-    let step = PI / 4.0;
-    let (base, top) = (step * 0.3, step * 0.17);
-    let at = |angle: f32, r: f32| (cx + r * angle.cos(), cy + r * angle.sin());
-    // 每个齿四个点：齿根左、齿顶左、齿顶右、齿根右。
-    let points: [(f32, f32); 32] = std::array::from_fn(|j| {
-        let a = (j / 4) as f32 * step;
-        match j % 4 {
-            0 => at(a - base, root),
-            1 => at(a - top, tip),
-            2 => at(a + top, tip),
-            _ => at(a + base, root),
-        }
-    });
-    std::array::from_fn(|i| match points.get(i) {
-        Some(&p) => {
-            let q = points[(i + 1) % points.len()];
-            Stroke::Line(p.0, p.1, q.0, q.1)
-        }
-        None => Stroke::Circle(cx, cy, hub),
-    })
-}
-
 /// 绘制「导入与导出」图标（Lucide `arrow-left-right`），用于设置的分类栏。
 pub fn import_export(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
     lucide(frame, LucideIcon::ArrowLeftRight, center, 14.5, color, clip);

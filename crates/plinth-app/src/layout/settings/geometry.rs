@@ -118,12 +118,6 @@ pub struct SettingsView<'a> {
     /// 分类栏中「终端」一项的显示比例（0 到 1，开关终端模块时渐变，见
     /// [`SettingsPage::listed`]）。
     pub terminal: f32,
-    /// 分类栏中「连接 Agent」一项的显示比例（0 到 1，开关实验性 Agent 模块时渐变，见
-    /// [`SettingsPage::listed`]）。
-    pub agent: f32,
-    /// 分类栏中「扩展」一项的显示比例（0 到 1，开关实验性扩展模块时渐变，见
-    /// [`SettingsPage::listed`]）。
-    pub extensions: f32,
     pub modules: Modules,
     /// 正在输入的设置项。
     pub editing: Option<Setting>,
@@ -273,8 +267,6 @@ impl SettingsLayout {
             keys_query_non_empty,
             has_custom_shortcuts,
             terminal,
-            agent,
-            extensions,
             modules,
             editing,
             scroll,
@@ -303,7 +295,7 @@ impl SettingsLayout {
         );
         let search_clear = (!query.is_empty()).then(|| search_clear_button(search, search.right()));
         let mut y = search.bottom() + 8.0;
-        let nav_items = (SettingsPage::ALL.len() - 3) as f32 + terminal + agent + extensions;
+        let nav_items = (SettingsPage::ALL.len() - 1) as f32 + terminal;
         let nav_row_height =
             ((nav.bottom() - y - 6.0) / nav_items - 2.0).clamp(0.0, SETTINGS_NAV_ROW);
         let pages = SettingsPage::ALL
@@ -311,8 +303,6 @@ impl SettingsLayout {
             .filter_map(|page| {
                 let share = match page {
                     SettingsPage::Terminal => terminal,
-                    SettingsPage::Agent => agent,
-                    SettingsPage::Extensions => extensions,
                     _ => 1.0,
                 };
                 let h = nav_row_height * share;
@@ -450,9 +440,7 @@ impl SettingsLayout {
             let has_theme_bar = !searching && items.contains(&Setting::Theme);
             #[cfg(not(target_arch = "wasm32"))]
             let has_sync_folders = !searching && items.contains(&Setting::SyncAddFolder);
-            let (in_group, below): (Vec<Setting>, Vec<Setting>) = items
-                .into_iter()
-                .partition(|s| s.control() != SettingControl::Action);
+            let in_group = items;
 
             if has_theme_bar {
                 theme_bar = themes::compute(
@@ -540,18 +528,6 @@ impl SettingsLayout {
                         control: button,
                     });
                 }
-            }
-
-            // 组下方的文字按钮：左边与组对齐，悬停底色只覆盖按钮自身的大小。
-            for setting in below {
-                y += 8.0;
-                let row = Rect::new(x, y, SETTINGS_LINK_W.min(group_w), SETTINGS_LINK_H);
-                rows.push(SettingRow {
-                    setting,
-                    row,
-                    control: row,
-                });
-                y += SETTINGS_LINK_H;
             }
         }
 
@@ -674,7 +650,7 @@ impl SettingsLayout {
                 Some(SettingsPart::Field(row.setting))
             }
             SettingControl::Switch => Some(SettingsPart::Switch(row.setting)),
-            SettingControl::Action | SettingControl::Choice | SettingControl::Button => {
+            SettingControl::Choice | SettingControl::Button => {
                 Some(SettingsPart::Action(row.setting))
             }
             SettingControl::Stepper => {
@@ -693,7 +669,7 @@ impl SettingsLayout {
                 .map(|i| SettingsPart::Segment(row.setting, i)),
             SettingControl::CopyValue => Some(SettingsPart::Copy(row.setting)),
             SettingControl::Link => Some(SettingsPart::Link(row.setting)),
-            SettingControl::Search | SettingControl::Planned => None,
+            SettingControl::Search => None,
         }
     }
 }

@@ -74,7 +74,6 @@ impl App {
         if self.config.markdown_typewriter_sync_focus == Some(true) {
             self.config.markdown_typewriter = Some(is_on);
         }
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -164,7 +163,6 @@ impl App {
     /// 设定删除后移入位置。
     pub(in crate::app) fn set_trash_destination(&mut self, dest: plinth_config::TrashDestination) {
         self.config.trash_destination = Some(dest);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -187,7 +185,6 @@ impl App {
         self.config.file_tree_sort_order = Some(order);
         self.panels.sidebar.manual_sort = false;
         self.apply_file_tree_sort_order();
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -198,7 +195,6 @@ impl App {
         policy: plinth_config::LinkUpdatePolicy,
     ) {
         self.config.auto_update_links_on_rename = Some(policy);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -269,7 +265,6 @@ impl App {
         action: plinth_config::ImageInsertAction,
     ) {
         self.config.markdown_image_insert_action = Some(action);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -277,7 +272,6 @@ impl App {
     /// 设定图片链接路径风格。
     pub(in crate::app) fn set_image_path_style(&mut self, style: plinth_config::ImagePathStyle) {
         self.config.markdown_image_path_style = Some(style);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -293,7 +287,6 @@ impl App {
         policy: plinth_config::SyncConflictPolicy,
     ) {
         self.config.sync_conflict_policy = Some(policy);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -337,7 +330,6 @@ impl App {
         scale: plinth_config::ExportImageScale,
     ) {
         self.config.export_image_scale = Some(scale);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -348,7 +340,6 @@ impl App {
         action: plinth_config::ExportAfterAction,
     ) {
         self.config.export_after_action = Some(action);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -361,7 +352,6 @@ impl App {
         self.config.markdown_front_matter_view = Some(view);
         self.preview.markdown.property_source.clear();
         self.preview.markdown.property_layout_dirty = true;
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -379,7 +369,6 @@ impl App {
     /// 设定块级数学公式的对齐方式（居中 / 左对齐）。
     pub(in crate::app) fn set_markdown_math_align(&mut self, align: plinth_config::MathAlign) {
         self.config.markdown_math_align = Some(align);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -429,7 +418,6 @@ impl App {
                 self.config.markdown_paste_html_as_markdown != Some(false)
             }
             Setting::SpellCheck => self.config.markdown_spell_check == Some(true),
-            Setting::AutoSave => self.effective_auto_save() != plinth_config::AutoSave::Off,
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::ConfirmDelete => self.confirm_delete_on(),
@@ -446,7 +434,6 @@ impl App {
                 self.config.attribution_show_highlights != Some(false)
             }
             Setting::CompactFolders => self.config.compact_folders != Some(false),
-            Setting::PreviewOnClick => self.config.preview_on_click == Some(true),
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
@@ -564,13 +551,6 @@ impl App {
             Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk = Some(on),
             Setting::CornerQuotes => self.config.markdown_corner_quotes = Some(on),
             Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts = Some(on),
-            Setting::AutoSave => {
-                self.config.auto_save = Some(if on {
-                    plinth_config::AutoSave::AfterDelay
-                } else {
-                    plinth_config::AutoSave::Off
-                });
-            }
             Setting::HotExit => self.config.hot_exit = Some(on),
             Setting::ConfirmClose => self.config.confirm_close = Some(on),
             Setting::ConfirmDelete => self.config.confirm_delete = Some(on),
@@ -595,7 +575,6 @@ impl App {
                 self.config.attribution_show_highlights = Some(on);
             }
             Setting::CompactFolders => self.config.compact_folders = Some(on),
-            Setting::PreviewOnClick => self.config.preview_on_click = Some(on),
             Setting::MarkdownLineNumbers => self.config.markdown_line_numbers = Some(on),
             Setting::MarkdownCodeLineNumbers => self.config.markdown_code_line_numbers = Some(on),
             Setting::MarkdownPreserveLineBreaks => {
@@ -733,26 +712,7 @@ impl App {
         }
         if matches!(
             setting,
-            Setting::MarkdownAutoPair
-                | Setting::MarkdownTabEscape
-                | Setting::AutoSpaceCjk
-                | Setting::AutoPairCjk
-                | Setting::CornerQuotes
-                | Setting::MarkdownTypewriter
-                | Setting::MarkdownTypewriterSyncFocus
-                | Setting::MarkdownHideEmptyFrontMatter
-                | Setting::MarkdownCodeLineNumbers
-                | Setting::MarkdownCodeWordWrap
-                | Setting::MarkdownMathEnabled
-                | Setting::MarkdownMermaidEnabled
-                | Setting::MarkdownDiagramCollapseTall
-                | Setting::ConfirmDelete
-                | Setting::CompactFolders
-                | Setting::Outline
-                | Setting::RemoteImages
-                | Setting::ImageLocalizeRemote
-                | Setting::ExportPdfOutline
-                | Setting::ExportPdfHeaderFooter
+            Setting::MarkdownAutoPair | Setting::MarkdownTabEscape
         ) {
             self.reset_settings_demos();
         }
@@ -780,10 +740,6 @@ impl App {
         }
         if setting == Setting::DiffInline {
             self.apply_diff_layout();
-        }
-        // 关闭预览标签时，现有的预览标签成为普通标签。
-        if setting == Setting::PreviewOnClick && !on {
-            self.preview_tab = None;
         }
         if setting == Setting::CompactFolders {
             self.apply_compact_folders();

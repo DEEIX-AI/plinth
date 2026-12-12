@@ -222,17 +222,6 @@ fn draw_beta_badge(app: &App, frame: &mut Frame<'_>, x: f32, row: Rect, clip: Re
     widgets::badge(app, frame, rect, label, widgets::BadgeTone::Neutral, clip);
 }
 
-fn draw_planned_badge(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
-    widgets::badge(
-        app,
-        frame,
-        rect,
-        t!("settings-badge-planned"),
-        widgets::BadgeTone::Planned,
-        clip,
-    );
-}
-
 /// 绘制分类栏中的一项：`row` 是该项当前占的区域（底色），`full` 是整行高度的区域（图标、文字）。
 fn draw_nav_row(
     app: &App,
@@ -485,7 +474,6 @@ fn draw_row(
     let selected = app.settings.keyboard
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
-    let action = row.setting.control() == SettingControl::Action;
     let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
     if row.setting.is_theme_action() && !app.settings_searching() {
         let label = if matches_theme_directory(row.setting) {
@@ -505,14 +493,7 @@ fn draw_row(
         );
         return None;
     }
-    if action && (hovered || selected) {
-        let color = if selected {
-            p.selected_inactive
-        } else {
-            p.hover
-        };
-        frame.rect_clipped(row.row, color, RADIUS_ROW, clip);
-    } else if selected {
+    if selected {
         // 内缩 4 逻辑像素，使圆角在组的底色上清晰可见。
         frame.rect_clipped(
             row.row.inset(4.0, 4.0),
@@ -522,20 +503,11 @@ fn draw_row(
         );
     }
 
-    if action {
-        let icon = (row.row.x + 14.0, icon_center_y(app, row.row, app.fonts.ui));
-        icons::plus(frame, icon, 9.0, p.accent, clip);
-        let text = row.setting.label();
-        ui_text(frame, app, row.row.x + 26.0, row.row, text, p.accent, clip);
-        return None;
-    }
-
     let x = row.row.x + SETTINGS_INSET;
-    let planned = row.setting.is_planned();
     let dimmed = app.setting_dimmed(row.setting);
     let label_color = if app.settings.hover == Some(SettingsPart::Result(row.setting)) {
         p.accent
-    } else if planned || dimmed {
+    } else if dimmed {
         p.text_muted
     } else {
         widgets::title_color(p)
@@ -643,11 +615,7 @@ fn draw_row(
                         };
                         let at =
                             Rect::new(x, bottom.y + i as f32 * SETTINGS_DESC_LINE, room, bottom.h);
-                        let desc_color = if planned {
-                            p.text_dim
-                        } else {
-                            widgets::desc_color(p)
-                        };
+                        let desc_color = widgets::desc_color(p);
                         ui_text_small(frame, app, x, at, &line, desc_color, clip);
                     }
                 }
@@ -716,7 +684,6 @@ fn draw_row(
             icons::chevron(frame, icon, 7.0, Direction::Right, p.text_dim, clip);
             None
         }
-        SettingControl::Action => None,
         SettingControl::Link | SettingControl::CopyValue => {
             draw_link(app, frame, row, clip);
             None
@@ -742,10 +709,6 @@ fn draw_row(
         }
         SettingControl::Segmented => {
             widgets::segmented(app, frame, row.setting, row.control, layout, clip);
-            None
-        }
-        SettingControl::Planned => {
-            draw_planned_badge(app, frame, row.control, clip);
             None
         }
     }

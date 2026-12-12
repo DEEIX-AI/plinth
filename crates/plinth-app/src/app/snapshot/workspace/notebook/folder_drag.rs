@@ -1,23 +1,14 @@
 use super::*;
 
 #[test]
-fn notebook_folder_icon_fades_into_chevron_on_hover_and_toggles_smoothly() {
+fn notebook_folder_icon_toggles_expansion() {
     let (mut app, root) = note_app("minc-folder-hover-fade");
-    let folder = root.join("Recipes");
     let mint = root.join("薄荷.md");
     app.open_path(&mint);
     paint(&mut app);
 
     let row = row_of(&app, "Recipes");
     let at = tree_row_center(&app, row);
-    assert_eq!(app.panels.tree.fx.row_hover(&folder), 0.0);
-
-    app.on_mouse_move(at.0, at.1);
-    paint(&mut app);
-    assert!(
-        app.panels.tree.fx.row_hover(&folder) > 0.0,
-        "hovering folder row fades the single icon toward chevron"
-    );
 
     // Clicking the icon slot toggles expansion while keeping the open note active.
     let icon_x =
@@ -27,15 +18,6 @@ fn notebook_folder_icon_fades_into_chevron_on_hover_and_toggles_smoothly() {
     assert!(app.editor.workspace.as_ref().unwrap().rows()[row].expanded);
     assert!(!app.library_shown());
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&mint));
-
-    // Clicking away clears hot hover fade cleanly.
-    app.on_mouse_move(
-        app.layout.editor.x + app.layout.editor.w * 0.5,
-        app.layout.editor.y + app.layout.editor.h * 0.5,
-    );
-    for _ in 0..4 {
-        paint(&mut app);
-    }
 
     std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
 }
@@ -147,9 +129,6 @@ fn notebook_sidebar_drag_keeps_rows_stationary_and_suppresses_noop_self_slot() {
     paint(&mut app);
 
     assert!(app.tree_dragging().is_some_and(|d| d.reorder.is_some()));
-    for entry in app.editor.workspace.as_ref().unwrap().rows() {
-        assert_eq!(app.panels.tree.fx.row_offset(&entry.path), 0.0);
-    }
 
     // Hovering back onto the dragged row's own slot suppresses no-op reorder indicators.
     app.on_mouse_move(from.0 + 6.0, from.1);

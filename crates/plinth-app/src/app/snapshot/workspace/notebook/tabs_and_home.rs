@@ -8,9 +8,9 @@ fn auto_save_defaults_on_and_tabs_and_status_behave_as_configured() {
     let mint = root.join("薄荷.md");
     let tea = root.join("Recipes/茶.md");
 
-    // Auto-Save defaults ON, and Settings switches it ON <-> OFF.
+    // Auto-Save defaults to AfterDelay (index 2).
     assert_eq!(app.effective_auto_save(), AutoSave::AfterDelay);
-    assert!(app.switch_on(crate::layout::Setting::AutoSave));
+    assert_eq!(app.segmented_index(crate::layout::Setting::AutoSave), 2);
     app.open_path(&mint);
     paint(&mut app);
     assert!(!app.tab_strip_shown());
@@ -40,14 +40,14 @@ fn auto_save_defaults_on_and_tabs_and_status_behave_as_configured() {
     assert_eq!(app.editor.documents[0].path.as_ref(), Some(&tea));
     assert_eq!(app.editor.documents[1].path.as_ref(), Some(&mint));
 
-    app.settings_toggle(crate::layout::Setting::AutoSave);
+    app.set_segmented_choice(crate::layout::Setting::AutoSave, 0);
     assert_eq!(app.config.auto_save, Some(AutoSave::Off));
     assert_eq!(app.effective_auto_save(), AutoSave::Off);
-    assert!(!app.switch_on(crate::layout::Setting::AutoSave));
+    assert_eq!(app.segmented_index(crate::layout::Setting::AutoSave), 0);
 
-    app.settings_toggle(crate::layout::Setting::AutoSave);
+    app.set_segmented_choice(crate::layout::Setting::AutoSave, 2);
     assert_eq!(app.config.auto_save, Some(AutoSave::AfterDelay));
-    assert!(app.switch_on(crate::layout::Setting::AutoSave));
+    assert_eq!(app.segmented_index(crate::layout::Setting::AutoSave), 2);
 
     // Status state reflects Editing (auto-save ON), Unsaved (auto-save OFF), and Saved notice.
     app.run(Command::Insert("hello ".into()));

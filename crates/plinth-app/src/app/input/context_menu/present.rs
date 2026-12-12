@@ -114,11 +114,9 @@ impl App {
             self.submit_name_input();
         }
 
-        let tab = self
+        let document = self
             .tab_at(x, y)
             .and_then(|(index, _)| self.editor.documents.get(index));
-        let title = self.hits.document_title.contains(x, y);
-        let document = tab.or_else(|| self.editor.active().filter(|_| title));
         let target = if let Some(doc) = document {
             MenuTarget::Tab(doc.id)
         } else if self.sidebar_flat_list()
@@ -374,30 +372,14 @@ impl App {
                 }
                 entries
             }
-            MenuTarget::DropFolder => (0..plinth_config::FolderDrop::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::DropFolder(i), true))
-                .collect(),
             MenuTarget::MarkdownDropFileAction => (0..plinth_config::DropFileAction::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::MarkdownDropFileAction(i), true))
-                .collect(),
-            MenuTarget::DefaultLineEnding => (0..plinth_config::DefaultEol::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::DefaultLineEnding(i), true))
                 .collect(),
             MenuTarget::FilesVisibility => (0..plinth_config::FileTreeVisibility::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FilesVisibility(i), true))
                 .collect(),
             MenuTarget::FileTreeSortOrder => (0..plinth_config::FileTreeSortOrder::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::FileTreeSortOrder(i), true))
-                .collect(),
-            MenuTarget::LayoutPreset => plinth_config::LayoutPreset::ALL
-                .into_iter()
-                .map(|preset| MenuEntry::Item(MenuCommand::LayoutPreset(preset), true))
-                .collect(),
-            MenuTarget::TabBarMode => (0..plinth_config::TabBarMode::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::TabBarMode(i), true))
-                .collect(),
-            MenuTarget::TreeMenuStyle => (0..plinth_config::TreeMenuStyle::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::TreeMenuStyle(i), true))
                 .collect(),
             MenuTarget::SettingsLanguage => {
                 let mut entries: Vec<MenuEntry> = plinth_i18n::LocaleChoice::ALL
@@ -421,25 +403,13 @@ impl App {
                 .map(|i| MenuEntry::Item(MenuCommand::ExternalFileOpen(i), true))
                 .collect(),
             MenuTarget::NetworkProxy => menus::network_proxy_menu(),
-            MenuTarget::SyncConflictPolicy => (0..plinth_config::SyncConflictPolicy::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::SyncConflictPolicy(i), true))
-                .collect(),
             MenuTarget::ExportPreset => (0..self.export_presets.presets.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportPreset(i), true))
                 .collect(),
             MenuTarget::ExportSubpagePreset => (0..self.export_presets.presets.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportSubpagePreset(i), true))
                 .collect(),
-            MenuTarget::ExportPdfPageSize => (0..plinth_config::PdfPageSize::ALL.len())
-                .map(|i| MenuEntry::Item(MenuCommand::ExportPdfPageSize(i), true))
-                .collect(),
-            MenuTarget::ExportMarkdownFrontMatter => (0..plinth_config::FrontMatterExport::ALL
-                .len())
-                .map(|i| MenuEntry::Item(MenuCommand::ExportMarkdownFrontMatter(i), true))
-                .collect(),
             MenuTarget::DefaultShell => default_shell_menu(self.terminal.shells.len()),
-            MenuTarget::TerminalPosition => terminal_position_menu(),
-            MenuTarget::TerminalTabPosition => terminal_tab_position_menu(),
             MenuTarget::OptionAsMeta => option_as_meta_menu(),
             &MenuTarget::Font(setting) => font_menu(setting, self.font_value(setting).as_deref()),
             MenuTarget::Project => {
@@ -869,26 +839,16 @@ impl App {
                 | MenuTarget::ParagraphSpacing
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
-                | MenuTarget::DropFolder
                 | MenuTarget::MarkdownDropFileAction
-                | MenuTarget::DefaultLineEnding
                 | MenuTarget::FilesVisibility
                 | MenuTarget::FileTreeSortOrder
-                | MenuTarget::LayoutPreset
-                | MenuTarget::TabBarMode
-                | MenuTarget::TreeMenuStyle
                 | MenuTarget::SettingsLanguage
                 | MenuTarget::OpenFolderMode
                 | MenuTarget::ExternalFileOpen
                 | MenuTarget::NetworkProxy
                 | MenuTarget::DefaultShell
-                | MenuTarget::SyncConflictPolicy
                 | MenuTarget::ExportPreset
                 | MenuTarget::ExportSubpagePreset
-                | MenuTarget::ExportPdfPageSize
-                | MenuTarget::ExportMarkdownFrontMatter
-                | MenuTarget::TerminalPosition
-                | MenuTarget::TerminalTabPosition
                 | MenuTarget::OptionAsMeta
                 | MenuTarget::Font(_)
                 | MenuTarget::DocumentMore
@@ -906,26 +866,16 @@ impl App {
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
-            MenuTarget::DropFolder => Some(Setting::DropFolder),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),
-            MenuTarget::DefaultLineEnding => Some(Setting::DefaultLineEnding),
             MenuTarget::FilesVisibility => Some(Setting::FilesVisibility),
             MenuTarget::FileTreeSortOrder => Some(Setting::FileTreeSortOrder),
-            MenuTarget::LayoutPreset => Some(Setting::LayoutPreset),
-            MenuTarget::TabBarMode => Some(Setting::TabBarMode),
-            MenuTarget::TreeMenuStyle => Some(Setting::TreeMenuStyle),
             MenuTarget::SettingsLanguage => Some(Setting::Language),
             MenuTarget::OpenFolderMode => Some(Setting::OpenFolder),
             MenuTarget::ExternalFileOpen => Some(Setting::ExternalFileOpen),
             MenuTarget::NetworkProxy => Some(Setting::NetworkProxy),
             MenuTarget::DefaultShell => Some(Setting::TerminalShell),
-            MenuTarget::SyncConflictPolicy => Some(Setting::SyncConflictPolicy),
             MenuTarget::ExportPreset => Some(Setting::ExportPreset),
             MenuTarget::ExportSubpagePreset => Some(Setting::ExportSubpagePreset),
-            MenuTarget::ExportPdfPageSize => Some(Setting::ExportPdfPageSize),
-            MenuTarget::ExportMarkdownFrontMatter => Some(Setting::ExportMarkdownFrontMatter),
-            MenuTarget::TerminalPosition => Some(Setting::TerminalPosition),
-            MenuTarget::TerminalTabPosition => Some(Setting::TerminalTabPosition),
             MenuTarget::OptionAsMeta => Some(Setting::TerminalOptionAsMeta),
             MenuTarget::Font(setting) => Some(setting),
             _ => None,
@@ -963,7 +913,6 @@ impl App {
             entries: entries.clone(),
             popup: None,
         });
-        self.sync_sidebar_footer();
         self.set_hover(Hover::None);
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己

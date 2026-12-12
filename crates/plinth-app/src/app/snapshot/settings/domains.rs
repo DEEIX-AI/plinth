@@ -27,15 +27,6 @@ fn settings_pages_map_to_expected_domains() {
     assert_eq!(Setting::Repository.page(), Some(SettingsPage::About));
     assert_eq!(Setting::License.page(), Some(SettingsPage::About));
 
-    assert!(!Setting::SyncProfileForm.is_planned());
-    assert!(!Setting::ExportPresetsManager.is_planned());
-    assert!(!Setting::Language.is_planned());
-    assert!(
-        Setting::all(crate::layout::Modules { terminal: true })
-            .into_iter()
-            .all(|s| !s.is_planned())
-    );
-
     // Graduated dev settings live in their semantic domains with real controls.
     for markdown_real in [
         Setting::MarkdownStrictMode,
@@ -64,7 +55,6 @@ fn settings_pages_map_to_expected_domains() {
         Setting::MarkdownDiagramCollapseTall,
     ] {
         assert_eq!(markdown_real.page(), Some(SettingsPage::Markdown));
-        assert!(!markdown_real.is_planned());
     }
     for editor_real in [
         Setting::MarkdownAutoPair,
@@ -82,7 +72,6 @@ fn settings_pages_map_to_expected_domains() {
         Setting::SpellCheckDictionary,
     ] {
         assert_eq!(editor_real.page(), Some(SettingsPage::Editor));
-        assert!(!editor_real.is_planned());
     }
     for workspace_real in [
         Setting::AutoSave,
@@ -99,7 +88,6 @@ fn settings_pages_map_to_expected_domains() {
         Setting::MarkdownDropFileAction,
     ] {
         assert_eq!(workspace_real.page(), Some(SettingsPage::Workspace));
-        assert!(!workspace_real.is_planned());
     }
     assert_eq!(
         Setting::AutoSave.control(),
@@ -140,7 +128,6 @@ fn settings_pages_map_to_expected_domains() {
         Setting::CleanUnusedImages,
     ] {
         assert_eq!(images_real.page(), Some(SettingsPage::Images));
-        assert!(!images_real.is_planned());
     }
     assert_eq!(
         Setting::ImageInsertAction.control(),
@@ -159,18 +146,15 @@ fn settings_pages_map_to_expected_domains() {
         crate::layout::SettingControl::Button
     );
     assert_eq!(Setting::SyncConflictPolicy.page(), Some(SettingsPage::Sync));
-    assert!(!Setting::SyncConflictPolicy.is_planned());
     assert_eq!(
         Setting::SyncConflictPolicy.control(),
         crate::layout::SettingControl::Segmented
     );
     assert_eq!(Setting::SyncStatusOverview.page(), Some(SettingsPage::Sync));
-    assert!(!Setting::SyncStatusOverview.is_planned());
     assert_eq!(
         Setting::SyncStatusOverview.control(),
         crate::layout::SettingControl::CopyValue
     );
-    assert!(!Setting::SyncProfileForm.is_planned());
     assert_eq!(Setting::SyncProfileForm.page(), Some(SettingsPage::Sync));
     assert_eq!(
         Setting::SyncProfileForm.control(),
@@ -192,7 +176,6 @@ fn settings_pages_map_to_expected_domains() {
         Setting::ExportMarkdownWikilinks,
     ] {
         assert_eq!(export_real.page(), Some(SettingsPage::ImportExport));
-        assert!(!export_real.is_planned());
     }
     assert_eq!(
         Setting::ExportAfterAction.control(),
@@ -228,12 +211,10 @@ fn settings_pages_map_to_expected_domains() {
         Setting::AgentRescan.control(),
         crate::layout::SettingControl::Button
     );
-    assert!(!Setting::CopyDiagnostics.is_planned());
     assert_eq!(
         Setting::CopyDiagnostics.control(),
         crate::layout::SettingControl::Button
     );
-    assert!(!Setting::OpenLogsDirectory.is_planned());
     assert_eq!(
         Setting::OpenLogsDirectory.control(),
         crate::layout::SettingControl::Button
@@ -254,10 +235,6 @@ fn all_settings_graduated_with_zero_planned_placeholders_left() {
 
     let mut app = blank_app(false);
     app.open_settings();
-
-    for setting in Setting::all(app.settings_modules()) {
-        assert!(!setting.is_planned(), "{setting:?} should not be Planned");
-    }
 
     for (entry, page) in [
         (Setting::SyncProfileForm, SettingsPage::Sync),

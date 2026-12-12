@@ -114,7 +114,6 @@ impl App {
 
     pub(in crate::app) fn set_export_pdf_page_size(&mut self, choice: plinth_config::PdfPageSize) {
         self.config.export_pdf_page_size = Some(choice);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }
@@ -124,7 +123,6 @@ impl App {
         choice: plinth_config::FrontMatterExport,
     ) {
         self.config.export_markdown_front_matter = Some(choice);
-        self.reset_settings_demos();
         self.save_config();
         self.request_redraw();
     }

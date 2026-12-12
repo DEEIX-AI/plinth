@@ -22,7 +22,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         frame.measure(font, size, text)
     });
     let max_scroll = layout.max_scroll();
-    app.settings.extensions_content_h = layout.content_h;
 
     draw_overview(app, frame, &layout.overview, body);
     if let Some((rect, lines, desc_top)) = &layout.empty_card {

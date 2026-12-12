@@ -8,7 +8,6 @@ use web_time::{Duration, SystemTime};
 
 use super::*;
 use crate::app::NoticeKind;
-use crate::app::input::context_menu::{MenuCommand, MenuTarget};
 use crate::app::sync::validate_sync_binding;
 use crate::layout::{Setting, SettingsPage};
 
@@ -198,8 +197,7 @@ fn settings_sync_controls_and_conflict_policy_persist() {
     }
     assert!(layout.row(Setting::SyncConflictPolicy).is_some());
 
-    app.open_context_menu(MenuTarget::SyncConflictPolicy, (100.0, 100.0));
-    app.run_menu_command(MenuCommand::SyncConflictPolicy(1));
+    app.set_segmented_choice(Setting::SyncConflictPolicy, 1);
     assert_eq!(
         app.config.sync_conflict_policy,
         Some(SyncConflictPolicy::AlwaysAsk)

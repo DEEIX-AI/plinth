@@ -371,8 +371,6 @@ pub enum Setting {
     DiffInline,
     /// 文件树把连续的单子目录合并显示为一行。
     CompactFolders,
-    /// 预览标签：在文件树中单击文件时在预览标签中打开。
-    PreviewOnClick,
     /// macOS 上将 Plinth 设为 `.md` / `.markdown` 的系统默认打开方式。
     DefaultMarkdownApp,
     /// Markdown 预览显示行号（`markdown.lineNumbers`）。
@@ -430,8 +428,6 @@ pub enum Setting {
     TerminalApplicationPriority,
     /// 终端中用作 Meta 键的 ⌥（只在 macOS 上列出）。
     TerminalOptionAsMeta,
-    /// 把目录拖进已打开目录的窗口时怎样处理（`dropFolder`）。
-    DropFolder,
     /// 终端模块的开关。
     TerminalModule,
     /// 扩展与插件体系总开关（`experimental.extensions`）。
@@ -619,11 +615,6 @@ pub enum Setting {
 }
 
 impl Setting {
-    /// 返回当前设置项是否为尚未接通实现的规划占位行。
-    pub fn is_planned(self) -> bool {
-        self.control() == SettingControl::Planned
-    }
-
     /// 名称或说明中是否含有 `query`；`query` 须已去掉首尾空白并转为小写，比较时不区分大小写。
     pub fn matches(self, query: &str) -> bool {
         let has = |text: &str| text.to_lowercase().contains(query);
@@ -706,8 +697,6 @@ pub enum SettingControl {
     Switch,
     /// 默认 shell、Git 程序：点击后弹出菜单或直接输入的值。
     Command,
-    /// 组下方的文字按钮。
-    Action,
     /// 点击后弹出菜单的值，显示当前选择。
     Choice,
     /// 「快捷键」页的搜索框；不按设置行排列，整页单独布局（[`KeysLayout`]）。
@@ -718,8 +707,6 @@ pub enum SettingControl {
     Link,
     /// 右侧的按钮（「检查更新」）。
     Button,
-    /// 尚未实现的规划项占位：右侧显示「计划中」徽标，不可点击或修改。
-    Planned,
 }
 
 /// 返回一段界面文字的函数；文字随当前界面语言变化，常量表中以此代替字符串。

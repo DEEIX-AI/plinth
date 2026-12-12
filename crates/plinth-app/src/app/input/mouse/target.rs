@@ -157,9 +157,6 @@ impl App {
         {
             return Target::WorkspaceHistory(index == 1);
         }
-        if self.hits.document_title.contains(x, y) {
-            return Target::Blocked;
-        }
         if self.tabs.new_tab.contains(x, y) {
             return Target::NewTab;
         }

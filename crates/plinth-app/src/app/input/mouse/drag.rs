@@ -72,9 +72,6 @@ impl App {
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
             self.request_redraw();
         }
-        self.panels.sidebar.hovered =
-            self.panels.sidebar.visible && self.layout.sidebar.contains(x, y);
-        self.sync_sidebar_footer();
         self.update_scrollbar_hover(x, y);
         self.track_pdf_tools(x, y);
 

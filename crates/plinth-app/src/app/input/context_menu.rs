@@ -218,34 +218,19 @@ pub enum MenuCommand {
     /// 设置中「默认文件位置」菜单的「选择文件夹…」。
     #[cfg(not(target_arch = "wasm32"))]
     DefaultFileLocationChoose,
-    /// 设置中「拖入目录」菜单的一项，参数为
-    /// [`FolderDrop::ALL`](plinth_config::FolderDrop::ALL) 中的序号（从 0 起）。
-    DropFolder(usize),
     /// 设置中「向正文拖入普通文件」菜单的一项，参数为
     /// [`DropFileAction::ALL`](plinth_config::DropFileAction::ALL) 中的序号（从 0 起）。
     MarkdownDropFileAction(usize),
-    /// 设置中「默认换行符」菜单的一项，参数为
-    /// [`DefaultEol::ALL`](plinth_config::DefaultEol::ALL) 中的序号（从 0 起）。
-    DefaultLineEnding(usize),
     /// 设置中「文件树可见性」菜单的一项，参数为
     /// [`FileTreeVisibility::ALL`](plinth_config::FileTreeVisibility::ALL) 中的序号（从 0 起）。
     FilesVisibility(usize),
     /// 设置工作区页中「文件树排序方式」菜单的一项，参数为
     /// [`FileTreeSortOrder::ALL`](plinth_config::FileTreeSortOrder::ALL) 中的序号（从 0 起）。
     FileTreeSortOrder(usize),
-    /// 设置外观页「标签栏显示模式」菜单的一项。
-    TabBarMode(usize),
-    /// 设置外观页「侧栏右键菜单风格」菜单的一项。
-    TreeMenuStyle(usize),
-    /// 设置中「同步冲突策略」菜单的一项，参数为
-    /// [`SyncConflictPolicy::ALL`](plinth_config::SyncConflictPolicy::ALL) 中的序号（从 0 起）。
-    SyncConflictPolicy(usize),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
     /// Preset selected for editing in the Export Presets Manager subpage.
     ExportSubpagePreset(usize),
-    ExportPdfPageSize(usize),
-    ExportMarkdownFrontMatter(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
     /// 设置通用页中「界面语言」菜单的扩展语言包（下标指向 `ExtensionRegistry::localizations`）。
     SettingsExternalLocale(usize),
@@ -303,10 +288,6 @@ pub enum MenuCommand {
     ParagraphSpacing(Option<usize>),
     /// 设置外观页中「段落间距」菜单的「自定义…」，进入输入框。
     ParagraphSpacingCustom,
-    /// 设置中终端「位置」菜单的一项：`true` 为右侧，`false` 为底部。
-    TerminalPosition(bool),
-    /// 设置中终端「标签位置」菜单的一项：`true` 为右侧，`false` 为顶部。
-    TerminalTabPosition(bool),
     /// 设置中「Meta 键」菜单的一项，参数为
     /// [`OptionAsMeta::ALL`](plinth_config::OptionAsMeta::ALL) 中的序号（从 0 起）。
     OptionAsMeta(usize),
@@ -564,10 +545,6 @@ impl MenuCommand {
             MenuCommand::NetworkProxySystem => t!("settings-network-proxy-system"),
             MenuCommand::NetworkProxyDirect => t!("settings-network-proxy-direct"),
             MenuCommand::NetworkProxyCustom => t!("settings-network-proxy-custom"),
-            MenuCommand::TerminalPosition(false) => t!("settings-terminal-position-bottom"),
-            MenuCommand::TerminalPosition(true) => t!("settings-terminal-position-right"),
-            MenuCommand::TerminalTabPosition(false) => t!("settings-terminal-tab-position-top"),
-            MenuCommand::TerminalTabPosition(true) => t!("settings-terminal-tab-position-right"),
             MenuCommand::OptionAsMeta(i) => plinth_config::OptionAsMeta::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::option_as_meta_label(choice)),
@@ -627,15 +604,9 @@ impl MenuCommand {
             MenuCommand::DefaultFileLocationPreset(_) => "",
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::DefaultFileLocationChoose => t!("settings-default-file-location-choose"),
-            MenuCommand::DropFolder(i) => plinth_config::FolderDrop::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::drop_folder_label(choice)),
             MenuCommand::MarkdownDropFileAction(i) => plinth_config::DropFileAction::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::drop_file_action_label(choice)),
-            MenuCommand::DefaultLineEnding(i) => plinth_config::DefaultEol::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::default_eol_label(choice)),
             MenuCommand::FilesVisibility(i) => plinth_config::FileTreeVisibility::ALL
                 .get(i)
                 .map_or("", |&choice| crate::layout::files_visibility_label(choice)),
@@ -644,28 +615,9 @@ impl MenuCommand {
                 .map_or("", |&choice| {
                     crate::layout::file_tree_sort_order_label(choice)
                 }),
-            MenuCommand::TabBarMode(i) => plinth_config::TabBarMode::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::tab_bar_mode_label(choice)),
-            MenuCommand::TreeMenuStyle(i) => plinth_config::TreeMenuStyle::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::tree_menu_style_label(choice)),
             MenuCommand::SettingsLanguage(choice) => crate::layout::language_label(choice),
             MenuCommand::SettingsExternalLocale(_) => "",
             MenuCommand::OpenFolderMode(choice) => crate::layout::open_folder_label(choice),
-            MenuCommand::SyncConflictPolicy(i) => plinth_config::SyncConflictPolicy::ALL
-                .get(i)
-                .map_or("", |&choice| {
-                    crate::layout::sync_conflict_policy_label(choice)
-                }),
-            MenuCommand::ExportPdfPageSize(i) => plinth_config::PdfPageSize::ALL
-                .get(i)
-                .map_or("", |&choice| crate::layout::pdf_page_size_label(choice)),
-            MenuCommand::ExportMarkdownFrontMatter(i) => plinth_config::FrontMatterExport::ALL
-                .get(i)
-                .map_or("", |&choice| {
-                    crate::layout::front_matter_export_label(choice)
-                }),
             MenuCommand::FontDefault => t!("settings-font-default"),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::RevealTheme => t!("settings-theme-reveal"),
@@ -964,32 +916,16 @@ pub enum MenuTarget {
     StartupBehavior,
     /// 设置的工作区页中的「默认文件位置」。
     DefaultFileLocation,
-    /// 设置的工作区页中的「拖入目录」。
-    DropFolder,
     /// 设置的工作区页中的「向正文拖入文件」。
     MarkdownDropFileAction,
-    /// 设置的编辑器页中的「默认换行符」。
-    DefaultLineEnding,
     /// 设置的工作区页中的「文件树可见性」。
     FilesVisibility,
     /// 设置工作区页中的「文件树排序方式」。
     FileTreeSortOrder,
-    /// 设置的外观页中的「布局预设」。
-    LayoutPreset,
-    /// 设置的外观页中的「标签栏显示模式」。
-    TabBarMode,
-    /// 设置的外观页中的「侧栏右键菜单风格」。
-    TreeMenuStyle,
-    /// 设置的「文件与同步」页中的「同步冲突策略」。
-    SyncConflictPolicy,
     /// Active export preset dropdown in Import & Export settings.
     ExportPreset,
     /// Preset selector dropdown inside the Export Presets Manager subpage.
     ExportSubpagePreset,
-    /// 设置的「导入与导出」页中的「默认 PDF 纸张尺寸」。
-    ExportPdfPageSize,
-    /// 设置的「导入与导出」页中的「导出 Markdown YAML 属性」。
-    ExportMarkdownFrontMatter,
     SettingsLanguage,
     OpenFolderMode,
     /// 设置通用页中的「外部文件打开方式」。
@@ -1018,10 +954,6 @@ pub enum MenuTarget {
     ParagraphSpacing,
     /// 设置的终端页中的「默认 Shell」。
     DefaultShell,
-    /// 设置的终端页中的「位置」。
-    TerminalPosition,
-    /// 设置的终端页中的「标签位置」。
-    TerminalTabPosition,
     /// 设置的终端页中的「Meta 键」。
     OptionAsMeta,
     /// 设置中字体一行的下拉按钮。

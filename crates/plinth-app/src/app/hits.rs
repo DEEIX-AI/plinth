@@ -35,7 +35,6 @@ pub struct Hits {
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: Vec<(Rect, usize)>,
     pub(crate) workspace_history: [Rect; 2],
-    pub(crate) document_title: Rect,
     /// 文件树工具栏各按钮的位置，绘制时填入，点击时使用。
     pub(crate) tree_tools: Vec<(Rect, TreeTool)>,
     /// 工具栏收起后「⋯」按钮的位置；所有按钮都放得下时为 `None`。
@@ -170,7 +169,6 @@ impl Hits {
             status,
             crumbs,
             workspace_history,
-            document_title,
             tree_tools,
             tree_more,
             tree_segments,
@@ -224,7 +222,6 @@ impl Hits {
         status.clear();
         crumbs.clear();
         *workspace_history = Default::default();
-        *document_title = Rect::default();
         tree_tools.clear();
         *tree_more = None;
         tree_segments.clear();

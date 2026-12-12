@@ -328,13 +328,6 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::DropFolder => {
-                if let MenuCommand::DropFolder(i) = command
-                    && let Some(&choice) = plinth_config::FolderDrop::ALL.get(i)
-                {
-                    self.set_drop_folder(choice);
-                }
-            }
             MenuTarget::MarkdownDropFileAction => {
                 if let MenuCommand::MarkdownDropFileAction(i) = command
                     && let Some(&choice) = plinth_config::DropFileAction::ALL.get(i)
@@ -342,13 +335,6 @@ impl App {
                     self.config.markdown_drop_file_action = Some(choice);
                     self.save_config();
                     self.request_redraw();
-                }
-            }
-            MenuTarget::DefaultLineEnding => {
-                if let MenuCommand::DefaultLineEnding(i) = command
-                    && let Some(&choice) = plinth_config::DefaultEol::ALL.get(i)
-                {
-                    self.set_default_line_ending(choice);
                 }
             }
             MenuTarget::FilesVisibility => {
@@ -363,25 +349,6 @@ impl App {
                     && let Some(&choice) = plinth_config::FileTreeSortOrder::ALL.get(i)
                 {
                     self.set_file_tree_sort_order(choice);
-                }
-            }
-            MenuTarget::LayoutPreset => {
-                if let MenuCommand::LayoutPreset(preset) = command {
-                    self.apply_layout_preset(preset);
-                }
-            }
-            MenuTarget::TabBarMode => {
-                if let MenuCommand::TabBarMode(i) = command
-                    && let Some(&choice) = plinth_config::TabBarMode::ALL.get(i)
-                {
-                    self.set_tab_bar_mode(choice);
-                }
-            }
-            MenuTarget::TreeMenuStyle => {
-                if let MenuCommand::TreeMenuStyle(i) = command
-                    && let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(i)
-                {
-                    self.set_tree_menu_style(choice);
                 }
             }
             MenuTarget::SettingsLanguage => match command {
@@ -425,15 +392,6 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::SyncConflictPolicy => {
-                if let MenuCommand::SyncConflictPolicy(i) = command
-                    && let Some(&choice) = plinth_config::SyncConflictPolicy::ALL.get(i)
-                {
-                    self.config.sync_conflict_policy = Some(choice);
-                    self.save_config();
-                    self.request_redraw();
-                }
-            }
             MenuTarget::ExportPreset => {
                 if let MenuCommand::ExportPreset(i) = command {
                     self.select_export_preset(i);
@@ -442,20 +400,6 @@ impl App {
             MenuTarget::ExportSubpagePreset => {
                 if let MenuCommand::ExportSubpagePreset(i) = command {
                     self.export_subpage_select_preset(i);
-                }
-            }
-            MenuTarget::ExportPdfPageSize => {
-                if let MenuCommand::ExportPdfPageSize(i) = command
-                    && let Some(&choice) = plinth_config::PdfPageSize::ALL.get(i)
-                {
-                    self.set_export_pdf_page_size(choice);
-                }
-            }
-            MenuTarget::ExportMarkdownFrontMatter => {
-                if let MenuCommand::ExportMarkdownFrontMatter(i) = command
-                    && let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(i)
-                {
-                    self.set_export_markdown_front_matter(choice);
                 }
             }
             MenuTarget::DefaultShell => match command {
@@ -470,16 +414,6 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::TerminalPosition => {
-                if let MenuCommand::TerminalPosition(right) = command {
-                    self.set_terminal_position(right);
-                }
-            }
-            MenuTarget::TerminalTabPosition => {
-                if let MenuCommand::TerminalTabPosition(right) = command {
-                    self.set_terminal_tab_position(right);
-                }
-            }
             MenuTarget::OptionAsMeta => {
                 if let MenuCommand::OptionAsMeta(i) = command
                     && let Some(&choice) = plinth_config::OptionAsMeta::ALL.get(i)

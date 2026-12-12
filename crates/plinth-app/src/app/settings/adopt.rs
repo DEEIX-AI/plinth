@@ -10,7 +10,7 @@ impl App {
     pub(crate) fn adopt_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
         let new = &self.config;
-        if old.keymap != new.keymap || old.shortcuts != new.shortcuts {
+        if old.shortcuts != new.shortcuts {
             self.reinstall_keymap();
         }
         let new = &self.config;
@@ -18,7 +18,6 @@ impl App {
         let fonts = old.editor_font != new.editor_font
             || old.ui_font != new.ui_font
             || old.ui_size != new.ui_size
-            || old.ui_font_weight != new.ui_font_weight
             || old.markdown_body_font != new.markdown_body_font
             || old.markdown_heading_font != new.markdown_heading_font
             || old.editor_size != new.editor_size

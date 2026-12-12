@@ -132,7 +132,6 @@ impl App {
         self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
         self.place_outline();
-        self.sync_sidebar_footer();
         self.clamp_flat_scroll();
         self.sync_library();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。

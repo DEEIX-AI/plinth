@@ -952,7 +952,7 @@ fn clicking_blank_sidebar_area_returns_to_library_home() {
 }
 
 #[test]
-fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
+fn notebook_footer_appears_and_toggles_flat_list() {
     use crate::app::workspace::SidebarFileMode;
 
     let (mut app, root) = note_app("minc-footer-flat");
@@ -961,12 +961,9 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
     std::fs::write(root.join("data.json"), "{\"a\":1}\n").unwrap();
     paint(&mut app);
 
-    // 默认未悬停在侧栏时底部栏以低透明度常驻显示，且不遮挡文件树底部、支持直接点击。
-    assert!(!app.sidebar_footer_wanted());
-    assert_eq!(
-        app.sidebar_footer_opacity(),
-        crate::app::workspace::notebook::FOOTER_IDLE_OPACITY
-    );
+    // 底部栏常驻显示，且不遮挡文件树底部、支持直接点击。
+    assert!(app.sidebar_footer_present());
+    assert_eq!(app.sidebar_footer_opacity(), 1.0);
     assert!(app.layout.tree.bottom() <= app.panels.sidebar.navigation.footer.y);
     let view_btn = app.panels.sidebar.navigation.view_mode;
     assert_eq!(
@@ -974,10 +971,9 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
         Some(crate::app::workspace::notebook::SidebarTarget::ViewModeToggle)
     );
 
-    // 悬停到侧栏任意位置时底部栏出现，点击右侧切换按钮切换到平铺列表。
+    // 悬停到侧栏任意位置时底部栏保持完全不透明，点击右侧切换按钮切换到平铺列表。
     app.on_mouse_move(app.layout.sidebar.x + 24.0, app.layout.sidebar.y + 80.0);
     paint(&mut app);
-    assert!(app.sidebar_footer_wanted());
     assert_eq!(app.sidebar_footer_opacity(), 1.0);
     press(&mut app, view_btn);
     paint(&mut app);
@@ -1005,14 +1001,10 @@ fn notebook_footer_appears_on_sidebar_hover_and_toggles_flat_list() {
     paint(&mut app);
     assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&paths[0]));
 
-    // 鼠标移出侧栏后底部栏回到常驻低透明度。
+    // 鼠标移出侧栏后底部栏仍常驻保持不透明。
     app.on_mouse_move(app.layout.editor.x + 40.0, app.layout.editor.y + 40.0);
     paint(&mut app);
-    assert!(!app.sidebar_footer_wanted());
-    assert_eq!(
-        app.sidebar_footer_opacity(),
-        crate::app::workspace::notebook::FOOTER_IDLE_OPACITY
-    );
+    assert_eq!(app.sidebar_footer_opacity(), 1.0);
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
@@ -1093,23 +1085,12 @@ fn notebook_new_tab_button_opens_empty_tab_and_preserves_existing_tabs() {
 }
 
 #[test]
-fn notebook_footer_animates_with_curve_and_new_tab_is_icon_only_with_tooltip() {
-    use crate::app::animation::{Clock, FOOTER_FADE_IN};
-
+fn notebook_footer_stays_opaque_and_new_tab_is_icon_only_with_tooltip() {
     let (mut app, root) = note_app("minc-footer-curve-newtab");
     app.config.ui_animations = Some(true);
     paint(&mut app);
 
-    // 验证底部栏淡入使用三次缓出曲线（从 idle 淡入至 1.0：0.55 + 0.45 * 0.875）。
-    let idle = crate::app::workspace::notebook::FOOTER_IDLE_OPACITY;
-    assert_eq!(app.sidebar_footer_opacity(), idle);
-    app.panels.sidebar.footer_shown = true;
-    app.panels.sidebar.footer_fade = Some((
-        idle,
-        1.0,
-        Clock::stopped(FOOTER_FADE_IN, FOOTER_FADE_IN / 2),
-    ));
-    assert!((app.sidebar_footer_opacity() - (idle + (1.0 - idle) * 0.875)).abs() < 1e-6);
+    assert_eq!(app.sidebar_footer_opacity(), 1.0);
 
     // 新建标签页为纯图标按钮并带有悬停提示。
     let new_tab = app.tabs.new_tab;

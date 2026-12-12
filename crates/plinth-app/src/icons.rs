@@ -260,10 +260,9 @@ pub fn plus(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color
     lucide(frame, LucideIcon::Plus, (cx, cy), size * 1.4, color, clip);
 }
 
-/// 绘制减号，笔宽和长度与加号相同。
+/// 绘制减号（Lucide `minus`），尺寸按与 [`plus`] 对称的方式缩放。
 pub fn minus(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
-    let h = size / 2.0;
-    frame.stroke(&[Stroke::Line(cx - h, cy, cx + h, cy)], STROKE, color, clip);
+    lucide(frame, LucideIcon::Minus, (cx, cy), size * 1.4, color, clip);
 }
 
 /// 至多 `N` 个笔画的定长缓冲，用于在栈上拼接一个图标的笔画。
@@ -351,18 +350,9 @@ pub fn return_key(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, cli
     frame.stroke(&shapes, RING_STROKE, color, clip);
 }
 
-/// 绘制「下载」图标，约 10×11，和「发布」图标上下对称：向下的箭头，下面是托盘。
-pub fn download(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (top, bottom) = (cy - RING, cy + RING);
-    let tip = cy + 2.5;
-    let arm = 3.0;
-    let shapes = [
-        Stroke::Line(cx, top, cx, tip),
-        Stroke::Line(cx, tip, cx - arm, tip - arm),
-        Stroke::Line(cx, tip, cx + arm, tip - arm),
-        Stroke::Line(cx - 5.0, bottom, cx + 5.0, bottom),
-    ];
-    frame.stroke(&shapes, RING_STROKE, color, clip);
+/// 绘制「下载」图标（Lucide `download`）。
+pub fn download(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Download, center, 13.5, color, clip);
 }
 
 /// 绘制进度环，直径 11，和「刷新」图标的圆一样大：淡色 `track` 的整圆上，从 12 点钟起顺时针
@@ -443,14 +433,9 @@ pub fn locate(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     lucide(frame, LucideIcon::Crosshair, center, 14.5, color, clip);
 }
 
-/// 绘制「以列表显示」图标，约 12×10：左侧三个圆点，右侧三道等长的横线，表示平铺的各行。
-pub fn list_view(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let rows = [cy - 4.0, cy, cy + 4.0];
-    // 零长度的线段描边后呈圆点。
-    let dots = rows.map(|y| Stroke::Line(cx - 5.0, y, cx - 5.0, y));
-    let lines = rows.map(|y| Stroke::Line(cx - 2.0, y, cx + 6.0, y));
-    frame.stroke(&dots, 2.0, color, clip);
-    frame.stroke(&lines, RING_STROKE, color, clip);
+/// 绘制「以列表显示」图标（Lucide `list`）。
+pub fn list_view(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::List, center, 14.5, color, clip);
 }
 
 /// 绘制「更多操作」图标（Lucide `ellipsis`）。
@@ -529,52 +514,24 @@ pub fn panel(frame: &mut Frame<'_>, (cx, cy): (f32, f32), right: bool, color: Co
     frame.stroke(shapes.as_slice(), STROKE, color, clip);
 }
 
-/// 绘制「分栏」图标：与侧栏开关尺寸相同的圆角框，中央一道竖线分成左右两半（左侧为代码，右侧
-/// 为预览）。
-pub fn split(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (x, y) = (
-        (cx - SIDEBAR_WIDTH / 2.0).round() + 0.75,
-        (cy - 7.0).round() + 1.0,
-    );
-    let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
-    let mid = (x + w / 2.0).round() - 0.25;
-    let shapes: Strokes<9> = joined(&[
-        &rounded_outline(x, y, w, h, 3.0),
-        &[Stroke::Line(mid, y, mid, y + h)],
-    ]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+/// 绘制「分栏」图标（Lucide `columns-2`）。
+pub fn split(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Columns2, center, 15.0, color, clip);
 }
 
-/// 绘制「单栏」图标：与 [`split`] 尺寸相同的圆角框，中间一道横线分成上下两半（上面是改之前，
-/// 下面是改之后）。
-pub fn single_column(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (x, y) = (
-        (cx - SIDEBAR_WIDTH / 2.0).round() + 0.75,
-        (cy - 7.0).round() + 1.0,
-    );
-    let (w, h) = (SIDEBAR_WIDTH - 1.5, 12.0);
-    let mid = (y + h / 2.0).round() - 0.25;
-    let shapes: Strokes<9> = joined(&[
-        &rounded_outline(x, y, w, h, 3.0),
-        &[Stroke::Line(x, mid, x + w, mid)],
-    ]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+/// 绘制「单栏」图标（Lucide `rows-2`）。
+pub fn single_column(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Rows2, center, 15.0, color, clip);
 }
 
 /// 按缩放倍数 `k` 绘制 `split` 图标，用于出现与消失的动画。
 ///
-/// 线宽不变，坐标不取整；`k` 不小于 1 时直接调用 `split` 绘制原尺寸图标。
-pub fn split_scaled(frame: &mut Frame<'_>, (cx, cy): (f32, f32), k: f32, color: Color, clip: Rect) {
+/// `k` 不小于 1 时直接调用 [`split`] 绘制原尺寸图标。
+pub fn split_scaled(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, clip: Rect) {
     if k >= 1.0 {
-        return split(frame, (cx, cy), color, clip);
+        return split(frame, center, color, clip);
     }
-    let (w, h) = ((SIDEBAR_WIDTH - 1.5) * k, 12.0 * k);
-    let (x, y) = (cx - w / 2.0, cy - h / 2.0);
-    let shapes: Strokes<9> = joined(&[
-        &rounded_outline(x, y, w, h, 3.0 * k),
-        &[Stroke::Line(cx, y, cx, y + h)],
-    ]);
-    frame.stroke(shapes.as_slice(), STROKE, color, clip);
+    lucide(frame, LucideIcon::Columns2, center, 15.0 * k, color, clip);
 }
 
 /// 绘制终端图标（Lucide `terminal`）。
@@ -634,18 +591,9 @@ pub fn shrink(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: R
     frame.stroke(&arrow(-1.0), STROKE, color, clip);
 }
 
-/// 绘制「复制」图标，约 12×12：两张错开叠放的圆角方块，前面一张完整，后面一张只露出左上角。
-pub fn copy(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let (size, r, shift) = (8.0, 1.5, 3.5);
-    let (x, y) = (cx - size / 2.0 + shift / 2.0, cy - size / 2.0 + shift / 2.0);
-    frame.stroke(&rounded_outline(x, y, size, size, r), STROKE, color, clip);
-    let (bx, by) = (x - shift, y - shift);
-    let back = [
-        Stroke::Line(bx, y, bx, by + r),
-        Stroke::Arc(bx + r, by + r, r, -PI, -FRAC_PI_2),
-        Stroke::Line(bx + r, by, x, by),
-    ];
-    frame.stroke(&back, STROKE, color, clip);
+/// 绘制「复制」图标（Lucide `copy`）。
+pub fn copy(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Copy, center, 13.5, color, clip);
 }
 
 /// 绘制「编辑」铅笔图标（Lucide `pencil`）。
@@ -653,38 +601,14 @@ pub fn pencil(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rec
     lucide(frame, LucideIcon::Pencil, center, 14.0, color, clip);
 }
 
-/// 绘制「替换」双箭头图标，约 12×12：上下两条反向水平箭头，表示换图/交换资源。
-pub fn swap(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let strokes = [
-        // 上方箭头指向右。
-        Stroke::Line(cx - 5.0, cy - 2.5, cx + 5.0, cy - 2.5),
-        Stroke::Line(cx + 2.25, cy - 5.0, cx + 5.0, cy - 2.5),
-        Stroke::Line(cx + 2.25, cy, cx + 5.0, cy - 2.5),
-        // 下方箭头指向左。
-        Stroke::Line(cx + 5.0, cy + 2.5, cx - 5.0, cy + 2.5),
-        Stroke::Line(cx - 2.25, cy, cx - 5.0, cy + 2.5),
-        Stroke::Line(cx - 2.25, cy + 5.0, cx - 5.0, cy + 2.5),
-    ];
-    frame.stroke(&strokes, STROKE, color, clip);
+/// 绘制「替换」双箭头图标（Lucide `arrow-left-right`）。
+pub fn swap(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::ArrowLeftRight, center, 14.0, color, clip);
 }
 
-/// 绘制「删除」垃圾桶图标，约 12×12：顶盖、提手、桶身与两道竖纹。
-pub fn trash(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
-    let strokes = [
-        // 顶盖横线与提手。
-        Stroke::Line(cx - 5.0, cy - 3.0, cx + 5.0, cy - 3.0),
-        Stroke::Line(cx - 2.0, cy - 3.0, cx - 2.0, cy - 5.0),
-        Stroke::Line(cx - 2.0, cy - 5.0, cx + 2.0, cy - 5.0),
-        Stroke::Line(cx + 2.0, cy - 5.0, cx + 2.0, cy - 3.0),
-        // 桶身轮廓（略微收窄）。
-        Stroke::Line(cx - 3.75, cy - 3.0, cx - 3.0, cy + 5.0),
-        Stroke::Line(cx - 3.0, cy + 5.0, cx + 3.0, cy + 5.0),
-        Stroke::Line(cx + 3.0, cy + 5.0, cx + 3.75, cy - 3.0),
-        // 桶内两道竖线。
-        Stroke::Line(cx - 1.25, cy - 0.5, cx - 1.0, cy + 2.75),
-        Stroke::Line(cx + 1.25, cy - 0.5, cx + 1.0, cy + 2.75),
-    ];
-    frame.stroke(&strokes, STROKE, color, clip);
+/// 绘制「删除」垃圾桶图标（Lucide `trash-2`）。
+pub fn trash(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
+    lucide(frame, LucideIcon::Trash2, center, 14.0, color, clip);
 }
 
 /// 绘制「主菜单」图标（Lucide `menu`）。

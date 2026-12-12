@@ -534,18 +534,10 @@ impl Config {
             write: |config| config.ui_zoom.map(|zoom| number(f32::from(zoom))),
         },
         Field {
+            // 已移除全局字重配置：兼容旧配置文件，静默忽略并在写回时省略。
             key: "fontWeight",
-            read: |config, value, name, problems| {
-                let label = t!("config-label-font-weight");
-                let range = Config::FONT_WEIGHT_RANGE;
-                config.ui_font_weight =
-                    read_number(value, name, range, label, problems).map(|w| w.round() as u16);
-            },
-            write: |config| {
-                config
-                    .ui_font_weight
-                    .map(|weight| number(f32::from(weight)))
-            },
+            read: |_, _, _, _| {},
+            write: |_| None,
         },
         Field {
             // `titleBarStyle` 在配置中是字符串，读入后只保留是否用系统的标题栏。
@@ -980,20 +972,13 @@ impl Config {
         string_field!("proxy", network_proxy),
     ];
 
-    /// `keyboard` 一节：键位方案和改过的快捷键；命令名和按键写法由应用检查。
+    /// `keyboard` 一节：改过的快捷键；命令名和按键写法由应用检查。
     const KEYBOARD: &[Field<Self>] = &[
         Field {
+            // 已移除键位方案切换：兼容旧配置文件，静默忽略并在写回时省略。
             key: "keymap",
-            read: |config, value, name, problems| {
-                config.keymap = match value.as_str() {
-                    Some(key @ ("idea" | "vscode")) => Some(key.to_owned()),
-                    _ => {
-                        problems.push(t!("config-keymap-invalid", name = name));
-                        None
-                    }
-                }
-            },
-            write: |config| config.keymap.clone().map(Json::String),
+            read: |_, _, _, _| {},
+            write: |_| None,
         },
         Field {
             key: "shortcuts",

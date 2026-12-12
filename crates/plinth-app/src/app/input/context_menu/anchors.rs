@@ -159,7 +159,6 @@ mod tests {
             MenuTarget::LineEnding(doc),
             MenuTarget::Encoding(doc),
             MenuTarget::Language(doc),
-            MenuTarget::LayoutPreset,
             MenuTarget::Project,
             MenuTarget::TabList,
             MenuTarget::TreeTools,

@@ -37,8 +37,6 @@ impl App {
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
         self.pointer.cursor_inside = false;
-        self.panels.sidebar.hovered = false;
-        self.sync_sidebar_footer();
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }

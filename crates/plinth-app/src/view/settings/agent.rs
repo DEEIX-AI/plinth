@@ -26,7 +26,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
         frame.measure(font, size, text)
     });
     let max_scroll = layout.max_scroll();
-    app.settings.agent_content_h = layout.content_h;
 
     let now = Instant::now();
     let copied_setting = app

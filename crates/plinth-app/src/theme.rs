@@ -484,10 +484,6 @@ pub const SETTINGS_CARD_RADIUS: f32 = 10.0;
 pub const SETTINGS_DEMO_H: f32 = 64.0;
 /// 组上方标题行的高度（含与组之间的间距）。
 pub const SETTINGS_TITLE: f32 = 28.0;
-/// 组下方文字按钮（如「添加语言…」）的宽度。
-pub const SETTINGS_LINK_W: f32 = 120.0;
-/// 组下方文字按钮（如「添加语言…」）的高度。
-pub const SETTINGS_LINK_H: f32 = 30.0;
 /// 控件的高度。
 pub const SETTINGS_CONTROL_H: f32 = 28.0;
 /// 下拉菜单触发器文字左侧的内边距。

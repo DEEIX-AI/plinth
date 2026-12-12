@@ -416,23 +416,18 @@ impl App {
         use plinth_config::FolderDrop;
 
         if remember {
-            self.set_drop_folder(if add {
+            self.config.drop_folder = Some(if add {
                 FolderDrop::Add
             } else {
                 FolderDrop::Open
             });
+            self.save_config();
+            self.request_redraw();
         }
         if add {
             self.add_folder(path);
         } else {
             self.drop_plain(path, into);
         }
-    }
-
-    /// 设置把目录拖进已打开目录的窗口时怎样处理。
-    pub(in crate::app) fn set_drop_folder(&mut self, choice: plinth_config::FolderDrop) {
-        self.config.drop_folder = Some(choice);
-        self.save_config();
-        self.request_redraw();
     }
 }

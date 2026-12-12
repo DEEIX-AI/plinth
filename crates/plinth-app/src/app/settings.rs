@@ -88,10 +88,6 @@ pub struct SettingsState {
     pub copied: Option<(Setting, Instant)>,
     /// 本机 CLI Agent 与 Skill 环境只读探测缓存。
     pub(crate) agent_probe: agent_probe::AgentProbe,
-    /// 「连接 Agent」页最近一次绘制时的内容总高度（逻辑像素），用于滚动条和最大滚动范围。
-    pub agent_content_h: f32,
-    /// 「扩展 (Beta)」页最近一次绘制时的内容总高度（逻辑像素）。
-    pub extensions_content_h: f32,
     /// 设置卡片顶部交互演示动画的循环起点时刻。
     pub demo_epoch: Option<Instant>,
     /// 交互演示动画下次需要唤醒重绘的时刻。
@@ -482,8 +478,6 @@ impl App {
                 .module_fx
                 .terminal
                 .share(self.terminal_enabled()),
-            agent: 1.0,
-            extensions: 1.0,
             modules: self.settings_modules(),
             editing: self.settings.editing.as_ref().map(|(s, _)| *s),
             scroll: self.settings.scroll,
@@ -924,13 +918,11 @@ impl App {
             SettingControl::Font
             | SettingControl::Text
             | SettingControl::Command
-            | SettingControl::Action
             | SettingControl::Choice
             | SettingControl::Search
             | SettingControl::CopyValue
             | SettingControl::Link
-            | SettingControl::Button
-            | SettingControl::Planned => {}
+            | SettingControl::Button => {}
         }
     }
 
@@ -1024,15 +1016,13 @@ impl App {
         match setting.control() {
             SettingControl::Font | SettingControl::Text => self.settings_start_editing(setting),
             SettingControl::Switch => self.settings_toggle(setting),
-            SettingControl::Command
-            | SettingControl::Action
-            | SettingControl::Choice
-            | SettingControl::Button => self.settings_open_menu(setting),
+            SettingControl::Command | SettingControl::Choice | SettingControl::Button => {
+                self.settings_open_menu(setting)
+            }
             SettingControl::CopyValue => self.settings_copy_value(setting),
             SettingControl::Link => self.settings_open_link(setting),
             SettingControl::Stepper | SettingControl::Segmented => self.settings_step(true),
             SettingControl::Search => self.focus = Focus::KeySearch,
-            SettingControl::Planned => {}
         }
     }
 
@@ -1231,7 +1221,6 @@ impl App {
                     return;
                 }
                 self.panels.project_image_folder = value;
-                self.reset_settings_demos();
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;
@@ -1244,7 +1233,6 @@ impl App {
                 } else {
                     self.config.markdown_image_name = value;
                 }
-                self.reset_settings_demos();
                 self.settings.editing = None;
                 self.settings.editing_original = None;
                 self.settings.error = None;

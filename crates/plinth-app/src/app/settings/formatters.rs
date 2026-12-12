@@ -166,9 +166,7 @@ impl App {
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => *target == MenuTarget::DefaultFileLocation,
-            Setting::DropFolder => *target == MenuTarget::DropFolder,
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
-            Setting::SyncConflictPolicy => *target == MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => *target == MenuTarget::ExportSubpagePreset,
             Setting::TerminalOptionAsMeta => *target == MenuTarget::OptionAsMeta,
@@ -519,7 +517,7 @@ impl App {
     /// 设置菜单触发器当前显示的值，布局和绘制使用同一段文字。
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
-            content_width_label, default_eol_label, drop_folder_label, external_file_open_label,
+            content_width_label, default_eol_label, external_file_open_label,
             files_visibility_label, font_size_label, front_matter_export_label, language_label,
             letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
             paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
@@ -615,7 +613,6 @@ impl App {
                 }
                 t!("settings-default-file-location-none")
             }
-            Setting::DropFolder => drop_folder_label(self.config.drop_folder.unwrap_or_default()),
             Setting::MarkdownDropFileAction => crate::layout::drop_file_action_label(
                 self.config.markdown_drop_file_action.unwrap_or_default(),
             ),
@@ -942,23 +939,13 @@ impl App {
             Setting::LetterSpacing => MenuTarget::LetterSpacing,
             Setting::ContentWidth => MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => MenuTarget::ParagraphSpacing,
-            Setting::DefaultLineEnding => MenuTarget::DefaultLineEnding,
             Setting::FilesVisibility => MenuTarget::FilesVisibility,
             Setting::FileTreeSortOrder => MenuTarget::FileTreeSortOrder,
-            Setting::LayoutPreset => MenuTarget::LayoutPreset,
-            Setting::TabBarMode => MenuTarget::TabBarMode,
-            Setting::TreeMenuStyle => MenuTarget::TreeMenuStyle,
             Setting::StartupBehavior => MenuTarget::StartupBehavior,
             Setting::DefaultFileLocation => MenuTarget::DefaultFileLocation,
-            Setting::DropFolder => MenuTarget::DropFolder,
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
-            Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportSubpagePreset => MenuTarget::ExportSubpagePreset,
-            Setting::ExportPdfPageSize => MenuTarget::ExportPdfPageSize,
-            Setting::ExportMarkdownFrontMatter => MenuTarget::ExportMarkdownFrontMatter,
-            Setting::TerminalPosition => MenuTarget::TerminalPosition,
-            Setting::TerminalTabPosition => MenuTarget::TerminalTabPosition,
             Setting::TerminalOptionAsMeta => MenuTarget::OptionAsMeta,
             Setting::EditorFont | Setting::TerminalFont => MenuTarget::Font(setting),
             Setting::TerminalShell => MenuTarget::DefaultShell,

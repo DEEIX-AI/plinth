@@ -123,7 +123,7 @@ pub(super) fn control_rect(
     let control = setting.control();
     let (w, h) = match control {
         // 整行都可点击，或分段控件由 `compute_segments` 单独计算。
-        SettingControl::Action | SettingControl::Search | SettingControl::Segmented => return row,
+        SettingControl::Search | SettingControl::Segmented => return row,
         SettingControl::Choice => {
             let value_w = measure(SettingsMeasure::Popup(setting));
             let label_w = measure(SettingsMeasure::UiText(setting.label()));
@@ -153,11 +153,6 @@ pub(super) fn control_rect(
         }
         SettingControl::Switch => (SETTINGS_SWITCH_W, SETTINGS_SWITCH_H),
         SettingControl::Stepper => (SETTINGS_STEP_W * 2.0 + SETTINGS_VALUE_W, SETTINGS_CONTROL_H),
-        SettingControl::Planned => {
-            let label = plinth_i18n::t!("settings-badge-planned");
-            let w = (measure(SettingsMeasure::SmallText(label)) + 16.0).ceil();
-            (w, 20.0)
-        }
     };
     // 控件宽度不超过行宽减去左右内边距，并给左侧名称至少留出 80 像素。
     let w = w.min((row.w - SETTINGS_INSET * 2.0 - 80.0).max(0.0));

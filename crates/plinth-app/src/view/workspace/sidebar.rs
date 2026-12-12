@@ -236,8 +236,7 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
     let mut segments = Vec::new();
 
     for v in first..(first + visible).min(total) {
-        let (mut row, row_clip) =
-            tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
+        let (row, row_clip) = tree_row_slot_at_height(tree, scroll, v, block, hidden, row_height);
 
         // 输入行（重命名时是原条目所在的行）改为绘制输入框，不绘制条目。
         if editing == Some(v) {
@@ -253,9 +252,6 @@ fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             Some(at) if v > at => v - 1,
             _ => v,
         });
-
-        let drag_dy = app.panels.tree.fx.row_offset(&entry.path);
-        row.y += drag_dy;
 
         if row.bottom() <= row_clip.y || row.y >= row_clip.bottom() {
             continue;
@@ -352,9 +348,7 @@ fn draw_tree_entry(
     let selected = index.is_some_and(|i| ws.is_some_and(|w| w.is_selected(i)));
     let primary_selected = index.is_some_and(|i| ws.is_some_and(|w| w.selected == Some(i)));
     let hovered = index.is_some_and(|i| {
-        use crate::app::workspace::notebook::SidebarTarget;
-        matches!(app.pointer.hover,
-            Hover::TreeRow(row) | Hover::CloudBadge(row) | Hover::NotebookNav(SidebarTarget::FolderNew(row) | SidebarTarget::FolderContext(row)) if row == i)
+        matches!(app.pointer.hover, Hover::TreeRow(row) | Hover::CloudBadge(row) if row == i)
             || app.panels.tree.overflow.is_some_and(|(_, o)| o == i)
     });
 

@@ -266,7 +266,6 @@ fn round_trips_through_json() {
         ui_accent_color: Some("#285E50".to_string()),
         ui_word_count_unit: Some(WordCountUnit::Characters),
         smooth_scrolling: Some(false),
-        ui_font_weight: Some(500),
         tab_width: Some(8),
         auto_save: Some(AutoSave::AfterDelay),
         hot_exit: Some(false),
@@ -371,7 +370,6 @@ fn round_trips_through_json() {
         drop_folder: Some(FolderDrop::Add),
         system_proxy: Some(false),
         network_proxy: Some("http://127.0.0.1:7890".to_owned()),
-        keymap: Some("vscode".to_owned()),
         shortcuts: [
             ("quickOpen".to_owned(), vec!["cmd+p".to_owned()]),
             ("format".to_owned(), Vec::new()),
@@ -728,11 +726,15 @@ fn import_and_export_settings_round_trip_and_reject_invalid_values() {
 
 #[test]
 fn legacy_perf_hud_is_ignored_silently_and_not_serialized() {
-    let (parsed, problems) = Config::parse(r#"{"ui": {"perfHud": true, "persistentTabs": true}}"#);
+    let (parsed, problems) = Config::parse(
+        r#"{"ui": {"perfHud": true, "fontWeight": 500, "persistentTabs": true}, "keyboard": {"keymap": "vscode"}}"#,
+    );
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(parsed.ui_persistent_tabs, Some(true));
     let json = parsed.to_json();
     assert!(!json.contains("perfHud"));
+    assert!(!json.contains("fontWeight"));
+    assert!(!json.contains("keymap"));
     assert!(json.contains("persistentTabs"));
 }
 

@@ -82,7 +82,6 @@ pub(super) fn truncate_medium_end<'a>(
 pub(super) enum BadgeTone {
     Neutral,
     Accent,
-    Planned,
     Success,
 }
 
@@ -263,15 +262,6 @@ pub(super) fn badge(
             p.accent.alpha(if p.dark { 0.18 } else { 0.11 }),
             Some(p.accent.alpha(0.32)),
             p.accent,
-        ),
-        BadgeTone::Planned => (
-            if p.dark {
-                Color::hex(0xFFFFFF).alpha(0.05)
-            } else {
-                Color::hex(0x000000).alpha(0.04)
-            },
-            None,
-            p.text_dim,
         ),
         BadgeTone::Success => (p.git_added.alpha(0.12), None, p.git_added),
     };

@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 const ROW: f32 = 30.0;
 pub(crate) const FOOTER: f32 = 36.0;
 pub(crate) const EXPLORER_BAR_H: f32 = 30.0;
-pub(crate) const FOOTER_IDLE_OPACITY: f32 = 1.0;
 const RECENT_LIMIT: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +17,6 @@ pub(crate) enum SidebarTarget {
     NewFolder,
     CollapseAll,
     TreeMenu,
-    RootRow,
     FolderMenu,
     ViewModeToggle,
     Settings,
@@ -27,8 +25,6 @@ pub(crate) enum SidebarTarget {
     OpenFolder,
     Recent(usize),
     MoreFolders,
-    FolderNew(usize),
-    FolderContext(usize),
 }
 
 #[derive(Default)]
@@ -41,7 +37,6 @@ pub(crate) struct Navigation {
     pub(crate) new_folder: Rect,
     pub(crate) collapse_all: Rect,
     pub(crate) tree_menu: Rect,
-    pub(crate) root_row: Rect,
     pub(crate) folder_menu: Rect,
     pub(crate) view_mode: Rect,
     pub(crate) settings: Rect,
@@ -274,55 +269,12 @@ impl App {
             && self.panels.sidebar.visible
     }
 
-    pub(crate) fn sidebar_footer_wanted(&self) -> bool {
-        self.sidebar_footer_present()
-            && (self.notebook_menu_open(SidebarTarget::FolderMenu) || self.panels.sidebar.hovered)
-    }
-
     pub(crate) fn sidebar_footer_opacity(&self) -> f32 {
-        if !self.sidebar_footer_present() {
-            return 0.0;
-        }
-        if let Some((from, to, clock)) = self.panels.sidebar.footer_fade {
-            return clock.between(from, to);
-        }
-        if self.sidebar_footer_wanted() {
+        if self.sidebar_footer_present() {
             1.0
         } else {
-            FOOTER_IDLE_OPACITY
+            0.0
         }
-    }
-
-    pub(in crate::app) fn sync_sidebar_footer(&mut self) {
-        if !self.sidebar_footer_present() {
-            self.panels.sidebar.footer_shown = false;
-            self.panels.sidebar.footer_fade = None;
-            return;
-        }
-        let wanted = self.sidebar_footer_wanted();
-        if wanted == self.panels.sidebar.footer_shown {
-            return;
-        }
-        let current = match self.panels.sidebar.footer_fade {
-            Some((from, to, clock)) => clock.between(from, to),
-            None => {
-                if self.panels.sidebar.footer_shown {
-                    1.0
-                } else {
-                    FOOTER_IDLE_OPACITY
-                }
-            }
-        };
-        let target = if wanted { 1.0 } else { FOOTER_IDLE_OPACITY };
-        let duration = if wanted {
-            crate::app::animation::FOOTER_FADE_IN
-        } else {
-            crate::app::animation::FOOTER_FADE_OUT
-        };
-        self.panels.sidebar.footer_shown = wanted;
-        self.panels.sidebar.footer_fade =
-            self.clock(duration).map(|clock| (current, target, clock));
-        self.request_redraw();
     }
 
     pub(crate) fn sync_flat_notes(&mut self) {
@@ -368,10 +320,6 @@ impl App {
             self.panels.sidebar.flat_notes.scroll.clamp(0.0, max);
     }
 
-    pub(crate) fn notebook_folder_actions(&self, _x: f32, _y: f32) -> Option<(usize, Rect, Rect)> {
-        None
-    }
-
     pub(in crate::app) fn notebook_sidebar_at(&self, x: f32, y: f32) -> Option<SidebarTarget> {
         let nav = &self.panels.sidebar.navigation;
         if self.sidebar_footer_present() {
@@ -394,7 +342,6 @@ impl App {
             (nav.view_mode, SidebarTarget::ViewModeToggle),
             (nav.tree_menu, SidebarTarget::TreeMenu),
             (nav.collapse_all, SidebarTarget::CollapseAll),
-            (nav.root_row, SidebarTarget::RootRow),
             (nav.open_folder, SidebarTarget::OpenFolder),
             (nav.more, SidebarTarget::MoreFolders),
         ]
@@ -414,15 +361,8 @@ impl App {
                 {
                     return self.flat_row_at(y).map(SidebarTarget::FlatRow);
                 }
-                return None;
             }
-            let (index, new, more) = self.notebook_folder_actions(x, y)?;
-            if new.contains(x, y) {
-                Some(SidebarTarget::FolderNew(index))
-            } else {
-                more.contains(x, y)
-                    .then_some(SidebarTarget::FolderContext(index))
-            }
+            None
         })
     }
 
@@ -514,17 +454,6 @@ impl App {
                 let menu = self.panels.sidebar.navigation.tree_menu;
                 self.open_context_menu(MenuTarget::TreeTools, menu_below(menu));
             }
-            SidebarTarget::RootRow => {
-                self.browse_library();
-                if self
-                    .editor
-                    .workspace
-                    .as_ref()
-                    .is_some_and(plinth_editor::Workspace::has_expanded_subfolders)
-                {
-                    self.run_tree_tool(crate::layout::TreeTool::CollapseAll);
-                }
-            }
             SidebarTarget::OpenFolder => self.pick(Pick::OpenFolder),
             SidebarTarget::Recent(i) => {
                 if self.pointer.modifiers.alt_key() {
@@ -536,22 +465,6 @@ impl App {
             SidebarTarget::MoreFolders => {
                 let button = self.panels.sidebar.navigation.more;
                 self.open_context_menu(MenuTarget::Project, menu_below(button));
-            }
-            SidebarTarget::FolderNew(index) | SidebarTarget::FolderContext(index) => {
-                let Some(ws) = &mut self.editor.workspace else {
-                    return;
-                };
-                let Some(entry) = ws.rows().get(index) else {
-                    return;
-                };
-                let path = entry.path.clone();
-                ws.select(Some(index));
-                self.focus = Focus::Tree;
-                if target == SidebarTarget::FolderNew(index) {
-                    self.start_new_entry(false);
-                } else {
-                    self.open_context_menu(MenuTarget::Tree(Some(path)), self.pointer.mouse);
-                }
             }
         }
     }

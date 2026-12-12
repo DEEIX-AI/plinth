@@ -1185,8 +1185,6 @@ pub struct TreeState {
     pub(crate) typed: Option<(String, web_time::Instant)>,
     /// 目录展开、收起的动画。
     pub(crate) motion: Option<TreeMotion>,
-    /// 悬停单图标淡换、同目录拖拽让位弹簧与浮卡回归动画。
-    pub(crate) fx: crate::app::workspace::tree_drag::TreeFx,
     /// 在文件树中按住的项；拖动该项可移动到其他目录。
     pub(crate) drag: Option<crate::app::workspace::tree_drag::TreeDrag>,
     /// 正在后台重读的、文件树中被其他程序修改的目录。
@@ -1210,7 +1208,6 @@ impl Default for TreeState {
             labels: Default::default(),
             typed: None,
             motion: None,
-            fx: Default::default(),
             drag: None,
             scans: Default::default(),
             copies: Default::default(),

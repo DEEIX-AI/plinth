@@ -68,11 +68,6 @@ pub struct Sidebar {
     pub(crate) view_slide: Option<(SidebarView, crate::app::animation::Clock)>,
     pub(crate) navigation: notebook::Navigation,
     pub(crate) flat_notes: flat_list::FlatNotes,
-    /// 指针当前是否悬停在侧栏区域内（用于控制底部工作区切换栏的显隐）。
-    pub(crate) hovered: bool,
-    /// 侧栏底部工作区切换浮栏当前的目标可见态与淡入淡出过渡 `(起点, 终点, 时钟)`。
-    pub(crate) footer_shown: bool,
-    pub(crate) footer_fade: Option<(f32, f32, crate::app::animation::Clock)>,
     pub(in crate::app) show_hidden_files: bool,
     pub(in crate::app) reverse_name_order: bool,
     pub(in crate::app) sort_by_modified: bool,
@@ -98,9 +93,6 @@ impl Default for Sidebar {
             view_slide: None,
             navigation: notebook::Navigation::default(),
             flat_notes: flat_list::FlatNotes::default(),
-            hovered: false,
-            footer_shown: false,
-            footer_fade: None,
             show_hidden_files: false,
             reverse_name_order: false,
             sort_by_modified: false,
