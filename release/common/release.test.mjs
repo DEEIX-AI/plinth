@@ -313,3 +313,19 @@ test("sync-website helpers parse wasm-bindgen, extract asset sizes, and update r
     /FALLBACK_VERSION/,
   );
 });
+
+test("Linux deb and rpm packaging avoid bash tilde expansion in prerelease versions", () => {
+  for (const relPath of ["release/linux/package.sh", "release/linux/rpm/package.sh"]) {
+    const script = readFileSync(join(root, relPath), "utf8");
+    assert.doesNotMatch(
+      script,
+      /\$\{[^}]*\/\/-\/~}/,
+      `${relPath} must not use \${var//-/~} because Bash 4+/5+ expands ~ to $HOME`,
+    );
+    assert.match(
+      script,
+      /tr '-' '~'/,
+      `${relPath} must normalize SemVer prerelease hyphens to ~ with tr`,
+    );
+  }
+});
