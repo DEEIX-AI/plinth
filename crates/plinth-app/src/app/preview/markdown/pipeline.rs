@@ -22,6 +22,8 @@ pub(super) enum Done {
     Undrawn(PathBuf, (u32, u32), bool),
     /// 全屏查看器读取原图完成。
     ViewerLoaded(PathBuf, Result<Arc<Picture>, String>),
+    /// 全屏查看器生成缩略图完成。
+    ViewerThumbLoaded(PathBuf, u32, Result<Arc<Pixels>, String>),
 }
 
 /// 可编辑的预览在界面线程上解析的时间预算：60 Hz 下一帧（约 16.7 ms）的四分之一。
@@ -353,6 +355,9 @@ impl App {
                     md.images.cancel_draw(&path, size, read_failed);
                 }
                 Done::ViewerLoaded(path, result) => self.finish_viewer_image_load(&path, result),
+                Done::ViewerThumbLoaded(path, edge, result) => {
+                    self.finish_viewer_thumb_load(&path, edge, result)
+                }
             }
             changed = true;
         }

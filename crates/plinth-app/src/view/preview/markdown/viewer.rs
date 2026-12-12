@@ -5,6 +5,7 @@
 //! `app::preview::markdown::viewer`。
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use plinth_preview::image::Source;
@@ -13,7 +14,9 @@ use plinth_render::{Color, FontKind, Frame, Rect, Stroke};
 use crate::app::App;
 use crate::app::preview::markdown::{
     DiagramLaid, DiagramTool, DiagramView, IMAGE_MAX_ZOOM, IMAGE_MIN_ZOOM, ImageLightbox, MAX_ZOOM,
-    MIN_ZOOM, ViewerContent,
+    MIN_ZOOM, THUMB_GAP, THUMB_PAD_X, THUMB_PAD_Y, THUMB_RADIUS, THUMB_SIZE, THUMB_STRIP_H,
+    ThumbState, ViewerContent, build_thumbnail_from_picture, build_thumbnail_from_pixels,
+    image_stage, reveal_thumb_scroll, thumb_max_scroll,
 };
 use crate::icons;
 use crate::theme::{Palette, RADIUS_POPUP};
@@ -74,6 +77,7 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
     };
     view.area = area;
 
+    let mut pending_thumbs = None;
     let view = frame.within(area, |frame| {
         match &view.content {
             ViewerContent::Mermaid { .. } => {
@@ -101,12 +105,19 @@ pub(in crate::view) fn draw_diagram_view(app: &mut App, frame: &mut Frame<'_>) {
                 draw_image_content(frame, p, &mut view, area);
                 draw_toolbar(app, frame, p, &mut view, area);
                 draw_image_footer(app, frame, p, &mut view, area);
+                let thumbs = draw_image_thumbnails(app, frame, p, &mut view, area);
+                if !thumbs.0.is_empty() {
+                    pending_thumbs = Some(thumbs);
+                }
             }
         }
         view
     });
 
     app.preview.markdown.diagram = Some(view);
+    if let Some((items, edge, radius_px)) = pending_thumbs {
+        app.load_viewer_thumbnails(items, edge, radius_px);
+    }
 }
 
 /// 在全屏遮罩中居中绘制图片灯箱的主体（含阴影、透明棋盘格和当前缩放像素）。
@@ -114,19 +125,16 @@ fn draw_image_content(frame: &mut Frame<'_>, p: &Palette, view: &mut DiagramView
     let ViewerContent::Image(img) = &mut view.content else {
         return;
     };
-    let room = (
-        (area.w - MARGIN * 2.0).max(1.0),
-        (area.h - MARGIN * 2.0 - 44.0).max(1.0),
-    );
-    view.fit = (room.0 / img.natural.0.max(1.0))
-        .min(room.1 / img.natural.1.max(1.0))
+    let stage = image_stage(area, img.gallery.len() > 1);
+    view.fit = (stage.w / img.natural.0.max(1.0))
+        .min(stage.h / img.natural.1.max(1.0))
         .min(1.0)
         .clamp(IMAGE_MIN_ZOOM, IMAGE_MAX_ZOOM);
     let s = view.zoom.unwrap_or(view.fit);
     let w = (img.natural.0 * s).round().max(1.0);
     let h = (img.natural.1 * s).round().max(1.0);
-    let left = (area.x + (area.w - w) / 2.0 + view.pan.0).round();
-    let top = (area.y + (area.h - h) / 2.0 + view.pan.1).round();
+    let left = (stage.x + (stage.w - w) / 2.0 + view.pan.0).round();
+    let top = (stage.y + (stage.h - h) / 2.0 + view.pan.1).round();
     let shown = Rect::new(left, top, w, h);
     img.shown_rect = shown;
 
@@ -201,25 +209,27 @@ fn draw_image_footer(
     view: &mut DiagramView,
     area: Rect,
 ) {
-    let ViewerContent::Image(img) = &view.content else {
-        return;
+    let (multi, label) = {
+        let ViewerContent::Image(img) = &view.content else {
+            return;
+        };
+        let Some(entry) = img.gallery.get(img.index) else {
+            return;
+        };
+        let multi = img.gallery.len() > 1;
+        let dims = if img.pixel_size.0 > 0 && img.pixel_size.1 > 0 {
+            format!(" · {} × {}", img.pixel_size.0, img.pixel_size.1)
+        } else {
+            String::new()
+        };
+        let counter = if multi {
+            format!("  ({} / {})", img.index + 1, img.gallery.len())
+        } else {
+            String::new()
+        };
+        (multi, format!("{}{dims}{counter}", entry.label))
     };
-    let Some(entry) = img.gallery.get(img.index) else {
-        return;
-    };
-    let multi = img.gallery.len() > 1;
     let size = app.fonts.ui_small;
-    let dims = if img.pixel_size.0 > 0 && img.pixel_size.1 > 0 {
-        format!(" · {} × {}", img.pixel_size.0, img.pixel_size.1)
-    } else {
-        String::new()
-    };
-    let counter = if multi {
-        format!("  ({} / {})", img.index + 1, img.gallery.len())
-    } else {
-        String::new()
-    };
-    let label = format!("{}{dims}{counter}", entry.label);
     let max_text_w = (area.w - 160.0).max(60.0);
     let label = crate::view::ellipsize(frame, &label, size, max_text_w);
     let text_w = frame.measure(FontKind::Ui, size, &label);
@@ -228,12 +238,16 @@ fn draw_image_footer(
     let inner_w = text_w + text_pad * 2.0 + if multi { arrow_w * 2.0 } else { 0.0 };
     let bar_h = 30.0;
     let bar_w = inner_w + PAD * 2.0;
+    let strip_h = if multi { THUMB_STRIP_H } else { 0.0 };
     let bar = Rect::new(
         (area.x + (area.w - bar_w) / 2.0).round(),
-        (area.bottom() - INSET - bar_h).round(),
+        (area.bottom() - strip_h - INSET - bar_h).round(),
         bar_w,
         bar_h,
     );
+    if let ViewerContent::Image(img) = &mut view.content {
+        img.footer_rect = bar;
+    }
     crate::view::preview::draw_floating_bar(frame, p, bar, area);
 
     let mut x = bar.x + PAD;
@@ -270,6 +284,200 @@ fn draw_image_footer(
         icons::chevron(frame, c, 8.0, icons::Direction::Right, p.text_muted, area);
         view.buttons.push((next, DiagramTool::Next));
     }
+}
+
+/// 在多图灯箱底部绘制横向缩略图条，并返回视口及邻近范围内需要后台生成缩略图的列表。
+fn draw_image_thumbnails(
+    app: &App,
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    view: &mut DiagramView,
+    area: Rect,
+) -> (Vec<(PathBuf, String)>, u32, f32) {
+    let hover = view.hover;
+    let ViewerContent::Image(img) = &mut view.content else {
+        return (Vec::new(), 0, 0.0);
+    };
+    let count = img.gallery.len();
+    if count <= 1 {
+        img.strip_rect = Rect::default();
+        return (Vec::new(), 0, 0.0);
+    }
+
+    let strip = Rect::new(
+        area.x,
+        (area.bottom() - THUMB_STRIP_H).round(),
+        area.w,
+        THUMB_STRIP_H,
+    );
+    img.strip_rect = strip;
+    let scale = frame.scale();
+    let edge = (THUMB_SIZE * scale).round().max(1.0) as u32;
+    let radius_px = THUMB_RADIUS * scale;
+    if img.thumb_edge != edge {
+        img.thumbs.clear();
+        img.thumb_edge = edge;
+    }
+
+    let shelf_bg = Color {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: if p.dark { 0.28 } else { 0.22 },
+    };
+    frame.rect_clipped(strip, shelf_bg, 0.0, area);
+    frame.rect_clipped(
+        Rect::new(strip.x, strip.y, strip.w, 1.0),
+        Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.12,
+        },
+        0.0,
+        area,
+    );
+
+    let track_x = strip.x + THUMB_PAD_X;
+    let track_w = (strip.w - THUMB_PAD_X * 2.0).max(0.0);
+    let strip_clip = Rect::new(track_x, strip.y, track_w, strip.h).intersect(area);
+    if strip_clip.w <= 0.0 || strip_clip.h <= 0.0 {
+        return (Vec::new(), edge, radius_px);
+    }
+
+    let max_scroll = thumb_max_scroll(count, strip.w);
+    if img.thumb_reveal {
+        img.thumb_scroll = reveal_thumb_scroll(img.index, count, strip.w, img.thumb_scroll, false);
+        img.thumb_reveal = false;
+    }
+    img.thumb_scroll = img.thumb_scroll.clamp(0.0, max_scroll);
+
+    let total_w = count as f32 * THUMB_SIZE + count.saturating_sub(1) as f32 * THUMB_GAP;
+    let start_x = if max_scroll <= 0.0 {
+        (track_x + (track_w - total_w) * 0.5).round()
+    } else {
+        (track_x - img.thumb_scroll).round()
+    };
+
+    let stride = THUMB_SIZE + THUMB_GAP;
+    let vis_start = (((strip_clip.x - start_x) / stride).floor().max(0.0) as usize).min(count - 1);
+    let vis_end =
+        (((strip_clip.right() - start_x) / stride).ceil().max(0.0) as usize).min(count - 1);
+    let pref_start = vis_start.saturating_sub(3);
+    let pref_end = (vis_end + 3).min(count - 1);
+
+    let mut missing: Vec<(usize, PathBuf, String)> = Vec::new();
+    for i in pref_start..=pref_end {
+        let entry = &img.gallery[i];
+        if img.thumbs.contains_key(&entry.path) {
+            continue;
+        }
+        if let Some((_, _, _, picture, fallback)) =
+            app.preview.markdown.images.snapshot_for_viewer(&entry.path)
+        {
+            if let Some(pic) = picture {
+                let thumb = Arc::new(build_thumbnail_from_picture(&pic, edge, radius_px));
+                img.thumbs
+                    .insert(entry.path.clone(), ThumbState::Ready(thumb));
+                continue;
+            }
+            if let Some(fb) = fallback
+                && fb.width.min(fb.height) >= (edge / 2).max(1)
+            {
+                let thumb = Arc::new(build_thumbnail_from_pixels(&fb, edge, radius_px));
+                img.thumbs
+                    .insert(entry.path.clone(), ThumbState::Ready(thumb));
+                continue;
+            }
+        }
+        missing.push((i.abs_diff(img.index), entry.path.clone(), entry.url.clone()));
+    }
+    missing.sort_by_key(|(dist, _, _)| *dist);
+    let pending: Vec<(PathBuf, String)> = missing
+        .into_iter()
+        .map(|(_, path, url)| (path, url))
+        .collect();
+
+    let item_y = (strip.y + THUMB_PAD_Y).round();
+    for i in vis_start..=vis_end {
+        let item_x = (start_x + i as f32 * stride).round();
+        let rect = Rect::new(item_x, item_y, THUMB_SIZE, THUMB_SIZE);
+        let hit = rect.intersect(strip_clip);
+        if hit.w <= 0.0 || hit.h <= 0.0 {
+            continue;
+        }
+        let selected = i == img.index;
+        let hovered = hover == Some(DiagramTool::Thumb(i));
+        let opacity = if selected {
+            1.0
+        } else if hovered {
+            0.94
+        } else {
+            0.78
+        };
+        let state = img.thumbs.get(&img.gallery[i].path).cloned();
+        frame.with_opacity(opacity, |frame| {
+            match state {
+                Some(ThumbState::Ready(px)) => {
+                    frame.rect_clipped(
+                        rect.inset(0.5, 0.5),
+                        p.editor_bg,
+                        (THUMB_RADIUS - 0.5).max(0.0),
+                        strip_clip,
+                    );
+                    if px.width == edge
+                        && px.height == edge
+                        && (rect.w * scale).round() as u32 == edge
+                    {
+                        frame.pixels((rect.x, rect.y), px.width, px.height, &px.rgba, strip_clip);
+                    } else {
+                        frame.pixels_scaled(rect, px.width, px.height, &px.rgba, strip_clip);
+                    }
+                }
+                _ => {
+                    frame.rect_clipped(
+                        rect,
+                        Color {
+                            r: 1.0,
+                            g: 1.0,
+                            b: 1.0,
+                            a: 0.10,
+                        },
+                        THUMB_RADIUS,
+                        strip_clip,
+                    );
+                }
+            }
+            if selected {
+                let outline = icons::rounded_outline(
+                    rect.x + 1.0,
+                    rect.y + 1.0,
+                    rect.w - 2.0,
+                    rect.h - 2.0,
+                    (THUMB_RADIUS - 1.0).max(0.0),
+                );
+                frame.stroke(&outline, 2.0, p.accent, strip_clip);
+            } else {
+                let outline = icons::rounded_outline(
+                    rect.x + 0.5,
+                    rect.y + 0.5,
+                    rect.w - 1.0,
+                    rect.h - 1.0,
+                    (THUMB_RADIUS - 0.5).max(0.0),
+                );
+                let border = Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 1.0,
+                    a: if hovered { 0.45 } else { 0.20 },
+                };
+                frame.stroke(&outline, 1.0, border, strip_clip);
+            }
+        });
+        view.buttons.push((hit, DiagramTool::Thumb(i)));
+    }
+
+    (pending, edge, radius_px)
 }
 
 /// 计算适应查看区域的倍数，并按当前倍数排版 Mermaid 图；倍数、字号、配色和查看区域都未改变时
@@ -512,7 +720,7 @@ fn draw_toolbar(app: &App, frame: &mut Frame<'_>, p: &Palette, view: &mut Diagra
                     area,
                 );
             }
-            DiagramTool::Prev | DiagramTool::Next => {}
+            DiagramTool::Prev | DiagramTool::Next | DiagramTool::Thumb(_) => {}
         }
         view.buttons.push((r, tool));
         x += w;

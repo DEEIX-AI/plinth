@@ -485,7 +485,7 @@ impl ImagePool {
 
     /// 供全屏图片查看器读取已缓存的尺寸、源图和首份已绘制像素。
     #[allow(clippy::type_complexity)]
-    pub(super) fn snapshot_for_viewer(
+    pub(crate) fn snapshot_for_viewer(
         &self,
         path: &Path,
     ) -> Option<(u32, u32, u32, Option<Arc<Picture>>, Option<Arc<Pixels>>)> {

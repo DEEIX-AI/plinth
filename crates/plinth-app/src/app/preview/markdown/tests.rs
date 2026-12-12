@@ -8,9 +8,16 @@ impl MarkdownPreview {
         self.checked
     }
 
-    /// 测试用：后台还有没做完的解析、读图或画图。
+    /// 测试用：后台还有没做完的解析、读图、画图或灯箱缩略图生成。
     pub fn is_busy(&self) -> bool {
-        self.pending.is_some() || self.images.is_busy()
+        let viewer_busy = self.diagram.as_ref().is_some_and(|view| {
+            matches!(
+                &view.content,
+                ViewerContent::Image(img)
+                    if img.loading || img.thumbs.values().any(|s| matches!(s, ThumbState::Loading))
+            )
+        });
+        self.pending.is_some() || self.images.is_busy() || viewer_busy
     }
 
     /// 测试用：等一个后台结果，最多等 10 秒。

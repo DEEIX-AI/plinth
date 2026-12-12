@@ -353,3 +353,183 @@ fn sidebar_splitter_drags_both_ways_while_image_lightbox_is_open() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn image_lightbox_bottom_thumbnail_strip_switches_and_scrolls() {
+    use crate::app::preview::markdown::{DiagramTool, ThumbState, ViewerContent};
+    use winit::dpi::PhysicalPosition;
+    use winit::event::MouseScrollDelta;
+    use winit::keyboard::{Key, NamedKey};
+
+    // 1. 单图文档打开灯箱时不显示底部缩略图条。
+    let single_dir = sample_folder("md-lightbox-single");
+    std::fs::write(single_dir.join("logo.svg"), LOGO).unwrap();
+    let single_path = single_dir.join("SINGLE.md");
+    std::fs::write(&single_path, "![单图](logo.svg)\n").unwrap();
+    let mut single_app = app_with(&single_path, false);
+    paint(&mut single_app);
+    single_app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut single_app);
+    let hit = single_app.hits.markdown_images[0];
+    super::click(
+        &mut single_app,
+        (hit.rect.x + hit.rect.w / 2.0, hit.rect.y + hit.rect.h / 2.0),
+    );
+    settle(&mut single_app);
+    match &single_app
+        .preview
+        .markdown
+        .diagram
+        .as_ref()
+        .expect("单图灯箱应已打开")
+        .content
+    {
+        ViewerContent::Image(img) => {
+            assert_eq!(img.gallery.len(), 1);
+            assert_eq!(img.strip_rect.h, 0.0);
+            assert!(img.footer_rect.h > 0.0);
+        }
+        ViewerContent::Mermaid { .. } => panic!("预期图片灯箱"),
+    }
+    let _ = std::fs::remove_dir_all(&single_dir);
+
+    // 2. 多图文档打开灯箱时底部显示缩略图条，且信息胶囊位于缩略图条上方。
+    const COUNT: usize = 16;
+    let dir = sample_folder("md-lightbox-thumbs");
+    let mut md = String::new();
+    for i in 0..COUNT {
+        let mut rgba = Vec::with_capacity(80 * 60 * 4);
+        for _ in 0..(80 * 60) {
+            rgba.extend_from_slice(&[((i * 17) % 255) as u8, 120, 210, 255]);
+        }
+        let png = plinth_editor::paste::encode_png(80, 60, &rgba).unwrap();
+        std::fs::write(dir.join(format!("p{i}.png")), &png).unwrap();
+        md.push_str(&format!("![图{i}](p{i}.png)\n\n"));
+    }
+    let path = dir.join("GALLERY.md");
+    std::fs::write(&path, md).unwrap();
+
+    let mut app = app_with(&path, false);
+    paint(&mut app);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle(&mut app);
+
+    let first = app.hits.markdown_images[0];
+    super::click(
+        &mut app,
+        (
+            first.rect.x + first.rect.w / 2.0,
+            first.rect.y + first.rect.h / 2.0,
+        ),
+    );
+    settle(&mut app);
+
+    let (thumb0_rect, thumb1_rect, thumb2_rect, strip_rect, footer_rect, view_area) = {
+        let view = app
+            .preview
+            .markdown
+            .diagram
+            .as_ref()
+            .expect("多图灯箱应已打开");
+        let ViewerContent::Image(img) = &view.content else {
+            panic!("预期图片灯箱");
+        };
+        assert_eq!(img.gallery.len(), COUNT);
+        assert!(img.strip_rect.h > 0.0);
+        assert!(img.footer_rect.h > 0.0);
+        assert!(img.footer_rect.bottom() <= img.strip_rect.y);
+
+        let btn = |tool: DiagramTool| {
+            view.buttons
+                .iter()
+                .find(|(_, t)| *t == tool)
+                .map(|(r, _)| *r)
+                .unwrap_or_else(|| panic!("缺少按钮 {tool:?}"))
+        };
+        let t0 = btn(DiagramTool::Thumb(0));
+        let t1 = btn(DiagramTool::Thumb(1));
+        let t2 = btn(DiagramTool::Thumb(2));
+        match img.thumbs.get(&img.gallery[2].path) {
+            Some(ThumbState::Ready(px)) => {
+                assert_eq!(px.width, img.thumb_edge);
+                assert_eq!(px.height, img.thumb_edge);
+                // 圆角遮罩使四角像素完全透明，直接融合底层半透明遮罩。
+                assert_eq!(px.rgba[3], 0);
+            }
+            _ => panic!("可见缩略图应已加载完成"),
+        }
+        (t0, t1, t2, img.strip_rect, img.footer_rect, view.area)
+    };
+
+    // 点击第 3 张缩略图切换图片。
+    super::click(
+        &mut app,
+        (
+            thumb2_rect.x + thumb2_rect.w / 2.0,
+            thumb2_rect.y + thumb2_rect.h / 2.0,
+        ),
+    );
+    settle(&mut app);
+    {
+        let view = app.preview.markdown.diagram.as_ref().unwrap();
+        let ViewerContent::Image(img) = &view.content else {
+            panic!("预期图片灯箱");
+        };
+        assert_eq!(img.index, 2);
+        assert!(view.zoom.is_none());
+    }
+
+    // 点击缩略图间距和底部信息胶囊非按钮区域不会误关灯箱。
+    let gap_x = (thumb0_rect.right() + thumb1_rect.x) / 2.0;
+    let gap_y = strip_rect.y + strip_rect.h / 2.0;
+    super::click(&mut app, (gap_x, gap_y));
+    assert!(app.preview.markdown.diagram.is_some());
+
+    let pill_mid_x = footer_rect.x + footer_rect.w / 2.0;
+    let pill_mid_y = footer_rect.y + footer_rect.h / 2.0;
+    super::click(&mut app, (pill_mid_x, pill_mid_y));
+    assert!(app.preview.markdown.diagram.is_some());
+
+    // 在缩略图条上滚轮仅横向滚动缩略图，不平移主图。
+    app.on_mouse_move(
+        strip_rect.x + strip_rect.w / 2.0,
+        strip_rect.y + strip_rect.h / 2.0,
+    );
+    app.on_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        0.0, -120.0,
+    )));
+    paint(&mut app);
+    {
+        let view = app.preview.markdown.diagram.as_ref().unwrap();
+        let ViewerContent::Image(img) = &view.content else {
+            panic!("预期图片灯箱");
+        };
+        assert!(img.thumb_scroll > 0.0, "滚轮应推动缩略图横向滚动");
+        assert_eq!(view.pan, (0.0, 0.0), "缩略图条内滚轮不应平移主图");
+    }
+
+    // 键盘连续向右切换到尾部图片时，缩略图条自动显现目标项。
+    for _ in 0..12 {
+        assert!(app.diagram_view_key(&Key::Named(NamedKey::ArrowRight), "", false));
+    }
+    settle(&mut app);
+    {
+        let view = app.preview.markdown.diagram.as_ref().unwrap();
+        let ViewerContent::Image(img) = &view.content else {
+            panic!("预期图片灯箱");
+        };
+        assert_eq!(img.index, 14);
+        assert!(img.thumb_scroll > 0.0);
+        assert!(
+            view.buttons
+                .iter()
+                .any(|(_, t)| *t == DiagramTool::Thumb(14))
+        );
+    }
+
+    // 点击遮罩空白处关闭灯箱。
+    super::click(&mut app, (view_area.x + 8.0, view_area.y + 8.0));
+    assert!(app.preview.markdown.diagram.is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
