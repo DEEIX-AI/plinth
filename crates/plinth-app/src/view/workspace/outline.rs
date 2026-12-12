@@ -46,31 +46,19 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
             italic: false,
             weight: Some(600),
         };
+        let tw = frame.measure_faux(FontKind::Ui, semibold, app.fonts.ui_small, text);
+        let tx = (header.x + (header.w - tw) * 0.5).round();
         let baseline = ui_baseline(app, header, app.fonts.ui_small);
         frame.text_faux(
             FontKind::Ui,
             semibold,
             app.fonts.ui_small,
-            header.x + 14.0,
+            tx,
             baseline,
             text,
             p.text_muted,
             clip,
         );
-        let count = app.panels.outline.items.len();
-        if count > 0 {
-            let badge = count.to_string();
-            let bw = frame.measure(FontKind::Ui, app.fonts.ui_small, &badge);
-            ui_text_small(
-                frame,
-                app,
-                (header.right() - 14.0 - bw).max(header.x + 60.0),
-                header,
-                &badge,
-                p.text_dim,
-                clip,
-            );
-        }
         let list = app.outline_list();
         let mut hits = Vec::new();
         if let Some(empty) = app.panels.outline.empty {
@@ -201,7 +189,7 @@ fn draw_note_headings(
             .iter()
             .map(|item| {
                 let depth = item.depth.min(5);
-                let inset = 21.0 + depth as f32 * 13.0;
+                let inset = 16.0 + depth as f32 * 13.0;
                 let width = (list.w - inset - 16.0).max(1.0);
                 let (font_size, faux) = heading_style(item.heading, item.depth);
                 let lines: Vec<_> = crate::layout::wrap_text(&item.name, width, |s| match faux {
@@ -246,6 +234,7 @@ fn draw_note_headings(
         Color::hex(0x000000).alpha(0.065)
     };
     let focused = app.focus == Focus::Outline;
+    let side_bg = crate::view::workspace_sidebar_bg(app);
     for (i, row) in layout.rows.iter().enumerate().skip(first) {
         let y = list.y + row.top - scroll;
         if y >= list.bottom() {
@@ -259,7 +248,7 @@ fn draw_note_headings(
 
         // 轻量竖向缩进引导线，与左侧文件树风格一致。
         for level in 0..item.depth.min(5) {
-            let gx = (list.x + 22.0 + level as f32 * 13.0).round();
+            let gx = (list.x + 17.0 + level as f32 * 13.0).round();
             if gx >= list.x && gx < list.right() {
                 let is_first = i == 0 || items[i - 1].depth <= level;
                 let is_last = i + 1 >= items.len() || items[i + 1].depth <= level;
@@ -277,27 +266,10 @@ fn draw_note_headings(
         }
 
         if selected {
-            frame.rect_clipped(pill, p.sidebar_selected(), RADIUS_ROW, list);
-            frame.rect_clipped(
-                Rect::new(
-                    pill.x + 5.0,
-                    y + 3.5 + (line_height - 14.0) * 0.5,
-                    2.5,
-                    14.0,
-                ),
-                p.accent,
-                1.25,
-                list,
-            );
+            frame.rect_clipped(pill, over(side_bg, p.sidebar_selected()), 5.0, list);
             if focused {
                 let ring = pill.inset(0.625, 0.625);
-                let outline_path = icons::rounded_outline(
-                    ring.x,
-                    ring.y,
-                    ring.w,
-                    ring.h,
-                    (RADIUS_ROW - 0.625).max(1.0),
-                );
+                let outline_path = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
                 let border = if p.dark {
                     Color::hex(0xFFFFFF).alpha(0.15)
                 } else {
@@ -306,7 +278,7 @@ fn draw_note_headings(
                 frame.stroke(&outline_path, 1.25, border, list);
             }
         } else if hovered {
-            frame.rect_clipped(pill, p.tab_strip_hover(), RADIUS_ROW, list);
+            frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 5.0, list);
         }
 
         let x = list.x + row.inset;

@@ -492,19 +492,13 @@ fn draw_outline_body(app: &mut App, frame: &mut Frame<'_>, body: Rect) {
         let selected = current == Some(i);
         let hovered = app.pointer.hover == Hover::DocPopoverOutline(OutlineTarget::Row(i));
         if selected {
-            frame.rect_clipped(pill, p.sidebar_selected(), 6.0, list_clip);
-            frame.rect_clipped(
-                Rect::new(pill.x + 4.0, pill.y + (pill.h - 14.0) * 0.5, 2.5, 14.0),
-                p.accent,
-                1.25,
-                list_clip,
-            );
+            frame.rect_clipped(pill, over(p.popup_bg, p.sidebar_selected()), 5.0, list_clip);
         } else if hovered {
-            frame.rect_clipped(pill, p.tab_strip_hover(), 6.0, list_clip);
+            frame.rect_clipped(pill, over(p.popup_bg, p.tab_strip_hover()), 5.0, list_clip);
         }
 
         let symbol = &app.panels.outline.items[i];
-        let indent = 22.0 + (symbol.depth.min(5) as f32) * 12.0;
+        let indent = 18.0 + (symbol.depth.min(5) as f32) * 12.0;
         let text_x = row.x + indent;
         let max_w = (row.right() - right_pad - text_x).max(16.0);
         if selected || symbol.heading == 1 {
