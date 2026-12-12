@@ -1008,6 +1008,9 @@ impl App {
                 plinth_config::SyncConflictPolicy::ALL.get(i)
                     == Some(&self.config.sync_conflict_policy.unwrap_or_default())
             }
+            MenuCommand::UpdateChannel(i) => {
+                plinth_config::UpdateChannel::ALL.get(i) == Some(&self.effective_update_channel())
+            }
             MenuCommand::ExportPreset(i) => self
                 .export_presets
                 .presets

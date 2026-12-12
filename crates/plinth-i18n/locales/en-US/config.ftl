@@ -52,3 +52,4 @@ config-label-paragraph-spacing = paragraph spacing
 
 config-label-letter-spacing = letter spacing
 config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"
+config-update-channel-invalid = { $name } must be "stable" or "beta"; ignored

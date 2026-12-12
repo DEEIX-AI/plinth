@@ -68,7 +68,7 @@ impl App {
             font_size_label, front_matter_export_label, language_label, letter_spacing_label,
             line_height_label, open_folder_label, option_as_meta_label, paragraph_spacing_label,
             pdf_page_size_label, startup_behavior_label, sync_conflict_policy_label,
-            whitespace_label,
+            update_channel_label, whitespace_label,
         };
 
         let label = match setting {
@@ -164,6 +164,7 @@ impl App {
             Setting::SyncConflictPolicy => {
                 sync_conflict_policy_label(self.config.sync_conflict_policy.unwrap_or_default())
             }
+            Setting::UpdateChannel => update_channel_label(self.effective_update_channel()),
             Setting::TerminalPosition if self.terminal_right() => {
                 t!("settings-terminal-position-right")
             }
@@ -354,6 +355,7 @@ impl App {
             Setting::DropFolder => MenuTarget::DropFolder,
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
+            Setting::UpdateChannel => MenuTarget::UpdateChannel,
             Setting::ExportPreset => MenuTarget::ExportPreset,
             Setting::ExportPdfPageSize => MenuTarget::ExportPdfPageSize,
             Setting::ExportMarkdownFrontMatter => MenuTarget::ExportMarkdownFrontMatter,

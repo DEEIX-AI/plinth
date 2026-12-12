@@ -415,6 +415,9 @@ impl App {
             MenuTarget::SyncConflictPolicy => (0..plinth_config::SyncConflictPolicy::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::SyncConflictPolicy(i), true))
                 .collect(),
+            MenuTarget::UpdateChannel => (0..plinth_config::UpdateChannel::ALL.len())
+                .map(|i| MenuEntry::Item(MenuCommand::UpdateChannel(i), true))
+                .collect(),
             MenuTarget::ExportPreset => (0..self.export_presets.presets.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportPreset(i), true))
                 .collect(),

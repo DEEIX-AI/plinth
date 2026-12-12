@@ -858,10 +858,42 @@ fn general_settings_shows_the_version_and_the_update_state() {
     assert_eq!(app.settings_layout().page, SettingsPage::General);
     paint(&mut app);
     let layout = app.settings_layout();
-    for setting in [Setting::Version, Setting::Updates, Setting::CheckUpdates] {
+    for setting in [
+        Setting::Version,
+        Setting::Updates,
+        Setting::CheckUpdates,
+        Setting::UpdateChannel,
+    ] {
         assert!(layout.row(setting).is_some(), "{setting:?}");
     }
     assert_eq!(Setting::CheckUpdates.page(), Some(SettingsPage::General));
+    assert_eq!(Setting::UpdateChannel.page(), Some(SettingsPage::General));
+
+    // 切换更新通道：打开「更新通道」菜单并在 Stable / Beta 间切换。
+    app.open_context_menu(MenuTarget::UpdateChannel, (100.0, 100.0));
+    app.run_menu_command(MenuCommand::UpdateChannel(1));
+    assert_eq!(
+        app.config.update_channel,
+        Some(plinth_config::UpdateChannel::Beta)
+    );
+    assert_eq!(
+        app.effective_update_channel(),
+        plinth_config::UpdateChannel::Beta
+    );
+    assert_eq!(
+        app.settings_popup_label(Setting::UpdateChannel),
+        crate::layout::update_channel_label(plinth_config::UpdateChannel::Beta)
+    );
+    app.open_context_menu(MenuTarget::UpdateChannel, (100.0, 100.0));
+    app.run_menu_command(MenuCommand::UpdateChannel(0));
+    assert_eq!(
+        app.config.update_channel,
+        Some(plinth_config::UpdateChannel::Stable)
+    );
+    assert_eq!(
+        app.effective_update_channel(),
+        plinth_config::UpdateChannel::Stable
+    );
     app.settings_open_result(Setting::Version);
     let (x, y) = settings_point(&app, SettingsPart::Copy(Setting::Version));
     assert_eq!(

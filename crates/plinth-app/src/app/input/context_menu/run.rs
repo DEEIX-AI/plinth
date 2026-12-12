@@ -335,6 +335,13 @@ impl App {
                     self.request_redraw();
                 }
             }
+            MenuTarget::UpdateChannel => {
+                if let MenuCommand::UpdateChannel(i) = command
+                    && let Some(&choice) = plinth_config::UpdateChannel::ALL.get(i)
+                {
+                    self.set_update_channel(choice);
+                }
+            }
             MenuTarget::ExportPreset => {
                 if let MenuCommand::ExportPreset(i) = command {
                     self.select_export_preset(i);
