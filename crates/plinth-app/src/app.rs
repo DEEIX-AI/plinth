@@ -528,7 +528,7 @@ impl Hover {
                 | Hover::CloudBadge(_)
                 | Hover::AppMenuButton
                 | Hover::SidebarButton
-                | Hover::Tab(..)
+                | Hover::WorkspaceHistory(_)
                 | Hover::TabList
                 | Hover::NewTab
                 | Hover::Preview(_)
@@ -555,6 +555,7 @@ impl Hover {
                 | Hover::Panel(
                     PanelButton::Tool(_)
                         | PanelButton::Details
+                        | PanelButton::Ignored
                         | PanelButton::Expand
                         | PanelButton::Case
                         | PanelButton::Word
@@ -1005,18 +1006,22 @@ impl App {
     /// 目标是带提示的按钮时记录悬停开始的时刻，悬停足够久后才显示提示。
     pub(super) fn set_hover(&mut self, hover: Hover) {
         // 窗口内的菜单覆盖在上方时，下方的部件均不视为悬停（`hover_at` 同样如此）。
-        let hover = if self.popup().is_some() {
-            Hover::None
-        } else {
-            hover
-        };
+        let popup_open = self.popup().is_some();
+        let hover = if popup_open { Hover::None } else { hover };
         if hover == self.pointer.hover {
             return;
         }
 
-        if hover != self.pointer.hover {
-            self.leave_tooltip();
+        let now = Instant::now();
+        if popup_open {
+            self.overlays.tooltip.warm_until = None;
         }
+        let was_shown = self.overlays.tooltip.shown
+            || (self.overlays.tooltip.since)
+                .is_some_and(|s| now.saturating_duration_since(s) >= crate::theme::TOOLTIP_DELAY);
+        let is_warm =
+            was_shown || (self.overlays.tooltip.warm_until).is_some_and(|until| now <= until);
+
         let picker_only =
             |h: Hover| matches!(h, Hover::None | Hover::PickerRow(_) | Hover::PickerPart(_));
         let overlay_only = self.picker_backdrop_eligible()
@@ -1025,8 +1030,36 @@ impl App {
             && !hover.has_tooltip()
             && !self.pointer.hover.has_tooltip();
         self.pointer.hover = hover;
-        self.overlays.tooltip.since = hover.has_tooltip().then(Instant::now);
-        self.overlays.tooltip.shown = false;
+
+        if hover.has_tooltip() && is_warm {
+            // 已展示或刚离开提示不久时直接切换到新按钮的提示，无需重新等待停留延迟。
+            self.overlays.tooltip.link.take();
+            self.overlays.tooltip.last.take();
+            self.overlays.tooltip.leaving = None;
+            self.overlays.tooltip.warm_until = None;
+            let full = crate::theme::TOOLTIP_DELAY + crate::app::animation::TOOLTIP_FADE;
+            self.overlays.tooltip.since = Some(now.checked_sub(full).unwrap_or(now));
+            self.overlays.tooltip.shown = true;
+        } else if !hover.has_tooltip() && was_shown {
+            self.leave_tooltip();
+            self.overlays.tooltip.warm_until = Some(now + crate::theme::TOOLTIP_WARM_WINDOW);
+            self.overlays.tooltip.since = None;
+            self.overlays.tooltip.shown = false;
+        } else {
+            self.leave_tooltip();
+            self.overlays.tooltip.since = hover.has_tooltip().then_some(now);
+            self.overlays.tooltip.shown = false;
+            if !hover.has_tooltip()
+                && self
+                    .overlays
+                    .tooltip
+                    .warm_until
+                    .is_some_and(|until| now > until)
+            {
+                self.overlays.tooltip.warm_until = None;
+            }
+        }
+
         if overlay_only {
             self.request_overlay_redraw();
         } else {

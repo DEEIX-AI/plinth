@@ -3,10 +3,6 @@
 terminal-dock-bottom = 停靠到底部
 terminal-dock-right = 停靠到右侧
 terminal-dock-right-narrow = 窗口较窄，终端暂时停靠在底部
-terminal-maximize-panel = 最大化面板
-terminal-restore-panel = 还原面板
-terminal-hide-panel = 隐藏终端面板
-terminal-show-panel = 显示终端面板
 terminal-tab-default-name = 终端
 terminal-new = 新建终端
 terminal-module-disabled = 终端模块未启用

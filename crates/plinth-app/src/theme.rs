@@ -416,8 +416,12 @@ pub const SCROLLBAR_THUMB: f32 = 6.0;
 pub const SCROLLBAR_INSET: f32 = 1.0;
 /// 鼠标悬停在按钮上多久后显示提示（毫秒）。
 ///
-/// 与 macOS 的悬停提示一致：指针停留约 0.5 s 后出现，扫过按钮时不弹出。
-pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+/// 指针停留约 0.4 s 后出现，扫过按钮时不弹出。
+pub const TOOLTIP_DELAY: Duration = Duration::from_millis(400);
+/// 提示已显示后离开按钮时保留「热切换」状态的宽限时长（毫秒）。
+///
+/// 在此窗口内滑过相邻按钮之间的空隙或移动到另一枚带提示的按钮时，无需重新等待 [`TOOLTIP_DELAY`]。
+pub const TOOLTIP_WARM_WINDOW: Duration = Duration::from_millis(350);
 /// 悬停提示的最大宽度（逻辑像素，含内边距）。
 ///
 /// 较长的路径和说明在此宽度内折行，提示保持易读的行长，也不会横跨整个窗口；窗口更窄时以窗口

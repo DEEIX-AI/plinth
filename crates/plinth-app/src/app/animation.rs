@@ -517,6 +517,8 @@ pub struct Tooltip {
     pub(crate) link: std::cell::RefCell<Option<LinkTooltip>>,
     /// 鼠标离开后正在淡出的提示和淡出的时钟。
     pub(crate) leaving: Option<(Rect, String, bool, Clock)>,
+    /// 已显示提示后移出按钮时保留热切换状态的截止时刻。
+    pub(crate) warm_until: Option<Instant>,
 }
 
 /// A visible link tooltip and the gap the pointer crosses to reach it.
@@ -582,6 +584,16 @@ impl App {
             let clock = self.clock(TOOLTIP_FADE);
             self.overlays.tooltip.leaving = clock.map(|c| (rect, label, beside, c));
         }
+    }
+
+    /// 立即收起当前提示并清除热切换状态（用于鼠标点击后立刻退场）。
+    pub(crate) fn dismiss_tooltip(&mut self) {
+        self.overlays.tooltip.link.take();
+        self.overlays.tooltip.last.take();
+        self.overlays.tooltip.leaving = None;
+        self.overlays.tooltip.since = None;
+        self.overlays.tooltip.shown = false;
+        self.overlays.tooltip.warm_until = None;
     }
 }
 

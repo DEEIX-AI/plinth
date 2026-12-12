@@ -7,6 +7,7 @@ mod folder_drag;
 mod settings_button;
 mod showcase;
 mod tabs_and_home;
+mod tooltip;
 
 #[test]
 fn notebook_places_icloud_badges_to_the_right_and_marks_an_opening_file() {

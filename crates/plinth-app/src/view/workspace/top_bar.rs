@@ -74,8 +74,6 @@ struct TabLabel {
     name: String,
     /// 截短后的上级目录名；仅在存在同名标签、且标签里放得下时有值。
     folder: Option<String>,
-    /// 名称是否被截短。
-    elided: bool,
 }
 
 /// 标签中除文本以外的部分的宽度（逻辑像素）：含文件图标（传统布局）与不带图标（写作布局）。
@@ -147,7 +145,6 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
                 let shown = ellipsize(frame, name, app.fonts.ui, room).into_owned();
                 return TabLabel {
                     width,
-                    elided: shown != name,
                     name: shown,
                     folder: None,
                 };
@@ -167,7 +164,6 @@ fn tab_labels(app: &App, frame: &mut Frame<'_>) -> Vec<TabLabel> {
                 .then(|| ellipsize(frame, &folder, app.fonts.ui_small, left).into_owned());
             TabLabel {
                 width,
-                elided: shown != name,
                 name: shown,
                 folder,
             }
@@ -713,12 +709,7 @@ fn draw_tab(
         );
     }
 
-    TabHit {
-        index,
-        tab,
-        close,
-        elided: label.elided,
-    }
+    TabHit { index, tab, close }
 }
 
 /// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，

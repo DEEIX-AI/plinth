@@ -1150,53 +1150,31 @@ fn draw_match_row(
     draw_snip(frame, x, after, p.text_muted, clip);
 }
 
-/// 返回面板内按钮的悬停提示（按钮矩形和提示文本）；没有提示时返回 `None`。
+/// 返回面板内按钮的悬停提示（按钮矩形和简洁提示文本）；没有提示时返回 `None`。
 pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
     use crate::app::DiffTarget;
-    use crate::keymap::Action;
-    use crate::layout::with_key;
     match app.pointer.hover {
         Hover::NotebookNav(target) => {
             use crate::app::workspace::notebook::SidebarTarget::*;
             let nav = &app.panels.sidebar.navigation;
             match target {
-                FilesTab => Some((
-                    nav.files_tab,
-                    with_key(t!("cmd-show-files"), Some(Action::ShowFiles)),
-                )),
-                Search => {
-                    let tip = if app.panels.sidebar.view == SidebarView::Search {
-                        with_key(t!("cmd-show-files"), Some(Action::ShowFiles))
-                    } else {
-                        with_key(t!("cmd-find-in-files"), Some(Action::FindInFiles))
-                    };
-                    Some((nav.search, tip))
-                }
-                OutlineToggle => {
-                    let key = if app.panels.sidebar.view == SidebarView::Outline {
-                        with_key(t!("cmd-show-files"), Some(Action::ShowFiles))
-                    } else {
-                        with_key(t!("workspace-outline-title"), Some(Action::ShowOutline))
-                    };
-                    Some((nav.outline, key))
-                }
-                NewNote => Some((nav.new_note, t!("workspace-tree-tool-new-file").to_owned())),
-                NewFolder => Some((
-                    nav.new_folder,
-                    t!("workspace-tree-tool-new-folder").to_owned(),
-                )),
+                FilesTab => Some((nav.files_tab, t!("workspace-tip-files").to_owned())),
+                Search => Some((nav.search, t!("workspace-tip-search").to_owned())),
+                OutlineToggle => Some((nav.outline, t!("workspace-tip-outline").to_owned())),
+                NewNote => Some((nav.new_note, t!("workspace-tip-new-note").to_owned())),
+                NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),
                 CollapseAll => Some((
                     nav.collapse_all,
-                    t!("workspace-tree-tool-collapse-all").to_owned(),
+                    t!("workspace-tip-collapse-all").to_owned(),
                 )),
-                TreeMenu => Some((nav.tree_menu, t!("workspace-notebook-tree-menu").to_owned())),
+                TreeMenu => Some((nav.tree_menu, t!("workspace-tip-sort").to_owned())),
                 ViewModeToggle => {
                     let label = if app.panels.sidebar.file_mode
                         == crate::app::workspace::SidebarFileMode::FlatList
                     {
-                        t!("workspace-notebook-tree-view")
+                        t!("workspace-tip-tree")
                     } else {
-                        t!("workspace-notebook-flat-list")
+                        t!("workspace-tip-flat")
                     };
                     Some((nav.view_mode, label.to_owned()))
                 }
@@ -1206,10 +1184,7 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                         plinth_editor::display_name(root).into_owned(),
                     )
                 }),
-                Settings => Some((
-                    nav.settings,
-                    with_key(t!("cmd-settings"), Some(Action::Settings)),
-                )),
+                Settings => Some((nav.settings, t!("workspace-tip-settings").to_owned())),
                 _ => None,
             }
         }
@@ -1244,11 +1219,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Maximize) => {
             let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
             let label = if app.terminal.maximized {
-                t!("terminal-restore-panel")
+                t!("workspace-tip-restore")
             } else {
-                t!("terminal-maximize-panel")
+                t!("workspace-tip-maximize")
             };
-            Some((rect, with_key(label, Some(Action::MaximizeTerminal))))
+            Some((rect, label.to_owned()))
         }
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Position) => {
             let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
@@ -1261,15 +1236,11 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::TerminalHeader(hit @ crate::app::terminal::HeaderHit::Hide) => {
             let rect = app.hits.terminal.iter().find(|(_, h)| *h == hit)?.0;
-            Some((
-                rect,
-                with_key(t!("terminal-hide-panel"), Some(Action::ToggleTerminalPanel)),
-            ))
+            Some((rect, t!("workspace-tip-collapse").to_owned()))
         }
         Hover::Status(item @ crate::app::StatusItem::ReadOnly) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            let label = with_key(t!("cmd-toggle-read-only"), Some(Action::ToggleReadOnly));
-            Some((rect, label))
+            Some((rect, t!("workspace-tip-readonly").to_owned()))
         }
         Hover::Status(item @ crate::app::StatusItem::Update) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
@@ -1277,66 +1248,32 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
         }
         Hover::Status(item @ crate::app::StatusItem::Settings) => {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
-            Some((rect, with_key(t!("cmd-settings"), Some(Action::Settings))))
+            Some((rect, t!("workspace-tip-settings").to_owned()))
         }
         Hover::Outline(target @ OutlineTarget::FoldAll) => {
             let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
             let label = if app.outline_any_expanded() {
-                t!("workspace-outline-tool-collapse-all")
+                t!("workspace-tip-collapse")
             } else {
-                t!("workspace-outline-tool-expand-all")
+                t!("workspace-tip-expand")
             };
             Some((rect, label.to_owned()))
         }
         Hover::Diff(target) => {
             let rect = app.hits.diff.iter().find(|(_, t)| *t == target)?.0;
             let label = match target {
-                DiffTarget::Previous => with_key(
-                    t!("workspace-tip-previous-change"),
-                    Some(Action::PreviousDifference),
-                ),
-                DiffTarget::Next => with_key(
-                    t!("workspace-tip-next-change"),
-                    Some(Action::NextDifference),
-                ),
+                DiffTarget::Previous => t!("workspace-tip-previous-change"),
+                DiffTarget::Next => t!("workspace-tip-next-change"),
                 DiffTarget::Layout if app.editor.diff_unified => {
-                    t!("workspace-tip-diff-side-by-side").to_owned()
+                    t!("workspace-tip-diff-side-by-side")
                 }
-                DiffTarget::Layout => t!("workspace-tip-diff-inline").to_owned(),
+                DiffTarget::Layout => t!("workspace-tip-diff-inline"),
                 _ if app.editor.active()?.diff.as_deref()?.collapses() => {
-                    t!("workspace-tip-expand-unchanged").to_owned()
+                    t!("workspace-tip-expand-unchanged")
                 }
-                _ => t!("workspace-tip-collapse-unchanged").to_owned(),
+                _ => t!("workspace-tip-collapse-unchanged"),
             };
-            Some((rect, label))
-        }
-        // 标签提示显示完整名称和所在目录，便于确认被截短的文件名；
-        // 关闭按钮显示快捷键。按住或拖动标签时不显示提示。
-        Hover::Tab(index, close) => {
-            if app.tabs.drag.is_some() {
-                return None;
-            }
-            let hit = app.hits.tabs.iter().find(|h| h.index == index)?;
-            if close {
-                return Some((
-                    hit.close,
-                    with_key(t!("workspace-tip-close-tab"), Some(Action::CloseTab)),
-                ));
-            }
-            let doc = app.editor.documents.get(index)?;
-            let title = doc.name();
-            let path = (doc.path.as_deref()).or_else(|| {
-                doc.diff
-                    .as_deref()
-                    .and_then(plinth_editor::diff_view::DiffView::file_path)
-            });
-            let label = match path.and_then(std::path::Path::parent) {
-                Some(dir) => format!("{title}\n{}", plinth_editor::display_path(dir, None)),
-                // 没有对应文件的标签（未命名文件等）只在名称被截短时提示完整名称。
-                None if hit.elided => title.into_owned(),
-                None => return None,
-            };
-            Some((hit.tab, label))
+            Some((rect, label.to_owned()))
         }
         Hover::TabList => Some((app.tabs.list?, t!("workspace-tip-all-tabs").to_owned())),
         Hover::NewTab => (app.tabs.new_tab.w > 0.0).then(|| {
@@ -1349,11 +1286,8 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
             use crate::app::workspace::doc_chrome::DocActionButton;
             let [(info, _), (more, _)] = app.doc_action_rects();
             match button {
-                DocActionButton::Info => (
-                    info,
-                    with_key(t!("cmd-toggle-doc-info"), Some(Action::ToggleDocumentInfo)),
-                ),
-                DocActionButton::More => (more, t!("cmd-doc-more").to_owned()),
+                DocActionButton::Info => (info, t!("cmd-toggle-doc-info").to_owned()),
+                DocActionButton::More => (more, t!("workspace-tip-more").to_owned()),
             }
         }),
         Hover::ViewTab(view) => {
@@ -1367,23 +1301,28 @@ pub(in crate::view) fn tooltip(app: &App) -> Option<(Rect, String)> {
                 PanelTool::Refresh => t!("workspace-search-tool-refresh"),
                 PanelTool::Clear => t!("workspace-search-tool-clear"),
                 PanelTool::CollapseAll if app.panels.global.all_collapsed() => {
-                    t!("workspace-search-tool-expand-all")
+                    t!("workspace-tip-expand")
                 }
-                PanelTool::CollapseAll => t!("workspace-search-tool-collapse-all"),
+                PanelTool::CollapseAll => t!("workspace-tip-collapse"),
             };
             Some((rect, label.to_owned()))
         }
+        Hover::Panel(PanelButton::Expand) => {
+            let label = if app.panels.global.replace_open {
+                t!("workspace-tip-hide-replace")
+            } else {
+                t!("workspace-tip-replace")
+            };
+            Some((app.panel_parts().expand, label.to_owned()))
+        }
         Hover::Panel(
-            button @ (PanelButton::Expand
-            | PanelButton::Case
+            button @ (PanelButton::Case
             | PanelButton::Word
             | PanelButton::Regex
             | PanelButton::ReplaceAll),
         ) => {
-            // 提示文本沿用查找条上对应按钮的文本。
             let parts = app.panel_parts();
             let (rect, same) = match button {
-                PanelButton::Expand => (parts.expand, SearchButton::Expand),
                 PanelButton::Case => (parts.case_toggle, SearchButton::Case),
                 PanelButton::Word => (parts.word_toggle, SearchButton::Word),
                 PanelButton::Regex => (parts.regex_toggle, SearchButton::Regex),

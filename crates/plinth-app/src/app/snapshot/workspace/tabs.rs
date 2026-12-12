@@ -912,67 +912,43 @@ fn same_name_tabs_add_folders_until_they_differ() {
 }
 
 #[test]
-fn hovering_a_tab_shows_its_path_and_the_close_shortcut() {
-    let dir = search_folder("tabs-tooltip");
+fn hovering_a_tab_does_not_show_a_tooltip() {
+    let dir = search_folder("tabs-no-tooltip");
     let mut app = app_with(&dir.join("src/main.rs"), false);
     app.open_path(&dir.join("a.txt"));
     paint(&mut app);
 
+    // 1. 悬停在文件标签本体时不显示提示，即使停留超过延迟也不会渲染。
     let (x, y) = tab_point(&app, 0);
     app.on_mouse_move(x, y);
-    assert!(app.pointer.hover.has_tooltip());
-    let (rect, text) = crate::view::tests::tooltip(&app).unwrap();
-    assert_eq!(rect, tab_rect(&app, 0));
-    let path = app.editor.documents[0].path.clone().unwrap();
-    assert!(path.ends_with("src/main.rs"));
-    let folder = plinth_editor::display_path(path.parent().unwrap(), None);
-    assert_eq!(text, format!("main.rs\n{folder}"));
+    assert_eq!(app.pointer.hover, Hover::Tab(0, false));
+    assert!(!app.pointer.hover.has_tooltip());
+    assert_eq!(crate::view::tests::tooltip(&app), None);
+    app.overlays.tooltip.since =
+        Some(Instant::now() - TOOLTIP_DELAY - crate::app::animation::TOOLTIP_FADE);
+    app.overlays.tooltip.shown = true;
+    paint(&mut app);
+    assert!(app.overlays.tooltip.last.borrow().is_none());
 
+    // 2. 悬停在文件标签关闭按钮时不显示提示。
     let close = app.hits.tabs.iter().find(|h| h.index == 1).unwrap().close;
     app.on_mouse_move(close.x + close.w / 2.0, close.y + close.h / 2.0);
-    let (rect, text) = crate::view::tests::tooltip(&app).unwrap();
-    assert_eq!(rect, close);
-    assert!(text.starts_with("关闭"), "{text}");
-    // macOS 上关闭标签页是 ⌘W，其他系统上是 Ctrl+F4。
-    let key = if cfg!(target_os = "macos") { "W" } else { "F4" };
-    assert!(text.contains(key), "{text}");
-
-    // 按住标签拖动时不显示提示。
-    let (x, y) = tab_point(&app, 0);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    app.on_mouse_move(x + 40.0, y);
-    assert!(app.tabs.drag.is_some());
+    assert_eq!(app.pointer.hover, Hover::Tab(1, true));
+    assert!(!app.pointer.hover.has_tooltip());
     assert_eq!(crate::view::tests::tooltip(&app), None);
-    app.on_mouse_up(MouseButton::Left);
-}
 
-#[test]
-fn tabs_without_a_file_show_a_tooltip_only_when_the_name_is_shortened() {
-    let mut app = blank_app(false);
+    // 3. 名称很长且被截短的无文件标签同样不显示提示。
     app.new_file();
-    paint(&mut app);
     let index = app.editor.active.unwrap();
+    app.editor.documents[index].title = Some("很长的标签名称".repeat(12));
+    paint(&mut app);
     let (x, y) = tab_point(&app, index);
     app.on_mouse_move(x, y);
     assert_eq!(app.pointer.hover, Hover::Tab(index, false));
-    assert_eq!(
-        crate::view::tests::tooltip(&app),
-        None,
-        "名称完整显示时不提示"
-    );
+    assert!(!app.pointer.hover.has_tooltip());
+    assert_eq!(crate::view::tests::tooltip(&app), None);
 
-    // 名称超出标签宽度被截短时，提示显示完整名称。
-
-    let long = "很长的标签名称".repeat(12);
-    app.editor.documents[index].title = Some(long.clone());
-    paint(&mut app);
-    let (x, y) = tab_point(&app, index);
-    app.on_mouse_move(x, y);
-    assert_eq!(
-        crate::view::tests::tooltip(&app),
-        Some((tab_rect(&app, index), long))
-    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1009,7 +985,7 @@ fn the_tab_list_lists_every_tab_when_they_overflow() {
         crate::view::tests::tooltip(&app)
             .map(|(_, text)| text)
             .as_deref(),
-        Some("显示所有标签页")
+        Some("全部标签")
     );
 
     // 点击「⌄」后按标签顺序列出全部标签，当前标签带勾选标记；

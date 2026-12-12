@@ -28,67 +28,22 @@ pub enum SearchButton {
     ReplaceAll,
 }
 
-/// 悬停提示里名字和快捷键之间的分隔符：提示画成「名字 … 快捷键」两栏，快捷键是右边的淡色字，
-/// 不加括号。
-pub const TIP_KEY: char = '\t';
-
-/// 返回悬停提示文字：名字，后面隔着 [`TIP_KEY`] 是快捷键（取自键位表）；没有快捷键时只返回
-/// 名字。
-pub fn with_key(name: &str, action: Option<Action>) -> String {
-    match action.and_then(keymap::shortcut) {
-        Some(key) => format!("{name}{TIP_KEY}{key}"),
-        None => name.to_owned(),
-    }
-}
-
 impl SearchButton {
-    /// 返回悬停提示文字（含快捷键），查找条和全局搜索面板共用。
-    ///
-    /// 「上一个」「下一个」显示输入框中的 `⇧↩` 和 `↩`，而不是 `⌘G`：焦点在查找输入框时可
-    /// 直接使用这两个键，用户更容易发现。
+    /// 返回查找条和全局搜索面板按钮的简洁悬停提示文字。
     pub fn label(self) -> String {
-        let enter = |shift: bool| {
-            let mods = if shift { Mods::SHIFT } else { Mods::NONE };
-            Stroke {
-                key: KeyCode::Enter,
-                mods,
-            }
-            .label(Os::CURRENT)
-        };
         match self {
-            SearchButton::Expand => t!("workspace-find-toggle-replace").to_owned(),
-            SearchButton::Case => {
-                with_key(t!("workspace-find-match-case"), Some(Action::ToggleCase))
-            }
-            SearchButton::Word => {
-                with_key(t!("workspace-find-whole-word"), Some(Action::ToggleWord))
-            }
-            SearchButton::Regex => {
-                with_key(t!("workspace-find-use-regex"), Some(Action::ToggleRegex))
-            }
-            SearchButton::Prev => {
-                format!("{}{TIP_KEY}{}", t!("workspace-find-previous"), enter(true))
-            }
-            SearchButton::Next => format!("{}{TIP_KEY}{}", t!("workspace-find-next"), enter(false)),
-            SearchButton::Filter => {
-                with_key(t!("workspace-find-filter-lines"), Some(Action::FilterLines))
-            }
-            SearchButton::Close => format!(
-                "{}{TIP_KEY}{}",
-                t!("workspace-find-close"),
-                Stroke {
-                    key: KeyCode::Escape,
-                    mods: Mods::NONE
-                }
-                .label(Os::CURRENT)
-            ),
-            SearchButton::ReplaceOne => {
-                with_key(t!("workspace-find-replace"), Some(Action::ReplaceOne))
-            }
-            SearchButton::ReplaceAll => {
-                with_key(t!("workspace-find-replace-all"), Some(Action::ReplaceAll))
-            }
+            SearchButton::Expand => t!("workspace-tip-replace"),
+            SearchButton::Case => t!("workspace-find-match-case"),
+            SearchButton::Word => t!("workspace-find-whole-word"),
+            SearchButton::Regex => t!("workspace-find-use-regex"),
+            SearchButton::Prev => t!("workspace-find-previous"),
+            SearchButton::Next => t!("workspace-find-next"),
+            SearchButton::Filter => t!("workspace-find-filter-lines"),
+            SearchButton::Close => t!("workspace-find-close"),
+            SearchButton::ReplaceOne => t!("workspace-find-replace"),
+            SearchButton::ReplaceAll => t!("workspace-find-replace-all"),
         }
+        .to_owned()
     }
 }
 

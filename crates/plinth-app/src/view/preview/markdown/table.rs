@@ -1,6 +1,6 @@
 //! 预览中比正文宽的表格：两侧的渐隐、横向滚动条，以及可编辑预览中表格边缘的悬停增删与菜单控件。
 
-use plinth_render::{FontKind, rounded_outline};
+use plinth_render::rounded_outline;
 use plinth_richtext::overlay::{ControlHandle, TableControl};
 
 use super::*;
@@ -91,47 +91,6 @@ fn draw_plus_button(frame: &mut Frame<'_>, p: &Palette, rect: Rect, area: Rect) 
         Rect::new(cx - 0.75, cy - 4.5, 1.5, 9.0),
         p.text_on_accent,
         0.5,
-        area,
-    );
-}
-
-fn draw_tooltip(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    anchor_x: f32,
-    bottom_y: f32,
-    label: &str,
-    area: Rect,
-) {
-    let size = 11.5;
-    let text_w = frame.measure(FontKind::Ui, size, label);
-    let pad_x = 8.0;
-    let h = 24.0;
-    let w = text_w + pad_x * 2.0;
-    let x = (anchor_x - w / 2.0).clamp(area.x + 4.0, (area.right() - w - 4.0).max(area.x + 4.0));
-    let y = if bottom_y - h - 4.0 >= area.y + 2.0 {
-        bottom_y - h - 4.0
-    } else {
-        bottom_y + 22.0
-    };
-    let pill = Rect::new(x, y, w, h);
-    let bg = if p.dark {
-        Color::hex(0x2c2d32).alpha(0.95)
-    } else {
-        Color::hex(0x242529).alpha(0.94)
-    };
-    frame.within(area, |frame| {
-        frame.shadow(pill, 6.0, 6.0, 2.0, p.shadow, None);
-    });
-    frame.rect_clipped(pill, bg, 6.0, area);
-    let baseline = pill.y + pill.h / 2.0 + size * 0.34;
-    frame.text(
-        FontKind::Ui,
-        size,
-        pill.x + pad_x,
-        baseline,
-        label,
-        Color::hex(0xffffff),
         area,
     );
 }
@@ -403,13 +362,13 @@ pub(super) fn draw_table_controls(
                 frame.rect_clipped(line_rect, p.accent, 0.0, area);
                 let plus = col_plus_rect(bx, hit.rect.y, area);
                 draw_plus_button(frame, p, plus, area);
-                draw_tooltip(
+                crate::view::tooltip::draw_tag_in(
+                    app,
                     frame,
-                    p,
-                    bx,
-                    plus.y,
+                    plus,
                     t!("preview-table-insert-column"),
                     area,
+                    true,
                 );
                 app.hits.push_control(
                     plus,
@@ -431,13 +390,13 @@ pub(super) fn draw_table_controls(
                 frame.rect_clipped(line_rect, p.accent, 0.0, area);
                 let plus = row_plus_rect(hit.visible.x, by, area);
                 draw_plus_button(frame, p, plus, area);
-                draw_tooltip(
+                crate::view::tooltip::draw_tag_in(
+                    app,
                     frame,
-                    p,
-                    plus.x + plus.w / 2.0,
-                    plus.y,
+                    plus,
                     t!("preview-table-insert-row"),
                     area,
+                    true,
                 );
                 app.hits.push_control(
                     plus,

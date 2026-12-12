@@ -11,7 +11,7 @@ use plinth_config::ThemeChoice;
 
 use crate::app::{PICKER_PAD, PICKER_ROW, PLACES_FOOTER};
 use crate::icons;
-use crate::keymap::{self, Action, KeyCode, Mods, Os, Stroke};
+use crate::keymap;
 use crate::theme::*;
 
 mod dialog;

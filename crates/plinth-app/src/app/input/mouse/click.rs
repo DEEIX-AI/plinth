@@ -56,6 +56,7 @@ impl App {
             }
             return;
         }
+        self.dismiss_tooltip();
 
         // 点在前台以外的窗格里：先把它换到前台，这次按下按它的位置处理。
         if let Some(pane) = self.background_pane_at(x, y)

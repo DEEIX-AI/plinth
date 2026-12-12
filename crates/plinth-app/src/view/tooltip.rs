@@ -1,13 +1,10 @@
-//! 悬停提示绘制。
+//! 悬停提示绘制：紧凑反色「标签 + 指向三角箭头」样式。
 
 use plinth_i18n::t;
-use plinth_render::{FontKind, Frame, Rect};
+use plinth_render::{Color, FontKind, Frame, Rect};
 
-use super::{
-    App, Hover, RADIUS_ROW, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, draw_card, ui_text_small, workspace,
-};
+use super::{App, Hover, Palette, TOOLTIP_DELAY, TOOLTIP_MAX_WIDTH, ui_text_small, workspace};
 use crate::app::animation::LinkTooltip;
-use crate::keymap::Action;
 use crate::layout::SearchParts;
 
 /// 鼠标在按钮上停留满 `TOOLTIP_DELAY`（500 毫秒）才显示，避免鼠标扫过时闪现。提示位于按钮
@@ -31,6 +28,15 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
     let (button, label): (Rect, String) = match workspace::panel::tooltip(app) {
         Some(tip) => tip,
         None => match app.pointer.hover {
+            Hover::Search(crate::layout::SearchButton::Expand) => (
+                SearchParts::new(app.layout.search).rect(crate::layout::SearchButton::Expand),
+                if app.bars.find.replace_open {
+                    t!("workspace-tip-hide-replace")
+                } else {
+                    t!("workspace-tip-replace")
+                }
+                .to_owned(),
+            ),
             Hover::Search(button) => (
                 SearchParts::new(app.layout.search).rect(button),
                 button.label(),
@@ -40,7 +46,7 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
                 None => return,
             },
             Hover::TreeMore => match app.hits.tree_more {
-                Some(button) => (button, t!("workspace-tip-more-actions").to_owned()),
+                Some(button) => (button, t!("workspace-tip-more").to_owned()),
                 None => return,
             },
             Hover::CloudBadge(_) => {
@@ -54,12 +60,16 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             }
             Hover::AppMenuButton => (
                 app.layout.app_menu_button,
-                format!("{}{}Alt", t!("menu-app-menu"), crate::layout::TIP_KEY),
+                t!("workspace-tip-menu").to_owned(),
             ),
-            Hover::SidebarButton => (
-                app.layout.sidebar_button,
-                crate::layout::with_key(t!("cmd-toggle-sidebar"), Some(Action::ToggleSidebar)),
-            ),
+            Hover::SidebarButton => {
+                let label = if app.sidebar_open() {
+                    t!("workspace-tip-collapse")
+                } else {
+                    t!("workspace-tip-expand")
+                };
+                (app.layout.sidebar_button, label.to_owned())
+            }
             Hover::WorkspaceHistory(forward) => (
                 app.hits.workspace_history[usize::from(forward)],
                 if forward {
@@ -72,41 +82,27 @@ pub(super) fn draw_tooltip(app: &App, frame: &mut Frame<'_>) {
             Hover::Browser => (app.layout.browser, t!("preview-browser-open").to_owned()),
             Hover::TerminalButton => {
                 let label = if app.terminal.open {
-                    t!("terminal-hide-panel")
+                    t!("workspace-tip-terminal-hide")
                 } else {
-                    t!("terminal-show-panel")
+                    t!("workspace-tip-terminal-show")
                 };
-                (
-                    app.layout.terminal_button,
-                    crate::layout::with_key(label, Some(Action::ToggleTerminalPanel)),
-                )
+                (app.layout.terminal_button, label.to_owned())
             }
             Hover::Preview(mode) => {
                 use plinth_editor::PreviewMode::*;
                 let [source, split, preview] = crate::layout::preview_segments(app.layout.preview);
-                // 「预览」对应 ⇧⌘V（在源代码与预览之间切换）。
                 match mode {
                     Source => (source, t!("preview-mode-source").to_owned()),
                     Split => (split, t!("preview-mode-split").to_owned()),
-                    Preview => (
-                        preview,
-                        crate::layout::with_key(
-                            t!("preview-mode-preview"),
-                            Some(Action::TogglePreview),
-                        ),
-                    ),
+                    Preview => (preview, t!("preview-mode-preview").to_owned()),
                 }
             }
-            // 格式工具栏的按钮：名字和快捷键。
             Hover::SelectionTool(tool) => {
                 let Some(&(rect, _)) = app.hits.selection_tools.iter().find(|(_, t)| *t == tool)
                 else {
                     return;
                 };
-                (
-                    rect,
-                    crate::layout::with_key(tool.label(), Some(tool.action())),
-                )
+                (rect, tool.label().to_owned())
             }
             // Markdown 预览中的链接：提示地址，脚注的编号提示脚注的内容；可编辑的预览中另起一行
             // 说明怎样打开。
@@ -246,99 +242,159 @@ pub(super) fn draw_tip(
 ) -> Rect {
     let (button, label, beside) = tip;
     frame.with_opacity(opacity, |frame| {
-        draw_tip_card(app, frame, button, label, beside)
+        draw_tag_card(app, frame, button, label, beside, app.layout.window, false)
     })
 }
 
-fn draw_tip_card(
+/// 在指定裁剪/限制边界 `bounds` 内为 `anchor` 绘制紧凑反色提示标签（带指向三角箭头）。
+pub(in crate::view) fn draw_tag_in(
+    app: &App,
+    frame: &mut Frame<'_>,
+    anchor: Rect,
+    label: &str,
+    bounds: Rect,
+    prefer_above: bool,
+) -> Rect {
+    draw_tag_card(app, frame, anchor, label, false, bounds, prefer_above)
+}
+
+fn tag_colors(p: &Palette) -> (Color, Color, Color, Color) {
+    if p.dark {
+        (
+            Color::hex(0xF2F3F5),
+            Color::hex(0x18191C),
+            Color::hex(0x18191C).alpha(0.68),
+            Color::hex(0x000000).alpha(0.32),
+        )
+    } else {
+        (
+            Color::hex(0x1E1F23),
+            Color::hex(0xFFFFFF),
+            Color::hex(0xFFFFFF).alpha(0.72),
+            Color::hex(0x000000).alpha(0.18),
+        )
+    }
+}
+
+fn draw_tag_card(
     app: &App,
     frame: &mut Frame<'_>,
     button: Rect,
     label: &str,
     beside: bool,
+    bounds: Rect,
+    prefer_above: bool,
 ) -> Rect {
-    let p = &app.palette;
-    // 提示分「名称   快捷键」两栏，快捷键以淡色显示在右侧，两栏间距至少 16 逻辑像素。含 `\n` 时
-    // 第一段为正文，其余各段为淡色说明（如标签的文件名和所在目录）。
-    let (name, key) = match label.split_once(crate::layout::TIP_KEY) {
-        Some((name, key)) => (name, Some(key)),
-        None => (label, None),
-    };
+    const RADIUS: f32 = 6.0;
+    const PAD_X: f32 = 9.0;
+    const PAD_Y: f32 = 4.0;
+    const LINE: f32 = 16.0;
+    const ARROW_HALF: f32 = 4.0;
+    const ARROW_H: f32 = 4.5;
+    const GAP: f32 = 3.0;
+    const OVERLAP: f32 = 0.5;
+    const MIN_W: f32 = 24.0;
+
     let size = app.fonts.ui_small;
-    let key_w = key.map_or(0.0, |k| 16.0 + frame.measure(FontKind::Ui, size, k));
-    // 提示宽度不超过 `TOOLTIP_MAX_WIDTH`，也不超出窗口（左右各留 4 逻辑像素边距）；
-    // 文字区再减去左右各 10 逻辑像素的内边距。
-    let max_width = TOOLTIP_MAX_WIDTH.min(app.layout.window.w - 8.0);
-    let room = max_width - 20.0;
-    let lines = tip_lines(name, room, key_w, |piece| {
+    let max_width = TOOLTIP_MAX_WIDTH.min((bounds.w - 8.0).max(MIN_W));
+    let room = (max_width - PAD_X * 2.0).max(1.0);
+    let lines = tip_lines(label, room, |piece| {
         frame.measure(FontKind::Ui, size, piece)
     });
     let name_w = lines
         .iter()
         .map(|(line, _)| frame.measure(FontKind::Ui, size, line))
         .fold(0.0, f32::max);
-    let width = (name_w + key_w + 20.0).min(max_width);
-    // 单行高 26 逻辑像素，每多一行增加 18。
-    const LINE: f32 = 18.0;
-    let height = 8.0 + LINE * lines.len() as f32;
-    let rect = if beside {
-        // 概览标尺紧靠窗口右边缘：提示放在标尺左侧、与鼠标同高，不遮挡鼠标所指的标记。
-        Rect::new(
-            button.x - 8.0 - width,
-            button.y + button.h / 2.0 - height / 2.0,
-            width,
-            height,
-        )
-    } else {
-        let below = button.bottom() + 6.0;
-        let y = if below + height > app.layout.window.bottom() {
-            button.y - 6.0 - height
-        } else {
-            below
-        };
-        Rect::new(
-            (button.x + (button.w - width) / 2.0)
-                .clamp(4.0, (app.layout.window.right() - width - 4.0).max(4.0)),
-            y,
-            width,
-            height,
-        )
-    };
-    draw_card(frame, p, rect, RADIUS_ROW, p.popup_bg);
-    for (i, &(line, body)) in lines.iter().enumerate() {
-        let row = Rect::new(rect.x, rect.y + 4.0 + LINE * i as f32, rect.w, LINE);
-        let color = if body { p.text } else { p.text_dim };
-        ui_text_small(frame, app, rect.x + 10.0, row, line, color, rect);
-    }
-    if let Some(key) = key {
-        let w = frame.measure(FontKind::Ui, size, key);
-        let row = Rect::new(rect.x, rect.y + 4.0, rect.w, LINE);
-        ui_text_small(
-            frame,
-            app,
-            rect.right() - 10.0 - w,
-            row,
-            key,
-            p.text_dim,
-            rect,
+    let width = (name_w + PAD_X * 2.0).clamp(MIN_W, max_width);
+    let height = PAD_Y * 2.0 + LINE * lines.len() as f32;
+
+    let (rect, arrow) = if beside {
+        let x = (button.x - GAP - ARROW_H - width).max(bounds.x + 4.0);
+        let y = (button.y + (button.h - height) / 2.0).clamp(
+            bounds.y + 4.0,
+            (bounds.bottom() - height - 4.0).max(bounds.y + 4.0),
         );
+        let rect = Rect::new(x, y, width, height);
+        let arrow = (rect.h >= RADIUS * 2.0 + ARROW_HALF * 2.0 + 1.0).then(|| {
+            let ay = (button.y + button.h / 2.0).clamp(
+                rect.y + RADIUS + ARROW_HALF + 0.5,
+                (rect.bottom() - RADIUS - ARROW_HALF - 0.5).max(rect.y + RADIUS + ARROW_HALF + 0.5),
+            );
+            [
+                (rect.right() - OVERLAP, ay - ARROW_HALF),
+                (rect.right() + ARROW_H, ay),
+                (rect.right() - OVERLAP, ay + ARROW_HALF),
+            ]
+        });
+        (rect, arrow)
+    } else {
+        let below_y = button.bottom() + GAP + ARROW_H;
+        let above_y = button.y - GAP - ARROW_H - height;
+        let place_above = if prefer_above {
+            above_y >= bounds.y + 4.0 || below_y + height > bounds.bottom() - 4.0
+        } else {
+            below_y + height > bounds.bottom() - 4.0 && above_y >= bounds.y + 4.0
+        };
+        let y = if place_above {
+            above_y.max(bounds.y + 4.0)
+        } else {
+            below_y.min((bounds.bottom() - height - 4.0).max(bounds.y + 4.0))
+        };
+        let x = (button.x + (button.w - width) / 2.0).clamp(
+            bounds.x + 4.0,
+            (bounds.right() - width - 4.0).max(bounds.x + 4.0),
+        );
+        let rect = Rect::new(x, y, width, height);
+        let arrow = (rect.w >= RADIUS * 2.0 + ARROW_HALF * 2.0 + 1.0).then(|| {
+            let ax = (button.x + button.w / 2.0).clamp(
+                rect.x + RADIUS + ARROW_HALF + 0.5,
+                (rect.right() - RADIUS - ARROW_HALF - 0.5).max(rect.x + RADIUS + ARROW_HALF + 0.5),
+            );
+            if place_above {
+                [
+                    (ax - ARROW_HALF, rect.bottom() - OVERLAP),
+                    (ax + ARROW_HALF, rect.bottom() - OVERLAP),
+                    (ax, rect.bottom() + ARROW_H),
+                ]
+            } else {
+                [
+                    (ax, rect.y - ARROW_H),
+                    (ax + ARROW_HALF, rect.y + OVERLAP),
+                    (ax - ARROW_HALF, rect.y + OVERLAP),
+                ]
+            }
+        });
+        (rect, arrow)
+    };
+
+    let (bg, fg, sub, shadow) = tag_colors(&app.palette);
+    frame.within(bounds, |frame| {
+        frame.shadow(rect, RADIUS, 8.0, 2.0, shadow, None);
+    });
+    if let Some(pts) = arrow {
+        frame.polygon(&pts, bg, bounds);
+    }
+    frame.rect_clipped(rect, bg, RADIUS, bounds);
+
+    for (i, &(line, body)) in lines.iter().enumerate() {
+        let row = Rect::new(rect.x, rect.y + PAD_Y + LINE * i as f32, rect.w, LINE);
+        let color = if body { fg } else { sub };
+        ui_text_small(frame, app, rect.x + PAD_X, row, line, color, rect);
     }
     rect
 }
 
 /// 把提示正文 `name` 按宽度 `room`（逻辑像素）折行，返回各行及其是否属于正文段。
 ///
-/// `name` 以 `\n` 分段，第一段为正文，其余为说明；正文折出的各行都属于正文段。快捷键只占
-/// 第一行，因此第一段的宽度再减去 `key_w`。`measure` 返回一段文字的宽度（逻辑像素）。
+/// `name` 以 `\n` 分段，第一段为正文，其余为说明；正文折出的各行都属于正文段。
 pub(super) fn tip_lines(
     name: &str,
     room: f32,
-    key_w: f32,
     mut measure: impl FnMut(&str) -> f32,
 ) -> Vec<(&str, bool)> {
     let mut lines = Vec::new();
+    let width = room.max(1.0);
     for (i, part) in name.split('\n').enumerate() {
-        let width = (room - if i == 0 { key_w } else { 0.0 }).max(1.0);
         let wrapped = crate::layout::wrap_text(part, width, &mut measure);
         lines.extend(wrapped.into_iter().map(|line| (line, i == 0)));
     }
