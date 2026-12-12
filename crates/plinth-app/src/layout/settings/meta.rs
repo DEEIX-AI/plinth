@@ -182,14 +182,38 @@ impl Setting {
             Setting::ImageRelativePath => t!("settings-image-path-style"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
             Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
-            Setting::SyncProfileForm => t!("settings-planned-sync-profile-form"),
+            Setting::SyncProfileForm => t!("settings-sync-profile-form"),
             Setting::SyncStatusOverview => t!("settings-sync-status-overview"),
             Setting::ExportAfterAction => t!("settings-export-after-action"),
             Setting::ExportPdfOutline => t!("settings-export-pdf-outline"),
             Setting::ExportPdfHeaderFooter => t!("settings-export-pdf-header-footer"),
             Setting::ExportImageScale => t!("settings-export-image-scale"),
             Setting::ExportMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
-            Setting::ExportPresetsManager => t!("settings-planned-export-presets-manager"),
+            Setting::ExportPresetsManager => t!("settings-export-presets-manager"),
+            Setting::ExportSubpagePreset => t!("settings-export-subpage-preset"),
+            Setting::ExportSubpageName => t!("settings-export-subpage-name"),
+            Setting::ExportSubpageApply => t!("settings-export-subpage-apply"),
+            Setting::ExportSubpageDuplicate => t!("settings-export-subpage-duplicate"),
+            Setting::ExportSubpageDelete => t!("settings-export-subpage-delete"),
+            Setting::ExportSubpagePdfPageSize => t!("settings-export-pdf-page-size"),
+            Setting::ExportSubpagePdfOutline => t!("settings-export-pdf-outline"),
+            Setting::ExportSubpagePdfHeaderFooter => t!("settings-export-pdf-header-footer"),
+            Setting::ExportSubpageImageScale => t!("settings-export-image-scale"),
+            Setting::ExportSubpageHtmlInlineAssets => t!("settings-export-html-inline-assets"),
+            Setting::ExportSubpageMarkdownFrontMatter => {
+                t!("settings-export-markdown-front-matter")
+            }
+            Setting::ExportSubpageMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
+            Setting::SyncFormWorkspace => t!("settings-sync-form-workspace"),
+            Setting::SyncFormEnabled => t!("settings-sync-form-enabled"),
+            Setting::SyncFormChannel => t!("settings-sync-form-channel"),
+            Setting::SyncFormRemoteUrl => t!("settings-sync-form-remote-url"),
+            Setting::SyncFormBucketOrRepo => t!("settings-sync-form-bucket-or-repo"),
+            Setting::SyncFormPrefixOrBranch => t!("settings-sync-form-prefix-or-branch"),
+            Setting::SyncFormRegion => t!("settings-sync-form-region"),
+            Setting::SyncFormE2ee => t!("settings-sync-form-e2ee"),
+            Setting::SyncFormSave => t!("settings-sync-form-save"),
+            Setting::SyncFormRemove => t!("settings-sync-form-remove"),
             Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
             Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
         }
@@ -354,16 +378,20 @@ impl Setting {
             Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
             Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
             Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
-            Setting::SyncProfileForm => Some(t!("settings-planned-sync-profile-form-desc")),
+            Setting::SyncProfileForm => Some(t!("settings-sync-profile-form-desc")),
             Setting::SyncStatusOverview => Some(t!("settings-sync-status-overview-desc")),
             Setting::ExportAfterAction => Some(t!("settings-export-after-action-desc")),
             Setting::ExportPdfOutline => Some(t!("settings-export-pdf-outline-desc")),
             Setting::ExportPdfHeaderFooter => Some(t!("settings-export-pdf-header-footer-desc")),
             Setting::ExportImageScale => Some(t!("settings-export-image-scale-desc")),
             Setting::ExportMarkdownWikilinks => Some(t!("settings-export-markdown-wikilinks-desc")),
-            Setting::ExportPresetsManager => {
-                Some(t!("settings-planned-export-presets-manager-desc"))
-            }
+            Setting::ExportPresetsManager => Some(t!("settings-export-presets-manager-desc")),
+            Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
+            Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
+            Setting::SyncFormWorkspace => Some(t!("settings-sync-form-workspace-desc")),
+            Setting::SyncFormEnabled => Some(t!("settings-sync-form-enabled-desc")),
+            Setting::SyncFormChannel => Some(t!("settings-sync-form-channel-desc")),
+            Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
             _ => None,
@@ -386,6 +414,20 @@ impl Setting {
         )
     }
 
+    /// 是否属于「同步通道表单」二级页内受当前工作区托管条件约束的输入控件。
+    pub const fn is_sync_form_input(self) -> bool {
+        matches!(
+            self,
+            Setting::SyncFormEnabled
+                | Setting::SyncFormChannel
+                | Setting::SyncFormRemoteUrl
+                | Setting::SyncFormBucketOrRepo
+                | Setting::SyncFormPrefixOrBranch
+                | Setting::SyncFormRegion
+                | Setting::SyncFormE2ee
+        )
+    }
+
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
@@ -397,7 +439,12 @@ impl Setting {
             | Setting::ImageFolder
             | Setting::ImageName
             | Setting::FilesExclude
-            | Setting::SpellCheckDictionary => SettingControl::Text,
+            | Setting::SpellCheckDictionary
+            | Setting::ExportSubpageName
+            | Setting::SyncFormRemoteUrl
+            | Setting::SyncFormBucketOrRepo
+            | Setting::SyncFormPrefixOrBranch
+            | Setting::SyncFormRegion => SettingControl::Text,
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme
@@ -417,10 +464,14 @@ impl Setting {
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
             | Setting::SyncConflictPolicy
+            | Setting::SyncFormChannel
             | Setting::ExportAfterAction
             | Setting::ExportPdfPageSize
             | Setting::ExportImageScale
             | Setting::ExportMarkdownFrontMatter
+            | Setting::ExportSubpagePdfPageSize
+            | Setting::ExportSubpageImageScale
+            | Setting::ExportSubpageMarkdownFrontMatter
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
@@ -493,7 +544,13 @@ impl Setting {
             | Setting::ExportHtmlInlineAssets
             | Setting::ExportPdfOutline
             | Setting::ExportPdfHeaderFooter
-            | Setting::ExportMarkdownWikilinks => SettingControl::Switch,
+            | Setting::ExportMarkdownWikilinks
+            | Setting::ExportSubpagePdfOutline
+            | Setting::ExportSubpagePdfHeaderFooter
+            | Setting::ExportSubpageHtmlInlineAssets
+            | Setting::ExportSubpageMarkdownWikilinks
+            | Setting::SyncFormEnabled
+            | Setting::SyncFormE2ee => SettingControl::Switch,
             Setting::TerminalShell
             | Setting::NetworkProxy
             | Setting::AccentColor
@@ -517,9 +574,12 @@ impl Setting {
             | Setting::ExternalFileOpen
             | Setting::Language
             | Setting::OpenFolder
-            | Setting::ExportPreset => SettingControl::Choice,
+            | Setting::ExportPreset
+            | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version | Setting::SyncStatusOverview => SettingControl::CopyValue,
+            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
+                SettingControl::CopyValue
+            }
             Setting::ReleaseNotes
             | Setting::Website
             | Setting::Repository
@@ -551,8 +611,14 @@ impl Setting {
             | Setting::CopyDiagnostics
             | Setting::OpenLogsDirectory
             | Setting::ExtensionsDirectory
-            | Setting::ExtensionsReload => SettingControl::Button,
-            Setting::SyncProfileForm | Setting::ExportPresetsManager => SettingControl::Planned,
+            | Setting::ExtensionsReload
+            | Setting::ExportPresetsManager
+            | Setting::ExportSubpageApply
+            | Setting::ExportSubpageDuplicate
+            | Setting::ExportSubpageDelete
+            | Setting::SyncProfileForm
+            | Setting::SyncFormSave
+            | Setting::SyncFormRemove => SettingControl::Button,
         }
     }
 }

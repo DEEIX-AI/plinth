@@ -318,8 +318,10 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let p = &app.palette;
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
-    if let (Some(sub_setting), Some(back)) = (layout.font_subpage, layout.subpage_back)
-        && !layout.searching
+    if let (Some(sub_setting), Some(back)) = (
+        layout.font_subpage.or(layout.detail_subpage),
+        layout.subpage_back,
+    ) && !layout.searching
     {
         let back_hovered = app.settings.hover == Some(SettingsPart::SubpageBack);
         if back_hovered {
@@ -703,7 +705,8 @@ fn draw_row(
                 Some(row.setting),
                 on,
                 hovered,
-                !app.setting_dimmed(row.setting),
+                !app.setting_dimmed(row.setting)
+                    && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
                 clip,
             );
             None
@@ -764,7 +767,7 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let right = area.right() - SETTINGS_GLYPH_PAD;
     let center = (right - 4.5, area.y + area.h / 2.0);
     match row.setting {
-        Setting::Version | Setting::SyncStatusOverview => {
+        Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
             icons::copy(frame, center, p.text_dim, clip)
         }
         Setting::ReleaseNotes => {
@@ -796,8 +799,9 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
     let font_combo = row.setting.control() == SettingControl::Font;
     let menu_hovered =
         font_combo && app.settings.hover == Some(SettingsPart::FontMenu(row.setting));
-    let enabled =
-        !(row.setting == Setting::WorkspaceImageFolder && app.workspace_config_root().is_none());
+    let enabled = !(row.setting == Setting::WorkspaceImageFolder
+        && app.workspace_config_root().is_none())
+        && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
     let has_error = matches!(&app.settings.error, Some((s, _)) if *s == row.setting);
     let menu_open = app.settings_menu_open(row.setting);
 
@@ -837,6 +841,11 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             app.config.export_pandoc_path.clone(),
             t!("settings-export-pandoc-placeholder"),
         ),
+        Setting::ExportSubpageName
+        | Setting::SyncFormRemoteUrl
+        | Setting::SyncFormBucketOrRepo
+        | Setting::SyncFormPrefixOrBranch
+        | Setting::SyncFormRegion => app.detail_subpage_field_display(row.setting),
         _ => (app.config.editor_font.clone(), t!("settings-font-default")),
     };
 

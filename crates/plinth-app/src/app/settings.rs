@@ -6,12 +6,14 @@
 mod adopt;
 pub(crate) mod agent_probe;
 mod card;
+pub(crate) mod export_subpage;
 pub(crate) mod extensions;
 pub(crate) mod font_subpage;
 mod formatters;
 pub(super) mod shortcuts;
 mod store;
 mod sync_folders;
+pub(crate) mod sync_subpage;
 pub(crate) mod themes;
 mod toggles;
 mod typography;
@@ -121,6 +123,10 @@ pub struct SettingsState {
     pub default_markdown_status: DefaultMarkdownStatus,
     /// 「外观 → 字体」二级页面状态。
     pub font_subpage: Option<FontSubpageState>,
+    /// 「导入与导出 › 导出预设管理」二级页面状态。
+    pub export_subpage: Option<export_subpage::ExportSubpageState>,
+    /// 「同步 › 同步通道配置」二级页面状态。
+    pub sync_subpage: Option<sync_subpage::SyncSubpageState>,
 }
 
 /// 设置浮层出现、消失的动画用的两张快照：动画开头画一次，途中每帧直接拿来用。
@@ -201,7 +207,7 @@ impl App {
         self.settings.selected = Setting::default();
         self.settings.search.set_text("");
         self.settings.error = self.broken_font(SettingsPage::default());
-        self.settings.font_subpage = None;
+        self.clear_settings_subpages();
         self.settings.keyboard = false;
         self.settings.hover = None;
         self.reset_settings_demos();
@@ -219,6 +225,32 @@ impl App {
         self.focus = Focus::Settings;
         self.set_hover(Hover::None);
         self.request_redraw();
+    }
+
+    /// 清除所有二级详情页状态。
+    fn clear_settings_subpages(&mut self) {
+        self.settings.font_subpage = None;
+        self.settings.export_subpage = None;
+        self.settings.sync_subpage = None;
+    }
+
+    /// 返回当前打开的通用二级详情页入口设置项。
+    pub(crate) fn detail_subpage_setting(&self) -> Option<Setting> {
+        self.settings
+            .export_subpage
+            .as_ref()
+            .map(|_| Setting::ExportPresetsManager)
+            .or_else(|| {
+                self.settings
+                    .sync_subpage
+                    .as_ref()
+                    .map(|_| Setting::SyncProfileForm)
+            })
+    }
+
+    /// 退出当前打开的任意设置二级详情页。
+    pub(crate) fn close_settings_subpage(&mut self) -> bool {
+        self.close_font_subpage() || self.close_export_subpage() || self.close_sync_subpage()
     }
 
     /// 刷新「连接 Agent」页缓存的本机 CLI Agent 与 Skill 安装状态。
@@ -252,7 +284,7 @@ impl App {
         self.settings.segment_slide = None;
         self.settings.switch_slide = None;
         self.settings.error = None;
-        self.settings.font_subpage = None;
+        self.clear_settings_subpages();
         self.settings.hover = None;
         self.settings.copied = None;
         self.settings.demo_epoch = None;
@@ -315,6 +347,11 @@ impl App {
             {
                 None
             }
+            SettingsPart::Field(s) | SettingsPart::Switch(s) | SettingsPart::Segment(s, _)
+                if s.is_sync_form_input() && !self.sync_form_can_edit() =>
+            {
+                None
+            }
             // 不支持应用内更新时不显示「检查更新」按钮。
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
             SettingsPart::Action(Setting::AgentInstallCli)
@@ -371,6 +408,7 @@ impl App {
     pub(crate) fn settings_copy_text(&self, setting: Setting) -> Option<String> {
         match setting {
             Setting::SyncStatusOverview => Some(self.sync_status_summary_label()),
+            Setting::SyncFormWorkspace => Some(self.sync_form_workspace_label()),
             _ => crate::layout::about_value(setting),
         }
     }
@@ -453,6 +491,7 @@ impl App {
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             sync_folders: &sync_folders,
             font_subpage: font_subpage.map(|sub| sub.setting),
+            detail_subpage: self.detail_subpage_setting(),
             font_chain_len,
             font_catalog_indices: &font_catalog,
             font_search_non_empty: font_subpage.is_some_and(|sub| !sub.search.text().is_empty()),
@@ -569,7 +608,7 @@ impl App {
     /// 把焦点移到分类栏顶部的搜索框，全选其中的文字。
     pub(super) fn focus_settings_search(&mut self) {
         self.settings_leave_field();
-        self.settings.font_subpage = None;
+        self.clear_settings_subpages();
         self.set_recording(false);
         self.settings.search.select_all();
         self.focus = Focus::SettingsSearch;
@@ -603,7 +642,7 @@ impl App {
 
     pub(super) fn settings_open_result(&mut self, setting: Setting) {
         let Some(page) = setting.page() else { return };
-        self.settings.font_subpage = None;
+        self.clear_settings_subpages();
         self.settings_show_page(page);
         self.settings.selected = setting;
         self.settings.keyboard = true;
@@ -621,7 +660,7 @@ impl App {
             return;
         }
         self.settings_leave_field();
-        self.settings.font_subpage = None;
+        self.clear_settings_subpages();
         // 换页即离开搜索结果；选中的结果在该页时仍选中它。
         if self.settings_searching() {
             self.settings.search.set_text("");
@@ -944,6 +983,12 @@ impl App {
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
         self.settings.selected = setting;
+        if setting == Setting::SyncFormWorkspace {
+            let text = self.sync_form_workspace_label();
+            self.set_clipboard(text, false);
+            self.flash_done(t!("settings-copied"));
+            return;
+        }
         if setting == Setting::SyncStatusOverview {
             #[cfg(not(target_arch = "wasm32"))]
             let folders = self.sync_folder_items().len();
@@ -1040,6 +1085,12 @@ impl App {
                 }
                 self.panels.project_image_folder.clone()
             }
+            setting if setting.is_sync_form_input() && !self.sync_form_can_edit() => return,
+            Setting::ExportSubpageName
+            | Setting::SyncFormRemoteUrl
+            | Setting::SyncFormBucketOrRepo
+            | Setting::SyncFormPrefixOrBranch
+            | Setting::SyncFormRegion => self.detail_subpage_field_raw(setting),
             Setting::ImageFolder => self.config.markdown_image_folder.clone(),
             Setting::ImageName => self.config.markdown_image_name.clone(),
             Setting::FilesExclude => (!self.config.files_exclude.is_empty())
@@ -1245,6 +1296,13 @@ impl App {
                 self.focus = Focus::Settings;
                 self.save_config();
                 self.request_redraw();
+            }
+            Setting::ExportSubpageName
+            | Setting::SyncFormRemoteUrl
+            | Setting::SyncFormBucketOrRepo
+            | Setting::SyncFormPrefixOrBranch
+            | Setting::SyncFormRegion => {
+                self.commit_detail_subpage_field(setting, value);
             }
             Setting::TerminalShell => {
                 self.finish_setting_edit();

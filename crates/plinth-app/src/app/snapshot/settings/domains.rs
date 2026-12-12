@@ -27,9 +27,14 @@ fn settings_pages_map_to_expected_domains() {
     assert_eq!(Setting::Repository.page(), Some(SettingsPage::About));
     assert_eq!(Setting::License.page(), Some(SettingsPage::About));
 
-    assert!(Setting::SyncProfileForm.is_planned());
-    assert!(Setting::ExportPresetsManager.is_planned());
+    assert!(!Setting::SyncProfileForm.is_planned());
+    assert!(!Setting::ExportPresetsManager.is_planned());
     assert!(!Setting::Language.is_planned());
+    assert!(
+        Setting::all(crate::layout::Modules { terminal: true })
+            .into_iter()
+            .all(|s| !s.is_planned())
+    );
 
     // Graduated dev settings live in their semantic domains with real controls.
     for markdown_real in [
@@ -165,8 +170,16 @@ fn settings_pages_map_to_expected_domains() {
         Setting::SyncStatusOverview.control(),
         crate::layout::SettingControl::CopyValue
     );
-    assert!(Setting::SyncProfileForm.is_planned());
+    assert!(!Setting::SyncProfileForm.is_planned());
     assert_eq!(Setting::SyncProfileForm.page(), Some(SettingsPage::Sync));
+    assert_eq!(
+        Setting::SyncProfileForm.control(),
+        crate::layout::SettingControl::Button
+    );
+    assert_eq!(
+        Setting::ExportPresetsManager.control(),
+        crate::layout::SettingControl::Button
+    );
     for export_real in [
         Setting::ExportPreset,
         Setting::ExportAfterAction,
@@ -236,45 +249,33 @@ fn settings_pages_map_to_expected_domains() {
 }
 
 #[test]
-fn planned_settings_render_as_non_interactive_placeholders() {
+fn all_settings_graduated_with_zero_planned_placeholders_left() {
     use crate::layout::SettingControl;
 
     let mut app = blank_app(false);
-    let initial_config = app.config.clone();
     app.open_settings();
-    app.settings_show_page(SettingsPage::Sync);
-    paint(&mut app);
 
-    let planned = Setting::SyncProfileForm;
-    assert_eq!(planned.control(), SettingControl::Planned);
-    assert!(planned.is_planned());
-    assert_eq!(planned.page(), Some(SettingsPage::Sync));
+    for setting in Setting::all(app.settings_modules()) {
+        assert!(!setting.is_planned(), "{setting:?} should not be Planned");
+    }
 
-    let layout = app.settings_layout();
-    let row = layout
-        .row(planned)
-        .expect("planned setting should lay out on Sync page");
-    let control = row.control;
-    assert!(control.w > 0.0 && control.h > 0.0);
+    for (entry, page) in [
+        (Setting::SyncProfileForm, SettingsPage::Sync),
+        (Setting::ExportPresetsManager, SettingsPage::ImportExport),
+    ] {
+        app.settings_show_page(page);
+        paint(&mut app);
+        assert_eq!(entry.control(), SettingControl::Button);
+        assert_eq!(entry.page(), Some(page));
+        let layout = app.settings_layout();
+        let row = layout
+            .row(entry)
+            .unwrap_or_else(|| panic!("{entry:?} should lay out on {page:?}"));
+        assert!(row.control.w > 0.0 && row.control.h > 0.0);
+    }
 
-    // Clicking or hovering a planned row's badge is non-interactive and mutates nothing.
-    let cx = control.x + control.w / 2.0;
-    let cy = control.y + control.h / 2.0;
-    assert_eq!(app.settings_part_at(cx, cy), None);
-    click(&mut app, (cx, cy));
-    assert_eq!(app.config, initial_config);
-
-    // Keyboard activation and stepping on a planned item also leave config untouched.
-    app.settings_open_result(planned);
-    assert_eq!(app.settings.selected, planned);
-    app.settings_activate();
-    app.settings_step(true);
-    app.settings_step(false);
-    assert_eq!(app.config, initial_config);
-
-    // Search surfaces planned items and jumping selects them on their target page.
     let found = Setting::found("同步通道", app.settings_modules());
-    assert!(found.contains(&planned));
+    assert!(found.contains(&Setting::SyncProfileForm));
     app.settings_open_result(Setting::ExportPresetsManager);
     assert_eq!(app.settings_layout().page, SettingsPage::ImportExport);
     assert_eq!(app.settings.selected, Setting::ExportPresetsManager);

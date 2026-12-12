@@ -650,7 +650,11 @@ impl App {
         }
 
         match &event.logical_key {
-            Key::Named(NamedKey::Escape) => self.close_settings(),
+            Key::Named(NamedKey::Escape) => {
+                if !self.close_settings_subpage() {
+                    self.close_settings();
+                }
+            }
             Key::Named(NamedKey::ArrowDown) => self.settings_move(true),
             Key::Named(NamedKey::ArrowUp) => self.settings_move(false),
             Key::Named(NamedKey::Tab) => self.settings_move(!shift),

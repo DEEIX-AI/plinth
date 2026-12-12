@@ -110,6 +110,27 @@ impl App {
             | Setting::AgentCliExamples
             | Setting::AgentHookCommand
             | Setting::CopyDiagnostics => normal(t!("settings-copy"), true),
+            Setting::ExportPresetsManager => {
+                normal(t!("settings-export-presets-manager-btn"), true)
+            }
+            Setting::ExportSubpageApply => normal(t!("settings-export-subpage-apply-btn"), true),
+            Setting::ExportSubpageDuplicate => {
+                normal(t!("settings-export-subpage-duplicate-btn"), true)
+            }
+            Setting::ExportSubpageDelete => Some(SettingsButtonSpec {
+                label: t!("settings-export-subpage-delete-btn"),
+                enabled: self.export_subpage_can_delete(),
+                role: ButtonKind::Destructive,
+            }),
+            Setting::SyncProfileForm => normal(t!("settings-sync-profile-form-btn"), true),
+            Setting::SyncFormSave => {
+                normal(t!("settings-sync-form-save-btn"), self.sync_form_can_edit())
+            }
+            Setting::SyncFormRemove => Some(SettingsButtonSpec {
+                label: t!("settings-sync-form-remove-btn"),
+                enabled: self.sync_form_can_edit() && self.sync_form_has_saved_profile(),
+                role: ButtonKind::Destructive,
+            }),
             Setting::AgentRescan => normal(t!("settings-agent-rescan-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::OpenLogsDirectory => normal(
@@ -149,6 +170,7 @@ impl App {
             Setting::MarkdownDropFileAction => *target == MenuTarget::MarkdownDropFileAction,
             Setting::SyncConflictPolicy => *target == MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => *target == MenuTarget::ExportPreset,
+            Setting::ExportSubpagePreset => *target == MenuTarget::ExportSubpagePreset,
             Setting::TerminalOptionAsMeta => *target == MenuTarget::OptionAsMeta,
             Setting::TerminalShell => *target == MenuTarget::DefaultShell,
             Setting::NetworkProxy => *target == MenuTarget::NetworkProxy,
@@ -237,9 +259,22 @@ impl App {
                     plinth_config::PdfPageSize::A5 => 2,
                 }
             }
+            Setting::ExportSubpagePdfPageSize => match self.export_subpage_preset().pdf_page_size {
+                plinth_config::PdfPageSize::A4 => 0,
+                plinth_config::PdfPageSize::Letter => 1,
+                plinth_config::PdfPageSize::A5 => 2,
+            },
             Setting::ExportImageScale => plinth_config::ExportImageScale::ALL
                 .iter()
                 .position(|&s| s == self.export_image_scale())
+                .unwrap_or(1),
+            Setting::ExportSubpageImageScale => plinth_config::ExportImageScale::ALL
+                .iter()
+                .position(|&s| {
+                    s == plinth_config::ExportImageScale::from_f32(
+                        self.export_subpage_preset().image_scale,
+                    )
+                })
                 .unwrap_or(1),
             Setting::ExportAfterAction => plinth_config::ExportAfterAction::ALL
                 .iter()
@@ -251,9 +286,25 @@ impl App {
                     plinth_config::FrontMatterExport::Strip => 1,
                 }
             }
+            Setting::ExportSubpageMarkdownFrontMatter => {
+                match self.export_subpage_preset().markdown_front_matter {
+                    plinth_config::FrontMatterExport::Keep => 0,
+                    plinth_config::FrontMatterExport::Strip => 1,
+                }
+            }
             Setting::SyncConflictPolicy => plinth_config::SyncConflictPolicy::ALL
                 .iter()
                 .position(|&p| p == self.sync_conflict_policy())
+                .unwrap_or(0),
+            Setting::SyncFormChannel => self
+                .settings
+                .sync_subpage
+                .as_ref()
+                .and_then(|sub| {
+                    plinth_config::sync::SyncChannelKind::ALL
+                        .iter()
+                        .position(|&c| c == sub.draft.channel)
+                })
                 .unwrap_or(0),
             Setting::TerminalPosition => usize::from(self.terminal_right()),
             Setting::TerminalTabPosition => {
@@ -363,9 +414,19 @@ impl App {
                     self.set_export_pdf_page_size(choice);
                 }
             }
+            Setting::ExportSubpagePdfPageSize => {
+                if let Some(&choice) = plinth_config::PdfPageSize::ALL.get(index) {
+                    self.set_export_subpage_pdf_page_size(choice);
+                }
+            }
             Setting::ExportImageScale => {
                 if let Some(&choice) = plinth_config::ExportImageScale::ALL.get(index) {
                     self.set_export_image_scale(choice);
+                }
+            }
+            Setting::ExportSubpageImageScale => {
+                if let Some(&choice) = plinth_config::ExportImageScale::ALL.get(index) {
+                    self.set_export_subpage_image_scale(choice);
                 }
             }
             Setting::ExportAfterAction => {
@@ -378,9 +439,19 @@ impl App {
                     self.set_export_markdown_front_matter(choice);
                 }
             }
+            Setting::ExportSubpageMarkdownFrontMatter => {
+                if let Some(&choice) = plinth_config::FrontMatterExport::ALL.get(index) {
+                    self.set_export_subpage_markdown_front_matter(choice);
+                }
+            }
             Setting::SyncConflictPolicy => {
                 if let Some(&choice) = plinth_config::SyncConflictPolicy::ALL.get(index) {
                     self.set_sync_conflict_policy(choice);
+                }
+            }
+            Setting::SyncFormChannel => {
+                if let Some(&choice) = plinth_config::sync::SyncChannelKind::ALL.get(index) {
+                    self.set_sync_form_channel(choice);
                 }
             }
             Setting::TerminalPosition => self.set_terminal_position(index == 1),
@@ -556,6 +627,9 @@ impl App {
                     .position(|p| p.id == self.export_presets.active_id)
                     .unwrap_or(0);
                 return self.export_preset_label(idx);
+            }
+            Setting::ExportSubpagePreset => {
+                return self.export_preset_label(self.export_subpage_selected_index());
             }
             Setting::ExportPdfPageSize => {
                 pdf_page_size_label(self.config.export_pdf_page_size.unwrap_or_default())
@@ -746,6 +820,34 @@ impl App {
                 self.open_export_presets_file();
                 return;
             }
+            Setting::ExportPresetsManager => {
+                self.open_export_subpage();
+                return;
+            }
+            Setting::ExportSubpageApply => {
+                self.export_subpage_apply_active();
+                return;
+            }
+            Setting::ExportSubpageDuplicate => {
+                self.export_subpage_duplicate();
+                return;
+            }
+            Setting::ExportSubpageDelete => {
+                self.export_subpage_delete();
+                return;
+            }
+            Setting::SyncProfileForm => {
+                self.open_sync_subpage();
+                return;
+            }
+            Setting::SyncFormSave => {
+                self.sync_form_save();
+                return;
+            }
+            Setting::SyncFormRemove => {
+                self.sync_form_remove();
+                return;
+            }
             Setting::DefaultMarkdownApp => {
                 self.settings.selected = setting;
                 #[cfg(all(target_os = "macos", not(test)))]
@@ -852,6 +954,7 @@ impl App {
             Setting::MarkdownDropFileAction => MenuTarget::MarkdownDropFileAction,
             Setting::SyncConflictPolicy => MenuTarget::SyncConflictPolicy,
             Setting::ExportPreset => MenuTarget::ExportPreset,
+            Setting::ExportSubpagePreset => MenuTarget::ExportSubpagePreset,
             Setting::ExportPdfPageSize => MenuTarget::ExportPdfPageSize,
             Setting::ExportMarkdownFrontMatter => MenuTarget::ExportMarkdownFrontMatter,
             Setting::TerminalPosition => MenuTarget::TerminalPosition,

@@ -1087,6 +1087,7 @@ impl App {
                 .presets
                 .get(i)
                 .is_some_and(|p| p.id == self.export_presets.active_id),
+            MenuCommand::ExportSubpagePreset(i) => i == self.export_subpage_selected_index(),
             MenuCommand::ExportPdfPageSize(i) => {
                 plinth_config::PdfPageSize::ALL.get(i)
                     == Some(&self.config.export_pdf_page_size.unwrap_or_default())

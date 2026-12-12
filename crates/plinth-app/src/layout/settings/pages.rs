@@ -610,6 +610,69 @@ impl SettingsPage {
     }
 }
 
+/// 返回下钻二级设置页的分组布局；非二级入口时返回空列表。
+pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
+    let group = |title, items| Section {
+        title: Some(title),
+        demo: None,
+        items,
+    };
+    match entry {
+        Setting::ExportPresetsManager => vec![
+            group(
+                t!("settings-section-export-subpage-preset"),
+                vec![
+                    Setting::ExportSubpagePreset,
+                    Setting::ExportSubpageName,
+                    Setting::ExportSubpageApply,
+                    Setting::ExportSubpageDuplicate,
+                    Setting::ExportSubpageDelete,
+                ],
+            ),
+            group(
+                t!("settings-section-export-pdf-image"),
+                vec![
+                    Setting::ExportSubpagePdfPageSize,
+                    Setting::ExportSubpagePdfOutline,
+                    Setting::ExportSubpagePdfHeaderFooter,
+                    Setting::ExportSubpageImageScale,
+                ],
+            ),
+            group(
+                t!("settings-section-export-html-md"),
+                vec![
+                    Setting::ExportSubpageHtmlInlineAssets,
+                    Setting::ExportSubpageMarkdownFrontMatter,
+                    Setting::ExportSubpageMarkdownWikilinks,
+                ],
+            ),
+        ],
+        Setting::SyncProfileForm => vec![
+            group(
+                t!("settings-section-sync-form-channel"),
+                vec![
+                    Setting::SyncFormWorkspace,
+                    Setting::SyncFormEnabled,
+                    Setting::SyncFormChannel,
+                ],
+            ),
+            group(
+                t!("settings-section-sync-form-endpoint"),
+                vec![
+                    Setting::SyncFormRemoteUrl,
+                    Setting::SyncFormBucketOrRepo,
+                    Setting::SyncFormPrefixOrBranch,
+                    Setting::SyncFormRegion,
+                    Setting::SyncFormE2ee,
+                    Setting::SyncFormSave,
+                    Setting::SyncFormRemove,
+                ],
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
 /// Search page names, section names, labels and descriptions in display order.
 pub fn search_sections(query: &str, modules: Modules) -> Vec<(SettingsPage, Section)> {
     let query = query.to_lowercase();

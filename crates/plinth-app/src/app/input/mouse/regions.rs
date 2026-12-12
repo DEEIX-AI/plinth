@@ -49,7 +49,7 @@ impl App {
         match part {
             Some(SettingsPart::Close) => self.close_settings(),
             Some(SettingsPart::SubpageBack) => {
-                self.close_font_subpage();
+                self.close_settings_subpage();
             }
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
             Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),

@@ -566,11 +566,55 @@ pub enum Setting {
     ExportImageScale,
     /// 导入与导出页：导出标准 Markdown 时将 `[[WikiLink]]` 转为相对链接。
     ExportMarkdownWikilinks,
-    /// 导入与导出页规划占位：图形化导出预设管理。
+    /// 导入与导出页：图形化导出预设管理入口（下钻二级页面）。
     ExportPresetsManager,
-    /// 关于页规划占位：一键复制环境与版本诊断信息。
+    /// 导入与导出二级页：选择要编辑的预设。
+    ExportSubpagePreset,
+    /// 导入与导出二级页：预设名称。
+    ExportSubpageName,
+    /// 导入与导出二级页：设为当前默认预设。
+    ExportSubpageApply,
+    /// 导入与导出二级页：复制为新预设。
+    ExportSubpageDuplicate,
+    /// 导入与导出二级页：删除当前自定义预设。
+    ExportSubpageDelete,
+    /// 导入与导出二级页：预设 PDF 纸张尺寸。
+    ExportSubpagePdfPageSize,
+    /// 导入与导出二级页：预设 PDF 书签大纲。
+    ExportSubpagePdfOutline,
+    /// 导入与导出二级页：预设 PDF 页眉页脚与页码。
+    ExportSubpagePdfHeaderFooter,
+    /// 导入与导出二级页：预设 PNG 导出倍率。
+    ExportSubpageImageScale,
+    /// 导入与导出二级页：预设 HTML 内联资源。
+    ExportSubpageHtmlInlineAssets,
+    /// 导入与导出二级页：预设 Markdown Front Matter 策略。
+    ExportSubpageMarkdownFrontMatter,
+    /// 导入与导出二级页：预设 Markdown 双链转相对链接。
+    ExportSubpageMarkdownWikilinks,
+    /// 同步二级页：当前工作区与托管状态摘要。
+    SyncFormWorkspace,
+    /// 同步二级页：启用该工作区远端同步绑定。
+    SyncFormEnabled,
+    /// 同步二级页：远端同步通道类型（Git / GitHub / S3 / `WebDAV`）。
+    SyncFormChannel,
+    /// 同步二级页：远端地址或 API 基准 URL。
+    SyncFormRemoteUrl,
+    /// 同步二级页：存储桶名称或 `owner/repo`。
+    SyncFormBucketOrRepo,
+    /// 同步二级页：远端对象前缀或 Git 分支名。
+    SyncFormPrefixOrBranch,
+    /// 同步二级页：S3 / R2 区域标识。
+    SyncFormRegion,
+    /// 同步二级页：启用客户端端到端加密（E2EE）。
+    SyncFormE2ee,
+    /// 同步二级页：保存当前工作区同步通道配置。
+    SyncFormSave,
+    /// 同步二级页：移除当前工作区同步绑定。
+    SyncFormRemove,
+    /// 关于页：一键复制环境与版本诊断信息。
     CopyDiagnostics,
-    /// 关于页规划占位：打开本地日志与崩溃记录目录。
+    /// 关于页：打开本地日志与崩溃记录目录。
     OpenLogsDirectory,
 }
 
@@ -627,6 +671,17 @@ impl Setting {
                                 debug_assert_eq!(previous, page, "设置项跨页重复：{setting:?}");
                             }
                         }
+                    }
+                }
+            }
+            for (entry, page) in [
+                (Setting::ExportPresetsManager, SettingsPage::ImportExport),
+                (Setting::SyncProfileForm, SettingsPage::Sync),
+            ] {
+                for section in super::pages::subpage_sections(entry) {
+                    for setting in section.items {
+                        let previous = pages.insert(setting, page);
+                        debug_assert!(previous.is_none(), "二级页设置项重复：{setting:?}");
                     }
                 }
             }
@@ -806,6 +861,13 @@ const TERMINAL_TAB_POSITION_LABELS: [Label; 2] = [
     || t!("settings-terminal-tab-position-right"),
 ];
 
+const SYNC_CHANNEL_LABELS: [Label; 4] = [
+    || t!("settings-sync-channel-git"),
+    || t!("settings-sync-channel-github"),
+    || t!("settings-sync-channel-s3"),
+    || t!("settings-sync-channel-webdav"),
+];
+
 impl Setting {
     /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
@@ -826,11 +888,18 @@ impl Setting {
             Setting::MarkdownFrontMatterView => Some(&FRONT_MATTER_VIEW_LABELS),
             Setting::MarkdownBulletMarker => Some(&BULLET_MARKER_LABELS),
             Setting::MarkdownMathAlign => Some(&MATH_ALIGN_LABELS),
-            Setting::ExportPdfPageSize => Some(&EXPORT_PDF_PAGE_SIZE_LABELS),
-            Setting::ExportImageScale => Some(&EXPORT_IMAGE_SCALE_LABELS),
+            Setting::ExportPdfPageSize | Setting::ExportSubpagePdfPageSize => {
+                Some(&EXPORT_PDF_PAGE_SIZE_LABELS)
+            }
+            Setting::ExportImageScale | Setting::ExportSubpageImageScale => {
+                Some(&EXPORT_IMAGE_SCALE_LABELS)
+            }
             Setting::ExportAfterAction => Some(&EXPORT_AFTER_ACTION_LABELS),
-            Setting::ExportMarkdownFrontMatter => Some(&EXPORT_FRONT_MATTER_LABELS),
+            Setting::ExportMarkdownFrontMatter | Setting::ExportSubpageMarkdownFrontMatter => {
+                Some(&EXPORT_FRONT_MATTER_LABELS)
+            }
             Setting::SyncConflictPolicy => Some(&SYNC_CONFLICT_POLICY_LABELS),
+            Setting::SyncFormChannel => Some(&SYNC_CHANNEL_LABELS),
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
             _ => None,

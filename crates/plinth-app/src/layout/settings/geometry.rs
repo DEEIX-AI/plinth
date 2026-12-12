@@ -137,6 +137,8 @@ pub struct SettingsView<'a> {
     pub sync_folders: &'a [SyncFolderItem],
     /// 若已进入字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<Setting>,
+    /// 若已进入表单或预设管理类二级详情页面，则为对应的入口设置项。
+    pub detail_subpage: Option<Setting>,
     /// 当前字体槽位的降级链长度。
     pub font_chain_len: usize,
     /// 已安装字库筛选后的下标列表。
@@ -197,6 +199,8 @@ pub struct SettingsLayout {
     pub sync_folders: SyncFoldersLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<Setting>,
+    /// 若处于通用表单或预设管理类二级详情页面，则为对应的入口设置项。
+    pub detail_subpage: Option<Setting>,
     /// 标题栏中可点击的「← 外观」返回按钮区域。
     pub subpage_back: Option<Rect>,
     /// 字体二级页面正文的完整几何。
@@ -278,6 +282,7 @@ impl SettingsLayout {
             theme_mixer_active,
             sync_folders: sync_items,
             font_subpage,
+            detail_subpage,
             font_chain_len,
             font_catalog_indices,
             font_search_non_empty,
@@ -367,16 +372,26 @@ impl SettingsLayout {
             .then_some(font_subpage)
             .flatten()
             .filter(|s| s.opens_font_subpage());
-        let subpage_back = active_font_subpage.map(|sub_setting| {
-            let back_w = measure(SettingsMeasure::UiText(sub_setting.label())) + 30.0;
-            let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
-            Rect::new(
-                header.x + SETTINGS_PAD - 6.0,
-                header.y + (header.h - back_h) / 2.0,
-                back_w,
-                back_h,
-            )
-        });
+        let active_detail_subpage =
+            (!searching && page != SettingsPage::Keys && active_font_subpage.is_none())
+                .then_some(detail_subpage)
+                .flatten()
+                .filter(|s| {
+                    (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
+                        || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
+                });
+        let subpage_back = active_font_subpage
+            .or(active_detail_subpage)
+            .map(|sub_setting| {
+                let back_w = measure(SettingsMeasure::UiText(sub_setting.label())) + 30.0;
+                let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
+                Rect::new(
+                    header.x + SETTINGS_PAD - 6.0,
+                    header.y + (header.h - back_h) / 2.0,
+                    back_w,
+                    back_h,
+                )
+            });
         let font_subpage_layout = active_font_subpage.map(|sub_setting| {
             let reset_w = measure(SettingsMeasure::SmallText(t!("settings-font-reset")));
             let filter_widths = crate::app::settings::FontFilter::ALL
@@ -396,6 +411,11 @@ impl SettingsLayout {
 
         let sections = if font_subpage_layout.is_some() {
             Vec::new()
+        } else if let Some(sub) = active_detail_subpage {
+            super::pages::subpage_sections(sub)
+                .into_iter()
+                .map(|section| (page, section))
+                .collect()
         } else if searching {
             search_sections(query, modules)
         } else {
@@ -557,6 +577,7 @@ impl SettingsLayout {
             theme_bar,
             sync_folders,
             font_subpage: active_font_subpage,
+            detail_subpage: active_detail_subpage,
             subpage_back,
             font_subpage_layout,
             content_h: y + scroll - body.y + SETTINGS_BOTTOM,

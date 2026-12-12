@@ -242,6 +242,8 @@ pub enum MenuCommand {
     SyncConflictPolicy(usize),
     /// Active export preset index into `App::export_presets.presets`.
     ExportPreset(usize),
+    /// Preset selected for editing in the Export Presets Manager subpage.
+    ExportSubpagePreset(usize),
     ExportPdfPageSize(usize),
     ExportMarkdownFrontMatter(usize),
     SettingsLanguage(plinth_i18n::LocaleChoice),
@@ -671,7 +673,8 @@ impl MenuCommand {
             MenuCommand::RemoveTheme => t!("settings-theme-remove"),
             MenuCommand::ThemeBuiltin(_)
             | MenuCommand::ThemeCustom(_)
-            | MenuCommand::ExportPreset(_) => "",
+            | MenuCommand::ExportPreset(_)
+            | MenuCommand::ExportSubpagePreset(_) => "",
             MenuCommand::AccentColorDefault
             | MenuCommand::MarkdownFontSize(None)
             | MenuCommand::LineHeight(None)
@@ -981,6 +984,8 @@ pub enum MenuTarget {
     SyncConflictPolicy,
     /// Active export preset dropdown in Import & Export settings.
     ExportPreset,
+    /// Preset selector dropdown inside the Export Presets Manager subpage.
+    ExportSubpagePreset,
     /// 设置的「导入与导出」页中的「默认 PDF 纸张尺寸」。
     ExportPdfPageSize,
     /// 设置的「导入与导出」页中的「导出 Markdown YAML 属性」。

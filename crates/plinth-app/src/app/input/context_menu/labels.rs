@@ -127,7 +127,7 @@ impl App {
                     .collect();
                 MenuLabel::plain(&title)
             }
-            MenuCommand::ExportPreset(index) => {
+            MenuCommand::ExportPreset(index) | MenuCommand::ExportSubpagePreset(index) => {
                 let title = self.export_preset_label(index);
                 MenuLabel::plain(title.as_ref())
             }

@@ -351,6 +351,7 @@ impl App {
             | Setting::MarkdownMathLatexDelimiters
             | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
+            setting if setting.is_sync_form_input() => !self.sync_form_can_edit(),
             _ => false,
         }
     }
@@ -438,6 +439,24 @@ impl App {
             Setting::ExportPdfOutline => self.export_pdf_outline_on(),
             Setting::ExportPdfHeaderFooter => self.export_pdf_header_footer_on(),
             Setting::ExportMarkdownWikilinks => self.export_markdown_wikilinks_on(),
+            Setting::ExportSubpagePdfOutline => self.export_subpage_preset().pdf_include_outline,
+            Setting::ExportSubpagePdfHeaderFooter => self.export_subpage_preset().pdf_header_footer,
+            Setting::ExportSubpageHtmlInlineAssets => {
+                self.export_subpage_preset().html_inline_assets
+            }
+            Setting::ExportSubpageMarkdownWikilinks => {
+                self.export_subpage_preset().markdown_wikilinks_to_relative
+            }
+            Setting::SyncFormEnabled => self
+                .settings
+                .sync_subpage
+                .as_ref()
+                .is_some_and(|sub| sub.draft.enabled),
+            Setting::SyncFormE2ee => self
+                .settings
+                .sync_subpage
+                .as_ref()
+                .is_some_and(|sub| sub.draft.e2ee_enabled),
             _ => false,
         }
     }
@@ -452,6 +471,30 @@ impl App {
             return;
         }
         match setting {
+            Setting::ExportSubpagePdfOutline => {
+                self.set_export_subpage_pdf_outline(on);
+                return;
+            }
+            Setting::ExportSubpagePdfHeaderFooter => {
+                self.set_export_subpage_pdf_header_footer(on);
+                return;
+            }
+            Setting::ExportSubpageHtmlInlineAssets => {
+                self.set_export_subpage_html_inline_assets(on);
+                return;
+            }
+            Setting::ExportSubpageMarkdownWikilinks => {
+                self.set_export_subpage_markdown_wikilinks(on);
+                return;
+            }
+            Setting::SyncFormEnabled => {
+                self.set_sync_form_enabled(on);
+                return;
+            }
+            Setting::SyncFormE2ee => {
+                self.set_sync_form_e2ee(on);
+                return;
+            }
             Setting::RestoreWindow => self.config.restore_window = Some(on),
             Setting::RemoteImages => {
                 self.config.markdown_remote_images = Some(on);

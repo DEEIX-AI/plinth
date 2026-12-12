@@ -439,6 +439,11 @@ impl App {
                     self.select_export_preset(i);
                 }
             }
+            MenuTarget::ExportSubpagePreset => {
+                if let MenuCommand::ExportSubpagePreset(i) = command {
+                    self.export_subpage_select_preset(i);
+                }
+            }
             MenuTarget::ExportPdfPageSize => {
                 if let MenuCommand::ExportPdfPageSize(i) = command
                     && let Some(&choice) = plinth_config::PdfPageSize::ALL.get(i)

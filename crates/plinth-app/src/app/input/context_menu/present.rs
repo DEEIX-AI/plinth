@@ -427,6 +427,9 @@ impl App {
             MenuTarget::ExportPreset => (0..self.export_presets.presets.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportPreset(i), true))
                 .collect(),
+            MenuTarget::ExportSubpagePreset => (0..self.export_presets.presets.len())
+                .map(|i| MenuEntry::Item(MenuCommand::ExportSubpagePreset(i), true))
+                .collect(),
             MenuTarget::ExportPdfPageSize => (0..plinth_config::PdfPageSize::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::ExportPdfPageSize(i), true))
                 .collect(),

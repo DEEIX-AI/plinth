@@ -6,6 +6,7 @@ mod general;
 mod search;
 mod shortcuts;
 mod startup;
+mod subpages;
 mod terminal;
 mod widgets;
 
@@ -510,6 +511,7 @@ fn settings_pages_are_listed_on_the_left() {
             theme_mixer_active: false,
             sync_folders: &[],
             font_subpage: None,
+            detail_subpage: None,
             font_chain_len: 0,
             font_catalog_indices: &[],
             font_search_non_empty: false,
