@@ -45,7 +45,7 @@ impl App {
                 *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
             );
             return (
-                format!("{v:.0}px"),
+                format!("{v:.0} px"),
                 v <= *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
                 v >= *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
             );
@@ -67,7 +67,7 @@ impl App {
                 *Config::PARAGRAPH_SPACING_RANGE.end(),
             );
             return (
-                format!("{}em", format_stepper_decimal(v, 2)),
+                format!("{} em", format_stepper_decimal(v, 2)),
                 v <= *Config::PARAGRAPH_SPACING_RANGE.start() + 1e-4,
                 v >= *Config::PARAGRAPH_SPACING_RANGE.end() - 1e-4,
             );
@@ -78,7 +78,7 @@ impl App {
                 *Config::LETTER_SPACING_RANGE.end(),
             );
             return (
-                format!("{}em", format_stepper_decimal(v, 2)),
+                format!("{} em", format_stepper_decimal(v, 2)),
                 v <= *Config::LETTER_SPACING_RANGE.start() + 1e-4,
                 v >= *Config::LETTER_SPACING_RANGE.end() - 1e-4,
             );

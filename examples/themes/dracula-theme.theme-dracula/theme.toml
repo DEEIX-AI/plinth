@@ -1,0 +1,167 @@
+schema_version = 1
+id = "dracula-theme.theme-dracula"
+name = "Dracula"
+version = "2.25.1"
+author = "Dracula Theme"
+description = "Official Dracula dark theme ported from Open VSX (dracula-theme.theme-dracula), pairing deep charcoal surfaces with signature purple, pink, cyan, and green accents."
+color_scheme = "dark"
+ansi = [
+  "#21222c",
+  "#ff5555",
+  "#50fa7b",
+  "#f1fa8c",
+  "#bd93f9",
+  "#ff79c6",
+  "#8be9fd",
+  "#f8f8f2",
+  "#6272a4",
+  "#ff6e6e",
+  "#69ff94",
+  "#ffffa5",
+  "#d6acff",
+  "#ff92df",
+  "#a4ffff",
+  "#ffffff",
+]
+
+[palette]
+frame = "#21222c"
+card = "#282a36"
+popup = "#343746"
+text = "#f8f8f2"
+text_muted = "#8f9abb"
+text_dim = "#6272a4"
+accent = "#bd93f9"
+accent_fill = "#7a52c7"
+selection = "#44475a"
+error = "#ff5555"
+warning = "#ffb86c"
+tinted_tab = false
+gutter = ["#6272a4", "#f8f8f2"]
+git = ["#8be9fd", "#50fa7b", "#ff5555", "#ffb86c"]
+
+[chrome]
+top_bar_bg = "#191a21"
+sidebar_bg = "#21222c"
+editor_bg = "#282a36"
+status_bar_bg = "#191a21"
+tab_fill = "#282a36"
+tab_divider = "#191a21"
+group_bg = "#2d303e"
+group_border = "#44475a"
+separator = "rgba(248, 248, 242, 0.08)"
+control_bg = "#21222c"
+control_border = "#44475a"
+border = "#44475a"
+popup_border = "#44475a"
+hover = "#44475a75"
+selected = "#44475a"
+selected_inactive = "#44475a75"
+selected_unfocused = "#44475a99"
+folder = "$text_muted"
+current_line = "#44475a45"
+indent_guide = "#ffffff1a"
+indent_guide_active = "#ffffff73"
+match_brace = "#424450"
+search_match = "#ffffff40"
+search_current = "#ffb86c80"
+caret = "#f8f8f2"
+
+[syntax]
+text = "#f8f8f2"
+keyword = "#ff79c6"
+builtin = "#8be9fd"
+string = "#f1fa8c"
+number = "#bd93f9"
+comment = "#7785af"
+function = "#50fa7b"
+decorator = "#ffb86c"
+property = "#8be9fd"
+
+[typography]
+body_latin_font = ["Inter", "SF Pro", "Segoe UI"]
+body_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+heading_latin_font = ["Inter", "SF Pro", "Segoe UI"]
+heading_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+mono_latin_font = ["JetBrains Mono", "SF Mono", "Cascadia Code", "Fira Code", "Menlo"]
+mono_cjk_font = ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC"]
+font_size = 16
+line_height = 1.65
+paragraph_gap = 1.0
+content_width = 740
+
+[elements.headings]
+color = "#bd93f9"
+weight = 600
+line_height = 1.35
+
+[elements.h1]
+scale = 1.85
+rule = "below"
+rule_color = "#44475a"
+
+[elements.h2]
+scale = 1.45
+rule = "none"
+
+[elements.blockquote]
+style = "tinted"
+bar_width = 3
+bar_color = "#bd93f9"
+bg = "#2d303e"
+color = "$text_muted"
+indent = 24
+radius = 4
+
+[elements.inline_code]
+color = "#50fa7b"
+bg = "#343746"
+border = "#44475a"
+radius = 4
+
+[elements.code_block]
+style = "outline"
+bg = "#21222c"
+border = "#44475a"
+radius = 6
+
+[elements.table]
+style = "grid_striped"
+header_bg = "#21222c"
+header_color = "#bd93f9"
+stripe_bg = "#2d303e"
+border = "#44475a"
+line = "#383b4c"
+scale = 0.9
+radius = 6
+
+[elements.list]
+bullet = "disc"
+color = "#8be9fd"
+
+[elements.hr]
+color = "#44475a"
+height = 1.5
+
+[elements.link]
+color = "#8be9fd"
+underline = "hover"
+
+[elements.strong]
+color = "#ffb86c"
+weight = 600
+
+[elements.em]
+color = "#f1fa8c"
+style = "italic"
+
+[elements.mark]
+bg = "#4a432b"
+color = "#f1fa8c"
+
+[elements.alerts]
+note = "#8be9fd"
+tip = "#50fa7b"
+important = "#bd93f9"
+warning = "#ffb86c"
+caution = "#ff5555"

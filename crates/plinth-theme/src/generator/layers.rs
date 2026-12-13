@@ -833,7 +833,7 @@ impl ThemeDraft {
             ThemeDimension::Rhythm => {
                 let lh = self.line_height.unwrap_or(1.5);
                 let cw = self.content_width.unwrap_or(720);
-                format!("{lh:.2} · {cw}px")
+                format!("{lh:.2} · {cw} px")
             }
             ThemeDimension::Chrome => {
                 let sb = self.chrome.get("sidebar_bg").map_or("auto", String::as_str);

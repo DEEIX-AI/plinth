@@ -453,38 +453,40 @@ impl SectionBuilder<'_> {
         let lvl = self.studio.selected_heading;
         self.card(|this, count| {
             let d = &this.studio.draft;
+            let zh = this.zh;
+            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
             if lvl == 0 {
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingsWeight,
-                    "weight",
+                    txt("字重", "Weight"),
                     format!("{}", d.headings_weight.unwrap_or(600)),
                 );
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingsLineHeight,
-                    "line_height",
+                    txt("行高", "Line Height"),
                     format!("{:.2}", d.headings_line_height.unwrap_or(1.25)),
                 );
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingsMarginTop,
-                    "margin_top",
+                    txt("上边距", "Top Margin"),
                     format!("{:.2} em", d.headings_margin_top.unwrap_or(1.25)),
                 );
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingsMarginBottom,
-                    "margin_bottom",
+                    txt("下边距", "Bottom Margin"),
                     format!("{:.2} em", d.headings_margin_bottom.unwrap_or(0.4)),
                 );
                 this.add_choice(
                     count,
                     ThemeStudioChoice::HeadingsAlign,
-                    "align",
+                    txt("对齐方式", "Alignment"),
                     match d.headings_align.unwrap_or(HeadingAlign::Left) {
-                        HeadingAlign::Left => "left",
-                        HeadingAlign::Center => "center",
+                        HeadingAlign::Left => txt("左对齐", "Left"),
+                        HeadingAlign::Center => txt("居中", "Center"),
                     }
                     .to_owned(),
                 );
@@ -495,19 +497,19 @@ impl SectionBuilder<'_> {
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingScale(idx),
-                    "scale",
+                    txt("字号倍率", "Size Scale"),
                     format!("{:.2}x", h.scale.unwrap_or(1.5)),
                 );
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingWeight(idx),
-                    "weight",
+                    txt("字重", "Weight"),
                     format!("{}", h.weight.or(d.headings_weight).unwrap_or(600)),
                 );
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingLineHeight(idx),
-                    "line_height",
+                    txt("行高", "Line Height"),
                     format!(
                         "{:.2}",
                         h.line_height.or(d.headings_line_height).unwrap_or(1.25)
@@ -516,34 +518,34 @@ impl SectionBuilder<'_> {
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingMarginTop(idx),
-                    "margin_top",
+                    txt("上边距", "Top Margin"),
                     format!("{:.2} em", h.margin_top.unwrap_or(1.2)),
                 );
                 this.add_stepper(
                     count,
                     ThemeStudioMetric::HeadingMarginBottom(idx),
-                    "margin_bottom",
+                    txt("下边距", "Bottom Margin"),
                     format!("{:.2} em", h.margin_bottom.unwrap_or(0.4)),
                 );
                 this.add_choice(
                     count,
                     ThemeStudioChoice::HeadingAlign(idx),
-                    "align",
+                    txt("对齐方式", "Alignment"),
                     match h.align.unwrap_or(HeadingAlign::Left) {
-                        HeadingAlign::Left => "left",
-                        HeadingAlign::Center => "center",
+                        HeadingAlign::Left => txt("左对齐", "Left"),
+                        HeadingAlign::Center => txt("居中", "Center"),
                     }
                     .to_owned(),
                 );
                 this.add_choice(
                     count,
                     ThemeStudioChoice::HeadingRule(idx),
-                    "rule",
+                    txt("装饰线", "Rule"),
                     match h.rule.unwrap_or(HeadingRule::None) {
-                        HeadingRule::None => "none",
-                        HeadingRule::Below => "below",
-                        HeadingRule::Double => "double",
-                        HeadingRule::LeftBar => "left_bar",
+                        HeadingRule::None => txt("无", "None"),
+                        HeadingRule::Below => txt("下划线", "Underline"),
+                        HeadingRule::Double => txt("双下划线", "Double"),
+                        HeadingRule::LeftBar => txt("左竖线", "Left Bar"),
                     }
                     .to_owned(),
                 );
@@ -560,33 +562,35 @@ impl SectionBuilder<'_> {
         self.heading(t!("settings-studio-section-quote"));
         self.card(|this, count| {
             let q = &this.studio.draft.blockquote;
+            let zh = this.zh;
+            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
             this.add_choice(
                 count,
                 ThemeStudioChoice::QuoteStyle,
-                "style",
+                txt("引用风格", "Quote Style"),
                 match q.style.unwrap_or(QuoteStyle::Bar) {
-                    QuoteStyle::Bar => "bar",
-                    QuoteStyle::Plain => "plain",
-                    QuoteStyle::Tinted => "tinted",
+                    QuoteStyle::Bar => txt("竖线", "Bar"),
+                    QuoteStyle::Plain => txt("无框", "Plain"),
+                    QuoteStyle::Tinted => txt("浅底卡片", "Tinted"),
                 }
                 .to_owned(),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::QuoteBarWidth,
-                "bar_width",
+                txt("竖线宽度", "Bar Width"),
                 format!("{:.1} px", q.bar_width.unwrap_or(3.0)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::QuoteIndent,
-                "indent",
+                txt("左侧缩进", "Indent"),
                 format!("{:.0} px", q.indent.unwrap_or(20.0)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::QuoteRadius,
-                "radius",
+                txt("圆角半径", "Radius"),
                 format!("{:.1} px", q.radius.unwrap_or(4.0)),
             );
             this.add_color_field(count, ThemeStudioField::QuoteColor, "$text_muted", true);
@@ -598,32 +602,34 @@ impl SectionBuilder<'_> {
         self.card(|this, count| {
             let ic = &this.studio.draft.inline_code;
             let cb = &this.studio.draft.code_block;
+            let zh = this.zh;
+            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
             this.add_choice(
                 count,
                 ThemeStudioChoice::CodeStyle,
-                "code_block.style",
+                txt("代码块风格", "Code Block Style"),
                 match cb.style.unwrap_or(CodeStyle::Flat) {
-                    CodeStyle::Flat => "flat",
-                    CodeStyle::Outline => "outline",
+                    CodeStyle::Flat => txt("平铺", "Flat"),
+                    CodeStyle::Outline => txt("描边", "Outline"),
                 }
                 .to_owned(),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::CodeScale,
-                "code_block.scale",
+                txt("代码块字号倍率", "Code Block Scale"),
                 format!("{:.2}x", cb.scale.unwrap_or(0.85)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::CodeLineHeight,
-                "code_block.line_height",
+                txt("代码块行高", "Code Block Line Height"),
                 format!("{:.2}", cb.line_height.unwrap_or(1.45)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::CodeRadius,
-                "code_block.radius",
+                txt("代码块圆角", "Code Block Radius"),
                 format!("{:.1} px", cb.radius.unwrap_or(6.0)),
             );
             this.add_color_field(count, ThemeStudioField::CodeBg, "auto", true);
@@ -631,13 +637,13 @@ impl SectionBuilder<'_> {
             this.add_stepper(
                 count,
                 ThemeStudioMetric::InlineCodeScale,
-                "inline_code.scale",
+                txt("行内代码倍率", "Inline Code Scale"),
                 format!("{:.2}x", ic.scale.unwrap_or(0.85)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::InlineCodeRadius,
-                "inline_code.radius",
+                txt("行内代码圆角", "Inline Code Radius"),
                 format!("{:.1} px", ic.radius.unwrap_or(4.0)),
             );
             this.add_color_field(count, ThemeStudioField::InlineCodeColor, "$text", true);
@@ -650,28 +656,30 @@ impl SectionBuilder<'_> {
             let tb = &this.studio.draft.table;
             let ls = &this.studio.draft.list;
             let hr = &this.studio.draft.hr;
+            let zh = this.zh;
+            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
             this.add_choice(
                 count,
                 ThemeStudioChoice::TableStyle,
-                "table.style",
+                txt("表格样式", "Table Style"),
                 match tb.style.unwrap_or(TableStyle::Grid) {
-                    TableStyle::Grid => "grid",
-                    TableStyle::Horizontal => "horizontal",
-                    TableStyle::Striped => "striped",
-                    TableStyle::GridStriped => "grid_striped",
+                    TableStyle::Grid => txt("网格", "Grid"),
+                    TableStyle::Horizontal => txt("横线", "Horizontal"),
+                    TableStyle::Striped => txt("斑马纹", "Striped"),
+                    TableStyle::GridStriped => txt("网格斑马纹", "Grid Striped"),
                 }
                 .to_owned(),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::TableScale,
-                "table.scale",
+                txt("表格字号倍率", "Table Scale"),
                 format!("{:.2}x", tb.scale.unwrap_or(0.88)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::TableRadius,
-                "table.radius",
+                txt("表格圆角", "Table Radius"),
                 format!("{:.1} px", tb.radius.unwrap_or(6.0)),
             );
             this.add_color_field(count, ThemeStudioField::TableHeaderBg, "auto", true);
@@ -682,37 +690,37 @@ impl SectionBuilder<'_> {
             this.add_choice(
                 count,
                 ThemeStudioChoice::ListBullet,
-                "list.bullet",
+                txt("列表符号", "List Marker"),
                 match ls.bullet.unwrap_or(ListBullet::Disc) {
-                    ListBullet::Disc => "disc",
-                    ListBullet::Dash => "dash",
-                    ListBullet::Square => "square",
+                    ListBullet::Disc => txt("圆点", "Disc"),
+                    ListBullet::Dash => txt("短横", "Dash"),
+                    ListBullet::Square => txt("方块", "Square"),
                 }
                 .to_owned(),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::ListIndent,
-                "list.indent",
+                txt("列表缩进", "List Indent"),
                 format!("{:.2} em", ls.indent.unwrap_or(2.0)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::ListGap,
-                "list.gap",
+                txt("列表项间距", "List Item Gap"),
                 format!("{:.2} em", ls.gap.unwrap_or(0.25)),
             );
             this.add_color_field(count, ThemeStudioField::ListColor, "$accent", true);
             this.add_stepper(
                 count,
                 ThemeStudioMetric::HrHeight,
-                "hr.height",
+                txt("分割线粗细", "Divider Thickness"),
                 format!("{:.1} px", hr.height.unwrap_or(2.0)),
             );
             this.add_stepper(
                 count,
                 ThemeStudioMetric::HrMargin,
-                "hr.margin",
+                txt("分割线边距", "Divider Margin"),
                 format!("{:.2} em", hr.margin.unwrap_or(1.2)),
             );
             this.add_color_field(count, ThemeStudioField::HrColor, "$border", true);
@@ -721,15 +729,16 @@ impl SectionBuilder<'_> {
         self.heading(t!("settings-studio-section-inline"));
         self.card(|this, count| {
             let d = &this.studio.draft;
+            let zh = this.zh;
+            let txt = |zh_s: &'static str, en_s: &'static str| if zh { zh_s } else { en_s };
             this.add_choice(
                 count,
                 ThemeStudioChoice::LinkUnderline,
-                "link.underline",
+                txt("链接下划线", "Link Underline"),
                 match d.link.underline.unwrap_or(LinkUnderline::Hover) {
-                    LinkUnderline::Hover => "hover",
-                    LinkUnderline::Always => "always",
-                    LinkUnderline::None => "none",
-                    LinkUnderline::Default => "hover",
+                    LinkUnderline::Hover | LinkUnderline::Default => txt("悬停显示", "On Hover"),
+                    LinkUnderline::Always => txt("始终显示", "Always"),
+                    LinkUnderline::None => txt("不显示", "None"),
                 }
                 .to_owned(),
             );
@@ -737,18 +746,18 @@ impl SectionBuilder<'_> {
             this.add_stepper(
                 count,
                 ThemeStudioMetric::StrongWeight,
-                "strong.weight",
+                txt("粗体字重", "Bold Weight"),
                 format!("{}", d.strong.weight.unwrap_or(700)),
             );
             this.add_color_field(count, ThemeStudioField::StrongColor, "$text", true);
             this.add_choice(
                 count,
                 ThemeStudioChoice::EmStyle,
-                "em.style",
+                txt("斜体样式", "Emphasis Style"),
                 if d.em.em_font.unwrap_or(false) {
-                    "font"
+                    txt("强调字体", "Em Font")
                 } else {
-                    "italic"
+                    txt("斜体", "Italic")
                 }
                 .to_owned(),
             );

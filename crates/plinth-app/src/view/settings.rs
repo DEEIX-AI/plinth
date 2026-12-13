@@ -309,7 +309,13 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
     if let (Some(sub_setting), Some(back)) = (
-        layout.font_subpage.or(layout.detail_subpage),
+        layout
+            .font_subpage
+            .or(layout
+                .theme_studio_layout
+                .as_ref()
+                .map(|_| Setting::ThemeStudio))
+            .or(layout.detail_subpage),
         layout.subpage_back,
     ) && !layout.searching
     {

@@ -591,6 +591,12 @@ fn theme_studio_polarity_floating_picker_dismiss_and_input_consistency() {
         "滚到底部的半透明 token 应成功弹出悬浮拾色器"
     );
 
+    app.theme_studio_set_tab(ThemeStudioTab::Typography);
+    maybe_shoot(&mut app, "08_typography_tab");
+
+    app.theme_studio_set_tab(ThemeStudioTab::Elements);
+    maybe_shoot(&mut app, "09_elements_tab");
+
     app.theme_studio_set_tab(ThemeStudioTab::Source);
     maybe_shoot(&mut app, "07_source_tab");
 
@@ -620,7 +626,7 @@ fn appearance_typography_accent_and_font_picker_ux() {
 
     // 1. 验证内容宽度分段控件：[窄 | 标准 | 宽 | 全宽]
     assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
-    app.settings.scroll = 360.0;
+    app.settings.scroll = 430.0;
     maybe_shoot(&mut app, "v2_01b_appearance_typography");
     {
         let layout = app.settings_layout();
@@ -643,9 +649,11 @@ fn appearance_typography_accent_and_font_picker_ux() {
         );
     }
 
-    // 2. 验证排版步进器：直接显示数值/px/em，支持点击中间数字内联修改与最小/最大边界限制
-    assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15px");
+    // 2. 验证排版步进器：直接显示带空格单位数值（px/em），支持点击中间数字内联修改与最小/最大边界限制
+    assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
     assert_eq!(app.setting_value(Setting::LineHeight).0, "1.5");
+    assert_eq!(app.setting_value(Setting::ParagraphSpacing).0, "0.5 em");
+    assert_eq!(app.setting_value(Setting::LetterSpacing).0, "0 em");
     let value_rect = StepperParts::new(
         app.settings_layout()
             .row(Setting::MarkdownFontSize)

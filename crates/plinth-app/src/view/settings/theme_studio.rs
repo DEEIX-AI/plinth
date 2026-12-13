@@ -669,13 +669,18 @@ fn draw_content(
                 editor_rect,
                 diag_rect,
             } => {
+                let apply_role = if app.settings.theme_studio().is_some_and(|s| s.source_dirty) {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Normal
+                };
                 widgets::button_sized(
                     app,
                     frame,
                     *apply_btn,
                     t!("settings-studio-source-apply"),
                     app.fonts.ui_small,
-                    ButtonRole::Primary,
+                    apply_role,
                     true,
                     app.settings.hover
                         == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceApply)),
@@ -744,10 +749,14 @@ fn draw_content(
                     .theme_studio_mut()
                     .map(|s| std::mem::take(&mut s.source_editor))
                 {
+                    let lh = super::super::fields::AREA_LINE;
+                    let snapped_h = ((editor_rect.h / lh).floor() * lh).max(lh);
+                    let draw_rect =
+                        Rect::new(editor_rect.x, editor_rect.y, editor_rect.w, snapped_h);
                     let wrap = super::super::fields::wrap_area_field_font(
                         app,
                         frame,
-                        editor_rect.w,
+                        draw_rect.w,
                         &mut source_field,
                         focused,
                         FontKind::Mono,
@@ -756,7 +765,7 @@ fn draw_content(
                     let c = super::super::fields::draw_area_field(
                         app,
                         frame,
-                        *editor_rect,
+                        draw_rect,
                         &mut source_field,
                         wrap,
                         "# theme.toml",

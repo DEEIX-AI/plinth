@@ -161,7 +161,7 @@ pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'
         ),
         (ThemeStudioField::PaletteAccentFill, true) => (
             "实心主按钮底色 · accent_fill",
-            "主按钮与强高亮胶囊的填充色（搭配白色文字）",
+            "主按钮与强高亮填充底色（配白字）",
         ),
         (ThemeStudioField::PaletteAccentFill, false) => (
             "Primary Button Fill · accent_fill",

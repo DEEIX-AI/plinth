@@ -89,5 +89,9 @@ fn installed_families_report_latin_cjk_traits_and_index_lookup() {
         find_installed_family("Apple Braille").is_none(),
         "non-text symbol/braille utility fonts should be filtered from installed catalog"
     );
+    assert!(
+        find_installed_family("Abyssinica SIL").is_none(),
+        "single-script supplemental fallback fonts should be excluded from default catalog"
+    );
     assert_eq!(find_installed_family("plinth-no-such-font"), None);
 }
