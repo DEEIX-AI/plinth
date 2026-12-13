@@ -114,20 +114,45 @@ impl App {
                 && self.window_frame_chrome().is_none()
             {
                 let dy = prev.scroll_y - cur.scroll_y;
-                if dy.abs() > 0.0 && dy.abs() < cur.text_area.h {
+                let (top_trim, bottom_trim) = if self.layout.card.w > 0.0
+                    && self.layout.card_radius > 0.25
+                {
+                    let corner = self.layout.card_radius.ceil();
+                    let top =
+                        (self.layout.card.y + corner - cur.text_area.y).clamp(0.0, cur.text_area.h);
+                    let bottom = (cur.text_area.bottom() - (self.layout.card.bottom() - corner))
+                        .clamp(0.0, cur.text_area.h - top);
+                    (top, bottom)
+                } else {
+                    (0.0, 0.0)
+                };
+                let scroll_y = cur.text_area.y + top_trim;
+                let scroll_h = (cur.text_area.h - top_trim - bottom_trim).max(0.0);
+                if dy.abs() > 0.0 && dy.abs() < scroll_h {
                     let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
                     let scroll_w = (cur.text_area.right() - right_pad - cur.gutter_area.x).max(0.0);
                     if scroll_w > 0.0 {
                         renderer.scroll_next_frame(
-                            Rect::new(
-                                cur.gutter_area.x,
-                                cur.text_area.y,
-                                scroll_w,
-                                cur.text_area.h,
-                            ),
+                            Rect::new(cur.gutter_area.x, scroll_y, scroll_w, scroll_h),
                             0.0,
                             dy,
                         );
+                        if top_trim > 0.0 {
+                            renderer.damage_next_frame(Rect::new(
+                                cur.gutter_area.x,
+                                cur.text_area.y,
+                                scroll_w,
+                                top_trim,
+                            ));
+                        }
+                        if bottom_trim > 0.0 {
+                            renderer.damage_next_frame(Rect::new(
+                                cur.gutter_area.x,
+                                scroll_y + scroll_h,
+                                scroll_w,
+                                bottom_trim,
+                            ));
+                        }
                         renderer.damage_next_frame(Rect::new(
                             cur.editor_area.right() - right_pad,
                             cur.editor_area.y,

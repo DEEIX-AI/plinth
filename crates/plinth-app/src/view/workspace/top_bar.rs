@@ -211,10 +211,10 @@ const TAB_DIVIDER: f32 = 15.0;
 const TAB_TOP_INSET: f32 = 5.0;
 
 /// 连通型标签顶部的圆角半径（逻辑像素）。
-const TAB_TOP_RADIUS: f32 = 8.0;
+pub(in crate::view) const TAB_TOP_RADIUS: f32 = 8.0;
 
 /// 连通型当前标签底部外翻反圆角半径（与编辑区边框留缝协调一致）。
-const TAB_FLARE_RADIUS: f32 = 7.0;
+pub(in crate::view) const TAB_FLARE_RADIUS: f32 = 7.0;
 
 /// 计算每个标签的宽度和显示文本，顺序与文档列表一致。
 ///

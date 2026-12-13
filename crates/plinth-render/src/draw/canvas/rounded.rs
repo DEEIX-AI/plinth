@@ -2,6 +2,94 @@
 
 use super::*;
 
+/// [`Canvas::finish_card`] 使用的一层外侧阴影参数（物理像素）。
+#[derive(Clone, Copy)]
+pub(crate) struct RawShadow {
+    pub blur: f32,
+    pub offset_y: f32,
+    pub color: u32,
+    pub alpha: f32,
+}
+
+/// [`Canvas::finish_card`] 使用的连通活页标签参数（物理像素）。
+#[derive(Clone, Copy)]
+pub(crate) struct RawJoinedTab {
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub top_r: f32,
+    pub flare_r: f32,
+}
+
+/// [`Canvas::finish_card`] 内部使用的卡片与可选连通标签几何（物理像素）。
+#[derive(Clone, Copy)]
+struct CardShape {
+    card: IRect,
+    radius: f32,
+    joined: Option<RawJoinedTab>,
+}
+
+#[inline(always)]
+fn shadow_opacity(distance: f32, blur: f32, alpha: f32) -> u32 {
+    let u = ((distance / blur + 1.0) / 2.0).clamp(0.0, 1.0);
+    (alpha * (1.0 - u * u * (3.0 - 2.0 * u))) as u32
+}
+
+#[inline(always)]
+fn tab_distance(tab: RawJoinedTab, card_y1: i32, px: f32, py: f32) -> f32 {
+    let area = IRect {
+        x0: tab.x0,
+        y0: tab.y0,
+        x1: tab.x1,
+        y1: card_y1,
+    };
+    let r = if (py - tab.y0 as f32) <= ((card_y1 - tab.y0) as f32 * 0.5).max(tab.top_r) {
+        tab.top_r
+    } else {
+        0.0
+    };
+    rounded_distance(area, r, px, py)
+}
+
+#[inline(always)]
+fn card_union_distance(shape: CardShape, px: f32, py: f32) -> f32 {
+    let dc = rounded_distance(shape.card, shape.radius, px, py);
+    let Some(tab) = shape.joined else {
+        return dc;
+    };
+    let dt = tab_distance(tab, shape.card.y1, px, py);
+    if tab.flare_r > 0.0 {
+        let f = tab.flare_r;
+        dc.min(dt).max(f) - (f - dc).max(0.0).hypot((f - dt).max(0.0))
+    } else {
+        dc.min(dt)
+    }
+}
+
+#[inline(always)]
+fn composite_shadows(
+    mut dst: u32,
+    shape: CardShape,
+    shadows: &[RawShadow],
+    px: f32,
+    py: f32,
+    edge_cov: u32,
+) -> u32 {
+    for &s in shadows {
+        let d = card_union_distance(shape, px, py - s.offset_y);
+        let op = shadow_opacity(d, s.blur, s.alpha);
+        let op = if edge_cov >= 255 {
+            op
+        } else {
+            div255(op * edge_cov)
+        };
+        if op > 0 {
+            dst = mix(dst, s.color, op);
+        }
+    }
+    dst
+}
+
 impl Canvas<'_> {
     /// 绘制圆角矩形，四个角的半径依次是左上、右上、右下、左下。
     ///
@@ -321,6 +409,164 @@ impl Canvas<'_> {
                             (qx * qx + qy * qy).sqrt()
                         } - r;
                         *pixel = mix(*pixel, color, opacity(distance));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 在卡片及内容绘制完毕后一次性修整卡片四角为圆角（外侧填 `outer_bg`），并在卡片（及可选的
+    /// 连体活页标签）外侧叠加柔和阴影；卡片内部（除四个 `r × r` 圆角像素外）完全不被改写。
+    pub(crate) fn finish_card(
+        &mut self,
+        card: IRect,
+        radius: f32,
+        outer_bg: u32,
+        joined: Option<RawJoinedTab>,
+        shadows: &[RawShadow],
+        clip: IRect,
+    ) {
+        if card.is_empty() {
+            return;
+        }
+        let limit = ((card.x1 - card.x0).min(card.y1 - card.y0) as f32 / 2.0).max(0.0);
+        let r = radius.clamp(0.0, limit);
+        let n = if r > 0.5 { r.ceil() as i32 } else { 0 };
+        let side_spread = shadows
+            .iter()
+            .map(|s| s.blur.ceil() as i32)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let top_spread = shadows
+            .iter()
+            .map(|s| (s.blur - s.offset_y).max(0.0).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let bottom_spread = shadows
+            .iter()
+            .map(|s| (s.blur + s.offset_y).max(0.0).ceil() as i32)
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let shape_x0 = joined.map_or(card.x0, |t| t.x0.min(card.x0));
+        let shape_x1 = joined.map_or(card.x1, |t| t.x1.max(card.x1));
+        let shape_top = joined.map_or(card.y0, |t| t.y0.min(card.y0));
+        let outer = IRect {
+            x0: shape_x0 - side_spread,
+            y0: shape_top - top_spread,
+            x1: shape_x1 + side_spread,
+            y1: card.y1 + bottom_spread,
+        };
+        let Some(v) = self.visible(outer, clip) else {
+            return;
+        };
+
+        let shape = CardShape {
+            card,
+            radius: r,
+            joined,
+        };
+        let outer_opaque = outer_bg | 0xff00_0000;
+        let flat_inset = n + side_spread;
+        let max_offset = shadows.iter().map(|s| s.offset_y).fold(0.0_f32, f32::max);
+        let max_blur = shadows.iter().map(|s| s.blur).fold(0.0_f32, f32::max);
+        let tab_bottom_clear =
+            card.y0 as f32 + max_blur + r + joined.map_or(0.0, |t| t.flare_r) + 2.0;
+
+        for y in v.y0..v.y1 {
+            let py = y as f32 + 0.5;
+            if y >= card.y0 + n && y < card.y1 - n {
+                for (start, end) in [(v.x0, card.x0.min(v.x1)), (card.x1.max(v.x0), v.x1)] {
+                    if start >= end {
+                        continue;
+                    }
+                    for (i, p) in self.span(y, start, end).iter_mut().enumerate() {
+                        let px = (start + i as i32) as f32 + 0.5;
+                        let cov = ((0.5 + card_union_distance(shape, px, py)).clamp(0.0, 1.0)
+                            * 255.0) as u32;
+                        if cov > 0 {
+                            *p = composite_shadows(*p, shape, shadows, px, py, cov);
+                        }
+                    }
+                }
+            } else if y >= card.y0 && y < card.y1 {
+                let spans = if card.x0 + 2 * n >= card.x1 {
+                    [(v.x0, v.x1), (v.x1, v.x1)]
+                } else {
+                    [
+                        (v.x0, (card.x0 + n).clamp(v.x0, v.x1)),
+                        ((card.x1 - n).clamp(v.x0, v.x1), v.x1),
+                    ]
+                };
+                for (start, end) in spans {
+                    if start >= end {
+                        continue;
+                    }
+                    for (i, p) in self.span(y, start, end).iter_mut().enumerate() {
+                        let x = start + i as i32;
+                        let px = x as f32 + 0.5;
+                        if x >= card.x0 && x < card.x1 {
+                            let dc = rounded_distance(card, r, px, py);
+                            let card_out = ((0.5 + dc).clamp(0.0, 1.0) * 255.0) as u32;
+                            let cov = if shape.joined.is_some() {
+                                card_out.min(
+                                    ((0.5 + card_union_distance(shape, px, py)).clamp(0.0, 1.0)
+                                        * 255.0) as u32,
+                                )
+                            } else {
+                                card_out
+                            };
+                            if cov > 0 {
+                                let ext =
+                                    composite_shadows(outer_opaque, shape, shadows, px, py, 255);
+                                *p = mix(*p, ext, cov);
+                            }
+                        } else {
+                            let cov = ((0.5 + card_union_distance(shape, px, py)).clamp(0.0, 1.0)
+                                * 255.0) as u32;
+                            if cov > 0 {
+                                *p = composite_shadows(*p, shape, shadows, px, py, cov);
+                            }
+                        }
+                    }
+                }
+            } else if y < card.y0 && shape.joined.is_some() {
+                for (i, p) in self.span(y, v.x0, v.x1).iter_mut().enumerate() {
+                    let px = (v.x0 + i as i32) as f32 + 0.5;
+                    let cov =
+                        ((0.5 + card_union_distance(shape, px, py)).clamp(0.0, 1.0) * 255.0) as u32;
+                    if cov > 0 {
+                        *p = composite_shadows(*p, shape, shadows, px, py, cov);
+                    }
+                }
+            } else {
+                let can_flat = shape.joined.is_none() || (py - max_offset) > tab_bottom_clear;
+                let (mid0, mid1) = if can_flat {
+                    let mid0 = (card.x0 + flat_inset).clamp(v.x0, v.x1);
+                    let mid1 = (card.x1 - flat_inset).clamp(mid0, v.x1);
+                    (mid0, mid1)
+                } else {
+                    (v.x1, v.x1)
+                };
+                if mid0 < mid1 {
+                    let mid_px = (mid0 + mid1) as f32 * 0.5;
+                    for &s in shadows {
+                        let d = rounded_distance(card, r, mid_px, py - s.offset_y);
+                        let op = shadow_opacity(d, s.blur, s.alpha);
+                        if op > 0 {
+                            wide::mix_span(self.span(y, mid0, mid1), s.color, op);
+                        }
+                    }
+                }
+                for (start, end) in [(v.x0, mid0), (mid1, v.x1)] {
+                    if start >= end {
+                        continue;
+                    }
+                    for (i, p) in self.span(y, start, end).iter_mut().enumerate() {
+                        let px = (start + i as i32) as f32 + 0.5;
+                        *p = composite_shadows(*p, shape, shadows, px, py, 255);
                     }
                 }
             }

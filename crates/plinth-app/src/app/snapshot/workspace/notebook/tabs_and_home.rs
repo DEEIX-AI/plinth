@@ -311,6 +311,83 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
         }
         assert!(app.layout.view_header.y >= card.y);
         shoot(&mut app, name);
+
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let w = image.width as usize;
+        let sample = |lx: f32, ly: f32| {
+            let px = (lx * SCALE).round() as usize;
+            let py = (ly * SCALE).round() as usize;
+            image.pixels[py * w + px]
+        };
+        let luma = |argb: u32| (argb >> 8) & 0xff;
+        let side_bg = crate::view::workspace_sidebar_bg(&app);
+        let side_luma = ((side_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) & 0xff;
+        let card_bg = app.palette.editor_bg;
+        let want_paper = 0xff00_0000
+            | ((card_bg.r.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 16
+            | ((card_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 8
+            | ((card_bg.b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+        // All 4 rounded corners keep pure paper interior (no corner shadow blocks).
+        for &(lx, ly) in &[
+            (card.x + 3.5, card.y + 3.5),
+            (card.right() - 3.5, card.y + 3.5),
+            (card.right() - 3.5, card.bottom() - 3.5),
+            (card.x + 3.5, card.bottom() - 3.5),
+        ] {
+            assert_eq!(
+                sample(lx, ly),
+                want_paper,
+                "{name}: corner interior darkened at ({lx}, {ly})"
+            );
+        }
+        // Continuous shadow appears outside left, right, bottom, and top/tab edges.
+        assert!(luma(sample(card.x - 1.5, card.y + card.h * 0.5)) < side_luma);
+        assert!(luma(sample(card.right() + 1.5, card.y + card.h * 0.5)) < side_luma);
+        assert!(luma(sample(card.x + card.w * 0.5, card.bottom() + 1.5)) < side_luma);
+        if style == plinth_config::TabStyle::Joined {
+            let active_tab = app
+                .hits
+                .tabs
+                .iter()
+                .find(|h| Some(h.index) == app.editor.active)
+                .unwrap()
+                .tab;
+            assert!(
+                luma(sample(
+                    active_tab.x + active_tab.w * 0.5,
+                    active_tab.y - 1.5
+                )) < side_luma
+            );
+        } else if style == plinth_config::TabStyle::Pill {
+            assert!(luma(sample(card.x + card.w * 0.5, card.y - 1.5)) < side_luma);
+        }
+    }
+
+    // Partial damage over a card corner matches a full redraw bit-for-bit.
+    let card = app.layout.card;
+    paint(&mut app);
+    let full = app
+        .frame
+        .renderer
+        .as_ref()
+        .unwrap()
+        .image()
+        .unwrap()
+        .pixels
+        .clone();
+    {
+        let mut renderer = app.frame.renderer.take().unwrap();
+        renderer.damage_next_frame(plinth_render::Rect::new(
+            card.x - 16.0,
+            card.bottom() - 24.0,
+            48.0,
+            32.0,
+        ));
+        app.declare_base(&mut renderer);
+        renderer.draw(|frame| view::draw(&mut app, frame));
+        let partial = renderer.image().unwrap().pixels.clone();
+        assert_eq!(partial, full);
+        app.frame.renderer = Some(renderer);
     }
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());

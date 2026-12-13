@@ -75,7 +75,7 @@ fn tab_strip_shown(app: &App) -> bool {
     app.tab_strip_shown()
 }
 
-pub(in crate::view) fn workspace_sidebar_bg(app: &App) -> Color {
+pub(crate) fn workspace_sidebar_bg(app: &App) -> Color {
     if app.writing_workspace() {
         app.palette.secondary_bg()
     } else {
@@ -522,10 +522,8 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     }
 }
 
-/// 修整写作工作区浮起卡片：四角修成圆角，并用高斯柔影叠加外侧阴影（不画边框）。
-///
-/// 连体标签模式下将阴影裁剪到 `card.y` 以下，使当前标签与卡片上沿无缝连接；单文档贴满窗口时
-/// (`card_radius <= 0.25`) 不修圆角也不绘制阴影。
+/// 修整写作工作区浮起卡片：四角修成圆角，并用外侧柔和投影包裹卡片（连体标签模式下连续
+/// 绕过当前活页标签及反圆角接缝），单文档贴满窗口时 (`card_radius <= 0.25`) 不做处理。
 fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
     let card = app.layout.card;
     let radius = app.layout.card_radius;
@@ -533,26 +531,47 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let bg = workspace_sidebar_bg(app);
-    round_rect_corners(frame, card, [radius; 4], bg);
     let share = (radius / RADIUS_ISLAND).clamp(0.0, 1.0);
-    let covered = frame.covered(card, radius);
-    let contact = Color::hex(0x000000).alpha((if app.palette.dark { 0.20 } else { 0.042 }) * share);
-    let drop = Color::hex(0x000000).alpha((if app.palette.dark { 0.34 } else { 0.085 }) * share);
     let joined_tabs =
         tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
-    let shadow_clip = if joined_tabs {
-        Rect::new(
-            0.0,
-            card.y,
-            app.layout.window.w,
-            (app.layout.window.h - card.y).max(0.0),
-        )
+    let joined = if joined_tabs {
+        app.editor.active.and_then(|active_idx| {
+            let doc = app.editor.documents.get(active_idx)?;
+            (app.tab_grow(doc.id) >= 0.999).then_some(())?;
+            let hit = app.hits.tabs.iter().find(|h| h.index == active_idx)?;
+            let x0 = hit.tab.x.max(app.tabs.view.x);
+            let x1 = hit.tab.right().min(app.tabs.view.right());
+            (x1 - x0 > 4.0).then(|| plinth_render::JoinedTab {
+                rect: Rect::new(x0, hit.tab.y, x1 - x0, (card.y - hit.tab.y).max(hit.tab.h)),
+                top_radius: workspace::top_bar::TAB_TOP_RADIUS,
+                flare_radius: workspace::top_bar::TAB_FLARE_RADIUS,
+            })
+        })
     } else {
-        app.layout.window
+        None
     };
+    let shadows = [
+        plinth_render::ShadowLayer {
+            blur: 2.0,
+            offset_y: 0.5,
+            color: Color::hex(0x000000)
+                .alpha((if app.palette.dark { 0.24 } else { 0.052 }) * share),
+        },
+        plinth_render::ShadowLayer {
+            blur: 8.5,
+            offset_y: 2.0,
+            color: Color::hex(0x000000)
+                .alpha((if app.palette.dark { 0.34 } else { 0.075 }) * share),
+        },
+    ];
+    let shadow_clip = Rect::new(
+        0.0,
+        0.0,
+        app.layout.window.w,
+        app.layout.status.y.min(app.layout.window.h).max(0.0),
+    );
     frame.within(shadow_clip, |frame| {
-        frame.shadow(card, radius, 2.5, 0.5, contact, Some(covered));
-        frame.shadow(card, radius, 12.0, 3.0, drop, Some(covered));
+        frame.finish_card(card, radius, bg, joined, &shadows);
     });
 }
 
