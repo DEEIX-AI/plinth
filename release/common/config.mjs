@@ -21,9 +21,10 @@ export function msiVersion(version) {
 
 const releases = "https://github.com/DEEIX-AI/plinth/releases";
 
-// Stable clients read appcasts from GitHub's latest release; beta clients read the rolling `beta` release.
+// Stable clients read appcasts from GitHub's latest release; beta clients read the orphan `update-channels` branch.
+export const UPDATE_CHANNELS_BRANCH = "update-channels";
 export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
-export const BETA_CHANNEL_BASE = `${releases}/download/beta`;
+export const BETA_CHANNEL_BASE = "https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta";
 export const channelOf = (version) => version.includes("-") ? "beta" : "stable";
 export const channelBase = (version) => channelOf(version) === "beta" ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE;
 export const updateChannels = (version) => (

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import { extractChangelogSection } from "./check-release.mjs";
 import { releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
-import { channelOf, releaseAssetUrl } from "./config.mjs";
+import { channelOf, releaseAssetUrl, UPDATE_CHANNELS_BRANCH } from "./config.mjs";
 import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
@@ -84,7 +84,7 @@ export function shouldMarkLatest(version, publishedReleases) {
   return true;
 }
 
-export function shouldSyncBetaChannel(version, publishedReleases) {
+export function shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch = false } = {}) {
   const hasNewerPublished = publishedReleases.some((item) => {
     if (!item || item.draft) return false;
     const other = releaseTagSemver(item.tag_name);
@@ -92,34 +92,66 @@ export function shouldSyncBetaChannel(version, publishedReleases) {
   });
   if (hasNewerPublished) return false;
   if (channelOf(version) === "beta") return true;
-  return publishedReleases.some((item) => !item?.draft && item?.tag_name === "beta");
+  return hasBetaBranch || publishedReleases.some((item) => !item?.draft && item?.tag_name === "beta");
 }
 
-function syncBetaChannel({ gh, repository, sha, directory, version, existingBetaRelease }) {
-  const feedPaths = releasePlatforms
+function betaBranchHead({ gh, repository }) {
+  try {
+    const ref = JSON.parse(gh(["api", `repos/${repository}/git/ref/heads/${UPDATE_CHANNELS_BRANCH}`]));
+    return ref?.object?.sha ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function syncBetaChannel({ gh, repository, directory, version, existingBetaRelease, betaBranchSha }) {
+  const feeds = releasePlatforms
     .flatMap((platform) => releaseAssets(platform, version))
     .filter((asset) => asset.feed)
-    .map((asset) => join(directory, asset.name));
-  let betaRelease = existingBetaRelease;
-  if (!betaRelease) {
-    betaRelease = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/releases`, "--input", "-"], JSON.stringify({
-      tag_name: "beta",
-      target_commitish: sha,
-      name: "Beta update channel",
-      draft: false,
-      prerelease: true,
-      make_latest: "false",
-      body: "Rolling appcast metadata for Plinth beta updates. Download installers from individual versioned releases.",
+    .map((asset) => ({ name: asset.name, path: join(directory, asset.name) }));
+
+  // Commit the four active appcasts as a standalone tree on `update-channels` so `beta/` never retains stale files.
+  const entries = feeds.map(({ name, path }) => {
+    const blob = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/blobs`, "--input", "-"], JSON.stringify({
+      content: readFileSync(path).toString("base64"),
+      encoding: "base64",
     })));
-  } else if (betaRelease.draft || !betaRelease.prerelease) {
-    betaRelease = JSON.parse(gh(["api", "--method", "PATCH", `repos/${repository}/releases/${betaRelease.id}`, "--input", "-"], JSON.stringify({
-      draft: false,
-      prerelease: true,
-      make_latest: "false",
-    })));
+    return { name, sha: blob.sha };
+  });
+  const tree = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/trees`, "--input", "-"], JSON.stringify({
+    tree: entries.map(({ name, sha }) => ({
+      path: `beta/${name}`,
+      mode: "100644",
+      type: "blob",
+      sha,
+    })),
+  })));
+  const commit = JSON.parse(gh(["api", "--method", "POST", `repos/${repository}/git/commits`, "--input", "-"], JSON.stringify({
+    message: `chore(updates): sync beta channel appcasts for v${version}`,
+    tree: tree.sha,
+    parents: betaBranchSha ? [betaBranchSha] : [],
+  })));
+  if (betaBranchSha) {
+    gh(["api", "--method", "PATCH", `repos/${repository}/git/refs/heads/${UPDATE_CHANNELS_BRANCH}`, "--input", "-"], JSON.stringify({
+      sha: commit.sha,
+    }));
+  } else {
+    gh(["api", "--method", "POST", `repos/${repository}/git/refs`, "--input", "-"], JSON.stringify({
+      ref: `refs/heads/${UPDATE_CHANNELS_BRANCH}`,
+      sha: commit.sha,
+    }));
   }
-  gh(["release", "upload", "beta", ...feedPaths, "--repo", repository, "--clobber"]);
-  return betaRelease;
+
+  let legacyReleaseUrl = null;
+  if (existingBetaRelease && !existingBetaRelease.draft) {
+    gh(["release", "upload", "beta", ...feeds.map((feed) => feed.path), "--repo", repository, "--clobber"]);
+    legacyReleaseUrl = existingBetaRelease.html_url;
+  }
+
+  return {
+    branchUrl: `https://github.com/${repository}/tree/${UPDATE_CHANNELS_BRANCH}/beta`,
+    legacyReleaseUrl,
+  };
 }
 
 function existingDraft(releases, tag) {
@@ -223,18 +255,22 @@ async function main() {
       draft: false,
       make_latest: shouldMarkLatest(version, publishedReleases) ? "true" : "false",
     })));
-    if (shouldSyncBetaChannel(version, publishedReleases)) {
-      const betaRelease = syncBetaChannel({
+    const betaBranchSha = betaBranchHead({ gh, repository });
+    if (shouldSyncBetaChannel(version, publishedReleases, { hasBetaBranch: Boolean(betaBranchSha) })) {
+      const betaResult = syncBetaChannel({
         gh,
         repository,
-        sha,
         directory,
         version,
         existingBetaRelease: allReleases.find((item) => item.tag_name === "beta"),
+        betaBranchSha,
       });
-      console.log(`Beta update channel synced: ${betaRelease.html_url}`);
+      const summaryLine = betaResult.legacyReleaseUrl
+        ? `Beta update channel synced: ${betaResult.branchUrl} (legacy release: ${betaResult.legacyReleaseUrl})`
+        : `Beta update channel synced: ${betaResult.branchUrl}`;
+      console.log(summaryLine);
       if (process.env.GITHUB_STEP_SUMMARY) {
-        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Beta update channel synced: ${betaRelease.html_url}\n`);
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summaryLine}\n`);
       }
     }
   }

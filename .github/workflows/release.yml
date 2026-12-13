@@ -14,11 +14,11 @@ on:
         type: string
         default: ""
       expected_version:
-        description: "New VERSION to publish from main; leave empty for an artifact-only run"
+        description: "New VERSION to publish from main or release/*; leave empty for an artifact-only run"
         type: string
         default: ""
       expected_sha:
-        description: "Approved main merge commit for a new release"
+        description: "Approved main or release/* commit for a new release"
         type: string
         default: ""
 
@@ -110,12 +110,13 @@ jobs:
           package-manager-cache: false
       # The push CI run and the jobs that build the packages start independently.
       # Only creating the tag and publishing require both sets of checks.
-      - name: Wait for CI on the approved main commit
+      - name: Wait for CI on the approved release commit
         if: needs.prepare.outputs.create-tag == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ needs.prepare.outputs.source-sha }}
+          SOURCE_BRANCH: ${{ github.ref_name }}
         run: node release/common/main-release.mjs
       - name: Download verified release assets
         uses: actions/download-artifact@v8
