@@ -12,7 +12,7 @@ use crate::layout::settings::agent::{
     SNIPPET_LINE_H, SNIPPET_PAD_X, SNIPPET_PAD_Y, SNIPPET_RADIUS, SnippetBox, TOGGLE_ROW_H,
     compute,
 };
-use crate::layout::{Setting, SettingsPage, SettingsPart, settings_thumb};
+use crate::layout::{Setting, SettingsPage, settings_thumb};
 
 const BOLD: Faux = Faux {
     bold: true,
@@ -255,9 +255,7 @@ fn draw_card(
 
 fn draw_header_action(app: &App, frame: &mut Frame<'_>, action: &HeaderAction, clip: Rect) {
     let p = &app.palette;
-    let hovered = action
-        .part
-        .is_some_and(|part| app.settings.hover == Some(part));
+    let hovered = action.part.is_some() && widgets::hovered_rect(app, action.rect, clip, None);
 
     if action.is_link {
         if hovered {
@@ -308,7 +306,7 @@ fn draw_header_action(app: &App, frame: &mut Frame<'_>, action: &HeaderAction, c
 
 fn draw_snippet(app: &App, frame: &mut Frame<'_>, snippet: &SnippetBox, clip: Rect, copied: bool) {
     let p = &app.palette;
-    let hovered = app.settings.hover == Some(SettingsPart::Action(snippet.setting));
+    let hovered = widgets::hovered_rect(app, snippet.rect, clip, None);
     widgets::inset_surface(frame, p, snippet.rect, SNIPPET_RADIUS, clip);
     if hovered {
         frame.rect_clipped(

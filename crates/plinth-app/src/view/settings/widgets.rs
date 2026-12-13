@@ -7,10 +7,10 @@
 use std::borrow::Cow;
 
 use plinth_cpui::widgets::{
-    Button, ButtonVariant, Disableable, Select, Stepper, Switch, paint_badge, paint_card_surface,
-    paint_inset_surface, paint_search_chrome, paint_segmented,
+    Button, ButtonVariant, Disableable, IconButton, Select, Stepper, Switch, paint_badge,
+    paint_card_surface, paint_inset_surface, paint_search_chrome, paint_segmented,
 };
-use plinth_cpui::{ButtonVariants, Widget, render_with_input};
+use plinth_cpui::{ButtonVariants, FrameInput, InputModality, Widget, render_with_input};
 use plinth_render::{Color, Faux, FontKind, Frame, Rect};
 
 use super::super::*;
@@ -187,6 +187,80 @@ pub(super) fn inset_surface(
     clip: Rect,
 ) {
     paint_inset_surface(frame, &p.cpui_theme(), rect, radius, clip);
+}
+
+/// 在 `clip` 内构建设置区输入快照，当指针落在浮层 `occluder`（如悬浮拾色器）内时屏蔽底层交互。
+pub(super) fn ui_input_excluding<A>(
+    app: &App,
+    clip: Rect,
+    occluder: Option<Rect>,
+) -> FrameInput<'static, A> {
+    let mut input = app.settings_ui_input_in(clip);
+    if let (Some(occ), Some((px, py))) = (occluder, input.pointer)
+        && occ.contains(px, py)
+    {
+        input.pointer = None;
+    }
+    input
+}
+
+/// 返回在鼠标交互模态下、落在 `clip` 内且未被 `occluder` 遮挡的指针坐标。
+pub(super) fn pointer_in(app: &App, clip: Rect, occluder: Option<Rect>) -> Option<(f32, f32)> {
+    let input = ui_input_excluding::<()>(app, clip, occluder);
+    (input.modality == InputModality::Mouse)
+        .then_some(input.pointer)
+        .flatten()
+}
+
+/// 判断鼠标指针是否在 `clip` 内、未被 `occluder` 遮挡且落在 `rect` 上。
+pub(super) fn hovered_rect(app: &App, rect: Rect, clip: Rect, occluder: Option<Rect>) -> bool {
+    pointer_in(app, clip, occluder).is_some_and(|(x, y)| rect.contains(x, y))
+}
+
+/// 使用 `plinth-cpui` [`IconButton::close`] 绘制设置区关闭 / 重置图标按钮（零 `hovered` 参数）。
+pub(super) fn close_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    icon_size: f32,
+    clip: Rect,
+    occluder: Option<Rect>,
+) {
+    let clipped = rect.intersect(clip);
+    if clipped.w <= 0.0 || clipped.h <= 0.0 {
+        return;
+    }
+    let theme = app.palette.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let node = IconButton::close(())
+        .button_size(rect.w.min(rect.h))
+        .icon_size(icon_size)
+        .build(ctx)
+        .w(rect.w)
+        .h(rect.h);
+    let input = ui_input_excluding(app, clip, occluder);
+    frame.within(clip, |frame| {
+        let _ = render_with_input(frame, ctx.basis, rect, node, input);
+    });
+}
+
+/// 绘制右对齐「恢复默认」小文字链接，带柔和强调色悬停胶囊底。
+pub(super) fn reset_link(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    label: &str,
+    enabled: bool,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    if enabled && hovered_rect(app, rect, clip, None) {
+        frame.rect_clipped(rect.inset(2.0, 2.0), p.accent.alpha(0.10), 6.0, clip);
+    }
+    let w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+    let tx = rect.right() - 8.0 - w;
+    let color = if enabled { p.accent } else { p.text_dim };
+    ui_text_small(frame, app, tx, rect, label, color, clip);
 }
 
 /// 绘制设置分组上方的小标题（常规轻字重，克制弱化）。
@@ -410,10 +484,6 @@ pub(super) fn segmented(
             },
             _ => to,
         });
-    let hovered = app
-        .settings_ui_input_in::<()>(clip)
-        .pointer
-        .and_then(|(x, y)| segs.iter().position(|r| r.contains(x, y)));
     let resolved_labels: Vec<&'static str> = labels.iter().map(|f| f()).collect();
     segmented_pills(
         app,
@@ -422,13 +492,13 @@ pub(super) fn segmented(
         segs,
         &resolved_labels,
         active,
-        hovered,
+        None,
         slot,
         clip,
     );
 }
 
-/// 绘制通用的多段胶囊选择器（被 [`segmented`] 与字体二级页筛选条共用）。
+/// 绘制通用的多段胶囊选择器（被 [`segmented`]、字体筛选项与主题工作室分页共用）。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn segmented_pills(
     app: &App,
@@ -437,10 +507,12 @@ pub(super) fn segmented_pills(
     segs: &[Rect],
     labels: &[&str],
     active: usize,
-    hovered_idx: Option<usize>,
+    occluder: Option<Rect>,
     slot_override: Option<Rect>,
     clip: Rect,
 ) {
+    let hovered_idx = pointer_in(app, clip, occluder)
+        .and_then(|(x, y)| segs.iter().position(|r| r.contains(x, y)));
     let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     paint_segmented(
         frame,
@@ -548,8 +620,6 @@ pub(super) struct InputState<'a> {
     pub font_combo: bool,
     pub enabled: bool,
     pub editing: bool,
-    pub hovered: bool,
-    pub menu_hovered: bool,
     pub menu_open: bool,
     pub has_error: bool,
 }
@@ -563,8 +633,11 @@ pub(super) fn text_input(
     clip: Rect,
 ) -> Option<Rect> {
     let p = &app.palette;
-    let hovered = state.enabled && state.hovered;
-    let menu_hovered = state.enabled && state.menu_hovered;
+    let ptr = state.enabled.then(|| pointer_in(app, clip, None)).flatten();
+    let menu_hovered = state.enabled
+        && state.font_combo
+        && ptr.is_some_and(|(x, y)| crate::layout::font_menu_button(rect).contains(x, y));
+    let hovered = state.enabled && !menu_hovered && ptr.is_some_and(|(x, y)| rect.contains(x, y));
     let radius = RADIUS_ROW + 1.0;
 
     if state.editing {
@@ -750,11 +823,11 @@ pub(super) fn search_field(
     placeholder: &str,
     focused: bool,
     clear: Option<Rect>,
-    clear_hovered: bool,
     trailing_limit: f32,
 ) -> Option<Rect> {
     let p = &app.palette;
     let icon_color = nav_icon_color(p, false);
+    let clear_hovered = clear.is_some_and(|r| hovered_rect(app, r, search, None));
     paint_search_chrome(
         frame,
         &p.cpui_theme(),

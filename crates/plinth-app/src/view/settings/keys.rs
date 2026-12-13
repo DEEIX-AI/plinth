@@ -47,7 +47,6 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
     let recording = app.settings.recording;
     let record = keys.header.record;
     let clear = keys.header.clear;
-    let clear_hovered = app.settings.hover == Some(SettingsPart::KeySearchClear);
     let placeholder = if recording {
         t!("settings-keys-recording")
     } else {
@@ -62,13 +61,12 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
         placeholder,
         focused,
         clear,
-        clear_hovered,
         record.x - 4.0,
     );
     app.settings.keys_query = field;
 
     let p = &app.palette;
-    let hovered = app.settings.hover == Some(SettingsPart::Record);
+    let hovered = super::widgets::hovered_rect(app, record, record, None);
     if recording {
         frame.rounded(record, p.accent.alpha(0.18), RADIUS_ROW);
     } else if hovered {
@@ -129,11 +127,7 @@ fn draw_list(
         let note = row.when.note();
         let active_edit = editing.filter(|edit| edit.action == action);
 
-        let hovered = active_edit.is_none()
-            && matches!(
-                app.settings.hover,
-                Some(SettingsPart::KeyRow(a) | SettingsPart::KeyReset(a)) if a == action
-            );
+        let hovered = active_edit.is_none() && super::widgets::hovered_rect(app, rect, list, None);
 
         if let Some(edit) = active_edit
             && (edit.pending.is_some() || rect.h > KEYS_ROW + 0.5)
@@ -152,7 +146,7 @@ fn draw_list(
             let dot = Rect::new(top.x + 5.0, (top.y + (top.h - 4.0) / 2.0).round(), 4.0, 4.0);
             frame.rect_clipped(dot, p.accent, 2.0, list);
 
-            let reset = draw_reset_link(app, frame, top, capsule.x - 8.0, action, list);
+            let reset = draw_reset_link(app, frame, top, capsule.x - 8.0, list);
             parts.push((reset, SettingsPart::KeyReset(action)));
             left_limit = reset.x - 10.0;
         }
@@ -186,14 +180,7 @@ fn capsule_rect(row: Rect) -> Rect {
 }
 
 /// 在胶囊左侧绘制「恢复默认」文字按钮，返回按钮位置。
-fn draw_reset_link(
-    app: &App,
-    frame: &mut Frame<'_>,
-    row: Rect,
-    right: f32,
-    action: Action,
-    clip: Rect,
-) -> Rect {
+fn draw_reset_link(app: &App, frame: &mut Frame<'_>, row: Rect, right: f32, clip: Rect) -> Rect {
     let p = &app.palette;
     let size = app.fonts.ui_small;
     let label = t!("settings-keys-reset");
@@ -201,7 +188,7 @@ fn draw_reset_link(
     let h = 22.0;
     let y = (row.y + (row.h - h) / 2.0).round();
     let link = Rect::new(right - w, y, w, h);
-    let hovered = app.settings.hover == Some(SettingsPart::KeyReset(action));
+    let hovered = super::widgets::hovered_rect(app, link, clip, None);
     if hovered {
         frame.rect_clipped(link, p.hover, RADIUS_ROW, clip);
     }
@@ -295,14 +282,11 @@ fn draw_capsule(
                 19.0,
                 capsule.h - 6.0,
             );
-            if app.settings.hover == Some(SettingsPart::KeyClear) {
+            let clear_hovered = super::widgets::hovered_rect(app, clear, clip, None);
+            if clear_hovered {
                 frame.rect_clipped(clear, p.hover, r - 2.0, clip);
             }
-            let icon_color = if app.settings.hover == Some(SettingsPart::KeyClear) {
-                p.text
-            } else {
-                p.text_dim
-            };
+            let icon_color = if clear_hovered { p.text } else { p.text_dim };
             icons::close(frame, center(clear), 6.5, icon_color, clip);
             parts.push((clear, SettingsPart::KeyClear));
             Rect::new(
