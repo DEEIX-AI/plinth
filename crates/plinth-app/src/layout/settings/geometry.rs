@@ -92,6 +92,8 @@ pub enum SettingsPart {
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。
     FontChainReset,
+    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    TypographyReset,
     /// 字体二级页面：上移第 `usize` 项字体优先级。
     FontChainUp(usize),
     /// 字体二级页面：下移第 `usize` 项字体优先级。
@@ -102,10 +104,14 @@ pub enum SettingsPart {
     FontCatalogSearch,
     /// 字体二级页面：清空已安装字库搜索框。
     FontCatalogSearchClear,
+    /// 字体二级页面：刷新本机已安装字库。
+    FontCatalogRefresh,
     /// 字体二级页面：切换已安装字库筛选器。
     FontCatalogFilter(crate::app::settings::FontFilter),
     /// 字体二级页面：点击已安装字库中的第 `usize` 个字族。
     FontCatalogRow(usize),
+    /// 主题工作室二级页面内的交互控件。
+    ThemeStudio(crate::app::settings::ThemeStudioPart),
 }
 
 /// 计算设置浮层布局所需的界面状态。
@@ -135,6 +141,13 @@ pub struct SettingsView<'a> {
     pub sync_folders: &'a [SyncFolderItem],
     /// 若已进入字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<Setting>,
+    /// 从主题工作室进入字体二级页时的自定义标题（例如具体槽位名）。
+    pub font_subpage_title: Option<&'a str>,
+    /// 若已进入主题工作室二级页面，则为当前状态与活动主题。
+    pub theme_studio: Option<(
+        &'a crate::app::settings::ThemeStudioState,
+        &'a std::sync::Arc<plinth_theme::Theme>,
+    )>,
     /// 若已进入表单或预设管理类二级详情页面，则为对应的入口设置项。
     pub detail_subpage: Option<Setting>,
     /// 当前字体槽位的降级链长度。
@@ -195,6 +208,8 @@ pub struct SettingsLayout {
     pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
+    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    pub typography_reset: Option<Rect>,
     /// 外观页「状态栏」标题右侧的「恢复默认」按钮。
     pub status_bar_reset: Option<Rect>,
     /// 外观页「状态栏」卡片内 4 组 13 个芯片与底部提示语布局。
@@ -203,12 +218,18 @@ pub struct SettingsLayout {
     pub sync_folders: SyncFoldersLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<Setting>,
+    /// 是否处于主题工作室二级页面。
+    pub theme_studio: bool,
     /// 若处于通用表单或预设管理类二级详情页面，则为对应的入口设置项。
     pub detail_subpage: Option<Setting>,
     /// 标题栏中可点击的「← 外观」返回按钮区域。
     pub subpage_back: Option<Rect>,
+    /// 二级详情页顶部标题覆盖文字。
+    pub subpage_title: Option<String>,
     /// 字体二级页面正文的完整几何。
     pub font_subpage_layout: Option<super::fonts::FontSubpageLayout>,
+    /// 主题工作室二级页面正文的完整几何。
+    pub theme_studio_layout: Option<super::theme_studio::ThemeStudioLayout>,
     /// 内容的总高度（像素），用于计算最大滚动量。
     pub content_h: f32,
 }
@@ -284,6 +305,8 @@ impl SettingsLayout {
             theme_mixer_active,
             sync_folders: sync_items,
             font_subpage,
+            font_subpage_title,
+            theme_studio,
             detail_subpage,
             font_chain_len,
             font_catalog_indices,
@@ -367,6 +390,7 @@ impl SettingsLayout {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
+        let mut typography_reset = None;
         let mut status_bar_reset = None;
         let mut status_bar_panel = super::status_bar::StatusBarPanelLayout::default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -376,18 +400,33 @@ impl SettingsLayout {
             .then_some(font_subpage)
             .flatten()
             .filter(|s| s.opens_font_subpage());
-        let active_detail_subpage =
-            (!searching && page != SettingsPage::Keys && active_font_subpage.is_none())
-                .then_some(detail_subpage)
-                .flatten()
-                .filter(|s| {
-                    (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
-                        || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
-                });
+        let active_theme_studio =
+            (!searching && page == SettingsPage::Appearance && active_font_subpage.is_none())
+                .then_some(theme_studio)
+                .flatten();
+        let active_detail_subpage = (!searching
+            && page != SettingsPage::Keys
+            && active_font_subpage.is_none()
+            && active_theme_studio.is_none())
+        .then_some(detail_subpage)
+        .flatten()
+        .filter(|s| {
+            (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
+                || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
+        });
+        let subpage_title = if active_font_subpage.is_some() {
+            font_subpage_title.map(str::to_owned)
+        } else {
+            None
+        };
         let subpage_back = active_font_subpage
+            .or(active_theme_studio.map(|_| Setting::ThemeStudio))
             .or(active_detail_subpage)
             .map(|sub_setting| {
-                let back_w = measure(SettingsMeasure::UiText(sub_setting.label())) + 30.0;
+                let title = subpage_title
+                    .as_deref()
+                    .unwrap_or_else(|| sub_setting.label());
+                let back_w = measure(SettingsMeasure::UiText(title)) + 30.0;
                 let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
                 Rect::new(
                     header.x + SETTINGS_PAD - 6.0,
@@ -398,6 +437,7 @@ impl SettingsLayout {
             });
         let font_subpage_layout = active_font_subpage.map(|sub_setting| {
             let reset_w = measure(SettingsMeasure::SmallText(t!("settings-font-reset")));
+            let refresh_w = measure(SettingsMeasure::SmallText(t!("settings-font-refresh")));
             let filter_widths = crate::app::settings::FontFilter::ALL
                 .map(|f| measure(SettingsMeasure::SmallText(f.label())));
             super::fonts::FontSubpageLayout::compute(
@@ -409,11 +449,21 @@ impl SettingsLayout {
                 font_custom_has_error,
                 scroll,
                 reset_w,
+                refresh_w,
                 filter_widths,
             )
         });
+        let theme_studio_layout = active_theme_studio.map(|(studio, active_theme)| {
+            super::theme_studio::ThemeStudioLayout::compute(
+                body,
+                studio,
+                active_theme,
+                scroll,
+                measure,
+            )
+        });
 
-        let sections = if font_subpage_layout.is_some() {
+        let sections = if font_subpage_layout.is_some() || theme_studio_layout.is_some() {
             Vec::new()
         } else if let Some(sub) = active_detail_subpage {
             super::pages::subpage_sections(sub)
@@ -441,6 +491,9 @@ impl SettingsLayout {
                 let is_status_bar_section = !searching
                     && source == SettingsPage::Appearance
                     && section.demo == Some(SettingDemo::StatusBar);
+                let is_typography_section = !searching
+                    && source == SettingsPage::Appearance
+                    && section.items.contains(&Setting::MarkdownFontSize);
                 let title_w = if is_status_bar_section {
                     let reset_label = t!("settings-status-bar-reset");
                     let reset_w = (measure(SettingsMeasure::SmallText(reset_label)) + 16.0).round();
@@ -451,6 +504,17 @@ impl SettingsLayout {
                         SETTINGS_TITLE,
                     );
                     status_bar_reset = Some(reset_rect);
+                    (reset_rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
+                } else if is_typography_section {
+                    let reset_label = t!("settings-typography-reset");
+                    let reset_w = (measure(SettingsMeasure::SmallText(reset_label)) + 16.0).round();
+                    let reset_rect = Rect::new(
+                        x + group_w - SETTINGS_INSET - reset_w + 8.0,
+                        y,
+                        reset_w,
+                        SETTINGS_TITLE,
+                    );
+                    typography_reset = Some(reset_rect);
                     (reset_rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
                 } else {
                     (group_w - SETTINGS_INSET).max(0.0)
@@ -599,13 +663,17 @@ impl SettingsLayout {
             rows,
             segments,
             theme_bar,
+            typography_reset,
             status_bar_reset,
             status_bar_panel,
             sync_folders,
             font_subpage: active_font_subpage,
+            theme_studio: active_theme_studio.is_some(),
             detail_subpage: active_detail_subpage,
             subpage_back,
+            subpage_title,
             font_subpage_layout,
+            theme_studio_layout,
             content_h: y + drawn - body.y + SETTINGS_BOTTOM,
         }
     }
@@ -626,6 +694,9 @@ impl SettingsLayout {
     /// 返回正文的最大滚动量（像素）。
     pub fn max_scroll(&self) -> f32 {
         if let Some(sub) = &self.font_subpage_layout {
+            return sub.max_scroll();
+        }
+        if let Some(sub) = &self.theme_studio_layout {
             return sub.max_scroll();
         }
         (self.content_h - self.body.h).max(0.0)
@@ -660,6 +731,13 @@ impl SettingsLayout {
         }
         if let Some(sub) = &self.font_subpage_layout {
             return sub.part_at(x, y);
+        }
+        if let Some(sub) = &self.theme_studio_layout {
+            return sub.part_at(x, y);
+        }
+
+        if self.typography_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::TypographyReset);
         }
 
         let bar = &self.theme_bar;
@@ -718,6 +796,8 @@ impl SettingsLayout {
                     Some(SettingsPart::Decrease(row.setting))
                 } else if parts.plus.contains(x, y) {
                     Some(SettingsPart::Increase(row.setting))
+                } else if row.setting.stepper_editable() && parts.value.contains(x, y) {
+                    Some(SettingsPart::Field(row.setting))
                 } else {
                     None
                 }

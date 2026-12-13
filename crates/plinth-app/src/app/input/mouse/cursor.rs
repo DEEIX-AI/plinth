@@ -213,6 +213,7 @@ impl App {
             let icon = match self.settings_part_at(x, y) {
                 Some(SettingsPart::Field(s))
                     if matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                        || s.stepper_editable()
                         || editing == Some(s) =>
                 {
                     CursorIcon::Text
@@ -220,8 +221,27 @@ impl App {
                 Some(
                     SettingsPart::KeySearch
                     | SettingsPart::SearchField
-                    | SettingsPart::FontCatalogSearch,
+                    | SettingsPart::FontCatalogSearch
+                    | SettingsPart::ThemeStudio(
+                        crate::app::settings::theme_studio::ThemeStudioPart::FieldEdit(_)
+                        | crate::app::settings::theme_studio::ThemeStudioPart::SourceEditor,
+                    ),
                 ) => CursorIcon::Text,
+                Some(SettingsPart::ThemeStudio(
+                    crate::app::settings::theme_studio::ThemeStudioPart::PickerSv
+                    | crate::app::settings::theme_studio::ThemeStudioPart::PickerHue
+                    | crate::app::settings::theme_studio::ThemeStudioPart::PickerAlpha,
+                )) => CursorIcon::Crosshair,
+                Some(SettingsPart::ThemeStudio(
+                    crate::app::settings::theme_studio::ThemeStudioPart::PickerBody,
+                )) => CursorIcon::Default,
+                Some(SettingsPart::TypographyReset) => {
+                    if self.typography_is_default() {
+                        CursorIcon::Default
+                    } else {
+                        CursorIcon::Pointer
+                    }
+                }
                 Some(
                     SettingsPart::Close
                     | SettingsPart::SubpageBack
@@ -250,6 +270,7 @@ impl App {
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
+                    | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
@@ -259,6 +280,7 @@ impl App {
                     | SettingsPart::FontChainDown(_)
                     | SettingsPart::FontChainRemove(_)
                     | SettingsPart::FontCatalogSearchClear
+                    | SettingsPart::FontCatalogRefresh
                     | SettingsPart::FontCatalogFilter(_)
                     | SettingsPart::FontCatalogRow(_),
                 ) => CursorIcon::Pointer,

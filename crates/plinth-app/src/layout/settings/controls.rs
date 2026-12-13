@@ -134,8 +134,13 @@ pub(super) fn control_rect(
                 (SETTINGS_FIELD_W, SETTINGS_CONTROL_H)
             } else {
                 let value_w = measure(SettingsMeasure::Popup(setting));
+                let extra = if setting == Setting::AccentColor {
+                    17.0
+                } else {
+                    0.0
+                };
                 let label_w = measure(SettingsMeasure::UiText(setting.label()));
-                return popup_rect(row, value_w, label_w);
+                return popup_rect(row, value_w + extra, label_w);
             }
         }
         SettingControl::Font

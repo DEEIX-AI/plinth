@@ -42,6 +42,18 @@ impl App {
             | Setting::LetterSpacing
             | Setting::ContentWidth
             | Setting::ParagraphSpacing => self.typography_field_text(setting),
+            Setting::EditorSize => Some(format!(
+                "{:.0}",
+                self.config.editor_size.unwrap_or(CODE_FONT)
+            )),
+            Setting::TerminalSize => Some(format!(
+                "{:.0}",
+                crate::theme::ViewFonts::of(&self.config).terminal
+            )),
+            Setting::TabWidth => Some(format!(
+                "{}",
+                self.config.tab_width.unwrap_or(self.editor.tab_width)
+            )),
             Setting::TerminalShell => self.config.terminal_shell.clone(),
             Setting::NetworkProxy => self.config.network_proxy.clone(),
             Setting::AccentColor => self.config.ui_accent_color.clone(),
@@ -250,6 +262,60 @@ impl App {
             | Setting::SyncFormPrefixOrBranch
             | Setting::SyncFormRegion => {
                 self.commit_detail_subpage_field(setting, value);
+            }
+            Setting::EditorSize => {
+                if let Some(raw) = value
+                    && let Ok(parsed) = raw.trim().trim_end_matches("px").trim().parse::<f32>()
+                    && parsed.is_finite()
+                {
+                    self.config.editor_size = Some(
+                        parsed
+                            .clamp(
+                                *Config::EDITOR_SIZE_RANGE.start(),
+                                *Config::EDITOR_SIZE_RANGE.end(),
+                            )
+                            .round(),
+                    );
+                    self.apply_fonts().ok();
+                    self.save_config();
+                }
+                self.finish_setting_edit();
+            }
+            Setting::TerminalSize => {
+                if let Some(raw) = value
+                    && let Ok(parsed) = raw.trim().trim_end_matches("px").trim().parse::<f32>()
+                    && parsed.is_finite()
+                {
+                    self.config.terminal_size = Some(
+                        parsed
+                            .clamp(
+                                *Config::EDITOR_SIZE_RANGE.start(),
+                                *Config::EDITOR_SIZE_RANGE.end(),
+                            )
+                            .round(),
+                    );
+                    self.apply_font_sizes();
+                    self.save_config();
+                }
+                self.finish_setting_edit();
+            }
+            Setting::TabWidth => {
+                if let Some(raw) = value
+                    && let Ok(parsed) = raw.trim().parse::<f32>()
+                    && parsed.is_finite()
+                {
+                    let next = parsed
+                        .clamp(
+                            *Config::TAB_WIDTH_RANGE.start(),
+                            *Config::TAB_WIDTH_RANGE.end(),
+                        )
+                        .round() as usize;
+                    self.config.tab_width = Some(next);
+                    self.editor.tab_width = next;
+                    self.ensure_caret_visible();
+                    self.save_config();
+                }
+                self.finish_setting_edit();
             }
             Setting::TerminalShell => {
                 self.finish_setting_edit();

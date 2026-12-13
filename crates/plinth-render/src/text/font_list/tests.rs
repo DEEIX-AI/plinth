@@ -6,7 +6,11 @@ use super::*;
 fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
     let family = |name: &str| FontFamily {
         name: name.to_owned(),
+        localized_name: None,
+        aliases: Vec::new(),
         monospace: false,
+        serif: false,
+        system: false,
         latin: true,
         cjk: false,
         file: FontFile::first("a.ttf"),
@@ -21,6 +25,28 @@ fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
     .map(|family| family.name)
     .collect();
     assert_eq!(names, ["apple", "Maple Mono", "Zed"]);
+}
+
+#[test]
+fn font_family_matches_localized_aliases_and_normalized_queries() {
+    let family = FontFamily {
+        name: "Source Han Sans SC".to_owned(),
+        localized_name: Some("思源黑体".to_owned()),
+        aliases: vec!["SourceHanSansSC-Regular".to_owned()],
+        monospace: false,
+        serif: false,
+        system: false,
+        latin: true,
+        cjk: true,
+        file: FontFile::first("SourceHanSansSC.otf"),
+    };
+    assert!(family.matches_query("source han"));
+    assert!(family.matches_query("SourceHanSans"));
+    assert!(family.matches_query("思源"));
+    assert!(family.matches_query("Regular"));
+    assert!(!family.matches_query("MapleMono"));
+    assert!(family.matches_name("思源黑体"));
+    assert!(family.matches_name("sourcehansanssc"));
 }
 
 #[cfg(target_os = "macos")]
@@ -49,5 +75,23 @@ fn installed_families_report_latin_cjk_traits_and_index_lookup() {
     let pingfang_idx = find_installed_family("PingFang SC").unwrap();
     assert!(fonts[pingfang_idx].latin);
     assert!(fonts[pingfang_idx].cjk);
+    assert_eq!(
+        find_installed_family("苹方-简"),
+        Some(pingfang_idx),
+        "localized Chinese family name should resolve to PingFang SC"
+    );
+    if std::path::Path::new("/System/Library/Fonts/Supplemental/Iowan Old Style.ttc").is_file() {
+        let iowan = find_installed_family("Iowan Old Style").unwrap();
+        assert!(fonts[iowan].serif);
+        assert!(fonts[iowan].system);
+    }
+    assert!(
+        find_installed_family("Apple Braille").is_none(),
+        "non-text symbol/braille utility fonts should be filtered from installed catalog"
+    );
+    assert!(
+        find_installed_family("Abyssinica SIL").is_none(),
+        "single-script supplemental fallback fonts should be excluded from default catalog"
+    );
     assert_eq!(find_installed_family("plinth-no-such-font"), None);
 }

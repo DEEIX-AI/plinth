@@ -1,17 +1,23 @@
 //! GUI 无关的 Plinth 主题数据、配色推导与排版样式。
 
+mod draft;
 pub mod generator;
 mod manifest;
 mod palettes;
 mod plinth;
 mod style;
+mod style_presets;
 mod validate;
 
-pub use generator::{FontPairing, ThemeDimension, ThemeLocks, ThemeRecipe, ThemeRecipeSummary};
+pub use draft::*;
+pub use generator::{
+    FontCandidate, FontPairing, ThemeDimension, ThemeLocks, ThemeRecipe, ThemeRecipeSummary,
+};
 pub use manifest::*;
 pub use palettes::*;
 pub use plinth::*;
 pub use style::*;
+pub use style_presets::*;
 pub use validate::*;
 
 const BADGE_COLORS: usize = 10;

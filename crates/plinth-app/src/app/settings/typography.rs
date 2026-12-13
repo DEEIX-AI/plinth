@@ -30,6 +30,55 @@ fn parse_setting_number(text: &str, suffix: &str) -> Option<f32> {
 }
 
 impl App {
+    /// 返回「外观 › 排版」分组各项配置是否全部处于默认状态（未作任何覆盖）。
+    pub(crate) fn typography_is_default(&self) -> bool {
+        self.config.markdown_font_size.is_none()
+            && self.config.markdown_custom_font_size.is_none()
+            && self.config.markdown_line_height.is_none()
+            && self.config.markdown_paragraph_spacing.is_none()
+            && self
+                .config
+                .markdown_first_line_indent
+                .is_none_or(|v| v == 0)
+            && self.config.markdown_letter_spacing.is_none()
+            && self.config.markdown_content_width.is_none()
+            && self.config.markdown_text_width.is_none()
+            && self.config.markdown_text_direction.is_none()
+            && self.config.markdown_line_numbers != Some(true)
+    }
+
+    /// 将「外观 › 排版」分组中的所有字号、行高、间距、首行缩进、宽度与行号设置恢复默认。
+    pub(in crate::app) fn reset_typography_settings(&mut self) {
+        if self.typography_is_default() {
+            return;
+        }
+        if matches!(
+            &self.settings.editing,
+            Some((
+                Setting::MarkdownFontSize
+                    | Setting::LineHeight
+                    | Setting::ParagraphSpacing
+                    | Setting::LetterSpacing
+                    | Setting::ContentWidth,
+                _,
+            ))
+        ) {
+            self.finish_setting_edit();
+        }
+        self.config.markdown_font_size = None;
+        self.config.markdown_custom_font_size = None;
+        self.config.markdown_line_height = None;
+        self.config.markdown_paragraph_spacing = None;
+        self.config.markdown_first_line_indent = None;
+        self.config.markdown_letter_spacing = None;
+        self.config.markdown_content_width = None;
+        self.config.markdown_text_width = None;
+        self.config.markdown_text_direction = None;
+        self.config.markdown_line_numbers = None;
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 返回排版自定义数值输入框开始编辑时显示的初始文本；非排版项返回 `None`。
     pub(super) fn typography_field_text(&self, setting: Setting) -> Option<String> {
         match setting {

@@ -20,6 +20,7 @@ mod store;
 mod subpages;
 mod sync_folders;
 pub(crate) mod sync_subpage;
+pub(crate) mod theme_studio;
 pub(crate) mod themes;
 mod toggles;
 mod typography;
@@ -27,6 +28,7 @@ mod typography;
 pub use font_subpage::{FontFilter, FontSubpageState};
 pub(crate) use store::Store;
 pub use subpages::ActiveSubpage;
+pub use theme_studio::{ThemeStudioPart, ThemeStudioState};
 
 use plinth_i18n::t;
 
@@ -193,7 +195,9 @@ impl App {
         // 列出字体要读取字体文件，先在后台读好，打开字体菜单时不必等待；「默认 Shell」菜单中的
         // shell 同样在后台检测。
         #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(plinth_render::installed_fonts);
+        std::thread::spawn(|| {
+            let _ = plinth_render::installed_fonts();
+        });
         #[cfg(target_arch = "wasm32")]
         let _ = plinth_render::installed_fonts();
         self.detect_terminal_shells();
@@ -248,6 +252,8 @@ impl App {
                 | Focus::KeySearch
                 | Focus::SettingsSearch
                 | Focus::FontSearch
+                | Focus::ThemeStudioField
+                | Focus::ThemeStudioSource
         ) {
             self.focus = Focus::Editor;
         }
@@ -425,8 +431,12 @@ impl App {
     ) -> SettingsLayout {
         let sync_folders = self.sync_folder_items();
         let font_subpage = self.settings.font_subpage();
+        let theme_studio = self.settings.theme_studio();
         let font_catalog = self.filtered_catalog_indices();
-        let font_chain_len = font_subpage.map_or(0, |sub| self.font_chain_for(sub.setting).len());
+        let font_chain_len = font_subpage.map_or(0, |_| self.active_font_chain().len());
+        let font_subpage_title = font_subpage
+            .and_then(|sub| sub.studio_slot)
+            .map(|slot| theme_studio::font_slot_labels()[slot]);
         let view = SettingsView {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
@@ -444,6 +454,8 @@ impl App {
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             sync_folders: &sync_folders,
             font_subpage: font_subpage.map(|sub| sub.setting),
+            font_subpage_title,
+            theme_studio: theme_studio.map(|sub| (sub, &self.active_theme)),
             detail_subpage: self.detail_subpage_setting(),
             font_chain_len,
             font_catalog_indices: &font_catalog,

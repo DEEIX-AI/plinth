@@ -83,6 +83,7 @@ impl App {
         self.terminal_mouse_up();
         self.release_terminal_tab();
         let was_scrollbar = matches!(self.pointer.drag, Drag::Scrollbar { .. });
+        let was_studio_picker = matches!(self.pointer.drag, Drag::StudioColorPicker { .. });
         let was_divider = matches!(
             self.pointer.drag,
             Drag::Splitter { .. }
@@ -126,6 +127,9 @@ impl App {
             }
         }
         self.pointer.drag = Drag::None;
+        if button == MouseButton::Left && was_studio_picker {
+            self.theme_studio_picker_end_drag();
+        }
         if button == MouseButton::Left && finish_table_drag {
             self.finish_table_handle_drag();
         }

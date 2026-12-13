@@ -34,6 +34,59 @@ impl App {
         if editing.is_some() && part != editing.map(SettingsPart::Field) {
             self.settings_leave_field();
         }
+        let studio_editing = self
+            .settings
+            .theme_studio()
+            .and_then(|s| s.editing.as_ref().map(|(f, _)| *f));
+        if let Some(editing_field) = studio_editing
+            && part
+                != Some(SettingsPart::ThemeStudio(
+                    crate::app::settings::theme_studio::ThemeStudioPart::FieldEdit(editing_field),
+                ))
+        {
+            self.theme_studio_commit_field();
+            if self
+                .settings
+                .theme_studio()
+                .is_some_and(|s| s.editing.is_some())
+            {
+                let err = self
+                    .settings
+                    .theme_studio_mut()
+                    .and_then(|s| s.field_error.take());
+                self.theme_studio_cancel_field();
+                if let Some(studio) = self.settings.theme_studio_mut() {
+                    studio.field_error = err;
+                }
+            }
+        }
+
+        if self
+            .settings
+            .theme_studio()
+            .is_some_and(|s| s.color_picker.is_some())
+        {
+            use crate::app::settings::theme_studio::ThemeStudioPart;
+            let keep_picker = matches!(
+                part,
+                Some(SettingsPart::ThemeStudio(
+                    ThemeStudioPart::PickerSv
+                        | ThemeStudioPart::PickerHue
+                        | ThemeStudioPart::PickerAlpha
+                        | ThemeStudioPart::PickerSemantic(_)
+                        | ThemeStudioPart::PickerSwatch(_)
+                        | ThemeStudioPart::PickerClose
+                        | ThemeStudioPart::PickerBody
+                        | ThemeStudioPart::SwatchToggle(_)
+                ))
+            );
+            if !keep_picker {
+                self.theme_studio_close_picker();
+                if part.is_none() {
+                    return;
+                }
+            }
+        }
 
         // 鼠标点击之后不再显示键盘选中的底色。
         self.settings.keyboard = false;
@@ -52,6 +105,7 @@ impl App {
                 self.close_settings_subpage();
             }
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
+            Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),
             Some(SettingsPart::FontChainDown(i)) => self.font_subpage_move(i, 1),
             Some(SettingsPart::FontChainRemove(i)) => self.font_subpage_remove(i),
@@ -60,6 +114,7 @@ impl App {
                 self.click_field(x, y);
             }
             Some(SettingsPart::FontCatalogSearchClear) => self.font_subpage_clear_search(),
+            Some(SettingsPart::FontCatalogRefresh) => self.font_subpage_refresh_catalog(),
             Some(SettingsPart::FontCatalogFilter(filter)) => {
                 self.font_subpage_set_filter(filter);
             }
@@ -98,6 +153,74 @@ impl App {
             Some(SettingsPart::ThemeMixReset) => {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.reset_theme_mix();
+            }
+            Some(SettingsPart::ThemeStudio(studio_part)) => {
+                use crate::app::settings::theme_studio::{StudioColorChannel, ThemeStudioPart};
+                match studio_part {
+                    ThemeStudioPart::Tab(tab) => self.theme_studio_set_tab(tab),
+                    ThemeStudioPart::Shuffle => self.theme_studio_shuffle(),
+                    ThemeStudioPart::Save => self.theme_studio_save(),
+                    ThemeStudioPart::Reset => self.theme_studio_reset(),
+                    ThemeStudioPart::SetPolarity(dark) => self.theme_studio_set_polarity(dark),
+                    ThemeStudioPart::OpenInEditor => self.theme_studio_open_in_editor(),
+                    ThemeStudioPart::ToggleLock(dim) => self.theme_studio_toggle_lock(dim),
+                    ThemeStudioPart::RerollLayer(dim) => self.theme_studio_reroll_layer(dim),
+                    ThemeStudioPart::BuiltinPreset(idx) => self.theme_studio_apply_builtin(idx),
+                    ThemeStudioPart::StylePreset(id) => self.theme_studio_apply_style(id),
+                    ThemeStudioPart::ToggleSection(sec) => self.theme_studio_toggle_section(sec),
+                    ThemeStudioPart::SelectHeading(lvl) => self.theme_studio_select_heading(lvl),
+                    ThemeStudioPart::SwatchToggle(field) => {
+                        self.theme_studio_toggle_picker(field);
+                    }
+                    ThemeStudioPart::FieldEdit(field) => {
+                        if studio_editing == Some(field) {
+                            self.focus = Focus::ThemeStudioField;
+                            self.click_field(x, y);
+                        } else {
+                            self.theme_studio_start_field(field);
+                        }
+                    }
+                    ThemeStudioPart::FieldReset(field) => self.theme_studio_clear_field(field),
+                    ThemeStudioPart::PickerSv
+                    | ThemeStudioPart::PickerHue
+                    | ThemeStudioPart::PickerAlpha => {
+                        let channel = match studio_part {
+                            ThemeStudioPart::PickerSv => StudioColorChannel::Sv,
+                            ThemeStudioPart::PickerHue => StudioColorChannel::Hue,
+                            _ => StudioColorChannel::Alpha,
+                        };
+                        if let Some(rect) = self
+                            .settings_layout()
+                            .theme_studio_layout
+                            .as_ref()
+                            .and_then(|s| s.picker_channel_rect(channel))
+                        {
+                            self.pointer.drag = Drag::StudioColorPicker { channel, rect };
+                            self.theme_studio_picker_drag(channel, rect, x, y);
+                        }
+                    }
+                    ThemeStudioPart::PickerSemantic(idx) => {
+                        self.theme_studio_picker_apply_semantic(idx);
+                    }
+                    ThemeStudioPart::PickerSwatch(idx) => {
+                        self.theme_studio_picker_apply_swatch(idx);
+                    }
+                    ThemeStudioPart::PickerClose => self.theme_studio_close_picker(),
+                    ThemeStudioPart::PickerBody => {}
+                    ThemeStudioPart::MetricStep(metric, delta) => {
+                        self.theme_studio_step_metric(metric, delta);
+                    }
+                    ThemeStudioPart::ChoiceCycle(choice) => self.theme_studio_cycle_choice(choice),
+                    ThemeStudioPart::FontOpen(slot) => self.open_theme_studio_font_subpage(slot),
+                    ThemeStudioPart::SourceEditor => {
+                        self.focus = Focus::ThemeStudioSource;
+                        self.click_field(x, y);
+                    }
+                    ThemeStudioPart::SourceApply => {
+                        self.theme_studio_apply_source();
+                    }
+                    ThemeStudioPart::SourceSync => self.theme_studio_sync_source_from_draft(),
+                }
             }
             Some(SettingsPart::Segment(setting, index)) => {
                 self.settings.selected = setting;
@@ -167,7 +290,13 @@ impl App {
                 if let Some(row) = layout.rows.iter().find(|r| r.row.contains(x, y)) {
                     self.settings.selected = row.setting;
                 }
-                if matches!(self.focus, Focus::Setting | Focus::FontSearch) {
+                if matches!(
+                    self.focus,
+                    Focus::Setting
+                        | Focus::FontSearch
+                        | Focus::ThemeStudioField
+                        | Focus::ThemeStudioSource
+                ) {
                     self.focus = Focus::Settings;
                 }
             }

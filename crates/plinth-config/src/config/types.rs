@@ -232,6 +232,8 @@ impl RenderWhitespace {
 /// Markdown 预览正文的最大宽度：更宽的预览中正文居中、两侧留白。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextWidth {
+    /// 适合沉浸聚焦长文阅读的较窄宽度。
+    Narrow,
     /// 适合连续阅读的宽度。
     #[default]
     Standard,
@@ -242,12 +244,18 @@ pub enum TextWidth {
 }
 
 impl TextWidth {
-    /// 全部选项，顺序与设置中菜单的顺序一致。
-    pub const ALL: [TextWidth; 3] = [TextWidth::Standard, TextWidth::Wide, TextWidth::Full];
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [TextWidth; 4] = [
+        TextWidth::Narrow,
+        TextWidth::Standard,
+        TextWidth::Wide,
+        TextWidth::Full,
+    ];
 
     /// 返回该变体在配置文件里的写法。
     pub fn name(self) -> &'static str {
         match self {
+            Self::Narrow => "narrow",
             Self::Standard => "standard",
             Self::Wide => "wide",
             Self::Full => "full",

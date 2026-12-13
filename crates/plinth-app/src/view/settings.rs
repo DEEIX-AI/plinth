@@ -10,6 +10,7 @@ mod fonts;
 mod keys;
 mod status_bar;
 mod sync;
+mod theme_studio;
 mod themes;
 mod widgets;
 
@@ -309,7 +310,13 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     let header = layout.header;
     let x = header.x + SETTINGS_PAD;
     if let (Some(sub_setting), Some(back)) = (
-        layout.font_subpage.or(layout.detail_subpage),
+        layout
+            .font_subpage
+            .or(layout
+                .theme_studio_layout
+                .as_ref()
+                .map(|_| Setting::ThemeStudio))
+            .or(layout.detail_subpage),
         layout.subpage_back,
     ) && !layout.searching
     {
@@ -331,12 +338,16 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             header,
         );
         let sub_size = (app.fonts.ui + 2.0).round();
+        let sub_title = layout
+            .subpage_title
+            .as_deref()
+            .unwrap_or_else(|| sub_setting.label());
         widgets::label_bold(
             frame,
             app,
             sub_size,
             (back.x + 22.0, back),
-            sub_setting.label(),
+            sub_title,
             widgets::title_color(p),
             header,
         );
@@ -397,6 +408,11 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     {
         return fonts::draw(app, frame, layout, sub);
     }
+    if let Some(sub) = &layout.theme_studio_layout
+        && !layout.searching
+    {
+        return theme_studio::draw(app, frame, layout, sub);
+    }
 
     let p = &{ app.palette };
     let body = layout.body;
@@ -413,6 +429,21 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     // 组标题使用小字号和淡色，避免与设置项争夺视觉重心。
     for (rect, title) in &layout.headings {
         widgets::section_heading(app, frame, *rect, title, body);
+    }
+    if let Some(reset) = layout.typography_reset
+        && reset.bottom() >= body.y
+        && reset.y <= body.bottom()
+    {
+        let is_default = app.typography_is_default();
+        let hovered = !is_default && app.settings.hover == Some(SettingsPart::TypographyReset);
+        if hovered {
+            frame.rect_clipped(reset.inset(2.0, 2.0), p.accent.alpha(0.10), 6.0, body);
+        }
+        let text = t!("settings-typography-reset");
+        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
+        let tx = reset.right() - 8.0 - w;
+        let color = if is_default { p.text_dim } else { p.accent };
+        ui_text_small(frame, app, tx, reset, text, color, body);
     }
     for &group in &layout.groups {
         widgets::card_surface(frame, p, group, body);
@@ -515,14 +546,7 @@ fn draw_row(
         widgets::title_color(p)
     };
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
-    let accent_swatch_pad = if row.setting == Setting::AccentColor && !editing {
-        18.0
-    } else if row.setting.opens_font_subpage() {
-        30.0
-    } else {
-        0.0
-    };
-    let room = (crate::layout::description_room(row.row, row.control) - accent_swatch_pad).max(0.0);
+    let room = crate::layout::description_room(row.row, row.control).max(0.0);
     let is_beta_setting = row.setting == Setting::ExperimentalExtensions;
     let badge_reserve = if is_beta_setting {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
@@ -626,7 +650,7 @@ fn draw_row(
         _ => {
             let end = widgets::ui_text_medium(frame, app, x, row.row, &label, label_color, clip);
             if let Some(error) = error {
-                let right_edge = row.control.x - 12.0 - accent_swatch_pad;
+                let right_edge = row.control.x - 12.0;
                 let room = (right_edge - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, room);
                 let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &error);
@@ -640,16 +664,6 @@ fn draw_row(
         SettingControl::Font | SettingControl::Text => draw_field(app, frame, row, clip),
         SettingControl::Command if editing => draw_field(app, frame, row, clip),
         SettingControl::Command | SettingControl::Choice => {
-            if row.setting == Setting::AccentColor {
-                let swatch = Rect::new(
-                    row.control.x - 20.0,
-                    row.control.y + (row.control.h - 12.0) / 2.0,
-                    12.0,
-                    12.0,
-                );
-                frame.rect_clipped(swatch, p.control_border, 6.0, clip);
-                frame.rect_clipped(swatch.inset(1.0, 1.0), p.accent, 5.0, clip);
-            }
             let text = app.settings_popup_label(row.setting);
             let enabled = !matches!(
                 (row.setting, app.theme_choice),
@@ -657,11 +671,24 @@ fn draw_row(
             );
             let hovered = hovered || app.settings.hover == Some(SettingsPart::Field(row.setting));
             if row.setting.opens_font_subpage() {
-                draw_font_kind_chip(app, frame, row.setting, row.control, clip);
                 widgets::subpage_trigger(app, frame, row.control, &text, enabled, hovered, clip);
             } else {
                 let open = app.settings_menu_open(row.setting);
-                widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
+                if row.setting == Setting::AccentColor {
+                    widgets::select_with_swatch(
+                        app,
+                        frame,
+                        row.control,
+                        &text,
+                        p.accent,
+                        enabled,
+                        hovered,
+                        open,
+                        clip,
+                    );
+                } else {
+                    widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
+                }
             }
             None
         }
@@ -705,10 +732,7 @@ fn draw_row(
             }
             None
         }
-        SettingControl::Stepper => {
-            widgets::stepper(app, frame, row.control, row.setting, clip);
-            None
-        }
+        SettingControl::Stepper => widgets::stepper(app, frame, row.control, row.setting, clip),
         SettingControl::Segmented => {
             widgets::segmented(app, frame, row.setting, row.control, layout, clip);
             None
@@ -831,51 +855,4 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
         },
         clip,
     )
-}
-
-/// 在外观 → 字体触发器左侧绘制 24×20 实时字体字形徽标（Aa / 永 / H1 / {}）。
-fn draw_font_kind_chip(
-    app: &App,
-    frame: &mut Frame<'_>,
-    setting: Setting,
-    control: Rect,
-    clip: Rect,
-) {
-    let p = &app.palette;
-    let chip = Rect::new(
-        control.x - 30.0,
-        control.y + (control.h - 20.0) / 2.0,
-        24.0,
-        20.0,
-    );
-    if chip.right() < clip.x || chip.x > clip.right() {
-        return;
-    }
-    frame.rect_clipped(chip, widgets::pill_bg(p, false), RADIUS_ROW + 1.0, clip);
-
-    let (kind, glyph, bold) = match setting {
-        Setting::UiFont => (FontKind::Ui, "Aa", false),
-        Setting::BodyFont => (FontKind::Body, "永", false),
-        Setting::HeadingFont => (FontKind::Heading, "H1", true),
-        _ => (FontKind::Mono, "{}", false),
-    };
-    let size = app.fonts.ui_small;
-    let w = frame.measure(kind, size, glyph);
-    let metrics = frame.metrics(kind, size);
-    let x = chip.x + ((chip.w - w) / 2.0).max(0.0);
-    let y = baseline_in(chip, metrics.ascent, metrics.descent);
-    frame.text_faux(
-        kind,
-        crate::view::Faux {
-            bold,
-            italic: false,
-            weight: None,
-        },
-        size,
-        x,
-        y,
-        glyph,
-        p.text_dim,
-        chip.intersect(clip),
-    );
 }

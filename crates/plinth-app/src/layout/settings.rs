@@ -14,6 +14,7 @@ mod meta;
 mod pages;
 pub(crate) mod status_bar;
 pub(crate) mod sync;
+pub(crate) mod theme_studio;
 pub(crate) mod themes;
 
 pub use about::*;

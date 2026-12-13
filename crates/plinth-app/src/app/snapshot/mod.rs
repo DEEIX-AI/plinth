@@ -381,6 +381,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Close => layout.close,
         SettingsPart::SubpageBack => layout.subpage_back.unwrap(),
         SettingsPart::FontChainReset => layout.font_subpage_layout.as_ref().unwrap().reset_button,
+        SettingsPart::TypographyReset => layout.typography_reset.unwrap(),
         SettingsPart::FontChainUp(i) => {
             layout.font_subpage_layout.as_ref().unwrap().chain_rows[i].up
         }
@@ -397,6 +398,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .unwrap()
             .search_clear
             .unwrap(),
+        SettingsPart::FontCatalogRefresh => layout.font_subpage_layout.as_ref().unwrap().refresh,
         SettingsPart::FontCatalogFilter(f) => {
             layout
                 .font_subpage_layout
@@ -475,6 +477,9 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::ThemeMixShuffle => layout.theme_bar.shuffle,
         SettingsPart::ThemeMixSave => layout.theme_bar.save.unwrap(),
         SettingsPart::ThemeMixReset => layout.theme_bar.reset.unwrap(),
+        SettingsPart::ThemeStudio(_) => {
+            unreachable!("Theme Studio subpage uses ThemeStudioLayout directly")
+        }
         SettingsPart::SyncFolderOpen(i) => layout.sync_folders.rows[i].row,
         SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,

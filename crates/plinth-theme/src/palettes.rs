@@ -1,4 +1,4 @@
-//! 内置主题目录：浅色与深色各保留三套精选 Plinth 配色。
+//! 内置主题目录：浅色与深色各提供六套分级精选 Plinth 配色。
 
 use super::*;
 
@@ -30,8 +30,8 @@ const fn entry(
     }
 }
 
-/// 可选的浅色主题，第一个是默认的：晴昼、宣纸、晨雾。
-pub static LIGHT_THEMES: [ThemeEntry; 3] = [
+/// 可选的浅色主题，第一个是默认的：晴昼、宣纸、晨雾、宣松、若竹、素麻。
+pub static LIGHT_THEMES: [ThemeEntry; 6] = [
     entry("plinth-day", "plinth.day", "Plinth Day", &PLINTH_DAY),
     entry(
         "plinth-paper",
@@ -40,10 +40,18 @@ pub static LIGHT_THEMES: [ThemeEntry; 3] = [
         &PLINTH_PAPER,
     ),
     entry("plinth-mist", "plinth.mist", "Plinth Mist", &PLINTH_MIST),
+    entry("plinth-han", "plinth.han", "Plinth Han", &PLINTH_HAN),
+    entry("plinth-sage", "plinth.sage", "Plinth Sage", &PLINTH_SAGE),
+    entry(
+        "plinth-linen",
+        "plinth.linen",
+        "Plinth Linen",
+        &PLINTH_LINEN,
+    ),
 ];
 
-/// 可选的深色主题，第一个是默认的：夜航、远山、墨砚。
-pub static DARK_THEMES: [ThemeEntry; 3] = [
+/// 可选的深色主题，第一个是默认的：夜航、远山、墨砚、深海、苔夜、暮紫。
+pub static DARK_THEMES: [ThemeEntry; 6] = [
     entry(
         "plinth-night",
         "plinth.night",
@@ -57,6 +65,14 @@ pub static DARK_THEMES: [ThemeEntry; 3] = [
         &PLINTH_SLATE,
     ),
     entry("plinth-ink", "plinth.ink", "Plinth Ink", &PLINTH_INK),
+    entry(
+        "plinth-abyss",
+        "plinth.abyss",
+        "Plinth Abyss",
+        &PLINTH_ABYSS,
+    ),
+    entry("plinth-moss", "plinth.moss", "Plinth Moss", &PLINTH_MOSS),
+    entry("plinth-dusk", "plinth.dusk", "Plinth Dusk", &PLINTH_DUSK),
 ];
 
 /// 深色（`dark`）或浅色主题的列表。
@@ -78,8 +94,13 @@ pub fn theme_index(dark: bool, id: Option<&str>) -> usize {
     match (dark, id) {
         (false, "plinth.plinth-paper" | "paper") => 1,
         (false, "mist" | "vermilion" | "plinth.vermilion") => 2,
-        (true, "dusk" | "plinth.dusk") => 1,
+        (false, "han") => 3,
+        (false, "sage") => 4,
+        (false, "linen") => 5,
+        (true, "dusk") => 5,
         (true, "ink" | "ember" | "plinth.ember") => 2,
+        (true, "abyss") => 3,
+        (true, "moss") => 4,
         _ => 0,
     }
 }

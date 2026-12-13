@@ -45,6 +45,7 @@ pub(crate) struct PreviewFontCache {
     next_id: u32,
     faces: Generations<u32, Option<Face>>,
     advances: Generations<AdvanceKey, f32>,
+    scalers: Scalers,
     glyphs: Generations<PreviewGlyphKey, Glyph>,
 }
 
@@ -61,6 +62,7 @@ impl PreviewFontCache {
             next_id: 1,
             faces: Generations::per_frame(FACE_GEN_CAP),
             advances: Generations::per_frame(ADVANCE_GEN_CAP),
+            scalers: Scalers::with_capacity(FACE_GEN_CAP),
             glyphs: Generations::per_frame(GLYPH_GEN_BYTES),
         }
     }
@@ -73,6 +75,7 @@ impl PreviewFontCache {
 
     pub(crate) fn clear(&mut self) {
         self.glyphs.clear();
+        self.scalers.clear();
     }
 
     fn resolve_id(&mut self, spec: &str) -> Option<u32> {
@@ -87,6 +90,7 @@ impl PreviewFontCache {
             self.names.clear();
             self.faces.clear();
             self.advances.clear();
+            self.scalers.clear();
             self.glyphs.clear();
             self.next_id = 1;
         }
@@ -151,7 +155,6 @@ impl PreviewFontCache {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn rasterize(
         &mut self,
-        scaler: &mut Scalers,
         hinting: bool,
         raster: Raster,
         id: u32,
@@ -162,7 +165,7 @@ impl PreviewFontCache {
         dark: bool,
         gamma: &[u8; 256],
     ) -> Option<&Glyph> {
-        let (faces, glyphs) = (&mut self.faces, &mut self.glyphs);
+        let (faces, scalers, glyphs) = (&mut self.faces, &mut self.scalers, &mut self.glyphs);
         let face = faces
             .get_or_insert_with(id, |_| 1, || Self::open_face(spec))
             .as_ref();
@@ -189,7 +192,7 @@ impl PreviewFontCache {
             hinted: hinting,
         };
         let entry = glyphs.get_or_insert_with(key, cost, || {
-            rasterize_with_gamma(face, scaler, glyph_key, size_px, gamma)
+            rasterize_with_gamma(face, scalers, id, glyph_key, size_px, gamma)
         });
         (entry.width > 0 && entry.height > 0).then_some(&*entry)
     }

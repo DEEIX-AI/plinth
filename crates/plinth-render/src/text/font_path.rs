@@ -36,6 +36,9 @@ pub(super) fn exact_font(name: &str) -> Option<FontFile> {
         let path = match name.to_ascii_lowercase().as_str() {
             "sf mono" => "/System/Library/Fonts/SFNSMono.ttf",
             "sf pro" => "/System/Library/Fonts/SFNS.ttf",
+            "sf pro rounded" => "/System/Library/Fonts/SFNSRounded.ttf",
+            "sf compact" => "/System/Library/Fonts/SFCompact.ttf",
+            "new york" => "/System/Library/Fonts/NewYork.ttf",
             _ => return None,
         };
         let path = PathBuf::from(path);
@@ -69,13 +72,14 @@ pub(crate) struct FaceMatch {
 #[cfg(target_os = "macos")]
 pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
     macos::resolve_face(family, bold, italic)
+        .or_else(|| super::font_list::find_family(family).map(|found| FaceMatch::of(found.file)))
 }
 
 /// 按字族名和粗体、斜体查找字体文件；字族不存在时返回 `None`。
 ///
 /// Linux 上优先通过 libfontconfig 查询；无 fontconfig 时尝试「字族 Bold Italic」等文件名。
 /// 返回的实际样式读取自打开的字体文件。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
     if let Some(found) = super::fontconfig::lookup(family, bold, italic) {
         return Some(FaceMatch::of(found.file));
@@ -95,7 +99,12 @@ pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<Fac
         .map(FaceMatch::of)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn resolve_face(_family: &str, _bold: bool, _italic: bool) -> Option<FaceMatch> {
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl FaceMatch {
     /// 从字体文件自身读取实际的粗体、斜体属性；打不开时按常规体处理。
     fn of(file: FontFile) -> FaceMatch {
@@ -108,7 +117,7 @@ impl FaceMatch {
 ///
 /// 字体目录只在第一次调用时遍历一遍并建立索引，之后都使用这份索引。程序运行期间新安装的字体
 /// 需要重启后才能找到。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(super) fn font_index() -> &'static [(String, PathBuf)] {
     static INDEX: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
     INDEX.get_or_init(|| {
@@ -124,7 +133,7 @@ pub(super) fn font_index() -> &'static [(String, PathBuf)] {
 
 /// 返回文件名匹配字体名 `name` 的字体文件；优先打开字族内最接近常规体（400）的可绘制字面，
 /// 结果按规范化名字缓存。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(super) fn resolve_file_name(name: &str) -> Option<FontFile> {
     use std::collections::HashMap;
     use std::sync::{Mutex, PoisonError};
@@ -144,7 +153,7 @@ pub(super) fn resolve_file_name(name: &str) -> Option<FontFile> {
 
 /// 从 `index` 中文件名前缀匹配 `name` 的可绘制字面里，选出同族且最接近常规体（400）的字面
 /// （见 [`regular_rank`](super::font_list::regular_rank)）。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn by_file_name(index: &[(String, PathBuf)], name: &str) -> Option<FontFile> {
     use super::face::{font_count, fonts, load, postscript_name, select};
     use super::font_list::{family_name, regular_rank};
@@ -186,7 +195,7 @@ fn by_file_name(index: &[(String, PathBuf)], name: &str) -> Option<FontFile> {
 }
 
 /// 路径是否为 TrueType / OpenType 字体或集合文件。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(super) fn is_font_file(path: &std::path::Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         ["ttf", "otf", "ttc", "otc"]
@@ -195,7 +204,7 @@ pub(super) fn is_font_file(path: &std::path::Path) -> bool {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn matching_file_name<'a>(name: &str, files: &'a [(String, PathBuf)]) -> Option<&'a PathBuf> {
     let target = normalize(name);
     if target.is_empty() {
@@ -235,8 +244,19 @@ pub(crate) fn windows_fonts() -> PathBuf {
 }
 
 /// 返回要查找的字体目录，包括系统的和当前用户的。
-#[cfg(not(target_os = "macos"))]
-fn font_dirs() -> Vec<PathBuf> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn font_dirs() -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        let mut dirs = vec![
+            PathBuf::from("/System/Library/Fonts"),
+            PathBuf::from("/System/Library/Fonts/Supplemental"),
+            PathBuf::from("/Library/Fonts"),
+        ];
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            dirs.push(home.join("Library/Fonts"));
+        }
+        return dirs;
+    }
     if cfg!(target_os = "windows") {
         let mut dirs = vec![windows_fonts()];
         // 仅为当前用户安装的字体。
@@ -268,10 +288,10 @@ pub(super) fn normalize(name: &str) -> String {
 
 /// 递归遍历 `dir`，把每个文件的（规范化文件名，路径）收集到 `out`。
 ///
-/// 目录深度超过 4 层时停止遍历，以限制开销；4 层为经验值，覆盖常见字体目录的层级。
-#[cfg(not(target_os = "macos"))]
-fn walk(dir: &std::path::Path, out: &mut Vec<(String, PathBuf)>, depth: usize) {
-    if depth > 4 {
+/// 目录深度超过 6 层时停止遍历，以限制开销。
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn walk(dir: &std::path::Path, out: &mut Vec<(String, PathBuf)>, depth: usize) {
+    if depth > 6 {
         return;
     }
 

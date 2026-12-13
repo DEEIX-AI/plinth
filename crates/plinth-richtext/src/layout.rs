@@ -29,8 +29,8 @@ pub use motion::{Before, Fading, Leaving, Moves};
 pub use plinth_typeset::{CALLOUT, DETAILS, Memo, TextDirection};
 pub use types::{
     BASE_RATIO, CODE_LANG, COPY, EXPAND, Key, LAYOUT_BUDGET, Later, LayoutInput, MAX_WIDTH,
-    NEAR_BLOCKS, Near, PAD, PAD_NARROW, Point, SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH, interpolate,
-    line_box,
+    NARROW_WIDTH, NEAR_BLOCKS, Near, PAD, PAD_NARROW, Point, SHED_BLOCKS, TABLE, TASK, WIDE_WIDTH,
+    interpolate, line_box,
 };
 use widgets::WidgetSlots;
 pub use widgets::{LaidWidget, WIDGET_GAP};
