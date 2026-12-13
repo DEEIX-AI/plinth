@@ -438,28 +438,46 @@ fn text_direction_rtl_and_ltr_control_alignment_indent_and_block_mirroring() {
     );
     let parsed = plinth_markdown::parse(md);
     let images = HashMap::new();
-    let width = 320.0_f32;
+    let width = 480.0_f32;
     draw_typeset(
         &images,
         0.0,
         &plinth_theme::TypesetStyle::BUILTIN,
         |cx, env| {
             cx.text_direction = TextDirection::Rtl;
-            cx.first_line_indent = 2.0;
+            cx.first_line_indent = 0.0;
 
+            let first_text_x = |out: &Out| {
+                out.items
+                    .iter()
+                    .find_map(|i| match i {
+                        Item::Text { x, text, .. } if text.contains("Latin") => Some(*x),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+
+            let mut p_plain = Out::default();
+            let _ = cx.block(&parsed.blocks[1], 0.0, 0.0, width, env, &mut p_plain);
+            let p_x_plain = first_text_x(&p_plain);
+
+            cx.first_line_indent = 2.0;
             let mut p_out = Out::default();
             let _ = cx.block(&parsed.blocks[1], 0.0, 0.0, width, env, &mut p_out);
-            let p_x = p_out
-                .items
-                .iter()
-                .find_map(|i| match i {
-                    Item::Text { x, text, .. } if text.contains("Latin") => Some(*x),
-                    _ => None,
-                })
-                .unwrap();
+            let p_x_indented = first_text_x(&p_out);
+
             assert!(
-                p_x > 80.0 && p_x < width - 30.0,
-                "RTL paragraph should align near right minus indent: p_x={p_x}"
+                p_x_plain > 100.0,
+                "RTL paragraph should align near right edge: p_x_plain={p_x_plain}"
+            );
+            assert!(
+                ((p_x_plain - p_x_indented) - cx.base * 2.0).abs() < 1.0,
+                "RTL first-line indent should shift 2em left from right edge: plain={p_x_plain}, indented={p_x_indented}, base={}",
+                cx.base
+            );
+            assert!(
+                p_x_indented > 0.0 && p_x_indented < width - cx.base * 2.0,
+                "RTL indented paragraph should stay in bounds: p_x_indented={p_x_indented}"
             );
 
             let mut q_out = Out::default();
