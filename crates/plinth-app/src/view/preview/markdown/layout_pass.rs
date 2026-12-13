@@ -169,6 +169,7 @@ pub(super) fn resolve_layout(
         paragraph_gap: app.markdown_paragraph_gap(),
         first_line_indent: app.markdown_first_line_indent(),
         letter_spacing: app.markdown_letter_spacing(),
+        text_direction: crate::app::to_typeset_text_direction(app.markdown_text_direction()),
         fonts: app.font_rev,
         text: p.text,
         background: p.editor_bg,

@@ -898,10 +898,10 @@ impl ExportAfterAction {
 /// 状态栏创建日期 / 编辑日期的显示格式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StatusBarDateFormat {
-    /// 相对时间（`刚刚`、`3 分钟前`、`今天 14:18`、`昨天 09:30`）。
-    Relative,
-    /// 简洁日期时间（`MM-DD HH:MM`，默认）。
+    /// 相对时间（`刚刚`、`3 分钟前`、`今天 14:18`、`昨天 09:30`，默认）。
     #[default]
+    Relative,
+    /// 简洁日期时间（`MM-DD HH:MM`）。
     ShortDateTime,
     /// 完整日期时间（`YYYY-MM-DD HH:MM`）。
     FullDateTime,
@@ -925,6 +925,58 @@ impl StatusBarDateFormat {
             Self::ShortDateTime => "short",
             Self::FullDateTime => "full",
             Self::DateOnly => "date",
+        }
+    }
+}
+
+/// 窗口底部状态栏的显示方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StatusBarMode {
+    /// 隐藏状态栏（默认在清透文档与极简预设下生效）。
+    #[default]
+    Hidden,
+    /// 窗口底部整行通栏（占据独立底栏高度，与侧栏底条齐平）。
+    Bar,
+    /// 画布底部左右悬浮微胶囊（不占独立底栏高度）。
+    Floating,
+}
+
+impl StatusBarMode {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 3] = [Self::Hidden, Self::Bar, Self::Floating];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Hidden => "hidden",
+            Self::Bar => "bar",
+            Self::Floating => "floating",
+        }
+    }
+}
+
+/// Markdown 正文排版与双向文本基准方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextDirection {
+    /// 自动按段落首强方向字符判定（默认）。
+    #[default]
+    Auto,
+    /// 强制从左到右（LTR）。
+    Ltr,
+    /// 强制从右到左（RTL），并镜像块级缩进与引用/列表标线。
+    Rtl,
+}
+
+impl TextDirection {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Ltr, Self::Rtl];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Ltr => "ltr",
+            Self::Rtl => "rtl",
         }
     }
 }

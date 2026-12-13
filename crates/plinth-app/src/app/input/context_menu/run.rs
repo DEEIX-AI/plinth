@@ -550,10 +550,24 @@ impl App {
             MenuTarget::Indent(id)
             | MenuTarget::LineEnding(id)
             | MenuTarget::Encoding(id)
+            | MenuTarget::StatusEncodingEol(id)
             | MenuTarget::ReopenEncoding(id)
             | MenuTarget::SaveEncoding(id)
             | MenuTarget::ReadOnly(id)
             | MenuTarget::Language(id) => self.run_status_command(command, id),
+            MenuTarget::StatusWords => {
+                if let MenuCommand::WordCountUnit(i) = command
+                    && let Some(&unit) = plinth_config::WordCountUnit::ALL.get(i)
+                {
+                    self.set_word_count_unit(unit);
+                }
+            }
+            MenuTarget::StatusHeadingOutline
+            | MenuTarget::StatusSaveState(_)
+            | MenuTarget::StatusSpellCheck
+            | MenuTarget::StatusTextDirection => {
+                let _ = self.run_status_popover_command(command);
+            }
             MenuTarget::RecentFolder(_) => match command {
                 MenuCommand::OpenRecent(i) => self.run_start_action(StartAction::Recent(i)),
                 MenuCommand::OpenRecentInNewWindow(i) => self.open_recent_in_new_window(i),

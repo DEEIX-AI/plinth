@@ -12,6 +12,7 @@ mod geometry;
 mod keys;
 mod meta;
 mod pages;
+pub(crate) mod status_bar;
 pub(crate) mod sync;
 pub(crate) mod theme_studio;
 pub(crate) mod themes;
@@ -42,4 +43,5 @@ pub use pages::{
     DEMO_CYCLE_MS, DEMO_FADE_IN_MS, DEMO_FADE_OUT_START_MS, Modules, Section, SettingDemo,
     SettingsPage, demo_next_tick_delay_ms, search_sections,
 };
+pub use status_bar::StatusBarChip;
 pub use sync::{SyncFolderItem, SyncFoldersLayout};

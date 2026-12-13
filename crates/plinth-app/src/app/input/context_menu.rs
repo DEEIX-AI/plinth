@@ -273,6 +273,25 @@ pub enum MenuCommand {
     /// 设置外观页中「字数统计单位」菜单的一项，参数为
     /// [`WordCountUnit::ALL`](plinth_config::WordCountUnit::ALL) 中的序号。
     WordCountUnit(usize),
+    /// 状态栏信息摘要只读项（字数统计明细 / 文件路径 / 编码头等，按编号路由动态文案）。
+    StatusInfo(u8),
+    /// 状态栏大纲弹窗：跳转到第 `usize` 个标题。
+    StatusJumpHeading(usize),
+    /// 状态栏保存状态弹窗：浏览本地版本历史。
+    StatusOpenHistory,
+    /// 状态栏保存状态弹窗：在文件管理器中显示。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    StatusRevealFile,
+    /// 状态栏保存状态弹窗：切换只读状态。
+    StatusToggleReadOnly,
+    /// 状态栏拼写检查弹窗：跳至首个拼写问题。
+    StatusSpellJumpFirst,
+    /// 状态栏拼写检查弹窗：重新检查拼写。
+    StatusSpellRecheck,
+    /// 状态栏拼写检查弹窗：切换输入时拼写检查。
+    StatusSpellToggle,
+    /// 状态栏文字方向菜单：选择 `TextDirection::ALL[usize]`。
+    StatusTextDirection(usize),
     /// 设置外观页中「字体大小」菜单的一项：`None` 为自动（跟随主题），`Some(i)` 为预设序号。
     MarkdownFontSize(Option<usize>),
     /// 设置外观页中「字体大小」菜单的「自定义…」，进入输入框。
@@ -666,6 +685,15 @@ impl MenuCommand {
             | MenuCommand::ParagraphSpacingCustom => t!("settings-custom-value"),
             MenuCommand::AccentColorPreset(_)
             | MenuCommand::WordCountUnit(_)
+            | MenuCommand::StatusInfo(_)
+            | MenuCommand::StatusJumpHeading(_)
+            | MenuCommand::StatusOpenHistory
+            | MenuCommand::StatusRevealFile
+            | MenuCommand::StatusToggleReadOnly
+            | MenuCommand::StatusSpellJumpFirst
+            | MenuCommand::StatusSpellRecheck
+            | MenuCommand::StatusSpellToggle
+            | MenuCommand::StatusTextDirection(_)
             | MenuCommand::MarkdownFontSize(Some(_))
             | MenuCommand::LineHeight(Some(_))
             | MenuCommand::LetterSpacing(Some(_))
@@ -968,6 +996,18 @@ pub enum MenuTarget {
     AccentColor,
     /// 设置外观页中的「字数统计单位」。
     WordCountUnit,
+    /// 状态栏点击字数打开完整统计弹窗（含口径切换）。
+    StatusWords,
+    /// 状态栏点击当前标题打开大纲跳转弹窗。
+    StatusHeadingOutline,
+    /// 状态栏点击保存状态打开状态 / 历史 / 只读弹窗。
+    StatusSaveState(DocumentId),
+    /// 状态栏点击编码与行尾打开整合弹窗。
+    StatusEncodingEol(DocumentId),
+    /// 状态栏点击拼写状态打开拼写操作弹窗。
+    StatusSpellCheck,
+    /// 状态栏点击文字方向选择段落方向。
+    StatusTextDirection,
     /// 状态栏中的界面缩放比例菜单。
     Zoom,
     /// 设置外观页中的「字体大小」。

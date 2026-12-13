@@ -9,7 +9,11 @@ impl App {
         if self.settings_searching() {
             Setting::found(self.settings.search.text(), modules)
         } else {
+            let floating = self.status_bar_mode() == plinth_config::StatusBarMode::Floating;
             Setting::all(modules)
+                .into_iter()
+                .filter(|&s| s != Setting::StatusBarAutoFade || floating)
+                .collect()
         }
     }
 
@@ -223,13 +227,6 @@ impl App {
                     current.saturating_sub(1)
                 };
                 self.set_segmented_choice(setting, next);
-            }
-            SettingControl::Switch
-                if forward
-                    && setting == Setting::StatusBar
-                    && self.switch_on(Setting::StatusBar) =>
-            {
-                self.open_status_bar_subpage();
             }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),

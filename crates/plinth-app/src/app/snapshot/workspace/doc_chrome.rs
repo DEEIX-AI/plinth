@@ -101,7 +101,8 @@ fn double_clicking_file_requests_standalone_window_with_minimal_chrome() {
     paint(&mut solo);
     assert!(solo.status_bar_shown());
     assert_eq!(solo.config.status_bar, saved_global_status);
-    assert!(solo.layout.status.h > 0.0);
+    assert!(!solo.hits.status_capsules.is_empty());
+    assert!(!solo.hits.status.is_empty());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

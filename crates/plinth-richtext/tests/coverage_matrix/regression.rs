@@ -483,6 +483,7 @@ fn refresh_near_shifts_tops_starts_blanks_and_widgets_on_block_growth() {
         line_height: 1.6,
         paragraph_gap: 0.75,
         first_line_indent: 0,
+        text_direction: plinth_richtext::layout::TextDirection::Auto,
         letter_spacing: 0.0,
         fonts: 0,
         theme_rev: 0,

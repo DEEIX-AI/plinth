@@ -40,6 +40,8 @@ pub struct HtmlTheme<'a> {
     pub letter_spacing: f32,
     /// 顶层纯文本段落首行缩进（字符 / `em`，`0` 为关闭）。
     pub first_line_indent: u8,
+    /// 双向文本基准方向（`"auto"` / `"ltr"` / `"rtl"`）。
+    pub text_direction: &'a str,
     /// 正文栏宽（像素）。
     pub content_width: f32,
     /// 打印 `@page` 纸张规格（如 `"A4"`、`"Letter"`、`"A5"`）。
@@ -227,10 +229,11 @@ pre code {{ background: transparent; padding: 0; font-size: 0.88em; }}
 blockquote {{
   margin: 1em 0;
   padding: 0.6em 1em;
-  border-left: 3px solid var(--accent);
+  border-inline-start: 3px solid var(--accent);
   background: var(--quote-bg);
   color: var(--muted);
-  border-radius: 0 6px 6px 0;
+  border-start-end-radius: 6px;
+  border-end-end-radius: 6px;
   break-inside: avoid;
 }}
 table {{
@@ -241,7 +244,7 @@ table {{
 th, td {{
   border: 1px solid var(--border);
   padding: 8px 12px;
-  text-align: left;
+  text-align: start;
 }}
 th {{ background: var(--code-bg); font-weight: 600; }}
 hr {{ border: none; border-top: 1px solid var(--border); margin: 1.8em 0; }}
@@ -252,10 +255,15 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
 }}"#,
     );
 
+    let dir = match theme.text_direction {
+        "ltr" => "ltr",
+        "rtl" => "rtl",
+        _ => "auto",
+    };
     let mut html = String::with_capacity(css.len() + body_html.len() + 256);
     let _ = write!(
         html,
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main>\n{body_html}\n</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main dir=\"{dir}\">\n{body_html}\n</main>\n</body>\n</html>\n",
         escape_html_attr(title)
     );
 

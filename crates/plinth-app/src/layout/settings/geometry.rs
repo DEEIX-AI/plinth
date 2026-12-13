@@ -40,8 +40,10 @@ pub enum SettingsPart {
     FontMenu(Setting),
     /// 开关。
     Switch(Setting),
-    /// 可从开关行行体下钻进入二级设置页的入口区域（仅开关开启时生效）。
-    SubpageEntry(Setting),
+    /// 状态栏标题栏右侧的「恢复默认」按钮。
+    StatusBarReset,
+    /// 状态栏设置卡片中的 13 个开关芯片之一。
+    StatusBarChip(crate::layout::StatusBarChip),
     /// 整行是按钮的一行，或点击后弹出菜单的值。
     Action(Setting),
     /// 点击后复制到剪贴板的值（版本号）。
@@ -156,6 +158,8 @@ pub struct SettingsView<'a> {
     pub font_search_non_empty: bool,
     /// 自定义字体输入框是否存在错误提示。
     pub font_custom_has_error: bool,
+    /// 当前状态栏显示模式（决定条件行是否显示）。
+    pub status_bar_mode: plinth_config::StatusBarMode,
 }
 
 /// 设置浮层的整套几何。
@@ -206,6 +210,10 @@ pub struct SettingsLayout {
     pub theme_bar: themes::ThemeBarLayout,
     /// 外观页「排版」标题右侧的「恢复默认」按钮。
     pub typography_reset: Option<Rect>,
+    /// 外观页「状态栏」标题右侧的「恢复默认」按钮。
+    pub status_bar_reset: Option<Rect>,
+    /// 外观页「状态栏」卡片内 4 组 13 个芯片与底部提示语布局。
+    pub status_bar_panel: super::status_bar::StatusBarPanelLayout,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
@@ -304,6 +312,7 @@ impl SettingsLayout {
             font_catalog_indices,
             font_search_non_empty,
             font_custom_has_error,
+            status_bar_mode,
         } = view;
         let searching = !query.trim().is_empty();
         let standalone = chrome.is_some();
@@ -382,6 +391,8 @@ impl SettingsLayout {
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
         let mut typography_reset = None;
+        let mut status_bar_reset = None;
+        let mut status_bar_panel = super::status_bar::StatusBarPanelLayout::default();
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
 
@@ -400,8 +411,7 @@ impl SettingsLayout {
         .then_some(detail_subpage)
         .flatten()
         .filter(|s| {
-            (*s == Setting::StatusBar && page == SettingsPage::Appearance)
-                || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
+            (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
                 || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
         });
         let subpage_title = if active_font_subpage.is_some() {
@@ -478,10 +488,24 @@ impl SettingsLayout {
                 (false, title) => title.map(str::to_owned),
             };
             if let Some(title) = heading {
+                let is_status_bar_section = !searching
+                    && source == SettingsPage::Appearance
+                    && section.demo == Some(SettingDemo::StatusBar);
                 let is_typography_section = !searching
                     && source == SettingsPage::Appearance
                     && section.items.contains(&Setting::MarkdownFontSize);
-                let title_w = if is_typography_section {
+                let title_w = if is_status_bar_section {
+                    let reset_label = t!("settings-status-bar-reset");
+                    let reset_w = (measure(SettingsMeasure::SmallText(reset_label)) + 16.0).round();
+                    let reset_rect = Rect::new(
+                        x + group_w - SETTINGS_INSET - reset_w + 8.0,
+                        y,
+                        reset_w,
+                        SETTINGS_TITLE,
+                    );
+                    status_bar_reset = Some(reset_rect);
+                    (reset_rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
+                } else if is_typography_section {
                     let reset_label = t!("settings-typography-reset");
                     let reset_w = (measure(SettingsMeasure::SmallText(reset_label)) + 16.0).round();
                     let reset_rect = Rect::new(
@@ -528,7 +552,9 @@ impl SettingsLayout {
             let _ = sync_items;
 
             let top = y;
+            let status_bar_section = !searching && section.demo == Some(SettingDemo::StatusBar);
             if !searching
+                && !status_bar_section
                 && !in_group.is_empty()
                 && let Some(kind) = section.demo
             {
@@ -541,11 +567,19 @@ impl SettingsLayout {
                 let inner = group_w - SETTINGS_INSET * 2.0;
                 separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
             }
-            for (n, setting) in in_group.into_iter().enumerate() {
-                if n > 0 {
+            let mut has_prev_item = false;
+            for setting in in_group {
+                if status_bar_section
+                    && setting == Setting::StatusBarAutoFade
+                    && status_bar_mode != plinth_config::StatusBarMode::Floating
+                {
+                    continue;
+                }
+                if has_prev_item {
                     let inner = group_w - SETTINGS_INSET * 2.0;
                     separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
                 }
+                has_prev_item = true;
                 let editing = editing == Some(setting);
                 let mut row = Rect::new(x, y, group_w, SETTINGS_ROW);
                 let (mut control, mut seg_rects) = if setting.control() == SettingControl::Segmented
@@ -575,6 +609,18 @@ impl SettingsLayout {
                     control,
                 });
                 y += row.h;
+                if status_bar_section && setting == Setting::StatusBarMode {
+                    let inner = group_w - SETTINGS_INSET * 2.0;
+                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
+                    let demo_h = SettingDemo::StatusBar.height();
+                    demos.push(SettingDemoSlot {
+                        kind: SettingDemo::StatusBar,
+                        rect: Rect::new(x, y, group_w, demo_h),
+                    });
+                    y += demo_h;
+                    separators.push(Rect::new(x + SETTINGS_INSET, y, inner.max(0.0), 1.0));
+                    status_bar_panel = super::status_bar::compute(x, &mut y, group_w, measure);
+                }
             }
             if y > top {
                 groups.push(Rect::new(x, top, group_w, y - top));
@@ -618,6 +664,8 @@ impl SettingsLayout {
             segments,
             theme_bar,
             typography_reset,
+            status_bar_reset,
+            status_bar_panel,
             sync_folders,
             font_subpage: active_font_subpage,
             theme_studio: active_theme_studio.is_some(),
@@ -714,12 +762,18 @@ impl SettingsLayout {
             }
         }
 
+        if let Some(reset) = self.status_bar_reset
+            && reset.contains(x, y)
+        {
+            return Some(SettingsPart::StatusBarReset);
+        }
+        if let Some(chip) = self.status_bar_panel.chip_at(x, y) {
+            return Some(SettingsPart::StatusBarChip(chip));
+        }
+
         let row = self.rows.iter().find(|r| r.row.contains(x, y))?;
         if self.searching && (!row.control.contains(x, y) || row.setting == Setting::KeySearch) {
             return Some(SettingsPart::Result(row.setting));
-        }
-        if !self.searching && row.setting == Setting::StatusBar && !row.control.contains(x, y) {
-            return Some(SettingsPart::SubpageEntry(Setting::StatusBar));
         }
         if !row.control.contains(x, y) {
             return None;

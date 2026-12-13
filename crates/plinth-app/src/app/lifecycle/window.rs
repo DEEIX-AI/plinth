@@ -341,22 +341,46 @@ impl App {
             .unwrap_or(plinth_config::TreeMenuStyle::NoteFirst)
     }
 
-    /// 是否显示完整底部状态栏。
-    pub(crate) fn status_bar_shown(&self) -> bool {
+    /// 当前生效的状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
+    pub(crate) fn status_bar_mode(&self) -> plinth_config::StatusBarMode {
         if self.window.standalone_doc {
-            return self.window.standalone_status_bar;
+            return if self.window.standalone_status_bar {
+                plinth_config::StatusBarMode::Floating
+            } else {
+                plinth_config::StatusBarMode::Hidden
+            };
         }
         #[cfg(test)]
-        if self.panels.sidebar.legacy_chrome {
-            return self.config.status_bar != Some(false);
+        if self.panels.sidebar.legacy_chrome && self.config.status_bar_mode.is_none() {
+            return if self.config.status_bar != Some(false) {
+                plinth_config::StatusBarMode::Bar
+            } else {
+                plinth_config::StatusBarMode::Hidden
+            };
+        }
+        if let Some(mode) = self.config.status_bar_mode {
+            return mode;
         }
         if let Some(on) = self.config.status_bar {
-            return on;
+            return if on {
+                plinth_config::StatusBarMode::Floating
+            } else {
+                plinth_config::StatusBarMode::Hidden
+            };
         }
-        matches!(
+        if matches!(
             self.effective_layout_preset(),
             plinth_config::LayoutPreset::Workbench
-        )
+        ) {
+            plinth_config::StatusBarMode::Floating
+        } else {
+            plinth_config::StatusBarMode::Hidden
+        }
+    }
+
+    /// 是否显示底部状态栏（`Bar` 或 `Floating` 任一非隐藏模式）。
+    pub(crate) fn status_bar_shown(&self) -> bool {
+        self.status_bar_mode() != plinth_config::StatusBarMode::Hidden
     }
 
     /// 配置是否允许显示左上角主菜单按钮（`ui.menuButton`，默认显示）。

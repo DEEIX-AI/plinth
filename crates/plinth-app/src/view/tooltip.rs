@@ -544,6 +544,38 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, t!("workspace-status-backlinks-tip").to_owned()))
         }
+        Hover::Status(item @ crate::app::StatusItem::HeadingOutline) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-outline-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::Position) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-position-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::SaveState) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-save-state-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::EncodingEol) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-encoding-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::SpellCheck) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-spell-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::FocusMode) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-focus-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::TypewriterMode) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-typewriter-tip").to_owned()))
+        }
+        Hover::Status(item @ crate::app::StatusItem::TextDirection) => {
+            let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
+            Some((rect, t!("workspace-status-text-direction-tip").to_owned()))
+        }
         Hover::Outline(target @ OutlineTarget::FoldAll) => {
             let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
             let label = if app.outline_any_expanded() {

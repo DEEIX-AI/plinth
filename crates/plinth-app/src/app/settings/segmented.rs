@@ -41,10 +41,18 @@ impl App {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
             },
+            Setting::StatusBarMode => plinth_config::StatusBarMode::ALL
+                .iter()
+                .position(|&m| m == self.status_bar_mode())
+                .unwrap_or(2),
             Setting::StatusBarDateFormat => plinth_config::StatusBarDateFormat::ALL
                 .iter()
                 .position(|&fmt| fmt == self.status_bar_date_format())
                 .unwrap_or(1),
+            Setting::TextDirection => plinth_config::TextDirection::ALL
+                .iter()
+                .position(|&d| d == self.markdown_text_direction())
+                .unwrap_or(0),
             Setting::AutoSave => plinth_config::AutoSave::ALL
                 .iter()
                 .position(|&m| m == self.effective_auto_save())
@@ -211,11 +219,21 @@ impl App {
                     self.set_tree_menu_style(choice);
                 }
             }
+            Setting::StatusBarMode => {
+                if let Some(&mode) = plinth_config::StatusBarMode::ALL.get(index) {
+                    self.set_status_bar_mode(mode);
+                }
+            }
             Setting::StatusBarDateFormat => {
                 if let Some(&fmt) = plinth_config::StatusBarDateFormat::ALL.get(index) {
                     self.config.status_bar_date_format = Some(fmt);
                     self.save_config();
                     self.request_redraw();
+                }
+            }
+            Setting::TextDirection => {
+                if let Some(&dir) = plinth_config::TextDirection::ALL.get(index) {
+                    self.set_markdown_text_direction(dir);
                 }
             }
             Setting::AutoSave => {

@@ -43,6 +43,7 @@ impl App {
             && self.config.markdown_letter_spacing.is_none()
             && self.config.markdown_content_width.is_none()
             && self.config.markdown_text_width.is_none()
+            && self.config.markdown_text_direction.is_none()
             && self.config.markdown_line_numbers != Some(true)
     }
 
@@ -72,6 +73,7 @@ impl App {
         self.config.markdown_letter_spacing = None;
         self.config.markdown_content_width = None;
         self.config.markdown_text_width = None;
+        self.config.markdown_text_direction = None;
         self.config.markdown_line_numbers = None;
         self.save_config();
         self.request_redraw();

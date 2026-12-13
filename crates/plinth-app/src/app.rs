@@ -52,6 +52,7 @@ pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::appearance::forced_theme;
+pub(crate) use lifecycle::appearance::to_typeset_text_direction;
 use lifecycle::appearance::unusable_font;
 #[cfg(test)]
 pub(crate) use lifecycle::backup::restore_tabs;
@@ -257,6 +258,9 @@ pub enum UserEvent {
     TerminalQuit(bool),
     /// 关闭前确认（`confirm_close`）的结果：用户确认时为真，取消时为假。
     CloseConfirmed(bool),
+    /// 确认框中确认用选中的本地主题包替换同 ID 的已安装主题。
+    #[cfg(not(target_arch = "wasm32"))]
+    ReplaceTheme(PathBuf),
     /// 确认框中确认把文字粘贴到指定的终端标签（多行文字，且程序未开启括号粘贴）。
     TerminalPaste(u16, String),
     /// 拖放结束后询问拖入的目录怎样处理：目录，以及落在文件树上时的目标目录。

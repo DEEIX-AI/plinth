@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::TextDirection;
 use plinth_markdown::{
     Align, IMAGE_MARK, Inline, Length, Style, is_cjk, is_cjk_letter as is_cjk_ideograph,
 };
@@ -390,7 +391,7 @@ impl Cx<'_, '_> {
                 atoms[i].brk = true;
             }
         }
-        let directions = self.apply_unicode_layout(&mut atoms, &runs);
+        let directions = self.apply_unicode_layout(&mut atoms, &runs, para.direction);
         self.apply_typography(&mut atoms, &runs);
         if self.letter_spacing != 0.0 {
             apply_letter_spacing(&mut atoms, &runs, self.letter_spacing);
@@ -402,6 +403,7 @@ impl Cx<'_, '_> {
         &mut self,
         atoms: &mut [Atom],
         runs: &[RunStyle],
+        direction: TextDirection,
     ) -> Option<Directions> {
         let special = atoms.iter().any(|atom| match atom.kind {
             AtomKind::Char(c) => {
@@ -412,7 +414,7 @@ impl Cx<'_, '_> {
             }
             _ => false,
         });
-        if !special {
+        if !special && direction != TextDirection::Rtl {
             return None;
         }
 
@@ -424,7 +426,7 @@ impl Cx<'_, '_> {
                 _ => '\u{fffc}',
             })
             .collect();
-        let directions = Directions::new(&text);
+        let directions = Directions::new(&text, direction);
         let mut offset = 0;
         for grapheme in text.graphemes(true) {
             let end = offset + grapheme.chars().count();
@@ -1089,6 +1091,7 @@ impl Cx<'_, '_> {
 struct Directions {
     levels: Vec<Level>,
     paragraphs: Vec<(usize, Level)>,
+    default_base: Level,
 }
 
 struct LinePiece {
@@ -1098,11 +1101,18 @@ struct LinePiece {
 }
 
 impl Directions {
-    fn new(text: &str) -> Option<Self> {
-        if !text.chars().any(plinth_render::needs_bidi) {
+    fn new(text: &str, dir: TextDirection) -> Option<Self> {
+        let has_bidi = text.chars().any(plinth_render::needs_bidi);
+        if dir != TextDirection::Rtl && !has_bidi {
             return None;
         }
-        let bidi = BidiInfo::new(text, None);
+        let default_level = match dir {
+            TextDirection::Auto => None,
+            TextDirection::Ltr => Some(Level::ltr()),
+            TextDirection::Rtl => Some(Level::rtl()),
+        };
+        let default_base = default_level.unwrap_or_else(Level::ltr);
+        let bidi = BidiInfo::new(text, default_level);
         let mut paragraphs = bidi
             .paragraphs
             .iter()
@@ -1122,6 +1132,7 @@ impl Directions {
         Some(Self {
             levels,
             paragraphs: bases,
+            default_base,
         })
     }
 
@@ -1130,7 +1141,7 @@ impl Directions {
             .iter()
             .rev()
             .find(|(from, _)| *from <= offset)
-            .map_or(Level::ltr(), |(_, level)| *level)
+            .map_or(self.default_base, |(_, level)| *level)
     }
 
     fn is_rtl(&self, offset: usize) -> bool {

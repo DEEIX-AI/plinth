@@ -8,6 +8,7 @@ pub(crate) mod demo;
 mod extensions;
 mod fonts;
 mod keys;
+mod status_bar;
 mod sync;
 mod theme_studio;
 mod themes;
@@ -460,6 +461,7 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         caret = caret.or(draw_row(app, frame, layout, row, body));
     }
     themes::draw(app, frame, layout);
+    status_bar::draw(app, frame, layout);
     sync::draw(app, frame, layout);
     demo::draw(app, frame, layout);
 
@@ -524,11 +526,6 @@ fn draw_row(
         );
         return None;
     }
-    let status_subpage_entry = row.setting == Setting::StatusBar
-        && app.switch_on(Setting::StatusBar)
-        && !app.settings_searching();
-    let entry_hovered = status_subpage_entry
-        && app.settings.hover == Some(SettingsPart::SubpageEntry(Setting::StatusBar));
     if selected {
         // 内缩 4 逻辑像素，使圆角在组的底色上清晰可见。
         frame.rect_clipped(
@@ -537,8 +534,6 @@ fn draw_row(
             RADIUS_ROW,
             clip,
         );
-    } else if entry_hovered {
-        frame.rect_clipped(row.row.inset(4.0, 4.0), p.hover, RADIUS_ROW, clip);
     }
 
     let x = row.row.x + SETTINGS_INSET;
@@ -551,16 +546,7 @@ fn draw_row(
         widgets::title_color(p)
     };
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
-    let accent_swatch_pad = if status_subpage_entry {
-        frame.measure(
-            FontKind::Ui,
-            app.fonts.ui_small,
-            t!("settings-status-bar-customize"),
-        ) + 26.0
-    } else {
-        0.0
-    };
-    let room = (crate::layout::description_room(row.row, row.control) - accent_swatch_pad).max(0.0);
+    let room = crate::layout::description_room(row.row, row.control).max(0.0);
     let is_beta_setting = row.setting == Setting::ExperimentalExtensions;
     let badge_reserve = if is_beta_setting {
         frame.measure(FontKind::Ui, app.fonts.ui_small, t!("settings-badge-beta")) + 20.0
@@ -664,7 +650,7 @@ fn draw_row(
         _ => {
             let end = widgets::ui_text_medium(frame, app, x, row.row, &label, label_color, clip);
             if let Some(error) = error {
-                let right_edge = row.control.x - 12.0 - accent_swatch_pad;
+                let right_edge = row.control.x - 12.0;
                 let room = (right_edge - end - 16.0).max(0.0);
                 let error = ellipsize(frame, &error, app.fonts.ui_small, room);
                 let w = frame.measure(FontKind::Ui, app.fonts.ui_small, &error);
@@ -707,35 +693,6 @@ fn draw_row(
             None
         }
         SettingControl::Switch => {
-            if status_subpage_entry {
-                let cue = t!("settings-status-bar-customize");
-                let cue_w = frame.measure(FontKind::Ui, app.fonts.ui_small, cue);
-                let chevron_x = row.control.x - 14.0;
-                let cy = row.row.y + row.row.h / 2.0;
-                let cue_color = if entry_hovered {
-                    p.accent
-                } else {
-                    p.text_muted
-                };
-                let chevron_color = if entry_hovered { p.accent } else { p.text_dim };
-                ui_text_small(
-                    frame,
-                    app,
-                    chevron_x - 8.0 - cue_w,
-                    row.row,
-                    cue,
-                    cue_color,
-                    clip,
-                );
-                icons::chevron(
-                    frame,
-                    (chevron_x, cy),
-                    6.0,
-                    Direction::Right,
-                    chevron_color,
-                    clip,
-                );
-            }
             let hovered = app.settings.hover == Some(SettingsPart::Switch(row.setting));
             let on = app.switch_on(row.setting);
             widgets::switch(

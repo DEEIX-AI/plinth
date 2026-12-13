@@ -9,21 +9,10 @@ pub enum ActiveSubpage {
     Font(FontSubpageState),
     /// 「外观 → 主题工作室」二级页面。
     ThemeStudio(Box<theme_studio::ThemeStudioState>),
-    /// 「外观 → 状态栏」二级页面。
-    StatusBar(StatusBarSubpageState),
     /// 「导入与导出 › 导出预设管理」二级页面。
     Export(export_subpage::ExportSubpageState),
     /// 「同步 › 同步通道配置」二级页面。
     Sync(sync_subpage::SyncSubpageState),
-}
-
-/// 「外观 → 状态栏」二级页面状态。
-#[derive(Debug, Clone, PartialEq)]
-pub struct StatusBarSubpageState {
-    /// 返回入口页时恢复的滚动位置。
-    pub return_scroll: f32,
-    /// 返回入口页时恢复选中的设置项。
-    pub return_selected: Option<Setting>,
 }
 
 impl ActiveSubpage {
@@ -33,7 +22,6 @@ impl ActiveSubpage {
             Self::ThemeStudio(sub) => {
                 (sub.return_scroll, sub.return_selected, Setting::ThemeStudio)
             }
-            Self::StatusBar(sub) => (sub.return_scroll, sub.return_selected, Setting::StatusBar),
             Self::Export(sub) => (
                 sub.return_scroll,
                 sub.return_selected,
@@ -120,26 +108,9 @@ impl App {
         self.settings.subpage = None;
     }
 
-    /// 打开「外观 → 状态栏」二级页面（仅在状态栏总开关开启时允许进入）。
-    pub(crate) fn open_status_bar_subpage(&mut self) {
-        if !self.switch_on(Setting::StatusBar) {
-            return;
-        }
-        self.overlays.context_menu = None;
-        self.settings_leave_field();
-        let return_scroll = self.settings.scroll;
-        let return_selected = Some(self.settings.selected);
-        let subpage = ActiveSubpage::StatusBar(StatusBarSubpageState {
-            return_scroll,
-            return_selected,
-        });
-        self.enter_settings_subpage(subpage, Setting::StatusBarShowWords);
-    }
-
     /// 返回当前打开的通用二级详情页入口设置项。
     pub(crate) fn detail_subpage_setting(&self) -> Option<Setting> {
         match &self.settings.subpage {
-            Some(ActiveSubpage::StatusBar(_)) => Some(Setting::StatusBar),
             Some(ActiveSubpage::Export(_)) => Some(Setting::ExportPresetsManager),
             Some(ActiveSubpage::Sync(_)) => Some(Setting::SyncProfileForm),
             Some(ActiveSubpage::Font(_)) | Some(ActiveSubpage::ThemeStudio(_)) | None => None,
