@@ -43,6 +43,7 @@ impl Cx<'_, '_> {
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
+            first_line_indent: 0.0,
         };
         let live = self.caret_cell();
         // 输入领先于异步解析时，将位于当前编辑单元格之后的静态单元格源码起点按当前长度差平移，
@@ -241,6 +242,7 @@ impl Cx<'_, '_> {
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
+            first_line_indent: 0.0,
         };
         let mono = base * 0.85;
         let raw_row = |room: f32, cx: &mut Self| {

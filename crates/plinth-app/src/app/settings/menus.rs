@@ -30,6 +30,7 @@ impl App {
             Setting::LetterSpacing => *target == MenuTarget::LetterSpacing,
             Setting::ContentWidth => *target == MenuTarget::ContentWidth,
             Setting::ParagraphSpacing => *target == MenuTarget::ParagraphSpacing,
+            Setting::FirstLineIndent => *target == MenuTarget::FirstLineIndent,
             Setting::FilesVisibility => *target == MenuTarget::FilesVisibility,
             Setting::FileTreeSortOrder => *target == MenuTarget::FileTreeSortOrder,
             Setting::StartupBehavior => *target == MenuTarget::StartupBehavior,
@@ -104,10 +105,10 @@ impl App {
     pub(crate) fn settings_popup_label(&self, setting: Setting) -> Cow<'_, str> {
         use crate::layout::{
             content_width_label, default_eol_label, external_file_open_label,
-            files_visibility_label, font_size_label, front_matter_export_label, language_label,
-            letter_spacing_label, line_height_label, open_folder_label, option_as_meta_label,
-            paragraph_spacing_label, pdf_page_size_label, startup_behavior_label,
-            sync_conflict_policy_label, word_count_unit_label,
+            files_visibility_label, first_line_indent_label, font_size_label,
+            front_matter_export_label, language_label, letter_spacing_label, line_height_label,
+            open_folder_label, option_as_meta_label, paragraph_spacing_label, pdf_page_size_label,
+            startup_behavior_label, sync_conflict_policy_label, word_count_unit_label,
         };
 
         let label = match setting {
@@ -172,6 +173,9 @@ impl App {
                 return Cow::Owned(paragraph_spacing_label(
                     self.config.markdown_paragraph_spacing,
                 ));
+            }
+            Setting::FirstLineIndent => {
+                return Cow::Owned(first_line_indent_label(self.markdown_first_line_indent()));
             }
             Setting::DefaultLineEnding => {
                 default_eol_label(self.config.default_line_ending.unwrap_or_default())

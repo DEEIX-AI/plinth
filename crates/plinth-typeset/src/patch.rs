@@ -438,6 +438,7 @@ impl Cx<'_, '_> {
         let inner = Env {
             depth: env.depth + 1,
             strike: false,
+            allow_first_line_indent: false,
             ..env
         };
         let item = &list_items[k];
@@ -650,6 +651,7 @@ impl Cx<'_, '_> {
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
+            first_line_indent: 0.0,
         };
         let (min, max) = self.apply_live_col_bounds(&p.col_bounds, cols, &live, p.pad_x, |r, c| {
             para(head && r == 0, c)

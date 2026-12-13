@@ -38,6 +38,8 @@ pub struct HtmlTheme<'a> {
     pub line_height: f32,
     /// 字间距（em）。
     pub letter_spacing: f32,
+    /// 顶层纯文本段落首行缩进（字符 / `em`，`0` 为关闭）。
+    pub first_line_indent: u8,
     /// 正文栏宽（像素）。
     pub content_width: f32,
     /// 打印 `@page` 纸张规格（如 `"A4"`、`"Letter"`、`"A5"`）。
@@ -158,6 +160,14 @@ pub fn render_html(
     } else {
         String::new()
     };
+    let first_line_indent_css = if theme.first_line_indent > 0 {
+        format!(
+            "\nmain > p {{ text-indent: {}em; }}\nmain > p:has(> img:only-child) {{ text-indent: 0; }}",
+            theme.first_line_indent
+        )
+    } else {
+        String::new()
+    };
     let css = format!(
         r#"@page {{ size: {page_size}; margin: 18mm; }}
 :root {{
@@ -194,7 +204,7 @@ h1, h2, h3, h4, h5, h6 {{
 h1 {{ font-size: 2em; margin-top: 2em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
 h2 {{ font-size: 1.5em; margin-top: 1.75em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
 h3 {{ margin-top: 1.5em; }}
-p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}
+p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}{first_line_indent_css}
 a {{ color: var(--accent); text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 code {{

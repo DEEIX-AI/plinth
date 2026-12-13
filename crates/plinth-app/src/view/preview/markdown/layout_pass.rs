@@ -167,6 +167,7 @@ pub(super) fn resolve_layout(
         base,
         line_height: app.markdown_line_height(),
         paragraph_gap: app.markdown_paragraph_gap(),
+        first_line_indent: app.markdown_first_line_indent(),
         letter_spacing: app.markdown_letter_spacing(),
         fonts: app.font_rev,
         text: p.text,

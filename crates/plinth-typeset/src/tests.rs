@@ -98,6 +98,7 @@ pub(super) fn draw_typeset(
             base: 16.0,
             line_height: BODY_LINE,
             paragraph_gap: PARAGRAPH_GAP,
+            first_line_indent: 0.0,
             letter_spacing,
             token: &|_| TOKEN,
             surface: Color::hex(0xffffff),
@@ -130,6 +131,7 @@ pub(super) fn draw_typeset(
                     color: TEXT,
                     depth: 0,
                     strike: false,
+                    allow_first_line_indent: true,
                 },
             );
         }
@@ -328,4 +330,97 @@ fn heading_top_margins_graduate_by_level_and_respect_theme_override() {
     let h1 = Block::Heading(1, Inline::default());
     let (top, _) = themed_margins(&h1, base, gap, false, &custom);
     assert!((top - base * 2.6).abs() < 0.01);
+}
+
+#[test]
+fn first_line_indent_applies_only_to_top_level_prose_paragraphs() {
+    let markdown = concat!(
+        "# 标题文本\n\n",
+        "第一行正文内容应当缩进两个字符宽度并在折行后回到左边界。\n\n",
+        "> 引用段落不应当首行缩进。\n\n",
+        "- 列表段落不应当首行缩进。\n\n",
+        "| 列一 | 列二 |\n| --- | --- |\n| 单元格 | 内容 |\n\n",
+        "```rust\nlet code = 1;\n```\n\n",
+        "$$\na + b\n$$\n\n",
+        "![图片](pic.png)\n\n",
+        "脚注正文引用[^1]\n\n",
+        "[^1]: 脚注说明段落不应当缩进。\n",
+    );
+    let parsed = plinth_markdown::parse(markdown);
+    let mut images = HashMap::new();
+    images.insert(
+        PathBuf::from("pic.png"),
+        ImageStatus::Ready {
+            width: 120,
+            height: 60,
+            density: 1,
+        },
+    );
+    let mut para_text_xs = Vec::new();
+    let mut non_para_xs = Vec::new();
+    draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            cx.first_line_indent = 2.0;
+            let base_indent = cx.base * 2.0;
+            for (idx, block) in parsed.blocks.iter().enumerate() {
+                let mut out = Out::default();
+                let _ = cx.block(block, 0.0, 0.0, 220.0, env, &mut out);
+                let xs: Vec<f32> = out
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Text { x, text, .. } if !text.is_empty() => Some(*x),
+                        _ => None,
+                    })
+                    .collect();
+                match block {
+                    Block::Paragraph(inline) if !inline.text.contains('\u{FFFC}') => {
+                        para_text_xs.push((idx, xs));
+                    }
+                    _ => non_para_xs.push((idx, xs)),
+                }
+            }
+            let live_line = "实时编辑正文段落首行也应当保持缩进并在折行后对齐左边。";
+            let live_doc = plinth_markdown::parse(live_line);
+            let live_raw = Raw::new(
+                Arc::from(live_line),
+                0..live_line.len(),
+                live_line.len(),
+                0,
+                true,
+                None,
+            );
+            let laid_live = cx.layout_block(&live_doc.blocks[0], 220.0, env, Some(&live_raw));
+            let live_xs: Vec<f32> = laid_live
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text { x, text, .. } if !text.is_empty() => Some(*x),
+                    _ => None,
+                })
+                .collect();
+            assert!(live_xs.len() >= 2, "{live_xs:?}");
+            assert!((live_xs[0] - base_indent).abs() < 0.01, "{live_xs:?}");
+            assert!(live_xs[1].abs() < 0.01, "{live_xs:?}");
+        },
+    );
+
+    assert_eq!(para_text_xs.len(), 2, "{para_text_xs:?}");
+    let first_para_xs = &para_text_xs[0].1;
+    assert!(first_para_xs.len() >= 2, "{first_para_xs:?}");
+    assert!((first_para_xs[0] - 32.0).abs() < 0.01, "{first_para_xs:?}");
+    assert!(first_para_xs[1].abs() < 0.01, "{first_para_xs:?}");
+    assert!((para_text_xs[1].1[0] - 32.0).abs() < 0.01);
+
+    for (idx, xs) in non_para_xs {
+        if let Some(&min_x) = xs.first() {
+            assert!(
+                (min_x - 32.0).abs() > 1.0,
+                "block {idx} unexpectedly indented to 32px: {xs:?}"
+            );
+        }
+    }
 }

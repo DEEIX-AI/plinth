@@ -124,6 +124,7 @@ fn round_trips_through_json() {
         markdown_line_height: Some(1.7),
         markdown_content_width: Some(800),
         markdown_paragraph_spacing: Some(1.25),
+        markdown_first_line_indent: Some(2),
         markdown_letter_spacing: Some(-0.02),
         markdown_line_numbers: Some(false),
         markdown_code_line_numbers: Some(true),
