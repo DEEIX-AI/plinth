@@ -190,6 +190,7 @@ impl App {
             return width.into();
         }
         match self.config.markdown_text_width.unwrap_or_default() {
+            plinth_config::TextWidth::Narrow => crate::app::preview::markdown::laid::NARROW_WIDTH,
             plinth_config::TextWidth::Standard => crate::app::preview::markdown::laid::MAX_WIDTH,
             plinth_config::TextWidth::Wide => crate::app::preview::markdown::laid::WIDE_WIDTH,
             plinth_config::TextWidth::Full => f32::MAX,

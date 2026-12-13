@@ -336,7 +336,6 @@ pub(crate) fn name(font: &Font, id: NameId) -> Option<String> {
 pub(crate) fn localized_family_names(font: &Font, primary: &str) -> (Option<String>, Vec<String>) {
     let primary_key = super::font_path::normalize(primary);
     let mut localized_zh: Option<String> = None;
-    let mut localized_non_ascii: Option<String> = None;
     let mut seen_keys = vec![primary_key.clone()];
     let mut aliases = Vec::new();
 
@@ -364,7 +363,9 @@ pub(crate) fn localized_family_names(font: &Font, primary: &str) -> (Option<Stri
                 continue;
             }
             let owned = trimmed.to_owned();
-            if id != NameId::POSTSCRIPT_NAME && super::font_path::normalize(trimmed) != primary_key
+            if id != NameId::POSTSCRIPT_NAME
+                && super::font_path::normalize(trimmed) != primary_key
+                && localized_zh.is_none()
             {
                 let is_zh = entry.language().is_some_and(|lang| {
                     lang.chars()
@@ -372,22 +373,19 @@ pub(crate) fn localized_family_names(font: &Font, primary: &str) -> (Option<Stri
                         .collect::<String>()
                         .eq_ignore_ascii_case("zh")
                 });
-                if is_zh && localized_zh.is_none() {
+                if is_zh {
                     localized_zh = Some(owned.clone());
-                } else if !trimmed.is_ascii() && localized_non_ascii.is_none() {
-                    localized_non_ascii = Some(owned.clone());
                 }
             }
             push_alias(owned);
         }
     }
 
-    let localized = localized_zh.or(localized_non_ascii);
-    if let Some(loc) = &localized {
+    if let Some(loc) = &localized_zh {
         let loc_key = super::font_path::normalize(loc);
         aliases.retain(|alias| super::font_path::normalize(alias) != loc_key);
     }
-    (localized, aliases)
+    (localized_zh, aliases)
 }
 
 /// 返回字体的排版字族名（把同一族各字重归为一族），缺失时退回常规字族名。

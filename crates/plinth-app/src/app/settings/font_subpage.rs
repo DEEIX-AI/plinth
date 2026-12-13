@@ -11,22 +11,32 @@ use crate::layout::Setting;
 /// 单条字体链最多允许的配置项数（与用户心智一致且防止配置无限增长）。
 pub const MAX_FONT_CHAIN: usize = 16;
 
-/// 已安装字库的 3 路筛选条件。
+/// 已安装字库的 5 路筛选条件。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FontFilter {
     #[default]
     All,
-    Cjk,
+    Recommended,
+    System,
+    Serif,
     Monospace,
 }
 
 impl FontFilter {
-    pub const ALL: [Self; 3] = [Self::All, Self::Cjk, Self::Monospace];
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Recommended,
+        Self::System,
+        Self::Serif,
+        Self::Monospace,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::All => t!("settings-font-filter-all"),
-            Self::Cjk => t!("settings-font-filter-cjk"),
+            Self::Recommended => t!("settings-font-filter-recommended"),
+            Self::System => t!("settings-font-filter-system"),
+            Self::Serif => t!("settings-font-filter-serif"),
             Self::Monospace => t!("settings-font-filter-monospace"),
         }
     }
@@ -34,8 +44,10 @@ impl FontFilter {
     pub const fn index(self) -> usize {
         match self {
             Self::All => 0,
-            Self::Cjk => 1,
-            Self::Monospace => 2,
+            Self::Recommended => 1,
+            Self::System => 2,
+            Self::Serif => 3,
+            Self::Monospace => 4,
         }
     }
 }
@@ -83,7 +95,6 @@ impl FontSubpageState {
         let setting = studio_slot_setting(slot);
         let filter = match slot {
             6 => FontFilter::Monospace,
-            1 | 3 | 5 | 7 | 8 => FontFilter::Cjk,
             _ => FontFilter::All,
         };
         Self {
@@ -493,13 +504,82 @@ impl App {
             return Vec::new();
         };
         let query = sub.search.text();
-        installed_fonts()
+        let fonts = installed_fonts();
+        if sub.filter == FontFilter::Recommended {
+            let candidates: &[&str] = match sub.setting {
+                Setting::CodeFont | Setting::EditorFont | Setting::TerminalFont => &[
+                    "JetBrains Mono",
+                    "SF Mono",
+                    "Cascadia Code",
+                    "Cascadia Mono",
+                    "Fira Code",
+                    "Maple Mono",
+                    "IBM Plex Mono",
+                    "Hack",
+                    "Menlo",
+                    "Consolas",
+                    "Source Code Pro",
+                    "Monaco",
+                    "Sarasa Mono SC",
+                    "Sarasa Term SC",
+                ],
+                Setting::HeadingFont => &[
+                    "New York",
+                    "SF Pro",
+                    "Inter",
+                    "Georgia",
+                    "Baskerville",
+                    "Palatino",
+                    "Iowan Old Style",
+                    "Playfair Display",
+                    "Merriweather",
+                    "Lora",
+                    "PingFang SC",
+                    "Source Han Serif SC",
+                    "Noto Serif CJK SC",
+                    "LXGW WenKai",
+                    "Songti SC",
+                ],
+                _ => &[
+                    "SF Pro",
+                    "Inter",
+                    "Helvetica Neue",
+                    "PingFang SC",
+                    "Source Han Sans SC",
+                    "Noto Sans CJK SC",
+                    "Hiragino Sans GB",
+                    "Microsoft YaHei",
+                    "Segoe UI",
+                    "New York",
+                    "Georgia",
+                    "Iowan Old Style",
+                    "Source Han Serif SC",
+                    "Noto Serif CJK SC",
+                    "LXGW WenKai",
+                    "Menlo",
+                    "JetBrains Mono",
+                ],
+            };
+            let mut result = Vec::new();
+            for &target in candidates {
+                if let Some(idx) = find_installed_family(target)
+                    && !result.contains(&idx)
+                    && fonts[idx].matches_query(query)
+                {
+                    result.push(idx);
+                }
+            }
+            return result;
+        }
+        fonts
             .iter()
             .enumerate()
             .filter(|(_, family)| {
                 let kind_ok = match sub.filter {
                     FontFilter::All => true,
-                    FontFilter::Cjk => family.cjk,
+                    FontFilter::Recommended => unreachable!(),
+                    FontFilter::System => family.system,
+                    FontFilter::Serif => family.serif,
                     FontFilter::Monospace => family.monospace,
                 };
                 kind_ok && family.matches_query(query)

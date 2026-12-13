@@ -11,9 +11,9 @@ use skrifa::Font;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::font::attribute::Style;
 #[cfg(any(not(target_arch = "wasm32"), test))]
-use skrifa::raw::types::GlyphId;
+use skrifa::raw::TableProvider as _;
 #[cfg(any(not(target_arch = "wasm32"), test))]
-use skrifa::raw::types::NameId;
+use skrifa::raw::types::{GlyphId, NameId};
 
 use super::face::Face;
 #[cfg(any(not(target_arch = "wasm32"), test))]
@@ -114,6 +114,10 @@ pub struct FontFamily {
     pub aliases: Vec<String>,
     /// 是否为等宽字体。
     pub monospace: bool,
+    /// 是否为衬线字体（含宋体、仿宋、楷体与西文 Serif）。
+    pub serif: bool,
+    /// 是否属于操作系统内置系统字体。
+    pub system: bool,
     /// 是否包含基本拉丁字母和数字字形（可用于预览字体名本身）。
     pub latin: bool,
     /// 是否包含常见中文汉字字形。
@@ -258,14 +262,20 @@ fn list() -> Vec<FontFamily> {
         .filter(|name| !name.starts_with('.'))
         .filter_map(|name| {
             let file = exact_font(&name)?;
-            let (localized_name, aliases, monospace, latin, cjk) = file_details(&file, &name);
+            let details = file_details(&file, &name)?;
+            if !is_catalog_text_font(&name, details.latin, details.cjk) {
+                return None;
+            }
+            let system = is_system_font(&file.path, &name);
             Some(FontFamily {
                 name,
-                localized_name,
-                aliases,
-                monospace,
-                latin,
-                cjk,
+                localized_name: details.localized_name,
+                aliases: details.aliases,
+                monospace: details.monospace,
+                serif: details.serif,
+                system,
+                latin: details.latin,
+                cjk: details.cjk,
                 file,
             })
         })
@@ -285,30 +295,50 @@ fn list() -> Vec<FontFamily> {
     families
 }
 
-/// 读取 `file` 的常规体字面本地化名、别名与特征；无法读取时返回空与 `false`。
 #[cfg(target_os = "macos")]
-fn file_details(file: &FontFile, primary: &str) -> (Option<String>, Vec<String>, bool, bool, bool) {
-    let Some(data) = load(&file.path) else {
-        return (None, Vec::new(), false, false, false);
-    };
-    select(&data, file.postscript.as_deref(), file.index)
-        .map(|selected| {
-            let (localized_name, aliases) =
-                super::face::localized_family_names(&selected.font, primary);
-            let (monospace, latin, cjk) = inspect_traits(&selected.font);
-            (localized_name, aliases, monospace, latin, cjk)
-        })
-        .unwrap_or((None, Vec::new(), false, false, false))
+struct FontDetails {
+    localized_name: Option<String>,
+    aliases: Vec<String>,
+    monospace: bool,
+    serif: bool,
+    latin: bool,
+    cjk: bool,
+}
+
+/// 读取 `file` 的常规体字面本地化名、别名与特征；无法读取时返回 `None`。
+#[cfg(target_os = "macos")]
+fn file_details(file: &FontFile, primary: &str) -> Option<FontDetails> {
+    let data = load(&file.path)?;
+    let selected = select(&data, file.postscript.as_deref(), file.index)?;
+    let (localized_name, aliases) = super::face::localized_family_names(&selected.font, primary);
+    let (monospace, serif, latin, cjk) =
+        inspect_traits(&selected.font, primary, &aliases, localized_name.as_deref());
+    Some(FontDetails {
+        localized_name,
+        aliases,
+        monospace,
+        serif,
+        latin,
+        cjk,
+    })
 }
 
 #[cfg(target_arch = "wasm32")]
 fn list() -> Vec<FontFamily> {
     [
-        ("Inter", false, true, false, "web-font://ui"),
-        ("JetBrains Mono", true, true, false, "web-font://mono"),
+        ("Inter", false, false, true, true, false, "web-font://ui"),
+        (
+            "JetBrains Mono",
+            true,
+            false,
+            false,
+            true,
+            false,
+            "web-font://mono",
+        ),
     ]
     .into_iter()
-    .filter_map(|(name, monospace, latin, cjk, path)| {
+    .filter_map(|(name, monospace, serif, system, latin, cjk, path)| {
         let p = std::path::Path::new(path);
         super::face::web_font_data(p)?;
         Some(FontFamily {
@@ -316,6 +346,8 @@ fn list() -> Vec<FontFamily> {
             localized_name: None,
             aliases: Vec::new(),
             monospace,
+            serif,
+            system,
             latin,
             cjk,
             file: FontFile::first(p),
@@ -333,9 +365,7 @@ fn list() -> Vec<FontFamily> {
     }
 }
 
-/// 读取 `paths` 中各字体文件的名字表，返回其中的字族；字族中有多个字体时取最接近常规体的一个。
-///
-/// 不是字体或画不出字形的文件跳过。
+/// 读取 `paths` 中各字体文件的名字表，返回其中的正文/代码可用字族；跳过图标、符号、Emoji 与缺失拉丁/汉字基础覆盖的冷门单脚本字体。
 #[cfg(any(not(target_arch = "wasm32"), test))]
 fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFamily> {
     use std::collections::HashMap;
@@ -366,12 +396,19 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
             }
             let rank = regular_rank(&font);
             let (localized_name, aliases) = super::face::localized_family_names(&font, &name);
-            let (monospace, latin, cjk) = inspect_traits(&font);
+            let (monospace, serif, latin, cjk) =
+                inspect_traits(&font, &name, &aliases, localized_name.as_deref());
+            if !is_catalog_text_font(&name, latin, cjk) {
+                continue;
+            }
+            let system = is_system_font(path, &name);
             let family = FontFamily {
                 name: name.clone(),
                 localized_name,
                 aliases,
                 monospace,
+                serif,
+                system,
                 latin,
                 cjk,
                 file: FontFile {
@@ -427,13 +464,131 @@ fn style_rank(font: &Font) -> u8 {
     }
 }
 
-/// 检测字体常规体的等宽性、拉丁覆盖与常见汉字覆盖。
+/// 判断字族是否适合列在字体选择目录中：要求至少覆盖基础拉丁或汉字字形，
+/// 並排除 Emoji、盲文、符号/装饰图标字体与底层兜底字体。
 #[cfg(any(not(target_arch = "wasm32"), test))]
-fn inspect_traits(font: &Font) -> (bool, bool, bool) {
+fn is_catalog_text_font(name: &str, latin: bool, cjk: bool) -> bool {
+    if name.trim().is_empty() || name.starts_with('.') || (!latin && !cjk) {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    const REJECT_SUBSTRS: &[&str] = &[
+        "emoji",
+        "braille",
+        "dingbat",
+        "webdings",
+        "wingdings",
+        "ornament",
+        "lastresort",
+        "bookshelf symbol",
+        "mt extra",
+        "marlett",
+        "mdl2",
+        "fluent icons",
+        "apple symbols",
+        "icon",
+        "nerd font mono only",
+    ];
+    if REJECT_SUBSTRS.iter().any(|kw| lower.contains(kw)) {
+        return false;
+    }
+    !matches!(lower.trim(), "symbol" | "symbols" | "zapf dingbats")
+}
+
+/// 判断字体文件路径或核心保留名称是否属于操作系统内置系统字体。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn is_system_font(path: &std::path::Path, name: &str) -> bool {
+    if matches!(
+        name,
+        "SF Pro" | "SF Mono" | "SF Pro Rounded" | "SF Compact" | "New York"
+    ) {
+        return true;
+    }
+    let path_str = path.to_string_lossy().to_ascii_lowercase();
+    path_str.starts_with("/system/library/fonts")
+        || path_str.starts_with("/usr/share/fonts")
+        || path_str.contains("\\windows\\fonts\\")
+}
+
+/// 检测字体常规体的等宽性、衬线属性、拉丁覆盖与常见汉字覆盖。
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn inspect_traits(
+    font: &Font,
+    name: &str,
+    aliases: &[String],
+    localized: Option<&str>,
+) -> (bool, bool, bool, bool) {
     let monospace = is_monospace(font);
     let latin = ['A', 'g', '0'].into_iter().all(|c| glyph(font, c) != 0);
     let cjk = ['中', '永', '字'].into_iter().all(|c| glyph(font, c) != 0);
-    (monospace, latin, cjk)
+    let serif = is_serif(font, name, aliases, localized);
+    (monospace, serif, latin, cjk)
+}
+
+#[cfg(any(not(target_arch = "wasm32"), test))]
+fn is_serif(font: &Font, name: &str, aliases: &[String], localized: Option<&str>) -> bool {
+    if let Ok(os2) = font.tables().os2() {
+        let panose = os2.panose_10();
+        // OpenType PANOSE: family_type == 2 (Latin Text) 且 serif_style in 2..=10（11..=15 为 Sans）
+        if panose[0] == 2 && (2..=10).contains(&panose[1]) {
+            return true;
+        }
+    }
+    const SERIF_KEYWORDS: &[&str] = &[
+        "serif",
+        "songti",
+        "stsong",
+        "simsun",
+        "fangsong",
+        "kaiti",
+        "stkaiti",
+        "mincho",
+        "batang",
+        "georgia",
+        "times",
+        "baskerville",
+        "garamond",
+        "palatino",
+        "new york",
+        "charter",
+        "iowan",
+        "hoefler",
+        "didot",
+        "bodoni",
+        "bookman",
+        "cambria",
+        "constantia",
+        "cochin",
+        "caslon",
+        "athelas",
+        "marion",
+        "sitka",
+        "merriweather",
+        "lora",
+        "crimson",
+        "literata",
+        "newsreader",
+        "playfair",
+        "spectral",
+        "bitter",
+        "vollkorn",
+        "cormorant",
+        "fraunces",
+        "stix",
+        "gentium",
+        "charis",
+        "wenkai",
+        "宋体",
+        "仿宋",
+        "楷体",
+        "明朝",
+        "明體",
+    ];
+    let has_kw = |text: &str| {
+        let lower = text.to_lowercase();
+        SERIF_KEYWORDS.iter().any(|kw| lower.contains(kw))
+    };
+    has_kw(name) || localized.is_some_and(has_kw) || aliases.iter().any(|a| has_kw(a))
 }
 
 /// 返回字体是否为等宽字体。

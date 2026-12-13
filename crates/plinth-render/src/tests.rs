@@ -630,6 +630,52 @@ fn text_family_renders_requested_family_and_falls_back_cleanly() {
         w_mono > w_prop,
         "Menlo fixed advance should exceed Helvetica 'iiii'"
     );
+
+    // Same renderer drawing multiple families at the exact same size must never collide on scaler slots.
+    let mut mixed_a =
+        Renderer::offscreen(240.0, 48.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    let mut mixed_b =
+        Renderer::offscreen(240.0, 48.0, 1.0, Color::hex(0xffffff), None, None).unwrap();
+    mixed_a.draw(|frame| {
+        let clip = frame.bounds();
+        frame.text_family(
+            "Menlo",
+            14.0,
+            10.0,
+            20.0,
+            "Abc 123",
+            Color::hex(0x111111),
+            clip,
+        );
+        frame.text_family(
+            "Helvetica",
+            14.0,
+            10.0,
+            40.0,
+            "Abc 123",
+            Color::hex(0x111111),
+            clip,
+        );
+    });
+    mixed_b.draw(|frame| {
+        let clip = frame.bounds();
+        frame.text_family(
+            "Helvetica",
+            14.0,
+            10.0,
+            40.0,
+            "Abc 123",
+            Color::hex(0x111111),
+            clip,
+        );
+    });
+    let row_y = 26..48;
+    let slice_a = &mixed_a.image().unwrap().pixels[row_y.start * 240..row_y.end * 240];
+    let slice_b = &mixed_b.image().unwrap().pixels[row_y.start * 240..row_y.end * 240];
+    assert_eq!(
+        slice_a, slice_b,
+        "previewing Menlo before Helvetica at the same size must not corrupt Helvetica glyphs"
+    );
 }
 
 #[test]

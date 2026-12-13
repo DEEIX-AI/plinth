@@ -499,7 +499,7 @@ pub const SETTINGS_BUTTON_W: f32 = 96.0;
 /// 加减控件中单个按钮的宽度。
 pub const SETTINGS_STEP_W: f32 = 28.0;
 /// 加减控件中数值区域的宽度。
-pub const SETTINGS_VALUE_W: f32 = 44.0;
+pub const SETTINGS_VALUE_W: f32 = 56.0;
 /// 开关的宽度。
 pub const SETTINGS_SWITCH_W: f32 = 34.0;
 /// 开关的高度。

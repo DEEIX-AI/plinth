@@ -811,7 +811,6 @@ impl<'a> Frame<'a> {
                         self.opaque,
                     );
                     if let Some(glyph) = self.glyphs.preview.rasterize(
-                        &mut self.glyphs.scalers,
                         hinted,
                         raster,
                         id,

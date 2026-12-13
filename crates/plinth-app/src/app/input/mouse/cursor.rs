@@ -213,6 +213,7 @@ impl App {
             let icon = match self.settings_part_at(x, y) {
                 Some(SettingsPart::Field(s))
                     if matches!(s.control(), SettingControl::Font | SettingControl::Text)
+                        || s.stepper_editable()
                         || editing == Some(s) =>
                 {
                     CursorIcon::Text
@@ -259,7 +260,6 @@ impl App {
                     | SettingsPart::KeySave
                     | SettingsPart::KeyCancel
                     | SettingsPart::ThemeMixShuffle
-                    | SettingsPart::ThemeStudioOpen
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
                     | SettingsPart::ThemeStudio(_)

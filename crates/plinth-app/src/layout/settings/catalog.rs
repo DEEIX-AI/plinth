@@ -907,11 +907,19 @@ const UPDATE_CHANNEL_LABELS: [Label; 2] = [
     || t!("settings-update-channel-beta"),
 ];
 
+const CONTENT_WIDTH_LABELS: [Label; 4] = [
+    || t!("settings-text-width-narrow"),
+    || t!("settings-text-width-standard"),
+    || t!("settings-text-width-wide"),
+    || t!("settings-text-width-full"),
+];
+
 impl Setting {
     /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
         match self {
             Setting::Theme => Some(&THEME_SEGMENT_LABELS),
+            Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),

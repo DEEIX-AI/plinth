@@ -464,13 +464,32 @@ impl Setting {
         )
     }
 
+    /// 该步进器控件是否支持点击中间数值区域直接键入编辑。
+    pub fn stepper_editable(self) -> bool {
+        matches!(
+            self,
+            Setting::MarkdownFontSize
+                | Setting::LineHeight
+                | Setting::ParagraphSpacing
+                | Setting::LetterSpacing
+                | Setting::EditorSize
+                | Setting::TerminalSize
+                | Setting::TabWidth
+        )
+    }
+
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
             Setting::EditorFont | Setting::TerminalFont => SettingControl::Font,
-            Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
-                SettingControl::Stepper
-            }
+            Setting::EditorSize
+            | Setting::TerminalSize
+            | Setting::TabWidth
+            | Setting::UiZoom
+            | Setting::MarkdownFontSize
+            | Setting::LineHeight
+            | Setting::ParagraphSpacing
+            | Setting::LetterSpacing => SettingControl::Stepper,
             Setting::WorkspaceImageFolder
             | Setting::ImageFolder
             | Setting::ImageName
@@ -484,6 +503,7 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme
+            | Setting::ContentWidth
             | Setting::LayoutPreset
             | Setting::TabBarMode
             | Setting::TreeMenuStyle
@@ -600,14 +620,9 @@ impl Setting {
             | Setting::StatusBarShowCreated
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,
-            Setting::TerminalShell
-            | Setting::NetworkProxy
-            | Setting::AccentColor
-            | Setting::MarkdownFontSize
-            | Setting::LineHeight
-            | Setting::LetterSpacing
-            | Setting::ContentWidth
-            | Setting::ParagraphSpacing => SettingControl::Command,
+            Setting::TerminalShell | Setting::NetworkProxy | Setting::AccentColor => {
+                SettingControl::Command
+            }
             Setting::UiFont
             | Setting::BodyFont
             | Setting::HeadingFont
@@ -676,8 +691,9 @@ impl Setting {
 
 /// 返回「Markdown 预览正文宽度」中选项 `choice` 的名字。
 pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
-    use plinth_config::TextWidth::{Full, Standard, Wide};
+    use plinth_config::TextWidth::{Full, Narrow, Standard, Wide};
     match choice {
+        Narrow => t!("settings-text-width-narrow"),
         Standard => t!("settings-text-width-standard"),
         Wide => t!("settings-text-width-wide"),
         Full => t!("settings-text-width-full"),

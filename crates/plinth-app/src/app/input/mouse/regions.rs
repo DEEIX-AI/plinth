@@ -146,10 +146,6 @@ impl App {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.shuffle_theme_mix();
             }
-            Some(SettingsPart::ThemeStudioOpen) => {
-                self.settings.selected = crate::layout::Setting::Theme;
-                self.open_theme_studio();
-            }
             Some(SettingsPart::ThemeMixSave) => {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.save_theme_mix();

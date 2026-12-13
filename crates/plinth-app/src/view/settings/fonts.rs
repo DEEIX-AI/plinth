@@ -406,9 +406,9 @@ fn draw_catalog_section(
                 widgets::BadgeTone::Neutral,
             ),
             (
-                family.cjk,
-                t!("settings-font-tag-cjk"),
-                widgets::BadgeTone::Accent,
+                family.serif,
+                t!("settings-font-tag-serif"),
+                widgets::BadgeTone::Neutral,
             ),
         ] {
             if !flag {

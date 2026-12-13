@@ -582,6 +582,7 @@ impl Palette {
         self.accent = accent;
         self.accent_fill = accent_fill;
         self.text_on_accent = WHITE;
+        self.caret = accent;
         self.tab_fill = mix(
             accent_fill,
             self.editor_bg,

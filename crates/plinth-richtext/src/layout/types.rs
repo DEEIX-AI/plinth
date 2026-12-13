@@ -13,6 +13,8 @@ use crate::mapping::LiveLeaf;
 
 /// 正文字号与编辑器字号之比：编辑器字号 13 逻辑像素时，正文为 16 逻辑像素。
 pub const BASE_RATIO: f32 = 16.0 / 13.0;
+/// 正文宽度为「窄」（`markdown.textWidth`）时正文的最大宽度（逻辑像素）。
+pub const NARROW_WIDTH: f32 = 600.0;
 /// 正文宽度为「标准」（`markdown.textWidth`）时正文的最大宽度（逻辑像素，经验值）：更宽时居中、
 /// 两侧留白。
 pub const MAX_WIDTH: f32 = 720.0;

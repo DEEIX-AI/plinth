@@ -507,6 +507,9 @@ pub(super) fn segmented_pills(
     if let Some(slot) = slot {
         frame.rect_clipped(slot, edge, RADIUS_ROW, clip);
         frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
+        let accent_edge = p.accent.alpha(if p.dark { 0.34 } else { 0.24 });
+        let outline = icons::rounded_outline(slot.x, slot.y, slot.w, slot.h, RADIUS_ROW);
+        frame.stroke(&outline, 1.0, accent_edge, clip);
     }
 
     for (i, (&label_text, &segment)) in labels.iter().zip(segs.iter()).enumerate() {
@@ -515,7 +518,9 @@ pub(super) fn segmented_pills(
         if hovered && !selected {
             frame.rect_clipped(segment, p.hover, RADIUS_ROW, clip);
         }
-        let color = if selected || hovered {
+        let color = if selected {
+            p.accent
+        } else if hovered {
             p.text
         } else {
             p.text_muted
@@ -544,7 +549,36 @@ pub(super) fn select(
     open: bool,
     clip: Rect,
 ) {
-    picker_trigger(app, frame, rect, text, enabled, hovered, open, false, clip);
+    picker_trigger(
+        app, frame, rect, text, None, enabled, hovered, open, false, clip,
+    );
+}
+
+/// 绘制内嵌颜色圆点的下拉选择器触发器（例如强调色选择器）。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn select_with_swatch(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    text: &str,
+    swatch: Color,
+    enabled: bool,
+    hovered: bool,
+    open: bool,
+    clip: Rect,
+) {
+    picker_trigger(
+        app,
+        frame,
+        rect,
+        text,
+        Some(swatch),
+        enabled,
+        hovered,
+        open,
+        false,
+        clip,
+    );
 }
 
 /// 绘制打开二级设置页面的触发器（与 [`select`] 共用外观，右侧使用右向箭头）。
@@ -558,7 +592,9 @@ pub(super) fn subpage_trigger(
     hovered: bool,
     clip: Rect,
 ) {
-    picker_trigger(app, frame, rect, text, enabled, hovered, false, true, clip);
+    picker_trigger(
+        app, frame, rect, text, None, enabled, hovered, false, true, clip,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -567,6 +603,7 @@ fn picker_trigger(
     frame: &mut Frame<'_>,
     rect: Rect,
     text: &str,
+    swatch: Option<Color>,
     enabled: bool,
     hovered: bool,
     open: bool,
@@ -612,7 +649,14 @@ fn picker_trigger(
         clip,
     );
 
-    let x = rect.x + SETTINGS_POPUP_INSET;
+    let mut x = rect.x + SETTINGS_POPUP_INSET;
+    if let Some(col) = swatch {
+        let dot = Rect::new(x, rect.y + (rect.h - 10.0) / 2.0, 10.0, 10.0);
+        frame.rect_clipped(dot, col, 5.0, clip);
+        let ring = icons::rounded_outline(dot.x, dot.y, dot.w, dot.h, 5.0);
+        frame.stroke(&ring, 0.8, card_border(p), clip);
+        x = dot.right() + 7.0;
+    }
     let room = Rect::new(
         x,
         rect.y,
@@ -773,11 +817,18 @@ pub(super) fn text_input(
     None
 }
 
-/// 绘制统一带边框与内部分隔线的数值步进器 `[ − | 数值 | + ]`。
-pub(super) fn stepper(app: &App, frame: &mut Frame<'_>, rect: Rect, setting: Setting, clip: Rect) {
-    let p = &app.palette;
+/// 绘制统一带边框、支持直接点击中间值键入编辑的数值步进器 `[ − | 数值 | + ]`。
+pub(super) fn stepper(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    setting: Setting,
+    clip: Rect,
+) -> Option<Rect> {
+    let p = &{ app.palette };
     let parts = StepperParts::new(rect);
     let (value, at_min, at_max) = app.setting_value(setting);
+    let editing = matches!(&app.settings.editing, Some((s, _)) if *s == setting);
     let radius = RADIUS_ROW + 1.0;
 
     frame.rect_clipped(rect, pill_bg(p, false), radius, clip);
@@ -826,6 +877,32 @@ pub(super) fn stepper(app: &App, frame: &mut Frame<'_>, rect: Rect, setting: Set
         clip,
     );
 
+    if editing {
+        let focused = app.focus == Focus::Setting;
+        frame.rect_clipped(
+            parts.value.inset(-1.0, -1.0),
+            p.accent.alpha(0.85),
+            RADIUS_ROW,
+            clip,
+        );
+        frame.rect_clipped(parts.value, card_bg(p), RADIUS_ROW - 1.0, clip);
+        let (editing_setting, mut field) = app.settings.editing.take().expect("刚刚判断过在编辑");
+        let caret = draw_bar_field_sized(
+            app,
+            frame,
+            parts.value.inset(5.0, 0.0),
+            &mut field,
+            "",
+            focused,
+            app.fonts.ui,
+        );
+        app.settings.editing = Some((editing_setting, field));
+        return caret;
+    }
+
+    if setting.stepper_editable() && app.settings.hover == Some(SettingsPart::Field(setting)) {
+        frame.rect_clipped(parts.value, p.hover, 0.0, clip);
+    }
     let w = frame.measure(FontKind::Ui, app.fonts.ui, &value);
     let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
     caps_label(
@@ -837,6 +914,7 @@ pub(super) fn stepper(app: &App, frame: &mut Frame<'_>, rect: Rect, setting: Set
         p.text,
         clip,
     );
+    None
 }
 
 /// 绘制统一搜索框（带左侧放大镜、聚焦强调环、嵌入式输入框及右侧可选清除钮），返回光标矩形。

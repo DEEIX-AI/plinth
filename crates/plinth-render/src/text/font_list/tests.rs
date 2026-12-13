@@ -9,6 +9,8 @@ fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
         localized_name: None,
         aliases: Vec::new(),
         monospace: false,
+        serif: false,
+        system: false,
         latin: true,
         cjk: false,
         file: FontFile::first("a.ttf"),
@@ -32,6 +34,8 @@ fn font_family_matches_localized_aliases_and_normalized_queries() {
         localized_name: Some("思源黑体".to_owned()),
         aliases: vec!["SourceHanSansSC-Regular".to_owned()],
         monospace: false,
+        serif: false,
+        system: false,
         latin: true,
         cjk: true,
         file: FontFile::first("SourceHanSansSC.otf"),
@@ -77,7 +81,13 @@ fn installed_families_report_latin_cjk_traits_and_index_lookup() {
         "localized Chinese family name should resolve to PingFang SC"
     );
     if std::path::Path::new("/System/Library/Fonts/Supplemental/Iowan Old Style.ttc").is_file() {
-        assert!(find_installed_family("Iowan Old Style").is_some());
+        let iowan = find_installed_family("Iowan Old Style").unwrap();
+        assert!(fonts[iowan].serif);
+        assert!(fonts[iowan].system);
     }
+    assert!(
+        find_installed_family("Apple Braille").is_none(),
+        "non-text symbol/braille utility fonts should be filtered from installed catalog"
+    );
     assert_eq!(find_installed_family("plinth-no-such-font"), None);
 }

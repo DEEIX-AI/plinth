@@ -66,7 +66,7 @@ impl FontSubpageLayout {
         scroll: f32,
         reset_w: f32,
         refresh_w: f32,
-        filter_widths: [f32; 3],
+        _filter_widths: [f32; 5],
     ) -> Self {
         let x = body.x + SETTINGS_PAD;
         let group_w = (body.w - SETTINGS_PAD * 2.0).max(0.0);
@@ -131,7 +131,7 @@ impl FontSubpageLayout {
             y += 14.0;
         }
 
-        // Obsidian 风格统一字库卡片：顶部内嵌搜索栏 + 筛选胶囊 + 刷新按钮，下方极简实时字体列表。
+        // 统一字库卡片：第一行搜索栏 + 刷新按钮，第二行 5 段国际化筛选胶囊，下方实时字体列表。
         let catalog_top = y;
         let toolbar_y = y + TOOLBAR_PAD;
         let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
@@ -141,34 +141,24 @@ impl FontSubpageLayout {
             refresh_box_w,
             SETTINGS_CONTROL_H,
         );
-        let seg_ws: [f32; 3] = filter_widths.map(|w| (w + 18.0).max(46.0));
-        let natural_track_w = seg_ws.iter().sum::<f32>() + 4.0;
-        let max_track_w = ((group_w - refresh_box_w - 8.0) * 0.48).max(110.0);
-        let track_w = natural_track_w.min(max_track_w);
-        let scale = if natural_track_w > 0.0 {
-            (track_w - 4.0) / seg_ws.iter().sum::<f32>()
-        } else {
-            1.0
-        };
-        let filter_track = Rect::new(
-            refresh.x - 8.0 - track_w,
-            toolbar_y,
-            track_w,
-            SETTINGS_CONTROL_H,
-        );
-        let inner = filter_track.inset(2.0, 2.0);
-        let mut sx = inner.x;
-        let mut filter_rects = Vec::with_capacity(3);
-        for (filter, raw_w) in FontFilter::ALL.into_iter().zip(seg_ws) {
-            let w = raw_w * scale;
-            filter_rects.push((filter, Rect::new(sx, inner.y, w, inner.h)));
-            sx += w;
-        }
         let search_x = x + TOOLBAR_PAD;
-        let search_w = (filter_track.x - TOOLBAR_GAP - search_x).max(80.0);
+        let search_w = (refresh.x - TOOLBAR_GAP - search_x).max(80.0);
         let search = Rect::new(search_x, toolbar_y, search_w, SETTINGS_CONTROL_H);
         let search_clear = search_non_empty.then(|| search_clear_button(search, search.right()));
-        y = toolbar_y + SETTINGS_CONTROL_H + 10.0;
+
+        let filter_y = toolbar_y + SETTINGS_CONTROL_H + 8.0;
+        let track_w = (group_w - TOOLBAR_PAD * 2.0).max(160.0);
+        let filter_track = Rect::new(x + TOOLBAR_PAD, filter_y, track_w, SETTINGS_CONTROL_H);
+        let inner = filter_track.inset(2.0, 2.0);
+        let seg_w = inner.w / FontFilter::ALL.len() as f32;
+        let mut filter_rects = Vec::with_capacity(FontFilter::ALL.len());
+        for (i, filter) in FontFilter::ALL.into_iter().enumerate() {
+            filter_rects.push((
+                filter,
+                Rect::new(inner.x + i as f32 * seg_w, inner.y, seg_w, inner.h),
+            ));
+        }
+        y = filter_y + SETTINGS_CONTROL_H + 10.0;
 
         let custom_error_rect = if has_custom_error {
             let err = Rect::new(x + SETTINGS_INSET, y - 4.0, sep_w, CUSTOM_ERR_H);

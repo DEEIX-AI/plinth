@@ -477,7 +477,6 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::Increase(s) => StepperParts::new(layout.row(s).unwrap().control).plus,
         SettingsPart::Segment(s, i) => layout.segment_rects(s).unwrap()[i],
         SettingsPart::ThemeMixShuffle => layout.theme_bar.shuffle,
-        SettingsPart::ThemeStudioOpen => layout.theme_bar.studio,
         SettingsPart::ThemeMixSave => layout.theme_bar.save.unwrap(),
         SettingsPart::ThemeMixReset => layout.theme_bar.reset.unwrap(),
         SettingsPart::ThemeStudio(_) => {

@@ -149,7 +149,7 @@ fn theme_studio_opens_paints_all_tabs_and_restores_preview_on_close() {
     app.settings_show_page(SettingsPage::Appearance);
     paint(&mut app);
 
-    click_part(&mut app, SettingsPart::ThemeStudioOpen);
+    click_part(&mut app, SettingsPart::Action(Setting::ThemeStudio));
     assert!(app.settings.theme_studio().is_some());
     assert!(app.theme_preview.is_some());
     assert!(app.settings_layout().theme_studio_layout.is_some());
@@ -566,6 +566,119 @@ fn theme_studio_polarity_floating_picker_dismiss_and_input_consistency() {
 
     app.theme_studio_set_tab(ThemeStudioTab::Source);
     maybe_shoot(&mut app, "07_source_tab");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn appearance_typography_accent_and_font_picker_ux() {
+    use crate::app::settings::FontFilter;
+
+    let maybe_shoot = |app: &mut App, name: &str| {
+        if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
+            shoot(app, name);
+        } else {
+            paint(app);
+        }
+    };
+    let mid = |r: Rect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
+
+    let dir = search_folder("appearance-ux-v2");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    // 确保主题预设使用清晰可见的强调色以检查强调色存在感与内联色点
+    app.set_accent_color(Some("#3975B1".to_owned()));
+    maybe_shoot(&mut app, "v2_01_appearance_light");
+
+    // 1. 验证内容宽度分段控件：[窄 | 标准 | 宽 | 全宽]
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
+    app.settings.scroll = 360.0;
+    maybe_shoot(&mut app, "v2_01b_appearance_typography");
+    {
+        let layout = app.settings_layout();
+        let segs = layout.segment_rects(Setting::ContentWidth).unwrap();
+        assert_eq!(segs.len(), 4);
+        let narrow = segs[0];
+        click(&mut app, mid(narrow));
+        assert_eq!(
+            app.config.markdown_text_width,
+            Some(plinth_config::TextWidth::Narrow)
+        );
+        assert_eq!(
+            app.markdown_content_width(),
+            crate::app::preview::markdown::laid::NARROW_WIDTH
+        );
+        click_part(&mut app, SettingsPart::Segment(Setting::ContentWidth, 1));
+        assert_eq!(
+            app.config.markdown_text_width,
+            Some(plinth_config::TextWidth::Standard)
+        );
+    }
+
+    // 2. 验证排版步进器：直接显示数值/px/em，支持点击中间数字内联修改与最小/最大边界限制
+    assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15px");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.5");
+    let value_rect = StepperParts::new(
+        app.settings_layout()
+            .row(Setting::MarkdownFontSize)
+            .unwrap()
+            .control,
+    )
+    .value;
+    click(&mut app, mid(value_rect));
+    assert_eq!(app.focus, Focus::Setting);
+    assert!(matches!(
+        &app.settings.editing,
+        Some((Setting::MarkdownFontSize, _))
+    ));
+    maybe_shoot(&mut app, "v2_03_appearance_stepper_editing");
+
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("99");
+        true
+    });
+    app.settings_commit_field();
+    assert_eq!(app.config.markdown_font_size, Some(28.0));
+    assert!(app.setting_value(Setting::MarkdownFontSize).2);
+
+    app.settings_start_editing(Setting::MarkdownFontSize);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("6px");
+        true
+    });
+    app.settings_commit_field();
+    assert_eq!(app.config.markdown_font_size, Some(12.0));
+    assert!(app.setting_value(Setting::MarkdownFontSize).1);
+
+    app.settings_adjust(Setting::MarkdownFontSize, true);
+    assert_eq!(app.config.markdown_font_size, Some(13.0));
+    app.settings_adjust(Setting::LineHeight, true);
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.6");
+
+    // 深色模式 + 显式强调色外观预览
+    app.settings.scroll = 0.0;
+    app.set_theme_choice(ThemeChoice::Dark);
+    app.set_accent_color(Some("#B45309".to_owned()));
+    maybe_shoot(&mut app, "v2_02_appearance_dark");
+
+    // 3. 字体二级页面：5 段国际化 Tab（全部 / 推荐 / 系统 / 衬线 / 等宽）+ 零乱码渲染
+    app.set_theme_choice(ThemeChoice::Light);
+    app.set_accent_color(None);
+    app.open_font_subpage(Setting::UiFont);
+    maybe_shoot(&mut app, "v2_04_font_picker_all");
+
+    app.font_subpage_set_filter(FontFilter::Recommended);
+    assert!(!app.filtered_catalog_indices().is_empty());
+    maybe_shoot(&mut app, "v2_05_font_picker_recommended");
+
+    app.font_subpage_set_filter(FontFilter::Serif);
+    maybe_shoot(&mut app, "v2_06_font_picker_serif");
+
+    app.font_subpage_set_filter(FontFilter::Monospace);
+    maybe_shoot(&mut app, "v2_07_font_picker_mono");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

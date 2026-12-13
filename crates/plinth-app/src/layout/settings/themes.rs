@@ -13,7 +13,6 @@ pub(crate) const BAR_BTN_PAD_X: f32 = 24.0;
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ThemeBarLayout {
     pub shuffle: Rect,
-    pub studio: Rect,
     pub save: Option<Rect>,
     pub reset: Option<Rect>,
     pub install: Option<Rect>,
@@ -49,7 +48,6 @@ pub(crate) fn compute(
     };
 
     let shuffle = take(t!("settings-theme-mix-shuffle"));
-    let studio = take(t!("settings-theme-studio-btn"));
     let save = (mixer_active && native).then(|| take(t!("settings-theme-mix-save")));
     let reset = mixer_active.then(|| take(t!("settings-theme-mix-reset")));
     let install = native.then(|| take(t!("settings-install-theme")));
@@ -57,7 +55,6 @@ pub(crate) fn compute(
     *y = top + BAR_H + BAR_BOTTOM_GAP;
     ThemeBarLayout {
         shuffle,
-        studio,
         save,
         reset,
         install,

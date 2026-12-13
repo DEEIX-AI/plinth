@@ -89,11 +89,11 @@ pub(crate) fn hsv_to_rgba(h: f32, s: f32, v: f32, a: f32) -> Rgba {
 pub(crate) fn field_meta(field: ThemeStudioField, zh: bool) -> (&'static str, &'static str) {
     match (field, zh) {
         (ThemeStudioField::MetaName, true) => {
-            ("主题名称", "外观主题选择器与工作室预览中显示的标题")
+            ("主题名称", "外观主题选择器与主题自定义中显示的标题")
         }
         (ThemeStudioField::MetaName, false) => (
             "Theme Name",
-            "Shown in Appearance settings and Studio preview",
+            "Shown in Appearance settings and theme customization",
         ),
         (ThemeStudioField::MetaId, true) => ("主题标识 ID", "用户主题目录名与配置文件中的稳定 ID"),
         (ThemeStudioField::MetaId, false) => {

@@ -74,8 +74,6 @@ pub enum SettingsPart {
     Segment(Setting, usize),
     /// 顶部主题操作条：一键随机主题。
     ThemeMixShuffle,
-    /// 顶部主题操作条：打开「主题工作室」。
-    ThemeStudioOpen,
     /// 顶部主题操作条：保存当前随机主题为本地主题。
     ThemeMixSave,
     /// 顶部主题操作条：还原到已选主题。
@@ -676,9 +674,6 @@ impl SettingsLayout {
         if bar.shuffle.contains(x, y) {
             return Some(SettingsPart::ThemeMixShuffle);
         }
-        if bar.studio.contains(x, y) {
-            return Some(SettingsPart::ThemeStudioOpen);
-        }
         if bar.save.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::ThemeMixSave);
         }
@@ -725,6 +720,8 @@ impl SettingsLayout {
                     Some(SettingsPart::Decrease(row.setting))
                 } else if parts.plus.contains(x, y) {
                     Some(SettingsPart::Increase(row.setting))
+                } else if row.setting.stepper_editable() && parts.value.contains(x, y) {
+                    Some(SettingsPart::Field(row.setting))
                 } else {
                     None
                 }
