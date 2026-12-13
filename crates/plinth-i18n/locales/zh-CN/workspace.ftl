@@ -323,6 +323,10 @@ workspace-status-chars = { $count } 字符
 workspace-status-chars-selected = { $selected } / { $count } 字符
 workspace-status-lines = { $count } 行
 workspace-status-read-time = 约 { $minutes } 分钟阅读
+workspace-status-date-just-now = 刚刚
+workspace-status-date-minutes-ago = { $minutes } 分钟前
+workspace-status-date-today = 今天 { $time }
+workspace-status-date-yesterday = 昨天 { $time }
 workspace-status-library-notes = { $count } 篇笔记
 workspace-status-library-folders = { $count } 个文件夹
 workspace-status-no-document = 未打开文档
@@ -478,25 +482,6 @@ workspace-prompt-copied-limited = 已复制 { $count } 个文本文件，已达�
 workspace-tree-modified-order = 按修改时间从新到旧
 workspace-tree-manual-order = 手动排序
 workspace-new-tab = 新标签页
-
-## 浮动文档信息卡与字数统计。
-
-doc-popover-tab-stats = 统计
-doc-popover-tab-outline = 大纲
-doc-popover-tab-backlinks = 反向链接
-doc-stats-empty = 打开文档以查看统计信息
-doc-stats-words = 字数
-doc-stats-chars = 字符
-doc-stats-paragraphs = 段落
-doc-stats-read-time = 阅读时间
-doc-stats-read-minutes = { $minutes } 分钟
-doc-stats-modified = 编辑日期
-doc-stats-created = 创建日期
-doc-stats-status-saved = 已保存
-doc-stats-status-modified = 有未保存修改
-doc-stats-status-readonly = 只读
-doc-backlinks-empty = 无反向链接
-doc-backlinks-planned-desc = 指向当前文档的反向链接与上下文片段将在后续版本中在此展示。
 workspace-recent-cleared = 已清空最近打开的文件与目录
 workspace-local-history-placeholder = 按时间或内容片段筛选本地版本快照…
 workspace-local-history-empty = 当前文档暂无本地历史版本（每次保存时自动记录）
@@ -516,3 +501,20 @@ workspace-unused-images-detail = 共计 { $size }：
 
     { $list }
 workspace-unused-images-more = 另有 { $count } 张
+
+workspace-picker-themes = { $count } 个主题
+workspace-picker-themes-placeholder = 输入主题名称…
+workspace-picker-no-matching-themes = 无匹配的主题
+workspace-picker-theme-builtin = 内置
+workspace-picker-theme-custom = 自定义
+
+workspace-backlinks-title = 反向链接
+workspace-backlinks-empty = 暂无指向当前笔记的反向链接
+workspace-status-backlinks = { $count } 条反向链接
+workspace-status-words-tip = 切换字数统计单位
+workspace-status-zoom-tip = 调整界面缩放比例
+workspace-status-backlinks-tip = 在侧栏中查看反向链接
+
+workspace-tree-created-order = 按创建时间排序
+workspace-merged-note-stem = 合并笔记
+workspace-notes-merged = 已将 { $count } 篇笔记合并为“{ $name }”

@@ -343,6 +343,17 @@ impl Config {
             WordCountUnit,
             |name| t!("config-word-count-unit-invalid", name = name)
         ),
+        bool_field!("statusBarShowWords", status_bar_show_words),
+        bool_field!("statusBarShowLines", status_bar_show_lines),
+        bool_field!("statusBarShowReadTime", status_bar_show_read_time),
+        bool_field!("statusBarShowModified", status_bar_show_modified),
+        bool_field!("statusBarShowCreated", status_bar_show_created),
+        enum_field!(
+            "statusBarDateFormat",
+            status_bar_date_format,
+            StatusBarDateFormat,
+            |name| t!("config-status-bar-date-format-invalid", name = name)
+        ),
         Field {
             // 已移除性能悬浮监控：兼容旧配置文件，静默忽略并在写回时省略。
             key: "perfHud",
@@ -492,6 +503,9 @@ impl Config {
         bool_field!("autoPairCjk", markdown_auto_pair_cjk),
         bool_field!("cornerQuotes", markdown_corner_quotes),
         bool_field!("cjkShortcuts", markdown_cjk_shortcuts),
+        bool_field!("smartQuotes", markdown_smart_quotes),
+        bool_field!("smartDashes", markdown_smart_dashes),
+        bool_field!("textReplacements", markdown_text_replacements),
         enum_field!(
             "linkClick",
             markdown_link_click,
@@ -501,6 +515,7 @@ impl Config {
         bool_field!("copyAsMarkdown", markdown_copy_as_markdown),
         bool_field!("pasteHtmlAsMarkdown", markdown_paste_html_as_markdown),
         bool_field!("spellCheck", markdown_spell_check),
+        bool_field!("spellAutoCorrect", markdown_spell_auto_correct),
         Field {
             key: "spellCheckDictionary",
             read: |config, value, name, problems| {
@@ -600,7 +615,13 @@ impl Config {
     ];
 
     /// `update` 一节。
-    const UPDATE: &[Field<Self>] = &[bool_field!("autoCheck", update_auto_check)];
+    const UPDATE: &[Field<Self>] = &[
+        bool_field!("autoCheck", update_auto_check),
+        enum_field!("channel", update_channel, UpdateChannel, |name| t!(
+            "config-update-channel-invalid",
+            name = name
+        )),
+    ];
 
     /// `terminal` 一节。
     const TERMINAL: &[Field<Self>] = &[

@@ -130,7 +130,10 @@ pub fn is_known_english_word(word: &str, custom_dict: &[String]) -> bool {
     if lexicon_contains(&lower) {
         return true;
     }
-    for suffix in ["'s", "’s", "'t", "'re", "'ve", "'ll", "'d", "'m"] {
+    for suffix in [
+        "'s", "’s", "n't", "n’t", "'t", "’t", "'re", "’re", "'ve", "’ve", "'ll", "’ll", "'d", "’d",
+        "'m", "’m",
+    ] {
         if let Some(stem) = lower.strip_suffix(suffix)
             && lexicon_contains(stem)
         {

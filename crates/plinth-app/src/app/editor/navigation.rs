@@ -119,7 +119,7 @@ impl App {
         let Some(doc) = self.editor.active() else {
             return;
         };
-        if !doc.shows_text() {
+        if !doc.edits_text() {
             return;
         }
         let key = (doc.id, doc.selection.head, doc.revision);
@@ -202,10 +202,18 @@ impl App {
             let Some(doc) = app.editor.active() else {
                 return;
             };
+            if !doc.edits_text() {
+                return;
+            }
             let pos = doc.text().line_col_to_pos(line, col);
             let line = doc.text().line_of(pos);
-            app.scroll_to_line(line, 1.0 / 3.0, true);
+            let live = app.markdown_live();
             app.select(pos, pos);
+            if live {
+                app.ensure_caret_visible();
+            } else {
+                app.scroll_to_line(line, 1.0 / 3.0, true);
+            }
         });
         true
     }

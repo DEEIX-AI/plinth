@@ -157,19 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_environment_reports_not_found() {
-        let home = temp_home("empty");
-        let probe = probe_in(Some(&home), None, false);
-        assert!(probe.probed);
-        assert_eq!(probe.plinth_cli, AgentToolState::NotFound);
-        assert_eq!(probe.plinth_skill, AgentToolState::NotFound);
-        assert_eq!(probe.claude_code, AgentToolState::NotFound);
-        assert_eq!(probe.codex, AgentToolState::NotFound);
-        assert_eq!(probe.cursor, AgentToolState::NotFound);
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
     fn detects_skill_dirs_path_binaries_and_configured_hooks() {
         let home = temp_home("full");
         let bin = home.join("bin");

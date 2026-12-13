@@ -22,8 +22,15 @@ export function msiVersion(version) {
 const releases = "https://github.com/DEEIX-AI/plinth/releases";
 
 // Stable clients read appcasts from GitHub's latest release; beta clients read the rolling `beta` release.
+export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
+export const BETA_CHANNEL_BASE = `${releases}/download/beta`;
 export const channelOf = (version) => version.includes("-") ? "beta" : "stable";
-export const channelBase = (version) => `${releases}${channelOf(version) === "beta" ? "/download/beta" : "/latest/download"}`;
+export const channelBase = (version) => channelOf(version) === "beta" ? BETA_CHANNEL_BASE : STABLE_CHANNEL_BASE;
+export const updateChannels = (version) => (
+  channelOf(version) === "beta"
+    ? `beta=${BETA_CHANNEL_BASE} stable=${STABLE_CHANNEL_BASE}`
+    : `stable=${STABLE_CHANNEL_BASE} beta=${BETA_CHANNEL_BASE}`
+);
 export const releaseAssetUrl = (version, name) => `${releases}/download/${encodeURIComponent(`v${version}`)}/${encodeURIComponent(name)}`;
 
 function releaseConfig({ version, thumbprint, key }) {
@@ -31,7 +38,7 @@ function releaseConfig({ version, thumbprint, key }) {
   return {
     version, channel: channelOf(version), productName: "plinth", identifier: "io.github.loosand.plinth",
     msiVersion: msiVersion(version), certificateThumbprint: thumbprint?.toUpperCase() ?? "",
-    updateChannels: `${channelOf(version)}=${channelBase(version)}`, updatePublicKey: publicKey(key),
+    updateChannels: updateChannels(version), updatePublicKey: publicKey(key),
   };
 }
 

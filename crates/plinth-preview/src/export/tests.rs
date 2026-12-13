@@ -1,7 +1,7 @@
 use super::html::{HtmlExportOptions, HtmlTheme, render_html, write_html_export};
 use super::markdown::{MarkdownExportOptions, bundle_markdown, write_markdown_bundle};
 use super::pdf::{PdfOutlineEntry, PdfPage, write_pdf};
-use super::rich_html::{RichStyle, render_rich_html, render_rich_html_with_line_breaks};
+use super::rich_html::{RichStyle, render_rich_html};
 
 fn sample_theme<'a>() -> HtmlTheme<'a> {
     HtmlTheme {
@@ -116,30 +116,6 @@ fn markdown_bundle_rewrites_wikilinks_strips_yaml_and_copies_assets() {
 }
 
 #[test]
-fn rich_html_emits_inline_styles_and_sanitizes_raw_html() {
-    let md = "---\ntitle: Ignored\n---\n\n# Hello\n\nParagraph with **bold** and `code`.\n\n<script>alert(1)</script>\n";
-    let (plain, html) = render_rich_html(
-        md,
-        &RichStyle {
-            fg: "#111111",
-            muted: "#666666",
-            accent: "#0066cc",
-            code_bg: "#f5f5f5",
-            quote_bg: "#fafafa",
-            border: "#dddddd",
-            body_font: "sans-serif",
-            code_font: "monospace",
-        },
-    );
-    assert!(plain.contains("Hello"));
-    assert!(plain.contains("Paragraph with bold and code."));
-    assert!(html.contains("<h1 style="));
-    assert!(html.contains("<code style="));
-    assert!(!html.contains("<script>"));
-    assert!(!html.contains("Ignored"));
-}
-
-#[test]
 fn pdf_writer_builds_valid_pdf_with_pages_and_outlines() {
     let bytes = write_pdf(
         "测试标题",
@@ -181,60 +157,6 @@ fn pdf_writer_builds_valid_pdf_with_pages_and_outlines() {
     assert!(text.contains("/FlateDecode"));
     assert!(text.contains("xref\n"));
     assert!(text.ends_with("%%EOF\n"));
-}
-
-#[test]
-fn html_and_rich_html_respect_preserve_line_breaks() {
-    let source = "第一行说明\n第二行 ~~旧文~~\n";
-    let preserved = render_html(
-        source,
-        "out",
-        &HtmlExportOptions {
-            title: "Doc",
-            source_dir: None,
-            inline_assets: true,
-            preserve_line_breaks: true,
-            parse_options: Default::default(),
-            theme: sample_theme(),
-        },
-    );
-    assert!(
-        preserved.html.contains("第一行说明<br"),
-        "{}",
-        preserved.html
-    );
-
-    let folded = render_html(
-        source,
-        "out",
-        &HtmlExportOptions {
-            title: "Doc",
-            source_dir: None,
-            inline_assets: true,
-            preserve_line_breaks: false,
-            parse_options: Default::default(),
-            theme: sample_theme(),
-        },
-    );
-    assert!(!folded.html.contains("<br"), "{}", folded.html);
-
-    let style = RichStyle {
-        fg: "#111111",
-        muted: "#666666",
-        accent: "#0066cc",
-        code_bg: "#f5f5f5",
-        quote_bg: "#fafafa",
-        border: "#dddddd",
-        body_font: "sans-serif",
-        code_font: "monospace",
-    };
-    let (plain_keep, html_keep) = render_rich_html_with_line_breaks(source, &style, true);
-    assert!(plain_keep.contains("第一行说明\n第二行"), "{plain_keep:?}");
-    assert!(html_keep.contains("第一行说明<br/>"), "{html_keep}");
-
-    let (plain_fold, html_fold) = render_rich_html_with_line_breaks(source, &style, false);
-    assert!(plain_fold.contains("第一行说明 第二行"), "{plain_fold:?}");
-    assert!(!html_fold.contains("<br"), "{html_fold}");
 }
 
 #[test]

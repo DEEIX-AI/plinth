@@ -29,7 +29,18 @@ impl App {
                 .as_ref()
                 .is_some_and(|w| w.multi_selected())
         {
-            return tree_selection_menu(self.tree_selected_files().len());
+            let mut menu = tree_selection_menu(self.tree_selected_files().len());
+            if !cfg!(target_arch = "wasm32") && self.tree_selected_markdown_files().len() >= 2 {
+                let insert_at = menu
+                    .iter()
+                    .position(|entry| matches!(entry, MenuEntry::Separator))
+                    .unwrap_or(menu.len());
+                menu.insert(
+                    insert_at,
+                    MenuEntry::Item(MenuCommand::TreeMergeNotes, true),
+                );
+            }
+            return menu;
         }
 
         // 目录自己的一行和空白处一样：不能改名、剪切、删除。
@@ -49,13 +60,11 @@ impl App {
             let is_image_or_svg = path.is_some_and(|p| {
                 plinth_preview::image::is_image(p) || plinth_preview::image::is_svg(p)
             });
-            let is_active_doc =
-                path.is_some() && self.editor.active().and_then(|d| d.path.as_deref()) == path;
-            let can_export = is_active_doc
-                && self
-                    .desktop_menu_state(crate::keymap::Action::ExportPdf)
-                    .enabled;
-            return notebook_note_first_file_menu(can_paste, is_image_or_svg, can_export);
+            let can_export = !cfg!(target_arch = "wasm32")
+                && !is_image_or_svg
+                && path.is_some_and(plinth_preview::markdown::is_markdown);
+            let pinned = path.is_some_and(|p| self.is_note_pinned(p));
+            return notebook_note_first_file_menu(can_paste, is_image_or_svg, can_export, pinned);
         }
         let mut menu = if self.notebook_sidebar() {
             notebook_tree_menu(kind, can_paste)
@@ -125,6 +134,8 @@ impl App {
             let selection = selection.unwrap_or_default();
             match command {
                 MenuCommand::OpenFiles => self.open_tree_selection(),
+                #[cfg(not(target_arch = "wasm32"))]
+                MenuCommand::TreeMergeNotes => self.merge_selected_notes(),
                 MenuCommand::CompareFiles => {
                     if let [left, right] = &self.tree_selected_files()[..] {
                         self.compare_files(left, right);
@@ -146,6 +157,7 @@ impl App {
             MenuCommand::OpenInNewTab => {
                 self.open_file_with(&target, false, true);
             }
+            MenuCommand::TreePinNote(pin) => self.set_note_pinned(&target, pin),
             MenuCommand::TreeOpenSplitRight => {
                 self.panes.dropped_into = None;
                 self.open_dropped_in_split(
@@ -253,6 +265,11 @@ impl App {
                 }
             }
             MenuCommand::Rename => self.start_rename(&target),
+            MenuCommand::TreeExport(format) => self.start_export_path(format, target),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::TreeDuplicateNote => self.duplicate_paths(vec![target]),
+            #[cfg(not(target_arch = "wasm32"))]
+            MenuCommand::TreeMoveTo => self.pick(Pick::MoveTo(vec![target])),
             MenuCommand::Delete => self.ask_delete(&target),
             MenuCommand::Cut => self.cut_entries(std::slice::from_ref(&target)),
             MenuCommand::Copy => self.copy_entry(&target),
@@ -263,14 +280,168 @@ impl App {
     }
 
     fn tree_file_markdown_source(&self, target: &Path) -> Option<String> {
-        let active_text = (self.editor.active().and_then(|d| d.path.as_deref()) == Some(target))
-            .then(|| {
-                self.editor
-                    .active()
-                    .and_then(|d| d.text().rope().map(|r| r.to_string()))
-            })
-            .flatten();
+        let active_text = self.open_file_markdown_source(target);
         active_text.or_else(|| plinth_backend::fs::read_to_string(target).ok())
+    }
+
+    fn open_file_markdown_source(&self, target: &Path) -> Option<String> {
+        self.editor
+            .documents
+            .iter()
+            .find(|d| d.holds_file_text() && d.path.as_deref() == Some(target))
+            .and_then(|d| d.text().rope().map(|r| r.to_string()))
+    }
+
+    pub(in crate::app) fn is_note_pinned(&self, path: &Path) -> bool {
+        let Some(ws) = &self.editor.workspace else {
+            return false;
+        };
+        if ws.is_pinned_note(path) {
+            return true;
+        }
+        plinth_config::files::canonicalize(path)
+            .ok()
+            .is_some_and(|canon| ws.is_pinned_note(&canon))
+    }
+
+    pub(in crate::app) fn set_note_pinned(&mut self, path: &Path, pin: bool) {
+        let on_disk = plinth_backend::fs::exists(path);
+        let key = if on_disk {
+            plinth_config::files::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        } else {
+            path.to_path_buf()
+        };
+        let changed = if let Some(ws) = &mut self.editor.workspace {
+            let mut changed = ws.set_note_pinned(key, pin);
+            if !pin && on_disk {
+                changed |= ws.set_note_pinned(path.to_path_buf(), false);
+            }
+            changed
+        } else {
+            false
+        };
+        if changed {
+            self.invalidate_flat_notes();
+            self.remember_session();
+            self.relayout();
+            self.request_redraw();
+        }
+    }
+
+    fn tree_selected_markdown_files(&self) -> Vec<PathBuf> {
+        self.tree_selected_files()
+            .into_iter()
+            .filter(|p| plinth_preview::markdown::is_markdown(p))
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn merge_selected_notes(&mut self) {
+        let notes = self.tree_selected_markdown_files();
+        if notes.len() < 2 {
+            return;
+        }
+        let Some(first) = notes.first() else {
+            return;
+        };
+        let Some(dir) = first
+            .parent()
+            .map(Path::to_path_buf)
+            .or_else(|| self.editor.root().map(Path::to_path_buf))
+        else {
+            return;
+        };
+        let Some(root) = self.folder_root(&dir) else {
+            return;
+        };
+
+        let mut sections = Vec::with_capacity(notes.len());
+        let mut front_matter = String::new();
+        for (idx, path) in notes.iter().enumerate() {
+            let text = match self.open_file_markdown_source(path) {
+                Some(t) => t,
+                None => match plinth_backend::fs::read_to_string(path) {
+                    Ok(t) => t,
+                    Err(error) => {
+                        self.notify(
+                            NoticeKind::Error,
+                            t!(
+                                "workspace-compare-read-failed",
+                                name = plinth_editor::display_name(path),
+                                error = error.to_string()
+                            ),
+                        );
+                        return;
+                    }
+                },
+            };
+            let normalized = text.replace("\r\n", "\n");
+            let body = if let plinth_preview::markdown::properties::Header::Valid { end, .. } =
+                plinth_preview::markdown::properties::header(&normalized)
+            {
+                if idx == 0 {
+                    front_matter = normalized[..end].trim_end().to_owned();
+                }
+                normalized[end..].trim()
+            } else {
+                normalized.trim()
+            };
+            let raw_name = plinth_editor::display_name(path);
+            let title = self.note_display_name(&raw_name);
+            let section = if body.starts_with("# ") {
+                body.to_owned()
+            } else if body.is_empty() {
+                format!("# {title}")
+            } else {
+                format!("# {title}\n\n{body}")
+            };
+            sections.push(section);
+        }
+
+        let mut merged = String::new();
+        if !front_matter.is_empty() {
+            merged.push_str(&front_matter);
+            merged.push_str("\n\n");
+        }
+        merged.push_str(&sections.join("\n\n---\n\n"));
+        merged.push('\n');
+
+        let first_stem = first
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Merged");
+        let suffix = t!("workspace-merged-note-stem");
+        let mut name = format!("{first_stem} - {suffix}.md");
+        let mut index = 2usize;
+        while plinth_backend::fs::symlink_metadata(dir.join(&name)).is_ok() {
+            name = format!("{first_stem} - {suffix} {index}.md");
+            index += 1;
+        }
+
+        match plinth_editor::create_at(&root, &dir, &name, EntryKind::File, merged.as_bytes()) {
+            Ok(dest) => {
+                if let Some(ws) = &mut self.editor.workspace {
+                    ws.created(&dest);
+                    if let Some(row) = ws.selected {
+                        self.scroll_tree_to(row, false);
+                    }
+                }
+                self.open_path(&dest);
+                self.invalidate_flat_notes();
+                self.picker_touched(vec![dest.clone()]);
+                self.notebook_search_changed(false, std::slice::from_ref(&dest));
+                self.flash(t!(
+                    "workspace-notes-merged",
+                    count = notes.len(),
+                    name = name
+                ));
+                self.request_redraw();
+            }
+            Err(error) => {
+                self.notify(NoticeKind::Error, error.to_string());
+            }
+        }
     }
 }
 
@@ -319,8 +490,9 @@ fn notebook_note_first_file_menu(
     can_paste: bool,
     is_image_or_svg: bool,
     can_export: bool,
+    pinned: bool,
 ) -> Vec<MenuEntry> {
-    use crate::keymap::Action;
+    use crate::app::export::ExportFormat;
     use MenuCommand::*;
     use MenuEntry::{Item, Separator, Submenu};
 
@@ -330,11 +502,15 @@ fn notebook_note_first_file_menu(
         Item(TreeCopyAsHtml, !is_image_or_svg),
         Item(TreeCopyAsPlainText, !is_image_or_svg),
     ];
-    let export = vec![
-        Item(DesktopAction(Action::ExportMarkdown), can_export),
-        Item(DesktopAction(Action::ExportHtml), can_export),
-        Item(DesktopAction(Action::ExportPdf), can_export),
+    #[cfg_attr(not(feature = "experimental-modules"), allow(unused_mut))]
+    let mut export = vec![
+        Item(TreeExport(ExportFormat::Markdown), can_export),
+        Item(TreeExport(ExportFormat::Html), can_export),
+        Item(TreeExport(ExportFormat::Pdf), can_export),
+        Item(TreeExport(ExportFormat::Png), can_export),
     ];
+    #[cfg(feature = "experimental-modules")]
+    export.push(Item(TreeExport(ExportFormat::Docx), can_export));
     let mut file_ops = Vec::new();
     if !cfg!(target_arch = "wasm32") {
         file_ops.push(Item(OpenDefaultApp, true));
@@ -360,7 +536,7 @@ fn notebook_note_first_file_menu(
         file_ops.push(Item(CopyImagePixels, true));
     }
 
-    let mut menu = vec![Item(TreePinNotePlanned, false)];
+    let mut menu = vec![Item(TreePinNote(!pinned), true)];
     if !cfg!(target_arch = "wasm32") {
         menu.push(Item(OpenInStandaloneWindow, true));
     }
@@ -378,8 +554,8 @@ fn notebook_note_first_file_menu(
         ),
         Separator,
         Item(Rename, true),
-        Item(TreeDuplicateNotePlanned, false),
-        Item(TreeMoveToPlanned, false),
+        Item(TreeDuplicateNote, !cfg!(target_arch = "wasm32")),
+        Item(TreeMoveTo, !cfg!(target_arch = "wasm32")),
         Item(Delete, true),
         Separator,
         Submenu(t!("menu-tree-file-ops-group").to_owned(), None, file_ops),

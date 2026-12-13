@@ -1,21 +1,33 @@
 //! 状态栏绘制。
 //!
-//! 左侧是当前文档的路径和临时消息；右侧在写作模式下针对 Markdown 笔记直接显示字数、行数与
-//! 预计阅读时间，无文档或浏览笔记本库时显示工作区摘要；非 Markdown 文档附带光标位置、编码和
-//! 语言。
+//! 写作模式下采用右下角离边悬浮的极细微胶囊（Plinth 风格）：全圆角、1 px 极细轮廓线、
+//! 更轻小的排印字号，并以小图标承载可配置的创建/编辑日期及字数/行数/阅读时长。
+//! 传统多标签与单行工作台模式下保留完整底栏、路径面包屑及只读/设置按钮。
 
 use plinth_core::Lines;
 use plinth_i18n::t;
 
 use super::*;
-use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, indent_label};
-use crate::icons::Direction;
+use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, StatusRow, indent_label};
+use crate::icons::{Direction, LucideIcon};
 
 /// 路径中相邻两段文字之间的距离（逻辑像素），箭头绘制在正中。
 const CRUMB_GAP: f32 = 22.0;
 
-/// 状态栏右侧相邻两项之间的距离（逻辑像素）。
+/// 传统底栏右侧相邻两项之间的距离（逻辑像素）。
 const STATUS_GAP: f32 = 15.0;
+
+/// 写作模式右下角微胶囊相邻两项之间的距离（逻辑像素）。
+const WRITING_STATUS_GAP: f32 = 11.0;
+
+/// 写作模式右下角悬浮微胶囊高度、左右内边距与距窗口右/底边留白（逻辑像素）。
+const PILL_H: f32 = 20.0;
+const PILL_PAD_X: f32 = 11.0;
+const PILL_MARGIN_R: f32 = 10.0;
+const PILL_MARGIN_B: f32 = 4.0;
+
+/// 创建/编辑日期前缀小图标所占宽度（逻辑像素）：10 px 图标 + 3.5 px 间距。
+pub(in crate::view) const DATE_ICON_W: f32 = 13.5;
 
 /// 路径中一段的底色在文字两侧各超出的宽度（逻辑像素）。
 ///
@@ -23,13 +35,45 @@ const STATUS_GAP: f32 = 15.0;
 /// 底色与相邻箭头之间还留有约 3.6 逻辑像素的间隙（`CRUMB_GAP / 2 - CRUMB_PAD - 2.4`）。
 const CRUMB_PAD: f32 = 5.0;
 
+/// 写作模式状态栏微排印字号（逻辑像素）：比正文辅助文字轻一档，兼顾易读与克制感。
+pub(in crate::view) fn writing_status_font_size(app: &App) -> f32 {
+    (app.fonts.ui_small - 1.0).max(10.0)
+}
+
+/// 在 `pill` 区域绘制 Plinth 风格的悬浮微胶囊（全圆角 + 1 px 极细轮廓线）。
+pub(in crate::view) fn draw_status_pill(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    pill: Rect,
+    clip: Rect,
+) {
+    let r = (pill.h / 2.0).min(pill.w / 2.0);
+    let draw_clip = pill.intersect(clip);
+    if draw_clip.w <= 0.0 || draw_clip.h <= 0.0 {
+        return;
+    }
+    frame.rect_clipped(pill, p.secondary_bg(), r, draw_clip);
+    let outline = icons::rounded_outline(
+        pill.x + 0.5,
+        pill.y + 0.5,
+        (pill.w - 1.0).max(0.0),
+        (pill.h - 1.0).max(0.0),
+        (r - 0.5).max(0.5),
+    );
+    frame.stroke(&outline, 1.0, p.chrome_border(), draw_clip);
+}
+
 /// 文档组的项，按从左到右的顺序。
 const DOCUMENT: &[StatusKey] = &[
     StatusKey::WorkspaceInfo,
     StatusKey::SaveState,
+    StatusKey::CreatedDate,
+    StatusKey::ModifiedDate,
     StatusKey::Words,
     StatusKey::Lines,
     StatusKey::ReadTime,
+    StatusKey::Backlinks,
+    StatusKey::Zoom,
     StatusKey::Position,
     StatusKey::LineEnding,
     StatusKey::Encoding,
@@ -59,25 +103,15 @@ const UPDATE_ERROR_TINT: (f32, f32) = (0.18, 0.27);
 /// 分支图标的线条超出内容左边的最大距离（逻辑像素，经验值），裁剪时为其留出余量。
 const ICON_OVERHANG: f32 = 2.0;
 
-/// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
-///
-/// `group` 列出该组可能出现的全部项，`entries` 是本帧要显示的项，宽度与不透明度由 `motion`
-/// 计算。`opacity` 为整组内容的不透明度，小于 1 时各项随之淡化且不可点击。返回时 `right` 位于
-/// 最左一项左侧一个 `STATUS_GAP` 处。
-#[allow(clippy::too_many_arguments)]
-fn draw_group(
+/// 按给定字号 `size` 测量一组状态项并同步进 [`StatusMotion`]。
+fn sync_group(
     frame: &mut Frame<'_>,
-    app: &App,
     motion: &mut StatusMotion,
     animate: bool,
     group: &[StatusKey],
     entries: Vec<(StatusKey, String, Option<StatusItem>)>,
-    opacity: f32,
-    bar: Rect,
-    right: &mut f32,
-    hits: &mut Vec<(Rect, StatusItem)>,
-) {
-    let size = app.fonts.ui_small;
+    size: f32,
+) -> Vec<StatusRow> {
     // 占用宽度按最宽的数字计算每一位数字：光标移动时位数不变，宽度也不变。
     let widest = ('0'..='9')
         .map(|digit| {
@@ -91,8 +125,9 @@ fn draw_group(
     let entries = entries
         .into_iter()
         .map(|(key, text, item)| {
-            let extra = match item {
-                Some(StatusItem::Update) => UPDATE_ICON,
+            let extra = match key {
+                StatusKey::Update => UPDATE_ICON,
+                StatusKey::CreatedDate | StatusKey::ModifiedDate => DATE_ICON_W,
                 _ => 0.0,
             };
             // 下载的百分比按「100%」计宽：从个位数涨到 100 时按钮不变宽。
@@ -112,16 +147,32 @@ fn draw_group(
             }
         })
         .collect();
+    motion.sync(group, entries, animate)
+}
 
+/// 绘制已同步的一组状态栏项（从 `right` 起向左排版）并收集可点击命中区域。
+#[allow(clippy::too_many_arguments)]
+fn draw_synced_group(
+    frame: &mut Frame<'_>,
+    app: &App,
+    rows: &[StatusRow],
+    size: f32,
+    gap: f32,
+    opacity: f32,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
     let p = &app.palette;
-    for row in motion.sync(group, entries, animate).into_iter().rev() {
+    for row in rows.iter().rev() {
         let w = row.width;
         *right -= w;
+        let pad_y = if bar.h <= PILL_H + 0.5 { 2.0 } else { 4.0 };
         let pill = Rect::new(
             *right - CRUMB_PAD,
-            bar.y + 4.0,
+            bar.y + pad_y,
             w + 2.0 * CRUMB_PAD,
-            bar.h - 8.0,
+            (bar.h - pad_y * 2.0).max(0.0),
         );
         // 更新按钮一直铺着底色，出现、消失时随宽度伸缩、随文字淡入淡出；图标在左端。
         if row.key == StatusKey::Update
@@ -151,15 +202,13 @@ fn draw_group(
             hits.push((pill, item));
         }
         // 内容靠右对齐（更新按钮除外，见下）。宽度过渡途中内容可能宽于占用宽度，超出部分不绘制，
-        // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：分支图标的线条略超出内容的左边，
-        // 不留时会被裁去。
+        // 以免与左侧的项重叠。裁剪范围向左多留 `ICON_OVERHANG`：图标线条略超出内容的左边。
         let clip = bar.intersect(Rect::new(
             *right - ICON_OVERHANG,
             bar.y,
             w + ICON_OVERHANG,
             bar.h,
         ));
-        // 更新按钮的文字紧跟在左端的图标后面，百分比按「100%」留出的空位在右边。
         let start = |content: f32| {
             if row.key == StatusKey::Update {
                 *right
@@ -169,24 +218,63 @@ fn draw_group(
         };
         if let Some((text, content, alpha)) = &row.previous {
             let x = start(*content);
-            draw_content(frame, app, x, bar, clip, text, row.key, alpha * opacity);
+            draw_content(
+                frame,
+                app,
+                x,
+                size,
+                bar,
+                clip,
+                text,
+                row.key,
+                alpha * opacity,
+            );
         }
         let (text, content) = &row.text;
         let x = start(*content);
-        draw_content(frame, app, x, bar, clip, text, row.key, row.alpha * opacity);
-        *right -= STATUS_GAP * row.share;
+        draw_content(
+            frame,
+            app,
+            x,
+            size,
+            bar,
+            clip,
+            text,
+            row.key,
+            row.alpha * opacity,
+        );
+        *right -= gap * row.share;
     }
 }
 
-/// 在 `x` 处绘制 `key` 一项的内容，不透明度为 `alpha`，超出 `clip` 的部分不绘制。
-///
-/// 工作树和分支的左侧是图标，右侧是下拉箭头。更新按钮的图标由 `draw_group` 画在按钮左端，
-/// 这里只画文字，颜色随按钮的状态变化。
+/// 从 `right` 起向左绘制状态栏右侧的一组项，并把可点击项的命中区域追加到 `hits`。
+#[allow(clippy::too_many_arguments)]
+fn draw_group(
+    frame: &mut Frame<'_>,
+    app: &App,
+    motion: &mut StatusMotion,
+    animate: bool,
+    group: &[StatusKey],
+    entries: Vec<(StatusKey, String, Option<StatusItem>)>,
+    opacity: f32,
+    bar: Rect,
+    right: &mut f32,
+    hits: &mut Vec<(Rect, StatusItem)>,
+) {
+    let size = app.fonts.ui_small;
+    let rows = sync_group(frame, motion, animate, group, entries, size);
+    draw_synced_group(
+        frame, app, &rows, size, STATUS_GAP, opacity, bar, right, hits,
+    );
+}
+
+/// 在 `x` 处以字号 `size` 绘制 `key` 一项的内容，不透明度为 `alpha`，超出 `clip` 的部分不绘制。
 #[allow(clippy::too_many_arguments)]
 fn draw_content(
     frame: &mut Frame<'_>,
     app: &App,
     x: f32,
+    size: f32,
     bar: Rect,
     clip: Rect,
     text: &str,
@@ -203,11 +291,35 @@ fn draw_content(
         Some(button) => button.colors(p, hovered).1,
         None => p.text_muted,
     };
-    let icon = match key {
+    let icon_w = match key {
         StatusKey::Update => UPDATE_ICON,
+        StatusKey::CreatedDate => {
+            let cy = text_icon_center_y(app, bar, size, text);
+            icons::lucide(
+                frame,
+                LucideIcon::Calendar,
+                (x + 5.0, cy),
+                10.0,
+                fade(p.text_dim),
+                clip,
+            );
+            DATE_ICON_W
+        }
+        StatusKey::ModifiedDate => {
+            let cy = text_icon_center_y(app, bar, size, text);
+            icons::lucide(
+                frame,
+                LucideIcon::Pencil,
+                (x + 5.0, cy),
+                10.0,
+                fade(p.text_dim),
+                clip,
+            );
+            DATE_ICON_W
+        }
         _ => 0.0,
     };
-    ui_text_small(frame, app, x + icon, bar, text, fade(ink), clip);
+    label(frame, app, size, (x + icon_w, bar), text, fade(ink), clip);
 }
 
 /// 状态栏上的更新按钮：按钮上写着点了会做什么，版本号、进度的细节和失败的原因在悬停提示里。
@@ -403,7 +515,7 @@ fn markdown_stats_entries(
         (
             StatusKey::Words,
             word_count_label(total, selected, unit),
-            None,
+            Some(StatusItem::Words),
         ),
         (
             StatusKey::Lines,
@@ -468,6 +580,8 @@ fn document_save_state(app: &App, doc: &plinth_editor::Document) -> Option<Strin
 fn writing_status_entries(
     app: &App,
     active_doc: Option<&plinth_editor::Document>,
+    created_date: Option<String>,
+    modified_date: Option<String>,
 ) -> Vec<(StatusKey, String, Option<StatusItem>)> {
     let Some(doc) = active_doc.filter(|d| d.edits_text() && !d.is_pending()) else {
         if app.library_shown() {
@@ -509,15 +623,40 @@ fn writing_status_entries(
         items.push((StatusKey::SaveState, state, None));
     }
     if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
+        if app.status_bar_show_created()
+            && let Some(date) = created_date
+        {
+            items.push((StatusKey::CreatedDate, date, None));
+        }
+        if app.status_bar_show_modified()
+            && let Some(date) = modified_date
+        {
+            items.push((StatusKey::ModifiedDate, date, None));
+        }
         if let Some((total, selected)) = app.word_count() {
             let read_words = app.read_word_count().unwrap_or(total);
-            items.extend(markdown_stats_entries(
-                doc,
-                total,
-                selected,
-                read_words,
-                app.word_count_unit(),
+            let [words, lines, read_time] =
+                markdown_stats_entries(doc, total, selected, read_words, app.word_count_unit());
+            if app.status_bar_show_words() {
+                items.push(words);
+            }
+            if app.status_bar_show_lines() {
+                items.push(lines);
+            }
+            if app.status_bar_show_read_time() {
+                items.push(read_time);
+            }
+        }
+        if let Some(count) = app.active_backlink_count().filter(|&n| n > 0) {
+            items.push((
+                StatusKey::Backlinks,
+                t!("workspace-status-backlinks", count = count),
+                Some(StatusItem::Backlinks),
             ));
+        }
+        let zoom = app.config.ui_zoom.unwrap_or(100);
+        if zoom != 100 {
+            items.push((StatusKey::Zoom, format!("{zoom}%"), Some(StatusItem::Zoom)));
         }
         return items;
     }
@@ -583,6 +722,213 @@ fn legacy_status_entries(
     items
 }
 
+/// 收集图片/SVG 预览状态项。
+fn picture_status_entries(
+    active_doc: Option<&plinth_editor::Document>,
+) -> Vec<(StatusKey, String, Option<StatusItem>)> {
+    let mut items = Vec::new();
+    if let Some(picture) = active_doc.and_then(|d| d.picture()) {
+        if !picture.missing().is_empty() {
+            let features = picture.missing().join(t!("workspace-list-separator"));
+            let text = t!("workspace-status-not-shown", features = features);
+            items.push((StatusKey::PictureMissing, text, None));
+        }
+        let size = format!("{} × {}", picture.width, picture.height);
+        items.push((StatusKey::PictureSize, size, None));
+        let file = plinth_preview::image::size_label(picture.file_size);
+        items.push((StatusKey::PictureFile, file, None));
+        items.push((StatusKey::PictureFormat, picture.format.to_owned(), None));
+    }
+    items
+}
+
+/// 收集 PDF 预览状态项。
+fn pdf_status_entries(app: &App) -> Vec<(StatusKey, String, Option<StatusItem>)> {
+    let mut items = Vec::new();
+    if !app.library_shown()
+        && let Some((page, total)) = app.preview.pdf.page
+    {
+        let text = t!("preview-pdf-page", page = page + 1, total = total);
+        items.push((StatusKey::PdfPage, text, None));
+    }
+    items
+}
+
+/// 测量一组已同步状态行与状态徽标从右向左排版时的总有效内容宽度。
+fn measure_dock_extent(groups: &[&[StatusRow]], chips: &[(f32, &str, bool)], gap: f32) -> f32 {
+    let mut offset = 0.0;
+    let mut max_extent = 0.0;
+    for rows in groups {
+        for row in rows.iter().rev() {
+            offset += row.width;
+            if row.width > 0.0 {
+                max_extent = offset;
+            }
+            offset += gap * row.share;
+        }
+    }
+    for &(w, _, _) in chips {
+        offset += w;
+        if w > 0.0 {
+            max_extent = offset;
+        }
+        offset += gap;
+    }
+    max_extent
+}
+
+/// 绘制写作模式状态栏：无全局底条与通栏分割线，仅在右下角渲染贴边微胶囊浮岛。
+fn draw_writing_status(app: &mut App, frame: &mut Frame<'_>, p: &Palette, bar: Rect) {
+    // 无缝融合编辑区底色，移除生硬的整条底栏背景与通栏顶线。
+    frame.rect(bar, p.editor_bg);
+
+    let active_path = (!app.library_shown())
+        .then(|| app.editor.active())
+        .flatten()
+        .filter(|d| !d.is_pending())
+        .and_then(|d| d.path.as_deref())
+        .map(std::path::Path::to_path_buf);
+    let (created_date, modified_date) = app.active_file_dates(active_path.as_deref());
+    if active_path
+        .as_deref()
+        .is_some_and(plinth_preview::markdown::is_markdown)
+        && app.library_root().is_some()
+    {
+        app.ensure_note_links();
+    }
+
+    let animate = app.animate_status();
+    let mut motion = std::mem::take(&mut app.status.motion);
+    let size = writing_status_font_size(app);
+    let active_doc = (!app.library_shown())
+        .then(|| app.editor.active())
+        .flatten();
+    let shown = active_doc.filter(|d| !d.is_pending() && d.edits_text());
+
+    let update_entries = update_button(app)
+        .map(|button| vec![(StatusKey::Update, button.label, Some(StatusItem::Update))])
+        .unwrap_or_default();
+    let update_rows = sync_group(
+        frame,
+        &mut motion,
+        animate,
+        &[StatusKey::Update],
+        update_entries,
+        size,
+    );
+    let picture_rows = sync_group(
+        frame,
+        &mut motion,
+        animate,
+        PICTURE,
+        picture_status_entries(active_doc),
+        size,
+    );
+    let pdf_rows = sync_group(
+        frame,
+        &mut motion,
+        animate,
+        PDF,
+        pdf_status_entries(app),
+        size,
+    );
+    let doc_entries = writing_status_entries(app, active_doc, created_date, modified_date);
+    let doc_rows = sync_group(frame, &mut motion, animate, DOCUMENT, doc_entries, size);
+
+    let mut chips: Vec<(f32, &'static str, bool)> = Vec::new();
+    if let Some(d) = shown {
+        for (active, text, locked) in [
+            (d.readonly, t!("workspace-status-readonly"), true),
+            (d.is_large(), t!("workspace-status-large-file"), false),
+        ] {
+            if active {
+                let icon_w = if locked { 12.0 } else { 0.0 };
+                let w = frame.measure(FontKind::Ui, size, text) + icon_w + 12.0;
+                chips.push((w, text, locked));
+            }
+        }
+    }
+
+    let extent = measure_dock_extent(
+        &[&update_rows, &picture_rows, &pdf_rows, &doc_rows],
+        &chips,
+        WRITING_STATUS_GAP,
+    );
+
+    let mut status_hits = Vec::new();
+    let dock_left = if extent > 0.0 {
+        let pill_h = PILL_H.min(bar.h);
+        let pill_w = (extent + PILL_PAD_X * 2.0).min((bar.w - PILL_MARGIN_R * 2.0).max(0.0));
+        let pill = Rect::new(
+            bar.right() - PILL_MARGIN_R - pill_w,
+            bar.bottom() - PILL_MARGIN_B.min((bar.h - pill_h) / 2.0).max(0.0) - pill_h,
+            pill_w,
+            pill_h,
+        );
+        draw_status_pill(frame, p, pill, bar);
+
+        let mut right = pill.right() - PILL_PAD_X;
+        let pill_clip = pill.intersect(bar);
+        for rows in [&update_rows, &picture_rows, &pdf_rows, &doc_rows] {
+            draw_synced_group(
+                frame,
+                app,
+                rows,
+                size,
+                WRITING_STATUS_GAP,
+                1.0,
+                pill,
+                &mut right,
+                &mut status_hits,
+            );
+        }
+        for (w, text, locked) in chips {
+            let chip = Rect::new(right - w, pill.y + 2.0, w, (pill.h - 4.0).max(12.0));
+            frame.rect_clipped(chip, p.sidebar_selected(), chip.h / 2.0, pill_clip);
+            let icon_w = if locked {
+                let cy = icon_center_y(app, chip, size);
+                icons::lock(frame, (chip.x + 10.0, cy), p.text_muted, pill_clip);
+                12.0
+            } else {
+                0.0
+            };
+            label(
+                frame,
+                app,
+                size,
+                (chip.x + 6.0 + icon_w, chip),
+                text,
+                p.text_muted,
+                pill_clip,
+            );
+            right = chip.x - WRITING_STATUS_GAP;
+        }
+        pill.x
+    } else {
+        bar.right()
+    };
+
+    let left_clip = Rect::new(bar.x, bar.y, (dock_left - 16.0 - bar.x).max(0.0), bar.h);
+    let room = left_clip.right() - (bar.x + 14.0);
+    if let Some(message) = app.status.message.as_deref()
+        && room > 60.0
+    {
+        let message = ellipsize(frame, message, size, room);
+        label(
+            frame,
+            app,
+            size,
+            (bar.x + 14.0, bar),
+            &message,
+            p.status_message,
+            left_clip,
+        );
+    }
+
+    app.status.motion = motion;
+    app.hits.status = status_hits;
+}
+
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、`StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
@@ -590,6 +936,12 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     if !app.status_bar_shown() {
         return;
     }
+
+    if app.writing_workspace() {
+        draw_writing_status(app, frame, p, bar);
+        return;
+    }
+
     frame.rect(bar, p.status_bar_bg);
     frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
     // 绘制各组时同时读取 `app`，因此过渡状态先移出，绘制结束后恢复。
@@ -597,21 +949,13 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let mut motion = std::mem::take(&mut app.status.motion);
 
     let doc = app.editor.active();
-    let writing = app.writing_workspace();
     let active_doc = (!app.library_shown()).then_some(doc).flatten();
-    // 写作模式下 Markdown 实时预览同样具备文本状态，不再以源码模式为限。
-    let shown = active_doc.filter(|d| {
-        !d.is_pending()
-            && if writing {
-                d.edits_text()
-            } else {
-                d.shows_text()
-            }
-    });
+    let shown = active_doc.filter(|d| !d.is_pending() && d.shows_text());
+
     let mut right = bar.right() - 14.0;
     let mut status_hits = Vec::new();
 
-    if !writing {
+    {
         let item = StatusItem::Settings;
         let slot = right - icons::SIDEBAR_WIDTH;
         right -= icons::SIDEBAR_WIDTH + STATUS_GAP;
@@ -629,8 +973,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
         status_hits.push((pill, item));
     }
 
-    // 只读开关仅在传统多标签模式保留；写作模式状态栏保持简洁。
-    if !writing && let Some(doc) = shown.filter(|doc| doc.can_lock()) {
+    if let Some(doc) = shown.filter(|doc| doc.can_lock()) {
         let item = StatusItem::ReadOnly;
         let slot = right - icons::SIDEBAR_WIDTH;
         right -= icons::SIDEBAR_WIDTH + STATUS_GAP;
@@ -674,26 +1017,13 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     // 图片、SVG 预览：依次显示图片大小（像素）、文件大小、格式，以及 SVG 中未能绘制的特性。
     // 切换源代码与预览的按钮在标签栏右端（`Layout::preview`）。
-    let mut items = Vec::new();
-    if let Some(picture) = active_doc.and_then(|d| d.picture()) {
-        if !picture.missing().is_empty() {
-            let features = picture.missing().join(t!("workspace-list-separator"));
-            let text = t!("workspace-status-not-shown", features = features);
-            items.push((StatusKey::PictureMissing, text, None));
-        }
-        let size = format!("{} × {}", picture.width, picture.height);
-        items.push((StatusKey::PictureSize, size, None));
-        let file = plinth_preview::image::size_label(picture.file_size);
-        items.push((StatusKey::PictureFile, file, None));
-        items.push((StatusKey::PictureFormat, picture.format.to_owned(), None));
-    }
     draw_group(
         frame,
         app,
         &mut motion,
         animate,
         PICTURE,
-        items,
+        picture_status_entries(active_doc),
         1.0,
         bar,
         &mut right,
@@ -701,29 +1031,20 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     );
 
     // PDF 预览：视口中线所在的页和总页数。
-    let mut items = Vec::new();
-    if !app.library_shown()
-        && let Some((page, total)) = app.preview.pdf.page
-    {
-        let text = t!("preview-pdf-page", page = page + 1, total = total);
-        items.push((StatusKey::PdfPage, text, None));
-    }
     draw_group(
         frame,
         app,
         &mut motion,
         animate,
         PDF,
-        items,
+        pdf_status_entries(app),
         1.0,
         bar,
         &mut right,
         &mut status_hits,
     );
 
-    let items = if writing {
-        writing_status_entries(app, active_doc)
-    } else if let Some(doc) = shown {
+    let items = if let Some(doc) = shown {
         legacy_status_entries(app, doc)
     } else {
         Vec::new()
@@ -767,7 +1088,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
 
     let left = Rect::new(bar.x, bar.y, (right - 16.0 - bar.x).max(0.0), bar.h);
     let mut x = bar.x + 14.0;
-    if !app.writing_workspace() && doc.is_some() {
+    if doc.is_some() {
         x = draw_crumbs(app, frame, left, left.w / 2.0) + 24.0;
     }
 

@@ -111,7 +111,7 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             frame.rect_clipped(card, p.tab_strip_hover(), RADIUS_TAB, tree);
         }
 
-        // 第 1 行：所属子目录与修改时间。
+        // 第 1 行：所属子目录与修改时间（置顶笔记在左侧显示图钉徽标）。
         let meta_row = Rect::new(text_x, row.y + 10.0, text_w, 14.0);
         let time_text = format_relative_time(item.modified_secs);
         let time_w = if time_text.is_empty() {
@@ -129,11 +129,32 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             );
             w + 8.0
         };
+        let pin_shift = if item.pinned {
+            icons::lucide(
+                frame,
+                icons::LucideIcon::Pin,
+                (text_x + 5.5, meta_row.y + meta_row.h * 0.5),
+                11.0,
+                p.accent.alpha(0.9),
+                tree,
+            );
+            15.0
+        } else {
+            0.0
+        };
         if !item.folder_label.is_empty() {
-            let folder_room = (text_w - time_w).max(0.0);
+            let folder_room = (text_w - time_w - pin_shift).max(0.0);
             if folder_room > 8.0 {
                 let folder = ellipsize(frame, &item.folder_label, small, folder_room);
-                ui_text_small(frame, app, text_x, meta_row, &folder, p.text_dim, tree);
+                ui_text_small(
+                    frame,
+                    app,
+                    text_x + pin_shift,
+                    meta_row,
+                    &folder,
+                    p.text_dim,
+                    tree,
+                );
             }
         }
 

@@ -26,7 +26,8 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, deleg
 use web_time::{Duration, Instant};
 use winit::window::Window;
 
-use crate::draw::canvas::Canvas;
+use crate::draw::canvas::{Canvas, IRect};
+use crate::region::Region;
 
 /// 生成备用 `shm_open` 共享内存段名所需的进程内递增计数。
 static SHM_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -47,6 +48,8 @@ struct Slot {
     height: u32,
     /// 是否正被合成器占用；合成器发出 `wl_buffer.release` 时清零。
     busy: Arc<AtomicBool>,
+    /// 该槽位距离上次提交经过的帧数（0 表示全新或未知）。
+    age: u32,
 }
 
 impl Slot {
@@ -89,6 +92,7 @@ impl Slot {
             width,
             height,
             busy,
+            age: 0,
         })
     }
 
@@ -152,6 +156,8 @@ pub(crate) struct WaylandPresenter {
     width: u32,
     /// 当前窗口客户区高度（物理像素），不小于 1。
     height: u32,
+    /// 当前尺寸下是否已提交过有效帧。
+    has_presented: bool,
 }
 
 impl WaylandPresenter {
@@ -186,6 +192,7 @@ impl WaylandPresenter {
             slots: Vec::new(),
             width: 1,
             height: 1,
+            has_presented: false,
         };
         let size = window.inner_size();
         presenter.resize(size.width, size.height, window.scale_factor());
@@ -195,8 +202,11 @@ impl WaylandPresenter {
     /// 更新画面尺寸（物理像素，小于 1 按 1 处理）；缩放比例由 `winit` 通过 `wl_surface` 与
     /// `wp_viewport` 自行同步，此处不额外覆盖。
     pub(crate) fn resize(&mut self, width: u32, height: u32, _scale: f64) {
-        self.width = width.max(1);
-        self.height = height.max(1);
+        let size = (width.max(1), height.max(1));
+        if size != (self.width, self.height) {
+            (self.width, self.height) = size;
+            self.has_presented = false;
+        }
     }
 
     /// 返回当前画面尺寸（物理像素）。
@@ -208,7 +218,7 @@ impl WaylandPresenter {
     pub(crate) fn frame(
         &mut self,
         timed: bool,
-        paint: impl FnOnce(Canvas<'_>),
+        paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<Region>,
     ) -> Option<Duration> {
         let _ = self.window.inner_size();
         let acquire_start = timed.then(Instant::now);
@@ -224,6 +234,7 @@ impl WaylandPresenter {
         let (width, height) = (self.width as usize, self.height as usize);
         let pixel_count = width * height;
         let slot = &mut self.slots[index];
+        let age = slot.age;
         slot.busy.store(true, Ordering::Release);
         let pre_present = acquire_start.map_or(Duration::ZERO, |t| t.elapsed());
 
@@ -232,23 +243,47 @@ impl WaylandPresenter {
         let px = unsafe {
             std::slice::from_raw_parts_mut(slot.mmap.as_mut_ptr().cast::<u32>(), pixel_count)
         };
-        paint(Canvas {
-            px,
-            width,
-            height,
-            stride: width,
-        });
+        let painted = paint(
+            Canvas::new(px, width, height, width),
+            (age > 0).then_some(age),
+        );
 
         let commit_start = timed.then(Instant::now);
         self.surface.attach(Some(&self.slots[index].buffer), 0, 0);
         if self.surface.version() >= 4 {
-            self.surface
-                .damage_buffer(0, 0, self.width as i32, self.height as i32);
+            let all = IRect::new(0, 0, self.width as i32, self.height as i32);
+            let mut damaged = false;
+            if let Some(region) = painted {
+                for rect in region.iter().map(|r| r.intersect(all)) {
+                    if !rect.is_empty() {
+                        self.surface.damage_buffer(
+                            rect.x0,
+                            rect.y0,
+                            rect.width() as i32,
+                            rect.height() as i32,
+                        );
+                        damaged = true;
+                    }
+                }
+            }
+            if !damaged {
+                self.surface
+                    .damage_buffer(0, 0, self.width as i32, self.height as i32);
+            }
         } else {
             self.surface.damage(0, 0, i32::MAX, i32::MAX);
         }
         self.surface.commit();
         let _ = self.connection.flush();
+
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            if i == index {
+                slot.age = 1;
+            } else if slot.age > 0 {
+                slot.age = slot.age.saturating_add(1);
+            }
+        }
+        self.has_presented = true;
 
         let present = pre_present + commit_start.map_or(Duration::ZERO, |t| t.elapsed());
         Some(present)
@@ -270,8 +305,15 @@ impl WaylandPresenter {
     /// 前后台切换不改变共享内存槽位，不作处理。
     pub(crate) fn set_foreground(&mut self, _foreground: bool) {}
 
+    /// Wayland 合成器保留当前表面内容直至下一帧提交。
+    pub(crate) fn retains(&self) -> bool {
+        self.has_presented
+    }
+
     /// 遮挡状态不释放 `wl_buffer`，不作处理。
-    pub(crate) fn set_occluded(&mut self, _occluded: bool) {}
+    pub(crate) fn set_occluded(&mut self, _occluded: bool) -> bool {
+        false
+    }
 
     /// 回收已释放但尺寸不再匹配的旧槽位。
     fn prune_stale_slots(&mut self) {

@@ -9,7 +9,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -82,10 +82,34 @@ pub enum Delivery {
     Download,
 }
 
+/// 更新通道下的两个子通道 feed 列表（正式版 / 测试版）。
+struct ChannelFeeds {
+    stable: Vec<String>,
+    beta: Vec<String>,
+}
+
+impl ChannelFeeds {
+    fn is_empty(&self) -> bool {
+        self.stable.is_empty() && self.beta.is_empty()
+    }
+
+    fn for_channel(&self, channel: plinth_config::UpdateChannel) -> &[String] {
+        let (primary, fallback) = match channel {
+            plinth_config::UpdateChannel::Stable => (&self.stable, &self.beta),
+            plinth_config::UpdateChannel::Beta => (&self.beta, &self.stable),
+        };
+        if primary.is_empty() {
+            fallback
+        } else {
+            primary
+        }
+    }
+}
+
 /// 启用后的更新器。
 struct Updater {
     /// 各通道 appcast 的完整下载地址。
-    feeds: Vec<String>,
+    feeds: ChannelFeeds,
     /// 核对签名用的公钥。
     key: VerifyingKey,
     /// 由应用自己更新的安装路径：AppImage 文件，或安装包安装的 `plinth.exe`；其他安装方式为
@@ -115,6 +139,50 @@ static WORK: Mutex<Work> = Mutex::new(Work {
 });
 /// 进程退出后是否启动新版本：由 [`restart`] 置位，由 [`cancel_restart`] 清除。
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
+const CHANNEL_UNSET: u8 = u8::MAX;
+const CHANNEL_STABLE: u8 = 0;
+const CHANNEL_BETA: u8 = 1;
+static CHANNEL: AtomicU8 = AtomicU8::new(CHANNEL_UNSET);
+
+fn encode_channel(channel: plinth_config::UpdateChannel) -> u8 {
+    match channel {
+        plinth_config::UpdateChannel::Stable => CHANNEL_STABLE,
+        plinth_config::UpdateChannel::Beta => CHANNEL_BETA,
+    }
+}
+
+fn decode_channel(raw: u8) -> plinth_config::UpdateChannel {
+    match raw {
+        CHANNEL_STABLE => plinth_config::UpdateChannel::Stable,
+        CHANNEL_BETA => plinth_config::UpdateChannel::Beta,
+        _ => plinth_config::UpdateChannel::for_version(plinth_version::VERSION),
+    }
+}
+
+fn current_channel() -> plinth_config::UpdateChannel {
+    decode_channel(CHANNEL.load(Ordering::Relaxed))
+}
+
+/// 切换应用内更新检查所使用的通道（稳定版 / 测试版），并清理非当前通道遗留的检测结果。
+pub fn set_channel(channel: plinth_config::UpdateChannel) {
+    let next = encode_channel(channel);
+    let prev = CHANNEL.swap(next, Ordering::Relaxed);
+    if prev == CHANNEL_UNSET || decode_channel(prev) == channel {
+        return;
+    }
+    let clear_ui = work(|w| {
+        if w.busy || w.ready.is_some() {
+            false
+        } else {
+            w.item = None;
+            true
+        }
+    });
+    if clear_ui && let Some(updater) = UPDATER.get() {
+        (updater.hooks.found)(None);
+        report(UpdateState::Idle);
+    }
+}
 
 /// 返回是否启用了更新检查。
 ///
@@ -127,7 +195,7 @@ pub fn start(
     state: impl Fn(UpdateState) + Send + Sync + 'static,
     tick: impl Fn() + Send + 'static,
 ) -> bool {
-    let feeds = feeds(option_env!("PLINTH_UPDATE_CHANNELS").unwrap_or_default());
+    let feeds = parse_feeds(option_env!("PLINTH_UPDATE_CHANNELS").unwrap_or_default());
     let Some(key) = option_env!("PLINTH_UPDATE_PUBLIC_KEY").and_then(public_key) else {
         return false;
     };
@@ -207,13 +275,20 @@ pub fn check() {
     if !begin() {
         return;
     }
+    let channel = current_channel();
+    let feeds = updater.feeds.for_channel(channel).to_vec();
     report(UpdateState::Checking);
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有更新的版本。
-        let newer = race(&updater.feeds, &updater.key).map(|xml| {
+        let newer = race(&feeds, &updater.key).map(|xml| {
             newest(&xml, std::env::consts::ARCH)
                 .filter(|item| newer(&item.version, plinth_version::VERSION))
         });
+        if current_channel() != channel {
+            work(|w| w.busy = false);
+            report(UpdateState::Idle);
+            return;
+        }
         work(|w| {
             w.busy = false;
             if let Ok(found) = &newer {
@@ -312,14 +387,33 @@ fn begin() -> bool {
     work(|w| !std::mem::replace(&mut w.busy, true))
 }
 
-/// 由以空格分隔的 `名字=地址` 通道列表得出各通道 appcast 的完整地址。
-fn feeds(channels: &str) -> Vec<String> {
-    channels
-        .split_whitespace()
-        .filter_map(|pair| pair.split_once('=').map(|(_, base)| base))
-        .filter(|base| !base.is_empty())
-        .map(|base| format!("{}/{FEED_FILE}", base.trim_end_matches('/')))
-        .collect()
+/// 通道名是否属于 Beta 预发布通道（`beta`、`beta-*` 或 `beta_*`，不区分大小写）。
+fn is_beta_channel_name(name: &str) -> bool {
+    name.get(..4)
+        .is_some_and(|p| p.eq_ignore_ascii_case("beta"))
+        && matches!(name.as_bytes().get(4), None | Some(b'-' | b'_'))
+}
+
+/// 由以空格分隔的 `名字=地址` 通道列表按发布通道分组，得出各通道 appcast 的完整地址。
+fn parse_feeds(channels: &str) -> ChannelFeeds {
+    let mut stable = Vec::new();
+    let mut beta = Vec::new();
+    for pair in channels.split_whitespace() {
+        let Some((name, base)) = pair.split_once('=') else {
+            continue;
+        };
+        let base = base.trim_end_matches('/');
+        if base.is_empty() {
+            continue;
+        }
+        let url = format!("{base}/{FEED_FILE}");
+        if is_beta_channel_name(name) {
+            beta.push(url);
+        } else {
+            stable.push(url);
+        }
+    }
+    ChannelFeeds { stable, beta }
 }
 
 /// 由 base64 编码的 32 字节公钥得出 [`VerifyingKey`]。

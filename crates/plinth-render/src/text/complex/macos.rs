@@ -53,7 +53,7 @@ pub(super) fn shape(
     first: usize,
     rtl: bool,
 ) -> Option<Vec<Cluster>> {
-    let name = CFString::from_str(&postscript_name(&face.font())?);
+    let name = CFString::from_str(&postscript_name(face.font())?);
     let string = CFString::from_str(text);
     // SAFETY: The font name and string are retained for the call. The font
     // attribute takes a CTFont and the default allocator accepts null.

@@ -96,6 +96,72 @@ pub fn change_case(text: &impl Lines, selection: Selection, case: Case) -> Optio
     ))
 }
 
+/// 全角 ASCII（含全角空格 `\u{3000}`）与半角 ASCII（含半角空格 `0x20`）互转。
+fn convert_width_str(s: &str, to_half: bool) -> String {
+    s.chars()
+        .map(|c| {
+            if to_half {
+                match c {
+                    '\u{3000}' => ' ',
+                    '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+                    _ => c,
+                }
+            } else {
+                match c {
+                    ' ' => '\u{3000}',
+                    '!'..='~' => char::from_u32(c as u32 + 0xFEE0).unwrap_or(c),
+                    _ => c,
+                }
+            }
+        })
+        .collect()
+}
+
+/// 在全角与半角 ASCII（含空格）之间智能互转：
+/// 若范围中含全角 ASCII 字符或全角空格则转为半角，否则将半角 ASCII 转为全角。
+/// 有选区时转换选区，无选区时转换光标所在整行。
+pub fn convert_full_half_width(text: &impl Lines, selection: Selection) -> Option<Transaction> {
+    let (from, to) = if selection.is_empty() {
+        let (line, _) = text.pos_to_line_col(selection.head);
+        let start = text.line_start(line);
+        let end = text.line_end(line);
+        if start == end {
+            return None;
+        }
+        (start, end)
+    } else {
+        (selection.from(), selection.to())
+    };
+
+    let old = text.substring(from, to);
+    let has_full = old
+        .chars()
+        .any(|c| matches!(c, '\u{3000}' | '\u{FF01}'..='\u{FF5E}'));
+    let new = convert_width_str(&old, has_full);
+    if new == old {
+        return None;
+    }
+
+    let len = new.chars().count();
+    let after = if selection.is_empty() {
+        Selection::point(selection.head.min(from + len))
+    } else if selection.anchor <= selection.head {
+        Selection::new(from, from + len)
+    } else {
+        Selection::new(from + len, from)
+    };
+    Some(Transaction::new(
+        vec![Change {
+            start: from,
+            removed: old,
+            inserted: new,
+        }],
+        selection,
+        after,
+        EditKind::Other,
+    ))
+}
+
 /// 返回排序涉及的行范围（起止行号，含两端）。
 ///
 /// 选区覆盖多行时取这些行；选区在一行之内时取整个文件。

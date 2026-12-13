@@ -38,12 +38,20 @@ pub enum StatusKey {
     WorkspaceInfo,
     /// 保存 / 编辑状态。
     SaveState,
+    /// 创建日期（图标 + 时间）。
+    CreatedDate,
+    /// 编辑日期（图标 + 时间）。
+    ModifiedDate,
     /// Markdown 文档的字数，有选区时另有选中部分的字数。
     Words,
     /// Markdown 文档的总行数。
     Lines,
     /// Markdown 文档的预计阅读时长。
     ReadTime,
+    /// 指向当前笔记的反向链接数。
+    Backlinks,
+    /// 当前界面缩放比例（非 100% 时显示）。
+    Zoom,
     /// 光标位置、选中的字符数或多光标的选区个数。
     Position,
     /// 行尾。
@@ -245,13 +253,6 @@ impl<K: Copy + Ord> StatusMotion<K> {
             .collect()
     }
 
-    /// 返回项 `key` 显示的文字；没有该项或该项正在消失时为 `None`。只有 PDF 预览的测试使用。
-    #[cfg(all(test, any(target_os = "macos", windows)))]
-    pub(crate) fn text(&self, key: K) -> Option<&str> {
-        let row = self.rows.iter().find(|r| r.key == key)?;
-        (!matches!(row.presence, Presence::Leaving(_))).then_some(row.text.as_str())
-    }
-
     /// 是否有项在过渡途中。
     pub fn moving(&self) -> bool {
         self.rows.iter().any(|r| {
@@ -366,6 +367,3 @@ impl StatusMotion {
             .collect()
     }
 }
-
-#[cfg(test)]
-mod tests;

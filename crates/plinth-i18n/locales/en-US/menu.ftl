@@ -136,7 +136,6 @@ menu-paste-edits-from-ai = Paste Edits From AI
 menu-mark-as-ai = Mark as AI
 menu-mark-as-human = Mark as Human
 menu-toggle-attribution = Toggle Attribution Highlights
-menu-doc-info = Document Info
 menu-open-in-standalone-window = Open in Standalone Window
 menu-new-base = New Base
 
@@ -186,6 +185,9 @@ menu-layout-preset-minimal = Minimal
 menu-layout-preset-document = Document
 menu-layout-preset-workbench = Workbench
 menu-tree-pin-note = Pin Note
+menu-tree-unpin-note = Unpin Note
+menu-tab-pin = Pin Tab
+menu-tab-unpin = Unpin Tab
 menu-tree-open-split-right = Open to the Right
 menu-tree-copy-note-link = Copy Note Link
 menu-tree-copy-as-group = Copy As
@@ -228,3 +230,83 @@ menu-fold-group = Folding
 menu-editor-options-group = Editor & Source Options
 menu-markdown-reference = Markdown Reference
 menu-hide-markdown-syntax = Hide Markdown Syntax
+menu-tree-merge-notes = Merge Selected Notes
+
+## Templates & Printing
+tpl-source-builtin = Built-in
+tpl-source-workspace = Workspace
+tpl-daily-note = Daily Note
+tpl-daily-note-body =
+    ---
+    date: {"{{"}date{"}}"}
+    ---
+
+    # Daily Note · {"{{"}date{"}}"}
+
+    ## Focus
+    - [ ] 
+
+    ## Notes
+    
+tpl-meeting-notes = Meeting Notes
+tpl-meeting-notes-body =
+    # Meeting Notes · {"{{"}date{"}}"}
+
+    - **Attendees:** 
+    - **Agenda:** 
+
+    ## Discussion
+
+
+    ## Action Items
+    - [ ] 
+    
+tpl-tech-design = Technical Design Doc
+tpl-tech-design-body =
+    # {"{{"}title{"}}"}
+
+    - **Date:** {"{{"}date{"}}"}
+    - **Status:** Draft
+
+    ## Context & Problem
+
+
+    ## Proposed Design
+
+
+    ## Verification Plan
+    
+tpl-article-draft = Article Draft
+tpl-article-draft-body =
+    ---
+    title: {"{{"}title{"}}"}
+    date: {"{{"}date{"}}"}
+    ---
+
+    # {"{{"}title{"}}"}
+
+    ## Lead
+
+
+    ## Outline
+    
+tpl-weekly-review = Weekly Review
+tpl-weekly-review-body =
+    # Weekly Review · {"{{"}date{"}}"}
+
+    ## Highlights
+
+
+    ## Challenges & Lessons
+
+
+    ## Next Week
+    - [ ] 
+    
+workspace-template-picker-placeholder = Search templates to create a new note…
+workspace-template-picker-empty = No matching templates
+workspace-template-picker-count = { $count } templates
+print-preparing = Preparing PDF for printing…
+print-ready = Opened print PDF in system viewer
+print-failed = Print failed: { $error }
+print-web-unsupported = Printing from the browser preview isn’t supported

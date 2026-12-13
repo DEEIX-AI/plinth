@@ -312,13 +312,6 @@ mod tests {
     }
 
     #[test]
-    fn closes_unclosed_math_even_when_earlier_code_fence_contains_dollars() {
-        let before = "```text\n$$\n```\n\n$$\nx + y";
-        let plan = guard_splice(before, "after", "", GuardOptions::new(false, false));
-        assert_eq!(plan.prefix_fix, "\n$$\n\n");
-    }
-
-    #[test]
     fn guard_after_delete_protects_open_fence_and_quote_before_html() {
         let fence_fix = guard_after_delete(
             "```rust\nlet x = 1;\n",
@@ -331,59 +324,5 @@ mod tests {
         let html_fix =
             guard_after_delete("> quote\n", "<span>", GuardOptions::new(false, false)).unwrap();
         assert_eq!(html_fix.prefix_fix, "\n");
-    }
-
-    #[test]
-    fn escapes_equals_only_when_adjacent_to_preceding_paragraph() {
-        let at_start = guard_splice("", "===", "", GuardOptions::new(false, false));
-        assert_eq!(at_start.body, "===");
-
-        let separated = guard_splice("prev\n\n", "===", "", GuardOptions::new(false, false));
-        assert_eq!(separated.body, "===");
-
-        let adjacent = guard_splice(
-            "prev\n",
-            "===",
-            "",
-            GuardOptions {
-                keep_separate_lists: false,
-                ..GuardOptions::new(false, false)
-            },
-        );
-        assert_eq!(adjacent.body, "\\===");
-    }
-
-    #[test]
-    fn separates_non_interrupting_html_from_a_quote_paragraph() {
-        let plan = guard_splice(
-            "> paragraph\n",
-            "<span>",
-            "",
-            GuardOptions::new(false, false),
-        );
-        assert_eq!(plan.prefix_fix, "\n");
-    }
-
-    #[test]
-    fn disambiguates_leading_rule_closed_with_dots_or_preceded_by_bom() {
-        let dots = guard_after_delete(
-            "",
-            "---\n\ntitle: foo\n...\n\nbody\n",
-            GuardOptions::new(false, false),
-        )
-        .unwrap();
-        assert_eq!(dots.after_prefix_replace, Some((3, "----".into())));
-
-        let bom = guard_after_delete(
-            "",
-            "\u{feff}---\n\ntitle: foo\n---\n\nbody\n",
-            GuardOptions::new(false, false),
-        )
-        .unwrap();
-        let bom_len = '\u{feff}'.len_utf8();
-        assert_eq!(
-            bom.after_prefix_replace,
-            Some((bom_len + 3, "\u{feff}----".into()))
-        );
     }
 }

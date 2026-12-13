@@ -25,6 +25,7 @@ mod unix {
     use winit::window::Window;
 
     use crate::draw::canvas::Canvas;
+    use crate::region::Region;
 
     /// 非 macOS Unix 平台呈现器：Wayland 优先走 `wl_shm` `Argb8888`，其余回退 `softbuffer`。
     pub(crate) enum Presenter {
@@ -68,11 +69,18 @@ mod unix {
         pub(crate) fn frame(
             &mut self,
             timed: bool,
-            paint: impl FnOnce(Canvas<'_>),
+            paint: impl FnOnce(Canvas<'_>, Option<u32>) -> Option<Region>,
         ) -> Option<Duration> {
             match self {
                 Self::Wayland(p) => p.frame(timed, paint),
                 Self::Soft(p) => p.frame(timed, paint),
+            }
+        }
+
+        pub(crate) fn retains(&self) -> bool {
+            match self {
+                Self::Wayland(p) => p.retains(),
+                Self::Soft(p) => p.retains(),
             }
         }
 
@@ -104,7 +112,7 @@ mod unix {
             }
         }
 
-        pub(crate) fn set_occluded(&mut self, occluded: bool) {
+        pub(crate) fn set_occluded(&mut self, occluded: bool) -> bool {
             match self {
                 Self::Wayland(p) => p.set_occluded(occluded),
                 Self::Soft(p) => p.set_occluded(occluded),

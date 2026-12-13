@@ -525,8 +525,6 @@ pub enum Scrollbar {
     Base,
     /// `.base` 数据库预览的水平滚动条。
     BaseHorizontal,
-    /// 文档信息弹出卡「大纲」标签页的竖直滚动条。
-    DocPopover,
     /// 设置页（含快捷键列表）的竖直滚动条。
     Settings,
 }

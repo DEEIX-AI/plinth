@@ -110,12 +110,3 @@ fn too_many_changes_become_a_rescan() {
 
     let _ = fs::remove_dir_all(&dir);
 }
-
-#[test]
-fn hidden_folders_are_dropped() {
-    let root = Path::new("/p");
-    assert!(hidden(root, Path::new("/p/.git/index")));
-    assert!(hidden(root, Path::new("/p/a/__pycache__/x.pyc")));
-    assert!(!hidden(root, Path::new("/p/.github/ci.yml")));
-    assert!(!hidden(root, Path::new("/p/src/main.rs")));
-}

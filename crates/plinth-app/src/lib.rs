@@ -226,6 +226,7 @@ pub fn run() {
         app.config.system_proxy,
         app.config.network_proxy.as_deref(),
     ));
+    app.sync_update_channel();
     app.store.config_path = config_path;
     app.editor.diff_unified = app.config.diff_inline == Some(true);
     app.state = state;
@@ -443,5 +444,14 @@ fn set_encoding_region() {
 /// 目录已不存在时不做任何事，开始页的最近列表仍保留该条目。标签由 `app::restore_tabs_with`
 /// 按现场恢复。
 pub(crate) fn open_session_folder(editor: &mut Editor, session: &Session) -> bool {
-    plinth_backend::fs::is_dir(&session.folder) && editor.open_folder(&session.folder).is_ok()
+    if !plinth_backend::fs::is_dir(&session.folder) || editor.open_folder(&session.folder).is_err()
+    {
+        return false;
+    }
+    if !session.pinned_notes.is_empty()
+        && let Some(ws) = &mut editor.workspace
+    {
+        ws.set_pinned_notes(session.pinned_notes.iter().cloned());
+    }
+    true
 }

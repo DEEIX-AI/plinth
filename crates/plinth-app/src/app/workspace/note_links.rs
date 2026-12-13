@@ -40,8 +40,8 @@ pub(crate) enum WikiResult<'a> {
 
 /// One parsed note link citation.
 #[derive(Clone)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct Citation {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) label: String,
     pub(crate) syntax: LinkSyntax,
     pub(crate) target: String,
@@ -53,7 +53,6 @@ pub(crate) type Backlinks = BTreeMap<PathBuf, Vec<Citation>>;
 pub(crate) struct Index {
     notes: BTreeMap<PathBuf, Arc<Vec<Citation>>>,
     names: BTreeMap<String, Vec<PathBuf>>,
-    #[cfg_attr(not(test), allow(dead_code))]
     incoming: BTreeMap<PathBuf, Backlinks>,
 }
 
@@ -71,7 +70,6 @@ impl Index {
             <= 1
     }
 
-    #[cfg(test)]
     pub(crate) fn backlinks(&self, path: &Path) -> Option<&Backlinks> {
         self.incoming.get(path)
     }
@@ -391,7 +389,7 @@ impl App {
         });
     }
 
-    pub(in crate::app) fn poll_note_links(&mut self) {
+    pub(crate) fn poll_note_links(&mut self) {
         if let Some(index) = self
             .note_links
             .response
@@ -405,4 +403,87 @@ impl App {
             self.start_note_links();
         }
     }
+
+    fn note_links_target_path(&self) -> Option<(PathBuf, PathBuf)> {
+        let root = self.library_root()?;
+        if self.note_links.root.as_deref() != Some(root) {
+            return None;
+        }
+        let path = (!self.library_shown())
+            .then(|| self.editor.active())
+            .flatten()
+            .filter(|d| !d.is_pending())
+            .and_then(|d| d.path.as_deref())?;
+        if !plinth_preview::markdown::is_markdown(path) {
+            return None;
+        }
+        let normalized = normalize(path).and_then(|norm| {
+            if norm.starts_with(root) {
+                Some(norm)
+            } else if let (Ok(canon_root), Ok(canon_path)) = (
+                plinth_config::files::canonicalize(root),
+                plinth_config::files::canonicalize(&norm),
+            ) {
+                canon_path
+                    .strip_prefix(&canon_root)
+                    .ok()
+                    .map(|rel| root.join(rel))
+            } else {
+                None
+            }
+        })?;
+        Some((root.to_path_buf(), normalized))
+    }
+
+    /// Returns the indexed incoming backlinks to the active Markdown note, or `None` while unavailable.
+    pub(crate) fn active_backlinks(&self) -> Option<Vec<BacklinkEntry>> {
+        let (root, target) = self.note_links_target_path()?;
+        let index = self.note_links.index.as_ref()?;
+        let Some(incoming) = index.backlinks(&target) else {
+            return Some(Vec::new());
+        };
+        let mut entries: Vec<BacklinkEntry> = incoming
+            .iter()
+            .map(|(source, citations)| {
+                let raw_name = plinth_editor::display_name(source);
+                let title = self.note_display_name(&raw_name).to_owned();
+                let folder = source
+                    .strip_prefix(&root)
+                    .ok()
+                    .and_then(Path::parent)
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                BacklinkEntry {
+                    path: source.clone(),
+                    title,
+                    folder,
+                    count: citations.len(),
+                }
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            a.title
+                .to_lowercase()
+                .cmp(&b.title.to_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        Some(entries)
+    }
+
+    /// Returns the number of incoming backlinks to the active Markdown note, if the index is ready.
+    pub(crate) fn active_backlink_count(&self) -> Option<usize> {
+        let (_, target) = self.note_links_target_path()?;
+        let index = self.note_links.index.as_ref()?;
+        Some(index.backlinks(&target).map_or(0, BTreeMap::len))
+    }
+}
+
+/// Summary row for one linking note in the sidebar backlinks list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BacklinkEntry {
+    pub(crate) path: PathBuf,
+    pub(crate) title: String,
+    pub(crate) folder: String,
+    pub(crate) count: usize,
 }

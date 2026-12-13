@@ -65,6 +65,18 @@ pub struct Config {
     pub ui_accent_color: Option<String>,
     /// 状态栏与文档统计的字数计算口径，默认为按字/词统计。
     pub ui_word_count_unit: Option<WordCountUnit>,
+    /// 状态栏是否显示字数统计，默认为是。
+    pub status_bar_show_words: Option<bool>,
+    /// 状态栏是否显示行数，默认为是。
+    pub status_bar_show_lines: Option<bool>,
+    /// 状态栏是否显示预计阅读时间，默认为是。
+    pub status_bar_show_read_time: Option<bool>,
+    /// 状态栏是否显示编辑日期，默认为是。
+    pub status_bar_show_modified: Option<bool>,
+    /// 状态栏是否显示创建日期，默认为否。
+    pub status_bar_show_created: Option<bool>,
+    /// 状态栏创建/编辑日期的显示格式，默认为简洁日期时间（`MM-DD HH:MM`）。
+    pub status_bar_date_format: Option<StatusBarDateFormat>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。
@@ -231,6 +243,14 @@ pub struct Config {
     pub markdown_auto_pair: Option<bool>,
     /// 在 Markdown 实时排版中是否支持按 Tab / Shift+Tab 跳出行内格式或配对符号，默认为是。
     pub markdown_tab_escape: Option<bool>,
+    /// Whether typing straight quotes (`"`, `'`) converts to typographic curly quotes, default off.
+    pub markdown_smart_quotes: Option<bool>,
+    /// Whether `--` and `–-` convert to typographic en/em dashes (`–`, `—`), default off.
+    pub markdown_smart_dashes: Option<bool>,
+    /// Whether typing short sequences (`...`, `->`, `!=`, `(c)`, etc.) replaces them with symbols, default off.
+    pub markdown_text_replacements: Option<bool>,
+    /// Whether common English spelling typos are automatically corrected on word boundaries, default off.
+    pub markdown_spell_auto_correct: Option<bool>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
     /// 时为文档所在的目录。
     pub markdown_image_folder: Option<String>,
@@ -249,6 +269,8 @@ pub struct Config {
     ///
     /// 关闭后仍可从菜单「检查更新…」手动检查。
     pub update_auto_check: Option<bool>,
+    /// 更新检查订阅的发布通道；未设置时按当前构建版本（正式版 / Beta 预发布版）推断。
+    pub update_channel: Option<UpdateChannel>,
     /// 在文件树里拖动文件或目录时是否先确认，默认为是。
     ///
     /// 提示框上勾选「不再询问」后写成 `false`。
@@ -431,6 +453,13 @@ impl Config {
             return StartupBehavior::NewFile;
         }
         StartupBehavior::RestoreFilesAndFolders
+    }
+
+    /// 返回当前生效的更新通道：优先使用 [`Config::update_channel`]，未配置时按
+    /// `current_version` 是否为预发布版本推断。
+    pub fn effective_update_channel(&self, current_version: &str) -> UpdateChannel {
+        self.update_channel
+            .unwrap_or_else(|| UpdateChannel::for_version(current_version))
     }
 
     /// 读取用户级配置，返回配置和读取过程中发现的问题（可能有多条）。

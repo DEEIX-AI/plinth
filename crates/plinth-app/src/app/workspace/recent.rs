@@ -132,8 +132,12 @@ impl App {
         self.finish_name_input();
         self.overlays.picker.places = None;
         self.overlays.picker.languages = false;
+        self.overlays.picker.themes = false;
+        self.overlays.picker.theme_rows.clear();
         self.overlays.picker.local_history = false;
         self.overlays.picker.history_entries.clear();
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.folders = true;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);

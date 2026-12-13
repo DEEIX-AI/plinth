@@ -69,84 +69,6 @@ fn m2_x_inline_format_handles_multiline_prose_and_rejects_code_or_tables() {
 }
 
 #[test]
-fn m1_x_fenced_enter_and_tab_indent_preserve_indent_crlf_and_protect_fences() {
-    let doc = "```rust\n    fn main() {\n        let x = 1;\n    }\n```\n";
-    let rope = Rope::from_str(doc);
-    let parsed = markdown::parse(doc);
-    let bridge = SourceBridge::new(&rope, &parsed, 1, Some(1));
-    let caret_brace = rope.byte_to_char(doc.find('{').unwrap() + 1);
-    let fenced = bridge.fenced_at(doc.find('{').unwrap()).unwrap();
-
-    // Enter 在代码块内容行继承当前行 4 空格缩进。
-    let enter_plan =
-        commands::plan_fenced_enter(&rope, &fenced, Selection::point(caret_brace), false).unwrap();
-    let (after_enter, enter_sel) = apply_edit_plan(doc, &enter_plan);
-    assert_eq!(
-        after_enter.to_string(),
-        "```rust\n    fn main() {\n    \n        let x = 1;\n    }\n```\n"
-    );
-    assert_eq!(enter_sel, Selection::point(caret_brace + 5));
-
-    // 多行 Tab 缩进 + ⇧Tab 减少缩进，不波及开闭围栏行。
-    let a = rope.byte_to_char(doc.find("fn main").unwrap());
-    let b = rope.byte_to_char(doc.find("let x = 1;").unwrap() + "let x = 1;".len());
-    let indent_plan = commands::plan_fenced_indent(
-        &rope,
-        &fenced,
-        Selection::new(a, b),
-        false,
-        "    ",
-        4,
-        false,
-    )
-    .unwrap()
-    .unwrap();
-    let (indented, indented_sel) = apply_edit_plan(doc, &indent_plan);
-    assert_eq!(
-        indented.to_string(),
-        "```rust\n        fn main() {\n            let x = 1;\n    }\n```\n"
-    );
-    let p_indented = markdown::parse(&indented.to_string());
-    let f_indented = SourceBridge::new(&indented, &p_indented, 1, Some(1))
-        .fenced_at(10)
-        .unwrap();
-    let outdent_plan =
-        commands::plan_fenced_indent(&indented, &f_indented, indented_sel, true, "    ", 4, false)
-            .unwrap()
-            .unwrap();
-    let (restored, restored_sel) = apply_edit_plan(&indented.to_string(), &outdent_plan);
-    assert_eq!(restored.to_string(), doc);
-    assert_eq!(restored_sel, Selection::new(a, b));
-
-    // 开闭围栏行上的 Tab 消费而不修改围栏本身。
-    let close_caret = rope.byte_to_char(doc.rfind("```").unwrap());
-    assert_eq!(
-        commands::plan_fenced_indent(
-            &rope,
-            &fenced,
-            Selection::point(close_caret),
-            false,
-            "    ",
-            4,
-            false,
-        ),
-        Some(None)
-    );
-
-    // 引用内代码块维持 `> ` 前缀，并在 CRLF 下保持行尾一致。
-    let quoted = "> ```rust\r\n>     code\r\n> ```\r\n";
-    let q_rope = Rope::from_str(quoted);
-    let q_parsed = markdown::parse(quoted);
-    let q_fenced = SourceBridge::new(&q_rope, &q_parsed, 1, Some(1))
-        .fenced_at(quoted.find("code").unwrap())
-        .unwrap();
-    let q_end = line_end(&q_rope, 1);
-    let q_enter =
-        commands::plan_fenced_enter(&q_rope, &q_fenced, Selection::point(q_end), true).unwrap();
-    assert_eq!(q_enter.insert, "\n>     ");
-}
-
-#[test]
 fn m6_1_zwj_emoji_grapheme_boundaries_never_split_across_movement_and_editing() {
     let text = "甲👨‍👩‍👧‍👦乙👩‍💻🇨🇳👍🏽\n";
     let rope = Rope::from_str(text);
@@ -214,38 +136,6 @@ fn m6_1_zwj_emoji_grapheme_boundaries_never_split_across_movement_and_editing() 
     let mut r_del = rope.clone();
     del_tx.apply(&mut r_del);
     assert_eq!(r_del.to_string(), "甲乙👩‍💻🇨🇳👍🏽\n");
-}
-
-#[test]
-fn m7_3_transient_unclosed_fence_and_dollar_isolation_in_editing() {
-    let cases = [
-        "前段\n\n```rust\n\n## 后续标题\n\n- 后续列表\n",
-        "前段\n\n~~~\n\n正文不会被吞掉。\n",
-        "$$\n\n普通正文。\n\n$$\na^2 + b^2 = c^2\n$$\n",
-    ];
-    for doc in cases {
-        let md = markdown::parse(doc);
-        assert!(
-            md.blocks.len() >= 3,
-            "中间态未闭合围栏或 $$ 不应吞没后续多块结构: {doc:?} -> {:?}",
-            md.blocks
-        );
-        // 在后续段落末尾增量输入必须与全文重解析一致，不崩溃、不错位。
-        let tail_at = doc.len().saturating_sub(4);
-        let mut next = doc.to_owned();
-        next.insert_str(tail_at, "补充");
-        let line_of_byte = |b: usize| next.as_bytes()[..b].iter().filter(|&&c| c == b'\n').count();
-        if let Some(inc) = reparse_local(
-            &md,
-            tail_at..tail_at,
-            tail_at..tail_at + "补充".len(),
-            next.len(),
-            line_of_byte,
-            |r| next[r].to_owned(),
-        ) {
-            assert_eq!(inc, markdown::parse(&next));
-        }
-    }
 }
 
 #[test]

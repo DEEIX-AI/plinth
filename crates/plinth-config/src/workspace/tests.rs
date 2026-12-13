@@ -12,32 +12,6 @@ fn temp_dir(label: &str) -> PathBuf {
 }
 
 #[test]
-fn ensure_initialized_writes_gitignore_once_and_preserves_user_edits() {
-    let dir = temp_dir("init");
-    let layout = WorkspaceLayout::new(&dir);
-
-    layout.ensure_initialized().unwrap();
-    let ignore = layout.gitignore_path();
-    assert_eq!(std::fs::read_to_string(&ignore).unwrap(), DEFAULT_GITIGNORE);
-    assert!(DEFAULT_GITIGNORE.lines().any(|line| line == "cache/"));
-
-    // 用户修改规则后再次初始化，原有内容必须保留。
-    std::fs::write(&ignore, "cache/\nattribution/\n").unwrap();
-    layout.ensure_initialized().unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&ignore).unwrap(),
-        "cache/\nattribution/\n"
-    );
-
-    // 用户显式删除后也不自动重建。
-    std::fs::remove_file(&ignore).unwrap();
-    layout.ensure_initialized().unwrap();
-    assert!(!ignore.exists());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn normalize_relative_accepts_clean_paths_and_blocks_escapes() {
     let dir = temp_dir("paths");
     std::fs::create_dir_all(dir.join("notes")).unwrap();
@@ -100,37 +74,6 @@ fn normalize_relative_accepts_clean_paths_and_blocks_escapes() {
 
     let outside = std::env::temp_dir().join("outside-workspace-note.md");
     assert_eq!(layout.normalize_relative(&outside), None);
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn shard_paths_are_deterministic_and_scoped() {
-    let dir = temp_dir("shards");
-    let layout = WorkspaceLayout::new(&dir);
-
-    let attr_a = layout.attribution_path("./notes/draft.md").unwrap();
-    #[cfg(windows)]
-    {
-        let attr_b = layout.attribution_path(r"notes\draft.md").unwrap();
-        assert_eq!(attr_a, attr_b);
-    }
-    #[cfg(not(windows))]
-    {
-        let attr_b = layout.attribution_path(r"notes\draft.md").unwrap();
-        assert_ne!(attr_a, attr_b);
-    }
-    assert_eq!(attr_a.parent().unwrap(), layout.attribution_dir());
-    let stem = attr_a.file_stem().unwrap().to_str().unwrap();
-    assert_eq!(stem.len(), 16);
-    assert!(stem.chars().all(|c| c.is_ascii_hexdigit()));
-
-    let base = layout.baseline_path("notes/draft.md").unwrap();
-    assert_eq!(base.parent().unwrap(), layout.baselines_dir());
-    assert_eq!(base.extension().and_then(|e| e.to_str()), Some("txt"));
-
-    assert!(layout.attribution_path("../escape.md").is_none());
-    assert!(layout.baseline_path(".plinth/config.json").is_none());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

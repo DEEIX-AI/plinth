@@ -121,7 +121,7 @@ fn unix_shells(list: &str, login: Option<&str>, exists: impl Fn(&str) -> bool) -
 ///
 /// 前三个的顺序与辅助进程选默认 shell 的顺序相同：`pwsh`、`powershell`、`cmd`。Git Bash 以登录、
 /// 交互方式启动（`--login -i`），读取 `/etc/profile` 和用户的配置。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn windows_shells(has: impl Fn(&str) -> bool, git_bash: Option<&str>) -> Vec<ShellChoice> {
     let programs = ["pwsh", "powershell", "cmd"].into_iter();
     let programs = programs.filter(|name| has(&format!("{name}.exe")));
@@ -138,7 +138,7 @@ fn windows_shells(has: impl Fn(&str) -> bool, git_bash: Option<&str>) -> Vec<She
 
 /// Git for Windows 的默认安装目录，每项为（环境变量，其下的相对路径）：全局安装（64 位、
 /// 32 位）、当前用户安装和 Scoop。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 const GIT_DIRS: [(&str, &str); 5] = [
     ("ProgramW6432", "Git"),
     ("ProgramFiles", "Git"),
@@ -152,7 +152,7 @@ const GIT_DIRS: [(&str, &str); 5] = [
 /// `path` 是 `PATH` 中的目录，`var` 读取环境变量，`exists` 判断文件是否存在。先查 `PATH` 中
 /// 含 `git.exe` 的 `cmd` 目录（安装程序将 `<安装目录>\cmd` 加入 `PATH`），以找到自定义位置的
 /// 安装；再查 [`GIT_DIRS`] 中的默认安装目录。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn git_bash(
     path: &[String],
     var: impl Fn(&str) -> Option<String>,

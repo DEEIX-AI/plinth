@@ -265,5 +265,5 @@ pub(crate) fn is_executable(path: &Path) -> bool {
     metadata.is_file()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

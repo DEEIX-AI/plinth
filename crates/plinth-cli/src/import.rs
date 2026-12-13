@@ -8,11 +8,6 @@ use plinth_preview::import::{ImportOptions, ImportReport, ImportSource, import_p
 
 use crate::commands::{CliError, ExitCode, Result};
 
-pub(crate) fn arguments(args: &[String]) -> Option<Vec<&str>> {
-    let mut iter = args.iter().map(String::as_str).filter(|a| *a != "--json");
-    (iter.next() == Some("import")).then(|| iter.collect())
-}
-
 pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)> {
     if args.is_empty() || matches!(args, ["-h" | "--help"]) {
         return Ok((

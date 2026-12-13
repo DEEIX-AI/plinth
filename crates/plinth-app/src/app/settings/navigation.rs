@@ -221,6 +221,13 @@ impl App {
                 };
                 self.set_segmented_choice(setting, next);
             }
+            SettingControl::Switch
+                if forward
+                    && setting == Setting::StatusBar
+                    && self.switch_on(Setting::StatusBar) =>
+            {
+                self.open_status_bar_subpage();
+            }
             SettingControl::Switch => self.settings_set_switch(setting, forward),
             SettingControl::Font if forward => self.settings_open_menu(setting),
             SettingControl::Choice if forward && setting.opens_font_subpage() => {

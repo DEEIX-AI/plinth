@@ -31,8 +31,6 @@ mod decorations;
 mod images;
 pub(crate) use images::image_path;
 #[cfg(test)]
-use images::load_downloaded;
-#[cfg(test)]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
 mod interaction;
 pub(crate) mod laid;
@@ -48,8 +46,6 @@ mod live_table;
 mod paste;
 mod pipeline;
 use pipeline::Done;
-#[cfg(test)]
-pub(crate) use pipeline::INLINE_FIRST_PARSE_BYTES;
 pub(crate) mod properties;
 pub(crate) mod resize;
 mod scroll;
@@ -245,6 +241,8 @@ pub(crate) struct MarkdownPreview {
     /// 后台正在扫描的拼写检查键与结果通道。
     pub(crate) spell_pending_key: Option<(DocumentId, u64, u64, [u32; 4])>,
     pub(crate) spell_rx: Option<mpsc::Receiver<spell::SpellScanResult>>,
+    /// 用户主动触发「立即检查文档」后，扫描结束时在状态栏播报检查结果。
+    pub(crate) spell_announce_result: bool,
 }
 
 /// 可编辑的预览重排后的过渡动画。
@@ -380,6 +378,7 @@ impl Default for MarkdownPreview {
             spell_deco_key: None,
             spell_pending_key: None,
             spell_rx: None,
+            spell_announce_result: false,
         }
     }
 }

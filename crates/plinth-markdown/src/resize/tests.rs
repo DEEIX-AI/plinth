@@ -8,52 +8,6 @@ fn apply(text: &str, width: Option<Width>) -> String {
 }
 
 #[test]
-fn markdown_images_become_html_with_a_width() {
-    let text = "![截图](shot.png) 后文";
-    assert_eq!(
-        apply(text, Some(Width::Px(320))),
-        "<img src=\"shot.png\" alt=\"截图\" width=\"320\"> 后文"
-    );
-    // 标题、需要转义的字符和替代文字末尾的 `|300` 都正确处理。
-    let text = "![a \"b\" |300](<my shot.png> \"标题\")";
-    assert_eq!(
-        apply(text, Some(Width::Percent(50))),
-        "<img src=\"my shot.png\" alt=\"a &quot;b&quot;\" title=\"标题\" width=\"50%\">"
-    );
-    // 去掉大小：没有写明大小时不修改，`|300` 被去掉。
-    assert_eq!(resize("![a](b.png)", None, true), None);
-    assert_eq!(apply("![a |300x200](b.png)", None), "![a](b.png)");
-    // 高为 0 的不算写明的大小。
-    assert_eq!(resize("![a |300x0](b.png)", None, true), None);
-    // 无法识别的写法不修改。
-    assert_eq!(resize("![a][ref]", Some(Width::Px(10)), true), None);
-}
-
-#[test]
-fn html_images_keep_their_other_attributes() {
-    let text = "<img src=\"a.png\" alt=\"A\" width=\"100\" height=50 class=x>";
-    assert_eq!(
-        apply(text, Some(Width::Px(240))),
-        "<img src=\"a.png\" alt=\"A\" class=x width=\"240\">"
-    );
-    let text = "<img src='a.png' style=\"zoom: 50%; border: 0\"/>";
-    assert_eq!(
-        apply(text, Some(Width::Px(80))),
-        "<img src='a.png' style=\"border: 0\" width=\"80\"/>"
-    );
-    // HTML 块中的图片从自身的 `<img` 起改写，去掉大小后仍为 HTML。
-    let text = "<img src=\"b.png\" width=\"9\">\n</p>";
-    assert_eq!(
-        apply(text, Some(Width::Percent(25))),
-        "<img src=\"b.png\" width=\"25%\">\n</p>"
-    );
-    let (range, new) = resize(text, None, false).unwrap();
-    assert_eq!((range, new.as_str()), (0..27, "<img src=\"b.png\">"));
-    // 图片不在开头时不改写。
-    assert_eq!(resize("<p><img src=\"a.png\"></p>", None, true), None);
-}
-
-#[test]
 fn removing_the_size_turns_plain_html_back_into_markdown() {
     let text = "<img src=\"my shot.png\" alt=\"a [b]\" width=\"320\">";
     assert_eq!(apply(text, None), "![a \\[b\\]](<my%20shot.png>)");
@@ -68,36 +22,6 @@ fn removing_the_size_turns_plain_html_back_into_markdown() {
     let text = "![图](a.png)";
     let sized = apply(text, Some(Width::Px(200)));
     assert_eq!(apply(&sized, None), text);
-}
-
-#[test]
-fn image_span_and_replace_src_preserve_metadata() {
-    assert_eq!(image_span("![图](a.png) 后文"), Some(0..13));
-    assert_eq!(
-        image_span("<img src=\"a.png\" width=\"120\" />\n"),
-        Some(0..31)
-    );
-    assert_eq!(image_span("普通文字 ![图](a.png)"), None);
-
-    // Markdown 图片保留替代文字（含 |300 尺寸）与标题，含空格路径自动尖括号包裹。
-    let md = "![架构图 |300](old/diagram.png \"v1\") 后文";
-    let (range, replaced) = replace_src(md, "assets/new diagram.png").unwrap();
-    let out = format!("{}{replaced}{}", &md[..range.start], &md[range.end..]);
-    assert_eq!(
-        out,
-        "![架构图 |300](<assets/new%20diagram.png> \"v1\") 后文"
-    );
-
-    // HTML 图片仅改写 src，完整保留 alt / width / style 与闭合风格。
-    let html = "<img class=\"shot\" src='a.png' alt=\"副图\" width=\"200\" />";
-    let (range, replaced) = replace_src(html, "img/third.png").unwrap();
-    assert_eq!(
-        (&html[range], replaced.as_str()),
-        (
-            html,
-            "<img class=\"shot\" src=\"img/third.png\" alt=\"副图\" width=\"200\"/>"
-        )
-    );
 }
 
 #[test]

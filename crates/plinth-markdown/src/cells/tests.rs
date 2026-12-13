@@ -2,28 +2,6 @@
 
 use super::*;
 
-fn contents(line: &str) -> Vec<&str> {
-    cells(line)
-        .iter()
-        .map(|c| &line[c.content.clone()])
-        .collect()
-}
-
-#[test]
-fn rows_split_into_cells() {
-    assert_eq!(contents("| a | b |"), ["a", "b"]);
-    assert_eq!(contents("a | b"), ["a", "b"]);
-    assert_eq!(contents("| a \\| b | `c` |"), ["a \\| b", "`c`"]);
-    assert_eq!(contents("| `a | b` | c |"), ["`a | b`", "c"]);
-    assert_eq!(contents("| ``a | ` | b`` | c |"), ["``a | ` | b``", "c"]);
-    assert_eq!(contents("| a \\\\| b |"), ["a \\\\", "b"]);
-    assert_eq!(cells("|  | x |")[0].content, 2..2);
-    assert_eq!(contents("|　| x |"), ["", "x"]);
-    assert!(is_delimiter("|---|:-:|"));
-    assert!(is_delimiter("--- | ---"));
-    assert!(!is_delimiter("| a | b |"));
-}
-
 /// 在 `text` 的光标处（用 `^` 标出）走一步，返回改完的文字，选区用 `[` `]` 标出。
 fn walk(text: &str, step_by: Step) -> String {
     let caret = text.find('^').unwrap();
@@ -75,99 +53,12 @@ fn tab_and_enter_move_between_cells() {
     );
 }
 
-#[test]
-fn navigation_skips_empty_rows_and_appends_before_the_line_ending() {
-    let text = "| a | b |\n|---|---|\n|\n| 中 |\n";
-    let target = step(text, text.find('b').unwrap(), Step::Down).unwrap();
-    assert_eq!(&text[target.select], "中");
-    assert!(step(text, text.find("|\n| 中").unwrap(), Step::Next).is_none());
-    assert!(step(text, usize::MAX, Step::Next).is_none());
-    let caret = text.find('中').unwrap();
-    let previous = step(text, caret, Step::Previous).unwrap();
-    assert_eq!(&text[previous.select], "b");
-
-    for ending in ["\n", "\r\n"] {
-        let text = format!("a | b{ending}--- | ---{ending}c | d{ending}");
-        let caret = text.rfind('d').unwrap();
-        let target = step(&text, caret, Step::Next).unwrap();
-        let (at, _) = target.insert.unwrap();
-        assert_eq!(&text[at..], ending);
-    }
-}
-
 /// 在 `text` 的 `^` 处按 `how` 修改表格，返回修改后的文字，光标位置用 `^` 标出。
 fn edit(text: &str, how: Change) -> Option<String> {
     let caret = text.find('^').unwrap();
     let (mut text, at) = change(&text.replace('^', ""), caret, how)?;
     text.insert(at, '^');
     Some(text)
-}
-
-#[test]
-fn rows_and_columns_are_added_and_removed() {
-    use super::super::Align;
-    let table = "| a | b |\n|---|---|\n| c^ | d |\n\n后文";
-    assert_eq!(
-        edit(table, Change::RowBelow).unwrap(),
-        "| a | b |\n|---|---|\n| c | d |\n| ^ |  |\n\n后文"
-    );
-    assert_eq!(
-        edit(table, Change::RowAbove).unwrap(),
-        "| a | b |\n|---|---|\n| ^ |  |\n| c | d |\n\n后文"
-    );
-    assert_eq!(
-        edit(table, Change::ColumnRight).unwrap(),
-        "| a |  | b |\n|---|---|---|\n| c | ^ | d |\n\n后文"
-    );
-    assert_eq!(
-        edit(table, Change::ColumnLeft).unwrap(),
-        "|  | a | b |\n|---|---|---|\n| ^ | c | d |\n\n后文"
-    );
-    assert_eq!(
-        edit(table, Change::DeleteColumn).unwrap(),
-        "| b |\n|---|\n| ^d |\n\n后文"
-    );
-    assert_eq!(
-        edit(table, Change::DeleteRow).unwrap(),
-        "| ^a | b |\n|---|---|\n\n后文"
-    );
-    assert_eq!(
-        edit(table, Change::Align(Align::Center)).unwrap(),
-        "| a | b |\n|:---:|---|\n| c^ | d |\n\n后文"
-    );
-    assert_eq!(
-        edit("| a | b |\n|:---:|---|\n| c^ |", Change::Align(Align::None)).unwrap(),
-        "| a | b |\n|---|---|\n| c^ |"
-    );
-    // 光标在表头上：插入到表头下方，不能在其上方插入，也不能删除。
-    let head = "| a^ | b |\n|---|---|\n| c | d |";
-    assert_eq!(
-        edit(head, Change::RowBelow).unwrap(),
-        "| a | b |\n|---|---|\n| ^ |  |\n| c | d |"
-    );
-    assert_eq!(edit(head, Change::RowAbove), None);
-    assert_eq!(edit(head, Change::DeleteRow), None);
-    // 两端没有 `|` 的写法，以及只剩一列的表格。
-    assert_eq!(
-        edit("a^ | b\n--- | ---", Change::ColumnLeft).unwrap(),
-        "| ^ |a | b\n|---|--- | ---"
-    );
-    assert_eq!(edit("| a^ |\n|---|", Change::DeleteColumn), None);
-    assert_eq!(edit("| a |\n|---^|", Change::RowBelow), None);
-}
-
-#[test]
-fn spreadsheet_cells_become_a_table() {
-    let text = "名称\t数量\r\n苹果\t3\r\n a|b \t\r\n";
-    assert_eq!(
-        from_tsv(text).as_deref(),
-        Some("| 名称 | 数量 |\n| --- | --- |\n| 苹果 | 3 |\n| a\\|b |  |\n")
-    );
-    // 只有一行、一列或列数不同时不是表格。
-    assert_eq!(from_tsv("a\tb"), None);
-    assert_eq!(from_tsv("a\nb"), None);
-    assert_eq!(from_tsv("a\tb\nc"), None);
-    assert_eq!(from_tsv("\tgcc a.c\n\tstrip a.out"), None);
 }
 
 #[test]

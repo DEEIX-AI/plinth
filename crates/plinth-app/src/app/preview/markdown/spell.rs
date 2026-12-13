@@ -34,7 +34,7 @@ impl SpellCache {
     }
 
     #[cfg(all(target_os = "macos", not(test)))]
-    fn is_correct(&mut self, word: &str, custom_dict: &[String]) -> bool {
+    pub(in crate::app) fn is_correct(&mut self, word: &str, custom_dict: &[String]) -> bool {
         if spell::is_whitelisted_word(word, custom_dict) {
             return true;
         }
@@ -80,6 +80,35 @@ fn spell_key_parts(
 }
 
 impl App {
+    /// 立即对当前可编辑 Markdown 或纯文本文档触发一次英文拼写扫描并在完成后播报结果。
+    pub(in crate::app) fn check_spelling_now(&mut self) {
+        if !self.markdown_live() {
+            if self.spell_checkable_document() {
+                self.check_spelling_now_source();
+            }
+            return;
+        }
+        if self.config.markdown_spell_check != Some(true) {
+            self.config.markdown_spell_check = Some(true);
+            self.save_config();
+        }
+        self.preview.markdown.spell_cache.clear();
+        self.preview.markdown.spell_deco_key = None;
+        self.preview.markdown.spell_pending_key = None;
+        self.preview.markdown.spell_rx = None;
+        self.preview.markdown.spell_announce_result = true;
+
+        let Some(doc) = self.editor.active() else {
+            return;
+        };
+        let Some(rope) = doc.text().rope().cloned() else {
+            return;
+        };
+        let spell_key = spell_key_parts(&self.config, doc.id, doc.revision, self.palette.error);
+        self.schedule_spell_scan(spell_key, rope);
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn schedule_spell_scan(
         &mut self,
         key: (DocumentId, u64, u64, [u32; 4]),
@@ -174,12 +203,20 @@ impl App {
             })
             .collect();
 
+        let issue_count = built.len();
         self.preview
             .markdown
             .session
             .decorations
             .replace_layer(plinth_richtext::DecorationLayer::SpellCheck, built);
         self.preview.markdown.spell_deco_key = Some(result.key);
+        if std::mem::take(&mut self.preview.markdown.spell_announce_result) {
+            if issue_count == 0 {
+                self.flash(t!("spell-check-clean"));
+            } else {
+                self.flash(t!("spell-check-found", count = issue_count));
+            }
+        }
         self.request_redraw();
     }
 
@@ -248,9 +285,23 @@ impl App {
             plinth_core::Selection::point(after),
             plinth_core::EditKind::Other,
         );
-        self.commit_live_transaction(tx, false);
-        self.finish_live_edit();
+        let live = self.markdown_live();
+        if live {
+            self.commit_live_transaction(tx, false);
+            self.finish_live_edit();
+        } else {
+            if let Some(doc) = self.editor.active_mut() {
+                doc.collapse_selections();
+                doc.goal_cell = None;
+                doc.apply(tx);
+            }
+            self.ensure_caret_visible();
+        }
         self.preview.markdown.spell_deco_key = None;
+        self.source_spell.cache_key = None;
+        if !live {
+            self.refresh_source_spell_issues(self.source_spell.visible_doc.is_some());
+        }
         self.reset_blink();
         self.request_redraw();
     }
@@ -270,6 +321,10 @@ impl App {
         }
         self.preview.markdown.spell_cache.clear();
         self.preview.markdown.spell_deco_key = None;
+        self.source_spell.cache_key = None;
+        if !self.markdown_live() && self.source_spell.visible_doc.is_some() {
+            self.refresh_source_spell_issues(true);
+        }
         self.save_config();
         self.request_redraw();
     }

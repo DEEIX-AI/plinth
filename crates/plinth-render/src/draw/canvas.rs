@@ -6,8 +6,17 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::ops::Range;
 
+use crate::text::glyphs::GlyphFormat;
+
+mod layer;
 mod rounded;
+mod shade;
 mod wide;
+
+pub(crate) use shade::{Ink, Shade};
+
+/// 相对直接覆盖像素的混合操作开销倍率，用于估算并行行带切分阈值。
+pub(crate) const BLEND_COST: usize = 8;
 
 /// 物理像素下的矩形，左闭右开：包含 `(x0, y0)`，不含 `(x1, y1)`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +43,7 @@ impl IRect {
     }
 
     /// 返回两个矩形的交集；不相交时结果为空矩形（[`IRect::is_empty`] 为真）。
-    fn intersect(self, other: IRect) -> IRect {
+    pub(crate) fn intersect(self, other: IRect) -> IRect {
         IRect {
             x0: self.x0.max(other.x0),
             y0: self.y0.max(other.y0),
@@ -43,13 +52,39 @@ impl IRect {
         }
     }
 
+    /// 返回包含两个矩形的最小外接矩形，忽略空矩形。
+    pub(crate) fn union(self, other: IRect) -> IRect {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        IRect {
+            x0: self.x0.min(other.x0),
+            y0: self.y0.min(other.y0),
+            x1: self.x1.max(other.x1),
+            y1: self.y1.max(other.y1),
+        }
+    }
+
     /// 返回宽度（像素）；右边界不大于左边界时为 0。
     pub(crate) fn width(self) -> usize {
         (self.x1 - self.x0).max(0) as usize
     }
 
+    /// 返回高度（像素）；下边界不大于上边界时为 0。
+    pub(crate) fn height(self) -> usize {
+        (self.y1 - self.y0).max(0) as usize
+    }
+
+    /// 返回矩形面积（像素）。
+    pub(crate) fn pixels(self) -> usize {
+        self.width().saturating_mul(self.height())
+    }
+
     /// 是否宽度或高度为 0（或为负）。
-    fn is_empty(self) -> bool {
+    pub(crate) fn is_empty(self) -> bool {
         self.x1 <= self.x0 || self.y1 <= self.y0
     }
 }
@@ -64,6 +99,78 @@ pub(crate) struct Canvas<'a> {
     pub height: usize,
     /// 一行占用的像素数，可能因为行对齐而大于 `width`；多出的填充部分不会被绘制修改。
     pub stride: usize,
+    /// 当前画布切片允许写入的区域（物理像素），覆盖整块画布或并行行带区间。
+    pub region: IRect,
+    /// `px` 首行在整帧画布中的纵坐标行号；整帧画布为 0，行带子画布大于等于 0。
+    pub top: usize,
+    /// 允许使用的最大线程数；1 表示禁用并行。
+    pub threads: usize,
+}
+
+impl<'a> Canvas<'a> {
+    /// 构建整块画布；默认单线程，可通过 [`Self::with_threads`] 启用并行。
+    pub(crate) fn new(px: &'a mut [u32], width: usize, height: usize, stride: usize) -> Self {
+        Self {
+            px,
+            width,
+            height,
+            stride,
+            region: IRect::new(0, 0, width as i32, height as i32),
+            top: 0,
+            threads: 1,
+        }
+    }
+
+    /// 设置并行线程数（1 表示禁用并行）。
+    pub(crate) fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads.max(1);
+        self
+    }
+
+    /// 创建写入范围收窄到 `region`（与当前区域求交）的子画布视图。
+    pub(crate) fn limited(&mut self, region: IRect) -> Canvas<'_> {
+        let region = region.intersect(self.region);
+        Canvas {
+            px: &mut *self.px,
+            width: self.width,
+            height: self.height,
+            stride: self.stride,
+            region,
+            top: self.top,
+            threads: self.threads,
+        }
+    }
+
+    /// 返回构造行带子画布所需的几何参数 `(width, height, stride)`。
+    pub(crate) fn shape(&self) -> (usize, usize, usize) {
+        (self.width, self.height, self.stride)
+    }
+
+    /// 为从全画布第 `top` 行开始的行带切片创建子画布。
+    pub(crate) fn band(
+        px: &'a mut [u32],
+        top: usize,
+        (width, height, stride): (usize, usize, usize),
+    ) -> Self {
+        let rows = px.len().checked_div(stride).unwrap_or(0);
+        let region = IRect::new(0, top as i32, width as i32, rows as i32);
+        Self {
+            px,
+            width,
+            height,
+            stride,
+            region,
+            top,
+            threads: 1,
+        }
+    }
+
+    /// 返回第 `from..to` 行对应的像素切片。
+    pub(crate) fn lines(&mut self, from: i32, to: i32) -> &mut [u32] {
+        let start = (from as usize).saturating_sub(self.top) * self.stride;
+        let end = ((to as usize).saturating_sub(self.top) * self.stride).min(self.px.len());
+        &mut self.px[start.min(end)..end]
+    }
 }
 
 /// 按权重 `a`（单位 1/256，取值 0–256）从不透明像素 `d` 过渡到 `s`。
@@ -126,6 +233,16 @@ fn mix_pre(dst: u32, src_rb: u32, src_g: u32, sa: u32) -> u32 {
 #[inline(always)]
 fn mix(dst: u32, src: u32, sa: u32) -> u32 {
     mix_pre(dst, src & 0x00ff_00ff, (src >> 8) & 0xff, sa)
+}
+
+/// 按红、绿、蓝三通道各自的覆盖率 `[ar, ag, ab]`（0–255）把 `src` 叠加到不透明目标 `dst`。
+#[inline(always)]
+fn mix_channels(dst: u32, src: u32, [ar, ag, ab]: [u32; 3]) -> u32 {
+    let channel = |shift: u32, a: u32| {
+        let (s, d) = ((src >> shift) & 0xff, (dst >> shift) & 0xff);
+        div255(s * a + d * (255 - a)) << shift
+    };
+    0xff00_0000 | channel(16, ar) | channel(8, ag) | channel(0, ab)
 }
 
 /// 把同一位置分别绘制在黑底和白底上得到的两个像素，还原为透明底上的像素（已预乘透明度）。
@@ -457,399 +574,6 @@ impl StrokeRaster {
 }
 
 impl Canvas<'_> {
-    /// 返回 `area` 裁剪到画布之内后的范围，以及其中像素的副本。
-    ///
-    /// 像素按行排列，每行 `area` 宽。
-    pub fn copy(&self, area: IRect) -> (IRect, Vec<u32>) {
-        let mut out = Vec::new();
-        let area = self.copy_into(area, &mut out);
-        (area, out)
-    }
-
-    /// 与 [`Self::copy`] 相同，但复制到 `out`（先清空，保留已有容量），返回裁剪后的 `area`。
-    ///
-    /// 用于每帧都要复制的场景：避免每帧分配并释放数 MB 内存。
-    pub fn copy_into(&self, area: IRect, out: &mut Vec<u32>) -> IRect {
-        out.clear();
-        let area = area.intersect(IRect::new(0, 0, self.width as i32, self.height as i32));
-        if area.is_empty() {
-            return area;
-        }
-        let w = area.width();
-        out.reserve(w * (area.y1 - area.y0) as usize);
-        for y in area.y0..area.y1 {
-            let start = y as usize * self.stride + area.x0 as usize;
-            out.extend_from_slice(&self.px[start..start + w]);
-        }
-        area
-    }
-
-    /// 把 [`Canvas::copy`] 取出的像素 `px` 写回 `area`；画布之外的部分忽略。
-    pub fn paste(&mut self, area: IRect, px: &[u32]) {
-        for (dst, src) in self.paste_rows(area, px) {
-            self.px[dst.clone()].copy_from_slice(&px[src]);
-        }
-    }
-
-    /// 返回写回 `area`（`px` 按 `area` 的宽排列）时每一行的下标范围：画布中的范围与 `px` 中的范围。
-    ///
-    /// 两个范围都已裁剪到画布内；`px` 的长度与 `area` 不符时不返回任何行。先裁剪再计算下标，
-    /// 因此 `area` 超出画布（窗口缩小、坐标为负）时不会越界或写入下一行。
-    fn paste_rows(
-        &self,
-        area: IRect,
-        px: &[u32],
-    ) -> impl Iterator<Item = (Range<usize>, Range<usize>)> + use<> {
-        let w = area.width();
-        let clipped = area.intersect(IRect::new(0, 0, self.width as i32, self.height as i32));
-        let valid =
-            !area.is_empty() && !clipped.is_empty() && px.len() == w * (area.y1 - area.y0) as usize;
-        let rows = if valid { clipped.y0..clipped.y1 } else { 0..0 };
-        let (stride, cw) = (self.stride, clipped.width());
-        let dx = (clipped.x0 - area.x0).max(0) as usize;
-        rows.map(move |y| {
-            let dst = y as usize * stride + clipped.x0 as usize;
-            let src = (y - area.y0) as usize * w + dx;
-            (dst..dst + cw, src..src + cw)
-        })
-    }
-
-    /// 与 [`Canvas::paste`] 相同，写回时按 `tint`（非预乘的 `0xAARRGGBB`）的 alpha 叠加一层颜色。
-    ///
-    /// 一次遍历同时完成写回与压暗，无需写回后再整块绘制一层半透明遮罩。
-    pub fn paste_tinted(&mut self, area: IRect, px: &[u32], tint: u32) {
-        let a = (tint >> 24) * 256 / 255;
-        if a == 0 {
-            self.paste(area, px);
-            return;
-        }
-        for (dst, src) in self.paste_rows(area, px) {
-            wide::lerp_to_color(&mut self.px[dst], &px[src], tint, a);
-        }
-    }
-
-    /// 把图层 `layer`（`area` 大小的像素，按行排列）叠加到画布现有的像素上。
-    ///
-    /// 图层是 `area` 中圆角半径为 `radius`（物理像素）的圆角矩形，以中心为原点缩放 `scale`，再按
-    /// 不透明度 `opacity`（0–1）叠加。整层绘制完成后一次性叠加，半透明的卡片才不会透出自身下方的
-    /// 边框和底色；圆角之外、缩小后空出的区域保持不变，边缘按覆盖率柔化。缩放按双线性取样：每行先
-    /// 在纵向混合出一行像素，再在横向取样。每行内部的覆盖率相同，只有边缘和圆角逐像素计算覆盖率。
-    pub fn blend_layer(
-        &mut self,
-        area: IRect,
-        layer: &[u32],
-        opacity: f32,
-        scale: f32,
-        radius: f32,
-    ) {
-        let area_c = area.intersect(IRect::new(0, 0, self.width as i32, self.height as i32));
-        let (w, h) = (area.width(), (area.y1 - area.y0).max(0) as usize);
-        if area_c != area || area.is_empty() || layer.len() != w * h {
-            return;
-        }
-        let opacity = opacity.clamp(0.0, 1.0);
-        let scale = scale.max(0.01);
-        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-        // 缩放后的圆角矩形：中心不变，半宽、半高和圆角半径都乘以 `scale`。
-        let (hw, hh, r) = (cx * scale, cy * scale, radius * scale);
-        // 每列、每行在图层中的取样位置：左（上）侧像素和相邻像素的下标，
-        // 以及后者的权重（单位 1/256）。
-        let samples = |n: usize, c: f32| -> Vec<(usize, usize, u32)> {
-            (0..n)
-                .map(|i| {
-                    let s = (c + (i as f32 + 0.5 - c) / scale - 0.5).clamp(0.0, (n - 1) as f32);
-                    let i0 = s.floor() as usize;
-                    (i0, (i0 + 1).min(n - 1), ((s - i0 as f32) * 256.0) as u32)
-                })
-                .collect()
-        };
-        let (xs, ys) = (samples(w, cx), samples(h, cy));
-        let scaled = (scale - 1.0).abs() >= 1e-4;
-        let full = (opacity * 256.0).round() as u32;
-        // 边缘和圆角上的覆盖率（单位 1/256）：按像素中心到圆角矩形的距离计算。
-        let edge = |px: f32, py: f32| {
-            let qx = px - (hw - r);
-            let qy = py - (hh - r);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
-            (opacity * (0.5 - d).clamp(0.0, 1.0) * 256.0).round() as u32
-        };
-        let columns = if scaled { w } else { 0 };
-        let (mut blended, mut before, mut after) = (
-            vec![0u32; columns],
-            vec![0u32; columns],
-            vec![0u32; columns],
-        );
-        let weights: Vec<u32> = xs.iter().map(|&(_, _, fx)| fx).collect();
-
-        for (y, &(y0, y1, fy)) in ys.iter().enumerate() {
-            let py = (y as f32 + 0.5 - cy).abs();
-            if py > hh + 1.0 {
-                continue;
-            }
-            // 该行中距边缘超过一个像素且不在圆角区域内的列：`inner.0..inner.1`。
-            let half = if py >= hh - 1.0 {
-                0.0
-            } else if py < hh - r - 1.0 {
-                hw - 1.0
-            } else {
-                hw - r - 1.0
-            };
-            let inner = if half > 0.0 {
-                let from = ((cx - half - 0.5).floor() as isize + 1).clamp(0, w as isize) as usize;
-                let to = ((cx + half - 0.5).ceil() as isize).clamp(0, w as isize) as usize;
-                (from, to.max(from))
-            } else {
-                (w, w)
-            };
-            let source: &[u32] = if scaled {
-                let (top, bottom) = (&layer[y0 * w..][..w], &layer[y1 * w..][..w]);
-                wide::lerp_rows(&mut blended, top, bottom, fy);
-                &blended
-            } else {
-                &layer[y * w..][..w]
-            };
-            let sample = |x: usize| {
-                if scaled {
-                    let (x0, x1, fx) = xs[x];
-                    lerp(source[x0], source[x1], fx)
-                } else {
-                    source[x]
-                }
-            };
-            let row = &mut self.px[(area.y0 as usize + y) * self.stride + area.x0 as usize..][..w];
-            let (left, rest) = row.split_at_mut(inner.0.min(w));
-            let (middle, right) = rest.split_at_mut(inner.1.min(w) - inner.0.min(w));
-
-            if scaled {
-                // 先取出每列的两个相邻像素，使混合循环只读取连续内存，便于向量化。
-                let (span, fxs) = (&xs[inner.0..inner.1], &weights[inner.0..inner.1]);
-                let (first, second) = (&mut before[..span.len()], &mut after[..span.len()]);
-                for ((a, b), &(x0, x1, _)) in first.iter_mut().zip(&mut *second).zip(span) {
-                    (*a, *b) = (source[x0], source[x1]);
-                }
-                wide::lerp_pairs_onto(middle, first, second, fxs, full);
-            } else {
-                wide::lerp_onto(middle, &source[inner.0..inner.1], full);
-            }
-            for (part, start) in [(left, 0), (right, inner.1)] {
-                for (p, x) in part.iter_mut().zip(start..) {
-                    let px = (x as f32 + 0.5 - cx).abs();
-                    if px > hw + 1.0 {
-                        continue;
-                    }
-                    let a = edge(px, py);
-                    if a > 0 {
-                        *p = lerp(*p, sample(x), a);
-                    }
-                }
-            }
-        }
-    }
-
-    /// 把图层 `layer`（`area` 大小的物理像素，按行排列）绕物理坐标锚点 `pivot` 缩放 `scale`、
-    /// 平移 `offset` 后，以圆角 `radius`（物理像素）和整体不透明度 `opacity`（0–1）叠加到 `clip` 区域内。
-    ///
-    /// 用于视图缩放切换（如进入/退出文件夹时的焦点缩放过渡），圆角与外边界自动抗锯齿，内部列走 SIMD 批量混合。
-    #[allow(clippy::too_many_arguments)]
-    pub fn blend_layer_at(
-        &mut self,
-        area: IRect,
-        layer: &[u32],
-        pivot: (f32, f32),
-        offset: (f32, f32),
-        scale: f32,
-        radius: f32,
-        opacity: f32,
-        clip: IRect,
-    ) {
-        let (w, h) = (area.width(), (area.y1 - area.y0).max(0) as usize);
-        if area.is_empty() || layer.len() != w * h {
-            return;
-        }
-        let opacity = opacity.clamp(0.0, 1.0);
-        let full = (opacity * 256.0).round() as u32;
-        if full == 0 {
-            return;
-        }
-        let clip = clip.intersect(IRect::new(0, 0, self.width as i32, self.height as i32));
-        if clip.is_empty() {
-            return;
-        }
-        let scale = scale.max(0.01);
-        let inv_scale = 1.0 / scale;
-        let (dst_x0, dst_x1) = (
-            pivot.0 + (area.x0 as f32 - pivot.0) * scale + offset.0,
-            pivot.0 + (area.x1 as f32 - pivot.0) * scale + offset.0,
-        );
-        let (dst_y0, dst_y1) = (
-            pivot.1 + (area.y0 as f32 - pivot.1) * scale + offset.1,
-            pivot.1 + (area.y1 as f32 - pivot.1) * scale + offset.1,
-        );
-        let x_start = (dst_x0.floor() as i32 - 1).max(clip.x0);
-        let x_end = (dst_x1.ceil() as i32 + 1).min(clip.x1);
-        let y_start = (dst_y0.floor() as i32 - 1).max(clip.y0);
-        let y_end = (dst_y1.ceil() as i32 + 1).min(clip.y1);
-        if x_start >= x_end || y_start >= y_end {
-            return;
-        }
-
-        let (dcx, dcy) = ((dst_x0 + dst_x1) * 0.5, (dst_y0 + dst_y1) * 0.5);
-        let (hw, hh) = ((dst_x1 - dst_x0) * 0.5, (dst_y1 - dst_y0) * 0.5);
-        let r = (radius * scale).clamp(0.0, hw.min(hh));
-        let scaled = (scale - 1.0).abs() >= 1e-4
-            || (offset.0 - offset.0.round()).abs() >= 1e-4
-            || (offset.1 - offset.1.round()).abs() >= 1e-4;
-
-        let cols = (x_end - x_start) as usize;
-        let mut xs: Vec<(usize, usize, u32)> = Vec::with_capacity(cols);
-        let mut weights: Vec<u32> = Vec::with_capacity(cols);
-        let max_x = (w - 1) as f32;
-        let max_y = (h - 1) as f32;
-        for x in x_start..x_end {
-            let sx = (pivot.0 + (x as f32 + 0.5 - offset.0 - pivot.0) * inv_scale
-                - area.x0 as f32
-                - 0.5)
-                .clamp(0.0, max_x);
-            let x0 = sx.floor() as usize;
-            let x1 = (x0 + 1).min(w - 1);
-            let fx = ((sx - x0 as f32) * 256.0) as u32;
-            xs.push((x0, x1, fx));
-            weights.push(fx);
-        }
-
-        let edge = |px: f32, py: f32| {
-            let qx = px - (hw - r);
-            let qy = py - (hh - r);
-            let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
-            (opacity * (0.5 - d).clamp(0.0, 1.0) * 256.0).round() as u32
-        };
-
-        let stride = self.stride;
-        let xs_ref = &xs;
-        let weights_ref = &weights;
-        let process_band = |dst_band: &mut [u32], band_y0: i32| {
-            let band_rows = dst_band.len() / stride;
-            let mut blended = vec![0u32; if scaled { w } else { 0 }];
-            let mut before = vec![0u32; if scaled { cols } else { 0 }];
-            let mut after = vec![0u32; if scaled { cols } else { 0 }];
-
-            for local_y in 0..band_rows {
-                let y = band_y0 + local_y as i32;
-                let py = (y as f32 + 0.5 - dcy).abs();
-                if py > hh + 1.0 {
-                    continue;
-                }
-                let sy = (pivot.1 + (y as f32 + 0.5 - offset.1 - pivot.1) * inv_scale
-                    - area.y0 as f32
-                    - 0.5)
-                    .clamp(0.0, max_y);
-                let y0 = sy.floor() as usize;
-                let y1 = (y0 + 1).min(h - 1);
-                let fy = ((sy - y0 as f32) * 256.0) as u32;
-
-                let half = if py >= hh - 1.0 {
-                    0.0
-                } else if py < hh - r - 1.0 {
-                    hw - 1.0
-                } else {
-                    hw - r - 1.0
-                };
-                let inner = if half > 0.0 {
-                    let from = ((dcx - half - 0.5).floor() as i32 + 1).clamp(x_start, x_end);
-                    let to = ((dcx + half - 0.5).ceil() as i32).clamp(from, x_end);
-                    ((from - x_start) as usize, (to - x_start) as usize)
-                } else {
-                    (cols, cols)
-                };
-
-                let source: &[u32] = if scaled {
-                    if fy == 0 || y0 == y1 {
-                        &layer[y0 * w..][..w]
-                    } else {
-                        let (top, bottom) = (&layer[y0 * w..][..w], &layer[y1 * w..][..w]);
-                        wide::lerp_rows(&mut blended, top, bottom, fy);
-                        &blended
-                    }
-                } else {
-                    &layer[y0 * w..][..w]
-                };
-
-                let row = &mut dst_band[local_y * stride + x_start as usize..][..cols];
-                let (left, rest) = row.split_at_mut(inner.0);
-                let (middle, right) = rest.split_at_mut(inner.1 - inner.0);
-
-                if !middle.is_empty() {
-                    if !scaled && xs_ref[inner.0].0 + middle.len() <= w {
-                        let sx0 = xs_ref[inner.0].0;
-                        if full == 256 {
-                            middle.copy_from_slice(&source[sx0..sx0 + middle.len()]);
-                        } else {
-                            wide::lerp_onto(middle, &source[sx0..sx0 + middle.len()], full);
-                        }
-                    } else {
-                        let (span, fxs) =
-                            (&xs_ref[inner.0..inner.1], &weights_ref[inner.0..inner.1]);
-                        if before.len() < span.len() {
-                            before.resize(span.len(), 0);
-                            after.resize(span.len(), 0);
-                        }
-                        let (first, second) = (&mut before[..span.len()], &mut after[..span.len()]);
-                        for ((a, b), &(x0, x1, _)) in first.iter_mut().zip(&mut *second).zip(span) {
-                            (*a, *b) = (source[x0], source[x1]);
-                        }
-                        if full == 256 {
-                            wide::lerp_pairs(middle, first, second, fxs);
-                        } else {
-                            wide::lerp_pairs_onto(middle, first, second, fxs, full);
-                        }
-                    }
-                }
-
-                for (part, base_idx) in [(left, 0), (right, inner.1)] {
-                    for (p, idx) in part.iter_mut().zip(base_idx..) {
-                        let x = x_start + idx as i32;
-                        let px = (x as f32 + 0.5 - dcx).abs();
-                        if px > hw + 1.0 {
-                            continue;
-                        }
-                        let a = edge(px, py);
-                        if a > 0 {
-                            let c = if scaled {
-                                let (x0, x1, fx) = xs_ref[idx];
-                                lerp(source[x0], source[x1], fx)
-                            } else {
-                                source[xs_ref[idx].0]
-                            };
-                            *p = if a == 256 { c } else { lerp(*p, c, a) };
-                        }
-                    }
-                }
-            }
-        };
-
-        let total_rows = (y_end - y_start) as usize;
-        let dst_all = &mut self.px[y_start as usize * stride..y_end as usize * stride];
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let pixels = total_rows * cols;
-            if pixels >= 200_000 && total_rows >= 32 {
-                let threads =
-                    std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 6));
-                let chunk_rows = total_rows.div_ceil(threads);
-                let chunk_len = chunk_rows * stride;
-                std::thread::scope(|scope| {
-                    for (band_idx, dst_band) in dst_all.chunks_mut(chunk_len).enumerate() {
-                        let band_y0 = y_start + (band_idx * chunk_rows) as i32;
-                        scope.spawn(move || process_band(dst_band, band_y0));
-                    }
-                });
-                return;
-            }
-        }
-        let _ = cols;
-        process_band(dst_all, y_start);
-    }
-
     /// 用 `color` 填充整个画布；alpha 强制为不透明。
     pub fn fill(&mut self, color: u32) {
         let n = (self.stride * self.height).min(self.px.len());
@@ -1074,7 +798,7 @@ impl Canvas<'_> {
         };
         let (w, cols) = (area.width(), v.width());
         let rows = (v.y1 - v.y0) as usize;
-        let dst_start = v.y0 as usize * self.stride + v.x0 as usize;
+        let dst_start = (v.y0 as usize - self.top) * self.stride + v.x0 as usize;
         let src_start = (v.y0 - area.y0) as usize * w + (v.x0 - area.x0) as usize;
         let dst = &mut self.px[dst_start..];
         let src = &data[src_start..];
@@ -1083,6 +807,52 @@ impl Canvas<'_> {
             wide::coverage_opaque(dst, src, (self.stride, w), (cols, rows), color);
         } else {
             wide::coverage_alpha(dst, src, (self.stride, w), (cols, rows), color, alpha);
+        }
+    }
+
+    /// 按字形位图格式 `format` 将 `data` 绘制到 `area`：单色、三通道 LCD 亚像素按 `color` 着色，
+    /// 彩色位图以 `color`（0–255）作为整体不透明度叠加。
+    pub(crate) fn glyph(
+        &mut self,
+        format: GlyphFormat,
+        area: IRect,
+        data: &[u8],
+        color: u32,
+        clip: IRect,
+    ) {
+        match format {
+            GlyphFormat::Coverage => self.coverage(area, data, color, clip),
+            GlyphFormat::Subpixel => self.subpixel(area, data, color, clip),
+            GlyphFormat::Color => self.rgba(area, data, color, clip),
+        }
+    }
+
+    /// 绘制每像素 3 字节（R、G、B 独立覆盖率）的 LCD 亚像素字形位图，按各自通道覆盖率混合 `color`。
+    ///
+    /// # Panics
+    ///
+    /// 当 `data` 长度小于 `area` 面积的 3 倍且可见部分超出范围时 panic。
+    pub(crate) fn subpixel(&mut self, area: IRect, data: &[u8], color: u32, clip: IRect) {
+        let alpha = (color >> 24) & 0xff;
+        let Some(v) = self.visible(area, clip).filter(|_| alpha > 0) else {
+            return;
+        };
+        let (w, cols) = (area.width(), v.width());
+
+        for y in v.y0..v.y1 {
+            let src = ((y - area.y0) as usize * w + (v.x0 - area.x0) as usize) * 3;
+            let coverage = data[src..src + cols * 3].as_chunks::<3>().0;
+            for (p, &rgb) in self.row(y, v).iter_mut().zip(coverage) {
+                let rgb = match alpha {
+                    255 => rgb.map(u32::from),
+                    _ => rgb.map(|m| div255(alpha * u32::from(m))),
+                };
+                match rgb {
+                    [0, 0, 0] => {}
+                    [r, g, b] if r == g && g == b => *p = mix(*p, color, r),
+                    rgb => *p = mix_channels(*p, color, rgb),
+                }
+            }
         }
     }
 
@@ -1283,8 +1053,7 @@ impl Canvas<'_> {
 
     /// 返回 `area` 落在裁剪框和画布内的部分；为空时返回 `None`。
     fn visible(&self, area: IRect, clip: IRect) -> Option<IRect> {
-        let canvas = IRect::new(0, 0, self.width as i32, self.height as i32);
-        let v = area.intersect(clip).intersect(canvas);
+        let v = area.intersect(clip).intersect(self.region);
         (!v.is_empty()).then_some(v)
     }
 
@@ -1294,7 +1063,7 @@ impl Canvas<'_> {
 
     /// 返回第 `y` 行中 `x0..x1` 这一段像素。
     fn span(&mut self, y: i32, x0: i32, x1: i32) -> &mut [u32] {
-        let start = y as usize * self.stride;
+        let start = (y as usize - self.top) * self.stride;
         &mut self.px[start + x0 as usize..start + x1 as usize]
     }
 }

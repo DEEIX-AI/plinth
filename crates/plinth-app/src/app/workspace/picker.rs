@@ -235,9 +235,13 @@ impl App {
         self.overlays.picker.places_out = None;
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.themes = false;
+        self.overlays.picker.theme_rows.clear();
         self.overlays.picker.recent_only = false;
         self.overlays.picker.local_history = false;
         self.overlays.picker.history_entries.clear();
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.filter = PickerFilter::All;
         self.overlays.picker.heading_hits.clear();
         self.overlays.picker.folder_hits.clear();
@@ -284,9 +288,13 @@ impl App {
         }
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.themes = false;
+        self.overlays.picker.theme_rows.clear();
         self.overlays.picker.recent_only = false;
         self.overlays.picker.local_history = false;
         self.overlays.picker.history_entries.clear();
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.filter = PickerFilter::All;
         self.overlays.picker.heading_hits.clear();
         self.overlays.picker.folder_hits.clear();
@@ -435,6 +443,7 @@ impl App {
             && self.editor.root().is_some()
             && !p.folders
             && !p.languages
+            && !p.themes
             && p.places.is_none()
             && p.notebook.is_none()
             && p.property.is_none()
@@ -451,6 +460,7 @@ impl App {
             && self.editor.root().is_some()
             && !p.folders
             && !p.languages
+            && !p.themes
             && p.places.is_none()
             && p.notebook.is_none()
             && p.property.is_none()
@@ -484,6 +494,7 @@ impl App {
             || picker.places.is_some()
             || picker.folders
             || picker.languages
+            || picker.themes
             || self.picker_lists_symbols()
             || self.picker_lists_commands()
         {
@@ -535,10 +546,22 @@ impl App {
             self.local_history_picker_refresh();
             return;
         }
+        if self.overlays.picker.templates {
+            self.overlays.picker.goto = None;
+            self.drop_symbols();
+            self.template_picker_refresh();
+            return;
+        }
         if self.overlays.picker.languages {
             self.overlays.picker.goto = None;
             self.drop_symbols();
             self.language_picker_refresh();
+            return;
+        }
+        if self.overlays.picker.themes {
+            self.overlays.picker.goto = None;
+            self.drop_symbols();
+            self.theme_picker_refresh();
             return;
         }
         if self.picker_lists_symbols() {
@@ -704,7 +727,8 @@ impl App {
             && !self.picker_lists_commands()
             && !self.picker_lists_symbols()
             && !self.overlays.picker.folders
-            && !self.overlays.picker.languages;
+            && !self.overlays.picker.languages
+            && !self.overlays.picker.themes;
         if self.overlays.picker.open && files && self.overlays.picker.places.is_none() {
             let scroll = self.overlays.picker.scroll;
             self.picker_refresh();
@@ -810,8 +834,16 @@ impl App {
             self.local_history_picker_accept();
             return;
         }
+        if self.overlays.picker.templates {
+            self.template_picker_accept();
+            return;
+        }
         if self.overlays.picker.languages {
             self.language_picker_accept();
+            return;
+        }
+        if self.overlays.picker.themes {
+            self.theme_picker_accept();
             return;
         }
         if self.picker_lists_commands() {
@@ -968,12 +1000,6 @@ impl App {
     }
 }
 
-/// 返回快速打开卡片（或位置浮窗）中结果列表可显示区域的高度（逻辑像素）。
-#[cfg(test)]
-pub(crate) fn picker_span(app: &App) -> f32 {
-    picker_parts(app, app.picker_rect()).list.h
-}
-
 /// 返回卡片 `card` 的各部件：列出位置（定义、用法、书签）时是带底栏的位置浮窗，否则是快速
 /// 打开面板。
 ///
@@ -988,6 +1014,21 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
     } else {
         PickerParts::new(card)
     }
+}
+
+/// One selectable theme entry in the installed themes quick-switcher.
+#[derive(Clone, Debug)]
+pub(crate) struct ThemePickerRow {
+    /// Whether this theme targets the dark appearance.
+    pub(crate) dark: bool,
+    /// Custom/extension theme index when not built-in.
+    pub(crate) custom_index: Option<usize>,
+    /// Built-in theme index within `ThemeRegistry::builtins(dark)` when built-in.
+    pub(crate) builtin_index: Option<usize>,
+    /// Stable theme identifier.
+    pub(crate) id: String,
+    /// Human-readable theme display name.
+    pub(crate) name: String,
 }
 
 /// 快速打开面板与位置浮窗的状态：文件索引、查询、结果列表，以及符号、位置、分支等列表模式。
@@ -1035,10 +1076,18 @@ pub struct Picker {
     /// 面板是否列出语言（更改文件的语言）；为真时 `Picker::hits` 的含义见
     /// `status::language_picker::LanguageRow::of`。
     pub(crate) languages: bool,
+    /// Whether the picker is listing installed themes (`ThemePickerRow` in `theme_rows`).
+    pub(crate) themes: bool,
+    /// Snapshot of installed themes populated while `themes` is true.
+    pub(crate) theme_rows: Vec<ThemePickerRow>,
     /// 面板是否列出当前文档的本地版本历史快照。
     pub(crate) local_history: bool,
     /// 当前加载的本地版本历史条目，`Picker::hits` 保存筛选后的下标。
     pub(crate) history_entries: Vec<super::local_history::HistorySnapshot>,
+    /// 面板是否列出新建笔记模板。
+    pub(crate) templates: bool,
+    /// 当前加载的新建笔记模板条目，`Picker::hits` 保存筛选后的下标。
+    pub(crate) template_entries: Vec<super::templates::TemplateEntry>,
     /// ⌘P 面板上次排版时的高度，以及当时的窗口大小。
     pub(crate) height: Option<(f32, (f32, f32))>,
     pub(in crate::app) motion: Option<PickerMotion>,
@@ -1081,8 +1130,12 @@ impl Default for Picker {
             places: None,
             folders: false,
             languages: false,
+            themes: false,
+            theme_rows: Vec::new(),
             local_history: false,
             history_entries: Vec::new(),
+            templates: false,
+            template_entries: Vec::new(),
             height: None,
             motion: None,
             card: Default::default(),

@@ -1,16 +1,16 @@
-//! 由系统提供字形轮廓：字形只放在 swash 读不了的表中的字体，改由 CoreText 取轮廓。
+//! 由系统提供字形轮廓：字形只放在 `skrifa` 无法直接读取的表中的字体，改由 CoreText 取轮廓。
 //!
 //! macOS 15 起，系统自带的苹方把字形放在 Apple 未公开格式的 `hvgl` 表中，没有 `glyf`、`CFF`。
-//! 这类字体的字符映射、字宽和竖向尺寸仍在标准的表中，由 swash 读取，只有轮廓由 CoreText
+//! 这类字体的字符映射、字宽和竖向尺寸仍在标准的表中，由 `skrifa` 读取，只有轮廓由 CoreText
 //! 提供。`unsafe` 调用集中在 `macos` 模块。
 
-use swash::zeno::{Point, Verb};
+use zeno::{Point, Verb};
 
 #[cfg(target_os = "macos")]
 pub(crate) use macos::SystemOutlines;
 
-/// 一个字形的轮廓：点和绘制命令分开存放，与 swash 的轮廓格式相同。
-#[derive(Debug, Default)]
+/// 一个字形的轮廓：点和绘制命令分开存放，与 `zeno` 的轮廓格式相同。
+#[derive(Debug, Default, Clone)]
 pub(crate) struct GlyphPath {
     /// 各命令用到的点，依次排列。
     pub points: Vec<Point>,
@@ -19,9 +19,36 @@ pub(crate) struct GlyphPath {
 }
 
 impl GlyphPath {
-    /// 返回 zeno 能直接使用的路径数据。
+    /// 返回 `zeno` 能直接使用的路径数据。
     pub(crate) fn data(&self) -> (&[Point], &[Verb]) {
         (&self.points, &self.verbs)
+    }
+}
+
+impl skrifa::PathSink for GlyphPath {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.points.push(Point::new(x, y));
+        self.verbs.push(Verb::MoveTo);
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.points.push(Point::new(x, y));
+        self.verbs.push(Verb::LineTo);
+    }
+
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        self.points.extend([Point::new(cx, cy), Point::new(x, y)]);
+        self.verbs.push(Verb::QuadTo);
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        self.points
+            .extend([Point::new(cx0, cy0), Point::new(cx1, cy1), Point::new(x, y)]);
+        self.verbs.push(Verb::CurveTo);
+    }
+
+    fn close(&mut self) {
+        self.verbs.push(Verb::Close);
     }
 }
 
@@ -53,7 +80,7 @@ impl SystemOutlines {
     pub(crate) fn new(
         _path: &std::path::Path,
         _postscript: &str,
-        _font: &swash::FontRef,
+        _font: &skrifa::Font,
     ) -> Option<SystemOutlines> {
         None
     }
@@ -69,7 +96,7 @@ impl SystemOutlines {
         _glyph: u16,
         _size: f32,
         _dx: f32,
-        _slant: f32,
+        _shape: (f32, f32),
         _bold: f32,
     ) -> Option<Coverage> {
         match *self {}
@@ -96,8 +123,8 @@ mod macos {
         CGPathElement, CGPathElementType,
     };
     use objc2_core_text::{CTFont, CTFontDescriptor, kCTFontNameAttribute, kCTFontURLAttribute};
-    use swash::FontRef;
-    use swash::zeno::{Point, Verb};
+    use skrifa::Font;
+    use zeno::{Point, Verb};
 
     use super::{Coverage, GlyphPath};
 
@@ -123,14 +150,14 @@ mod macos {
     unsafe impl Sync for SystemOutlines {}
 
     impl SystemOutlines {
-        /// 为 swash 从文件 `path` 中打开的字体 `font` 提供轮廓；无法提供时返回 `None`。
+        /// 为 `skrifa` 从文件 `path` 中打开的字体 `font` 提供轮廓；无法提供时返回 `None`。
         ///
         /// `postscript` 是该字体（或所用命名实例）的 PostScript 名。文件中没有该名字的字体，或
-        /// CoreText 的字形编号与 `font` 不一致时返回 `None`；字符到字形的映射由 swash 完成，轮廓按
-        /// 字形编号向 CoreText 索取。
+        /// CoreText 的字形编号与 `font` 不一致时返回 `None`；字符到字形的映射由 `skrifa` 完成，
+        /// 轮廓按字形编号向 CoreText 索取。
         ///
         /// CoreText 字体从该文件本身创建，不按名字创建，避免取到系统中同名字体的其他副本。
-        pub(crate) fn new(path: &Path, postscript: &str, font: &FontRef) -> Option<SystemOutlines> {
+        pub(crate) fn new(path: &Path, postscript: &str, font: &Font) -> Option<SystemOutlines> {
             if !path.starts_with("/System/Library/") && !path.starts_with("/Library/Fonts/") {
                 return None;
             }
@@ -140,7 +167,6 @@ mod macos {
             let system =
                 unsafe { CTFont::with_font_descriptor(&descriptor, SIZE, std::ptr::null()) };
 
-            let charmap = font.charmap();
             let same = PROBES.iter().all(|&c| {
                 let mut units = [0u16; 2];
                 let units = c.encode_utf16(&mut units);
@@ -155,7 +181,7 @@ mod macos {
                     )
                 };
                 let theirs = if mapped { glyphs[0] } else { 0 };
-                theirs == charmap.map(c)
+                theirs == crate::text::face::glyph(font, c)
             });
             same.then_some(SystemOutlines { font: system })
         }
@@ -181,21 +207,21 @@ mod macos {
 
         /// 把字形 `glyph` 填充成覆盖率位图；字形没有轮廓（如空格）时返回 `None`。
         ///
-        /// `size` 是字号（物理像素），`dx` 是整体的右移量（亚像素定位），`slant` 是倾斜角的正切
-        /// （0 为直立），`bold` 大于 0 时沿轮廓再描一圈该像素宽度的边。由 CoreGraphics 按面积计算
-        /// 覆盖率。
+        /// `size` 是字号（物理像素），`dx` 是整体的右移量（亚像素定位），`(slant, squeeze)`
+        /// 分别为倾斜角的正切（0 为直立）和水平缩放系数（1.0 为不缩放），`bold` 大于 0 时
+        /// 沿轮廓再描一圈该像素宽度的边。由 CoreGraphics 按面积计算覆盖率。
         pub(crate) fn fill(
             &self,
             glyph: u16,
             size: f32,
             dx: f32,
-            slant: f32,
+            (slant, squeeze): (f32, f32),
             bold: f32,
         ) -> Option<Coverage> {
             let scale = f64::from(size) / SIZE;
             // CoreGraphics 的 y 轴向上：x 加上 y 乘以正切，越往上越靠右。
             let transform = CGAffineTransform {
-                a: scale,
+                a: scale * f64::from(squeeze),
                 b: 0.0,
                 c: scale * f64::from(slant),
                 d: scale,
@@ -263,7 +289,7 @@ mod macos {
     /// 返回指向字体文件 `path` 中 PostScript 名为 `postscript` 的字体（或命名实例）的描述符。
     ///
     /// 描述符同时带文件 URL 和名字，CoreText 用该文件中的字体，不换成其他位置的同名字体；文件中
-    /// 没有该名字时，创建出的字体与 swash 打开的字体对不上，由调用方核对字形编号时排除。列出
+    /// 没有该名字时，创建出的字体与 `skrifa` 打开的字体对不上，由调用方核对字形编号时排除。列出
     /// 文件中的全部字体再按名字挑选也能做到，但苹方的文件中有 268 个，每次需要 2–4 ms（经验值）。
     fn descriptor_in(path: &Path, postscript: &str) -> Option<CFRetained<CTFontDescriptor>> {
         let url = CFURL::from_file_path(path)?;

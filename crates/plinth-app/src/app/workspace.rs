@@ -35,6 +35,7 @@ pub(super) mod relocate;
 pub(super) mod session;
 pub(super) mod tab_drag;
 pub(crate) mod tab_names;
+pub(crate) mod templates;
 pub(super) mod tool_fold;
 pub(super) mod tree;
 pub(super) mod tree_drag;
@@ -191,6 +192,4 @@ pub(crate) struct Panels {
     pub global: GlobalSearch,
     /// 文件视图底部大纲的状态。
     pub outline: OutlineState,
-    /// 右上角文档操作胶囊、浮动信息卡与底部格式栏的状态。
-    pub doc_chrome: workspace::doc_chrome::DocChromeState,
 }

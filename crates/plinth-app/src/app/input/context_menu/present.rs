@@ -307,10 +307,54 @@ impl App {
         true
     }
 
+    fn prepend_spell_entries(&self, editable: bool, menu: &mut Vec<MenuEntry>) {
+        if !editable {
+            return;
+        }
+        let Some(spell) = &self.preview.markdown.menu_spell else {
+            return;
+        };
+        let mut head = Vec::new();
+        if spell.suggestions.is_empty() {
+            head.push(MenuEntry::Item(MenuCommand::SpellNoSuggestions, false));
+        } else {
+            for i in 0..spell.suggestions.len() {
+                head.push(MenuEntry::Item(MenuCommand::SpellReplace(i), true));
+            }
+        }
+        head.push(MenuEntry::Item(MenuCommand::SpellAddToDictionary, true));
+        head.push(MenuEntry::Separator);
+        head.append(menu);
+        *menu = head;
+    }
+
     /// 为 `target` 生成菜单项，并在窗口坐标 `at`（逻辑像素）处弹出系统菜单。
     ///
     /// 目标文档已不存在时不弹出。
     pub(in crate::app) fn open_context_menu(&mut self, target: MenuTarget, at: (f32, f32)) {
+        if let MenuTarget::Editor(id) = target {
+            self.preview.markdown.menu_spell = None;
+            let editable = self
+                .editor
+                .document(id)
+                .is_some_and(|doc| doc.readonly_reason().is_none() && doc.edits_text());
+            if editable && self.spell_checkable_document() {
+                if self.config.markdown_spell_check == Some(true)
+                    || self.source_spell.visible_doc == Some(id)
+                {
+                    self.refresh_source_spell_issues(self.source_spell.visible_doc == Some(id));
+                }
+                if let Some((range, word)) = self.source_spell_issue_at_caret(id) {
+                    let suggestions = self.spell_suggestions(&word);
+                    self.preview.markdown.menu_spell =
+                        Some(crate::app::preview::markdown::spell::SpellContextMenu {
+                            range,
+                            word,
+                            suggestions,
+                        });
+                }
+            }
+        }
         let markdown_control = matches!(
             target,
             MenuTarget::NoteProperty(_) | MenuTarget::TableHandle { .. }
@@ -343,6 +387,10 @@ impl App {
             }
             MenuTarget::AccentColor => accent_color_menu(),
             MenuTarget::WordCountUnit => word_count_unit_menu(),
+            MenuTarget::Zoom => crate::app::settings::ZOOM_STEPS
+                .iter()
+                .map(|&pct| MenuEntry::Item(MenuCommand::ZoomPercent(pct), true))
+                .collect(),
             MenuTarget::MarkdownFontSize => markdown_font_size_menu(),
             MenuTarget::LineHeight => line_height_menu(),
             MenuTarget::LetterSpacing => letter_spacing_menu(),
@@ -505,6 +553,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|(pid, prev, _)| *pid == doc.id && *prev == doc.revision);
                 let mut menu = editor_menu(editable, selected, bookmarked);
+                self.prepend_spell_entries(editable, &mut menu);
                 if is_markdown {
                     menu.push(MenuEntry::Submenu(
                         t!("menu-copy-as-group").into(),
@@ -562,17 +611,7 @@ impl App {
                     MenuEntry::Item(MenuCommand::CopyHtml, selected),
                 ];
                 let mut menu = Vec::new();
-                if editable && let Some(spell) = &self.preview.markdown.menu_spell {
-                    if spell.suggestions.is_empty() {
-                        menu.push(MenuEntry::Item(MenuCommand::SpellNoSuggestions, false));
-                    } else {
-                        for i in 0..spell.suggestions.len() {
-                            menu.push(MenuEntry::Item(MenuCommand::SpellReplace(i), true));
-                        }
-                    }
-                    menu.push(MenuEntry::Item(MenuCommand::SpellAddToDictionary, true));
-                    menu.push(MenuEntry::Separator);
-                }
+                self.prepend_spell_entries(editable, &mut menu);
                 menu.extend([
                     MenuEntry::Item(MenuCommand::Cut, selected),
                     MenuEntry::Item(MenuCommand::Copy, selected),
@@ -717,21 +756,40 @@ impl App {
                 let path = docs[index].path.as_deref();
                 let span = self.tab_span(*id, index);
                 let selection = self.tab_selection();
-                let selected = if selection.contains(id) {
-                    selection.len()
+                let selected_ids = if selection.contains(id) {
+                    selection
                 } else {
-                    1
+                    vec![*id]
                 };
                 let relative = path.is_some_and(|p| self.relative_path(p).is_some());
+                let doc = &docs[index];
+                let pinned = doc.is_pinned();
                 let mut menu = tab_menu(
                     span,
-                    selected,
+                    selected_ids.len(),
                     docs.len(),
                     path.is_some(),
                     relative,
-                    docs.iter().any(|d| !d.is_dirty()),
+                    docs.iter().any(|d| !d.is_dirty() && !d.is_pinned()),
+                    pinned,
                 );
-                let doc = &docs[index];
+                let closable_other = docs
+                    .iter()
+                    .any(|d| !d.is_pinned() && !selected_ids.contains(&d.id));
+                let closable_left = docs[..span.0].iter().any(|d| !d.is_pinned());
+                let closable_right = docs[span.1 + 1..].iter().any(|d| !d.is_pinned());
+                let closable_any = docs.iter().any(|d| !d.is_pinned());
+                for entry in &mut menu {
+                    if let MenuEntry::Item(cmd, enabled) = entry {
+                        match cmd {
+                            MenuCommand::CloseOthers => *enabled = closable_other,
+                            MenuCommand::CloseLeft => *enabled = closable_left,
+                            MenuCommand::CloseRight => *enabled = closable_right,
+                            MenuCommand::CloseAll => *enabled = closable_any,
+                            _ => {}
+                        }
+                    }
+                }
                 if doc.can_lock() && doc.shows_text() {
                     let command = MenuCommand::ReadOnly(!doc.is_locked());
                     menu.extend([MenuEntry::Separator, MenuEntry::Item(command, true)]);
@@ -807,9 +865,32 @@ impl App {
                 search_result_menu(m.is_none(), self.panels.global.replace_open)
             }
             MenuTarget::TreeTools => self.tree_tools_menu(),
-            MenuTarget::TabList => (0..self.editor.tab_count())
-                .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
-                .collect(),
+            MenuTarget::TabList => {
+                let count = self.editor.tab_count();
+                let mut items: Vec<MenuEntry> = (0..count)
+                    .map(|i| MenuEntry::Item(MenuCommand::ShowTab(i), true))
+                    .collect();
+                if count > 0 {
+                    let docs = self.editor.tabs();
+                    let active = self.editor.active;
+                    let active_id = active.and_then(|i| docs.get(i)).map(|d| d.id);
+                    let has_saved = docs.iter().any(|d| !d.is_dirty() && !d.is_pinned());
+                    let has_closable_other = active_id
+                        .is_some_and(|id| docs.iter().any(|d| !d.is_pinned() && d.id != id));
+                    let has_closable_right =
+                        active.is_some_and(|i| docs[i + 1..].iter().any(|d| !d.is_pinned()));
+                    let has_closable_any = docs.iter().any(|d| !d.is_pinned());
+                    items.push(MenuEntry::Separator);
+                    items.push(MenuEntry::Item(
+                        MenuCommand::CloseOthers,
+                        has_closable_other,
+                    ));
+                    items.push(MenuEntry::Item(MenuCommand::CloseRight, has_closable_right));
+                    items.push(MenuEntry::Item(MenuCommand::CloseSaved, has_saved));
+                    items.push(MenuEntry::Item(MenuCommand::CloseAll, has_closable_any));
+                }
+                items
+            }
             MenuTarget::TerminalShells => (0..self.terminal_shell_list().len())
                 .map(|i| MenuEntry::Item(MenuCommand::NewTerminalShell(i), true))
                 .collect(),
@@ -1117,7 +1198,7 @@ impl App {
     }
 
     /// 把菜单项 `command` 的图标画成图片，交给系统菜单；没有图标或没有渲染器时为 `None`。
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(target_os = "macos")]
     pub(in crate::app) fn menu_icon(&mut self, command: MenuCommand) -> Option<Image> {
         let icon = self.menu_icon_kind(command)?;
         let (w, h) = icon.size();
@@ -1139,6 +1220,7 @@ impl App {
                 Item(NotebookNameOrder(false), true),
                 Item(NotebookNameOrder(true), true),
                 Item(TreeModifiedOrder, true),
+                Item(TreeCreatedOrder, true),
                 Item(TreeManualOrder, true),
                 Separator,
                 Item(NotebookShowHidden, true),

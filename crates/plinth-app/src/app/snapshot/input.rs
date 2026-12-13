@@ -2,8 +2,8 @@
 
 use super::*;
 
-mod desktop_menu;
-pub(super) mod dialogs;
+mod app_menu;
+mod menu_features;
 pub(super) mod menus;
 mod touch;
 

@@ -1,13 +1,41 @@
 //! 字形缓存：按字体、字号和字符缓存光栅化后的字形，以及模拟的粗体和斜体。
 
-use super::*;
-use crate::text::face::{Face, SystemFill};
-use plinth_emoji as sequence;
-use swash::FontRef;
-use swash::shape::ShapeContext;
-use swash::zeno::{Fill, Join, Placement, Stroke, Style};
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-/// 字形缓存的键：同一字体槽位、字形、字号和亚像素档位对应同一张位图。
+static NEXT_REVISION: AtomicU64 = AtomicU64::new(1);
+
+fn next_revision() -> u64 {
+    NEXT_REVISION.fetch_add(1, Ordering::Relaxed)
+}
+
+use harfrust::Script;
+use skrifa::raw::types::GlyphId;
+use skrifa::{DrawMemory, Font, HintOptions, RasterTarget, ScalerFont};
+use zeno::{Fill, Format, Join, Mask, Origin, Placement, Stroke, Style, Transform, Vector};
+
+use super::*;
+use crate::text::antialias::{
+    DesktopTextSettings, LcdFilter, Raster, Rendering, SubpixelOrder, subpixel_mask, threshold,
+};
+use crate::text::face::{Face, SystemFill, glyph};
+use crate::text::punctuation::{PunctuationContext, contextual};
+use crate::text::shaper::{Settings, Shaper};
+use crate::text::system_outline::GlyphPath;
+use crate::{TextAntialias, cache::FastMap};
+use plinth_emoji as sequence;
+
+/// 单元格内字形水平压窄的最大十六分之几（最多缩至 11/16）。
+pub(crate) const MAX_SQUEEZE: u8 = 5;
+
+/// 计算把宽 `width` 物理像素的字形压窄进 `room` 物理像素所需的十六分之几（向上取整，1..=[`MAX_SQUEEZE`]）。
+pub(crate) fn squeeze_for(room: i32, width: i32) -> u8 {
+    let missing = 1.0 - room as f32 / width as f32;
+    ((missing * 16.0).ceil() as u8).clamp(1, MAX_SQUEEZE)
+}
+
+/// 字形缓存的键：同一字体槽位、字形、字号、亚像素档位与压缩比例对应同一张位图。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct GlyphKey {
     /// 字体槽位（见 `Fonts`）。
@@ -26,21 +54,12 @@ pub(crate) struct GlyphKey {
     pub(crate) bold: bool,
     /// 位图的覆盖率是否按深色背景的映射表换算（见 [`GlyphCache::get`]）。
     pub(crate) dark: bool,
-}
-
-impl GlyphKey {
-    /// 无损打包为单个 `u64`（共占 61 位），热路径仅需一次整数哈希与比较。
-    #[inline(always)]
-    pub(crate) fn pack(self) -> u64 {
-        debug_assert!(self.subpixel < 4);
-        u64::from(self.size)
-            | (u64::from(self.glyph) << 32)
-            | (u64::from(self.slot) << 48)
-            | (u64::from(self.subpixel & 3) << 56)
-            | (u64::from(self.oblique) << 58)
-            | (u64::from(self.bold) << 59)
-            | (u64::from(self.dark) << 60)
-    }
+    /// 水平压窄比例，取值为 0..=[`MAX_SQUEEZE`]（以十六分之一为单位）。
+    pub(crate) squeeze: u8,
+    /// 光栅化方式（灰度、二值单色或 LCD 亚像素及其滤波）。
+    pub(crate) raster: Raster,
+    /// 轮廓是否按像素网格微调。
+    pub(crate) hinted: bool,
 }
 
 /// 等宽网格单字符热缓存项：一次查找同时拿到字体槽位、字形 id、前进宽度与斜切/emoji 标记。
@@ -63,6 +82,17 @@ fn cell_key(kind: FontKind, c: char) -> u64 {
     ((kind as u64) << 32) | u64::from(c as u32)
 }
 
+/// 字形位图的像素格式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GlyphFormat {
+    /// 每像素 1 字节灰度/单色覆盖率。
+    Coverage,
+    /// 每像素 3 字节（R、G、B）LCD 子像素覆盖率。
+    Subpixel,
+    /// 直通 RGBA8 彩色像素（如 emoji）。
+    Color,
+}
+
 /// 一个已光栅化的字形位图。
 pub(crate) struct Glyph {
     /// 位图宽度（物理像素）。
@@ -73,10 +103,10 @@ pub(crate) struct Glyph {
     pub(crate) left: i16,
     /// 位图上边缘相对基线的高度（物理像素，向上为正）。
     pub(crate) top: i16,
-    /// 是否为彩色字形（如 emoji）。
-    pub(crate) color: bool,
-    /// 单色字形每像素 1 字节覆盖率；彩色字形是 RGBA8。
-    pub(crate) data: Box<[u8]>,
+    /// 位图像素格式。
+    pub(crate) format: GlyphFormat,
+    /// 单色每像素 1 字节，亚像素每像素 3 字节，彩色为 RGBA8。使用 `Arc` 供延迟字形队列零拷贝共享。
+    pub(crate) data: Arc<[u8]>,
 }
 
 /// 是否按像素网格微调字形轮廓（见 [`GlyphCache::hinting`]）的平台默认值。
@@ -96,10 +126,10 @@ pub(crate) struct GlyphCache {
     /// 横向坐标和前进宽度不变，排版与横向亚像素定位不受影响。位图随该值不同，整个缓存只用
     /// 一个值，因此不计入 [`GlyphKey`]。
     pub(crate) hinting: bool,
-    /// swash 的光栅化上下文，复用以避免重复分配。
-    pub(crate) scaler: ScaleContext,
-    /// 光栅化后的字形，每一代的上限为 [`GLYPH_CACHE_BYTES`] 字节（以 [`GlyphKey::pack`] 为键）。
-    glyphs: Generations<u64, Glyph>,
+    /// 轮廓光栅器缓存，复用带 hinting 程序的 [`ScalerFont`] 以免逐字重复初始化。
+    pub(crate) scalers: Scalers,
+    /// 光栅化后的字形，每一代的上限为 [`GLYPH_CACHE_BYTES`] 字节（以 [`GlyphKey`] 为键）。
+    glyphs: Generations<GlyphKey, Glyph>,
     /// 字体目录和预览行使用的按代淘汰字体缓存。
     pub(crate) preview: PreviewFontCache,
     /// 打包后的 `（槽位，字形，字号×4）` → 前进宽度，逻辑像素。
@@ -112,8 +142,8 @@ pub(crate) struct GlyphCache {
     cell_resolved: FastMap<u64, CellGlyph>,
     /// （槽位，左字形，右字形）→ 字距调整（以 1 em 为单位，与字号无关）。
     kerning: FastMap<(u8, u16, u16), f32>,
-    /// swash 的整形上下文，复用以避免重复分配。
-    pub(super) shaper: ShapeContext,
+    /// `harfrust` 字形整形上下文，复用内部缓冲与 `ShapePlan`。
+    pub(super) shaper: Shaper,
     /// emoji 序列 → 整形结果，分新旧两代；序列无法由 emoji 字体合成时为 `None`。
     ///
     /// 新一代达到 [`SEQUENCE_ENTRIES`] 项时换代并释放旧一代；
@@ -121,10 +151,20 @@ pub(crate) struct GlyphCache {
     sequences: [FastMap<Box<str>, Option<Rc<Shaped>>>; 2],
     /// 复杂脚本 / 双向文本 `visual_clusters` 的两代缓存，按样式和文本切片缓存切片结果。
     pub(super) visual_clusters_cache: VisualClusterCache,
+    /// 桌面文字渲染偏好（参见 [`Self::set_desktop_settings`]）。
+    desktop: DesktopTextSettings,
+    /// `(slot, 物理字号 × 4)` → 系统文字渲染设置（含 fontconfig 规则结果）。
+    renderings: FastMap<(u8, u32), Rendering>,
+    last_rendering: Option<((u8, u32), Rendering)>,
+    /// 单调递增版本号：每次创建、更换字体或变更桌面文字渲染偏好时递增。
+    revision: u64,
 }
 
 /// 字距调整缓存的最大项数（项）：文档中常见的拉丁字偶通常只有数百对。
 const KERN_CACHE_ENTRIES: usize = 16_384;
+
+/// 缓存的系统字体渲染设置条目上限；满时整体清空。
+const RENDERING_ENTRIES: usize = 1024;
 
 /// 整形结果缓存一代的最大项数（项）：文档中不同的 emoji 序列通常只有几十种，远少于该值。
 const SEQUENCE_ENTRIES: usize = 1024;
@@ -255,7 +295,7 @@ impl GlyphCache {
         Self {
             fonts,
             hinting: HINTING,
-            scaler: ScaleContext::new(),
+            scalers: Scalers::default(),
             glyphs: Generations::per_frame(GLYPH_CACHE_BYTES),
             preview: PreviewFontCache::new(),
             advances: FastMap::default(),
@@ -263,15 +303,89 @@ impl GlyphCache {
             cell_ascii: [[None; 128]; 2],
             cell_resolved: FastMap::default(),
             kerning: FastMap::default(),
-            shaper: ShapeContext::new(),
+            shaper: Shaper::default(),
             sequences: Default::default(),
             visual_clusters_cache: VisualClusterCache::default(),
+            desktop: DesktopTextSettings::default(),
+            renderings: FastMap::default(),
+            last_rendering: None,
+            revision: next_revision(),
         }
+    }
+
+    /// 返回当前字形与字体缓存的版本号。
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// 更新桌面文字渲染偏好；如有变化则清空相关缓存并返回 `true`。
+    pub(crate) fn set_desktop_settings(&mut self, settings: DesktopTextSettings) -> bool {
+        if self.desktop == settings {
+            return false;
+        }
+        self.desktop = settings;
+        self.renderings.clear();
+        self.last_rendering = None;
+        self.clear();
+        self.revision = next_revision();
+        true
+    }
+
+    /// 计算字体槽位 `slot` 在物理字号 `size_px`、目标抗锯齿 `antialias` 与画布不透明性 `opaque`
+    /// 下的实际光栅化格式与 hinting 开关。
+    pub(crate) fn raster_for(
+        &mut self,
+        slot: u8,
+        size_px: f32,
+        antialias: TextAntialias,
+        opaque: bool,
+    ) -> (Raster, bool) {
+        match antialias {
+            TextAntialias::System => {
+                let system = self.system_rendering(slot, size_px);
+                (antialias.raster(system, opaque), system.hinting)
+            }
+            _ => (
+                antialias.raster(Rendering::platform_default(self.hinting), opaque),
+                self.hinting,
+            ),
+        }
+    }
+
+    fn system_rendering(&mut self, slot: u8, size_px: f32) -> Rendering {
+        let quarters = (size_px * 4.0).round().max(1.0) as u32;
+        let key = (slot, quarters);
+        if let Some((last, rendering)) = self.last_rendering
+            && last == key
+        {
+            return rendering;
+        }
+        if self.renderings.len() >= RENDERING_ENTRIES {
+            self.renderings.clear();
+        }
+        let (fonts, desktop, default_hinting) = (&self.fonts, self.desktop, self.hinting);
+        let rendering = *self.renderings.entry(key).or_insert_with(|| {
+            fonts
+                .face(slot)
+                .and_then(|face| {
+                    super::fontconfig::rendering(
+                        face.font(),
+                        quarters as f32 / 4.0,
+                        desktop,
+                        default_hinting,
+                    )
+                })
+                .unwrap_or_else(|| Rendering::desktop(desktop, default_hinting))
+        });
+        self.last_rendering = Some((key, rendering));
+        rendering
     }
 
     /// 更换字体并清空所有字形与前进宽度缓存。
     pub(crate) fn set_fonts(&mut self, fonts: Fonts) {
         self.fonts = fonts;
+        self.scalers = Scalers::default();
+        self.shaper = Shaper::default();
         self.clear();
         self.advances.clear();
         self.cell_size = 0;
@@ -280,6 +394,9 @@ impl GlyphCache {
         self.kerning.clear();
         self.sequences = Default::default();
         self.visual_clusters_cache.clear();
+        self.renderings.clear();
+        self.last_rendering = None;
+        self.revision = next_revision();
     }
 
     /// 槽位 `slot` 是否为 emoji 字体。
@@ -291,6 +408,8 @@ impl GlyphCache {
     #[cfg(test)]
     pub(crate) fn set_hinting(&mut self, hinting: bool) {
         self.hinting = hinting;
+        self.renderings.clear();
+        self.last_rendering = None;
         self.clear();
     }
 
@@ -327,22 +446,24 @@ impl GlyphCache {
     /// 用 emoji 字体为 `unit` 整形；见 [`Self::shaped`]。
     fn shape(&mut self, unit: &str) -> Option<Shaped> {
         let (slot, face) = self.fonts.emoji_face()?;
-        let font = face.font();
-        if font.charmap().map(unit.chars().next()?) == 0 {
+        if face.glyph(unit.chars().next()?) == 0 {
             return None;
         }
+        let font = face.font().clone();
+        let settings = Settings {
+            slot,
+            optical: 0,
+            script: Script::COMMON,
+            rtl: false,
+            ligatures: true,
+            kerning: true,
+        };
+        let scale = 1.0 / face.units_per_em();
+        let shaper = &mut self.shaper;
         let mut shape = |text: &str| {
-            // 按 1 个单位的字号整形，结果即以字号为单位。
-            let mut shaper = self
-                .shaper
-                .builder(font)
-                .size(1.0)
-                .normalized_coords(&face.coords)
-                .build();
-            shaper.add_str(text);
             let mut glyphs = Vec::new();
-            shaper.shape_with(|cluster| {
-                glyphs.extend(cluster.glyphs.iter().map(|g| (g.id, g.x, g.y, g.advance)));
+            shaper.shape(&font, settings, text, scale, |_, shaped| {
+                glyphs.extend_from_slice(shaped);
             });
             // 变体选择符、连接符在部分字体中留下没有宽度的空字形，不绘制。
             glyphs.retain(|&(id, .., advance)| id != 0 || advance > 0.0);
@@ -371,22 +492,103 @@ impl GlyphCache {
 
     /// 返回一段文字的宽度（逻辑像素）；emoji 序列按合成后的宽度计。
     pub(crate) fn measure(&mut self, kind: FontKind, faux: Faux, size: f32, text: &str) -> f32 {
+        self.measure_in(kind, faux, size, text, 0..text.len())
+    }
+
+    /// 按完整 `text` 的上下文测量 `text[range]` 的宽度（逻辑像素）。
+    pub(crate) fn measure_in(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        text: &str,
+        range: Range<usize>,
+    ) -> f32 {
         use super::complex::{needs_bidi, needs_shaping};
-        if text.chars().any(|c| needs_shaping(c) || needs_bidi(c)) {
+        let start = range.start;
+        let slice = &text[range];
+        if slice.chars().any(|c| needs_shaping(c) || needs_bidi(c)) {
             return self
-                .visual_clusters(kind, faux, size, text)
+                .visual_clusters(kind, faux, size, slice)
                 .iter()
                 .map(|c| c.width)
                 .sum();
         }
+        let mut context = PunctuationContext::new(text);
         let mut width = 0.0;
-        for unit in sequence::units(text) {
+        for (rel, unit) in indexed_units(slice) {
             width += match unit {
-                sequence::Unit::Char(c) => self.lookup_faux(kind, faux, size, c).advance,
-                sequence::Unit::Sequence(unit) => self.sequence_advance(kind, faux, size, unit),
+                sequence::Unit::Char(c) => {
+                    self.lookup_in(kind, faux, size, &mut context, start + rel, c)
+                        .advance
+                }
+                sequence::Unit::Sequence(unit) => {
+                    self.sequence_advance_in(kind, faux, size, &mut context, start + rel, unit)
+                }
             };
         }
         width
+    }
+
+    /// 按完整 `text` 的上下文返回 `text[range]` 内每个字符的前进宽度（逻辑像素）。
+    pub(crate) fn advances_in(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        text: &str,
+        range: Range<usize>,
+    ) -> Vec<f32> {
+        let start = range.start;
+        let slice = &text[range];
+        let char_count = slice.chars().count();
+        let mut out = Vec::with_capacity(char_count);
+        let mut context = PunctuationContext::new(text);
+        for (rel, unit) in indexed_units(slice) {
+            match unit {
+                sequence::Unit::Char(c) => {
+                    out.push(
+                        self.lookup_in(kind, faux, size, &mut context, start + rel, c)
+                            .advance,
+                    );
+                }
+                sequence::Unit::Sequence(unit) => {
+                    out.push(self.sequence_advance_in(
+                        kind,
+                        faux,
+                        size,
+                        &mut context,
+                        start + rel,
+                        unit,
+                    ));
+                    out.extend(std::iter::repeat_n(
+                        0.0,
+                        unit.chars().count().saturating_sub(1),
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// 返回 emoji 序列 `unit` 的前进宽度（逻辑像素）：带上下文标点查询。
+    pub(crate) fn sequence_advance_in(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        context: &mut PunctuationContext<'_>,
+        at: usize,
+        unit: &str,
+    ) -> f32 {
+        match self.shaped(unit) {
+            Some(shaped) => shaped.advance() * size,
+            None => unit
+                .char_indices()
+                .filter(|&(_, c)| !sequence::ignorable(c))
+                .map(|(i, c)| self.lookup_in(kind, faux, size, context, at + i, c).advance)
+                .sum(),
+        }
     }
 
     /// 把 `chars` 中各字符的前进宽度（逻辑像素）追加到 `out`，每个字符一项。
@@ -461,16 +663,14 @@ impl GlyphCache {
         };
         let face = self.fonts.primary_face(kind).expect("主字体总是已加载");
         let font = face.font();
-        let metrics = font.metrics(&face.coords).scale(size);
-        let cell = font
-            .glyph_metrics(&face.coords)
-            .scale(size)
-            .advance_width(font.charmap().map('0'));
+        let scale = size / face.units_per_em();
+        let line = font.metrics().h_line().unwrap_or_default();
+        let cell = face.advance(face.glyph('0'), size);
 
-        let (x_height, cap_height) = heights(font, &face.coords, size);
+        let (x_height, cap_height) = heights(font, size);
         Metrics {
-            ascent: metrics.ascent,
-            descent: metrics.descent,
+            ascent: line.ascender.to_f32() * scale,
+            descent: -line.descender.to_f32() * scale,
             cell,
             x_height,
             cap_height,
@@ -481,6 +681,9 @@ impl GlyphCache {
     pub(crate) fn clear(&mut self) {
         self.glyphs.clear();
         self.preview.clear();
+        self.renderings.clear();
+        self.last_rendering = None;
+        self.revision = next_revision();
     }
 
     /// 解析字符 `c` 在字体 `kind`、字号 `size`（逻辑像素）下的字体槽位、字形 id 和前进宽度。
@@ -537,6 +740,31 @@ impl GlyphCache {
         entry
     }
 
+    /// 结合完整文本上下文 `context`（`at` 为字符字节偏移）解析 `c`；
+    /// 比例字体下的不确定宽度标点优先沿用前后文所属字族。
+    pub(crate) fn lookup_in(
+        &mut self,
+        kind: FontKind,
+        faux: Faux,
+        size: f32,
+        context: &mut PunctuationContext<'_>,
+        at: usize,
+        c: char,
+    ) -> Resolved {
+        let monospaced = matches!(
+            kind,
+            FontKind::Mono | FontKind::MonoItalic | FontKind::Terminal | FontKind::TerminalItalic
+        );
+        if contextual(c)
+            && !monospaced
+            && let Some((slot, glyph, faux_bold)) =
+                context.glyph(&mut self.fonts, kind, faux, at, c)
+        {
+            return self.resolve_advance(slot, glyph, size, c, faux_bold);
+        }
+        self.lookup_faux(kind, faux, size, c)
+    }
+
     /// 与 [`Self::lookup`] 相同；请求粗体时优先解析真粗体槽位，仅在无真粗体回退模拟加粗时
     /// 为前进宽度加上笔画加宽的量。
     pub(crate) fn lookup_faux(
@@ -555,6 +783,17 @@ impl GlyphCache {
             let (slot, glyph) = self.fonts.resolve(kind, c);
             (slot, glyph, false)
         };
+        self.resolve_advance(slot, glyph, size, c, faux_bold)
+    }
+
+    fn resolve_advance(
+        &mut self,
+        slot: u8,
+        glyph: u16,
+        size: f32,
+        c: char,
+        faux_bold: bool,
+    ) -> Resolved {
         let key = advance_key(slot, glyph, (size * 4.0) as u32);
 
         let advance = if let Some(&cached) = self.advances.get(&key) {
@@ -563,12 +802,10 @@ impl GlyphCache {
             if self.advances.len() >= ADVANCE_CACHE_ENTRIES {
                 self.advances = FastMap::default();
             }
-            let computed = self.fonts.face(slot).map_or(0.0, |face| {
-                face.font()
-                    .glyph_metrics(&face.coords)
-                    .scale(size)
-                    .advance_width(glyph)
-            });
+            let computed = self
+                .fonts
+                .face(slot)
+                .map_or(0.0, |face| face.advance(glyph, size));
             self.advances.insert(key, computed);
             computed
         };
@@ -637,33 +874,31 @@ impl GlyphCache {
         }
         let kern_em = self.fonts.face(s1).map_or(0.0, |face| {
             let font = face.font();
-            let base = font
-                .glyph_metrics(&face.coords)
-                .scale(1.0)
-                .advance_width(g1);
-            let mut shaper = self
-                .shaper
-                .builder(font)
-                .size(1.0)
-                .normalized_coords(&face.coords)
-                .features([("liga", 0), ("clig", 0), ("calt", 0), ("kern", 1)])
-                .build();
+            let base = face.advance(g1, 1.0);
+            let settings = Settings {
+                slot: s1,
+                optical: 0,
+                script: Script::LATIN,
+                rtl: false,
+                ligatures: false,
+                kerning: true,
+            };
+            let scale = 1.0 / face.units_per_em();
             let mut pair = [0u8; 8];
             let mut n = left.encode_utf8(&mut pair).len();
             n += right.encode_utf8(&mut pair[n..]).len();
-            if let Ok(s) = std::str::from_utf8(&pair[..n]) {
-                shaper.add_str(s);
-            }
             let mut shaped_glyphs: [(u16, f32); 2] = [(0, 0.0); 2];
             let mut count = 0usize;
-            shaper.shape_with(|cluster| {
-                for g in cluster.glyphs {
-                    if count < 2 {
-                        shaped_glyphs[count] = (g.id, g.advance);
+            if let Ok(s) = std::str::from_utf8(&pair[..n]) {
+                self.shaper.shape(font, settings, s, scale, |_, glyphs| {
+                    for g in glyphs {
+                        if count < 2 {
+                            shaped_glyphs[count] = (g.0, g.3);
+                        }
+                        count += 1;
                     }
-                    count += 1;
-                }
-            });
+                });
+            }
             if count == 2 && shaped_glyphs[0].0 == g1 && shaped_glyphs[1].0 == g2 {
                 let delta = shaped_glyphs[0].1 - base;
                 if delta.abs() >= 1e-4 {
@@ -689,90 +924,212 @@ impl GlyphCache {
     /// 单色字形的覆盖率已按 `gamma` 换算，绘制时不再换算；`gamma` 必须与 `key.dark` 对应
     /// （深色、浅色背景各有一张映射表），两种背景下的位图因此分开缓存。
     pub(crate) fn get(&mut self, key: GlyphKey, size_px: f32, gamma: &[u8; 256]) -> Option<&Glyph> {
-        let (fonts, scaler, hinting) = (&self.fonts, &mut self.scaler, self.hinting);
+        let (fonts, scalers) = (&self.fonts, &mut self.scalers);
         // 空字形同样占用表中的一项，按一项的大小计入。
-        let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(u64, Glyph)>();
+        let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(GlyphKey, Glyph)>();
         // 光栅化失败的字形（如字体不含可渲染的轮廓或位图）同样记为空字形：同一个键下次仍会
         // 失败，避免每帧重试。
-        let make =
-            || rasterize_with_gamma(fonts.face(key.slot), scaler, key, size_px, hinting, gamma);
-        let glyph = self.glyphs.get_or_insert_with(key.pack(), cost, make);
+        let make = || rasterize_with_gamma(fonts.face(key.slot), scalers, key, size_px, gamma);
+        let glyph = self.glyphs.get_or_insert_with(key, cost, make);
         (glyph.width > 0 && glyph.height > 0).then_some(&*glyph)
     }
 }
 
-/// 返回字体在字号 `size` 下的 x 字高和大写字高（逻辑像素）。
+/// 遍历 `text` 的字符与 emoji 序列绘制单位，并携带相对 `text` 起始位置的字节偏移。
+pub(crate) fn indexed_units(text: &str) -> impl Iterator<Item = (usize, sequence::Unit<'_>)> {
+    let mut at = 0;
+    sequence::units(text).map(move |unit| {
+        let start = at;
+        at += match unit {
+            sequence::Unit::Char(c) => c.len_utf8(),
+            sequence::Unit::Sequence(s) => s.len(),
+        };
+        (start, unit)
+    })
+}
+
+/// 渲染字体在字号 `size` 下的 x 字高和大写字高（逻辑像素）。
 ///
 /// 旧版 OS/2 表（版本 0、1）没有这两项，此时取字母 `x`、`H` 轮廓的顶点。
-pub(crate) fn heights(font: FontRef<'_>, coords: &[i16], size: f32) -> (f32, f32) {
-    let metrics = font.metrics(coords).scale(size);
-    let top = |stated: f32, c: char| {
-        if stated > 0.0 {
-            return stated;
+pub(crate) fn heights(font: &Font, size: f32) -> (f32, f32) {
+    let metrics = font.metrics();
+    let scale = size / f32::from(font.units_per_em().max(1));
+    let top = |stated: Option<skrifa::raw::types::F48Dot16>, c: char| {
+        if let Some(stated) = stated.map(|h| h.to_f32()).filter(|&h| h > 0.0) {
+            return stated * scale;
         }
-        let glyph = font.charmap().map(c);
-        let mut context = ScaleContext::new();
-        let mut scaler = context
-            .builder(font)
-            .size(size)
-            .normalized_coords(coords)
-            .build();
-        scaler
-            .scale_outline(glyph)
-            .map_or(0.0, |outline| outline.bounds().max.y)
+        let id = GlyphId::new(glyph(font, c).into());
+        font.glyph_metrics()
+            .extents(id)
+            .map_or(0.0, |ink| ink.y_bearing * scale)
     };
     (top(metrics.x_height, 'x'), top(metrics.cap_height, 'H'))
+}
+
+/// 轮廓光栅器最近使用缓存（保留少量带 hinting 字节码程序的 [`ScalerFont`]）。
+#[derive(Default)]
+pub(crate) struct Scalers(Vec<((u8, u32, bool), ScalerFont)>);
+
+const SCALERS: usize = 8;
+
+impl Scalers {
+    fn get(&mut self, font: &Font, slot: u8, ppem: f32, hinted: bool) -> &ScalerFont {
+        let key = (slot, ppem.to_bits(), hinted);
+        match self.0.iter().position(|(known, _)| *known == key) {
+            Some(at) => {
+                let entry = self.0.remove(at);
+                self.0.push(entry);
+            }
+            None => {
+                let options = HintOptions::auto_fallback()
+                    .with_target(RasterTarget::Lcd)
+                    .with_preserve_linear_metrics(true);
+                let scaler = match hinted {
+                    true => ScalerFont::hinted(font.clone(), ppem, options),
+                    false => ScalerFont::unhinted(font.clone(), Some(ppem)),
+                };
+                if self.0.len() >= SCALERS {
+                    self.0.remove(0);
+                }
+                self.0.push((key, scaler));
+            }
+        }
+        &self.0.last().expect("刚刚插入").1
+    }
+}
+
+/// 读取 `scaler` 中 `glyph` 的轮廓路径；失败或无轮廓时返回 `None`。
+fn outline(scaler: &ScalerFont, glyph: u16) -> Option<GlyphPath> {
+    let mut path = GlyphPath::default();
+    scaler
+        .outline(GlyphId::new(glyph.into()))?
+        .draw(DrawMemory::Scratch, &mut path)
+        .ok()?;
+    Some(path)
+}
+
+/// 用 `zeno::Mask` 把路径 `path` 光栅化为 8 位覆盖率位图。
+pub(crate) fn mask(
+    path: &GlyphPath,
+    style: Style<'_>,
+    transform: Option<Transform>,
+    offset: Vector,
+) -> (Vec<u8>, Placement) {
+    Mask::new(path.data())
+        .format(Format::Alpha)
+        .origin(Origin::BottomLeft)
+        .style(style)
+        .transform(transform)
+        .offset(offset)
+        .render_offset(offset)
+        .inspect(|_, _, _| {})
+        .render()
 }
 
 /// 用指定 `face` 光栅化 `key` 并应用 `gamma` 换算表；失败或无 `face` 时返回空字形。
 pub(super) fn rasterize_with_gamma(
     face: Option<&Face>,
-    scaler: &mut ScaleContext,
+    scalers: &mut Scalers,
     key: GlyphKey,
     size_px: f32,
-    hinting: bool,
     gamma: &[u8; 256],
 ) -> Glyph {
     let mut glyph = face
-        .and_then(|face| rasterize_face(face, scaler, key, size_px, hinting))
+        .and_then(|face| rasterize_face(face, scalers, key, size_px))
         .unwrap_or(Glyph {
             width: 0,
             height: 0,
             left: 0,
             top: 0,
-            color: false,
-            data: Box::default(),
+            format: GlyphFormat::Coverage,
+            data: Arc::from([]),
         });
-    // 光栅化时即按 `gamma` 换算单色字形的覆盖率，绘制时只需混色：
+    if key.raster == Raster::Monochrome
+        && glyph.format == GlyphFormat::Coverage
+        && let Some(data) = Arc::get_mut(&mut glyph.data)
+    {
+        threshold(data);
+    }
+    // 光栅化时即按 `gamma` 换算单色和亚像素字形的覆盖率，绘制时只需混色：
     // 逐像素查表约占字形绘制一半以上的时间。
-    if !glyph.color {
-        for coverage in &mut glyph.data {
+    if glyph.format != GlyphFormat::Color
+        && let Some(data) = Arc::get_mut(&mut glyph.data)
+    {
+        for coverage in data {
             *coverage = gamma[usize::from(*coverage)];
         }
     }
     glyph
 }
 
+/// 限制内嵌彩色字形的尺寸不超过字号的 4 倍，避免畸形位图字体撑爆字形缓存或画布。
+pub(super) fn cap_color_glyph(
+    width: u32,
+    height: u32,
+    left: i32,
+    top: i32,
+    data: Vec<u8>,
+    size_px: f32,
+) -> Glyph {
+    let max_dim = (size_px * 4.0).ceil().clamp(1.0, f32::from(u16::MAX)) as usize;
+    let (w, h) = (width as usize, height as usize);
+    if (w <= max_dim && h <= max_dim) || w == 0 || h == 0 || data.len() < w * h * 4 {
+        return Glyph {
+            width: w.min(usize::from(u16::MAX)) as u16,
+            height: h.min(usize::from(u16::MAX)) as u16,
+            left: left.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            top: top.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            format: GlyphFormat::Color,
+            data: data.into(),
+        };
+    }
+    let scale = max_dim as f32 / w.max(h) as f32;
+    let dst_w = ((w as f32 * scale).round() as usize).clamp(1, max_dim);
+    let dst_h = ((h as f32 * scale).round() as usize).clamp(1, max_dim);
+    let mut scaled = vec![0u8; dst_w * dst_h * 4];
+    for dy in 0..dst_h {
+        let sy = (dy * h / dst_h).min(h - 1);
+        for dx in 0..dst_w {
+            let sx = (dx * w / dst_w).min(w - 1);
+            let src = (sy * w + sx) * 4;
+            let dst = (dy * dst_w + dx) * 4;
+            scaled[dst..dst + 4].copy_from_slice(&data[src..src + 4]);
+        }
+    }
+    Glyph {
+        width: dst_w as u16,
+        height: dst_h as u16,
+        left: (left as f32 * scale)
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16,
+        top: (top as f32 * scale)
+            .round()
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16,
+        format: GlyphFormat::Color,
+        data: scaled.into(),
+    }
+}
+
 /// 用单个已打开的 `face` 光栅化 `key` 对应的字形；字体里没有可用的轮廓或位图时返回 `None`。
 ///
-/// `hinting` 为是否按像素网格微调轮廓；由系统提供轮廓的字体不做微调。
+/// 由系统提供轮廓的字体不做微调和亚像素过滤；彩色字形不做亚像素、二值化和压窄。
 fn rasterize_face(
     face: &Face,
-    scaler: &mut ScaleContext,
+    scalers: &mut Scalers,
     key: GlyphKey,
     size_px: f32,
-    hinting: bool,
 ) -> Option<Glyph> {
     let dx = key.subpixel as f32 / 4.0;
     // 笔画加宽的总量（物理像素）：补足字重的部分与模拟粗体之和。
     let bold = if key.bold { BOLD_RATIO } else { 0.0 };
     let widen = size_px * (face.embolden + bold);
+    let squeeze = 1.0 - f32::from(key.squeeze) / 16.0;
     let slant = if key.oblique {
         OBLIQUE_DEGREES.to_radians().tan()
     } else {
         0.0
     };
-    match face.fill_system(key.glyph, size_px, dx, slant, widen) {
+    match face.fill_system(key.glyph, size_px, dx, (slant, squeeze), widen) {
         SystemFill::Mask(mask) => {
             let mask = mask?;
             return Some(Glyph {
@@ -780,90 +1137,80 @@ fn rasterize_face(
                 height: mask.height as u16,
                 left: mask.left as i16,
                 top: mask.top as i16,
-                color: false,
-                data: mask.data.into_boxed_slice(),
+                format: GlyphFormat::Coverage,
+                data: mask.data.into(),
             });
         }
         SystemFill::NotSystem => {}
     }
-    let mut scaler = scaler
-        .builder(face.font())
-        .size(size_px)
-        .hint(hinting)
-        .normalized_coords(&face.coords)
-        .build();
-    if widen > 0.0
-        && !scaler.has_color_outlines()
-        && !scaler.has_color_bitmaps()
-        && let Some(glyph) = rasterize_bold(&mut scaler, key, widen, dx)
-    {
+    if let Some(glyph) = super::color::glyph(face.font(), key.glyph, size_px, dx, slant) {
         return Some(glyph);
     }
-    let image = Render::new(&[
-        Source::ColorOutline(0),
-        Source::ColorBitmap(StrikeWith::BestFit),
-        Source::Outline,
-    ])
-    .format(Format::Alpha)
-    .offset(Vector::new(dx, 0.0))
-    // swash 在两侧各加宽传入的量（FreeType 则先除以 2），总宽度增加该量的两倍。
-    .embolden(widen / 2.0)
-    .transform(key.oblique.then(|| {
-        Transform::skew(
-            Angle::from_degrees(OBLIQUE_DEGREES),
-            Angle::from_degrees(0.0),
-        )
-    }))
-    .render(&mut scaler, key.glyph)?;
+    let scaler = scalers.get(face.font(), key.slot, size_px, key.hinted);
+    let mut path = outline(scaler, key.glyph)?;
+    // 先压窄再斜切以保持倾斜角，两者都在描边加宽前进行以保持笔画宽度均匀。
+    if slant != 0.0 || squeeze != 1.0 {
+        for point in &mut path.points {
+            point.x = point.x * squeeze + point.y * slant;
+        }
+    }
+    if let Raster::Subpixel(order, filter) = key.raster {
+        return rasterize_subpixel(&path, (widen, dx), order, filter);
+    }
+    let offset = Vector::new(dx, 0.0);
+    let (mut data, mut placement) = mask(&path, Style::Fill(Fill::NonZero), None, offset);
+    if widen > 0.0 {
+        (data, placement) = embolden(&path, (data, placement), widen, None, offset);
+    }
+    Some(coverage(data, placement, GlyphFormat::Coverage))
+}
 
-    let p = image.placement;
-    Some(Glyph {
+/// 沿子像素排列方向将轮廓放大 3 倍光栅化并加宽、偏移后，滤波合成为每像素三通道的子像素覆盖率位图。
+fn rasterize_subpixel(
+    path: &GlyphPath,
+    (widen, dx): (f32, f32),
+    order: SubpixelOrder,
+    filter: LcdFilter,
+) -> Option<Glyph> {
+    let (sx, sy) = if order.vertical() {
+        (1.0, 3.0)
+    } else {
+        (3.0, 1.0)
+    };
+    let transform = Some(Transform::scale(sx, sy));
+    let offset = Vector::new(dx * sx, 0.0);
+    let mut fill = mask(path, Style::Fill(Fill::NonZero), transform, offset);
+    if widen > 0.0 {
+        fill = embolden(path, fill, widen, transform, offset);
+    }
+    let (data, p) = subpixel_mask(&fill.0, fill.1, order, filter)?;
+    Some(coverage(data, p, GlyphFormat::Subpixel))
+}
+
+fn coverage(data: Vec<u8>, p: Placement, format: GlyphFormat) -> Glyph {
+    Glyph {
         width: p.width as u16,
         height: p.height as u16,
         left: p.left as i16,
         top: p.top as i16,
-        color: image.content == Content::Color,
-        data: image.data.into_boxed_slice(),
-    })
+        format,
+        data: data.into(),
+    }
 }
 
 /// 合并字形与宽 `widen`（物理像素）的描边，得到加粗的字形：笔画两侧各加宽一半。
-///
-/// 不沿轮廓方向偏移：组合字形的轮廓方向判断不可靠，判断错误时笔画会变细。描边只会向外扩展。
-/// 描边与填充各由 swash 的 [`Render`] 光栅化一次，再逐像素取较大的覆盖率合并。
-fn rasterize_bold(
-    scaler: &mut swash::scale::Scaler,
-    key: GlyphKey,
+fn embolden(
+    path: &GlyphPath,
+    (fill, at): (Vec<u8>, Placement),
     widen: f32,
-    dx: f32,
-) -> Option<Glyph> {
-    let mut render = |style: Style<'_>| {
-        Render::new(&[Source::Outline])
-            .format(Format::Alpha)
-            .style(style)
-            .offset(Vector::new(dx, 0.0))
-            .transform(key.oblique.then(|| {
-                Transform::skew(
-                    Angle::from_degrees(OBLIQUE_DEGREES),
-                    Angle::from_degrees(0.0),
-                )
-            }))
-            .render(scaler, key.glyph)
-    };
+    transform: Option<Transform>,
+    offset: Vector,
+) -> (Vec<u8>, Placement) {
     let mut stroke = Stroke::new(widen);
     stroke.join(Join::Miter);
-    let mut image = render(Style::Stroke(stroke))?;
-    let fill = render(Style::Fill(Fill::NonZero))?;
-    let placement = image.placement;
-    merge_coverage(&mut image.data, placement, &fill.data, fill.placement);
-    Some(Glyph {
-        width: placement.width as u16,
-        height: placement.height as u16,
-        left: placement.left as i16,
-        top: placement.top as i16,
-        color: false,
-        data: image.data.into_boxed_slice(),
-    })
+    let (mut stroked, placement) = mask(path, Style::Stroke(stroke), transform, offset);
+    merge_coverage(&mut stroked, placement, &fill, at);
+    (stroked, placement)
 }
 
 /// 把覆盖率位图 `src` 叠加到 `dst` 上，每个像素取较大的值；超出 `dst` 的部分丢弃。

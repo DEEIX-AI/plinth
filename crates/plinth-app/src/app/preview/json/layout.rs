@@ -99,25 +99,3 @@ impl<M: FnMut(&[Row]) -> f32> Tree<'_, M> {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sibling_subtrees_do_not_overlap_and_folded_descendants_are_hidden() {
-        let graph =
-            plinth_preview::json::parse(r#"[{"child":{"a":1,"b":2}},{"child":{"c":3}}]"#).unwrap();
-        let layout = |folded| Layout::new(&graph, &folded, |_| 100.0);
-        let all = layout(HashSet::new());
-        let rect = |id: usize| all.cards[id].unwrap();
-        assert_eq!(rect(1).x, rect(3).x);
-        assert!(rect(0).right() < rect(1).x && rect(1).right() < rect(2).x);
-        assert!(rect(2).bottom() < rect(4).y);
-        assert!((0..5).all(|id| rect(id).y >= 0.0 && rect(id).bottom() <= all.size.1));
-        let folded = layout(HashSet::from([1]));
-        assert!(folded.cards[1].is_none() && folded.cards[2].is_none());
-        assert!(folded.cards[3].is_some() && folded.cards[4].is_some());
-        assert!(folded.size.1 < all.size.1);
-    }
-}

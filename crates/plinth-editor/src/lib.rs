@@ -52,7 +52,7 @@ pub use document::disk::{
     AutoMergeOutcome, DiskRead, DiskSync, DiskTake, DiskTaken, EncodingRead, EncodingReread,
     HandedSave, Opened, Reread, SaveJob, Saved,
 };
-pub use document::editing::command::Command;
+pub use document::editing::command::{AutoPairOptions, Command};
 pub use document::editing::cursors::MAX_CURSORS;
 pub use document::editing::folding::{Fold, FoldCommand, Folds, LineWindow, WrapJob, WrapResult};
 pub use document::editing::long_lines::LineSpan;
@@ -207,11 +207,6 @@ impl Editor {
     /// 查询可预览类型 `kind` 的默认显示方式。
     pub fn preview_default(&self, kind: PreviewKind) -> PreviewMode {
         self.preview_defaults[kind as usize]
-    }
-
-    #[cfg(test)]
-    fn unopened_mark_counts(&self) -> (usize, usize) {
-        (self.bookmarks.len(), self.folds.len())
     }
 
     /// 打开文件并切换到其标签，返回标签序号（从 0 起）。
@@ -807,6 +802,7 @@ pub struct LoadedFile {
 fn replace_document(slot: &mut Document, mut fresh: Document) {
     fresh.revision += slot.revision + 1;
     fresh.set_locked(slot.is_locked());
+    fresh.set_pinned(slot.is_pinned());
     fresh.set_all_locked(slot.all_locked());
     fresh.adopt_parked(slot);
     *slot = fresh;

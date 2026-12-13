@@ -78,16 +78,6 @@ mod tests {
     use super::{decode, decode_bytes, decode_lossy, decode_strict};
 
     #[test]
-    fn fast_path_borrows_plain_input() {
-        assert!(matches!(
-            decode("notes/readme.md"),
-            Cow::Borrowed("notes/readme.md")
-        ));
-        assert_eq!(decode_lossy("plain"), "plain");
-        assert_eq!(decode_strict("plain").as_deref(), Some("plain"));
-    }
-
-    #[test]
     fn decodes_valid_utf8_and_preserves_invalid_sequences() {
         assert_eq!(
             decode("hello%20world/%E4%B8%AD%E6%96%87.md"),

@@ -9,28 +9,66 @@ impl Action {
         match self {
             MarkdownBold
             | MarkdownItalic
+            | MarkdownUnderline
             | MarkdownCode
+            | MarkdownInlineMath
             | MarkdownStrikethrough
             | MarkdownHighlight
+            | MarkdownFrontMatter
             | MarkdownHeading1
             | MarkdownHeading2
             | MarkdownHeading3
             | MarkdownHeading4
             | MarkdownHeading5
             | MarkdownHeading6
+            | MarkdownPromoteHeading
+            | MarkdownDemoteHeading
             | MarkdownParagraph
             | MarkdownQuote
+            | MarkdownCalloutNote
+            | MarkdownCalloutTip
+            | MarkdownCalloutImportant
+            | MarkdownCalloutWarning
+            | MarkdownCalloutCaution
             | MarkdownOrderedList
             | MarkdownBulletList
+            | MarkdownTaskList
             | MarkdownToggleTask
             | MarkdownPreserveLineBreaks
             | MarkdownCodeBlock
             | MarkdownMathBlock
             | MarkdownTable
+            | MarkdownTableInsertRowAbove
+            | MarkdownTableInsertRowBelow
+            | MarkdownTableInsertColLeft
+            | MarkdownTableInsertColRight
+            | MarkdownTableDeleteRow
+            | MarkdownTableDeleteCol
+            | MarkdownTableDelete
             | MarkdownLink
+            | MarkdownOpenLink
+            | MarkdownCopyLinkAddress
             | MarkdownImage
+            | MarkdownInsertParagraphAbove
+            | MarkdownInsertParagraphBelow
+            | MarkdownHorizontalRule
+            | MarkdownFootnote
+            | MarkdownToc
+            | MarkdownInsertDate
+            | MarkdownClearFormatting
             | MarkdownFocusMode
             | MarkdownTypewriterMode
+            | ToggleAutoPair
+            | ToggleAutoPairCjk
+            | ToggleAutoSpaceCjk
+            | ToggleCjkShortcuts
+            | ToggleSmartQuotes
+            | ToggleSmartDashes
+            | ToggleTextReplacements
+            | ToggleInsertFinalNewline
+            | CheckSpellingNow
+            | ToggleSpellCheck
+            | ToggleAutoCorrectSpelling
             | MarkdownPastePlain
             | MarkdownCopy
             | MarkdownCopyPlain
@@ -74,6 +112,7 @@ impl Action {
             | TransformToUppercase
             | TransformToLowercase
             | TransformToTitlecase
+            | ConvertFullHalfWidth
             | SortLinesAscending
             | SortLinesDescending
             | TrimTrailingWhitespace
@@ -109,6 +148,7 @@ impl Action {
             | NextResult | PreviousResult | QuickOpen | RecentFiles | GoToSymbol | GoToLine
             | GoBack | GoForward => Group::Search,
             NewFile
+            | NewFromTemplate
             | NewWindow
             | OpenFile
             | OpenFolder
@@ -116,9 +156,12 @@ impl Action {
             | OpenRecent
             | ClearRecent
             | Save
+            | DuplicateFile
             | SaveAs
             | LocalHistory
             | SaveAll
+            | MoveFile
+            | NewNoteFromSelection
             | MoveTabToWindow
             | ReopenWithEncoding
             | SaveWithEncoding
@@ -133,7 +176,11 @@ impl Action {
             | ExportImage
             | ExportMarkdown
             | ExportDocx
+            | ExportLastSettings
+            | OpenExportSettings
             | SyncWorkspace
+            | PageSetup
+            | Print
             | CleanUnusedImages
             | CloseTab
             | CloseOtherTabs
@@ -162,13 +209,14 @@ impl Action {
             ShowCommands
             | Settings
             | ReleaseNotes
+            | MarkdownReference
+            | OpenImageSettings
             | KeyboardShortcuts
             | RecordKeys
             | InstallShellCommand
             | UninstallShellCommand
             | AlwaysOnTop
             | ToggleSidebar
-            | ToggleDocumentInfo
             | FocusSidebar
             | ShowFiles
             | ShowOutline
@@ -181,6 +229,9 @@ impl Action {
             | ThemeAuto
             | ThemeLight
             | ThemeDark
+            | SwitchInstalledTheme
+            | MarkdownFocusParagraph
+            | MarkdownFocusSentence
             | ToggleStickyScroll
             | ToggleWordWrap
             | ToggleMinimap
@@ -322,6 +373,7 @@ impl Action {
                 | InstallShellCommand
                 | UninstallShellCommand
                 | ReleaseNotes
+                | MarkdownReference
                 | ClearRecent
                 | RecordKeys
                 | EnableTerminal

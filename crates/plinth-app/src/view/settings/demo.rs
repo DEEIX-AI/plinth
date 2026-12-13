@@ -7,6 +7,7 @@ use plinth_i18n::t;
 use plinth_render::{FontKind, Frame, Rect};
 
 use super::super::*;
+use crate::icons::LucideIcon;
 use crate::layout::{
     DEMO_CYCLE_MS, DEMO_FADE_IN_MS, DEMO_FADE_OUT_START_MS, Setting, SettingDemo, SettingsLayout,
 };
@@ -80,6 +81,13 @@ pub(crate) fn sample(kind: SettingDemo, t_ms: u64, enabled: bool) -> DemoFrame {
     match kind {
         SettingDemo::AutoPair => sample_auto_pair(t, opacity, enabled),
         SettingDemo::TabEscape => sample_tab_escape(t, opacity, enabled),
+        SettingDemo::StatusBar => DemoFrame {
+            spans: Vec::new(),
+            cursor_chars: 0.0,
+            keycap: "",
+            key_press: 0.0,
+            opacity: 1.0,
+        },
     }
 }
 
@@ -201,6 +209,10 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 }
 
 fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, clip: Rect) {
+    if kind == SettingDemo::StatusBar {
+        draw_status_bar_slot(app, frame, rect, clip);
+        return;
+    }
     let t_ms = if app.animations_on() {
         app.settings_demo_elapsed_ms()
     } else {
@@ -209,8 +221,172 @@ fn draw_slot(app: &App, frame: &mut Frame<'_>, kind: SettingDemo, rect: Rect, cl
     let enabled = match kind {
         SettingDemo::AutoPair => app.switch_on(Setting::MarkdownAutoPair),
         SettingDemo::TabEscape => app.switch_on(Setting::MarkdownTabEscape),
+        SettingDemo::StatusBar => true,
     };
     draw_text_slot(app, frame, kind, t_ms, enabled, rect, clip);
+}
+
+fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
+    let p = &app.palette;
+    let card = rect.inset(SETTINGS_INSET, 10.0);
+    let card_clip = card.intersect(clip);
+    if card_clip.w <= 0.0 || card_clip.h <= 0.0 {
+        return;
+    }
+
+    frame.rect_clipped(card, p.editor_bg, 8.0, clip);
+
+    // 左侧窄边栏缩影（26 px）+ 1 px 分割线，模拟真实编辑窗角落环境。
+    let sidebar = Rect::new(card.x, card.y, 26.0_f32.min(card.w * 0.2), card.h);
+    let side_clip = sidebar.intersect(card_clip);
+    frame.rect_clipped(
+        Rect::new(sidebar.x, sidebar.y, sidebar.w + 8.0, sidebar.h),
+        p.secondary_bg(),
+        8.0,
+        side_clip,
+    );
+    frame.rect_clipped(
+        Rect::new(sidebar.right(), card.y, 1.0, card.h),
+        p.chrome_border(),
+        0.0,
+        card_clip,
+    );
+    for (i, w) in [14.0_f32, 12.0, 15.0].into_iter().enumerate() {
+        let bar_y = card.y + 14.0 + i as f32 * 10.0;
+        frame.rect_clipped(
+            Rect::new(card.x + 6.0, bar_y, w, 3.0),
+            p.text.alpha(0.09),
+            1.5,
+            side_clip,
+        );
+    }
+
+    // 编辑区正文占位排印线条（标题 + 两行轻淡正文条）。
+    let body_x = sidebar.right() + 22.0;
+    let max_body = (card.right() - body_x - 20.0).max(0.0);
+    if max_body > 40.0 {
+        frame.rect_clipped(
+            Rect::new(body_x, card.y + 16.0, 108.0_f32.min(max_body), 8.0),
+            p.text.alpha(0.14),
+            4.0,
+            card_clip,
+        );
+        frame.rect_clipped(
+            Rect::new(body_x, card.y + 34.0, 192.0_f32.min(max_body), 5.0),
+            p.text.alpha(0.075),
+            2.5,
+            card_clip,
+        );
+        frame.rect_clipped(
+            Rect::new(body_x, card.y + 45.0, 146.0_f32.min(max_body), 5.0),
+            p.text.alpha(0.065),
+            2.5,
+            card_clip,
+        );
+    }
+
+    // 实时模拟右下角状态栏条目。
+    let fmt = app.status_bar_date_format();
+    let sample_created = crate::app::status::format_status_date_parts(
+        (2026, 12, 11, 9, 30),
+        (2026, 12, 12),
+        (2026, 12, 11),
+        86_400 + 5 * 3600,
+        fmt,
+    );
+    let sample_modified = crate::app::status::format_status_date_parts(
+        (2026, 12, 12, 14, 18),
+        (2026, 12, 12),
+        (2026, 12, 11),
+        12 * 60,
+        fmt,
+    );
+    let mut items: Vec<(Option<LucideIcon>, String)> = Vec::new();
+    if app.status_bar_show_created() {
+        items.push((Some(LucideIcon::Calendar), sample_created));
+    }
+    if app.status_bar_show_modified() {
+        items.push((Some(LucideIcon::Pencil), sample_modified));
+    }
+    if app.status_bar_show_words() {
+        let words_text = match app.word_count_unit() {
+            plinth_config::WordCountUnit::Words => t!("workspace-status-words", count = 1280),
+            plinth_config::WordCountUnit::Characters
+            | plinth_config::WordCountUnit::CharactersWithSpaces => {
+                t!("workspace-status-chars", count = 3420)
+            }
+        };
+        items.push((None, words_text));
+    }
+    if app.status_bar_show_lines() {
+        items.push((None, t!("workspace-status-lines", count = 68)));
+    }
+    if app.status_bar_show_read_time() {
+        items.push((None, t!("workspace-status-read-time", minutes = 4)));
+    }
+
+    let size = super::status::writing_status_font_size(app);
+    if items.is_empty() {
+        let empty = t!("settings-status-bar-demo-empty");
+        let ew = frame.measure(FontKind::Ui, size, empty);
+        let row = Rect::new(
+            card.right() - ew - 14.0,
+            card.bottom() - 22.0,
+            ew + 8.0,
+            20.0,
+        );
+        label(frame, app, size, (row.x, row), empty, p.text_dim, card_clip);
+    } else {
+        let gap = 10.0;
+        let pad_x = 11.0;
+        let margin_r = 10.0;
+        let margin_b = 8.0;
+        let icon_w = super::status::DATE_ICON_W;
+        let widths: Vec<f32> = items
+            .iter()
+            .map(|(icon, text)| {
+                frame.measure(FontKind::Ui, size, text) + if icon.is_some() { icon_w } else { 0.0 }
+            })
+            .collect();
+        let total_w: f32 =
+            widths.iter().sum::<f32>() + gap * (items.len().saturating_sub(1)) as f32;
+        let pill_h = 20.0_f32.min(card.h);
+        let pill_w = (total_w + pad_x * 2.0).min((card.w - sidebar.w - margin_r - 10.0).max(40.0));
+        let pill = Rect::new(
+            card.right() - margin_r - pill_w,
+            card.bottom() - margin_b - pill_h,
+            pill_w,
+            pill_h,
+        );
+        super::status::draw_status_pill(frame, p, pill, card_clip);
+
+        let pill_clip = pill.intersect(card_clip);
+        let mut x = pill.x + pad_x;
+        for ((icon, text), w) in items.into_iter().zip(widths) {
+            if let Some(lucide) = icon {
+                let cy = super::text::text_icon_center_y(app, pill, size, &text);
+                icons::lucide(frame, lucide, (x + 5.0, cy), 10.0, p.text_dim, pill_clip);
+                label(
+                    frame,
+                    app,
+                    size,
+                    (x + icon_w, pill),
+                    &text,
+                    p.text_muted,
+                    pill_clip,
+                );
+            } else {
+                label(frame, app, size, (x, pill), &text, p.text_muted, pill_clip);
+            }
+            x += w + gap;
+        }
+    }
+
+    if card.y >= clip.y && card.bottom() <= clip.bottom() {
+        frame.round_corners(card, 8.0, super::widgets::card_bg(p));
+    }
+    let outline = icons::rounded_outline(card.x, card.y, card.w, card.h, 8.0);
+    frame.stroke(&outline, 1.0, super::widgets::card_border(p), clip);
 }
 
 fn draw_text_slot(

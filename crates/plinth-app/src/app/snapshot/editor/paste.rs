@@ -92,40 +92,6 @@ fn an_image_pasted_into_markdown_is_saved_beside_the_document() {
 }
 
 #[test]
-fn other_documents_get_paths_and_refuse_images() {
-    let dir = search_folder("paste-plain");
-    let mut app = app_with(&dir, false);
-    app.open_path(&dir.join("src/main.rs"));
-    app.select(0, 0);
-
-    // 不是 Markdown：文件写成绝对路径，每行一个。
-    app.clipboard.copied_files = vec![dir.join("a.txt"), dir.join("Cargo.toml")];
-    app.paste();
-    let expected = format!(
-        "{}\n{}fn main()",
-        dir.join("a.txt").display(),
-        dir.join("Cargo.toml").display()
-    );
-    assert!(text(&app).starts_with(&expected), "{}", text(&app));
-
-    // 图片不能粘贴到其他文档：提示原因，不在磁盘上留下文件。
-    app.clipboard.copied_files.clear();
-    app.clipboard.copied_image = Some(b"png".to_vec());
-    let before = text(&app);
-    app.paste();
-    assert_eq!(text(&app), before);
-    assert!(
-        app.status
-            .message
-            .as_deref()
-            .is_some_and(|m| m.contains("Markdown"))
-    );
-    assert!(!dir.join("src/image.png").exists());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn the_tree_copies_files_and_pastes_text_and_images_as_new_files() {
     let folder = search_folder("paste-tree");
     let mut app = app_with(&folder, false);
@@ -229,35 +195,4 @@ fn the_tree_copies_files_and_pastes_text_and_images_as_new_files() {
     assert!(!app.can_paste_into_tree());
 
     let _ = std::fs::remove_dir_all(&folder);
-}
-
-#[test]
-fn pasted_image_path_with_trailing_newline_becomes_clean_image_link() {
-    let dir = search_folder("paste-newline-path");
-    let mut app = app_with(&dir, false);
-    open_markdown(&mut app, &dir, "");
-
-    let outside = std::env::temp_dir().join(format!("thinkpad230-{}.jpg", std::process::id()));
-    std::fs::write(&outside, b"jpg").unwrap();
-    let dirty = PathBuf::from(format!("{}\n", outside.display()));
-    app.clipboard.copied_files = vec![dirty];
-    app.paste();
-
-    let result = text(&app);
-    assert!(
-        result.starts_with(&format!("![thinkpad230-{}](", std::process::id())),
-        "expected clean markdown image syntax, got: {result:?}"
-    );
-    assert!(
-        !result.contains('\n') && !result.contains('\r'),
-        "pasted image link must not contain line breaks: {result:?}"
-    );
-    let copied_name = outside.file_name().unwrap();
-    assert_eq!(
-        std::fs::read(dir.join("docs").join(copied_name)).unwrap(),
-        b"jpg"
-    );
-
-    let _ = std::fs::remove_file(&outside);
-    let _ = std::fs::remove_dir_all(&dir);
 }

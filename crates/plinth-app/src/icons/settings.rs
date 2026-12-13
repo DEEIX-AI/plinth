@@ -53,9 +53,9 @@ pub fn globe(frame: &mut Frame<'_>, center: (f32, f32), k: f32, color: Color, cl
     lucide(frame, LucideIcon::Globe, center, 14.0 * k, color, clip);
 }
 
-/// 绘制「终端」图标（Lucide `terminal`）。
+/// 绘制「终端」图标（Lucide `square-terminal`）。
 pub fn console(frame: &mut Frame<'_>, center: (f32, f32), color: Color, clip: Rect) {
-    lucide(frame, LucideIcon::Terminal, center, 15.0, color, clip);
+    lucide(frame, LucideIcon::SquareTerminal, center, 15.0, color, clip);
 }
 
 /// 绘制「快捷键」图标（Lucide `keyboard`）。

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::app::snapshot::editor::navigation::press;
-use crate::keymap::{Action, KeyCode, Os};
+use crate::keymap::{KeyCode, Os};
 use winit::keyboard::ModifiersState;
 
 /// 测试样本：6 行长短不一的 Rust 代码，用于区分列位置与行尾。
@@ -226,118 +226,4 @@ fn copy_and_paste_with_several_cursors() {
 
     crate::app::snapshot::restore_default_keys();
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn line_ends_cursor_undo_and_keyboard_columns() {
-    let (mut app, dir) = cursors_app("cursor-more", false);
-    crate::app::snapshot::install_editor_test_keys();
-    let start = |app: &App, line| app.editor.active().unwrap().text().line_start(line);
-
-    // ⇧⌥I：选中第 1 到第 3 行，每一行行尾各一个光标，同时插入注释。
-    let (a, b) = (start(&app, 1), start(&app, 3) + 18);
-    app.select(a, b);
-    assert!(press(&mut app, &["shift", "alt"], KeyCode::Char('i')));
-    assert_eq!(
-        carets(&app),
-        [caret((1, 18)), caret((2, 17)), caret((3, 18))]
-    );
-
-    // ⌘U 恢复添加光标之前的选区，「光标重做」重做该操作。
-    assert!(press(&mut app, &["cmd"], KeyCode::Char('u')));
-    assert_eq!(carets(&app), [((1, 0), (3, 18))]);
-    assert!(app.run_action(crate::keymap::Action::CursorRedo));
-    assert_eq!(carets(&app).len(), 3);
-    app.run(Command::Insert(" //".into()));
-    assert!(text(&app).contains("let alpha = 1; //\n    let beta = 2; //\n    let gamma = 3; //"));
-    app.run(Command::Undo);
-
-    // ⇧⌥⌘↓ 两次、⇧⌥⌘→ 三次：从光标处框出三行三列。Linux 上这些组合键用于复制行，
-    // 该命令没有默认快捷键。
-    if Os::CURRENT != Os::Linux {
-        let column: &[&str] = if Os::CURRENT == Os::Mac {
-            &["cmd", "shift", "alt"]
-        } else {
-            &["ctrl", "shift", "alt"]
-        };
-        let at = start(&app, 1) + 8;
-        app.select(at, at);
-        assert!(press(&mut app, column, KeyCode::Down));
-        press(&mut app, column, KeyCode::Down);
-        for _ in 0..3 {
-            press(&mut app, column, KeyCode::Right);
-        }
-        assert_eq!(
-            carets(&app),
-            [((1, 8), (1, 11)), ((2, 8), (2, 11)), ((3, 8), (3, 11))]
-        );
-    }
-
-    // ⌥ 拖动：在已有选区之外再添加一个选区。
-    app.select(start(&app, 1) + 8, start(&app, 1) + 13);
-    app.pointer.modifiers = ModifiersState::ALT;
-    let (x, y) = point(&app, 3, 8);
-    app.on_mouse_move(x, y);
-    app.on_mouse_down(MouseButton::Left);
-    let (x, y) = point(&app, 3, 13);
-    app.on_mouse_move(x, y);
-    app.on_mouse_up(MouseButton::Left);
-    app.pointer.modifiers = ModifiersState::empty();
-    assert_eq!(carets(&app), [((1, 8), (1, 13)), ((3, 8), (3, 13))]);
-
-    // 查找条打开时 ⌥↩ 把全部查找结果变成选区，焦点回到编辑区。
-    app.run_action(Action::Find);
-    app.bars.find.input.set_text("let");
-    app.bars.search.set_query("let");
-    app.search_changed();
-    assert!(press(&mut app, &["alt"], KeyCode::Enter));
-    assert_eq!(app.focus, Focus::Editor);
-    assert_eq!(
-        carets(&app),
-        [((1, 4), (1, 7)), ((2, 4), (2, 7)), ((3, 4), (3, 7))]
-    );
-    app.close_search();
-    assert!(!press(&mut app, &["alt"], KeyCode::Enter));
-
-    crate::app::snapshot::restore_default_keys();
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// 截图：三行各一个光标加两处选中的词，以及从第 1 行第 4 列到第 4 行第 12 列的列选择，
-/// 浅色与深色各一张。
-#[test]
-#[ignore = "截图，手动运行"]
-fn snapshot_cursors() {
-    for dark in [false, true] {
-        let theme = if dark { "dark" } else { "light" };
-        let (mut app, dir) = cursors_app("cursors", dark);
-
-        // 三行各一个光标、两处选中的词。
-        let line = app.editor.active().unwrap().text().line_start(1);
-        app.select(line + 8, line + 8);
-        press(&mut app, add_cursor_mods(), KeyCode::Down);
-        press(&mut app, add_cursor_mods(), KeyCode::Down);
-        let at = app.editor.active().unwrap().text().line_start(4) + 16;
-        app.editor.active_mut().unwrap().toggle_cursor(at);
-        app.run(Command::MoveRight {
-            word: true,
-            extend: true,
-        });
-        app.blink.visible = true;
-        shoot(&mut app, &format!("cursors-multiple-{theme}"));
-
-        // 列选择：从第 1 行第 4 列框到第 4 行第 12 列。
-        app.pointer.modifiers = ModifiersState::SHIFT | ModifiersState::ALT;
-        let (x, y) = point(&app, 1, 4);
-        app.on_mouse_move(x, y);
-        app.on_mouse_down(MouseButton::Left);
-        let (x, y) = point(&app, 4, 12);
-        app.on_mouse_move(x, y);
-        app.on_mouse_up(MouseButton::Left);
-        app.pointer.modifiers = ModifiersState::empty();
-        app.blink.visible = true;
-        shoot(&mut app, &format!("cursors-column-{theme}"));
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

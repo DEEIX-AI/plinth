@@ -43,6 +43,19 @@ const OUTLINE_MIN: f32 = 3.0 * TREE_ROW;
 /// 与全局搜索合并连续输入的延迟（`SEARCH_DELAY`）相同：连续键入时只在停顿之后提取一次。
 pub(crate) const OUTLINE_DELAY: Duration = super::global::SEARCH_DELAY;
 
+/// 大纲面板展示的标签页：文档结构大纲或反向链接。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutlineMode {
+    /// 当前文档标题或符号结构。
+    #[default]
+    Outline,
+    /// 引用当前笔记的反向链接列表。
+    Backlinks,
+}
+
+/// 每个反向链接行的高度（逻辑像素）。
+pub(crate) const BACKLINK_ROW_H: f32 = 40.0;
+
 /// 大纲里可以点击的位置，绘制时记下矩形（见 [`OutlineState::hits`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutlineTarget {
@@ -54,6 +67,10 @@ pub enum OutlineTarget {
     Header,
     /// 标题行右端的「全部展开」「全部折叠」。
     FoldAll,
+    /// 大纲面板顶部「大纲 / 反向链接」切换分段按钮。
+    Tab(OutlineMode),
+    /// 反向链接列表中的第几条：打开对应的来源笔记。
+    Backlink(usize),
 }
 
 /// 一个符号的下级正在展开或收起：下级的行从它下面逐渐露出（或逐渐收回），再下面的行随之移动，
@@ -166,6 +183,10 @@ pub struct OutlineState {
     pub selected: Option<usize>,
     /// 上次滚动到可见的光标所在符号：光标移到另一个符号时才再次滚动，用户滚动列表后不被拉回。
     revealed: Option<usize>,
+    /// 大纲侧栏视图当前选中的模式（大纲或反向链接）。
+    pub mode: OutlineMode,
+    /// 当前激活 Markdown 笔记的反向链接缓存。
+    pub(crate) backlinks: Vec<crate::app::workspace::note_links::BacklinkEntry>,
 }
 
 impl Default for OutlineState {
@@ -190,6 +211,8 @@ impl Default for OutlineState {
             scroll: 0.0,
             selected: None,
             revealed: None,
+            mode: OutlineMode::Outline,
+            backlinks: Vec::new(),
             kind: OutlineKind::Symbols,
             anchor_tops: std::cell::RefCell::new(None),
         }
@@ -295,17 +318,19 @@ impl App {
         let l = &mut self.layout;
         l.outline = Rect::default();
         if self.panels.sidebar.view == SidebarView::Outline {
-            let top = if notebook {
+            let top = if notebook || self.window.standalone_doc {
                 TOP_BAR_END
             } else {
                 l.sidebar_header.y
             };
             let bottom = if notebook {
                 (l.sidebar.bottom() - super::notebook::FOOTER).max(top)
+            } else if self.window.standalone_doc {
+                l.sidebar.bottom().max(top)
             } else {
                 l.tree.bottom()
             };
-            l.outline = Rect::new(l.tree.x, top, l.tree.w, (bottom - top).max(0.0));
+            l.outline = Rect::new(l.sidebar.x, top, l.sidebar.w, (bottom - top).max(0.0));
             l.tree.h = 0.0;
             return;
         }
@@ -332,7 +357,9 @@ impl App {
     }
 
     fn sidebar_outline_header_h(&self) -> f32 {
-        if self.panels.sidebar.view == SidebarView::Outline && self.notebook_sidebar() {
+        if self.panels.sidebar.view == SidebarView::Outline
+            && (self.notebook_sidebar() || self.window.standalone_doc)
+        {
             super::notebook::EXPLORER_BAR_H
         } else {
             OUTLINE_HEADER
@@ -385,8 +412,45 @@ impl App {
         }
     }
 
-    /// 打开大纲并将焦点交给大纲（`⌘7`）。
+    /// 打开大纲并将焦点交给大纲（`⌘7`）；独立文档窗口中用作开关纯大纲侧栏。
+    pub(crate) fn outline_shows_backlinks_tabs(&self) -> bool {
+        !self.window.standalone_doc && self.library_root().is_some()
+    }
+
+    pub(in crate::app) fn refresh_outline_backlinks(&mut self) {
+        if self.panels.sidebar.view == SidebarView::Outline && self.outline_shows_backlinks_tabs() {
+            self.ensure_note_links();
+            self.panels.outline.backlinks = if self.panels.outline.mode == OutlineMode::Backlinks {
+                self.active_backlinks().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+        } else if !self.panels.outline.backlinks.is_empty() {
+            self.panels.outline.backlinks.clear();
+        }
+    }
+
+    /// 打开大纲并将焦点交给大纲（`⌘7`）；独立文档窗口中用作开关纯大纲侧栏。
     pub(in crate::app) fn show_outline(&mut self) {
+        if self.window.standalone_doc {
+            if self.panels.sidebar.visible && self.panels.sidebar.view == SidebarView::Outline {
+                self.set_sidebar(false);
+                self.focus = Focus::Editor;
+                return;
+            }
+            if self.panels.sidebar.view != SidebarView::Outline {
+                self.panels.outline.source = None;
+                self.panels.outline.revealed = None;
+            }
+            self.set_sidebar_view(SidebarView::Outline);
+            self.set_sidebar(true);
+            self.relayout();
+            self.focus = Focus::Outline;
+            self.panels.outline.selected = None;
+            self.sync_outline(Instant::now());
+            self.request_redraw();
+            return;
+        }
         if self.config.outline == Some(false) && !self.notebook_sidebar() {
             self.flash(t!("workspace-outline-off"));
             return;
@@ -469,9 +533,10 @@ impl App {
         let stale_empty = active_is_empty
             && (!self.panels.outline.items.is_empty()
                 || self.panels.outline.empty != Some(OutlineEmpty::NoFile));
-        if !self.outline_shown() && !self.doc_popover_outline_shown() && !stale_empty {
+        if !self.outline_shown() && !stale_empty {
             return None;
         }
+        self.refresh_outline_backlinks();
         // 尚未读取完的文档内容为空，读完后版本号不变：等读完再提取，否则读完后不再更新。
         if self.editor.active().is_some_and(|doc| doc.is_pending()) {
             return None;
@@ -845,7 +910,12 @@ impl App {
 
     /// 列表的最大滚动量（逻辑像素）：内容比列表高时多留一行空白。
     pub(crate) fn outline_max_scroll(&self) -> f32 {
-        let content = if self.panels.sidebar.view == SidebarView::Outline {
+        let content = if self.panels.sidebar.view == SidebarView::Outline
+            && self.outline_shows_backlinks_tabs()
+            && self.panels.outline.mode == OutlineMode::Backlinks
+        {
+            self.panels.outline.backlinks.len() as f32 * BACKLINK_ROW_H
+        } else if self.panels.sidebar.view == SidebarView::Outline {
             self.panels
                 .outline
                 .heading_layout
@@ -996,6 +1066,19 @@ impl App {
             }
             OutlineTarget::Header => self.toggle_outline_section(),
             OutlineTarget::FoldAll => self.fold_all_outline(),
+            OutlineTarget::Tab(mode) => {
+                if self.panels.outline.mode != mode {
+                    self.panels.outline.mode = mode;
+                    self.panels.outline.scroll = 0.0;
+                    self.refresh_outline_backlinks();
+                    self.request_redraw();
+                }
+            }
+            OutlineTarget::Backlink(i) => {
+                if let Some(path) = self.panels.outline.backlinks.get(i).map(|e| e.path.clone()) {
+                    self.open_path(&path);
+                }
+            }
         }
     }
 

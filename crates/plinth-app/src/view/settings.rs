@@ -493,6 +493,11 @@ fn draw_row(
         );
         return None;
     }
+    let status_subpage_entry = row.setting == Setting::StatusBar
+        && app.switch_on(Setting::StatusBar)
+        && !app.settings_searching();
+    let entry_hovered = status_subpage_entry
+        && app.settings.hover == Some(SettingsPart::SubpageEntry(Setting::StatusBar));
     if selected {
         // 内缩 4 逻辑像素，使圆角在组的底色上清晰可见。
         frame.rect_clipped(
@@ -501,6 +506,8 @@ fn draw_row(
             RADIUS_ROW,
             clip,
         );
+    } else if entry_hovered {
+        frame.rect_clipped(row.row.inset(4.0, 4.0), p.hover, RADIUS_ROW, clip);
     }
 
     let x = row.row.x + SETTINGS_INSET;
@@ -517,6 +524,12 @@ fn draw_row(
         18.0
     } else if row.setting.opens_font_subpage() {
         30.0
+    } else if status_subpage_entry {
+        frame.measure(
+            FontKind::Ui,
+            app.fonts.ui_small,
+            t!("settings-status-bar-customize"),
+        ) + 26.0
     } else {
         0.0
     };
@@ -664,6 +677,35 @@ fn draw_row(
             None
         }
         SettingControl::Switch => {
+            if status_subpage_entry {
+                let cue = t!("settings-status-bar-customize");
+                let cue_w = frame.measure(FontKind::Ui, app.fonts.ui_small, cue);
+                let chevron_x = row.control.x - 14.0;
+                let cy = row.row.y + row.row.h / 2.0;
+                let cue_color = if entry_hovered {
+                    p.accent
+                } else {
+                    p.text_muted
+                };
+                let chevron_color = if entry_hovered { p.accent } else { p.text_dim };
+                ui_text_small(
+                    frame,
+                    app,
+                    chevron_x - 8.0 - cue_w,
+                    row.row,
+                    cue,
+                    cue_color,
+                    clip,
+                );
+                icons::chevron(
+                    frame,
+                    (chevron_x, cy),
+                    6.0,
+                    Direction::Right,
+                    chevron_color,
+                    clip,
+                );
+            }
             let hovered = app.settings.hover == Some(SettingsPart::Switch(row.setting));
             let on = app.switch_on(row.setting);
             widgets::switch(

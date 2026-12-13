@@ -4,6 +4,15 @@
 
 use super::*;
 
+/// Quick action buttons drawn on hovered directory rows in the file tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TreeRowAction {
+    /// Create a new note inside the hovered directory.
+    NewNote,
+    /// Open the directory context menu anchored under `…`.
+    More,
+}
+
 /// 本帧绘制的可编辑表格几何信息，供边缘悬停控件与弹出菜单使用。
 pub(crate) use plinth_richtext::table::TableHit;
 
@@ -43,6 +52,8 @@ pub struct Hits {
     ///
     /// 各项依次为所在行的下标、左右边界（逻辑像素）和目录路径。
     pub(crate) tree_segments: Vec<(usize, f32, f32, PathBuf)>,
+    /// Quick action buttons (`+` / `…`) rendered on hovered directory rows.
+    pub(crate) tree_row_actions: Vec<(Rect, usize, TreeRowAction)>,
     pub(crate) cloud_badges: Vec<(Rect, workspace::cloud::CloudStatus)>,
     /// 选择面板本帧绘制的按钮区域，点击和悬停据此判定目标。
     pub(crate) picker_parts: Vec<(Rect, PickerPart)>,
@@ -50,10 +61,6 @@ pub struct Hits {
     pub(crate) tabs: Vec<TabHit>,
     /// 绘制时记下的可点击位置。
     pub(crate) outline: Vec<(Rect, OutlineTarget)>,
-    /// 浮动文档信息卡顶部标签切换按钮的可点击位置。
-    pub(crate) doc_popover_tabs: Vec<(Rect, workspace::doc_chrome::DocPopoverTab)>,
-    /// 浮动文档信息卡「大纲」标签页各行的可点击位置。
-    pub(crate) doc_popover_outline: Vec<(Rect, OutlineTarget)>,
     /// 标签栏上各个按钮的位置，绘制时记下。
     pub(crate) terminal: Vec<(Rect, crate::app::terminal::HeaderHit)>,
     /// 提示条的位置，绘制时记录；提示条浮在编辑区上方，点击、悬停和右键都不穿透到下方的文字。
@@ -172,12 +179,11 @@ impl Hits {
             tree_tools,
             tree_more,
             tree_segments,
+            tree_row_actions,
             cloud_badges,
             picker_parts,
             tabs,
             outline,
-            doc_popover_tabs,
-            doc_popover_outline,
             terminal,
             notice_card,
             notice_button,
@@ -225,12 +231,11 @@ impl Hits {
         tree_tools.clear();
         *tree_more = None;
         tree_segments.clear();
+        tree_row_actions.clear();
         cloud_badges.clear();
         picker_parts.clear();
         tabs.clear();
         outline.clear();
-        doc_popover_tabs.clear();
-        doc_popover_outline.clear();
         terminal.clear();
         *notice_card = None;
         *notice_button = None;

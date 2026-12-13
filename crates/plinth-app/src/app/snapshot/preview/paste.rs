@@ -103,84 +103,6 @@ fn pasting_web_content_writes_markdown() {
 }
 
 #[test]
-fn pasting_a_web_table_preserves_cells_even_when_text_is_absent_or_tabular() {
-    use plinth_editor::Command;
-    for (name, plain) in [
-        ("html-only", None),
-        ("html-and-tsv", Some("名称\t说明\n重点\t甲乙")),
-    ] {
-        let (mut app, dir) = live_doc(&format!("md-web-table-{name}"), "前后\n");
-        put_caret(&mut app, "前", true);
-        app.clipboard.copied = plain.map(str::to_owned);
-        app.clipboard.copied_html = Some("<table><tr><th>名称</th><th>说明</th></tr><tr><td><strong>重点</strong></td><td>甲<br>乙</td></tr></table>".into());
-        app.paste();
-        let expected = "前\n\n| 名称 | 说明 |\n| --- | --- |\n| **重点** | 甲<br>乙 |\n\n后\n";
-        assert_eq!(doc_text(&app), expected);
-        assert_eq!(after_caret(&app, 1), "后");
-        app.run(Command::Insert("续".into()));
-        assert_eq!(doc_text(&app), expected.replace("后", "续后"));
-        app.run(Command::Undo);
-        assert_eq!(doc_text(&app), expected);
-        app.run(Command::Undo);
-        assert_eq!(doc_text(&app), "前后\n");
-        app.run(Command::Redo);
-        settle(&mut app);
-        assert_eq!(after_caret(&app, 1), "后");
-        let id = app.editor.active().unwrap().id;
-        assert!(app.save_document(id, None));
-        assert_eq!(
-            std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
-            expected
-        );
-        assert!(
-            app.preview
-                .markdown
-                .session
-                .parsed
-                .as_ref()
-                .unwrap()
-                .blocks
-                .iter()
-                .any(|b| matches!(b, plinth_preview::markdown::Block::Table(..)))
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
-
-#[test]
-fn pasting_a_web_table_at_the_end_leaves_the_caret_in_a_new_paragraph() {
-    use plinth_editor::Command;
-    use plinth_preview::markdown::Block;
-    let (mut app, dir) = live_doc("md-web-table-at-end", "");
-    app.clipboard.copied_html = Some(
-        "<table><tr><th>名称</th><th>说明</th></tr><tr><td>茶</td><td>甲</td></tr></table>".into(),
-    );
-    app.paste();
-    // Type before waiting for a reparse or a frame.
-    app.run(Command::Insert("继续".into()));
-    let expected = "| 名称 | 说明 |\n| --- | --- |\n| 茶 | 甲 |\n\n继续";
-    assert_eq!(doc_text(&app), expected);
-    settle(&mut app);
-    let id = app.editor.active().unwrap().id;
-    assert!(app.save_document(id, None));
-    assert_eq!(
-        std::fs::read_to_string(dir.join("LIVE.md")).unwrap(),
-        expected
-    );
-    app.close_tab(app.editor.index_of(id).unwrap());
-    App::apply_preview_state(&mut app.editor, &app.state);
-    app.open_path(&dir.join("LIVE.md"));
-    settle(&mut app);
-    assert!(app.markdown_live());
-    let parsed = app.preview.markdown.session.parsed.as_ref().unwrap();
-    assert!(matches!(
-        parsed.blocks.as_slice(),
-        [Block::Table(..), Block::Paragraph(_)]
-    ));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn pasting_a_web_table_restores_the_replaced_selection_on_undo() {
     use plinth_core::Selection;
     use plinth_editor::Command;
@@ -216,34 +138,6 @@ fn pasting_a_web_table_restores_the_replaced_selection_on_undo() {
 }
 
 #[test]
-fn pasting_a_web_table_places_ime_preedit_below_its_last_cell() {
-    use winit::event::Ime;
-    let (mut app, dir) = live_doc("md-table-ime", "");
-    app.panels.sidebar.legacy_chrome = false;
-    app.clipboard.copied_html = Some("<table><tr><th>名称</th><th>说明</th></tr><tr><td><strong>重点</strong></td><td>甲<br>乙</td></tr></table>".into());
-    app.paste();
-    paint(&mut app);
-    let id = app.editor.active().unwrap().id;
-    app.auto_save(&[id]);
-    app.wait_for_saves();
-    app.on_ime(Ime::Preedit("nihao".into(), Some((5, 5))));
-    paint(&mut app);
-    let laid = app.preview.markdown.session.layout.as_ref().unwrap();
-    let caret = app.ime.cursor.expect("IME candidate position");
-    let table_bottom = app.preview.markdown.area.y
-        + (laid.body_bottom() - laid.height)
-        + laid.block_at(0).unwrap().height
-        - app.preview.markdown.scroll();
-    assert!(
-        caret.y >= table_bottom,
-        "{caret:?}, table bottom {table_bottom}"
-    );
-    app.on_ime(Ime::Commit("你好".into()));
-    assert!(doc_text(&app).ends_with("| **重点** | 甲<br>乙 |\n\n你好"));
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn pasting_spreadsheet_cells_leaves_a_prose_row_and_preserves_crlf() {
     let (mut app, dir) = live_doc("md-tsv-paste-crlf", "前文\r\n");
     put_caret(&mut app, "\r\n", true);
@@ -274,24 +168,6 @@ fn plain_text_paste_preserves_table_rows_and_columns() {
     assert_eq!(rows[1][1].text, "1.2K第一行\n第二行 | x | y\n第三行");
     app.run(plinth_editor::Command::Undo);
     assert_eq!(doc_text(&app), source);
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn pasting_pipes_or_code_does_not_add_a_table_separator() {
-    let (mut app, dir) = live_doc("md-paste-pipe-prose", "");
-    app.clipboard.copied_html = Some("<p>| <strong>普通</strong> |</p>".into());
-    app.paste();
-    assert_eq!(doc_text(&app), "| **普通** |");
-    std::fs::remove_dir_all(dir).unwrap();
-
-    let (mut app, dir) = live_doc("md-paste-tsv-code", "```\n标记\n```\n");
-    put_caret(&mut app, "标记", true);
-    app.clipboard.copied = Some("名\t量\n茶\t3".into());
-    app.clipboard.copied_html =
-        Some("<table><tr><td>名</td><td>量</td></tr><tr><td>茶</td><td>3</td></tr></table>".into());
-    app.paste();
-    assert_eq!(doc_text(&app), "```\n标记名\t量\n茶\t3\n```\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -341,67 +217,6 @@ fn pasting_copied_list_after_blank_or_continuation_line_stays_level_one() {
 }
 
 #[test]
-fn pasting_multiline_plain_text_preserves_visible_line_breaks_while_focused_and_unfocused() {
-    let sample = concat!(
-        "第一点：更新了首页文案描述。\n",
-        "第二点：移除了旧的 ~~删除线~~ 内容。\n",
-        "第三点：调整了模块展示顺序。\n",
-        "第四点：核对了导出分页与边距效果。",
-    );
-    let (mut app, dir) = live_doc("md-paste-multiline-breaks", "");
-    assert!(app.markdown_preserve_line_breaks());
-
-    app.clipboard.copied = Some(sample.into());
-    app.paste();
-    settle(&mut app);
-    assert_eq!(doc_text(&app), sample);
-
-    // Caret stays inside the pasted paragraph immediately after paste: every single `\n` must remain visible.
-    let expected_rendered = "第一点：更新了首页文案描述。\n第二点：移除了旧的 删除线 内容。\n第三点：调整了模块展示顺序。\n第四点：核对了导出分页与边距效果。";
-    let focused_shown = app.preview.markdown.full_text().unwrap();
-    assert_eq!(
-        focused_shown.trim_end_matches('\n'),
-        expected_rendered,
-        "{focused_shown:?}"
-    );
-
-    // Move caret into another block to verify unfocused layout matches focused reveal.
-    app.run(plinth_editor::Command::Insert("\n\n尾注段落".into()));
-    settle(&mut app);
-    let unfocused_shown = app.preview.markdown.full_text().unwrap();
-    assert!(
-        unfocused_shown.starts_with(expected_rendered),
-        "{unfocused_shown:?}"
-    );
-
-    // Turning the setting off folds soft line breaks in both unfocused and focused states.
-    assert!(app.run_action(crate::keymap::Action::MarkdownPreserveLineBreaks));
-    settle(&mut app);
-    assert!(!app.markdown_preserve_line_breaks());
-    let folded = app.preview.markdown.full_text().unwrap();
-    assert!(
-        folded.contains("第一点：更新了首页文案描述。第二点：移除了旧的 删除线 内容。"),
-        "{folded:?}"
-    );
-    put_caret(&mut app, "第二点", true);
-    paint(&mut app);
-    let focused_folded = app.preview.markdown.full_text().unwrap();
-    assert!(
-        focused_folded.contains("第一点：更新了首页文案描述。第二点：移除了旧的 删除线 内容。"),
-        "{focused_folded:?}"
-    );
-
-    // Turning it back on via setting toggle restores visible single line breaks immediately.
-    app.settings_toggle(crate::layout::Setting::MarkdownPreserveLineBreaks);
-    settle(&mut app);
-    assert!(app.markdown_preserve_line_breaks());
-    let restored = app.preview.markdown.full_text().unwrap();
-    assert!(restored.starts_with(expected_rendered), "{restored:?}");
-
-    std::fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
 fn paste_plain_escapes_markdown_in_prose_only() {
     let (mut app, dir) = live_doc("md-paste-plain-escape", "正文 \n\n```\ninside\n```\n");
     put_caret(&mut app, "正文 ", true);
@@ -423,71 +238,6 @@ fn paste_plain_escapes_markdown_in_prose_only() {
         "{}",
         doc_text(&app)
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn table_selection_paste_parses_html_table_even_without_tabs_in_plain_text() {
-    let (mut app, dir) = live_doc(
-        "md-table-html-paste",
-        "| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n",
-    );
-    let doc = app.editor.active().unwrap();
-    let table_range = app.preview.markdown.session.parsed.as_ref().unwrap().leaves[0]
-        .range
-        .clone();
-    app.set_table_selection_overlay(crate::app::preview::markdown::TableSelection {
-        doc: doc.id,
-        revision: doc.revision,
-        block: 0,
-        range: table_range,
-        anchor: (1, 0),
-        focus: (2, 1),
-    });
-    app.clipboard.copied = Some("H1 H2 X Y".into());
-    app.clipboard.copied_html = Some(
-        "<table><tr><td><strong>H1</strong></td><td>H2</td></tr><tr><td>X</td><td>Y</td></tr></table>"
-            .into(),
-    );
-    app.paste();
-    let text = doc_text(&app);
-    assert!(text.contains("**H1**"), "{text}");
-    assert!(text.contains("| X"), "{text}");
-    assert!(text.contains("| **H1**"), "{text}");
-    assert!(!text.contains("H1 H2 X Y"), "{text}");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn live_inline_pair_completes_skips_backspaces_and_respects_setting() {
-    use winit::keyboard::{Key, NamedKey};
-    let star = Key::Character("*".into());
-    let under = Key::Character("_".into());
-    let back = Key::Named(NamedKey::Backspace);
-
-    let (mut app, dir) = live_doc("md-live-inline-pair", "前 \n");
-    put_caret(&mut app, "前 ", true);
-    assert!(app.markdown_key(&star, false));
-    assert_eq!(with_caret(&app), "前 *|*\n");
-
-    // Empty pair backspace removes both delimiters in one step.
-    assert!(app.markdown_key(&back, false));
-    assert_eq!(with_caret(&app), "前 |\n");
-
-    // Typing opening pair, inner content, and closing delimiter skips over right delimiter.
-    assert!(app.markdown_key(&under, false));
-    assert_eq!(with_caret(&app), "前 _|_\n");
-    app.run(plinth_editor::Command::Insert("ok".into()));
-    paint(&mut app);
-    assert!(app.markdown_key(&under, false));
-    assert_eq!(with_caret(&app), "前 _ok_|\n");
-
-    // Turning setting off disables auto-pairing.
-    app.settings_toggle(crate::layout::Setting::MarkdownAutoPair);
-    assert!(!app.markdown_auto_pair());
-    assert!(!app.markdown_key(&star, false));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

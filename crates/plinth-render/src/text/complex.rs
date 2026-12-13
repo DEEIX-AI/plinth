@@ -3,13 +3,14 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use swash::shape::Direction;
-use swash::text::{Category, Codepoint, LineBreak, Script, analyze, cluster::Boundary};
+use harfrust::Script;
 use unicode_bidi::{BidiClass, BidiInfo, bidi_class};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::text::glyphs::{VISUAL_CLUSTER_MAX_TEXT, VisualClusterStyle};
+use crate::text::shaper::Settings;
+use crate::text::unicode;
 use crate::{Faux, FontKind, GlyphCache, Resolved};
 
 #[cfg(target_os = "macos")]
@@ -19,10 +20,9 @@ mod macos;
 pub fn needs_shaping(c: char) -> bool {
     !c.is_ascii()
         && (is_invisible(c)
-            || c.script().is_complex()
-            || c.script().is_joined()
+            || unicode::is_complex(unicode::script(c))
             || matches!(c as u32, 0x1100..=0x11FF | 0xA960..=0xA97F | 0xD7B0..=0xD7FF)
-            || (is_mark(c) && !plinth_emoji::ignorable(c)))
+            || (unicode::is_mark(c) && !plinth_emoji::ignorable(c)))
 }
 
 /// 是否包含使段落需要 Unicode 双向解析的字符。
@@ -54,17 +54,15 @@ fn is_invisible(c: char) -> bool {
     is_bidi_control(c) || matches!(c, '\u{200b}' | '\u{200c}' | '\u{2060}')
 }
 
-fn is_mark(c: char) -> bool {
-    matches!(
-        c.category(),
-        Category::NonspacingMark | Category::SpacingMark | Category::EnclosingMark
-    )
-}
-
 /// Unicode 允许的换行机会，与输入字符位置一一对应。
 pub fn line_breaks(text: &str) -> impl Iterator<Item = bool> + '_ {
-    let breaks = analyze(text.chars())
-        .map(|(_, boundary)| matches!(boundary, Boundary::Line | Boundary::Mandatory));
+    let mut lb = unicode_linebreak::linebreaks(text).peekable();
+    let breaks = text.char_indices().map(move |(byte, _)| {
+        while lb.peek().is_some_and(|&(pos, _)| pos < byte) {
+            lb.next();
+        }
+        lb.peek().is_some_and(|&(pos, _)| pos == byte)
+    });
     #[cfg(target_os = "macos")]
     let breaks = {
         let native = text
@@ -84,7 +82,7 @@ pub fn line_breaks(text: &str) -> impl Iterator<Item = bool> + '_ {
 
 /// 泰文、高棉文等无空格文字，用 Unicode 的复杂上下文类别识别。
 pub fn has_complex_line_breaks(c: char) -> bool {
-    c.line_break() == LineBreak::SA
+    unicode_linebreak::break_property(c as u32) == unicode_linebreak::BreakClass::ComplexContext
 }
 
 pub(crate) struct Cluster {
@@ -124,20 +122,21 @@ impl GlyphCache {
             let end = start + unit.chars().count();
             let c = unit
                 .chars()
-                .find(|&c| !is_mark(c))
+                .find(|&c| !unicode::is_mark(c))
                 .or_else(|| unit.chars().next());
             let Some(c) = c else { continue };
             // Hangul and canonical combinations can share a single glyph while
             // retaining the original grapheme's indices for edits and selections.
+            let script = unicode::script(c);
             if unit.len() > c.len_utf8()
                 && matches!(
-                    c.script(),
-                    Script::Hangul
-                        | Script::Latin
-                        | Script::Greek
-                        | Script::Cyrillic
-                        | Script::Hiragana
-                        | Script::Katakana
+                    script,
+                    Script::HANGUL
+                        | Script::LATIN
+                        | Script::GREEK
+                        | Script::CYRILLIC
+                        | Script::HIRAGANA
+                        | Script::KATAKANA
                 )
             {
                 let mut nfc = unit.nfc();
@@ -174,7 +173,7 @@ impl GlyphCache {
                 unit.chars().any(needs_shaping) && !unit.chars().all(is_invisible) && !emoji;
             let resolved = self.lookup_faux(kind, faux, size, c);
             let face = shape.then_some(FaceRun {
-                script: c.script(),
+                script,
                 slot: resolved.slot,
                 bold: resolved.faux_bold,
             });
@@ -249,7 +248,11 @@ impl GlyphCache {
             .chars()
             .filter(|&c| !is_invisible(c) && !plinth_emoji::ignorable(c))
             .map(|c| {
-                let character = if rtl { c.mirror().unwrap_or(c) } else { c };
+                let character = if rtl {
+                    unicode::mirror(c).unwrap_or(c)
+                } else {
+                    c
+                };
                 let resolved = self.lookup_faux(kind, faux, size, character);
                 let x = width;
                 width += resolved.advance;
@@ -287,71 +290,51 @@ impl GlyphCache {
         }
         let mut char_at: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
         char_at.push(text.len());
-        let direction = if rtl {
-            Direction::RightToLeft
-        } else {
-            Direction::LeftToRight
+        let settings = Settings {
+            slot: run.slot,
+            optical: 0,
+            script: run.script,
+            rtl,
+            ligatures: true,
+            kerning: true,
         };
-        let mut shaper = self
-            .shaper
-            .builder(face.font())
-            .script(run.script)
-            .size(size)
-            .direction(direction)
-            .normalized_coords(&face.coords)
-            .build();
-        // Swash requires mirrored characters for RTL input. Keep UTF-8 byte offsets
-        // tied to the original source even when the mirrored character has a different length.
-        let mut parser = swash::text::cluster::Parser::new(
-            run.script,
-            text.char_indices()
-                .map(|(offset, ch)| swash::text::cluster::Token {
-                    ch: if rtl { ch.mirror().unwrap_or(ch) } else { ch },
-                    offset: offset as u32,
-                    len: ch.len_utf8() as u8,
-                    info: ch.into(),
-                    data: 0,
-                }),
-        );
-        let mut cluster = swash::text::cluster::CharCluster::new();
-        let map = face.font().charmap();
-        while parser.next(&mut cluster) {
-            cluster.map(|c| map.map(c));
-            shaper.add_cluster(&cluster);
-        }
-        shaper.shape_with(|cluster| {
-            let from = char_at.partition_point(|b| *b < cluster.source.start as usize);
-            let to = char_at.partition_point(|b| *b < cluster.source.end as usize);
-            let c = text[cluster.source.start as usize..]
-                .chars()
-                .next()
-                .unwrap_or(' ');
-            let mut width = 0.0;
-            let glyphs = cluster
-                .glyphs
-                .iter()
-                .map(|g| {
-                    let x = width + g.x;
-                    width += g.advance;
-                    PositionedGlyph {
-                        character: c,
-                        resolved: Resolved {
-                            slot: run.slot,
-                            glyph: g.id,
-                            advance: g.advance,
-                            faux_bold: run.bold,
-                        },
-                        x,
-                        y: g.y,
-                    }
-                })
-                .collect();
-            out.push(Cluster {
-                chars: first + from..first + to,
-                glyphs,
-                width,
+        let scale = size / face.units_per_em();
+        let run_start = out.len();
+        self.shaper
+            .shape(face.font(), settings, text, scale, |source, shaped| {
+                let from = char_at.partition_point(|b| *b < source.start as usize);
+                let to = char_at.partition_point(|b| *b < source.end as usize);
+                let c = text[source.start as usize..].chars().next().unwrap_or(' ');
+                let mut width = 0.0;
+                let glyphs = shaped
+                    .iter()
+                    .map(|&(id, dx, dy, advance)| {
+                        let x = width + dx;
+                        width += advance;
+                        PositionedGlyph {
+                            character: c,
+                            resolved: Resolved {
+                                slot: run.slot,
+                                glyph: id,
+                                advance,
+                                faux_bold: run.bold,
+                            },
+                            x,
+                            y: dy,
+                        }
+                    })
+                    .collect();
+                out.push(Cluster {
+                    chars: first + from..first + to,
+                    glyphs,
+                    width,
+                });
             });
-        });
+        // harfrust 按视觉从左到右输出簇，而本函数及 `macos::shape` 均返回逻辑顺序
+        // （外层 `compute_visual_clusters` 会在整段 RTL 上统一反序）。
+        if rtl {
+            out[run_start..].reverse();
+        }
     }
 
     pub(crate) fn visual_clusters(

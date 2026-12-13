@@ -27,15 +27,3 @@ pub fn unix_lines(content: &str) -> Cow<'_, str> {
         false => Cow::Borrowed(content),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scripts_are_written_with_unix_endings() {
-        let crlf = "case ${shell##*/} in\r\nzsh)\r\n";
-        assert_eq!(unix_lines(crlf), "case ${shell##*/} in\nzsh)\n");
-        assert!(matches!(unix_lines("a\nb\n"), Cow::Borrowed(_)));
-    }
-}

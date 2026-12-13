@@ -41,7 +41,7 @@ impl WebApp {
     ) -> Result<Self, String> {
         let locale = parse_locale(locale);
         plinth_i18n::set_locale(locale);
-        crate::keymap::install(crate::keymap::Preset::default(), &Default::default());
+        crate::keymap::install(&Default::default());
 
         let mut config = Config::default();
         config.theme = Some(if dark {

@@ -223,7 +223,6 @@ pub(super) const DEFAULT: &[PresetRow] = &[
     row(ToggleSidebar, Global, &["cmd+\\"], &["ctrl+\\"]),
     row(ShowFiles, Global, &["shift+cmd+e"], &["ctrl+shift+e"]),
     row(ShowOutline, Global, &["alt+cmd+l"], &["ctrl+alt+l"]),
-    row(ToggleDocumentInfo, Global, &["alt+cmd+i"], &["ctrl+alt+i"]),
     row(IncreaseFontSize, Global, &["cmd+="], &["ctrl+="]),
     row(DecreaseFontSize, Global, &["cmd+-"], &["ctrl+-"]),
     row(ResetFontSize, Global, &["alt+cmd+0"], &["ctrl+alt+0"]),

@@ -131,6 +131,10 @@ impl App {
         self.overlays.picker.places = None;
         self.overlays.picker.folders = false;
         self.overlays.picker.languages = false;
+        self.overlays.picker.themes = false;
+        self.overlays.picker.theme_rows.clear();
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
         self.overlays.picker.input.set_text(">");
@@ -161,6 +165,7 @@ impl App {
             && self.overlays.picker.places.is_none()
             && !self.overlays.picker.folders
             && !self.overlays.picker.languages
+            && !self.overlays.picker.themes
             && self.overlays.picker.input.text().starts_with('>')
     }
 

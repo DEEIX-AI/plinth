@@ -59,6 +59,15 @@ impl App {
                     .or_else(|| self.editor.root().map(Path::to_path_buf));
                 (name, dir)
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::ExportPath(format, source_path) => {
+                let name = format.default_filename(Some(source_path));
+                let dir = source_path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .or_else(|| self.editor.root().map(Path::to_path_buf));
+                (name, dir)
+            }
             Pick::InsertImage(id) | Pick::ReplaceImage(id, ..) | Pick::AttachFile(id) => {
                 let dir = self
                     .editor
@@ -73,6 +82,14 @@ impl App {
             Pick::DefaultFileLocation => (String::new(), self.default_file_location_dir()),
             Pick::Open | Pick::OpenFolder => (String::new(), self.default_file_location_dir()),
             Pick::AddFolder => (String::new(), None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Pick::MoveTo(paths) => {
+                let dir = paths
+                    .first()
+                    .and_then(|p| p.parent().map(Path::to_path_buf))
+                    .or_else(|| self.editor.root().map(Path::to_path_buf));
+                (String::new(), dir)
+            }
         };
 
         let dir = directory.or(dir);
@@ -100,7 +117,8 @@ impl App {
                 Pick::OpenFolder
                 | Pick::AddFolder
                 | Pick::AddSyncFolder
-                | Pick::DefaultFileLocation => Panel::Open {
+                | Pick::DefaultFileLocation
+                | Pick::MoveTo(_) => Panel::Open {
                     files: false,
                     directories: true,
                     dir: dir.as_deref(),
@@ -140,7 +158,7 @@ impl App {
                     dir: dir.as_deref(),
                     extensions: None,
                 },
-                Pick::SaveAs(_) | Pick::Export(..) => Panel::Save {
+                Pick::SaveAs(_) | Pick::Export(..) | Pick::ExportPath(..) => Panel::Save {
                     name: &name,
                     dir: dir.as_deref(),
                 },
@@ -217,6 +235,13 @@ impl App {
                     };
                     (choose, t!("settings-default-file-location-choose"))
                 }
+                Pick::MoveTo(_) => {
+                    let choose = Choose::Open {
+                        directory: true,
+                        dir: dir.as_deref(),
+                    };
+                    (choose, t!("menu-move-to"))
+                }
                 Pick::Import(format) => {
                     let directory =
                         matches!(format, crate::app::import::ImportFormat::MarkdownFolder);
@@ -235,7 +260,7 @@ impl App {
                     },
                     t!("cmd-save-as"),
                 ),
-                Pick::Export(..) => (
+                Pick::Export(..) | Pick::ExportPath(..) => (
                     Choose::Save {
                         name: &name,
                         dir: dir.as_deref(),
@@ -266,10 +291,11 @@ impl App {
                 Pick::DefaultFileLocation => t!("settings-default-file-location-choose"),
                 Pick::Import(..) => t!("menu-import-group"),
                 Pick::SaveAs(_) => t!("cmd-save-as"),
-                Pick::Export(..) => t!("menu-export-group"),
+                Pick::Export(..) | Pick::ExportPath(..) => t!("menu-export-group"),
                 Pick::InsertImage(_) => t!("preview-slash-image"),
                 Pick::ReplaceImage(..) => t!("preview-image-replace"),
                 Pick::AttachFile(_) => t!("preview-slash-file"),
+                Pick::MoveTo(_) => t!("menu-move-to"),
             };
             // 对话框的标题不带省略号；挂在窗口上，打开期间窗口不响应。
             let mut dialog = rfd::FileDialog::new().set_title(title.trim_end_matches('…'));
@@ -279,7 +305,7 @@ impl App {
             if matches!(kind, Pick::InstallTheme) {
                 dialog = dialog.add_filter("TOML", &["toml"]);
             }
-            if let Pick::Export(format, _) = kind {
+            if let Pick::Export(format, _) | Pick::ExportPath(format, _) = kind {
                 dialog = dialog.add_filter(
                     format.extension().to_ascii_uppercase(),
                     &[format.extension()],
@@ -319,11 +345,14 @@ impl App {
                     | Pick::AddFolder
                     | Pick::AddSyncFolder
                     | Pick::DefaultFileLocation
+                    | Pick::MoveTo(_)
                     | Pick::Import(crate::app::import::ImportFormat::MarkdownFolder) => {
                         dialog.pick_folder()
                     }
                     Pick::Import(_) => dialog.pick_file(),
-                    Pick::SaveAs(_) | Pick::Export(..) => dialog.set_file_name(&name).save_file(),
+                    Pick::SaveAs(_) | Pick::Export(..) | Pick::ExportPath(..) => {
+                        dialog.set_file_name(&name).save_file()
+                    }
                 };
                 let _ = proxy.send_event(UserEvent::Picked(kind, path));
             });

@@ -870,6 +870,9 @@ impl App {
         if command == MenuCommand::TreeModifiedOrder {
             return !self.panels.sidebar.manual_sort && self.panels.sidebar.sort_by_modified;
         }
+        if command == MenuCommand::TreeCreatedOrder {
+            return !self.panels.sidebar.manual_sort && self.panels.sidebar.sort_by_created;
+        }
         if command == MenuCommand::TreeManualOrder {
             return self.panels.sidebar.manual_sort;
         }
@@ -924,6 +927,9 @@ impl App {
         }
         if command == MenuCommand::MarkdownLineNumbers {
             return self.markdown_line_numbers_on();
+        }
+        if let MenuCommand::ZoomPercent(pct) = command {
+            return self.config.ui_zoom.unwrap_or(100) == pct;
         }
         if command == MenuCommand::MarkdownCodeLineNumbers {
             return self.markdown_code_line_numbers_on();

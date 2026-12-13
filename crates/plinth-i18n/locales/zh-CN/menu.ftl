@@ -136,7 +136,6 @@ menu-paste-edits-from-ai = 粘贴自 AI 的修改
 menu-mark-as-ai = 标为 AI 生成
 menu-mark-as-human = 标为人类撰写
 menu-toggle-attribution = 切换 AI 归属显示
-menu-doc-info = 文档信息与统计
 menu-open-in-standalone-window = 在独立窗口中打开
 menu-new-base = 新建数据库
 
@@ -186,6 +185,9 @@ menu-layout-preset-minimal = 极简沉浸
 menu-layout-preset-document = 清透文档
 menu-layout-preset-workbench = 全面工作台
 menu-tree-pin-note = 置顶笔记
+menu-tree-unpin-note = 取消置顶
+menu-tab-pin = 固定标签页
+menu-tab-unpin = 取消固定标签页
 menu-tree-open-split-right = 在右侧分栏打开
 menu-tree-copy-note-link = 拷贝笔记链接
 menu-tree-copy-as-group = 复制为
@@ -228,3 +230,83 @@ menu-fold-group = 折叠
 menu-editor-options-group = 编辑器与源码选项
 menu-markdown-reference = Markdown 参考
 menu-hide-markdown-syntax = 隐藏 Markdown 语法标记
+menu-tree-merge-notes = 合并所选笔记
+
+## 模板与打印
+tpl-source-builtin = 内置模板
+tpl-source-workspace = 工作区
+tpl-daily-note = 每日笔记
+tpl-daily-note-body =
+    ---
+    date: {"{{"}date{"}}"}
+    ---
+
+    # 每日笔记 · {"{{"}date{"}}"}
+
+    ## 今日重点
+    - [ ] 
+
+    ## 随手记录
+    
+tpl-meeting-notes = 会议纪要
+tpl-meeting-notes-body =
+    # 会议纪要 · {"{{"}date{"}}"}
+
+    - **参会人：** 
+    - **议题：** 
+
+    ## 讨论要点
+
+
+    ## 待办事项
+    - [ ] 
+    
+tpl-tech-design = 技术设计文档
+tpl-tech-design-body =
+    # {"{{"}title{"}}"}
+
+    - **日期：** {"{{"}date{"}}"}
+    - **状态：** 草稿
+
+    ## 背景与问题
+
+
+    ## 方案设计
+
+
+    ## 验证计划
+    
+tpl-article-draft = 文章草稿
+tpl-article-draft-body =
+    ---
+    title: {"{{"}title{"}}"}
+    date: {"{{"}date{"}}"}
+    ---
+
+    # {"{{"}title{"}}"}
+
+    ## 导语
+
+
+    ## 正文提纲
+    
+tpl-weekly-review = 每周复盘
+tpl-weekly-review-body =
+    # 每周复盘 · {"{{"}date{"}}"}
+
+    ## 本周完成
+
+
+    ## 问题与反思
+
+
+    ## 下周计划
+    - [ ] 
+    
+workspace-template-picker-placeholder = 搜索模板以新建笔记…
+workspace-template-picker-empty = 没有匹配的模板
+workspace-template-picker-count = { $count } 个模板
+print-preparing = 正在生成用于打印的 PDF…
+print-ready = 已生成打印 PDF 并交由系统查看器打开
+print-failed = 打印失败：{ $error }
+print-web-unsupported = 网页端预览暂不支持直接打印

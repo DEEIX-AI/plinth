@@ -67,7 +67,7 @@ impl App {
     }
 
     pub(crate) fn notebook_sidebar(&self) -> bool {
-        self.writing_workspace() && self.library_root().is_some()
+        self.writing_workspace() && !self.window.standalone_doc && self.library_root().is_some()
     }
 
     pub(crate) fn note_in_library(&self, path: &Path) -> bool {
@@ -170,6 +170,10 @@ impl App {
                 }
             }
             (false, SidebarView::Files | SidebarView::Outline) => {
+                if self.window.standalone_doc {
+                    self.layout.tree.h = 0.0;
+                    return;
+                }
                 use crate::theme::BUTTON_GAP;
                 let toggle = self.layout.sidebar_button;
                 let x = (side.right() - 10.0 - toggle.w).max(toggle.right() + BUTTON_GAP);
@@ -283,10 +287,16 @@ impl App {
         };
         let show_hidden = self.panels.sidebar.show_hidden_files;
         let reverse = self.panels.sidebar.reverse_name_order;
+        let pinned_notes = self
+            .editor
+            .workspace
+            .as_ref()
+            .map(plinth_editor::Workspace::pinned_notes)
+            .unwrap_or_default();
         self.panels
             .sidebar
             .flat_notes
-            .sync(&root, show_hidden, reverse);
+            .sync(&root, show_hidden, reverse, &pinned_notes);
     }
 
     pub(in crate::app) fn invalidate_flat_notes(&mut self) {

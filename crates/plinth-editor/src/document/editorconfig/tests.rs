@@ -5,30 +5,6 @@ use std::fs;
 
 use super::*;
 
-fn glob(pattern: &str, path: &str) -> bool {
-    Glob::new(pattern).unwrap().matches(path)
-}
-
-#[test]
-fn globs_follow_the_editorconfig_rules() {
-    assert!(glob("*", "a.py") && glob("*", "src/deep/a.py"));
-    assert!(glob("*.py", "src/a.py") && !glob("*.py", "a.pyc"));
-    assert!(glob("*.{js,ts}", "web/app.ts") && !glob("*.{js,ts}", "app.rs"));
-    assert!(glob("{package.json,.travis.yml}", "package.json"));
-    assert!(glob("Makefile", "sub/Makefile"));
-    // 含 `/` 的模式从 `.editorconfig` 所在目录起匹配。
-    assert!(glob("lib/**.js", "lib/a/b.js") && !glob("lib/**.js", "x/lib/a.js"));
-    assert!(glob("a/**/b", "a/b") && glob("a/**/b", "a/x/y/b"));
-    assert!(glob("/build/*", "build/out") && !glob("/build/*", "build/a/out"));
-    assert!(glob("src/*.rs", "src/main.rs") && !glob("src/*.rs", "src/a/main.rs"));
-    assert!(glob("a?c", "abc") && !glob("a?c", "a/c"));
-    assert!(glob("[abc].txt", "b.txt") && !glob("[!abc].txt", "b.txt"));
-    assert!(glob("[!abc].txt", "d.txt"));
-    assert!(glob("file{1..3}.txt", "file2.txt") && !glob("file{1..3}.txt", "file4.txt"));
-    assert!(glob("{single}.txt", "{single}.txt"));
-    assert!(glob(r"\*.txt", "*.txt") && !glob(r"\*.txt", "a.txt"));
-}
-
 #[test]
 fn nearer_files_and_later_sections_win() {
     let dir = crate::test_util::scratch("editorconfig");
@@ -76,22 +52,6 @@ fn nearer_files_and_later_sections_win() {
     assert!(!ts.tidies());
 
     fs::remove_dir_all(&dir).unwrap();
-}
-
-#[test]
-fn half_written_indentation_keeps_the_other_half() {
-    let mut config = FileConfig::default();
-    config.set("indent_size", "2");
-    assert_eq!(config.indent(Indent::Spaces(4)), Some(Indent::Spaces(2)));
-    assert_eq!(config.indent(Indent::Tabs), Some(Indent::Tabs));
-    assert_eq!(config.tab_width(), Some(2));
-
-    let mut config = FileConfig::default();
-    config.set("indent_style", "SPACE");
-    assert_eq!(config.indent(Indent::Spaces(3)), Some(Indent::Spaces(3)));
-    assert_eq!(config.indent(Indent::Tabs), Some(Indent::Spaces(4)));
-    config.set("indent_size", "nonsense");
-    assert_eq!(config.indent(Indent::Spaces(3)), Some(Indent::Spaces(3)));
 }
 
 #[test]

@@ -23,6 +23,10 @@ impl App {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
             },
+            Setting::StatusBarDateFormat => plinth_config::StatusBarDateFormat::ALL
+                .iter()
+                .position(|&fmt| fmt == self.status_bar_date_format())
+                .unwrap_or(1),
             Setting::AutoSave => plinth_config::AutoSave::ALL
                 .iter()
                 .position(|&m| m == self.effective_auto_save())
@@ -134,6 +138,10 @@ impl App {
             Setting::TerminalTabPosition => {
                 usize::from(self.config.terminal_vertical_tabs == Some(true))
             }
+            Setting::UpdateChannel => match self.effective_update_channel() {
+                plinth_config::UpdateChannel::Stable => 0,
+                plinth_config::UpdateChannel::Beta => 1,
+            },
             _ => 0,
         }
     }
@@ -171,6 +179,13 @@ impl App {
             Setting::TreeMenuStyle => {
                 if let Some(&choice) = plinth_config::TreeMenuStyle::ALL.get(index) {
                     self.set_tree_menu_style(choice);
+                }
+            }
+            Setting::StatusBarDateFormat => {
+                if let Some(&fmt) = plinth_config::StatusBarDateFormat::ALL.get(index) {
+                    self.config.status_bar_date_format = Some(fmt);
+                    self.save_config();
+                    self.request_redraw();
                 }
             }
             Setting::AutoSave => {
@@ -280,6 +295,11 @@ impl App {
             }
             Setting::TerminalPosition => self.set_terminal_position(index == 1),
             Setting::TerminalTabPosition => self.set_terminal_tab_position(index == 1),
+            Setting::UpdateChannel => {
+                if let Some(&choice) = plinth_config::UpdateChannel::ALL.get(index) {
+                    self.set_update_channel(choice);
+                }
+            }
             _ => {}
         }
     }

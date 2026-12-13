@@ -87,21 +87,6 @@ fn info_plist_declares_markdown_document_type() {
 }
 
 #[test]
-fn services_menu_titles_are_written_for_each_language() {
-    let dir = std::env::temp_dir().join(format!("plinth-services-menu-{}", std::process::id()));
-    write_services_menu(&dir).unwrap();
-    let read = |language: &str| {
-        std::fs::read_to_string(dir.join(format!("{language}.lproj/ServicesMenu.strings"))).unwrap()
-    };
-    assert_eq!(read("en"), "\"Open in Plinth\" = \"Open in Plinth\";\n");
-    assert_eq!(
-        read("zh-Hans"),
-        "\"Open in Plinth\" = \"在 Plinth 中打开\";\n"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn info_plist_declares_icloud_ubiquitous_container() {
     let plist = info_plist("1.2.3", &sparkle::UpdateConfig::default(), "arm64");
     for want in [

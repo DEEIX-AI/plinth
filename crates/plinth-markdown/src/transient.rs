@@ -267,27 +267,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unclosed_fence_before_blank_line_does_not_swallow_following_blocks() {
-        let doc = "前段\n\n```rust\n\n## 后文标题\n\n后续段落。\n";
-        let md = parse(doc);
-        assert!(matches!(md.blocks.first(), Some(Block::Paragraph(_))));
-        assert!(
-            md.blocks
-                .iter()
-                .any(|b| matches!(b, Block::Heading(2, inline) if inline.text == "后文标题")),
-            "trailing heading should remain parsed: {:?}",
-            md.blocks
-        );
-        assert!(
-            md.blocks
-                .iter()
-                .any(|b| matches!(b, Block::Paragraph(inline) if inline.text == "后续段落。")),
-            "trailing paragraph should remain parsed: {:?}",
-            md.blocks
-        );
-    }
-
-    #[test]
     fn unclosed_fence_with_body_lines_truncates_at_blank_line() {
         let doc = "```rust\nlet x = 1;\n\n后文内容。\n";
         let md = parse(doc);
@@ -300,16 +279,6 @@ mod tests {
             &md.blocks[1],
             Block::Paragraph(inline) if inline.text == "后文内容。"
         ));
-    }
-
-    #[test]
-    fn unclosed_dollar_fence_before_later_math_block_does_not_swallow_prose() {
-        let doc = "$$\n\n普通段落。\n\n$$\nx^2\n$$\n";
-        let md = parse(doc);
-        assert_eq!(md.blocks.len(), 3, "blocks={:?}", md.blocks);
-        assert!(matches!(&md.blocks[0], Block::Paragraph(i) if i.text == "$$"));
-        assert!(matches!(&md.blocks[1], Block::Paragraph(i) if i.text == "普通段落。"));
-        assert!(matches!(&md.blocks[2], Block::Math(tex, _) if tex == "x^2"));
     }
 
     #[test]

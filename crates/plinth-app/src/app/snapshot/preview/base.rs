@@ -2,11 +2,10 @@
 //! surgical frontmatter writeback, and note/base creation.
 
 use super::*;
-use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-use crate::app::preview::base::{BasePopover, Target};
-use crate::layout::preview_segments;
-use plinth_editor::{PreviewKind, PreviewMode, TabSurface};
-use plinth_preview::base::{CellValue, FilterOp, SummaryOp, ViewKind};
+use crate::app::input::context_menu::MenuCommand;
+use crate::app::preview::base::Target;
+use plinth_editor::{PreviewKind, TabSurface};
+use plinth_preview::base::CellValue;
 use winit::event::ElementState;
 use winit::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 
@@ -40,12 +39,6 @@ fn press_base_target(app: &mut App, target: Target) {
         .unwrap_or_else(|| panic!("missing Base hit target {target:?}"))
         .0;
     click(app, center(rect));
-    base_paint(app);
-}
-
-fn dismiss_base_popover(app: &mut App) {
-    let body = app.preview.base.layout.body;
-    click(app, (body.x + 16.0, body.bottom() - 16.0));
     base_paint(app);
 }
 
@@ -161,97 +154,6 @@ views:
 "#;
     std::fs::write(&base_path, base_yaml).unwrap();
     base_path
-}
-
-#[test]
-fn base_modes_views_groups_search_and_live_split_edits() {
-    let dir = sample_folder("base-views-and-modes");
-    let base_path = write_demo_vault(&dir);
-
-    let mut app = app_base(&dir, &base_path);
-
-    let doc = app.editor.active().unwrap();
-    let doc_id = doc.id;
-    assert_eq!(doc.preview_kind(), Some(PreviewKind::Base));
-    assert_eq!(doc.preview_mode(), PreviewMode::Preview);
-    assert!(matches!(doc.tab_surface(), TabSurface::BasePreview));
-    assert!(app.base_visible());
-    assert_eq!(app.preview.base.layout.area, app.layout.editor);
-
-    assert_eq!(app.preview.base.active_view_kind(), ViewKind::Table);
-    let eval = app.preview.base.evaluated.as_ref().unwrap();
-    assert_eq!(eval.total_rows, 2);
-    assert_eq!(eval.groups.len(), 2);
-    assert_eq!(eval.summary_ops[1], Some(SummaryOp::Checked));
-    assert_eq!(eval.summary_ops[2], Some(SummaryOp::Sum));
-    assert_eq!(eval.summary_values[1].as_deref(), Some("1"));
-    assert_eq!(eval.summary_values[2].as_deref(), Some("300"));
-    assert_eq!(eval.groups[0].rows[0].cells[5].text, "100%");
-    assert_eq!(eval.groups[1].rows[0].cells[5].text, "50%");
-
-    // Collapse the first group header.
-    press_base_target(&mut app, Target::GroupToggle(0));
-    let collapsed = &app.preview.base.doc_states[&doc_id].per_view[&0].collapsed_groups;
-    assert_eq!(collapsed.len(), 1);
-    press_base_target(&mut app, Target::GroupToggle(0));
-    let collapsed = &app.preview.base.doc_states[&doc_id].per_view[&0].collapsed_groups;
-    assert!(collapsed.is_empty());
-
-    // Quick search filters down to one matching book and Esc clears it.
-    press_base_target(&mut app, Target::Search);
-    assert_eq!(app.focus, Focus::BaseSearch);
-    type_str(&mut app, "Rust");
-    base_paint(&mut app);
-    assert_eq!(app.preview.base.evaluated.as_ref().unwrap().total_rows, 1);
-    send_named_key(&mut app, NamedKey::Escape, KeyCode::Escape);
-    base_paint(&mut app);
-    assert_eq!(app.preview.base.evaluated.as_ref().unwrap().total_rows, 2);
-
-    // Switch to Cards view and verify local SVG cover thumbnail was decoded.
-    press_base_target(&mut app, Target::ViewTab(1));
-    assert_eq!(app.preview.base.active_view_kind(), ViewKind::Cards);
-    assert!(
-        app.preview
-            .base
-            .covers
-            .get("Assets/cover-rust.svg")
-            .is_some_and(Option::is_some)
-    );
-
-    // Switch to List view.
-    press_base_target(&mut app, Target::ViewTab(2));
-    assert_eq!(app.preview.base.active_view_kind(), ViewKind::List);
-
-    // Toggle Split mode: source shows on the left, Base preview renders live on split pane.
-    let split = preview_segments(app.layout.preview)[1];
-    click(&mut app, center(split));
-    base_paint(&mut app);
-    assert!(app.editor.active().unwrap().shows_text());
-    assert_eq!(app.preview.base.layout.area, app.layout.split);
-
-    // Live edit in source (remove `and:` filter) updates row count immediately.
-    let end = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .len_chars();
-    app.editor.active_mut().unwrap().selection = plinth_core::Selection::new(0, end);
-    app.run(plinth_editor::Command::Insert(
-        "views:\n  - type: table\n    name: All Files\n".into(),
-    ));
-    base_paint(&mut app);
-    assert_eq!(app.preview.base.evaluated.as_ref().unwrap().total_rows, 3);
-
-    // Switch to Source mode: Base preview hides.
-    let source = preview_segments(app.layout.preview)[0];
-    click(&mut app, center(source));
-    base_paint(&mut app);
-    assert!(!app.base_visible());
-
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -393,31 +295,6 @@ fn base_new_note_navigation_and_new_base_command_work() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-fn press_popover_target(app: &mut App, target: Target) {
-    let rect = app
-        .preview
-        .base
-        .layout
-        .popover_hits
-        .iter()
-        .rev()
-        .find(|(_, hit)| *hit == target)
-        .unwrap_or_else(|| panic!("missing Base popover hit target {target:?}"))
-        .0;
-    click(app, center(rect));
-    base_paint(app);
-}
-
-fn run_active_base_menu(app: &mut App, cmd: MenuCommand) {
-    let menu = match app.overlays.context_menu.as_ref().map(|m| m.target.clone()) {
-        Some(MenuTarget::Base(menu)) => menu,
-        other => panic!("expected MenuTarget::Base, got {other:?}"),
-    };
-    app.overlays.context_menu = None;
-    app.run_base_menu(menu, cmd);
-    base_paint(app);
-}
-
 fn shoot_if_requested(app: &mut App, name: &str) {
     if std::env::var_os("PLINTH_SNAPSHOT_DIR").is_some() {
         super::shoot(app, name);
@@ -442,136 +319,6 @@ fn settle_markdown_images(app: &mut App) {
         }
         std::thread::sleep(std::time::Duration::from_millis(15));
     }
-}
-
-#[test]
-fn base_visual_config_popovers_resize_views_and_undo() {
-    let dir = sample_folder("base-v2-visual-config");
-    let base_path = write_demo_vault(&dir);
-    let mut app = app_base(&dir, &base_path);
-
-    // 1) Open Filter popover, add a structured rule (`rating >= 4.8`), verify live YAML writeback + Undo.
-    press_base_target(&mut app, Target::FilterButton);
-    assert!(matches!(app.preview.base.popover, BasePopover::Filter(_)));
-    press_popover_target(&mut app, Target::FilterAdd);
-    press_popover_target(&mut app, Target::FilterProp(0));
-    let rating_idx = match app.overlays.context_menu.as_ref().map(|m| &m.target) {
-        Some(MenuTarget::Base(m)) => m.prop_choices.iter().position(|p| p == "rating").unwrap(),
-        _ => panic!("expected filter property menu"),
-    };
-    run_active_base_menu(&mut app, MenuCommand::BaseFilterPickProp(rating_idx));
-    press_popover_target(&mut app, Target::FilterOp(0));
-    run_active_base_menu(&mut app, MenuCommand::BaseFilterPickOp(FilterOp::Gte));
-    press_popover_target(&mut app, Target::FilterValue(0));
-    type_str(&mut app, "4.8");
-    send_named_key(&mut app, NamedKey::Enter, KeyCode::Enter);
-    base_paint(&mut app);
-
-    assert_eq!(app.preview.base.evaluated.as_ref().unwrap().total_rows, 1);
-    let yaml_after_filter = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
-    assert!(yaml_after_filter.contains("rating >= 4.8"));
-    shoot_if_requested(&mut app, "base-v2-filter-popover");
-
-    // Undo reverts filter writeback cleanly.
-    dismiss_base_popover(&mut app);
-    app.run(plinth_editor::Command::Undo);
-    base_paint(&mut app);
-    assert_eq!(app.preview.base.evaluated.as_ref().unwrap().total_rows, 2);
-
-    // 2) Properties popover: reorder and hide columns, persisted to `.base` `order:`.
-    press_base_target(&mut app, Target::PropertiesButton);
-    assert!(matches!(
-        app.preview.base.popover,
-        BasePopover::Properties(_)
-    ));
-    shoot_if_requested(&mut app, "base-v2-properties-popover");
-    let before_col1 = app.preview.base.evaluated.as_ref().unwrap().columns[1]
-        .key
-        .clone();
-    let before_col2 = app.preview.base.evaluated.as_ref().unwrap().columns[2]
-        .key
-        .clone();
-    press_popover_target(&mut app, Target::PropertyMoveUp(2));
-    assert_eq!(
-        app.preview.base.evaluated.as_ref().unwrap().columns[1].key,
-        before_col2
-    );
-    assert_eq!(
-        app.preview.base.evaluated.as_ref().unwrap().columns[2].key,
-        before_col1
-    );
-    let before_cols = app.preview.base.evaluated.as_ref().unwrap().columns.len();
-    press_popover_target(&mut app, Target::PropertyToggle(2));
-    assert_eq!(
-        app.preview.base.evaluated.as_ref().unwrap().columns.len(),
-        before_cols - 1
-    );
-
-    // Close popover, then drag column 0 resize seam to persist `columnSize`.
-    dismiss_base_popover(&mut app);
-    let old_w0 = app.preview.base.layout.col_widths[0];
-    let seam = app
-        .preview
-        .base
-        .layout
-        .hits
-        .iter()
-        .rev()
-        .find(|(_, hit)| *hit == Target::ColumnResize(0))
-        .expect("missing column resize seam 0")
-        .0;
-    let sc = center(seam);
-    app.on_mouse_move(sc.0, sc.1);
-    app.on_mouse_down(winit::event::MouseButton::Left);
-    app.on_mouse_move(sc.0 + 48.0, sc.1);
-    app.on_mouse_up(winit::event::MouseButton::Left);
-    base_paint(&mut app);
-    assert!((app.preview.base.layout.col_widths[0] - (old_w0 + 48.0)).abs() < 2.0);
-    let yaml_after_resize = app
-        .editor
-        .active()
-        .unwrap()
-        .text()
-        .rope()
-        .unwrap()
-        .to_string();
-    assert!(yaml_after_resize.contains("columnSize:"));
-
-    // 3) Add view via `+`, switch kind via tab context menu, then delete view.
-    press_base_target(&mut app, Target::AddView);
-    run_active_base_menu(&mut app, MenuCommand::BaseAddView(ViewKind::Cards));
-    assert_eq!(app.preview.base.spec.as_ref().unwrap().views.len(), 4);
-    assert_eq!(app.preview.base.active_view_kind(), ViewKind::Cards);
-    let tab3 = app
-        .preview
-        .base
-        .layout
-        .view_tab_hits
-        .iter()
-        .find(|(_, i)| *i == 3)
-        .expect("new view tab 3")
-        .0;
-    right_click(&mut app, center(tab3));
-    run_active_base_menu(&mut app, MenuCommand::BaseViewKind(ViewKind::List));
-    assert_eq!(app.preview.base.active_view_kind(), ViewKind::List);
-    right_click(&mut app, center(tab3));
-    run_active_base_menu(&mut app, MenuCommand::BaseDeleteView);
-    assert_eq!(app.preview.base.spec.as_ref().unwrap().views.len(), 3);
-
-    // 4) Capture Split mode showing live synced YAML alongside rendered Base table.
-    let split = preview_segments(app.layout.preview)[1];
-    click(&mut app, center(split));
-    base_paint(&mut app);
-    shoot_if_requested(&mut app, "base-v2-split-sync");
-
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

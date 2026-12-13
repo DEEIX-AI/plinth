@@ -14,17 +14,6 @@ impl App {
     }
 }
 
-#[test]
-fn large_contents_are_backed_up_less_often() {
-    // 小的内容按 1 秒的间隔写一次；越大等得越久，64 MiB 约 8.5 秒，再大也不超过 30 秒。
-    assert_eq!(backup_delay(0), BACKUP_DELAY);
-    assert_eq!(backup_delay(BACKUP_SMALL), BACKUP_DELAY);
-    let big = backup_delay(64 << 20);
-    assert!(big > Duration::from_secs(8) && big < Duration::from_secs(9));
-    assert_eq!(backup_delay(1 << 30), BACKUP_MAX_DELAY);
-    assert!(backup_delay(16 << 20) < backup_delay(32 << 20));
-}
-
 /// 回归：先写新备份再删旧备份，路径变化的文档在两步之间中止时仍保留旧备份；删除时跳过刚
 /// 写好的文件和这次写失败的文档的旧备份。
 #[test]

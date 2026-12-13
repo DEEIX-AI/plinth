@@ -40,17 +40,24 @@ pub(super) fn draw_history_buttons(
     }
 }
 
+/// One breadcrumb segment shown in the writing-mode header or breadcrumb bar.
+pub(in crate::view) struct NavCrumb {
+    pub(in crate::view) label: String,
+    pub(in crate::view) crumb_index: Option<usize>,
+}
+
 /// 在 `row` 区域绘制路径面包屑与未保存指示圆点，返回绘制结束后的水平坐标。
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_nav_breadcrumbs(
     app: &App,
     frame: &mut Frame<'_>,
     row: Rect,
-    segments: &[String],
+    segments: &[NavCrumb],
     sep_w: f32,
     last_color: Color,
     other_color: Color,
     show_dirty: bool,
+    crumb_hits: &mut Vec<(Rect, usize)>,
 ) -> f32 {
     if row.w <= 0.0 {
         return row.x;
@@ -72,7 +79,24 @@ pub(super) fn draw_nav_breadcrumbs(
             (sep_w + 48.0).min(remaining * 0.6)
         };
         let room = (remaining - reserve).max(24.0).min(remaining);
-        let text = ellipsize(frame, seg, app.fonts.ui, room);
+        let text = ellipsize(frame, &seg.label, app.fonts.ui, room);
+        if let Some(crumb_idx) = seg.crumb_index {
+            let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text).min(room);
+            let pill_x = (x - 4.0).max(row.x);
+            let pill_h = 20.0_f32.min(row.h);
+            let pill = Rect::new(
+                pill_x,
+                row.y + (row.h - pill_h) * 0.5,
+                (text_w + 8.0).min(row.right() - pill_x).max(0.0),
+                pill_h,
+            );
+            let hovered = app.pointer.hover == Hover::Crumb(crumb_idx);
+            let active = app.overlays.menu_button == Some(MenuButton::Crumb(crumb_idx));
+            if hovered || active {
+                draw_button(frame, p, pill, row, hovered, active);
+            }
+            crumb_hits.push((pill, crumb_idx));
+        }
         let color = if is_last { last_color } else { other_color };
         x = ui_text(frame, app, x, row, &text, color, row);
         if !is_last && x + sep_w < row.right() {
@@ -785,6 +809,24 @@ fn draw_tab(
         };
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, dot_color, 3.0, view);
+    } else if doc.is_pinned() {
+        let pin_hovered = app.pointer.hover == Hover::Tab(index, true);
+        if pin_hovered {
+            frame.rect_clipped(close, p.hover, close.h / 2.0, view);
+        }
+        let pin_color = if pin_hovered || (active && !behind) {
+            p.accent
+        } else {
+            p.text_muted
+        };
+        icons::lucide(
+            frame,
+            icons::LucideIcon::Pin,
+            (close.x + close.w * 0.5, close.y + close.h * 0.5),
+            11.0,
+            pin_color,
+            view,
+        );
     } else {
         draw_editor_tab_close(
             frame,
@@ -991,10 +1033,24 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         area.x + 6.0
     };
 
-    let segments = writing_breadcrumb_segments(app);
+    let segments = writing_breadcrumb_items(app);
     let max_text_right = (area.right() - BUTTON - 8.0).max(text_x + 8.0);
     let row = Rect::new(text_x, area.y, (max_text_right - text_x).max(0.0), tab_h);
-    let x = draw_nav_breadcrumbs(app, frame, row, &segments, 14.0, p.text, p.text_muted, true);
+    let mut crumb_hits = Vec::new();
+    let x = draw_nav_breadcrumbs(
+        app,
+        frame,
+        row,
+        &segments,
+        14.0,
+        p.text,
+        p.text_muted,
+        true,
+        &mut crumb_hits,
+    );
+    if front {
+        app.hits.crumbs = crumb_hits;
+    }
 
     let plus_x = (x + 8.0).min(area.right() - BUTTON).max(area.x);
     let new_tab = Rect::new(plus_x, button_y, BUTTON, BUTTON);
@@ -1014,20 +1070,30 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     );
 }
 
-pub(in crate::view) fn writing_breadcrumb_segments(app: &App) -> Vec<String> {
+pub(in crate::view) fn writing_breadcrumb_items(app: &App) -> Vec<NavCrumb> {
     let Some(doc) = app.editor.active() else {
         return Vec::new();
     };
     if doc.reading == Some(plinth_editor::Reading::Library) {
-        return vec![t!("workspace-library-home").to_owned()];
+        return vec![NavCrumb {
+            label: t!("workspace-library-home").to_owned(),
+            crumb_index: None,
+        }];
     }
     if doc.reading == Some(plinth_editor::Reading::NewTab) {
-        return vec![doc.name().into_owned()];
+        return vec![NavCrumb {
+            label: doc.name().into_owned(),
+            crumb_index: None,
+        }];
     }
     let title = app.note_display_name(&doc.name()).to_owned();
     let Some(path) = doc.path.as_deref() else {
-        return vec![title];
+        return vec![NavCrumb {
+            label: title,
+            crumb_index: None,
+        }];
     };
+    let crumbs = app.crumbs();
     let mut parts = Vec::new();
     if let Some((_root, rel)) = app
         .editor
@@ -1039,11 +1105,28 @@ pub(in crate::view) fn writing_breadcrumb_segments(app: &App) -> Vec<String> {
                 .components()
                 .filter_map(|c| c.as_os_str().to_str().map(str::to_owned))
                 .collect();
+            let dir_base = (crumbs.len() > 1).then_some(1);
             if dirs.len() > 2 {
-                parts.push("…".to_owned());
-                parts.push(dirs[dirs.len() - 1].clone());
+                parts.push(NavCrumb {
+                    label: "…".to_owned(),
+                    crumb_index: None,
+                });
+                let last_idx = dirs.len() - 1;
+                parts.push(NavCrumb {
+                    label: dirs[last_idx].clone(),
+                    crumb_index: dir_base
+                        .map(|b| b + last_idx)
+                        .filter(|&i| crumbs.get(i).and_then(|c| c.path.as_ref()).is_some()),
+                });
             } else {
-                parts.extend(dirs);
+                for (i, dir) in dirs.into_iter().enumerate() {
+                    parts.push(NavCrumb {
+                        label: dir,
+                        crumb_index: dir_base
+                            .map(|b| b + i)
+                            .filter(|&k| crumbs.get(k).and_then(|c| c.path.as_ref()).is_some()),
+                    });
+                }
             }
         }
     } else if let Some(parent_name) = path
@@ -1051,8 +1134,18 @@ pub(in crate::view) fn writing_breadcrumb_segments(app: &App) -> Vec<String> {
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str())
     {
-        parts.push(parent_name.to_owned());
+        parts.push(NavCrumb {
+            label: parent_name.to_owned(),
+            crumb_index: None,
+        });
     }
-    parts.push(title);
+    let last_crumb = crumbs
+        .len()
+        .checked_sub(1)
+        .filter(|&i| crumbs.get(i).and_then(|c| c.path.as_ref()).is_some());
+    parts.push(NavCrumb {
+        label: title,
+        crumb_index: last_crumb,
+    });
     parts
 }

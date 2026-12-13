@@ -121,7 +121,6 @@ impl App {
         if self.terminal_enabled() {
             client.push(l.terminal_button);
         }
-        client.extend(self.hits.doc_popover_tabs.iter().map(|(r, _)| *r));
         if l.doc_actions.w > 0.0 {
             client.push(l.doc_actions);
         }

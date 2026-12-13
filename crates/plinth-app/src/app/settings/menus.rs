@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use super::*;
 use crate::layout::{
     file_tree_sort_order_label, layout_preset_label, tab_bar_mode_label, tree_menu_style_label,
+    update_channel_label,
 };
 
 impl App {
@@ -247,6 +248,7 @@ impl App {
                 plinth_editor::proxy::ProxyMode::Direct => t!("settings-network-proxy-direct"),
                 plinth_editor::proxy::ProxyMode::Custom(url) => return Cow::Owned(url),
             },
+            Setting::UpdateChannel => update_channel_label(self.effective_update_channel()),
             _ => "",
         };
         Cow::Borrowed(label)
