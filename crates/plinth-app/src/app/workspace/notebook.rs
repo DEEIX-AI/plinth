@@ -152,36 +152,33 @@ impl App {
         let bar = self.layout.sidebar_header;
         let header = Rect::new(bar.x + 8.0, bar.y, (bar.w - 20.0).max(0.0), 25.0);
         let pinned_items = self.sidebar_pinned_items();
-        let controls_end =
-            crate::layout::traffic_lights_end().max(self.layout.app_menu_button.right());
-        let toggle = self.layout.sidebar_button;
         let collapsed = self.panels.sidebar.collapsed_sections;
         let nav = &mut self.panels.sidebar.navigation;
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Outline | SidebarView::Search) => {
-                // 写作工作区侧栏：标题栏行内红绿灯之后是工作区切换器、右端是侧栏开关；其下是搜索胶囊，
-                // 然后是「置顶 / 文档」两个可折叠分组，底栏放「新建」与设置。
+                // 写作工作区侧栏：顶行（0..40）只留红绿灯与侧栏开关；主栏首行（42..72）左放工作区切换、
+                // 右放方框写字新建按钮；第二行（78..108）放搜索胶囊；底栏左放设置按钮。
                 nav.files_tab = Rect::default();
                 nav.outline = Rect::default();
                 nav.new_note = Rect::default();
                 let header_x = side.x + 10.0;
                 let header_w = (side.w - 20.0).max(0.0);
-                let switch_x = (controls_end + 10.0).max(header_x);
-                let switch_right = if toggle.x > switch_x && toggle.x < side.right() {
-                    toggle.x - 4.0
-                } else {
-                    side.right() - 10.0
-                };
+                let row1_y = TOP_BAR_END + 2.0;
+                let create_w = if header_w > 64.0 { 30.0 } else { 0.0 };
+                let create_gap = if create_w > 0.0 { 6.0 } else { 0.0 };
                 nav.folder_menu = Rect::new(
-                    switch_x,
-                    ISLAND_MARGIN + (TOP_BAR - 28.0) / 2.0,
-                    (switch_right - switch_x).max(0.0),
-                    28.0,
+                    header_x,
+                    row1_y,
+                    (header_w - create_w - create_gap).max(0.0),
+                    30.0,
                 )
                 .intersect(side);
+                nav.new_menu =
+                    Rect::new(nav.folder_menu.right() + create_gap, row1_y, create_w, 30.0)
+                        .intersect(side);
 
-                let search_y = TOP_BAR_END + 2.0;
+                let search_y = row1_y + 36.0;
                 nav.search = Rect::new(header_x, search_y, header_w, 30.0).intersect(side);
 
                 let footer = Rect::new(
@@ -192,18 +189,11 @@ impl App {
                 )
                 .intersect(side);
                 nav.footer = footer;
-                let new_w = 74.0_f32.min((footer.w - 56.0).max(0.0));
-                nav.new_menu = Rect::new(
-                    footer.x + 10.0,
-                    footer.y + (footer.h - 30.0) / 2.0,
-                    new_w,
-                    30.0,
-                )
-                .intersect(side);
+                let settings_w = 96.0_f32.min((footer.w - 20.0).max(0.0));
                 nav.settings = Rect::new(
-                    footer.right() - 10.0 - 28.0,
+                    footer.x + 10.0,
                     footer.y + (footer.h - 28.0) / 2.0,
-                    28.0,
+                    settings_w,
                     28.0,
                 )
                 .intersect(side);
@@ -648,8 +638,7 @@ impl App {
             }
             SidebarTarget::NewMenu => {
                 let button = self.panels.sidebar.navigation.new_menu;
-                // 菜单向上弹出：底栏贴着窗口下沿，向下没有空间。
-                self.open_context_menu(MenuTarget::SidebarNew, (button.x, button.y - 6.0));
+                self.open_context_menu(MenuTarget::SidebarNew, menu_below(button));
             }
             SidebarTarget::PinnedItem(i) => {
                 let Some((path, is_dir)) = self

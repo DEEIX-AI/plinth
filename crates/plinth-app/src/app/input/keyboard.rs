@@ -879,6 +879,50 @@ impl App {
             return;
         }
 
+        if self.overlays.picker.folder_dropdown_open {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    self.overlays.picker.folder_dropdown_open = false;
+                    self.request_redraw();
+                    return;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let sel = self.overlays.picker.folder_selected;
+                    self.accept_folder_dropdown_selection(sel);
+                    return;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    self.move_folder_dropdown(true);
+                    return;
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.move_folder_dropdown(false);
+                    return;
+                }
+                Key::Character(c) if ctrl && c.as_str() == "n" => {
+                    self.move_folder_dropdown(true);
+                    return;
+                }
+                Key::Character(c) if ctrl && c.as_str() == "p" => {
+                    self.move_folder_dropdown(false);
+                    return;
+                }
+                _ => {}
+            }
+            self.on_key_field(event, base, cmd);
+            return;
+        }
+
+        if self.product_search_dialog() {
+            if matches!(event.logical_key, Key::Named(NamedKey::Enter)) && cmd {
+                self.picker_accept_in_new_tab();
+                return;
+            }
+            if cmd && base.eq_ignore_ascii_case("l") && self.picker_copy_selected_path() {
+                return;
+            }
+        }
+
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 self.close_picker();

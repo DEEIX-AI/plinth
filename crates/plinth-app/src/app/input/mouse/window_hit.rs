@@ -80,7 +80,7 @@ impl App {
         if l.app_menu_button.w > 0.0 && l.app_menu_button.h > 0.0 {
             client.push(l.app_menu_button);
         }
-        if self.sidebar_button_shown() {
+        if self.sidebar_button_shown() && l.sidebar_button.w > 0.5 {
             client.push(l.sidebar_button);
         }
         // 不由应用绘制标题栏时没有窗口按钮，`window_control_rects` 返回的矩形不对应任何控件。

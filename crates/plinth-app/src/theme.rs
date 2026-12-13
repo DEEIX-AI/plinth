@@ -129,7 +129,7 @@ impl Palette {
             + (self.frame_bg.g - self.editor_bg.g).abs()
             + (self.frame_bg.b - self.editor_bg.b).abs())
             / 3.0;
-        let min_diff = if self.dark { 0.035 } else { 0.048 };
+        let min_diff = if self.dark { 0.022 } else { 0.018 };
         if avg_diff < min_diff {
             let weight =
                 ((min_diff - avg_diff) * (if self.dark { 2.4 } else { 1.15 })).clamp(0.0, 0.25);
@@ -363,6 +363,10 @@ pub const ISLAND_MARGIN: f32 = 0.0;
 pub const TERMINAL_GAP: f32 = 1.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
+/// 外置标签栏模式（连体 / 胶囊）下顶栏下边缘的纵坐标：紧凑收敛至 `36 px`。
+pub const OUTER_TAB_BAR_END: f32 = 36.0;
+/// 侧栏开关按钮宽度：宽幅横向面板图标（`32 × 28 px`）。
+pub const SIDEBAR_TRIGGER_W: f32 = 32.0;
 /// 状态栏高度（为写作模式右下角悬浮微胶囊保留上下呼吸留白）。
 pub const STATUS_HEIGHT: f32 = 28.0;
 /// 侧栏第二行（项目、分支和当前视图的工具）的高度。

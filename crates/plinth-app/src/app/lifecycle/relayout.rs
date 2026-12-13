@@ -97,24 +97,32 @@ impl App {
         if self.writing_workspace() {
             let show_app_menu = self.window.app_menu && self.app_menu_button_shown();
             let lights = crate::layout::traffic_lights_end();
-            let notebook = self.notebook_sidebar();
-            let l = &mut self.layout;
-            let closed_x = if show_app_menu {
-                l.app_menu_button.right() + BUTTON_GAP
+            let fixed_x = if show_app_menu {
+                self.layout.app_menu_button.right() + BUTTON_GAP
             } else if lights > 0.0 {
                 lights + 8.0
             } else {
                 8.0
             };
+            let auto_hide = self.closed_header_tools_auto_hide();
+            let share = self.closed_header_tools_share();
+            let l = &mut self.layout;
             l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-            // 工作区侧栏展开时，开关贴在侧栏标题行右端（左侧让给工作区切换器），收起时退回红绿灯右侧。
-            l.sidebar_button.x = if notebook {
-                closed_x.max(l.sidebar.right() - 8.0 - BUTTON)
+            // 侧栏开关永久固定在红绿灯右侧，无论是展开、收起还是悬停预览都不横向跳动；
+            // 单文档收起侧栏时随悬停显隐从 `0..SIDEBAR_TRIGGER_W` 平滑展开。
+            l.sidebar_button.x = fixed_x;
+            l.sidebar_button.w = if auto_hide {
+                SIDEBAR_TRIGGER_W * share
             } else {
-                closed_x
+                SIDEBAR_TRIGGER_W
             };
+            let gap = if auto_hide { 6.0 * share } else { 6.0 };
             let right = l.tabs.right();
-            l.tabs.x = (l.top_bar.x + 8.0).max(l.sidebar_button.right() + 6.0);
+            l.tabs.x = if auto_hide {
+                fixed_x + l.sidebar_button.w + gap
+            } else {
+                (l.top_bar.x + 8.0).max(l.sidebar_button.right() + gap)
+            };
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
         self.place_writing_card(shown);
@@ -131,6 +139,16 @@ impl App {
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();
         self.place_property_picker();
+        if self.product_search_dialog() {
+            let width = (w - 48.0).clamp(280.0, 640.0).min(w);
+            let height = (h - 96.0).clamp(220.0, 468.0).min(h);
+            self.layout.picker = Rect::new(
+                ((w - width) * 0.5).round(),
+                ((h - height) * 0.36).max(36.0).round(),
+                width,
+                height,
+            );
+        }
         self.animate_picker((w, h));
         if let Some(bottom) = self.overlays.picker.places_bottom {
             self.layout.picker.y = bottom - self.layout.picker.h;
@@ -143,13 +161,6 @@ impl App {
             self.layout.sidebar.x = 0.0;
             self.layout.sidebar_header.x = 0.0;
             self.layout.tree.x = 0.0;
-            if self.notebook_sidebar() {
-                self.layout.sidebar_button.x = self
-                    .layout
-                    .sidebar_button
-                    .x
-                    .max(self.layout.sidebar.right() - 8.0 - BUTTON);
-            }
         }
 
         self.place_notebook_search((w, h));
@@ -191,51 +202,59 @@ impl App {
                 style,
                 plinth_config::TabStyle::Joined | plinth_config::TabStyle::Pill
             );
+        let search_dialog = self.product_search_dialog();
         let l = &mut self.layout;
         let (card, top_bar, editor, radius, next_status) = if outer_tabs {
             let m = CARD_MARGIN;
-            let status_gap = m;
             let x = l.top_bar.x.max(CARD_MARGIN);
             let right = l.window.right() - m;
-            let (bottom, next_status) = if l.status.h > 0.0 {
-                let status_y = l.window.bottom() - m - l.status.h;
+            let top_end = OUTER_TAB_BAR_END;
+            let card_bottom = l.window.bottom() - m;
+            let (editor_bottom, next_status) = if l.status.h > 0.0 {
+                let status_y = card_bottom - l.status.h;
                 (
-                    status_y - status_gap,
+                    status_y,
                     Some(Rect::new(x, status_y, (right - x).max(0.0), l.status.h)),
                 )
             } else {
-                (l.window.bottom() - m, None)
+                (card_bottom, None)
             };
-            if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
+            if right - x < 120.0 || editor_bottom < top_end + 80.0 {
                 return;
             }
             let w = right - x;
-            let top_bar = Rect::new(x, 0.0, w, TOP_BAR_END);
-            let card = Rect::new(x, TOP_BAR_END, w, (bottom - TOP_BAR_END).max(0.0));
-            (card, top_bar, card, RADIUS_ISLAND, next_status)
+            let top_bar = Rect::new(x, 0.0, w, top_end);
+            let card = Rect::new(x, top_end, w, (card_bottom - top_end).max(0.0));
+            let editor = Rect::new(x, top_end, w, (editor_bottom - top_end).max(0.0));
+            (card, top_bar, editor, RADIUS_ISLAND, next_status)
         } else {
             let s = shown.clamp(0.0, 1.0);
             let m = (CARD_MARGIN * s).round();
-            let status_gap = m;
             let x = l.top_bar.x;
             let right = l.window.right() - m;
-            let (bottom, next_status) = if l.status.h > 0.0 {
-                let status_y = l.window.bottom() - m - l.status.h;
+            let card_bottom = l.window.bottom() - m;
+            let (editor_bottom, next_status) = if l.status.h > 0.0 {
+                let status_y = card_bottom - l.status.h;
                 (
-                    status_y - status_gap,
+                    status_y,
                     Some(Rect::new(x, status_y, (right - x).max(0.0), l.status.h)),
                 )
             } else {
-                (l.window.bottom() - m, None)
+                (card_bottom, None)
             };
-            if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
+            if right - x < 120.0 || editor_bottom < TOP_BAR_END + 80.0 {
                 return;
             }
             let w = right - x;
             let bar_h = if tabbed { 38.0 } else { TOP_BAR };
             let top_bar = Rect::new(x, m, w, bar_h);
-            let card = Rect::new(x, m, w, (bottom - m).max(0.0));
-            let editor = Rect::new(x, top_bar.bottom(), w, (bottom - top_bar.bottom()).max(0.0));
+            let card = Rect::new(x, m, w, (card_bottom - m).max(0.0));
+            let editor = Rect::new(
+                x,
+                top_bar.bottom(),
+                w,
+                (editor_bottom - top_bar.bottom()).max(0.0),
+            );
             (card, top_bar, editor, RADIUS_ISLAND * s, next_status)
         };
         if let Some(st) = next_status {
@@ -257,7 +276,7 @@ impl App {
             l.search.x = editor.right() - SCROLLBAR_HIT - 8.0 - l.search.w;
             l.search.y = editor.y + 8.0;
         }
-        if l.picker.h > 0.0 {
+        if l.picker.h > 0.0 && !search_dialog {
             l.picker.y = editor.y + 8.0;
         }
         let inset = if outer_tabs && style == plinth_config::TabStyle::Joined {
@@ -265,11 +284,18 @@ impl App {
         } else {
             8.0
         };
-        let mut tabs_x = top_bar.x + inset;
-        if top_bar.y < TOP_BAR_END && l.sidebar_button.x < top_bar.right() {
-            tabs_x = tabs_x.max(l.sidebar_button.right() + 8.0);
+        let auto_hide = self.closed_header_tools_auto_hide();
+        let share = self.closed_header_tools_share();
+        let mut tabs_x = if auto_hide {
+            self.layout.sidebar_button.x
+        } else {
+            top_bar.x + inset
+        };
+        let gap = if auto_hide { 6.0 * share } else { 6.0 };
+        if top_bar.y < TOP_BAR_END && self.layout.sidebar_button.x < top_bar.right() {
+            tabs_x = tabs_x.max(self.layout.sidebar_button.right() + gap);
         }
-        l.tabs = Rect::new(
+        self.layout.tabs = Rect::new(
             tabs_x,
             top_bar.y,
             (top_bar.right() - 8.0 - tabs_x).max(0.0),

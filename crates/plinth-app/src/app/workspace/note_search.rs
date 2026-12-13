@@ -22,8 +22,8 @@ pub(crate) struct SearchNote {
     pub(crate) title: String,
     pub(crate) folder: String,
     pub(crate) preview: String,
-    title_key: String,
-    body: String,
+    pub(super) title_key: String,
+    pub(super) body: String,
 }
 
 #[derive(Default)]
@@ -40,10 +40,10 @@ pub(crate) enum Purpose {
 
 #[derive(Default)]
 pub(crate) struct CachedNoteIndex {
-    root: Option<PathBuf>,
-    index: Option<Arc<NoteIndex>>,
-    dirty: bool,
-    response: Option<mpsc::Receiver<NoteIndex>>,
+    pub(in crate::app) root: Option<PathBuf>,
+    pub(in crate::app) index: Option<Arc<NoteIndex>>,
+    pub(in crate::app) dirty: bool,
+    pub(in crate::app) response: Option<mpsc::Receiver<NoteIndex>>,
 }
 
 pub(crate) struct NoteSearch {
@@ -65,7 +65,7 @@ impl NoteSearch {
     }
 }
 
-fn index_notes(root: &Path) -> NoteIndex {
+pub(in crate::app) fn index_notes(root: &Path) -> NoteIndex {
     let mut out = NoteIndex::default();
     let mut pending = VecDeque::from([root.to_path_buf()]);
     let (mut directories, mut budget) = (0, BODY_BUDGET);
@@ -182,13 +182,13 @@ impl App {
             })
         {
             cache.dirty = true;
-            if self.notebook_search_open() {
+            if self.notebook_search_open() || self.product_search_dialog() {
                 self.start_notebook_scan();
             }
         }
     }
 
-    pub(in crate::app) fn open_notebook_search(&mut self) {
+    pub(in crate::app) fn ensure_notebook_search_cache(&mut self) {
         let Some(root) = self.library_root().map(Path::to_path_buf) else {
             return;
         };
@@ -200,7 +200,19 @@ impl App {
                 ..Default::default()
             };
         }
-        let index = cache.index.clone().unwrap_or_default();
+        self.start_notebook_scan();
+    }
+
+    pub(in crate::app) fn open_notebook_search(&mut self) {
+        self.ensure_notebook_search_cache();
+        let index = self
+            .overlays
+            .picker
+            .notebook_cache
+            .index
+            .clone()
+            .unwrap_or_default();
+        let cache = &self.overlays.picker.notebook_cache;
         let loading = cache.dirty || cache.response.is_some();
         self.open_picker_mode(Some(NoteSearch {
             index,
@@ -210,7 +222,6 @@ impl App {
             preview: true,
             keyboard_mouse: self.pointer.mouse,
         }));
-        self.start_notebook_scan();
     }
 
     fn notebook_search_open(&self) -> bool {
@@ -288,7 +299,7 @@ impl App {
     }
 
     pub(in crate::app) fn poll_notebook_search(&mut self) {
-        let open = self.notebook_search_open();
+        let open = self.notebook_search_open() || self.product_search_dialog();
         let root = self.library_root().map(Path::to_path_buf);
         let cache = &mut self.overlays.picker.notebook_cache;
         if cache.root != root {

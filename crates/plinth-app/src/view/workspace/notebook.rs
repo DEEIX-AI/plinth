@@ -44,8 +44,8 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
 }
 
 /// 绘制写作工作区侧栏顶部的两段产品入口：
-/// 1) 标题栏行内的工作区下拉切换器（语义图标 + 名称 + 下箭头）；
-/// 2) 无边框半透明搜索胶囊（右侧附 `⌘P` 键帽），点击打开统一命令与搜索面板。
+/// 1) 主栏首行的工作区下拉切换器 + 右侧新建图标按钮（`SquarePen`）；
+/// 2) 无边框柔和搜索胶囊（右侧附 `⌘P` 键帽），点击打开统一命令与搜索面板。
 pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let Some(root) = app.library_root() else {
         return;
@@ -79,14 +79,14 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         icons::lucide(
             frame,
             kind_icon.0,
-            (switcher.x + 13.0, cy),
+            (switcher.x + 12.0, cy),
             14.5,
             kind_icon.1,
             switcher,
         );
 
         let size = app.fonts.ui;
-        let name_x = switcher.x + 26.0;
+        let name_x = switcher.x + 25.0;
         let max_w = (switcher.right() - 20.0 - name_x).max(0.0);
         let semibold = plinth_render::Faux {
             bold: false,
@@ -122,6 +122,19 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         );
     }
 
+    let new_menu = nav.new_menu;
+    if new_menu.w > 0.0 && new_menu.h > 0.0 {
+        let new_open = app.notebook_menu_open(SidebarTarget::NewMenu);
+        let new_hovered = hot(SidebarTarget::NewMenu);
+        draw_button(frame, p, new_menu, clip, new_hovered, new_open);
+        let color = if new_open || new_hovered {
+            p.text
+        } else {
+            p.chrome_icon()
+        };
+        icons::compose_new(frame, center(new_menu), color, new_menu);
+    }
+
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
         let hovered = hot(SidebarTarget::Search);
@@ -133,7 +146,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         } else {
             over(
                 side_bg,
-                Color::hex(0xFFFFFF).alpha(if hovered { 0.90 } else { 0.64 }),
+                Color::hex(0x000000).alpha(if hovered { 0.065 } else { 0.042 }),
             )
         };
         frame.rect_clipped(search, fill, 8.0, clip);
@@ -472,51 +485,6 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
 
     frame.rect_clipped(footer, side_bg, 0.0, clip);
     frame.with_opacity(opacity, |frame| {
-        let new_menu = nav.new_menu;
-        if new_menu.w > 0.0 && new_menu.h > 0.0 {
-            let new_open = app.notebook_menu_open(SidebarTarget::NewMenu);
-            let new_hovered = hot(SidebarTarget::NewMenu);
-            let pill_fill = if p.dark {
-                over(
-                    side_bg,
-                    Color::hex(0xFFFFFF).alpha(if new_open || new_hovered { 0.10 } else { 0.06 }),
-                )
-            } else {
-                over(
-                    side_bg,
-                    Color::hex(0xFFFFFF).alpha(if new_open || new_hovered { 0.92 } else { 0.66 }),
-                )
-            };
-            frame.rect_clipped(new_menu, pill_fill, 8.0, clip);
-            icons::lucide(
-                frame,
-                icons::LucideIcon::Plus,
-                (new_menu.x + 15.0, center(new_menu).1),
-                14.0,
-                p.accent,
-                new_menu,
-            );
-            let medium = plinth_render::Faux {
-                bold: false,
-                italic: false,
-                weight: Some(500),
-            };
-            let text_x = new_menu.x + 26.0;
-            let text_w = (new_menu.right() - 8.0 - text_x).max(0.0);
-            let label = ellipsize(frame, t!("workspace-sidebar-new"), app.fonts.ui, text_w);
-            let base = super::super::text::ui_baseline(app, new_menu, app.fonts.ui);
-            frame.text_faux(
-                FontKind::Ui,
-                medium,
-                app.fonts.ui,
-                text_x,
-                base,
-                &label,
-                p.text,
-                new_menu,
-            );
-        }
-
         let settings = nav.settings;
         if settings.w > 0.0 && settings.h > 0.0 {
             let hovered = hot(SidebarTarget::Settings);
@@ -525,8 +493,21 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             icons::lucide(
                 frame,
                 icons::LucideIcon::Settings,
-                center(settings),
-                15.0,
+                (settings.x + 14.0, center(settings).1),
+                14.5,
+                color,
+                settings,
+            );
+            let text_x = settings.x + 26.0;
+            let text_w = (settings.right() - 8.0 - text_x).max(0.0);
+            let label = ellipsize(frame, t!("settings-title"), app.fonts.ui, text_w);
+            let base = super::super::text::ui_baseline(app, settings, app.fonts.ui);
+            frame.text(
+                FontKind::Ui,
+                app.fonts.ui,
+                text_x,
+                base,
+                &label,
                 color,
                 settings,
             );

@@ -310,18 +310,34 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
     }
     let area = app.layout.tabs;
     let card = app.layout.card.w > 0.0;
+    let outer_card = card && area.y < 1.0;
     let style = tab_style(app);
     let (top, tab_h) = match style {
         plinth_config::TabStyle::Joined => {
-            let inset = if card { 8.0 } else { TAB_TOP_INSET };
+            let inset = if outer_card {
+                4.0
+            } else if card {
+                6.0
+            } else {
+                TAB_TOP_INSET
+            };
             (area.y + inset, (area.h - inset).max(0.0))
         }
         _ => {
             let h = PILL_TAB_H.min(area.h);
-            (area.y + (area.h - h) / 2.0, h)
+            let y = if outer_card {
+                6.0
+            } else {
+                area.y + (area.h - h) / 2.0
+            };
+            (y, h)
         }
     };
-    let button_y = top + (tab_h - BUTTON) / 2.0;
+    let button_y = if outer_card {
+        6.0
+    } else {
+        top + (tab_h - BUTTON) / 2.0
+    };
 
     app.note_opened_tabs();
     let strip_bg = if !card {
@@ -1124,11 +1140,26 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
             .editor
             .active()
             .is_some_and(|d| d.reading.is_none() && d.diff.is_none())
-        && area.w >= BUTTON * 3.0 + 40.0;
+        && (area.w >= BUTTON * 3.0 + 40.0 || app.closed_header_tools_auto_hide());
     let front = !app.panes.drawing_background;
     let text_x = if show_history {
-        draw_history_buttons(app, frame, area, area.x + 4.0, front);
-        area.x + 62.0
+        let hist_share = app.closed_header_tools_share();
+        let hist_opacity = app.closed_header_tools_opacity();
+        if hist_opacity > 0.005 {
+            if hist_opacity < 0.999 {
+                frame.with_opacity(hist_opacity, |frame| {
+                    draw_history_buttons(app, frame, area, area.x + 4.0, front);
+                });
+            } else {
+                draw_history_buttons(app, frame, area, area.x + 4.0, front);
+            }
+        } else if front {
+            app.hits.workspace_history = [Rect::default(); 2];
+        }
+        if front && hist_share < 0.05 {
+            app.hits.workspace_history = [Rect::default(); 2];
+        }
+        area.x + 6.0 + 56.0 * hist_share
     } else {
         if front {
             app.hits.workspace_history = [Rect::default(); 2];

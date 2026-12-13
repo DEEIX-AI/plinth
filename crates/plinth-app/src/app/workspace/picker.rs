@@ -6,6 +6,7 @@ use super::*;
 use crate::app::preview::markdown::properties::popup::PropertyPopup;
 use crate::layout::PickerParts;
 
+mod dialog;
 mod headings;
 pub(crate) use headings::HeadingHit;
 
@@ -70,6 +71,22 @@ pub enum PickerPart {
     NoteTitles,
     /// 笔记属性日历控件中的部件。
     PropertyCalendar(crate::app::preview::markdown::properties::popup::CalendarPart),
+    /// 产品化搜索弹框：清空搜索词按钮。
+    ClearSearchInput,
+    /// 产品化搜索弹框：切换「仅搜索标题」开关胶囊。
+    ToggleTitleOnly,
+    /// 产品化搜索弹框：展开/收起文件夹范围下拉菜单。
+    ToggleFolderDropdown,
+    /// 产品化搜索弹框：清除当前限定的子文件夹范围。
+    ClearFolderScope,
+    /// 产品化搜索弹框：子文件夹下拉气泡顶部搜索框（点击保持下拉框开启）。
+    FolderDropdownInput,
+    /// 产品化搜索弹框：子文件夹下拉气泡内部空白处（阻止冒泡关闭）。
+    FolderDropdownNoop,
+    /// 产品化搜索弹框：点击弹出框其余区域关闭子文件夹下拉气泡。
+    DismissFolderDropdown,
+    /// 产品化搜索弹框：选中子文件夹下拉气泡中的第 `i` 项（`0` 为全部工作区）。
+    SelectFolderOption(usize),
 }
 const PLACES_WIDTH: f32 = 720.0;
 /// 位置浮窗与名字所在行之间的间距（逻辑像素）。
@@ -248,9 +265,23 @@ impl App {
         self.overlays.picker.folder_hits.clear();
         self.overlays.picker.unified.clear();
         self.overlays.picker.armed_confirm = None;
+        self.overlays.picker.title_only = false;
+        self.overlays.picker.scope_folder = None;
+        self.overlays.picker.folder_dropdown_open = false;
+        self.overlays.picker.folder_query.set_text("");
+        self.overlays.picker.folder_options.clear();
+        self.overlays.picker.folder_selected = 0;
+        self.overlays.picker.folder_scroll = 0.0;
+        self.overlays.picker.body_snippets.clear();
+        let is_plain_picker = notebook.is_none() && property.is_none();
         self.overlays.picker.notebook = notebook;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
+        if is_plain_picker && self.writing_workspace() {
+            self.overlays.picker.height = None;
+            self.overlays.picker.motion = None;
+            self.ensure_notebook_search_cache();
+        }
         if let Some(popup) = &property {
             use crate::app::preview::markdown::properties::popup::PropertyInput;
             let source = popup.input == PropertyInput::Source;
@@ -303,6 +334,14 @@ impl App {
         self.overlays.picker.folder_hits.clear();
         self.overlays.picker.unified.clear();
         self.overlays.picker.armed_confirm = None;
+        self.overlays.picker.title_only = false;
+        self.overlays.picker.scope_folder = None;
+        self.overlays.picker.folder_dropdown_open = false;
+        self.overlays.picker.folder_query.set_text("");
+        self.overlays.picker.folder_options.clear();
+        self.overlays.picker.folder_selected = 0;
+        self.overlays.picker.folder_scroll = 0.0;
+        self.overlays.picker.body_snippets.clear();
         self.hits.picker_parts.clear();
         self.overlays.picker.places_in = None;
         if let Some(places) = self.overlays.picker.places.take()
@@ -342,8 +381,11 @@ impl App {
         }
 
         let target = self.layout.picker.h;
-        // 位置浮窗依附于触发位置，筛选时高度直接到位：卡片边沿的滑动会使列表看起来在滚动。
-        if self.overlays.picker.places.is_some() || self.overlays.picker.property.is_some() {
+        // 位置浮窗、属性弹出面板与居中搜索对话框固定尺寸直接到位，避免筛选时卡片高度跳动。
+        if self.overlays.picker.places.is_some()
+            || self.overlays.picker.property.is_some()
+            || self.product_search_dialog()
+        {
             self.overlays.picker.motion = None;
             self.overlays.picker.height = Some((target, size));
             return;
@@ -430,6 +472,53 @@ impl App {
             PickerPart::CloseNoteSearch => self.close_picker(),
             PickerPart::PropertyCalendar(part) => self.press_property_calendar(part),
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
+            PickerPart::ClearSearchInput => {
+                self.overlays.picker.input.set_text("");
+                self.picker_refresh();
+            }
+            PickerPart::ToggleTitleOnly => {
+                self.overlays.picker.title_only = !self.overlays.picker.title_only;
+                self.overlays.picker.folder_dropdown_open = false;
+                self.picker_refresh();
+            }
+            PickerPart::ToggleFolderDropdown => {
+                let open = !self.overlays.picker.folder_dropdown_open;
+                self.overlays.picker.folder_dropdown_open = open;
+                if open {
+                    self.overlays.picker.folder_query.set_text("");
+                    self.refresh_folder_dropdown_options();
+                    let sel = self
+                        .overlays
+                        .picker
+                        .scope_folder
+                        .as_deref()
+                        .and_then(|s| {
+                            self.overlays
+                                .picker
+                                .folder_options
+                                .iter()
+                                .position(|opt| opt == s)
+                                .map(|i| i + 1)
+                        })
+                        .unwrap_or(0);
+                    self.overlays.picker.folder_selected = sel;
+                }
+            }
+            PickerPart::ClearFolderScope => {
+                self.overlays.picker.scope_folder = None;
+                self.overlays.picker.folder_dropdown_open = false;
+                self.picker_refresh();
+            }
+            PickerPart::FolderDropdownInput | PickerPart::FolderDropdownNoop => {
+                self.overlays.picker.folder_dropdown_open = true;
+            }
+            PickerPart::DismissFolderDropdown => {
+                self.overlays.picker.folder_dropdown_open = false;
+            }
+            PickerPart::SelectFolderOption(idx) => {
+                self.accept_folder_dropdown_selection(idx);
+                return;
+            }
         }
         self.request_redraw();
     }
@@ -478,17 +567,19 @@ impl App {
             || picker.folders
             || picker.languages
             || picker.themes
+            || picker.folder_dropdown_open
             || self.picker_lists_symbols()
         {
             return None;
         }
-        let list = crate::layout::PickerParts::new(self.picker_rect()).list;
+        let parts = picker_parts(self, self.picker_rect());
+        let list = parts.list;
         let len = if !picker.unified.is_empty() {
             picker.unified.len()
         } else {
             picker.hits.len()
         };
-        let content = len as f32 * PICKER_ROW;
+        let content = len as f32 * parts.row_height;
         (content > list.h).then_some((list, content))
     }
 
@@ -510,6 +601,7 @@ impl App {
         self.overlays.picker.recent = 0;
         self.overlays.picker.armed_confirm = None;
         self.overlays.picker.unified.clear();
+        self.overlays.picker.body_snippets.clear();
         if self.overlays.picker.property.is_some() {
             self.refresh_property_picker();
             return;
@@ -623,167 +715,7 @@ impl App {
         self.refresh_unified_picker(&query);
     }
 
-    /// 组装统一单栏 `⌘P` 面板的结果列表（文档 + 命令 + 设置，兼容空工作区与拼音/首字母检索）。
-    fn refresh_unified_picker(&mut self, query: &str) {
-        let trimmed = query.trim();
-        let mut unified = Vec::new();
-        let mut hits = Vec::new();
-
-        if trimmed.is_empty() {
-            if self.editor.root().is_some() {
-                let mut file_hits = self.overlays.picker.index.search("");
-                let active = self.editor.active().and_then(|d| d.path.as_deref());
-                let recent: Vec<usize> = self
-                    .history
-                    .files
-                    .iter()
-                    .filter(|p| Some(p.as_path()) != active)
-                    .filter_map(|p| self.overlays.picker.index.position_of(p))
-                    .collect();
-                file_hits.retain(|i| !recent.contains(i));
-                self.overlays.picker.recent = recent.len();
-                for &idx in &recent {
-                    if unified.len() >= plinth_editor::PICKER_MAX_RESULTS {
-                        break;
-                    }
-                    unified.push(UnifiedHit::RecentFile(idx));
-                    hits.push(idx);
-                }
-                for &idx in &file_hits {
-                    if unified.len() >= plinth_editor::PICKER_MAX_RESULTS {
-                        break;
-                    }
-                    unified.push(UnifiedHit::File(idx));
-                    hits.push(idx);
-                }
-            } else {
-                // 无工作区时依然可直接从 ⌘P 启动常用命令与设置。
-                let mut seen = Vec::new();
-                for &action in &self.history.commands {
-                    if self.action_available(action) && !seen.contains(&action) {
-                        seen.push(action);
-                    }
-                }
-                for &action in crate::app::palette() {
-                    if seen.len() >= 10 {
-                        break;
-                    }
-                    if self.action_available(action) && !seen.contains(&action) {
-                        seen.push(action);
-                    }
-                }
-                for action in seen {
-                    hits.push(unified.len());
-                    unified.push(UnifiedHit::Command(action));
-                }
-                for (page, setting) in [
-                    (
-                        crate::layout::SettingsPage::Appearance,
-                        crate::layout::Setting::Theme,
-                    ),
-                    (
-                        crate::layout::SettingsPage::Editor,
-                        crate::layout::Setting::WordWrap,
-                    ),
-                    (
-                        crate::layout::SettingsPage::Keys,
-                        crate::layout::Setting::KeySearch,
-                    ),
-                ] {
-                    hits.push(unified.len());
-                    unified.push(UnifiedHit::Setting { page, setting });
-                }
-            }
-            self.overlays.picker.hits = hits;
-            self.overlays.picker.unified = unified;
-            return;
-        }
-
-        // 1. 匹配的文档（含英文路径与中文拼音/首字母兜底）。
-        if self.editor.root().is_some() {
-            let mut file_hits = self.overlays.picker.index.search(query);
-            let q = crate::app::input::palette::needle(trimmed);
-            if !q.is_empty() && file_hits.len() < 16 {
-                let mut extra: Vec<(u32, usize)> = (0..self.overlays.picker.index.len())
-                    .filter(|i| !file_hits.contains(i))
-                    .filter_map(|i| {
-                        let file = self.overlays.picker.index.file(i)?;
-                        let score =
-                            crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, file.path)?;
-                        Some((score, i))
-                    })
-                    .collect();
-                extra.sort_unstable();
-                for (_, i) in extra {
-                    file_hits.push(i);
-                    if file_hits.len() >= 24 {
-                        break;
-                    }
-                }
-            }
-            file_hits.truncate(24);
-            for idx in file_hits {
-                unified.push(UnifiedHit::File(idx));
-                hits.push(idx);
-            }
-        }
-
-        // 无 `:line` 跳转后缀时追加匹配的命令与设置项。
-        if self.overlays.picker.goto.is_none() {
-            let palette_list = crate::app::palette();
-            let mut cmd_count = 0usize;
-            for ci in crate::app::input::palette::search_palette(trimmed) {
-                let Some(&action) = palette_list.get(ci) else {
-                    continue;
-                };
-                if !self.action_available(action) {
-                    continue;
-                }
-                hits.push(unified.len());
-                unified.push(UnifiedHit::Command(action));
-                cmd_count += 1;
-                if cmd_count >= 8 {
-                    break;
-                }
-            }
-
-            if self.extensions_enabled() && !self.extensions.templates.is_empty() {
-                let q = crate::app::input::palette::needle(trimmed);
-                if !q.is_empty() {
-                    let mut tpl_hits: Vec<(u32, usize)> = self
-                        .extensions
-                        .templates
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, tpl)| {
-                            let score = [tpl.title.as_str(), tpl.extension_id.as_str()]
-                                .into_iter()
-                                .filter_map(|s| {
-                                    crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, s)
-                                })
-                                .min()?;
-                            Some((score, i))
-                        })
-                        .collect();
-                    tpl_hits.sort_unstable();
-                    for (_, ti) in tpl_hits.into_iter().take(4) {
-                        hits.push(unified.len());
-                        unified.push(UnifiedHit::Template(ti));
-                    }
-                }
-            }
-
-            for (page, setting) in self.search_unified_settings(trimmed, 8) {
-                hits.push(unified.len());
-                unified.push(UnifiedHit::Setting { page, setting });
-            }
-        }
-
-        self.overlays.picker.hits = hits;
-        self.overlays.picker.unified = unified;
-    }
-
-    fn search_unified_settings(
+    pub(super) fn search_unified_settings(
         &self,
         query: &str,
         limit: usize,
@@ -1261,6 +1193,8 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
         super::note_search::search_parts(card, search.preview)
     } else if app.overlays.picker.places.is_some() {
         PickerParts::places(card)
+    } else if app.product_search_dialog() {
+        PickerParts::search_dialog(card, app.product_search_shows_filters())
     } else {
         PickerParts::new(card)
     }
@@ -1300,6 +1234,22 @@ pub struct Picker {
     pub(crate) unified: Vec<UnifiedHit>,
     /// 危险操作二次回车确认已解锁的行号。
     pub(crate) armed_confirm: Option<usize>,
+    /// 产品化搜索对话框：是否仅搜索文档标题/文件名。
+    pub(crate) title_only: bool,
+    /// 产品化搜索对话框：选定的子文件夹范围（相对路径，正斜杠分隔）。
+    pub(crate) scope_folder: Option<String>,
+    /// 产品化搜索对话框：子文件夹筛选气泡是否处于展开状态。
+    pub(crate) folder_dropdown_open: bool,
+    /// 产品化搜索对话框：子文件夹筛选气泡顶部的搜索词输入框。
+    pub(crate) folder_query: TextField,
+    /// 产品化搜索对话框：经筛选后的子文件夹选项列表（下标 0 在 UI 中固定为全部工作区）。
+    pub(crate) folder_options: Vec<String>,
+    /// 产品化搜索对话框：下拉列表中当前键盘选中的条目（0 为全部工作区）。
+    pub(crate) folder_selected: usize,
+    /// 产品化搜索对话框：下拉列表滚动偏移量（逻辑像素）。
+    pub(crate) folder_scroll: f32,
+    /// 产品化搜索对话框：正文全文检索命中的文件下标 -> 摘要片段。
+    pub(crate) body_snippets: std::collections::HashMap<usize, String>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
     pub(crate) selected: usize,
     /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
@@ -1372,6 +1322,14 @@ impl Default for Picker {
             hits: Vec::new(),
             unified: Vec::new(),
             armed_confirm: None,
+            title_only: false,
+            scope_folder: None,
+            folder_dropdown_open: false,
+            folder_query: TextField::default(),
+            folder_options: Vec::new(),
+            folder_selected: 0,
+            folder_scroll: 0.0,
+            body_snippets: std::collections::HashMap::new(),
             selected: 0,
             default: None,
             recent: 0,

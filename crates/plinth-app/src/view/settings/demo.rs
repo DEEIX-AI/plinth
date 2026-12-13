@@ -592,20 +592,20 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         label(frame, app, size, (row.x, row), empty, p.text_dim, card_clip);
     } else if mode == plinth_config::StatusBarMode::Bar {
         let bar_h = 22.0_f32.min(card.h);
-        let margin_x = 6.0;
-        let margin_b = 5.0;
         let bar = Rect::new(
-            sidebar.right() + margin_x,
-            card.bottom() - margin_b - bar_h,
-            (card.right() - sidebar.right() - margin_x * 2.0).max(40.0),
+            sidebar.right(),
+            card.bottom() - bar_h,
+            (card.right() - sidebar.right()).max(40.0),
             bar_h,
         );
         let bar_clip = bar.intersect(card_clip);
-        let covered = frame.covered(bar, 5.0);
-        frame.shadow(bar, 5.0, 5.0, 1.0, p.shadow, Some(covered));
-        frame.rounded(bar, p.status_bar_bg, 5.0);
-        let outline = icons::rounded_outline(bar.x, bar.y, bar.w, bar.h, 5.0);
-        frame.stroke(&outline, 1.0, super::widgets::card_border(p), card_clip);
+        frame.rect(bar, p.editor_bg);
+        if bar.w > 16.0 {
+            frame.rect(
+                Rect::new(bar.x + 8.0, bar.y, bar.w - 16.0, 1.0),
+                p.cpui_theme().divider,
+            );
+        }
         degrade_demo(&mut left_items, &mut right_items, (bar.w - 20.0).max(40.0));
         let left_end = if left_items.is_empty() {
             bar.x + 10.0

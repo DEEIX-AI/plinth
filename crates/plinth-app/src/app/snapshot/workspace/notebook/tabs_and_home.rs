@@ -61,18 +61,33 @@ fn product_sidebar_places_workspace_switcher_above_search_trigger_and_opens_unif
     assert_eq!(nav.files_tab, Rect::default());
     assert_eq!(nav.outline, Rect::default());
     assert_eq!(nav.new_note, Rect::default());
-    assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.bottom() <= crate::theme::TOP_BAR_END);
-    assert!(nav.folder_menu.right() <= app.layout.sidebar_button.x);
-    assert!(nav.search.w > 0.0 && nav.search.y >= crate::theme::TOP_BAR_END);
+    assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
+    assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.y >= crate::theme::TOP_BAR_END);
+    assert!(nav.new_menu.w > 0.0 && nav.new_menu.x > nav.folder_menu.right());
+    assert!((nav.new_menu.y - nav.folder_menu.y).abs() < 0.5);
+    assert!(nav.search.w > 0.0 && nav.search.y > nav.folder_menu.bottom());
     assert!(nav.explorer_bar.y > nav.search.bottom());
     assert!(app.layout.tree.y > nav.explorer_bar.bottom());
-    assert!(nav.new_menu.w > 0.0 && nav.new_menu.y >= nav.footer.y);
     assert!(
         nav.settings.w > 0.0
             && nav.settings.y >= nav.footer.y
-            && nav.settings.x > nav.new_menu.right()
+            && nav.settings.x < nav.footer.x + 20.0
     );
 
+    let open_sb_x = app.layout.sidebar_button.x;
+    app.set_sidebar(false);
+    app.panels.sidebar.motion = None;
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(open_sb_x + 8.0, 18.0);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar_button.x, open_sb_x);
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    paint(&mut app);
+
+    let nav = &app.panels.sidebar.navigation;
     let search = nav.search;
     press(&mut app, search);
     assert!(app.overlays.picker.open);
@@ -272,19 +287,41 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
     assert!(app.layout.top_bar.y >= card.y && app.layout.editor.y >= app.layout.top_bar.bottom());
     shoot(&mut app, "writing-card-single");
 
-    // Closing sidebar in single-file mode expands the card cleanly to the window edges with unified header.
+    // Closing sidebar in single-file mode expands the card cleanly to the window edges and
+    // auto-hides the top-left 3 tools until hovering the top bar.
     app.set_sidebar(false);
     app.panels.sidebar.motion = None;
+    app.pointer.cursor_inside = false;
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.card.y, 0.0);
     assert_eq!(app.layout.card_radius, 0.0);
     assert_eq!(app.layout.top_bar.y, 0.0);
-    assert!(app.layout.tabs.x > app.layout.sidebar_button.right());
+    assert_eq!(app.layout.sidebar_button.w, 0.0);
+    assert_eq!(app.layout.tabs.x, app.layout.sidebar_button.x);
+    assert_eq!(app.hits.workspace_history, [Rect::default(); 2]);
     shoot(&mut app, "writing-card-single-closed");
 
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(120.0, 18.0);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
+    assert!(app.layout.tabs.x > app.layout.sidebar_button.right());
+    assert!(app.hits.workspace_history[0].w > 0.0);
+    shoot(&mut app, "writing-card-single-closed-hover");
+    app.cursor_left();
+
+    // StatusBarMode::Bar embeds seamlessly at the bottom of the floating writing card.
     app.set_sidebar(true);
     app.panels.sidebar.motion = None;
+    app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Bar);
+    app.relayout();
+    paint(&mut app);
+    assert!((app.layout.status.bottom() - app.layout.card.bottom()).abs() < 0.5);
+    assert!(app.layout.editor.bottom() <= app.layout.status.y + 0.5);
+    shoot(&mut app, "writing-card-status-bar");
+    app.config.status_bar_mode = None;
     app.relayout();
     paint(&mut app);
 
@@ -307,7 +344,16 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
             plinth_config::TabStyle::Inside => {
                 assert!(tabs.y >= card.y && tabs.bottom() <= card.bottom());
             }
-            _ => assert!(tabs.bottom() <= card.y + 0.5),
+            _ => {
+                assert!(tabs.bottom() <= card.y + 0.5);
+                let sb_cy = app.layout.sidebar_button.y + app.layout.sidebar_button.h * 0.5;
+                let tab = app.hits.tabs[0].tab;
+                let tab_cy = tab.y + tab.h * 0.5;
+                assert!(
+                    (tab_cy - sb_cy).abs() <= 0.5,
+                    "{name}: tab_cy={tab_cy} vs sidebar_button_cy={sb_cy}"
+                );
+            }
         }
         assert!(app.layout.view_header.y >= card.y);
         shoot(&mut app, name);
@@ -340,25 +386,25 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
                 "{name}: corner interior darkened at ({lx}, {ly})"
             );
         }
-        // Shell vs card contrast and substantial balanced 4-side shadows.
+        // Bright whisper-light shell with gentle balanced 4-side feather shadows.
         assert!(
-            luma(want_paper) >= side_luma + 12,
-            "{name}: expected shell-to-card luma contrast >= 12 (paper={}, shell={side_luma})",
+            luma(want_paper) >= side_luma + 3,
+            "{name}: expected shell-to-card luma contrast >= 3 (paper={}, shell={side_luma})",
             luma(want_paper)
         );
         let left_shadow = luma(sample(card.x - 1.5, card.y + card.h * 0.5));
         let right_shadow = luma(sample(card.right() + 1.5, card.y + card.h * 0.5));
         let bottom_shadow = luma(sample(card.x + card.w * 0.5, card.bottom() + 1.5));
         assert!(
-            left_shadow + 8 <= side_luma,
+            left_shadow < side_luma,
             "{name}: left={left_shadow}, side={side_luma}"
         );
         assert!(
-            right_shadow + 8 <= side_luma,
+            right_shadow < side_luma,
             "{name}: right={right_shadow}, side={side_luma}"
         );
         assert!(
-            bottom_shadow + 8 <= side_luma,
+            bottom_shadow < side_luma,
             "{name}: bottom={bottom_shadow}, side={side_luma}"
         );
         if style == plinth_config::TabStyle::Joined {
@@ -374,17 +420,17 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
                 active_tab.y - 1.5,
             ));
             assert!(
-                top_shadow + 8 <= side_luma,
+                top_shadow < side_luma,
                 "{name}: joined top={top_shadow}, side={side_luma}"
             );
             assert!(
-                top_shadow.abs_diff(bottom_shadow) <= 10,
+                top_shadow.abs_diff(bottom_shadow) <= 6,
                 "{name}: top={top_shadow} vs bottom={bottom_shadow} unbalanced"
             );
         } else {
             let top_shadow = luma(sample(card.x + card.w * 0.5, card.y - 1.5));
             assert!(
-                top_shadow + 8 <= side_luma,
+                top_shadow < side_luma,
                 "{name}: top={top_shadow}, side={side_luma}"
             );
             assert!(
@@ -394,7 +440,7 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
         }
     }
 
-    // StatusBarMode::Bar renders as a floating rounded bar aligned with the editor card.
+    // StatusBarMode::Bar embeds seamlessly inside the bottom of the rounded editor card.
     app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Bar);
     app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
     app.relayout();
@@ -408,7 +454,8 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
         bar.bottom(),
         app.layout.window.bottom() - crate::theme::CARD_MARGIN
     );
-    assert!(bar_card.bottom() < bar.y);
+    assert_eq!(bar.bottom(), bar_card.bottom());
+    assert!(app.layout.editor.bottom() <= bar.y + 0.5);
     {
         let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
         let w = image.width as usize;
@@ -420,13 +467,13 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
         let luma = |argb: u32| (argb >> 8) & 0xff;
         let side_bg = crate::view::workspace_sidebar_bg(&app);
         let side_luma = ((side_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) & 0xff;
-        let sb_bg = app.palette.status_bar_bg;
+        let sb_bg = app.palette.editor_bg;
         let want_bar = 0xff00_0000
             | ((sb_bg.r.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 16
             | ((sb_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 8
             | ((sb_bg.b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
         assert_eq!(sample(bar.x + 4.0, bar.y + 4.0), want_bar);
-        assert!(sample(bar.x + 0.5, bar.y + 0.5) != want_bar);
+        assert!(sample(bar.x + 0.5, bar.bottom() - 0.5) != want_bar);
         assert!(luma(sample(bar.x - 1.5, bar.y + bar.h * 0.5)) < side_luma);
     }
 
@@ -539,7 +586,7 @@ fn writing_sidebar_sections_collapse_pin_folder_and_open_new_menu() {
     paint(&mut app);
     assert!(app.layout.tree.h > 0.0);
 
-    // Clicking `+ New` in the footer opens the upward SidebarNew popup menu.
+    // Clicking the compose button in the sidebar header opens the downward SidebarNew popup menu.
     let new_menu = app.panels.sidebar.navigation.new_menu;
     press(&mut app, new_menu);
     paint(&mut app);
@@ -550,7 +597,7 @@ fn writing_sidebar_sections_collapse_pin_folder_and_open_new_menu() {
         .expect("SidebarNew menu open");
     assert_eq!(menu.target, MenuTarget::SidebarNew);
     let popup_rect = menu.popup.as_ref().unwrap().levels[0].rect;
-    assert!(popup_rect.bottom() <= new_menu.y);
+    assert!(popup_rect.y >= new_menu.bottom() - 2.0);
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

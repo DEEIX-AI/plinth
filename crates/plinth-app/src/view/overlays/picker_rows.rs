@@ -302,7 +302,7 @@ pub(super) fn draw_picker_keycap(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum UnifiedGroup {
+pub(super) enum UnifiedGroup {
     Recent,
     File,
     Command,
@@ -310,7 +310,7 @@ enum UnifiedGroup {
 }
 
 impl UnifiedGroup {
-    fn of(hit: UnifiedHit) -> Self {
+    pub(super) fn of(hit: UnifiedHit) -> Self {
         match hit {
             UnifiedHit::RecentFile(_) => Self::Recent,
             UnifiedHit::File(_) => Self::File,
@@ -346,192 +346,67 @@ pub(super) fn draw_unified_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
         let cy = icon_center_y(app, row, app.fonts.ui);
         let mut right = row.right() - 14.0;
 
-        match hit {
-            UnifiedHit::RecentFile(index) | UnifiedHit::File(index) => {
-                let Some(file) = app.overlays.picker.index.file(index) else {
-                    continue;
-                };
-                let (dir, name) = match file.path.rsplit_once('/') {
-                    Some((dir, name)) => (dir, name),
-                    None => ("", file.path),
-                };
-                draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
+        if let UnifiedHit::RecentFile(index) | UnifiedHit::File(index) = hit {
+            let Some(file) = app.overlays.picker.index.file(index) else {
+                continue;
+            };
+            let (dir, name) = match file.path.rsplit_once('/') {
+                Some((dir, name)) => (dir, name),
+                None => ("", file.path),
+            };
+            draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
 
-                let matched = app.picker_matched(i);
-                let dir_len = file
-                    .path
-                    .chars()
-                    .count()
-                    .saturating_sub(name.chars().count());
-                let in_name: Vec<usize> = matched
-                    .iter()
-                    .filter_map(|&c| c.checked_sub(dir_len))
-                    .collect();
-                let x = marked_label(
-                    frame,
-                    app,
-                    app.fonts.ui,
-                    (row.x + PICKER_TEXT_X, row),
-                    name,
-                    &in_name,
-                    p.text,
-                    clip,
-                );
-                if is_group_head
-                    && (app.overlays.picker.recent > 0 || matches!(hit, UnifiedHit::File(_)))
-                {
-                    let label = group.label();
-                    right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-                    ui_text_small(frame, app, right, row, label, p.text_dim, clip);
-                    right -= 10.0;
-                }
-                if !dir.is_empty() {
-                    let room = (right - x - 8.0).max(0.0);
-                    if room > 20.0 {
-                        let shown = ellipsize(frame, dir, app.fonts.ui_small, room);
-                        let in_dir: Vec<usize> = if shown.len() == dir.len() {
-                            matched.iter().copied().filter(|&c| c < dir_len).collect()
-                        } else {
-                            Vec::new()
-                        };
-                        marked_label(
-                            frame,
-                            app,
-                            app.fonts.ui_small,
-                            (x + 8.0, row),
-                            &shown,
-                            &in_dir,
-                            p.text_muted,
-                            clip,
-                        );
-                    }
-                }
+            let matched = app.picker_matched(i);
+            let dir_len = file
+                .path
+                .chars()
+                .count()
+                .saturating_sub(name.chars().count());
+            let in_name: Vec<usize> = matched
+                .iter()
+                .filter_map(|&c| c.checked_sub(dir_len))
+                .collect();
+            let x = marked_label(
+                frame,
+                app,
+                app.fonts.ui,
+                (row.x + PICKER_TEXT_X, row),
+                name,
+                &in_name,
+                p.text,
+                clip,
+            );
+            if is_group_head
+                && (app.overlays.picker.recent > 0 || matches!(hit, UnifiedHit::File(_)))
+            {
+                let label = group.label();
+                right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+                ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+                right -= 10.0;
             }
-            UnifiedHit::Command(action) => {
-                icons::lucide(
-                    frame,
-                    icons::LucideIcon::Command,
-                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
-                    13.0,
-                    p.text_muted,
-                    clip,
-                );
-                if app.overlays.picker.armed_confirm == Some(i) {
-                    right = draw_picker_badge(
+            if !dir.is_empty() {
+                let room = (right - x - 8.0).max(0.0);
+                if room > 20.0 {
+                    let shown = ellipsize(frame, dir, app.fonts.ui_small, room);
+                    let in_dir: Vec<usize> = if shown.len() == dir.len() {
+                        matched.iter().copied().filter(|&c| c < dir_len).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    marked_label(
                         frame,
                         app,
-                        right,
-                        row,
-                        t!("workspace-picker-confirm-enter"),
-                        (p.error, p.error.alpha(0.14)),
+                        app.fonts.ui_small,
+                        (x + 8.0, row),
+                        &shown,
+                        &in_dir,
+                        p.text_muted,
                         clip,
                     );
-                    right -= 8.0;
-                } else if let Some(shortcut) = keymap::shortcut(action) {
-                    right = draw_picker_keycap(frame, app, right, row, &shortcut, clip);
-                    right -= 10.0;
-                }
-                if is_group_head {
-                    let label = group.label();
-                    right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-                    ui_text_small(frame, app, right, row, label, p.text_dim, clip);
-                    right -= 10.0;
-                }
-                let title = action.title();
-                let marked = app.palette_matched(title);
-                let x = marked_label(
-                    frame,
-                    app,
-                    app.fonts.ui,
-                    (row.x + PICKER_TEXT_X, row),
-                    title,
-                    &marked,
-                    p.text,
-                    clip,
-                );
-                let room = (right - x - 8.0).max(0.0);
-                if room > 20.0 {
-                    let english = ellipsize(frame, action.english(), app.fonts.ui_small, room);
-                    ui_text_small(frame, app, x + 8.0, row, &english, p.text_muted, clip);
                 }
             }
-            UnifiedHit::Template(ti) => {
-                let Some(tpl) = app.extensions.templates.get(ti) else {
-                    continue;
-                };
-                icons::lucide(
-                    frame,
-                    icons::LucideIcon::FilePlus,
-                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
-                    13.0,
-                    p.text_muted,
-                    clip,
-                );
-                let marked = app.palette_matched(&tpl.title);
-                let x = marked_label(
-                    frame,
-                    app,
-                    app.fonts.ui,
-                    (row.x + PICKER_TEXT_X, row),
-                    &tpl.title,
-                    &marked,
-                    p.text,
-                    clip,
-                );
-                let sub = t!("palette-template-label", id = tpl.extension_id.as_str());
-                let room = (right - x - 8.0).max(0.0);
-                if room > 20.0 {
-                    let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
-                    ui_text_small(frame, app, x + 8.0, row, &sub, p.text_muted, clip);
-                }
-            }
-            UnifiedHit::Setting { page, setting } => {
-                icons::lucide(
-                    frame,
-                    icons::LucideIcon::Settings,
-                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
-                    13.0,
-                    p.accent,
-                    clip,
-                );
-                if setting.control() == crate::layout::SettingControl::Switch {
-                    let on = app.switch_on(setting);
-                    let (badge, fg, bg) = if on {
-                        (
-                            t!("workspace-picker-setting-on"),
-                            p.accent,
-                            p.accent.alpha(0.14),
-                        )
-                    } else {
-                        (t!("workspace-picker-setting-off"), p.text_dim, p.hover)
-                    };
-                    right = draw_picker_badge(frame, app, right, row, badge, (fg, bg), clip);
-                    right -= 10.0;
-                }
-                if is_group_head {
-                    let label = group.label();
-                    right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
-                    ui_text_small(frame, app, right, row, label, p.text_dim, clip);
-                    right -= 10.0;
-                }
-                let title = setting.label();
-                let marked = app.palette_matched(title);
-                let x = marked_label(
-                    frame,
-                    app,
-                    app.fonts.ui,
-                    (row.x + PICKER_TEXT_X, row),
-                    title,
-                    &marked,
-                    p.text,
-                    clip,
-                );
-                let room = (right - x - 8.0).max(0.0);
-                if room > 20.0 {
-                    let page_name = ellipsize(frame, page.title(), app.fonts.ui_small, room);
-                    ui_text_small(frame, app, x + 8.0, row, &page_name, p.text_muted, clip);
-                }
-            }
+        } else {
+            draw_unified_nonfile_row(app, frame, row, i, hit, is_group_head, clip);
         }
     }
     if let Some((track, content)) = app.picker_scrollbar() {
@@ -544,5 +419,148 @@ pub(super) fn draw_unified_rows(app: &mut App, frame: &mut Frame<'_>, parts: &Pi
             app.overlays.picker.scroll,
             content,
         );
+    }
+}
+
+pub(super) fn draw_unified_nonfile_row(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    i: usize,
+    hit: UnifiedHit,
+    is_group_head: bool,
+    clip: Rect,
+) {
+    let p = &app.palette;
+    let group = UnifiedGroup::of(hit);
+    let cy = icon_center_y(app, row, app.fonts.ui);
+    let mut right = row.right() - 14.0;
+    match hit {
+        UnifiedHit::Command(action) => {
+            icons::lucide(
+                frame,
+                icons::LucideIcon::Command,
+                (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                13.0,
+                p.text_muted,
+                clip,
+            );
+            if app.overlays.picker.armed_confirm == Some(i) {
+                right = draw_picker_badge(
+                    frame,
+                    app,
+                    right,
+                    row,
+                    t!("workspace-picker-confirm-enter"),
+                    (p.error, p.error.alpha(0.14)),
+                    clip,
+                );
+                right -= 8.0;
+            } else if let Some(shortcut) = keymap::shortcut(action) {
+                right = draw_picker_keycap(frame, app, right, row, &shortcut, clip);
+                right -= 10.0;
+            }
+            if is_group_head {
+                let label = group.label();
+                right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+                ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+                right -= 10.0;
+            }
+            let title = action.title();
+            let marked = app.palette_matched(title);
+            let x = marked_label(
+                frame,
+                app,
+                app.fonts.ui,
+                (row.x + PICKER_TEXT_X, row),
+                title,
+                &marked,
+                p.text,
+                clip,
+            );
+            let room = (right - x - 8.0).max(0.0);
+            if room > 20.0 {
+                let english = ellipsize(frame, action.english(), app.fonts.ui_small, room);
+                ui_text_small(frame, app, x + 8.0, row, &english, p.text_muted, clip);
+            }
+        }
+        UnifiedHit::Template(ti) => {
+            let Some(tpl) = app.extensions.templates.get(ti) else {
+                return;
+            };
+            icons::lucide(
+                frame,
+                icons::LucideIcon::FilePlus,
+                (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                13.0,
+                p.text_muted,
+                clip,
+            );
+            let marked = app.palette_matched(&tpl.title);
+            let x = marked_label(
+                frame,
+                app,
+                app.fonts.ui,
+                (row.x + PICKER_TEXT_X, row),
+                &tpl.title,
+                &marked,
+                p.text,
+                clip,
+            );
+            let sub = t!("palette-template-label", id = tpl.extension_id.as_str());
+            let room = (right - x - 8.0).max(0.0);
+            if room > 20.0 {
+                let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
+                ui_text_small(frame, app, x + 8.0, row, &sub, p.text_muted, clip);
+            }
+        }
+        UnifiedHit::Setting { page, setting } => {
+            icons::lucide(
+                frame,
+                icons::LucideIcon::Settings,
+                (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                13.0,
+                p.accent,
+                clip,
+            );
+            if setting.control() == crate::layout::SettingControl::Switch {
+                let on = app.switch_on(setting);
+                let (badge, fg, bg) = if on {
+                    (
+                        t!("workspace-picker-setting-on"),
+                        p.accent,
+                        p.accent.alpha(0.14),
+                    )
+                } else {
+                    (t!("workspace-picker-setting-off"), p.text_dim, p.hover)
+                };
+                right = draw_picker_badge(frame, app, right, row, badge, (fg, bg), clip);
+                right -= 10.0;
+            }
+            if is_group_head {
+                let label = group.label();
+                right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+                ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+                right -= 10.0;
+            }
+            let title = setting.label();
+            let marked = app.palette_matched(title);
+            let x = marked_label(
+                frame,
+                app,
+                app.fonts.ui,
+                (row.x + PICKER_TEXT_X, row),
+                title,
+                &marked,
+                p.text,
+                clip,
+            );
+            let room = (right - x - 8.0).max(0.0);
+            if room > 20.0 {
+                let page_name = ellipsize(frame, page.title(), app.fonts.ui_small, room);
+                ui_text_small(frame, app, x + 8.0, row, &page_name, p.text_muted, clip);
+            }
+        }
+        UnifiedHit::RecentFile(_) | UnifiedHit::File(_) => {}
     }
 }

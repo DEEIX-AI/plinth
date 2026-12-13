@@ -89,25 +89,84 @@ pub struct ModuleFx {
     pub preview_mode: Option<plinth_editor::PreviewMode>,
     /// 标签栏右端「在浏览器中打开」按钮的显示状态。
     pub browser: Presence,
+    /// 单文档收起侧栏时顶部 `[ ◧ ] [ ← ] [ → ]` 三个导航按钮的悬停显隐状态。
+    pub closed_header_tools: Presence,
 }
 
 impl ModuleFx {
     /// 是否有东西正在出现或消失。
     pub fn moving(&self) -> bool {
-        self.terminal.moving() || self.preview.moving() || self.browser.moving()
+        self.terminal.moving()
+            || self.preview.moving()
+            || self.browser.moving()
+            || self.closed_header_tools.moving()
     }
 }
 
 impl App {
+    /// 单文档且侧栏关闭时，左上角的侧栏按钮与后退/前进按钮默认隐藏，仅当鼠标移到顶栏区域时平滑浮现。
+    pub(crate) fn closed_header_tools_auto_hide(&self) -> bool {
+        self.writing_workspace()
+            && !self.window.standalone_doc
+            && !self.sidebar_open()
+            && !self.tab_strip_shown()
+            && !self.panels.sidebar.peek
+    }
+
+    /// 自动隐藏模式下当前是否应显现左上角三个导航按钮。
+    pub(crate) fn closed_header_tools_present(&self) -> bool {
+        if !self.closed_header_tools_auto_hide() {
+            return true;
+        }
+        let (mx, my) = self.pointer.mouse;
+        let in_header = self.pointer.cursor_inside
+            && self.layout.top_bar.h > 0.0
+            && my >= 0.0
+            && my <= self.layout.top_bar.bottom() + 6.0
+            && mx >= 0.0
+            && mx <= self.layout.window.right();
+        let hovering_tool = matches!(
+            self.pointer.hover,
+            Hover::SidebarButton | Hover::WorkspaceHistory(_)
+        );
+        in_header || hovering_tool
+    }
+
+    /// 返回收起侧栏模式下左上角三按钮的宽度展开比例（`0.0..=1.0`）。
+    pub(crate) fn closed_header_tools_share(&self) -> f32 {
+        if !self.closed_header_tools_auto_hide() {
+            1.0
+        } else {
+            self.motion
+                .module_fx
+                .closed_header_tools
+                .share(self.closed_header_tools_present())
+        }
+    }
+
+    /// 返回收起侧栏模式下左上角三按钮的不透明度（`0.0..=1.0`）。
+    pub(crate) fn closed_header_tools_opacity(&self) -> f32 {
+        if !self.closed_header_tools_auto_hide() {
+            1.0
+        } else {
+            self.motion
+                .module_fx
+                .closed_header_tools
+                .opacity(self.closed_header_tools_present())
+        }
+    }
+
     /// 每帧绘制前调用：与上一帧比较终端开关、预览切换和「在浏览器中打开」是否出现或消失。
     pub(in crate::app) fn track_modules(&mut self) {
         let terminal = self.terminal_enabled();
         let preview = self.preview_switch_available();
         let browser = self.browser_page().is_some();
+        let header_tools = self.closed_header_tools_present();
         let fx = &self.motion.module_fx;
         let changed = fx.terminal.shown != terminal
             || fx.preview.shown != preview
-            || fx.browser.shown != browser;
+            || fx.browser.shown != browser
+            || fx.closed_header_tools.shown != header_tools;
         let primed = std::mem::replace(&mut self.motion.module_fx.primed, true);
         let clock = if primed && changed {
             self.clock(MODULE_FADE)
@@ -118,6 +177,7 @@ impl App {
         fx.terminal.track(terminal, clock);
         fx.preview.track(preview, clock);
         fx.browser.track(browser, clock);
+        fx.closed_header_tools.track(header_tools, clock);
         if !preview && !fx.preview.moving() {
             fx.preview_mode = None;
         }

@@ -68,8 +68,14 @@ impl App {
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
         let prev_top = self.pointer.mouse.1 <= TOP_BAR_END + 12.0;
+        let prev_header_tools = self.closed_header_tools_present();
         self.pointer.mouse = (x, y);
         if self.markdown_focus() && (y <= TOP_BAR_END + 12.0) != prev_top {
+            self.request_redraw();
+        }
+        if self.closed_header_tools_present() != prev_header_tools {
+            self.track_modules();
+            self.relayout();
             self.request_redraw();
         }
         self.update_scrollbar_hover(x, y);
