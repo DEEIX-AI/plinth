@@ -890,10 +890,10 @@ impl ExportAfterAction {
 /// 状态栏创建日期 / 编辑日期的显示格式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum StatusBarDateFormat {
-    /// 相对时间（`刚刚`、`3 分钟前`、`今天 14:18`、`昨天 09:30`）。
-    Relative,
-    /// 简洁日期时间（`MM-DD HH:MM`，默认）。
+    /// 相对时间（`刚刚`、`3 分钟前`、`今天 14:18`、`昨天 09:30`，默认）。
     #[default]
+    Relative,
+    /// 简洁日期时间（`MM-DD HH:MM`）。
     ShortDateTime,
     /// 完整日期时间（`YYYY-MM-DD HH:MM`）。
     FullDateTime,

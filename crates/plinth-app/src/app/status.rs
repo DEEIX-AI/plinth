@@ -137,7 +137,7 @@ impl Default for StatusState {
 
 impl App {
     pub(crate) fn status_bar_show_position(&self) -> bool {
-        self.config.status_bar_show_position.unwrap_or(true)
+        self.config.status_bar_show_position.unwrap_or(false)
     }
 
     pub(crate) fn status_bar_show_save_state(&self) -> bool {
@@ -145,7 +145,7 @@ impl App {
     }
 
     pub(crate) fn status_bar_show_spell_check(&self) -> bool {
-        self.config.status_bar_show_spell_check.unwrap_or(true)
+        self.config.status_bar_show_spell_check.unwrap_or(false)
     }
 
     pub(crate) fn status_bar_show_encoding(&self) -> bool {
@@ -157,7 +157,7 @@ impl App {
     }
 
     pub(crate) fn status_bar_show_lines(&self) -> bool {
-        self.config.status_bar_show_lines.unwrap_or(true)
+        self.config.status_bar_show_lines.unwrap_or(false)
     }
 
     pub(crate) fn status_bar_show_read_time(&self) -> bool {
@@ -165,7 +165,7 @@ impl App {
     }
 
     pub(crate) fn status_bar_show_backlinks(&self) -> bool {
-        self.config.status_bar_show_backlinks.unwrap_or(true)
+        self.config.status_bar_show_backlinks.unwrap_or(false)
     }
 
     pub(crate) fn status_bar_show_modified(&self) -> bool {

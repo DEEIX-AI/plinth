@@ -46,6 +46,7 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
     let mut app = app_with(&dir, false);
     app.panels.sidebar.legacy_chrome = false;
     app.config.status_bar = Some(true);
+    app.config.status_bar_show_backlinks = Some(true);
     app.open_path(&dir.join("target.md"));
     app.track_words();
     app.set_zoom(125);
@@ -125,10 +126,14 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
     // 默认 Floating 模式：不占底部固定通栏高度，渲染左右悬浮胶囊。
     assert!(app.status_bar_is_default());
     assert_eq!(app.status_bar_mode(), StatusBarMode::Floating);
+    assert_eq!(
+        app.status_bar_date_format(),
+        plinth_config::StatusBarDateFormat::Relative
+    );
     assert_eq!(app.layout.status.h, 0.0);
     assert_eq!(app.hits.status_capsules.len(), 2);
     assert!(
-        app.hits
+        !app.hits
             .status
             .iter()
             .any(|(_, i)| *i == StatusItem::HeadingOutline)
@@ -139,6 +144,7 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
             .iter()
             .any(|(_, i)| *i == StatusItem::SaveState)
     );
+    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
 
     // 启用 AutoFade 后：闲置透明度淡出，悬停胶囊后立即清晰。
     app.config.status_bar_auto_fade = Some(true);
@@ -261,6 +267,7 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     app.panels.sidebar.legacy_chrome = false;
     app.config.ui_layout_preset = Some(plinth_config::LayoutPreset::Workbench);
     app.relayout();
+    app.config.status_bar_show_position = Some(true);
     app.config.status_bar_show_encoding = Some(true);
     app.config.status_bar_show_focus = Some(true);
     app.config.status_bar_show_typewriter = Some(true);

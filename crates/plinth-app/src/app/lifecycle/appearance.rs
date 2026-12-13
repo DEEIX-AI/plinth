@@ -339,14 +339,14 @@ impl App {
             plinth_config::StatusBarMode::Hidden
         };
         self.status_bar_mode() == default_mode
-            && self.status_bar_show_position()
+            && !self.status_bar_show_position()
             && self.status_bar_show_save_state()
-            && self.status_bar_show_spell_check()
+            && !self.status_bar_show_spell_check()
             && !self.status_bar_show_encoding()
             && self.status_bar_show_words()
-            && self.status_bar_show_lines()
+            && !self.status_bar_show_lines()
             && self.status_bar_show_read_time()
-            && self.status_bar_show_backlinks()
+            && !self.status_bar_show_backlinks()
             && self.status_bar_show_modified()
             && !self.status_bar_show_created()
             && !self.status_bar_show_focus()
