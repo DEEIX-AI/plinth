@@ -943,12 +943,58 @@ impl UpdateChannel {
         }
     }
 
-    /// 按当前应用版本号推断默认更新通道（带预发布后缀 `-` 时为 [`Self::Beta`]）。
+    /// 根据版本号判断默认通道。
     pub fn for_version(version: &str) -> Self {
         if version.contains('-') {
             Self::Beta
         } else {
             Self::Stable
+        }
+    }
+}
+
+/// 侧栏与大纲行距密度。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UiDensity {
+    /// 紧凑行距（`22 px`）。
+    Compact,
+    /// 舒适行距（`26 px`，默认）。
+    #[default]
+    Comfortable,
+}
+
+impl UiDensity {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 2] = [Self::Compact, Self::Comfortable];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Comfortable => "comfortable",
+        }
+    }
+}
+
+/// 文档大纲面板停靠位置（左侧栏或编辑区右侧）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutlineSide {
+    /// 停靠在左侧栏内（默认）。
+    #[default]
+    Left,
+    /// 停靠在编辑区右侧。
+    Right,
+}
+
+impl OutlineSide {
+    /// 全部选项，顺序与设置中分段控件一致。
+    pub const ALL: [Self; 2] = [Self::Left, Self::Right];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
         }
     }
 }

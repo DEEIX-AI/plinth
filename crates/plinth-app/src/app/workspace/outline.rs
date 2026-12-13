@@ -313,11 +313,19 @@ impl App {
                 self.sync_outline(Instant::now());
             }
         }
+        let outline_right = self.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
         let writing = self.writing_workspace();
         let notebook = self.notebook_sidebar();
         let l = &mut self.layout;
         l.outline = Rect::default();
         if self.panels.sidebar.view == SidebarView::Outline {
+            if outline_right && l.editor.w >= 460.0 {
+                let w = 220.0_f32.min((l.editor.w * 0.32).max(0.0));
+                l.outline = Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h);
+                l.editor.w = (l.editor.w - w).max(0.0);
+                l.text.w = (l.text.w - w).max(0.0);
+                return;
+            }
             let top = if notebook || self.window.standalone_doc {
                 TOP_BAR_END
             } else {
@@ -338,7 +346,17 @@ impl App {
             return;
         }
         let off = self.config.outline == Some(false);
-        if off || self.panels.sidebar.view != SidebarView::Files || l.tree.h <= 0.0 {
+        if off || self.panels.sidebar.view != SidebarView::Files {
+            return;
+        }
+        if outline_right && self.panels.outline.open && l.editor.w >= 460.0 {
+            let w = 220.0_f32.min((l.editor.w * 0.32).max(0.0));
+            l.outline = Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h);
+            l.editor.w = (l.editor.w - w).max(0.0);
+            l.text.w = (l.text.w - w).max(0.0);
+            return;
+        }
+        if l.tree.h <= 0.0 {
             return;
         }
         let room = (l.tree.h - OUTLINE_HEADER - OUTLINE_MIN).max(0.0);

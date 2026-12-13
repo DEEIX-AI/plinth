@@ -176,10 +176,19 @@ impl App {
             self.panels.sidebar.sort_by_created = false;
         }
         let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
-        let pinned_notes = session
+        let mut pinned_notes = session
             .as_ref()
             .map(|s| s.pinned_notes.clone())
             .unwrap_or_default();
+        for rel in self.workspaces.pinned_for(&root) {
+            let abs = root.join(rel);
+            if plinth_backend::fs::exists(&abs) {
+                let key = plinth_config::files::canonicalize(&abs).unwrap_or(abs);
+                if !pinned_notes.contains(&key) {
+                    pinned_notes.push(key);
+                }
+            }
+        }
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
             ws.set_manual_sort(manual_sort);
@@ -679,6 +688,31 @@ impl App {
     pub(in crate::app) fn save_workspaces(&self) {
         #[cfg(not(any(test, target_arch = "wasm32")))]
         self.workspaces.save();
+    }
+
+    pub(in crate::app) fn sync_workspace_pins(&mut self) {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            return;
+        };
+        let canon_root = plinth_config::files::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let pins = self
+            .editor
+            .workspace
+            .as_ref()
+            .map(|ws| {
+                ws.pinned_notes()
+                    .iter()
+                    .filter_map(|p| {
+                        p.strip_prefix(&root)
+                            .or_else(|_| p.strip_prefix(&canon_root))
+                            .ok()
+                            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.workspaces.set_pins(&canon_root, pins);
+        self.save_workspaces();
     }
 
     pub(in crate::app) fn register_opened_workspace(&mut self, root: &Path) {

@@ -100,3 +100,140 @@ fn managed_and_mounted_workspaces_register_without_creating_hidden_dirs_in_exter
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn tour_steps_advance_with_keys_and_settle_cleanly() {
+    let dir = search_folder("tour-steps");
+    let mut app = app_with(&dir, false);
+    assert!(!app.state.tour_seen);
+
+    app.start_tour();
+    assert!(app.tour.active);
+    assert_eq!(app.tour.step, 0);
+
+    assert!(app.tour_key(&winit::keyboard::Key::Named(
+        winit::keyboard::NamedKey::ArrowRight
+    )));
+    assert_eq!(app.tour.step, 1);
+    assert!(app.tour_key(&winit::keyboard::Key::Named(
+        winit::keyboard::NamedKey::ArrowLeft
+    )));
+    assert_eq!(app.tour.step, 0);
+
+    for _ in 0..crate::app::tour::TOUR_STEP_COUNT {
+        assert!(app.tour_key(&winit::keyboard::Key::Named(
+            winit::keyboard::NamedKey::Enter
+        )));
+    }
+    assert!(!app.tour.active);
+    assert!(app.state.tour_seen);
+    assert!(!app.animating());
+
+    // Replaying with Esc finishes cleanly too.
+    app.start_tour();
+    assert!(app.tour.active);
+    assert!(app.tour_key(&winit::keyboard::Key::Named(
+        winit::keyboard::NamedKey::Escape
+    )));
+    assert!(!app.tour.active);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sidebar_auto_peek_opens_near_left_edge_and_dismisses_on_leave() {
+    let dir = search_folder("sidebar-auto-peek");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.md"), "# Note\n").unwrap();
+    let mut app = app_with(&dir, false);
+
+    app.set_sidebar(false);
+    assert!(!app.panels.sidebar.visible);
+    assert!(!app.panels.sidebar.peek);
+
+    app.update_sidebar_auto_peek(4.0, app.layout.top_bar.bottom() + 40.0);
+    assert!(app.panels.sidebar.peek);
+
+    let away_x = app.layout.sidebar.right() + 40.0;
+    app.update_sidebar_auto_peek(away_x, app.layout.top_bar.bottom() + 40.0);
+    assert!(!app.panels.sidebar.peek);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn new_doc_default_h1_and_typora_heading_shortcuts_work_in_markdown() {
+    let dir = search_folder("new-doc-h1-typora");
+    let mut app = app_with(&dir, false);
+    app.config.markdown_new_doc_default_h1 = Some(true);
+    app.config.markdown_heading_shortcuts_typora = Some(true);
+
+    app.new_file();
+    let text = app
+        .editor
+        .active()
+        .and_then(|d| d.text().rope())
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    assert_eq!(text, "# ");
+
+    assert!(
+        crate::app::input::keyboard::typora_heading_shortcut("2")
+            == Some(crate::keymap::Action::MarkdownHeading2)
+    );
+    app.run_action(crate::keymap::Action::MarkdownHeading2);
+    let updated = app
+        .editor
+        .active()
+        .and_then(|d| d.text().rope())
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    assert_eq!(updated, "## ");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn workspace_private_pin_syncs_with_registry_without_touching_folder() {
+    let root = search_folder("workspace-pin-sync");
+    std::fs::create_dir_all(&root).unwrap();
+    let note = root.join("note.md");
+    std::fs::write(&note, "# Pin Test\n").unwrap();
+    let canon = plinth_config::files::canonicalize(&root).unwrap();
+
+    let mut app = app_with(&root, false);
+    app.register_opened_workspace(&root);
+    app.set_note_pinned(&note, true);
+    assert!(app.workspaces.is_pinned(&canon, "note.md"));
+    assert!(!root.join(".plinth").exists());
+
+    app.set_note_pinned(&note, false);
+    assert!(!app.workspaces.is_pinned(&canon, "note.md"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn appearance_theme_swatches_switch_builtin_theme() {
+    let dir = search_folder("appearance-swatches");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    let layout = app.settings_layout();
+    assert_eq!(
+        layout.theme_bar.swatches.len(),
+        plinth_theme::LIGHT_THEMES.len() + plinth_theme::DARK_THEMES.len()
+    );
+    assert!(layout.theme_bar.preview.h > 0.0);
+
+    // Click second light theme swatch (`plinth-paper`).
+    click_part(&mut app, SettingsPart::ThemeSwatch(1));
+    assert_eq!(
+        app.config.light_theme.as_deref(),
+        Some(plinth_theme::LIGHT_THEMES[1].canonical_id)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

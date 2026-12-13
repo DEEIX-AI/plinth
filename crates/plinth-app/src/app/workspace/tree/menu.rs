@@ -312,7 +312,7 @@ impl App {
             path.to_path_buf()
         };
         let changed = if let Some(ws) = &mut self.editor.workspace {
-            let mut changed = ws.set_note_pinned(key, pin);
+            let mut changed = ws.set_note_pinned(key.clone(), pin);
             if !pin && on_disk {
                 changed |= ws.set_note_pinned(path.to_path_buf(), false);
             }
@@ -321,6 +321,7 @@ impl App {
             false
         };
         if changed {
+            self.sync_workspace_pins();
             self.invalidate_flat_notes();
             self.remember_session();
             self.relayout();

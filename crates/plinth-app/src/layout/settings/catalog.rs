@@ -547,6 +547,18 @@ pub enum Setting {
     MarkdownMermaidEnabled,
     /// Markdown 页：过高的 Mermaid 图表按视口比例自动折叠。
     MarkdownDiagramCollapseTall,
+    /// Markdown 页：新建空文档默认以一级标题（`# `）起笔。
+    NewDocDefaultH1,
+    /// Markdown 页：长代码段或表格默认折叠，点击展开阅读。
+    CollapseTallBlocks,
+    /// Markdown 页：支持 Typora 风格 `⌘1–⌘6` 快速切换标题层级。
+    HeadingShortcutsTypora,
+    /// 文件与工作区页：侧栏隐藏时鼠标贴近左缘自动滑出文件树。
+    SidebarAutoPeek,
+    /// 文件与工作区页：侧栏文件树行高密度（紧凑 / 舒适）。
+    SidebarDensity,
+    /// 文件与工作区页：大纲面板停靠位置（左侧栏 / 右侧停靠）。
+    OutlineSide,
     /// 文件与工作区页：删除文件或目录前先弹出二次确认。
     ConfirmDelete,
     /// 文件与工作区页：删除后的回收站去向（系统废纸篓 / 工作区 `.trash/` / 彻底删除）。
@@ -647,6 +659,10 @@ pub enum Setting {
     CopyDiagnostics,
     /// 关于页：打开本地日志与崩溃记录目录。
     OpenLogsDirectory,
+    /// 关于页：重新打开 5 步交互式产品导览。
+    ReplayTour,
+    /// 关于页：产品灵感与致谢信息。
+    Tribute,
 }
 
 impl Setting {
@@ -908,6 +924,16 @@ const UPDATE_CHANNEL_LABELS: [Label; 2] = [
     || t!("settings-update-channel-beta"),
 ];
 
+const SIDEBAR_DENSITY_LABELS: [Label; 2] = [
+    || t!("settings-sidebar-density-compact"),
+    || t!("settings-sidebar-density-comfortable"),
+];
+
+const OUTLINE_SIDE_LABELS: [Label; 2] = [
+    || t!("settings-outline-side-left"),
+    || t!("settings-outline-side-right"),
+];
+
 impl Setting {
     /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
@@ -945,6 +971,8 @@ impl Setting {
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
             Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
+            Setting::SidebarDensity => Some(&SIDEBAR_DENSITY_LABELS),
+            Setting::OutlineSide => Some(&OUTLINE_SIDE_LABELS),
             _ => None,
         }
     }

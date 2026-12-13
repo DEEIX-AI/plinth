@@ -56,6 +56,8 @@ pub struct Sidebar {
     pub(in crate::app) width: f32,
     /// 侧栏是否应显示；动画进行中取动画的终点。
     pub(in crate::app) visible: bool,
+    /// 侧栏收起时由窗口左缘 5px 悬停触发的临时预览展开状态（不挤压编辑区宽度）。
+    pub(crate) peek: bool,
     /// 侧栏是否因窗口缩窄而自动收起，加宽到阈值以上时自动恢复。
     pub(in crate::app) auto_hidden: bool,
     /// 侧栏是否因进入专注模式而自动收起，退出专注模式时自动恢复。
@@ -86,6 +88,7 @@ impl Default for Sidebar {
         Self {
             width: DEFAULT_PANEL_WIDTH,
             visible: false,
+            peek: false,
             auto_hidden: false,
             focus_hidden: false,
             motion: None,

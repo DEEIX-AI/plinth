@@ -250,6 +250,9 @@ impl App {
     pub(in crate::app) fn set_sidebar(&mut self, visible: bool) {
         self.panels.sidebar.auto_hidden = false;
         self.panels.sidebar.focus_hidden = false;
+        if visible {
+            self.panels.sidebar.peek = false;
+        }
         if visible == self.panels.sidebar.visible {
             return;
         }
@@ -261,6 +264,36 @@ impl App {
             .map(|clock| SidebarMotion { from, clock });
         self.relayout();
         self.request_redraw();
+    }
+
+    /// 侧栏已收起且开启「左缘悬停唤出」时，靠近左侧边缘自动浮出文件树，离开后自动收起。
+    pub(in crate::app) fn update_sidebar_auto_peek(&mut self, x: f32, y: f32) {
+        if self.config.ui_sidebar_auto_peek == Some(false)
+            || self.panels.sidebar.visible
+            || self.settings.open
+            || self.overlays.picker.open
+            || self.tour.active
+            || self.editor.root().is_none()
+            || self.window.standalone_doc
+        {
+            if self.panels.sidebar.peek {
+                self.panels.sidebar.peek = false;
+                self.relayout();
+                self.request_redraw();
+            }
+            return;
+        }
+        if !self.panels.sidebar.peek {
+            if x <= 10.0 && y >= self.layout.top_bar.bottom() {
+                self.panels.sidebar.peek = true;
+                self.relayout();
+                self.request_redraw();
+            }
+        } else if x > self.layout.sidebar.right() + 12.0 && !self.dragging() {
+            self.panels.sidebar.peek = false;
+            self.relayout();
+            self.request_redraw();
+        }
     }
 
     /// 窗口宽度跨越 [`SIDEBAR_AUTO_HIDE_WIDTH`] 时自动收起或恢复侧栏。
@@ -1204,8 +1237,11 @@ impl App {
     }
 
     pub(crate) fn tree_row_height(&self) -> f32 {
+        let compact = self.config.ui_sidebar_density == Some(plinth_config::UiDensity::Compact);
         if self.notebook_sidebar() {
-            27.0
+            if compact { 23.0 } else { 27.0 }
+        } else if compact {
+            21.0
         } else {
             TREE_ROW
         }

@@ -249,6 +249,7 @@ impl App {
                     | SettingsPart::ThemeMixShuffle
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
+                    | SettingsPart::ThemeSwatch(_)
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)

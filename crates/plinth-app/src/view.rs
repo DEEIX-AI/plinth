@@ -33,6 +33,7 @@ mod editor;
 mod fields;
 mod note_property;
 mod overlays;
+mod tour;
 #[cfg(all(test, unix))]
 #[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use overlays::NOTICE_TEXT_X;
@@ -301,8 +302,20 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.begin_scrollbars();
 
     app.track_tree_motion();
-    if layout.sidebar.right() > 0.0 {
+    if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
         draw_sidebar(app, frame);
+    }
+    if app.config.ui_outline_side == Some(plinth_config::OutlineSide::Right)
+        && app.layout.outline.w > 0.0
+        && app.layout.outline.x > app.layout.sidebar.right()
+    {
+        let outline_rect = app.layout.outline;
+        frame.rect(outline_rect, app.palette.frame_bg);
+        frame.rect(
+            Rect::new(outline_rect.x, outline_rect.y, 1.0, outline_rect.h),
+            app.palette.chrome_border(),
+        );
+        workspace::outline::draw_outline(app, frame);
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
@@ -338,6 +351,14 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_window_controls(app, frame);
     draw_status(app, frame);
     draw_island_corners(app, frame, !covered);
+    if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
+        let s = app.layout.sidebar;
+        draw_sidebar(app, frame);
+        frame.rect(
+            Rect::new(s.right(), s.y, 1.0, s.h),
+            app.palette.chrome_border(),
+        );
+    }
     draw_file_drop(app, frame);
     draw_tree_overflow_closing(app, frame);
     draw_tree_overflow(app, frame);
@@ -419,6 +440,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if app.settings.motion.is_some() {
         settings::draw(app, frame);
     }
+
+    tour::draw(app, frame);
 
     // 窗口内的菜单、提示框绘制在所有内容之上；打开期间不显示悬停提示。提示框关闭后仍需要
     // 若干帧完成淡出，因此每帧都调用绘制。

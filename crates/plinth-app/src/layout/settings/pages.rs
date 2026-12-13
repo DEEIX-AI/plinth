@@ -348,6 +348,8 @@ impl SettingsPage {
                         Setting::MarkdownPreserveLineBreaks,
                         Setting::MarkdownBulletMarker,
                         Setting::MarkdownTaskStrikethrough,
+                        Setting::NewDocDefaultH1,
+                        Setting::HeadingShortcutsTypora,
                     ],
                 ),
                 group(
@@ -388,6 +390,7 @@ impl SettingsPage {
                         Setting::MarkdownMathAlign,
                         Setting::MarkdownMermaidEnabled,
                         Setting::MarkdownDiagramCollapseTall,
+                        Setting::CollapseTallBlocks,
                     ],
                 ),
             ],
@@ -437,7 +440,10 @@ impl SettingsPage {
                         Setting::HideMarkdownExt,
                         Setting::TreeMenuStyle,
                         Setting::CompactFolders,
+                        Setting::SidebarAutoPeek,
+                        Setting::SidebarDensity,
                         Setting::Outline,
+                        Setting::OutlineSide,
                     ],
                 ),
                 group(
@@ -621,11 +627,17 @@ impl SettingsPage {
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 diag.push(Setting::OpenLogsDirectory);
+                diag.push(Setting::ReplayTour);
                 vec![
                     group(t!("settings-section-diagnostics"), diag),
                     group(
                         t!("settings-section-resources"),
-                        vec![Setting::Website, Setting::Repository, Setting::License],
+                        vec![
+                            Setting::Website,
+                            Setting::Repository,
+                            Setting::License,
+                            Setting::Tribute,
+                        ],
                     ),
                 ]
             }

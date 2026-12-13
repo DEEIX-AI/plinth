@@ -539,6 +539,7 @@ impl App {
         self.jumps.paths.relocate(from, to);
         self.relocate_workspace_references(from, to);
         if pin_relocated {
+            self.sync_workspace_pins();
             self.remember_session();
         }
         let moved = vec![from.to_path_buf(), to.to_path_buf()];
@@ -882,6 +883,15 @@ impl App {
             && self.editor.tab_count() > count
         {
             self.replace_preview_tab(old_idx, index);
+        }
+        if self.config.markdown_new_doc_default_h1 == Some(true)
+            && self.active_is_markdown()
+            && self
+                .editor
+                .active()
+                .is_some_and(|doc| doc.text().rope().is_some_and(|r| r.len_chars() == 0))
+        {
+            self.run(Command::Insert("# ".into()));
         }
         self.focus = Focus::Editor;
         self.relayout();

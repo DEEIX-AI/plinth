@@ -30,6 +30,9 @@ impl App {
         {
             return;
         }
+        if button == MouseButton::Left && self.tour_click(x, y) {
+            return;
+        }
         if self
             .overlays
             .context_menu

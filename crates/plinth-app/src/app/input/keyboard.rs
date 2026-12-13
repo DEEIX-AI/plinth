@@ -122,6 +122,9 @@ impl App {
         if self.alert_key(&event.logical_key, cmd) || self.popup_key(event) {
             return;
         }
+        if self.tour_key(&event.logical_key) {
+            return;
+        }
         // 设置浮层是模态的：打开期间只处理它自己的按键，其他快捷键不会传到下层。
         if self.settings.open {
             self.on_key_settings(event, base, cmd);
@@ -143,6 +146,19 @@ impl App {
 
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key) {
+            return;
+        }
+
+        // 启用 Typora 风格标题快捷键时，源码/实时 Markdown 下均支持 ⌘1–⌘6 快速套用对应级标题。
+        if self.config.markdown_heading_shortcuts_typora == Some(true)
+            && self.focus == Focus::Editor
+            && self.active_is_markdown()
+            && cmd
+            && !m.shift_key()
+            && !m.alt_key()
+            && let Some(action) = typora_heading_shortcut(base)
+        {
+            self.run_action(action);
             return;
         }
 
@@ -1221,6 +1237,18 @@ impl App {
                 LogicalSize::new(f64::from(area.w) * zoom, f64::from(area.h) * zoom),
             );
         }
+    }
+}
+
+pub(in crate::app) fn typora_heading_shortcut(base: &str) -> Option<Action> {
+    match base {
+        "1" => Some(Action::MarkdownHeading1),
+        "2" => Some(Action::MarkdownHeading2),
+        "3" => Some(Action::MarkdownHeading3),
+        "4" => Some(Action::MarkdownHeading4),
+        "5" => Some(Action::MarkdownHeading5),
+        "6" => Some(Action::MarkdownHeading6),
+        _ => None,
     }
 }
 

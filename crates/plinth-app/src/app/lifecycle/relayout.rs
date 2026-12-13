@@ -129,6 +129,15 @@ impl App {
             self.layout.picker.y = bottom - self.layout.picker.h;
         }
 
+        if !self.panels.sidebar.visible
+            && self.panels.sidebar.peek
+            && self.panels.sidebar.motion.is_none()
+        {
+            self.layout.sidebar.x = 0.0;
+            self.layout.sidebar_header.x = 0.0;
+            self.layout.tree.x = 0.0;
+        }
+
         self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
         self.place_outline();

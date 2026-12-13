@@ -181,6 +181,12 @@ impl Setting {
             Setting::MarkdownDiagramCollapseTall => {
                 t!("settings-markdown-diagram-collapse-tall")
             }
+            Setting::NewDocDefaultH1 => t!("settings-new-doc-default-h1"),
+            Setting::CollapseTallBlocks => t!("settings-collapse-tall-blocks"),
+            Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
+            Setting::SidebarAutoPeek => t!("settings-sidebar-auto-peek"),
+            Setting::SidebarDensity => t!("settings-sidebar-density"),
+            Setting::OutlineSide => t!("settings-outline-side"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
             Setting::DefaultFileExtension => t!("settings-default-file-extension"),
@@ -233,6 +239,8 @@ impl Setting {
             Setting::SyncFormRemove => t!("settings-sync-form-remove"),
             Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
             Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
+            Setting::ReplayTour => t!("settings-replay-tour"),
+            Setting::Tribute => t!("settings-tribute"),
         }
     }
 
@@ -431,7 +439,15 @@ impl Setting {
             Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
+            Setting::ReplayTour => Some(t!("settings-replay-tour-desc")),
+            Setting::Tribute => Some(t!("settings-tribute-desc")),
             Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
+            Setting::NewDocDefaultH1 => Some(t!("settings-new-doc-default-h1-desc")),
+            Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
+            Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
+            Setting::SidebarAutoPeek => Some(t!("settings-sidebar-auto-peek-desc")),
+            Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
+            Setting::OutlineSide => Some(t!("settings-outline-side-desc")),
             _ => None,
         }
     }
@@ -514,7 +530,9 @@ impl Setting {
             | Setting::StatusBarDateFormat
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
-            | Setting::UpdateChannel => SettingControl::Segmented,
+            | Setting::UpdateChannel
+            | Setting::SidebarDensity
+            | Setting::OutlineSide => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
             Setting::RestoreWindow
             | Setting::RemoteImages
@@ -563,6 +581,10 @@ impl Setting {
             | Setting::MarkdownTableHorizontalScroll
             | Setting::MarkdownMermaidEnabled
             | Setting::MarkdownDiagramCollapseTall
+            | Setting::NewDocDefaultH1
+            | Setting::CollapseTallBlocks
+            | Setting::HeadingShortcutsTypora
+            | Setting::SidebarAutoPeek
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk
@@ -627,9 +649,10 @@ impl Setting {
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
-                SettingControl::CopyValue
-            }
+            Setting::Version
+            | Setting::SyncStatusOverview
+            | Setting::SyncFormWorkspace
+            | Setting::Tribute => SettingControl::CopyValue,
             Setting::ReleaseNotes
             | Setting::Website
             | Setting::Repository
@@ -671,7 +694,8 @@ impl Setting {
             | Setting::ExportSubpageDelete
             | Setting::SyncProfileForm
             | Setting::SyncFormSave
-            | Setting::SyncFormRemove => SettingControl::Button,
+            | Setting::SyncFormRemove
+            | Setting::ReplayTour => SettingControl::Button,
         }
     }
 }

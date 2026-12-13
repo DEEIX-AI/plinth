@@ -78,6 +78,8 @@ pub enum SettingsPart {
     ThemeMixSave,
     /// 顶部主题操作条：还原到已选主题。
     ThemeMixReset,
+    /// 外观设置页内置浅/深色主题色板缩略块。
+    ThemeSwatch(usize),
     /// 「同步」常用文件夹：点击行直接打开该目录。
     SyncFolderOpen(usize),
     /// 「同步」常用文件夹：切换置顶状态。
@@ -626,6 +628,11 @@ impl SettingsLayout {
         }
         if bar.reset.is_some_and(|r| r.contains(x, y)) {
             return Some(SettingsPart::ThemeMixReset);
+        }
+        for (i, (_, _, rect)) in bar.swatches.iter().enumerate() {
+            if rect.contains(x, y) {
+                return Some(SettingsPart::ThemeSwatch(i));
+            }
         }
         for (i, row) in self.sync_folders.rows.iter().enumerate() {
             if row.pin.contains(x, y) {

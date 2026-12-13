@@ -321,6 +321,15 @@ impl Config {
             |name| t!("config-tree-menu-style-invalid", name = name)
         ),
         bool_field!("menuButton", ui_menu_button),
+        bool_field!("sidebarAutoPeek", ui_sidebar_auto_peek),
+        enum_field!("sidebarDensity", ui_sidebar_density, UiDensity, |name| t!(
+            "config-ui-density-invalid",
+            name = name
+        )),
+        enum_field!("outlineSide", ui_outline_side, OutlineSide, |name| t!(
+            "config-outline-side-invalid",
+            name = name
+        )),
         Field {
             key: "accentColor",
             read: |config, value, name, problems| match value.as_str() {
@@ -610,6 +619,9 @@ impl Config {
         bool_field!("hideSyntax", markdown_hide_syntax),
         bool_field!("autoPair", markdown_auto_pair),
         bool_field!("tabEscape", markdown_tab_escape),
+        bool_field!("newDocumentDefaultH1", markdown_new_doc_default_h1),
+        bool_field!("collapseTallBlocks", markdown_collapse_tall_blocks),
+        bool_field!("typoraHeadingShortcuts", markdown_heading_shortcuts_typora),
         IMAGE_FOLDER_FIELD,
         IMAGE_NAME_FIELD,
         IMAGE_INSERT_ACTION_FIELD,

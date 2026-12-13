@@ -72,3 +72,5 @@ config-image-path-style-invalid = { $name } must be "relative", "dot-slash", or 
 config-export-image-scale-invalid = { $name } must be "1x", "2x", "3x", or 1..3; ignored
 config-export-after-action-invalid = { $name } must be "none", "reveal", or "open"; ignored
 config-update-channel-invalid = { $name } must be "stable" or "beta"; ignored
+config-ui-density-invalid = { $name } must be "compact" or "comfortable"; ignored
+config-outline-side-invalid = { $name } must be "left" or "right"; ignored

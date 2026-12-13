@@ -473,6 +473,12 @@ impl App {
                 self.config.attribution_show_highlights != Some(false)
             }
             Setting::CompactFolders => self.config.compact_folders != Some(false),
+            Setting::SidebarAutoPeek => self.config.ui_sidebar_auto_peek != Some(false),
+            Setting::NewDocDefaultH1 => self.config.markdown_new_doc_default_h1 == Some(true),
+            Setting::CollapseTallBlocks => self.config.markdown_collapse_tall_blocks == Some(true),
+            Setting::HeadingShortcutsTypora => {
+                self.config.markdown_heading_shortcuts_typora == Some(true)
+            }
             Setting::MarkdownLineNumbers => self.markdown_line_numbers_on(),
             Setting::MarkdownCodeLineNumbers => self.markdown_code_line_numbers_on(),
             Setting::MarkdownPreserveLineBreaks => self.markdown_preserve_line_breaks(),
@@ -704,6 +710,22 @@ impl App {
             Setting::MarkdownDiagramCollapseTall => {
                 self.config.markdown_diagram_collapse_tall = Some(on);
             }
+            Setting::NewDocDefaultH1 => {
+                self.config.markdown_new_doc_default_h1 = Some(on);
+            }
+            Setting::CollapseTallBlocks => {
+                self.config.markdown_collapse_tall_blocks = Some(on);
+                self.advance_markdown();
+            }
+            Setting::HeadingShortcutsTypora => {
+                self.config.markdown_heading_shortcuts_typora = Some(on);
+            }
+            Setting::SidebarAutoPeek => {
+                self.config.ui_sidebar_auto_peek = Some(on);
+                if !on && self.panels.sidebar.peek {
+                    self.panels.sidebar.peek = false;
+                }
+            }
             Setting::MarkdownTypewriter => {
                 self.config.markdown_typewriter = Some(on);
                 if self.config.markdown_typewriter_sync_focus == Some(true) {
@@ -797,6 +819,7 @@ impl App {
                 | Setting::StatusBar
                 | Setting::AppMenuButton
                 | Setting::TerminalModule
+                | Setting::SidebarAutoPeek
         ) {
             self.relayout();
         }

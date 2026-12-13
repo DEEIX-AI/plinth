@@ -322,6 +322,13 @@ impl WorkspaceRegistry {
         }
     }
 
+    /// Replaces the private workspace pin list for `root`.
+    pub fn set_pins(&mut self, root: &Path, pins: Vec<String>) {
+        if let Some(idx) = self.find_index_by_path(root) {
+            self.workspaces[idx].pinned_files = pins;
+        }
+    }
+
     /// Returns whether `rel_path` is pinned inside the workspace at `root`.
     pub fn is_pinned(&self, root: &Path, rel_path: &str) -> bool {
         self.find_by_path(root)

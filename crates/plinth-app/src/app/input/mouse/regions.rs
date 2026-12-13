@@ -100,6 +100,12 @@ impl App {
                 self.settings.selected = crate::layout::Setting::Theme;
                 self.reset_theme_mix();
             }
+            Some(SettingsPart::ThemeSwatch(i)) => {
+                self.settings.selected = crate::layout::Setting::Theme;
+                if let Some(&(dark, idx, _)) = layout.theme_bar.swatches.get(i) {
+                    self.select_builtin_theme(dark, idx);
+                }
+            }
             Some(SettingsPart::Segment(setting, index)) => {
                 self.settings.selected = setting;
                 self.set_segmented_choice(setting, index);
