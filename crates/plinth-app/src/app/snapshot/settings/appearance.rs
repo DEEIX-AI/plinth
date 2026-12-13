@@ -624,7 +624,8 @@ fn appearance_typography_accent_and_font_picker_ux() {
     app.set_accent_color(Some("#3975B1".to_owned()));
     maybe_shoot(&mut app, "v2_01_appearance_light");
 
-    // 1. 验证内容宽度分段控件：[窄 | 标准 | 宽 | 全宽]
+    // 1. 验证内容宽度分段控件：[窄 | 标准 | 宽 | 全宽] 与「排版」默认状态恢复按钮
+    assert!(app.typography_is_default());
     assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
     app.settings.scroll = 430.0;
     maybe_shoot(&mut app, "v2_01b_appearance_typography");
@@ -692,6 +693,15 @@ fn appearance_typography_accent_and_font_picker_ux() {
     assert_eq!(app.config.markdown_font_size, Some(13.0));
     app.settings_adjust(Setting::LineHeight, true);
     assert_eq!(app.setting_value(Setting::LineHeight).0, "1.6");
+    assert!(!app.typography_is_default());
+    maybe_shoot(&mut app, "v2_01c_appearance_typography_modified");
+
+    // 点击「排版」右侧「恢复默认」后全部排版覆写清空并恢复默认。
+    click_part(&mut app, SettingsPart::TypographyReset);
+    assert!(app.typography_is_default());
+    assert_eq!(app.setting_value(Setting::MarkdownFontSize).0, "15 px");
+    assert_eq!(app.setting_value(Setting::LineHeight).0, "1.5");
+    assert_eq!(app.segmented_index(Setting::ContentWidth), 1);
 
     // 深色模式 + 显式强调色外观预览
     app.settings.scroll = 0.0;

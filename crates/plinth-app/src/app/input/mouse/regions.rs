@@ -106,6 +106,7 @@ impl App {
                 self.close_settings_subpage();
             }
             Some(SettingsPart::FontChainReset) => self.font_subpage_reset(),
+            Some(SettingsPart::TypographyReset) => self.reset_typography_settings(),
             Some(SettingsPart::FontChainUp(i)) => self.font_subpage_move(i, -1),
             Some(SettingsPart::FontChainDown(i)) => self.font_subpage_move(i, 1),
             Some(SettingsPart::FontChainRemove(i)) => self.font_subpage_remove(i),

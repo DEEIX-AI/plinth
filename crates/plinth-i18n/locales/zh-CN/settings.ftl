@@ -66,6 +66,7 @@ settings-section-terminal-input = 输入与关闭
 settings-section-theme = 主题
 settings-section-fonts = 字体
 settings-section-typography = 排版
+settings-typography-reset = 恢复默认
 settings-section-agent-env = 本机环境检测
 settings-section-agent-skill = 安装 Skill（推荐）
 settings-section-agent-prompt = 让 Agent 自己配置

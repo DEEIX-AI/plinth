@@ -90,6 +90,8 @@ pub enum SettingsPart {
     SubpageBack,
     /// 字体二级页面：恢复默认（跟随主题）。
     FontChainReset,
+    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    TypographyReset,
     /// 字体二级页面：上移第 `usize` 项字体优先级。
     FontChainUp(usize),
     /// 字体二级页面：下移第 `usize` 项字体优先级。
@@ -202,6 +204,8 @@ pub struct SettingsLayout {
     pub segments: Vec<(Setting, Vec<Rect>)>,
     /// 外观页「主题」顶栏操作按钮的布局。
     pub theme_bar: themes::ThemeBarLayout,
+    /// 外观页「排版」标题右侧的「恢复默认」按钮。
+    pub typography_reset: Option<Rect>,
     /// 「同步」页常用文件夹列表卡片的布局。
     pub sync_folders: SyncFoldersLayout,
     /// 若处于字体二级页面，则为对应的字体设置项。
@@ -377,6 +381,7 @@ impl SettingsLayout {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         let mut theme_bar = themes::ThemeBarLayout::default();
+        let mut typography_reset = None;
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut sync_folders = SyncFoldersLayout::default();
 
@@ -473,12 +478,24 @@ impl SettingsLayout {
                 (false, title) => title.map(str::to_owned),
             };
             if let Some(title) = heading {
-                let line = Rect::new(
-                    x + SETTINGS_INSET,
-                    y,
-                    (group_w - SETTINGS_INSET).max(0.0),
-                    SETTINGS_TITLE,
-                );
+                let is_typography_section = !searching
+                    && source == SettingsPage::Appearance
+                    && section.items.contains(&Setting::MarkdownFontSize);
+                let title_w = if is_typography_section {
+                    let reset_label = t!("settings-typography-reset");
+                    let reset_w = (measure(SettingsMeasure::SmallText(reset_label)) + 16.0).round();
+                    let reset_rect = Rect::new(
+                        x + group_w - SETTINGS_INSET - reset_w + 8.0,
+                        y,
+                        reset_w,
+                        SETTINGS_TITLE,
+                    );
+                    typography_reset = Some(reset_rect);
+                    (reset_rect.x - (x + SETTINGS_INSET) - 8.0).max(0.0)
+                } else {
+                    (group_w - SETTINGS_INSET).max(0.0)
+                };
+                let line = Rect::new(x + SETTINGS_INSET, y, title_w, SETTINGS_TITLE);
                 headings.push((line, title));
                 y += SETTINGS_TITLE;
             }
@@ -600,6 +617,7 @@ impl SettingsLayout {
             rows,
             segments,
             theme_bar,
+            typography_reset,
             sync_folders,
             font_subpage: active_font_subpage,
             theme_studio: active_theme_studio.is_some(),
@@ -668,6 +686,10 @@ impl SettingsLayout {
         }
         if let Some(sub) = &self.theme_studio_layout {
             return sub.part_at(x, y);
+        }
+
+        if self.typography_reset.is_some_and(|r| r.contains(x, y)) {
+            return Some(SettingsPart::TypographyReset);
         }
 
         let bar = &self.theme_bar;

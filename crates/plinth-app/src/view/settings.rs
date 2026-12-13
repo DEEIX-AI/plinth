@@ -429,6 +429,21 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
     for (rect, title) in &layout.headings {
         widgets::section_heading(app, frame, *rect, title, body);
     }
+    if let Some(reset) = layout.typography_reset
+        && reset.bottom() >= body.y
+        && reset.y <= body.bottom()
+    {
+        let is_default = app.typography_is_default();
+        let hovered = !is_default && app.settings.hover == Some(SettingsPart::TypographyReset);
+        if hovered {
+            frame.rect_clipped(reset.inset(2.0, 2.0), p.accent.alpha(0.10), 6.0, body);
+        }
+        let text = t!("settings-typography-reset");
+        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
+        let tx = reset.right() - 8.0 - w;
+        let color = if is_default { p.text_dim } else { p.accent };
+        ui_text_small(frame, app, tx, reset, text, color, body);
+    }
     for &group in &layout.groups {
         widgets::card_surface(frame, p, group, body);
     }

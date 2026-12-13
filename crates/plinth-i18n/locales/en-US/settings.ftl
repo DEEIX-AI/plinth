@@ -66,6 +66,7 @@ settings-section-terminal-input = Input & Closing
 settings-section-theme = Theme
 settings-section-fonts = Fonts
 settings-section-typography = Typography
+settings-typography-reset = Reset Defaults
 settings-section-agent-env = Local Environment Probe
 settings-section-agent-skill = Install the Skill (Recommended)
 settings-section-agent-prompt = Let Your Agent Set It Up
