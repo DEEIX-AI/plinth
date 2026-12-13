@@ -94,7 +94,7 @@ pub(crate) struct MarkdownPreview {
     checked: Option<u64>,
     parse_options: markdown::ParseOptions,
     /// 正在后台解析的版本号（`revision`）。
-    pending: Option<u64>,
+    pub(crate) pending: Option<u64>,
     /// 首次为当前文档发起后台解析的时刻：在该文档拿到第一份解析结果前，用于配合
     /// [`App::holding_frame`] 保留上一帧，避免大文档切换时闪出一帧空白。
     pub(crate) first_parse_since: Option<(DocumentId, web_time::Instant)>,
@@ -179,7 +179,7 @@ pub(crate) struct MarkdownPreview {
     /// 在右侧滚动时直接对齐左侧，并记录该状态。
     pub synced: Option<(DocumentId, f64, f32)>,
     /// 可编辑预览中拖动选择文字的状态。
-    live_drag: Option<live_selection::LiveDrag>,
+    pub(crate) live_drag: Option<live_selection::LiveDrag>,
     /// 可编辑预览的交互与导航状态（空段收回、目标列、折行归属、编辑态和光标跟随）。
     /// 下一次重排时各块滑动到新位置（见 [`BlockMotion`]）：表格工具增删行列后置位。
     ///

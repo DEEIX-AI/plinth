@@ -137,6 +137,8 @@ pub(crate) struct ImagePool {
     recent_bytes: usize,
     /// 图片全部作废的计数：联网设置改变或切换文档时递增，触发整份重排。
     version: u64,
+    /// 图片加载结果或已渲染像素发生变化时递增，用于使像素滚动搬运快照失效。
+    paint_rev: u64,
 }
 
 impl ImagePool {
@@ -158,6 +160,17 @@ impl ImagePool {
         self.recent.clear();
         self.recent_bytes = 0;
         self.version += 1;
+        self.paint_rev = self.paint_rev.wrapping_add(1);
+    }
+
+    /// 当前图片绘制版本号。
+    pub(crate) fn paint_rev(&self) -> u64 {
+        self.paint_rev
+    }
+
+    /// 是否有刚读好待并入排版的新图片。
+    pub(crate) fn has_pending_loaded(&self) -> bool {
+        !self.loaded.is_empty()
     }
 
     /// 切换文档时保留有界数量的最近本地渲染图片供切回时首帧复用，释放内嵌媒体与待刷新队列。
@@ -226,6 +239,7 @@ impl ImagePool {
         self.loaded_since = None;
         self.loading_count = 0;
         self.version += 1;
+        self.paint_rev = self.paint_rev.wrapping_add(1);
         if seed_recent {
             for cached in &self.recent {
                 self.slots.insert(cached.path.clone(), cached.to_slot());
@@ -271,6 +285,7 @@ impl ImagePool {
             }
             self.recount_loading();
             self.version += 1;
+            self.paint_rev = self.paint_rev.wrapping_add(1);
         }
     }
 
@@ -328,6 +343,7 @@ impl ImagePool {
         if removed {
             self.recount_loading();
             self.version += 1;
+            self.paint_rev = self.paint_rev.wrapping_add(1);
         }
     }
 
@@ -382,6 +398,7 @@ impl ImagePool {
         self.slots.insert(path.clone(), slot);
         self.loaded.push(path);
         self.loaded_since.get_or_insert(now);
+        self.paint_rev = self.paint_rev.wrapping_add(1);
         true
     }
 
@@ -421,6 +438,7 @@ impl ImagePool {
             pixels.retain(|p| (p.width, p.height) != size);
             pixels.insert(0, drawn);
             pixels.truncate(SIZES);
+            self.paint_rev = self.paint_rev.wrapping_add(1);
         }
     }
 
@@ -439,6 +457,7 @@ impl ImagePool {
                     self.loaded.push(path.to_path_buf());
                 }
                 self.loaded_since.get_or_insert_with(web_time::Instant::now);
+                self.paint_rev = self.paint_rev.wrapping_add(1);
             }
         }
     }

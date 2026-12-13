@@ -46,8 +46,12 @@ impl Region {
             return;
         }
         let mut merged = rect;
-        let overlaps = |a: IRect, b: IRect| !a.intersect(b).is_empty();
-        while let Some(i) = (0..self.count).find(|&i| overlaps(self.rects[i], merged)) {
+        let touches = |a: IRect, b: IRect| {
+            !a.intersect(b).is_empty()
+                || (a.x0 == b.x0 && a.x1 == b.x1 && (a.y1 == b.y0 || b.y1 == a.y0))
+                || (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0))
+        };
+        while let Some(i) = (0..self.count).find(|&i| touches(self.rects[i], merged)) {
             merged = self.rects[i].union(merged);
             self.remove(i);
         }
@@ -262,8 +266,7 @@ mod tests {
         assert_eq!(moved, Some((scroll, (0, -20))));
         let rects: Vec<_> = planned.iter().copied().collect();
         assert!(rects.contains(&IRect::new(300, 10, 20, 20)));
-        assert!(rects.contains(&IRect::new(20, 210, 200, 10)));
-        assert!(rects.contains(&IRect::new(20, 200, 200, 10)));
+        assert!(rects.contains(&IRect::new(20, 200, 200, 20)));
 
         // Mismatched scroll rects fall back to redrawing both moved rects without moving.
         let other = IRect::new(30, 30, 100, 100);
@@ -277,5 +280,50 @@ mod tests {
             plan(d_cur, Some((scroll, (0, -195))), Some(2), all, &history).unwrap();
         assert!(moved_huge.is_none());
         assert!(planned_huge.iter().any(|r| r.intersect(scroll) == scroll));
+    }
+
+    #[test]
+    fn region_merges_collinear_touching_rects_and_keeps_scroll_plus_floating_bar_under_budget() {
+        let mut r = Region::EMPTY;
+        r.add(IRect::new(0, 1544, 1284, 120));
+        r.add(IRect::new(0, 1664, 1284, 96));
+        assert_eq!(r.iter().count(), 1);
+        assert_eq!(
+            r.iter().next().copied(),
+            Some(IRect::new(0, 1544, 1284, 216))
+        );
+
+        let mut horiz = Region::EMPTY;
+        horiz.add(IRect::new(0, 10, 50, 20));
+        horiz.add(IRect::new(50, 10, 30, 20));
+        assert_eq!(horiz.iter().count(), 1);
+        assert_eq!(
+            horiz.iter().next().copied(),
+            Some(IRect::new(0, 10, 80, 20))
+        );
+
+        let all = IRect::new(0, 0, 1320, 1760);
+        let total = i64::from(all.x1) * i64::from(all.y1);
+        let scroll = IRect::new(0, 76, 1284, 1588);
+        let mut d_step = Region::EMPTY;
+        d_step.add(IRect::new(0, 1544, 1284, 120));
+        d_step.add(IRect::new(1284, 76, 36, 1684));
+        d_step.add(IRect::new(0, 1664, 1284, 96));
+
+        let mut history = [None; HISTORY];
+        history[0] = Some(Change {
+            damage: d_step,
+            moved: Some((scroll, (0, -120))),
+        });
+        history[1] = Some(Change {
+            damage: d_step,
+            moved: Some((scroll, (0, -120))),
+        });
+
+        let (planned, moved) =
+            plan(d_step, Some((scroll, (0, -120))), Some(3), all, &history).unwrap();
+        assert_eq!(moved, Some((scroll, (0, -360))));
+        assert_eq!(planned.iter().count(), 2);
+        assert!(planned.area() * 10 < total * 6);
     }
 }

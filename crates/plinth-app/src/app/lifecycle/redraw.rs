@@ -90,13 +90,21 @@ impl App {
         }
         let scrolled = self.begin_scroll_frame();
         let pending_damage = std::mem::replace(&mut self.frame.damage, FrameDamage::Idle);
-        let cur_scroll = self.clean_editor_scroll_snapshot(renderer.scale_factor());
+        let scale = renderer.scale_factor();
+        let cur_scroll = self
+            .clean_editor_scroll_snapshot(scale)
+            .map(ScrollSnapshot::Text)
+            .or_else(|| {
+                self.clean_markdown_scroll_snapshot(scale)
+                    .map(ScrollSnapshot::Markdown)
+            });
         if !full_redraw_forced() && !renderer.is_invalidated() {
             if let FrameDamage::Partial(rects) = pending_damage {
                 for rect in rects {
                     renderer.damage_next_frame(rect);
                 }
-            } else if let (Some(prev), Some(cur)) = (&self.frame.scroll_snapshot, &cur_scroll)
+            } else if let (Some(ScrollSnapshot::Text(prev)), Some(ScrollSnapshot::Text(cur))) =
+                (&self.frame.scroll_snapshot, &cur_scroll)
                 && prev.doc_id == cur.doc_id
                 && prev.revision == cur.revision
                 && prev.selection == cur.selection
@@ -137,6 +145,70 @@ impl App {
                         if self.layout.minimap.w > 0.0 {
                             renderer.damage_next_frame(self.layout.minimap);
                         }
+                    }
+                }
+            } else if let (
+                Some(ScrollSnapshot::Markdown(prev)),
+                Some(ScrollSnapshot::Markdown(cur)),
+            ) = (&self.frame.scroll_snapshot, &cur_scroll)
+                && prev.doc_id == cur.doc_id
+                && prev.revision == cur.revision
+                && prev.parse_serial == cur.parse_serial
+                && prev.theme_rev == cur.theme_rev
+                && prev.font_rev == cur.font_rev
+                && prev.images_paint_rev == cur.images_paint_rev
+                && prev.table_widths_rev == cur.table_widths_rev
+                && prev.widgets_hash == cur.widgets_hash
+                && prev.live_editing == cur.live_editing
+                && prev.live_caret == cur.live_caret
+                && prev.selection == cur.selection
+                && prev.content_height == cur.content_height
+                && prev.area == cur.area
+                && prev.window_area == cur.window_area
+                && prev.scale == cur.scale
+                && prev.status_mode == cur.status_mode
+                && prev.blink_visible == cur.blink_visible
+                && prev.editor_focused == cur.editor_focused
+                && prev.dark == cur.dark
+                && prev.hover == cur.hover
+                && self.window_frame_chrome().is_none()
+            {
+                let dy = prev.scroll_y - cur.scroll_y;
+                let floating_h = if cur.status_mode == plinth_config::StatusBarMode::Floating {
+                    48.0
+                } else {
+                    0.0
+                };
+                let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
+                let split_x = (((cur.area.right() - right_pad) * cur.scale).floor() / cur.scale)
+                    .clamp(cur.area.x, cur.area.right());
+                let scroll_w = (split_x - cur.area.x).max(0.0);
+                let bar_w = (cur.area.right() - split_x).max(0.0);
+                let split_y = if floating_h > 0.0 {
+                    (((cur.area.bottom() - floating_h) * cur.scale).floor() / cur.scale)
+                        .clamp(cur.area.y, cur.area.bottom())
+                } else {
+                    cur.area.bottom()
+                };
+                let scroll_h = (split_y - cur.area.y).max(0.0);
+                let float_h = (cur.area.bottom() - split_y).max(0.0);
+                if dy.abs() > 0.0
+                    && dy.abs() < scroll_h
+                    && scroll_w > 0.0
+                    && self.markdown_hover_clear_for_scroll(cur.area, dy)
+                {
+                    renderer.scroll_next_frame(
+                        Rect::new(cur.area.x, cur.area.y, scroll_w, scroll_h),
+                        0.0,
+                        dy,
+                    );
+                    if bar_w > 0.0 {
+                        renderer
+                            .damage_next_frame(Rect::new(split_x, cur.area.y, bar_w, cur.area.h));
+                    }
+                    if float_h > 0.0 {
+                        renderer
+                            .damage_next_frame(Rect::new(cur.area.x, split_y, scroll_w, float_h));
                     }
                 }
             }
@@ -306,12 +378,12 @@ impl App {
         }
     }
 
-    /// 采集当前处于干净纯文本编辑态时的滚动快照；若存在浮层、分栏、折行动画、粘滞行或水平滚动条
-    /// 等不满足像素搬运条件的界面元素则返回 `None`。
-    fn clean_editor_scroll_snapshot(&mut self, scale: f32) -> Option<ScrollSnapshot> {
-        let clean_ui = !self.settings.standalone
+    /// 判断当前全局界面是否存在浮层、面板或过渡动画等会妨碍编辑区像素搬运的状态。
+    fn clean_scroll_chrome(&self) -> bool {
+        !self.settings.standalone
             && !self.settings.open
             && self.settings.motion.is_none()
+            && !self.library_shown()
             && self.overlays.form_dialog.is_none()
             && self.overlays.alert.is_none()
             && self.popup().is_none()
@@ -337,6 +409,7 @@ impl App {
             && self.tabs.closing.is_empty()
             && self.tabs.opening.is_empty()
             && !self.status.motion.moving()
+            && self.status.floating_fade_at.is_none()
             && self.active_conflict().is_none()
             && self.file_hover().is_none()
             && self.tree_dragging().is_none()
@@ -345,6 +418,12 @@ impl App {
             && self.panels.global.overflow.is_none()
             && self.panes.drop.is_none()
             && self.ime.preedit.is_empty()
+    }
+
+    /// 采集当前处于干净纯文本编辑态时的滚动快照；若存在浮层、分栏、折行动画、粘滞行或水平滚动条
+    /// 等不满足像素搬运条件的界面元素则返回 `None`。
+    fn clean_editor_scroll_snapshot(&mut self, scale: f32) -> Option<TextScrollSnapshot> {
+        let clean_ui = self.clean_scroll_chrome()
             && !self.markdown_focus()
             && self.pointer.hover != Hover::Gutter
             && self.text_content_w == 0.0
@@ -359,7 +438,7 @@ impl App {
         let lh = self.fonts.line_height;
         let scroll_y =
             (crate::layout::drawn_scroll_line(doc.scroll_line, lh) * f64::from(lh)) as f32;
-        Some(ScrollSnapshot {
+        Some(TextScrollSnapshot {
             doc_id: doc.id,
             revision: doc.revision,
             selection: doc.selection,
@@ -375,6 +454,145 @@ impl App {
             editor_focused: self.window.focused && self.focus == Focus::Editor,
             dark: self.palette.dark,
             hover: self.pointer.hover,
+        })
+    }
+
+    /// 滚动前后光标均未落在 Markdown 交互命中区（代码块、链接、图片、表格或控件）上时返回 `true`。
+    fn markdown_hover_clear_for_scroll(&self, area: Rect, dy: f32) -> bool {
+        let (mx, my) = self.mouse();
+        if !area.contains(mx, my) {
+            return true;
+        }
+        if self.pointer.hover != Hover::None {
+            return false;
+        }
+        let touches = |px: f32, py: f32| {
+            self.hits.markdown_codes.iter().any(|r| r.contains(px, py))
+                || self
+                    .hits
+                    .markdown_links
+                    .iter()
+                    .any(|(r, _)| r.contains(px, py))
+                || self
+                    .hits
+                    .markdown_images
+                    .iter()
+                    .any(|img| img.rect.contains(px, py))
+                || self
+                    .hits
+                    .markdown_tables
+                    .iter()
+                    .any(|tbl| tbl.visible.contains(px, py))
+                || self
+                    .hits
+                    .markdown_widget_actions
+                    .iter()
+                    .any(|(r, _)| r.contains(px, py))
+        };
+        !touches(mx, my) && !touches(mx, my - dy)
+    }
+
+    /// 采集当前处于干净全文 Markdown 预览态时的滚动快照；若存在浮层、块动画、交互挂件或即将触发
+    /// 窗口范围重排则退回全量重绘（返回 `None`）。
+    fn clean_markdown_scroll_snapshot(&mut self, scale: f32) -> Option<MarkdownScrollSnapshot> {
+        if !self.clean_scroll_chrome() || self.dragging() || self.has_seamless_popover() {
+            return None;
+        }
+        let area = self.markdown_shown_area()?;
+        if area != self.layout.editor || area.w <= 0.0 || area.h <= 0.0 {
+            return None;
+        }
+        let live_caret = (self.markdown_live() && self.live_caret_shown())
+            .then(|| self.live_caret_source())
+            .flatten();
+        let live_editing = self.live_editing();
+        let status_mode = self.status_bar_mode();
+        let theme_rev = self.theme_rev;
+        let font_rev = self.font_rev;
+        let dark = self.palette.dark;
+        let window_area = self.layout.window;
+        let blink_visible = self.blink.visible;
+        let editor_focused = self.window.focused && self.focus == Focus::Editor;
+        let hover = self.pointer.hover;
+        let doc = self.editor.active()?;
+        let doc_id = doc.id;
+        let revision = doc.revision;
+        let selection = doc.selection;
+
+        let md = &self.preview.markdown;
+        if md.area != area
+            || md.doc != Some(doc_id)
+            || !md.is_checked(revision)
+            || md.pending.is_some()
+            || md.animating()
+            || md.motion.is_some()
+            || md.toggled_now.is_some()
+            || md.property_layout_dirty
+            || md.images.has_pending_loaded()
+            || md.diagram.is_some()
+            || md.toolbar.is_some()
+            || md.link_hover.is_some()
+            || md.link_popover.is_some()
+            || md.math_popover.is_some()
+            || md.resizing.is_some()
+            || md.table_col_resize.is_some()
+            || md.table_drag.is_some()
+            || md.table_selection.is_some()
+            || md.selection.is_some()
+            || md.live_drag.is_some()
+            || md.suggest.at.is_some()
+            || md.blocks.selection.is_some()
+            || md.blocks.drag.is_some()
+            || md.blocks.marquee.is_some()
+            || md.blocks.fx.animating()
+            || md.blocks.hover_unit.is_some()
+            || md.code_hover.is_some()
+            || md.image_hover.is_some()
+            || md.table_hover.is_some()
+        {
+            return None;
+        }
+
+        let laid = md.session.layout.as_ref()?;
+        if laid.pending() {
+            return None;
+        }
+        let scroll_y = crate::layout::drawn_scroll(md.scroll().min(md.max_scroll()));
+        let pad = if area.w >= 600.0 {
+            crate::app::preview::markdown::laid::PAD
+        } else {
+            crate::app::preview::markdown::laid::PAD_NARROW
+        };
+        let near = crate::app::preview::markdown::laid::Near {
+            rows: (scroll_y - pad - area.h, scroll_y - pad + area.h * 2.0),
+            blocks: Vec::new(),
+        };
+        if laid.near().is_some_and(|kept| !kept.covers(&near, area.h)) {
+            return None;
+        }
+
+        Some(MarkdownScrollSnapshot {
+            doc_id,
+            revision,
+            parse_serial: md.parse_serial,
+            theme_rev,
+            font_rev,
+            images_paint_rev: md.images.paint_rev(),
+            table_widths_rev: md.table_widths_rev,
+            widgets_hash: md.session.decorations.block_widget_fingerprint(),
+            live_editing,
+            live_caret,
+            selection,
+            scroll_y,
+            content_height: md.height,
+            area,
+            window_area,
+            scale,
+            status_mode,
+            blink_visible,
+            editor_focused,
+            dark,
+            hover,
         })
     }
 

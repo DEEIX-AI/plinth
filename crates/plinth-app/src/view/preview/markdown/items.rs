@@ -85,6 +85,7 @@ pub(super) fn draw_blocks(
     let mut images = Vec::new();
     let mut shown = Vec::new();
     let mut bars = Vec::new();
+    let damage = frame.damage_rect();
     let first = if ctx.drag_paint.is_some() {
         0
     } else {
@@ -155,12 +156,16 @@ pub(super) fn draw_blocks(
         // 刚显示原文的块：渲染结果另有偏移，原文裁剪到渲染结果的上边缘。
         let inner = motion.and_then(|m| m.inner(i));
         let reach = inner.map_or(0.0, |(_, d)| d.abs());
+        let block_in_damage = top + block.height + reach + drag_reach >= damage.y - 4.0
+            && top - reach - drag_reach <= damage.bottom() + 4.0
+            && area.right() >= damage.x
+            && area.x <= damage.right();
         block.visible(
             area.y - top - reach - drag_reach,
             area.bottom() - top + reach + drag_reach,
             &mut shown,
         );
-        if let Some(leaving) = motion.and_then(|m| m.leaving(i)) {
+        if block_in_damage && let Some(leaving) = motion.and_then(|m| m.leaving(i)) {
             let at = origin_y + laid.top(i) + leaving.offset * (1.0 - fade);
             let clip = Rect::new(whole.x, whole.y, whole.w, (top - whole.y).max(0.0));
             let alpha = 1.0 - motion.map_or(1.0, |m| m.clock.linear());
@@ -168,30 +173,36 @@ pub(super) fn draw_blocks(
             frame.with_opacity(alpha, |frame| draw_plain(frame, source, (left, at), clip));
         }
         // The inline YAML editor paints directly on the panel, replacing the preview text.
-        let yaml_editor = (i == 0 && ctx.editing_yaml)
+        let yaml_editor = (block_in_damage && i == 0 && ctx.editing_yaml)
             .then(|| block.property_control_box(&PropertyControl::Raw))
             .flatten();
-        let is_toc_block = md.session.parsed.as_ref().is_some_and(|parsed| {
-            parsed.has_toc
-                && matches!(
-                    parsed.blocks.get(i),
-                    Some(plinth_preview::markdown::Block::List(None, items))
-                        if items.first().is_some_and(|it| matches!(
-                            it.blocks.first(),
-                            Some(plinth_preview::markdown::Block::Paragraph(inline))
-                                if inline.map.is_empty() && !inline.links.is_empty()
-                        ))
-                )
-        });
+        let is_toc_block = || {
+            md.session.parsed.as_ref().is_some_and(|parsed| {
+                parsed.has_toc
+                    && matches!(
+                        parsed.blocks.get(i),
+                        Some(plinth_preview::markdown::Block::List(None, items))
+                            if items.first().is_some_and(|it| matches!(
+                                it.blocks.first(),
+                                Some(plinth_preview::markdown::Block::Paragraph(inline))
+                                    if inline.map.is_empty() && !inline.links.is_empty()
+                            ))
+                    )
+            })
+        };
         frame.with_fade(p.editor_bg, opacity, |frame| {
             let items = block.items();
-            let row_selection = ctx.live_selection.filter(|_| {
-                inner.is_none()
-                    && motion.is_none_or(|m| !m.moving())
-                    && !shown.iter().any(|&k| {
-                        matches!(items[k as usize], Item::Code { .. } | Item::Table { .. })
-                    })
-            });
+            let row_selection = if block_in_damage {
+                ctx.live_selection.filter(|_| {
+                    inner.is_none()
+                        && motion.is_none_or(|m| !m.moving())
+                        && !shown.iter().any(|&k| {
+                            matches!(items[k as usize], Item::Code { .. } | Item::Table { .. })
+                        })
+                })
+            } else {
+                None
+            };
             if let Some(range) = row_selection {
                 selection::draw(
                     frame,
@@ -204,23 +215,23 @@ pub(super) fn draw_blocks(
                     ctx.selection_color,
                 );
             }
-            let hovered_property = (i == 0 && ctx.property_hover)
-                .then(|| {
-                    shown.iter().find_map(|&index| {
-                        let Item::Control {
-                            rect,
-                            handle: PropertyControl::Row(index, RowAction::Highlight),
-                        } = &items[index as usize]
-                        else {
-                            return None;
-                        };
-                        fixed(rect)
-                            .intersect(area)
-                            .contains(mouse.0, mouse.1)
-                            .then_some(*index)
-                    })
+            let hovered_property = if block_in_damage && i == 0 && ctx.property_hover {
+                shown.iter().find_map(|&index| {
+                    let Item::Control {
+                        rect,
+                        handle: PropertyControl::Row(index, RowAction::Highlight),
+                    } = &items[index as usize]
+                    else {
+                        return None;
+                    };
+                    fixed(rect)
+                        .intersect(area)
+                        .contains(mouse.0, mouse.1)
+                        .then_some(*index)
                 })
-                .flatten();
+            } else {
+                None
+            };
             let block_start = laid.block_range(i).map_or(0, |r| r.start);
             for (k, item) in shown.iter().map(|&k| (k as usize, &items[k as usize])) {
                 let drag_shift = if drag_units.is_empty() {
@@ -263,6 +274,27 @@ pub(super) fn draw_blocks(
                         color,
                         span,
                     } => {
+                        if !block_in_damage {
+                            continue;
+                        }
+                        let ty = top + baseline;
+                        let pad_y = size * 1.8 + 4.0;
+                        if ty + pad_y < damage.y || ty - pad_y > damage.bottom() {
+                            continue;
+                        }
+                        let pad_x = size * 1.8 + 4.0;
+                        let tx = left + *x;
+                        if tx - pad_x > damage.right() {
+                            continue;
+                        }
+                        if let Some(span) = span.as_ref() {
+                            let span_w: f32 = span.advances.iter().sum();
+                            if tx + span_w + pad_x < damage.x {
+                                continue;
+                            }
+                        } else if tx + (text.len() as f32) * size * 2.5 + pad_x < damage.x {
+                            continue;
+                        }
                         if yaml_editor.is_some_and(|(y, h)| (y..y + h).contains(baseline)) {
                             continue;
                         }
@@ -291,9 +323,17 @@ pub(super) fn draw_blocks(
                         rect,
                         color,
                         radius,
-                    } => frame.rect_clipped(at(rect), *color, *radius, area),
+                    } => {
+                        let r = at(rect);
+                        if block_in_damage && frame.intersects_damage(r) {
+                            frame.rect_clipped(r, *color, *radius, area);
+                        }
+                    }
                     Item::Corners { rect, color, radii } => {
-                        frame.rect_corners(at(rect), *color, *radii, area);
+                        let r = at(rect);
+                        if block_in_damage && frame.intersects_damage(r) {
+                            frame.rect_corners(r, *color, *radii, area);
+                        }
                     }
                     Item::Image {
                         rect,
@@ -313,7 +353,9 @@ pub(super) fn draw_blocks(
                         let drawn = md.images.pixels_for(path, size);
                         match drawn {
                             Some(px) => {
-                                frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area)
+                                if block_in_damage && frame.intersects_damage(r) {
+                                    frame.pixels((r.x, r.y), px.width, px.height, &px.rgba, area);
+                                }
                             }
                             None => wanted.push((path.clone(), size)),
                         }
@@ -328,18 +370,22 @@ pub(super) fn draw_blocks(
                         if r.w <= 0.0 || r.h <= 0.0 {
                             continue;
                         }
-                        draw_control_item(
-                            frame,
-                            p,
-                            r,
-                            handle,
-                            ctx.property_hover,
-                            hovered_property,
-                            ctx.active_property,
-                            mouse,
-                            area,
-                            hits,
-                        );
+                        if block_in_damage && frame.intersects_damage(r) {
+                            draw_control_item(
+                                frame,
+                                p,
+                                r,
+                                handle,
+                                ctx.property_hover,
+                                hovered_property,
+                                ctx.active_property,
+                                mouse,
+                                area,
+                                hits,
+                            );
+                        } else {
+                            hits.push_control(r, ControlHandle::Property(handle.clone()));
+                        }
                     }
                     Item::Link {
                         rect,
@@ -348,7 +394,9 @@ pub(super) fn draw_blocks(
                     } => {
                         let r = at(rect).intersect(area);
                         if r.w > 0.0 && r.h > 0.0 {
-                            if let Some((line, color)) = underline
+                            if block_in_damage
+                                && frame.intersects_damage(r)
+                                && let Some((line, color)) = underline
                                 && r.contains(mouse.0, mouse.1)
                             {
                                 frame.rect_clipped(at(line), *color, 0.0, area);
@@ -356,7 +404,11 @@ pub(super) fn draw_blocks(
                             if let Some(rel) = url.strip_prefix(CALLOUT)
                                 && let Ok(rel) = rel.parse::<usize>()
                             {
-                                if ctx.live && r.contains(mouse.0, mouse.1) {
+                                if block_in_damage
+                                    && frame.intersects_damage(r)
+                                    && ctx.live
+                                    && r.contains(mouse.0, mouse.1)
+                                {
                                     frame.rect_clipped(r, p.hover, 5.0, area);
                                 }
                                 let start = laid.block_range(i).map_or(0, |br| br.start);
@@ -369,7 +421,7 @@ pub(super) fn draw_blocks(
                             }
                             let idx = hits.markdown_links.len();
                             hits.markdown_links.push((r, url.to_string()));
-                            if is_toc_block && url.starts_with('#') {
+                            if is_toc_block() && url.starts_with('#') {
                                 hits.markdown_direct_links.push(idx);
                             }
                         }
@@ -380,7 +432,9 @@ pub(super) fn draw_blocks(
                         source,
                     } => {
                         let r = at(rect);
-                        draw_check(frame, p, r, *checked, area);
+                        if block_in_damage && frame.intersects_damage(r) {
+                            draw_check(frame, p, r, *checked, area);
+                        }
                         // 可点击范围比框向外扩展一圈，较小的框也易于点中。
                         let hit = r.inset(-3.0, -3.0).intersect(area);
                         if hit.w > 0.0 && hit.h > 0.0 {
@@ -390,18 +444,33 @@ pub(super) fn draw_blocks(
                         }
                     }
                     Item::Path {
+                        rect,
                         strokes,
                         width,
                         color,
                         ..
                     } => {
+                        let pad = *width + 2.0;
+                        if !block_in_damage || !frame.intersects_damage(at(rect).inset(-pad, -pad))
+                        {
+                            continue;
+                        }
                         let moved: Vec<Stroke> = strokes
                             .iter()
                             .map(|&s| plinth_typeset::shift(s, left, top))
                             .collect();
                         frame.stroke(&moved, *width, *color, area);
                     }
-                    Item::Polygon { points, color, .. } => {
+                    Item::Polygon {
+                        rect,
+                        points,
+                        color,
+                        ..
+                    } => {
+                        if !block_in_damage || !frame.intersects_damage(at(rect).inset(-2.0, -2.0))
+                        {
+                            continue;
+                        }
                         let moved: Vec<(f32, f32)> =
                             points.iter().map(|&(x, y)| (x + left, y + top)).collect();
                         frame.polygon(&moved, *color, area);
@@ -436,14 +505,19 @@ pub(super) fn draw_blocks(
                         fence,
                         diagram,
                     } => {
-                        draw_code_item(
-                            frame,
-                            ctx,
-                            i,
-                            (at(rect), text, lang, *fence, *diagram),
-                            area,
-                            hits,
-                        );
+                        let r = at(rect);
+                        if block_in_damage && frame.intersects_damage(r) {
+                            draw_code_item(
+                                frame,
+                                ctx,
+                                i,
+                                (r, text, lang, *fence, *diagram),
+                                area,
+                                hits,
+                            );
+                        } else {
+                            hits.markdown_codes.push(r);
+                        }
                     }
                 }
             }

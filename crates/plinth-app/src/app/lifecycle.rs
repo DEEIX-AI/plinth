@@ -38,7 +38,7 @@ pub(in crate::app) enum FrameDamage {
 
 /// 上一帧纯文本编辑区的视图快照，用于判定下一帧是否符合整块像素滚动搬运条件。
 #[derive(Debug, Clone, PartialEq)]
-pub(in crate::app) struct ScrollSnapshot {
+pub(in crate::app) struct TextScrollSnapshot {
     pub(in crate::app) doc_id: plinth_editor::DocumentId,
     pub(in crate::app) revision: u64,
     pub(in crate::app) selection: plinth_core::Selection,
@@ -54,6 +54,39 @@ pub(in crate::app) struct ScrollSnapshot {
     pub(in crate::app) editor_focused: bool,
     pub(in crate::app) dark: bool,
     pub(in crate::app) hover: Hover,
+}
+
+/// 上一帧 Markdown 全文预览的视图快照，用于判定下一帧是否符合整块像素滚动搬运条件。
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) struct MarkdownScrollSnapshot {
+    pub(in crate::app) doc_id: plinth_editor::DocumentId,
+    pub(in crate::app) revision: u64,
+    pub(in crate::app) parse_serial: usize,
+    pub(in crate::app) theme_rev: u64,
+    pub(in crate::app) font_rev: u64,
+    pub(in crate::app) images_paint_rev: u64,
+    pub(in crate::app) table_widths_rev: u64,
+    pub(in crate::app) widgets_hash: u64,
+    pub(in crate::app) live_editing: bool,
+    pub(in crate::app) live_caret: Option<usize>,
+    pub(in crate::app) selection: plinth_core::Selection,
+    pub(in crate::app) scroll_y: f32,
+    pub(in crate::app) content_height: f32,
+    pub(in crate::app) area: Rect,
+    pub(in crate::app) window_area: Rect,
+    pub(in crate::app) scale: f32,
+    pub(in crate::app) status_mode: plinth_config::StatusBarMode,
+    pub(in crate::app) blink_visible: bool,
+    pub(in crate::app) editor_focused: bool,
+    pub(in crate::app) dark: bool,
+    pub(in crate::app) hover: Hover,
+}
+
+/// 上一帧编辑区/预览区的视图快照。
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) enum ScrollSnapshot {
+    Text(TextScrollSnapshot),
+    Markdown(MarkdownScrollSnapshot),
 }
 
 /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。

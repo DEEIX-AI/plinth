@@ -152,3 +152,124 @@ fn invariant_18_showcase_document_format_coverage_and_stability() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn markdown_preview_scroll_blitting_matches_full_redraw_across_triple_buffers() {
+    use plinth_config::StatusBarMode;
+
+    let mut body = String::from("# Scroll Blit Test\n\n");
+    for i in 0..40 {
+        body.push_str(&format!(
+            "## Section {i}\n\nParagraph {i} with **bold**, *italic*, `inline_code`, 中文混排内容，and [link](https://example.com/{i}).\n\n> Quote block {i} across multiple words for wrapping coverage.\n\n- List item A ({i})\n- List item B ({i})\n\n```rust\nfn step_{i}() -> usize {{ {i} }}\n```\n\n"
+        ));
+    }
+    let dir = sample_folder("md-scroll-blit-triple");
+    let path = dir.join("SCROLL.md");
+    std::fs::write(&path, &body).unwrap();
+
+    for mode in [StatusBarMode::Floating, StatusBarMode::Bar] {
+        for scale in [SCALE, 1.5f32] {
+            let setup = |dir_path: &Path| {
+                let mut app = app_with(dir_path, false);
+                app.panels.sidebar.legacy_chrome = false;
+                app.config.status_bar_mode = Some(mode);
+                let palette = app.palette;
+                app.frame.renderer = Some(
+                    Renderer::offscreen_with_glyphs(
+                        SIZE.0,
+                        SIZE.1,
+                        scale,
+                        palette.frame_bg,
+                        shared_default_glyphs(),
+                    )
+                    .with_buffers(3),
+                );
+                app.pointer.mouse = (-10.0, -10.0);
+                app.set_preview_mode(PreviewMode::Preview);
+                app.wait_for_markdown();
+                app.redraw();
+                app.wait_for_markdown();
+                app.redraw();
+                app
+            };
+
+            let mut blitted = setup(&path);
+            let mut reference = setup(&path);
+            assert_eq!(
+                blitted
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .unwrap()
+                    .image()
+                    .unwrap()
+                    .pixels,
+                reference
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .unwrap()
+                    .image()
+                    .unwrap()
+                    .pixels,
+                "initial frame mismatch for mode {mode:?} scale {scale}"
+            );
+
+            let mut moved_frames = 0usize;
+            for (step, delta) in [-60.0f32, -48.0, -120.0, 36.0, 72.0, -60.0]
+                .into_iter()
+                .enumerate()
+            {
+                blitted.scroll_markdown(delta);
+                blitted.redraw();
+                assert!(
+                    matches!(
+                        blitted.frame.scroll_snapshot,
+                        Some(crate::app::lifecycle::ScrollSnapshot::Markdown(_))
+                    ),
+                    "expected markdown scroll snapshot at step {step} ({mode:?}, scale {scale})"
+                );
+                let moved = blitted.frame.renderer.as_ref().unwrap().last_frame_moved();
+                if moved {
+                    moved_frames += 1;
+                }
+                if step >= 2 {
+                    assert!(
+                        moved,
+                        "expected scroll blit to execute on step {step} ({mode:?}, scale {scale})"
+                    );
+                }
+
+                reference.scroll_markdown(delta);
+                reference.frame.renderer.as_mut().unwrap().invalidate();
+                reference.redraw();
+
+                assert_eq!(
+                    blitted
+                        .frame
+                        .renderer
+                        .as_ref()
+                        .unwrap()
+                        .image()
+                        .unwrap()
+                        .pixels,
+                    reference
+                        .frame
+                        .renderer
+                        .as_ref()
+                        .unwrap()
+                        .image()
+                        .unwrap()
+                        .pixels,
+                    "scroll blit mismatch at step {step} delta {delta} ({mode:?}, scale {scale})"
+                );
+            }
+            assert!(
+                moved_frames >= 4,
+                "expected at least 4 moved frames for {mode:?} scale {scale}, got {moved_frames}"
+            );
+        }
+    }
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
