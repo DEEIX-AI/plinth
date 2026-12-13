@@ -461,7 +461,13 @@ impl<'a> SourceBridge<'a> {
             return 0;
         };
         let hidden = if leaf.range.start >= start {
-            leaf.range.start - start
+            let mut prefix = leaf.range.start - start;
+            if leaf.prose
+                && let Some(atx) = markdown::enter::atx_heading_prefix_len(&text[prefix..])
+            {
+                prefix += atx;
+            }
+            prefix
         } else if leaf.prose && start <= leaf.range.end {
             markdown::enter::indent(text)
         } else {

@@ -32,9 +32,12 @@ fn only_the_touched_element_shows_its_markers() {
     assert_eq!(shown("见 [文档|](a.md)。"), "见 ‹[›文档‹](a.md)›。");
     // 嵌套元素只显示被接触的各层。
     assert_eq!(shown("**粗 *斜|* 粗**"), "‹**›粗 ‹*›斜‹*› 粗‹**›");
-    // 标题的 `#` 在光标接触时显示。
+    // 标题的 `#` 前缀在光标接触时不显露，仅显露标题内部的行内语法标记。
     assert_eq!(shown("## 标|题"), "标题");
-    assert_eq!(shown("|## 标题"), "‹## ›标题");
+    assert_eq!(shown("|## 标题"), "标题");
+    assert_eq!(shown("## |**粗体**"), "‹**›粗体‹**›");
+    // 裸 `##`（未敲空格）保持纯文本显示。
+    assert_eq!(shown("##|"), "##");
     // 光标接触到的公式显示 LaTeX 原文。
     assert_eq!(shown("设 $x|^2$。"), "设 ‹$›x^2‹$›。");
     // 光标接触到的图片显示原文，图片另起一行排在下方。
@@ -153,4 +156,36 @@ fn reveal_blocks_hidden_hides_markers_and_keeps_math_and_empty_heading() {
     };
     assert_eq!(inline.text, "");
     assert_eq!(inline.source, 2);
+}
+
+#[test]
+fn atx_heading_prefix_stays_hidden_and_leading_hashes_stay_literal() {
+    let opts = crate::ParseOptions::default();
+
+    // Non-empty heading with caret at content start (`## |Title`) keeps `## ` hidden and preserves H2.
+    let h = "## Title";
+    let blocks = reveal_blocks_with_options(h, Some(3), None, false, opts);
+    let [Block::Heading(2, inline)] = blocks.as_slice() else {
+        panic!("expected H2, got {blocks:?}");
+    };
+    assert_eq!(inline.text, "Title");
+    assert_eq!(inline.source_of(0), Some(3));
+
+    // Empty heading (`## `) keeps H2 and anchors caret after `## ` even when `hide_syntax` is false.
+    let empty_h = "## ";
+    let blocks = reveal_blocks_with_options(empty_h, Some(3), None, false, opts);
+    let [Block::Heading(2, inline)] = blocks.as_slice() else {
+        panic!("expected empty H2, got {blocks:?}");
+    };
+    assert_eq!(inline.text, "");
+    assert_eq!(inline.source, 3);
+
+    // Typing `#` or `### ` at heading start preserves level 2 and renders literal `#` in heading text.
+    let hashed = "## ### Title";
+    let blocks = reveal_blocks_with_options(hashed, Some(7), None, false, opts);
+    let [Block::Heading(2, inline)] = blocks.as_slice() else {
+        panic!("expected H2 on leading hash input, got {blocks:?}");
+    };
+    assert_eq!(inline.text, "### Title");
+    assert_eq!(inline.source_of(0), Some(3));
 }

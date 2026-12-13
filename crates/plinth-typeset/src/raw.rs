@@ -334,12 +334,22 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
         )
     };
     for block in &mut blocks {
-        if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
-            inline.source = if raw.hide_syntax && inline.map.is_empty() {
-                body_start + inline.source
-            } else {
-                body_start
-            };
+        match block {
+            Block::Paragraph(inline) => {
+                inline.source = if raw.hide_syntax && inline.map.is_empty() {
+                    body_start + inline.source
+                } else {
+                    body_start
+                };
+            }
+            Block::Heading(_, inline) => {
+                inline.source = if inline.map.is_empty() {
+                    body_start + inline.source
+                } else {
+                    body_start
+                };
+            }
+            _ => {}
         }
     }
     (leading_blanks, blocks, blanks, preedit.is_some())
