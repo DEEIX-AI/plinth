@@ -373,7 +373,7 @@ impl SettingsLayout {
         .filter(|s| {
             (*s == Setting::StatusBar && page == SettingsPage::Appearance)
                 || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
-                || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
+                || (*s == Setting::SyncProfileForm && page == SettingsPage::Workspaces)
         });
         let subpage_back = active_font_subpage
             .or(active_detail_subpage)

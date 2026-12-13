@@ -230,6 +230,7 @@ impl App {
             self.note_recent_file();
         }
         self.ensure_default_home_tab();
+        self.register_opened_workspace(&root);
         self.switch_terminal(session.as_ref().and_then(|s| s.terminal.as_ref()));
         if self.panels.sidebar.view == SidebarView::Outline {
             self.sync_outline(Instant::now());
@@ -673,5 +674,82 @@ impl App {
 
         self.set_hover(Hover::None);
         self.request_redraw();
+    }
+
+    pub(in crate::app) fn save_workspaces(&self) {
+        #[cfg(not(any(test, target_arch = "wasm32")))]
+        self.workspaces.save();
+    }
+
+    pub(in crate::app) fn register_opened_workspace(&mut self, root: &Path) {
+        self.workspaces.ensure_mounted(root);
+        self.workspaces.mark_active(root);
+        self.save_workspaces();
+    }
+
+    /// 首次冷启动（无命令行路径且无历史工作区记录）时，在应用配置根目录下建立默认托管工作区与示例文档。
+    pub fn maybe_bootstrap_personal_workspace(&mut self) {
+        if cfg!(test)
+            || self.frame.bench.silent()
+            || self.settings.standalone
+            || self.editor.root().is_some()
+            || !self.workspaces.workspaces.is_empty()
+            || !self.state.sessions.is_empty()
+            || !self.state.recent.is_empty()
+        {
+            return;
+        }
+        let Some(root) = plinth_config::managed_workspaces_root() else {
+            return;
+        };
+        let personal = root.join("personal");
+        let name = plinth_i18n::t!("workspace-personal-name").to_owned();
+        self.create_managed_workspace_in(&personal, &name);
+    }
+
+    /// 在应用托管目录下创建并切换到新的独立托管工作区（自带本地化 `Welcome.md`）。
+    pub(in crate::app) fn create_managed_workspace(&mut self) {
+        let Some(root) = plinth_config::managed_workspaces_root() else {
+            return;
+        };
+        let mut index = 1usize;
+        let dir = loop {
+            let candidate = if index == 1 && !plinth_backend::fs::exists(root.join("personal")) {
+                root.join("personal")
+            } else {
+                root.join(format!("workspace-{index}"))
+            };
+            if !plinth_backend::fs::exists(&candidate) {
+                break candidate;
+            }
+            index += 1;
+        };
+        let name = if index == 1 && dir.file_name().is_some_and(|n| n == "personal") {
+            plinth_i18n::t!("workspace-personal-name").to_owned()
+        } else {
+            format!("{} {index}", plinth_i18n::t!("workspace-personal-name"))
+        };
+        if !self.settings.standalone {
+            self.close_settings();
+        }
+        self.create_managed_workspace_in(&dir, &name);
+    }
+
+    /// 在指定目录 `dir` 创建并激活托管工作区（可供测试直接传入临时目录调用）。
+    pub(crate) fn create_managed_workspace_in(&mut self, dir: &Path, name: &str) {
+        let zh = plinth_config::locale_is_chinese();
+        let Ok(entry) = plinth_config::bootstrap_managed_workspace(dir, name, zh) else {
+            return;
+        };
+        let path = entry.path.clone();
+        self.workspaces.upsert_managed(entry);
+        self.workspaces.mark_active(&path);
+        self.save_workspaces();
+        self.open_folder_now_with(&path, false);
+        let welcome = path.join("Welcome.md");
+        if plinth_backend::fs::is_file(&welcome) && self.editor.documents.is_empty() {
+            self.open_path(&welcome);
+        }
+        self.remember_workspace();
     }
 }

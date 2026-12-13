@@ -15,17 +15,24 @@ impl App {
             .iter()
             .map(PathBuf::as_path)
             .chain(active_root)
+            .chain(self.workspaces.workspaces.iter().map(|w| w.path.as_path()))
             .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
         {
             if !seen.insert(path.to_path_buf()) {
                 continue;
             }
             let provider = crate::system::detect_sync_provider(path);
+            let managed = self.workspaces.is_managed(path);
+            let provider_label = if managed && !provider.is_system_managed() {
+                t!("settings-workspace-kind-managed")
+            } else {
+                provider.label()
+            };
             items.push(crate::layout::SyncFolderItem {
                 path: path.to_path_buf(),
                 name: plinth_editor::display_name(path).into_owned(),
                 display_path: crate::system::abbreviate_home(path),
-                provider_label: provider.label(),
+                provider_label,
                 system_managed: provider.is_system_managed(),
                 pinned: self.state.is_folder_pinned(path),
                 active: active_root.is_some_and(|root| root == path),
@@ -111,6 +118,8 @@ impl App {
         };
         let path = item.path;
         let name = item.name;
+        self.workspaces.remove_by_path(&path);
+        self.save_workspaces();
         self.update_state(|state| state.remove_sync_folder(&path));
         self.flash(t!("settings-sync-folder-removed", name = name.as_str()));
         self.request_redraw();

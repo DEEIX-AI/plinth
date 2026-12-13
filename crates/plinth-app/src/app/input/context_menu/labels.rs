@@ -65,10 +65,15 @@ impl App {
                     return MenuLabel::plain("");
                 };
                 let full = plinth_editor::display_path(path, None);
+                let kind_badge = if self.workspaces.is_managed(path) {
+                    t!("workspace-badge-managed")
+                } else {
+                    t!("workspace-badge-mounted")
+                };
                 if i == 0 {
                     return MenuLabel {
                         title: full.replace(['\n', '\r', '\t'], " "),
-                        detail: None,
+                        detail: Some(kind_badge.to_owned()),
                         subtitle: None,
                         tooltip: Some(full),
                     };
@@ -81,7 +86,7 @@ impl App {
                     > 1;
                 MenuLabel {
                     title: name.replace(['\n', '\r', '\t'], " "),
-                    detail: None,
+                    detail: Some(kind_badge.to_owned()),
                     subtitle: path
                         .parent()
                         .filter(|_| duplicate)

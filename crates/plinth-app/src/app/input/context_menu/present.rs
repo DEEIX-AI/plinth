@@ -497,6 +497,8 @@ impl App {
                 menu.extend([
                     MenuEntry::Separator,
                     MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
+                    MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
+                    MenuEntry::Item(MenuCommand::ManageWorkspaces, true),
                 ]);
                 for i in 1..roots.len() {
                     menu.push(MenuEntry::Item(

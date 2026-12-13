@@ -74,6 +74,10 @@ impl App {
             sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
             #[cfg(not(any(test, target_arch = "wasm32")))]
             sync_profiles: plinth_config::sync::SyncProfiles::load(),
+            #[cfg(any(test, target_arch = "wasm32"))]
+            workspaces: plinth_config::WorkspaceRegistry::default(),
+            #[cfg(not(any(test, target_arch = "wasm32")))]
+            workspaces: plinth_config::WorkspaceRegistry::load(),
             theme_choice,
             state: State::default(),
             backup: backup::BackupState::default(),

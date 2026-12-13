@@ -799,6 +799,8 @@ pub struct App {
     pub(crate) export_presets: plinth_config::ExportPresets,
     /// Per-folder remote sync profile registry (`sync-profiles.json`).
     pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
+    /// Private workspace registry (`workspaces.json`: managed & in-place mounted workspaces).
+    pub(crate) workspaces: plinth_config::WorkspaceRegistry,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。

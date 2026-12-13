@@ -29,6 +29,8 @@ impl Setting {
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
             #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => t!("settings-workspace-new-managed"),
+            #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddFolder => t!("settings-sync-add-folder"),
@@ -258,6 +260,8 @@ impl Setting {
             Setting::WorkspaceImageFolder => Some(t!("settings-workspace-image-folder-desc")),
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction => Some(t!("settings-drop-file-action-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => Some(t!("settings-workspace-new-managed-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => Some(t!("settings-sync-add-icloud-desc")),
             #[cfg(not(target_arch = "wasm32"))]
@@ -634,6 +638,7 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory
             | Setting::InstallTheme
+            | Setting::WorkspaceNewManaged
             | Setting::SyncAddICloudFolder
             | Setting::SyncAddFolder
             | Setting::SyncNow

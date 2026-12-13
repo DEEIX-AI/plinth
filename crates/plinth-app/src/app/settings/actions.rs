@@ -85,6 +85,8 @@ impl App {
             }
             Setting::FinderService => normal(t!("settings-finder-service-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => normal(t!("settings-workspace-new-managed-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => normal(t!("settings-sync-add-icloud-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddFolder => normal(t!("settings-sync-add-folder-btn"), true),
@@ -256,6 +258,12 @@ impl App {
             Setting::ClearRecentFiles => {
                 self.settings.selected = setting;
                 self.clear_recent();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => {
+                self.settings.selected = setting;
+                self.create_managed_workspace();
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]

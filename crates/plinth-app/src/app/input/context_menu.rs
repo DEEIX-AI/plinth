@@ -111,6 +111,10 @@ pub enum MenuCommand {
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     AddNotebookWorkspace,
+    /// 在应用托管目录下新建独立工作区。
+    NewManagedWorkspace,
+    /// 打开「设置 › 工作区管理」。
+    ManageWorkspaces,
     NotebookCloud,
     NotebookOutline,
     NotebookNameOrder(bool),
@@ -487,6 +491,8 @@ impl MenuCommand {
             MenuCommand::NewFolder => t!("menu-new-folder"),
             MenuCommand::AddFolder => t!("cmd-add-folder"),
             MenuCommand::AddNotebookWorkspace => t!("workspace-add-notebook"),
+            MenuCommand::NewManagedWorkspace => t!("workspace-new-managed"),
+            MenuCommand::ManageWorkspaces => t!("workspace-manage-workspaces"),
             MenuCommand::NotebookCloud => t!("workspace-file-sync"),
             MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),

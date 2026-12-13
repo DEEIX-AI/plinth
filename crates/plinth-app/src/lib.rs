@@ -242,6 +242,10 @@ pub fn run() {
         if app.store.state_path.is_some() {
             app.note_version();
         }
+        // 若用户首次启动且尚未打开或登记过任何工作区，则自动初始化默认托管「个人工作区」并打开示例 Welcome.md。
+        if args.targets.is_empty() {
+            app.maybe_bootstrap_personal_workspace();
+        }
         // 从命令行打开的目录同样记入「最近打开」。
         app.remember_workspace();
         app.ensure_default_home_tab();

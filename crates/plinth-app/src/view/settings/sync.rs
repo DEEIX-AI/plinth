@@ -8,7 +8,7 @@ use plinth_i18n::t;
 
 /// 绘制常用文件夹列表卡片；非「同步」页或处于搜索态时不绘制。
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    if layout.page != SettingsPage::Sync || layout.searching {
+    if layout.page != SettingsPage::Workspaces || layout.searching {
         return;
     }
     let sync = &layout.sync_folders;

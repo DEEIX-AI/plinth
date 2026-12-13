@@ -268,6 +268,9 @@ pub enum Setting {
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
+    /// 在 Plinth 数据目录下新建独立托管工作区并自动生成 `Welcome.md`。
+    #[cfg(not(target_arch = "wasm32"))]
+    WorkspaceNewManaged,
     /// 一键创建或打开 iCloud 云盘中的 Plinth 常用目录。
     #[cfg(not(target_arch = "wasm32"))]
     SyncAddICloudFolder,
@@ -700,7 +703,7 @@ impl Setting {
             for (entry, page) in [
                 (Setting::StatusBar, SettingsPage::Appearance),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
-                (Setting::SyncProfileForm, SettingsPage::Sync),
+                (Setting::SyncProfileForm, SettingsPage::Workspaces),
             ] {
                 for section in super::pages::subpage_sections(entry) {
                     for setting in section.items {

@@ -146,7 +146,12 @@ workspace-notebook-search-empty = No matching notes
 workspace-notebook-search-keys = ↑ ↓  Select      ↵  Open      Esc  Close
 workspace-notebook-search-limited = Some content was skipped in long notes or large libraries
 workspace-library-notes = My Documents
-workspace-add-notebook = Open Folder…
+workspace-add-notebook = Mount Local Folder…
+workspace-new-managed = New Managed Workspace…
+workspace-manage-workspaces = Manage Workspaces…
+workspace-personal-name = Personal
+workspace-badge-managed = Managed
+workspace-badge-mounted = Mounted
 workspace-open-in-typora = Open in Typora
 workspace-work-directory = Working Directory
 workspace-show-in-finder = Show in Finder
@@ -312,10 +317,6 @@ workspace-picker-folder-count = { $count ->
         [one] { $count } folder
        *[other] { $count } folders
     }
-workspace-picker-filter-all = All
-workspace-picker-filter-open = Open
-workspace-picker-filter-recent = Recent
-workspace-picker-filter-folders = Folders
 workspace-picker-files-matched = { $total ->
         [one] { $matched } / { $total } file
        *[other] { $matched } / { $total } files

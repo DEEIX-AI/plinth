@@ -95,6 +95,10 @@ impl App {
             },
             MenuTarget::NotebookWorkspaces { roots, typora } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
+                MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
+                MenuCommand::ManageWorkspaces => {
+                    self.open_settings_page(Some(crate::layout::SettingsPage::Workspaces));
+                }
                 MenuCommand::SwitchNotebookWorkspace(i) => {
                     if let Some(path) = roots.get(i) {
                         if self.library_root() == Some(path.as_path()) {
