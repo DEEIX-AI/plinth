@@ -22,6 +22,25 @@ impl Laid {
         self.hscroll.insert(key, value);
     }
 
+    /// 返回所有非零横向表格滚动状态的无序哈希摘要，供帧缓存/像素搬运快照判定变化。
+    pub fn hscroll_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        if self.hscroll.is_empty() {
+            return 0;
+        }
+        let mut combined = 0u64;
+        for (&(block, scroller), &offset) in &self.hscroll {
+            if offset != 0.0 {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                block.hash(&mut h);
+                scroller.hash(&mut h);
+                offset.to_bits().hash(&mut h);
+                combined ^= h.finish().max(1);
+            }
+        }
+        combined
+    }
+
     /// `blocks` 范围里的各顶层块中能选中的文字，逐段返回：所在块的上边缘（相对内容顶部）、在
     /// 整份文字里的起点、横坐标、基线、字号、各字宽度和原文位置，以及所在的块和文字本身。
     pub fn spans(

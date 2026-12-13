@@ -27,6 +27,13 @@ pub(crate) struct FileDateCache {
     modified_secs: Option<i64>,
 }
 
+/// 活动 Markdown 文档标题列表的按 `(DocumentId, revision)` 缓存，避免状态栏每帧重扫整篇文档。
+#[derive(Default)]
+pub(crate) struct HeadingCache {
+    pub(super) key: Option<(DocumentId, u64)>,
+    pub(super) headings: Vec<plinth_editor::symbols::Symbol>,
+}
+
 /// 根据已知本地日期部件与时间差按指定 [`StatusBarDateFormat`] 格式化状态栏日期文本。
 pub(crate) fn format_status_date_parts(
     (year, month, day, hour, minute): (i32, i32, i32, i32, i32),
@@ -107,6 +114,8 @@ pub struct StatusState {
     pub(crate) file_date_gen: u64,
     /// 状态栏显示用的创建/编辑时间戳缓存。
     pub(crate) file_dates: FileDateCache,
+    /// 当前 Markdown 文档的标题缓存，按 `(DocumentId, revision)` 失效。
+    pub(crate) headings: std::cell::RefCell<HeadingCache>,
     /// 最近一次可见的状态栏模式，供命令/快捷键重新打开时恢复。
     pub(crate) last_visible_mode: Option<StatusBarMode>,
     /// 指针是否悬停在任一悬浮状态栏胶囊内。
@@ -127,6 +136,7 @@ impl Default for StatusState {
             words: words::Words::default(),
             file_date_gen: 0,
             file_dates: FileDateCache::default(),
+            headings: std::cell::RefCell::default(),
             last_visible_mode: None,
             floating_hover: false,
             floating_clarity: 1.0,

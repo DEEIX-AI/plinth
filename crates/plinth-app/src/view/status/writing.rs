@@ -104,7 +104,10 @@ fn collect_writing_groups(
         app.ensure_note_links();
     }
 
-    let heading_summary = app.active_heading_summary();
+    let heading_summary = app
+        .status_bar_show_position()
+        .then(|| app.active_heading_summary())
+        .flatten();
     let spell_issues = app.active_spell_issue_count();
     let active_doc = (!app.library_shown())
         .then(|| app.editor.active())
