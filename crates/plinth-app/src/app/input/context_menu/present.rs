@@ -132,6 +132,12 @@ impl App {
             MenuTarget::Tree(path)
         } else if self.panels.sidebar.visible
             && self.layout.sidebar.contains(x, y)
+            && let Some(path) = self.sidebar_quick_note_at(x, y)
+        {
+            self.focus = Focus::Tree;
+            MenuTarget::Tree(Some(path))
+        } else if self.panels.sidebar.visible
+            && self.layout.sidebar.contains(x, y)
             && self
                 .notebook_folder_heading()
                 .is_some_and(|r| r.contains(x, y))
@@ -845,6 +851,13 @@ impl App {
                 search_result_menu(m.is_none(), self.panels.global.replace_open)
             }
             MenuTarget::TreeTools => self.tree_tools_menu(),
+            MenuTarget::SidebarNew => vec![
+                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
+                MenuEntry::Item(MenuCommand::NewFolder, true),
+                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFromTemplate), true),
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
+            ],
             MenuTarget::TabList => {
                 let count = self.editor.tab_count();
                 let mut items: Vec<MenuEntry> = (0..count)
@@ -1001,7 +1014,16 @@ impl App {
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if app_menu || workspace_menu || !cfg!(target_os = "macos") || self.window.handle.is_none()
+        // `+ 新建` 菜单需要稳定向上弹出在底栏按钮上方，也使用窗口内弹出菜单。
+        let sidebar_new = matches!(
+            self.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(MenuTarget::SidebarNew)
+        );
+        if app_menu
+            || workspace_menu
+            || sidebar_new
+            || !cfg!(target_os = "macos")
+            || self.window.handle.is_none()
         {
             let mut rows = self.popup_rows(&entries, context, popup_anchor_mode, &mut 0);
             if app_menu {

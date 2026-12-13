@@ -458,6 +458,32 @@ impl TabBarMode {
     }
 }
 
+/// 写作工作区多标签的绘制样式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TabStyle {
+    /// 连体标签：当前标签与下方浮起的编辑卡片连成一体。
+    #[default]
+    Joined,
+    /// 胶囊标签：独立的小胶囊排在编辑卡片上方。
+    Pill,
+    /// 卡片内标签：标签栏收进编辑卡片内部的第一行。
+    Inside,
+}
+
+impl TabStyle {
+    /// 全部选项，顺序与设置中分段控件的顺序一致。
+    pub const ALL: [Self; 3] = [Self::Joined, Self::Pill, Self::Inside];
+
+    /// 返回该变体在配置文件里的写法。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Joined => "joined",
+            Self::Pill => "pill",
+            Self::Inside => "inside",
+        }
+    }
+}
+
 /// 侧栏文件树右键菜单风格。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TreeMenuStyle {

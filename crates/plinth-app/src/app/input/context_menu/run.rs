@@ -603,6 +603,12 @@ impl App {
                     self.new_terminal_with_shell(i);
                 }
             }
+            MenuTarget::SidebarNew => match command {
+                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::NewFolder => self.start_new_entry(true),
+                MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
+                _ => {}
+            },
             MenuTarget::TreeTools => match command {
                 MenuCommand::NotebookOutline => self.show_outline(),
                 MenuCommand::NotebookNameOrder(_)

@@ -60,12 +60,18 @@ fn product_sidebar_places_workspace_switcher_above_search_trigger_and_opens_unif
     let nav = &app.panels.sidebar.navigation;
     assert_eq!(nav.files_tab, Rect::default());
     assert_eq!(nav.outline, Rect::default());
-    assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.y >= crate::theme::TOP_BAR_END);
-    assert!(nav.new_note.x > nav.folder_menu.right());
-    assert!(nav.search.w > 0.0 && nav.search.y > nav.folder_menu.bottom());
+    assert_eq!(nav.new_note, Rect::default());
+    assert!(nav.folder_menu.w > 0.0 && nav.folder_menu.bottom() <= crate::theme::TOP_BAR_END);
+    assert!(nav.folder_menu.right() <= app.layout.sidebar_button.x);
+    assert!(nav.search.w > 0.0 && nav.search.y >= crate::theme::TOP_BAR_END);
     assert!(nav.explorer_bar.y > nav.search.bottom());
     assert!(app.layout.tree.y > nav.explorer_bar.bottom());
-    assert!(nav.settings.w > 0.0 && nav.settings.y >= nav.footer.y);
+    assert!(nav.new_menu.w > 0.0 && nav.new_menu.y >= nav.footer.y);
+    assert!(
+        nav.settings.w > 0.0
+            && nav.settings.y >= nav.footer.y
+            && nav.settings.x > nav.new_menu.right()
+    );
 
     let search = nav.search;
     press(&mut app, search);
@@ -220,6 +226,130 @@ fn in_document_outline_uses_overlay_in_narrow_window_and_closes_on_click() {
     paint(&mut app);
     assert!(!app.panels.outline.open);
     assert_eq!(app.layout.outline.w, 0.0);
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn writing_card_floats_editor_and_supports_three_tab_styles() {
+    let (mut app, root) = note_app("writing-card-tabs");
+    let mint = root.join("薄荷.md");
+    let tea = root.join("Recipes/茶.md");
+    app.open_path(&mint);
+    app.set_note_pinned(&mint, true);
+    app.relayout();
+    paint(&mut app);
+
+    // Single document: the floating card starts below the top margin and hosts the breadcrumb row.
+    let card = app.layout.card;
+    assert!(card.w > 0.0 && card.h > 0.0);
+    assert_eq!(card.y, crate::theme::CARD_MARGIN);
+    assert!(card.right() <= app.layout.window.right() - crate::theme::CARD_MARGIN + 0.5);
+    assert!(app.layout.top_bar.y >= card.y && app.layout.editor.y >= app.layout.top_bar.bottom());
+    shoot(&mut app, "writing-card-single");
+
+    app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
+    app.new_tab();
+    app.open_path(&tea);
+    for (style, name) in [
+        (plinth_config::TabStyle::Joined, "writing-card-joined"),
+        (plinth_config::TabStyle::Pill, "writing-card-pill"),
+        (plinth_config::TabStyle::Inside, "writing-card-inside"),
+    ] {
+        app.config.ui_tab_style = Some(style);
+        app.relayout();
+        paint(&mut app);
+        assert!(app.tab_strip_shown());
+        assert!(app.hits.tabs.len() >= 2);
+        let card = app.layout.card;
+        let tabs = app.layout.tabs;
+        match style {
+            plinth_config::TabStyle::Inside => {
+                assert!(tabs.y >= card.y && tabs.bottom() <= card.bottom());
+            }
+            _ => assert!(tabs.bottom() <= card.y + 0.5),
+        }
+        assert!(app.layout.view_header.y >= card.y);
+        shoot(&mut app, name);
+    }
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn writing_sidebar_sections_collapse_pin_recent_and_open_new_menu() {
+    use crate::app::input::context_menu::MenuTarget;
+    use crate::app::workspace::notebook::SidebarSection;
+
+    let (mut app, root) = note_app("writing-sidebar-sections");
+    let mint = root.join("薄荷.md");
+    let tea = root.join("Recipes/茶.md");
+    app.set_note_pinned(&mint, true);
+    app.open_path(&tea);
+    paint(&mut app);
+
+    let sections = &app.panels.sidebar.navigation.sections;
+    assert!(sections.iter().any(|(_, s)| *s == SidebarSection::Pinned));
+    assert!(sections.iter().any(|(_, s)| *s == SidebarSection::Recent));
+    assert_eq!(app.panels.sidebar.navigation.pinned_notes.len(), 1);
+    assert!(!app.panels.sidebar.navigation.recent_notes.is_empty());
+
+    // Clicking a pinned row switches active document to the pinned note.
+    let pinned_row = app.panels.sidebar.navigation.pinned_notes[0].0;
+    press(&mut app, pinned_row);
+    paint(&mut app);
+    assert_eq!(
+        app.editor.active().and_then(|d| d.path.as_ref()),
+        Some(&mint)
+    );
+
+    // Clicking the Pinned section heading collapses and expands it.
+    let pinned_head = app
+        .panels
+        .sidebar
+        .navigation
+        .sections
+        .iter()
+        .find(|(_, s)| *s == SidebarSection::Pinned)
+        .unwrap()
+        .0;
+    press(&mut app, pinned_head);
+    paint(&mut app);
+    assert!(app.panels.sidebar.navigation.pinned_notes.is_empty());
+    assert!(
+        app.panels
+            .sidebar
+            .navigation
+            .sections
+            .iter()
+            .any(|(_, s)| *s == SidebarSection::Pinned)
+    );
+    press(&mut app, pinned_head);
+    paint(&mut app);
+    assert_eq!(app.panels.sidebar.navigation.pinned_notes.len(), 1);
+
+    // Clicking the Documents heading collapses and restores the file tree height.
+    let docs_head = app.panels.sidebar.navigation.explorer_bar;
+    assert!(app.layout.tree.h > 0.0);
+    press(&mut app, docs_head);
+    paint(&mut app);
+    assert_eq!(app.layout.tree.h, 0.0);
+    press(&mut app, docs_head);
+    paint(&mut app);
+    assert!(app.layout.tree.h > 0.0);
+
+    // Clicking `+ New` in the footer opens the upward SidebarNew popup menu.
+    let new_menu = app.panels.sidebar.navigation.new_menu;
+    press(&mut app, new_menu);
+    paint(&mut app);
+    let menu = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .expect("SidebarNew menu open");
+    assert_eq!(menu.target, MenuTarget::SidebarNew);
+    let popup_rect = menu.popup.as_ref().unwrap().levels[0].rect;
+    assert!(popup_rect.bottom() <= new_menu.y);
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

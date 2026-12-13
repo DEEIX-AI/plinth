@@ -97,6 +97,7 @@ impl App {
         if self.writing_workspace() {
             let show_app_menu = self.window.app_menu && self.app_menu_button_shown();
             let lights = crate::layout::traffic_lights_end();
+            let notebook = self.notebook_sidebar();
             let l = &mut self.layout;
             let closed_x = if show_app_menu {
                 l.app_menu_button.right() + BUTTON_GAP
@@ -106,11 +107,17 @@ impl App {
                 8.0
             };
             l.sidebar_button.y = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
-            l.sidebar_button.x = closed_x;
+            // 工作区侧栏展开时，开关贴在侧栏标题行右端（左侧让给工作区切换器），收起时退回红绿灯右侧。
+            l.sidebar_button.x = if notebook {
+                closed_x.max(l.sidebar.right() - 8.0 - BUTTON)
+            } else {
+                closed_x
+            };
             let right = l.tabs.right();
             l.tabs.x = (l.top_bar.x + 8.0).max(l.sidebar_button.right() + 6.0);
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
+        self.place_writing_card();
         // 差异标签：查找条放在差异的标题栏下面，不盖住标题栏右端的按钮。
         if self.layout.search.h > 0.0 && self.editor.active().is_some_and(|d| d.diff.is_some()) {
             self.layout.search.y += crate::app::diff::DIFF_HEADER;
@@ -160,6 +167,80 @@ impl App {
         self.place_browser_button();
         self.place_split();
         self.place_minimap();
+    }
+
+    /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：右、下留出窗口底色，标签按「标签样式」排在卡片
+    /// 上方（连体、胶囊）或卡片内第一行（卡片内、单文档面包屑）。
+    fn place_writing_card(&mut self) {
+        self.layout.card = Rect::default();
+        if !self.writing_workspace() || self.window.standalone_doc || self.editor.panes.is_split() {
+            return;
+        }
+        let tabbed = self.tab_strip_shown();
+        let style = self.effective_tab_style();
+        let lights = crate::layout::traffic_lights_end();
+        let l = &mut self.layout;
+        let main_x = l.top_bar.x;
+        let x = if main_x >= 1.0 { main_x } else { CARD_MARGIN };
+        let right = l.window.right() - CARD_MARGIN;
+        let bottom = l.status.y - CARD_MARGIN;
+        if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
+            return;
+        }
+        // 侧栏足够宽时红绿灯和侧栏开关都在侧栏里，卡片顶到上方留白；否则留出一行标题栏。
+        let controls_end = lights.max(l.app_menu_button.right()) + BUTTON + 24.0;
+        let band_top = if main_x >= controls_end {
+            CARD_MARGIN
+        } else {
+            TOP_BAR_END
+        };
+        let w = right - x;
+        let (top_bar, card_y, outside) = match (tabbed, style) {
+            (true, plinth_config::TabStyle::Joined) => {
+                (Rect::new(x, 0.0, w, TOP_BAR_END), TOP_BAR_END, true)
+            }
+            (true, plinth_config::TabStyle::Pill) => {
+                let h = TOP_BAR_END + 4.0;
+                (Rect::new(x, 0.0, w, h), h, true)
+            }
+            _ => (Rect::new(x, band_top, w, TOP_BAR), band_top, false),
+        };
+        let card = Rect::new(x, card_y, w, (bottom - card_y).max(0.0));
+        let editor_y = if outside { card_y } else { top_bar.bottom() };
+        let editor = Rect::new(x, editor_y, w, (bottom - editor_y).max(0.0));
+        let gutter_w = l.gutter.w;
+        l.card = card;
+        l.top_bar = top_bar;
+        l.editor = editor;
+        l.gutter = Rect::new(editor.x, editor.y, gutter_w, editor.h);
+        l.text = Rect::new(
+            editor.x + gutter_w,
+            editor.y,
+            (editor.w - gutter_w).max(0.0),
+            editor.h,
+        );
+        if l.search.h > 0.0 {
+            l.search.x = editor.right() - SCROLLBAR_HIT - 8.0 - l.search.w;
+            l.search.y = editor.y + 8.0;
+        }
+        if l.picker.h > 0.0 {
+            l.picker.y = editor.y + 8.0;
+        }
+        let inset = if outside && style == plinth_config::TabStyle::Joined {
+            18.0
+        } else {
+            8.0
+        };
+        let mut tabs_x = top_bar.x + inset;
+        if top_bar.y < TOP_BAR_END && l.sidebar_button.x < top_bar.right() {
+            tabs_x = tabs_x.max(l.sidebar_button.right() + 6.0);
+        }
+        l.tabs = Rect::new(
+            tabs_x,
+            top_bar.y,
+            (top_bar.right() - 8.0 - tabs_x).max(0.0),
+            top_bar.h,
+        );
     }
 
     /// 非 macOS 桌面端在顶栏左上角放置主菜单按钮（`☰`），并将侧栏开关和标签栏让到其右侧。

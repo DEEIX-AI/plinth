@@ -57,6 +57,8 @@ pub struct Config {
     pub ui_layout_preset: Option<LayoutPreset>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
+    /// 写作工作区多标签的绘制样式：连体、胶囊或卡片内。
+    pub ui_tab_style: Option<TabStyle>,
     /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
     pub ui_hide_markdown_extension: Option<bool>,
     /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。

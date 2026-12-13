@@ -103,6 +103,14 @@ fn editor_sheet(l: &crate::layout::Layout) -> Rect {
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &app.palette);
     let side_bg = workspace_sidebar_bg(app);
+    if l.card.w > 0.0 && l.card.h > 0.0 {
+        // 浮起卡片：整个窗口铺侧栏底色，编辑卡片铺纸面色；圆角与阴影在内容绘制完后修整。
+        return [
+            (l.window, side_bg),
+            (l.card, p.editor_bg),
+            (Rect::default(), side_bg),
+        ];
+    }
     let top_bg = p.editor_bg;
     let top_bar = match app.panes.card {
         Some(card) => Rect::new(card.x, app.panes.area.y, card.w, TOP_BAR),
@@ -315,7 +323,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
     draw_terminal_button(app, frame);
-    if app.layout.doc_actions.w > 0.0 && app.layout.doc_actions.y < TOP_BAR_END {
+    let actions_in_view_header =
+        app.layout.view_header.h > 0.0 && app.layout.doc_actions.y >= app.layout.view_header.y;
+    if app.layout.doc_actions.w > 0.0 && !actions_in_view_header {
         workspace::doc_chrome::draw_doc_actions(app, frame);
     }
     if app.in_document_outline() && app.layout.outline.w > 0.0 {
@@ -495,7 +505,9 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 /// 修整贴边文件夹编辑区的上沿圆角与极淡 `1 px` 轮廓线，并绘制编辑器与终端之间的 `1 px` 分隔缝。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     let l = &app.layout;
-    if editor {
+    if l.card.w > 0.0 && l.card.h > 0.0 {
+        draw_card_finish(app, frame);
+    } else if editor {
         round_editor_corners(app, frame);
     }
     if l.terminal.w > 0.0 && l.terminal.h > 0.0 && app.terminal_fill() < 1.0 {
@@ -511,6 +523,36 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
                 border,
             );
         }
+    }
+}
+
+/// 修整写作工作区浮起卡片：四角修成圆角，并在左右两侧与底边外侧叠加柔和阴影（不画边框）。
+///
+/// 顶边不加阴影：连体标签从上方贴住卡片，光线也视为来自上方。
+fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
+    let card = app.layout.card;
+    let bg = workspace_sidebar_bg(app);
+    round_rect_corners(frame, card, [RADIUS_ISLAND; 4], bg);
+    let steps = 7;
+    let base_alpha = if app.palette.dark { 0.20 } else { 0.055 };
+    let clip = Rect::new(
+        card.x - CARD_MARGIN,
+        card.y + 2.0,
+        card.w + 2.0 * CARD_MARGIN,
+        card.h - 2.0 + CARD_MARGIN,
+    );
+    for k in 1..=steps {
+        let t = (k - 1) as f32 / steps as f32;
+        let alpha = base_alpha * (1.0 - t) * (1.0 - t);
+        let d = k as f32 - 0.5;
+        let outline = icons::rounded_outline(
+            card.x - d,
+            card.y - d + 1.0,
+            card.w + 2.0 * d,
+            card.h + 2.0 * d,
+            RADIUS_ISLAND + d,
+        );
+        frame.stroke(&outline, 1.0, Color::hex(0x000000).alpha(alpha), clip);
     }
 }
 

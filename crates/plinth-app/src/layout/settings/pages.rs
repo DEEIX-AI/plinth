@@ -227,6 +227,7 @@ impl SettingsPage {
                 let mut interface_items = vec![
                     Setting::LayoutPreset,
                     Setting::TabBarMode,
+                    Setting::TabStyle,
                     Setting::UiZoom,
                     Setting::UiAnimations,
                 ];

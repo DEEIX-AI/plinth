@@ -270,6 +270,8 @@ pub enum Setting {
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
     TabBarMode,
+    /// 写作工作区多标签样式（连体 / 胶囊 / 卡片内）。
+    TabStyle,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
@@ -797,6 +799,12 @@ const TAB_BAR_MODE_LABELS: [Label; 2] = [
     || t!("settings-tab-bar-mode-always-short"),
 ];
 
+const TAB_STYLE_LABELS: [Label; 3] = [
+    || t!("settings-tab-style-joined"),
+    || t!("settings-tab-style-pill"),
+    || t!("settings-tab-style-inside"),
+];
+
 const TREE_MENU_STYLE_LABELS: [Label; 2] = [
     || t!("settings-tree-menu-style-note-first"),
     || t!("settings-tree-menu-style-file-explorer"),
@@ -962,6 +970,7 @@ impl Setting {
             Setting::Theme => Some(&THEME_SEGMENT_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
+            Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),

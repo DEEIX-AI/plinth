@@ -18,6 +18,7 @@ impl Setting {
             Setting::TextDirection => t!("settings-text-direction"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
+            Setting::TabStyle => t!("settings-tab-style"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
@@ -296,6 +297,7 @@ impl Setting {
             Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
+            Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
@@ -503,6 +505,7 @@ impl Setting {
             Setting::Theme
             | Setting::LayoutPreset
             | Setting::TabBarMode
+            | Setting::TabStyle
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
@@ -813,6 +816,16 @@ pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
     match choice {
         MultiOnly => t!("settings-tab-bar-mode-multi-only"),
         Always => t!("settings-tab-bar-mode-always"),
+    }
+}
+
+/// 返回「标签样式」选项 `choice` 的显示文字。
+pub fn tab_style_label(choice: plinth_config::TabStyle) -> &'static str {
+    use plinth_config::TabStyle::{Inside, Joined, Pill};
+    match choice {
+        Joined => t!("settings-tab-style-joined"),
+        Pill => t!("settings-tab-style-pill"),
+        Inside => t!("settings-tab-style-inside"),
     }
 }
 

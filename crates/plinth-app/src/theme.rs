@@ -408,6 +408,8 @@ pub const RADIUS_BAR: f32 = 10.0;
 pub const RADIUS_CARD: f32 = 12.0;
 /// 侧栏、编辑区两张卡片的圆角半径。
 pub const RADIUS_ISLAND: f32 = 10.0;
+/// 写作工作区浮起编辑卡片与窗口边缘之间的留白（逻辑像素）。
+pub const CARD_MARGIN: f32 = 8.0;
 /// 文本选区的圆角半径。
 pub const RADIUS_SELECTION: f32 = 4.0;
 

@@ -54,6 +54,7 @@ config-label-letter-spacing = letter spacing
 config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"
 config-layout-preset-invalid = { $name } must be "minimal", "document", or "workbench"; ignored
 config-tab-bar-mode-invalid = { $name } must be "multi-only" or "always"; ignored
+config-tab-style-invalid = { $name } must be "joined", "pill", or "inside"; ignored
 config-tree-menu-style-invalid = { $name } must be "note-first" or "file-explorer"; ignored
 config-accent-color-invalid = { $name } must be a #RRGGBB hex color; ignored
 config-word-count-unit-invalid = { $name } must be "words", "characters", or "characters-with-spaces"; ignored

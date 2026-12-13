@@ -59,6 +59,7 @@ pub(in crate::view) fn draw_sidebar(app: &mut App, frame: &mut Frame<'_>) {
         }
         super::notebook::draw_top_tools(app, frame);
         super::notebook::draw_workspace_header(app, frame);
+        super::notebook::draw_quick_sections(app, frame);
         super::notebook::draw_explorer_bar(app, frame);
         if app.layout.tree.h > 0.0 {
             if app.sidebar_flat_list() {

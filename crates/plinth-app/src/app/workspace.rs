@@ -51,6 +51,13 @@ pub(crate) enum SidebarFileMode {
     FlatList,
 }
 
+/// 写作侧栏「最近」分组的轻量磁盘最近文件缓存（仅在根目录变化或失效时扫描）。
+#[derive(Default)]
+pub(crate) struct QuickRecentCache {
+    pub(crate) root: Option<PathBuf>,
+    pub(crate) entries: Vec<(PathBuf, Option<u64>)>,
+}
+
 /// 侧栏的界面状态：宽度、是否显示、当前视图，以及显示隐藏和切换视图的过渡。
 pub struct Sidebar {
     pub(in crate::app) width: f32,
@@ -71,6 +78,7 @@ pub struct Sidebar {
     pub(crate) view_slide: Option<(SidebarView, crate::app::animation::Clock)>,
     pub(crate) navigation: notebook::Navigation,
     pub(crate) flat_notes: flat_list::FlatNotes,
+    pub(crate) quick_recent: QuickRecentCache,
     pub(in crate::app) show_hidden_files: bool,
     pub(in crate::app) reverse_name_order: bool,
     pub(in crate::app) sort_by_modified: bool,
@@ -78,6 +86,8 @@ pub struct Sidebar {
     pub(in crate::app) manual_sort: bool,
     pub(in crate::app) manual_orders: HashMap<PathBuf, Vec<String>>,
     pub(in crate::app) quick_open_outline: bool,
+    /// 写作侧栏「置顶 / 最近 / 文档」三个分组各自是否折叠。
+    pub(crate) collapsed_sections: [bool; 3],
     /// Explicit compatibility mode for the original Plinth UI tests.
     #[cfg(test)]
     pub(in crate::app) legacy_chrome: bool,
@@ -97,6 +107,7 @@ impl Default for Sidebar {
             view_slide: None,
             navigation: notebook::Navigation::default(),
             flat_notes: flat_list::FlatNotes::default(),
+            quick_recent: QuickRecentCache::default(),
             show_hidden_files: false,
             reverse_name_order: false,
             sort_by_modified: false,
@@ -104,6 +115,7 @@ impl Default for Sidebar {
             manual_sort: false,
             manual_orders: HashMap::new(),
             quick_open_outline: false,
+            collapsed_sections: [false; 3],
             #[cfg(test)]
             legacy_chrome: false,
         }

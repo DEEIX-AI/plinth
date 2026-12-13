@@ -80,6 +80,7 @@ fn round_trips_through_json() {
         ui_persistent_tabs: Some(true),
         ui_layout_preset: Some(LayoutPreset::Workbench),
         ui_tab_bar_mode: Some(TabBarMode::Always),
+        ui_tab_style: Some(TabStyle::Pill),
         ui_hide_markdown_extension: Some(true),
         ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
         ui_sidebar_auto_peek: Some(false),

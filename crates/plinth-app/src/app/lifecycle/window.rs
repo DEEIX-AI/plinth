@@ -294,6 +294,11 @@ impl App {
         plinth_config::TabBarMode::MultiOnly
     }
 
+    /// 写作工作区多标签的绘制样式（连体 / 胶囊 / 卡片内），默认连体。
+    pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
+        self.config.ui_tab_style.unwrap_or_default()
+    }
+
     /// 当前是否展示完整标签条（否则在单文档模式下展示路径面包屑）。
     pub(crate) fn tab_strip_shown(&self) -> bool {
         if self.window.standalone_doc || self.editor.tabs().is_empty() {

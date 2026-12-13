@@ -1056,6 +1056,8 @@ pub enum MenuTarget {
     Language(DocumentId),
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
+    /// 写作侧栏底部「新建」按钮弹出的菜单。
+    SidebarNew,
     /// 标签栏最右端「⌄」弹出的标签列表。
     TabList,
     /// 终端面板标签栏上可选的 shell。

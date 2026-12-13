@@ -314,6 +314,10 @@ impl Config {
             "config-tab-bar-mode-invalid",
             name = name
         )),
+        enum_field!("tabStyle", ui_tab_style, TabStyle, |name| t!(
+            "config-tab-style-invalid",
+            name = name
+        )),
         bool_field!("hideMarkdownExtension", ui_hide_markdown_extension),
         enum_field!(
             "treeMenuStyle",

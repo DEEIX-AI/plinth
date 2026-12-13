@@ -67,9 +67,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let rect = if l == 0 {
             let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
             let above_space = (popup.at.1 - (window.y + MARGIN)).max(0.0);
+            let sidebar_new =
+                app.notebook_menu_open(crate::app::workspace::notebook::SidebarTarget::NewMenu);
             let anchor_y_offset = if popup.at_checked {
                 checked_offset(&popup.levels[0].rows).unwrap_or(0.0)
-            } else if (workspace && popup.at.1 > window.h * 0.5)
+            } else if sidebar_new
+                || (workspace && popup.at.1 > window.h * 0.5)
                 || (content > below_space && above_space > below_space)
             {
                 content

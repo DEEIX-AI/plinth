@@ -309,12 +309,28 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
     let area = app.layout.tabs;
-    let top = area.y + TAB_TOP_INSET;
-    let tab_h = (area.h - TAB_TOP_INSET).max(0.0);
+    let card = app.layout.card.w > 0.0;
+    let style = tab_style(app);
+    let (top, tab_h) = match style {
+        plinth_config::TabStyle::Joined => {
+            let inset = if card { 8.0 } else { TAB_TOP_INSET };
+            (area.y + inset, (area.h - inset).max(0.0))
+        }
+        _ => {
+            let h = PILL_TAB_H.min(area.h);
+            (area.y + (area.h - h) / 2.0, h)
+        }
+    };
     let button_y = top + (tab_h - BUTTON) / 2.0;
 
     app.note_opened_tabs();
-    let strip_bg = p.secondary_bg();
+    let strip_bg = if !card {
+        p.secondary_bg()
+    } else if style == plinth_config::TabStyle::Inside {
+        p.editor_bg
+    } else {
+        crate::view::workspace_sidebar_bg(app)
+    };
     if !app.editor.tabs().is_empty() {
         frame.rect(app.layout.top_bar, strip_bg);
     }
@@ -453,7 +469,7 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         let tab = Rect::new(view.x - scroll + ghost.left, top, ghost.width, tab_h);
         let clip = tab.intersect(view);
         frame.with_opacity(opacity, |frame| {
-            if ghost.active {
+            if ghost.active && style == plinth_config::TabStyle::Joined {
                 let full = Rect::new(tab.x, tab.y, ghost.width, tab.h);
                 draw_connected_tab_fill(
                     frame,
@@ -489,7 +505,8 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         }
 
         // 竖线跟随右侧标签绘制在其左边的间距正中，让位动画中随标签一起滑动。
-        if index > 0 && plain(index) && plain(index - 1) {
+        if style == plinth_config::TabStyle::Joined && index > 0 && plain(index) && plain(index - 1)
+        {
             let line = Rect::new(
                 left - TAB_GAP / 2.0 - 0.5,
                 top + (tab_h - TAB_DIVIDER) / 2.0,
@@ -610,6 +627,18 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         );
     }
     app.hits.tabs = hits;
+    if card && style == plinth_config::TabStyle::Inside {
+        let bar = app.layout.top_bar;
+        frame.rect(
+            Rect::new(
+                bar.x + 12.0,
+                bar.bottom() - 1.0,
+                (bar.w - 24.0).max(0.0),
+                1.0,
+            ),
+            p.chrome_border(),
+        );
+    }
 }
 
 /// 绘制顶栏右端的终端面板开关按钮（`Layout::terminal_button`）：开启终端模块时显示，
@@ -731,20 +760,38 @@ fn draw_tab(
     let marked = !active && app.tabs_multi_selected() && app.tab_selection().contains(&doc.id);
     // 不在前台的窗格的当前标签：同样与下方编辑区连通，只用较淡的标题区分焦点的窗格。
     let behind = active && app.panes.drawing_background;
+    let style = tab_style(app);
+    let joined = style == plinth_config::TabStyle::Joined;
+    let soft = if joined {
+        Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0))
+    } else {
+        tab
+    };
 
     if active {
-        draw_connected_tab_fill(frame, tab, p.editor_bg, p.chrome_border(), view, flare_clip);
+        match style {
+            plinth_config::TabStyle::Joined => {
+                let border = if app.layout.card.w > 0.0 {
+                    Color::hex(0).alpha(0.0)
+                } else {
+                    p.chrome_border()
+                };
+                draw_connected_tab_fill(frame, tab, p.editor_bg, border, view, flare_clip);
+            }
+            plinth_config::TabStyle::Pill => draw_pill_tab_fill(frame, p, tab, view),
+            plinth_config::TabStyle::Inside => {
+                frame.rect_clipped(tab, p.tab_fill, RADIUS_TAB, view);
+            }
+        }
     } else if marked {
-        let pill = Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0));
         frame.rect_clipped(
-            pill,
+            soft,
             p.tab_fill.alpha(p.tab_fill.a * 0.65),
             RADIUS_TAB,
             view,
         );
     } else if hovered {
-        let pill = Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0));
-        frame.rect_clipped(pill, p.tab_strip_hover(), RADIUS_TAB, view);
+        frame.rect_clipped(soft, p.tab_strip_hover(), RADIUS_TAB, view);
     }
 
     // 图标按 `tab_icon_name` 取；写作工作区中的普通文档标签省略文件图标。
@@ -839,6 +886,35 @@ fn draw_tab(
     }
 
     TabHit { index, tab, close }
+}
+
+/// 胶囊样式与卡片内样式中每个标签的高度（逻辑像素）。
+const PILL_TAB_H: f32 = 28.0;
+
+/// 当前实际生效的标签样式：只有浮起卡片布局才按设置切换，贴边布局（分屏、传统模式）始终为连体。
+fn tab_style(app: &App) -> plinth_config::TabStyle {
+    if app.layout.card.w > 0.0 {
+        app.effective_tab_style()
+    } else {
+        plinth_config::TabStyle::Joined
+    }
+}
+
+/// 绘制胶囊样式的当前标签：纸面色圆角底，外侧两层极淡阴影，不画边框。
+fn draw_pill_tab_fill(frame: &mut Frame<'_>, p: &Palette, tab: Rect, clip: Rect) {
+    let alphas = if p.dark { [0.30, 0.14] } else { [0.07, 0.035] };
+    for (k, alpha) in alphas.into_iter().enumerate() {
+        let d = k as f32 + 0.5;
+        let outline = icons::rounded_outline(
+            tab.x - d,
+            tab.y - d + 0.5,
+            tab.w + 2.0 * d,
+            tab.h + 2.0 * d,
+            RADIUS_TAB + d,
+        );
+        frame.stroke(&outline, 1.0, Color::hex(0).alpha(alpha), clip);
+    }
+    frame.rect_clipped(tab, p.editor_bg, RADIUS_TAB, clip);
 }
 
 /// 绘制与下方编辑区无缝连通的标签底形：顶部两角圆润，底边贴齐编辑区上沿并向左右外翻出反圆角，

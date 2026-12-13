@@ -203,9 +203,10 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
             app.motion.sidebar_pill.set(pill);
             let pill_rect = Rect::new(row.x + 8.0, py, (row.w - 16.0).max(0.0), ph);
             let side_bg = crate::view::workspace_sidebar_bg(app);
+            let active_alpha = if p.dark { 0.17 } else { 0.11 };
             frame.rect_clipped(
                 pill_rect,
-                over(side_bg, p.sidebar_selected()),
+                over(side_bg, p.accent.alpha(active_alpha)),
                 5.0,
                 row_clip,
             );
