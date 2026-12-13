@@ -9,11 +9,23 @@ impl App {
     pub(crate) fn menu_label(&self, command: MenuCommand) -> MenuLabel {
         let workspace_menu = matches!(
             self.overlays.context_menu.as_ref().map(|menu| &menu.target),
-            Some(MenuTarget::NotebookWorkspaces { .. })
+            Some(MenuTarget::NotebookWorkspaces { .. } | MenuTarget::NotebookWorkspaceItem(_))
         );
         match command {
             MenuCommand::Reveal if workspace_menu && cfg!(target_os = "macos") => {
                 MenuLabel::plain(t!("workspace-show-in-finder"))
+            }
+            MenuCommand::WorkspacePinToggle => {
+                let pinned = matches!(
+                    self.overlays.context_menu.as_ref().map(|menu| &menu.target),
+                    Some(MenuTarget::NotebookWorkspaceItem(path))
+                        if self.state.is_folder_pinned(path)
+                );
+                MenuLabel::plain(if pinned {
+                    t!("workspace-unpin")
+                } else {
+                    t!("workspace-pin")
+                })
             }
             MenuCommand::CopyPath
                 if matches!(
@@ -54,9 +66,8 @@ impl App {
                 };
                 MenuLabel::plain(label)
             }
-            MenuCommand::SwitchNotebookWorkspace(i)
-            | MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
-                let Some(MenuTarget::NotebookWorkspaces { roots, .. }) =
+            MenuCommand::SwitchNotebookWorkspace(i) => {
+                let Some(MenuTarget::NotebookWorkspaces { roots }) =
                     self.overlays.context_menu.as_ref().map(|menu| &menu.target)
                 else {
                     return MenuLabel::plain("");
@@ -65,28 +76,19 @@ impl App {
                     return MenuLabel::plain("");
                 };
                 let full = plinth_editor::display_path(path, None);
-                let kind_badge = if self.workspaces.is_managed(path) {
-                    t!("workspace-badge-managed")
-                } else {
-                    t!("workspace-badge-mounted")
+                let title_for = |p: &Path| {
+                    let raw = self
+                        .workspaces
+                        .find_by_path(p)
+                        .map(|w| w.name.clone())
+                        .unwrap_or_else(|| plinth_editor::display_name(p).into_owned());
+                    raw.replace(['\n', '\r', '\t'], " ")
                 };
-                if i == 0 {
-                    return MenuLabel {
-                        title: full.replace(['\n', '\r', '\t'], " "),
-                        detail: Some(kind_badge.to_owned()),
-                        subtitle: None,
-                        tooltip: Some(full),
-                    };
-                }
-                let name = plinth_editor::display_name(path);
-                let duplicate = roots
-                    .iter()
-                    .filter(|p| plinth_editor::display_name(p) == name)
-                    .count()
-                    > 1;
+                let title = title_for(path);
+                let duplicate = roots.iter().filter(|p| title_for(p) == title).count() > 1;
                 MenuLabel {
-                    title: name.replace(['\n', '\r', '\t'], " "),
-                    detail: Some(kind_badge.to_owned()),
+                    title,
+                    detail: None,
                     subtitle: path
                         .parent()
                         .filter(|_| duplicate)

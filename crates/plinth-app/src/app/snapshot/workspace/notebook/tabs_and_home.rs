@@ -121,3 +121,316 @@ fn in_document_outline_toggles_left_toc_beside_prose_and_collapses_cleanly() {
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
+
+#[test]
+fn workspace_switcher_shows_clean_sections_friendly_names_and_kind_icons() {
+    use crate::app::input::context_menu::{
+        MenuCommand, MenuEntry, MenuIcon, MenuTarget, PopupRow, WorkspaceMenuIcon,
+    };
+
+    let (mut app, root) = note_app("ws-switcher-sections");
+    let parent = root.parent().unwrap();
+    let cloud_dir = parent.join("OneDrive").join("CloudNotes");
+    let local_dir = parent.join("LocalVault");
+    std::fs::create_dir_all(&cloud_dir).unwrap();
+    std::fs::create_dir_all(&local_dir).unwrap();
+
+    app.workspaces
+        .upsert_managed(plinth_config::WorkspaceEntry {
+            id: "personal".to_owned(),
+            name: "Personal Space".to_owned(),
+            path: root.clone(),
+            kind: plinth_config::WorkspaceKind::Managed,
+            pinned_files: Vec::new(),
+            last_opened: 1,
+        });
+    app.state.notebook_workspaces.push(cloud_dir.clone());
+    app.state.notebook_workspaces.push(local_dir.clone());
+    paint(&mut app);
+
+    let trigger = app.panels.sidebar.navigation.folder_menu;
+    press(&mut app, trigger);
+    paint(&mut app);
+
+    let menu = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .expect("workspace switcher menu open");
+    assert_eq!(
+        menu.target,
+        MenuTarget::NotebookWorkspaces {
+            roots: vec![root.clone(), cloud_dir.clone(), local_dir.clone()],
+        }
+    );
+    assert_eq!(
+        menu.entries,
+        vec![
+            MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(0), true),
+            MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(1), true),
+            MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(2), true),
+            MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::Reveal, true),
+            MenuEntry::Separator,
+            MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
+            MenuEntry::Item(MenuCommand::ManageWorkspaces, true),
+        ]
+    );
+
+    let popup = menu.popup.as_ref().expect("popup rendered");
+    let rows = &popup.levels[0].rows;
+    assert!(
+        !rows
+            .iter()
+            .any(|row| matches!(row, PopupRow::Heading(_) | PopupRow::Submenu { .. }))
+    );
+
+    match &rows[0] {
+        PopupRow::Item {
+            label,
+            icon,
+            checked,
+            ..
+        } => {
+            assert_eq!(label.title, "Personal Space");
+            assert_eq!(label.detail, None);
+            assert!(*checked);
+            assert_eq!(
+                *icon,
+                Some(MenuIcon::Workspace {
+                    kind: WorkspaceMenuIcon::Builtin,
+                    pinned: false,
+                })
+            );
+        }
+        other => panic!("unexpected row 0: {other:?}"),
+    }
+    match &rows[1] {
+        PopupRow::Item {
+            label,
+            icon,
+            checked,
+            ..
+        } => {
+            assert_eq!(label.title, "CloudNotes");
+            assert_eq!(label.detail, None);
+            assert!(!*checked);
+            assert_eq!(
+                *icon,
+                Some(MenuIcon::Workspace {
+                    kind: WorkspaceMenuIcon::Cloud,
+                    pinned: false,
+                })
+            );
+        }
+        other => panic!("unexpected row 1: {other:?}"),
+    }
+    match &rows[2] {
+        PopupRow::Item {
+            label,
+            icon,
+            checked,
+            ..
+        } => {
+            assert_eq!(label.title, "LocalVault");
+            assert_eq!(label.detail, None);
+            assert!(!*checked);
+            assert_eq!(
+                *icon,
+                Some(MenuIcon::Workspace {
+                    kind: WorkspaceMenuIcon::Local,
+                    pinned: false,
+                })
+            );
+        }
+        other => panic!("unexpected row 2: {other:?}"),
+    }
+    assert!(matches!(
+        &rows[3],
+        PopupRow::Item {
+            icon: Some(MenuIcon::Anchor(crate::icons::LucideIcon::FolderPlus)),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &rows[5],
+        PopupRow::Item {
+            icon: Some(MenuIcon::Anchor(crate::icons::LucideIcon::Folder)),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &rows[7],
+        PopupRow::Item {
+            icon: Some(MenuIcon::Anchor(crate::icons::LucideIcon::Plus)),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &rows[8],
+        PopupRow::Item {
+            icon: Some(MenuIcon::Anchor(crate::icons::LucideIcon::Settings)),
+            ..
+        }
+    ));
+
+    let _ = std::fs::remove_dir_all(parent);
+}
+
+#[test]
+fn workspace_switcher_sorts_pinned_first_and_right_click_manages_item() {
+    use crate::app::input::context_menu::{
+        MenuCommand, MenuIcon, MenuTarget, PopupRow, WorkspaceMenuIcon,
+    };
+
+    let (mut app, root) = note_app("ws-switcher-context");
+    let parent = root.parent().unwrap();
+    let alpha_dir = parent.join("AlphaVault");
+    let beta_dir = parent.join("BetaVault");
+    let keep_file = beta_dir.join("keep.md");
+    std::fs::create_dir_all(&alpha_dir).unwrap();
+    std::fs::create_dir_all(&beta_dir).unwrap();
+    std::fs::write(&keep_file, "# Keep\n").unwrap();
+
+    app.state.notebook_workspaces.push(alpha_dir.clone());
+    app.state.notebook_workspaces.push(beta_dir.clone());
+    paint(&mut app);
+
+    // 1. Right-click active workspace row -> Hide from List must be disabled.
+    let trigger = app.panels.sidebar.navigation.folder_menu;
+    press(&mut app, trigger);
+    paint(&mut app);
+    let active_rect = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .unwrap()
+        .popup
+        .as_ref()
+        .unwrap()
+        .levels[0]
+        .row_rects[0];
+    right_click(
+        &mut app,
+        (
+            active_rect.x + active_rect.w / 2.0,
+            active_rect.y + active_rect.h / 2.0,
+        ),
+    );
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::NotebookWorkspaceItem(root.clone()))
+    );
+    assert_eq!(
+        menu_commands(&app),
+        vec![
+            (MenuCommand::WorkspacePinToggle, true),
+            (MenuCommand::OpenInNewWindow, true),
+            (MenuCommand::Reveal, true),
+            (MenuCommand::CopyPath, true),
+            (MenuCommand::WorkspaceHideFromList, false),
+        ]
+    );
+    app.dismiss_popup();
+
+    // 2. Right-click inactive workspace row (`BetaVault`) and pin it.
+    press(&mut app, trigger);
+    paint(&mut app);
+    let beta_rect = app
+        .overlays
+        .context_menu
+        .as_ref()
+        .unwrap()
+        .popup
+        .as_ref()
+        .unwrap()
+        .levels[0]
+        .row_rects[2];
+    right_click(
+        &mut app,
+        (
+            beta_rect.x + beta_rect.w / 2.0,
+            beta_rect.y + beta_rect.h / 2.0,
+        ),
+    );
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::NotebookWorkspaceItem(beta_dir.clone()))
+    );
+    assert_eq!(
+        menu_commands(&app),
+        vec![
+            (MenuCommand::WorkspacePinToggle, true),
+            (MenuCommand::OpenInNewWindow, true),
+            (MenuCommand::Reveal, true),
+            (MenuCommand::CopyPath, true),
+            (MenuCommand::WorkspaceHideFromList, true),
+        ]
+    );
+
+    app.run_menu_command(MenuCommand::WorkspacePinToggle);
+    assert!(app.state.is_folder_pinned(&beta_dir));
+
+    // 3. Reopening the switcher shows pinned `BetaVault` first with a Pin badge, while active `root` remains checked.
+    press(&mut app, trigger);
+    paint(&mut app);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(
+        menu.target,
+        MenuTarget::NotebookWorkspaces {
+            roots: vec![beta_dir.clone(), root.clone(), alpha_dir.clone()],
+        }
+    );
+    let rows = &menu.popup.as_ref().unwrap().levels[0].rows;
+    assert!(matches!(
+        &rows[0],
+        PopupRow::Item {
+            checked: false,
+            icon: Some(MenuIcon::Workspace {
+                kind: WorkspaceMenuIcon::Local,
+                pinned: true,
+            }),
+            ..
+        }
+    ));
+    assert!(matches!(
+        &rows[1],
+        PopupRow::Item {
+            checked: true,
+            icon: Some(MenuIcon::Workspace {
+                kind: WorkspaceMenuIcon::Local,
+                pinned: false,
+            }),
+            ..
+        }
+    ));
+
+    // 4. Right-click pinned `BetaVault` -> label is Unpin; Hide from List removes it from the switcher without touching disk files.
+    let pinned_rect = menu.popup.as_ref().unwrap().levels[0].row_rects[0];
+    right_click(
+        &mut app,
+        (
+            pinned_rect.x + pinned_rect.w / 2.0,
+            pinned_rect.y + pinned_rect.h / 2.0,
+        ),
+    );
+    assert_eq!(
+        app.menu_label(MenuCommand::WorkspacePinToggle).title,
+        plinth_i18n::t!("workspace-unpin")
+    );
+    app.run_menu_command(MenuCommand::WorkspaceHideFromList);
+    assert!(!app.state.is_folder_pinned(&beta_dir));
+    assert!(!app.state.notebook_workspaces.contains(&beta_dir));
+    assert!(keep_file.is_file());
+
+    press(&mut app, trigger);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::NotebookWorkspaces {
+            roots: vec![root.clone(), alpha_dir.clone()],
+        })
+    );
+
+    let _ = std::fs::remove_dir_all(parent);
+}

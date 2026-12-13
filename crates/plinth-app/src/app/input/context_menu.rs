@@ -27,7 +27,7 @@ mod run;
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupLevel, PopupMenu, PopupRow,
-    folder_rows,
+    WorkspaceMenuIcon, folder_rows,
 };
 pub(crate) use run::TrashOutcome;
 
@@ -115,7 +115,8 @@ pub enum MenuCommand {
     NewManagedWorkspace,
     /// 打开「设置 › 工作区管理」。
     ManageWorkspaces,
-    NotebookCloud,
+    WorkspacePinToggle,
+    WorkspaceHideFromList,
     NotebookOutline,
     NotebookNameOrder(bool),
     TreeModifiedOrder,
@@ -124,9 +125,6 @@ pub enum MenuCommand {
     TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
-    /// 工作区切换菜单：在新窗口中打开第 `.0` 个工作区。
-    OpenNotebookWorkspaceInNewWindow(usize),
-    NotebookTypora,
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
     RemoveFolder,
     /// 给窗口中的这组目录起名。
@@ -493,7 +491,8 @@ impl MenuCommand {
             MenuCommand::AddNotebookWorkspace => t!("workspace-add-notebook"),
             MenuCommand::NewManagedWorkspace => t!("workspace-new-managed"),
             MenuCommand::ManageWorkspaces => t!("workspace-manage-workspaces"),
-            MenuCommand::NotebookCloud => t!("workspace-file-sync"),
+            MenuCommand::WorkspacePinToggle => t!("workspace-pin"),
+            MenuCommand::WorkspaceHideFromList => t!("workspace-hide-from-list"),
             MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
@@ -515,9 +514,7 @@ impl MenuCommand {
             }
             MenuCommand::TreeMergeNotes => t!("menu-tree-merge-notes"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
-            MenuCommand::SwitchNotebookWorkspace(_)
-            | MenuCommand::OpenNotebookWorkspaceInNewWindow(_) => "",
-            MenuCommand::NotebookTypora => t!("workspace-open-in-typora"),
+            MenuCommand::SwitchNotebookWorkspace(_) => "",
             MenuCommand::RemoveFolder => t!("menu-remove-folder"),
             MenuCommand::RenameGroup => t!("menu-rename-group"),
             MenuCommand::OpenGroup(_) => t!("menu-open-group"),
@@ -915,11 +912,12 @@ pub enum MenuTarget {
     AppMenu,
     /// 文件树中的一项；`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
-    /// Workspace roots captured when the folder menu opens, with the current root first.
+    /// Workspace roots captured when the folder menu opens, with pinned roots first.
     NotebookWorkspaces {
         roots: Vec<PathBuf>,
-        typora: Option<PathBuf>,
     },
+    /// Right-click context menu for an individual workspace row inside the switcher dropdown.
+    NotebookWorkspaceItem(PathBuf),
     /// 标签栏中的一个标签。
     Tab(DocumentId),
     /// 编辑区中当前标签的文字。

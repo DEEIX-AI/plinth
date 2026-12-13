@@ -472,57 +472,32 @@ impl App {
                 self.add_folder_entries(&mut menu);
                 menu
             }
-            MenuTarget::NotebookWorkspaces { roots, typora } => {
-                let mut menu = vec![MenuEntry::Item(
-                    MenuCommand::SwitchNotebookWorkspace(0),
-                    true,
-                )];
-                if roots
-                    .first()
-                    .is_some_and(|path| crate::system::is_icloud_folder(path))
-                {
-                    menu.push(MenuEntry::Item(MenuCommand::NotebookCloud, true));
-                }
-                menu.extend([
-                    MenuEntry::Item(MenuCommand::CopyPath, true),
-                    MenuEntry::Item(MenuCommand::Reveal, true),
-                ]);
-                if typora.is_some() {
-                    menu.push(MenuEntry::Submenu(
-                        t!("workspace-open-with").to_owned(),
-                        None,
-                        vec![MenuEntry::Item(MenuCommand::NotebookTypora, true)],
-                    ));
-                }
-                menu.extend([
-                    MenuEntry::Separator,
-                    MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
-                    MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
-                    MenuEntry::Item(MenuCommand::ManageWorkspaces, true),
-                ]);
-                for i in 1..roots.len() {
-                    menu.push(MenuEntry::Item(
-                        MenuCommand::SwitchNotebookWorkspace(i),
-                        true,
-                    ));
-                    menu.push(MenuEntry::Alternate(
-                        MenuCommand::OpenNotebookWorkspaceInNewWindow(i),
-                        true,
-                    ));
-                }
-                if roots.len() > 1 {
-                    let new_window_items: Vec<MenuEntry> = (1..roots.len())
-                        .map(|i| {
-                            MenuEntry::Item(MenuCommand::OpenNotebookWorkspaceInNewWindow(i), true)
-                        })
-                        .collect();
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-open-in-new-window").to_owned(),
-                        None,
-                        new_window_items,
-                    ));
-                }
+            MenuTarget::NotebookWorkspaces { roots } => {
+                let mut menu: Vec<MenuEntry> = (0..roots.len())
+                    .map(|i| MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(i), true))
+                    .collect();
+                menu.push(MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true));
+                menu.push(MenuEntry::Separator);
+                menu.push(MenuEntry::Item(
+                    MenuCommand::Reveal,
+                    self.library_root().is_some(),
+                ));
+                menu.push(MenuEntry::Separator);
+                menu.push(MenuEntry::Item(MenuCommand::NewManagedWorkspace, true));
+                menu.push(MenuEntry::Item(MenuCommand::ManageWorkspaces, true));
                 menu
+            }
+            MenuTarget::NotebookWorkspaceItem(path) => {
+                let not_active = self.library_root() != Some(path.as_path());
+                vec![
+                    MenuEntry::Item(MenuCommand::WorkspacePinToggle, true),
+                    MenuEntry::Item(MenuCommand::OpenInNewWindow, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::Reveal, true),
+                    MenuEntry::Item(MenuCommand::CopyPath, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::WorkspaceHideFromList, not_active),
+                ]
             }
             MenuTarget::AppMenu => self.app_menu_entries(),
             MenuTarget::Tree(path) => self.tree_menu_entries(path.as_deref()),
@@ -1015,11 +990,6 @@ impl App {
             let mut rows = self.popup_rows(&entries, context, popup_anchor_mode, &mut 0);
             if app_menu {
                 rows.insert(0, PopupRow::Query(String::new()));
-            } else if workspace_menu {
-                rows.insert(
-                    0,
-                    PopupRow::Heading(t!("workspace-work-directory").to_owned()),
-                );
             }
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, (at_checked, right_aligned));
@@ -1162,14 +1132,22 @@ impl App {
     ) {
         match icon {
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
-            MenuIcon::NotebookFolder { .. } => {
-                icons::solid_folder(frame, (x, y), self.palette.text_muted, clip)
-            }
-            MenuIcon::ICloud => icons::cloud(frame, (x, y), self.palette.accent, clip),
-            MenuIcon::Typora => {
-                let (glyph, color) = self.palette.file_icon("note.md");
-                icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
-            }
+            MenuIcon::Workspace { kind, .. } => match kind {
+                WorkspaceMenuIcon::Builtin => icons::lucide(
+                    frame,
+                    crate::icons::LucideIcon::Bookmark,
+                    (x + 7.5, y + 7.0),
+                    13.5,
+                    self.palette.accent,
+                    clip,
+                ),
+                WorkspaceMenuIcon::Cloud => {
+                    icons::cloud(frame, (x, y + 1.0), self.palette.accent, clip)
+                }
+                WorkspaceMenuIcon::Local => {
+                    icons::solid_folder(frame, (x, y + 1.0), self.palette.text_muted, clip)
+                }
+            },
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
             MenuIcon::File(glyph, [dark, light]) => {
                 let color = plinth_render::Color::hex(if self.palette.dark { dark } else { light });

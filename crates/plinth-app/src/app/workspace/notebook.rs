@@ -243,28 +243,28 @@ impl App {
         let Some(root) = self.library_root() else {
             return;
         };
-        let roots = std::iter::once(root)
+        let mut unique = Vec::new();
+        for path in std::iter::once(root)
             .chain(self.workspaces.workspaces.iter().map(|w| w.path.as_path()))
             .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
-            .filter(|path| *path != root)
-            .fold(vec![root.to_path_buf()], |mut acc, path| {
-                let buf = path.to_path_buf();
-                if !acc.contains(&buf) {
-                    acc.push(buf);
-                }
-                acc
-            });
-        self.open_context_menu(
-            MenuTarget::NotebookWorkspaces {
-                roots,
-                typora: self
-                    .window
-                    .handle
-                    .as_ref()
-                    .and_then(|_| crate::system::typora_app()),
-            },
-            at,
-        );
+        {
+            let buf = path.to_path_buf();
+            if !unique.contains(&buf) {
+                unique.push(buf);
+            }
+        }
+        let mut roots = Vec::with_capacity(unique.len());
+        for path in &self.state.pinned_folders {
+            if unique.contains(path) && !roots.contains(path) {
+                roots.push(path.clone());
+            }
+        }
+        for path in unique {
+            if !roots.contains(&path) {
+                roots.push(path);
+            }
+        }
+        self.open_context_menu(MenuTarget::NotebookWorkspaces { roots }, at);
     }
 
     pub(crate) fn sidebar_flat_list(&self) -> bool {

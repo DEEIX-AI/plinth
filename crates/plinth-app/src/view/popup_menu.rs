@@ -121,15 +121,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 row_rect
             })
             .collect();
-        draw_level(
-            app,
-            frame,
-            level,
-            l + 1 == level_count,
-            workspace,
-            popup.app_icon.as_deref(),
-            search,
-        );
+        draw_level(app, frame, level, l + 1 == level_count, workspace, search);
     }
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
@@ -155,21 +147,28 @@ fn measure(
         let text = match row {
             PopupRow::Separator => continue,
             PopupRow::Heading(text) => frame.measure(FontKind::Ui, small, text),
-            PopupRow::Item { label, key, .. } => {
+            PopupRow::Item {
+                label, icon, key, ..
+            } => {
                 let key = if key.is_empty() {
                     0.0
                 } else {
                     KEY_GAP + frame.measure(FontKind::Ui, small, key)
                 };
+                let pin = if matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. })) {
+                    18.0
+                } else {
+                    0.0
+                };
                 if let Some(detail) = label.detail.as_deref().filter(|_| label.subtitle.is_none()) {
-                    detail_col + DETAIL_GAP + frame.measure(FontKind::Ui, size, detail) + key
+                    detail_col + DETAIL_GAP + frame.measure(FontKind::Ui, size, detail) + key + pin
                 } else {
                     let title = frame.measure(FontKind::Ui, size, &label.title);
                     let subtitle = label
                         .subtitle
                         .as_deref()
                         .map_or(0.0, |s| frame.measure(FontKind::Ui, small, s));
-                    title.max(subtitle) + key
+                    title.max(subtitle) + key + pin
                 }
             }
             PopupRow::Submenu { label, .. } => {
@@ -254,7 +253,6 @@ fn draw_level(
     level: &PopupLevel,
     topmost: bool,
     workspace: bool,
-    app_icon: Option<&plinth_preview::image::Pixels>,
     search: Option<(&str, &str)>,
 ) {
     let p = &app.palette;
@@ -412,11 +410,8 @@ fn draw_level(
                 };
 
             let hovered = level.hover == Some(i);
-            let current_path = matches!(icon, Some(MenuIcon::NotebookFolder { current: true }));
             let (ink, dim) = if hovered && !workspace {
                 band_ink(p)
-            } else if current_path {
-                (p.text_muted, p.text_dim)
             } else if enabled && destructive {
                 (p.error, p.text_dim)
             } else if enabled {
@@ -425,17 +420,8 @@ fn draw_level(
                 (p.text_dim, p.text_dim)
             };
             let title_h = if workspace { WORKSPACE_ROW } else { ROW };
-            let leading_icon = icon.filter(|icon| *icon != MenuIcon::ICloud);
-            let lead_w = if workspace {
-                WORKSPACE_INSET
-                    + if leading_icon.is_some() {
-                        ICON_COLUMN
-                    } else {
-                        0.0
-                    }
-            } else {
-                CHECK_COLUMN + icons
-            };
+            let leading_icon = icon;
+            let lead_w = CHECK_COLUMN + icons;
             let right_pad = if workspace {
                 WORKSPACE_INSET
             } else {
@@ -449,13 +435,10 @@ fn draw_level(
             if submenu {
                 room -= KEY_GAP / 2.0;
             }
-            let icloud_w = if icon == Some(MenuIcon::ICloud) {
-                let width = frame.measure(FontKind::Ui, size, "iCloud");
-                room = (card.w - right_pad - width - 18.0 - lead_w - 24.0).max(0.0);
-                Some(width)
-            } else {
-                None
-            };
+            let workspace_pinned = matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
+            if workspace_pinned {
+                room -= 18.0;
+            }
             let shown_title = if workspace {
                 truncate_end(frame, title, size, room.max(0.0)).into_owned()
             } else {
@@ -476,11 +459,7 @@ fn draw_level(
                     }
                     if let Some(icon) = leading_icon {
                         let (w, h) = icon.size();
-                        let x = if workspace {
-                            WORKSPACE_INSET
-                        } else {
-                            CHECK_COLUMN + (ICON_COLUMN - 6.0 - w) / 2.0
-                        };
+                        let x = CHECK_COLUMN + (ICON_COLUMN - 6.0 - w) / 2.0;
                         let at = (row_ref.x + x, cy - h / 2.0);
                         if let MenuIcon::Anchor(lucide) = icon {
                             let color = if hovered || (enabled && destructive) {
@@ -496,16 +475,6 @@ fn draw_level(
                                 (at.0 + w / 2.0, at.1 + h / 2.0),
                                 14.0,
                                 color,
-                                clip,
-                            );
-                        } else if icon == MenuIcon::Typora
-                            && let Some(pixels) = app_icon
-                        {
-                            frame.pixels_scaled(
-                                Rect::new(at.0, at.1, w, h),
-                                pixels.width,
-                                pixels.height,
-                                &pixels.rgba,
                                 clip,
                             );
                         } else {
@@ -607,22 +576,20 @@ fn draw_level(
                     );
                 }));
             }
-            if let Some(provider_w) = icloud_w {
+            if workspace_pinned {
                 band = band.child(ui::custom(
-                    (provider_w + 36.0, band_title_h),
+                    (16.0, band_title_h),
                     move |frame, slot, clip| {
                         let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
-                        let at = slot.right() - provider_w - 18.0;
                         let cy = icon_center_y(app, row_ref, size);
-                        app.draw_menu_icon(frame, MenuIcon::ICloud, (at - 18.0, cy - 6.0), clip);
-                        ui_text(frame, app, at, row_ref, "iCloud", p.text_muted, clip);
-                        let x = slot.right() - 2.0;
-                        let strokes = [
-                            plinth_render::Stroke::Line(x - 5.0, cy + 2.5, x, cy - 2.5),
-                            plinth_render::Stroke::Line(x - 5.0, cy - 2.5, x, cy - 2.5),
-                            plinth_render::Stroke::Line(x, cy - 2.5, x, cy + 2.5),
-                        ];
-                        frame.stroke(&strokes, 1.1, p.text_dim, clip);
+                        icons::lucide(
+                            frame,
+                            crate::icons::LucideIcon::Pin,
+                            (slot.right() - 7.0, cy),
+                            12.0,
+                            dim,
+                            clip,
+                        );
                     },
                 ));
             }

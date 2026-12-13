@@ -7,12 +7,13 @@ use super::{MenuCommand, MenuTarget};
 
 /// Returns whether a popup/context menu target should display restrained action-anchor icons.
 ///
-/// Option pickers (Settings dropdowns, Status bar pickers) and existing domain-icon menus
-/// (Workspace switcher, Tab list, Project switcher) stay untouched.
+/// Option pickers (Settings dropdowns, Status bar pickers) and tab/project pickers stay untouched.
 pub(super) fn target_uses_anchor_icons(target: &MenuTarget) -> bool {
     matches!(
         target,
         MenuTarget::Tree(_)
+            | MenuTarget::NotebookWorkspaces { .. }
+            | MenuTarget::NotebookWorkspaceItem(_)
             | MenuTarget::DocumentMore
             | MenuTarget::Editor(_)
             | MenuTarget::Markdown
@@ -31,6 +32,10 @@ pub(super) fn target_uses_anchor_icons(target: &MenuTarget) -> bool {
 /// Optional restrained anchor icon for an action item inside a context/popup menu.
 pub(super) fn command_anchor_icon(command: MenuCommand) -> Option<MenuAnchorIcon> {
     match command {
+        MenuCommand::AddNotebookWorkspace => Some(MenuAnchorIcon::NewFolder),
+        MenuCommand::NewManagedWorkspace => Some(MenuAnchorIcon::NewFile),
+        MenuCommand::ManageWorkspaces => Some(MenuAnchorIcon::Settings),
+        MenuCommand::WorkspacePinToggle => Some(MenuAnchorIcon::Pin),
         MenuCommand::NewFile => Some(MenuAnchorIcon::NewFile),
         MenuCommand::NewFolder => Some(MenuAnchorIcon::NewFolder),
         MenuCommand::Reveal => Some(MenuAnchorIcon::OpenFolder),
