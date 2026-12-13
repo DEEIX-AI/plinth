@@ -9,7 +9,7 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::{
     ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
-    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
+    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent, UnifiedHit,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
@@ -312,7 +312,10 @@ fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerPar
         || picker.themes
         || app.picker_lists_commands()
         || app.picker_lists_symbols();
-    if !special_mode && (app.editor.root().is_none() || app.picker_indexing()) {
+    if !special_mode
+        && picker.unified.is_empty()
+        && (app.editor.root().is_none() || app.picker_indexing())
+    {
         return;
     }
 
@@ -432,6 +435,14 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-folder-count",
                 count = app_mut.overlays.picker.folder_hits.len()
             )
+        } else if !app_mut.overlays.picker.unified.is_empty()
+            && (!app_mut.overlays.picker.input.text().trim().is_empty()
+                || app_mut.editor.root().is_none())
+        {
+            t!(
+                "workspace-picker-unified-results",
+                count = app_mut.overlays.picker.unified.len()
+            )
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.len();
@@ -444,38 +455,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let hint_x = bar.right() - 14.0 - hint_w;
         ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
 
-        let mut filter_hits = Vec::new();
-        let mut right_edge = hint_x;
-        if app_mut.picker_shows_filters() && bar.w >= 380.0 {
-            let mut x_cursor = hint_x - 10.0;
-            let chip_h = 20.0;
-            let chip_y = bar.y + (bar.h - chip_h) / 2.0;
-            let active_filter = app_mut.overlays.picker.filter;
-            for filter in PickerFilter::ALL.into_iter().rev() {
-                let label = filter.label();
-                let label_w = frame.measure(FontKind::Ui, app_mut.fonts.ui_small, label);
-                let chip_w = label_w + 12.0;
-                x_cursor -= chip_w;
-                if x_cursor < bar.x + PICKER_TEXT_X + 120.0 {
-                    break;
-                }
-                let chip = Rect::new(x_cursor, chip_y, chip_w, chip_h);
-                let part = PickerPart::Filter(filter);
-                let selected = filter == active_filter;
-                let hovered = app_mut.pointer.hover == Hover::PickerPart(part);
-                if selected {
-                    frame.rect_clipped(chip, p.selection, 5.0, bar);
-                } else if hovered {
-                    frame.rect_clipped(chip, p.hover, 5.0, bar);
-                }
-                let color = if selected { p.text } else { p.text_dim };
-                ui_text_small(frame, app_mut, chip.x + 6.0, chip, label, color, bar);
-                filter_hits.push((chip, part));
-                x_cursor -= 4.0;
-            }
-            right_edge = x_cursor;
-        }
-        (right_edge, filter_hits)
+        (hint_x, Vec::new())
     };
     app.hits.picker_parts = filter_hits;
 
@@ -549,6 +529,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.picker_lists_symbols() {
         draw_symbol_rows(app, frame, &parts);
+        return;
+    }
+    if !app.overlays.picker.unified.is_empty() {
+        draw_unified_rows(app, frame, &parts);
         return;
     }
     if app.editor.root().is_none() {
@@ -818,10 +802,20 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         draw_pick_row(app, frame, row, i, clip);
 
         let mut right = row.right() - 14.0;
-        if let Some(shortcut) = keymap::shortcut(action) {
-            right -= frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut);
-            ui_text_small(frame, app, right, row, &shortcut, p.text_muted, clip);
-            right -= 16.0;
+        if app.overlays.picker.armed_confirm == Some(i) {
+            right = draw_picker_badge(
+                frame,
+                app,
+                right,
+                row,
+                t!("workspace-picker-confirm-enter"),
+                (p.error, p.error.alpha(0.14)),
+                clip,
+            );
+            right -= 8.0;
+        } else if let Some(shortcut) = keymap::shortcut(action) {
+            right = draw_picker_keycap(frame, app, right, row, &shortcut, clip);
+            right -= 12.0;
         }
         if i == 0 && app.overlays.picker.recent > 0 {
             let label = t!("workspace-picker-recently-used");
@@ -846,6 +840,292 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
             let (at, size) = ((x + 8.0, row), app.fonts.ui_small);
             marked_label(frame, app, size, at, &english, &marked, p.text_muted, clip);
         }
+    }
+}
+
+fn draw_picker_badge(
+    frame: &mut Frame<'_>,
+    app: &App,
+    right: f32,
+    row: Rect,
+    label: &str,
+    (fg, bg): (Color, Color),
+    clip: Rect,
+) -> f32 {
+    let tw = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+    let pill_w = tw + 12.0;
+    let pill_h = 18.0;
+    let pill_x = right - pill_w;
+    let pill_y = row.y + (row.h - pill_h) / 2.0;
+    let pill = Rect::new(pill_x, pill_y, pill_w, pill_h);
+    frame.rect_clipped(pill, bg, 4.0, clip);
+    ui_text_small(frame, app, pill_x + 6.0, pill, label, fg, clip);
+    pill_x
+}
+
+fn draw_picker_keycap(
+    frame: &mut Frame<'_>,
+    app: &App,
+    right: f32,
+    row: Rect,
+    shortcut: &str,
+    clip: Rect,
+) -> f32 {
+    let p = &app.palette;
+    draw_picker_badge(
+        frame,
+        app,
+        right,
+        row,
+        shortcut,
+        (p.text_muted, p.hover),
+        clip,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnifiedGroup {
+    Recent,
+    File,
+    Command,
+    Setting,
+}
+
+impl UnifiedGroup {
+    fn of(hit: UnifiedHit) -> Self {
+        match hit {
+            UnifiedHit::RecentFile(_) => Self::Recent,
+            UnifiedHit::File(_) => Self::File,
+            UnifiedHit::Command(_) | UnifiedHit::Template(_) => Self::Command,
+            UnifiedHit::Setting { .. } => Self::Setting,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Recent => t!("workspace-picker-recently-opened"),
+            Self::File => t!("workspace-picker-group-files"),
+            Self::Command => t!("workspace-picker-group-commands"),
+            Self::Setting => t!("workspace-picker-group-settings"),
+        }
+    }
+}
+
+/// 绘制重构后的单栏统一 `⌘P` 结果列表：文档、命令与设置在同一列中按分组呈现。
+fn draw_unified_rows(app: &mut App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &app.palette;
+    let list = parts.list;
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    let items = &app.overlays.picker.unified;
+    for i in parts.visible(scroll, items.len()) {
+        let hit = items[i];
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+
+        let group = UnifiedGroup::of(hit);
+        let is_group_head = i == 0 || UnifiedGroup::of(items[i - 1]) != group;
+        let cy = icon_center_y(app, row, app.fonts.ui);
+        let mut right = row.right() - 14.0;
+
+        match hit {
+            UnifiedHit::RecentFile(index) | UnifiedHit::File(index) => {
+                let Some(file) = app.overlays.picker.index.file(index) else {
+                    continue;
+                };
+                let (dir, name) = match file.path.rsplit_once('/') {
+                    Some((dir, name)) => (dir, name),
+                    None => ("", file.path),
+                };
+                draw_file_icon(frame, p, (row.x + PICKER_ICON_X, cy), name, clip);
+
+                let matched = app.picker_matched(i);
+                let dir_len = file
+                    .path
+                    .chars()
+                    .count()
+                    .saturating_sub(name.chars().count());
+                let in_name: Vec<usize> = matched
+                    .iter()
+                    .filter_map(|&c| c.checked_sub(dir_len))
+                    .collect();
+                let x = marked_label(
+                    frame,
+                    app,
+                    app.fonts.ui,
+                    (row.x + PICKER_TEXT_X, row),
+                    name,
+                    &in_name,
+                    p.text,
+                    clip,
+                );
+                if is_group_head
+                    && (app.overlays.picker.recent > 0 || matches!(hit, UnifiedHit::File(_)))
+                {
+                    let label = group.label();
+                    right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+                    ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+                    right -= 10.0;
+                }
+                if !dir.is_empty() {
+                    let room = (right - x - 8.0).max(0.0);
+                    if room > 20.0 {
+                        let shown = ellipsize(frame, dir, app.fonts.ui_small, room);
+                        let in_dir: Vec<usize> = if shown.len() == dir.len() {
+                            matched.iter().copied().filter(|&c| c < dir_len).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        marked_label(
+                            frame,
+                            app,
+                            app.fonts.ui_small,
+                            (x + 8.0, row),
+                            &shown,
+                            &in_dir,
+                            p.text_muted,
+                            clip,
+                        );
+                    }
+                }
+            }
+            UnifiedHit::Command(action) => {
+                icons::lucide(
+                    frame,
+                    icons::LucideIcon::Command,
+                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                    13.0,
+                    p.text_muted,
+                    clip,
+                );
+                if app.overlays.picker.armed_confirm == Some(i) {
+                    right = draw_picker_badge(
+                        frame,
+                        app,
+                        right,
+                        row,
+                        t!("workspace-picker-confirm-enter"),
+                        (p.error, p.error.alpha(0.14)),
+                        clip,
+                    );
+                    right -= 8.0;
+                } else if let Some(shortcut) = keymap::shortcut(action) {
+                    right = draw_picker_keycap(frame, app, right, row, &shortcut, clip);
+                    right -= 10.0;
+                }
+                if is_group_head {
+                    let label = group.label();
+                    right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+                    ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+                    right -= 10.0;
+                }
+                let title = action.title();
+                let marked = app.palette_matched(title);
+                let x = marked_label(
+                    frame,
+                    app,
+                    app.fonts.ui,
+                    (row.x + PICKER_TEXT_X, row),
+                    title,
+                    &marked,
+                    p.text,
+                    clip,
+                );
+                let room = (right - x - 8.0).max(0.0);
+                if room > 20.0 {
+                    let english = ellipsize(frame, action.english(), app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x + 8.0, row, &english, p.text_muted, clip);
+                }
+            }
+            UnifiedHit::Template(ti) => {
+                let Some(tpl) = app.extensions.templates.get(ti) else {
+                    continue;
+                };
+                icons::lucide(
+                    frame,
+                    icons::LucideIcon::FilePlus,
+                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                    13.0,
+                    p.text_muted,
+                    clip,
+                );
+                let marked = app.palette_matched(&tpl.title);
+                let x = marked_label(
+                    frame,
+                    app,
+                    app.fonts.ui,
+                    (row.x + PICKER_TEXT_X, row),
+                    &tpl.title,
+                    &marked,
+                    p.text,
+                    clip,
+                );
+                let sub = t!("palette-template-label", id = tpl.extension_id.as_str());
+                let room = (right - x - 8.0).max(0.0);
+                if room > 20.0 {
+                    let sub = ellipsize(frame, &sub, app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x + 8.0, row, &sub, p.text_muted, clip);
+                }
+            }
+            UnifiedHit::Setting { page, setting } => {
+                icons::lucide(
+                    frame,
+                    icons::LucideIcon::Settings,
+                    (row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0, cy),
+                    13.0,
+                    p.accent,
+                    clip,
+                );
+                if setting.control() == crate::layout::SettingControl::Switch {
+                    let on = app.switch_on(setting);
+                    let (badge, fg, bg) = if on {
+                        (
+                            t!("workspace-picker-setting-on"),
+                            p.accent,
+                            p.accent.alpha(0.14),
+                        )
+                    } else {
+                        (t!("workspace-picker-setting-off"), p.text_dim, p.hover)
+                    };
+                    right = draw_picker_badge(frame, app, right, row, badge, (fg, bg), clip);
+                    right -= 10.0;
+                }
+                if is_group_head {
+                    let label = group.label();
+                    right -= frame.measure(FontKind::Ui, app.fonts.ui_small, label);
+                    ui_text_small(frame, app, right, row, label, p.text_dim, clip);
+                    right -= 10.0;
+                }
+                let title = setting.label();
+                let marked = app.palette_matched(title);
+                let x = marked_label(
+                    frame,
+                    app,
+                    app.fonts.ui,
+                    (row.x + PICKER_TEXT_X, row),
+                    title,
+                    &marked,
+                    p.text,
+                    clip,
+                );
+                let room = (right - x - 8.0).max(0.0);
+                if room > 20.0 {
+                    let page_name = ellipsize(frame, page.title(), app.fonts.ui_small, room);
+                    ui_text_small(frame, app, x + 8.0, row, &page_name, p.text_muted, clip);
+                }
+            }
+        }
+    }
+    if let Some((track, content)) = app.picker_scrollbar() {
+        super::draw_scrollbar(
+            app,
+            frame,
+            crate::app::ScrollArea::Picker,
+            0,
+            track,
+            app.overlays.picker.scroll,
+            content,
+        );
     }
 }
 

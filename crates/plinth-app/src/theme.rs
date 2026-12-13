@@ -543,7 +543,7 @@ pub const KEYS_FIELD_H: f32 = 26.0;
 pub const KEYS_EDIT_H: f32 = KEYS_ROW + 38.0;
 
 /// 快速打开面板的宽度（逻辑像素）；列表中要放下「路径 + 文件名」，比查找条宽。
-pub const PICKER_WIDTH: f32 = 560.0;
+pub const PICKER_WIDTH: f32 = 620.0;
 
 /// 红绿灯第一个按钮距窗口左边缘的距离（逻辑像素）：紧凑贴近窗口左上角。
 pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 12.0;

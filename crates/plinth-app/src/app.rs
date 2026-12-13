@@ -80,6 +80,7 @@ pub(crate) use workspace::outline::{
     BACKLINK_ROW_H, OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
 };
 pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineMode, OutlineState, OutlineTarget};
+pub(crate) use workspace::picker::UnifiedHit;
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PickerFilter, PickerPart, PlacesGhost,

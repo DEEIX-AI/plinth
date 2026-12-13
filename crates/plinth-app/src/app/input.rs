@@ -9,6 +9,7 @@ pub(crate) mod desktop_menu;
 pub(super) mod keyboard;
 pub(super) mod mouse;
 pub(super) mod palette;
+pub(in crate::app) mod pinyin;
 pub(super) mod tap;
 pub(super) mod touch;
 

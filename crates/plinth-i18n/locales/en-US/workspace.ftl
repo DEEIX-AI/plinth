@@ -324,7 +324,18 @@ workspace-picker-files = { $count ->
         [one] { $count } file
        *[other] { $count } files
     }
-workspace-picker-placeholder = Search files by name…
+workspace-picker-placeholder = Search files, commands, or settings…
+workspace-picker-unified-results = { $count ->
+        [one] { $count } result
+       *[other] { $count } results
+    }
+workspace-picker-group-files = Document
+workspace-picker-group-commands = Command
+workspace-picker-group-settings = Setting
+workspace-picker-confirm-enter = Press ↩ again to confirm
+workspace-picker-setting-on = On
+workspace-picker-setting-off = Off
+workspace-picker-setting-toggled = { $label }: { $state }
 workspace-picker-no-folder = Open a folder first, or type > to search commands
 workspace-picker-indexing = Indexing files…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
