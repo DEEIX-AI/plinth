@@ -79,7 +79,7 @@ pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<Fac
 ///
 /// Linux 上优先通过 libfontconfig 查询；无 fontconfig 时尝试「字族 Bold Italic」等文件名。
 /// 返回的实际样式读取自打开的字体文件。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
     if let Some(found) = super::fontconfig::lookup(family, bold, italic) {
         return Some(FaceMatch::of(found.file));
@@ -99,6 +99,11 @@ pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<Fac
         .map(FaceMatch::of)
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn resolve_face(_family: &str, _bold: bool, _italic: bool) -> Option<FaceMatch> {
+    None
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl FaceMatch {
     /// 从字体文件自身读取实际的粗体、斜体属性；打不开时按常规体处理。
@@ -112,7 +117,7 @@ impl FaceMatch {
 ///
 /// 字体目录只在第一次调用时遍历一遍并建立索引，之后都使用这份索引。程序运行期间新安装的字体
 /// 需要重启后才能找到。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(super) fn font_index() -> &'static [(String, PathBuf)] {
     static INDEX: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
     INDEX.get_or_init(|| {
@@ -128,7 +133,7 @@ pub(super) fn font_index() -> &'static [(String, PathBuf)] {
 
 /// 返回文件名匹配字体名 `name` 的字体文件；优先打开字族内最接近常规体（400）的可绘制字面，
 /// 结果按规范化名字缓存。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(super) fn resolve_file_name(name: &str) -> Option<FontFile> {
     use std::collections::HashMap;
     use std::sync::{Mutex, PoisonError};
@@ -148,7 +153,7 @@ pub(super) fn resolve_file_name(name: &str) -> Option<FontFile> {
 
 /// 从 `index` 中文件名前缀匹配 `name` 的可绘制字面里，选出同族且最接近常规体（400）的字面
 /// （见 [`regular_rank`](super::font_list::regular_rank)）。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn by_file_name(index: &[(String, PathBuf)], name: &str) -> Option<FontFile> {
     use super::face::{font_count, fonts, load, postscript_name, select};
     use super::font_list::{family_name, regular_rank};
@@ -190,7 +195,7 @@ fn by_file_name(index: &[(String, PathBuf)], name: &str) -> Option<FontFile> {
 }
 
 /// 路径是否为 TrueType / OpenType 字体或集合文件。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 pub(super) fn is_font_file(path: &std::path::Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         ["ttf", "otf", "ttc", "otc"]
@@ -199,7 +204,7 @@ pub(super) fn is_font_file(path: &std::path::Path) -> bool {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn matching_file_name<'a>(name: &str, files: &'a [(String, PathBuf)]) -> Option<&'a PathBuf> {
     let target = normalize(name);
     if target.is_empty() {

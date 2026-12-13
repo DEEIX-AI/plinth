@@ -748,7 +748,10 @@ impl App {
         let return_scroll = self.settings.scroll;
         let return_selected = Some(self.settings.selected);
         let state = ThemeStudioState::new(draft, seed, return_scroll, return_selected);
-        self.enter_settings_subpage(ActiveSubpage::ThemeStudio(state), Setting::ThemeStudio);
+        self.enter_settings_subpage(
+            ActiveSubpage::ThemeStudio(Box::new(state)),
+            Setting::ThemeStudio,
+        );
         self.theme_studio_sync_preview(true);
     }
 

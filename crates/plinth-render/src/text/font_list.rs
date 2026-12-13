@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::Font;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::font::attribute::Style;
@@ -85,7 +86,7 @@ fn resolve_name(name: &str) -> Option<FontFile> {
 
 /// 返回字体名 `name` 对应的字体文件：Linux 优先查询 fontconfig，否则先按文件名查找
 /// （并优先匹配常规体 400），再按已安装字族名查找；找不到时返回 `None`。
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
 fn resolve_name(name: &str) -> Option<FontFile> {
     if let Some(found) = super::fontconfig::lookup(name, false, false) {
         return Some(found.file);
@@ -95,6 +96,11 @@ fn resolve_name(name: &str) -> Option<FontFile> {
         return family();
     }
     super::font_path::resolve_file_name(name).or_else(family)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn resolve_name(name: &str) -> Option<FontFile> {
+    find_family(name).map(|family| family.file)
 }
 
 /// 一个已安装的字族。

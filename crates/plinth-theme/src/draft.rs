@@ -240,7 +240,7 @@ pub struct ThemeDraft {
     pub id: String,
     /// 主题展示名称。
     pub name: String,
-    /// SemVer 版本号。
+    /// `SemVer` 版本号。
     pub version: String,
     /// 作者名称。
     pub author: Option<String>,
@@ -462,6 +462,10 @@ fn opt_color(color: Option<Rgba>) -> Option<String> {
 
 impl ThemeDraft {
     /// 从已解析主题的指定明暗变体抽取完整可编辑草稿。
+    ///
+    /// # Panics
+    ///
+    /// 当 `theme` 同时不包含浅色与深色任一变体时触发 panic（正常构造的 [`Theme`] 总包含至少一个变体）。
     pub fn from_theme(theme: &Theme, dark: bool) -> Self {
         let variant = theme
             .variant(dark)
@@ -638,6 +642,10 @@ impl ThemeDraft {
     }
 
     /// 从任意合法的 `theme.toml` 源文本解析草稿（支持单极性与 `auto` 清单）。
+    ///
+    /// # Errors
+    ///
+    /// 当 `source` 不是合法的 `theme.toml` 清单或包含非法字段值时返回 [`ManifestError`]。
     pub fn from_toml(source: &str, dark: bool) -> Result<Self, ManifestError> {
         let manifest = parse_manifest(source)?;
         // 先经由标准解析器校验全部字段范围与语法合法性。
@@ -646,30 +654,32 @@ impl ThemeDraft {
     }
 
     fn from_manifest(m: Manifest, dark: bool) -> Result<Self, ManifestError> {
-        let (actual_dark, palette, chrome, syntax, ansi, variant_elements): (
+        type VariantParts = (
             bool,
             RawPalette,
             Option<BTreeMap<String, String>>,
             Option<BTreeMap<String, String>>,
             Option<[String; 16]>,
             BTreeMap<String, Table>,
-        ) = match (m.color_scheme, m.palette, m.light, m.dark) {
-            (Scheme::Auto, None, Some(light), Some(dark_var)) => {
-                let v: Variant = if dark { dark_var } else { light };
-                (dark, v.palette, v.chrome, v.syntax, v.ansi, v.elements)
-            }
-            (Scheme::Dark, Some(p), None, None) => {
-                (true, p, m.chrome, m.syntax, m.ansi, BTreeMap::new())
-            }
-            (Scheme::Light, Some(p), None, None) => {
-                (false, p, m.chrome, m.syntax, m.ansi, BTreeMap::new())
-            }
-            _ => {
-                return Err(ManifestError::from_msg(
-                    "invalid color_scheme/palette combination",
-                ));
-            }
-        };
+        );
+        let (actual_dark, palette, chrome, syntax, ansi, variant_elements): VariantParts =
+            match (m.color_scheme, m.palette, m.light, m.dark) {
+                (Scheme::Auto, None, Some(light), Some(dark_var)) => {
+                    let v: Variant = if dark { dark_var } else { light };
+                    (dark, v.palette, v.chrome, v.syntax, v.ansi, v.elements)
+                }
+                (Scheme::Dark, Some(p), None, None) => {
+                    (true, p, m.chrome, m.syntax, m.ansi, BTreeMap::new())
+                }
+                (Scheme::Light, Some(p), None, None) => {
+                    (false, p, m.chrome, m.syntax, m.ansi, BTreeMap::new())
+                }
+                _ => {
+                    return Err(ManifestError::from_msg(
+                        "invalid color_scheme/palette combination",
+                    ));
+                }
+            };
 
         let mut merged_elements = m.elements;
         for (section, table) in variant_elements {
@@ -1562,6 +1572,10 @@ impl ThemeDraft {
     }
 
     /// 经由标准 `theme.toml` 解析器与对比度诊断验证器生成所见即所得的预览主题与报告。
+    ///
+    /// # Errors
+    ///
+    /// 当当前草稿生成的 `theme.toml` 未通过结构校验或主题解析时返回 [`ManifestError`]。
     pub fn resolve(&self) -> Result<(Theme, Diagnostics), ManifestError> {
         let source = self.to_toml();
         let manifest = parse_manifest(&source)?;

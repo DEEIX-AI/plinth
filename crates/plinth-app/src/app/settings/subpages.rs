@@ -8,7 +8,7 @@ pub enum ActiveSubpage {
     /// 「外观 → 字体」二级页面。
     Font(FontSubpageState),
     /// 「外观 → 主题工作室」二级页面。
-    ThemeStudio(theme_studio::ThemeStudioState),
+    ThemeStudio(Box<theme_studio::ThemeStudioState>),
     /// 「外观 → 状态栏」二级页面。
     StatusBar(StatusBarSubpageState),
     /// 「导入与导出 › 导出预设管理」二级页面。
