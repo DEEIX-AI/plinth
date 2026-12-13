@@ -47,7 +47,7 @@ fn draw_search_bar(
     let bar = app.layout.search;
     let parts = SearchParts::new(bar);
     let search = &app.bars.search;
-    let hovered = |button| app.pointer.hover == Hover::Search(button);
+    let hovered = |button| app.shell_hovered(parts.rect(button), bar);
     let expanded = parts.replace_field.w > 0.0;
     let can_replace = app.can_replace();
     draw_card(frame, p, bar, RADIUS_BAR, p.popup_bg);
@@ -173,17 +173,16 @@ fn draw_search_bar(
         (true, false) => p.text_muted,
     };
     icons::filter(frame, center(parts.filter), filter_color, bar);
-    draw_button(
+    draw_cpui_close_button(
+        app,
         frame,
-        p,
         parts.close,
+        7.0,
         bar,
-        hovered(SearchButton::Close),
-        false,
+        app.shell_ui_input_in(bar),
     );
     icons::chevron(frame, center(parts.prev), 8.0, Direction::Up, step, bar);
     icons::chevron(frame, center(parts.next), 8.0, Direction::Down, step, bar);
-    icons::close(frame, center(parts.close), 7.0, p.text_muted, bar);
 
     if !expanded {
         return caret;
@@ -295,7 +294,7 @@ fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Re
     let p = &app.palette;
     let color = if i == app.overlays.picker.selected {
         p.selected_inactive
-    } else if app.pointer.hover == Hover::PickerRow(i) {
+    } else if app.picker_hovered(row, clip) {
         p.hover
     } else {
         return;
@@ -417,7 +416,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 let chip = Rect::new(x_cursor, chip_y, chip_w, chip_h);
                 let part = PickerPart::Filter(filter);
                 let selected = filter == active_filter;
-                let hovered = app_mut.pointer.hover == Hover::PickerPart(part);
+                let hovered = app_mut.picker_hovered(chip, bar);
                 if selected {
                     frame.rect_clipped(chip, p.selection, 5.0, bar);
                 } else if hovered {
@@ -900,12 +899,8 @@ fn draw_folder_rows(
         let clip = row.intersect(list);
         let forget = PickerPart::ForgetFolder(i);
         let selected = i == app.overlays.picker.selected;
-        let hovered = matches!(app.pointer.hover,
-            Hover::PickerRow(r) | Hover::PickerPart(PickerPart::ForgetFolder(r)) if r == i);
+        let hovered = app.picker_hovered(row, clip);
         draw_pick_row(app, frame, row, i, clip);
-        if !selected && app.pointer.hover == Hover::PickerPart(forget) {
-            frame.rect_clipped(row.inset(6.0, 1.0), p.hover, RADIUS_ROW, clip);
-        }
 
         // 目录图标与文件列表的文件图标、输入框的放大镜在同一条竖直轴线上。
         let cy = icon_center_y(app, row, app.fonts.ui);
@@ -934,9 +929,7 @@ fn draw_folder_rows(
             row.h - 4.0,
         );
         if selected || hovered {
-            let over = app.pointer.hover == Hover::PickerPart(forget);
-            draw_button(frame, p, close, clip, over, false);
-            icons::close(frame, center(close), 6.5, p.text_muted, clip);
+            draw_cpui_close_button(app, frame, close, 6.5, clip, app.picker_ui_input_in(clip));
             hits.push((close, forget));
         }
 

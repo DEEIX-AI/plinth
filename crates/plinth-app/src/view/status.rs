@@ -197,12 +197,11 @@ fn draw_synced_group(
             (bar.h - pad_y * 2.0).max(0.0),
         );
         // 更新按钮一直铺着底色，出现、消失时随宽度伸缩、随文字淡入淡出；图标在左端。
+        let pill_hovered = row.item.is_some() && app.shell_hovered(pill, bar);
         if row.key == StatusKey::Update
             && let Some(button) = update_button(app)
         {
-            let hovered =
-                row.item.is_some() && app.pointer.hover == Hover::Status(StatusItem::Update);
-            let (fill, ink) = button.colors(p, hovered);
+            let (fill, ink) = button.colors(p, pill_hovered);
             let alpha = row.alpha.max(row.previous.as_ref().map_or(0.0, |f| f.2)) * opacity;
             frame.rect_clipped(pill, fill.alpha(fill.a * alpha), RADIUS_ROW, bar);
             let clip = bar.intersect(pill);
@@ -218,7 +217,7 @@ fn draw_synced_group(
                 p,
                 pill,
                 bar,
-                app.pointer.hover == Hover::Status(item),
+                pill_hovered,
                 app.overlays.menu_button == Some(MenuButton::Status(item)),
             );
             hits.push((pill, item));
@@ -250,6 +249,7 @@ fn draw_synced_group(
                 text,
                 row.key,
                 alpha * opacity,
+                pill_hovered,
             );
         }
         let (text, content) = &row.text;
@@ -264,6 +264,7 @@ fn draw_synced_group(
             text,
             row.key,
             row.alpha * opacity,
+            pill_hovered,
         );
         *right -= gap * row.share;
     }
@@ -302,13 +303,13 @@ fn draw_content(
     text: &str,
     key: StatusKey,
     alpha: f32,
+    hovered: bool,
 ) {
     if alpha <= 0.0 {
         return;
     }
     let p = &app.palette;
     let fade = |c: Color| c.alpha(c.a * alpha);
-    let hovered = app.pointer.hover == Hover::Status(StatusItem::Update);
     let ink = match update_button(app).filter(|_| key == StatusKey::Update) {
         Some(button) => button.colors(p, hovered).1,
         None => p.text_muted,
@@ -715,7 +716,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             icons::SIDEBAR_WIDTH + 2.0 * CRUMB_PAD,
             bar.h - 8.0,
         );
-        let hovered = app.pointer.hover == Hover::Status(item);
+        let hovered = app.shell_hovered(pill, bar);
         draw_button(frame, p, pill, bar, hovered, false);
         let center = (slot + icons::SIDEBAR_WIDTH / 2.0, bar.y + bar.h / 2.0);
         let color = if hovered { p.text } else { p.text_muted };
@@ -734,7 +735,7 @@ pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
             bar.h - 8.0,
         );
         let locked = doc.readonly_reason().is_some();
-        let hovered = app.pointer.hover == Hover::Status(item);
+        let hovered = app.shell_hovered(pill, bar);
         let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
         draw_button(frame, p, pill, bar, hovered || locked, pressed);
         let center = (slot + icons::SIDEBAR_WIDTH / 2.0, bar.y + bar.h / 2.0);
@@ -887,7 +888,7 @@ pub(super) fn draw_crumbs(app: &mut App, frame: &mut Frame<'_>, bar: Rect, path_
                     p,
                     pill,
                     bar,
-                    app.pointer.hover == Hover::Crumb(i),
+                    app.shell_hovered(pill, bar),
                     app.overlays.menu_button == Some(MenuButton::Crumb(i)),
                 );
                 hits.push((pill, i));

@@ -80,8 +80,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                 ),
             ] {
                 let selected = app.panels.outline.mode == mode;
-                let hovered =
-                    !selected && app.pointer.hover == Hover::Outline(OutlineTarget::Tab(mode));
+                let hovered = !selected && app.shell_hovered(rect, clip);
                 let color = if selected || hovered {
                     p.text
                 } else {
@@ -166,7 +165,9 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
         draw_fold_all(app, frame, button, clip);
         hits.push((button, OutlineTarget::FoldAll));
     }
-    let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Header);
+    let hovered = app
+        .shell_pointer_in(clip)
+        .is_some_and(|(px, py)| band.contains(px, py) && fold.is_none_or(|f| !f.contains(px, py)));
     if hovered {
         let shade = Rect::new(band.x, band.y + 1.0, band.w, band.h - 2.0);
         frame.rect_clipped(shade, p.hover, RADIUS_ROW, clip);
@@ -309,7 +310,7 @@ fn draw_note_headings(
         let band = Rect::new(list.x + 8.0, y, (list.w - 16.0).max(0.0), row.height);
         let pill = band.inset(0.0, 1.0);
         let selected = active == Some(i);
-        let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Row(i));
+        let hovered = app.shell_hovered(pill, list);
 
         // 轻量竖向缩进引导线，与左侧文件树风格一致。
         for level in 0..item.depth.min(5) {
@@ -449,7 +450,7 @@ fn draw_note_backlinks(
             (list.w - 12.0).max(0.0),
             BACKLINK_ROW_H - 2.0,
         );
-        let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Backlink(i));
+        let hovered = app.shell_hovered(pill, list);
         if hovered {
             frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 5.0, list);
         }
@@ -519,7 +520,7 @@ fn draw_note_backlinks(
 /// 绘制标题行右端的「全部折叠」（有展开着的符号时）或「全部展开」按钮。
 fn draw_fold_all(app: &App, frame: &mut Frame<'_>, button: Rect, clip: Rect) {
     let p = &app.palette;
-    let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::FoldAll);
+    let hovered = app.shell_hovered(button, clip);
     draw_button(frame, p, button, clip, hovered, false);
     let color = if hovered { p.text } else { p.text_muted };
     if app.outline_any_expanded() {
@@ -563,16 +564,13 @@ fn draw_rows(
             continue;
         }
         let symbol = &items[i];
-        let hovered = matches!(
-            app.pointer.hover,
-            Hover::Outline(OutlineTarget::Row(h) | OutlineTarget::Arrow(h)) if h == i
-        );
         let pill = Rect::new(
             row.x + 8.0,
             row.y + 1.0,
             (row.w - 16.0).max(0.0),
             row.h - 2.0,
         );
+        let hovered = app.shell_hovered(pill, clip);
         if let Some(color) = row_color(p, highlight == Some(i), focused, hovered) {
             frame.rect_clipped(pill, color, RADIUS_ROW, clip);
         }
@@ -593,10 +591,10 @@ fn draw_rows(
                 _ if app.outline_collapsed(i) => 0.0,
                 _ => 1.0,
             };
-            let arrow_hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Arrow(i));
+            let arrow = Rect::new(x - 4.0, band.y, 16.0, band.h).intersect(band);
+            let arrow_hovered = app.shell_hovered(arrow, clip);
             let color = if arrow_hovered { p.text } else { p.text_dim };
             icons::chevron_turned(frame, (x + 4.0, cy), 6.0, open * FRAC_PI_2, color, clip);
-            let arrow = Rect::new(x - 4.0, band.y, 16.0, band.h).intersect(band);
             hits.push((arrow, OutlineTarget::Arrow(i)));
         }
         let (glyph, color) = symbol_look(p, symbol.kind);

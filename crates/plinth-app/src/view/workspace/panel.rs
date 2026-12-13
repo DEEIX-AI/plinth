@@ -8,8 +8,7 @@ use plinth_render::{Faux, Frame, Rect};
 use super::*;
 use crate::app::{CARD_PAD_BOTTOM, CARD_PAD_TOP, FILE_HEADER_H, FILE_PATH_H, Focus, ResultRow};
 use crate::layout::{
-    PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelButton, PanelParts, PanelTool, RowAction,
-    SidebarView, row_actions,
+    PANEL_CHEVRON, PANEL_LEFT, PANEL_TEXT, PanelParts, PanelTool, SidebarView, row_actions,
 };
 
 mod overflow;
@@ -68,7 +67,7 @@ pub(super) fn draw_view_tabs(app: &App, frame: &mut Frame<'_>) {
 
     for &(rect, view) in &tabs {
         let on = app.panels.sidebar.view == view;
-        let hovered = app.pointer.hover == Hover::ViewTab(view);
+        let hovered = app.shell_hovered(rect, clip);
         if !on && hovered {
             frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
         }
@@ -189,7 +188,7 @@ pub(super) fn draw_panel(app: &mut App, frame: &mut Frame<'_>) -> Option<Rect> {
                 continue;
             }
             let selected = app.panels.global.file_names == file_names;
-            let hot = app.pointer.hover == Hover::Panel(PanelButton::Scope { file_names });
+            let hot = app.shell_hovered(r, app.layout.sidebar);
             let label = if file_names {
                 t!("workspace-search-scope-name")
             } else {
@@ -251,7 +250,7 @@ fn draw_panel_header(app: &App, frame: &mut Frame<'_>, parts: &PanelParts) {
         }
         // 没有结果时「清除」「全部折叠」置灰。
         let enabled = tool == PanelTool::Refresh || has_results;
-        let hovered = enabled && app.pointer.hover == Hover::Panel(PanelButton::Tool(tool));
+        let hovered = enabled && app.shell_hovered(rect, header);
         draw_button(frame, p, rect, header, hovered, false);
 
         let color = match (enabled, hovered) {
@@ -303,23 +302,16 @@ fn draw_panel_inputs(
     let p = &app.palette;
     let g = &app.panels.global;
     let panel = app.panel_rect();
-    let hovered = |button| app.pointer.hover == Hover::Panel(button);
+    let hovered = |rect| app.shell_hovered(rect, panel);
     let error = g.engine.error().is_some() && g.due.is_none();
 
     let focused = app.focus == Focus::GlobalQuery;
     draw_field_box(app, frame, parts.query, focused, error);
 
     // 输入框左端是展开替换的箭头。
-    draw_button(
-        frame,
-        p,
-        parts.expand,
-        panel,
-        hovered(PanelButton::Expand),
-        false,
-    );
+    draw_button(frame, p, parts.expand, panel, hovered(parts.expand), false);
     // Search occupies the first row. The leading icon exposes replace on hover.
-    if app.notebook_sidebar() && !g.replace_open && !hovered(PanelButton::Expand) {
+    if app.notebook_sidebar() && !g.replace_open && !hovered(parts.expand) {
         icons::magnifier(
             frame,
             (
@@ -336,7 +328,7 @@ fn draw_panel_inputs(
             center(parts.expand),
             6.5,
             turned,
-            if hovered(PanelButton::Expand) {
+            if hovered(parts.expand) {
                 p.text
             } else {
                 p.chrome_icon()
@@ -370,10 +362,10 @@ fn draw_panel_inputs(
         (
             parts.case_toggle,
             g.case_sensitive,
-            hovered(PanelButton::Case),
+            hovered(parts.case_toggle),
         ),
-        (parts.word_toggle, g.whole_word, hovered(PanelButton::Word)),
-        (parts.regex_toggle, g.regex, hovered(PanelButton::Regex)),
+        (parts.word_toggle, g.whole_word, hovered(parts.word_toggle)),
+        (parts.regex_toggle, g.regex, hovered(parts.regex_toggle)),
     ];
     fields::draw_search_options(app, frame, toggles, panel);
 
@@ -384,14 +376,7 @@ fn draw_panel_inputs(
             || g.include_ignored
             || !g.include.text().is_empty()
             || !g.exclude.text().is_empty();
-        draw_button(
-            frame,
-            p,
-            button,
-            panel,
-            hovered(PanelButton::Details),
-            g.details_open,
-        );
+        draw_button(frame, p, button, panel, hovered(button), g.details_open);
         let color = if active { p.accent } else { p.text_muted };
         icons::filter(frame, center(button), color, panel);
     }
@@ -419,14 +404,7 @@ fn draw_panel_inputs(
                 let button = parts.replace_all;
                 let enabled = g.engine.total() > 0;
 
-                draw_button(
-                    frame,
-                    p,
-                    button,
-                    panel,
-                    enabled && hovered(PanelButton::ReplaceAll),
-                    false,
-                );
+                draw_button(frame, p, button, panel, enabled && hovered(button), false);
 
                 let color = if enabled { p.text_muted } else { p.text_dim };
                 icons::replace_all(frame, center(button), color, panel);
@@ -477,7 +455,7 @@ fn draw_panel_inputs(
                 }
                 let button = parts.ignored_toggle;
                 let on = g.include_ignored;
-                draw_button(frame, p, button, panel, hovered(PanelButton::Ignored), on);
+                draw_button(frame, p, button, panel, hovered(button), on);
                 let color = if on { p.accent } else { p.text_muted };
                 icons::ignored_files(frame, center(button), color, panel);
                 caret
@@ -785,9 +763,6 @@ fn draw_result_row(
     let area = cx.area;
     let notebook = app.notebook_sidebar();
     let is_selected = cx.selected == Some(kind);
-    let hovered = index.is_some_and(
-        |index| matches!(app.pointer.hover, Hover::Result(i) | Hover::RowAction(i, _) if i == index),
-    );
     let pill = if notebook {
         Rect::new(
             row.x + 12.0,
@@ -798,6 +773,7 @@ fn draw_result_row(
     } else {
         Rect::new(row.x + 8.0, row.y + 1.0, row.w - 16.0, row.h - 2.0)
     };
+    let hovered = index.is_some() && app.shell_hovered(pill, area);
 
     let background = if notebook && matches!(kind, ResultRow::File(_)) {
         None
@@ -865,25 +841,20 @@ fn draw_result_row(
             );
         }
 
-        let hover_on =
-            |action| index.is_some_and(|i| app.pointer.hover == Hover::RowAction(i, action));
-
         if let Some(rect) = replace_rect {
-            draw_button(frame, p, rect, area, hover_on(RowAction::Replace), false);
+            draw_button(frame, p, rect, area, app.shell_hovered(rect, area), false);
 
             icons::replace_one(frame, center(rect), p.text_muted, area);
         }
 
-        draw_button(
+        draw_cpui_close_button(
+            app,
             frame,
-            p,
             dismiss_rect,
+            6.5,
             area,
-            hover_on(RowAction::Dismiss),
-            false,
+            app.shell_ui_input_in(area),
         );
-
-        icons::close(frame, center(dismiss_rect), 6.5, p.text_muted, area);
     }
 }
 

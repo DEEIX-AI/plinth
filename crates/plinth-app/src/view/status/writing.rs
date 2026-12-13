@@ -674,7 +674,7 @@ fn draw_writing_group(
             (container.h - pad_y * 2.0).max(12.0),
         );
         if let Some(item) = entry.item {
-            let hovered = app.pointer.hover == Hover::Status(item);
+            let hovered = app.shell_hovered(slot, container);
             let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
             if pressed {
                 frame.rect_clipped(slot, fade(p.selected), slot_r, container);

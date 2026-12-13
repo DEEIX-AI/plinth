@@ -84,7 +84,7 @@ pub(in crate::view) fn draw_app_menu_button(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let p = &app.palette;
-    let hovered = app.pointer.hover == Hover::AppMenuButton;
+    let hovered = app.shell_hovered(button, app.layout.window);
     let open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
     draw_button(frame, p, button, app.layout.window, hovered, open);
     icons::menu(frame, center(button), p.text_muted, button);
@@ -100,7 +100,7 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
     let open = app.sidebar_open();
     let standalone = app.window.standalone_doc;
 
-    let hovered = app.pointer.hover == Hover::SidebarButton;
+    let hovered = app.shell_hovered(button, app.layout.window);
     draw_button(
         frame,
         p,

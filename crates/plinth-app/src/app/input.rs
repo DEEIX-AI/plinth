@@ -147,6 +147,48 @@ impl App {
         input
     }
 
+    /// 返回在鼠标交互模态下、落在工作区外壳 `clip` 内且未被浮层/设置遮挡的指针坐标。
+    pub(crate) fn shell_pointer_in(&self, clip: Rect) -> Option<(f32, f32)> {
+        let input = self.shell_ui_input_in::<()>(clip);
+        (input.modality == crate::ui::InputModality::Mouse)
+            .then_some(input.pointer)
+            .flatten()
+    }
+
+    /// 判断鼠标指针是否有效悬停于工作区外壳控件 `rect`（受 `clip`、模态与浮层遮挡约束）。
+    pub(crate) fn shell_hovered(&self, rect: Rect, clip: Rect) -> bool {
+        self.shell_pointer_in(clip)
+            .is_some_and(|(x, y)| rect.contains(x, y))
+    }
+
+    /// 限定在快速打开 / 笔记搜索浮层 `clip` 内生效的声明式组件输入快照。
+    pub(crate) fn picker_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        if self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
+            || self.settings.open
+            || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
+    /// 返回在鼠标交互模态下、落在浮层 `clip` 内的指针坐标。
+    pub(crate) fn picker_pointer_in(&self, clip: Rect) -> Option<(f32, f32)> {
+        let input = self.picker_ui_input_in::<()>(clip);
+        (input.modality == crate::ui::InputModality::Mouse)
+            .then_some(input.pointer)
+            .flatten()
+    }
+
+    /// 判断鼠标指针是否有效悬停于快速打开 / 笔记搜索浮层控件 `rect`。
+    pub(crate) fn picker_hovered(&self, rect: Rect, clip: Rect) -> bool {
+        self.picker_pointer_in(clip)
+            .is_some_and(|(x, y)| rect.contains(x, y))
+    }
+
     /// 限定在设置窗口 `clip` 内生效的声明式组件输入快照（弹窗/菜单/picker 打开时屏蔽悬停）。
     pub(crate) fn settings_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
         if self.overlays.form_dialog.is_some()

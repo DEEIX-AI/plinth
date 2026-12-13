@@ -102,7 +102,7 @@ fn draw_actions(app: &mut App, frame: &mut Frame<'_>, x: f32, y: f32, w: f32, cl
     let bleed = 10.0_f32.min((x - clip.x - 4.0).max(0.0));
     for &(action, key) in actions {
         let row = Rect::new(x - bleed, y, w + bleed * 2.0, ACTION_ROW);
-        let hovered = matches!(app.pointer.hover, Hover::Start(a) if a == action);
+        let hovered = app.shell_hovered(row, clip);
         if hovered {
             frame.rect_clipped(row, p.hover, 8.0, clip);
         }
@@ -159,7 +159,7 @@ fn draw_recent(
         let row = Rect::new(x - bleed, y, w + bleed * 2.0, RECENT_ROW);
         let open = StartAction::Recent(index);
         let forget = StartAction::Forget(index);
-        let hovered = matches!(app.pointer.hover, Hover::Start(a) if a == open || a == forget);
+        let hovered = app.shell_hovered(row, editor);
         if hovered {
             frame.rect_clipped(row, p.hover, 8.0, editor);
         }
@@ -199,15 +199,14 @@ fn draw_recent(
         }
 
         if hovered {
-            draw_button(
+            draw_cpui_close_button(
+                app,
                 frame,
-                p,
                 close,
+                6.5,
                 editor,
-                app.pointer.hover == Hover::Start(forget),
-                false,
+                app.shell_ui_input_in(editor),
             );
-            icons::close(frame, center(close), 6.5, p.text_muted, editor);
         }
 
         // ✕ 的命中区域排在整行之前：二者都包含鼠标时，先匹配到的是 ✕。
