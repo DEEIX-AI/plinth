@@ -1088,7 +1088,7 @@ pub(super) fn draw_conflict(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render_with_input(frame, basis, card, tree, app.ui_input());
+    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
     Some((card, hits.into_entries()))
 }
 
@@ -1171,7 +1171,7 @@ pub(super) fn draw_deleted(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render_with_input(frame, basis, card, tree, app.ui_input());
+    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
     Some((card, hits.into_entries()))
 }
 
@@ -1269,6 +1269,6 @@ fn draw_notice(
             .mr(8.0);
         tree = tree.child(ui::spacer()).child(button);
     }
-    let hits = ui::render_with_input(frame, basis, rect, tree, app.ui_input());
+    let hits = ui::render_with_input(frame, basis, rect, tree, app.shell_ui_input());
     (rect, hits.rect_of(&()))
 }

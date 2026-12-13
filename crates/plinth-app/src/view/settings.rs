@@ -507,21 +507,20 @@ fn draw_row(
     let selected = app.settings.keyboard
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
-    let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
     if row.setting.is_theme_action() && !app.settings_searching() {
         let label = if matches_theme_directory(row.setting) {
             t!("settings-themes-open")
         } else {
             row.setting.label()
         };
-        widgets::button(
+        widgets::button_focused(
             app,
             frame,
             row.control,
             label,
             ButtonRole::Normal,
             true,
-            hovered || selected,
+            selected,
             clip,
         );
         return None;
@@ -669,9 +668,8 @@ fn draw_row(
                 (row.setting, app.theme_choice),
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
-            let hovered = hovered || app.settings.hover == Some(SettingsPart::Field(row.setting));
             if row.setting.opens_font_subpage() {
-                widgets::subpage_trigger(app, frame, row.control, &text, enabled, hovered, clip);
+                widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
                 let open = app.settings_menu_open(row.setting);
                 if row.setting == Setting::AccentColor {
@@ -682,18 +680,16 @@ fn draw_row(
                         &text,
                         p.accent,
                         enabled,
-                        hovered,
                         open,
                         clip,
                     );
                 } else {
-                    widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
+                    widgets::select(app, frame, row.control, &text, enabled, open, clip);
                 }
             }
             None
         }
         SettingControl::Switch => {
-            let hovered = app.settings.hover == Some(SettingsPart::Switch(row.setting));
             let on = app.switch_on(row.setting);
             widgets::switch(
                 app,
@@ -701,7 +697,6 @@ fn draw_row(
                 row.control,
                 Some(row.setting),
                 on,
-                hovered,
                 !app.setting_dimmed(row.setting)
                     && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
                 clip,
@@ -726,7 +721,6 @@ fn draw_row(
                     spec.label,
                     spec.role,
                     spec.enabled,
-                    hovered,
                     clip,
                 );
             }

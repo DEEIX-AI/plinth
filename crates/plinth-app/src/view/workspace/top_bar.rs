@@ -2,10 +2,73 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
+use plinth_cpui::{FrameInput, TextBasis, custom, hstack, render_with_input};
 use plinth_render::Stroke;
 
 use super::*;
 use crate::app::TabHit;
+
+#[allow(clippy::too_many_arguments)]
+fn draw_cpui_icon_button<F>(
+    frame: &mut Frame<'_>,
+    basis: TextBasis,
+    rect: Rect,
+    clip: Rect,
+    input: FrameInput<'static, ()>,
+    pressed_bg: Option<Color>,
+    hover_bg: Option<Color>,
+    radius: f32,
+    idle_color: Color,
+    hover_color: Color,
+    paint_icon: F,
+) where
+    F: Fn(&mut Frame<'_>, Rect, Color, Rect) + Copy + 'static,
+{
+    let clipped = rect.intersect(clip);
+    if clipped.w <= 0.0 || clipped.h <= 0.0 {
+        return;
+    }
+    if let Some(bg) = pressed_bg {
+        frame.rect_clipped(rect, bg, radius, clip);
+    }
+    let layer = |color| {
+        custom((rect.w, rect.h), move |frame, r, c| {
+            paint_icon(frame, r, color, c);
+        })
+    };
+    let same_color = idle_color == hover_color;
+    let interactive = hover_bg.is_some() || !same_color;
+    let btn = hstack()
+        .w(rect.w)
+        .h(rect.h)
+        .rounded(radius)
+        .when(interactive, |n| n.group("tb-btn").hit(()))
+        .when_some(hover_bg, |n, bg| n.hover(move |s| s.bg(bg)))
+        .when(same_color, |n| n.child(layer(idle_color)))
+        .when(!same_color, |n| {
+            n.child(
+                layer(idle_color)
+                    .w(rect.w)
+                    .h(rect.h)
+                    .group_hover("tb-btn", |s| s.visible(false)),
+            )
+            .child(
+                layer(hover_color)
+                    .ml(-rect.w)
+                    .w(rect.w)
+                    .h(rect.h)
+                    .visible(false)
+                    .group_hover("tb-btn", |s| s.visible(true)),
+            )
+        });
+    frame.within(clip, |frame| {
+        let _ = render_with_input(frame, basis, rect, btn, input);
+    });
+}
+
+fn disabled_input() -> FrameInput<'static, ()> {
+    FrameInput::default()
+}
 
 /// 绘制后退/前进导航历史按钮，并在前台窗格记录命中区域。
 pub(super) fn draw_history_buttons(
@@ -16,6 +79,7 @@ pub(super) fn draw_history_buttons(
     front: bool,
 ) {
     let p = &app.palette;
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let nav_y = clip.y + (clip.h - BUTTON_SMALL) * 0.5;
     let back_rect = Rect::new(start_x, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
     let fwd_rect = Rect::new(start_x + 26.0, nav_y, BUTTON_SMALL, BUTTON_SMALL).intersect(clip);
@@ -27,16 +91,31 @@ pub(super) fn draw_history_buttons(
             continue;
         }
         let enabled = front && app.can_step_workspace_path(forward);
-        let hovered = front && enabled && app.pointer.hover == Hover::WorkspaceHistory(forward);
-        draw_button(frame, p, rect, clip, hovered, false);
-        let color = if !enabled {
-            p.chrome_icon().alpha(0.32)
-        } else if hovered {
-            p.text
-        } else {
+        let idle = if enabled {
             p.chrome_icon()
+        } else {
+            p.chrome_icon().alpha(0.32)
         };
-        icons::nav_arrow(frame, center(rect), forward, color, rect);
+        let input = if enabled {
+            app.shell_ui_input_in(rect)
+        } else {
+            disabled_input()
+        };
+        draw_cpui_icon_button(
+            frame,
+            basis,
+            rect,
+            rect,
+            input,
+            None,
+            enabled.then_some(p.hover),
+            RADIUS_ROW,
+            idle,
+            p.text,
+            move |frame, r, color, c| {
+                icons::nav_arrow(frame, center(r), forward, color, c);
+            },
+        );
     }
 }
 
@@ -90,11 +169,22 @@ pub(super) fn draw_nav_breadcrumbs(
                 (text_w + 8.0).min(row.right() - pill_x).max(0.0),
                 pill_h,
             );
-            let hovered = app.pointer.hover == Hover::Crumb(crumb_idx);
             let active = app.overlays.menu_button == Some(MenuButton::Crumb(crumb_idx));
-            if hovered || active {
-                draw_button(frame, p, pill, row, hovered, active);
+            if active {
+                frame.rect_clipped(pill, p.sidebar_selected(), RADIUS_ROW, row);
             }
+            let hover_bg = p.hover;
+            let pill_node = hstack()
+                .w(pill.w)
+                .h(pill.h)
+                .rounded(RADIUS_ROW)
+                .hover(move |s| s.bg(hover_bg))
+                .hit(());
+            let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
+            let input: FrameInput<'static, ()> = app.shell_ui_input_in(row);
+            frame.within(row, |frame| {
+                let _ = render_with_input(frame, basis, pill, pill_node, input);
+            });
             crumb_hits.push((pill, crumb_idx));
         }
         let color = if is_last { last_color } else { other_color };
@@ -157,26 +247,36 @@ pub(in crate::view) fn draw_window_controls(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let p = &app.palette;
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let window = app.layout.window;
+    let maximized = app.window_maximized();
+    let input: FrameInput<'static, ()> = app.ui_input();
     for (button, control) in app.window_control_rects() {
-        let hovered = app.pointer.hover == Hover::WindowControl(control);
         let close = control == WindowControl::Close;
-        let color = if close && hovered {
-            frame.rect_clipped(button, p.error, RADIUS_ROW, window);
-            p.text_on_accent
-        } else {
-            draw_button(frame, p, button, window, hovered, false);
-            if hovered { p.text } else { p.text_muted }
-        };
-        let at = center(button);
-        match control {
-            WindowControl::Minimize => icons::minimize(frame, at, 10.0, color, button),
-            WindowControl::Maximize => {
-                let restore = app.window_maximized();
-                icons::maximize(frame, at, 10.0, restore, color, button);
-            }
-            WindowControl::Close => icons::close(frame, at, 9.0, color, button),
-        }
+        let hover_bg = if close { p.error } else { p.hover };
+        let hover_fg = if close { p.text_on_accent } else { p.text };
+        draw_cpui_icon_button(
+            frame,
+            basis,
+            button,
+            window,
+            input,
+            None,
+            Some(hover_bg),
+            RADIUS_ROW,
+            p.text_muted,
+            hover_fg,
+            move |frame, r, color, _| {
+                let at = center(r);
+                match control {
+                    WindowControl::Minimize => icons::minimize(frame, at, 10.0, color, r),
+                    WindowControl::Maximize => {
+                        icons::maximize(frame, at, 10.0, maximized, color, r)
+                    }
+                    WindowControl::Close => icons::close(frame, at, 9.0, color, r),
+                }
+            },
+        );
     }
 }
 
@@ -577,36 +677,40 @@ fn draw_tabs(app: &mut App, frame: &mut Frame<'_>) {
         frame.with_opacity(rest, |frame| fade(frame, right, strip_bg, false));
     }
 
-    let new_tab_hovered = app.pointer.hover == Hover::NewTab;
-    draw_button(frame, p, new_tab, area, new_tab_hovered, false);
-    icons::plus(
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
+    draw_cpui_icon_button(
         frame,
-        center(new_tab),
-        9.0,
-        if new_tab_hovered {
-            p.text
-        } else {
-            p.chrome_icon()
-        },
+        basis,
+        new_tab,
         area,
+        app.shell_ui_input_in(area),
+        None,
+        Some(p.hover),
+        RADIUS_ROW,
+        p.chrome_icon(),
+        p.text,
+        move |frame, r, color, c| {
+            icons::plus(frame, center(r), 9.0, color, c);
+        },
     );
     if let Some(list) = list {
         // 菜单打开时按钮显示为按下状态。
         let open = app.overlays.menu_button == Some(MenuButton::TabList);
-        let hovered = app.pointer.hover == Hover::TabList;
-        draw_button(frame, p, list, area, hovered, open);
-        let color = if hovered || open {
-            p.text
-        } else {
-            p.chrome_icon()
-        };
-        icons::chevron(
+        let idle = if open { p.text } else { p.chrome_icon() };
+        draw_cpui_icon_button(
             frame,
-            center(list),
-            8.0,
-            icons::Direction::Down,
-            color,
+            basis,
+            list,
             area,
+            app.shell_ui_input_in(area),
+            open.then_some(p.sidebar_selected()),
+            Some(p.hover),
+            RADIUS_ROW,
+            idle,
+            p.text,
+            move |frame, r, color, c| {
+                icons::chevron(frame, center(r), 8.0, icons::Direction::Down, color, c);
+            },
         );
     }
     app.hits.tabs = hits;
@@ -624,17 +728,30 @@ pub(in crate::view) fn draw_terminal_button(app: &App, frame: &mut Frame<'_>) {
     let opacity = app.motion.module_fx.terminal.opacity(enabled);
     let dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
     let open = app.terminal.open;
-    let hovered = enabled && app.pointer.hover == Hover::TerminalButton;
     let pressed = enabled && open;
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let input = if enabled {
+        app.shell_ui_input_in(app.layout.window)
+    } else {
+        disabled_input()
+    };
     frame.with_opacity(opacity * dim, |frame| {
-        draw_button(frame, p, button, app.layout.window, hovered, pressed);
-        let color = if open || hovered {
-            p.text
-        } else {
-            p.text_muted
-        };
+        draw_cpui_icon_button(
+            frame,
+            basis,
+            button,
+            app.layout.window,
+            input,
+            pressed.then_some(p.sidebar_selected()),
+            enabled.then_some(p.hover),
+            RADIUS_ROW,
+            if open { p.text } else { p.text_muted },
+            p.text,
+            move |frame, r, color, c| {
+                icons::terminal(frame, center(r), color, c);
+            },
+        );
         let clip = button.intersect(app.layout.window);
-        icons::terminal(frame, center(button), color, clip);
         let unseen = app.terminal.tabs.iter().filter_map(|t| t.unseen);
         if !open && let Some(failed) = unseen.reduce(|a, b| a || b) {
             let dot = if failed { p.error } else { p.accent };
@@ -655,13 +772,29 @@ fn draw_browser_button(app: &App, frame: &mut Frame<'_>) {
     let present = app.browser_page().is_some();
     let share = app.motion.module_fx.browser.share(present);
     let opacity = app.motion.module_fx.browser.opacity(present);
-    let hovered = present && app.pointer.hover == Hover::Browser;
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let input = if present {
+        app.shell_ui_input_in(app.layout.top_bar)
+    } else {
+        disabled_input()
+    };
     // 底色与图标一同淡入淡出，宽度变化途中不显示随按钮移动的底色。
     frame.with_opacity(opacity, |frame| {
-        draw_button(frame, p, button, app.layout.top_bar, hovered, false);
-        let color = if hovered { p.text } else { p.text_muted };
-        let clip = button.intersect(app.layout.top_bar);
-        icons::globe(frame, center(button), 0.6 + 0.4 * share, color, clip);
+        draw_cpui_icon_button(
+            frame,
+            basis,
+            button,
+            app.layout.top_bar,
+            input,
+            None,
+            present.then_some(p.hover),
+            RADIUS_ROW,
+            p.text_muted,
+            p.text,
+            move |frame, r, color, c| {
+                icons::globe(frame, center(r), 0.6 + 0.4 * share, color, c);
+            },
+        );
     });
 }
 
@@ -681,34 +814,45 @@ fn draw_preview_button(app: &mut App, frame: &mut Frame<'_>) {
         return;
     };
     let p = &app.palette;
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     let share = app.motion.module_fx.preview.share(present);
     let opacity = app.motion.module_fx.preview.opacity(present);
     let segments = crate::layout::preview_segments(group);
-    let hover = app.pointer.hover;
     let under = p.editor_bg;
     let modes = [Source, Split, Preview];
     let active_slot = modes
         .into_iter()
         .zip(segments)
         .find_map(|(m, rect)| (m == current).then_some(rect));
+    let input = if present {
+        app.shell_ui_input_in(app.layout.top_bar)
+    } else {
+        disabled_input()
+    };
     // 分段底槽、选中凸起段与图标一同淡入淡出，风格与侧栏视图切换控件一致。
     frame.with_opacity(opacity, |frame| {
         let bar_clip = app.layout.top_bar;
         crate::view::controls::segment_track(frame, p, group, under, active_slot, bar_clip);
         for (mode, button) in modes.into_iter().zip(segments) {
-            let hovered = present && hover == Hover::Preview(mode);
             let on = current == mode;
-            if !on && hovered {
-                frame.rect_clipped(button, p.hover, RADIUS_ROW, bar_clip);
-            }
-            let color = if hovered { p.text } else { p.text_muted };
             let k = 0.93 * (0.6 + 0.4 * share);
-            let clip = button.intersect(bar_clip);
-            match mode {
-                Source => icons::code_scaled(frame, center(button), k, color, clip),
-                Split => icons::split_scaled(frame, center(button), k, color, clip),
-                Preview => icons::eye(frame, center(button), k, color, clip),
-            }
+            draw_cpui_icon_button(
+                frame,
+                basis,
+                button,
+                bar_clip,
+                input,
+                None,
+                (present && !on).then_some(p.hover),
+                RADIUS_ROW,
+                p.text_muted,
+                if present { p.text } else { p.text_muted },
+                move |frame, r, color, c| match mode {
+                    Source => icons::code_scaled(frame, center(r), k, color, c),
+                    Split => icons::split_scaled(frame, center(r), k, color, c),
+                    Preview => icons::eye(frame, center(r), k, color, c),
+                },
+            );
         }
     });
 }
@@ -801,6 +945,7 @@ fn draw_tab(
     }
 
     let close = tab_close(tab);
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
     if doc.is_dirty() && !hovered {
         let dot_color = if app.effective_auto_save() == plinth_config::AutoSave::Off {
             p.modified_dot
@@ -810,31 +955,46 @@ fn draw_tab(
         let dot = Rect::new(close.x + 5.0, close.y + 5.0, 6.0, 6.0);
         frame.rect_clipped(dot, dot_color, 3.0, view);
     } else if doc.is_pinned() {
-        let pin_hovered = app.pointer.hover == Hover::Tab(index, true);
-        if pin_hovered {
-            frame.rect_clipped(close, p.hover, close.h / 2.0, view);
-        }
-        let pin_color = if pin_hovered || (active && !behind) {
+        let pin_idle = if active && !behind {
             p.accent
         } else {
             p.text_muted
         };
-        icons::lucide(
+        draw_cpui_icon_button(
             frame,
-            icons::LucideIcon::Pin,
-            (close.x + close.w * 0.5, close.y + close.h * 0.5),
-            11.0,
-            pin_color,
+            basis,
+            close,
             view,
+            app.shell_ui_input_in(view),
+            None,
+            Some(p.hover),
+            close.h / 2.0,
+            pin_idle,
+            p.accent,
+            |frame, r, color, c| {
+                icons::lucide(frame, icons::LucideIcon::Pin, center(r), 11.0, color, c);
+            },
         );
     } else {
-        draw_editor_tab_close(
+        let idle = if active || hovered {
+            p.chrome_icon()
+        } else {
+            p.chrome_icon().alpha(0.65)
+        };
+        draw_cpui_icon_button(
             frame,
-            p,
+            basis,
             close,
-            app.pointer.hover == Hover::Tab(index, true),
-            active || hovered,
             view,
+            app.shell_ui_input_in(view),
+            None,
+            Some(p.hover),
+            close.h / 2.0,
+            idle,
+            p.text,
+            |frame, r, color, c| {
+                icons::close(frame, center(r), 6.5, color, c);
+            },
         );
     }
 
@@ -935,28 +1095,6 @@ fn draw_connected_tab_fill(
     }
 }
 
-/// 绘制编辑器标签右侧关闭按钮：未悬停标签较柔和，当前/悬停标签清晰，指针落在按钮上时铺圆底。
-fn draw_editor_tab_close(
-    frame: &mut Frame<'_>,
-    p: &Palette,
-    close: Rect,
-    on: bool,
-    emphasized: bool,
-    clip: Rect,
-) {
-    if on {
-        frame.rect_clipped(close, p.hover, close.h / 2.0, clip);
-    }
-    let color = if on {
-        p.text
-    } else if emphasized {
-        p.chrome_icon()
-    } else {
-        p.chrome_icon().alpha(0.65)
-    };
-    icons::close(frame, center(close), 6.5, color, clip);
-}
-
 /// 标签的底（编辑区和终端面板的标签共用），都不带边：当前的是一块实底，颜色由主题定，带一点
 /// 强调色；悬停只铺浅色。
 ///
@@ -1055,18 +1193,21 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
     let plus_x = (x + 8.0).min(area.right() - BUTTON).max(area.x);
     let new_tab = Rect::new(plus_x, button_y, BUTTON, BUTTON);
     app.tabs.new_tab = new_tab;
-    let new_tab_hovered = app.pointer.hover == Hover::NewTab;
-    draw_button(frame, p, new_tab, area, new_tab_hovered, false);
-    icons::plus(
+    let basis = crate::ui::text_basis(app.fonts.ui, app.metrics.ui);
+    draw_cpui_icon_button(
         frame,
-        center(new_tab),
-        9.0,
-        if new_tab_hovered {
-            p.text
-        } else {
-            p.chrome_icon()
-        },
+        basis,
+        new_tab,
         area,
+        app.shell_ui_input_in(area),
+        None,
+        Some(p.hover),
+        RADIUS_ROW,
+        p.chrome_icon(),
+        p.text,
+        move |frame, r, color, c| {
+            icons::plus(frame, center(r), 9.0, color, c);
+        },
     );
 }
 

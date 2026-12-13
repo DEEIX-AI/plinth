@@ -21,6 +21,7 @@ pub struct Button<'a, A> {
     size: Size,
     disabled: bool,
     fixed_width: Option<f32>,
+    fixed_height: Option<f32>,
     min_width: Option<f32>,
     px: Option<f32>,
     radius: Option<f32>,
@@ -38,6 +39,7 @@ impl<'a, A> Button<'a, A> {
             size: Size::Medium,
             disabled: false,
             fixed_width: None,
+            fixed_height: None,
             min_width: None,
             px: None,
             radius: None,
@@ -55,6 +57,12 @@ impl<'a, A> Button<'a, A> {
     /// 设置固定按钮宽度（逻辑像素）。
     pub fn fixed_width(mut self, width: f32) -> Self {
         self.fixed_width = Some(width);
+        self
+    }
+
+    /// 覆盖按钮高度（逻辑像素）。
+    pub fn height(mut self, height: f32) -> Self {
+        self.fixed_height = Some(height);
         self
     }
 
@@ -107,48 +115,81 @@ impl<A> ButtonVariants for Button<'_, A> {
 impl<'a, A> Widget<'a, A> for Button<'a, A> {
     fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
         let theme = ctx.theme;
-        let height = self.size.control_height(theme);
+        let height = self
+            .fixed_height
+            .unwrap_or_else(|| self.size.control_height(theme));
         let text_size = self.text_size.unwrap_or_else(|| self.size.font_size(ctx));
         let radius = self.radius.unwrap_or(theme.row_radius);
-        let (fill, hover_fill, active_fill, color) = match (self.variant, self.disabled) {
-            (ButtonVariant::Primary, false) => (
-                Some(theme.accent_fill),
-                Some(theme.accent_fill.alpha(0.85)),
-                Some(theme.accent_fill.alpha(0.76)),
-                theme.text_on_accent,
-            ),
-            (ButtonVariant::Primary, true) => (Some(theme.hover), None, None, theme.text_dim),
-            (ButtonVariant::Secondary, false) => (
-                Some(theme.element_bg),
-                Some(theme.element_hover),
-                Some(theme.element_active),
-                theme.title_color(),
-            ),
-            (ButtonVariant::Secondary, true) => {
-                (Some(theme.element_bg), None, None, theme.text_dim)
-            }
-            (ButtonVariant::Ghost, false) => (
-                None,
-                Some(theme.ghost_hover),
-                Some(theme.ghost_active),
-                self.text_color.unwrap_or(theme.text),
-            ),
-            (ButtonVariant::Ghost, true) => (None, None, None, theme.text_dim),
-            (ButtonVariant::Danger, false) => (
-                Some(theme.hover),
-                Some(theme.selected_inactive),
-                Some(theme.element_active),
-                theme.error,
-            ),
-            (ButtonVariant::Danger, true) => (Some(theme.hover), None, None, theme.text_dim),
-            (ButtonVariant::Normal, false) => (
-                Some(theme.hover),
-                Some(theme.selected_inactive),
-                Some(theme.element_active),
-                self.text_color.unwrap_or(theme.text),
-            ),
-            (ButtonVariant::Normal, true) => (Some(theme.hover), None, None, theme.text_dim),
-        };
+        let (fill, hover_fill, active_fill, border, hover_border, color) =
+            match (self.variant, self.disabled) {
+                (ButtonVariant::Primary, false) => (
+                    Some(theme.accent_fill),
+                    Some(theme.accent_fill.alpha(0.85)),
+                    Some(theme.accent_fill.alpha(0.76)),
+                    None,
+                    None,
+                    theme.text_on_accent,
+                ),
+                (ButtonVariant::Primary, true) => {
+                    (Some(theme.hover), None, None, None, None, theme.text_dim)
+                }
+                (ButtonVariant::Secondary, false) => (
+                    Some(theme.element_bg),
+                    Some(theme.element_hover),
+                    Some(theme.element_active),
+                    None,
+                    None,
+                    theme.title_color(),
+                ),
+                (ButtonVariant::Secondary, true) => (
+                    Some(if theme.dark {
+                        Color::hex(0xFFFFFF).alpha(0.04)
+                    } else {
+                        Color::hex(0x000000).alpha(0.03)
+                    }),
+                    None,
+                    None,
+                    None,
+                    None,
+                    theme.text_dim,
+                ),
+                (ButtonVariant::Ghost, false) => (
+                    None,
+                    Some(theme.ghost_hover),
+                    Some(theme.ghost_active),
+                    None,
+                    None,
+                    self.text_color.unwrap_or(theme.text),
+                ),
+                (ButtonVariant::Ghost, true) => (None, None, None, None, None, theme.text_dim),
+                (ButtonVariant::Danger, false) => (
+                    Some(theme.error.alpha(if theme.dark { 0.12 } else { 0.08 })),
+                    Some(theme.error.alpha(if theme.dark { 0.20 } else { 0.14 })),
+                    Some(theme.error.alpha(if theme.dark { 0.26 } else { 0.18 })),
+                    Some((1.0, theme.error.alpha(theme.error.a * 0.35))),
+                    Some((1.0, theme.error.alpha(theme.error.a * 0.50))),
+                    theme.error,
+                ),
+                (ButtonVariant::Danger, true) => (
+                    Some(theme.element_bg),
+                    None,
+                    None,
+                    Some((1.0, theme.error.alpha(theme.error.a * 0.25))),
+                    None,
+                    theme.text_dim,
+                ),
+                (ButtonVariant::Normal, false) => (
+                    Some(theme.hover),
+                    Some(theme.selected_inactive),
+                    Some(theme.element_active),
+                    None,
+                    None,
+                    self.text_color.unwrap_or(theme.text),
+                ),
+                (ButtonVariant::Normal, true) => {
+                    (Some(theme.hover), None, None, None, None, theme.text_dim)
+                }
+            };
 
         let mut node = hstack()
             .h(height)
@@ -157,7 +198,9 @@ impl<'a, A> Widget<'a, A> for Button<'a, A> {
             .flex_shrink(0.0)
             .rounded(radius)
             .when_some(fill, Node::bg)
+            .when_some(border, |n, (w, c)| n.border(w, c))
             .when_some(hover_fill, |n, bg| n.hover(move |s| s.bg(bg)))
+            .when_some(hover_border, |n, (w, c)| n.hover(move |s| s.border(w, c)))
             .when_some(active_fill, |n, bg| n.active(move |s| s.bg(bg)))
             .when(!self.disabled, |n| {
                 n.focus_visible(|s| s.border(1.5, theme.border_focused))

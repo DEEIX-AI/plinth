@@ -233,14 +233,23 @@ impl Theme {
         }
     }
 
-    /// 将半透明前景 `fg` 混合在不透明底色 `bg` 上，得到不透明颜色。
+    /// 按 Porter-Duff source-over 规则将前景 `fg` 混合到背景 `bg` 之上（同时兼容不透明与半透明 `bg`）。
     pub fn over(bg: Color, fg: Color) -> Color {
-        let mix = |b: f32, f: f32| b + (f - b) * fg.a;
+        let out_a = fg.a + bg.a * (1.0 - fg.a);
+        if out_a <= 1e-6 {
+            return Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            };
+        }
+        let bg_weight = bg.a * (1.0 - fg.a);
         Color {
-            r: mix(bg.r, fg.r),
-            g: mix(bg.g, fg.g),
-            b: mix(bg.b, fg.b),
-            a: 1.0,
+            r: (fg.r * fg.a + bg.r * bg_weight) / out_a,
+            g: (fg.g * fg.a + bg.g * bg_weight) / out_a,
+            b: (fg.b * fg.a + bg.b * bg_weight) / out_a,
+            a: out_a.clamp(0.0, 1.0),
         }
     }
 
@@ -427,6 +436,7 @@ impl<'a, A> Widget<'a, A> for Checkbox<'a, A> {
             );
         if !disabled {
             node = node
+                .hover(move |s| s.bg(theme.ghost_hover))
                 .focus_visible(|s| s.border(1.5, theme.border_focused))
                 .hit(self.action);
         }

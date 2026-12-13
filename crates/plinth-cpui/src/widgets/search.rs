@@ -2,7 +2,7 @@
 
 use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
 
-use super::traits::{Sizable, Size, UiCtx, Widget};
+use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
 use super::{IconButton, Theme, draw_close_mark};
 use crate::node::{Node, PaintFn, custom, hstack};
 
@@ -11,6 +11,7 @@ pub struct SearchBox<'a, A> {
     size: Size,
     height: Option<f32>,
     focused: bool,
+    disabled: bool,
     clear_action: Option<A>,
     paint_input: PaintFn<'a>,
 }
@@ -22,6 +23,7 @@ impl<'a, A> SearchBox<'a, A> {
             size: Size::Medium,
             height: None,
             focused: false,
+            disabled: false,
             clear_action: None,
             paint_input: Box::new(paint_input),
         }
@@ -46,6 +48,13 @@ impl<'a, A> SearchBox<'a, A> {
     }
 }
 
+impl<A> Disableable for SearchBox<'_, A> {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
 impl<A> Sizable for SearchBox<'_, A> {
     fn size(mut self, size: Size) -> Self {
         self.size = size;
@@ -59,7 +68,11 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
         let height = self
             .height
             .unwrap_or_else(|| self.size.control_height(theme));
-        let icon_color = theme.muted_heading_color();
+        let icon_color = if self.disabled {
+            theme.text_dim.alpha(theme.text_dim.a * 0.5)
+        } else {
+            theme.muted_heading_color()
+        };
         let radius = theme.control_radius();
         let fill = if theme.dark {
             Color::hex(0xFFFFFF).alpha(0.06)
@@ -108,6 +121,7 @@ impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
                     .size(Size::Small)
                     .button_size(20.0)
                     .icon_size(6.0)
+                    .disabled(self.disabled)
                     .build(ctx),
             );
         }

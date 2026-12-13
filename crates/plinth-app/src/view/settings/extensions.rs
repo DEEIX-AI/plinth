@@ -7,7 +7,7 @@ use super::widgets::{self, BadgeTone};
 use super::*;
 use crate::layout::settings::agent::{CARD_PAD_X, CARD_PAD_Y, SNIPPET_RADIUS};
 use crate::layout::settings::extensions::{ExtItemCard, compute};
-use crate::layout::{SettingsPage, SettingsPart, settings_thumb};
+use crate::layout::{SettingsPage, settings_thumb};
 use crate::theme::SETTINGS_DESC_LINE;
 
 const BOLD: Faux = Faux {
@@ -27,8 +27,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, body: Rect) -> Option<R
     if let Some((rect, lines, desc_top)) = &layout.empty_card {
         draw_empty_card(app, frame, *rect, lines, *desc_top, body);
     }
-    for (idx, card) in layout.items.iter().enumerate() {
-        draw_item_card(app, frame, idx, card, body);
+    for card in &layout.items {
+        draw_item_card(app, frame, card, body);
     }
 
     let page = SettingsPage::Extensions as u64;
@@ -89,7 +89,6 @@ fn draw_overview(
     );
 
     for btn in &card.buttons {
-        let hovered = app.settings.hover == Some(btn.part);
         widgets::button_sized(
             app,
             frame,
@@ -98,7 +97,6 @@ fn draw_overview(
             app.fonts.ui_small,
             ButtonRole::Normal,
             true,
-            hovered,
             clip,
         );
     }
@@ -124,14 +122,12 @@ fn draw_overview(
         widgets::title_color(p),
         clip,
     );
-    let hovered = app.settings.hover == Some(SettingsPart::Switch(toggle.setting));
     widgets::switch(
         app,
         frame,
         toggle.track,
         Some(toggle.setting),
         app.switch_on(toggle.setting),
-        hovered,
         true,
         clip,
     );
@@ -171,7 +167,7 @@ fn draw_empty_card(
     }
 }
 
-fn draw_item_card(app: &App, frame: &mut Frame<'_>, idx: usize, card: &ExtItemCard, clip: Rect) {
+fn draw_item_card(app: &App, frame: &mut Frame<'_>, card: &ExtItemCard, clip: Rect) {
     if card.rect.bottom() < clip.y || card.rect.y > clip.bottom() {
         return;
     }
@@ -207,8 +203,7 @@ fn draw_item_card(app: &App, frame: &mut Frame<'_>, idx: usize, card: &ExtItemCa
     );
 
     if let Some((track, on)) = card.toggle {
-        let hovered = app.settings.hover == Some(SettingsPart::ExtensionToggle(idx));
-        widgets::switch(app, frame, track, None, on, hovered, true, clip);
+        widgets::switch(app, frame, track, None, on, true, clip);
     }
 
     let meta_row = Rect::new(

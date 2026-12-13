@@ -172,11 +172,7 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
     );
 
     // 5. 语义变量快捷绑定胶囊 (`$frame`, `$card`, `$text`, ...)
-    for &(idx, rect, label) in &cp.semantic_rects {
-        let hovered = app.settings.hover
-            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSemantic(
-                idx,
-            )));
+    for &(_idx, rect, label) in &cp.semantic_rects {
         widgets::button_sized(
             app,
             frame,
@@ -185,7 +181,6 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
             11.0,
             ButtonRole::Normal,
             true,
-            hovered,
             clip,
         );
     }

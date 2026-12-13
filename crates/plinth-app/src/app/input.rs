@@ -122,6 +122,45 @@ impl App {
             .with_modality(self.pointer.modality)
     }
 
+    /// 返回主工作区外壳（非弹窗/非设置浮层）声明式组件使用的只读输入快照。
+    ///
+    /// 当对话框、应用内提示、右键菜单、快速打开面板或设置遮罩打开时自动屏蔽下层悬停。
+    pub(crate) fn shell_ui_input<A>(&self) -> crate::ui::FrameInput<'static, A> {
+        if self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
+            || self.overlays.picker.open
+            || self.settings.open
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
+    /// 限定指针必须落在 `clip` 内才会生效的工作区外壳输入快照（防止溢出/滚动裁剪区误触发悬停）。
+    pub(crate) fn shell_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        let mut input = self.shell_ui_input();
+        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1) {
+            input.pointer = None;
+        }
+        input
+    }
+
+    /// 限定在设置窗口 `clip` 内生效的声明式组件输入快照（弹窗/菜单/picker 打开时屏蔽悬停）。
+    pub(crate) fn settings_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        if self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
+            || self.overlays.picker.open
+            || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
     /// 构造声明式组件构建期上下文（注入当前字号、光学度量基准与外部传入的 [`plinth_cpui::Theme`]）。
     pub(crate) fn ui_ctx<'a>(&'a self, theme: &'a plinth_cpui::Theme) -> crate::ui::UiCtx<'a> {
         crate::ui::UiCtx::new(

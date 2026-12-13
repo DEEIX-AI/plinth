@@ -15,6 +15,7 @@ use crate::wrap::truncate_middle;
 pub struct Select<'a, A> {
     label: Cow<'a, str>,
     width: f32,
+    height: Option<f32>,
     size: Size,
     swatch: Option<Color>,
     open: bool,
@@ -29,6 +30,7 @@ impl<'a, A> Select<'a, A> {
         Self {
             label: label.into(),
             width: 180.0,
+            height: None,
             size: Size::Medium,
             swatch: None,
             open: false,
@@ -41,6 +43,12 @@ impl<'a, A> Select<'a, A> {
     /// 设置控件宽度（逻辑像素）。
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    /// 覆盖控件高度（逻辑像素）。
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -80,7 +88,9 @@ impl<A> Sizable for Select<'_, A> {
 impl<'a, A> Widget<'a, A> for Select<'a, A> {
     fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
         let theme = *ctx.theme;
-        let h = self.size.control_height(&theme);
+        let h = self
+            .height
+            .unwrap_or_else(|| self.size.control_height(&theme));
         let font_size = self.size.font_size(ctx);
         let radius = theme.control_radius();
         let disabled = self.disabled;

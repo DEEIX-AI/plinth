@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::Theme;
-use super::traits::{Sizable, Size, UiCtx, Widget};
+use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
 use crate::node::{Node, TextAlign, hstack, text};
 use crate::wrap::truncate_end;
@@ -17,6 +17,7 @@ pub struct Segmented<'a, A> {
     items: Vec<(Cow<'a, str>, A)>,
     active: usize,
     size: Size,
+    disabled: bool,
 }
 
 impl<'a, A> Segmented<'a, A> {
@@ -31,6 +32,7 @@ impl<'a, A> Segmented<'a, A> {
             items,
             active,
             size: Size::Medium,
+            disabled: false,
         }
     }
 
@@ -40,6 +42,7 @@ impl<'a, A> Segmented<'a, A> {
             items: Vec::new(),
             active,
             size: Size::Medium,
+            disabled: false,
         }
     }
 
@@ -52,6 +55,13 @@ impl<'a, A> Segmented<'a, A> {
     /// 设置当前激活段的下标。
     pub fn active(mut self, active: usize) -> Self {
         self.active = active;
+        self
+    }
+}
+
+impl<A> Disableable for Segmented<'_, A> {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 }
@@ -93,7 +103,9 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
 
         for (i, (label, action)) in self.items.into_iter().enumerate() {
             let selected = i == self.active;
-            let color = if selected {
+            let color = if self.disabled {
+                theme.text_dim
+            } else if selected {
                 theme.text
             } else {
                 theme.text_muted
@@ -107,16 +119,20 @@ impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
                 .rounded(radius)
                 .group("seg-cell")
                 .when(selected, |n| n.bg(raised).border(1.0, edge))
-                .when(!selected, |n| n.hover(move |s| s.bg(hover_bg)))
-                .focus_visible(move |s| s.border(1.5, focus_border))
-                .hit(action)
+                .when(!self.disabled && !selected, |n| {
+                    n.hover(move |s| s.bg(hover_bg))
+                })
+                .when(!self.disabled, |n| {
+                    n.focus_visible(move |s| s.border(1.5, focus_border))
+                        .hit(action)
+                })
                 .child(
                     text(label)
                         .text_size(font_size)
                         .line_height(h - 4.0)
                         .color(color)
                         .text_align(TextAlign::Center)
-                        .when(!selected, |n| {
+                        .when(!self.disabled && !selected, |n| {
                             n.group_hover("seg-cell", move |s| s.text_color(hover_ink))
                         }),
                 );

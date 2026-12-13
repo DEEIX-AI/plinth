@@ -30,7 +30,6 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout
 /// 绘制标题行中的「恢复全部默认」与搜索框，返回搜索框内光标的矩形。
 fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout) -> Option<Rect> {
     if let Some(reset_all) = keys.header.reset_all {
-        let hovered = app.settings.hover == Some(SettingsPart::KeyResetAll);
         super::widgets::button_sized(
             app,
             frame,
@@ -39,7 +38,6 @@ fn draw_header_controls(app: &mut App, frame: &mut Frame<'_>, keys: &KeysLayout)
             app.fonts.ui_small,
             ButtonRole::Normal,
             true,
-            hovered,
             reset_all,
         );
     }
@@ -393,8 +391,7 @@ fn draw_warning_bar(
     ] {
         let w = (frame.measure(FontKind::Ui, size, label) + 20.0).round();
         let button = Rect::new(right - w, y, w, KEYS_FIELD_H);
-        let hovered = app.settings.hover == Some(part);
-        super::widgets::button_sized(app, frame, button, label, size, role, true, hovered, clip);
+        super::widgets::button_sized(app, frame, button, label, size, role, true, clip);
         parts.push((button, part));
         right = button.x - 8.0;
     }

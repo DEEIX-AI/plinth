@@ -427,12 +427,13 @@ impl<'a, A> LaidOut<'a, A> {
                     && non_empty(paint_visible)
                 {
                     let inset = rect.inset(width / 2.0, width / 2.0);
+                    let border_radius = (style.radius - width * 0.5).max(0.0);
                     let shapes = plinth_render::rounded_outline(
                         inset.x,
                         inset.y,
                         inset.w,
                         inset.h,
-                        style.radius,
+                        border_radius,
                     );
                     frame.stroke(&shapes, width, color, paint_clip);
                 }

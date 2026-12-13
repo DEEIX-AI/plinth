@@ -248,12 +248,11 @@ impl App {
     }
 
     pub(crate) fn card_grid_scrollbar(&self) -> Option<(ScrollTarget, Rect, f32, f32)> {
-        use crate::app::workspace::library::Grid;
         let editor = self.layout.editor;
         if !self.library_shown() {
             return None;
         }
-        let grid = Grid::new(editor, &self.library.cards);
+        let grid = self.library_grid(editor);
         let track = grid.scroll_track(editor);
         let content = grid.content_height(self.library.cards.len());
         let max = content - track.h;
@@ -272,8 +271,7 @@ impl App {
         if !self.library_shown() {
             return false;
         }
-        let grid =
-            crate::app::workspace::library::Grid::new(self.layout.editor, &self.library.cards);
+        let grid = self.library_grid(self.layout.editor);
         let from = self.library.scroll;
         let end = grid.content_height(self.library.cards.len());
         let line = self.fonts.line_height * 2.0;
@@ -375,10 +373,7 @@ impl App {
                 }
             }
             ScrollTarget::Library if self.library_shown() => {
-                let grid = crate::app::workspace::library::Grid::new(
-                    self.layout.editor,
-                    &self.library.cards,
-                );
+                let grid = self.library_grid(self.layout.editor);
                 grid.max_scroll(self.library.cards.len())
             }
             ScrollTarget::Markdown => self.preview.markdown.max_scroll(),

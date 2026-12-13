@@ -154,6 +154,7 @@ fn sample() -> State {
         pdf_thumbnails_hidden: true,
         markdown_toc_pinned: true,
         sidebar_outline: true,
+        library_list_view: true,
         draft_sidebar_open: Some(false),
         stay_outside_applications: true,
         panel_width: Some(360.0),

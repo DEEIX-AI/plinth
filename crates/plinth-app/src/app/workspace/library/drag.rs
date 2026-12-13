@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use web_time::Instant;
 
-use super::{CardContent, Grid, folder_preview};
+use super::{CardContent, folder_preview};
 use crate::app::animation::spring::Spring;
 use crate::app::{App, Rect};
 
@@ -30,6 +30,7 @@ pub(crate) struct LibraryCardDrag {
     pub(crate) path: PathBuf,
     pub(crate) name: String,
     pub(crate) is_folder: bool,
+    pub(crate) list_mode: bool,
     pub(crate) seed: u64,
     start: (f32, f32),
     at: (f32, f32),
@@ -98,12 +99,14 @@ impl LibraryCardDrag {
             return (None, None);
         };
         let rx = ((at.0 - b.x) / b.w.max(1.0)).clamp(0.0, 1.0);
+        let ry = ((at.1 - b.y) / b.h.max(1.0)).clamp(0.0, 1.0);
+        let primary = if self.list_mode { ry } else { rx };
         let takes = self
             .slots
             .iter()
             .find(|s| s.path.as_path() == occupant)
             .is_some_and(|s| s.is_folder && !s.path.starts_with(&self.path));
-        if hit.is_some() && takes && (0.25..=0.75).contains(&rx) {
+        if hit.is_some() && takes && (0.25..=0.75).contains(&primary) {
             return (Some(occupant.to_path_buf()), None);
         }
         let Some(j) = order
@@ -113,7 +116,7 @@ impl LibraryCardDrag {
         else {
             return (None, None);
         };
-        let after = rx >= 0.5;
+        let after = primary >= 0.5;
         (None, Some(j + usize::from(after)))
     }
 }
@@ -151,7 +154,8 @@ impl App {
         let Some(card) = self.library.cards.get(index) else {
             return;
         };
-        let grid = Grid::new(self.layout.editor, &self.library.cards);
+        let list_mode = self.library_list_view();
+        let grid = self.library_grid(self.layout.editor);
         let scroll = self
             .library
             .scroll
@@ -181,6 +185,7 @@ impl App {
             path: card.path.clone(),
             name: card.name.clone(),
             is_folder,
+            list_mode,
             seed: hash_seed(&card.path),
             start: at,
             at,
@@ -451,7 +456,7 @@ impl App {
             .as_ref()
             .filter(|d| d.started && !d.returning)?;
         let at = drag.at;
-        let grid = Grid::new(self.layout.editor, &self.library.cards);
+        let grid = self.library_grid(self.layout.editor);
         let top = grid.body.y;
         let bottom = grid.body.bottom();
         let dir = if at.1 < top + EDGE_MARGIN {

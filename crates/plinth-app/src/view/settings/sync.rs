@@ -152,7 +152,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                     ButtonRole::Normal
                 },
                 true,
-                app.settings.hover == Some(SettingsPart::SyncFolderPin(i)),
                 clip,
             );
             super::widgets::button(
@@ -162,7 +161,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 t!("settings-sync-remove-label"),
                 ButtonRole::Normal,
                 true,
-                app.settings.hover == Some(SettingsPart::SyncFolderRemove(i)),
                 clip,
             );
         }

@@ -232,14 +232,12 @@ fn draw_card(
                 widgets::title_color(p),
                 clip,
             );
-            let hovered = app.settings.hover == Some(SettingsPart::Switch(toggle.setting));
             widgets::switch(
                 app,
                 frame,
                 toggle.track,
                 Some(toggle.setting),
                 app.switch_on(toggle.setting),
-                hovered,
                 true,
                 clip,
             );
@@ -304,7 +302,6 @@ fn draw_header_action(app: &App, frame: &mut Frame<'_>, action: &HeaderAction, c
         app.fonts.ui_small,
         ButtonRole::Normal,
         true,
-        hovered,
         clip,
     );
 }

@@ -86,11 +86,10 @@ fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, 
         );
     }
 
-    for (part, rect, label, primary, enabled) in &sub.action_buttons {
+    for (_part, rect, label, primary, enabled) in &sub.action_buttons {
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
-        let hovered = app.settings.hover == Some(SettingsPart::ThemeStudio(*part));
         widgets::button_sized(
             app,
             frame,
@@ -103,7 +102,6 @@ fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, 
                 ButtonRole::Normal
             },
             *enabled,
-            hovered,
             clip,
         );
     }
@@ -167,7 +165,7 @@ fn draw_content(
     for row in &sub.rows {
         match row {
             StudioRow::Layer {
-                dim,
+                dim: _,
                 row,
                 lock,
                 reroll,
@@ -195,8 +193,6 @@ fn draw_content(
                         ButtonRole::Normal
                     },
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::ToggleLock(*dim))),
                     clip,
                 );
                 widgets::button_sized(
@@ -207,10 +203,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     ButtonRole::Normal,
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::RerollLayer(
-                            *dim,
-                        ))),
                     clip,
                 );
                 let text_x = row.x + SETTINGS_INSET;
@@ -365,10 +357,6 @@ fn draw_content(
                         .settings
                         .theme_studio()
                         .is_some_and(|s| s.selected_heading == *lvl);
-                    let hovered = app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SelectHeading(
-                            *lvl,
-                        )));
                     widgets::button_sized(
                         app,
                         frame,
@@ -381,7 +369,6 @@ fn draw_content(
                             ButtonRole::Normal
                         },
                         true,
-                        hovered,
                         clip,
                     );
                 }
@@ -625,7 +612,7 @@ fn draw_content(
                 ui_text_small(frame, app, vx, *track, value, p.text, clip);
             }
             StudioRow::Choice {
-                choice,
+                choice: _,
                 row,
                 button,
                 label,
@@ -645,10 +632,6 @@ fn draw_content(
                     widgets::title_color(p),
                     clip,
                 );
-                let hovered = app.settings.hover
-                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::ChoiceCycle(
-                        *choice,
-                    )));
                 widgets::button_sized(
                     app,
                     frame,
@@ -657,7 +640,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     ButtonRole::Normal,
                     true,
-                    hovered,
                     clip,
                 );
             }
@@ -682,8 +664,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     apply_role,
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceApply)),
                     clip,
                 );
                 widgets::button_sized(
@@ -694,8 +674,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     ButtonRole::Normal,
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceSync)),
                     clip,
                 );
                 if let Some(ob) = open_btn {
@@ -707,8 +685,6 @@ fn draw_content(
                         app.fonts.ui_small,
                         ButtonRole::Normal,
                         true,
-                        app.settings.hover
-                            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::OpenInEditor)),
                         clip,
                     );
                 }

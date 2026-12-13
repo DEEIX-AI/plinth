@@ -951,3 +951,454 @@ fn headless_transition_state_and_popup_placement() {
     assert_eq!(flipped_left.rect.x, 216.0);
     assert_eq!(flipped_left.rect.y, 50.0);
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WidgetContractAction {
+    Button,
+    IconClose,
+    Checkbox,
+    Switch,
+    Select,
+    SegFirst,
+    SegSecond,
+    StepDec,
+    StepEdit,
+    StepInc,
+    SearchClear,
+}
+
+#[test]
+fn assert_all_standard_widgets_conformance() {
+    use plinth_cpui::assert_widget_conformance;
+    use plinth_cpui::headless::{ChangeEvent, ChangeReason, FieldState, TransitionState};
+    use plinth_cpui::{ButtonVariants, Disableable};
+
+    // 1. Button
+    assert_widget_conformance! {
+        name: "Button",
+        action: WidgetContractAction::Button,
+        size: (180.0, 40.0),
+        enabled: |ctx| Button::new("Save", WidgetContractAction::Button)
+            .primary()
+            .build(ctx),
+        controlled: |ctx| Button::new("Save", WidgetContractAction::Button)
+            .variant(plinth_cpui::ButtonVariant::Primary)
+            .build(ctx),
+        disabled: |ctx| Button::new("Save", WidgetContractAction::Button)
+            .primary()
+            .disabled(true)
+            .build(ctx),
+        cancel: || {
+            let mut clicks = 0usize;
+            let dispatch = |clicks: &mut usize, cancel: bool| {
+                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
+                if cancel {
+                    ev.cancel();
+                }
+                if !ev.is_canceled() {
+                    *clicks += 1;
+                }
+            };
+            dispatch(&mut clicks, true);
+            let canceled_unchanged = clicks == 0;
+            dispatch(&mut clicks, false);
+            (canceled_unchanged, clicks == 1)
+        },
+    };
+
+    // 2. IconButton
+    assert_widget_conformance! {
+        name: "IconButton",
+        action: WidgetContractAction::IconClose,
+        size: (60.0, 40.0),
+        enabled: |ctx| IconButton::close(WidgetContractAction::IconClose).build(ctx),
+        controlled: |ctx| IconButton::close(WidgetContractAction::IconClose).build(ctx),
+        disabled: |ctx| IconButton::close(WidgetContractAction::IconClose)
+            .disabled(true)
+            .build(ctx),
+        cancel: || {
+            let mut open = true;
+            let close = |open: &mut bool, cancel: bool| {
+                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
+                if cancel {
+                    ev.cancel();
+                }
+                if !ev.is_canceled() {
+                    *open = false;
+                }
+            };
+            close(&mut open, true);
+            let canceled_unchanged = open;
+            close(&mut open, false);
+            (canceled_unchanged, !open)
+        },
+    };
+
+    // 3. Checkbox
+    assert_widget_conformance! {
+        name: "Checkbox",
+        action: WidgetContractAction::Checkbox,
+        size: (180.0, 40.0),
+        enabled: |ctx| Checkbox::new("Remember choice", true, WidgetContractAction::Checkbox)
+            .build(ctx),
+        controlled: |ctx| Checkbox::new("Remember choice", false, WidgetContractAction::Checkbox)
+            .selected(true)
+            .build(ctx),
+        disabled: |ctx| Checkbox::new("Remember choice", true, WidgetContractAction::Checkbox)
+            .disabled(true)
+            .build(ctx),
+        cancel: || {
+            let mut checked = false;
+            let toggle = |checked: &mut bool, cancel: bool| {
+                let mut ev = ChangeEvent::new(ChangeReason::Keyboard);
+                if cancel {
+                    ev.cancel();
+                }
+                if !ev.is_canceled() {
+                    *checked = !*checked;
+                }
+            };
+            toggle(&mut checked, true);
+            let canceled_unchanged = !checked;
+            toggle(&mut checked, false);
+            (canceled_unchanged, checked)
+        },
+    };
+
+    // 4. Switch
+    assert_widget_conformance! {
+        name: "Switch",
+        action: WidgetContractAction::Switch,
+        size: (80.0, 40.0),
+        enabled: |ctx| Switch::new(false, WidgetContractAction::Switch).build(ctx),
+        controlled: |ctx| Switch::new(true, WidgetContractAction::Switch)
+            .selected(false)
+            .build(ctx),
+        disabled: |ctx| Switch::new(false, WidgetContractAction::Switch)
+            .disabled(true)
+            .build(ctx),
+        cancel: || {
+            let mut on = false;
+            let toggle = |on: &mut bool, cancel: bool| {
+                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
+                if cancel {
+                    ev.cancel();
+                }
+                if !ev.is_canceled() {
+                    *on = true;
+                }
+            };
+            toggle(&mut on, true);
+            let canceled_unchanged = !on;
+            toggle(&mut on, false);
+            (canceled_unchanged, on)
+        },
+    };
+
+    // 5. Select
+    assert_widget_conformance! {
+        name: "Select",
+        action: WidgetContractAction::Select,
+        size: (200.0, 44.0),
+        enabled: |ctx| Select::new("System Default", WidgetContractAction::Select).build(ctx),
+        controlled: |ctx| {
+            let trans = TransitionState::new(100.0, 50.0);
+            Select::new("System Default", WidgetContractAction::Select)
+                .open(trans.is_open())
+                .build(ctx)
+        },
+        disabled: |ctx| Select::new("System Default", WidgetContractAction::Select)
+            .disabled(true)
+            .build(ctx),
+        cancel: || {
+            let mut trans = TransitionState::new(100.0, 50.0);
+            let denied = !trans.request_open_change(true, ChangeReason::PointerClick, |_, ev| {
+                ev.cancel();
+            });
+            let canceled_unchanged = denied && !trans.is_open();
+            let allowed = trans.request_open_change(true, ChangeReason::PointerClick, |_, _| {});
+            (canceled_unchanged, allowed && trans.is_open())
+        },
+    };
+
+    // 6. Segmented (targets unselected segment 1 so hover highlight is observable)
+    assert_widget_conformance! {
+        name: "Segmented",
+        action: WidgetContractAction::SegSecond,
+        size: (200.0, 44.0),
+        enabled: |ctx| Segmented::new(&["Grid", "List"], 0, |i| match i {
+            0 => WidgetContractAction::SegFirst,
+            _ => WidgetContractAction::SegSecond,
+        })
+        .build(ctx),
+        controlled: |ctx| Segmented::empty(0)
+            .item("Grid", WidgetContractAction::SegFirst)
+            .item("List", WidgetContractAction::SegSecond)
+            .build(ctx),
+        disabled: |ctx| Segmented::new(&["Grid", "List"], 0, |i| match i {
+            0 => WidgetContractAction::SegFirst,
+            _ => WidgetContractAction::SegSecond,
+        })
+        .disabled(true)
+        .build(ctx),
+        cancel: || {
+            use plinth_cpui::headless::ListNavState;
+            let mut nav = ListNavState::default();
+            nav.move_by(1, 2, false, |_| false);
+            let select_next = |nav: &mut ListNavState, cancel: bool| {
+                let mut ev = ChangeEvent::new(ChangeReason::PointerClick);
+                if cancel {
+                    ev.cancel();
+                }
+                if !ev.is_canceled() {
+                    nav.move_by(1, 2, false, |_| false);
+                }
+            };
+            select_next(&mut nav, true);
+            let canceled_unchanged = nav.highlighted == Some(0);
+            select_next(&mut nav, false);
+            (canceled_unchanged, nav.highlighted == Some(1))
+        },
+    };
+
+    // 7. Stepper
+    assert_widget_conformance! {
+        name: "Stepper",
+        action: WidgetContractAction::StepEdit,
+        size: (180.0, 44.0),
+        enabled: |ctx| Stepper::new(
+            "16",
+            (
+                WidgetContractAction::StepDec,
+                WidgetContractAction::StepEdit,
+                WidgetContractAction::StepInc,
+            ),
+        )
+        .build(ctx),
+        controlled: |ctx| Stepper::new(
+            "16",
+            (
+                WidgetContractAction::StepDec,
+                WidgetContractAction::StepEdit,
+                WidgetContractAction::StepInc,
+            ),
+        )
+        .build(ctx),
+        disabled: |ctx| Stepper::new(
+            "16",
+            (
+                WidgetContractAction::StepDec,
+                WidgetContractAction::StepEdit,
+                WidgetContractAction::StepInc,
+            ),
+        )
+        .disabled(true)
+        .build(ctx),
+        cancel: || {
+            let mut field = FieldState::new("16");
+            let canceled_unchanged =
+                !field.set_value("17", ChangeReason::PointerClick, |_, ev| ev.cancel())
+                    && field.value() == "16";
+            let accepted = field.set_value("17", ChangeReason::PointerClick, |_, _| {})
+                && field.value() == "17";
+            (canceled_unchanged, accepted)
+        },
+    };
+
+    // 8. SearchBox (targets internal clear button action)
+    assert_widget_conformance! {
+        name: "SearchBox",
+        action: WidgetContractAction::SearchClear,
+        size: (220.0, 44.0),
+        enabled: |ctx| SearchBox::new(|_, _, _| {})
+            .clear_action(WidgetContractAction::SearchClear)
+            .build(ctx),
+        controlled: |ctx| {
+            let field = FieldState::new("query");
+            SearchBox::new(|_, _, _| {})
+                .focused(field.flags().is_focused())
+                .clear_action(WidgetContractAction::SearchClear)
+                .build(ctx)
+        },
+        disabled: |ctx| SearchBox::new(|_, _, _| {})
+            .clear_action(WidgetContractAction::SearchClear)
+            .disabled(true)
+            .build(ctx),
+        cancel: || {
+            let mut field = FieldState::new("query");
+            let canceled_unchanged =
+                !field.set_value("", ChangeReason::PointerClick, |_, ev| ev.cancel())
+                    && field.value() == "query";
+            let accepted = field.set_value("", ChangeReason::PointerClick, |_, _| {})
+                && field.value().is_empty();
+            (canceled_unchanged, accepted)
+        },
+    };
+}
+
+#[test]
+fn switch_builder_matches_paint_switch_with_translucent_track() {
+    use plinth_cpui::Disableable;
+    use plinth_cpui::widgets::paint_switch;
+
+    let mut light = Theme::default_light();
+    light.switch_off = Color::hex(0x000000).alpha(0.14);
+
+    let mut dark = Theme::default_dark();
+    dark.switch_off = Color::hex(0xFFFFFF).alpha(0.16);
+
+    let track = Rect::new(13.0, 10.0, 34.0, 20.0);
+    let pointer = (track.x + track.w * 0.5, track.y + track.h * 0.5);
+
+    let cases = [
+        ("off-idle", false, false, false, None),
+        ("off-hover", false, false, true, None),
+        ("on-disabled", true, true, false, None),
+        ("mid-slide", true, false, false, Some(0.5)),
+    ];
+
+    for (theme_name, theme) in [("light", light), ("dark", dark)] {
+        let mut renderer = Renderer::offscreen(60.0, 40.0, 1.0, theme.surface, None, None)
+            .expect("offscreen renderer initializes");
+        let metrics = renderer.metrics(FontKind::Ui, 13.0);
+        let basis = TextBasis {
+            ui_size: 13.0,
+            x_height: metrics.x_height,
+            cap_height: metrics.cap_height,
+        };
+        let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
+
+        for (case_name, on, disabled, hovered, progress) in cases {
+            let mut builder = Switch::new(on, ()).disabled(disabled);
+            if let Some(p) = progress {
+                builder = builder.progress(p);
+            }
+            let mut pending = Some(builder.build(ctx));
+            let input = FrameInput::pointer(hovered.then_some(pointer));
+
+            renderer.invalidate();
+            renderer.draw(|frame| {
+                if let Some(node) = pending.take() {
+                    let _ = render_with_input(frame, basis, track, node, input);
+                }
+            });
+            let mut builder_px = Vec::new();
+            renderer.image().unwrap().write_rgba(&mut builder_px);
+
+            let state = SwitchState {
+                on,
+                progress,
+                hovered,
+                enabled: !disabled,
+            };
+            renderer.invalidate();
+            renderer.draw(|frame| {
+                paint_switch(frame, &theme, track, state, Rect::new(0.0, 0.0, 60.0, 40.0));
+            });
+            let mut paint_px = Vec::new();
+            renderer.image().unwrap().write_rgba(&mut paint_px);
+
+            let max_diff = builder_px
+                .iter()
+                .zip(paint_px.iter())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                max_diff <= 10,
+                "[{theme_name}/{case_name}] Switch Builder diverged from paint_switch (max_diff={max_diff})"
+            );
+            // Sample interior track pixel away from AA corners and knob to verify exact composited RGB.
+            let sample_x = if on && progress.is_none() {
+                (track.x + 6.0) as usize
+            } else if progress.is_some() {
+                (track.x + 5.0) as usize
+            } else {
+                (track.x + 28.0) as usize
+            };
+            let sample_y = (track.y + track.h * 0.5) as usize;
+            let idx = (sample_y * 60 + sample_x) * 4;
+            let interior_diff = (0..3)
+                .map(|c| builder_px[idx + c].abs_diff(paint_px[idx + c]))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                interior_diff <= 2,
+                "[{theme_name}/{case_name}] interior track RGB diverged (interior_diff={interior_diff})"
+            );
+        }
+    }
+}
+
+#[test]
+fn stepper_non_editable_suppresses_center_hit_and_hover_while_buttons_remain_active() {
+    let theme = test_theme();
+    let mut renderer = Renderer::offscreen(180.0, 60.0, 1.0, theme.surface, None, None)
+        .expect("offscreen renderer initializes");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
+    let rect = Rect::new(16.0, 16.0, 136.0, 28.0);
+    let build = || {
+        Stepper::new("100%", ("dec", "edit", "inc"))
+            .editable(false)
+            .build(ctx)
+    };
+
+    let mut idle_hits = HitMap::new();
+    let mut idle_pending = Some(build());
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        if let Some(node) = idle_pending.take() {
+            idle_hits = render_with_input(frame, basis, rect, node, FrameInput::pointer(None));
+        }
+    });
+    let mut idle_px = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut idle_px);
+
+    assert!(idle_hits.rect_of(&"dec").is_some());
+    assert!(idle_hits.rect_of(&"inc").is_some());
+    assert!(idle_hits.rect_of(&"edit").is_none());
+
+    // Hovering center value cell does not highlight or hit.
+    let center_pt = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
+    let mut center_hits = HitMap::new();
+    let mut center_pending = Some(build());
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        if let Some(node) = center_pending.take() {
+            center_hits = render_with_input(
+                frame,
+                basis,
+                rect,
+                node,
+                FrameInput::pointer(Some(center_pt)),
+            );
+        }
+    });
+    let mut center_hover_px = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut center_hover_px);
+    assert_eq!(center_hits.at(center_pt.0, center_pt.1), None);
+    assert_eq!(idle_px, center_hover_px);
+
+    // Hovering `+` step button both hits `"inc"` and visually highlights the button/glyph.
+    let inc_rect = idle_hits.rect_of(&"inc").unwrap();
+    let inc_pt = (inc_rect.x + inc_rect.w * 0.5, inc_rect.y + inc_rect.h * 0.5);
+    let mut inc_hits = HitMap::new();
+    let mut inc_pending = Some(build());
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        if let Some(node) = inc_pending.take() {
+            inc_hits =
+                render_with_input(frame, basis, rect, node, FrameInput::pointer(Some(inc_pt)));
+        }
+    });
+    let mut inc_hover_px = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut inc_hover_px);
+    assert_eq!(inc_hits.at(inc_pt.0, inc_pt.1), Some(&"inc"));
+    assert_ne!(idle_px, inc_hover_px);
+}

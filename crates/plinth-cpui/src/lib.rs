@@ -46,6 +46,7 @@
 //! ```
 
 mod cache;
+pub mod conformance;
 pub mod headless;
 mod hit;
 mod layout;

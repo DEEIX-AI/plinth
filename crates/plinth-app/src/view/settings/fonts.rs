@@ -128,7 +128,6 @@ fn draw_chain_section(
             specimen_rect.intersect(clip),
         );
 
-        let reset_hovered = app.settings.hover == Some(SettingsPart::FontChainReset);
         widgets::button_sized(
             app,
             frame,
@@ -137,7 +136,6 @@ fn draw_chain_section(
             app.fonts.ui_small,
             ButtonRole::Normal,
             true,
-            reset_hovered,
             clip,
         );
     }
@@ -315,7 +313,6 @@ fn draw_catalog_section(
         None,
         clip,
     );
-    let refresh_hovered = app.settings.hover == Some(SettingsPart::FontCatalogRefresh);
     widgets::button_sized(
         app,
         frame,
@@ -324,7 +321,6 @@ fn draw_catalog_section(
         app.fonts.ui_small,
         ButtonRole::Normal,
         true,
-        refresh_hovered,
         clip,
     );
 
