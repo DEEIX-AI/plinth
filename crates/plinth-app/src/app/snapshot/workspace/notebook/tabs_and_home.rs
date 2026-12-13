@@ -318,7 +318,8 @@ fn writing_card_floats_editor_and_supports_two_tab_styles() {
     assert_eq!(app.hits.workspace_history, [Rect::default(); 2]);
 
     // Hovering the top-left corner reveals `[ ◧ ] [ ← ] [ → ]`.
-    app.on_mouse_move(110.0, 18.0);
+    let sb_x = app.layout.sidebar_button.x;
+    app.on_mouse_move(sb_x + 12.0, 18.0);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);

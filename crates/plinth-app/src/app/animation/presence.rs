@@ -124,7 +124,7 @@ impl App {
         let hot_right = if expanded {
             sb_x + SIDEBAR_TRIGGER_W + 6.0 + 62.0 + 18.0
         } else {
-            sb_x + SIDEBAR_TRIGGER_W + 64.0
+            sb_x + SIDEBAR_TRIGGER_W + 80.0
         };
         let in_top_left = self.pointer.cursor_inside
             && self.layout.top_bar.h > 0.0

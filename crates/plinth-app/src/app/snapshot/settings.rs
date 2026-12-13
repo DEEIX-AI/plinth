@@ -267,7 +267,8 @@ fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
 
     // Hovering top-left reveals `[ ◧ ]`, and clicking it in narrow mode opens the floating sheet.
     app.pointer.cursor_inside = true;
-    app.on_mouse_move(105.0, 18.0);
+    let sb_x = app.layout.sidebar_button.x;
+    app.on_mouse_move(sb_x + 12.0, 18.0);
     paint(&mut app);
     let sb = app.layout.sidebar_button;
     click(&mut app, (sb.x + sb.w * 0.5, sb.y + sb.h * 0.5));
