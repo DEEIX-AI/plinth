@@ -1419,10 +1419,16 @@ fn select_all_local(
         (s < e && s >= doc_start).then_some(s..e)
     } else {
         let len = rope.len_bytes();
-        let start = leaf.leaf.start.min(len);
+        let mut start = leaf.leaf.start.min(len);
         let mut end = leaf.leaf.end.min(len).max(start);
         while end > start && matches!(rope.get_byte(end - 1), Some(b'\r' | b'\n')) {
             end -= 1;
+        }
+        let slice = rope.byte_slice(start..end);
+        let first_line = Cow::<str>::from(slice.line(0));
+        let first_line = first_line.trim_end_matches(['\r', '\n']);
+        if let Some(atx) = enter::atx_heading_prefix_len(first_line) {
+            start = (start + atx).min(end);
         }
         let s = rope.byte_to_char(start);
         let e = rope.byte_to_char(end);

@@ -91,7 +91,7 @@ impl Cx<'_, '_> {
     ) -> bool {
         if !matches!(&raw.kind, RawKind::Fenced(l) if **l == *p.lang)
             || (p.width - width).abs() >= 0.01
-            || p.show_numbers != self.line_numbers
+            || p.show_numbers != (self.line_numbers && !matches!(&*p.lang, "latex" | "math"))
             || p.leaf_start != raw.leaf.start
             || !blanks(raw).is_empty()
             || p.lines.len() < 3

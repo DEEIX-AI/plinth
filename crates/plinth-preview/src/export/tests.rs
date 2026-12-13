@@ -222,6 +222,32 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
         },
     );
     assert!(
+        indented.html.contains("--base-size: 16.0px;"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("margin-top: calc(var(--base-size) * 2);"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("margin-top: calc(var(--base-size) * 1.75);"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("margin-top: calc(var(--base-size) * 1.5);"),
+        "{}",
+        indented.html
+    );
+    assert!(
         indented.html.contains("main > p { text-indent: 2em; }"),
         "{}",
         indented.html

@@ -506,13 +506,20 @@ impl<'a> SourceBridge<'a> {
             let start = (span.start + self.hidden_prefix_chars(line)).min(span.end);
             return Some(Selection::new(start, span.end));
         };
+        let mut start = leaf.range.start;
         let mut end = leaf.range.end;
         // 保留段内换行，段尾的分隔换行留在选区外。
-        while end > leaf.range.start && matches!(self.rope.get_byte(end - 1), Some(b'\r' | b'\n')) {
+        while end > start && matches!(self.rope.get_byte(end - 1), Some(b'\r' | b'\n')) {
             end -= 1;
         }
+        let slice = self.rope.byte_slice(start..end);
+        let first_line = Cow::<str>::from(slice.line(0));
+        let first_line = first_line.trim_end_matches(['\r', '\n']);
+        if let Some(atx) = markdown::enter::atx_heading_prefix_len(first_line) {
+            start = (start + atx).min(end);
+        }
         Some(Selection::new(
-            self.byte_to_char(ByteOffset(leaf.range.start)).0,
+            self.byte_to_char(ByteOffset(start)).0,
             self.byte_to_char(ByteOffset(end)).0,
         ))
     }

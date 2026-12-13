@@ -160,10 +160,11 @@ pub fn render_html(
     } else {
         String::new()
     };
-    let first_line_indent_css = if theme.first_line_indent > 0 {
+    let first_line_indent = theme.first_line_indent.min(8);
+    let first_line_indent_css = if first_line_indent > 0 {
         format!(
             "\nmain > p {{ text-indent: {}em; }}\nmain > p:has(> img:only-child) {{ text-indent: 0; }}",
-            theme.first_line_indent
+            first_line_indent
         )
     } else {
         String::new()
@@ -180,6 +181,7 @@ pub fn render_html(
   --quote-bg: {quote_bg};
   --body-font: {body_font};
   --code-font: {code_font};
+  --base-size: {base_size:.1}px;
 }}
 * {{ box-sizing: border-box; }}
 body {{
@@ -198,12 +200,12 @@ main {{
 }}
 h1, h2, h3, h4, h5, h6 {{
   line-height: 1.3;
-  margin: 1.25em 0 0.6em;
+  margin: calc(var(--base-size) * 1.25) 0 0.6em;
   break-after: avoid;
 }}
-h1 {{ font-size: 2em; margin-top: 2em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
-h2 {{ font-size: 1.5em; margin-top: 1.75em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
-h3 {{ margin-top: 1.5em; }}
+h1 {{ font-size: 2em; margin-top: calc(var(--base-size) * 2); border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
+h2 {{ font-size: 1.5em; margin-top: calc(var(--base-size) * 1.75); border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
+h3 {{ margin-top: calc(var(--base-size) * 1.5); }}
 p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}{first_line_indent_css}
 a {{ color: var(--accent); text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
