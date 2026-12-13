@@ -303,3 +303,29 @@ fn yaml_frontmatter_does_not_panic_across_font_sizes_and_widths() {
         }
     }
 }
+
+#[test]
+fn heading_top_margins_graduate_by_level_and_respect_theme_override() {
+    let base = 16.0;
+    let gap = 0.75;
+    let defaults = [
+        (1, 2.0_f32),
+        (2, 1.75),
+        (3, 1.5),
+        (4, 1.25),
+        (5, 1.25),
+        (6, 1.25),
+    ];
+    for (level, mult) in defaults {
+        let block = Block::Heading(level, Inline::default());
+        let (top, bottom) = margins_with(&block, base, gap, false);
+        assert!((top - base * mult).abs() < 0.01, "level={level}");
+        assert!((bottom - base * gap).abs() < 0.01, "level={level}");
+    }
+
+    let mut custom = plinth_theme::TypesetStyle::BUILTIN;
+    custom.headings[0].margin_top = Some(2.6);
+    let h1 = Block::Heading(1, Inline::default());
+    let (top, _) = themed_margins(&h1, base, gap, false, &custom);
+    assert!((top - base * 2.6).abs() < 0.01);
+}

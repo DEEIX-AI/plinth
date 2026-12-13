@@ -188,11 +188,12 @@ main {{
 }}
 h1, h2, h3, h4, h5, h6 {{
   line-height: 1.3;
-  margin: 1.5em 0 0.6em;
+  margin: 1.25em 0 0.6em;
   break-after: avoid;
 }}
-h1 {{ font-size: 2em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
-h2 {{ font-size: 1.5em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
+h1 {{ font-size: 2em; margin-top: 2em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
+h2 {{ font-size: 1.5em; margin-top: 1.75em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
+h3 {{ margin-top: 1.5em; }}
 p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}
 a {{ color: var(--accent); text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}

@@ -1369,9 +1369,16 @@ pub fn themed_margins(
         Block::Paragraph(_) => (0.0, if tight { 0.0 } else { base * paragraph_gap }),
         Block::List(..) if tight => (base * list_gap, 0.0),
         Block::Heading(level, ..) => {
-            let heading = style.headings[usize::from(*level).clamp(1, 6) - 1];
+            let level = usize::from(*level).clamp(1, 6);
+            let heading = style.headings[level - 1];
+            let default_top = match level {
+                1 => 2.0,
+                2 => 1.75,
+                3 => 1.5,
+                _ => 1.25,
+            };
             (
-                base * heading.margin_top.unwrap_or(1.25),
+                base * heading.margin_top.unwrap_or(default_top),
                 base * heading.margin_bottom.unwrap_or(paragraph_gap),
             )
         }
