@@ -97,21 +97,21 @@ pub fn locale_is_chinese() -> bool {
 pub fn welcome_markdown(zh: bool) -> &'static str {
     if zh {
         "# 欢迎来到 Plinth\n\n\
-这是 Plinth 为你自动创建的默认**个人工作区**——所有笔记都是干净的本地 `.md` 纯文本文件，绝不锁定在专有数据库中。\n\n\
+这是 Plinth 为你准备的默认**个人工作区**——所有笔记都是干净的本地 `.md` 纯文本文件，绝不锁定在专有数据库中。\n\n\
 ## 快速上手\n\n\
 - `⌘P`：统一命令面板（搜索文档、命令与设置，支持拼音首字母，如 `zt` / `sz`）\n\
 - `⌘\\`：收起或展开侧边栏（收起时鼠标悬停窗口最左缘 `5px` 可自动滑出预览）\n\
-- `⌘,`：打开设置与**工作区管理**（可原地挂载本地任意文件夹，不复制、不创建隐藏目录）\n\n\
+- `⌘,`：打开设置与**工作区管理**（可直接打开电脑上的任意文件夹，不复制、不创建隐藏目录）\n\n\
 ## 即时预览与排版示例\n\n\
 - [x] 原生 Rust CPU 光栅化渲染引擎（macOS 基于 IOSurface），极速冷启动与低内存占用\n\
 - [ ] 点击这一行前的复选框，直接体验所见即所得实时编辑\n\
-- [ ] 在左侧工作区下拉菜单中选择「挂载本地文件夹…」接入你的笔记库\n\n\
+- [ ] 在左上角工作区菜单中选择「打开文件夹…」直接接入你现有的笔记目录\n\n\
 > [!TIP] 纯文本单一真相源\n\
 > 你可以在 Plinth 中使用行内数学公式 $E = mc^2$、表格与代码块，所有语法都会忠实保存在标准 Markdown 原文中。\n\n\
 | 能力 | Plinth 原生体验 |\n\
 | --- | --- |\n\
 | 存储底座 | 100% 本地纯文本 Markdown，无专有格式污染 |\n\
-| 外部目录 | 原地挂载，零克隆、零软链接、零默认隐藏文件 |\n\
+| 本地目录 | 直接打开原文件，不复制、不建软链接、不留隐藏配置 |\n\
 | 光标渲染 | 指数平滑滑行硬件光标，极低功耗 |\n\n\
 ```rust\n\
 fn hello_plinth() {\n\
@@ -120,21 +120,21 @@ fn hello_plinth() {\n\
 ```\n"
     } else {
         "# Welcome to Plinth\n\n\
-This is your default **Personal Workspace** managed inside Plinth's data directory. Every note lives as a clean local `.md` plain-text file with zero vendor lock-in.\n\n\
+This is your default **Personal Workspace** in Plinth. Every note lives as a clean local `.md` plain-text file with zero vendor lock-in.\n\n\
 ## Quick Start\n\n\
 - `⌘P` / `Ctrl+P`: Unified palette across files, commands, and settings (supports Pinyin initials too)\n\
 - `⌘\\` / `Ctrl+B`: Toggle the sidebar (when collapsed, hover the left `5px` window edge to auto-peek)\n\
-- `⌘,` / `Ctrl+,`: Open Settings › **Workspaces** to mount existing local folders in-place without cloning\n\n\
+- `⌘,` / `Ctrl+,`: Open Settings › **Workspaces** to switch workspaces or open existing folders directly\n\n\
 ## Live Markdown Tryout\n\n\
 - [x] Native Rust CPU rasterizer (`IOSurface` on macOS) with instant cold start and low memory\n\
 - [ ] Click this checkbox or edit any heading to experience seamless WYSIWYG Markdown\n\
-- [ ] Use the sidebar workspace switcher to **Mount Local Folder…** at any time\n\n\
+- [ ] Use the top workspace switcher to choose **Open Folder…** at any time\n\n\
 > [!TIP] Plain-Text Single Source of Truth\n\
 > Inline math like $E = mc^2$, callouts, tables, and code blocks are stored directly as clean, portable Markdown.\n\n\
 | Capability | Plinth Design |\n\
 | --- | --- |\n\
 | Storage | 100% local plain-text Markdown, zero proprietary database |\n\
-| Local Folders | Mounted in-place: zero cloning, zero symlinks, zero unwanted hidden files |\n\
+| Local Folders | Opened directly in place: no copying, no symlinks, no hidden clutter |\n\
 | Caret Motion | Smooth exponential gliding hardware caret with low idle power |\n\n\
 ```rust\n\
 fn hello_plinth() {\n\

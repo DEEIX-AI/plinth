@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Fast, calm, local-first Markdown writing—built on a native Rust foundation.</b><br />
-  Managed Personal workspace or real folders mounted in-place, live formatting, unified <code>⌘P</code> palette, hardware gliding caret, and built-in reference previews.
+  A built-in Personal workspace or real folders opened directly, live formatting, unified <code>⌘P</code> palette, gliding caret, and reference previews.
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@
 
 ## Why Plinth
 
-**Your notes stay plain `.md` files.** Start writing immediately in a built-in **Personal** workspace with a localized `Welcome.md`, or mount any local folder in-place without cloning, importing, or injecting hidden metadata files into your external repositories. Every note remains pure text on disk, ready for Git, iCloud Drive, or any sync tool you trust.
+**Your notes stay plain `.md` files.** Start writing immediately in a built-in **Personal** workspace with a starter `Welcome.md`, or open any local folder directly without copying files, creating symlinks, or writing hidden metadata into your folders. Every note remains pure text on disk, ready for Git, iCloud Drive, or any sync tool you trust.
 
 **Native Rust rendering & gliding motion.** A CPU rasterizer draws directly (presenting to `IOSurface` on macOS) with an exponential gliding hardware caret, smooth menu highlight pills, edge auto-peek sidebar, and a 5-step interactive spotlight onboarding tour.
 
@@ -54,9 +54,9 @@
 
 ## Features
 
-### Managed & Mounted Workspaces
+### Personal Workspace & Local Folders
 
-Switch between your managed **Personal** workspace and any external local directory from the sidebar dropdown menu—no cloning and no hidden files inside mounted folders. Browse stacked paper-card subfolders on Home, pin priority notes privately per workspace, collapse the sidebar with left-edge **auto-peek**, choose compact or comfortable row density, dock the document outline left or right, and configure per-workspace sync channels in **Settings › Workspaces**.
+Switch between your built-in **Personal** workspace and any local folder from the top sidebar dropdown menu—no file copying and no hidden config files inside your folders. Browse stacked paper-card subfolders on Home, pin priority notes privately per workspace, collapse the sidebar with left-edge **auto-peek**, choose compact or comfortable row density, open an in-document collapsible outline beside the prose, and configure per-workspace sync in **Settings › Workspaces**.
 
 ### Live-Formatted Writing & YAML Properties
 
