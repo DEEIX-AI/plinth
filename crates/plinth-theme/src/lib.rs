@@ -5,6 +5,7 @@ mod manifest;
 mod palettes;
 mod plinth;
 mod style;
+mod style_presets;
 mod validate;
 
 pub use generator::{FontPairing, ThemeDimension, ThemeLocks, ThemeRecipe, ThemeRecipeSummary};
@@ -12,6 +13,7 @@ pub use manifest::*;
 pub use palettes::*;
 pub use plinth::*;
 pub use style::*;
+pub use style_presets::*;
 pub use validate::*;
 
 const BADGE_COLORS: usize = 10;
