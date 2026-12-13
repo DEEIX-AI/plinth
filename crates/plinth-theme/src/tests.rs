@@ -227,3 +227,24 @@ fn rejects_excessive_package_depth_and_entry_counts() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn all_builtin_themes_pass_wcag_aaa_body_and_validation() {
+    assert_eq!(LIGHT_THEMES.len(), 6);
+    assert_eq!(DARK_THEMES.len(), 6);
+    for entry in LIGHT_THEMES.iter().chain(&DARK_THEMES) {
+        let theme = Theme::builtin(entry);
+        let report = validate(&theme);
+        assert!(report.passed(), "{}: {:?}", entry.id, report.errors);
+        let body = contrast(entry.palette.text, entry.palette.editor_bg);
+        assert!(
+            body >= 7.0,
+            "{} text/editor_bg contrast {body:.2} < 7.0",
+            entry.id
+        );
+    }
+    assert_eq!(STYLE_PRESETS.len(), 6);
+    for id in StylePresetId::ALL {
+        assert_eq!(style_preset(id).id, id);
+    }
+}

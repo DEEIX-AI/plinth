@@ -65,7 +65,23 @@ impl Palette {
 
     /// 导出供 `plinth-cpui` 通用组件层使用的语义化主题设计变量。
     pub(crate) fn cpui_theme(&self) -> plinth_cpui::Theme {
+        let surface = if self.dark {
+            plinth_cpui::Theme::over(self.editor_bg, Color::hex(0xFFFFFF).alpha(0.036))
+        } else {
+            self.popup_bg
+        };
+        let surface_border = if self.dark {
+            Color::hex(0xFFFFFF).alpha(0.085)
+        } else {
+            Color::hex(0x000000).alpha(0.068)
+        };
+        let divider = if self.dark {
+            Color::hex(0xFFFFFF).alpha(0.06)
+        } else {
+            Color::hex(0x000000).alpha(0.055)
+        };
         plinth_cpui::Theme {
+            dark: self.dark,
             text: self.text,
             text_muted: self.text_muted,
             text_dim: self.text_dim,
@@ -73,12 +89,19 @@ impl Palette {
             accent_fill: self.accent_fill,
             text_on_accent: self.text_on_accent,
             error: self.error,
+            success: self.git_added,
             hover: self.hover,
             selected_inactive: self.selected_inactive,
+            surface,
+            surface_border,
+            divider,
+            switch_off: self.switch_off,
+            switch_knob: self.switch_knob,
             control_height: SETTINGS_CONTROL_H,
             icon_button_size: BUTTON,
             dialog_button_width: DIALOG_BUTTON_W,
             row_radius: RADIUS_ROW,
+            card_radius: SETTINGS_CARD_RADIUS,
             panel_pad: SETTINGS_PAD,
         }
     }
@@ -92,28 +115,31 @@ impl Palette {
         }
     }
 
-    /// 返回写作者次级边栏 / 标签条轨道的底色（对齐 Obsidian `--background-secondary`）。
+    /// 返回写作者次级边栏 / 窗口外壳底色：若主题 `top_bar_bg != frame_bg` 则直接沿用，否则
+    /// 确保窗口底色相对编辑区纸面 `editor_bg` 拉开足够明度差，让浮起卡片与圆角底栏轮廓清晰可辨。
     pub(crate) fn secondary_bg(&self) -> Color {
-        self.tab_strip_bg()
+        self.writing_shell_bg()
     }
 
-    /// 返回标签栏轨道的底色：若主题显式定制了 `top_bar_bg`，优先使用；否则与窗口底色 `frame_bg`
-    /// 一致，若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
-    pub(crate) fn tab_strip_bg(&self) -> Color {
+    pub(crate) fn writing_shell_bg(&self) -> Color {
         if self.top_bar_bg != self.frame_bg {
             return self.top_bar_bg;
         }
-        let diff = (self.frame_bg.r - self.editor_bg.r).abs()
+        let avg_diff = ((self.frame_bg.r - self.editor_bg.r).abs()
             + (self.frame_bg.g - self.editor_bg.g).abs()
-            + (self.frame_bg.b - self.editor_bg.b).abs();
-        if diff < 0.02 {
-            Color::hex(0x000000).mix(self.editor_bg, if self.dark { 0.16 } else { 0.055 })
+            + (self.frame_bg.b - self.editor_bg.b).abs())
+            / 3.0;
+        let min_diff = if self.dark { 0.035 } else { 0.048 };
+        if avg_diff < min_diff {
+            let weight =
+                ((min_diff - avg_diff) * (if self.dark { 2.4 } else { 1.15 })).clamp(0.0, 0.25);
+            Color::hex(0x000000).mix(self.frame_bg, weight)
         } else {
             self.frame_bg
         }
     }
 
-    /// 返回未选中标签悬停时的胶囊底色，叠在 `tab_strip_bg` 之上。
+    /// 返回未选中标签悬停时的胶囊底色，叠在 `secondary_bg` 之上。
     pub(crate) fn tab_strip_hover(&self) -> Color {
         let ink = if self.dark {
             Color::hex(0xFFFFFF)
@@ -501,7 +527,7 @@ pub const SETTINGS_BUTTON_W: f32 = 96.0;
 /// 加减控件中单个按钮的宽度。
 pub const SETTINGS_STEP_W: f32 = 28.0;
 /// 加减控件中数值区域的宽度。
-pub const SETTINGS_VALUE_W: f32 = 44.0;
+pub const SETTINGS_VALUE_W: f32 = 64.0;
 /// 开关的宽度。
 pub const SETTINGS_SWITCH_W: f32 = 34.0;
 /// 开关的高度。

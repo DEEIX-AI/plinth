@@ -387,6 +387,7 @@ impl GlyphCache {
         self.scalers = Scalers::default();
         self.shaper = Shaper::default();
         self.clear();
+        self.preview.clear_all();
         self.advances.clear();
         self.cell_size = 0;
         self.cell_ascii = [[None; 128]; 2];
@@ -397,6 +398,11 @@ impl GlyphCache {
         self.renderings.clear();
         self.last_rendering = None;
         self.revision = next_revision();
+    }
+
+    /// 释放字体目录与预览行持有的临时字体文件、字面和位图缓存。
+    pub(crate) fn clear_preview(&mut self) {
+        self.preview.clear_all();
     }
 
     /// 槽位 `slot` 是否为 emoji 字体。
@@ -929,7 +935,16 @@ impl GlyphCache {
         let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(GlyphKey, Glyph)>();
         // 光栅化失败的字形（如字体不含可渲染的轮廓或位图）同样记为空字形：同一个键下次仍会
         // 失败，避免每帧重试。
-        let make = || rasterize_with_gamma(fonts.face(key.slot), scalers, key, size_px, gamma);
+        let make = || {
+            rasterize_with_gamma(
+                fonts.face(key.slot),
+                scalers,
+                u32::from(key.slot),
+                key,
+                size_px,
+                gamma,
+            )
+        };
         let glyph = self.glyphs.get_or_insert_with(key, cost, make);
         (glyph.width > 0 && glyph.height > 0).then_some(&*glyph)
     }
@@ -967,18 +982,37 @@ pub(crate) fn heights(font: &Font, size: f32) -> (f32, f32) {
 }
 
 /// 轮廓光栅器最近使用缓存（保留少量带 hinting 字节码程序的 [`ScalerFont`]）。
-#[derive(Default)]
-pub(crate) struct Scalers(Vec<((u8, u32, bool), ScalerFont)>);
+pub(crate) struct Scalers {
+    entries: Vec<((u32, u32, bool), ScalerFont)>,
+    cap: usize,
+}
 
 const SCALERS: usize = 8;
 
+impl Default for Scalers {
+    fn default() -> Self {
+        Self::with_capacity(SCALERS)
+    }
+}
+
 impl Scalers {
-    fn get(&mut self, font: &Font, slot: u8, ppem: f32, hinted: bool) -> &ScalerFont {
+    pub(crate) fn with_capacity(cap: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            cap: cap.max(1),
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn get(&mut self, font: &Font, slot: u32, ppem: f32, hinted: bool) -> &ScalerFont {
         let key = (slot, ppem.to_bits(), hinted);
-        match self.0.iter().position(|(known, _)| *known == key) {
+        match self.entries.iter().position(|(known, _)| *known == key) {
             Some(at) => {
-                let entry = self.0.remove(at);
-                self.0.push(entry);
+                let entry = self.entries.remove(at);
+                self.entries.push(entry);
             }
             None => {
                 let options = HintOptions::auto_fallback()
@@ -988,13 +1022,13 @@ impl Scalers {
                     true => ScalerFont::hinted(font.clone(), ppem, options),
                     false => ScalerFont::unhinted(font.clone(), Some(ppem)),
                 };
-                if self.0.len() >= SCALERS {
-                    self.0.remove(0);
+                if self.entries.len() >= self.cap {
+                    self.entries.remove(0);
                 }
-                self.0.push((key, scaler));
+                self.entries.push((key, scaler));
             }
         }
-        &self.0.last().expect("刚刚插入").1
+        &self.entries.last().expect("刚刚插入").1
     }
 }
 
@@ -1030,12 +1064,13 @@ pub(crate) fn mask(
 pub(super) fn rasterize_with_gamma(
     face: Option<&Face>,
     scalers: &mut Scalers,
+    scaler_id: u32,
     key: GlyphKey,
     size_px: f32,
     gamma: &[u8; 256],
 ) -> Glyph {
     let mut glyph = face
-        .and_then(|face| rasterize_face(face, scalers, key, size_px))
+        .and_then(|face| rasterize_face(face, scalers, scaler_id, key, size_px))
         .unwrap_or(Glyph {
             width: 0,
             height: 0,
@@ -1116,6 +1151,7 @@ pub(super) fn cap_color_glyph(
 fn rasterize_face(
     face: &Face,
     scalers: &mut Scalers,
+    scaler_id: u32,
     key: GlyphKey,
     size_px: f32,
 ) -> Option<Glyph> {
@@ -1146,7 +1182,7 @@ fn rasterize_face(
     if let Some(glyph) = super::color::glyph(face.font(), key.glyph, size_px, dx, slant) {
         return Some(glyph);
     }
-    let scaler = scalers.get(face.font(), key.slot, size_px, key.hinted);
+    let scaler = scalers.get(face.font(), scaler_id, size_px, key.hinted);
     let mut path = outline(scaler, key.glyph)?;
     // 先压窄再斜切以保持倾斜角，两者都在描边加宽前进行以保持笔画宽度均匀。
     if slant != 0.0 || squeeze != 1.0 {

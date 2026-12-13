@@ -704,9 +704,7 @@ impl MenuCommand {
             | MenuCommand::ContentWidthFull
             | MenuCommand::ParagraphSpacing(Some(_))
             | MenuCommand::FirstLineIndent(_) => "",
-            MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => plinth_render::installed_fonts()
-                .get(i)
-                .map_or("", |family| family.name.as_str()),
+            MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => "",
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
             MenuCommand::CopyMarkdown => t!("cmd-markdown-copy"),

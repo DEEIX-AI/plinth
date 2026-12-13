@@ -372,8 +372,8 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         draw_sidebar_button(app, frame);
     }
     draw_window_controls(app, frame);
-    draw_status(app, frame);
     draw_island_corners(app, frame, !covered);
+    draw_status(app, frame);
     if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
         let s = app.layout.sidebar;
         let covered = frame.covered(s, 0.0);
@@ -522,6 +522,33 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     }
 }
 
+/// 为浮起的圆角卡片或悬浮通栏生成四周均衡的多层柔和投影：前两层保持 360° 上下左右
+/// 完全对称，第三层提供轻微向下的主光纵深（`blur + offset_y == 8.0`，恰好收束在
+/// [`CARD_MARGIN`] 留白内，不截断）。
+pub(in crate::view) fn floating_card_shadows(
+    dark: bool,
+    share: f32,
+) -> [plinth_render::ShadowLayer; 3] {
+    let black = Color::hex(0x000000);
+    [
+        plinth_render::ShadowLayer {
+            blur: 1.5,
+            offset_y: 0.0,
+            color: black.alpha((if dark { 0.38 } else { 0.135 }) * share),
+        },
+        plinth_render::ShadowLayer {
+            blur: 5.0,
+            offset_y: 0.0,
+            color: black.alpha((if dark { 0.36 } else { 0.125 }) * share),
+        },
+        plinth_render::ShadowLayer {
+            blur: 7.0,
+            offset_y: 1.0,
+            color: black.alpha((if dark { 0.34 } else { 0.115 }) * share),
+        },
+    ]
+}
+
 /// 修整写作工作区浮起卡片：四角修成圆角，并用外侧柔和投影包裹卡片（连体标签模式下连续
 /// 绕过当前活页标签及反圆角接缝），单文档贴满窗口时 (`card_radius <= 0.25`) 不做处理。
 fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
@@ -550,27 +577,8 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
     } else {
         None
     };
-    let shadows = [
-        plinth_render::ShadowLayer {
-            blur: 2.0,
-            offset_y: 0.5,
-            color: Color::hex(0x000000)
-                .alpha((if app.palette.dark { 0.24 } else { 0.052 }) * share),
-        },
-        plinth_render::ShadowLayer {
-            blur: 8.5,
-            offset_y: 2.0,
-            color: Color::hex(0x000000)
-                .alpha((if app.palette.dark { 0.34 } else { 0.075 }) * share),
-        },
-    ];
-    let shadow_clip = Rect::new(
-        0.0,
-        0.0,
-        app.layout.window.w,
-        app.layout.status.y.min(app.layout.window.h).max(0.0),
-    );
-    frame.within(shadow_clip, |frame| {
+    let shadows = floating_card_shadows(app.palette.dark, share);
+    frame.within(app.layout.window, |frame| {
         frame.finish_card(card, radius, bg, joined, &shadows);
     });
 }

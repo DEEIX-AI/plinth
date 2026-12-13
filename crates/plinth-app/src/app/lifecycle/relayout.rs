@@ -192,23 +192,42 @@ impl App {
                 plinth_config::TabStyle::Joined | plinth_config::TabStyle::Pill
             );
         let l = &mut self.layout;
-        let (card, top_bar, editor, radius) = if outer_tabs {
+        let (card, top_bar, editor, radius, next_status) = if outer_tabs {
+            let m = CARD_MARGIN;
+            let status_gap = m;
             let x = l.top_bar.x.max(CARD_MARGIN);
-            let right = l.window.right() - CARD_MARGIN;
-            let bottom = l.status.y - CARD_MARGIN;
+            let right = l.window.right() - m;
+            let (bottom, next_status) = if l.status.h > 0.0 {
+                let status_y = l.window.bottom() - m - l.status.h;
+                (
+                    status_y - status_gap,
+                    Some(Rect::new(x, status_y, (right - x).max(0.0), l.status.h)),
+                )
+            } else {
+                (l.window.bottom() - m, None)
+            };
             if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
                 return;
             }
             let w = right - x;
             let top_bar = Rect::new(x, 0.0, w, TOP_BAR_END);
             let card = Rect::new(x, TOP_BAR_END, w, (bottom - TOP_BAR_END).max(0.0));
-            (card, top_bar, card, RADIUS_ISLAND)
+            (card, top_bar, card, RADIUS_ISLAND, next_status)
         } else {
             let s = shown.clamp(0.0, 1.0);
             let m = (CARD_MARGIN * s).round();
+            let status_gap = m;
             let x = l.top_bar.x;
             let right = l.window.right() - m;
-            let bottom = l.status.y - m;
+            let (bottom, next_status) = if l.status.h > 0.0 {
+                let status_y = l.window.bottom() - m - l.status.h;
+                (
+                    status_y - status_gap,
+                    Some(Rect::new(x, status_y, (right - x).max(0.0), l.status.h)),
+                )
+            } else {
+                (l.window.bottom() - m, None)
+            };
             if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
                 return;
             }
@@ -217,8 +236,11 @@ impl App {
             let top_bar = Rect::new(x, m, w, bar_h);
             let card = Rect::new(x, m, w, (bottom - m).max(0.0));
             let editor = Rect::new(x, top_bar.bottom(), w, (bottom - top_bar.bottom()).max(0.0));
-            (card, top_bar, editor, RADIUS_ISLAND * s)
+            (card, top_bar, editor, RADIUS_ISLAND * s, next_status)
         };
+        if let Some(st) = next_status {
+            l.status = st;
+        }
         let gutter_w = l.gutter.w;
         l.card = card;
         l.card_radius = radius;

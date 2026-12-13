@@ -469,19 +469,19 @@ impl Config {
     /// 上限 21 是 WCAG 对比度的最大值，即黑底白字之比。
     pub const CONTRAST_RANGE: std::ops::RangeInclusive<f32> = 0.0..=21.0;
     /// Markdown 编辑器字体大小的合法范围（逻辑像素）。
-    pub const MARKDOWN_FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 10.0..=36.0;
+    pub const MARKDOWN_FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 12.0..=28.0;
     /// Markdown 编辑器默认字号（逻辑像素）。
     pub const MARKDOWN_FONT_SIZE: f32 = 16.0;
     /// Markdown 正文行高倍数的合法范围。
-    pub const LINE_HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 1.0..=3.0;
+    pub const LINE_HEIGHT_RANGE: std::ops::RangeInclusive<f32> = 1.0..=2.8;
     /// Markdown 内容宽度的合法范围（逻辑像素）。
     pub const CONTENT_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 400.0..=2400.0;
     /// Markdown 段落间距的合法范围（em）。
-    pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=4.0;
+    pub const PARAGRAPH_SPACING_RANGE: std::ops::RangeInclusive<f32> = 0.0..=3.0;
     /// Markdown 正文段落首行缩进字符数合法范围（`0` 表示关闭）。
     pub const FIRST_LINE_INDENT_RANGE: std::ops::RangeInclusive<f32> = 0.0..=8.0;
     /// Markdown 正文字间距的合法范围（em）。
-    pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.25;
+    pub const LETTER_SPACING_RANGE: std::ops::RangeInclusive<f32> = -0.05..=0.20;
 
     /// 返回生效的 Markdown 专注模式（默认 [`FocusMode::Off`]）。
     pub fn markdown_focus_mode(&self) -> FocusMode {

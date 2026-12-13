@@ -5,15 +5,19 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+#[cfg(test)]
+use std::sync::Arc;
 
 use super::antialias::Raster;
 use super::face::Face;
 use super::font_list::{FontSpec, find_family};
+#[cfg(test)]
+use super::glyphs::GlyphFormat;
 use super::glyphs::{Glyph, GlyphKey, Scalers, rasterize_with_gamma};
 use crate::cache::Generations;
 
 /// 一代中最多保留的打开字面数。
-const FACE_GEN_CAP: usize = 24;
+const FACE_GEN_CAP: usize = 12;
 /// 一代中最多保留的前进宽度缓存项数。
 const ADVANCE_GEN_CAP: usize = 4096;
 /// 一代中光栅化位图缓存上限（字节）。
@@ -45,6 +49,7 @@ pub(crate) struct PreviewFontCache {
     next_id: u32,
     faces: Generations<u32, Option<Face>>,
     advances: Generations<AdvanceKey, f32>,
+    scalers: Scalers,
     glyphs: Generations<PreviewGlyphKey, Glyph>,
 }
 
@@ -61,6 +66,7 @@ impl PreviewFontCache {
             next_id: 1,
             faces: Generations::per_frame(FACE_GEN_CAP),
             advances: Generations::per_frame(ADVANCE_GEN_CAP),
+            scalers: Scalers::with_capacity(FACE_GEN_CAP),
             glyphs: Generations::per_frame(GLYPH_GEN_BYTES),
         }
     }
@@ -72,6 +78,17 @@ impl PreviewFontCache {
     }
 
     pub(crate) fn clear(&mut self) {
+        self.glyphs.clear();
+        self.scalers.clear();
+    }
+
+    /// 释放预览字体缓存持有的全部字面、名字映射、前进宽度与位图（关闭设置或离开字体页时调用）。
+    pub(crate) fn clear_all(&mut self) {
+        self.names = HashMap::new();
+        self.next_id = 1;
+        self.faces.clear();
+        self.advances.clear();
+        self.scalers.clear();
         self.glyphs.clear();
     }
 
@@ -87,6 +104,7 @@ impl PreviewFontCache {
             self.names.clear();
             self.faces.clear();
             self.advances.clear();
+            self.scalers.clear();
             self.glyphs.clear();
             self.next_id = 1;
         }
@@ -151,7 +169,6 @@ impl PreviewFontCache {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn rasterize(
         &mut self,
-        scaler: &mut Scalers,
         hinting: bool,
         raster: Raster,
         id: u32,
@@ -162,7 +179,7 @@ impl PreviewFontCache {
         dark: bool,
         gamma: &[u8; 256],
     ) -> Option<&Glyph> {
-        let (faces, glyphs) = (&mut self.faces, &mut self.glyphs);
+        let (faces, scalers, glyphs) = (&mut self.faces, &mut self.scalers, &mut self.glyphs);
         let face = faces
             .get_or_insert_with(id, |_| 1, || Self::open_face(spec))
             .as_ref();
@@ -189,8 +206,58 @@ impl PreviewFontCache {
             hinted: hinting,
         };
         let entry = glyphs.get_or_insert_with(key, cost, || {
-            rasterize_with_gamma(face, scaler, glyph_key, size_px, gamma)
+            rasterize_with_gamma(face, scalers, id, glyph_key, size_px, gamma)
         });
         (entry.width > 0 && entry.height > 0).then_some(&*entry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_all_releases_faces_advances_names_and_glyphs() {
+        let mut cache = PreviewFontCache::new();
+        cache.names.insert("Test".to_owned(), 1);
+        cache.next_id = 2;
+        cache.faces.get_or_insert_with(1, |_| 1, || None);
+        cache.advances.get_or_insert_with(
+            AdvanceKey {
+                id: 1,
+                glyph: 1,
+                size: 48,
+            },
+            |_| 1,
+            || 8.0,
+        );
+        cache.glyphs.get_or_insert_with(
+            PreviewGlyphKey {
+                id: 1,
+                glyph: 1,
+                size: 48,
+                subpixel: 0,
+                dark: false,
+                raster: Raster::Grayscale,
+                hinted: false,
+            },
+            |g| g.data.len() + 1,
+            || Glyph {
+                width: 1,
+                height: 1,
+                left: 0,
+                top: 0,
+                format: GlyphFormat::Coverage,
+                data: Arc::from([255u8]),
+            },
+        );
+
+        cache.clear_all();
+
+        assert!(cache.names.is_empty());
+        assert_eq!(cache.next_id, 1);
+        assert_eq!(cache.faces.len(), 0);
+        assert_eq!(cache.advances.len(), 0);
+        assert_eq!(cache.glyphs.len(), 0);
     }
 }

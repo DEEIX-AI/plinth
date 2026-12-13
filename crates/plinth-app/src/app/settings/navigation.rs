@@ -201,6 +201,9 @@ impl App {
             if let Some(sub) = &layout.font_subpage_layout {
                 return (sub.scroll_body, sub.max_scroll());
             }
+            if let Some(sub) = &layout.theme_studio_layout {
+                return (sub.scroll_body, sub.max_scroll());
+            }
             (layout.body, layout.max_scroll())
         }
     }

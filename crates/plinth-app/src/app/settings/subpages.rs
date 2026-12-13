@@ -7,6 +7,8 @@ use super::*;
 pub enum ActiveSubpage {
     /// 「外观 → 字体」二级页面。
     Font(FontSubpageState),
+    /// 「外观 → 主题工作室」二级页面。
+    ThemeStudio(Box<theme_studio::ThemeStudioState>),
     /// 「导入与导出 › 导出预设管理」二级页面。
     Export(export_subpage::ExportSubpageState),
     /// 「同步 › 同步通道配置」二级页面。
@@ -17,6 +19,9 @@ impl ActiveSubpage {
     fn exit_meta(&self) -> (f32, Option<Setting>, Setting) {
         match self {
             Self::Font(sub) => (sub.return_scroll, sub.return_selected, sub.setting),
+            Self::ThemeStudio(sub) => {
+                (sub.return_scroll, sub.return_selected, Setting::ThemeStudio)
+            }
             Self::Export(sub) => (
                 sub.return_scroll,
                 sub.return_selected,
@@ -36,6 +41,22 @@ impl SettingsState {
     pub(crate) fn font_subpage(&self) -> Option<&FontSubpageState> {
         match &self.subpage {
             Some(ActiveSubpage::Font(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
+    /// 当前是否打开了「外观 → 主题工作室」二级页面。
+    pub(crate) fn theme_studio(&self) -> Option<&theme_studio::ThemeStudioState> {
+        match &self.subpage {
+            Some(ActiveSubpage::ThemeStudio(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
+    /// 可变借用「外观 → 主题工作室」二级页面状态。
+    pub(crate) fn theme_studio_mut(&mut self) -> Option<&mut theme_studio::ThemeStudioState> {
+        match &mut self.subpage {
+            Some(ActiveSubpage::ThemeStudio(sub)) => Some(sub),
             _ => None,
         }
     }
@@ -84,6 +105,11 @@ impl SettingsState {
 impl App {
     /// 清除所有二级详情页状态。
     pub(super) fn clear_settings_subpages(&mut self) {
+        if matches!(self.settings.subpage, Some(ActiveSubpage::Font(_)))
+            && let Some(renderer) = &mut self.frame.renderer
+        {
+            renderer.clear_preview_fonts();
+        }
         self.settings.subpage = None;
     }
 
@@ -92,7 +118,7 @@ impl App {
         match &self.settings.subpage {
             Some(ActiveSubpage::Export(_)) => Some(Setting::ExportPresetsManager),
             Some(ActiveSubpage::Sync(_)) => Some(Setting::SyncProfileForm),
-            Some(ActiveSubpage::Font(_)) | None => None,
+            Some(ActiveSubpage::Font(_)) | Some(ActiveSubpage::ThemeStudio(_)) | None => None,
         }
     }
 
@@ -103,6 +129,12 @@ impl App {
 
     /// 统一的进入设置二级页前序/收尾清理。
     pub(super) fn enter_settings_subpage(&mut self, subpage: ActiveSubpage, selected: Setting) {
+        if matches!(self.settings.subpage, Some(ActiveSubpage::Font(_)))
+            && !matches!(subpage, ActiveSubpage::Font(_))
+            && let Some(renderer) = &mut self.frame.renderer
+        {
+            renderer.clear_preview_fonts();
+        }
         self.settings.scroll = 0.0;
         self.settings.hover = None;
         self.settings.keyboard = false;
@@ -116,11 +148,35 @@ impl App {
 
     /// 统一的退出设置二级页并恢复入口滚动位置与选中项。
     pub(super) fn exit_settings_subpage(&mut self) -> bool {
-        let Some(state) = self.settings.subpage.take() else {
+        let Some(mut state) = self.settings.subpage.take() else {
             return false;
         };
+        if let ActiveSubpage::Font(ref mut font_sub) = state
+            && let Some(studio) = font_sub.return_studio.take()
+        {
+            if let Some(renderer) = &mut self.frame.renderer {
+                renderer.clear_preview_fonts();
+            }
+            self.settings.subpage = Some(ActiveSubpage::ThemeStudio(studio));
+            self.settings.scroll = font_sub.return_scroll;
+            self.settings.selected = Setting::ThemeStudio;
+            self.settings.hover = None;
+            self.settings.keyboard = false;
+            self.settings.error = None;
+            self.focus = Focus::Settings;
+            self.ime.field_preedit.clear();
+            self.theme_studio_sync_preview(true);
+            return true;
+        }
         let is_font = matches!(state, ActiveSubpage::Font(_));
-        if !is_font {
+        if is_font && let Some(renderer) = &mut self.frame.renderer {
+            renderer.clear_preview_fonts();
+        }
+        let is_studio = matches!(state, ActiveSubpage::ThemeStudio(_));
+        if is_studio {
+            self.clear_theme_preview();
+        }
+        if !is_font && !is_studio {
             self.settings_leave_field();
         }
         let (return_scroll, return_selected, fallback) = state.exit_meta();

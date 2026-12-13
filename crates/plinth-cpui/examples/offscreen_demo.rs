@@ -23,6 +23,7 @@ enum DemoAction {
 
 fn demo_theme() -> Theme {
     Theme {
+        dark: false,
         text: Color::hex(0x1e1e1e),
         text_muted: Color::hex(0x666666),
         text_dim: Color::hex(0x999999),
@@ -30,12 +31,19 @@ fn demo_theme() -> Theme {
         accent_fill: Color::hex(0x2563eb),
         text_on_accent: Color::hex(0xffffff),
         error: Color::hex(0xdc2626),
+        success: Color::hex(0x16a34a),
         hover: Color::hex(0xe5e7eb),
         selected_inactive: Color::hex(0xd1d5db),
+        surface: Color::hex(0xffffff),
+        surface_border: Color::hex(0x000000).alpha(0.068),
+        divider: Color::hex(0x000000).alpha(0.055),
+        switch_off: Color::hex(0xd4d4d8),
+        switch_knob: Color::hex(0xffffff),
         control_height: 28.0,
         icon_button_size: 28.0,
         dialog_button_width: 84.0,
         row_radius: 6.0,
+        card_radius: 10.0,
         panel_pad: 20.0,
     }
 }

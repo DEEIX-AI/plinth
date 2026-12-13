@@ -332,6 +332,8 @@ pub enum Setting {
     DarkTheme,
     /// 界面与文档强调色覆盖（自动跟随主题、预设色板或自定义 #RRGGBB）。
     AccentColor,
+    /// 打开全细粒度主题工作室二级页面。
+    ThemeStudio,
     /// 打开用户主题目录。
     #[cfg(not(target_arch = "wasm32"))]
     ThemesDirectory,
@@ -963,11 +965,19 @@ const OUTLINE_SIDE_LABELS: [Label; 2] = [
     || t!("settings-outline-side-right"),
 ];
 
+const CONTENT_WIDTH_LABELS: [Label; 4] = [
+    || t!("settings-text-width-narrow"),
+    || t!("settings-text-width-standard"),
+    || t!("settings-text-width-wide"),
+    || t!("settings-text-width-full"),
+];
+
 impl Setting {
     /// 返回分段控件各段从左到右的标签函数列表；非分段控件返回 `None`。
     pub fn segmented_labels(self) -> Option<&'static [Label]> {
         match self {
             Setting::Theme => Some(&THEME_SEGMENT_LABELS),
+            Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TabStyle => Some(&TAB_STYLE_LABELS),

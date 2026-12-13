@@ -10,6 +10,24 @@ impl App {
                 .iter()
                 .position(|(c, _)| *c == self.theme_choice)
                 .unwrap_or(0),
+            Setting::ContentWidth => match self.config.markdown_text_width {
+                Some(plinth_config::TextWidth::Narrow) => 0,
+                Some(plinth_config::TextWidth::Standard) => 1,
+                Some(plinth_config::TextWidth::Wide) => 2,
+                Some(plinth_config::TextWidth::Full) => 3,
+                None => {
+                    let w = self.markdown_content_width();
+                    if w < 660.0 {
+                        0
+                    } else if w <= 860.0 {
+                        1
+                    } else if w < 10_000.0 {
+                        2
+                    } else {
+                        3
+                    }
+                }
+            },
             Setting::LayoutPreset => match self.effective_layout_preset() {
                 plinth_config::LayoutPreset::Minimal => 0,
                 plinth_config::LayoutPreset::Document => 1,
@@ -185,6 +203,14 @@ impl App {
                 .map(|clock| (setting, prev, clock));
         }
         match setting {
+            Setting::ContentWidth => {
+                if let Some(&width) = plinth_config::TextWidth::ALL.get(index) {
+                    self.config.markdown_content_width = None;
+                    self.config.markdown_text_width = Some(width);
+                    self.save_config();
+                    self.request_redraw();
+                }
+            }
             Setting::LayoutPreset => {
                 let presets = [
                     plinth_config::LayoutPreset::Minimal,

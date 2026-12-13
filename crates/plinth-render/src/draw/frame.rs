@@ -12,33 +12,13 @@ use crate::text::complex::{Cluster, needs_shaping};
 use plinth_emoji as sequence;
 use unicode_segmentation::UnicodeSegmentation;
 
+mod card;
 mod cells;
 mod text;
 mod vector;
 
+pub use card::{JoinedTab, ShadowLayer};
 pub use cells::CellPainter;
-
-/// 一层外侧柔和投影参数（逻辑像素）。
-#[derive(Debug, Clone, Copy)]
-pub struct ShadowLayer {
-    /// 阴影扩散半径（逻辑像素）。
-    pub blur: f32,
-    /// 阴影向下偏移量（逻辑像素）。
-    pub offset_y: f32,
-    /// 阴影颜色与峰值不透明度。
-    pub color: Color,
-}
-
-/// 与浮起卡片上沿无缝连通的当前活页标签几何（逻辑像素）。
-#[derive(Debug, Clone, Copy)]
-pub struct JoinedTab {
-    /// 标签本体矩形（底边贴齐卡片上沿）。
-    pub rect: Rect,
-    /// 标签顶部左右两角圆角半径（逻辑像素）。
-    pub top_radius: f32,
-    /// 标签底边向两侧外翻接入卡片的反圆角半径（逻辑像素）。
-    pub flare_radius: f32,
-}
 
 /// 待合并字形队列达到该上限时立即冲刷，避免长时间积攒过大向量。
 const PENDING_LIMIT: usize = 4096;
@@ -215,6 +195,25 @@ impl<'a> Frame<'a> {
         let result = paint(self);
         self.limit = outer;
         result
+    }
+
+    /// 返回 `clip` 受当前裁剪框与绘制脏区约束后的物理像素裁剪范围；若基线明显落在脏区上下之外则
+    /// 返回空矩形，便于整行直接跳过字形查找与整形。
+    #[inline]
+    fn text_clip_px(&self, size: f32, baseline: f32, clip: Rect) -> IRect {
+        let clip_px = clip
+            .intersect(self.limit)
+            .to_pixels_outer(self.scale)
+            .intersect(self.canvas.region);
+        if clip_px.is_empty() {
+            return clip_px;
+        }
+        let baseline_px = (baseline * self.scale).round() as i32;
+        let margin = (size * self.scale * 1.8).ceil() as i32 + 4;
+        if baseline_px + margin < clip_px.y0 || baseline_px - margin > clip_px.y1 {
+            return IRect::new(0, 0, 0, 0);
+        }
+        clip_px
     }
 
     /// 仅当 `clip` 与当前帧脏区存在交集时才缩窄裁剪框并执行 `paint`。
@@ -771,87 +770,6 @@ impl<'a> Frame<'a> {
         );
     }
 
-    /// 在浮起卡片内容绘制完毕后一次性修整四角圆角（外侧填 `outer_bg`）并叠加外侧阴影。
-    ///
-    /// 提供 `joined` 时会把阴影连续绕过当前连通活页标签及其外翻反圆角；卡片内部除四个
-    /// 圆角像素外不会被改写。
-    pub fn finish_card(
-        &mut self,
-        card: Rect,
-        radius: f32,
-        outer_bg: Color,
-        joined: Option<JoinedTab>,
-        shadows: &[ShadowLayer],
-    ) {
-        if card.w <= 0.0 || card.h <= 0.0 || (shadows.is_empty() && radius <= 0.5) {
-            return;
-        }
-        let s = self.scale;
-        let card_px = card.to_pixels(s);
-        let clip = self.limit.to_pixels_outer(s);
-        let outer_argb = self.faded(outer_bg).argb();
-        let mut raw = [canvas::RawShadow {
-            blur: 0.0,
-            offset_y: 0.0,
-            color: 0,
-            alpha: 0.0,
-        }; 4];
-        let mut count = 0usize;
-        for layer in shadows.iter().take(raw.len()) {
-            let color = self.faded(layer.color);
-            if color.a <= 0.0 {
-                continue;
-            }
-            let argb = color.argb();
-            raw[count] = canvas::RawShadow {
-                blur: (layer.blur * s).max(f32::EPSILON),
-                offset_y: layer.offset_y * s,
-                color: argb,
-                alpha: ((argb >> 24) & 0xff) as f32,
-            };
-            count += 1;
-        }
-        let joined_px = joined.and_then(|tab| {
-            if tab.rect.w <= 1.0 || tab.rect.h <= 1.0 {
-                return None;
-            }
-            let tp = tab.rect.to_pixels(s);
-            let tw = (tp.x1 - tp.x0).max(0) as f32;
-            let th = (tp.y1 - tp.y0).max(0) as f32;
-            let limit = (tw * 0.5).min(th * 0.5);
-            Some(canvas::RawJoinedTab {
-                x0: tp.x0,
-                y0: tp.y0,
-                x1: tp.x1,
-                top_r: (tab.top_radius * s).clamp(0.0, limit),
-                flare_r: (tab.flare_radius * s).clamp(0.0, limit),
-            })
-        });
-        let raw = &raw[..count];
-        let side = raw.iter().map(|l| l.blur.ceil() as i32).max().unwrap_or(0) + 1;
-        let top = raw
-            .iter()
-            .map(|l| (l.blur - l.offset_y).max(0.0).ceil() as i32)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let bottom = raw
-            .iter()
-            .map(|l| (l.blur + l.offset_y).max(0.0).ceil() as i32)
-            .max()
-            .unwrap_or(0)
-            + 1;
-        let settle_area = IRect {
-            x0: joined_px.map_or(card_px.x0, |t| t.x0.min(card_px.x0)) - side,
-            y0: joined_px.map_or(card_px.y0, |t| t.y0.min(card_px.y0)) - top,
-            x1: joined_px.map_or(card_px.x1, |t| t.x1.max(card_px.x1)) + side,
-            y1: card_px.y1 + bottom,
-        };
-        self.settle(settle_area.intersect(clip));
-        self.canvas
-            .finish_card(card_px, radius * s, outer_argb, joined_px, raw, clip);
-    }
-
     /// 绘制一段文字，返回文字末尾的横坐标（逻辑像素）。
     ///
     /// `x` 是起点横坐标，`baseline` 是基线的纵坐标，字号 `size` 也是逻辑像素。
@@ -914,7 +832,6 @@ impl<'a> Frame<'a> {
                         self.opaque,
                     );
                     if let Some(glyph) = self.glyphs.preview.rasterize(
-                        &mut self.glyphs.scalers,
                         hinted,
                         raster,
                         id,
@@ -1012,6 +929,22 @@ impl<'a> Frame<'a> {
         color: Color,
         clip: Rect,
     ) -> f32 {
+        let clip_px = self.text_clip_px(size, baseline, clip);
+        if !advances.is_empty() {
+            let chars = text.chars().count();
+            if advances.len() >= chars {
+                let total: f32 = advances[..chars].iter().sum();
+                if clip_px.is_empty() {
+                    return x + total;
+                }
+                let margin = (size * self.scale * 1.8).ceil() as i32 + 4;
+                let left_px = ((x - lead_shift.max(0.0)) * self.scale).floor() as i32 - margin;
+                let right_px = ((x + total) * self.scale).ceil() as i32 + margin;
+                if left_px > clip_px.x1 || right_px < clip_px.x0 {
+                    return x + total;
+                }
+            }
+        }
         if text.chars().any(needs_shaping) {
             return self.directional_text(
                 kind,
@@ -1124,6 +1057,22 @@ impl<'a> Frame<'a> {
         color: Color,
         clip: Rect,
     ) -> f32 {
+        let clip_px = self.text_clip_px(size, baseline, clip);
+        if !advances.is_empty() {
+            let chars = text.chars().count();
+            if advances.len() >= chars {
+                let total: f32 = advances[..chars].iter().sum();
+                if clip_px.is_empty() {
+                    return x + total;
+                }
+                let margin = (size * self.scale * 1.8).ceil() as i32 + 4;
+                let left_px = (x * self.scale).floor() as i32 - margin;
+                let right_px = ((x + total) * self.scale).ceil() as i32 + margin;
+                if left_px > clip_px.x1 || right_px < clip_px.x0 {
+                    return x + total;
+                }
+            }
+        }
         let mut clusters = self
             .glyphs
             .directional_clusters(kind, faux, size, text, rtl);

@@ -305,26 +305,21 @@ fn workspace_private_pin_syncs_with_registry_without_touching_folder() {
 }
 
 #[test]
-fn appearance_theme_swatches_switch_builtin_theme() {
-    let dir = search_folder("appearance-swatches");
+fn appearance_exposes_tab_style_and_theme_studio() {
+    let dir = search_folder("appearance-tab-style-studio");
     let mut app = app_with(&dir, false);
     app.open_settings();
     app.settings_show_page(SettingsPage::Appearance);
     paint(&mut app);
 
     let layout = app.settings_layout();
-    assert_eq!(
-        layout.theme_bar.swatches.len(),
-        plinth_theme::LIGHT_THEMES.len() + plinth_theme::DARK_THEMES.len()
-    );
-    assert!(layout.theme_bar.preview.h > 0.0);
+    assert!(layout.row(Setting::ThemeStudio).is_some());
+    assert!(layout.row(Setting::TabStyle).is_some());
 
-    // Click second light theme swatch (`plinth-paper`).
-    click_part(&mut app, SettingsPart::ThemeSwatch(1));
-    assert_eq!(
-        app.config.light_theme.as_deref(),
-        Some(plinth_theme::LIGHT_THEMES[1].canonical_id)
-    );
+    app.settings_scroll_setting_into_view(Setting::TabStyle);
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::Segment(Setting::TabStyle, 1));
+    assert_eq!(app.effective_tab_style(), plinth_config::TabStyle::Pill);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

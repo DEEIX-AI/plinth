@@ -53,11 +53,14 @@ impl Frame<'_> {
         color: Color,
         clip: Rect,
     ) -> f32 {
-        let clip_px = clip
-            .intersect(self.limit)
-            .to_pixels_outer(self.scale)
-            .intersect(self.canvas.region);
+        let clip_px = self.text_clip_px(size, baseline, clip);
         if clip_px.is_empty() {
+            return x + self.measure_in(kind, faux, size, text, range);
+        }
+        let margin_logical = size * 1.8 + 4.0 / self.scale;
+        let clip_x0 = clip_px.x0 as f32 / self.scale;
+        let clip_x1 = clip_px.x1 as f32 / self.scale;
+        if x - margin_logical > clip_x1 {
             return x + self.measure_in(kind, faux, size, text, range);
         }
         let start = range.start;
@@ -66,7 +69,11 @@ impl Frame<'_> {
             let mut pen = x;
             let clusters = self.glyphs.visual_clusters(kind, faux, size, slice);
             for cluster in clusters.iter() {
-                self.paint_cluster(kind, faux, size, (pen, baseline), cluster, color, clip);
+                if pen + cluster.width + margin_logical >= clip_x0
+                    && pen - margin_logical <= clip_x1
+                {
+                    self.paint_cluster(kind, faux, size, (pen, baseline), cluster, color, clip);
+                }
                 pen += cluster.width;
             }
             return pen;
@@ -74,13 +81,13 @@ impl Frame<'_> {
         let mut pen = x;
         let mut context = PunctuationContext::new(text);
         for (rel, unit) in indexed_units(slice) {
-            let visible = pen <= clip.right().min(self.limit.right());
+            let visible_right = pen - margin_logical <= clip_x1;
             match unit {
                 sequence::Unit::Char(c) => {
                     let resolved =
                         self.glyphs
                             .lookup_in(kind, faux, size, &mut context, start + rel, c);
-                    if visible {
+                    if visible_right && pen + resolved.advance + margin_logical >= clip_x0 {
                         self.draw_glyph(
                             kind,
                             faux,
@@ -94,18 +101,30 @@ impl Frame<'_> {
                     }
                     pen += resolved.advance;
                 }
-                sequence::Unit::Sequence(unit) if visible => {
-                    pen += self.draw_sequence_in(
-                        kind,
-                        faux,
-                        size,
-                        (pen, baseline),
-                        &mut context,
-                        start + rel,
-                        unit,
-                        color,
-                        clip,
-                    );
+                sequence::Unit::Sequence(unit) if visible_right => {
+                    let adv = if pen + size * 2.5 + margin_logical >= clip_x0 {
+                        self.draw_sequence_in(
+                            kind,
+                            faux,
+                            size,
+                            (pen, baseline),
+                            &mut context,
+                            start + rel,
+                            unit,
+                            color,
+                            clip,
+                        )
+                    } else {
+                        self.glyphs.sequence_advance_in(
+                            kind,
+                            faux,
+                            size,
+                            &mut context,
+                            start + rel,
+                            unit,
+                        )
+                    };
+                    pen += adv;
                 }
                 sequence::Unit::Sequence(unit) => {
                     pen += self.glyphs.sequence_advance_in(

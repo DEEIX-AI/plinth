@@ -340,10 +340,27 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
                 "{name}: corner interior darkened at ({lx}, {ly})"
             );
         }
-        // Continuous shadow appears outside left, right, bottom, and top/tab edges.
-        assert!(luma(sample(card.x - 1.5, card.y + card.h * 0.5)) < side_luma);
-        assert!(luma(sample(card.right() + 1.5, card.y + card.h * 0.5)) < side_luma);
-        assert!(luma(sample(card.x + card.w * 0.5, card.bottom() + 1.5)) < side_luma);
+        // Shell vs card contrast and substantial balanced 4-side shadows.
+        assert!(
+            luma(want_paper) >= side_luma + 12,
+            "{name}: expected shell-to-card luma contrast >= 12 (paper={}, shell={side_luma})",
+            luma(want_paper)
+        );
+        let left_shadow = luma(sample(card.x - 1.5, card.y + card.h * 0.5));
+        let right_shadow = luma(sample(card.right() + 1.5, card.y + card.h * 0.5));
+        let bottom_shadow = luma(sample(card.x + card.w * 0.5, card.bottom() + 1.5));
+        assert!(
+            left_shadow + 8 <= side_luma,
+            "{name}: left={left_shadow}, side={side_luma}"
+        );
+        assert!(
+            right_shadow + 8 <= side_luma,
+            "{name}: right={right_shadow}, side={side_luma}"
+        );
+        assert!(
+            bottom_shadow + 8 <= side_luma,
+            "{name}: bottom={bottom_shadow}, side={side_luma}"
+        );
         if style == plinth_config::TabStyle::Joined {
             let active_tab = app
                 .hits
@@ -352,15 +369,65 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
                 .find(|h| Some(h.index) == app.editor.active)
                 .unwrap()
                 .tab;
+            let top_shadow = luma(sample(
+                active_tab.x + active_tab.w * 0.5,
+                active_tab.y - 1.5,
+            ));
             assert!(
-                luma(sample(
-                    active_tab.x + active_tab.w * 0.5,
-                    active_tab.y - 1.5
-                )) < side_luma
+                top_shadow + 8 <= side_luma,
+                "{name}: joined top={top_shadow}, side={side_luma}"
             );
-        } else if style == plinth_config::TabStyle::Pill {
-            assert!(luma(sample(card.x + card.w * 0.5, card.y - 1.5)) < side_luma);
+            assert!(
+                top_shadow.abs_diff(bottom_shadow) <= 10,
+                "{name}: top={top_shadow} vs bottom={bottom_shadow} unbalanced"
+            );
+        } else {
+            let top_shadow = luma(sample(card.x + card.w * 0.5, card.y - 1.5));
+            assert!(
+                top_shadow + 8 <= side_luma,
+                "{name}: top={top_shadow}, side={side_luma}"
+            );
+            assert!(
+                top_shadow.abs_diff(bottom_shadow) <= 10,
+                "{name}: top={top_shadow} vs bottom={bottom_shadow} unbalanced"
+            );
         }
+    }
+
+    // StatusBarMode::Bar renders as a floating rounded bar aligned with the editor card.
+    app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Bar);
+    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.relayout();
+    paint(&mut app);
+    shoot(&mut app, "writing-card-bar-status");
+    let bar = app.layout.status;
+    let bar_card = app.layout.card;
+    assert_eq!(bar.x, bar_card.x);
+    assert_eq!(bar.w, bar_card.w);
+    assert_eq!(
+        bar.bottom(),
+        app.layout.window.bottom() - crate::theme::CARD_MARGIN
+    );
+    assert!(bar_card.bottom() < bar.y);
+    {
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let w = image.width as usize;
+        let sample = |lx: f32, ly: f32| {
+            let px = (lx * SCALE).round() as usize;
+            let py = (ly * SCALE).round() as usize;
+            image.pixels[py * w + px]
+        };
+        let luma = |argb: u32| (argb >> 8) & 0xff;
+        let side_bg = crate::view::workspace_sidebar_bg(&app);
+        let side_luma = ((side_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) & 0xff;
+        let sb_bg = app.palette.status_bar_bg;
+        let want_bar = 0xff00_0000
+            | ((sb_bg.r.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 16
+            | ((sb_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 8
+            | ((sb_bg.b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+        assert_eq!(sample(bar.x + 4.0, bar.y + 4.0), want_bar);
+        assert!(sample(bar.x + 0.5, bar.y + 0.5) != want_bar);
+        assert!(luma(sample(bar.x - 1.5, bar.y + bar.h * 0.5)) < side_luma);
     }
 
     // Partial damage over a card corner matches a full redraw bit-for-bit.

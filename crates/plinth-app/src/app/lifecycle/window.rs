@@ -102,6 +102,8 @@ impl App {
             window.set_visible(false);
         }
         self.window.hidden = true;
+        self.update_foreground(false);
+        self.set_occluded(true);
     }
 
     /// 打开 `targets` 里的文件（目录跳过：已经是本窗口的目录），`文件:行:列` 跳到该位置，再把
@@ -182,6 +184,9 @@ impl App {
     pub(super) fn set_occluded(&mut self, occluded: bool) {
         self.window.occluded = occluded;
         let unseen = self.unseen();
+        if unseen {
+            self.preview.markdown.images.clear_recent();
+        }
         if let Some(renderer) = &mut self.frame.renderer {
             renderer.set_occluded(unseen);
         }

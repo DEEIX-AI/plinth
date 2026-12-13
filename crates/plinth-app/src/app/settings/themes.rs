@@ -130,29 +130,45 @@ impl App {
         self.request_redraw();
     }
 
+    /// 从本机已安装字体构建随机主题生成器所需的候选列表。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn installed_font_candidates<'a>(
+        fonts: &'a [plinth_render::FontFamily],
+    ) -> Vec<plinth_theme::FontCandidate<'a>> {
+        fonts
+            .iter()
+            .map(|f| plinth_theme::FontCandidate {
+                name: f.name.as_str(),
+                localized_name: f.localized_name.as_deref(),
+                cjk: f.cjk,
+                monospace: f.monospace,
+                latin: f.latin,
+            })
+            .collect()
+    }
+
     /// 生成一套纯随机主题并实时预览，允许连续重复点击直接切换到下一套。
     pub(crate) fn shuffle_theme_mix(&mut self) {
         let dark = self.palette.dark;
         let next_seed = self.next_theme_mix_seed();
-        let installed: Vec<&str> = {
+        #[cfg(not(target_arch = "wasm32"))]
+        let installed_owned = plinth_render::installed_fonts();
+        let candidates: Vec<plinth_theme::FontCandidate<'_>> = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                plinth_render::installed_fonts()
-                    .iter()
-                    .map(|f| f.name.as_str())
-                    .collect()
+                Self::installed_font_candidates(&installed_owned)
             }
             #[cfg(target_arch = "wasm32")]
             {
                 Vec::new()
             }
         };
-        let recipe = plinth_theme::generator::randomize(
+        let recipe = plinth_theme::generator::randomize_with_candidates(
             next_seed,
             dark,
             &ThemeLocks::default(),
             self.settings.theme_mixer.recipe.as_ref(),
-            &installed,
+            &candidates,
         );
         let theme = Arc::new(recipe.build_theme());
         self.settings.theme_mixer.recipe = Some(recipe);
@@ -181,7 +197,7 @@ impl App {
         }
     }
 
-    fn next_theme_mix_seed(&mut self) -> u64 {
+    pub(super) fn next_theme_mix_seed(&mut self) -> u64 {
         let state = &mut self.settings.theme_mixer.seed;
         if *state == 0 {
             #[cfg(not(target_arch = "wasm32"))]

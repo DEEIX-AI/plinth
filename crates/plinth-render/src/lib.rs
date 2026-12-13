@@ -33,6 +33,7 @@ pub use text::face::{WebFontRole, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};
 pub use text::font_list::{
     FontError, FontFamily, FontSpec, find_installed_family, installed_fonts,
+    refresh_installed_fonts,
 };
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
@@ -129,13 +130,18 @@ impl Rect {
 
     /// 换算为物理像素矩形，向外取整：左、上边向下取整，右、下边向上取整。
     ///
-    /// 用于裁剪框，避免边缘的一行像素被裁掉。
+    /// 用于裁剪框，避免边缘的一行像素被裁掉；加入极小容差避免浮点舍入在相邻接缝处多扩 1 像素。
     fn to_pixels_outer(self, scale: f32) -> IRect {
-        let x0 = (self.x * scale).floor() as i32;
-        let y0 = (self.y * scale).floor() as i32;
-        let x1 = (self.right() * scale).ceil() as i32;
-        let y1 = (self.bottom() * scale).ceil() as i32;
-        IRect { x0, y0, x1, y1 }
+        let x0 = (self.x * scale + 1e-4).floor() as i32;
+        let y0 = (self.y * scale + 1e-4).floor() as i32;
+        let x1 = (self.right() * scale - 1e-4).ceil() as i32;
+        let y1 = (self.bottom() * scale - 1e-4).ceil() as i32;
+        IRect {
+            x0,
+            y0,
+            x1: x1.max(x0),
+            y1: y1.max(y0),
+        }
     }
 }
 
@@ -337,6 +343,8 @@ pub struct Renderer {
     seam: Vec<u32>,
     /// 上一次成功呈现的帧是否使用了硬件光标层。
     has_hardware_carets: bool,
+    /// 最近一次成功呈现的帧是否执行了局部像素搬运。
+    last_frame_moved: bool,
     /// 当前硬件光标层是否应当显示。
     caret_visible: bool,
     /// 文字抗锯齿模式（默认为跟随系统）。
@@ -481,6 +489,7 @@ impl Renderer {
             stale: true,
             seam: Vec::new(),
             has_hardware_carets: false,
+            last_frame_moved: false,
             caret_visible: true,
             antialias: TextAntialias::System,
         })
@@ -573,6 +582,7 @@ impl Renderer {
             stale: true,
             seam: Vec::new(),
             has_hardware_carets: false,
+            last_frame_moved: false,
             caret_visible: true,
             antialias: TextAntialias::System,
         }
@@ -611,6 +621,11 @@ impl Renderer {
             Target::Window(..) => {}
         }
         self
+    }
+
+    /// 释放字体目录与预览行缓存中打开的临时字面与位图，在离开字体页或关闭设置窗口时调用。
+    pub fn clear_preview_fonts(&mut self) {
+        self.glyphs.borrow_mut().clear_preview();
     }
 
     /// 返回本渲染器持有的 [`FontSystem`] 句柄，供其他渲染器共享字体与字形缓存。
@@ -864,6 +879,11 @@ impl Renderer {
         self.has_hardware_carets
     }
 
+    /// 最近一次成功呈现的帧是否执行了局部像素搬运（`scroll_next_frame` 未退化为全量重绘）。
+    pub fn last_frame_moved(&self) -> bool {
+        self.last_frame_moved
+    }
+
     /// 当前窗口呈现路径是否支持逐像素透明通道（例如 Linux Wayland 下的 `Argb8888`）。
     pub fn supports_window_alpha(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
@@ -894,6 +914,8 @@ impl Renderer {
     /// 可以回收），其他平台上释放窗口缓冲，下一帧重建；距上次绘制未到规定时长时不做处理。
     pub fn make_idle_purgeable(&mut self) {
         self.seam = Vec::new();
+        self.row = Vec::new();
+        self.vector.trim();
         #[cfg(not(target_arch = "wasm32"))]
         if let Target::Window(_, presenter) = &mut self.target {
             presenter.make_idle_purgeable();
@@ -927,6 +949,11 @@ impl Renderer {
     /// 调用方在不可见期间不绘制，重新可见后立即重绘一帧（内容可能已被系统回收）。
     /// 离屏渲染时不做处理。
     pub fn set_occluded(&mut self, occluded: bool) {
+        if occluded {
+            self.seam = Vec::new();
+            self.row = Vec::new();
+            self.vector.trim();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Target::Window(_, presenter) = &mut self.target {
             self.stale |= presenter.set_occluded(occluded);
@@ -1046,6 +1073,7 @@ impl Renderer {
             &mut self.vector,
             &mut self.seam,
         );
+        let mut moved_this_frame = false;
         let mut paint_frame = |mut canvas: Canvas<'_>,
                                age: Option<u32>,
                                mut hardware_carets: Option<&mut Vec<CaretOverlay>>|
@@ -1057,6 +1085,7 @@ impl Renderer {
                 .filter(|(r, _)| r.area() * 10 < total * PARTIAL_LIMIT);
             if let Some((region, moved)) = plan {
                 let mut painted = Region::EMPTY;
+                moved_this_frame = moved.is_some();
                 if let Some((rect, by)) = moved {
                     canvas = canvas.with_threads(threads_for(rect.pixels()));
                     canvas.move_rect(rect, by, seam);
@@ -1100,6 +1129,7 @@ impl Renderer {
             }
 
             let full_threads = threads_for(all.pixels());
+            moved_this_frame = false;
             canvas = canvas.with_threads(full_threads);
             if based.is_empty() {
                 canvas.fill_except(background, cover);
@@ -1168,6 +1198,7 @@ impl Renderer {
             self.history.rotate_right(1);
             self.history[0] = requested.map(|damage| Change { damage, moved });
             self.stale = false;
+            self.last_frame_moved = moved_this_frame;
             #[cfg(target_os = "macos")]
             {
                 self.has_hardware_carets = !collected_carets.is_empty();
@@ -1181,6 +1212,7 @@ impl Renderer {
         } else {
             // 跳帧后历史与各槽位状态失步，下一帧强制全量重绘以规避局部脏区漏画（cpui#402）。
             self.stale = true;
+            self.last_frame_moved = false;
         }
         self.base.clear();
         present

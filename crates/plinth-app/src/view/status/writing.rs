@@ -104,7 +104,10 @@ fn collect_writing_groups(
         app.ensure_note_links();
     }
 
-    let heading_summary = app.active_heading_summary();
+    let heading_summary = app
+        .status_bar_show_position()
+        .then(|| app.active_heading_summary())
+        .flatten();
     let spell_issues = app.active_spell_issue_count();
     let active_doc = (!app.library_shown())
         .then(|| app.editor.active())
@@ -756,8 +759,11 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
 
     if mode == StatusBarMode::Bar {
         let bar = app.layout.status;
+        let floating_bar = app.layout.card_radius > 0.25;
         frame.rect(bar, p.status_bar_bg);
-        frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
+        if !floating_bar {
+            frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
+        }
 
         let max_w = (bar.w - BAR_PAD_X * 2.0).max(40.0);
         degrade_for_width(&mut left, &mut right, max_w, WRITING_STATUS_GAP);
@@ -805,6 +811,27 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
                 p.status_message,
                 msg_clip,
             );
+        }
+
+        if floating_bar && bar.w > 0.0 && bar.h > 0.0 {
+            let share = (app.layout.card_radius / RADIUS_ISLAND).clamp(0.0, 1.0);
+            let bar_radius = (RADIUS_POPUP * share).min(bar.h * 0.5);
+            let side_bg = crate::view::workspace_sidebar_bg(app);
+            let shadows = crate::view::floating_card_shadows(p.dark, share * 0.72);
+            let clip_y = if app.layout.card.h > 0.0 {
+                app.layout.card.bottom().min(bar.y)
+            } else {
+                0.0
+            };
+            let clip = Rect::new(
+                0.0,
+                clip_y,
+                app.layout.window.w,
+                (app.layout.window.h - clip_y).max(0.0),
+            );
+            frame.within(clip, |frame| {
+                frame.finish_card(bar, bar_radius, side_bg, None, &shadows);
+            });
         }
     } else {
         let editor = app.layout.editor;

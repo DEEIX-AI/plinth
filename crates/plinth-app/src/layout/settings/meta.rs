@@ -62,6 +62,7 @@ impl Setting {
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
             Setting::AccentColor => t!("settings-accent-color"),
+            Setting::ThemeStudio => t!("settings-theme-studio"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -449,6 +450,7 @@ impl Setting {
             Setting::SidebarAutoPeek => Some(t!("settings-sidebar-auto-peek-desc")),
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::OutlineSide => Some(t!("settings-outline-side-desc")),
+            Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
     }
@@ -483,13 +485,32 @@ impl Setting {
         )
     }
 
+    /// 该步进器控件是否支持点击中间数值区域直接键入编辑。
+    pub fn stepper_editable(self) -> bool {
+        matches!(
+            self,
+            Setting::MarkdownFontSize
+                | Setting::LineHeight
+                | Setting::ParagraphSpacing
+                | Setting::LetterSpacing
+                | Setting::EditorSize
+                | Setting::TerminalSize
+                | Setting::TabWidth
+        )
+    }
+
     /// 返回设置项右侧的控件种类。
     pub fn control(self) -> SettingControl {
         match self {
             Setting::EditorFont | Setting::TerminalFont => SettingControl::Font,
-            Setting::EditorSize | Setting::TerminalSize | Setting::TabWidth | Setting::UiZoom => {
-                SettingControl::Stepper
-            }
+            Setting::EditorSize
+            | Setting::TerminalSize
+            | Setting::TabWidth
+            | Setting::UiZoom
+            | Setting::MarkdownFontSize
+            | Setting::LineHeight
+            | Setting::ParagraphSpacing
+            | Setting::LetterSpacing => SettingControl::Stepper,
             Setting::WorkspaceImageFolder
             | Setting::ImageFolder
             | Setting::ImageName
@@ -503,6 +524,7 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ExportPandocPath => SettingControl::Text,
             Setting::Theme
+            | Setting::ContentWidth
             | Setting::LayoutPreset
             | Setting::TabBarMode
             | Setting::TabStyle
@@ -624,14 +646,9 @@ impl Setting {
             | Setting::ExportSubpageMarkdownWikilinks
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,
-            Setting::TerminalShell
-            | Setting::NetworkProxy
-            | Setting::AccentColor
-            | Setting::MarkdownFontSize
-            | Setting::LineHeight
-            | Setting::LetterSpacing
-            | Setting::ContentWidth
-            | Setting::ParagraphSpacing => SettingControl::Command,
+            Setting::TerminalShell | Setting::NetworkProxy | Setting::AccentColor => {
+                SettingControl::Command
+            }
             Setting::UiFont
             | Setting::BodyFont
             | Setting::HeadingFont
@@ -696,15 +713,17 @@ impl Setting {
             | Setting::SyncProfileForm
             | Setting::SyncFormSave
             | Setting::SyncFormRemove
-            | Setting::ReplayTour => SettingControl::Button,
+            | Setting::ReplayTour
+            | Setting::ThemeStudio => SettingControl::Button,
         }
     }
 }
 
 /// 返回「Markdown 预览正文宽度」中选项 `choice` 的名字。
 pub fn text_width_label(choice: plinth_config::TextWidth) -> &'static str {
-    use plinth_config::TextWidth::{Full, Standard, Wide};
+    use plinth_config::TextWidth::{Full, Narrow, Standard, Wide};
     match choice {
+        Narrow => t!("settings-text-width-narrow"),
         Standard => t!("settings-text-width-standard"),
         Wide => t!("settings-text-width-wide"),
         Full => t!("settings-text-width-full"),

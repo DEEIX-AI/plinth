@@ -11,6 +11,16 @@ use crate::app::{App, CODE_FONT, NoticeKind};
 use crate::layout::THEME_CHOICES;
 use crate::theme::ViewFonts;
 
+fn format_stepper_decimal(value: f32, max_decimals: usize) -> String {
+    let text = format!("{value:.max_decimals$}");
+    let trimmed = text.trim_end_matches('0').trim_end_matches('.');
+    if trimmed == "-0" {
+        "0".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
 impl App {
     /// 把界面缩放设为 `zoom`（百分比）并写回配置；100% 时从配置中去掉该项。
     pub(in crate::app) fn set_zoom(&mut self, zoom: u16) {
@@ -27,6 +37,50 @@ impl App {
                 format!("{zoom}%"),
                 zoom <= ZOOM_STEPS[0],
                 zoom >= ZOOM_STEPS[ZOOM_STEPS.len() - 1],
+            );
+        }
+        if setting == Setting::MarkdownFontSize {
+            let v = self.markdown_base_size().clamp(
+                *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
+                *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
+            );
+            return (
+                format!("{v:.0} px"),
+                v <= *Config::MARKDOWN_FONT_SIZE_RANGE.start(),
+                v >= *Config::MARKDOWN_FONT_SIZE_RANGE.end(),
+            );
+        }
+        if setting == Setting::LineHeight {
+            let v = self.markdown_line_height().clamp(
+                *Config::LINE_HEIGHT_RANGE.start(),
+                *Config::LINE_HEIGHT_RANGE.end(),
+            );
+            return (
+                format_stepper_decimal(v, 2),
+                v <= *Config::LINE_HEIGHT_RANGE.start() + 1e-4,
+                v >= *Config::LINE_HEIGHT_RANGE.end() - 1e-4,
+            );
+        }
+        if setting == Setting::ParagraphSpacing {
+            let v = self.markdown_paragraph_gap().clamp(
+                *Config::PARAGRAPH_SPACING_RANGE.start(),
+                *Config::PARAGRAPH_SPACING_RANGE.end(),
+            );
+            return (
+                format!("{} em", format_stepper_decimal(v, 2)),
+                v <= *Config::PARAGRAPH_SPACING_RANGE.start() + 1e-4,
+                v >= *Config::PARAGRAPH_SPACING_RANGE.end() - 1e-4,
+            );
+        }
+        if setting == Setting::LetterSpacing {
+            let v = self.markdown_letter_spacing().clamp(
+                *Config::LETTER_SPACING_RANGE.start(),
+                *Config::LETTER_SPACING_RANGE.end(),
+            );
+            return (
+                format!("{} em", format_stepper_decimal(v, 2)),
+                v <= *Config::LETTER_SPACING_RANGE.start() + 1e-4,
+                v >= *Config::LETTER_SPACING_RANGE.end() - 1e-4,
             );
         }
         let (value, range) = match setting {
@@ -52,10 +106,43 @@ impl App {
         )
     }
 
-    /// 对字号、Tab 宽度这类数值设置加一（`up` 为 `true`）或减一，并写回配置。
+    /// 对字号、Tab 宽度、正文排版这类数值设置步进加减并写回配置。
     pub(in crate::app) fn settings_adjust(&mut self, setting: Setting, up: bool) {
         match setting {
             Setting::UiZoom => return self.step_zoom(Some(up)),
+            Setting::MarkdownFontSize => {
+                let current = self.markdown_base_size();
+                let next = step(current, up, Config::MARKDOWN_FONT_SIZE_RANGE).round();
+                self.config.markdown_custom_font_size = None;
+                self.config.markdown_font_size = Some(next);
+            }
+            Setting::LineHeight => {
+                let current = self.markdown_line_height();
+                let delta = if up { 0.1 } else { -0.1 };
+                let next = ((current + delta) * 100.0).round() / 100.0;
+                self.config.markdown_line_height = Some(next.clamp(
+                    *Config::LINE_HEIGHT_RANGE.start(),
+                    *Config::LINE_HEIGHT_RANGE.end(),
+                ));
+            }
+            Setting::ParagraphSpacing => {
+                let current = self.markdown_paragraph_gap();
+                let delta = if up { 0.1 } else { -0.1 };
+                let next = ((current + delta) * 100.0).round() / 100.0;
+                self.config.markdown_paragraph_spacing = Some(next.clamp(
+                    *Config::PARAGRAPH_SPACING_RANGE.start(),
+                    *Config::PARAGRAPH_SPACING_RANGE.end(),
+                ));
+            }
+            Setting::LetterSpacing => {
+                let current = self.markdown_letter_spacing();
+                let delta = if up { 0.01 } else { -0.01 };
+                let next = ((current + delta) * 1000.0).round() / 1000.0;
+                self.config.markdown_letter_spacing = Some(next.clamp(
+                    *Config::LETTER_SPACING_RANGE.start(),
+                    *Config::LETTER_SPACING_RANGE.end(),
+                ));
+            }
             Setting::EditorSize => {
                 let current = self.config.editor_size.unwrap_or(CODE_FONT);
                 self.config.editor_size = Some(step(current, up, Config::EDITOR_SIZE_RANGE));

@@ -13,7 +13,13 @@ use crate::{
 
 /// 主题清单错误。
 #[derive(Debug)]
-pub struct ManifestError(String);
+pub struct ManifestError(pub(crate) String);
+
+impl ManifestError {
+    pub(crate) fn from_msg(msg: impl Into<String>) -> Self {
+        Self(msg.into())
+    }
+}
 
 impl fmt::Display for ManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -29,83 +35,83 @@ type Result<T> = std::result::Result<T, ManifestError>;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
-    schema_version: u32,
-    id: String,
-    name: String,
-    version: String,
-    author: Option<String>,
-    description: Option<String>,
-    color_scheme: Scheme,
-    palette: Option<RawPalette>,
-    chrome: Option<BTreeMap<String, String>>,
-    syntax: Option<BTreeMap<String, String>>,
-    ansi: Option<[String; 16]>,
-    light: Option<Variant>,
-    dark: Option<Variant>,
+    pub(crate) schema_version: u32,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) author: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) color_scheme: Scheme,
+    pub(crate) palette: Option<RawPalette>,
+    pub(crate) chrome: Option<BTreeMap<String, String>>,
+    pub(crate) syntax: Option<BTreeMap<String, String>>,
+    pub(crate) ansi: Option<[String; 16]>,
+    pub(crate) light: Option<Variant>,
+    pub(crate) dark: Option<Variant>,
     #[serde(default)]
-    typography: Typography,
+    pub(crate) typography: Typography,
     #[serde(default)]
-    elements: BTreeMap<String, Table>,
+    pub(crate) elements: BTreeMap<String, Table>,
     #[serde(default)]
-    fonts: Vec<Font>,
+    pub(crate) fonts: Vec<Font>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Variant {
-    palette: RawPalette,
-    chrome: Option<BTreeMap<String, String>>,
-    syntax: Option<BTreeMap<String, String>>,
-    ansi: Option<[String; 16]>,
+pub(crate) struct Variant {
+    pub(crate) palette: RawPalette,
+    pub(crate) chrome: Option<BTreeMap<String, String>>,
+    pub(crate) syntax: Option<BTreeMap<String, String>>,
+    pub(crate) ansi: Option<[String; 16]>,
     #[serde(default)]
-    elements: BTreeMap<String, Table>,
+    pub(crate) elements: BTreeMap<String, Table>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawPalette {
-    frame: String,
-    card: String,
-    text: String,
-    text_muted: String,
-    accent: String,
-    popup: Option<String>,
-    text_dim: Option<String>,
-    accent_fill: Option<String>,
-    selection: Option<String>,
-    error: Option<String>,
-    warning: Option<String>,
-    tinted_tab: Option<bool>,
-    gutter: Option<[String; 2]>,
-    git: Option<[String; 4]>,
+pub(crate) struct RawPalette {
+    pub(crate) frame: String,
+    pub(crate) card: String,
+    pub(crate) text: String,
+    pub(crate) text_muted: String,
+    pub(crate) accent: String,
+    pub(crate) popup: Option<String>,
+    pub(crate) text_dim: Option<String>,
+    pub(crate) accent_fill: Option<String>,
+    pub(crate) selection: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) warning: Option<String>,
+    pub(crate) tinted_tab: Option<bool>,
+    pub(crate) gutter: Option<[String; 2]>,
+    pub(crate) git: Option<[String; 4]>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Typography {
-    ui_font: Option<Families>,
-    ui_latin_font: Option<Families>,
-    ui_cjk_font: Option<Families>,
-    body_font: Option<Families>,
-    body_latin_font: Option<Families>,
-    body_cjk_font: Option<Families>,
-    heading_font: Option<Families>,
-    heading_latin_font: Option<Families>,
-    heading_cjk_font: Option<Families>,
-    mono_font: Option<Families>,
-    mono_latin_font: Option<Families>,
-    mono_cjk_font: Option<Families>,
-    emphasis_font: Option<Families>,
-    font_size: Option<f32>,
-    line_height: Option<f32>,
-    letter_spacing: Option<f32>,
-    paragraph_gap: Option<f32>,
-    content_width: Option<u16>,
+pub(crate) struct Typography {
+    pub(crate) ui_font: Option<Families>,
+    pub(crate) ui_latin_font: Option<Families>,
+    pub(crate) ui_cjk_font: Option<Families>,
+    pub(crate) body_font: Option<Families>,
+    pub(crate) body_latin_font: Option<Families>,
+    pub(crate) body_cjk_font: Option<Families>,
+    pub(crate) heading_font: Option<Families>,
+    pub(crate) heading_latin_font: Option<Families>,
+    pub(crate) heading_cjk_font: Option<Families>,
+    pub(crate) mono_font: Option<Families>,
+    pub(crate) mono_latin_font: Option<Families>,
+    pub(crate) mono_cjk_font: Option<Families>,
+    pub(crate) emphasis_font: Option<Families>,
+    pub(crate) font_size: Option<f32>,
+    pub(crate) line_height: Option<f32>,
+    pub(crate) letter_spacing: Option<f32>,
+    pub(crate) paragraph_gap: Option<f32>,
+    pub(crate) content_width: Option<u16>,
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Families {
+pub(crate) enum Families {
     Single(String),
     List(Vec<String>),
 }
@@ -141,7 +147,8 @@ fn validate_text(value: &str, field: &str, max_chars: usize, required: bool) -> 
     Ok(())
 }
 
-pub(crate) fn is_safe_font_family(value: &str) -> bool {
+/// 校验字符串是否为可安全嵌入清单与 HTML 的字体名。
+pub fn is_safe_font_family(value: &str) -> bool {
     !value.trim().is_empty()
         && value.chars().count() <= MAX_FONT_NAME_CHARS
         && !value.chars().any(|c| {
@@ -166,7 +173,7 @@ fn validate_font_family(value: &str, field: &str) -> Result<()> {
 }
 
 impl Families {
-    fn names(value: Option<Self>, field: &str) -> Result<Vec<String>> {
+    pub(crate) fn names(value: Option<Self>, field: &str) -> Result<Vec<String>> {
         let names = match value {
             Some(Self::Single(name)) => vec![name],
             Some(Self::List(names)) if !names.is_empty() => names,

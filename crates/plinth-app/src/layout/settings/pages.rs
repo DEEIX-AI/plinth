@@ -243,6 +243,7 @@ impl SettingsPage {
                             Setting::LightTheme,
                             Setting::DarkTheme,
                             Setting::AccentColor,
+                            Setting::ThemeStudio,
                             #[cfg(not(target_arch = "wasm32"))]
                             Setting::InstallTheme,
                             #[cfg(not(target_arch = "wasm32"))]

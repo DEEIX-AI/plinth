@@ -46,6 +46,14 @@ impl App {
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
             Focus::FontSearch => self.settings.font_subpage_mut().map(|sub| &mut sub.search),
+            Focus::ThemeStudioField => self
+                .settings
+                .theme_studio_mut()
+                .and_then(|sub| sub.editing.as_mut().map(|(_, f)| f)),
+            Focus::ThemeStudioSource => self
+                .settings
+                .theme_studio_mut()
+                .map(|sub| &mut sub.source_editor),
             Focus::Dialog => self.overlays.form_dialog.as_mut().map(|d| match d.focus {
                 crate::layout::DialogPart::Second => &mut d.second,
                 crate::layout::DialogPart::Third => &mut d.third,
@@ -98,6 +106,17 @@ impl App {
                     self.settings.scroll = 0.0;
                     if let Some(sub) = self.settings.font_subpage_mut() {
                         sub.custom_error = None;
+                    }
+                }
+                Focus::ThemeStudioField => {
+                    if let Some(sub) = self.settings.theme_studio_mut() {
+                        sub.field_error = None;
+                    }
+                }
+                Focus::ThemeStudioSource => {
+                    if let Some(sub) = self.settings.theme_studio_mut() {
+                        sub.source_dirty = true;
+                        sub.source_error = None;
                     }
                 }
                 Focus::Dialog => {

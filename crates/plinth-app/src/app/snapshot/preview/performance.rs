@@ -152,3 +152,317 @@ fn invariant_18_showcase_document_format_coverage_and_stability() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn markdown_preview_scroll_blitting_matches_full_redraw_across_triple_buffers() {
+    use plinth_config::StatusBarMode;
+
+    let mut body = String::from("# Scroll Blit Test\n\n");
+    for i in 0..40 {
+        body.push_str(&format!(
+            "## Section {i}\n\nParagraph {i} with **bold**, *italic*, `inline_code`, 中文混排内容，and [link](https://example.com/{i}).\n\n> Quote block {i} across multiple words for wrapping coverage.\n\n- List item A ({i})\n- List item B ({i})\n\n```rust\nfn step_{i}() -> usize {{ {i} }}\n```\n\n"
+        ));
+    }
+    let dir = sample_folder("md-scroll-blit-triple");
+    let path = dir.join("SCROLL.md");
+    std::fs::write(&path, &body).unwrap();
+
+    for mode in [StatusBarMode::Floating, StatusBarMode::Bar] {
+        for scale in [SCALE, 1.5f32] {
+            let setup = |dir_path: &Path| {
+                let mut app = app_with(dir_path, false);
+                app.panels.sidebar.legacy_chrome = false;
+                app.config.status_bar_mode = Some(mode);
+                let palette = app.palette;
+                app.frame.renderer = Some(
+                    Renderer::offscreen_with_glyphs(
+                        SIZE.0,
+                        SIZE.1,
+                        scale,
+                        palette.frame_bg,
+                        shared_default_glyphs(),
+                    )
+                    .with_buffers(3),
+                );
+                app.pointer.mouse = (-10.0, -10.0);
+                app.set_preview_mode(PreviewMode::Preview);
+                app.wait_for_markdown();
+                app.redraw();
+                app.wait_for_markdown();
+                app.redraw();
+                app
+            };
+
+            let mut blitted = setup(&path);
+            let mut reference = setup(&path);
+            assert_eq!(
+                blitted
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .unwrap()
+                    .image()
+                    .unwrap()
+                    .pixels,
+                reference
+                    .frame
+                    .renderer
+                    .as_ref()
+                    .unwrap()
+                    .image()
+                    .unwrap()
+                    .pixels,
+                "initial frame mismatch for mode {mode:?} scale {scale}"
+            );
+
+            let mut moved_frames = 0usize;
+            for (step, delta) in [-60.0f32, -48.0, -120.0, 36.0, 72.0, -60.0]
+                .into_iter()
+                .enumerate()
+            {
+                blitted.scroll_markdown(delta);
+                blitted.redraw();
+                assert!(
+                    matches!(
+                        blitted.frame.scroll_snapshot,
+                        Some(crate::app::lifecycle::ScrollSnapshot::Markdown(_))
+                    ),
+                    "expected markdown scroll snapshot at step {step} ({mode:?}, scale {scale})"
+                );
+                let moved = blitted.frame.renderer.as_ref().unwrap().last_frame_moved();
+                if moved {
+                    moved_frames += 1;
+                }
+                if step >= 2 {
+                    assert!(
+                        moved,
+                        "expected scroll blit to execute on step {step} ({mode:?}, scale {scale})"
+                    );
+                }
+
+                reference.scroll_markdown(delta);
+                reference.frame.renderer.as_mut().unwrap().invalidate();
+                reference.redraw();
+
+                assert_eq!(
+                    blitted
+                        .frame
+                        .renderer
+                        .as_ref()
+                        .unwrap()
+                        .image()
+                        .unwrap()
+                        .pixels,
+                    reference
+                        .frame
+                        .renderer
+                        .as_ref()
+                        .unwrap()
+                        .image()
+                        .unwrap()
+                        .pixels,
+                    "scroll blit mismatch at step {step} delta {delta} ({mode:?}, scale {scale})"
+                );
+            }
+            assert!(
+                moved_frames >= 4,
+                "expected at least 4 moved frames for {mode:?} scale {scale}, got {moved_frames}"
+            );
+        }
+    }
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn markdown_scroll_blit_invalidates_on_mark_decorations_view_flags_and_property_hover() {
+    use plinth_preview::markdown::properties::control::{PropertyControl, RowAction};
+    use plinth_richtext::overlay::ControlHandle;
+    use plinth_richtext::{ByteOffset, Decoration, DecorationId, DecorationLayer, MarkStyle};
+
+    let mut body = String::from(
+        "---\ntitle: Blit Review Test\nstatus: draft\ntags:\n  - rust\n  - perf\n---\n\n",
+    );
+    for i in 0..35 {
+        body.push_str(&format!(
+            "## Heading {i}\n\nParagraph {i} with scrollable content and `code_{i}()`.\n\n```rust\nfn item_{i}() -> usize {{ {i} }}\n```\n\n"
+        ));
+    }
+    let dir = sample_folder("md-scroll-blit-invalidation");
+    let path = dir.join("REVIEW.md");
+    std::fs::write(&path, &body).unwrap();
+
+    let setup = |dir_path: &Path| {
+        let mut app = app_with(dir_path, false);
+        app.panels.sidebar.legacy_chrome = false;
+        app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Floating);
+        let palette = app.palette;
+        app.frame.renderer = Some(
+            Renderer::offscreen_with_glyphs(
+                SIZE.0,
+                SIZE.1,
+                SCALE,
+                palette.frame_bg,
+                shared_default_glyphs(),
+            )
+            .with_buffers(3),
+        );
+        app.pointer.mouse = (-10.0, -10.0);
+        app.set_preview_mode(PreviewMode::Preview);
+        app.wait_for_markdown();
+        app.redraw();
+        app.wait_for_markdown();
+        app.redraw();
+        app
+    };
+
+    let mut blitted = setup(&path);
+    let mut reference = setup(&path);
+
+    assert!(
+        !blitted.hits.markdown_property_rows.is_empty(),
+        "live preview with YAML frontmatter should record markdown_property_rows"
+    );
+    assert!(
+        !blitted.hits.markdown_controls.values().any(|c| matches!(
+            c,
+            ControlHandle::Property(PropertyControl::Row(_, RowAction::Highlight))
+        )),
+        "RowAction::Highlight must not register into hits.markdown_controls"
+    );
+
+    let prime_scroll = |blitted: &mut App, reference: &mut App, deltas: &[f32]| {
+        for &delta in deltas {
+            blitted.scroll_markdown(delta);
+            blitted.redraw();
+            reference.scroll_markdown(delta);
+            reference.frame.renderer.as_mut().unwrap().invalidate();
+            reference.redraw();
+        }
+        assert!(
+            blitted.frame.renderer.as_ref().unwrap().last_frame_moved(),
+            "warmed up scroll should execute scroll blit"
+        );
+    };
+
+    prime_scroll(&mut blitted, &mut reference, &[-8.0, -8.0, -8.0]);
+
+    // 1. Non-widget DecorationKind::Mark mutation must invalidate scroll blitting.
+    let p1 = body.find("Paragraph 1").unwrap();
+    let mark = Decoration::mark(
+        DecorationId(9_001),
+        DecorationLayer::Annotation,
+        ByteOffset::range(p1..p1 + 11),
+        MarkStyle::Background(plinth_render::Color::hex(0x3366ff)),
+    );
+    blitted
+        .preview
+        .markdown
+        .session
+        .decorations
+        .upsert(mark.clone());
+    reference.preview.markdown.session.decorations.upsert(mark);
+    blitted.scroll_markdown(-24.0);
+    blitted.redraw();
+    reference.scroll_markdown(-24.0);
+    reference.frame.renderer.as_mut().unwrap().invalidate();
+    reference.redraw();
+    assert!(
+        !blitted.frame.renderer.as_ref().unwrap().last_frame_moved(),
+        "mark decoration change must suppress scroll blit"
+    );
+    assert_eq!(
+        blitted
+            .frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .image()
+            .unwrap()
+            .pixels,
+        reference
+            .frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .image()
+            .unwrap()
+            .pixels,
+        "pixels after mark decoration + scroll must match full redraw"
+    );
+
+    // 2. Markdown view flag change must invalidate scroll blitting.
+    prime_scroll(&mut blitted, &mut reference, &[-8.0, -8.0, -8.0]);
+    blitted.config.markdown_code_line_numbers = Some(true);
+    reference.config.markdown_code_line_numbers = Some(true);
+    blitted.scroll_markdown(-24.0);
+    blitted.redraw();
+    reference.scroll_markdown(-24.0);
+    reference.frame.renderer.as_mut().unwrap().invalidate();
+    reference.redraw();
+    assert!(
+        !blitted.frame.renderer.as_ref().unwrap().last_frame_moved(),
+        "layout flag change must suppress scroll blit"
+    );
+    assert_eq!(
+        blitted
+            .frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .image()
+            .unwrap()
+            .pixels,
+        reference
+            .frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .image()
+            .unwrap()
+            .pixels,
+        "pixels after view flag change + scroll must match full redraw"
+    );
+
+    // 3. Hovering inside a YAML property row must prevent stale hover highlight across scroll blit.
+    prime_scroll(&mut blitted, &mut reference, &[32.0, 24.0, 24.0]);
+    let row_rect = blitted
+        .hits
+        .markdown_property_rows
+        .first()
+        .copied()
+        .expect("property row visible after scrolling back near top");
+    let hover_pt = (row_rect.x + row_rect.w * 0.5, row_rect.y + row_rect.h * 0.5);
+    blitted.pointer.mouse = hover_pt;
+    reference.pointer.mouse = hover_pt;
+    blitted.scroll_markdown(-16.0);
+    blitted.redraw();
+    reference.scroll_markdown(-16.0);
+    reference.frame.renderer.as_mut().unwrap().invalidate();
+    reference.redraw();
+    assert!(
+        !blitted.frame.renderer.as_ref().unwrap().last_frame_moved(),
+        "hovering property row before/after scroll must suppress scroll blit"
+    );
+    assert_eq!(
+        blitted
+            .frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .image()
+            .unwrap()
+            .pixels,
+        reference
+            .frame
+            .renderer
+            .as_ref()
+            .unwrap()
+            .image()
+            .unwrap()
+            .pixels,
+        "pixels after property row hover + scroll must match full redraw"
+    );
+
+    std::fs::remove_dir_all(dir).unwrap();
+}

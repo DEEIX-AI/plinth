@@ -1,0 +1,308 @@
+//! 数值步进器（Stepper `[ − | 数值 | + ]`）组件。
+
+use plinth_render::{FontKind, Frame, Rect, Stroke};
+
+use super::Theme;
+use crate::layout::TextBasis;
+use crate::node::{Node, custom, hstack};
+
+/// 步进器内部的减号、数值与加号三块逻辑像素区域。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StepperParts {
+    /// 左侧减号按钮矩形。
+    pub minus: Rect,
+    /// 中间数值显示 / 编辑区矩形。
+    pub value: Rect,
+    /// 右侧加号按钮矩形。
+    pub plus: Rect,
+}
+
+impl StepperParts {
+    /// 根据控件整体矩形 `control` 与两侧按钮宽度 `button_width` 切分三块区域。
+    pub fn new(control: Rect, button_width: f32) -> Self {
+        let bw = button_width.min(control.w / 2.0).max(0.0);
+        let minus = Rect::new(control.x, control.y, bw, control.h);
+        let plus = Rect::new(control.right() - bw, control.y, bw, control.h);
+        let value = Rect::new(
+            minus.right(),
+            control.y,
+            (plus.x - minus.right()).max(0.0),
+            control.h,
+        );
+        Self { minus, value, plus }
+    }
+}
+
+/// 步进器渲染状态（仅包含外观与文字状态，编辑光标内容可由宿主按需绘制在 `parts.value` 上）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StepperState<'a> {
+    /// 中间展示的数值文本。
+    pub value: &'a str,
+    /// 是否可继续减小。
+    pub can_decrease: bool,
+    /// 是否可继续增大。
+    pub can_increase: bool,
+    /// 减号按钮是否悬停。
+    pub decrease_hovered: bool,
+    /// 加号按钮是否悬停。
+    pub increase_hovered: bool,
+    /// 中间数值区域是否悬停。
+    pub value_hovered: bool,
+    /// 中间数值区域是否处于内联键入编辑态。
+    pub editing: bool,
+}
+
+fn draw_minus(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    size: f32,
+    color: plinth_render::Color,
+    clip: Rect,
+) {
+    let icon_size = size * 1.4;
+    let half = (7.0 / 24.0) * icon_size;
+    frame.stroke_snapped(
+        &[Stroke::Line(cx - half, cy, cx + half, cy)],
+        1.15,
+        color,
+        clip,
+    );
+}
+
+fn draw_plus(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    size: f32,
+    color: plinth_render::Color,
+    clip: Rect,
+) {
+    let icon_size = size * 1.4;
+    let half = (7.0 / 24.0) * icon_size;
+    frame.stroke_snapped(
+        &[
+            Stroke::Line(cx - half, cy, cx + half, cy),
+            Stroke::Line(cx, cy - half, cx, cy + half),
+        ],
+        1.15,
+        color,
+        clip,
+    );
+}
+
+/// 在 `rect` 内绘制步进器底座、左右减加按钮、悬停高亮、竖向分隔线以及非编辑态时的居中数值
+/// （处于编辑态时绘制焦点外框并留出 `parts.value` 给宿主绘制输入框）。
+#[allow(clippy::too_many_arguments)]
+pub fn paint_stepper_chrome(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    basis: TextBasis,
+    rect: Rect,
+    parts: StepperParts,
+    font_size: f32,
+    state: StepperState<'_>,
+    clip: Rect,
+) {
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let radius = theme.control_radius();
+    frame.rect_clipped(rect, theme.pill_bg(false), radius, clip);
+
+    for (button_rect, enabled, hovered, is_left) in [
+        (
+            parts.minus,
+            state.can_decrease,
+            state.decrease_hovered,
+            true,
+        ),
+        (
+            parts.plus,
+            state.can_increase,
+            state.increase_hovered,
+            false,
+        ),
+    ] {
+        let hovered = enabled && hovered;
+        if hovered {
+            let corners = if is_left {
+                [radius, 0.0, 0.0, radius]
+            } else {
+                [0.0, radius, radius, 0.0]
+            };
+            frame.rect_corners(button_rect, theme.hover, corners, clip);
+        }
+        let color = if enabled {
+            if hovered {
+                theme.text
+            } else {
+                theme.text_muted
+            }
+        } else {
+            theme.text_dim.alpha(theme.text_dim.a * 0.45)
+        };
+        let center = (
+            button_rect.x + button_rect.w / 2.0,
+            button_rect.y + button_rect.h / 2.0,
+        );
+        if is_left {
+            draw_minus(frame, center, 8.0, color, clip);
+        } else {
+            draw_plus(frame, center, 8.0, color, clip);
+        }
+    }
+
+    let div_h = (rect.h - 12.0).max(0.0);
+    frame.rect_clipped(
+        Rect::new(parts.minus.right(), rect.y + 6.0, 1.0, div_h),
+        theme.divider,
+        0.0,
+        clip,
+    );
+    frame.rect_clipped(
+        Rect::new(parts.plus.x, rect.y + 6.0, 1.0, div_h),
+        theme.divider,
+        0.0,
+        clip,
+    );
+
+    if state.editing {
+        frame.rect_clipped(
+            parts.value.inset(-1.0, -1.0),
+            theme.accent.alpha(0.85),
+            theme.row_radius,
+            clip,
+        );
+        frame.rect_clipped(
+            parts.value,
+            theme.surface,
+            (theme.row_radius - 1.0).max(0.0),
+            clip,
+        );
+        return;
+    }
+
+    if state.value_hovered {
+        frame.rect_clipped(parts.value, theme.hover, 0.0, clip);
+    }
+    let w = frame.measure(FontKind::Ui, font_size, state.value);
+    let x = (parts.value.x + (parts.value.w - w) / 2.0).round();
+    let baseline = basis.caps_baseline(parts.value, font_size, state.value);
+    frame.text(
+        FontKind::Ui,
+        font_size,
+        x,
+        baseline,
+        state.value,
+        theme.text,
+        clip,
+    );
+}
+
+/// 构造声明式 `[ − | 数值 | + ]` 步进器节点，三部分各自绑定独立的命中动作标识。
+pub fn stepper<'a, A>(
+    theme: &Theme,
+    font_size: f32,
+    width: f32,
+    button_width: f32,
+    state: StepperState<'a>,
+    (on_decrease, on_edit, on_increase): (A, A, A),
+) -> Node<'a, A> {
+    let theme = *theme;
+    let radius = theme.control_radius();
+    let value = state.value.to_owned();
+    let can_decrease = state.can_decrease;
+    let can_increase = state.can_increase;
+    let decrease_hovered = state.decrease_hovered;
+    let increase_hovered = state.increase_hovered;
+    let value_hovered = state.value_hovered;
+    let editing = state.editing;
+    let h = theme.control_height;
+    let bw = button_width.min(width / 2.0).max(0.0);
+    let vw = (width - 2.0 * bw - 2.0).max(0.0);
+
+    let step_btn = |is_left: bool, enabled: bool, hovered: bool, action: A| {
+        let hovered = enabled && hovered;
+        let color = if enabled {
+            if hovered {
+                theme.text
+            } else {
+                theme.text_muted
+            }
+        } else {
+            theme.text_dim.alpha(theme.text_dim.a * 0.45)
+        };
+        let hover_bg = theme.hover;
+        custom((bw, h), move |frame, rect, clip| {
+            if hovered {
+                let corners = if is_left {
+                    [radius, 0.0, 0.0, radius]
+                } else {
+                    [0.0, radius, radius, 0.0]
+                };
+                frame.rect_corners(rect, hover_bg, corners, clip);
+            }
+            let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+            if is_left {
+                draw_minus(frame, center, 8.0, color, clip);
+            } else {
+                draw_plus(frame, center, 8.0, color, clip);
+            }
+        })
+        .hit(action)
+    };
+
+    let center = custom((vw, h), move |frame, rect, clip| {
+        if editing {
+            frame.rect_clipped(
+                rect.inset(-1.0, -1.0),
+                theme.accent.alpha(0.85),
+                theme.row_radius,
+                clip,
+            );
+            frame.rect_clipped(rect, theme.surface, (theme.row_radius - 1.0).max(0.0), clip);
+            return;
+        }
+        if value_hovered {
+            frame.rect_clipped(rect, theme.hover, 0.0, clip);
+        }
+        let basis = TextBasis {
+            ui_size: font_size,
+            x_height: font_size * 0.52,
+            cap_height: font_size * 0.72,
+        };
+        let w = frame.measure(FontKind::Ui, font_size, &value);
+        let x = (rect.x + (rect.w - w) / 2.0).round();
+        let baseline = basis.caps_baseline(rect, font_size, &value);
+        frame.text(
+            FontKind::Ui,
+            font_size,
+            x,
+            baseline,
+            &value,
+            theme.text,
+            clip,
+        );
+    })
+    .hit(on_edit);
+
+    let div_h = (h - 12.0).max(0.0);
+    let separator = || {
+        crate::node::box_()
+            .w(1.0)
+            .h(div_h)
+            .flex_shrink(0.0)
+            .bg(theme.divider)
+    };
+
+    hstack()
+        .w(width)
+        .h(h)
+        .bg(theme.pill_bg(false))
+        .rounded(radius)
+        .items_center()
+        .child(step_btn(true, can_decrease, decrease_hovered, on_decrease))
+        .child(separator())
+        .child(center)
+        .child(separator())
+        .child(step_btn(false, can_increase, increase_hovered, on_increase))
+}
