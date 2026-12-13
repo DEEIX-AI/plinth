@@ -908,6 +908,7 @@ impl App {
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
             | MenuTarget::Markdown
+            | MenuTarget::DocumentMore
             | MenuTarget::TableHandle { .. } => Context::Editor,
             MenuTarget::Terminal(_) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
