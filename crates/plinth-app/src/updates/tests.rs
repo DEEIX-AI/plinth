@@ -224,3 +224,15 @@ fn feeds_must_carry_a_matching_signature() {
     assert_eq!(signed_part(signed.as_bytes(), &other), None);
     assert_eq!(signed_part(feed.as_bytes(), &key.verifying_key()), None);
 }
+
+#[test]
+fn channel_aware_update_offering_supports_beta_to_stable_downgrade() {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+
+    assert!(offer_update("0.0.8", "0.1.0-beta.3", Stable));
+    assert!(!offer_update("0.0.8", "0.1.0", Stable));
+    assert!(!offer_update("0.0.8", "0.0.8", Stable));
+    assert!(offer_update("0.1.0-beta.3", "0.0.8", Beta));
+    assert!(offer_update("0.1.0", "0.1.0-beta.3", Beta));
+    assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3", Beta));
+}
