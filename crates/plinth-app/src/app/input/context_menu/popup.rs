@@ -962,6 +962,7 @@ impl App {
                         && menu.prop_choices.get(i) == menu.active_filter_prop.as_ref()
                 }
                 MenuCommand::BaseFilterPickOp(op) => menu.active_filter_op == Some(op),
+                _ if self.status_menu_checked(command) => true,
                 _ => false,
             };
         }
@@ -973,6 +974,7 @@ impl App {
                     MenuTarget::Indent(id)
                     | MenuTarget::LineEnding(id)
                     | MenuTarget::Encoding(id)
+                    | MenuTarget::StatusEncodingEol(id)
                     | MenuTarget::ReopenEncoding(id)
                     | MenuTarget::SaveEncoding(id)
                     | MenuTarget::Language(id),
@@ -993,6 +995,7 @@ impl App {
                 MenuCommand::UseLanguage(i) => (plinth_syntax::languages().get(i))
                     .is_some_and(|l| std::ptr::eq(*l, doc.highlighter.language())),
                 MenuCommand::UsePlainText => doc.highlighter.language().id == "text",
+                _ if self.status_menu_checked(command) => true,
                 _ => false,
             };
         }
@@ -1258,6 +1261,7 @@ impl App {
                     _ => list.is_empty(),
                 }
             }
+            _ if self.status_menu_checked(command) => true,
             _ => false,
         }
     }

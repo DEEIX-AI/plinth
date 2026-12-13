@@ -305,7 +305,13 @@ impl App {
                 };
                 MenuLabel::plain(value)
             }
-            _ => MenuLabel::plain(command.label()),
+            _ => {
+                if let Some(label) = self.status_menu_label(command) {
+                    label
+                } else {
+                    MenuLabel::plain(command.label())
+                }
+            }
         }
     }
 

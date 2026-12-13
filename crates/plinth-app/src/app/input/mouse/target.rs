@@ -221,6 +221,14 @@ impl App {
         if let Some(item) = hit(&self.hits.status, x, y) {
             return Target::Status(item);
         }
+        if self
+            .hits
+            .status_capsules
+            .iter()
+            .any(|capsule| capsule.contains(x, y))
+        {
+            return Target::Blocked;
+        }
         // 终端面板位于右侧时，其标签栏和分隔间距位于顶栏所在的行，需要先于「按下拖动窗口」判断。
         if l.terminal_divider.contains(x, y) {
             return Target::TerminalDivider;

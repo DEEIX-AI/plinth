@@ -32,6 +32,7 @@ impl Cx<'_, '_> {
         if cols == 0 {
             return Flow::default();
         }
+        let direction = self.text_direction;
         let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             font: FontKind::Body,
@@ -44,6 +45,7 @@ impl Cx<'_, '_> {
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
             first_line_indent: 0.0,
+            direction,
         };
         let live = self.caret_cell();
         // 输入领先于异步解析时，将位于当前编辑单元格之后的静态单元格源码起点按当前长度差平移，
@@ -231,6 +233,7 @@ impl Cx<'_, '_> {
         live_delta: isize,
         out: &mut Vec<Item>,
     ) -> (f32, Option<f32>) {
+        let direction = self.text_direction;
         let head_text_color = self.colors.elements.table_head_text.unwrap_or(env.color);
         let para = |header: bool, col: usize| Para {
             font: FontKind::Body,
@@ -243,6 +246,7 @@ impl Cx<'_, '_> {
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
             first_line_indent: 0.0,
+            direction,
         };
         let mono = base * 0.85;
         let raw_row = |room: f32, cx: &mut Self| {

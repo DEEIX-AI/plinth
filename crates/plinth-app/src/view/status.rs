@@ -7,6 +7,8 @@
 use plinth_core::Lines;
 use plinth_i18n::t;
 
+mod writing;
+
 use super::*;
 use crate::app::{StatusEntry, StatusItem, StatusKey, StatusMotion, StatusRow, indent_label};
 use crate::icons::{Direction, LucideIcon};
@@ -17,14 +19,13 @@ const CRUMB_GAP: f32 = 22.0;
 /// 传统底栏右侧相邻两项之间的距离（逻辑像素）。
 const STATUS_GAP: f32 = 15.0;
 
-/// 写作模式右下角微胶囊相邻两项之间的距离（逻辑像素）。
+/// 写作模式状态栏右侧的入口项与传统多标签间隙（保留兼容）。
+#[allow(dead_code)]
 const WRITING_STATUS_GAP: f32 = 11.0;
 
-/// 写作模式右下角悬浮微胶囊高度、左右内边距与距窗口右/底边留白（逻辑像素）。
-const PILL_H: f32 = 20.0;
-const PILL_PAD_X: f32 = 11.0;
-const PILL_MARGIN_R: f32 = 10.0;
-const PILL_MARGIN_B: f32 = 4.0;
+/// 写作模式悬浮微胶囊高度与内边距（逻辑像素）。
+const PILL_H: f32 = 26.0;
+const PILL_PAD_X: f32 = 13.0;
 
 /// 创建/编辑日期前缀小图标所占宽度（逻辑像素）：10 px 图标 + 3.5 px 间距。
 pub(in crate::view) const DATE_ICON_W: f32 = 13.5;
@@ -40,11 +41,12 @@ pub(in crate::view) fn writing_status_font_size(app: &App) -> f32 {
     (app.fonts.ui_small - 1.0).max(10.0)
 }
 
-/// 在 `pill` 区域绘制 Plinth 风格的悬浮微胶囊（全圆角 + 1 px 极细轮廓线）。
-pub(in crate::view) fn draw_status_pill(
+/// 按给定不透明度 `alpha` 在 `pill` 区域绘制悬浮微胶囊（柔和阴影 + 全圆角 + 1 px 极细轮廓线）。
+pub(in crate::view) fn draw_status_pill_alpha(
     frame: &mut Frame<'_>,
     p: &Palette,
     pill: Rect,
+    alpha: f32,
     clip: Rect,
 ) {
     let r = (pill.h / 2.0).min(pill.w / 2.0);
@@ -52,7 +54,16 @@ pub(in crate::view) fn draw_status_pill(
     if draw_clip.w <= 0.0 || draw_clip.h <= 0.0 {
         return;
     }
-    frame.rect_clipped(pill, p.secondary_bg(), r, draw_clip);
+    let covered = frame.covered(pill, r);
+    let shadow = p
+        .shadow
+        .alpha(p.shadow.a * (if p.dark { 0.85 } else { 0.72 }) * alpha);
+    frame.within(clip, |frame| {
+        frame.shadow(pill, r, 9.0, 2.0, shadow, Some(covered));
+    });
+    let bg = p.popup_bg.alpha(0.94 * alpha);
+    let border = p.popup_border;
+    frame.rect_clipped(pill, bg.alpha(bg.a * alpha), r, draw_clip);
     let outline = icons::rounded_outline(
         pill.x + 0.5,
         pill.y + 0.5,
@@ -60,7 +71,18 @@ pub(in crate::view) fn draw_status_pill(
         (pill.h - 1.0).max(0.0),
         (r - 0.5).max(0.5),
     );
-    frame.stroke(&outline, 1.0, p.chrome_border(), draw_clip);
+    frame.stroke(&outline, 1.0, border.alpha(border.a * alpha), draw_clip);
+}
+
+/// 在 `pill` 区域绘制 Plinth 风格的悬浮微胶囊（全圆角 + 1 px 极细轮廓线）。
+#[allow(dead_code)]
+pub(in crate::view) fn draw_status_pill(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    pill: Rect,
+    clip: Rect,
+) {
+    draw_status_pill_alpha(frame, p, pill, 1.0, clip);
 }
 
 /// 文档组的项，按从左到右的顺序。
@@ -576,106 +598,6 @@ fn document_save_state(app: &App, doc: &plinth_editor::Document) -> Option<Strin
     }
 }
 
-/// 写作工作区模式下的状态栏右侧文档 / 工作区条目。
-fn writing_status_entries(
-    app: &App,
-    active_doc: Option<&plinth_editor::Document>,
-    created_date: Option<String>,
-    modified_date: Option<String>,
-) -> Vec<(StatusKey, String, Option<StatusItem>)> {
-    let Some(doc) = active_doc.filter(|d| d.edits_text() && !d.is_pending()) else {
-        if app.library_shown() {
-            let cards = &app.library.cards;
-            let folders = cards
-                .iter()
-                .filter(|card| {
-                    matches!(
-                        card.content,
-                        crate::app::workspace::library::CardContent::Folder(_)
-                    )
-                })
-                .count();
-            let notes = cards.len() - folders;
-            let label = match (folders, notes) {
-                (f, n) if f > 0 && n > 0 => format!(
-                    "{} · {}",
-                    t!("workspace-status-library-folders", count = f),
-                    t!("workspace-status-library-notes", count = n),
-                ),
-                (_, n) if n > 0 => t!("workspace-status-library-notes", count = n),
-                (f, _) if f > 0 => t!("workspace-status-library-folders", count = f),
-                _ => t!("workspace-breadcrumb-empty").to_owned(),
-            };
-            return vec![(StatusKey::WorkspaceInfo, label, None)];
-        }
-        if active_doc.is_none() {
-            return vec![(
-                StatusKey::WorkspaceInfo,
-                t!("workspace-status-no-document").to_owned(),
-                None,
-            )];
-        }
-        return Vec::new();
-    };
-
-    let mut items = Vec::new();
-    if let Some(state) = document_save_state(app, doc) {
-        items.push((StatusKey::SaveState, state, None));
-    }
-    if doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown) {
-        if app.status_bar_show_created()
-            && let Some(date) = created_date
-        {
-            items.push((StatusKey::CreatedDate, date, None));
-        }
-        if app.status_bar_show_modified()
-            && let Some(date) = modified_date
-        {
-            items.push((StatusKey::ModifiedDate, date, None));
-        }
-        if let Some((total, selected)) = app.word_count() {
-            let read_words = app.read_word_count().unwrap_or(total);
-            let [words, lines, read_time] =
-                markdown_stats_entries(doc, total, selected, read_words, app.word_count_unit());
-            if app.status_bar_show_words() {
-                items.push(words);
-            }
-            if app.status_bar_show_lines() {
-                items.push(lines);
-            }
-            if app.status_bar_show_read_time() {
-                items.push(read_time);
-            }
-        }
-        if let Some(count) = app.active_backlink_count().filter(|&n| n > 0) {
-            items.push((
-                StatusKey::Backlinks,
-                t!("workspace-status-backlinks", count = count),
-                Some(StatusItem::Backlinks),
-            ));
-        }
-        let zoom = app.config.ui_zoom.unwrap_or(100);
-        if zoom != 100 {
-            items.push((StatusKey::Zoom, format!("{zoom}%"), Some(StatusItem::Zoom)));
-        }
-        return items;
-    }
-
-    let clickable = |item| doc.title.is_none().then_some(item);
-    items.push((StatusKey::Position, format_position(doc), None));
-    items.push((
-        StatusKey::Encoding,
-        doc.encoding.label().to_owned(),
-        clickable(StatusItem::Encoding),
-    ));
-    items.push((
-        StatusKey::Language,
-        doc.highlighter.language().name.to_owned(),
-        clickable(StatusItem::Language),
-    ));
-    items
-}
-
 /// 传统多标签模式下的状态栏右侧文档条目。
 fn legacy_status_entries(
     app: &App,
@@ -754,193 +676,21 @@ fn pdf_status_entries(app: &App) -> Vec<(StatusKey, String, Option<StatusItem>)>
     items
 }
 
-/// 测量一组已同步状态行与状态徽标从右向左排版时的总有效内容宽度。
-fn measure_dock_extent(groups: &[&[StatusRow]], chips: &[(f32, &str, bool)], gap: f32) -> f32 {
-    let mut offset = 0.0;
-    let mut max_extent = 0.0;
-    for rows in groups {
-        for row in rows.iter().rev() {
-            offset += row.width;
-            if row.width > 0.0 {
-                max_extent = offset;
-            }
-            offset += gap * row.share;
-        }
-    }
-    for &(w, _, _) in chips {
-        offset += w;
-        if w > 0.0 {
-            max_extent = offset;
-        }
-        offset += gap;
-    }
-    max_extent
-}
-
-/// 绘制写作模式状态栏：无全局底条与通栏分割线，仅在右下角渲染贴边微胶囊浮岛。
-fn draw_writing_status(app: &mut App, frame: &mut Frame<'_>, p: &Palette, bar: Rect) {
-    // 无缝融合编辑区底色，移除生硬的整条底栏背景与通栏顶线。
-    frame.rect(bar, p.editor_bg);
-
-    let active_path = (!app.library_shown())
-        .then(|| app.editor.active())
-        .flatten()
-        .filter(|d| !d.is_pending())
-        .and_then(|d| d.path.as_deref())
-        .map(std::path::Path::to_path_buf);
-    let (created_date, modified_date) = app.active_file_dates(active_path.as_deref());
-    if active_path
-        .as_deref()
-        .is_some_and(plinth_preview::markdown::is_markdown)
-        && app.library_root().is_some()
-    {
-        app.ensure_note_links();
-    }
-
-    let animate = app.animate_status();
-    let mut motion = std::mem::take(&mut app.status.motion);
-    let size = writing_status_font_size(app);
-    let active_doc = (!app.library_shown())
-        .then(|| app.editor.active())
-        .flatten();
-    let shown = active_doc.filter(|d| !d.is_pending() && d.edits_text());
-
-    let update_entries = update_button(app)
-        .map(|button| vec![(StatusKey::Update, button.label, Some(StatusItem::Update))])
-        .unwrap_or_default();
-    let update_rows = sync_group(
-        frame,
-        &mut motion,
-        animate,
-        &[StatusKey::Update],
-        update_entries,
-        size,
-    );
-    let picture_rows = sync_group(
-        frame,
-        &mut motion,
-        animate,
-        PICTURE,
-        picture_status_entries(active_doc),
-        size,
-    );
-    let pdf_rows = sync_group(
-        frame,
-        &mut motion,
-        animate,
-        PDF,
-        pdf_status_entries(app),
-        size,
-    );
-    let doc_entries = writing_status_entries(app, active_doc, created_date, modified_date);
-    let doc_rows = sync_group(frame, &mut motion, animate, DOCUMENT, doc_entries, size);
-
-    let mut chips: Vec<(f32, &'static str, bool)> = Vec::new();
-    if let Some(d) = shown {
-        for (active, text, locked) in [
-            (d.readonly, t!("workspace-status-readonly"), true),
-            (d.is_large(), t!("workspace-status-large-file"), false),
-        ] {
-            if active {
-                let icon_w = if locked { 12.0 } else { 0.0 };
-                let w = frame.measure(FontKind::Ui, size, text) + icon_w + 12.0;
-                chips.push((w, text, locked));
-            }
-        }
-    }
-
-    let extent = measure_dock_extent(
-        &[&update_rows, &picture_rows, &pdf_rows, &doc_rows],
-        &chips,
-        WRITING_STATUS_GAP,
-    );
-
-    let mut status_hits = Vec::new();
-    let dock_left = if extent > 0.0 {
-        let pill_h = PILL_H.min(bar.h);
-        let pill_w = (extent + PILL_PAD_X * 2.0).min((bar.w - PILL_MARGIN_R * 2.0).max(0.0));
-        let pill = Rect::new(
-            bar.right() - PILL_MARGIN_R - pill_w,
-            bar.bottom() - PILL_MARGIN_B.min((bar.h - pill_h) / 2.0).max(0.0) - pill_h,
-            pill_w,
-            pill_h,
-        );
-        draw_status_pill(frame, p, pill, bar);
-
-        let mut right = pill.right() - PILL_PAD_X;
-        let pill_clip = pill.intersect(bar);
-        for rows in [&update_rows, &picture_rows, &pdf_rows, &doc_rows] {
-            draw_synced_group(
-                frame,
-                app,
-                rows,
-                size,
-                WRITING_STATUS_GAP,
-                1.0,
-                pill,
-                &mut right,
-                &mut status_hits,
-            );
-        }
-        for (w, text, locked) in chips {
-            let chip = Rect::new(right - w, pill.y + 2.0, w, (pill.h - 4.0).max(12.0));
-            frame.rect_clipped(chip, p.sidebar_selected(), chip.h / 2.0, pill_clip);
-            let icon_w = if locked {
-                let cy = icon_center_y(app, chip, size);
-                icons::lock(frame, (chip.x + 10.0, cy), p.text_muted, pill_clip);
-                12.0
-            } else {
-                0.0
-            };
-            label(
-                frame,
-                app,
-                size,
-                (chip.x + 6.0 + icon_w, chip),
-                text,
-                p.text_muted,
-                pill_clip,
-            );
-            right = chip.x - WRITING_STATUS_GAP;
-        }
-        pill.x
-    } else {
-        bar.right()
-    };
-
-    let left_clip = Rect::new(bar.x, bar.y, (dock_left - 16.0 - bar.x).max(0.0), bar.h);
-    let room = left_clip.right() - (bar.x + 14.0);
-    if let Some(message) = app.status.message.as_deref()
-        && room > 60.0
-    {
-        let message = ellipsize(frame, message, size, room);
-        label(
-            frame,
-            app,
-            size,
-            (bar.x + 14.0, bar),
-            &message,
-            p.status_message,
-            left_clip,
-        );
-    }
-
-    app.status.motion = motion;
-    app.hits.status = status_hits;
-}
-
 /// 绘制状态栏，并更新路径段和右侧可点击项的命中区域（`StatusState::crumb_hits`、`StatusState::hits`）。
 pub(super) fn draw_status(app: &mut App, frame: &mut Frame<'_>) {
     let p = &{ app.palette };
     let bar = app.layout.status;
     if !app.status_bar_shown() {
+        app.hits.status.clear();
+        app.hits.status_capsules.clear();
         return;
     }
 
     if app.writing_workspace() {
-        draw_writing_status(app, frame, p, bar);
+        writing::draw_writing_bar(app, frame, p);
         return;
     }
+    app.hits.status_capsules.clear();
 
     frame.rect(bar, p.status_bar_bg);
     frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());

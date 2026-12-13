@@ -228,7 +228,6 @@ impl SettingsPage {
                     Setting::LayoutPreset,
                     Setting::TabBarMode,
                     Setting::UiZoom,
-                    Setting::StatusBar,
                     Setting::UiAnimations,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
@@ -267,10 +266,22 @@ impl SettingsPage {
                             Setting::FirstLineIndent,
                             Setting::LetterSpacing,
                             Setting::ContentWidth,
+                            Setting::TextDirection,
                             Setting::MarkdownLineNumbers,
                         ],
                     ),
                     group(t!("settings-section-interface"), interface_items),
+                    group_with_demo(
+                        t!("settings-section-status-bar"),
+                        SettingDemo::StatusBar,
+                        vec![
+                            Setting::StatusBarMode,
+                            Setting::WordCountUnit,
+                            Setting::StatusBarShowSelection,
+                            Setting::StatusBarDateFormat,
+                            Setting::StatusBarAutoFade,
+                        ],
+                    ),
                 ]
             }
             SettingsPage::Editor => vec![
@@ -649,24 +660,6 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
         items,
     };
     match entry {
-        Setting::StatusBar => vec![
-            Section {
-                title: Some(t!("settings-section-status-bar-items")),
-                demo: Some(SettingDemo::StatusBar),
-                items: vec![
-                    Setting::StatusBarShowWords,
-                    Setting::WordCountUnit,
-                    Setting::StatusBarShowLines,
-                    Setting::StatusBarShowReadTime,
-                    Setting::StatusBarShowModified,
-                    Setting::StatusBarShowCreated,
-                ],
-            },
-            group(
-                t!("settings-section-status-bar-date"),
-                vec![Setting::StatusBarDateFormat],
-            ),
-        ],
         Setting::ExportPresetsManager => vec![
             group(
                 t!("settings-section-export-subpage-preset"),

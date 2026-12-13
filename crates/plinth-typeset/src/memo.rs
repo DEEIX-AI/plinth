@@ -191,6 +191,7 @@ impl Para {
         self.weight.hash(h);
         self.align.hash(h);
         self.keep_spaces.hash(h);
+        self.direction.hash(h);
     }
 }
 

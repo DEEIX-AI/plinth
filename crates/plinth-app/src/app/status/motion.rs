@@ -50,10 +50,22 @@ pub enum StatusKey {
     ReadTime,
     /// 指向当前笔记的反向链接数。
     Backlinks,
-    /// 当前界面缩放比例（非 100% 时显示）。
-    Zoom,
+    /// 当前标题面包屑（或大纲入口）。
+    HeadingOutline,
     /// 光标位置、选中的字符数或多光标的选区个数。
     Position,
+    /// 拼写检查状态。
+    SpellCheck,
+    /// 合并后的编码与行尾显示（如 `UTF-8 · LF`）。
+    EncodingEol,
+    /// 专注模式开关。
+    FocusMode,
+    /// 打字机模式开关。
+    TypewriterMode,
+    /// 段落文字方向指示/切换（`Auto` / `LTR` / `RTL`）。
+    TextDirection,
+    /// 当前界面缩放比例（非 100% 时显示）。
+    Zoom,
     /// 行尾。
     LineEnding,
     /// 编码。
@@ -354,16 +366,5 @@ impl App {
             return true;
         }
         self.clock(STATUS_SLIDE).is_some()
-    }
-}
-
-#[cfg(test)]
-impl StatusMotion {
-    /// 返回状态栏最近一帧中记录的全部项与文案，按从左到右顺序排列。
-    pub(crate) fn entries(&self) -> Vec<(StatusKey, &str)> {
-        self.rows
-            .iter()
-            .map(|row| (row.key, row.text.as_str()))
-            .collect()
     }
 }

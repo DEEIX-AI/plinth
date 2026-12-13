@@ -568,6 +568,7 @@ fn lay_diagram(
         paragraph_gap: app.markdown_paragraph_gap(),
         first_line_indent: 0.0,
         letter_spacing: 0.0,
+        text_direction: plinth_typeset::TextDirection::Auto,
         token: &token,
         surface: p.editor_bg,
         accent: p.accent,
