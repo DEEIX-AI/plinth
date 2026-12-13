@@ -494,15 +494,22 @@ pub(crate) struct CodeLineSpan {
     pub(crate) fence: bool,
     /// 该行当前是否绘制（围栏行仅光标位于其上时绘制）。
     pub(crate) shown: bool,
+    /// 代码正文行号（从 `1` 起），围栏行为 `0`。
+    pub(crate) body_line: u32,
 }
 
 /// 围栏代码块原位修补索引。
 pub(crate) struct CodeBoxPatch {
     pub(crate) lang: Box<str>,
     pub(crate) width: f32,
-    pub(crate) pad: f32,
+    pub(crate) code_x: f32,
+    pub(crate) show_numbers: bool,
+    pub(crate) cell: f32,
+    pub(crate) number_size: f32,
+    pub(crate) number_color: Color,
     pub(crate) row: Row,
     pub(crate) bg_item: u32,
+    pub(crate) divider_item: Option<u32>,
     pub(crate) code_item: Option<u32>,
     pub(crate) lines: Vec<CodeLineSpan>,
     pub(crate) raw_len: usize,

@@ -150,3 +150,162 @@ fn block_layout_options_control_mermaid_task_strike_math_align_and_table_scroll(
         },
     );
 }
+
+#[test]
+fn live_fenced_code_block_preserves_line_numbers_and_divider() {
+    let source = "```rust\nlet alpha = 1;\nlet beta = 2;\n```\n";
+    let parsed = plinth_markdown::parse(source);
+    let block = &parsed.blocks[0];
+    let images = ();
+    crate::tests::draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            cx.line_numbers = true;
+            let preview = cx.layout_block(block, 360.0, env, None);
+            let preview_code_x = preview
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text {
+                        x,
+                        text,
+                        span: Some(_),
+                        ..
+                    } if text.contains("let") => Some(*x),
+                    _ => None,
+                })
+                .unwrap();
+
+            // Caret on opening fence reveals the fence line without numbering it; body starts at "1".
+            let fence_raw = Raw::new(
+                Arc::from(source),
+                0..source.len(),
+                source.len(),
+                2,
+                false,
+                None,
+            );
+            let live_at_fence = cx.layout_block(block, 360.0, env, Some(&fence_raw));
+            let fence_x = live_at_fence
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text {
+                        x,
+                        text,
+                        span: Some(_),
+                        ..
+                    } if text.contains("```rust") => Some(*x),
+                    _ => None,
+                })
+                .unwrap();
+            assert!((fence_x - preview_code_x).abs() < 0.01);
+
+            let numbers: Vec<&str> = live_at_fence
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text {
+                        text, span: None, ..
+                    } => Some(text.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(numbers, vec!["1", "2"]);
+            assert!(
+                live_at_fence
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, Item::Path { .. }))
+            );
+
+            // Caret on body line keeps identical x-alignment to preview and body line numbers.
+            let body_caret = source.find("beta").unwrap();
+            let body_raw = Raw::new(
+                Arc::from(source),
+                0..source.len(),
+                source.len(),
+                body_caret,
+                false,
+                None,
+            );
+            let live_at_body = cx.layout_block(block, 360.0, env, Some(&body_raw));
+            let live_code_x = live_at_body
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text {
+                        x,
+                        text,
+                        span: Some(_),
+                        ..
+                    } if text.contains("let") => Some(*x),
+                    _ => None,
+                })
+                .unwrap();
+            assert!((live_code_x - preview_code_x).abs() < 0.01);
+        },
+    );
+}
+
+#[test]
+fn huge_fenced_code_block_patch_preserves_line_numbers() {
+    use std::fmt::Write;
+    let mut source = String::from("```rust\n");
+    for i in 0..super::block::HUGE_CODE_LINES {
+        let _ = writeln!(source, "let v{i} = {i};");
+    }
+    source.push_str("```\n");
+    let parsed = plinth_markdown::parse(&source);
+    let block = &parsed.blocks[0];
+    let images = ();
+    crate::tests::draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            cx.line_numbers = true;
+            let caret = source.find("let v10 = 10;").unwrap();
+            let raw = Raw::new(
+                Arc::from(source.as_str()),
+                0..source.len(),
+                source.len(),
+                caret,
+                false,
+                None,
+            );
+            let mut laid = cx.layout_block(block, 420.0, env, Some(&raw));
+
+            let edited = source.replacen("let v10 = 10;", "let v10 = 9999;", 1);
+            let edited_parsed = plinth_markdown::parse(&edited);
+            let new_raw = Raw::new(
+                Arc::from(edited.as_str()),
+                0..edited.len(),
+                edited.len(),
+                caret + 2,
+                false,
+                None,
+            );
+            assert!(cx.patch_block(
+                &mut laid,
+                &edited_parsed.blocks[0],
+                false,
+                420.0,
+                env,
+                Some(&new_raw)
+            ));
+
+            let has_line_11 = laid.items.iter().any(
+                |item| matches!(item, Item::Text { text, span: None, .. } if text.as_ref() == "11"),
+            );
+            assert!(has_line_11);
+            assert!(
+                laid.items
+                    .iter()
+                    .any(|item| matches!(item, Item::Path { .. }))
+            );
+        },
+    );
+}
