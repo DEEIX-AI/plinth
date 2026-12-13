@@ -331,12 +331,16 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             header,
         );
         let sub_size = (app.fonts.ui + 2.0).round();
+        let sub_title = layout
+            .subpage_title
+            .as_deref()
+            .unwrap_or_else(|| sub_setting.label());
         widgets::label_bold(
             frame,
             app,
             sub_size,
             (back.x + 22.0, back),
-            sub_setting.label(),
+            sub_title,
             widgets::title_color(p),
             header,
         );

@@ -132,7 +132,7 @@ impl App {
                 self.reset_theme_mix();
             }
             Some(SettingsPart::ThemeStudio(studio_part)) => {
-                use crate::app::settings::theme_studio::ThemeStudioPart;
+                use crate::app::settings::theme_studio::{StudioColorChannel, ThemeStudioPart};
                 match studio_part {
                     ThemeStudioPart::Tab(tab) => self.theme_studio_set_tab(tab),
                     ThemeStudioPart::Shuffle => self.theme_studio_shuffle(),
@@ -146,6 +146,9 @@ impl App {
                     ThemeStudioPart::StylePreset(id) => self.theme_studio_apply_style(id),
                     ThemeStudioPart::ToggleSection(sec) => self.theme_studio_toggle_section(sec),
                     ThemeStudioPart::SelectHeading(lvl) => self.theme_studio_select_heading(lvl),
+                    ThemeStudioPart::SwatchToggle(field) => {
+                        self.theme_studio_toggle_picker(field);
+                    }
                     ThemeStudioPart::FieldEdit(field) => {
                         if studio_editing == Some(field) {
                             self.focus = Focus::ThemeStudioField;
@@ -155,11 +158,39 @@ impl App {
                         }
                     }
                     ThemeStudioPart::FieldReset(field) => self.theme_studio_clear_field(field),
+                    ThemeStudioPart::PickerSv
+                    | ThemeStudioPart::PickerHue
+                    | ThemeStudioPart::PickerAlpha => {
+                        let channel = match studio_part {
+                            ThemeStudioPart::PickerSv => StudioColorChannel::Sv,
+                            ThemeStudioPart::PickerHue => StudioColorChannel::Hue,
+                            _ => StudioColorChannel::Alpha,
+                        };
+                        if let Some(rect) = self
+                            .settings_layout()
+                            .theme_studio_layout
+                            .as_ref()
+                            .and_then(|s| s.picker_channel_rect(channel))
+                        {
+                            self.pointer.drag = Drag::StudioColorPicker { channel, rect };
+                            self.theme_studio_picker_drag(channel, rect, x, y);
+                        }
+                    }
+                    ThemeStudioPart::PickerSemantic(idx) => {
+                        self.theme_studio_picker_apply_semantic(idx);
+                    }
+                    ThemeStudioPart::PickerSwatch(idx) => {
+                        self.theme_studio_picker_apply_swatch(idx);
+                    }
+                    ThemeStudioPart::PickerClose => self.theme_studio_close_picker(),
                     ThemeStudioPart::MetricStep(metric, delta) => {
                         self.theme_studio_step_metric(metric, delta);
                     }
                     ThemeStudioPart::ChoiceCycle(choice) => self.theme_studio_cycle_choice(choice),
-                    ThemeStudioPart::FontCycle(slot) => self.theme_studio_cycle_font(slot),
+                    ThemeStudioPart::FontOpen(slot) => self.open_theme_studio_font_subpage(slot),
+                    ThemeStudioPart::RowSpot(_)
+                    | ThemeStudioPart::MetricRow(_)
+                    | ThemeStudioPart::ChoiceRow(_) => {}
                     ThemeStudioPart::SourceEditor => {
                         self.focus = Focus::ThemeStudioSource;
                         self.click_field(x, y);

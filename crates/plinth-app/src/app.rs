@@ -736,6 +736,11 @@ enum Drag {
         unit: diff::SelectUnit,
         origin: (usize, usize),
     },
+    /// 在主题工作室的拾色器色域面或滑条内拖动选色。
+    StudioColorPicker {
+        channel: crate::app::settings::theme_studio::StudioColorChannel,
+        rect: Rect,
+    },
 }
 
 /// 一次鼠标按下的记录，用于识别连击。

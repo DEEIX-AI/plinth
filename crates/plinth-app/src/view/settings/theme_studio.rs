@@ -1,14 +1,20 @@
-//! 「主题工作室」二级页面的绘制：实时文档微缩预览、分层配方、全 token 编辑与同步 TOML 源码编辑器。
+//! 「主题工作室」二级页面的绘制：吸顶解剖预览、6 分页栏、对齐双行表单、交互式拾色器与 TOML 编辑器。
+
+mod preview;
 
 use plinth_i18n::t;
-use plinth_render::{Faux, FontKind, Frame, Rect};
+use plinth_render::{FontKind, Frame, Rect};
+use plinth_theme::{Rgba, contrast};
+
+const WHITE: Rgba = Rgba::hex(0xFFFFFF);
 
 use super::super::*;
 use super::widgets;
 use crate::app::Focus;
+use crate::app::settings::theme_studio::meta::hsv_to_rgba;
 use crate::app::settings::theme_studio::{ThemeStudioPart, ThemeStudioTab};
 use crate::icons::Direction;
-use crate::layout::theme_studio::{StudioRow, ThemeStudioLayout, swatch_rect};
+use crate::layout::theme_studio::{ColorPickerLayout, StudioRow, ThemeStudioLayout};
 use crate::layout::{Setting, SettingsLayout, SettingsPart, settings_thumb};
 
 pub(super) fn draw(
@@ -17,12 +23,24 @@ pub(super) fn draw(
     _layout: &SettingsLayout,
     sub: &ThemeStudioLayout,
 ) -> Option<Rect> {
-    let clip = sub.scroll_body;
-    let mut caret = frame.within(clip, |frame| {
-        draw_preview_banner(app, frame, sub.preview_card, clip);
-        draw_top_controls(app, frame, sub, clip);
-        draw_content(app, frame, sub, clip)
+    // 1. 顶部固定吸顶区（实时解剖预览 + 操作按钮 + 6 分页 + 错误提示）
+    let sticky_clip = Rect::new(
+        sub.full_body.x,
+        sub.full_body.y,
+        sub.full_body.w,
+        (sub.scroll_body.y - sub.full_body.y).max(0.0),
+    );
+    frame.within(sticky_clip, |frame| {
+        preview::draw_preview_banner(app, frame, sub.preview_card, sticky_clip);
+        draw_top_controls(app, frame, sub, sticky_clip);
     });
+    if let Some(div) = sub.sticky_divider {
+        frame.rect(div, widgets::hairline(&app.palette));
+    }
+
+    // 2. 下方独立可滚动内容区
+    let clip = sub.scroll_body;
+    let mut caret = frame.within(clip, |frame| draw_content(app, frame, sub, clip));
 
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
@@ -39,221 +57,8 @@ pub(super) fn draw(
     caret
 }
 
-fn draw_preview_banner(app: &App, frame: &mut Frame<'_>, card: Rect, clip: Rect) {
-    if card.bottom() < clip.y || card.y > clip.bottom() {
-        return;
-    }
-    let Some(studio) = app.settings.theme_studio() else {
-        return;
-    };
-    let theme = studio
-        .preview_theme
-        .as_deref()
-        .unwrap_or(app.active_theme.as_ref());
-    let Some(variant) = theme.variant(studio.draft.dark) else {
-        widgets::card_surface(frame, &app.palette, card, clip);
-        return;
-    };
-    let p = &variant.palette;
-    let c = &variant.colors;
-    let s = &variant.style;
-
-    frame.rect_clipped(card, p.editor_bg, SETTINGS_CARD_RADIUS, clip);
-    let outline = icons::rounded_outline(card.x, card.y, card.w, card.h, SETTINGS_CARD_RADIUS);
-    frame.stroke(&outline, 1.0, p.border, clip);
-
-    // 左侧微缩侧栏条
-    let sb_w = 56.0;
-    let sb_rect = Rect::new(card.x + 1.0, card.y + 1.0, sb_w, (card.h - 2.0).max(0.0));
-    let inner_r = (SETTINGS_CARD_RADIUS - 1.0).max(0.0);
-    frame.rect_corners(sb_rect, p.sidebar_bg, [inner_r, 0.0, 0.0, inner_r], clip);
-    frame.rect_clipped(
-        Rect::new(sb_rect.right(), card.y + 1.0, 1.0, (card.h - 2.0).max(0.0)),
-        p.group_border,
-        0.0,
-        clip,
-    );
-    for (i, w) in [34.0_f32, 28.0, 38.0, 24.0].iter().enumerate() {
-        let line_y = card.y + 18.0 + i as f32 * 18.0;
-        let active = i == 1;
-        if active {
-            frame.rect_clipped(
-                Rect::new(sb_rect.x + 6.0, line_y - 4.0, sb_w - 12.0, 14.0),
-                p.selected,
-                3.0,
-                clip,
-            );
-        }
-        frame.rect_clipped(
-            Rect::new(sb_rect.x + 10.0, line_y, *w, 4.0),
-            if active { p.accent } else { p.text_muted },
-            2.0,
-            clip,
-        );
-    }
-
-    // 右侧微缩文档正文 + 引用 + 代码块 + WCAG 徽章
-    let doc_x = sb_rect.right() + 14.0;
-    let doc_w = (card.right() - 14.0 - doc_x).max(0.0);
-    let h1_color = c.headings[0].unwrap_or(p.text);
-    let link_color = c.link.unwrap_or(p.accent);
-    let quote_bar = c.quote_bar.unwrap_or(p.accent);
-
-    let title_y = card.y + 12.0;
-    let h1_rect = Rect::new(doc_x, title_y, doc_w, 20.0);
-    let h1_m = frame.metrics(FontKind::Heading, 15.0);
-    frame.text_faux(
-        FontKind::Heading,
-        Faux {
-            bold: true,
-            italic: false,
-            weight: s.headings[0].weight,
-        },
-        15.0,
-        doc_x,
-        baseline_in(h1_rect, h1_m.ascent, h1_m.descent),
-        &studio.draft.name,
-        h1_color,
-        h1_rect.intersect(clip),
-    );
-
-    // 右上角 WCAG 对比度状态胶囊
-    let wcag_ok = studio.diagnostics_errors.is_empty();
-    let badge_text = if wcag_ok {
-        t!("settings-studio-wcag-pass")
-    } else {
-        t!("settings-studio-wcag-warn")
-    };
-    let bw = frame.measure(FontKind::Ui, app.fonts.ui_small, badge_text) + 14.0;
-    let badge_rect = Rect::new(card.right() - 12.0 - bw, card.y + 11.0, bw, 20.0);
-    let badge_bg = if wcag_ok {
-        p.accent.alpha(if p.dark { 0.22 } else { 0.12 })
-    } else {
-        p.error.alpha(if p.dark { 0.24 } else { 0.14 })
-    };
-    let badge_fg = if wcag_ok { p.accent } else { p.error };
-    frame.rect_clipped(badge_rect, badge_bg, 10.0, clip);
-    let bx = badge_rect.x + 7.0;
-    let bm = frame.metrics(FontKind::Ui, app.fonts.ui_small);
-    frame.text_faux(
-        FontKind::Ui,
-        Faux::default(),
-        app.fonts.ui_small,
-        bx,
-        baseline_in(badge_rect, bm.ascent, bm.descent),
-        badge_text,
-        badge_fg,
-        badge_rect.intersect(clip),
-    );
-
-    // 正文与链接
-    let body_rect = Rect::new(doc_x, card.y + 36.0, doc_w, 18.0);
-    let bm_body = frame.metrics(FontKind::Body, 12.0);
-    let end_x = frame.text_faux(
-        FontKind::Body,
-        Faux::default(),
-        12.0,
-        doc_x,
-        baseline_in(body_rect, bm_body.ascent, bm_body.descent),
-        "纸面墨韵 · Typography ",
-        p.text,
-        body_rect.intersect(clip),
-    );
-    frame.text_faux(
-        FontKind::Body,
-        Faux::default(),
-        12.0,
-        end_x,
-        baseline_in(body_rect, bm_body.ascent, bm_body.descent),
-        "link",
-        link_color,
-        body_rect.intersect(clip),
-    );
-
-    // 引用与代码块双栏微缩块
-    let half_w = ((doc_w - 10.0) * 0.5).max(60.0);
-    let quote_rect = Rect::new(doc_x, card.y + 60.0, half_w, 36.0);
-    if s.quote == plinth_theme::QuoteStyle::Tinted {
-        frame.rect_clipped(
-            quote_rect,
-            c.quote_bg.unwrap_or(p.group_bg),
-            s.quote_radius.min(8.0),
-            clip,
-        );
-    }
-    if s.quote != plinth_theme::QuoteStyle::Plain {
-        frame.rect_clipped(
-            Rect::new(quote_rect.x, quote_rect.y + 2.0, 3.0, quote_rect.h - 4.0),
-            quote_bar,
-            1.5,
-            clip,
-        );
-    }
-    let qm = frame.metrics(FontKind::Body, 11.0);
-    frame.text_faux(
-        FontKind::Body,
-        Faux::default(),
-        11.0,
-        quote_rect.x + 10.0,
-        baseline_in(quote_rect, qm.ascent, qm.descent),
-        "引用与段落呼吸",
-        c.quote_text.unwrap_or(p.text_muted),
-        quote_rect.intersect(clip),
-    );
-
-    let code_rect = Rect::new(quote_rect.right() + 10.0, quote_rect.y, half_w, 36.0);
-    frame.rect_clipped(
-        code_rect,
-        c.code_bg.unwrap_or(p.group_bg),
-        s.code_radius.min(8.0),
-        clip,
-    );
-    if s.code == plinth_theme::CodeStyle::Outline {
-        let co = icons::rounded_outline(
-            code_rect.x,
-            code_rect.y,
-            code_rect.w,
-            code_rect.h,
-            s.code_radius.min(8.0),
-        );
-        frame.stroke(&co, 1.0, c.code_border.unwrap_or(p.border), clip);
-    }
-    let cm = frame.metrics(FontKind::Mono, 11.0);
-    let cy = baseline_in(code_rect, cm.ascent, cm.descent);
-    let kw_end = frame.text_faux(
-        FontKind::Mono,
-        Faux::default(),
-        11.0,
-        code_rect.x + 8.0,
-        cy,
-        "let ",
-        p.syntax_keyword,
-        code_rect.intersect(clip),
-    );
-    let fn_end = frame.text_faux(
-        FontKind::Mono,
-        Faux::default(),
-        11.0,
-        kw_end,
-        cy,
-        "theme ",
-        p.syntax_function,
-        code_rect.intersect(clip),
-    );
-    frame.text_faux(
-        FontKind::Mono,
-        Faux::default(),
-        11.0,
-        fn_end,
-        cy,
-        "= \"ok\"",
-        p.syntax_string,
-        code_rect.intersect(clip),
-    );
-}
-
 fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, clip: Rect) {
-    let p = &app.palette;
+    let p = &{ app.palette };
     for (part, rect, label, primary) in &sub.action_buttons {
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
@@ -319,7 +124,7 @@ fn draw_content(
     sub: &ThemeStudioLayout,
     clip: Rect,
 ) -> Option<Rect> {
-    let p = &app.palette;
+    let p = &{ app.palette };
     for (rect, title) in &sub.headings {
         widgets::section_heading(app, frame, *rect, title, clip);
     }
@@ -421,17 +226,14 @@ fn draw_content(
                     let border = if *active { p.accent } else { p.border };
                     let outline =
                         icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
-                    frame.stroke(&outline, 1.0, border, clip);
+                    frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
 
-                    let sw1 = Rect::new(rect.x + 10.0, rect.y + (rect.h - 14.0) / 2.0, 14.0, 14.0);
-                    let sw2 = Rect::new(sw1.right() - 4.0, sw1.y, 14.0, 14.0);
-                    frame.rect_clipped(sw1, *card_c, 7.0, clip);
-                    let o1 = icons::rounded_outline(sw1.x, sw1.y, sw1.w, sw1.h, 7.0);
-                    frame.stroke(&o1, 1.0, p.border, clip);
-                    frame.rect_clipped(sw2, *accent_c, 7.0, clip);
-
-                    let tx = sw2.right() + 8.0;
-                    let room = (rect.right() - 8.0 - tx).max(0.0);
+                    let sw1 = Rect::new(rect.x + 8.0, rect.y + (rect.h - 14.0) / 2.0, 14.0, 14.0);
+                    let sw2 = Rect::new(sw1.right() + 4.0, sw1.y + 2.0, 10.0, 10.0);
+                    frame.rect_clipped(sw1, *card_c, 3.0, clip);
+                    frame.rect_clipped(sw2, *accent_c, 3.0, clip);
+                    let tx = sw2.right() + 6.0;
+                    let room = (rect.right() - 6.0 - tx).max(0.0);
                     let shown = truncate_end(frame, name, app.fonts.ui_small, room);
                     ui_text_small(frame, app, tx, *rect, &shown, widgets::title_color(p), clip);
                 }
@@ -454,22 +256,31 @@ fn draw_content(
                     let border = if *active { p.accent } else { p.border };
                     let outline =
                         icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, RADIUS_ROW + 2.0);
-                    frame.stroke(&outline, 1.0, border, clip);
-
-                    let top = Rect::new(rect.x + 10.0, rect.y + 5.0, rect.w - 20.0, 18.0);
-                    let bot = Rect::new(rect.x + 10.0, rect.y + 23.0, rect.w - 20.0, 16.0);
-                    let sname = truncate_end(frame, name, app.fonts.ui_small, top.w);
-                    let sdesc = truncate_end(frame, desc, app.fonts.ui_small, bot.w);
+                    frame.stroke(&outline, if *active { 1.4 } else { 1.0 }, border, clip);
+                    let top = Rect::new(rect.x + 8.0, rect.y + 5.0, rect.w - 16.0, 18.0);
+                    let bot = Rect::new(rect.x + 8.0, rect.y + 23.0, rect.w - 16.0, 16.0);
+                    let t_shown = truncate_end(frame, name, app.fonts.ui_small, top.w);
+                    let d_shown = truncate_end(frame, desc, 10.5, bot.w);
                     ui_text_small(
                         frame,
                         app,
                         top.x,
                         top,
-                        &sname,
+                        &t_shown,
                         widgets::title_color(p),
                         clip,
                     );
-                    ui_text_small(frame, app, bot.x, bot, &sdesc, p.text_muted, clip);
+                    let m = frame.metrics(FontKind::Ui, 10.5);
+                    frame.text_faux(
+                        FontKind::Ui,
+                        plinth_render::Faux::default(),
+                        10.5,
+                        bot.x,
+                        baseline_in(bot, m.ascent, m.descent),
+                        &d_shown,
+                        p.text_muted,
+                        bot.intersect(clip),
+                    );
                 }
             }
             StudioRow::SectionToggle {
@@ -489,36 +300,32 @@ fn draw_content(
                 if hovered {
                     frame.rect_clipped(*row, p.hover, RADIUS_ROW, clip);
                 }
+                let dir = if *expanded {
+                    Direction::Down
+                } else {
+                    Direction::Right
+                };
                 icons::chevron(
                     frame,
                     (row.x + SETTINGS_INSET + 5.0, row.y + row.h / 2.0),
                     5.5,
-                    if *expanded {
-                        Direction::Down
-                    } else {
-                        Direction::Right
-                    },
+                    dir,
                     p.text_muted,
                     clip,
                 );
-                let shown = truncate_end(frame, label, app.fonts.ui, row.w - 120.0);
-                ui_text(
+                let lx = row.x + SETTINGS_INSET + 18.0;
+                let cw = frame.measure(FontKind::Ui, app.fonts.ui_small, count);
+                let cx = row.right() - SETTINGS_INSET - cw;
+                ui_text_small(frame, app, cx, *row, count, p.text_muted, clip);
+                let room = (cx - 10.0 - lx).max(0.0);
+                let shown = truncate_end(frame, label, app.fonts.ui, room);
+                widgets::label_bold(
                     frame,
                     app,
-                    row.x + SETTINGS_INSET + 18.0,
-                    *row,
+                    app.fonts.ui,
+                    (lx, *row),
                     &shown,
                     widgets::title_color(p),
-                    clip,
-                );
-                let cw = frame.measure(FontKind::Ui, app.fonts.ui_small, count);
-                ui_text_small(
-                    frame,
-                    app,
-                    row.right() - SETTINGS_INSET - cw,
-                    *row,
-                    count,
-                    p.text_muted,
                     clip,
                 );
             }
@@ -552,14 +359,16 @@ fn draw_content(
                     );
                 }
             }
-            StudioRow::Field {
+            StudioRow::ColorField {
                 field,
                 row,
+                swatch_rect,
                 field_rect,
                 reset_rect,
-                cycle_rect,
                 swatch,
-                label,
+                picker_open,
+                title,
+                desc,
                 value,
                 placeholder,
                 is_custom,
@@ -567,132 +376,172 @@ fn draw_content(
                 if row.bottom() < clip.y || row.y > clip.bottom() {
                     continue;
                 }
-                let label_room = (field_rect.x - 10.0 - (row.x + SETTINGS_INSET)).max(0.0);
-                let shown_label = truncate_end(frame, label, app.fonts.ui, label_room);
-                ui_text(
-                    frame,
+                draw_two_line_label(
                     app,
-                    row.x + SETTINGS_INSET,
+                    frame,
                     *row,
-                    &shown_label,
-                    widgets::title_color(p),
+                    (swatch_rect.x - 12.0 - (row.x + SETTINGS_INSET)).max(0.0),
+                    title,
+                    desc,
                     clip,
                 );
 
-                if let Some(rr) = reset_rect {
-                    let hovered = app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(
-                            *field,
-                        )));
-                    if hovered {
-                        frame.rect_clipped(*rr, p.hover, RADIUS_ROW, clip);
-                    }
-                    icons::close(frame, center(*rr), 5.5, p.text_muted, clip);
-                }
-                if let Some(cr) = cycle_rect
-                    && let crate::app::settings::theme_studio::ThemeStudioField::FontSlot(slot) =
-                        *field
-                {
-                    let hovered = app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FontCycle(slot)));
-                    widgets::button_sized(
-                        app,
-                        frame,
-                        *cr,
-                        t!("settings-studio-font-cycle"),
-                        app.fonts.ui_small,
-                        ButtonRole::Normal,
-                        true,
-                        hovered,
-                        clip,
-                    );
-                }
-
-                let editing_this = app
-                    .settings
-                    .theme_studio()
-                    .and_then(|s| s.editing.as_ref().map(|(f, _)| *f))
-                    == Some(*field);
-                let hovered = app.settings.hover
-                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldEdit(
+                // 左侧色块触发器（点击弹出/收起交互式拾色器）
+                let sw_hovered = app.settings.hover
+                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SwatchToggle(
                         *field,
                     )));
-                let radius = RADIUS_ROW + 1.0;
-                if editing_this {
-                    frame.rect_clipped(*field_rect, widgets::card_bg(p), radius, clip);
-                    let outline = icons::rounded_outline(
-                        field_rect.x,
-                        field_rect.y,
-                        field_rect.w,
-                        field_rect.h,
-                        radius,
-                    );
-                    frame.stroke(&outline, 1.5, p.accent, clip);
+                draw_checkerboard(frame, *swatch_rect, clip);
+                frame.rect_clipped(*swatch_rect, *swatch, RADIUS_ROW, clip);
+                let sw_border = if *picker_open || sw_hovered {
+                    p.accent
                 } else {
-                    frame.rect_clipped(*field_rect, widgets::pill_bg(p, hovered), radius, clip);
-                    let outline = icons::rounded_outline(
-                        field_rect.x,
-                        field_rect.y,
-                        field_rect.w,
-                        field_rect.h,
-                        radius,
-                    );
-                    frame.stroke(&outline, 1.0, p.border, clip);
+                    p.border
+                };
+                let sw_outline = icons::rounded_outline(
+                    swatch_rect.x,
+                    swatch_rect.y,
+                    swatch_rect.w,
+                    swatch_rect.h,
+                    RADIUS_ROW,
+                );
+                frame.stroke(
+                    &sw_outline,
+                    if *picker_open { 1.6 } else { 1.0 },
+                    sw_border,
+                    clip,
+                );
+
+                // 中间 Hex / $token 文本框
+                let c = draw_inline_text_box(
+                    app,
+                    frame,
+                    *field,
+                    *field_rect,
+                    value,
+                    placeholder,
+                    *is_custom,
+                    clip,
+                );
+                if caret.is_none() {
+                    caret = c;
                 }
 
-                let mut text_area = field_rect.inset(8.0, 0.0);
-                if let Some(sw) = swatch {
-                    let sr = swatch_rect(*field_rect);
-                    frame.rect_clipped(sr, *sw, 4.0, clip);
-                    let so = icons::rounded_outline(sr.x, sr.y, sr.w, sr.h, 4.0);
-                    frame.stroke(&so, 1.0, p.border, clip);
-                    text_area = Rect::new(
-                        sr.right() + 6.0,
-                        field_rect.y,
-                        (field_rect.right() - 8.0 - (sr.right() + 6.0)).max(0.0),
-                        field_rect.h,
-                    );
+                // 最右侧固定位置重置按钮槽
+                if let Some(rr) = reset_rect {
+                    draw_reset_btn(app, frame, *field, *rr, clip);
                 }
-
-                if editing_this {
-                    let focused = app.focus == Focus::ThemeStudioField;
-                    if let Some((_, mut tf)) = app
-                        .settings
-                        .theme_studio_mut()
-                        .and_then(|s| s.editing.take())
-                    {
-                        let c = super::super::fields::draw_bar_field(
-                            app,
-                            frame,
-                            text_area,
-                            &mut tf,
-                            placeholder,
-                            focused,
-                        );
-                        if caret.is_none() {
-                            caret = c;
-                        }
-                        if let Some(s) = app.settings.theme_studio_mut() {
-                            s.editing = Some((*field, tf));
-                        }
-                    }
-                } else {
-                    let (shown, color) = if value.is_empty() {
-                        (
-                            truncate_end(frame, placeholder, app.fonts.ui_small, text_area.w),
-                            p.text_dim,
-                        )
+            }
+            StudioRow::ColorPicker(cp) => {
+                if cp.row.bottom() < clip.y || cp.row.y > clip.bottom() {
+                    continue;
+                }
+                draw_color_picker(app, frame, cp, clip);
+            }
+            StudioRow::TextField {
+                field,
+                row,
+                field_rect,
+                reset_rect,
+                title,
+                desc,
+                value,
+                placeholder,
+                is_custom,
+            } => {
+                if row.bottom() < clip.y || row.y > clip.bottom() {
+                    continue;
+                }
+                draw_two_line_label(
+                    app,
+                    frame,
+                    *row,
+                    (field_rect.x - 12.0 - (row.x + SETTINGS_INSET)).max(0.0),
+                    title,
+                    desc,
+                    clip,
+                );
+                let c = draw_inline_text_box(
+                    app,
+                    frame,
+                    *field,
+                    *field_rect,
+                    value,
+                    placeholder,
+                    *is_custom,
+                    clip,
+                );
+                if caret.is_none() {
+                    caret = c;
+                }
+                if let Some(rr) = reset_rect {
+                    draw_reset_btn(app, frame, *field, *rr, clip);
+                }
+            }
+            StudioRow::FontLink {
+                slot,
+                field,
+                row,
+                chevron_rect,
+                reset_rect,
+                title,
+                desc,
+                value,
+                placeholder,
+                is_custom,
+            } => {
+                if row.bottom() < clip.y || row.y > clip.bottom() {
+                    continue;
+                }
+                let hovered = app.settings.hover
+                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FontOpen(*slot)));
+                if hovered {
+                    frame.rect_clipped(*row, p.hover, RADIUS_ROW, clip);
+                }
+                let val_max_x = chevron_rect.x - 6.0;
+                let shown_val = if value.is_empty() { placeholder } else { value };
+                let vw = frame
+                    .measure(FontKind::Ui, app.fonts.ui_small, shown_val)
+                    .min(168.0);
+                let vx = (val_max_x - vw).max(row.x + SETTINGS_INSET + 150.0);
+                draw_two_line_label(
+                    app,
+                    frame,
+                    *row,
+                    (vx - 12.0 - (row.x + SETTINGS_INSET)).max(0.0),
+                    title,
+                    desc,
+                    clip,
+                );
+                let val_trunc = truncate_end(
+                    frame,
+                    shown_val,
+                    app.fonts.ui_small,
+                    (val_max_x - vx).max(0.0),
+                );
+                ui_text_small(
+                    frame,
+                    app,
+                    vx,
+                    *row,
+                    &val_trunc,
+                    if *is_custom {
+                        widgets::title_color(p)
                     } else {
-                        (
-                            ellipsize(frame, value, app.fonts.ui_small, text_area.w),
-                            if *is_custom {
-                                widgets::title_color(p)
-                            } else {
-                                p.text_muted
-                            },
-                        )
-                    };
-                    ui_text_small(frame, app, text_area.x, text_area, &shown, color, clip);
+                        p.text_muted
+                    },
+                    clip,
+                );
+                icons::chevron(
+                    frame,
+                    center(*chevron_rect),
+                    5.5,
+                    Direction::Right,
+                    if hovered { p.text } else { p.text_muted },
+                    clip,
+                );
+                if let Some(rr) = reset_rect {
+                    draw_reset_btn(app, frame, *field, *rr, clip);
                 }
             }
             StudioRow::Stepper {
@@ -904,4 +753,338 @@ fn draw_content(
         }
     }
     caret
+}
+
+fn draw_two_line_label(
+    app: &App,
+    frame: &mut Frame<'_>,
+    row: Rect,
+    room: f32,
+    title: &str,
+    desc: &str,
+    clip: Rect,
+) {
+    if room <= 12.0 {
+        return;
+    }
+    let p = &{ app.palette };
+    let x = row.x + SETTINGS_INSET;
+    let top = Rect::new(x, row.y + 5.0, room, 19.0);
+    let bot = Rect::new(x, row.y + 24.0, room, 16.0);
+    let shown_title = truncate_end(frame, title, app.fonts.ui, room);
+    ui_text(
+        frame,
+        app,
+        x,
+        top,
+        &shown_title,
+        widgets::title_color(p),
+        clip,
+    );
+
+    let shown_desc = truncate_end(frame, desc, 11.0, room);
+    let dm = frame.metrics(FontKind::Ui, 11.0);
+    frame.text_faux(
+        FontKind::Ui,
+        plinth_render::Faux::default(),
+        11.0,
+        x,
+        baseline_in(bot, dm.ascent, dm.descent),
+        &shown_desc,
+        widgets::desc_color(p),
+        bot.intersect(clip),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_inline_text_box(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    field: crate::app::settings::theme_studio::ThemeStudioField,
+    field_rect: Rect,
+    value: &str,
+    placeholder: &str,
+    is_custom: bool,
+    clip: Rect,
+) -> Option<Rect> {
+    let p = &{ app.palette };
+    let editing_this = app
+        .settings
+        .theme_studio()
+        .and_then(|s| s.editing.as_ref().map(|(f, _)| *f))
+        == Some(field);
+    let hovered =
+        app.settings.hover == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldEdit(field)));
+    let radius = RADIUS_ROW + 1.0;
+    if editing_this {
+        frame.rect_clipped(field_rect, widgets::card_bg(p), radius, clip);
+        let outline = icons::rounded_outline(
+            field_rect.x,
+            field_rect.y,
+            field_rect.w,
+            field_rect.h,
+            radius,
+        );
+        frame.stroke(&outline, 1.5, p.accent, clip);
+    } else {
+        frame.rect_clipped(field_rect, widgets::pill_bg(p, hovered), radius, clip);
+        let outline = icons::rounded_outline(
+            field_rect.x,
+            field_rect.y,
+            field_rect.w,
+            field_rect.h,
+            radius,
+        );
+        frame.stroke(&outline, 1.0, p.border, clip);
+    }
+
+    let text_area = field_rect.inset(8.0, 0.0);
+    if editing_this {
+        let focused = app.focus == Focus::ThemeStudioField;
+        if let Some((_, mut tf)) = app
+            .settings
+            .theme_studio_mut()
+            .and_then(|s| s.editing.take())
+        {
+            let c = super::super::fields::draw_bar_field(
+                app,
+                frame,
+                text_area,
+                &mut tf,
+                placeholder,
+                focused,
+            );
+            if let Some(s) = app.settings.theme_studio_mut() {
+                s.editing = Some((field, tf));
+            }
+            return c;
+        }
+        return None;
+    }
+
+    let (shown, color) = if value.is_empty() {
+        (
+            truncate_end(frame, placeholder, app.fonts.ui_small, text_area.w),
+            p.text_dim,
+        )
+    } else {
+        (
+            ellipsize(frame, value, app.fonts.ui_small, text_area.w),
+            if is_custom {
+                widgets::title_color(p)
+            } else {
+                p.text_muted
+            },
+        )
+    };
+    ui_text_small(frame, app, text_area.x, text_area, &shown, color, clip);
+    None
+}
+
+fn draw_reset_btn(
+    app: &App,
+    frame: &mut Frame<'_>,
+    field: crate::app::settings::theme_studio::ThemeStudioField,
+    rect: Rect,
+    clip: Rect,
+) {
+    let p = &{ app.palette };
+    let hovered = app.settings.hover
+        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(
+            field,
+        )));
+    if hovered {
+        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
+    }
+    icons::close(frame, center(rect), 5.5, p.text_muted, clip);
+}
+
+fn draw_checkerboard(frame: &mut Frame<'_>, rect: Rect, clip: Rect) {
+    let cell = 5.0;
+    let cols = (rect.w / cell).ceil() as usize;
+    let rows = (rect.h / cell).ceil() as usize;
+    let c1 = Rgba::hex(0xCCCCCC);
+    let c2 = Rgba::hex(0x999999);
+    for r in 0..rows {
+        for col in 0..cols {
+            let x = rect.x + col as f32 * cell;
+            let y = rect.y + r as f32 * cell;
+            let w = (rect.right() - x).min(cell);
+            let h = (rect.bottom() - y).min(cell);
+            if w > 0.0 && h > 0.0 {
+                frame.rect_clipped(
+                    Rect::new(x, y, w, h),
+                    if (r + col).is_multiple_of(2) { c1 } else { c2 },
+                    0.0,
+                    clip,
+                );
+            }
+        }
+    }
+}
+
+fn draw_color_picker(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLayout, clip: Rect) {
+    let p = &{ app.palette };
+    frame.rect_clipped(cp.card, widgets::card_bg(p), SETTINGS_CARD_RADIUS, clip);
+    let outline = icons::rounded_outline(
+        cp.card.x,
+        cp.card.y,
+        cp.card.w,
+        cp.card.h,
+        SETTINGS_CARD_RADIUS,
+    );
+    frame.stroke(&outline, 1.0, p.accent.alpha(0.55), clip);
+
+    // 1. 2D 饱和度 × 明度色域格 (20×14 分块采样，零额外缓冲区且顺滑可读)
+    let cols = 20usize;
+    let rows = 14usize;
+    let cw = cp.sv_rect.w / cols as f32;
+    let ch = cp.sv_rect.h / rows as f32;
+    for r in 0..rows {
+        let v = 1.0 - (r as f32 + 0.5) / rows as f32;
+        for c in 0..cols {
+            let s = (c as f32 + 0.5) / cols as f32;
+            let cell = Rect::new(
+                cp.sv_rect.x + c as f32 * cw,
+                cp.sv_rect.y + r as f32 * ch,
+                cw + 0.6,
+                ch + 0.6,
+            );
+            frame.rect_clipped(cell, hsv_to_rgba(cp.state.h, s, v, 1.0), 0.0, clip);
+        }
+    }
+    let svo = icons::rounded_outline(cp.sv_rect.x, cp.sv_rect.y, cp.sv_rect.w, cp.sv_rect.h, 4.0);
+    frame.stroke(&svo, 1.0, p.border, clip);
+    let tx = cp.sv_rect.x + cp.state.s.clamp(0.0, 1.0) * cp.sv_rect.w;
+    let ty = cp.sv_rect.y + (1.0 - cp.state.v.clamp(0.0, 1.0)) * cp.sv_rect.h;
+    let thumb = Rect::new(tx - 5.5, ty - 5.5, 11.0, 11.0);
+    frame.rect_clipped(thumb, cp.current_color.alpha(1.0), 5.5, clip);
+    let to = icons::rounded_outline(thumb.x, thumb.y, thumb.w, thumb.h, 5.5);
+    frame.stroke(&to, 1.6, WHITE, clip);
+
+    // 2. 色相条 (36 段彩虹梯度 + 滑动游标)
+    let h_segs = 36usize;
+    let hsw = cp.hue_rect.w / h_segs as f32;
+    for i in 0..h_segs {
+        let hue = (i as f32 + 0.5) / h_segs as f32 * 360.0;
+        frame.rect_clipped(
+            Rect::new(
+                cp.hue_rect.x + i as f32 * hsw,
+                cp.hue_rect.y,
+                hsw + 0.6,
+                cp.hue_rect.h,
+            ),
+            hsv_to_rgba(hue, 1.0, 1.0, 1.0),
+            0.0,
+            clip,
+        );
+    }
+    let ho = icons::rounded_outline(
+        cp.hue_rect.x,
+        cp.hue_rect.y,
+        cp.hue_rect.w,
+        cp.hue_rect.h,
+        4.0,
+    );
+    frame.stroke(&ho, 1.0, p.border, clip);
+    let hx = cp.hue_rect.x + (cp.state.h / 360.0).clamp(0.0, 1.0) * cp.hue_rect.w;
+    frame.rect_clipped(
+        Rect::new(hx - 2.5, cp.hue_rect.y - 1.5, 5.0, cp.hue_rect.h + 3.0),
+        WHITE,
+        2.5,
+        clip,
+    );
+
+    // 3. 透明度条 (棋盘格底 + 16 段渐变 + 游标)
+    draw_checkerboard(frame, cp.alpha_rect, clip);
+    let a_segs = 16usize;
+    let asw = cp.alpha_rect.w / a_segs as f32;
+    for i in 0..a_segs {
+        let alpha = (i as f32 + 0.5) / a_segs as f32;
+        frame.rect_clipped(
+            Rect::new(
+                cp.alpha_rect.x + i as f32 * asw,
+                cp.alpha_rect.y,
+                asw + 0.6,
+                cp.alpha_rect.h,
+            ),
+            cp.current_color.alpha(alpha),
+            0.0,
+            clip,
+        );
+    }
+    let ao = icons::rounded_outline(
+        cp.alpha_rect.x,
+        cp.alpha_rect.y,
+        cp.alpha_rect.w,
+        cp.alpha_rect.h,
+        4.0,
+    );
+    frame.stroke(&ao, 1.0, p.border, clip);
+    let ax = cp.alpha_rect.x + cp.state.a.clamp(0.0, 1.0) * cp.alpha_rect.w;
+    frame.rect_clipped(
+        Rect::new(ax - 2.5, cp.alpha_rect.y - 1.5, 5.0, cp.alpha_rect.h + 3.0),
+        WHITE,
+        2.5,
+        clip,
+    );
+
+    // 右上角关闭拾色器按钮
+    let close_hov =
+        app.settings.hover == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerClose));
+    if close_hov {
+        frame.rect_clipped(cp.close_rect, p.hover, RADIUS_ROW, clip);
+    }
+    icons::close(frame, center(cp.close_rect), 6.0, p.text_muted, clip);
+
+    // 4. 语义变量快捷绑定胶囊 (`$frame`, `$card`, `$text`, ...)
+    for &(idx, rect, label) in &cp.semantic_rects {
+        let hovered = app.settings.hover
+            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSemantic(
+                idx,
+            )));
+        widgets::button_sized(
+            app,
+            frame,
+            rect,
+            label,
+            11.0,
+            ButtonRole::Normal,
+            true,
+            hovered,
+            clip,
+        );
+    }
+
+    // 5. 12 个极性协调快速色板圆点 + 与纸面对比度指示
+    for &(idx, rect, col) in &cp.swatch_rects {
+        let hovered = app.settings.hover
+            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSwatch(
+                idx,
+            )));
+        frame.rect_clipped(rect, col, 4.0, clip);
+        let so = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, 4.0);
+        frame.stroke(
+            &so,
+            if hovered { 1.6 } else { 0.8 },
+            if hovered { p.accent } else { p.border },
+            clip,
+        );
+    }
+    if let Some((_, last_rect, _)) = cp.swatch_rects.last() {
+        let card_c = app
+            .settings
+            .theme_studio()
+            .and_then(|s| s.preview_theme.as_ref())
+            .and_then(|t| t.variant(app.palette.dark))
+            .map_or(p.editor_bg, |v| v.palette.editor_bg);
+        let ratio = contrast(cp.current_color.over(card_c), card_c);
+        let rx = last_rect.right() + 10.0;
+        let rw = (cp.card.right() - 10.0 - rx).max(0.0);
+        if rw > 42.0 {
+            let label = format!("{ratio:.1}:1");
+            let info_rect = Rect::new(rx, last_rect.y, rw, last_rect.h);
+            ui_text_small(frame, app, rx, info_rect, &label, p.text_muted, clip);
+        }
+    }
 }

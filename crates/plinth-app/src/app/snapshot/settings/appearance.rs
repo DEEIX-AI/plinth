@@ -157,14 +157,36 @@ fn theme_studio_opens_paints_all_tabs_and_restores_preview_on_close() {
     use crate::app::settings::theme_studio::{ThemeStudioSection, ThemeStudioTab};
     for tab in ThemeStudioTab::ALL {
         app.theme_studio_set_tab(tab);
+        if tab == ThemeStudioTab::Interface {
+            for sec in [
+                ThemeStudioSection::UiFrame,
+                ThemeStudioSection::UiControls,
+                ThemeStudioSection::UiEditor,
+            ] {
+                if !app
+                    .settings
+                    .theme_studio()
+                    .unwrap()
+                    .is_section_expanded(sec)
+                {
+                    app.theme_studio_toggle_section(sec);
+                }
+            }
+        }
         if tab == ThemeStudioTab::Colors {
             for sec in [
-                ThemeStudioSection::Chrome,
                 ThemeStudioSection::Syntax,
                 ThemeStudioSection::Alerts,
                 ThemeStudioSection::Ansi,
             ] {
-                app.theme_studio_toggle_section(sec);
+                if !app
+                    .settings
+                    .theme_studio()
+                    .unwrap()
+                    .is_section_expanded(sec)
+                {
+                    app.theme_studio_toggle_section(sec);
+                }
             }
         }
         paint(&mut app);
@@ -280,6 +302,88 @@ fn theme_studio_layers_locks_presets_field_sync_and_source_roundtrip() {
             .name,
         "Studio Edited"
     );
+    paint(&mut app);
+
+    // 交互式拾色器：打开 UI Token (`top_bar_bg`) 拾色器、拖动调色、切换语义变量与预设色卡。
+    use crate::app::settings::theme_studio::StudioColorChannel;
+    app.theme_studio_set_tab(ThemeStudioTab::Interface);
+    app.theme_studio_toggle_picker(ThemeStudioField::Chrome(0));
+    assert!(app.settings.theme_studio().unwrap().color_picker.is_some());
+    paint(&mut app);
+    let sv_rect = app
+        .settings_layout()
+        .theme_studio_layout
+        .as_ref()
+        .and_then(|s| s.picker_channel_rect(StudioColorChannel::Sv))
+        .unwrap();
+    app.theme_studio_picker_drag(
+        StudioColorChannel::Sv,
+        sv_rect,
+        sv_rect.x + sv_rect.w * 0.75,
+        sv_rect.y + sv_rect.h * 0.25,
+    );
+    app.theme_studio_picker_end_drag();
+    let dragged_top_bar = app
+        .settings
+        .theme_studio()
+        .unwrap()
+        .draft
+        .chrome
+        .get("top_bar_bg")
+        .cloned()
+        .unwrap();
+    assert!(dragged_top_bar.starts_with('#'));
+    assert!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .source_editor
+            .text()
+            .contains(&dragged_top_bar)
+    );
+    app.theme_studio_picker_apply_semantic(0);
+    assert_eq!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .draft
+            .chrome
+            .get("top_bar_bg")
+            .map(String::as_str),
+        Some("$frame")
+    );
+    app.theme_studio_picker_apply_swatch(0);
+    assert_ne!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .draft
+            .chrome
+            .get("top_bar_bg")
+            .map(String::as_str),
+        Some("$frame")
+    );
+    app.theme_studio_close_picker();
+
+    // 从主题工作室字体槽位下钻至原生字体选择页并无损返回。
+    app.theme_studio_set_tab(ThemeStudioTab::Typography);
+    app.open_theme_studio_font_subpage(0);
+    assert!(app.settings.font_subpage().is_some());
+    paint(&mut app);
+    if let Some(first_font) = plinth_render::installed_fonts()
+        .iter()
+        .position(|f| f.latin && plinth_theme::is_safe_font_family(&f.name))
+    {
+        let expected_font = plinth_render::installed_fonts()[first_font].name.clone();
+        app.font_subpage_toggle_family(first_font);
+        assert!(app.close_settings_subpage());
+        let studio = app.settings.theme_studio().unwrap();
+        assert!(studio.draft.ui_font.contains(&expected_font));
+        assert!(studio.source_editor.text().contains(&expected_font));
+    } else {
+        assert!(app.close_settings_subpage());
+        assert!(app.settings.theme_studio().is_some());
+    }
     paint(&mut app);
 
     let _ = std::fs::remove_dir_all(&dir);

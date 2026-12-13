@@ -432,7 +432,10 @@ impl App {
         let font_subpage = self.settings.font_subpage();
         let theme_studio = self.settings.theme_studio();
         let font_catalog = self.filtered_catalog_indices();
-        let font_chain_len = font_subpage.map_or(0, |sub| self.font_chain_for(sub.setting).len());
+        let font_chain_len = font_subpage.map_or(0, |_| self.active_font_chain().len());
+        let font_subpage_title = font_subpage
+            .and_then(|sub| sub.studio_slot)
+            .map(|slot| theme_studio::font_slot_labels()[slot]);
         let view = SettingsView {
             page: self.settings.selected.page().unwrap_or_default(),
             query: self.settings.search.text(),
@@ -450,6 +453,7 @@ impl App {
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             sync_folders: &sync_folders,
             font_subpage: font_subpage.map(|sub| sub.setting),
+            font_subpage_title,
             theme_studio: theme_studio.map(|sub| (sub, &self.active_theme)),
             detail_subpage: self.detail_subpage_setting(),
             font_chain_len,

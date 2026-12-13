@@ -18,7 +18,7 @@ pub(super) fn draw(
     _layout: &SettingsLayout,
     sub: &FontSubpageLayout,
 ) -> Option<Rect> {
-    let chain = app.font_chain_for(sub.setting);
+    let chain = app.active_font_chain();
     let clip = sub.scroll_body;
     let mut caret = frame.within(clip, |frame| {
         draw_chain_section(app, frame, sub, &chain, clip);
@@ -376,7 +376,7 @@ fn draw_catalog_section(
         let Some(family) = installed.get(installed_idx) else {
             continue;
         };
-        let rank = app.font_chain_position(sub.setting, &family.name);
+        let rank = app.active_font_chain_position(&family.name);
         let hovered = app.settings.hover == Some(SettingsPart::FontCatalogRow(installed_idx));
         if hovered {
             frame.rect_clipped(row, p.hover, RADIUS_ROW, clip);

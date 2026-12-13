@@ -40,10 +40,14 @@ impl FontFilter {
     }
 }
 
-/// 字体二级页面状态（位于 `02 · 外观` 内下钻，按 `Esc` 或点击 `<` 返回按钮恢复入口滚动与选中项）。
+/// 字体二级页面状态（位于 `02 · 外观` 或「主题工作室」内下钻，按 `Esc` 或点击 `<` 返回按钮恢复）。
 #[derive(Debug)]
 pub struct FontSubpageState {
     pub setting: Setting,
+    /// 若从「主题工作室」进入，则为 9 个字体槽位下标 (`0..9`)。
+    pub studio_slot: Option<usize>,
+    /// 从主题工作室进入时暂存的工作室完整状态，返回时无损恢复。
+    pub return_studio: Option<Box<super::theme_studio::ThemeStudioState>>,
     pub return_scroll: f32,
     pub return_selected: Option<Setting>,
     pub search: TextField,
@@ -60,12 +64,48 @@ impl FontSubpageState {
         };
         Self {
             setting,
+            studio_slot: None,
+            return_studio: None,
             return_scroll,
             return_selected,
             search: TextField::with_text("", false),
             filter,
             custom_error: None,
         }
+    }
+
+    /// 从主题工作室的某一个字体槽位（`0..9`）打开复用的字体选择二级页面。
+    pub fn new_for_studio(
+        slot: usize,
+        studio: Box<super::theme_studio::ThemeStudioState>,
+        return_scroll: f32,
+    ) -> Self {
+        let setting = studio_slot_setting(slot);
+        let filter = match slot {
+            6 => FontFilter::Monospace,
+            1 | 3 | 5 | 7 | 8 => FontFilter::Cjk,
+            _ => FontFilter::All,
+        };
+        Self {
+            setting,
+            studio_slot: Some(slot),
+            return_studio: Some(studio),
+            return_scroll,
+            return_selected: Some(Setting::ThemeStudio),
+            search: TextField::with_text("", false),
+            filter,
+            custom_error: None,
+        }
+    }
+}
+
+/// 将主题工作室的字体槽位下标（0..9）映射到字体二级页所需的预览类别。
+pub(crate) fn studio_slot_setting(slot: usize) -> Setting {
+    match slot {
+        0 | 1 => Setting::UiFont,
+        2 | 3 | 8 => Setting::BodyFont,
+        4 | 5 => Setting::HeadingFont,
+        _ => Setting::CodeFont,
     }
 }
 
@@ -84,11 +124,6 @@ pub(crate) fn font_entry_matches(entry: &str, family_name: &str) -> bool {
 }
 
 impl App {
-    /// 当前正在浏览的字体二级页对应的设置项；未进入二级页时为 `None`。
-    pub(crate) fn font_subpage_setting(&self) -> Option<Setting> {
-        self.settings.font_subpage().map(|sub| sub.setting)
-    }
-
     /// 从 `外观 → 字体` 行下钻进入对应字体槽位的二级页面，保存原滚动位置和选中项。
     pub(crate) fn open_font_subpage(&mut self, setting: Setting) {
         if !setting.opens_font_subpage() {
@@ -122,11 +157,105 @@ impl App {
             .collect()
     }
 
-    /// 若 `family_name` 已在 `setting` 的降级链中，返回其 0-based 优先级下标。
-    pub(crate) fn font_chain_position(&self, setting: Setting, family_name: &str) -> Option<usize> {
-        plinth_config::font_list(self.font_value(setting).as_deref())
-            .into_iter()
+    /// 返回当前打开字体二级页正在编辑的字体链（支持普通配置项与主题工作室槽位）。
+    pub(crate) fn active_font_chain(&self) -> Vec<String> {
+        let Some(sub) = self.settings.font_subpage() else {
+            return Vec::new();
+        };
+        if let (Some(slot), Some(studio)) = (sub.studio_slot, sub.return_studio.as_ref()) {
+            return super::theme_studio::font_slot_list(&studio.draft, slot)
+                .cloned()
+                .unwrap_or_default();
+        }
+        self.font_chain_for(sub.setting)
+    }
+
+    /// 返回 `family_name` 在当前打开字体二级页链中的 0-based 下标。
+    pub(crate) fn active_font_chain_position(&self, family_name: &str) -> Option<usize> {
+        self.active_font_chain()
+            .iter()
             .position(|entry| font_entry_matches(entry, family_name))
+    }
+
+    /// 校验并将有序字体链写入当前打开的目标（普通配置或主题工作室草稿并实时刷新预览）。
+    pub(crate) fn apply_active_font_chain(&mut self, chain: Vec<String>) -> Result<(), String> {
+        let mut clean: Vec<String> = Vec::new();
+        for entry in chain {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() || clean.iter().any(|e| font_entry_matches(e, trimmed)) {
+                continue;
+            }
+            clean.push(trimmed.to_owned());
+            if clean.len() >= MAX_FONT_CHAIN {
+                break;
+            }
+        }
+        let value = (!clean.is_empty()).then(|| clean.join(", "));
+        if let Some(message) = font_error(&value) {
+            return Err(message);
+        }
+
+        let Some((studio_slot, setting)) = self
+            .settings
+            .font_subpage()
+            .map(|sub| (sub.studio_slot, sub.setting))
+        else {
+            return Ok(());
+        };
+
+        if let Some(slot) = studio_slot {
+            let previous_chain = self
+                .settings
+                .font_subpage()
+                .and_then(|sub| sub.return_studio.as_ref())
+                .and_then(|st| super::theme_studio::font_slot_list(&st.draft, slot).cloned())
+                .unwrap_or_default();
+            let previous_preview = self.theme_preview.clone();
+            let Some(mut trial) = self
+                .settings
+                .font_subpage()
+                .and_then(|sub| sub.return_studio.as_ref())
+                .map(|st| st.draft.clone())
+            else {
+                return Ok(());
+            };
+            super::theme_studio::set_font_slot_list(&mut trial, slot, clean);
+            let (theme, _diag) = trial.resolve().map_err(|e| e.to_string())?;
+            let arc = std::sync::Arc::new(theme);
+            let dark = trial.dark;
+            if let Some(studio) = self
+                .settings
+                .font_subpage_mut()
+                .and_then(|sub| sub.return_studio.as_mut())
+            {
+                studio.draft = trial;
+                studio.preview_theme = Some(std::sync::Arc::clone(&arc));
+            }
+            self.theme_preview = Some(arc);
+            self.theme_preview_rev = self.theme_preview_rev.wrapping_add(1);
+            self.select_theme(dark);
+            if let Err(message) = self.apply_fonts() {
+                if let Some(studio) = self
+                    .settings
+                    .font_subpage_mut()
+                    .and_then(|sub| sub.return_studio.as_mut())
+                {
+                    super::theme_studio::set_font_slot_list(
+                        &mut studio.draft,
+                        slot,
+                        previous_chain,
+                    );
+                    studio.preview_theme = previous_preview.clone();
+                }
+                self.theme_preview = previous_preview;
+                self.select_theme(dark);
+                return Err(message);
+            }
+            self.request_redraw();
+            return Ok(());
+        }
+
+        self.apply_font_chain(setting, clean)
     }
 
     /// 校验并应用有序字体降级链；无法通过字体检查或渲染层加载失败时自动回滚配置。
@@ -172,10 +301,10 @@ impl App {
 
     /// 重置当前二级页面的字体链为「自动（跟随主题）」。
     pub(crate) fn font_subpage_reset(&mut self) {
-        let Some(setting) = self.font_subpage_setting() else {
+        if self.settings.font_subpage().is_none() {
             return;
-        };
-        let _ = self.apply_font_chain(setting, Vec::new());
+        }
+        let _ = self.apply_active_font_chain(Vec::new());
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = None;
         }
@@ -183,14 +312,14 @@ impl App {
 
     /// 从已安装字库切换某个字族：已在链中则移出，未在链中则追加到末尾作为降级。
     pub(crate) fn font_subpage_toggle_family(&mut self, installed_idx: usize) {
-        let Some(setting) = self.font_subpage_setting() else {
+        if self.settings.font_subpage().is_none() {
             return;
-        };
+        }
         let fonts = installed_fonts();
         let Some(family) = fonts.get(installed_idx) else {
             return;
         };
-        let mut chain = self.font_chain_for(setting);
+        let mut chain = self.active_font_chain();
         if let Some(pos) = chain
             .iter()
             .position(|entry| font_entry_matches(entry, &family.name))
@@ -209,7 +338,7 @@ impl App {
             }
             chain.push(family.name.clone());
         }
-        let outcome = self.apply_font_chain(setting, chain);
+        let outcome = self.apply_active_font_chain(chain);
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
@@ -217,10 +346,10 @@ impl App {
 
     /// 上移（`delta = -1`）或下移（`delta = 1`）当前链中下标 `index` 的字体优先级。
     pub(crate) fn font_subpage_move(&mut self, index: usize, delta: isize) {
-        let Some(setting) = self.font_subpage_setting() else {
+        if self.settings.font_subpage().is_none() {
             return;
-        };
-        let mut chain = self.font_chain_for(setting);
+        }
+        let mut chain = self.active_font_chain();
         let Some(target) = index.checked_add_signed(delta) else {
             return;
         };
@@ -228,7 +357,7 @@ impl App {
             return;
         }
         chain.swap(index, target);
-        let outcome = self.apply_font_chain(setting, chain);
+        let outcome = self.apply_active_font_chain(chain);
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
@@ -236,15 +365,15 @@ impl App {
 
     /// 移除当前链中下标为 `index` 的字体。
     pub(crate) fn font_subpage_remove(&mut self, index: usize) {
-        let Some(setting) = self.font_subpage_setting() else {
+        if self.settings.font_subpage().is_none() {
             return;
-        };
-        let mut chain = self.font_chain_for(setting);
+        }
+        let mut chain = self.active_font_chain();
         if index >= chain.len() {
             return;
         }
         chain.remove(index);
-        let outcome = self.apply_font_chain(setting, chain);
+        let outcome = self.apply_active_font_chain(chain);
         if let Some(sub) = self.settings.font_subpage_mut() {
             sub.custom_error = outcome.err();
         }
@@ -255,7 +384,6 @@ impl App {
         let Some(sub) = self.settings.font_subpage() else {
             return;
         };
-        let setting = sub.setting;
         let raw = sub.search.text().trim().to_owned();
         if raw.is_empty() {
             return;
@@ -273,7 +401,7 @@ impl App {
         } else {
             raw
         };
-        let mut chain = self.font_chain_for(setting);
+        let mut chain = self.active_font_chain();
         if chain
             .iter()
             .any(|entry| font_entry_matches(entry, &canonical))
@@ -297,7 +425,7 @@ impl App {
             return;
         }
         chain.push(canonical);
-        match self.apply_font_chain(setting, chain) {
+        match self.apply_active_font_chain(chain) {
             Ok(()) => {
                 if let Some(sub) = self.settings.font_subpage_mut() {
                     sub.search.set_text("");

@@ -81,43 +81,60 @@ impl App {
         let themed = |names: &[String], emphasis: bool| {
             plinth_render::theme_font_specs(fonts, names, emphasis)
         };
+        let preview_active = self.theme_preview.is_some();
         let terminal = configured_fonts(&self.config.terminal_font);
-        let (editor, mono_cjk) = if self.config.editor_font.is_some() {
-            (configured_fonts(&self.config.editor_font), Vec::new())
-        } else {
-            (themed(&fonts.mono, false), themed(&fonts.mono_cjk, false))
-        };
+        let (editor, mono_cjk) =
+            if preview_active && (!fonts.mono.is_empty() || !fonts.mono_cjk.is_empty()) {
+                (themed(&fonts.mono, false), themed(&fonts.mono_cjk, false))
+            } else if self.config.editor_font.is_some() {
+                (configured_fonts(&self.config.editor_font), Vec::new())
+            } else {
+                (themed(&fonts.mono, false), themed(&fonts.mono_cjk, false))
+            };
         let terminal = if terminal == editor {
             Vec::new()
         } else {
             terminal
         };
-        let ui = if self.config.ui_font.is_some() {
+        let ui = if preview_active && (!fonts.ui.is_empty() || !fonts.ui_cjk.is_empty()) {
+            let mut specs = themed(&fonts.ui, false);
+            specs.extend(themed(&fonts.ui_cjk, false));
+            specs
+        } else if self.config.ui_font.is_some() {
             configured_fonts(&self.config.ui_font)
         } else {
             let mut specs = themed(&fonts.ui, false);
             specs.extend(themed(&fonts.ui_cjk, false));
             specs
         };
-        let (body, body_cjk) = if self.config.markdown_body_font.is_some() {
-            (
-                configured_fonts(&self.config.markdown_body_font),
-                Vec::new(),
-            )
-        } else {
-            (themed(&fonts.body, false), themed(&fonts.body_cjk, false))
-        };
-        let (heading, heading_cjk) = if self.config.markdown_heading_font.is_some() {
-            (
-                configured_fonts(&self.config.markdown_heading_font),
-                Vec::new(),
-            )
-        } else {
-            (
-                themed(&fonts.heading, false),
-                themed(&fonts.heading_cjk, false),
-            )
-        };
+        let (body, body_cjk) =
+            if preview_active && (!fonts.body.is_empty() || !fonts.body_cjk.is_empty()) {
+                (themed(&fonts.body, false), themed(&fonts.body_cjk, false))
+            } else if self.config.markdown_body_font.is_some() {
+                (
+                    configured_fonts(&self.config.markdown_body_font),
+                    Vec::new(),
+                )
+            } else {
+                (themed(&fonts.body, false), themed(&fonts.body_cjk, false))
+            };
+        let (heading, heading_cjk) =
+            if preview_active && (!fonts.heading.is_empty() || !fonts.heading_cjk.is_empty()) {
+                (
+                    themed(&fonts.heading, false),
+                    themed(&fonts.heading_cjk, false),
+                )
+            } else if self.config.markdown_heading_font.is_some() {
+                (
+                    configured_fonts(&self.config.markdown_heading_font),
+                    Vec::new(),
+                )
+            } else {
+                (
+                    themed(&fonts.heading, false),
+                    themed(&fonts.heading_cjk, false),
+                )
+            };
         [
             editor,
             ui,

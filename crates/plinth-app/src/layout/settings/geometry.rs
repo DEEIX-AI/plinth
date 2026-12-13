@@ -139,6 +139,8 @@ pub struct SettingsView<'a> {
     pub sync_folders: &'a [SyncFolderItem],
     /// 若已进入字体二级页面，则为对应的字体设置项。
     pub font_subpage: Option<Setting>,
+    /// 从主题工作室进入字体二级页时的自定义标题（例如具体槽位名）。
+    pub font_subpage_title: Option<&'a str>,
     /// 若已进入主题工作室二级页面，则为当前状态与活动主题。
     pub theme_studio: Option<(
         &'a crate::app::settings::ThemeStudioState,
@@ -212,6 +214,8 @@ pub struct SettingsLayout {
     pub detail_subpage: Option<Setting>,
     /// 标题栏中可点击的「← 外观」返回按钮区域。
     pub subpage_back: Option<Rect>,
+    /// 二级详情页顶部标题覆盖文字。
+    pub subpage_title: Option<String>,
     /// 字体二级页面正文的完整几何。
     pub font_subpage_layout: Option<super::fonts::FontSubpageLayout>,
     /// 主题工作室二级页面正文的完整几何。
@@ -291,6 +295,7 @@ impl SettingsLayout {
             theme_mixer_active,
             sync_folders: sync_items,
             font_subpage,
+            font_subpage_title,
             theme_studio,
             detail_subpage,
             font_chain_len,
@@ -396,11 +401,19 @@ impl SettingsLayout {
                 || (*s == Setting::ExportPresetsManager && page == SettingsPage::ImportExport)
                 || (*s == Setting::SyncProfileForm && page == SettingsPage::Sync)
         });
+        let subpage_title = if active_font_subpage.is_some() {
+            font_subpage_title.map(str::to_owned)
+        } else {
+            None
+        };
         let subpage_back = active_font_subpage
             .or(active_theme_studio.map(|_| Setting::ThemeStudio))
             .or(active_detail_subpage)
             .map(|sub_setting| {
-                let back_w = measure(SettingsMeasure::UiText(sub_setting.label())) + 30.0;
+                let title = subpage_title
+                    .as_deref()
+                    .unwrap_or_else(|| sub_setting.label());
+                let back_w = measure(SettingsMeasure::UiText(title)) + 30.0;
                 let back_h = 30.0_f32.min((header.h - 8.0).max(20.0));
                 Rect::new(
                     header.x + SETTINGS_PAD - 6.0,
@@ -594,6 +607,7 @@ impl SettingsLayout {
             theme_studio: active_theme_studio.is_some(),
             detail_subpage: active_detail_subpage,
             subpage_back,
+            subpage_title,
             font_subpage_layout,
             theme_studio_layout,
             content_h: y + drawn - body.y + SETTINGS_BOTTOM,

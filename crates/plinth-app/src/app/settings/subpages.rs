@@ -166,9 +166,23 @@ impl App {
 
     /// 统一的退出设置二级页并恢复入口滚动位置与选中项。
     pub(super) fn exit_settings_subpage(&mut self) -> bool {
-        let Some(state) = self.settings.subpage.take() else {
+        let Some(mut state) = self.settings.subpage.take() else {
             return false;
         };
+        if let ActiveSubpage::Font(ref mut font_sub) = state
+            && let Some(studio) = font_sub.return_studio.take()
+        {
+            self.settings.subpage = Some(ActiveSubpage::ThemeStudio(studio));
+            self.settings.scroll = font_sub.return_scroll;
+            self.settings.selected = Setting::ThemeStudio;
+            self.settings.hover = None;
+            self.settings.keyboard = false;
+            self.settings.error = None;
+            self.focus = Focus::Settings;
+            self.ime.field_preedit.clear();
+            self.theme_studio_sync_preview(true);
+            return true;
+        }
         let is_font = matches!(state, ActiveSubpage::Font(_));
         let is_studio = matches!(state, ActiveSubpage::ThemeStudio(_));
         if is_studio {

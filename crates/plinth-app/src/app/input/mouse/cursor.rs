@@ -226,6 +226,16 @@ impl App {
                         | crate::app::settings::theme_studio::ThemeStudioPart::SourceEditor,
                     ),
                 ) => CursorIcon::Text,
+                Some(SettingsPart::ThemeStudio(
+                    crate::app::settings::theme_studio::ThemeStudioPart::PickerSv
+                    | crate::app::settings::theme_studio::ThemeStudioPart::PickerHue
+                    | crate::app::settings::theme_studio::ThemeStudioPart::PickerAlpha,
+                )) => CursorIcon::Crosshair,
+                Some(SettingsPart::ThemeStudio(
+                    crate::app::settings::theme_studio::ThemeStudioPart::RowSpot(_)
+                    | crate::app::settings::theme_studio::ThemeStudioPart::MetricRow(_)
+                    | crate::app::settings::theme_studio::ThemeStudioPart::ChoiceRow(_),
+                )) => CursorIcon::Default,
                 Some(
                     SettingsPart::Close
                     | SettingsPart::SubpageBack
