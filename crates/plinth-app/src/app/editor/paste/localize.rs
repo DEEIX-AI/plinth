@@ -4,15 +4,16 @@ use std::path::{Path, PathBuf};
 
 use plinth_editor::paste;
 
-/// 将 Markdown 文本中引用的 `http(s)://` 网络图片拉取并保存到 `folder`，改写为符合 `style` 的本地图片链接。
+/// 将 Markdown 文本中引用的 `http(s)://` 网络图片拉取并保存到 `folder`，按 `style` 与 `escape_url` 改写本地链接。
 ///
 /// 跳过代码块与行内代码；单个 URL 下载失败时保留原链接；同一 URL 在一次粘贴内复用同一本地副本。
-pub(crate) fn localize_remote_markdown_with_fetcher(
+pub(crate) fn localize_remote_markdown_with_options(
     text: &str,
     doc_dir: &Path,
     root: Option<&Path>,
     folder: &Path,
     style: plinth_config::ImagePathStyle,
+    escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
 ) -> (String, Vec<PathBuf>) {
     let mut cached: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
@@ -48,6 +49,7 @@ pub(crate) fn localize_remote_markdown_with_fetcher(
             root,
             folder,
             style,
+            escape_url,
             fetch,
             &mut cached,
             &mut created,
@@ -95,6 +97,7 @@ fn localize_line_outside_code(
     root: Option<&Path>,
     folder: &Path,
     style: plinth_config::ImagePathStyle,
+    escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
     cached: &mut std::collections::HashMap<String, PathBuf>,
     created: &mut Vec<PathBuf>,
@@ -119,6 +122,7 @@ fn localize_line_outside_code(
                     root,
                     folder,
                     style,
+                    escape_url,
                     fetch,
                     cached,
                     created,
@@ -142,6 +146,7 @@ fn localize_line_outside_code(
             root,
             folder,
             style,
+            escape_url,
             fetch,
             cached,
             created,
@@ -174,6 +179,7 @@ fn localize_plain_images(
     root: Option<&Path>,
     folder: &Path,
     style: plinth_config::ImagePathStyle,
+    escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
     cached: &mut std::collections::HashMap<String, PathBuf>,
     created: &mut Vec<PathBuf>,
@@ -196,7 +202,7 @@ fn localize_plain_images(
             let alt = &text[i..=i + 1 + alt_end];
             let inside = &text[i + 1 + alt_end + 2..full_end];
             if let Some(updated_inside) = rewrite_remote_image_dest(
-                inside, doc_dir, root, folder, style, fetch, cached, created,
+                inside, doc_dir, root, folder, style, escape_url, fetch, cached, created,
             ) {
                 out.push_str(alt);
                 out.push('(');
@@ -273,6 +279,7 @@ fn rewrite_remote_image_dest(
     root: Option<&Path>,
     folder: &Path,
     style: plinth_config::ImagePathStyle,
+    escape_url: bool,
     fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
     cached: &mut std::collections::HashMap<String, PathBuf>,
     created: &mut Vec<PathBuf>,
@@ -307,7 +314,7 @@ fn rewrite_remote_image_dest(
         path
     };
 
-    let target = paste::format_link_target(Some(doc_dir), root, &saved, style);
+    let target = paste::format_link_target_escaped(Some(doc_dir), root, &saved, style, escape_url);
     Some(format!("{lead_ws}{target}{rest_suffix}"))
 }
 
@@ -402,12 +409,13 @@ mod tests {
             "```markdown\n![代码](https://cdn.example.com/ignored.png)\n```\n",
         );
 
-        let (rewritten, created) = localize_remote_markdown_with_fetcher(
+        let (rewritten, created) = localize_remote_markdown_with_options(
             input,
             &docs,
             Some(&root),
             &assets,
             plinth_config::ImagePathStyle::DotSlash,
+            false,
             &fetcher,
         );
 

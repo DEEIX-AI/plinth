@@ -168,6 +168,7 @@ pub(crate) struct ProjectMarkdownOverrides {
     pub image_name: Option<String>,
     pub image_insert_action: Option<plinth_config::ImageInsertAction>,
     pub image_path_style: Option<plinth_config::ImagePathStyle>,
+    pub escape_image_url: Option<bool>,
     pub localize_remote_images: Option<bool>,
     pub drop_file_action: Option<plinth_config::DropFileAction>,
 }

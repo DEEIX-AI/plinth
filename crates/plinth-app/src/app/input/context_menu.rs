@@ -509,6 +509,9 @@ impl MenuCommand {
                     Png => Action::ExportImage.title(),
                     Markdown => Action::ExportMarkdown.title(),
                     Docx => Action::ExportDocx.title(),
+                    Epub => Action::ExportEpub.title(),
+                    Latex => Action::ExportLatex.title(),
+                    Rtf => Action::ExportRtf.title(),
                 }
             }
             MenuCommand::TreeMergeNotes => t!("menu-tree-merge-notes"),

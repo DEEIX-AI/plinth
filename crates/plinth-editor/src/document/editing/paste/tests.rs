@@ -216,3 +216,49 @@ fn cross_doc_markdown_rewrites_relative_links_and_preserves_code_and_urls() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn percent_encode_and_markdown_links_with_options_handle_special_chars() {
+    assert_eq!(
+        percent_encode_link_path("assets/fig (1) #v2 100%.png"),
+        "assets/fig%20%281%29%20%23v2%20100%25.png"
+    );
+    assert_eq!(
+        percent_encode_link_path("./assets/中文 截图.png"),
+        "./assets/中文%20截图.png"
+    );
+    assert_eq!(
+        percent_encode_link_path("C:/Users/demo/img 1.png"),
+        "C:/Users/demo/img%201.png"
+    );
+
+    let dir = std::env::temp_dir().join(format!("plinth-paste-escape-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let assets = dir.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    let img = assets.join("shot (1) #a.png");
+    fs::write(&img, b"png").unwrap();
+
+    let unescaped = markdown_links_with_options(
+        Some(&dir),
+        Some(&dir),
+        std::slice::from_ref(&img),
+        plinth_config::ImagePathStyle::Relative,
+        false,
+    );
+    assert_eq!(unescaped.text, "![shot (1) #a](<assets/shot (1) #a.png>)");
+
+    let escaped = markdown_links_with_options(
+        Some(&dir),
+        Some(&dir),
+        std::slice::from_ref(&img),
+        plinth_config::ImagePathStyle::DotSlash,
+        true,
+    );
+    assert_eq!(
+        escaped.text,
+        "![shot (1) #a](./assets/shot%20%281%29%20%23a.png)"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+}

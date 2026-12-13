@@ -398,6 +398,7 @@ impl SettingsPage {
                         Setting::DefaultFileLocation,
                         Setting::OpenFolder,
                         Setting::RememberRecentFiles,
+                        Setting::ClearRecentFiles,
                     ],
                 ),
                 group(t!("settings-section-save-restore"), {
@@ -406,6 +407,7 @@ impl SettingsPage {
                         Setting::HotExit,
                         Setting::ConfirmClose,
                         Setting::DefaultFileExtension,
+                        Setting::DefaultFileName,
                         Setting::DefaultLineEnding,
                         Setting::InsertFinalNewline,
                     ];
@@ -452,7 +454,11 @@ impl SettingsPage {
                 ),
                 group(
                     t!("settings-section-image-insert"),
-                    vec![Setting::ImageInsertAction, Setting::ImageRelativePath],
+                    vec![
+                        Setting::ImageInsertAction,
+                        Setting::ImageRelativePath,
+                        Setting::ImageEscapeUrl,
+                    ],
                 ),
                 group(
                     t!("settings-section-remote-images"),

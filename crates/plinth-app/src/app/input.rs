@@ -314,6 +314,9 @@ impl App {
             ExportImage => self.start_export(crate::app::export::ExportFormat::Png),
             ExportMarkdown => self.start_export(crate::app::export::ExportFormat::Markdown),
             ExportDocx => self.start_export(crate::app::export::ExportFormat::Docx),
+            ExportEpub => self.start_export(crate::app::export::ExportFormat::Epub),
+            ExportLatex => self.start_export(crate::app::export::ExportFormat::Latex),
+            ExportRtf => self.start_export(crate::app::export::ExportFormat::Rtf),
             ExportLastSettings => self.export_last_settings(),
             OpenExportSettings => {
                 self.open_settings_page(Some(crate::layout::SettingsPage::ImportExport));

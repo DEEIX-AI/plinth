@@ -182,10 +182,13 @@ impl Setting {
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
             Setting::DefaultFileExtension => t!("settings-default-file-extension"),
+            Setting::DefaultFileName => t!("settings-default-file-name"),
             Setting::FileTreeSortOrder => t!("settings-tree-sort-order"),
+            Setting::ClearRecentFiles => t!("settings-clear-recent"),
             Setting::AutoUpdateLinksOnRename => t!("settings-auto-update-links"),
             Setting::ImageInsertAction => t!("settings-image-insert-action"),
             Setting::ImageRelativePath => t!("settings-image-path-style"),
+            Setting::ImageEscapeUrl => t!("settings-image-escape-url"),
             Setting::ImageLocalizeRemote => t!("settings-image-localize-remote"),
             Setting::CleanUnusedImages => t!("settings-clean-unused-images"),
             Setting::SyncProfileForm => t!("settings-sync-profile-form"),
@@ -393,10 +396,13 @@ impl Setting {
             Setting::ConfirmDelete => Some(t!("settings-confirm-delete-desc")),
             Setting::TrashDestination => Some(t!("settings-trash-destination-desc")),
             Setting::DefaultFileExtension => Some(t!("settings-default-file-extension-desc")),
+            Setting::DefaultFileName => Some(t!("settings-default-file-name-desc")),
             Setting::FileTreeSortOrder => Some(t!("settings-tree-sort-order-desc")),
+            Setting::ClearRecentFiles => Some(t!("settings-clear-recent-desc")),
             Setting::AutoUpdateLinksOnRename => Some(t!("settings-auto-update-links-desc")),
             Setting::ImageInsertAction => Some(t!("settings-image-insert-action-desc")),
             Setting::ImageRelativePath => Some(t!("settings-image-path-style-desc")),
+            Setting::ImageEscapeUrl => Some(t!("settings-image-escape-url-desc")),
             Setting::ImageLocalizeRemote => Some(t!("settings-image-localize-remote-desc")),
             Setting::CleanUnusedImages => Some(t!("settings-clean-unused-images-desc")),
             Setting::SyncProfileForm => Some(t!("settings-sync-profile-form-desc")),
@@ -488,6 +494,7 @@ impl Setting {
             | Setting::AutoSave
             | Setting::TrashDestination
             | Setting::DefaultFileExtension
+            | Setting::DefaultFileName
             | Setting::AutoUpdateLinksOnRename
             | Setting::ImageInsertAction
             | Setting::ImageRelativePath
@@ -574,6 +581,7 @@ impl Setting {
             | Setting::TerminalApplicationPriority
             | Setting::ImportLocalizeImages
             | Setting::ImageLocalizeRemote
+            | Setting::ImageEscapeUrl
             | Setting::ImportOpenAfter
             | Setting::ExportHtmlInlineAssets
             | Setting::ExportPdfOutline
@@ -641,6 +649,7 @@ impl Setting {
             | Setting::FinderService
             | Setting::WorkspaceConfig
             | Setting::CleanUnusedImages
+            | Setting::ClearRecentFiles
             | Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentInstallCli

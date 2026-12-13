@@ -106,6 +106,15 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
         Setting::TemplatesFolder.page(),
         Some(SettingsPage::Workspace)
     );
+    assert_eq!(
+        Setting::ClearRecentFiles.page(),
+        Some(SettingsPage::Workspace)
+    );
+    assert_eq!(
+        Setting::DefaultFileName.page(),
+        Some(SettingsPage::Workspace)
+    );
+    assert_eq!(Setting::ImageEscapeUrl.page(), Some(SettingsPage::Images));
 
     let dir = search_folder("settings-ia-toggles");
     let mut app = app_with(&dir, false);
@@ -154,6 +163,55 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
         app.settings_activate();
         assert!(dir.join("templates").is_dir());
     }
+
+    // 4. ClearRecentFiles clears recent history when non-empty.
+    app.state.recent.push(dir.clone());
+    app.settings_show_page(SettingsPage::Workspace);
+    assert!(
+        app.settings_button_spec(Setting::ClearRecentFiles)
+            .unwrap()
+            .enabled
+    );
+    app.settings.selected = Setting::ClearRecentFiles;
+    app.settings_activate();
+    assert!(app.state.recent.is_empty() && app.state.recent_files.is_empty());
+    assert!(
+        !app.settings_button_spec(Setting::ClearRecentFiles)
+            .unwrap()
+            .enabled
+    );
+
+    // 5. ImageEscapeUrl toggles `markdown_escape_image_url`.
+    app.settings_show_page(SettingsPage::Images);
+    assert!(!app.switch_on(Setting::ImageEscapeUrl));
+    app.settings_toggle(Setting::ImageEscapeUrl);
+    assert!(app.switch_on(Setting::ImageEscapeUrl));
+    assert_eq!(app.config.markdown_escape_image_url, Some(true));
+
+    // 6. DefaultFileName + suggested_markdown_stem drives untitled save_as_name.
+    use crate::app::workspace::files::suggested_markdown_stem;
+    assert_eq!(
+        suggested_markdown_stem("---\ntitle: \"Project Plan: v1/v2\"\n---\n# Ignored\n").as_deref(),
+        Some("Project Plan v1 v2")
+    );
+    assert_eq!(
+        suggested_markdown_stem("\n## First Heading ##\nBody").as_deref(),
+        Some("First Heading")
+    );
+    assert_eq!(
+        suggested_markdown_stem("> Quoted first line\nSecond").as_deref(),
+        Some("Quoted first line")
+    );
+    assert_eq!(suggested_markdown_stem("   \n  "), None);
+
+    app.editor.new_untitled_note();
+    app.run(plinth_editor::Command::Insert(
+        "# Release Checklist\n\nBody.\n".into(),
+    ));
+    let doc_id = app.editor.active().unwrap().id;
+    assert_eq!(app.save_as_name(doc_id), "untitled.md");
+    app.set_segmented_choice(Setting::DefaultFileName, 1);
+    assert_eq!(app.save_as_name(doc_id), "Release Checklist.md");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

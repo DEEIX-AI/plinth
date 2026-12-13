@@ -64,6 +64,7 @@ config-bullet-marker-invalid = { $name } 的值只能是 "-"、"*" 或 "+"，已
 config-math-align-invalid = { $name } 的值只能是 "center" 或 "left"，已忽略
 config-trash-destination-invalid = { $name } 的值只能是 "system-trash"、"workspace-trash" 或 "permanent"，已忽略
 config-default-extension-invalid = { $name } 的值只能是 "md"、"markdown" 或 "txt"，已忽略
+config-default-file-name-invalid = { $name } 的值只能是 "untitled" 或 "heading"，已忽略
 config-sort-order-invalid = { $name } 的值只能是 "name-asc"、"name-desc"、"modified-desc" 或 "created-desc"，已忽略
 config-link-update-policy-invalid = { $name } 的值只能是 "always"、"ask" 或 "never"，已忽略
 config-image-insert-action-invalid = { $name } 的值只能是 "copy-external"、"copy-always" 或 "keep-path"，已忽略

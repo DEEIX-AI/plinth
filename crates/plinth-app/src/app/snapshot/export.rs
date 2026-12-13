@@ -221,3 +221,39 @@ fn export_snapshot_runs_html_png_and_pdf_on_a_background_thread() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn pandoc_export_formats_report_extensions_and_missing_binary() {
+    assert_eq!(ExportFormat::Docx.extension(), "docx");
+    assert_eq!(ExportFormat::Epub.extension(), "epub");
+    assert_eq!(ExportFormat::Latex.extension(), "tex");
+    assert_eq!(ExportFormat::Rtf.extension(), "rtf");
+
+    let dir = temp_dir("pandoc-missing-bin");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nBody.\n").unwrap();
+
+    let mut app = app_with(&note, false);
+    app.config.export_pandoc_path = Some("/nonexistent/plinth-pandoc-missing".into());
+    for (format, file) in [
+        (ExportFormat::Epub, "out.epub"),
+        (ExportFormat::Latex, "out.tex"),
+        (ExportFormat::Rtf, "out.rtf"),
+    ] {
+        let out = dir.join(file);
+        let snapshot = app.export_snapshot(
+            format,
+            "# Title\n".into(),
+            Some(note.clone()),
+            "note".into(),
+            out,
+        );
+        let outcome = crate::app::export::run_export_job(snapshot);
+        assert!(
+            outcome.result.is_err(),
+            "{file} should fail cleanly when pandoc missing"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

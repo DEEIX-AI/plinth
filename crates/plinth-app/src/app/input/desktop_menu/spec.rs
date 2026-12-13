@@ -267,7 +267,12 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
         ExportMarkdown.into(),
     ];
     #[cfg(feature = "experimental-modules")]
-    export_items.push(ExportDocx.into());
+    export_items.extend([
+        ExportDocx.into(),
+        ExportEpub.into(),
+        ExportLatex.into(),
+        ExportRtf.into(),
+    ]);
     export_items.extend([
         Divider,
         ExportLastSettings.into(),

@@ -73,6 +73,8 @@ const IMAGE_PATH_STYLE_FIELD: Field<Config> = enum_field!(
     ImagePathStyle,
     |name| t!("config-image-path-style-invalid", name = name)
 );
+const ESCAPE_IMAGE_URL_FIELD: Field<Config> =
+    bool_field!("escapeImageUrl", markdown_escape_image_url);
 const LOCALIZE_REMOTE_IMAGES_FIELD: Field<Config> =
     bool_field!("localizeRemoteImages", markdown_image_localize_remote);
 const DROP_FILE_ACTION_FIELD: Field<Config> = enum_field!(
@@ -168,6 +170,12 @@ impl Config {
                     .map(|ext| Json::String(ext.name().into()))
             },
         },
+        enum_field!(
+            "defaultFileName",
+            default_file_name,
+            DefaultFileName,
+            |name| t!("config-default-file-name-invalid", name = name)
+        ),
         enum_field!(
             "sortOrder",
             file_tree_sort_order,
@@ -606,6 +614,7 @@ impl Config {
         IMAGE_NAME_FIELD,
         IMAGE_INSERT_ACTION_FIELD,
         IMAGE_PATH_STYLE_FIELD,
+        ESCAPE_IMAGE_URL_FIELD,
         LOCALIZE_REMOTE_IMAGES_FIELD,
         DROP_FILE_ACTION_FIELD,
         enum_field!("textWidth", markdown_text_width, TextWidth, |name| t!(
@@ -799,6 +808,7 @@ impl Config {
         IMAGE_NAME_FIELD,
         IMAGE_INSERT_ACTION_FIELD,
         IMAGE_PATH_STYLE_FIELD,
+        ESCAPE_IMAGE_URL_FIELD,
         LOCALIZE_REMOTE_IMAGES_FIELD,
         DROP_FILE_ACTION_FIELD,
     ];

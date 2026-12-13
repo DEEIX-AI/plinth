@@ -108,6 +108,10 @@ impl App {
                     || self.editor.active().and_then(|d| d.path.as_ref()).is_some();
                 normal(t!("settings-clean-unused-images-btn"), has_scope)
             }
+            Setting::ClearRecentFiles => normal(
+                t!("settings-clear-recent-btn"),
+                !self.state.recent.is_empty() || !self.state.recent_files.is_empty(),
+            ),
             Setting::AgentInstallSkill
             | Setting::AgentSetupPrompt
             | Setting::AgentCliExamples
@@ -247,6 +251,11 @@ impl App {
             Setting::CleanUnusedImages => {
                 self.settings.selected = setting;
                 self.clean_unused_images();
+                return;
+            }
+            Setting::ClearRecentFiles => {
+                self.settings.selected = setting;
+                self.clear_recent();
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]

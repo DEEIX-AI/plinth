@@ -550,14 +550,20 @@ pub enum Setting {
     TrashDestination,
     /// 文件与工作区页：新建笔记与「另存为」默认扩展名（`.md` / `.markdown` / `.txt`）。
     DefaultFileExtension,
+    /// 文件与工作区页：未命名笔记首次保存时默认使用的文件名策略。
+    DefaultFileName,
     /// 文件与工作区页：工作区文件树排序规则。
     FileTreeSortOrder,
+    /// 文件与工作区页：清空「最近打开」的文件夹与文件历史记录。
+    ClearRecentFiles,
     /// 文件与工作区页：移动或重命名笔记时自动或确认更新双链与相对 Markdown 链接。
     AutoUpdateLinksOnRename,
     /// 图像与附件页：拖入或粘贴本地图片时的默认复制策略（复制外部 / 始终复制 / 保留路径）。
     ImageInsertAction,
     /// 图像与附件页：图片链接路径格式（相对路径 / `./` 前缀 / 绝对路径）。
     ImageRelativePath,
+    /// 图像与附件页：写入图片链接时对空格、`%`、`#` 等字符做百分号编码（`markdown.escapeImageUrl`）。
+    ImageEscapeUrl,
     /// 图像与附件页：粘贴含网络图片的网页或 Markdown 时自动下载并本地化。
     ImageLocalizeRemote,
     /// 图像与附件页：扫描工作区并安全清理未被任何笔记引用的本地图片。
@@ -791,6 +797,11 @@ const DEFAULT_FILE_EXT_LABELS: [Label; 3] = [
     || t!("settings-default-ext-txt"),
 ];
 
+const DEFAULT_FILE_NAME_LABELS: [Label; 2] = [
+    || t!("settings-default-file-name-untitled"),
+    || t!("settings-default-file-name-heading"),
+];
+
 const LINK_UPDATE_POLICY_LABELS: [Label; 3] = [
     || t!("settings-auto-update-links-always"),
     || t!("settings-auto-update-links-ask"),
@@ -906,6 +917,7 @@ impl Setting {
             Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),
+            Setting::DefaultFileName => Some(&DEFAULT_FILE_NAME_LABELS),
             Setting::AutoUpdateLinksOnRename => Some(&LINK_UPDATE_POLICY_LABELS),
             Setting::ImageInsertAction => Some(&IMAGE_INSERT_ACTION_LABELS),
             Setting::ImageRelativePath => Some(&IMAGE_PATH_STYLE_LABELS),

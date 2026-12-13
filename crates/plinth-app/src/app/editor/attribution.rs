@@ -106,6 +106,7 @@ impl App {
                 image_name: project.markdown_image_name,
                 image_insert_action: project.markdown_image_insert_action,
                 image_path_style: project.markdown_image_path_style,
+                escape_image_url: project.markdown_escape_image_url,
                 localize_remote_images: project.markdown_image_localize_remote,
                 drop_file_action: project.markdown_drop_file_action,
             };
