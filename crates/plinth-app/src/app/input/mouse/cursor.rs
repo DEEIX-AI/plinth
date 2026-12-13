@@ -220,7 +220,11 @@ impl App {
                 Some(
                     SettingsPart::KeySearch
                     | SettingsPart::SearchField
-                    | SettingsPart::FontCatalogSearch,
+                    | SettingsPart::FontCatalogSearch
+                    | SettingsPart::ThemeStudio(
+                        crate::app::settings::theme_studio::ThemeStudioPart::FieldEdit(_)
+                        | crate::app::settings::theme_studio::ThemeStudioPart::SourceEditor,
+                    ),
                 ) => CursorIcon::Text,
                 Some(
                     SettingsPart::Close
@@ -247,8 +251,10 @@ impl App {
                     | SettingsPart::KeySave
                     | SettingsPart::KeyCancel
                     | SettingsPart::ThemeMixShuffle
+                    | SettingsPart::ThemeStudioOpen
                     | SettingsPart::ThemeMixSave
                     | SettingsPart::ThemeMixReset
+                    | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)

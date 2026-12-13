@@ -371,6 +371,10 @@ pub enum Focus {
     SettingsSearch,
     /// 外观 → 字体二级页的字体库搜索与自定义输入栏。
     FontSearch,
+    /// 外观 → 主题工作室二级页的内联属性输入框。
+    ThemeStudioField,
+    /// 外观 → 主题工作室二级页的 TOML 多行源码编辑器。
+    ThemeStudioSource,
     /// 文件视图底部大纲的符号列表。
     Outline,
     /// 表单对话框里的输入框。

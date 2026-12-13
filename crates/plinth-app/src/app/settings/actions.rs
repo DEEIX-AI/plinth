@@ -29,6 +29,7 @@ impl App {
             Setting::ThemesDirectory => normal(t!("settings-themes-open"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::InstallTheme => normal(t!("settings-install-theme"), true),
+            Setting::ThemeStudio => normal(t!("settings-theme-studio-btn"), true),
             Setting::Updates => {
                 if !self.updates_supported() {
                     return None;
@@ -171,6 +172,11 @@ impl App {
             Setting::InstallTheme => {
                 self.settings.selected = setting;
                 self.pick(Pick::InstallTheme);
+                return;
+            }
+            Setting::ThemeStudio => {
+                self.settings.selected = setting;
+                self.open_theme_studio();
                 return;
             }
             Setting::AgentInstallSkill => {

@@ -56,6 +56,7 @@ impl Setting {
             Setting::LightTheme => t!("settings-light-theme"),
             Setting::DarkTheme => t!("settings-dark-theme"),
             Setting::AccentColor => t!("settings-accent-color"),
+            Setting::ThemeStudio => t!("settings-theme-studio"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory => t!("settings-themes-directory"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -428,6 +429,7 @@ impl Setting {
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
             Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
+            Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
     }
@@ -666,7 +668,8 @@ impl Setting {
             | Setting::ExportSubpageDelete
             | Setting::SyncProfileForm
             | Setting::SyncFormSave
-            | Setting::SyncFormRemove => SettingControl::Button,
+            | Setting::SyncFormRemove
+            | Setting::ThemeStudio => SettingControl::Button,
         }
     }
 }

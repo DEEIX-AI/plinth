@@ -9,6 +9,7 @@ mod extensions;
 mod fonts;
 mod keys;
 mod sync;
+mod theme_studio;
 mod themes;
 mod widgets;
 
@@ -395,6 +396,11 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         && !layout.searching
     {
         return fonts::draw(app, frame, layout, sub);
+    }
+    if let Some(sub) = &layout.theme_studio_layout
+        && !layout.searching
+    {
+        return theme_studio::draw(app, frame, layout, sub);
     }
 
     let p = &{ app.palette };

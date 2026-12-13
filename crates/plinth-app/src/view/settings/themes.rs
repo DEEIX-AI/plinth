@@ -26,6 +26,16 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         app.settings.hover == Some(SettingsPart::ThemeMixShuffle),
         clip,
     );
+    super::widgets::button(
+        app,
+        frame,
+        bar.studio,
+        t!("settings-theme-studio-btn"),
+        ButtonRole::Normal,
+        true,
+        app.settings.hover == Some(SettingsPart::ThemeStudioOpen),
+        clip,
+    );
     if let Some(save) = bar.save {
         super::widgets::button(
             app,

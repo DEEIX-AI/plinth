@@ -65,7 +65,7 @@ pub(crate) fn wrap_area_field(
     )
 }
 
-pub(super) fn wrap_area_field_font(
+pub(crate) fn wrap_area_field_font(
     app: &App,
     frame: &mut Frame<'_>,
     width: f32,

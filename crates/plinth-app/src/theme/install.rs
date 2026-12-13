@@ -41,6 +41,48 @@ pub(crate) fn from_toml(id: &str, source: &str, root: &Path) -> Result<String, S
     Ok(id.to_owned())
 }
 
+/// 写入或原子更新本地自定义主题目录 `themes/<id>/theme.toml`。
+pub(crate) fn upsert_toml(id: &str, source: &str, root: &Path) -> Result<String, String> {
+    use std::io::ErrorKind;
+
+    if !plinth_theme::valid_id(id) || !plinth_theme::installable_id(id) {
+        return Err(format!("Invalid custom theme id {id}."));
+    }
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let destination = root.join(id);
+    if !destination.exists() {
+        return from_toml(id, source, root);
+    }
+    let meta = fs::symlink_metadata(&destination).map_err(|e| e.to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(format!("{id} is not a theme package directory."));
+    }
+    let staged_root = root.join(format!(".upsert-{}-{}", std::process::id(), id));
+    let _ = fs::remove_dir_all(&staged_root);
+    let staged = staged_root.join(id);
+    let result = (|| {
+        fs::create_dir_all(&staged).map_err(|e| e.to_string())?;
+        fs::write(staged.join("theme.toml"), source).map_err(|e| e.to_string())?;
+        let (_, diagnostics) = plinth_theme::load_dir(&staged);
+        if !diagnostics.passed() {
+            return Err(diagnostics.errors.join("\n"));
+        }
+        // 保留既有附带字体或封面文件，仅替换经过校验的 `theme.toml`。
+        let target_toml = destination.join("theme.toml");
+        match fs::symlink_metadata(&target_toml) {
+            Ok(info) if info.file_type().is_symlink() => {
+                return Err("theme.toml must not be a symbolic link".to_owned());
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        fs::write(&target_toml, source).map_err(|e| e.to_string())
+    })();
+    let _ = fs::remove_dir_all(&staged_root);
+    result.map(|()| id.to_owned())
+}
+
 pub(crate) fn remove(id: &str, root: &Path) -> Result<(), String> {
     if !plinth_theme::valid_id(id) || !plinth_theme::installable_id(id) {
         return Err(format!("Cannot remove built-in or invalid theme {id}."));

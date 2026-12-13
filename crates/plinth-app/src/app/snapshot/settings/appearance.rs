@@ -140,3 +140,147 @@ fn switching_font_size_to_xs_with_yaml_frontmatter_does_not_panic() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn theme_studio_opens_paints_all_tabs_and_restores_preview_on_close() {
+    let dir = search_folder("theme-studio-tabs");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    click_part(&mut app, SettingsPart::ThemeStudioOpen);
+    assert!(app.settings.theme_studio().is_some());
+    assert!(app.theme_preview.is_some());
+    assert!(app.settings_layout().theme_studio_layout.is_some());
+
+    use crate::app::settings::theme_studio::{ThemeStudioSection, ThemeStudioTab};
+    for tab in ThemeStudioTab::ALL {
+        app.theme_studio_set_tab(tab);
+        if tab == ThemeStudioTab::Colors {
+            for sec in [
+                ThemeStudioSection::Chrome,
+                ThemeStudioSection::Syntax,
+                ThemeStudioSection::Alerts,
+                ThemeStudioSection::Ansi,
+            ] {
+                app.theme_studio_toggle_section(sec);
+            }
+        }
+        paint(&mut app);
+    }
+
+    assert!(app.close_theme_studio());
+    assert!(app.settings.theme_studio().is_none());
+    assert!(app.theme_preview.is_none());
+    paint(&mut app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn theme_studio_layers_locks_presets_field_sync_and_source_roundtrip() {
+    let dir = search_folder("theme-studio-roundtrip");
+    let mut app = app_with(&dir, false);
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.open_theme_studio();
+
+    // 锁定 Surface 层后重随：底色保持不变，再单层重随 Accent。
+    let initial_card = app.settings.theme_studio().unwrap().draft.card.clone();
+    let initial_frame = app.settings.theme_studio().unwrap().draft.frame.clone();
+    app.theme_studio_toggle_lock(plinth_theme::ThemeDimension::Surface);
+    app.theme_studio_shuffle();
+    assert_eq!(
+        app.settings.theme_studio().unwrap().draft.card,
+        initial_card
+    );
+    assert_eq!(
+        app.settings.theme_studio().unwrap().draft.frame,
+        initial_frame
+    );
+    let before_accent = app.settings.theme_studio().unwrap().draft.accent.clone();
+    app.theme_studio_reroll_layer(plinth_theme::ThemeDimension::Accent);
+    assert_ne!(
+        app.settings.theme_studio().unwrap().draft.accent,
+        before_accent
+    );
+
+    // 套用内置配色预设与排版风格预设。
+    app.theme_studio_apply_builtin(1);
+    let expected_card =
+        plinth_theme::format_color(plinth_theme::themes(false)[1].palette.editor_bg);
+    assert_eq!(
+        app.settings.theme_studio().unwrap().draft.card,
+        expected_card
+    );
+    app.theme_studio_apply_style(plinth_theme::StylePresetId::Technical);
+    assert!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .draft
+            .content_width
+            .is_some()
+    );
+
+    // 可视化输入框修改颜色并双向同步到 TOML 源码。
+    use crate::app::settings::theme_studio::{ThemeStudioField, ThemeStudioTab};
+    app.theme_studio_start_field(ThemeStudioField::PaletteAccent);
+    assert_eq!(app.focus, Focus::ThemeStudioField);
+    app.edit_field(|f| {
+        f.select_all();
+        f.insert("#2563EB");
+        true
+    });
+    app.theme_studio_commit_field();
+    assert_eq!(app.focus, Focus::Settings);
+    assert_eq!(app.settings.theme_studio().unwrap().draft.accent, "#2563EB");
+    assert!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .source_editor
+            .text()
+            .contains("#2563EB")
+    );
+
+    // 直接在 TOML 源码编辑器中修改名称并应用回 Studio 草稿与实时预览。
+    app.theme_studio_set_tab(ThemeStudioTab::Source);
+    let current_name = app.settings.theme_studio().unwrap().draft.name.clone();
+    let updated_toml = app
+        .settings
+        .theme_studio()
+        .unwrap()
+        .source_editor
+        .text()
+        .replacen(
+            &format!("name = \"{current_name}\""),
+            "name = \"Studio Edited\"",
+            1,
+        );
+    app.settings
+        .theme_studio_mut()
+        .unwrap()
+        .source_editor
+        .set_text(&updated_toml);
+    assert!(app.theme_studio_apply_source());
+    assert_eq!(
+        app.settings.theme_studio().unwrap().draft.name,
+        "Studio Edited"
+    );
+    assert_eq!(
+        app.settings
+            .theme_studio()
+            .unwrap()
+            .preview_theme
+            .as_ref()
+            .unwrap()
+            .meta
+            .name,
+        "Studio Edited"
+    );
+    paint(&mut app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

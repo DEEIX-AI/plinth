@@ -20,6 +20,7 @@ mod store;
 mod subpages;
 mod sync_folders;
 pub(crate) mod sync_subpage;
+pub(crate) mod theme_studio;
 pub(crate) mod themes;
 mod toggles;
 mod typography;
@@ -27,6 +28,7 @@ mod typography;
 pub use font_subpage::{FontFilter, FontSubpageState};
 pub(crate) use store::Store;
 pub use subpages::ActiveSubpage;
+pub use theme_studio::{ThemeStudioPart, ThemeStudioState};
 
 use plinth_i18n::t;
 
@@ -250,6 +252,8 @@ impl App {
                 | Focus::KeySearch
                 | Focus::SettingsSearch
                 | Focus::FontSearch
+                | Focus::ThemeStudioField
+                | Focus::ThemeStudioSource
         ) {
             self.focus = Focus::Editor;
         }
@@ -426,6 +430,7 @@ impl App {
     ) -> SettingsLayout {
         let sync_folders = self.sync_folder_items();
         let font_subpage = self.settings.font_subpage();
+        let theme_studio = self.settings.theme_studio();
         let font_catalog = self.filtered_catalog_indices();
         let font_chain_len = font_subpage.map_or(0, |sub| self.font_chain_for(sub.setting).len());
         let view = SettingsView {
@@ -445,6 +450,7 @@ impl App {
             theme_mixer_active: self.settings.theme_mixer.recipe.is_some(),
             sync_folders: &sync_folders,
             font_subpage: font_subpage.map(|sub| sub.setting),
+            theme_studio: theme_studio.map(|sub| (sub, &self.active_theme)),
             detail_subpage: self.detail_subpage_setting(),
             font_chain_len,
             font_catalog_indices: &font_catalog,

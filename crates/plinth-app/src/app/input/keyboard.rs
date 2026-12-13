@@ -175,6 +175,8 @@ impl App {
             | Focus::KeySearch
             | Focus::SettingsSearch
             | Focus::FontSearch
+            | Focus::ThemeStudioField
+            | Focus::ThemeStudioSource
             | Focus::Dialog => {}
             Focus::Tree => self.on_key_tree(&event.logical_key),
             Focus::GlobalQuery
@@ -583,6 +585,29 @@ impl App {
             self.on_key_settings_search(event, base, cmd);
             return;
         }
+        if self.focus == Focus::ThemeStudioField {
+            match &event.logical_key {
+                Key::Named(NamedKey::Enter) => self.theme_studio_commit_field(),
+                Key::Named(NamedKey::Escape) => self.theme_studio_cancel_field(),
+                _ if cmd && base == "v" => self.paste(),
+                _ => self.on_key_field(event, base, cmd),
+            }
+            return;
+        }
+        if self.focus == Focus::ThemeStudioSource {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    self.focus = Focus::Settings;
+                    self.request_redraw();
+                }
+                _ if cmd && matches!(base, "s" | "Enter") => {
+                    self.theme_studio_apply_source();
+                }
+                _ if cmd && base == "v" => self.paste(),
+                _ => self.on_key_field(event, base, cmd),
+            }
+            return;
+        }
         if self.focus == Focus::FontSearch {
             match &event.logical_key {
                 Key::Named(NamedKey::Enter) => self.font_subpage_submit_custom(),
@@ -618,6 +643,29 @@ impl App {
                 // 需要单独调用 `paste`。
                 _ if cmd && base == "v" => self.paste(),
                 _ => self.on_key_field(event, base, cmd),
+            }
+            return;
+        }
+
+        if self.settings.theme_studio().is_some() {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    self.close_theme_studio();
+                }
+                Key::Named(NamedKey::ArrowLeft) if self.pointer.modifiers.alt_key() => {
+                    self.close_theme_studio();
+                }
+                Key::Named(NamedKey::ArrowDown) => self.settings_scroll_by(-46.0),
+                Key::Named(NamedKey::ArrowUp) => self.settings_scroll_by(46.0),
+                Key::Named(NamedKey::PageDown) => {
+                    let page = self.settings_scroll_area().0.h * 0.85;
+                    self.settings_scroll_by(-page);
+                }
+                Key::Named(NamedKey::PageUp) => {
+                    let page = self.settings_scroll_area().0.h * 0.85;
+                    self.settings_scroll_by(page);
+                }
+                _ => {}
             }
             return;
         }
