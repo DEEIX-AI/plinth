@@ -576,6 +576,8 @@ pub struct Cx<'a, 'f> {
     pub line_height: f32,
     /// 段落间距倍数（em，默认为 [`PARAGRAPH_GAP`]）。
     pub paragraph_gap: f32,
+    /// 顶层纯文本段落首行缩进倍数（em，默认为 `0.0`）。
+    pub first_line_indent: f32,
     /// 正文字间距（em），默认 0。
     pub letter_spacing: f32,
     /// 返回语法标记对应的颜色，用于代码的高亮。
@@ -635,6 +637,8 @@ pub struct Env {
     pub depth: usize,
     /// 已勾选任务项的首段文字是否附加删除线。
     pub strike: bool,
+    /// 是否允许顶层纯文本段落使用首行缩进（进入容器或脚注时置 `false`）。
+    pub allow_first_line_indent: bool,
 }
 
 /// 一段行内文字的样式。
@@ -654,6 +658,8 @@ struct Para {
     align: Align,
     /// 实时编辑块中保留纯空格文字段，保证空格能推动光标且可命中。
     keep_spaces: bool,
+    /// 首行缩进（逻辑像素；仅顶层纯文本段落非零）。
+    first_line_indent: f32,
 }
 
 /// 代码块里一行的排法。
@@ -812,10 +818,7 @@ impl Cx<'_, '_> {
                 Block::Paragraph(inline) => {
                     out.anchors
                         .extend(inline.ids.iter().map(|id| (id.clone(), top)));
-                    let para = Para {
-                        keep_spaces: true,
-                        ..self.body_para(env)
-                    };
+                    let para = self.paragraph_para(inline, env, true);
                     self.flow(inline, x, top, width, para, &mut out.items)
                 }
                 Block::Heading(level, inline) => {
@@ -876,7 +879,6 @@ impl Cx<'_, '_> {
             }
             RawState::Rule => return self.raw_rule(x, y, width, env, out),
         }
-        let para = self.body_para(env);
         let shift_after = (!matches!(
             block,
             Block::Quote(..)
@@ -910,6 +912,7 @@ impl Cx<'_, '_> {
                 {
                     flow
                 } else {
+                    let para = self.paragraph_para(inline, env, false);
                     self.flow(inline, x, y, width, para, &mut out.items)
                 }
             }
@@ -963,6 +966,7 @@ impl Cx<'_, '_> {
                 let env = Env {
                     color: self.colors.muted,
                     strike: false,
+                    allow_first_line_indent: false,
                     ..env
                 };
                 let indent = base * self.style.list_indent.unwrap_or(1.5);
@@ -1052,6 +1056,7 @@ impl Cx<'_, '_> {
         let inner = Env {
             depth: env.depth + 1,
             strike: false,
+            allow_first_line_indent: false,
             ..env
         };
         let record = env.depth == 0
@@ -1369,9 +1374,16 @@ pub fn themed_margins(
         Block::Paragraph(_) => (0.0, if tight { 0.0 } else { base * paragraph_gap }),
         Block::List(..) if tight => (base * list_gap, 0.0),
         Block::Heading(level, ..) => {
-            let heading = style.headings[usize::from(*level).clamp(1, 6) - 1];
+            let level = usize::from(*level).clamp(1, 6);
+            let heading = style.headings[level - 1];
+            let default_top = match level {
+                1 => 2.0,
+                2 => 1.75,
+                3 => 1.5,
+                _ => 1.25,
+            };
             (
-                base * heading.margin_top.unwrap_or(1.25),
+                base * heading.margin_top.unwrap_or(default_top),
                 base * heading.margin_bottom.unwrap_or(paragraph_gap),
             )
         }

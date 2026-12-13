@@ -142,6 +142,33 @@ fn switching_font_size_to_xs_with_yaml_frontmatter_does_not_panic() {
 }
 
 #[test]
+fn first_line_indent_setting_opens_menu_and_updates_config() {
+    let dir = search_folder("first-line-indent-setting");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nBody paragraph.\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.open_file(&note, false);
+    paint(&mut app);
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    paint(&mut app);
+
+    app.settings_open_menu(Setting::FirstLineIndent);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().unwrap().target,
+        MenuTarget::FirstLineIndent
+    );
+    app.run_menu_command(MenuCommand::FirstLineIndent(2));
+    assert_eq!(app.config.markdown_first_line_indent, Some(2));
+    assert_eq!(app.markdown_first_line_indent(), 2);
+    paint(&mut app);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn theme_studio_opens_paints_all_tabs_and_restores_preview_on_close() {
     let dir = search_folder("theme-studio-tabs");
     let mut app = app_with(&dir, false);

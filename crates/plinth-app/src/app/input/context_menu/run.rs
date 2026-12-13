@@ -520,6 +520,13 @@ impl App {
                 }
                 _ => {}
             },
+            MenuTarget::FirstLineIndent => {
+                if let MenuCommand::FirstLineIndent(i) = command
+                    && let Some(&chars) = crate::layout::FIRST_LINE_INDENT_OPTIONS.get(i)
+                {
+                    self.set_markdown_first_line_indent(chars);
+                }
+            }
             MenuTarget::Font(setting) => match command {
                 MenuCommand::FontDefault => self.settings_choose_font(setting, None),
                 MenuCommand::Font(i) => {

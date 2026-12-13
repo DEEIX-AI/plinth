@@ -265,6 +265,7 @@ impl SettingsPage {
                             Setting::MarkdownFontSize,
                             Setting::LineHeight,
                             Setting::ParagraphSpacing,
+                            Setting::FirstLineIndent,
                             Setting::LetterSpacing,
                             Setting::ContentWidth,
                             Setting::MarkdownLineNumbers,

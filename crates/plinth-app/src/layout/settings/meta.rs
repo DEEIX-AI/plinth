@@ -70,6 +70,7 @@ impl Setting {
             Setting::LetterSpacing => t!("settings-letter-spacing"),
             Setting::ContentWidth => t!("settings-content-width"),
             Setting::ParagraphSpacing => t!("settings-paragraph-spacing"),
+            Setting::FirstLineIndent => t!("settings-first-line-indent"),
             Setting::EditorFont => t!("settings-editor-font"),
             Setting::EditorSize => t!("settings-editor-size"),
             Setting::TabWidth => t!("settings-tab-width"),
@@ -283,6 +284,7 @@ impl Setting {
             Setting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
+            Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
@@ -628,6 +630,7 @@ impl Setting {
             | Setting::HeadingFont
             | Setting::CodeFont
             | Setting::WordCountUnit
+            | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation

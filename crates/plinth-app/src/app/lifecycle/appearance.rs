@@ -211,6 +211,11 @@ impl App {
             .unwrap_or(self.theme_variant().style.paragraph_gap)
     }
 
+    /// 返回顶层纯文本段落首行缩进（字符 / `em`，0–8，默认 0 关闭）。
+    pub(crate) fn markdown_first_line_indent(&self) -> u8 {
+        self.config.markdown_first_line_indent.unwrap_or(0).min(8)
+    }
+
     /// 设置 Markdown 行高并写回配置；`None` 表示自动（跟随主题）。
     pub(in crate::app) fn set_markdown_line_height(&mut self, value: Option<f32>) {
         self.config.markdown_line_height = value;
@@ -252,6 +257,13 @@ impl App {
     /// 设置 Markdown 段落间距并写回配置；`None` 表示自动（跟随主题）。
     pub(in crate::app) fn set_markdown_paragraph_spacing(&mut self, value: Option<f32>) {
         self.config.markdown_paragraph_spacing = value;
+        self.save_config();
+        self.request_redraw();
+    }
+
+    /// 设置 Markdown 顶层纯文本段落首行缩进字符数并写回配置。
+    pub(in crate::app) fn set_markdown_first_line_indent(&mut self, chars: u8) {
+        self.config.markdown_first_line_indent = Some(chars.min(8));
         self.save_config();
         self.request_redraw();
     }

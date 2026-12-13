@@ -440,6 +440,7 @@ impl Cx<'_, '_> {
             line: 1.35,
             align: Align::Center,
             keep_spaces: false,
+            first_line_indent: 0.0,
         };
         let inline = Inline {
             text: text.to_owned(),

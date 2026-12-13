@@ -468,6 +468,33 @@ impl Config {
             write: |config| config.markdown_paragraph_spacing.map(number),
         },
         Field {
+            key: "firstLineIndent",
+            read: |config, value, name, problems| {
+                let label = t!("config-label-first-line-indent");
+                config.markdown_first_line_indent = read_number(
+                    value,
+                    name,
+                    Config::FIRST_LINE_INDENT_RANGE,
+                    label,
+                    problems,
+                )
+                .filter(|v| {
+                    let whole = v.fract() == 0.0;
+                    if !whole {
+                        let value = v.to_string();
+                        problems.push(t!("config-not-integer", name = name, value = value));
+                    }
+                    whole
+                })
+                .map(|v| v as u8);
+            },
+            write: |config| {
+                config
+                    .markdown_first_line_indent
+                    .map(|chars| Json::Number(f64::from(chars)))
+            },
+        },
+        Field {
             key: "letterSpacing",
             read: |config, value, name, problems| {
                 config.markdown_letter_spacing = read_number(

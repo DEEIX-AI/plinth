@@ -396,6 +396,9 @@ impl App {
             MenuTarget::LetterSpacing => letter_spacing_menu(),
             MenuTarget::ContentWidth => content_width_menu(),
             MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
+            MenuTarget::FirstLineIndent => (0..crate::layout::FIRST_LINE_INDENT_OPTIONS.len())
+                .map(|i| MenuEntry::Item(MenuCommand::FirstLineIndent(i), true))
+                .collect(),
             MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
                 .collect(),
@@ -908,6 +911,7 @@ impl App {
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
             | MenuTarget::Markdown
+            | MenuTarget::DocumentMore
             | MenuTarget::TableHandle { .. } => Context::Editor,
             MenuTarget::Terminal(_) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
@@ -928,6 +932,7 @@ impl App {
                 | MenuTarget::LetterSpacing
                 | MenuTarget::ContentWidth
                 | MenuTarget::ParagraphSpacing
+                | MenuTarget::FirstLineIndent
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::MarkdownDropFileAction
@@ -955,6 +960,7 @@ impl App {
             MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
             MenuTarget::ContentWidth => Some(Setting::ContentWidth),
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
+            MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),

@@ -38,6 +38,8 @@ pub struct HtmlTheme<'a> {
     pub line_height: f32,
     /// 字间距（em）。
     pub letter_spacing: f32,
+    /// 顶层纯文本段落首行缩进（字符 / `em`，`0` 为关闭）。
+    pub first_line_indent: u8,
     /// 正文栏宽（像素）。
     pub content_width: f32,
     /// 打印 `@page` 纸张规格（如 `"A4"`、`"Letter"`、`"A5"`）。
@@ -158,6 +160,15 @@ pub fn render_html(
     } else {
         String::new()
     };
+    let first_line_indent = theme.first_line_indent.min(8);
+    let first_line_indent_css = if first_line_indent > 0 {
+        format!(
+            "\nmain > p {{ text-indent: {}em; }}\nmain > p:has(> img:only-child) {{ text-indent: 0; }}",
+            first_line_indent
+        )
+    } else {
+        String::new()
+    };
     let css = format!(
         r#"@page {{ size: {page_size}; margin: 18mm; }}
 :root {{
@@ -170,6 +181,7 @@ pub fn render_html(
   --quote-bg: {quote_bg};
   --body-font: {body_font};
   --code-font: {code_font};
+  --base-size: {base_size:.1}px;
 }}
 * {{ box-sizing: border-box; }}
 body {{
@@ -188,12 +200,13 @@ main {{
 }}
 h1, h2, h3, h4, h5, h6 {{
   line-height: 1.3;
-  margin: 1.5em 0 0.6em;
+  margin: calc(var(--base-size) * 1.25) 0 0.6em;
   break-after: avoid;
 }}
-h1 {{ font-size: 2em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
-h2 {{ font-size: 1.5em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
-p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}
+h1 {{ font-size: 2em; margin-top: calc(var(--base-size) * 2); border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
+h2 {{ font-size: 1.5em; margin-top: calc(var(--base-size) * 1.75); border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
+h3 {{ margin-top: calc(var(--base-size) * 1.5); }}
+p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}{first_line_indent_css}
 a {{ color: var(--accent); text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 code {{

@@ -141,6 +141,14 @@ settings-line-height = Line Height
 settings-content-width = Content Width
 settings-content-width-desc = Only affects the editor window, not exported files.
 settings-paragraph-spacing = Paragraph Spacing
+settings-first-line-indent = First-line Paragraph Indent
+settings-first-line-indent-desc = Indent the first line of top-level prose paragraphs only (skips headings, lists, quotes, tables, code blocks, and standalone images); also applied on export
+settings-first-line-indent-off = Off
+settings-first-line-indent-chars =
+    { $count ->
+        [one] 1 char
+       *[other] { $count } chars
+    }
 settings-font-size-xs = XS
 settings-font-size-sm = SM
 settings-font-size-base = Base

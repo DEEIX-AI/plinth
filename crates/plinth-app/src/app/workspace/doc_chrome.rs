@@ -117,6 +117,15 @@ impl App {
                 content_width_preset_menu(),
             ),
             MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::MarkdownSourceMode),
+                self.desktop_menu_state(Action::MarkdownSourceMode).enabled,
+            ),
+            MenuEntry::Item(
+                MenuCommand::DesktopAction(Action::ToggleHideMarkdownSyntax),
+                self.desktop_menu_state(Action::ToggleHideMarkdownSyntax)
+                    .enabled,
+            ),
+            MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::MarkdownFocusMode),
                 self.desktop_menu_state(Action::MarkdownFocusMode).enabled,
             ),

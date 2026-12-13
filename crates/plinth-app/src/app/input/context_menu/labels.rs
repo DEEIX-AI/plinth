@@ -231,6 +231,14 @@ impl App {
                     None => MenuLabel::plain(""),
                 }
             }
+            MenuCommand::FirstLineIndent(i) => {
+                match crate::layout::FIRST_LINE_INDENT_OPTIONS.get(i) {
+                    Some(&chars) => {
+                        MenuLabel::plain(&crate::layout::first_line_indent_label(chars))
+                    }
+                    None => MenuLabel::plain(""),
+                }
+            }
             MenuCommand::DefaultShell(Some(i)) => {
                 let shell = self.terminal.shells.get(i);
                 MenuLabel {

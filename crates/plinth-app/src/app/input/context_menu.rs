@@ -294,6 +294,8 @@ pub enum MenuCommand {
     ParagraphSpacing(Option<usize>),
     /// 设置外观页中「段落间距」菜单的「自定义…」，进入输入框。
     ParagraphSpacingCustom,
+    /// 设置外观页中「段落首行缩进」菜单的一项，参数为 [`FIRST_LINE_INDENT_OPTIONS`] 的序号。
+    FirstLineIndent(usize),
     /// 设置中「Meta 键」菜单的一项，参数为
     /// [`OptionAsMeta::ALL`](plinth_config::OptionAsMeta::ALL) 中的序号（从 0 起）。
     OptionAsMeta(usize),
@@ -669,7 +671,8 @@ impl MenuCommand {
             | MenuCommand::LetterSpacing(Some(_))
             | MenuCommand::ContentWidth(Some(_))
             | MenuCommand::ContentWidthFull
-            | MenuCommand::ParagraphSpacing(Some(_)) => "",
+            | MenuCommand::ParagraphSpacing(Some(_))
+            | MenuCommand::FirstLineIndent(_) => "",
             MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => "",
             MenuCommand::NewWindow => t!("cmd-new-window"),
             MenuCommand::PastePlain => t!("menu-paste-plain"),
@@ -976,6 +979,8 @@ pub enum MenuTarget {
     ContentWidth,
     /// 设置外观页中的「段落间距」。
     ParagraphSpacing,
+    /// 设置外观页中的「段落首行缩进」。
+    FirstLineIndent,
     /// 设置的终端页中的「默认 Shell」。
     DefaultShell,
     /// 设置的终端页中的「Meta 键」。
