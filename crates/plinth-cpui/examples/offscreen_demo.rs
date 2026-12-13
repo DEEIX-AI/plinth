@@ -5,11 +5,14 @@
 use std::borrow::Cow;
 use std::cell::Cell;
 
-use plinth_cpui::widgets::{self, ButtonKind, ButtonSpec};
+use plinth_cpui::widgets::{
+    self, Badge, BadgeTone, Button, ButtonKind, ButtonSpec, Segmented, Switch,
+};
 use plinth_cpui::{
-    CardFrame, HitMap, PopoverOptions, ScrollMetrics, ScrollbarSpec, SurfaceCache, TextBasis,
-    Theme, VisibleWindow, box_, custom, divider, hstack, place_below_or_above, render,
-    render_dirty, text, virtual_list, vstack,
+    ButtonVariants, CardFrame, FrameInput, HitMap, PopoverOptions, ScrollMetrics, ScrollbarSpec,
+    Selectable, Sizable, SurfaceCache, TextBasis, Theme, UiCtx, VisibleWindow, Widget, box_,
+    custom, divider, hstack, place_below_or_above, render_dirty, render_with_input, text,
+    virtual_list, vstack,
 };
 use plinth_render::{Color, FontKind, Rect, Renderer};
 
@@ -22,30 +25,7 @@ enum DemoAction {
 }
 
 fn demo_theme() -> Theme {
-    Theme {
-        dark: false,
-        text: Color::hex(0x1e1e1e),
-        text_muted: Color::hex(0x666666),
-        text_dim: Color::hex(0x999999),
-        accent: Color::hex(0x2563eb),
-        accent_fill: Color::hex(0x2563eb),
-        text_on_accent: Color::hex(0xffffff),
-        error: Color::hex(0xdc2626),
-        success: Color::hex(0x16a34a),
-        hover: Color::hex(0xe5e7eb),
-        selected_inactive: Color::hex(0xd1d5db),
-        surface: Color::hex(0xffffff),
-        surface_border: Color::hex(0x000000).alpha(0.068),
-        divider: Color::hex(0x000000).alpha(0.055),
-        switch_off: Color::hex(0xd4d4d8),
-        switch_knob: Color::hex(0xffffff),
-        control_height: 28.0,
-        icon_button_size: 28.0,
-        dialog_button_width: 84.0,
-        row_radius: 6.0,
-        card_radius: 10.0,
-        panel_pad: 20.0,
-    }
+    Theme::default_light()
 }
 
 fn main() {
@@ -83,7 +63,7 @@ fn main() {
     // 2. 10,000 行虚拟列表 + 对话框首帧渲染与快照捕获。
     let total_rows = 10_000usize;
     let row_height = 24.0;
-    let list_height = 160.0;
+    let list_height = 120.0;
     let scroll =
         ScrollMetrics::new(list_height, total_rows as f32 * row_height, 0.0).scroll_by(12_010.0);
     let scrollbar = ScrollbarSpec {
@@ -104,6 +84,7 @@ fn main() {
     let mut hits = HitMap::new();
 
     renderer.draw(|frame| {
+        let ctx = UiCtx::new(&theme, basis, 13.0, 11.5);
         let window = VisibleWindow::fixed(total_rows, row_height, list_height, scroll);
         let list = virtual_list(window, |i| {
             built_rows += 1;
@@ -122,6 +103,30 @@ fn main() {
         })
         .h(list_height);
 
+        let toolbar = hstack()
+            .w_full()
+            .px(theme.panel_pad)
+            .py(8.0)
+            .gap(8.0)
+            .items_center()
+            .child(Badge::new("Builder 2.0").tone(BadgeTone::Accent).build(ctx))
+            .child(
+                Switch::new(true, DemoAction::Cancel)
+                    .selected(true)
+                    .build(ctx),
+            )
+            .child(
+                Segmented::new(&["列表", "详情"], 0, |_| DemoAction::Row(0))
+                    .small()
+                    .build(ctx),
+            )
+            .child(
+                Button::new("幽灵", DemoAction::Close)
+                    .ghost()
+                    .small()
+                    .build(ctx),
+            );
+
         let dialog = vstack()
             .w_full()
             .h_full()
@@ -136,9 +141,10 @@ fn main() {
                 &theme,
                 13.0,
                 "CPUI 离屏示例",
-                false,
                 DemoAction::Close,
             )))
+            .child(divider(Color::hex(0xe5e7eb)))
+            .child(toolbar)
             .child(divider(Color::hex(0xe5e7eb)))
             .child(list)
             .child(divider(Color::hex(0xe5e7eb)))
@@ -155,20 +161,24 @@ fn main() {
                             label: Cow::Borrowed("取消"),
                             kind: ButtonKind::Normal,
                             enabled: true,
-                            hovered: false,
                             action: DemoAction::Cancel,
                         },
                         ButtonSpec {
                             label: Cow::Borrowed("确定"),
                             kind: ButtonKind::Primary,
                             enabled: true,
-                            hovered: true,
                             action: DemoAction::Confirm,
                         },
                     )),
             );
 
-        hits = render(frame, basis, dialog_rect, dialog);
+        hits = render_with_input(
+            frame,
+            basis,
+            dialog_rect,
+            dialog,
+            FrameInput::pointer(Some((380.0, 324.0))),
+        );
         cache.capture(frame, viewport, 1u32);
     });
 

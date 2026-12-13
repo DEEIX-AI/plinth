@@ -101,8 +101,6 @@ pub(crate) struct FormDialog {
     pub second: TextField,
     /// 第三个输入框。
     pub third: TextField,
-    /// 鼠标悬停的部件。
-    pub hover: Option<DialogPart>,
     /// 键盘焦点所在的部件。
     pub focus: DialogPart,
     /// 上一次提交失败的原因，显示在按钮左侧。
@@ -146,7 +144,6 @@ impl App {
             name,
             second: TextField::default(),
             third: TextField::default(),
-            hover: None,
             focus,
             error: None,
             back,
@@ -257,17 +254,16 @@ impl App {
         let Some(dialog) = &mut self.overlays.form_dialog else {
             return;
         };
-        let n = order.len();
-        if n == 0 {
-            return;
+        let current = order.iter().position(|&p| p == dialog.focus);
+        if let Some(next) = crate::ui::headless::step_index(
+            current,
+            if back { -1 } else { 1 },
+            order.len(),
+            true,
+            |_| false,
+        ) {
+            dialog.focus = order[next];
         }
-        let next = match order.iter().position(|&p| p == dialog.focus) {
-            Some(at) if back => (at + n - 1) % n,
-            Some(at) => (at + 1) % n,
-            None if back => n - 1,
-            None => 0,
-        };
-        dialog.focus = order[next];
         self.ime.field_preedit.clear();
         self.request_overlay_redraw();
     }
@@ -324,12 +320,15 @@ impl App {
     }
 
     /// 对话框打开时移动鼠标：只认对话框里的部件；在输入框里拖动时选择文字。
-    pub(in crate::app) fn hover_form_dialog(&mut self, x: f32, y: f32) {
+    pub(in crate::app) fn hover_form_dialog(
+        &mut self,
+        prev: Option<(f32, f32)>,
+        (x, y): (f32, f32),
+        modality_flipped: bool,
+    ) {
+        let prev_part = prev.and_then(|(px, py)| self.dialog_part_at(px, py));
         let part = self.dialog_part_at(x, y);
-        if let Some(dialog) = &mut self.overlays.form_dialog
-            && dialog.hover != part
-        {
-            dialog.hover = part;
+        if self.overlays.form_dialog.is_some() && (modality_flipped || prev_part != part) {
             self.request_overlay_redraw();
         }
         self.update_cursor_icon();

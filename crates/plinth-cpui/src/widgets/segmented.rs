@@ -5,9 +5,126 @@ use std::borrow::Cow;
 use plinth_render::{Color, FontKind, Frame, Rect};
 
 use super::Theme;
+use super::traits::{Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
 use crate::node::{Node, TextAlign, hstack, text};
 use crate::wrap::truncate_end;
+
+/// 声明式多段胶囊选择器 Builder（零 `hovered: Option<usize>` 参数）。
+///
+/// 未选中段自动通过 `.group("seg-cell")` + `.hover()` / `.group_hover()` 实现背景和文字悬停联动。
+pub struct Segmented<'a, A> {
+    items: Vec<(Cow<'a, str>, A)>,
+    active: usize,
+    size: Size,
+}
+
+impl<'a, A> Segmented<'a, A> {
+    /// 根据固定切片标签与动作工厂创建分段选择器。
+    pub fn new(labels: &[&'a str], active: usize, mut make_action: impl FnMut(usize) -> A) -> Self {
+        let items = labels
+            .iter()
+            .enumerate()
+            .map(|(i, &label)| (Cow::Borrowed(label), make_action(i)))
+            .collect();
+        Self {
+            items,
+            active,
+            size: Size::Medium,
+        }
+    }
+
+    /// 创建一个空分段选择器（配合 `.item(label, action)` 逐段追加）。
+    pub fn empty(active: usize) -> Self {
+        Self {
+            items: Vec::new(),
+            active,
+            size: Size::Medium,
+        }
+    }
+
+    /// 追加一个分段条目。
+    pub fn item(mut self, label: impl Into<Cow<'a, str>>, action: A) -> Self {
+        self.items.push((label.into(), action));
+        self
+    }
+
+    /// 设置当前激活段的下标。
+    pub fn active(mut self, active: usize) -> Self {
+        self.active = active;
+        self
+    }
+}
+
+impl<A> Sizable for Segmented<'_, A> {
+    fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for Segmented<'a, A> {
+    fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let theme = ctx.theme;
+        let h = self.size.control_height(theme);
+        let font_size = match self.size {
+            Size::Small => ctx.font_small,
+            Size::Medium | Size::Large => ctx.font_size,
+        };
+        let track_tint = if theme.dark {
+            Color::hex(0x000000).alpha(0.28)
+        } else {
+            Color::hex(0x000000).alpha(0.055)
+        };
+        let track_bg = Theme::over(theme.surface, track_tint);
+        let (raised, edge) = theme.segment_colors(track_bg);
+        let radius = theme.row_radius;
+        let hover_bg = theme.ghost_hover;
+        let hover_ink = theme.text;
+        let focus_border = theme.border_focused;
+
+        let mut row = hstack()
+            .h(h)
+            .p(2.0)
+            .gap(2.0)
+            .bg(track_tint)
+            .rounded(radius + 2.0)
+            .items_center();
+
+        for (i, (label, action)) in self.items.into_iter().enumerate() {
+            let selected = i == self.active;
+            let color = if selected {
+                theme.text
+            } else {
+                theme.text_muted
+            };
+            let cell = hstack()
+                .flex_1()
+                .h_full()
+                .px(8.0)
+                .items_center()
+                .justify_center()
+                .rounded(radius)
+                .group("seg-cell")
+                .when(selected, |n| n.bg(raised).border(1.0, edge))
+                .when(!selected, |n| n.hover(move |s| s.bg(hover_bg)))
+                .focus_visible(move |s| s.border(1.5, focus_border))
+                .hit(action)
+                .child(
+                    text(label)
+                        .text_size(font_size)
+                        .line_height(h - 4.0)
+                        .color(color)
+                        .text_align(TextAlign::Center)
+                        .when(!selected, |n| {
+                            n.group_hover("seg-cell", move |s| s.text_color(hover_ink))
+                        }),
+                );
+            row = row.child(cell);
+        }
+        row
+    }
+}
 
 /// 绘制分段控件底槽 `track` 与凸起当前段 `slot`；`under` 为底槽下面已存在的不透明背景色。
 pub fn paint_segment_track(

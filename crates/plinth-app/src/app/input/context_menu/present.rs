@@ -476,54 +476,7 @@ impl App {
                 menu
             }
             MenuTarget::NotebookWorkspaces { roots, typora } => {
-                let mut menu = vec![MenuEntry::Item(
-                    MenuCommand::SwitchNotebookWorkspace(0),
-                    true,
-                )];
-                if roots
-                    .first()
-                    .is_some_and(|path| crate::system::is_icloud_folder(path))
-                {
-                    menu.push(MenuEntry::Item(MenuCommand::NotebookCloud, true));
-                }
-                menu.extend([
-                    MenuEntry::Item(MenuCommand::CopyPath, true),
-                    MenuEntry::Item(MenuCommand::Reveal, true),
-                ]);
-                if typora.is_some() {
-                    menu.push(MenuEntry::Submenu(
-                        t!("workspace-open-with").to_owned(),
-                        None,
-                        vec![MenuEntry::Item(MenuCommand::NotebookTypora, true)],
-                    ));
-                }
-                menu.extend([
-                    MenuEntry::Separator,
-                    MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
-                ]);
-                for i in 1..roots.len() {
-                    menu.push(MenuEntry::Item(
-                        MenuCommand::SwitchNotebookWorkspace(i),
-                        true,
-                    ));
-                    menu.push(MenuEntry::Alternate(
-                        MenuCommand::OpenNotebookWorkspaceInNewWindow(i),
-                        true,
-                    ));
-                }
-                if roots.len() > 1 {
-                    let new_window_items: Vec<MenuEntry> = (1..roots.len())
-                        .map(|i| {
-                            MenuEntry::Item(MenuCommand::OpenNotebookWorkspaceInNewWindow(i), true)
-                        })
-                        .collect();
-                    menu.push(MenuEntry::Submenu(
-                        t!("menu-open-in-new-window").to_owned(),
-                        None,
-                        new_window_items,
-                    ));
-                }
-                menu
+                notebook_workspace_entries(roots, typora.is_some())
             }
             MenuTarget::AppMenu => self.app_menu_entries(),
             MenuTarget::Tree(path) => self.tree_menu_entries(path.as_deref()),
@@ -1308,6 +1261,55 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         MenuEntry::Item(MenuCommand::ToggleAttribution, true),
     ]
+}
+
+pub(super) fn notebook_workspace_entries(roots: &[PathBuf], has_typora: bool) -> Vec<MenuEntry> {
+    let mut menu = vec![MenuEntry::Item(
+        MenuCommand::SwitchNotebookWorkspace(0),
+        true,
+    )];
+    if roots
+        .first()
+        .is_some_and(|path| crate::system::is_icloud_folder(path))
+    {
+        menu.push(MenuEntry::Item(MenuCommand::NotebookCloud, true));
+    }
+    menu.extend([
+        MenuEntry::Item(MenuCommand::CopyPath, true),
+        MenuEntry::Item(MenuCommand::Reveal, true),
+    ]);
+    if has_typora {
+        menu.push(MenuEntry::Submenu(
+            t!("workspace-open-with").to_owned(),
+            None,
+            vec![MenuEntry::Item(MenuCommand::NotebookTypora, true)],
+        ));
+    }
+    menu.extend([
+        MenuEntry::Separator,
+        MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
+    ]);
+    for i in 1..roots.len() {
+        menu.push(MenuEntry::Item(
+            MenuCommand::SwitchNotebookWorkspace(i),
+            true,
+        ));
+        menu.push(MenuEntry::Alternate(
+            MenuCommand::OpenNotebookWorkspaceInNewWindow(i),
+            true,
+        ));
+    }
+    if roots.len() > 1 {
+        let new_window_items: Vec<MenuEntry> = (1..roots.len())
+            .map(|i| MenuEntry::Item(MenuCommand::OpenNotebookWorkspaceInNewWindow(i), true))
+            .collect();
+        menu.push(MenuEntry::Submenu(
+            t!("menu-open-in-new-window").to_owned(),
+            None,
+            new_window_items,
+        ));
+    }
+    menu
 }
 
 pub(super) fn table_handle_menu(

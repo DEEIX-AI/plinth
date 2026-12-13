@@ -4,41 +4,21 @@ use std::borrow::Cow;
 use std::cell::Cell;
 
 use plinth_cpui::widgets::{
-    self, BadgeTone, ButtonKind, ButtonSpec, SelectState, StepperState, SwitchState,
+    self, Badge, BadgeTone, Button, ButtonKind, ButtonSpec, Card, Checkbox, IconButton, SearchBox,
+    Segmented, Select, SelectState, Stepper, StepperState, Switch, SwitchState,
 };
 use plinth_cpui::{
-    CardFrame, HitMap, PointPlacement, PopoverOptions, ScrollMetrics, ScrollbarSpec,
-    SubmenuPlacement, SurfaceCache, TextBasis, Theme, VisibleWindow, box_, custom, divider,
-    fit_text, hstack, place_at_point, place_below_or_above, place_submenu, render, render_dirty,
-    text, truncate_end, truncate_middle, virtual_list, vstack, wrap_text,
+    ButtonVariants, CardFrame, Disableable, Elevation, FrameInput, HitMap, InputModality,
+    PointPlacement, PopoverOptions, ScrollMetrics, ScrollbarSpec, Selectable, Sizable,
+    SubmenuPlacement, SurfaceCache, TextBasis, Theme, UiCtx, VisibleWindow, Widget, box_, custom,
+    divider, fit_text, hstack, place_at_point, place_below_or_above, place_submenu, render,
+    render_dirty, render_with_input, text, truncate_end, truncate_middle, virtual_list, vstack,
+    wrap_text,
 };
 use plinth_render::{Color, FontKind, Rect, Renderer};
 
 fn test_theme() -> Theme {
-    Theme {
-        dark: false,
-        text: Color::hex(0x1e1e1e),
-        text_muted: Color::hex(0x666666),
-        text_dim: Color::hex(0x999999),
-        accent: Color::hex(0x2563eb),
-        accent_fill: Color::hex(0x2563eb),
-        text_on_accent: Color::hex(0xffffff),
-        error: Color::hex(0xdc2626),
-        success: Color::hex(0x16a34a),
-        hover: Color::hex(0xe5e7eb),
-        selected_inactive: Color::hex(0xd1d5db),
-        surface: Color::hex(0xffffff),
-        surface_border: Color::hex(0x000000).alpha(0.068),
-        divider: Color::hex(0x000000).alpha(0.055),
-        switch_off: Color::hex(0xd4d4d8),
-        switch_knob: Color::hex(0xffffff),
-        control_height: 28.0,
-        icon_button_size: 28.0,
-        dialog_button_width: 84.0,
-        row_radius: 6.0,
-        card_radius: 10.0,
-        panel_pad: 20.0,
-    }
+    Theme::default_light()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +129,6 @@ fn external_consumer_end_to_end_dialog_virtual_list_cache_and_dirty_paint() {
                 &theme,
                 13.0,
                 "万行列表",
-                false,
                 Action::Close,
             )))
             .child(divider(Color::hex(0xe5e7eb)))
@@ -168,14 +147,12 @@ fn external_consumer_end_to_end_dialog_virtual_list_cache_and_dirty_paint() {
                             label: Cow::Borrowed("取消"),
                             kind: ButtonKind::Normal,
                             enabled: true,
-                            hovered: false,
                             action: Action::Cancel,
                         },
                         ButtonSpec {
                             label: Cow::Borrowed("确定"),
                             kind: ButtonKind::Primary,
                             enabled: true,
-                            hovered: false,
                             action: Action::Confirm,
                         },
                     )),
@@ -367,4 +344,610 @@ fn unified_widgets_build_render_and_hit_test() {
             Some(&id)
         );
     }
+}
+
+#[test]
+fn group_hover_and_visible_on_hover_are_scoped_to_hovered_sibling() {
+    let mut renderer = Renderer::offscreen(240.0, 100.0, 1.0, Color::hex(0xf5f5f5), None, None)
+        .expect("offscreen renderer initializes");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let area = Rect::new(0.0, 0.0, 240.0, 100.0);
+
+    let build_tree = || {
+        vstack()
+            .w_full()
+            .p(8.0)
+            .gap(4.0)
+            .child(
+                hstack()
+                    .w_full()
+                    .h(36.0)
+                    .px(8.0)
+                    .items_center()
+                    .justify_between()
+                    .group("row")
+                    .group_hover("row", |s| s.bg(Color::hex(0xe5e7eb)))
+                    .hit("row-0")
+                    .child(text("Folder 0").color(Color::hex(0x111111)))
+                    .child(
+                        box_()
+                            .size(20.0, 20.0)
+                            .bg(Color::hex(0xef4444))
+                            .visible_on_hover("row")
+                            .hit("close-0"),
+                    ),
+            )
+            .child(
+                hstack()
+                    .w_full()
+                    .h(36.0)
+                    .px(8.0)
+                    .items_center()
+                    .justify_between()
+                    .group("row")
+                    .group_hover("row", |s| s.bg(Color::hex(0xe5e7eb)))
+                    .hit("row-1")
+                    .child(text("Folder 1").color(Color::hex(0x111111)))
+                    .child(
+                        box_()
+                            .size(20.0, 20.0)
+                            .bg(Color::hex(0xef4444))
+                            .visible_on_hover("row")
+                            .hit("close-1"),
+                    ),
+            )
+    };
+
+    let mut idle_hits = HitMap::new();
+    renderer.draw(|frame| {
+        idle_hits = render_with_input(frame, basis, area, build_tree(), FrameInput::default());
+    });
+    assert!(idle_hits.rect_of(&"close-0").is_none());
+    assert!(idle_hits.rect_of(&"close-1").is_none());
+
+    let row0 = idle_hits.rect_of(&"row-0").expect("row-0 rect");
+    let mut hovered_hits = HitMap::new();
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        hovered_hits = render_with_input(
+            frame,
+            basis,
+            area,
+            build_tree(),
+            FrameInput::pointer(Some((row0.x + 12.0, row0.y + row0.h / 2.0))),
+        );
+    });
+    assert!(hovered_hits.rect_of(&"close-0").is_some());
+    assert!(hovered_hits.rect_of(&"close-1").is_none());
+}
+
+#[test]
+fn occlude_blocks_underlying_hover_and_hits() {
+    let mut renderer = Renderer::offscreen(240.0, 160.0, 1.0, Color::hex(0xf5f5f5), None, None)
+        .expect("offscreen renderer initializes");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let area = Rect::new(0.0, 0.0, 240.0, 160.0);
+
+    // 验证手工构建的 HitMap 遮挡语义：铺在底层动作上方但无 `action` 的 `.occlude()` 会屏蔽底层命中。
+    let mut layered_hits = HitMap::new();
+    layered_hits.push(Rect::new(0.0, 0.0, 200.0, 140.0), "under");
+    layered_hits.push_occlude(Rect::new(20.0, 20.0, 160.0, 100.0));
+    layered_hits.push(Rect::new(30.0, 30.0, 50.0, 24.0), "over-btn");
+    assert_eq!(layered_hits.at(10.0, 10.0), Some(&"under"));
+    assert_eq!(layered_hits.at(100.0, 80.0), None);
+    assert_eq!(layered_hits.at(40.0, 40.0), Some(&"over-btn"));
+
+    // 再验证 `resolve_hovered_nodes` 在像素级别对覆盖层下方节点的阻断效果。
+    let _ = area;
+    let modal_area = Rect::new(0.0, 0.0, 200.0, 120.0);
+    let render_stacked =
+        |renderer: &mut Renderer, overlay_occludes: bool| -> (Vec<u8>, HitMap<&'static str>) {
+            let mut hits = HitMap::new();
+            renderer.invalidate();
+            renderer.draw(|frame| {
+                // 底层节点（x=0..200, y=0..40）与紧贴的负边距覆盖卡片重叠。
+                let overlay = vstack()
+                    .mt(-40.0)
+                    .w(200.0)
+                    .h(80.0)
+                    .bg(Color::hex(0x000000).alpha(0.0))
+                    .when(overlay_occludes, |n| n.occlude())
+                    .child(box_().size(40.0, 20.0).hit("front-btn"));
+                let root = vstack()
+                    .w(200.0)
+                    .h(120.0)
+                    .child(
+                        box_()
+                            .w(200.0)
+                            .h(40.0)
+                            .bg(Color::hex(0xe2e8f0))
+                            .hover(|s| s.bg(Color::hex(0xef4444)))
+                            .hit("back-btn"),
+                    )
+                    .child(overlay);
+                hits = render_with_input(
+                    frame,
+                    basis,
+                    modal_area,
+                    root,
+                    FrameInput::pointer(Some((120.0, 20.0))),
+                );
+            });
+            let mut rgba = Vec::new();
+            renderer.image().unwrap().write_rgba(&mut rgba);
+            (rgba, hits)
+        };
+
+    let (blocked_pixels, blocked_hits) = render_stacked(&mut renderer, true);
+    assert_eq!(blocked_hits.at(120.0, 20.0), None);
+    let (leaked_pixels, leaked_hits) = render_stacked(&mut renderer, false);
+    assert_eq!(leaked_hits.at(120.0, 20.0), Some(&"back-btn"));
+    assert_ne!(blocked_pixels, leaked_pixels);
+}
+
+#[test]
+fn builder_widgets_conformance_with_ui_ctx_and_semantic_theme() {
+    let mut renderer = Renderer::offscreen(560.0, 480.0, 1.0, Color::hex(0xf8fafc), None, None)
+        .expect("offscreen renderer initializes");
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let light = Theme::default_light();
+    let dark = Theme::default_dark();
+    assert_eq!(light.elevation_bg(Elevation::Surface), light.surface);
+    assert_eq!(
+        dark.elevation_bg(Elevation::Elevated),
+        dark.surface_elevated
+    );
+    assert_eq!(dark.element_fill(false, true), dark.element_active);
+    assert_eq!(light.ghost_fill(true, false), light.ghost_hover);
+
+    let area = Rect::new(8.0, 8.0, 544.0, 464.0);
+    let search_drawn = Cell::new(false);
+
+    let build_panel = |theme: &Theme| {
+        let ctx = UiCtx::new(theme, basis, 13.0, 11.5);
+        let badges = hstack()
+            .gap(6.0)
+            .child(Badge::new("Neutral").small().build(ctx))
+            .child(Badge::new("Accent").tone(BadgeTone::Accent).build(ctx))
+            .child(Badge::new("Success").tone(BadgeTone::Success).build(ctx))
+            .child(Badge::new("Warning").tone(BadgeTone::Warning).build(ctx))
+            .child(
+                Badge::new("Danger")
+                    .tone(BadgeTone::Danger)
+                    .large()
+                    .build(ctx),
+            );
+
+        let buttons = hstack()
+            .gap(6.0)
+            .child(Button::new("Primary", "btn-primary").primary().build(ctx))
+            .child(
+                Button::new("Secondary", "btn-secondary")
+                    .secondary()
+                    .build(ctx),
+            )
+            .child(Button::new("Ghost", "btn-ghost").ghost().small().build(ctx))
+            .child(Button::new("Danger", "btn-danger").danger().build(ctx))
+            .child(
+                Button::new("Disabled", "btn-disabled")
+                    .primary()
+                    .disabled(true)
+                    .build(ctx),
+            );
+
+        let folder_row = hstack()
+            .w_full()
+            .h(28.0)
+            .px(8.0)
+            .items_center()
+            .justify_between()
+            .group("folder-row")
+            .hit("folder-row")
+            .child(text("Workspace").text_size(13.0).color(theme.text))
+            .child(
+                IconButton::close("folder-close")
+                    .small()
+                    .visible_on_group_hover("folder-row")
+                    .build(ctx),
+            );
+
+        let controls = vstack()
+            .gap(8.0)
+            .child(Checkbox::new("Remember", true, "check").build(ctx))
+            .child(
+                Checkbox::new("Locked", false, "check-disabled")
+                    .disabled(true)
+                    .build(ctx),
+            )
+            .child(
+                hstack()
+                    .gap(12.0)
+                    .items_center()
+                    .child(Switch::new(false, "sw-on").selected(true).build(ctx))
+                    .child(Switch::new(true, "sw-off").disabled(true).build(ctx)),
+            )
+            .child(
+                Segmented::new(&["One", "Two", "Three"], 1, |i| match i {
+                    0 => "seg-a",
+                    1 => "seg-b",
+                    _ => "seg-c",
+                })
+                .build(ctx),
+            )
+            .child(
+                Select::new("Theme", "sel")
+                    .width(180.0)
+                    .swatch(theme.accent)
+                    .build(ctx),
+            )
+            .child(
+                Stepper::new("14px", ("s-dec", "s-ed", "s-inc"))
+                    .can_decrease(false)
+                    .build(ctx),
+            )
+            .child(
+                SearchBox::new(|_frame, _rect, _clip| {
+                    search_drawn.set(true);
+                })
+                .focused(true)
+                .clear_action("search-clear")
+                .build(ctx),
+            );
+
+        Card::new(
+            vstack()
+                .w_full()
+                .gap(10.0)
+                .child(badges)
+                .child(buttons)
+                .child(folder_row)
+                .child(controls),
+        )
+        .elevation(Elevation::Elevated)
+        .padding(14.0)
+        .occlude(true)
+        .build(ctx)
+    };
+
+    let mut idle_hits = HitMap::new();
+    renderer.draw(|frame| {
+        idle_hits = render_with_input(
+            frame,
+            basis,
+            area,
+            build_panel(&light),
+            FrameInput::default(),
+        );
+    });
+    assert!(search_drawn.get());
+    // 禁用态与常态隐藏的组悬停图标均不应暴露命中区。
+    for hidden in [
+        "btn-disabled",
+        "check-disabled",
+        "sw-off",
+        "s-dec",
+        "folder-close",
+    ] {
+        assert!(
+            idle_hits.rect_of(&hidden).is_none(),
+            "{hidden} should not register hit rect"
+        );
+    }
+    for visible in [
+        "btn-primary",
+        "btn-secondary",
+        "btn-ghost",
+        "btn-danger",
+        "folder-row",
+        "check",
+        "sw-on",
+        "seg-a",
+        "seg-b",
+        "seg-c",
+        "sel",
+        "s-ed",
+        "s-inc",
+        "search-clear",
+    ] {
+        assert!(
+            idle_hits.rect_of(&visible).is_some(),
+            "{visible} should register hit rect"
+        );
+    }
+
+    // 悬停 folder-row 时，IconButton 应自动显现并产生命中矩形；在键盘焦点态下绘制焦点环而不残留悬停。
+    let row_rect = idle_hits.rect_of(&"folder-row").expect("folder row");
+    let primary_rect = idle_hits.rect_of(&"btn-primary").expect("primary button");
+    let mut pointer_hits = HitMap::new();
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        pointer_hits = render_with_input(
+            frame,
+            basis,
+            area,
+            build_panel(&light),
+            FrameInput::pointer(Some((row_rect.x + 8.0, row_rect.y + 8.0)))
+                .with_pressed(Some(&"btn-secondary")),
+        );
+    });
+    assert!(pointer_hits.rect_of(&"folder-close").is_some());
+    let mut hovered_rgba = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut hovered_rgba);
+
+    let mut kbd_hits = HitMap::new();
+    renderer.invalidate();
+    renderer.draw(|frame| {
+        kbd_hits = render_with_input(
+            frame,
+            basis,
+            area,
+            build_panel(&light),
+            FrameInput::pointer(Some((primary_rect.x + 8.0, primary_rect.y + 8.0)))
+                .with_focused(Some(&"btn-primary"))
+                .with_modality(InputModality::Keyboard),
+        );
+    });
+    assert!(kbd_hits.rect_of(&"folder-close").is_none());
+    let mut kbd_rgba = Vec::new();
+    renderer.image().unwrap().write_rgba(&mut kbd_rgba);
+    assert_ne!(hovered_rgba, kbd_rgba);
+}
+
+#[test]
+fn headless_list_nav_typeahead_and_disabled_skipping() {
+    use plinth_cpui::headless::{ListNavState, step_index};
+
+    // 全部禁用时返回 None，跳过不可用项并校验闭环/钳位与翻页语义。
+    assert_eq!(step_index(None, 1, 0, true, |_| false), None);
+    assert_eq!(step_index(Some(0), 1, 3, true, |_| true), None);
+
+    let disabled = |i: usize| matches!(i, 1 | 3);
+    let mut nav = ListNavState::with_timeout(800);
+    // 可用条目为 0, 2, 4。
+    assert_eq!(nav.move_by(1, 5, true, disabled), Some(0));
+    assert_eq!(nav.move_by(1, 5, true, disabled), Some(2));
+    assert_eq!(nav.move_by(1, 5, true, disabled), Some(4));
+    assert_eq!(nav.move_by(1, 5, true, disabled), Some(0));
+    assert_eq!(nav.move_by(-1, 5, true, disabled), Some(4));
+
+    // 非闭环模式下到达边界停留在最后一个可用项。
+    assert_eq!(nav.move_by(1, 5, false, disabled), Some(4));
+    assert_eq!(nav.move_edge(false, 5, disabled), Some(0));
+    assert_eq!(nav.move_by(-1, 5, false, disabled), Some(0));
+    assert_eq!(nav.move_by(2, 5, false, disabled), Some(2));
+    assert_eq!(nav.move_by(10, 5, false, disabled), Some(4));
+
+    // Typeahead 前缀匹配、单字轮换与超时重置。
+    let items = ["Alpha", "Beta (disabled)", "Blue", "Banana", "Berry"];
+    let item_disabled = |i: usize| i == 1;
+    let mut type_nav = ListNavState::with_timeout(500);
+    assert_eq!(
+        type_nav.on_char('b', 100, items.len(), |i| items[i], item_disabled),
+        Some(2)
+    );
+    // 连续快速再按一次 'b'：没有 "bb" 开头项时在 'b' 开头项间循环。
+    assert_eq!(
+        type_nav.on_char('b', 200, items.len(), |i| items[i], item_disabled),
+        Some(3)
+    );
+    // 超时后新键入重置前缀并继续精确多字符匹配。
+    assert_eq!(
+        type_nav.on_char('b', 900, items.len(), |i| items[i], item_disabled),
+        Some(4)
+    );
+    assert_eq!(
+        type_nav.on_char('l', 950, items.len(), |i| items[i], item_disabled),
+        Some(2)
+    );
+}
+
+#[test]
+fn headless_field_state_sync_and_stale_async_validation() {
+    use plinth_cpui::headless::{ChangeReason, ControlFlags, FieldState};
+
+    let mut field = FieldState::new("");
+    field.set_required(true);
+    assert!(!field.is_dirty());
+    assert!(!field.is_filled());
+    assert!(!field.is_touched());
+
+    // ChangeEvent::cancel() 阻止受控更改。
+    let vetoed = field.set_value("secret", ChangeReason::Programmatic, |_, ev| ev.cancel());
+    assert!(!vetoed);
+    assert_eq!(field.value(), "");
+    assert!(!field.is_dirty());
+
+    // 正常输入更新 dirty / filled 与同步校验。
+    assert!(field.set_value("ab", ChangeReason::Keyboard, |_, _| {}));
+    assert!(field.is_dirty());
+    assert!(field.is_filled());
+    assert!(!field.validate_sync(|v| {
+        if v.len() >= 3 {
+            Ok(())
+        } else {
+            Err("too short".into())
+        }
+    }));
+    assert_eq!(field.error(), Some("too short"));
+    assert!(field.flags().is_invalid());
+
+    // 异步校验防乱序：较早发出的 token_old 在用户输入新值后返回，必须被丢弃。
+    let token_old = field.begin_async_validation();
+    assert!(field.is_validating());
+    assert!(field.set_value("valid_name", ChangeReason::Keyboard, |_, _| {}));
+    assert!(!field.is_validating());
+    let token_new = field.begin_async_validation();
+    assert_ne!(token_old, token_new);
+
+    assert!(!field.commit_async_validation(token_old, Err("stale error".into())));
+    assert!(field.is_validating());
+    assert!(field.commit_async_validation(token_new, Ok(())));
+    assert!(!field.is_validating());
+    assert_eq!(field.error(), None);
+    assert!(field.validity().valid);
+
+    // 焦点与失焦维护 focus / focus-visible / touched；只读和禁用拒绝修改。
+    field.on_focus(true);
+    assert!(
+        field
+            .flags()
+            .contains(ControlFlags::FOCUSED | ControlFlags::FOCUS_VISIBLE)
+    );
+    field.on_blur();
+    assert!(field.is_touched());
+    assert!(!field.flags().is_focused());
+
+    field.set_read_only(true);
+    assert!(!field.set_value("x", ChangeReason::Keyboard, |_, _| {}));
+    field.set_read_only(false);
+    field.set_disabled(true);
+    assert!(!field.set_value("x", ChangeReason::Keyboard, |_, _| {}));
+
+    field.reset();
+    assert_eq!(field.value(), "");
+    assert!(!field.is_dirty());
+    assert!(!field.is_touched());
+    assert!(!field.is_filled());
+}
+
+#[test]
+fn headless_dismiss_stack_and_safe_polygon() {
+    use plinth_cpui::headless::{DismissPolicy, DismissStack, SafePolygon};
+
+    let mut stack = DismissStack::new();
+    stack.push(
+        "menu",
+        Rect::new(10.0, 10.0, 120.0, 140.0),
+        DismissPolicy::default(),
+    );
+    stack.push(
+        "submenu",
+        Rect::new(130.0, 40.0, 110.0, 90.0),
+        DismissPolicy::default(),
+    );
+    stack.push(
+        "dialog",
+        Rect::new(60.0, 50.0, 260.0, 180.0),
+        DismissPolicy::modal(),
+    );
+
+    // ChangeEvent::cancel() 拦截顶层 Esc 关闭。
+    assert_eq!(
+        stack.on_escape(|id, ev| if *id == "dialog" {
+            ev.cancel();
+        }),
+        None
+    );
+    assert_eq!(stack.len(), 3);
+
+    // 正常 Esc 仅逐层关闭最顶层。
+    assert_eq!(stack.on_escape(|_, _| {}), Some("dialog"));
+    assert_eq!(stack.len(), 2);
+
+    // 外点点击落在 menu 内、submenu 外：关闭 submenu 后遇 menu 边界停止。
+    let closed = stack.on_outside_press((30.0, 30.0), |_, _| {});
+    assert_eq!(closed, vec!["submenu"]);
+    assert_eq!(stack.top().map(|l| l.id), Some("menu"));
+
+    // 再点到所有层外部，关闭剩余层。
+    let closed = stack.on_outside_press((400.0, 400.0), |_, _| {});
+    assert_eq!(closed, vec!["menu"]);
+    assert!(stack.is_empty());
+
+    // SafePolygon：向右展开子菜单时斜向移动受保护，纯垂直向下移出保护区。
+    let submenu = Rect::new(200.0, 80.0, 150.0, 120.0);
+    let poly_right = SafePolygon::new((150.0, 100.0), submenu, 6.0);
+    assert!(poly_right.contains((175.0, 125.0)));
+    assert!(poly_right.contains((220.0, 130.0)));
+    assert!(!poly_right.contains((150.0, 135.0)));
+    assert!(!poly_right.contains((140.0, 105.0)));
+
+    // 向左翻转展开的子菜单同样适用。
+    let poly_left = SafePolygon::new((260.0, 100.0), Rect::new(80.0, 80.0, 140.0, 120.0), 6.0);
+    assert!(poly_left.contains((235.0, 120.0)));
+    assert!(!poly_left.contains((260.0, 135.0)));
+}
+
+#[test]
+fn headless_transition_state_and_popup_placement() {
+    use plinth_cpui::headless::{
+        Alignment, ChangeReason, PopupPlacement, Side, TransitionPhase, TransitionState,
+        place_popup,
+    };
+
+    let mut anim = TransitionState::new(100.0, 50.0);
+    assert_eq!(anim.phase(), TransitionPhase::Unmounted);
+    assert_eq!(anim.progress(), 0.0);
+    assert!(!anim.is_mounted());
+
+    assert!(!anim.request_open_change(true, ChangeReason::PointerClick, |_, ev| ev.cancel()));
+    assert_eq!(anim.phase(), TransitionPhase::Unmounted);
+
+    assert!(anim.request_open_change(true, ChangeReason::PointerClick, |_, _| {}));
+    assert_eq!(anim.phase(), TransitionPhase::Starting);
+    assert!(anim.is_mounted() && anim.is_open());
+    assert_eq!(anim.tick(50.0), TransitionPhase::Starting);
+    assert!((anim.progress() - 0.5).abs() < 1e-4);
+    assert_eq!(anim.tick(50.0), TransitionPhase::Open);
+    assert_eq!(anim.progress(), 1.0);
+
+    anim.close();
+    assert_eq!(anim.phase(), TransitionPhase::Ending);
+    assert_eq!(anim.tick(25.0), TransitionPhase::Ending);
+    assert!((anim.progress() - 0.5).abs() < 1e-4);
+    assert_eq!(anim.tick(25.0), TransitionPhase::Unmounted);
+    assert!(!anim.is_mounted());
+
+    // 4 方向与对齐/翻转/夹紧校验。
+    let viewport = Rect::new(0.0, 0.0, 400.0, 300.0);
+    let bottom_anchor = Rect::new(100.0, 260.0, 80.0, 24.0);
+    let flipped = place_popup(
+        bottom_anchor,
+        viewport,
+        (140.0, 90.0),
+        PopupPlacement {
+            side: Side::Bottom,
+            align: Alignment::Center,
+            margin: 8.0,
+            offset: 4.0,
+            flip: true,
+            shift: true,
+        },
+    );
+    assert_eq!(flipped.side, Side::Top);
+    assert_eq!(flipped.rect.y, 166.0);
+    assert_eq!(flipped.rect.x, 70.0);
+
+    let right_anchor = Rect::new(340.0, 100.0, 40.0, 30.0);
+    let flipped_left = place_popup(
+        right_anchor,
+        viewport,
+        (120.0, 80.0),
+        PopupPlacement {
+            side: Side::Right,
+            align: Alignment::End,
+            margin: 8.0,
+            offset: 4.0,
+            flip: true,
+            shift: true,
+        },
+    );
+    assert_eq!(flipped_left.side, Side::Left);
+    assert_eq!(flipped_left.rect.x, 216.0);
+    assert_eq!(flipped_left.rect.y, 50.0);
 }

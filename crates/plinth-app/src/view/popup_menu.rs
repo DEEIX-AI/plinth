@@ -3,9 +3,12 @@
 //! 记回菜单里，悬停和点击按它判断。
 
 use super::*;
-use crate::app::{CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, PopupLevel, PopupRow};
+use crate::app::{
+    CHECK_COLUMN, ICON_COLUMN, MenuCommand, MenuEntry, MenuIcon, POPUP_PAD, PopupHit, PopupLevel,
+    PopupRow,
+};
 use crate::icons::Direction;
-use crate::ui::{self, Node};
+use crate::ui::{self, HitMap, Node, Sizable, Widget};
 
 /// 一行的高度（逻辑像素）。
 pub(super) const ROW: f32 = 24.0;
@@ -120,14 +123,21 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
                 row_rect
             })
             .collect();
-        draw_level(
+        let entries: &[MenuEntry] = app
+            .overlays
+            .context_menu
+            .as_ref()
+            .map_or(&[], |menu| &menu.entries);
+        let hits = draw_level(
             app,
             frame,
             level,
             workspace,
+            entries,
             popup.app_icon.as_deref(),
             search,
         );
+        level.hits = hits;
     }
     if let Some(menu) = app.overlays.context_menu.as_mut() {
         menu.popup = Some(popup);
@@ -251,22 +261,25 @@ fn draw_level(
     frame: &mut Frame<'_>,
     level: &PopupLevel,
     workspace: bool,
+    entries: &[MenuEntry],
     app_icon: Option<&plinth_preview::image::Pixels>,
     search: Option<(&str, &str)>,
-) {
+) -> HitMap<PopupHit> {
     let p = &app.palette;
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
     let card = level.rect;
     let clip = card.inset(0.0, POPUP_PAD);
     let icons = icon_column(&level.rows);
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let detail_col = detail_title_column(frame, &level.rows, size);
-    let basis = ui::text_basis(size, app.metrics.ui);
+    let basis = ctx.basis;
 
     let list = ui::VisibleWindow::from_rects(&level.row_rects, clip)
         .build(|i| {
             let row = &level.rows[i];
             let row_h = level.row_rects[i].h;
-            let (title, detail, subtitle, icon, checked, enabled, destructive, key, submenu) =
+            let (title, detail, subtitle, icon, checked, enabled, destructive, key, submenu, tag) =
                 match row {
                     PopupRow::Heading(label) => {
                         return ui::hstack()
@@ -349,8 +362,8 @@ fn draw_level(
                         key,
                         enabled,
                         checked,
+                        tag,
                         destructive,
-                        ..
                     } => (
                         label.title.as_str(),
                         label.detail.as_deref().filter(|_| label.subtitle.is_none()),
@@ -361,6 +374,7 @@ fn draw_level(
                         *destructive,
                         if workspace { "" } else { key.as_str() },
                         false,
+                        Some(*tag),
                     ),
                     PopupRow::Submenu {
                         label,
@@ -377,6 +391,7 @@ fn draw_level(
                         false,
                         "",
                         true,
+                        None,
                     ),
                     PopupRow::Entry {
                         name, dir, checked, ..
@@ -397,9 +412,19 @@ fn draw_level(
                             false,
                             "",
                             *dir,
+                            None,
                         )
                     }
                 };
+
+            let remove_idx = if workspace {
+                tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
+                    Some(MenuCommand::SwitchNotebookWorkspace(idx)) if idx > 0 => Some(idx),
+                    _ => None,
+                })
+            } else {
+                None
+            };
 
             let hovered = level.hover == Some(i);
             let current_path = matches!(icon, Some(MenuIcon::NotebookFolder { current: true }));
@@ -438,6 +463,9 @@ fn draw_level(
             }
             if submenu {
                 room -= KEY_GAP / 2.0;
+            }
+            if remove_idx.is_some() {
+                room -= 24.0;
             }
             let icloud_w = if icon == Some(MenuIcon::ICloud) {
                 let width = frame.measure(FontKind::Ui, size, "iCloud");
@@ -556,12 +584,12 @@ fn draw_level(
                             .flex_shrink(0.0),
                     )
             } else {
-                ui::hstack().flex_1().h_full().items_center().child(
-                    ui::text(shown_title)
-                        .text_size(size)
-                        .color(ink)
-                        .flex_shrink(0.0),
-                )
+                ui::hstack()
+                    .flex_1()
+                    .min_w(0.0)
+                    .h_full()
+                    .items_center()
+                    .child(ui::text(shown_title).min_w(0.0).text_size(size).color(ink))
             };
 
             let mut band = ui::hstack()
@@ -617,23 +645,46 @@ fn draw_level(
                 ));
             }
 
-            ui::box_()
+            if let Some(idx) = remove_idx {
+                let close_btn =
+                    crate::ui::widgets::IconButton::close(PopupHit::RemoveWorkspace(idx))
+                        .small()
+                        .button_size(20.0)
+                        .icon_size(6.5)
+                        .visible_on_group_hover("folder-row")
+                        .build(ctx);
+                band = band.child(
+                    ui::hstack()
+                        .h_full()
+                        .pl(4.0)
+                        .items_center()
+                        .flex_shrink(0.0)
+                        .child(close_btn),
+                );
+            }
+
+            let mut row_node = ui::box_()
                 .w_full()
                 .h(row_h)
                 .flex_shrink(0.0)
                 .px(ROW_INSET)
                 .py(1.0)
-                .child(band)
+                .child(band);
+            if remove_idx.is_some() {
+                row_node = row_node.group("folder-row");
+            }
+            row_node
         })
         .flex_1();
 
-    let tree: Node<'_, ()> = ui::vstack()
+    let tree: Node<'_, PopupHit> = ui::vstack()
         .w(card.w)
         .h(card.h)
         .py(POPUP_PAD)
         .bg(p.popup_bg)
         .rounded(RADIUS_POPUP)
         .card_frame(p.card_frame())
+        .occlude()
         .child(list);
-    ui::render(frame, basis, card, tree);
+    ui::render_with_input(frame, basis, card, tree, app.ui_input())
 }

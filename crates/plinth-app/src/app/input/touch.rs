@@ -253,6 +253,7 @@ impl App {
             self.scroll.fling = None;
             self.pointer.cursor_inside = true;
             self.on_mouse_move(point.0, point.1);
+            self.pointer.modality = crate::ui::InputModality::Touch;
             if let Some(operation) = self.touch_window_at(point.0, point.1) {
                 // 登记接触点并置为 `Held`：此后的移动和抬手只结束本次接触，不产生点击或滚动。
                 self.touch.update(&touch, point, Instant::now(), false);

@@ -40,6 +40,9 @@ impl App {
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
+        if self.overlays.alert.is_some() || self.overlays.form_dialog.is_some() {
+            self.request_overlay_redraw();
+        }
         self.set_hover(Hover::None);
     }
 

@@ -6,8 +6,8 @@
 
 use super::*;
 use crate::app::{AlertPart, InAppAlert};
-use crate::ui::widgets::{self, ButtonKind};
-use crate::ui::{self, Node};
+use crate::ui::widgets::{Button, Checkbox};
+use crate::ui::{self, ButtonVariants, FluentBuilder, Node, Widget};
 
 /// 卡片的内边距（逻辑像素）。
 const PAD: f32 = SETTINGS_PAD;
@@ -37,6 +37,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     let min_w = MIN_W.min(max_w);
     let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
 
+    let frame_input: ui::FrameInput<'_, AlertPart> = app.ui_input();
     let tree = build_card(app, alert, min_w, max_w);
     let laid = ui::layout(frame, basis, (None, None), tree);
     let (width, height) = laid.root_size();
@@ -55,7 +56,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     frame.rect(window, p.scrim.alpha(p.scrim.a * fade));
     draw_moving_card(app, frame, Card::Alert, card, |app, frame| {
-        let hits = laid.paint_at(frame, (card.x, card.y), window);
+        let hits = laid.paint_with_input(frame, (card.x, card.y), window, frame_input);
         if let Some(alert) = app.overlays.alert.as_mut() {
             alert.hits = hits;
         }
@@ -65,6 +66,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
 /// 构造提示框卡片的声明式界面树。
 fn build_card(app: &App, alert: &InAppAlert, min_w: f32, max_w: f32) -> Node<'static, AlertPart> {
     let p = &app.palette;
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
 
     let text_block = ui::vstack()
@@ -92,29 +95,17 @@ fn build_card(app: &App, alert: &InAppAlert, min_w: f32, max_w: f32) -> Node<'st
     // 按钮顺序：第一个在最右边，其余依次向左（`hstack_rev`）。
     let buttons = ui::hstack_rev().gap(BUTTON_GAP).flex_shrink(0.0).children(
         alert.buttons.iter().enumerate().map(|(i, button)| {
-            let hovered = alert.hover == Some(AlertPart::Button(i));
-            let kind = if i == 0 && button.key.is_none() {
-                ButtonKind::Primary
-            } else if button.destructive {
-                ButtonKind::Destructive
-            } else {
-                ButtonKind::Normal
-            };
-            widgets::action_button(
-                p,
-                size,
-                button.title.clone(),
-                kind,
-                hovered,
-                AlertPart::Button(i),
-            )
+            Button::new(button.title.clone(), AlertPart::Button(i))
+                .when(i == 0 && button.key.is_none(), ButtonVariants::primary)
+                .when(button.destructive, ButtonVariants::danger)
+                .build(ctx)
         }),
     );
 
     let checkbox = alert
         .suppression
         .as_ref()
-        .map(|label| widgets::checkbox(p, size, label.clone(), alert.checked, AlertPart::Checkbox));
+        .map(|label| Checkbox::new(label.clone(), alert.checked, AlertPart::Checkbox).build(ctx));
 
     let footer = ui::hstack()
         .w_full()
@@ -132,6 +123,7 @@ fn build_card(app: &App, alert: &InAppAlert, min_w: f32, max_w: f32) -> Node<'st
         .bg(p.editor_bg)
         .rounded(RADIUS_CARD)
         .card_frame(p.card_frame())
+        .occlude()
         .child(text_block)
         .child(footer)
 }

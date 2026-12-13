@@ -129,6 +129,13 @@ impl PopupRow {
     }
 }
 
+/// 窗口内菜单局部交互命中（例如悬停显现的工作目录移除关闭按钮）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PopupHit {
+    /// 移除工作目录列表菜单中下标为 `idx`（`roots[idx]`, `idx > 0`）的目录。
+    RemoveWorkspace(usize),
+}
+
 /// 打开着的一级菜单：最外层的菜单，或者展开的子菜单。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PopupLevel {
@@ -146,6 +153,10 @@ pub(crate) struct PopupLevel {
     pub row_rects: Vec<Rect>,
     /// 内容的总高度（逻辑像素），绘制时记下，滚动时限制范围。
     pub content: f32,
+    /// 最近一次绘制时通过 `plinth-cpui` 收集的局部控件命中表（如 `#230` 目录关闭按钮）。
+    pub hits: crate::ui::HitMap<PopupHit>,
+    /// 指针最近一次悬停到的局部控件标识（用于水平移入行尾按钮时触发局部重绘）。
+    pub hovered_hit: Option<PopupHit>,
 }
 
 /// 窗口内绘制的菜单。
@@ -175,6 +186,8 @@ pub(crate) struct PopupMenu {
     pub search_placeholder: Option<String>,
     /// 搜索框中正在输入的输入法预编辑文字。
     pub preedit: String,
+    /// 当前展开级联子菜单时在父行上最后停留的锚点（用于构造 [`plinth_cpui::headless::SafePolygon`]）。
+    submenu_origin: Option<(f32, f32)>,
 }
 
 impl PopupMenu {
@@ -197,6 +210,7 @@ impl PopupMenu {
             all: None,
             search_placeholder: None,
             preedit: String::new(),
+            submenu_origin: None,
         }
     }
 
@@ -221,6 +235,7 @@ impl PopupMenu {
     /// 第一次筛选时把菜单固定在当前的位置和宽度：列出的行变少时菜单不移动、不变窄。
     fn set_query(&mut self, query: String) {
         self.levels.truncate(1);
+        self.submenu_origin = None;
         self.preedit.clear();
         if self.all.is_none() {
             let rect = self.levels[0].rect;
@@ -379,6 +394,7 @@ impl PopupMenu {
     /// 停在第 `level` 级的第 `row` 行：更深的子菜单收起；这一行是子菜单时展开它。
     fn hover(&mut self, level: usize, row: Option<usize>) {
         self.levels.truncate(level + 1);
+        self.submenu_origin = None;
         let current = &mut self.levels[level];
         current.hover = row.filter(|&r| current.rows[r].selectable());
         let Some(r) = current.hover else {
@@ -401,22 +417,16 @@ impl PopupMenu {
     /// 在最深一级菜单中把停着的行移到上一个或下一个能选的行，越过两端时绕回。
     fn step(&mut self, down: bool) {
         let level = self.levels.len() - 1;
-        let current = &self.levels[level];
-        let n = current.rows.len();
-        if n == 0 {
-            return;
-        }
-        let start = current.hover;
-        let mut i = start.unwrap_or(if down { n - 1 } else { 0 });
-        for _ in 0..n {
-            i = if down { (i + 1) % n } else { (i + n - 1) % n };
-            if current.rows[i].selectable() {
-                break;
-            }
-        }
-        if current.rows[i].selectable() {
-            self.levels[level].hover = Some(i);
-            self.reveal(level, i);
+        let rows = &self.levels[level].rows;
+        if let Some(next) = crate::ui::headless::step_index(
+            self.levels[level].hover,
+            if down { 1 } else { -1 },
+            rows.len(),
+            true,
+            |i| !rows[i].selectable(),
+        ) {
+            self.levels[level].hover = Some(next);
+            self.reveal(level, next);
         }
     }
 
@@ -656,24 +666,47 @@ impl App {
         let before_len = popup.levels.len();
         let before_hover: Vec<(Option<usize>, Option<usize>)> =
             popup.levels.iter().map(|l| (l.parent, l.hover)).collect();
+        let before_hit = popup.levels.last().and_then(|l| l.hovered_hit);
         if let Some((level, row)) = popup.hit(x, y) {
             let same = popup.levels.len() > level + 1
                 && popup.levels[level + 1].parent == row
                 && row.is_some();
-            // 停在已经展开的子菜单的那一行上：子菜单不动。
-            if !same {
-                popup.hover(level, row);
+            // 停在已经展开的子菜单的那一行上：子菜单不动，刷新三角安全走廊起点。
+            if same {
+                popup.submenu_origin = Some((x, y));
+            } else {
+                let in_corridor = popup.levels.len() > level + 1
+                    && popup.submenu_origin.is_some_and(|origin| {
+                        let target = popup.levels[level + 1].rect;
+                        crate::ui::headless::SafePolygon::new(origin, target, 6.0).contains((x, y))
+                    });
+                if !in_corridor {
+                    popup.hover(level, row);
+                    if popup.levels.len() > level + 1 {
+                        popup.submenu_origin = Some((x, y));
+                    }
+                }
             }
         } else if let Some(last) = popup.levels.last_mut() {
             // 移出菜单：最深一级的停留取消，已经展开的子菜单留着。
             last.hover = None;
+            popup.submenu_origin = None;
+        }
+        let after_hit = popup
+            .levels
+            .iter()
+            .rev()
+            .find_map(|l| l.hits.at(x, y).copied());
+        if let Some(last) = popup.levels.last_mut() {
+            last.hovered_hit = after_hit;
         }
         let changed = popup.levels.len() != before_len
             || popup
                 .levels
                 .iter()
                 .map(|l| (l.parent, l.hover))
-                .ne(before_hover);
+                .ne(before_hover)
+            || after_hit != before_hit;
         if changed {
             self.ensure_popup_app_icon();
             self.request_overlay_redraw();
@@ -695,19 +728,27 @@ impl App {
             return false;
         }
         let outcome = match popup.hit(x, y) {
-            Some((level, Some(row))) => match &popup.levels[level].rows[row] {
-                PopupRow::Item {
-                    enabled: true, tag, ..
-                } => Outcome::Choose(*tag),
-                PopupRow::Entry {
-                    path, dir: false, ..
-                } => Outcome::Open(path.clone()),
-                r if r.expands() => {
-                    popup.hover(level, Some(row));
-                    Outcome::Redraw
+            Some((level, Some(row))) => {
+                if button == MouseButton::Left
+                    && let Some(&PopupHit::RemoveWorkspace(idx)) = popup.levels[level].hits.at(x, y)
+                {
+                    Outcome::RemoveWorkspace(idx)
+                } else {
+                    match &popup.levels[level].rows[row] {
+                        PopupRow::Item {
+                            enabled: true, tag, ..
+                        } => Outcome::Choose(*tag),
+                        PopupRow::Entry {
+                            path, dir: false, ..
+                        } => Outcome::Open(path.clone()),
+                        r if r.expands() => {
+                            popup.hover(level, Some(row));
+                            Outcome::Redraw
+                        }
+                        _ => Outcome::Redraw,
+                    }
                 }
-                _ => Outcome::Redraw,
-            },
+            }
             Some((_, None)) => Outcome::Redraw,
             None => Outcome::Dismiss,
         };
@@ -723,12 +764,76 @@ impl App {
                 self.request_overlay_redraw();
             }
             Outcome::Choose(tag) => self.choose_popup(tag),
+            Outcome::RemoveWorkspace(idx) => self.remove_notebook_workspace_from_popup(idx),
             Outcome::Open(path) => {
                 self.dismiss_popup();
                 self.open_path(&path);
             }
             Outcome::Dismiss => self.dismiss_popup(),
         }
+    }
+
+    /// 从侧栏底部工作目录弹出菜单中直接移除第 `root_idx` 个未使用目录（不删除磁盘文件），
+    /// 并原地刷新菜单行以便连续清理多个目录。
+    fn remove_notebook_workspace_from_popup(&mut self, root_idx: usize) {
+        if root_idx == 0 {
+            return;
+        }
+        let Some((path, new_target)) = self.overlays.context_menu.as_ref().and_then(|menu| {
+            let MenuTarget::NotebookWorkspaces { roots, typora } = &menu.target else {
+                return None;
+            };
+            let removed = roots.get(root_idx)?.clone();
+            let mut next_roots = roots.clone();
+            next_roots.remove(root_idx);
+            Some((
+                removed,
+                MenuTarget::NotebookWorkspaces {
+                    roots: next_roots,
+                    typora: typora.clone(),
+                },
+            ))
+        }) else {
+            return;
+        };
+
+        let name = plinth_editor::display_name(&path).into_owned();
+        self.update_state(|state| state.remove_sync_folder(&path));
+        self.flash(t!("settings-sync-folder-removed", name = name.as_str()));
+
+        let MenuTarget::NotebookWorkspaces { roots, typora } = &new_target else {
+            return;
+        };
+        let entries = super::present::notebook_workspace_entries(roots, typora.is_some());
+        let mode = if super::anchors::target_uses_anchor_icons(&new_target) {
+            PopupAnchorMode::TopLevelOnly
+        } else {
+            PopupAnchorMode::None
+        };
+        let mut rows = self.popup_rows(&entries, Context::Other, mode, &mut 0);
+        rows.insert(
+            0,
+            PopupRow::Heading(t!("workspace-work-directory").to_owned()),
+        );
+
+        let Some(menu) = self.overlays.context_menu.as_mut() else {
+            return;
+        };
+        menu.target = new_target;
+        menu.entries = entries;
+        if let Some(popup) = menu.popup.as_mut() {
+            popup.levels.truncate(1);
+            if let Some(level) = popup.levels.first_mut() {
+                level.rows = rows;
+                level.hover = level
+                    .hover
+                    .filter(|&i| level.rows.get(i).is_some_and(PopupRow::selectable));
+                level.row_rects.clear();
+                level.hits = crate::ui::HitMap::new();
+                level.hovered_hit = None;
+            }
+        }
+        self.request_overlay_redraw();
     }
 
     /// 滚轮：窗口内的菜单打开时返回 `true`，滚动鼠标下的那一级菜单。
@@ -1302,6 +1407,8 @@ enum Outcome {
     Redraw,
     /// 选中了此编号的命令。
     Choose(isize),
+    /// 移除工作目录列表菜单中对应下标的目录。
+    RemoveWorkspace(usize),
     /// 目录菜单中选中了该文件。
     Open(PathBuf),
     /// 关掉菜单。

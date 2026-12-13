@@ -773,13 +773,16 @@ impl App {
         if let Some(search) = &mut self.overlays.picker.notebook {
             search.keyboard_mouse = self.pointer.mouse;
         }
-        let last = self.overlays.picker.hits.len() - 1;
         self.overlays.picker.default = None;
-        self.overlays.picker.selected = if down {
-            (self.overlays.picker.selected + 1).min(last)
-        } else {
-            self.overlays.picker.selected.saturating_sub(1)
-        };
+        if let Some(next) = crate::ui::headless::step_index(
+            Some(self.overlays.picker.selected),
+            if down { 1 } else { -1 },
+            self.overlays.picker.hits.len(),
+            false,
+            |_| false,
+        ) {
+            self.overlays.picker.selected = next;
+        }
 
         self.picker_reveal();
         if self.picker_lists_symbols() {

@@ -64,8 +64,77 @@ pub(crate) enum NodeKind<'a> {
     },
 }
 
+/// 仅限外观且不改变盒模型尺寸的样式精化字段（可用于悬停、激活、键盘焦点等交互状态）。
+///
+/// 该结构刻意不包含尺寸、内外边距或字号等布局字段：交互状态切换不会触发 `Taffy` 重算布局，
+/// 从而支持在 [`crate::render_dirty_with_input`] 中直接按脏区重绘。
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct PaintRefinement {
+    /// 覆盖背景色。
+    pub bg: Option<Color>,
+    /// 覆盖内侧边框线宽与颜色。
+    pub border: Option<(f32, Color)>,
+    /// 覆盖文本前景色（对文本叶节点生效）。
+    pub text_color: Option<Color>,
+    /// 覆盖整体不透明度（`0.0..=1.0`）。
+    pub opacity: Option<f32>,
+    /// 覆盖可见性；为 `false` 时跳过绘制、子孙递归与命中注册。
+    pub visible: Option<bool>,
+}
+
+impl PaintRefinement {
+    /// 设置覆盖背景色。
+    pub fn bg(mut self, color: Color) -> Self {
+        self.bg = Some(color);
+        self
+    }
+
+    /// 设置覆盖内侧边框（`width` 为逻辑像素线宽）。
+    pub fn border(mut self, width: f32, color: Color) -> Self {
+        self.border = Some((width, color));
+        self
+    }
+
+    /// 设置覆盖文本前景色。
+    pub fn text_color(mut self, color: Color) -> Self {
+        self.text_color = Some(color);
+        self
+    }
+
+    /// 设置覆盖整体不透明度（裁剪到 `0.0..=1.0`）。
+    pub fn opacity(mut self, alpha: f32) -> Self {
+        self.opacity = Some(alpha.clamp(0.0, 1.0));
+        self
+    }
+
+    /// 设置覆盖可见性。
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.visible = Some(visible);
+        self
+    }
+
+    /// 将 `other` 中非 `None` 的字段合并到当前精化配置中（后者优先级更高）。
+    pub fn merge(&mut self, other: PaintRefinement) {
+        if other.bg.is_some() {
+            self.bg = other.bg;
+        }
+        if other.border.is_some() {
+            self.border = other.border;
+        }
+        if other.text_color.is_some() {
+            self.text_color = other.text_color;
+        }
+        if other.opacity.is_some() {
+            self.opacity = other.opacity;
+        }
+        if other.visible.is_some() {
+            self.visible = other.visible;
+        }
+    }
+}
+
 /// 节点外观样式。
-#[derive(Default, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub(crate) struct PaintStyle {
     pub(crate) bg: Option<Color>,
     pub(crate) radius: f32,
@@ -73,6 +142,34 @@ pub(crate) struct PaintStyle {
     pub(crate) card: Option<CardFrame>,
     pub(crate) clip: bool,
     pub(crate) scroll_y: f32,
+    pub(crate) opacity: f32,
+    pub(crate) visible: bool,
+}
+
+impl Default for PaintStyle {
+    fn default() -> Self {
+        Self {
+            bg: None,
+            radius: 0.0,
+            border: None,
+            card: None,
+            clip: false,
+            scroll_y: 0.0,
+            opacity: 1.0,
+            visible: true,
+        }
+    }
+}
+
+/// 挂接在节点上的零外部布尔状态交互策略与多态样式精化。
+#[derive(Default)]
+pub(crate) struct NodeInteraction {
+    pub(crate) group: Option<&'static str>,
+    pub(crate) occlude: bool,
+    pub(crate) hover: Option<PaintRefinement>,
+    pub(crate) group_hover: Option<(&'static str, PaintRefinement)>,
+    pub(crate) active: Option<PaintRefinement>,
+    pub(crate) focus_visible: Option<PaintRefinement>,
 }
 
 /// 一棵声明式界面树的节点；泛型 `A` 是点击/悬停命中后返回的动作标识类型。
@@ -82,6 +179,7 @@ pub struct Node<'a, A> {
     pub(crate) kind: NodeKind<'a>,
     pub(crate) children: Vec<Node<'a, A>>,
     pub(crate) hit: Option<A>,
+    pub(crate) interaction: Option<Box<NodeInteraction>>,
 }
 
 /// 创建纵向弹性容器（`flex-direction: column`）。
@@ -139,6 +237,7 @@ pub fn text<'a, A>(content: impl Into<Cow<'a, str>>) -> Node<'a, A> {
         }),
         children: Vec::new(),
         hit: None,
+        interaction: None,
     }
 }
 
@@ -163,6 +262,7 @@ pub fn custom<'a, A>(
         },
         children: Vec::new(),
         hit: None,
+        interaction: None,
     }
 }
 
@@ -180,6 +280,7 @@ pub fn custom_measured<'a, A>(
         },
         children: Vec::new(),
         hit: None,
+        interaction: None,
     }
 }
 
@@ -195,6 +296,7 @@ impl<'a, A> Node<'a, A> {
             kind: NodeKind::Container,
             children: Vec::new(),
             hit: None,
+            interaction: None,
         }
     }
 
@@ -584,11 +686,94 @@ impl<'a, A> Node<'a, A> {
         }
     }
 
-    // ---- 交互 ----
+    // ---- 交互与状态精化 ----
+
+    fn ensure_interaction(&mut self) -> &mut NodeInteraction {
+        self.interaction
+            .get_or_insert_with(|| Box::new(NodeInteraction::default()))
+    }
 
     /// 把本节点的可交互区域以动作 `action` 注册到绘制产出的 [`crate::HitMap`]。
     pub fn hit(mut self, action: A) -> Self {
         self.hit = Some(action);
+        self
+    }
+
+    /// 设置节点整体不透明度（`0.0..=1.0`）。
+    pub fn opacity(mut self, alpha: f32) -> Self {
+        self.paint.opacity = alpha.clamp(0.0, 1.0);
+        self
+    }
+
+    /// 设置节点静态可见性；为 `false` 时跳过绘制、子孙与命中注册。
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.paint.visible = visible;
+        self
+    }
+
+    /// 将本节点声明为交互分组 `name`，供子孙节点通过 [`Self::group_hover`] 或
+    /// [`Self::visible_on_hover`] 联动外观。
+    pub fn group(mut self, name: &'static str) -> Self {
+        self.ensure_interaction().group = Some(name);
+        self
+    }
+
+    /// 标记本节点为阻断层（如模态对话框与弹出菜单）：位于该节点下方的悬停与点击命中会被截断。
+    pub fn occlude(mut self) -> Self {
+        self.ensure_interaction().occlude = true;
+        self
+    }
+
+    /// 配置指针悬停于本节点时的样式精化（通过 [`crate::render_with_input`] 自动解析，无需外部传入布尔状态）。
+    pub fn hover(mut self, f: impl FnOnce(PaintRefinement) -> PaintRefinement) -> Self {
+        let refinement = f(PaintRefinement::default());
+        let interaction = self.ensure_interaction();
+        match &mut interaction.hover {
+            Some(existing) => existing.merge(refinement),
+            slot @ None => *slot = Some(refinement),
+        }
+        self
+    }
+
+    /// 配置名为 `name` 的祖先交互分组处于悬停态时本节点的样式精化。
+    pub fn group_hover(
+        mut self,
+        name: &'static str,
+        f: impl FnOnce(PaintRefinement) -> PaintRefinement,
+    ) -> Self {
+        let refinement = f(PaintRefinement::default());
+        let interaction = self.ensure_interaction();
+        match &mut interaction.group_hover {
+            Some((existing_name, existing)) if *existing_name == name => existing.merge(refinement),
+            slot => *slot = Some((name, refinement)),
+        }
+        self
+    }
+
+    /// 默认隐藏本节点，并在祖先分组 `group` 悬停时显示（且允许命中）。
+    pub fn visible_on_hover(self, group: &'static str) -> Self {
+        self.visible(false).group_hover(group, |s| s.visible(true))
+    }
+
+    /// 配置本节点处于按下（active）态时的样式精化（命中动作与 [`crate::FrameInput::pressed`] 匹配时生效）。
+    pub fn active(mut self, f: impl FnOnce(PaintRefinement) -> PaintRefinement) -> Self {
+        let refinement = f(PaintRefinement::default());
+        let interaction = self.ensure_interaction();
+        match &mut interaction.active {
+            Some(existing) => existing.merge(refinement),
+            slot @ None => *slot = Some(refinement),
+        }
+        self
+    }
+
+    /// 配置本节点在键盘模态下持焦点时的样式精化（与 `:focus-visible` 语义一致）。
+    pub fn focus_visible(mut self, f: impl FnOnce(PaintRefinement) -> PaintRefinement) -> Self {
+        let refinement = f(PaintRefinement::default());
+        let interaction = self.ensure_interaction();
+        match &mut interaction.focus_visible {
+            Some(existing) => existing.merge(refinement),
+            slot @ None => *slot = Some(refinement),
+        }
         self
     }
 }

@@ -1043,26 +1043,20 @@ pub(super) fn draw_conflict(
     let top = app.overlay_top() + NOTICE_MARGIN;
     let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
     let icon_cy = text_icon_center_y(app, card, font, &message);
-    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let basis = ctx.basis;
 
     let button_nodes = ConflictAction::ALL.iter().map(|&action| {
-        let hovered = app.pointer.hover == Hover::ConflictButton(action);
-        let mut button = ui::hstack()
-            .h(BUTTON_SMALL)
+        use crate::ui::{ButtonVariants, Sizable, Widget};
+        crate::ui::widgets::Button::new(action.label(), action)
+            .ghost()
+            .small()
             .px(8.0)
-            .items_center()
-            .rounded(RADIUS_ROW)
-            .hit(action)
-            .child(
-                ui::text(action.label())
-                    .text_size(font)
-                    .color(p.accent)
-                    .flex_shrink(0.0),
-            );
-        if hovered {
-            button = button.bg(p.hover);
-        }
-        button
+            .radius(RADIUS_ROW)
+            .text_size(font)
+            .text_color(p.accent)
+            .build(ctx)
     });
 
     let tree = ui::hstack()
@@ -1073,6 +1067,7 @@ pub(super) fn draw_conflict(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
             move |frame, slot, clip| {
@@ -1093,7 +1088,7 @@ pub(super) fn draw_conflict(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render(frame, basis, card, tree);
+    let hits = ui::render_with_input(frame, basis, card, tree, app.ui_input());
     Some((card, hits.into_entries()))
 }
 
@@ -1131,26 +1126,20 @@ pub(super) fn draw_deleted(
     let top = app.overlay_top() + NOTICE_MARGIN;
     let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
     let icon_cy = text_icon_center_y(app, card, font, &message);
-    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let basis = ctx.basis;
 
     let button_nodes = DeletedAction::ALL.iter().map(|&action| {
-        let hovered = app.pointer.hover == Hover::DeletedButton(action);
-        let mut button = ui::hstack()
-            .h(BUTTON_SMALL)
+        use crate::ui::{ButtonVariants, Sizable, Widget};
+        crate::ui::widgets::Button::new(action.label(), action)
+            .ghost()
+            .small()
             .px(8.0)
-            .items_center()
-            .rounded(RADIUS_ROW)
-            .hit(action)
-            .child(
-                ui::text(action.label())
-                    .text_size(font)
-                    .color(p.accent)
-                    .flex_shrink(0.0),
-            );
-        if hovered {
-            button = button.bg(p.hover);
-        }
-        button
+            .radius(RADIUS_ROW)
+            .text_size(font)
+            .text_color(p.accent)
+            .build(ctx)
     });
 
     let tree = ui::hstack()
@@ -1161,6 +1150,7 @@ pub(super) fn draw_deleted(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
             move |frame, slot, clip| {
@@ -1181,7 +1171,7 @@ pub(super) fn draw_deleted(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render(frame, basis, card, tree);
+    let hits = ui::render_with_input(frame, basis, card, tree, app.ui_input());
     Some((card, hits.into_entries()))
 }
 
@@ -1238,7 +1228,9 @@ fn draw_notice(
     // 浮层统一用白底卡片，只用图标的颜色区分提示的种类，不整块铺底色。
     let size = app.fonts.ui;
     let icon_cy = text_icon_center_y(app, rect, size, &message);
-    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let basis = ctx.basis;
     let icon_slot = ui::custom((NOTICE_TEXT_X, rect.h), move |frame, slot, clip| {
         let icon = (slot.x + NOTICE_ICON_X, icon_cy);
         match mark {
@@ -1256,6 +1248,7 @@ fn draw_notice(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .occlude()
         .child(icon_slot)
         .child(
             ui::text(message.into_owned())
@@ -1264,25 +1257,18 @@ fn draw_notice(
                 .flex_shrink(0.0),
         );
     if let Some(label) = label {
-        let mut button = ui::hstack()
-            .h(BUTTON_SMALL)
+        use crate::ui::{ButtonVariants, Sizable, Widget};
+        let button = crate::ui::widgets::Button::new(label, ())
+            .ghost()
+            .small()
             .px(8.0)
-            .mr(8.0)
-            .items_center()
-            .rounded(RADIUS_ROW)
-            .flex_shrink(0.0)
-            .hit(())
-            .child(
-                ui::text(label)
-                    .text_size(size)
-                    .color(p.accent)
-                    .flex_shrink(0.0),
-            );
-        if app.pointer.hover == Hover::NoticeButton {
-            button = button.bg(p.hover);
-        }
+            .radius(RADIUS_ROW)
+            .text_size(size)
+            .text_color(p.accent)
+            .build(ctx)
+            .mr(8.0);
         tree = tree.child(ui::spacer()).child(button);
     }
-    let hits = ui::render(frame, basis, rect, tree);
+    let hits = ui::render_with_input(frame, basis, rect, tree, app.ui_input());
     (rect, hits.rect_of(&()))
 }
