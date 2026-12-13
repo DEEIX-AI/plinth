@@ -36,14 +36,20 @@ fn shadow_opacity(distance: f32, blur: f32, alpha: f32) -> u32 {
 }
 
 #[inline(always)]
-fn tab_distance(tab: RawJoinedTab, card_y1: i32, px: f32, py: f32) -> f32 {
+fn tab_distance(tab: RawJoinedTab, card: IRect, card_radius: f32, px: f32, py: f32) -> f32 {
+    let half_y = card.y0 + ((card.y1 - card.y0) / 2).max(1);
+    let join_limit = (card.y1 - card_radius.ceil() as i32 - 2).max(card.y0 + 1);
+    let join_y1 = (card.y0 + (card_radius + tab.flare_r).ceil() as i32 + 4)
+        .min(join_limit)
+        .min(half_y)
+        .max(card.y0 + 1);
     let area = IRect {
         x0: tab.x0,
         y0: tab.y0,
         x1: tab.x1,
-        y1: card_y1,
+        y1: join_y1,
     };
-    let r = if (py - tab.y0 as f32) <= ((card_y1 - tab.y0) as f32 * 0.5).max(tab.top_r) {
+    let r = if py <= (tab.y0 as f32 + tab.top_r + 1.0).min(card.y0 as f32) {
         tab.top_r
     } else {
         0.0
@@ -57,8 +63,11 @@ fn card_union_distance(shape: CardShape, px: f32, py: f32) -> f32 {
     let Some(tab) = shape.joined else {
         return dc;
     };
-    let dt = tab_distance(tab, shape.card.y1, px, py);
-    if tab.flare_r > 0.0 {
+    let dt = tab_distance(tab, shape.card, shape.radius, px, py);
+    let mid_x = (tab.x0 + tab.x1) as f32 * 0.5;
+    let flush_left = tab.x0 <= shape.card.x0 + 1 && px <= mid_x;
+    let flush_right = tab.x1 >= shape.card.x1 - 1 && px >= mid_x;
+    if tab.flare_r > 0.0 && !flush_left && !flush_right {
         let f = tab.flare_r;
         dc.min(dt).max(f) - (f - dc).max(0.0).hypot((f - dt).max(0.0))
     } else {

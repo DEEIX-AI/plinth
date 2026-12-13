@@ -462,6 +462,37 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
         }
     }
 
+    // Joined style with Tab 0 active: flush-left straight edge + rounded top-left tab corner.
+    app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);
+    app.activate_tab(0);
+    app.relayout();
+    paint(&mut app);
+    shoot(&mut app, "writing-card-joined-first-tab");
+    {
+        let card = app.layout.card;
+        let tab0 = app.hits.tabs[0].tab;
+        assert!((tab0.x - card.x).abs() <= 0.5);
+        let card_bg = app.palette.editor_bg;
+        let want_paper = 0xff00_0000
+            | ((card_bg.r.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 16
+            | ((card_bg.g.clamp(0.0, 1.0) * 255.0 + 0.5) as u32) << 8
+            | ((card_bg.b.clamp(0.0, 1.0) * 255.0 + 0.5) as u32);
+        let image = app.frame.renderer.as_ref().unwrap().image().unwrap();
+        let w = image.width as usize;
+        let sample = |lx: f32, ly: f32| {
+            let px = (lx * SCALE).round() as usize;
+            let py = (ly * SCALE).round() as usize;
+            image.pixels[py * w + px]
+        };
+        let luma = |argb: u32| (argb >> 8) & 0xff;
+        assert_eq!(sample(card.x + 1.5, card.y + 1.5), want_paper);
+        assert_ne!(sample(tab0.x + 0.5, tab0.y + 0.5), want_paper);
+        assert!(
+            luma(sample(card.x - 0.5, card.y)).abs_diff(luma(sample(card.x - 0.5, card.y + 40.0)))
+                <= 1
+        );
+    }
+
     // StatusBarMode::Bar embeds seamlessly inside the bottom of the rounded editor card.
     app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Bar);
     app.config.ui_tab_style = Some(plinth_config::TabStyle::Joined);

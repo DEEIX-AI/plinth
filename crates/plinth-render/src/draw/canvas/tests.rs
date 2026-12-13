@@ -790,3 +790,56 @@ fn finish_card_with_joined_tab_keeps_tab_and_flares_clean() {
         );
     }
 }
+
+#[test]
+fn finish_card_with_flush_left_joined_tab_keeps_straight_left_edge() {
+    let (w, h) = (180usize, 140usize);
+    let outer_bg = 0xfffa_fafau32;
+    let card_bg = 0xffff_ffffu32;
+    let card = IRect::new(24, 48, 130, 76);
+    let tab = RawJoinedTab {
+        x0: card.x0,
+        y0: 16,
+        x1: 88,
+        top_r: 8.0,
+        flare_r: 7.0,
+    };
+    let shadows = [RawShadow {
+        blur: 8.0,
+        offset_y: 1.0,
+        color: 0x2000_0000,
+        alpha: 24.0,
+    }];
+    let mut px = vec![outer_bg; w * h];
+    {
+        let mut c = canvas(&mut px, w, h);
+        c.rect(card, card_bg, ALL, None);
+        c.rounded_rect(
+            IRect::new(tab.x0, tab.y0, tab.x1 - tab.x0, card.y0 - tab.y0),
+            [tab.top_r, tab.top_r, 0.0, 0.0],
+            card_bg,
+            ALL,
+            None,
+        );
+        let f = tab.flare_r as i32;
+        c.round_corners(
+            IRect::new(tab.x1, card.y0 - 2 * f, 2 * f, 2 * f),
+            tab.flare_r,
+            card_bg,
+            IRect::new(tab.x1, card.y0 - f, f, f),
+        );
+        c.finish_card(card, 10.0, outer_bg, Some(tab), &shadows, ALL);
+    }
+
+    // Flush-left join keeps card top-left corner untouched paper white (no rounded notch).
+    assert_eq!(
+        px[(card.y0 + 1) as usize * w + (card.x0 + 1) as usize],
+        card_bg
+    );
+    // Top-left corner of the tab itself is rounded into the outer shell.
+    assert_ne!(px[tab.y0 as usize * w + tab.x0 as usize], card_bg);
+    // Card's bottom-left corner keeps its own rounding cleanly.
+    assert_ne!(px[(card.y1 - 1) as usize * w + card.x0 as usize], card_bg);
+    // Right flare join continues to round cleanly.
+    assert_eq!(px[(card.y0 - 1) as usize * w + tab.x1 as usize], card_bg);
+}

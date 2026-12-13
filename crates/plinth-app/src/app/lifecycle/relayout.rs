@@ -280,7 +280,7 @@ impl App {
             l.picker.y = editor.y + 8.0;
         }
         let inset = if outer_tabs && style == plinth_config::TabStyle::Joined {
-            18.0
+            0.0
         } else {
             8.0
         };

@@ -779,7 +779,14 @@ fn draw_tab(
     let style = tab_style(app);
     let joined = style == plinth_config::TabStyle::Joined;
     let soft = if joined {
-        Rect::new(tab.x, tab.y + 1.0, tab.w, (tab.h - 5.0).max(0.0))
+        let flush_left = app.layout.card.w > 0.0 && (tab.x - app.layout.card.x).abs() <= 1.0;
+        let x_inset = if flush_left { 2.0 } else { 0.0 };
+        Rect::new(
+            tab.x + x_inset,
+            tab.y + 1.0,
+            (tab.w - x_inset).max(0.0),
+            (tab.h - 5.0).max(0.0),
+        )
     } else {
         tab
     };
@@ -981,7 +988,12 @@ fn draw_connected_tab_fill(
     frame.rect_corners(tab, fill, [TAB_TOP_RADIUS, TAB_TOP_RADIUS, 0.0, 0.0], clip);
     let r = TAB_FLARE_RADIUS.min(tab.h * 0.5).min(tab.w * 0.5);
     if r > 0.5 {
-        let left_clip = Rect::new(tab.x - r, tab.bottom() - r, r, r).intersect(flare_clip);
+        let flush_left = tab.x - flare_clip.x < 1.0;
+        let left_clip = if flush_left {
+            Rect::default()
+        } else {
+            Rect::new(tab.x - r, tab.bottom() - r, r, r).intersect(flare_clip)
+        };
         if left_clip.w > 0.0 && left_clip.h > 0.0 {
             let left_box = Rect::new(tab.x - 2.0 * r, tab.bottom() - 2.0 * r, 2.0 * r, 2.0 * r);
             frame.within(left_clip, |frame| frame.round_corners(left_box, r, fill));

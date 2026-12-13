@@ -597,8 +597,7 @@ fn draw_card_outline(
         return;
     }
     let r = radius.min(card.w * 0.5).min(card.h * 0.5);
-    let outer_shapes = [
-        Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
+    let bottom_shapes = [
         Stroke::Arc(card.x + r, card.bottom() - r, r + 0.5, FRAC_PI_2, PI),
         Stroke::Line(
             card.x + r,
@@ -607,98 +606,135 @@ fn draw_card_outline(
             card.bottom() + 0.5,
         ),
         Stroke::Arc(card.right() - r, card.bottom() - r, r + 0.5, 0.0, FRAC_PI_2),
-        Stroke::Line(
-            card.right() + 0.5,
-            card.y + r,
-            card.right() + 0.5,
-            card.bottom() - r,
-        ),
-        Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
-        Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
     ];
-    frame.stroke(&outer_shapes, 1.0, border, clip);
+    frame.stroke(&bottom_shapes, 1.0, border, clip);
 
     let Some(jt) = joined else {
+        let rest = [
+            Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
+            Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
+            Stroke::Line(card.x + r, card.y - 0.5, card.right() - r, card.y - 0.5),
+            Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
+            Stroke::Line(
+                card.right() + 0.5,
+                card.y + r,
+                card.right() + 0.5,
+                card.bottom() - r,
+            ),
+        ];
+        frame.stroke(&rest, 1.0, border, clip);
+        return;
+    };
+
+    let tab = jt.rect;
+    let flush_left = (tab.x - card.x).abs() <= 1.0;
+    let flush_right = (tab.right() - card.right()).abs() <= 1.0;
+    let fr = jt.flare_radius.min(tab.h * 0.5).min(tab.w * 0.5);
+    let tr = jt.top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
+    let side_bottom = (card.y - fr).max(tab.y + tr);
+
+    if flush_left {
         frame.stroke(
             &[Stroke::Line(
-                card.x + r,
-                card.y - 0.5,
-                card.right() - r,
-                card.y - 0.5,
+                card.x - 0.5,
+                card.bottom() - r,
+                card.x - 0.5,
+                tab.y + tr,
             )],
             1.0,
             border,
             clip,
         );
-        return;
-    };
-
-    let tab = jt.rect;
-    let fr = jt.flare_radius.min(tab.h * 0.5).min(tab.w * 0.5);
-    let tr = jt.top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
-    let x0 = card.x + r;
-    let x1 = (tab.x - fr).clamp(card.x + r, card.right() - r);
-    if x1 > x0 {
-        frame.stroke(
-            &[Stroke::Line(x0, card.y - 0.5, x1, card.y - 0.5)],
-            1.0,
-            border,
-            clip,
-        );
-    }
-    let x2 = (tab.right() + fr).clamp(card.x + r, card.right() - r);
-    let x3 = card.right() - r;
-    if x3 > x2 {
-        frame.stroke(
-            &[Stroke::Line(x2, card.y - 0.5, x3, card.y - 0.5)],
-            1.0,
-            border,
-            clip,
-        );
-    }
-    if fr > 0.5 && tab.x - fr >= card.x {
-        frame.stroke(
-            &[Stroke::Arc(
+    } else {
+        let mut left_shapes = vec![
+            Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
+            Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
+        ];
+        let x0 = card.x + r;
+        let x1 = (tab.x - fr).clamp(card.x + r, card.right() - r);
+        if x1 > x0 {
+            left_shapes.push(Stroke::Line(x0, card.y - 0.5, x1, card.y - 0.5));
+        }
+        if fr > 0.5 && tab.x - fr >= card.x {
+            left_shapes.push(Stroke::Arc(
                 tab.x - fr,
                 card.y - fr,
                 (fr - 0.5).max(0.5),
                 0.0,
                 FRAC_PI_2,
+            ));
+        }
+        if tab.w > 2.0 * tr && tr > 0.5 {
+            left_shapes.push(Stroke::Line(
+                tab.x - 0.5,
+                side_bottom,
+                tab.x - 0.5,
+                tab.y + tr,
+            ));
+        }
+        frame.stroke(&left_shapes, 1.0, border, clip);
+    }
+
+    if flush_right {
+        frame.stroke(
+            &[Stroke::Line(
+                card.right() + 0.5,
+                tab.y + tr,
+                card.right() + 0.5,
+                card.bottom() - r,
             )],
             1.0,
             border,
             clip,
         );
-    }
-    if fr > 0.5 && tab.right() + fr <= card.right() {
-        frame.stroke(
-            &[Stroke::Arc(
+    } else {
+        let mut right_shapes = vec![
+            Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
+            Stroke::Line(
+                card.right() + 0.5,
+                card.y + r,
+                card.right() + 0.5,
+                card.bottom() - r,
+            ),
+        ];
+        let x2 = (tab.right() + fr).clamp(card.x + r, card.right() - r);
+        let x3 = card.right() - r;
+        if x3 > x2 {
+            right_shapes.push(Stroke::Line(x2, card.y - 0.5, x3, card.y - 0.5));
+        }
+        if fr > 0.5 && tab.right() + fr <= card.right() {
+            right_shapes.push(Stroke::Arc(
                 tab.right() + fr,
                 card.y - fr,
                 (fr - 0.5).max(0.5),
                 FRAC_PI_2,
                 PI,
-            )],
-            1.0,
-            border,
-            clip,
-        );
-    }
-    let side_bottom = (card.y - fr).max(tab.y + tr);
-    if tab.w > 2.0 * tr && tr > 0.5 {
-        let tab_shapes = [
-            Stroke::Line(tab.x - 0.5, side_bottom, tab.x - 0.5, tab.y + tr),
-            Stroke::Arc(tab.x + tr, tab.y + tr, tr + 0.5, -PI, -FRAC_PI_2),
-            Stroke::Line(tab.x + tr, tab.y - 0.5, tab.right() - tr, tab.y - 0.5),
-            Stroke::Arc(tab.right() - tr, tab.y + tr, tr + 0.5, -FRAC_PI_2, 0.0),
-            Stroke::Line(
+            ));
+        }
+        if tab.w > 2.0 * tr && tr > 0.5 {
+            right_shapes.push(Stroke::Line(
                 tab.right() + 0.5,
                 tab.y + tr,
                 tab.right() + 0.5,
                 side_bottom,
-            ),
+            ));
+        }
+        frame.stroke(&right_shapes, 1.0, border, clip);
+    }
+
+    let tab_x = if flush_left { card.x } else { tab.x };
+    let tab_right = if flush_right {
+        card.right()
+    } else {
+        tab.right()
+    };
+    if tab_right - tab_x > 2.0 * tr && tr > 0.5 {
+        let tab_top = [
+            Stroke::Arc(tab_x + tr, tab.y + tr, tr + 0.5, -PI, -FRAC_PI_2),
+            Stroke::Line(tab_x + tr, tab.y - 0.5, tab_right - tr, tab.y - 0.5),
+            Stroke::Arc(tab_right - tr, tab.y + tr, tr + 0.5, -FRAC_PI_2, 0.0),
         ];
-        frame.stroke(&tab_shapes, 1.0, border, clip);
+        frame.stroke(&tab_top, 1.0, border, clip);
     }
 }
 
