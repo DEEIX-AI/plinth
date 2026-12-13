@@ -350,6 +350,9 @@ pub enum Setting {
     /// 打开放弃（不保存）草稿的临时恢复目录。
     #[cfg(not(target_arch = "wasm32"))]
     DiscardedDraftsFolder,
+    /// 打开当前工作区新建笔记的自定义模板目录。
+    #[cfg(not(target_arch = "wasm32"))]
+    TemplatesFolder,
     /// 保存时自动在末尾补充换行符。
     InsertFinalNewline,
     /// 新建文档默认使用的换行符风格。
@@ -477,6 +480,12 @@ pub enum Setting {
     CornerQuotes,
     /// 编辑与写作页：全角井号、大于号、顿号等中文快捷前缀转换为 Markdown 块。
     CjkShortcuts,
+    /// 编辑与写作页：英文直引号自动转换为弯引号（`markdown.smartQuotes`）。
+    MarkdownSmartQuotes,
+    /// 编辑与写作页：`--` / `---` 自动转换为短/长破折号（`markdown.smartDashes`）。
+    MarkdownSmartDashes,
+    /// 编辑与写作页：短输入序列自动替换为排版符号（`markdown.textReplacements`）。
+    MarkdownTextReplacements,
     /// 编辑与写作页：打字机模式与专注模式开关联动。
     MarkdownTypewriterSyncFocus,
     /// 编辑与写作页：实时预览中单击链接的行为（进入编辑或直接打开）。
@@ -487,6 +496,8 @@ pub enum Setting {
     MarkdownPasteHtmlAsMarkdown,
     /// 编辑与写作页：英文拼写检查与波浪线提示。
     SpellCheck,
+    /// 编辑与写作页：输入英文时自动更正常见拼写错误（`markdown.spellAutoCorrect`）。
+    SpellAutoCorrect,
     /// 编辑与写作页：自定义拼写检查词典词条（逗号分隔）。
     SpellCheckDictionary,
     /// Markdown 页：严格 `CommonMark` / GFM 模式（关闭非标准扩展语法）。

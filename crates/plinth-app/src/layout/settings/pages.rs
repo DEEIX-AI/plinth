@@ -226,11 +226,8 @@ impl SettingsPage {
                 let mut interface_items = vec![
                     Setting::LayoutPreset,
                     Setting::TabBarMode,
-                    Setting::HideMarkdownExt,
-                    Setting::TreeMenuStyle,
                     Setting::UiZoom,
                     Setting::StatusBar,
-                    Setting::WordCountUnit,
                     Setting::UiAnimations,
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
@@ -268,12 +265,24 @@ impl SettingsPage {
                             Setting::ParagraphSpacing,
                             Setting::LetterSpacing,
                             Setting::ContentWidth,
+                            Setting::MarkdownLineNumbers,
                         ],
                     ),
                     group(t!("settings-section-interface"), interface_items),
                 ]
             }
             SettingsPage::Editor => vec![
+                group(
+                    t!("settings-section-writing-interaction"),
+                    vec![
+                        Setting::MarkdownHideSyntax,
+                        Setting::SelectionToolbar,
+                        Setting::MarkdownLinkClick,
+                        Setting::MarkdownCopyAsMarkdown,
+                        Setting::MarkdownPasteHtmlAsMarkdown,
+                        Setting::MarkdownDropFileAction,
+                    ],
+                ),
                 group_with_demo(
                     t!("settings-section-auto-pair"),
                     SettingDemo::AutoPair,
@@ -282,7 +291,15 @@ impl SettingsPage {
                 group_with_demo(
                     t!("settings-section-smart-tab"),
                     SettingDemo::TabEscape,
-                    vec![Setting::MarkdownTabEscape, Setting::MarkdownShortcuts],
+                    vec![Setting::MarkdownTabEscape],
+                ),
+                group(
+                    t!("settings-section-smart-punctuation"),
+                    vec![
+                        Setting::MarkdownSmartQuotes,
+                        Setting::MarkdownSmartDashes,
+                        Setting::MarkdownTextReplacements,
+                    ],
                 ),
                 group(
                     t!("settings-section-cjk-typography"),
@@ -302,19 +319,12 @@ impl SettingsPage {
                     ],
                 ),
                 group(
-                    t!("settings-section-writing-interaction"),
-                    vec![
-                        Setting::MarkdownHideSyntax,
-                        Setting::SelectionToolbar,
-                        Setting::MarkdownLinkClick,
-                        Setting::MarkdownCopyAsMarkdown,
-                        Setting::MarkdownPasteHtmlAsMarkdown,
-                        Setting::MarkdownLineNumbers,
-                    ],
-                ),
-                group(
                     t!("settings-section-spell-check"),
-                    vec![Setting::SpellCheck, Setting::SpellCheckDictionary],
+                    vec![
+                        Setting::SpellCheck,
+                        Setting::SpellAutoCorrect,
+                        Setting::SpellCheckDictionary,
+                    ],
                 ),
                 group(
                     t!("settings-section-source-diff"),
@@ -325,6 +335,7 @@ impl SettingsPage {
                         Setting::LineNumbers,
                         Setting::WordWrap,
                         Setting::DiffInline,
+                        Setting::MarkdownShortcuts,
                     ],
                 ),
             ],
@@ -399,7 +410,10 @@ impl SettingsPage {
                         Setting::InsertFinalNewline,
                     ];
                     #[cfg(not(target_arch = "wasm32"))]
-                    items.push(Setting::DiscardedDraftsFolder);
+                    {
+                        items.push(Setting::DiscardedDraftsFolder);
+                        items.push(Setting::TemplatesFolder);
+                    }
                     items
                 }),
                 group(
@@ -408,7 +422,6 @@ impl SettingsPage {
                         Setting::ConfirmDelete,
                         Setting::TrashDestination,
                         Setting::AutoUpdateLinksOnRename,
-                        Setting::MarkdownDropFileAction,
                     ],
                 ),
                 group(
@@ -417,6 +430,8 @@ impl SettingsPage {
                         Setting::FileTreeSortOrder,
                         Setting::FilesVisibility,
                         Setting::FilesExclude,
+                        Setting::HideMarkdownExt,
+                        Setting::TreeMenuStyle,
                         Setting::CompactFolders,
                         Setting::Outline,
                     ],
@@ -629,6 +644,7 @@ pub(crate) fn subpage_sections(entry: Setting) -> Vec<Section> {
                 demo: Some(SettingDemo::StatusBar),
                 items: vec![
                     Setting::StatusBarShowWords,
+                    Setting::WordCountUnit,
                     Setting::StatusBarShowLines,
                     Setting::StatusBarShowReadTime,
                     Setting::StatusBarShowModified,

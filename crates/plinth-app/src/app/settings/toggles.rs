@@ -418,6 +418,9 @@ impl App {
             Setting::AutoPairCjk => self.config.markdown_auto_pair_cjk != Some(false),
             Setting::CornerQuotes => self.config.markdown_corner_quotes == Some(true),
             Setting::CjkShortcuts => self.config.markdown_cjk_shortcuts != Some(false),
+            Setting::MarkdownSmartQuotes => self.smart_quotes(),
+            Setting::MarkdownSmartDashes => self.smart_dashes(),
+            Setting::MarkdownTextReplacements => self.text_replacements(),
             Setting::MarkdownTypewriter => self.config.markdown_typewriter == Some(true),
             Setting::MarkdownTypewriterSyncFocus => {
                 self.config.markdown_typewriter_sync_focus == Some(true)
@@ -427,6 +430,7 @@ impl App {
                 self.config.markdown_paste_html_as_markdown != Some(false)
             }
             Setting::SpellCheck => self.config.markdown_spell_check == Some(true),
+            Setting::SpellAutoCorrect => self.spell_auto_correct(),
             Setting::HotExit => self.config.hot_exit != Some(false),
             Setting::ConfirmClose => self.config.confirm_close == Some(true),
             Setting::ConfirmDelete => self.confirm_delete_on(),
@@ -711,6 +715,18 @@ impl App {
             Setting::SpellCheck => {
                 self.config.markdown_spell_check = Some(on);
                 self.preview.markdown.spell_deco_key = None;
+            }
+            Setting::SpellAutoCorrect => {
+                self.config.markdown_spell_auto_correct = Some(on);
+            }
+            Setting::MarkdownSmartQuotes => {
+                self.config.markdown_smart_quotes = Some(on);
+            }
+            Setting::MarkdownSmartDashes => {
+                self.config.markdown_smart_dashes = Some(on);
+            }
+            Setting::MarkdownTextReplacements => {
+                self.config.markdown_text_replacements = Some(on);
             }
             Setting::CheckUpdates => self.config.update_auto_check = Some(on),
             Setting::TerminalModule => self.config.terminal_enabled = Some(on),

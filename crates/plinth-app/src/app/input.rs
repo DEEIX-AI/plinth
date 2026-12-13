@@ -582,32 +582,20 @@ impl App {
             ToggleAutoSpaceCjk => self.settings_toggle(crate::layout::Setting::AutoSpaceCjk),
             ToggleCjkShortcuts => self.settings_toggle(crate::layout::Setting::CjkShortcuts),
             ToggleSmartQuotes => {
-                let next = !self.smart_quotes();
-                self.config.markdown_smart_quotes = Some(next);
-                self.save_config();
-                self.request_redraw();
+                self.settings_toggle(crate::layout::Setting::MarkdownSmartQuotes);
             }
             ToggleSmartDashes => {
-                let next = !self.smart_dashes();
-                self.config.markdown_smart_dashes = Some(next);
-                self.save_config();
-                self.request_redraw();
+                self.settings_toggle(crate::layout::Setting::MarkdownSmartDashes);
             }
             ToggleTextReplacements => {
-                let next = !self.text_replacements();
-                self.config.markdown_text_replacements = Some(next);
-                self.save_config();
-                self.request_redraw();
+                self.settings_toggle(crate::layout::Setting::MarkdownTextReplacements);
             }
             ToggleInsertFinalNewline => {
                 self.settings_toggle(crate::layout::Setting::InsertFinalNewline);
             }
             ToggleSpellCheck => self.settings_toggle(crate::layout::Setting::SpellCheck),
             ToggleAutoCorrectSpelling => {
-                let next = !self.spell_auto_correct();
-                self.config.markdown_spell_auto_correct = Some(next);
-                self.save_config();
-                self.request_redraw();
+                self.settings_toggle(crate::layout::Setting::SpellAutoCorrect);
             }
             CheckSpellingNow => self.check_spelling_now(),
             IndentUsingSpaces => self.use_indent(false),

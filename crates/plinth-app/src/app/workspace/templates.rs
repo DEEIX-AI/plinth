@@ -194,4 +194,30 @@ impl App {
         self.close_picker();
         self.new_file_from_template(&entry.content);
     }
+
+    /// 在系统文件管理器中打开当前工作区自定义模板目录（优先沿用 `.templates`，否则自动创建 `templates`）。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn open_templates_dir(&mut self) {
+        let Some(root) = self.editor.root() else {
+            return;
+        };
+        let preferred = root.join("templates");
+        let hidden = root.join(".templates");
+        let dir = if !plinth_backend::fs::is_dir(&preferred) && plinth_backend::fs::is_dir(&hidden)
+        {
+            hidden
+        } else {
+            preferred
+        };
+        if let Err(error) = plinth_backend::fs::create_dir_all(&dir) {
+            self.flash(t!("settings-link-open-failed", error = error.to_string()));
+            return;
+        }
+        if cfg!(test) {
+            return;
+        }
+        if let Err(error) = crate::system::open_with_default_app(&dir) {
+            self.flash(t!("settings-link-open-failed", error = error.to_string()));
+        }
+    }
 }
