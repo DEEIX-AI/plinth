@@ -130,7 +130,7 @@ impl SectionBuilder<'_> {
             this.rows.push(StudioRow::StyleGrid { items });
         });
 
-        self.heading(t!("settings-studio-section-meta"));
+        self.heading(t!("settings-studio-meta-heading"));
         self.card(|this, count| {
             this.add_text_field(count, ThemeStudioField::MetaName, "My Theme", false);
             this.add_text_field(count, ThemeStudioField::MetaId, "custom.my-theme", false);
