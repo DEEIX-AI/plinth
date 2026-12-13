@@ -328,6 +328,36 @@ impl App {
         self.request_redraw();
     }
 
+    /// 返回状态栏设置（模式、展示芯片、字数单位、日期格式、自动淡出）是否全部处于默认状态。
+    pub(crate) fn status_bar_is_default(&self) -> bool {
+        let default_mode = if matches!(
+            self.effective_layout_preset(),
+            plinth_config::LayoutPreset::Workbench
+        ) {
+            plinth_config::StatusBarMode::Floating
+        } else {
+            plinth_config::StatusBarMode::Hidden
+        };
+        self.status_bar_mode() == default_mode
+            && self.status_bar_show_position()
+            && self.status_bar_show_save_state()
+            && self.status_bar_show_spell_check()
+            && !self.status_bar_show_encoding()
+            && self.status_bar_show_words()
+            && self.status_bar_show_lines()
+            && self.status_bar_show_read_time()
+            && self.status_bar_show_backlinks()
+            && self.status_bar_show_modified()
+            && !self.status_bar_show_created()
+            && !self.status_bar_show_focus()
+            && !self.status_bar_show_typewriter()
+            && !self.status_bar_show_text_direction()
+            && self.status_bar_show_selection()
+            && !self.status_bar_auto_fade()
+            && self.status_bar_date_format() == plinth_config::StatusBarDateFormat::default()
+            && self.word_count_unit() == plinth_config::WordCountUnit::Words
+    }
+
     /// 应用主题选择：`Auto` 交由系统决定，`Dark`、`Light` 固定为指定外观。
     pub(in crate::app) fn apply_theme(&mut self, choice: ThemeChoice) {
         self.theme_choice = choice;

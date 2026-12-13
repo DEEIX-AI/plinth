@@ -955,6 +955,9 @@ impl App {
                 | MenuTarget::OptionAsMeta
                 | MenuTarget::Font(_)
                 | MenuTarget::DocumentMore
+                | MenuTarget::StatusWords
+                | MenuTarget::StatusTextDirection
+                | MenuTarget::Zoom
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = match target {

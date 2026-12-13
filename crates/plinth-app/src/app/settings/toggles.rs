@@ -413,8 +413,12 @@ impl App {
             | Setting::MarkdownMathLatexDelimiters
             | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
+            Setting::WordCountUnit | Setting::StatusBarShowSelection => {
+                self.status_bar_mode() == plinth_config::StatusBarMode::Hidden
+            }
             Setting::StatusBarDateFormat => {
-                !self.status_bar_show_modified() && !self.status_bar_show_created()
+                self.status_bar_mode() == plinth_config::StatusBarMode::Hidden
+                    || (!self.status_bar_show_modified() && !self.status_bar_show_created())
             }
             setting if setting.is_sync_form_input() => !self.sync_form_can_edit(),
             _ => false,

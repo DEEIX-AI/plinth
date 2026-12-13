@@ -164,7 +164,16 @@ impl App {
     /// 返回状态栏菜单项的动态显示文案。
     pub(in crate::app) fn status_menu_label(&self, command: MenuCommand) -> Option<MenuLabel> {
         match command {
-            MenuCommand::StatusInfo(kind) => Some(MenuLabel::plain(&self.status_info_text(kind))),
+            MenuCommand::StatusInfo(kind) => {
+                let text = self.status_info_text(kind);
+                if (0..=4).contains(&kind)
+                    && let Some((left, right)) =
+                        text.split_once("：").or_else(|| text.split_once(": "))
+                {
+                    return Some(MenuLabel::with_detail(left.trim(), right.trim().to_owned()));
+                }
+                Some(MenuLabel::plain(&text))
+            }
             MenuCommand::StatusJumpHeading(i) => {
                 let headings = self.active_document_headings();
                 let text = headings

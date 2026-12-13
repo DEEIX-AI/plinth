@@ -18,14 +18,16 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         && reset.bottom() >= clip.y
         && reset.y <= clip.bottom()
     {
-        let hovered = app.settings.hover == Some(SettingsPart::StatusBarReset);
+        let is_default = app.status_bar_is_default();
+        let hovered = !is_default && app.settings.hover == Some(SettingsPart::StatusBarReset);
         if hovered {
             frame.rect_clipped(reset.inset(2.0, 2.0), p.accent.alpha(0.10), 6.0, clip);
         }
         let text = t!("settings-status-bar-reset");
         let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
         let tx = reset.right() - 8.0 - w;
-        ui_text_small(frame, app, tx, reset, text, p.accent, clip);
+        let color = if is_default { p.text_dim } else { p.accent };
+        ui_text_small(frame, app, tx, reset, text, color, clip);
     }
 
     let panel = &layout.status_bar_panel;
@@ -74,7 +76,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             frame.stroke(&outline, 1.0, border, clip);
 
             let cy = rect.y + rect.h / 2.0;
-            let icon_x = rect.x + 11.0;
             let fg = if dimmed {
                 p.text_dim
             } else if active {
@@ -85,16 +86,16 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 p.text_muted
             };
             if active {
-                icons::check(frame, (icon_x + 3.0, cy), 4.0, fg, clip);
+                icons::check(frame, (rect.x + 11.5, cy), 3.8, fg, clip);
             } else {
                 frame.rect_clipped(
-                    Rect::new(icon_x + 1.0, cy - 0.75, 5.0, 1.5),
-                    p.text_dim,
-                    0.75,
+                    Rect::new(rect.x + 10.0, cy - 1.5, 3.0, 3.0),
+                    p.text_dim.alpha(if dimmed { 0.30 } else { 0.48 }),
+                    1.5,
                     clip,
                 );
             }
-            let text_x = rect.x + 22.0;
+            let text_x = rect.x + 21.0;
             let avail_w = (rect.right() - text_x - 10.0).max(0.0);
             let label = truncate_end(frame, chip.label(), app.fonts.ui_small, avail_w);
             ui_text_small(frame, app, text_x, rect, &label, fg, clip);

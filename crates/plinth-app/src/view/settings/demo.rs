@@ -315,6 +315,46 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         return;
     }
 
+    #[derive(Clone, Copy)]
+    enum DemoIcon {
+        Lucide(LucideIcon),
+        Check,
+    }
+
+    struct DemoItem {
+        icon: Option<DemoIcon>,
+        text: String,
+        priority: u8,
+        width: f32,
+    }
+
+    let push_demo = |list: &mut Vec<DemoItem>,
+                     frame: &mut Frame<'_>,
+                     icon: Option<DemoIcon>,
+                     text: String,
+                     priority: u8| {
+        let icon_w = if icon.is_some() {
+            if text.is_empty() {
+                11.0
+            } else {
+                super::status::DATE_ICON_W
+            }
+        } else {
+            0.0
+        };
+        let text_w = if text.is_empty() {
+            0.0
+        } else {
+            frame.measure(FontKind::Ui, size, &text)
+        };
+        list.push(DemoItem {
+            icon,
+            text,
+            priority,
+            width: (icon_w + text_w).max(12.0),
+        });
+    };
+
     let fmt = app.status_bar_date_format();
     let sample_created = crate::app::status::format_status_date_parts(
         (2026, 12, 11, 9, 30),
@@ -330,35 +370,83 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         12 * 60,
         fmt,
     );
-    let mut left_items: Vec<(Option<LucideIcon>, String)> = Vec::new();
+    let mut left_items: Vec<DemoItem> = Vec::new();
     if app.status_bar_show_position() {
-        left_items.push((None, t!("settings-status-bar-demo-heading").to_owned()));
+        push_demo(
+            &mut left_items,
+            frame,
+            Some(DemoIcon::Lucide(LucideIcon::Hash)),
+            t!("settings-status-bar-demo-heading").to_owned(),
+            11,
+        );
     }
     if app.status_bar_show_save_state() {
-        left_items.push((None, t!("settings-status-bar-demo-saved").to_owned()));
+        push_demo(
+            &mut left_items,
+            frame,
+            Some(DemoIcon::Check),
+            t!("settings-status-bar-demo-saved").to_owned(),
+            99,
+        );
     }
     if app.status_bar_show_spell_check() {
-        left_items.push((None, "Aa".to_owned()));
+        push_demo(
+            &mut left_items,
+            frame,
+            None,
+            t!("workspace-status-spell-clean").to_owned(),
+            10,
+        );
     }
     if app.status_bar_show_encoding() {
-        left_items.push((None, "UTF-8 · LF".to_owned()));
+        push_demo(&mut left_items, frame, None, "UTF-8 · LF".to_owned(), 3);
     }
 
-    let mut right_items: Vec<(Option<LucideIcon>, String)> = Vec::new();
+    let mut right_items: Vec<DemoItem> = Vec::new();
     if app.status_bar_show_created() {
-        right_items.push((Some(LucideIcon::Calendar), sample_created));
+        push_demo(
+            &mut right_items,
+            frame,
+            Some(DemoIcon::Lucide(LucideIcon::Calendar)),
+            sample_created,
+            1,
+        );
     }
     if app.status_bar_show_modified() {
-        right_items.push((Some(LucideIcon::Pencil), sample_modified));
+        push_demo(
+            &mut right_items,
+            frame,
+            Some(DemoIcon::Lucide(LucideIcon::Pencil)),
+            sample_modified,
+            2,
+        );
     }
     if app.status_bar_show_backlinks() {
-        right_items.push((Some(LucideIcon::Link), "2".to_owned()));
+        push_demo(
+            &mut right_items,
+            frame,
+            Some(DemoIcon::Lucide(LucideIcon::Link)),
+            "2".to_owned(),
+            6,
+        );
     }
     if app.status_bar_show_lines() {
-        right_items.push((None, t!("workspace-status-lines", count = 68)));
+        push_demo(
+            &mut right_items,
+            frame,
+            None,
+            t!("workspace-status-lines", count = 68),
+            4,
+        );
     }
     if app.status_bar_show_read_time() {
-        right_items.push((None, t!("workspace-status-read-time", minutes = 4)));
+        push_demo(
+            &mut right_items,
+            frame,
+            None,
+            t!("workspace-status-read-time", minutes = 4),
+            5,
+        );
     }
     if app.status_bar_show_words() {
         let words_text = match app.word_count_unit() {
@@ -368,17 +456,78 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
                 t!("workspace-status-chars", count = 3420)
             }
         };
-        right_items.push((None, words_text));
+        push_demo(&mut right_items, frame, None, words_text, 99);
     }
     if app.status_bar_show_focus() {
-        right_items.push((Some(LucideIcon::Eye), String::new()));
+        push_demo(
+            &mut right_items,
+            frame,
+            Some(DemoIcon::Lucide(LucideIcon::Eye)),
+            String::new(),
+            9,
+        );
     }
     if app.status_bar_show_typewriter() {
-        right_items.push((Some(LucideIcon::Rows2), String::new()));
+        push_demo(
+            &mut right_items,
+            frame,
+            Some(DemoIcon::Lucide(LucideIcon::Rows2)),
+            String::new(),
+            8,
+        );
     }
     if app.status_bar_show_text_direction() {
-        right_items.push((None, app.markdown_text_direction().name().to_uppercase()));
+        push_demo(
+            &mut right_items,
+            frame,
+            Some(DemoIcon::Lucide(LucideIcon::ArrowLeftRight)),
+            app.markdown_text_direction().name().to_uppercase(),
+            7,
+        );
     }
+
+    let gap = 9.0;
+    let demo_width = |items: &[DemoItem]| -> f32 {
+        if items.is_empty() {
+            0.0
+        } else {
+            items.iter().map(|i| i.width).sum::<f32>() + gap * items.len().saturating_sub(1) as f32
+        }
+    };
+    let degrade_demo = |left: &mut Vec<DemoItem>, right: &mut Vec<DemoItem>, max_w: f32| loop {
+        let lw = demo_width(left);
+        let rw = demo_width(right);
+        let sep = if lw > 0.0 && rw > 0.0 { 10.0 } else { 0.0 };
+        if lw + rw + sep <= max_w {
+            break;
+        }
+        let min_left = left
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.priority < 99)
+            .min_by_key(|(_, item)| item.priority);
+        let min_right = right
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.priority < 99)
+            .min_by_key(|(_, item)| item.priority);
+        match (min_left, min_right) {
+            (Some((li, l)), Some((ri, r))) => {
+                if r.priority <= l.priority {
+                    right.remove(ri);
+                } else {
+                    left.remove(li);
+                }
+            }
+            (Some((li, _)), None) => {
+                left.remove(li);
+            }
+            (None, Some((ri, _))) => {
+                right.remove(ri);
+            }
+            (None, None) => break,
+        }
+    };
 
     let fade_alpha = if mode == plinth_config::StatusBarMode::Floating && app.status_bar_auto_fade()
     {
@@ -388,39 +537,47 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
     };
     let draw_items = |frame: &mut Frame<'_>,
                       container: Rect,
-                      items: Vec<(Option<LucideIcon>, String)>,
+                      items: &[DemoItem],
                       start_x: f32,
-                      clip: Rect| {
-        let gap = 9.0;
+                      clip: Rect|
+     -> f32 {
         let icon_w = super::status::DATE_ICON_W;
         let mut x = start_x;
         let fg = p.text_muted.alpha(fade_alpha);
         let dim = p.text_dim.alpha(fade_alpha);
-        for (icon, text) in items {
-            let text_w = if text.is_empty() {
-                0.0
-            } else {
-                frame.measure(FontKind::Ui, size, &text)
-            };
-            let item_w = text_w + if icon.is_some() { icon_w } else { 0.0 };
-            if x + item_w > container.right() - 6.0 {
-                break;
-            }
-            if let Some(lucide) = icon {
-                let cy = if text.is_empty() {
+        for item in items {
+            let mut tx = x;
+            if let Some(icon) = item.icon {
+                let cy = if item.text.is_empty() {
                     container.y + container.h / 2.0
                 } else {
-                    super::text::text_icon_center_y(app, container, size, &text)
+                    super::text::text_icon_center_y(app, container, size, &item.text)
                 };
-                icons::lucide(frame, lucide, (x + 5.0, cy), 10.0, dim, clip);
-                if !text.is_empty() {
-                    label(frame, app, size, (x + icon_w, container), &text, fg, clip);
+                let cx = if item.text.is_empty() {
+                    tx + item.width / 2.0
+                } else {
+                    tx + 5.0
+                };
+                match icon {
+                    DemoIcon::Lucide(lucide) => {
+                        icons::lucide(frame, lucide, (cx, cy), 10.0, dim, clip);
+                    }
+                    DemoIcon::Check => {
+                        icons::check(frame, (cx, cy), 3.8, dim, clip);
+                    }
                 }
-            } else {
-                label(frame, app, size, (x, container), &text, fg, clip);
+                tx += icon_w;
             }
-            x += item_w + gap;
+            if !item.text.is_empty() {
+                let room = (container.right() - tx - 4.0).max(0.0);
+                if room > 4.0 {
+                    let text = truncate_end(frame, &item.text, size, room);
+                    label(frame, app, size, (tx, container), &text, fg, clip);
+                }
+            }
+            x += item.width + gap;
         }
+        x
     };
 
     if left_items.is_empty() && right_items.is_empty() {
@@ -444,51 +601,30 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
             0.0,
             bar_clip,
         );
-        draw_items(frame, bar, left_items, bar.x + 10.0, bar_clip);
-        let gap = 9.0;
-        let icon_w = super::status::DATE_ICON_W;
-        let right_w: f32 = right_items
-            .iter()
-            .map(|(icon, text)| {
-                (if text.is_empty() {
-                    0.0
-                } else {
-                    frame.measure(FontKind::Ui, size, text)
-                }) + if icon.is_some() { icon_w } else { 0.0 }
-            })
-            .sum::<f32>()
-            + gap * right_items.len().saturating_sub(1) as f32;
-        let rx = (bar.right() - 10.0 - right_w).max(bar.x + bar.w * 0.48);
-        draw_items(frame, bar, right_items, rx, bar_clip);
+        degrade_demo(&mut left_items, &mut right_items, (bar.w - 24.0).max(40.0));
+        let left_end = if left_items.is_empty() {
+            bar.x + 12.0
+        } else {
+            draw_items(frame, bar, &left_items, bar.x + 12.0, bar_clip)
+        };
+        let right_w = demo_width(&right_items);
+        let rx = (bar.right() - 12.0 - right_w).max(left_end + 8.0);
+        draw_items(frame, bar, &right_items, rx, bar_clip);
     } else {
-        let gap = 9.0;
         let pad_x = 10.0;
         let margin_b = 8.0;
-        let icon_w = super::status::DATE_ICON_W;
         let pill_h = 20.0_f32.min(card.h);
         let pill_y = card.bottom() - margin_b - pill_h;
         let editor_left = sidebar.right() + 10.0;
         let editor_right = card.right() - 10.0;
-
-        let measure_items =
-            |frame: &mut Frame<'_>, items: &[(Option<LucideIcon>, String)]| -> f32 {
-                let content: f32 = items
-                    .iter()
-                    .map(|(icon, text)| {
-                        (if text.is_empty() {
-                            0.0
-                        } else {
-                            frame.measure(FontKind::Ui, size, text)
-                        }) + if icon.is_some() { icon_w } else { 0.0 }
-                    })
-                    .sum();
-                content + gap * items.len().saturating_sub(1) as f32 + pad_x * 2.0
-            };
+        let max_combined = (editor_right - editor_left - pad_x * 4.0 - 12.0).max(40.0);
+        degrade_demo(&mut left_items, &mut right_items, max_combined);
 
         let left_w = if left_items.is_empty() {
             0.0
         } else {
-            measure_items(frame, &left_items).min(((editor_right - editor_left) * 0.46).max(40.0))
+            (demo_width(&left_items) + pad_x * 2.0)
+                .min((editor_right - editor_left - 8.0).max(40.0))
         };
         let right_max =
             (editor_right - editor_left - if left_w > 0.0 { left_w + 8.0 } else { 0.0 }).max(40.0);
@@ -496,14 +632,14 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
             let left_pill = Rect::new(editor_left, pill_y, left_w, pill_h);
             super::status::draw_status_pill_alpha(frame, p, left_pill, fade_alpha, card_clip);
             let lclip = left_pill.intersect(card_clip);
-            draw_items(frame, left_pill, left_items, left_pill.x + pad_x, lclip);
+            draw_items(frame, left_pill, &left_items, left_pill.x + pad_x, lclip);
         }
         if !right_items.is_empty() {
-            let right_w = measure_items(frame, &right_items).min(right_max);
+            let right_w = (demo_width(&right_items) + pad_x * 2.0).min(right_max);
             let right_pill = Rect::new(editor_right - right_w, pill_y, right_w, pill_h);
             super::status::draw_status_pill_alpha(frame, p, right_pill, fade_alpha, card_clip);
             let rclip = right_pill.intersect(card_clip);
-            draw_items(frame, right_pill, right_items, right_pill.x + pad_x, rclip);
+            draw_items(frame, right_pill, &right_items, right_pill.x + pad_x, rclip);
         }
     }
 

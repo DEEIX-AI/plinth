@@ -11,10 +11,10 @@ const PANEL_BOTTOM_PAD: f32 = 12.0;
 const GROUP_GAP: f32 = 10.0;
 const GROUP_LABEL_GAP: f32 = 6.0;
 const CHIP_H: f32 = 24.0;
-const CHIP_PAD_X: f32 = 12.0;
+const CHIP_PAD_X: f32 = 10.0;
 const CHIP_GAP_X: f32 = 8.0;
 const CHIP_GAP_Y: f32 = 7.0;
-const CHIP_MARKER_W: f32 = 14.0;
+const CHIP_MARKER_W: f32 = 12.0;
 
 /// 状态栏芯片分组。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

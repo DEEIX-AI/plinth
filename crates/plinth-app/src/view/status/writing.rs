@@ -10,10 +10,11 @@ use super::*;
 use crate::app::{StatusItem, StatusKey};
 use crate::icons::LucideIcon;
 
-const FLOAT_MARGIN_X: f32 = 12.0;
-const FLOAT_MARGIN_B: f32 = 8.0;
+const FLOAT_MARGIN_X: f32 = 16.0;
+const FLOAT_MARGIN_B: f32 = 10.0;
 const BAR_PAD_X: f32 = 12.0;
-const CHIP_PAD_X: f32 = 5.0;
+const CHIP_PAD_X: f32 = 4.0;
+const GROUP_DIVIDER_EXTRA: f32 = 8.0;
 const STATUS_ITEM_ICON_W: f32 = 13.5;
 
 #[derive(Clone)]
@@ -22,6 +23,7 @@ struct WritingItem {
     text: String,
     item: Option<StatusItem>,
     priority: u8,
+    group: u8,
     accent: bool,
     error: bool,
     width: f32,
@@ -120,6 +122,7 @@ fn collect_writing_groups(
                      text: String,
                      item: Option<StatusItem>,
                      priority: u8,
+                     group: u8,
                      accent: bool,
                      error: bool| {
         let width = measure_item(frame, size, icon, &text);
@@ -128,6 +131,7 @@ fn collect_writing_groups(
             text,
             item,
             priority,
+            group,
             accent,
             error,
             width,
@@ -150,6 +154,8 @@ fn collect_writing_groups(
                     if selected > 0 {
                         text.push_str(&format!(" · {selected}"));
                     }
+                    let max_heading_w = 200.0_f32.min((app.layout.editor.w * 0.28).max(90.0));
+                    let text = ellipsize(frame, &text, size, max_heading_w).into_owned();
                     push_item(
                         &mut left,
                         frame,
@@ -158,6 +164,7 @@ fn collect_writing_groups(
                         text,
                         Some(StatusItem::HeadingOutline),
                         11,
+                        0,
                         false,
                         false,
                     );
@@ -170,6 +177,7 @@ fn collect_writing_groups(
                         format_position_filtered(doc, app.status_bar_show_selection()),
                         Some(StatusItem::Position),
                         11,
+                        0,
                         false,
                         false,
                     );
@@ -177,7 +185,13 @@ fn collect_writing_groups(
             }
 
             if app.status_bar_show_save_state() {
-                let (icon, text, accent) = if app.saving(doc.id) {
+                let (icon, text, accent) = if doc.readonly_reason().is_some() {
+                    (
+                        Some(StatusIcon::Lock),
+                        t!("workspace-status-readonly").to_owned(),
+                        false,
+                    )
+                } else if app.saving(doc.id) {
                     (
                         Some(StatusIcon::Dot),
                         t!("workspace-status-saving").to_owned(),
@@ -190,12 +204,6 @@ fn collect_writing_groups(
                         t!("workspace-status-editing")
                     };
                     (Some(StatusIcon::Dot), text.to_owned(), true)
-                } else if app.saved_notice_visible(doc.id) {
-                    (
-                        Some(StatusIcon::Check),
-                        t!("workspace-status-saved").to_owned(),
-                        false,
-                    )
                 } else if doc.path.is_none() {
                     (
                         Some(StatusIcon::Dot),
@@ -203,7 +211,11 @@ fn collect_writing_groups(
                         false,
                     )
                 } else {
-                    (Some(StatusIcon::Check), String::new(), false)
+                    (
+                        Some(StatusIcon::Check),
+                        t!("workspace-status-saved").to_owned(),
+                        false,
+                    )
                 };
                 push_item(
                     &mut left,
@@ -213,12 +225,11 @@ fn collect_writing_groups(
                     text,
                     Some(StatusItem::SaveState),
                     99,
+                    1,
                     accent,
                     false,
                 );
-            }
-
-            if doc.readonly_reason().is_some() {
+            } else if doc.readonly_reason().is_some() {
                 push_item(
                     &mut left,
                     frame,
@@ -227,6 +238,7 @@ fn collect_writing_groups(
                     t!("workspace-status-readonly").to_owned(),
                     Some(StatusItem::SaveState),
                     13,
+                    1,
                     false,
                     false,
                 );
@@ -240,6 +252,7 @@ fn collect_writing_groups(
                     t!("workspace-status-large-file").to_owned(),
                     None,
                     12,
+                    1,
                     false,
                     false,
                 );
@@ -260,6 +273,7 @@ fn collect_writing_groups(
                     text,
                     Some(StatusItem::SpellCheck),
                     10,
+                    1,
                     false,
                     spell_issues > 0,
                 );
@@ -275,6 +289,7 @@ fn collect_writing_groups(
                     text,
                     clickable.then_some(StatusItem::EncodingEol),
                     3,
+                    1,
                     false,
                     false,
                 );
@@ -291,6 +306,7 @@ fn collect_writing_groups(
                     date,
                     None,
                     1,
+                    0,
                     false,
                     false,
                 );
@@ -306,6 +322,7 @@ fn collect_writing_groups(
                     date,
                     None,
                     2,
+                    0,
                     false,
                     false,
                 );
@@ -321,6 +338,7 @@ fn collect_writing_groups(
                     t!("workspace-status-backlinks", count = count),
                     Some(StatusItem::Backlinks),
                     6,
+                    0,
                     false,
                     false,
                 );
@@ -343,6 +361,7 @@ fn collect_writing_groups(
                         t!("workspace-status-lines", count = lines),
                         None,
                         4,
+                        0,
                         false,
                         false,
                     );
@@ -356,6 +375,7 @@ fn collect_writing_groups(
                         t!("workspace-status-read-time", minutes = minutes),
                         None,
                         5,
+                        0,
                         false,
                         false,
                     );
@@ -369,6 +389,7 @@ fn collect_writing_groups(
                         word_count_label(total, shown_selected, app.word_count_unit()),
                         Some(StatusItem::Words),
                         99,
+                        0,
                         false,
                         false,
                     );
@@ -384,6 +405,7 @@ fn collect_writing_groups(
                     String::new(),
                     Some(StatusItem::FocusMode),
                     9,
+                    1,
                     active,
                     false,
                 );
@@ -398,6 +420,7 @@ fn collect_writing_groups(
                     String::new(),
                     Some(StatusItem::TypewriterMode),
                     8,
+                    1,
                     active,
                     false,
                 );
@@ -413,6 +436,7 @@ fn collect_writing_groups(
                     dir.name().to_uppercase(),
                     Some(StatusItem::TextDirection),
                     7,
+                    1,
                     active,
                     false,
                 );
@@ -426,6 +450,7 @@ fn collect_writing_groups(
                 format_position_filtered(doc, app.status_bar_show_selection()),
                 Some(StatusItem::Position),
                 11,
+                0,
                 false,
                 false,
             );
@@ -438,6 +463,7 @@ fn collect_writing_groups(
                     state,
                     Some(StatusItem::SaveState),
                     99,
+                    1,
                     true,
                     false,
                 );
@@ -450,6 +476,7 @@ fn collect_writing_groups(
                 format!("{} · {}", doc.encoding.label(), doc.line_ending.label()),
                 clickable.then_some(StatusItem::EncodingEol),
                 3,
+                0,
                 false,
                 false,
             );
@@ -461,6 +488,7 @@ fn collect_writing_groups(
                 doc.highlighter.language().name.to_owned(),
                 clickable.then_some(StatusItem::Language),
                 12,
+                0,
                 false,
                 false,
             );
@@ -476,13 +504,16 @@ fn collect_writing_groups(
                 format!("{zoom}%"),
                 Some(StatusItem::Zoom),
                 12,
+                2,
                 false,
                 false,
             );
         }
     } else if !picture_entries.is_empty() || !pdf_entries.is_empty() {
         for (key, text, item) in picture_entries.into_iter().chain(pdf_entries) {
-            push_item(&mut right, frame, key, None, text, item, 12, false, false);
+            push_item(
+                &mut right, frame, key, None, text, item, 12, 0, false, false,
+            );
         }
     } else if app.library_shown() {
         let cards = &app.library.cards;
@@ -514,6 +545,7 @@ fn collect_writing_groups(
             label,
             None,
             99,
+            0,
             false,
             false,
         );
@@ -526,6 +558,7 @@ fn collect_writing_groups(
             t!("workspace-status-no-document").to_owned(),
             None,
             99,
+            0,
             false,
             false,
         );
@@ -540,6 +573,7 @@ fn collect_writing_groups(
             button.label,
             Some(StatusItem::Update),
             99,
+            2,
             true,
             false,
         );
@@ -552,7 +586,13 @@ fn group_width(items: &[WritingItem], gap: f32) -> f32 {
     if items.is_empty() {
         return 0.0;
     }
-    items.iter().map(|i| i.width).sum::<f32>() + gap * items.len().saturating_sub(1) as f32
+    let dividers = items
+        .windows(2)
+        .filter(|pair| pair[0].group != pair[1].group)
+        .count();
+    items.iter().map(|i| i.width).sum::<f32>()
+        + gap * items.len().saturating_sub(1) as f32
+        + GROUP_DIVIDER_EXTRA * dividers as f32
 }
 
 fn degrade_for_width(
@@ -605,26 +645,38 @@ fn draw_writing_group(
     size: f32,
     gap: f32,
     alpha: f32,
+    floating: bool,
     container: Rect,
     mut x: f32,
     hits: &mut Vec<(Rect, StatusItem)>,
 ) -> f32 {
     let p = &app.palette;
     let fade = |c: Color| c.alpha(c.a * alpha);
-    for entry in items {
+    for (idx, entry) in items.iter().enumerate() {
+        if idx > 0 && items[idx - 1].group != entry.group {
+            let sep_x = (x - (gap + GROUP_DIVIDER_EXTRA) / 2.0 - 0.5).round();
+            let sep = Rect::new(sep_x, container.y + (container.h - 10.0) / 2.0, 1.0, 10.0);
+            frame.rect_clipped(sep, fade(p.chrome_border().alpha(0.75)), 0.0, container);
+        }
+        let (pad_y, slot_r) = if floating {
+            let slot_h = (container.h - 4.0).max(12.0);
+            (2.0, slot_h / 2.0)
+        } else {
+            (4.0, RADIUS_ROW)
+        };
         let slot = Rect::new(
             x - CHIP_PAD_X,
-            container.y + 2.0,
+            container.y + pad_y,
             entry.width + CHIP_PAD_X * 2.0,
-            (container.h - 4.0).max(12.0),
+            (container.h - pad_y * 2.0).max(12.0),
         );
         if let Some(item) = entry.item {
             let hovered = app.pointer.hover == Hover::Status(item);
             let pressed = app.overlays.menu_button == Some(MenuButton::Status(item));
             if pressed {
-                frame.rect_clipped(slot, fade(p.selected), RADIUS_ROW, container);
+                frame.rect_clipped(slot, fade(p.selected), slot_r, container);
             } else if hovered {
-                frame.rect_clipped(slot, fade(p.hover), RADIUS_ROW, container);
+                frame.rect_clipped(slot, fade(p.hover), slot_r, container);
             }
             hits.push((slot, item));
         }
@@ -651,7 +703,11 @@ fn draw_writing_group(
             } else {
                 text_icon_center_y(app, container, size, &entry.text)
             };
-            let cx = tx + 5.0;
+            let cx = if entry.text.is_empty() {
+                tx + entry.width / 2.0
+            } else {
+                tx + 5.0
+            };
             match icon {
                 StatusIcon::Lucide(lucide) => {
                     icons::lucide(frame, lucide, (cx, cy), 10.0, icon_ink, container);
@@ -677,7 +733,15 @@ fn draw_writing_group(
             };
             label(frame, app, size, (tx, container), &text, ink, container);
         }
-        x += entry.width + gap;
+        let extra = if items
+            .get(idx + 1)
+            .is_some_and(|next| next.group != entry.group)
+        {
+            GROUP_DIVIDER_EXTRA
+        } else {
+            0.0
+        };
+        x += entry.width + gap + extra;
     }
     x
 }
@@ -705,6 +769,7 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
             size,
             WRITING_STATUS_GAP,
             1.0,
+            false,
             bar,
             bar.x + BAR_PAD_X,
             &mut hits,
@@ -718,6 +783,7 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
             size,
             WRITING_STATUS_GAP,
             1.0,
+            false,
             bar,
             right_start,
             &mut hits,
@@ -788,6 +854,7 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
                 size,
                 WRITING_STATUS_GAP,
                 alpha,
+                true,
                 pill,
                 pill.x + PILL_PAD_X,
                 &mut hits,
@@ -815,6 +882,7 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
                     size,
                     WRITING_STATUS_GAP,
                     alpha,
+                    true,
                     pill,
                     pill.x + PILL_PAD_X,
                     &mut hits,

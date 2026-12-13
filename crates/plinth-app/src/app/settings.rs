@@ -332,6 +332,12 @@ impl App {
             }
             SettingsPart::Decrease(setting) if self.setting_value(setting).1 => None,
             SettingsPart::Increase(setting) if self.setting_value(setting).2 => None,
+            SettingsPart::StatusBarChip(_)
+                if self.status_bar_mode() == plinth_config::StatusBarMode::Hidden =>
+            {
+                None
+            }
+            SettingsPart::StatusBarReset if self.status_bar_is_default() => None,
             part => Some(part),
         }
     }

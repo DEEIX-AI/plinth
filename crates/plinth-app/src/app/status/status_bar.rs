@@ -106,7 +106,15 @@ impl App {
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };
-        let anchor = (rect.x - MENU_TITLE_INSET, rect.y);
+        let right_side = matches!(
+            item,
+            StatusItem::Words | StatusItem::TextDirection | StatusItem::Zoom
+        );
+        let anchor = if right_side {
+            (rect.right(), rect.y - 4.0)
+        } else {
+            (rect.x - MENU_TITLE_INSET, rect.y - 4.0)
+        };
         match item {
             StatusItem::Words => {
                 self.open_button_menu(MenuButton::Status(item), MenuTarget::StatusWords, anchor);

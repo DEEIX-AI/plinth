@@ -123,6 +123,7 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
     paint(&mut app);
 
     // 默认 Floating 模式：不占底部固定通栏高度，渲染左右悬浮胶囊。
+    assert!(app.status_bar_is_default());
     assert_eq!(app.status_bar_mode(), StatusBarMode::Floating);
     assert_eq!(app.layout.status.h, 0.0);
     assert_eq!(app.hits.status_capsules.len(), 2);
@@ -153,8 +154,20 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
     app.settings_show_page(SettingsPage::Appearance);
     app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
+    // 此前开启了 AutoFade，故「恢复默认」此时可点击。
+    assert!(!app.status_bar_is_default());
+    if let Some(reset_rect) = app.settings_layout().status_bar_reset {
+        assert_eq!(
+            app.settings_part_at(
+                reset_rect.x + reset_rect.w / 2.0,
+                reset_rect.y + reset_rect.h / 2.0,
+            ),
+            Some(SettingsPart::StatusBarReset)
+        );
+    }
     click_part(&mut app, SettingsPart::Segment(Setting::StatusBarMode, 1));
     paint(&mut app);
+    assert!(!app.status_bar_is_default());
     assert_eq!(app.status_bar_mode(), StatusBarMode::Bar);
     assert_eq!(app.layout.status.h, crate::theme::STATUS_HEIGHT);
     assert!(app.hits.status_capsules.is_empty());
@@ -193,11 +206,40 @@ fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
     assert_eq!(app.status_bar_mode(), StatusBarMode::Hidden);
     assert!(app.hits.status.is_empty());
     assert!(app.hits.status_capsules.is_empty());
+    assert!(app.setting_dimmed(Setting::WordCountUnit));
+    assert!(app.setting_dimmed(Setting::StatusBarShowSelection));
+    if let Some((_, chip_rect)) = app
+        .settings_layout()
+        .status_bar_panel
+        .groups
+        .first()
+        .and_then(|g| g.chips.first())
+        .copied()
+    {
+        assert_eq!(
+            app.settings_part_at(
+                chip_rect.x + chip_rect.w / 2.0,
+                chip_rect.y + chip_rect.h / 2.0,
+            ),
+            None
+        );
+    }
 
-    // 点击「恢复默认」恢复所有默认芯片与 Floating 模式。
+    // 点击「恢复默认」恢复所有默认芯片与 Floating 模式；已为默认时不可重复点击。
     app.settings_scroll_setting_into_view(Setting::StatusBarMode);
     paint(&mut app);
     click_part(&mut app, SettingsPart::StatusBarReset);
+    assert!(app.status_bar_is_default());
+    paint(&mut app);
+    if let Some(reset_rect) = app.settings_layout().status_bar_reset {
+        assert_eq!(
+            app.settings_part_at(
+                reset_rect.x + reset_rect.w / 2.0,
+                reset_rect.y + reset_rect.h / 2.0,
+            ),
+            None
+        );
+    }
     assert_eq!(app.status_bar_mode(), StatusBarMode::Floating);
     assert!(!app.status_bar_show_encoding());
     assert!(!app.status_bar_show_text_direction());
@@ -241,7 +283,7 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
         .map(|d| d.text().pos_to_line_col(d.selection.head).0);
     assert_eq!(caret_line, Some(4));
 
-    // 2. SaveState popover toggles read-only.
+    // 2. SaveState popover toggles read-only without emitting duplicate SaveState hits.
     paint(&mut app);
     app.open_status_menu(StatusItem::SaveState);
     assert!(matches!(
@@ -251,6 +293,20 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
     app.run_menu_command(MenuCommand::StatusToggleReadOnly);
     assert!(app.editor.active().unwrap().is_locked());
     assert!(app.editor.active().unwrap().readonly_reason().is_some());
+    paint(&mut app);
+    let save_hits = app
+        .hits
+        .status
+        .iter()
+        .filter(|(_, i)| *i == StatusItem::SaveState)
+        .count();
+    assert_eq!(save_hits, 1);
+
+    // Tabular two-column formatting in StatusWords menu.
+    assert!(
+        app.status_menu_label(MenuCommand::StatusInfo(0))
+            .is_some_and(|label| label.detail.is_some())
+    );
 
     // 3. EncodingEol popover toggles CRLF (re-enable writable first).
     let doc_id = app.editor.active().unwrap().id;
@@ -305,6 +361,30 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
             .iter()
             .all(|(r, _)| r.right() <= app.layout.editor.right() + 1.0)
     );
+
+    // 7. Extremely long heading is ellipsized before layout so right-side Words stay visible.
+    let long_heading = format!(
+        "# {}\n\nBody words here for count.\n",
+        "LongHeading ".repeat(10)
+    );
+    std::fs::write(dir.join("long.md"), long_heading).unwrap();
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(900.0, 600.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.relayout();
+    app.open_path(&dir.join("long.md"));
+    app.track_words();
+    paint(&mut app);
+    let heading_rect = app
+        .hits
+        .status
+        .iter()
+        .find(|(_, i)| *i == StatusItem::HeadingOutline)
+        .map(|(r, _)| *r)
+        .expect("heading hit present");
+    assert!(heading_rect.w <= 230.0);
+    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
