@@ -88,11 +88,6 @@ pub fn reveal_blocks_hidden(
     lines.reveal_blocks(text, caret, insert, leading_quote, parse_options, true)
 }
 
-/// Render a focused table cell with inline syntax and preserve literal block prefixes.
-pub fn reveal_table_cell(text: &str, caret: usize, insert: Option<&str>) -> Inline {
-    reveal_table_cell_with_options(text, caret, insert, super::ParseOptions::default())
-}
-
 /// Render a focused table cell with explicit [`super::ParseOptions`] and preserve literal block prefixes.
 pub fn reveal_table_cell_with_options(
     text: &str,

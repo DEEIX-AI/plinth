@@ -1062,24 +1062,6 @@ pub fn convert_node(node: &YamlNode, to: Kind) -> Conversion {
     }
 }
 
-/// 将属性行当前输入值从源类型转换到目标类型。
-pub fn convert_value(from: Kind, to: Kind, input: &str) -> Conversion {
-    if from == to || input.is_empty() {
-        return Conversion::Lossless(input.to_owned());
-    }
-    let node = if matches!(from, Kind::List | Kind::MultiSelect) {
-        list_items(input)
-            .map(|items| YamlNode::seq(items.into_iter().map(YamlNode::Text).collect(), true))
-            .unwrap_or(YamlNode::Map {
-                entries: Vec::new(),
-                flow: true,
-            })
-    } else {
-        YamlNode::Text(input.to_owned())
-    };
-    convert_node(&node, to)
-}
-
 /// Frontmatter 的单次原文补丁。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeaderImportPlan {

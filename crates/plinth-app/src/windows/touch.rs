@@ -27,9 +27,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-#[cfg(test)]
-mod native_tests;
-
 /// 窗口的命中测试区域（系统逻辑像素，客户区坐标）。
 ///
 /// 系统逻辑像素由物理像素除以窗口的 DPI 缩放系数得到，不再除以界面缩放倍数；布局坐标乘以

@@ -139,8 +139,7 @@ menu-toggle-attribution = Toggle Attribution Highlights
 menu-open-in-standalone-window = Open in Standalone Window
 menu-new-base = New Base
 
-## Desktop menu P0 expansion and planned placeholders
-menu-planned-item = { $label } (Planned)
+## Desktop menu actions
 menu-move-to-trash = Move to Trash
 menu-move-to = Move to…
 menu-page-setup = Page Setup…

@@ -8,10 +8,6 @@
 //!                              构建 release，组成临时签名的 macOS 应用 plinth.app；目标是
 //!                              aarch64-apple-darwin 或 x86_64-apple-darwin，默认本机的架构
 //! cargo xtask sparkle          取得固定版本的 Sparkle，输出 Sparkle 的工具目录（发布更新用）
-//! cargo xtask linux-appcast 目录 地址 AppImage…
-//!                              生成签名的 Linux 版 appcast（发布更新用）
-//! cargo xtask windows-appcast 目录 地址 安装包…
-//!                              生成签名的 Windows 版 appcast（发布更新用）
 //! cargo xtask dmg              构建 release，打成 macOS 的 plinth.app 和安装用的 dmg
 //! cargo xtask dmg --app 路径    把签好名的 plinth.app 原样做成 dmg，不重新构建、不重新签名
 //!     [--output 路径]           指定最终 dmg 的路径
@@ -28,7 +24,6 @@ mod bench;
 #[cfg(unix)]
 mod dev;
 mod dmg;
-mod feed;
 #[cfg(test)]
 mod file_types;
 mod icons;
@@ -52,8 +47,6 @@ fn main() -> ExitCode {
             println!("{}", dir.join("bin").display());
             true
         }),
-        Some("linux-appcast") => appcast(feed::Platform::Linux, &args, "AppImage"),
-        Some("windows-appcast") => appcast(feed::Platform::Windows, &args, "安装包"),
         Some("theme-preview") => theme_preview::run(&args[1..]).map(|()| true),
         Some("verify-updates") => verify_updates::run(&args[1..]).map(|()| true),
         Some("dmg") => dmg_options(&args[1..])
@@ -78,7 +71,7 @@ fn main() -> ExitCode {
         Some("bench") => bench_options(&args[1..]).and_then(bench::bench),
         _ => {
             eprintln!(
-                "用法：cargo xtask samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] | icons 目录 | sparkle | linux-appcast 目录 地址 AppImage… | windows-appcast 目录 地址 安装包… | dmg [--app 路径] [--output 路径] | theme-preview DIR --out PNG [--sample MD] | test [--all] [--base 提交] [-- 参数] | tidy"
+                "用法：cargo xtask samples | bench [次数] [--record 路径] [--compare 路径] | app [--target 目标] [--no-build] | icons 目录 | sparkle | dmg [--app 路径] [--output 路径] | theme-preview DIR --out PNG [--sample MD] | test [--all] [--base 提交] [-- 参数] | tidy"
             );
             return ExitCode::from(2);
         }
@@ -148,23 +141,6 @@ fn dmg_options(args: &[String]) -> Result<(Option<&Path>, Option<&Path>), String
         }
     }
     Ok((app, output))
-}
-
-/// 按 `args`（命令、目录、下载地址、更新包…）生成签名的 appcast。
-///
-/// `package` 是用法说明里更新包一栏的叫法（`AppImage`、`安装包`）。
-fn appcast(platform: feed::Platform, args: &[String], package: &str) -> Result<bool, String> {
-    let (Some(out), Some(base), true) = (args.get(1), args.get(2), args.len() > 3) else {
-        return Err(format!(
-            "用法：cargo xtask {} <目录> <下载地址> <{package}>…",
-            args[0]
-        ));
-    };
-    let files: Vec<PathBuf> = args[3..].iter().map(PathBuf::from).collect();
-    feed::write(platform, Path::new(out), base, &files).map(|path| {
-        println!("{}", path.display());
-        true
-    })
 }
 
 /// 返回 workspace 根目录。

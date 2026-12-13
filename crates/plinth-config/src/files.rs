@@ -162,12 +162,6 @@ pub(crate) fn user_config_dir() -> Option<PathBuf> {
     }
 }
 
-/// 返回用户目录中各程序存放配置的目录，即 plinth 的配置目录的上一级（如 macOS 上的
-/// `~/Library/Application Support`）；无法确定用户目录时返回 `None`。
-pub fn user_config_root() -> Option<PathBuf> {
-    user_config_dir().and_then(|dir| dir.parent().map(Path::to_path_buf))
-}
-
 /// 返回用户目录中存放状态文件的目录，不考虑便携版；无法确定用户目录时返回 `None`。
 pub(crate) fn user_state_dir() -> Option<PathBuf> {
     #[cfg(target_arch = "wasm32")]

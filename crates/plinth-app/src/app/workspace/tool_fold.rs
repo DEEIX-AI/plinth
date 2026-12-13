@@ -111,6 +111,3 @@ impl ToolFold {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

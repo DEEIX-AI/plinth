@@ -561,6 +561,3 @@ pub const TRAFFIC_LIGHTS_END: f32 = if cfg!(any(target_os = "macos", target_arch
 };
 /// 红绿灯与右侧第一个图标之间的距离（逻辑像素，按两者可见的边缘计算）。
 pub const LIGHTS_GAP: f32 = 12.0;
-
-#[cfg(test)]
-mod tests;

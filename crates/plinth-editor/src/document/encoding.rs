@@ -477,11 +477,6 @@ pub fn decode_prefix(mut bytes: &[u8], truncated: bool) -> Cow<'_, str> {
     decode(bytes).text
 }
 
-/// 按已知的编码 `encoding` 把字节解码成文字，无法解码的字节换成 U+FFFD。
-pub fn decode_known(bytes: &[u8], encoding: Encoding) -> String {
-    decode_as(bytes, encoding).0
-}
-
 /// 按用户指定的编码（「通过编码重新打开」）解码，并去掉该编码自己的 BOM。
 ///
 /// 返回（文字，是否有无法解码的字节）。无法解码的字节替换为 U+FFFD，此时第二个值为 `true`，

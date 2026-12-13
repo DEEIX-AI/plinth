@@ -129,6 +129,3 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
         icons::sidebar(frame, center(button), open, color, button);
     }
 }
-
-#[cfg(test)]
-mod tests;

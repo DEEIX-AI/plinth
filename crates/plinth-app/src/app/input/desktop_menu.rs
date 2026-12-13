@@ -306,9 +306,6 @@ impl App {
                         items.push(MenuEntry::Submenu((*title).to_owned(), *icon, children));
                     }
                 }
-                DesktopEntry::Planned(title, icon) => {
-                    items.push(MenuEntry::Item(MenuCommand::Planned(title, *icon), false));
-                }
                 DesktopEntry::Link(label, url) => {
                     items.push(MenuEntry::Item(MenuCommand::OpenLink(label, url), true));
                 }

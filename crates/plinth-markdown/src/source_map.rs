@@ -332,11 +332,6 @@ impl SourceMap {
         }
     }
 
-    /// 占用的堆内存（字节，按容量计算），用于内存测量。
-    pub fn heap_bytes(&self) -> usize {
-        self.0.capacity() * std::mem::size_of::<Anchor>()
-    }
-
     /// 对照的段数。
     pub fn anchors(&self) -> usize {
         self.0.len()

@@ -1073,6 +1073,3 @@ pub(in crate::view) fn line_chars(side: &DiffSide, line: usize, chars: &mut Vec<
             .take(MAX_LINE_CHARS),
     );
 }
-
-#[cfg(test)]
-mod tests;

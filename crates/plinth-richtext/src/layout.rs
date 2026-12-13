@@ -119,16 +119,6 @@ impl Laid {
             .any(|i| self.stale.get(i).copied().unwrap_or(false))
     }
 
-    /// 沿用旧结果的块数量（用于检查分帧排版进度）。
-    pub fn stale_count(&self) -> usize {
-        self.stale.iter().filter(|s| **s).count()
-    }
-
-    /// 第 `index` 块是否仍沿用旧结果。
-    pub fn is_stale(&self, index: usize) -> bool {
-        self.stale.get(index).copied().unwrap_or(false)
-    }
-
     /// 排版时保留了绘制项的范围。
     pub fn near(&self) -> Option<&Near> {
         self.near.as_ref()
@@ -263,11 +253,6 @@ impl Laid {
             || self
                 .live_preedit()
                 .is_some_and(|prev| live_key.is_some_and(|k| prev != k.4.as_str()))
-    }
-
-    /// 当前排版是否包含实时编辑叶子块。
-    pub fn has_live(&self) -> bool {
-        self.live.is_some()
     }
 
     /// 按顺序枚举各顶层块的（序号，上边缘，排版结果）。

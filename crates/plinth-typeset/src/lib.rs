@@ -1332,14 +1332,7 @@ pub const BODY_LINE: f32 = plinth_theme::TypesetStyle::BUILTIN.line_height;
 pub const PARAGRAPH_GAP: f32 = plinth_theme::TypesetStyle::BUILTIN.paragraph_gap;
 const LIST_GAP: f32 = 0.5;
 
-/// Height of an extra source blank row in the editable Markdown view.
-/// Filling the middle of four line endings with text replaces two extra rows
-/// with a normal paragraph plus its margin, without moving later text.
-pub fn blank_row_height(base: f32) -> f32 {
-    blank_row_height_with(base, BODY_LINE, PARAGRAPH_GAP)
-}
-
-/// 同 [`blank_row_height`]，使用自定义的行高倍数与段落间距（em）。
+/// Editable Markdown 视图中额外源码空行的高度，使用自定义行高倍数与段落间距（em）。
 pub fn blank_row_height_with(base: f32, line_height: f32, paragraph_gap: f32) -> f32 {
     ((base * line_height).round() + base * paragraph_gap) / 2.0
 }

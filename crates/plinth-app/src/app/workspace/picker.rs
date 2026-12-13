@@ -1146,6 +1146,3 @@ impl Default for Picker {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

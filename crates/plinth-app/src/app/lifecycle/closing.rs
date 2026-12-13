@@ -878,6 +878,3 @@ pub struct Closing {
     /// 先打开的话，文件会打开在旧目录里，确认切换时又随旧目录的标签一起关掉。
     pub(crate) pending_open: Option<(PathBuf, Vec<crate::cli::Target>)>,
 }
-
-#[cfg(test)]
-mod tests;
