@@ -532,6 +532,7 @@ impl App {
     /// 窗口建好时按现场恢复终端：启动时恢复的目录在窗口创建之前打开，当时还不能启动辅助进程。
     ///
     /// 面板直接到位，没有打开动画；测量启动时间时不恢复。
+    #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn restore_terminal_for_window(&mut self) {
         if self.frame.bench.silent() {
             return;

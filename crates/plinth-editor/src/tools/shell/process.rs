@@ -23,10 +23,13 @@ use plinth_i18n::t;
 /// 标准输出、标准错误各自允许收集的最大字节数（64 MiB，经验值）。
 ///
 /// 任一路超过该值即视为失败（[`RunError::TooLarge`]）并终止进程组，防止失控的程序耗尽内存。
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const MAX_OUTPUT: usize = 64 << 20;
 /// 程序退出后，等待其遗留的子进程释放输出管道的时长（200 毫秒，经验值）；超时后终止进程组。
+#[cfg(not(target_arch = "wasm32"))]
 const GRACE: Duration = Duration::from_millis(200);
 /// 启动程序最多尝试的次数（经验值）。
+#[cfg(not(target_arch = "wasm32"))]
 const SPAWN_TRIES: u32 = 5;
 
 /// 程序的运行结果：退出状态和捕获的输出。
@@ -44,6 +47,7 @@ pub(crate) struct Output {
 }
 
 /// 运行外部程序时的失败原因。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 #[derive(Debug)]
 pub(crate) enum RunError {
     /// 无法启动程序（如找不到、没有执行权限），或无法获取退出状态。
@@ -96,6 +100,7 @@ impl Cancel {
     }
 
     /// 是否成功登记了刚启动的程序；已经请求取消时，立即终止它的进程组并返回 `false`。
+    #[cfg(not(target_arch = "wasm32"))]
     fn started(&self, pid: u32) -> bool {
         let mut state = self.lock();
         if state.cancelled {
@@ -107,6 +112,7 @@ impl Cancel {
     }
 
     /// 清除登记的进程号，此后的取消不再杀进程组。
+    #[cfg(not(target_arch = "wasm32"))]
     fn finished(&self) {
         self.lock().pid = None;
     }

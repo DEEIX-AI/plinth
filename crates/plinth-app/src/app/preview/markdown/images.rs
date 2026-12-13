@@ -773,9 +773,11 @@ impl App {
 const REMOTE_CACHE: &str = "plinth-markdown-images";
 
 /// 下载一张图片的最长等待时间（秒），传给 `curl` 的 `--max-time`。
+#[cfg(not(target_arch = "wasm32"))]
 const REMOTE_TIMEOUT: &str = "20";
 
 /// 单张图片的最大下载大小（字节，20 MB），传给 `curl` 的 `--max-filesize`。
+#[cfg(not(target_arch = "wasm32"))]
 const REMOTE_MAX: &str = "20000000";
 
 /// `url` 是否为需要联网的地址。
@@ -919,10 +921,12 @@ pub(crate) fn image_path(doc: Option<&Path>, url: &str, remote: bool) -> Option<
 }
 
 /// 缓存图片的最长未使用时间（30 天），超过时删除。
+#[cfg(not(target_arch = "wasm32"))]
 pub(in crate::app) const CACHE_AGE: std::time::Duration =
     std::time::Duration::from_secs(30 * 24 * 3600);
 
 /// 缓存目录占用的磁盘上限（字节），200 MB。
+#[cfg(not(target_arch = "wasm32"))]
 const CACHE_MAX: u64 = 200 * 1024 * 1024;
 
 /// 把 `url` 下载到 `path`。
@@ -990,54 +994,48 @@ fn download(url: &str, path: &Path) -> Result<(), String> {
 
 /// 删除 `dir` 中超过 [`CACHE_AGE`] 未使用的图片，以及超过一小时未下载完成的临时文件；
 /// 剩余文件超过 [`CACHE_MAX`] 时从最久未使用的开始删除。
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::disallowed_methods, reason = "只访问本机：图片缓存在本机")]
 pub(in crate::app) fn clean_cache(dir: &Path, now: web_time::SystemTime) {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (dir, now);
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut kept = Vec::new();
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            if !meta.is_file() {
-                continue;
-            }
-            let path = entry.path();
-            let age = meta
-                .modified()
-                .ok()
-                .and_then(|t| now.duration_since(t).ok())
-                .unwrap_or_default();
-            let partial = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.starts_with("part"));
-            let stale = if partial {
-                age > std::time::Duration::from_secs(3600)
-            } else {
-                age > CACHE_AGE
-            };
-            if stale {
-                let _ = std::fs::remove_file(&path);
-            } else if !partial {
-                kept.push((age, meta.len(), path));
-            }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut kept = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
         }
-        let mut total: u64 = kept.iter().map(|k| k.1).sum();
-        // 最久未使用的排在前面。
-        kept.sort_by_key(|k| std::cmp::Reverse(k.0));
-        for (_, len, path) in kept {
-            if total <= CACHE_MAX {
-                break;
-            }
-            if std::fs::remove_file(&path).is_ok() {
-                total -= len;
-            }
+        let path = entry.path();
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .unwrap_or_default();
+        let partial = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.starts_with("part"));
+        let stale = if partial {
+            age > std::time::Duration::from_secs(3600)
+        } else {
+            age > CACHE_AGE
+        };
+        if stale {
+            let _ = std::fs::remove_file(&path);
+        } else if !partial {
+            kept.push((age, meta.len(), path));
+        }
+    }
+    let mut total: u64 = kept.iter().map(|k| k.1).sum();
+    // 最久未使用的排在前面。
+    kept.sort_by_key(|k| std::cmp::Reverse(k.0));
+    for (_, len, path) in kept {
+        if total <= CACHE_MAX {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= len;
         }
     }
 }

@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use plinth_i18n::t;
-use plinth_theme::{Scheme, ThemeLocks, ThemeRecipe};
+#[cfg(not(target_arch = "wasm32"))]
+use plinth_theme::Scheme;
+use plinth_theme::{ThemeLocks, ThemeRecipe};
 
 use super::*;
 use crate::theme::registry::ThemeRegistry;

@@ -30,7 +30,7 @@ mod book;
 mod decorations;
 mod images;
 pub(crate) use images::image_path;
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(in crate::app) use images::{CACHE_AGE, clean_cache};
 mod interaction;
 pub(crate) mod laid;

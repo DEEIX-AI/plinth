@@ -6,6 +6,7 @@
 //! 临时打开时不记录现场、不加入最近列表、不备份，不影响下次启动的状态。
 
 use std::collections::HashSet;
+#[cfg(not(target_arch = "wasm32"))]
 use std::io::Read;
 use std::sync::mpsc;
 
@@ -21,6 +22,7 @@ pub fn stdin_title() -> &'static str {
 ///
 /// 管道中的内容无法像文件那样按需读取，只能全部放进内存；达到上限后停止读取，并通过提示说明。
 /// 该值为经验值，只限制内存占用。
+#[cfg(not(target_arch = "wasm32"))]
 const STDIN_LIMIT: usize = 256 << 20;
 
 /// 临时打开模式的状态。
@@ -37,6 +39,7 @@ pub struct OneOff {
 }
 
 /// 后台线程送回的一段标准输入。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 enum Piece {
     Text(String),
     /// 读取结束；带原因时表示出错或达到 [`STDIN_LIMIT`]。
@@ -63,7 +66,6 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = send;
-            return receive;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {

@@ -132,6 +132,7 @@ fn is_ours(placement: &Placement, found: &std::path::Path) -> bool {
 }
 
 /// 返回当前环境下的命令行入口链接是否已安装并指向当前程序。
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_installed(placement: &Placement) -> bool {
     #[cfg(unix)]
     {

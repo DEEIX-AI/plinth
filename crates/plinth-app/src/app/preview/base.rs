@@ -23,7 +23,9 @@ mod edit;
 mod embed;
 mod records;
 
-pub(crate) use embed::{MarkdownBaseEmbedResolver, markdown_has_base_embeds};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use embed::MarkdownBaseEmbedResolver;
+pub(crate) use embed::markdown_has_base_embeds;
 
 pub(crate) type ColWidthsCacheKey = (Option<(DocumentId, usize, u64)>, u64, u32, u32, u32);
 

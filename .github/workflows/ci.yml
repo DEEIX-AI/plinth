@@ -189,7 +189,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo check -p plinth-web --target wasm32-unknown-unknown --locked
+          RUSTFLAGS="-D warnings" cargo check -p plinth-web --target wasm32-unknown-unknown --locked
 
   test:
     name: test (${{ matrix.name }})

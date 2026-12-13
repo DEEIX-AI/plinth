@@ -11,17 +11,19 @@
 use std::path::PathBuf;
 
 use super::HeaderHit;
+use crate::app::App;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::app::UserEvent;
 use crate::app::input::context_menu::{MenuButton, MenuTarget, menu_below};
-use crate::app::{App, UserEvent};
 
 /// 列出的 Unix shell，按这个顺序排在默认 shell 后面。
 ///
 /// `sh`、`csh` 等虽然登记在 `/etc/shells`，但很少用作交互 shell，需要时在 `terminal.shell` 中设置。
-#[cfg(any(not(windows), test))]
+#[cfg(any(unix, test))]
 const UNIX_SHELLS: &[&str] = &["zsh", "bash", "fish", "nu", "pwsh"];
 
 /// `/etc/shells` 之外还要找的目录：用包管理器安装的 shell 不一定登记在那里。
-#[cfg(any(not(windows), test))]
+#[cfg(any(unix, test))]
 const UNIX_DIRS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
 
 /// 菜单里的一个 shell。
@@ -66,6 +68,7 @@ pub(super) fn command_words(command: &str) -> Vec<String> {
 }
 
 /// 返回能写入启动命令的 `word`：含空白时加上双引号。
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn quoted(word: &str) -> String {
     if word.contains(char::is_whitespace) {
         format!("\"{word}\"")
@@ -83,7 +86,7 @@ fn program_name(command: &str) -> String {
 }
 
 /// 返回 Unix 上的 shell：`login` 是默认 shell，`list` 是 `/etc/shells` 的内容。
-#[cfg(any(not(windows), test))]
+#[cfg(any(unix, test))]
 fn unix_shells(list: &str, login: Option<&str>, exists: impl Fn(&str) -> bool) -> Vec<ShellChoice> {
     let listed = list
         .lines()
@@ -174,7 +177,7 @@ fn git_bash(
 }
 
 /// 检测本机的 shell。
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn detect() -> Vec<ShellChoice> {
     let list = std::fs::read_to_string("/etc/shells").unwrap_or_default();
     let login = std::env::var("SHELL").ok();

@@ -89,6 +89,7 @@ pub(crate) struct ExtensionRegistry {
 }
 
 impl ExtensionRegistry {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn effective_dir(&self) -> Option<PathBuf> {
         plinth_config::files::extensions_dir()
     }
@@ -136,11 +137,6 @@ impl ExtensionRegistry {
             Ok(text) => self.state = ExtensionsState::parse(&text),
             Err(_) => self.state = ExtensionsState::default(),
         }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn load_state(&mut self) {
-        self.state = ExtensionsState::default();
     }
 
     /// 原子保存 `extensions-state.json`。

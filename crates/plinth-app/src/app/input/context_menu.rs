@@ -997,6 +997,7 @@ pub enum MenuTarget {
     /// 无工作区侧栏「最近打开」的一行右键菜单。
     RecentFolder(usize),
     /// 设置页「常用文件夹与同步」的一行右键菜单。
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     SyncFolder(usize),
     /// 状态栏中一个文档的只读标记。
     ReadOnly(DocumentId),

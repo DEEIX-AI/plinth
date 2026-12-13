@@ -1,8 +1,11 @@
 //! 本地笔记库：浏览真实目录，在后台读取卡片的摘要，不导入或改写文件。
 
 use std::collections::{HashMap, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -29,7 +32,9 @@ const SCAN_BATCH_SIZE: usize = 8;
 const CACHED_FOLDERS: usize = 6;
 const CACHED_CARDS_PER_FOLDER: usize = 4096;
 const CACHED_PREVIEW_BYTES_PER_FOLDER: usize = 8 * 1024 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
 const PREVIEW_BYTES: u64 = 4096;
+#[cfg(not(target_arch = "wasm32"))]
 const DOCXML_PREVIEW_BYTES: u64 = 256 * 1024;
 const PREVIEW_LINES: usize = 14;
 const LINE_CHARS: usize = 200;
