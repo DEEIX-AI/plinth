@@ -397,6 +397,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             .unwrap()
             .search_clear
             .unwrap(),
+        SettingsPart::FontCatalogRefresh => layout.font_subpage_layout.as_ref().unwrap().refresh,
         SettingsPart::FontCatalogFilter(f) => {
             layout
                 .font_subpage_layout

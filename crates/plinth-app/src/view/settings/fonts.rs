@@ -194,8 +194,9 @@ fn draw_chain_section(
 
         let name_x = rank_rect.right() + 10.0;
         let name_room = (row_layout.up.x - 10.0 - name_x).max(0.0);
+        let installed = installed_fonts();
         let latin_name = find_installed_family(entry)
-            .and_then(|idx| installed_fonts().get(idx))
+            .and_then(|idx| installed.get(idx))
             .is_none_or(|fam| fam.latin);
         draw_family_label(
             app,
@@ -314,6 +315,18 @@ fn draw_catalog_section(
         None,
         clip,
     );
+    let refresh_hovered = app.settings.hover == Some(SettingsPart::FontCatalogRefresh);
+    widgets::button_sized(
+        app,
+        frame,
+        sub.refresh,
+        t!("settings-font-refresh"),
+        app.fonts.ui_small,
+        ButtonRole::Normal,
+        true,
+        refresh_hovered,
+        clip,
+    );
 
     let custom_error = app
         .settings
@@ -415,18 +428,32 @@ fn draw_catalog_section(
         }
 
         let name_room = (right_edge - name_x - 8.0).max(0.0);
-        let end_x = draw_family_label(
+        let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
+        let (primary_label, secondary_label, use_family_font) = match &family.localized_name {
+            Some(loc) if zh => (loc.as_str(), Some(family.name.as_str()), family.cjk),
+            Some(loc) => (family.name.as_str(), Some(loc.as_str()), family.latin),
+            None => (family.name.as_str(), None, family.latin),
+        };
+        let end_x = draw_catalog_primary(
             app,
             frame,
             &family.name,
-            family.latin,
+            primary_label,
+            use_family_font,
             name_x,
             row,
             name_room,
             widgets::title_color(p),
             clip,
         );
-        if family.cjk && family.name.is_ascii() && end_x + 48.0 <= right_edge {
+        if let Some(alt) = secondary_label {
+            let gap = 8.0;
+            let alt_room = (right_edge - (end_x + gap)).max(0.0);
+            if alt_room >= 56.0 {
+                let shown_alt = truncate_end(frame, alt, app.fonts.ui_small, alt_room);
+                ui_text_small(frame, app, end_x + gap, row, &shown_alt, p.text_muted, clip);
+            }
+        } else if family.cjk && family.name.is_ascii() && end_x + 48.0 <= right_edge {
             let sample = "  永字";
             let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
             let y = baseline_in(row, metrics.ascent, metrics.descent);
@@ -445,6 +472,33 @@ fn draw_catalog_section(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_catalog_primary(
+    app: &App,
+    frame: &mut Frame<'_>,
+    family: &str,
+    label: &str,
+    use_family_font: bool,
+    x: f32,
+    row: Rect,
+    max_w: f32,
+    color: Color,
+    clip: Rect,
+) -> f32 {
+    let shown = if label.contains(['/', '\\']) {
+        ellipsize(frame, label, app.fonts.ui, max_w)
+    } else {
+        truncate_end(frame, label, app.fonts.ui, max_w)
+    };
+    if use_family_font {
+        let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
+        let y = baseline_in(row, metrics.ascent, metrics.descent);
+        frame.text_family(family, app.fonts.ui, x, y, &shown, color, clip)
+    } else {
+        ui_text(frame, app, x, row, &shown, color, clip)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_family_label(
     app: &App,
     frame: &mut Frame<'_>,
@@ -456,16 +510,7 @@ fn draw_family_label(
     color: Color,
     clip: Rect,
 ) -> f32 {
-    let shown = if family.contains(['/', '\\']) {
-        ellipsize(frame, family, app.fonts.ui, max_w)
-    } else {
-        truncate_end(frame, family, app.fonts.ui, max_w)
-    };
-    if latin {
-        let metrics = frame.metrics(FontKind::Ui, app.fonts.ui);
-        let y = baseline_in(row, metrics.ascent, metrics.descent);
-        frame.text_family(family, app.fonts.ui, x, y, &shown, color, clip)
-    } else {
-        ui_text(frame, app, x, row, &shown, color, clip)
-    }
+    draw_catalog_primary(
+        app, frame, family, family, latin, x, row, max_w, color, clip,
+    )
 }

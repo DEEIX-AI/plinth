@@ -1246,7 +1246,8 @@ impl App {
                 };
                 // 字体菜单只看列表中的第一个字体，「后备字体」看其余的字体。
                 let list = plinth_config::font_list(self.font_value(*setting).as_deref());
-                let name = |i: usize| plinth_render::installed_fonts().get(i).map(|f| &*f.name);
+                let fonts = plinth_render::installed_fonts();
+                let name = |i: usize| fonts.get(i).map(|f| f.name.as_str());
                 match command {
                     MenuCommand::Font(i) => name(i).is_some_and(|n| list.first() == Some(&n)),
                     MenuCommand::FallbackFont(i) => {

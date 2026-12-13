@@ -43,6 +43,7 @@ pub struct FontSubpageLayout {
     pub catalog_card: Rect,
     pub search: Rect,
     pub search_clear: Option<Rect>,
+    pub refresh: Rect,
     pub filter_track: Rect,
     pub filter_rects: Vec<(FontFilter, Rect)>,
     pub custom_error_rect: Option<Rect>,
@@ -64,6 +65,7 @@ impl FontSubpageLayout {
         has_custom_error: bool,
         scroll: f32,
         reset_w: f32,
+        refresh_w: f32,
         filter_widths: [f32; 3],
     ) -> Self {
         let x = body.x + SETTINGS_PAD;
@@ -129,12 +131,19 @@ impl FontSubpageLayout {
             y += 14.0;
         }
 
-        // Obsidian 风格统一字库卡片：顶部内嵌搜索栏 + 筛选胶囊，下方极简实时字体列表。
+        // Obsidian 风格统一字库卡片：顶部内嵌搜索栏 + 筛选胶囊 + 刷新按钮，下方极简实时字体列表。
         let catalog_top = y;
         let toolbar_y = y + TOOLBAR_PAD;
+        let refresh_box_w = (refresh_w + 16.0).clamp(48.0, 96.0);
+        let refresh = Rect::new(
+            x + group_w - TOOLBAR_PAD - refresh_box_w,
+            toolbar_y,
+            refresh_box_w,
+            SETTINGS_CONTROL_H,
+        );
         let seg_ws: [f32; 3] = filter_widths.map(|w| (w + 18.0).max(46.0));
         let natural_track_w = seg_ws.iter().sum::<f32>() + 4.0;
-        let max_track_w = (group_w * 0.48).max(120.0);
+        let max_track_w = ((group_w - refresh_box_w - 8.0) * 0.48).max(110.0);
         let track_w = natural_track_w.min(max_track_w);
         let scale = if natural_track_w > 0.0 {
             (track_w - 4.0) / seg_ws.iter().sum::<f32>()
@@ -142,7 +151,7 @@ impl FontSubpageLayout {
             1.0
         };
         let filter_track = Rect::new(
-            x + group_w - TOOLBAR_PAD - track_w,
+            refresh.x - 8.0 - track_w,
             toolbar_y,
             track_w,
             SETTINGS_CONTROL_H,
@@ -200,6 +209,7 @@ impl FontSubpageLayout {
             catalog_card,
             search,
             search_clear,
+            refresh,
             filter_track,
             filter_rects,
             custom_error_rect,
@@ -242,6 +252,9 @@ impl FontSubpageLayout {
         }
         if self.search.contains(x, y) {
             return Some(SettingsPart::FontCatalogSearch);
+        }
+        if self.refresh.contains(x, y) {
+            return Some(SettingsPart::FontCatalogRefresh);
         }
         if let Some(&(filter, _)) = self.filter_rects.iter().find(|(_, r)| r.contains(x, y)) {
             return Some(SettingsPart::FontCatalogFilter(filter));

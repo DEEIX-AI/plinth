@@ -331,6 +331,65 @@ pub(crate) fn name(font: &Font, id: NameId) -> Option<String> {
     Some(name.name().chars().collect())
 }
 
+/// 读取字体的本地化字族名（优先中文名称）与可用于检索/解析的别名列表。
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn localized_family_names(font: &Font, primary: &str) -> (Option<String>, Vec<String>) {
+    let primary_key = super::font_path::normalize(primary);
+    let mut localized_zh: Option<String> = None;
+    let mut localized_non_ascii: Option<String> = None;
+    let mut seen_keys = vec![primary_key.clone()];
+    let mut aliases = Vec::new();
+
+    let mut push_alias = |candidate: String| {
+        let key = super::font_path::normalize(&candidate);
+        if key.is_empty() || seen_keys.contains(&key) {
+            return;
+        }
+        seen_keys.push(key);
+        aliases.push(candidate);
+    };
+
+    for id in [
+        NameId::TYPOGRAPHIC_FAMILY_NAME,
+        NameId::FAMILY_NAME,
+        NameId::POSTSCRIPT_NAME,
+    ] {
+        let Some(entries) = font.names().get(id) else {
+            continue;
+        };
+        for entry in entries.iter() {
+            let text: String = entry.name().chars().collect();
+            let trimmed = text.trim();
+            if trimmed.is_empty() || trimmed.starts_with('.') {
+                continue;
+            }
+            let owned = trimmed.to_owned();
+            if id != NameId::POSTSCRIPT_NAME && super::font_path::normalize(trimmed) != primary_key
+            {
+                let is_zh = entry.language().is_some_and(|lang| {
+                    lang.chars()
+                        .take(2)
+                        .collect::<String>()
+                        .eq_ignore_ascii_case("zh")
+                });
+                if is_zh && localized_zh.is_none() {
+                    localized_zh = Some(owned.clone());
+                } else if !trimmed.is_ascii() && localized_non_ascii.is_none() {
+                    localized_non_ascii = Some(owned.clone());
+                }
+            }
+            push_alias(owned);
+        }
+    }
+
+    let localized = localized_zh.or(localized_non_ascii);
+    if let Some(loc) = &localized {
+        let loc_key = super::font_path::normalize(loc);
+        aliases.retain(|alias| super::font_path::normalize(alias) != loc_key);
+    }
+    (localized, aliases)
+}
+
 /// 返回字体的排版字族名（把同一族各字重归为一族），缺失时退回常规字族名。
 pub(crate) fn family(font: &Font) -> Option<String> {
     name(font, NameId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| name(font, NameId::FAMILY_NAME))

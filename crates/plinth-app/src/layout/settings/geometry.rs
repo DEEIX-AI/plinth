@@ -100,6 +100,8 @@ pub enum SettingsPart {
     FontCatalogSearch,
     /// 字体二级页面：清空已安装字库搜索框。
     FontCatalogSearchClear,
+    /// 字体二级页面：刷新本机已安装字库。
+    FontCatalogRefresh,
     /// 字体二级页面：切换已安装字库筛选器。
     FontCatalogFilter(crate::app::settings::FontFilter),
     /// 字体二级页面：点击已安装字库中的第 `usize` 个字族。
@@ -389,6 +391,7 @@ impl SettingsLayout {
             });
         let font_subpage_layout = active_font_subpage.map(|sub_setting| {
             let reset_w = measure(SettingsMeasure::SmallText(t!("settings-font-reset")));
+            let refresh_w = measure(SettingsMeasure::SmallText(t!("settings-font-refresh")));
             let filter_widths = crate::app::settings::FontFilter::ALL
                 .map(|f| measure(SettingsMeasure::SmallText(f.label())));
             super::fonts::FontSubpageLayout::compute(
@@ -400,6 +403,7 @@ impl SettingsLayout {
                 font_custom_has_error,
                 scroll,
                 reset_w,
+                refresh_w,
                 filter_widths,
             )
         });

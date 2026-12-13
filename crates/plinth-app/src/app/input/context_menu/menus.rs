@@ -524,7 +524,8 @@ pub fn font_menu(_setting: Setting, current: Option<&str>) -> Vec<MenuEntry> {
     use MenuEntry::{Item, Separator, Submenu};
 
     let item = |(i, _)| Item(MenuCommand::Font(i), true);
-    let fonts = plinth_render::installed_fonts().iter().enumerate();
+    let installed = plinth_render::installed_fonts();
+    let fonts = installed.iter().enumerate();
     let primary = plinth_config::font_list(current).first().copied();
     let (first, rest): (Vec<_>, Vec<_>) = fonts.partition(|(_, family)| {
         COMMON_FONTS.contains(&family.name.as_str()) || primary == Some(family.name.as_str())

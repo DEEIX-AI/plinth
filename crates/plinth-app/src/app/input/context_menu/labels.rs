@@ -256,6 +256,18 @@ impl App {
                     tooltip: None,
                 }
             }
+            MenuCommand::Font(i) | MenuCommand::FallbackFont(i) => {
+                let fonts = plinth_render::installed_fonts();
+                match fonts.get(i) {
+                    Some(family) => MenuLabel {
+                        title: family.name.clone(),
+                        detail: family.localized_name.clone(),
+                        subtitle: None,
+                        tooltip: None,
+                    },
+                    None => MenuLabel::plain(""),
+                }
+            }
             MenuCommand::OpenRecentInNewWindow(_)
                 if matches!(
                     self.overlays.context_menu.as_ref().map(|m| &m.target),

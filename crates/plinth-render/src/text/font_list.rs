@@ -1,16 +1,17 @@
 //! 已安装的字体：设置中的字体菜单从这里取字族，按名字找不到字体时也在这里按宽松的写法再找一次。
 //!
-//! macOS 向 CoreText 查询字族；其他平台读取字体目录下每个字体文件的名字表。
+//! macOS 合并 CoreText 字族、系统保留字体与标准字体目录扫描；其他平台通过 fontconfig 或
+//! 字体目录读取每个字体文件的名字表，并建立本地化显示名与别名索引。
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use skrifa::Font;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::font::attribute::Style;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::raw::types::GlyphId;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 use skrifa::raw::types::NameId;
 
 use super::face::Face;
@@ -73,11 +74,13 @@ impl FontSpec {
 /// 返回字体名 `name` 对应的字体文件；系统里没有该字体时返回 `None`。
 ///
 /// 系统界面字体无法按名字向 CoreText 查询，`SF Mono`、`SF Pro` 直接对应系统字体文件；用户
-/// 自行安装了同名字体时优先使用安装的字体。
+/// 自行安装了同名字体时优先使用安装的字体。以 `.` 开头的系统保留名视为不可查。
 #[cfg(target_os = "macos")]
 fn resolve_name(name: &str) -> Option<FontFile> {
-    super::font_path::exact_font(name)
-        .or_else(|| find_family(name).map(|family| family.file.clone()))
+    if name.is_empty() || name.starts_with('.') {
+        return None;
+    }
+    super::font_path::exact_font(name).or_else(|| find_family(name).map(|family| family.file))
 }
 
 /// 返回字体名 `name` 对应的字体文件：Linux 优先查询 fontconfig，否则先按文件名查找
@@ -99,6 +102,10 @@ fn resolve_name(name: &str) -> Option<FontFile> {
 pub struct FontFamily {
     /// 字族名，可以直接作为字体设置的值。
     pub name: String,
+    /// 本地化字族显示名（例如「思源黑体」「苹方-简」），与 `name` 相同时为 `None`。
+    pub localized_name: Option<String>,
+    /// 其他可检索别名（含 PostScript 名与多语言字族名）。
+    pub aliases: Vec<String>,
     /// 是否为等宽字体。
     pub monospace: bool,
     /// 是否包含基本拉丁字母和数字字形（可用于预览字体名本身）。
@@ -109,72 +116,183 @@ pub struct FontFamily {
     pub(crate) file: FontFile,
 }
 
+impl FontFamily {
+    /// 判断字族是否精确匹配给定名称（不区分大小写、空格与连字符，支持本地化名与别名）。
+    pub fn matches_name(&self, query: &str) -> bool {
+        let target = normalize(query);
+        if target.is_empty() {
+            return false;
+        }
+        normalize(&self.name) == target
+            || self
+                .localized_name
+                .as_deref()
+                .is_some_and(|loc| normalize(loc) == target)
+            || self.aliases.iter().any(|alias| normalize(alias) == target)
+    }
+
+    /// 判断字族是否匹配搜索关键词（同时检查原名、本地化名、别名，并兼容去空格/连字符写法）。
+    pub fn matches_query(&self, query: &str) -> bool {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return true;
+        }
+        let lower = trimmed.to_lowercase();
+        let norm = normalize(trimmed);
+        let contains = |text: &str| {
+            text.to_lowercase().contains(&lower)
+                || (!norm.is_empty() && normalize(text).contains(&norm))
+        };
+        contains(&self.name)
+            || self.localized_name.as_deref().is_some_and(contains)
+            || self.aliases.iter().any(|alias| contains(alias))
+    }
+}
+
+static FONTS: RwLock<Option<Arc<[FontFamily]>>> = RwLock::new(None);
+
 /// 返回已安装的字族，按名字排序（不区分大小写）。
 ///
-/// 第一次调用时读取字体文件，字体多时耗时明显，应先在后台线程调用一次；之后直接返回结果。程序
-/// 运行期间新安装的字体需要重启后才能列出。
-pub fn installed_fonts() -> &'static [FontFamily] {
-    static FONTS: OnceLock<Vec<FontFamily>> = OnceLock::new();
-    FONTS.get_or_init(|| sorted(list()))
+/// 第一次调用时读取字体文件，字体多时耗时明显，应先在后台线程调用一次；之后直接返回缓存结果。
+/// 需要立即识别运行期间新安装的字体时，调用 [`refresh_installed_fonts`]。
+pub fn installed_fonts() -> Arc<[FontFamily]> {
+    if let Some(cached) = FONTS
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        return Arc::clone(cached);
+    }
+    let loaded: Arc<[FontFamily]> = sorted(list()).into();
+    let mut guard = FONTS.write().unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = guard.as_ref() {
+        return Arc::clone(existing);
+    }
+    *guard = Some(Arc::clone(&loaded));
+    loaded
+}
+
+/// 重新扫描系统与用户字库并更新缓存。
+pub fn refresh_installed_fonts() -> Arc<[FontFamily]> {
+    let loaded: Arc<[FontFamily]> = sorted(list()).into();
+    let mut guard = FONTS.write().unwrap_or_else(PoisonError::into_inner);
+    *guard = Some(Arc::clone(&loaded));
+    loaded
 }
 
 /// 返回规范化后的名字与 `name` 相同的已安装字族在
-/// [`installed_fonts`] 中的下标；没有时返回 `None`。
+/// [`installed_fonts`] 中的下标；同时支持匹配本地化显示名与别名，没有时返回 `None`。
 pub fn find_installed_family(name: &str) -> Option<usize> {
+    if name.trim().starts_with('.') {
+        return None;
+    }
     let target = normalize(name);
     if target.is_empty() {
         return None;
     }
-    installed_fonts()
+    let fonts = installed_fonts();
+    fonts
         .iter()
         .position(|family| normalize(&family.name) == target)
+        .or_else(|| fonts.iter().position(|family| family.matches_name(name)))
 }
 
 /// 返回规范化后的名字（见 [`normalize`]）与 `name` 相同的字族；没有时返回 `None`。
-pub(crate) fn find_family(name: &str) -> Option<&'static FontFamily> {
-    find_installed_family(name).map(|index| &installed_fonts()[index])
+pub(crate) fn find_family(name: &str) -> Option<FontFamily> {
+    let index = find_installed_family(name)?;
+    installed_fonts().get(index).cloned()
 }
 
-/// 按名字排序；规范化后相同的名字只留一个。
+/// 按名字排序；规范化后相同的名字只留一个，并合并本地化名称与别名。
 fn sorted(mut families: Vec<FontFamily>) -> Vec<FontFamily> {
     families.sort_by_cached_key(|family| (family.name.to_lowercase(), family.name.clone()));
-    families.dedup_by_key(|family| normalize(&family.name));
-    families
+    let mut deduped: Vec<FontFamily> = Vec::with_capacity(families.len());
+    for family in families {
+        let key = normalize(&family.name);
+        if let Some(prev) = deduped.last_mut().filter(|p| normalize(&p.name) == key) {
+            if prev.localized_name.is_none() {
+                prev.localized_name = family.localized_name;
+            }
+            for alias in family.aliases {
+                if !prev
+                    .aliases
+                    .iter()
+                    .any(|a| normalize(a) == normalize(&alias))
+                {
+                    prev.aliases.push(alias);
+                }
+            }
+        } else {
+            deduped.push(family);
+        }
+    }
+    deduped
 }
 
-/// 返回 CoreText 列出的字族，以及它不列出但可以按名字使用的系统字体；以 `.` 开头的名字是系统保留
-/// 的，不列出。
+/// 合并 CoreText 列出的字族、系统保留字族以及磁盘字体目录扫描结果；以 `.` 开头的系统保留名不列出。
 #[cfg(target_os = "macos")]
 fn list() -> Vec<FontFamily> {
-    use super::font_path::{exact_font, macos_families};
+    use std::collections::HashSet;
 
-    macos_families()
+    use super::font_path::{exact_font, font_dirs, macos_families, walk};
+
+    let mut families: Vec<FontFamily> = macos_families()
         .into_iter()
-        .chain(["SF Mono".to_owned(), "SF Pro".to_owned()])
+        .chain(
+            [
+                "SF Mono",
+                "SF Pro",
+                "SF Pro Rounded",
+                "SF Compact",
+                "New York",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        )
         .filter(|name| !name.starts_with('.'))
         .filter_map(|name| {
             let file = exact_font(&name)?;
-            let (monospace, latin, cjk) = file_traits(&file);
+            let (localized_name, aliases, monospace, latin, cjk) = file_details(&file, &name);
             Some(FontFamily {
                 name,
+                localized_name,
+                aliases,
                 monospace,
                 latin,
                 cjk,
                 file,
             })
         })
-        .collect()
+        .collect();
+
+    let mut seen: HashSet<String> = families.iter().map(|f| normalize(&f.name)).collect();
+    let mut disk_entries = Vec::new();
+    for dir in font_dirs() {
+        walk(&dir, &mut disk_entries, 0);
+    }
+    let disk_paths: Vec<PathBuf> = disk_entries.into_iter().map(|(_, path)| path).collect();
+    for family in scan(disk_paths.iter()) {
+        if seen.insert(normalize(&family.name)) {
+            families.push(family);
+        }
+    }
+    families
 }
 
-/// 读取 `file` 的常规体字面特征：`(monospace, latin, cjk)`；无法读取时均返回 `false`。
+/// 读取 `file` 的常规体字面本地化名、别名与特征；无法读取时返回空与 `false`。
 #[cfg(target_os = "macos")]
-fn file_traits(file: &FontFile) -> (bool, bool, bool) {
+fn file_details(file: &FontFile, primary: &str) -> (Option<String>, Vec<String>, bool, bool, bool) {
     let Some(data) = load(&file.path) else {
-        return (false, false, false);
+        return (None, Vec::new(), false, false, false);
     };
     select(&data, file.postscript.as_deref(), file.index)
-        .map(|selected| inspect_traits(&selected.font))
-        .unwrap_or((false, false, false))
+        .map(|selected| {
+            let (localized_name, aliases) =
+                super::face::localized_family_names(&selected.font, primary);
+            let (monospace, latin, cjk) = inspect_traits(&selected.font);
+            (localized_name, aliases, monospace, latin, cjk)
+        })
+        .unwrap_or((None, Vec::new(), false, false, false))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -189,6 +307,8 @@ fn list() -> Vec<FontFamily> {
         super::face::web_font_data(p)?;
         Some(FontFamily {
             name: name.to_owned(),
+            localized_name: None,
+            aliases: Vec::new(),
             monospace,
             latin,
             cjk,
@@ -210,7 +330,7 @@ fn list() -> Vec<FontFamily> {
 /// 读取 `paths` 中各字体文件的名字表，返回其中的字族；字族中有多个字体时取最接近常规体的一个。
 ///
 /// 不是字体或画不出字形的文件跳过。
-#[cfg(any(all(not(target_os = "macos"), not(target_arch = "wasm32")), test))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFamily> {
     use std::collections::HashMap;
 
@@ -239,9 +359,12 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
                 continue;
             }
             let rank = regular_rank(&font);
+            let (localized_name, aliases) = super::face::localized_family_names(&font, &name);
             let (monospace, latin, cjk) = inspect_traits(&font);
             let family = FontFamily {
                 name: name.clone(),
+                localized_name,
+                aliases,
                 monospace,
                 latin,
                 cjk,
@@ -262,7 +385,7 @@ fn scan<'a>(paths: impl Iterator<Item = &'a std::path::PathBuf>) -> Vec<FontFami
 }
 
 /// 返回字体所属的字族名：优先取把各字重归为一族的排版字族名。
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(super) fn family_name(font: &Font) -> Option<String> {
     let name = super::face::family(font)?;
     let name = name.trim();
@@ -270,11 +393,11 @@ pub(super) fn family_name(font: &Font) -> Option<String> {
 }
 
 /// 字面距离字族常规体的排序键：`(是否斜体, 子族样式优先级, 与 400 字重的差距)`。
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(super) type RegularRank = (bool, u8, u16);
 
 /// 评估字面接近常规体的程度：正体优先于斜体，其次看样式名（见 [`style_rank`]），最后按与 400 字重的距离。
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 pub(super) fn regular_rank(font: &Font) -> RegularRank {
     let attributes = font.default_attributes();
     let italic = attributes.style != Style::Normal;
@@ -283,7 +406,7 @@ pub(super) fn regular_rank(font: &Font) -> RegularRank {
 }
 
 /// Regular 为 0，Normal / Book / Roman / Standard 为 1，其余为 2。
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(not(target_arch = "wasm32"), test))]
 fn style_rank(font: &Font) -> u8 {
     let text = |id| Some(normalize(&super::face::name(font, id)?));
     let style = text(NameId::TYPOGRAPHIC_SUBFAMILY_NAME).or_else(|| {

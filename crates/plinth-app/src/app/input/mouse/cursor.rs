@@ -258,6 +258,7 @@ impl App {
                     | SettingsPart::FontChainDown(_)
                     | SettingsPart::FontChainRemove(_)
                     | SettingsPart::FontCatalogSearchClear
+                    | SettingsPart::FontCatalogRefresh
                     | SettingsPart::FontCatalogFilter(_)
                     | SettingsPart::FontCatalogRow(_),
                 ) => CursorIcon::Pointer,

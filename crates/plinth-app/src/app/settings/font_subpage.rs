@@ -186,7 +186,8 @@ impl App {
         let Some(setting) = self.font_subpage_setting() else {
             return;
         };
-        let Some(family) = installed_fonts().get(installed_idx) else {
+        let fonts = installed_fonts();
+        let Some(family) = fonts.get(installed_idx) else {
             return;
         };
         let mut chain = self.font_chain_for(setting);
@@ -260,12 +261,13 @@ impl App {
             return;
         }
         let filtered = self.filtered_catalog_indices();
+        let fonts = installed_fonts();
         let canonical = if let Some(idx) = find_installed_family(&raw) {
-            installed_fonts()
+            fonts
                 .get(idx)
                 .map_or_else(|| raw.clone(), |f| f.name.clone())
         } else if filtered.len() == 1 && !raw.contains(['/', '\\', '.']) {
-            installed_fonts()
+            fonts
                 .get(filtered[0])
                 .map_or_else(|| raw.clone(), |f| f.name.clone())
         } else {
@@ -346,12 +348,23 @@ impl App {
         }
     }
 
+    /// 重新扫描本机已安装字库并刷新列表。
+    pub(crate) fn font_subpage_refresh_catalog(&mut self) {
+        let _ = plinth_render::refresh_installed_fonts();
+        self.settings.scroll = 0.0;
+        if let Some(sub) = self.settings.font_subpage_mut() {
+            sub.custom_error = None;
+        }
+        self.flash_done(t!("settings-font-refreshed"));
+        self.request_redraw();
+    }
+
     /// 按当前筛选条件和搜索词返回匹配的 [`installed_fonts`] 下标列表。
     pub(crate) fn filtered_catalog_indices(&self) -> Vec<usize> {
         let Some(sub) = self.settings.font_subpage() else {
             return Vec::new();
         };
-        let query = sub.search.text().trim().to_lowercase();
+        let query = sub.search.text();
         installed_fonts()
             .iter()
             .enumerate()
@@ -361,7 +374,7 @@ impl App {
                     FontFilter::Cjk => family.cjk,
                     FontFilter::Monospace => family.monospace,
                 };
-                kind_ok && (query.is_empty() || family.name.to_lowercase().contains(&query))
+                kind_ok && family.matches_query(query)
             })
             .map(|(i, _)| i)
             .collect()

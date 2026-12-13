@@ -134,13 +134,12 @@ impl App {
     pub(crate) fn shuffle_theme_mix(&mut self) {
         let dark = self.palette.dark;
         let next_seed = self.next_theme_mix_seed();
+        #[cfg(not(target_arch = "wasm32"))]
+        let installed_owned = plinth_render::installed_fonts();
         let installed: Vec<&str> = {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                plinth_render::installed_fonts()
-                    .iter()
-                    .map(|f| f.name.as_str())
-                    .collect()
+                installed_owned.iter().map(|f| f.name.as_str()).collect()
             }
             #[cfg(target_arch = "wasm32")]
             {

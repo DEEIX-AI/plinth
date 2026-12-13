@@ -785,6 +785,8 @@ settings-font-search-placeholder = 搜索字体名称或输入字体路径（回
 settings-font-catalog-empty = 没有找到匹配的已安装字体
 settings-font-tag-cjk = 中文
 settings-font-tag-mono = 等宽
+settings-font-refresh = 刷新
+settings-font-refreshed = 已重新扫描本机字库
 
 settings-auto-space-cjk = 中英文自动加空格
 settings-auto-space-cjk-desc = 在中文与英文或数字之间自动插入空格，跳过代码和链接

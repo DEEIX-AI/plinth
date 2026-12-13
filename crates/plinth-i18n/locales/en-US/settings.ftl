@@ -785,6 +785,8 @@ settings-font-search-placeholder = Search font name or enter font path (Return t
 settings-font-catalog-empty = No matching installed fonts
 settings-font-tag-cjk = CJK
 settings-font-tag-mono = Mono
+settings-font-refresh = Refresh
+settings-font-refreshed = Rescanned installed fonts
 
 settings-auto-space-cjk = Auto-Space CJK & Latin
 settings-auto-space-cjk-desc = Add spacing between CJK text and Latin words or numbers

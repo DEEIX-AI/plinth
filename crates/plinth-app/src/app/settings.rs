@@ -193,7 +193,9 @@ impl App {
         // 列出字体要读取字体文件，先在后台读好，打开字体菜单时不必等待；「默认 Shell」菜单中的
         // shell 同样在后台检测。
         #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(plinth_render::installed_fonts);
+        std::thread::spawn(|| {
+            let _ = plinth_render::installed_fonts();
+        });
         #[cfg(target_arch = "wasm32")]
         let _ = plinth_render::installed_fonts();
         self.detect_terminal_shells();
