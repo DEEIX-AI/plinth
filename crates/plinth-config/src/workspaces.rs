@@ -596,6 +596,15 @@ mod tests {
         let welcome_en = std::fs::read_to_string(en_dir.join("Welcome.md")).unwrap();
         assert!(welcome_en.contains("Welcome to Plinth"));
 
+        let slug = sanitize_workspace_dir_name("读书笔记 / Reading:01");
+        assert_eq!(slug, "读书笔记 - Reading-01");
+        let named_dir = root.join(&slug);
+        let named_entry =
+            bootstrap_named_workspace(&named_dir, "读书笔记 / Reading:01", true).unwrap();
+        assert_eq!(named_entry.name, "读书笔记 / Reading:01");
+        let starter = std::fs::read_to_string(named_dir.join("Welcome.md")).unwrap();
+        assert!(starter.starts_with("# 读书笔记 / Reading:01"));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

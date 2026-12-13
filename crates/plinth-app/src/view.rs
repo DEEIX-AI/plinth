@@ -69,8 +69,6 @@ use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
 };
-#[cfg(test)]
-pub(crate) use workspace::top_bar::writing_breadcrumb_labels;
 use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
 
 fn tab_strip_shown(app: &App) -> bool {

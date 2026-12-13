@@ -1223,11 +1223,3 @@ pub(in crate::view) fn writing_breadcrumb_items(app: &App) -> Vec<NavCrumb> {
         crumb_index: None,
     }]
 }
-
-#[cfg(test)]
-pub(crate) fn writing_breadcrumb_labels(app: &App) -> Vec<(String, Option<usize>)> {
-    writing_breadcrumb_items(app)
-        .into_iter()
-        .map(|item| (item.label, item.crumb_index))
-        .collect()
-}

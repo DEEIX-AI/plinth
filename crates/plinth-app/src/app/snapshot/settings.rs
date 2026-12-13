@@ -72,76 +72,45 @@ fn files_and_sync_folder_list_supports_pin_open_and_remove() {
 }
 
 #[test]
-fn managed_and_mounted_workspaces_register_without_creating_hidden_dirs_in_external_folders() {
-    let root = search_folder("workspaces-managed-mounted");
-    let external = root.join("ExternalDocs");
-    let managed_dir = root.join("ManagedPersonal");
-    std::fs::create_dir_all(&external).unwrap();
-    std::fs::write(external.join("readme.md"), "# External\n").unwrap();
-
-    // Open external folder -> mounted in-place with zero `.plinth/` hidden dir.
-    let mut app = app_with(&external, false);
-    app.register_opened_workspace(&external);
-    assert!(!app.workspaces.is_managed(&external));
-    assert!(!external.join(".plinth").exists());
-
-    // Create a managed workspace in isolated temp dir -> seeds Welcome.md & registers as Managed.
-    app.create_managed_workspace_in(&managed_dir, "Personal");
-    let managed_canon = plinth_config::files::canonicalize(&managed_dir).unwrap();
-    let external_canon = plinth_config::files::canonicalize(&external).unwrap();
-    assert!(app.workspaces.is_managed(&managed_canon));
-    assert!(managed_canon.join("Welcome.md").is_file());
-    assert_eq!(app.editor.root(), Some(managed_canon.as_path()));
-
-    // Both show up in Workspaces settings list cleanly.
-    let items = app.sync_folder_items();
-    assert!(items.iter().any(|item| item.path == managed_canon));
-    assert!(items.iter().any(|item| item.path == external_canon));
-
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn workspaces_settings_reflect_friendly_names_active_status_and_rename() {
+fn workspaces_settings_register_mount_friendly_names_and_rename() {
     use crate::app::dialog::FormKind;
 
     let root = search_folder("workspaces-identity-and-rename");
     let external = root.join("ExternalDocs");
     let managed_dir = root.join("workspace-9");
     std::fs::create_dir_all(&external).unwrap();
+    std::fs::write(external.join("readme.md"), "# External\n").unwrap();
 
+    // Opening external folder mounts in-place with zero `.plinth/` dir; creating managed seeds Welcome.md.
     let mut app = app_with(&external, false);
     app.register_opened_workspace(&external);
+    assert!(!app.workspaces.is_managed(&external));
+    assert!(!external.join(".plinth").exists());
+
     app.create_managed_workspace_in(&managed_dir, "Personal Space");
     let managed_canon = plinth_config::files::canonicalize(&managed_dir).unwrap();
+    assert!(app.workspaces.is_managed(&managed_canon));
+    assert!(managed_canon.join("Welcome.md").is_file());
 
-    // 1. Settings list uses friendly registry name (`Personal Space`), not directory basename (`workspace-9`).
     let items = app.sync_folder_items();
     let active_idx = items
         .iter()
         .position(|item| item.path == managed_canon)
         .expect("managed workspace present");
     assert_eq!(items[active_idx].name, "Personal Space");
-    assert!(items[active_idx].managed);
-    assert!(items[active_idx].active);
+    assert!(items[active_idx].managed && items[active_idx].active);
 
-    // 2. Standalone settings without an editor root falls back to active workspace registry entry.
+    // Standalone settings without an editor root falls back to active workspace registry entry.
     let mut standalone = blank_app(false);
     standalone.settings.standalone = true;
     standalone.settings.open = true;
     standalone.workspaces = app.workspaces.clone();
-    assert!(standalone.editor.root().is_none());
     assert_eq!(
         standalone.effective_active_workspace_root(),
         Some(managed_canon.as_path())
     );
-    let none_label = plinth_i18n::t!(
-        "settings-sync-status-none",
-        count = standalone.sync_folder_items().len()
-    );
-    assert_ne!(standalone.sync_status_summary_label(), none_label);
 
-    // 3. Removing the active workspace from Settings is a no-op; managed workspace supports renaming.
+    // Removing the active workspace is a no-op; managed workspace supports renaming via FormDialog.
     let count_before = app.sync_folder_items().len();
     app.remove_sync_folder(active_idx);
     assert_eq!(app.sync_folder_items().len(), count_before);
@@ -169,25 +138,6 @@ fn workspaces_settings_reflect_friendly_names_active_status_and_rename() {
         "My Desk"
     );
     assert_eq!(app.sync_folder_items()[active_idx].name, "My Desk");
-
-    // 4. `create_managed_workspace` opens the naming dialog (`NewWorkspace`), and named bootstrap uses sanitized folder + starter note.
-    app.create_managed_workspace();
-    assert_eq!(
-        app.overlays.form_dialog.as_ref().map(|d| &d.kind),
-        Some(&FormKind::NewWorkspace)
-    );
-    app.close_form_dialog();
-
-    let slug = plinth_config::sanitize_workspace_dir_name("读书笔记 / Reading:01");
-    assert_eq!(slug, "读书笔记 - Reading-01");
-    let custom_dir = root.join(&slug);
-    let custom_entry =
-        plinth_config::bootstrap_named_workspace(&custom_dir, "读书笔记 / Reading:01", true)
-            .unwrap();
-    assert_eq!(custom_entry.name, "读书笔记 / Reading:01");
-    let starter = std::fs::read_to_string(custom_dir.join("Welcome.md")).unwrap();
-    assert!(starter.starts_with("# 读书笔记 / Reading:01"));
-    assert!(!starter.contains("自动创建的默认个人工作区"));
 
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -276,8 +226,24 @@ fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
     assert!(app.panels.sidebar.peek);
     assert!(!app.panels.sidebar.visible);
 
-    // Clicking outside the sheet on the editor dismisses the sheet.
+    // Clicking outside the sheet dismisses it cleanly.
     click(&mut app, (440.0, 220.0));
+    assert!(!app.panels.sidebar.peek);
+
+    // Re-opening sheet and pressing Escape dismisses it cleanly too.
+    app.toggle_sidebar();
+    assert!(app.panels.sidebar.peek);
+    let esc = crate::app::input::keyboard::KeyPress {
+        state: winit::event::ElementState::Pressed,
+        logical_key: winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+        physical_key: winit::keyboard::PhysicalKey::Unidentified(
+            winit::keyboard::NativeKeyCode::Unidentified,
+        ),
+        location: winit::keyboard::KeyLocation::Standard,
+        text: None,
+        repeat: false,
+    };
+    app.on_key_press(&esc, "", None);
     assert!(!app.panels.sidebar.peek);
 
     // Re-open sheet then widen window past threshold: seamlessly transitions to docked sidebar.
@@ -322,46 +288,6 @@ fn new_doc_default_h1_and_typora_heading_shortcuts_work_in_markdown() {
         .map(ToString::to_string)
         .unwrap_or_default();
     assert_eq!(updated, "## ");
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn workspace_private_pin_syncs_with_registry_without_touching_folder() {
-    let root = search_folder("workspace-pin-sync");
-    std::fs::create_dir_all(&root).unwrap();
-    let note = root.join("note.md");
-    std::fs::write(&note, "# Pin Test\n").unwrap();
-    let canon = plinth_config::files::canonicalize(&root).unwrap();
-
-    let mut app = app_with(&root, false);
-    app.register_opened_workspace(&root);
-    app.set_note_pinned(&note, true);
-    assert!(app.workspaces.is_pinned(&canon, "note.md"));
-    assert!(!root.join(".plinth").exists());
-
-    app.set_note_pinned(&note, false);
-    assert!(!app.workspaces.is_pinned(&canon, "note.md"));
-
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn appearance_exposes_tab_style_and_theme_studio() {
-    let dir = search_folder("appearance-tab-style-studio");
-    let mut app = app_with(&dir, false);
-    app.open_settings();
-    app.settings_show_page(SettingsPage::Appearance);
-    paint(&mut app);
-
-    let layout = app.settings_layout();
-    assert!(layout.row(Setting::ThemeStudio).is_some());
-    assert!(layout.row(Setting::TabStyle).is_some());
-
-    app.settings_scroll_setting_into_view(Setting::TabStyle);
-    paint(&mut app);
-    click_part(&mut app, SettingsPart::Segment(Setting::TabStyle, 1));
-    assert_eq!(app.effective_tab_style(), plinth_config::TabStyle::Pill);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

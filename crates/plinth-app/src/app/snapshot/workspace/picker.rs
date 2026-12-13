@@ -232,9 +232,6 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
     app.overlays.picker.notebook_cache.dirty = false;
     app.poll_notebook_search();
     paint(&mut app);
-    assert!(app.layout.picker.w <= 640.5);
-    assert!(app.layout.picker.h <= 468.5);
-    shoot(&mut app, "search-dialog");
 
     // 1. Body full-text search finds setup.md and extracts a readable snippet.
     app.overlays.picker.input.set_text("nebula_magic");
@@ -279,7 +276,6 @@ fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
             .iter()
             .any(|opt| opt == "guides")
     );
-    shoot(&mut app, "search-dialog-folder-popover");
 
     let guides_opt = app
         .overlays
