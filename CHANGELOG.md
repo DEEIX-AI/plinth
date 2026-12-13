@@ -3,19 +3,19 @@
 ### ✨ Feature
 
 - Overhaul Settings into 13 writing-focused sections and 4 dedicated subpages (Font Fallback Chains, Status Bar Customization, Export Presets, and Sync Profiles) with segmented controls and live interactive previews ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
-- Redesign the overall window layout with three presets (Minimal, Document, Workbench), a compact wireframe sidebar, a bottom workspace switcher, folder hover quick actions, and inline file-tree rename ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
-- Add a Chinese & CJK writing typography suite (auto-spacing with two-step undo, CJK punctuation pairing and corner quotes, fullwidth prefix shortcuts, and one-click spacing formatter), 3-mode Focus Mode (Off / Sentence / Paragraph), and offline English spell checking ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
-- Redesign the desktop menu bar and in-window app menu with 45+ writing, formatting, document, and view commands, plus a quick installed-theme switcher, multi-select Merge Notes, and a floating micro-capsule status bar ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Redesign the overall window layout with three presets (Minimal, Document, Workbench), a compact wireframe sidebar, a bottom workspace switcher, and inline file-tree rename ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Add a Chinese & CJK writing typography suite (auto-spacing with two-step undo, CJK punctuation pairing and corner quotes, fullwidth prefix shortcuts, and one-click spacing formatter), 3-mode Focus Mode in live preview (Off / Sentence / Paragraph), and offline English spell checking ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Redesign the desktop menu bar and in-window app menu with expanded writing, formatting, document, and view commands, plus a quick installed-theme switcher, multi-select Merge Notes, and a floating micro-capsule status bar ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
 - Add local note pinning in both tree and flat lists, protected pinned tabs, and `Cmd+/` / `Ctrl+/` to toggle Markdown source mode ([#246](https://github.com/DEEIX-AI/plinth/issues/246))
+- Add visual configuration YAML writeback and embedded Markdown blocks for Obsidian Bases (`.base`), plus a bottom thumbnail strip in the image lightbox ([#247](https://github.com/DEEIX-AI/plinth/pull/247))
 
 ### ⚡ Optimization
 
-- Optimize Obsidian Bases embedded layout, async I/O, and query evaluation, and expand light/dark UI contrast validation benchmarks ([#247](https://github.com/DEEIX-AI/plinth/pull/247))
+- Optimize Obsidian Bases embedded layout, async I/O, and query evaluation ([#247](https://github.com/DEEIX-AI/plinth/pull/247))
 
 ### 🐛 Fixed
 
-- Fix offline English negative contraction recognition in spell checking and eliminate a single-pane preview scheduling race ([#272](https://github.com/DEEIX-AI/plinth/issues/272))
-- Fix Linux RPM and Debian prerelease package version formatting ([#277](https://github.com/DEEIX-AI/plinth/issues/277))
+- Fix offline English negative contraction recognition in spell checking ([#272](https://github.com/DEEIX-AI/plinth/issues/272))
 
 [Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.2)
 

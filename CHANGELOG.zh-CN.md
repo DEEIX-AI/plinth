@@ -3,19 +3,19 @@
 ### ✨ 新功能
 
 - 全面重构设置中心为 13 个以写作为核心的设置域与 4 个专属二级子页面（字体与回退链、状态栏自定义、导出预设管理、同步配置），新增分段胶囊控件与实时交互预览（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
-- 重设计整体窗口布局，提供极简沉浸、清透文档、全面工作台三种布局预设，以及紧凑线框侧边栏、底部工作区切换器、目录悬停快捷操作与文件树原地重命名（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
-- 新增中文写作排版套件（中英文自动空格与两步撤销、中文标点配对与直角引号、全角前缀快捷键、一键整理中英文空格）、三档专注模式（关 / 当前句 / 当前段）与离线英文拼写检查（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
-- 重设计桌面菜单栏与窗口内主菜单，集成 45+ 项写作、排版、文档与视图命令，并新增已安装主题快速切换面板、多选合并笔记与悬浮微胶囊状态栏（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 重设计整体窗口布局，提供极简沉浸、清透文档、全面工作台三种布局预设，以及紧凑线框侧边栏、底部工作区切换器与文件树原地重命名（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 新增中文写作排版套件（中英文自动空格与两步撤销、中文标点配对与直角引号、全角前缀快捷键、一键整理中英文空格）、实时预览三档专注模式（关 / 当前句 / 当前段）与离线英文拼写检查（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 重设计桌面菜单栏与窗口内主菜单，扩展写作、排版、文档与视图命令，并新增已安装主题快速切换面板、多选合并笔记与悬浮微胶囊状态栏（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
 - 新增侧栏笔记本地置顶与标签页固定功能（切换与关闭时自动保护），并支持通过快捷键 `Cmd+/` / `Ctrl+/` 快速切换源码模式（[#246](https://github.com/DEEIX-AI/plinth/issues/246)）
+- 新增 Obsidian Bases（`.base`）可视化配置 YAML 写回与 Markdown 嵌入块支持，并为图片灯箱新增底部缩略图条（[#247](https://github.com/DEEIX-AI/plinth/pull/247)）
 
 ### ⚡ 优化与性能
 
-- 优化 Obsidian Bases 嵌入排版、异步读取与查询性能，并完善明暗双模式下的界面对比度基准（[#247](https://github.com/DEEIX-AI/plinth/pull/247)）
+- 优化 Obsidian Bases 嵌入排版、异步读取与查询性能（[#247](https://github.com/DEEIX-AI/plinth/pull/247)）
 
 ### 🐛 问题修复
 
-- 修复离线英文拼写检查中否定缩写的识别问题，并消除单窗格预览后台解析竞态（[#272](https://github.com/DEEIX-AI/plinth/issues/272)）
-- 修复 Linux RPM 与 Debian 测试版安装包的版本号格式化问题（[#277](https://github.com/DEEIX-AI/plinth/issues/277)）
+- 修复离线英文拼写检查中否定缩写的识别问题（[#272](https://github.com/DEEIX-AI/plinth/issues/272)）
 
 [下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.2)
 
