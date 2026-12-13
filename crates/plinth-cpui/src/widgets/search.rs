@@ -1,0 +1,172 @@
+//! 带放大镜与可选清除按钮的搜索框外框组件。
+
+use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
+
+use super::{Theme, draw_close_mark};
+use crate::node::{Node, custom, hstack};
+
+/// 搜索框外框与装饰图标的渲染状态。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SearchChromeState {
+    /// 输入框是否处于键盘聚焦态。
+    pub focused: bool,
+    /// 可选自定义填充底色；为 `None` 时深色取透明白、浅色取 `theme.surface`。
+    pub fill: Option<Color>,
+    /// 左侧放大镜图标颜色。
+    pub icon_color: Color,
+    /// 可选右侧清除按钮矩形（传入 `Some` 时绘制内部 × 按钮）。
+    pub clear: Option<Rect>,
+    /// 指针是否悬停在清除按钮上。
+    pub clear_hovered: bool,
+}
+
+fn draw_magnifier(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let size = 15.0;
+    let factor = size / 24.0;
+    let origin_x = cx - 12.0 * factor;
+    let origin_y = cy - 12.0 * factor;
+    let pt = |x: f32, y: f32| (origin_x + x * factor, origin_y + y * factor);
+    let lens = pt(11.0, 11.0);
+    let (h0, h1) = (pt(21.0, 21.0), pt(16.66, 16.66));
+    let strokes = [
+        Stroke::Circle(lens.0, lens.1, 8.0 * factor),
+        Stroke::Line(h0.0, h0.1, h1.0, h1.1),
+    ];
+    frame.stroke_snapped(&strokes, 1.22, color, clip);
+}
+
+/// 在 `rect` 内绘制搜索框的聚焦环、底色、细边框、左侧放大镜与可选清除按钮。
+pub fn paint_search_chrome(
+    frame: &mut Frame<'_>,
+    theme: &Theme,
+    rect: Rect,
+    state: SearchChromeState,
+    clip: Rect,
+) {
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let radius = theme.control_radius();
+    if state.focused {
+        frame.rect_clipped(
+            rect.inset(-1.5, -1.5),
+            theme.accent.alpha(0.85),
+            radius + 1.5,
+            clip,
+        );
+    }
+    let fill = state.fill.unwrap_or_else(|| {
+        if theme.dark {
+            Color::hex(0xFFFFFF).alpha(0.06)
+        } else {
+            theme.surface
+        }
+    });
+    frame.rect_clipped(rect, fill, radius, clip);
+    if !state.focused {
+        let shapes = rounded_outline(rect.x, rect.y, rect.w, rect.h, radius);
+        frame.stroke(&shapes, 1.0, theme.hairline(), clip);
+    }
+    let cy = rect.y + rect.h / 2.0;
+    draw_magnifier(frame, (rect.x + 14.0, cy), state.icon_color, clip);
+
+    if let Some(clear_rect) = state.clear {
+        if state.clear_hovered {
+            frame.rect_clipped(clear_rect, theme.hover, theme.row_radius, clip);
+        }
+        let icon_color = if state.clear_hovered {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        draw_close_mark(
+            frame,
+            (
+                clear_rect.x + clear_rect.w / 2.0,
+                clear_rect.y + clear_rect.h / 2.0,
+            ),
+            6.0,
+            icon_color,
+            clip,
+        );
+    }
+}
+
+/// 构造声明式搜索框容器节点：包含外框、左侧放大镜槽、中间自定义输入内容区与可选清除按钮。
+pub fn search_box<'a, A>(
+    theme: &Theme,
+    height: f32,
+    focused: bool,
+    clear_action: Option<A>,
+    clear_hovered: bool,
+    mut paint_input: impl FnMut(&mut Frame<'_>, Rect, Rect) + 'a,
+) -> Node<'a, A> {
+    let icon_color = theme.muted_heading_color();
+    let radius = theme.control_radius();
+    let fill = if theme.dark {
+        Color::hex(0xFFFFFF).alpha(0.06)
+    } else {
+        theme.surface
+    };
+    let border_color = if focused {
+        theme.accent.alpha(0.85)
+    } else {
+        theme.hairline()
+    };
+    let border_w = if focused { 1.5 } else { 1.0 };
+
+    let icon_slot = custom((26.0, height), move |frame, rect, clip| {
+        draw_magnifier(
+            frame,
+            (rect.x + 14.0, rect.y + rect.h / 2.0),
+            icon_color,
+            clip,
+        );
+    })
+    .flex_shrink(0.0);
+
+    let input_slot = custom((0.0, height), move |frame, rect, clip| {
+        paint_input(frame, rect, clip);
+    })
+    .flex_1()
+    .min_w(0.0)
+    .h(height);
+
+    let mut row = hstack()
+        .w_full()
+        .h(height)
+        .pr(6.0)
+        .gap(4.0)
+        .bg(fill)
+        .rounded(radius)
+        .border(border_w, border_color)
+        .items_center()
+        .child(icon_slot)
+        .child(input_slot);
+
+    if let Some(action) = clear_action {
+        let btn_color = if clear_hovered {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        let hover_bg = theme.hover;
+        let btn_radius = theme.row_radius;
+        let btn = custom((20.0, 20.0), move |frame, rect, clip| {
+            if clear_hovered {
+                frame.rect_clipped(rect, hover_bg, btn_radius, clip);
+            }
+            draw_close_mark(
+                frame,
+                (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0),
+                6.0,
+                btn_color,
+                clip,
+            );
+        })
+        .flex_shrink(0.0)
+        .hit(action);
+        row = row.child(btn);
+    }
+    row
+}

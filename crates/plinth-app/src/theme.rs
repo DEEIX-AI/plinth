@@ -65,7 +65,23 @@ impl Palette {
 
     /// 导出供 `plinth-cpui` 通用组件层使用的语义化主题设计变量。
     pub(crate) fn cpui_theme(&self) -> plinth_cpui::Theme {
+        let surface = if self.dark {
+            plinth_cpui::Theme::over(self.editor_bg, Color::hex(0xFFFFFF).alpha(0.036))
+        } else {
+            self.popup_bg
+        };
+        let surface_border = if self.dark {
+            Color::hex(0xFFFFFF).alpha(0.085)
+        } else {
+            Color::hex(0x000000).alpha(0.068)
+        };
+        let divider = if self.dark {
+            Color::hex(0xFFFFFF).alpha(0.06)
+        } else {
+            Color::hex(0x000000).alpha(0.055)
+        };
         plinth_cpui::Theme {
+            dark: self.dark,
             text: self.text,
             text_muted: self.text_muted,
             text_dim: self.text_dim,
@@ -73,12 +89,19 @@ impl Palette {
             accent_fill: self.accent_fill,
             text_on_accent: self.text_on_accent,
             error: self.error,
+            success: self.git_added,
             hover: self.hover,
             selected_inactive: self.selected_inactive,
+            surface,
+            surface_border,
+            divider,
+            switch_off: self.switch_off,
+            switch_knob: self.switch_knob,
             control_height: SETTINGS_CONTROL_H,
             icon_button_size: BUTTON,
             dialog_button_width: DIALOG_BUTTON_W,
             row_radius: RADIUS_ROW,
+            card_radius: SETTINGS_CARD_RADIUS,
             panel_pad: SETTINGS_PAD,
         }
     }
