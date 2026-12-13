@@ -507,9 +507,6 @@ pub(super) fn segmented_pills(
     if let Some(slot) = slot {
         frame.rect_clipped(slot, edge, RADIUS_ROW, clip);
         frame.rect_clipped(slot.inset(0.5, 0.5), raised, RADIUS_ROW - 0.5, clip);
-        let accent_edge = p.accent.alpha(if p.dark { 0.34 } else { 0.24 });
-        let outline = icons::rounded_outline(slot.x, slot.y, slot.w, slot.h, RADIUS_ROW);
-        frame.stroke(&outline, 1.0, accent_edge, clip);
     }
 
     for (i, (&label_text, &segment)) in labels.iter().zip(segs.iter()).enumerate() {
@@ -518,9 +515,7 @@ pub(super) fn segmented_pills(
         if hovered && !selected {
             frame.rect_clipped(segment, p.hover, RADIUS_ROW, clip);
         }
-        let color = if selected {
-            p.accent
-        } else if hovered {
+        let color = if selected || hovered {
             p.text
         } else {
             p.text_muted

@@ -237,7 +237,11 @@ fn draw_nav_row(
     let current = page == layout.page && !layout.searching;
     let hovered = app.settings.hover == Some(SettingsPart::Page(page));
     if current {
-        let active_bg = p.accent.alpha(if p.dark { 0.18 } else { 0.11 });
+        let active_bg = if p.dark {
+            Color::hex(0xFFFFFF).alpha(0.105)
+        } else {
+            Color::hex(0x000000).alpha(0.068)
+        };
         frame.rect_clipped(row, active_bg, RADIUS_ROW, layout.nav);
     } else if hovered {
         let hover_bg = if p.dark {
@@ -248,11 +252,7 @@ fn draw_nav_row(
         frame.rect_clipped(row, hover_bg, RADIUS_ROW, layout.nav);
     }
 
-    let icon_color = if current {
-        p.accent
-    } else {
-        widgets::nav_icon_color(p, false)
-    };
+    let icon_color = widgets::nav_icon_color(p, current);
     let icon = (full.x + 16.0, full.y + full.h / 2.0);
     match page {
         SettingsPage::General => icons::gear(frame, icon, icon_color, layout.nav),
@@ -283,7 +283,7 @@ fn draw_nav_row(
             full.x + 32.0,
             full,
             &title,
-            p.accent,
+            widgets::title_color(p),
             layout.nav,
         )
     } else {
