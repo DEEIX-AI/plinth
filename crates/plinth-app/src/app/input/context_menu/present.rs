@@ -901,6 +901,13 @@ impl App {
             MenuTarget::Folder => return,
             MenuTarget::DocumentMore => self.doc_more_menu_entries(),
             MenuTarget::Base(menu) => self.base_menu_entries(menu),
+            other => {
+                if let Some(entries) = self.status_menu_entries(other) {
+                    entries
+                } else {
+                    return;
+                }
+            }
         };
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。

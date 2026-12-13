@@ -36,8 +36,8 @@ fn a_found_update_shows_in_the_status_bar_and_the_setting_turns_checks_off() {
 
 #[test]
 fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
-    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
-    use crate::app::{OutlineMode, OutlineTarget, SidebarView, StatusItem, StatusKey};
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry, MenuTarget};
+    use crate::app::{OutlineMode, OutlineTarget, SidebarView, StatusItem};
 
     let dir = sample_folder("status-words-zoom-backlinks");
     std::fs::write(dir.join("target.md"), "# Target\n\nBody text here.\n").unwrap();
@@ -59,19 +59,27 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
     }
     paint(&mut app);
 
-    let entries = app.status.motion.entries();
-    assert!(entries.iter().any(|(k, _)| *k == StatusKey::Words));
+    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Words));
+    assert!(app.hits.status.iter().any(|(_, i)| *i == StatusItem::Zoom));
     assert!(
-        entries
+        app.hits
+            .status
             .iter()
-            .any(|(k, text)| *k == StatusKey::Zoom && *text == "125%")
+            .any(|(_, i)| *i == StatusItem::Backlinks)
     );
-    assert!(entries.iter().any(|(k, _)| *k == StatusKey::Backlinks));
 
     app.open_status_menu(StatusItem::Words);
+    let menu = app.overlays.context_menu.as_ref().unwrap();
+    assert_eq!(menu.target, MenuTarget::StatusWords);
+    assert!(
+        menu.entries
+            .iter()
+            .any(|e| matches!(e, MenuEntry::Item(MenuCommand::StatusInfo(0), false)))
+    );
+    app.run_menu_command(MenuCommand::WordCountUnit(1));
     assert_eq!(
-        app.overlays.context_menu.as_ref().map(|m| &m.target),
-        Some(&MenuTarget::WordCountUnit)
+        app.word_count_unit(),
+        plinth_config::WordCountUnit::Characters
     );
 
     app.open_status_menu(StatusItem::Zoom);
@@ -94,6 +102,208 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
             .and_then(|p| p.file_name())
             .and_then(|n| n.to_str()),
         Some("linker.md")
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn status_bar_modes_chips_auto_fade_and_reset_defaults() {
+    use plinth_config::{StatusBarMode, WordCountUnit};
+
+    let dir = sample_folder("status-modes-chips-reset");
+    std::fs::write(dir.join("note.md"), "# Heading One\n\nAlpha beta gamma.\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_layout_preset = Some(plinth_config::LayoutPreset::Workbench);
+    app.relayout();
+    app.open_path(&dir.join("note.md"));
+    app.track_words();
+    paint(&mut app);
+
+    // 默认 Floating 模式：不占底部固定通栏高度，渲染左右悬浮胶囊。
+    assert_eq!(app.status_bar_mode(), StatusBarMode::Floating);
+    assert_eq!(app.layout.status.h, 0.0);
+    assert_eq!(app.hits.status_capsules.len(), 2);
+    assert!(
+        app.hits
+            .status
+            .iter()
+            .any(|(_, i)| *i == StatusItem::HeadingOutline)
+    );
+    assert!(
+        app.hits
+            .status
+            .iter()
+            .any(|(_, i)| *i == StatusItem::SaveState)
+    );
+
+    // 启用 AutoFade 后：闲置透明度淡出，悬停胶囊后立即清晰。
+    app.config.status_bar_auto_fade = Some(true);
+    app.config.ui_animations = Some(false);
+    paint(&mut app);
+    assert!(app.status_floating_alpha() < 0.5);
+    let capsule = app.hits.status_capsules[0];
+    app.on_mouse_move(capsule.x + capsule.w / 2.0, capsule.y + capsule.h / 2.0);
+    assert!((app.status_floating_alpha() - 1.0).abs() < 0.01);
+
+    // 通过设置面板切换为 Bar（底部通栏）、开关芯片并点击「恢复默认」。
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.settings_scroll_setting_into_view(Setting::StatusBarMode);
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::Segment(Setting::StatusBarMode, 1));
+    paint(&mut app);
+    assert_eq!(app.status_bar_mode(), StatusBarMode::Bar);
+    assert_eq!(app.layout.status.h, crate::theme::STATUS_HEIGHT);
+    assert!(app.hits.status_capsules.is_empty());
+
+    // Bar 模式下 AutoFade 设置行自动收起；切换回 Floating 后才出现。
+    paint(&mut app);
+    assert!(
+        app.settings_layout()
+            .row(Setting::StatusBarAutoFade)
+            .is_none()
+    );
+
+    app.toggle_status_bar_chip(crate::layout::StatusBarChip::Encoding);
+    app.toggle_status_bar_chip(crate::layout::StatusBarChip::TextDirection);
+    app.set_word_count_unit(WordCountUnit::Characters);
+    assert!(app.status_bar_show_encoding());
+    assert!(app.status_bar_show_text_direction());
+
+    paint(&mut app);
+    assert!(
+        app.hits
+            .status
+            .iter()
+            .any(|(_, i)| *i == StatusItem::EncodingEol)
+    );
+    assert!(
+        app.hits
+            .status
+            .iter()
+            .any(|(_, i)| *i == StatusItem::TextDirection)
+    );
+
+    // 切换到 Hidden。
+    click_part(&mut app, SettingsPart::Segment(Setting::StatusBarMode, 0));
+    paint(&mut app);
+    assert_eq!(app.status_bar_mode(), StatusBarMode::Hidden);
+    assert!(app.hits.status.is_empty());
+    assert!(app.hits.status_capsules.is_empty());
+
+    // 点击「恢复默认」恢复所有默认芯片与 Floating 模式。
+    app.settings_scroll_setting_into_view(Setting::StatusBarMode);
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::StatusBarReset);
+    assert_eq!(app.status_bar_mode(), StatusBarMode::Floating);
+    assert!(!app.status_bar_show_encoding());
+    assert!(!app.status_bar_show_text_direction());
+    assert_eq!(app.word_count_unit(), WordCountUnit::Words);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+    use plinth_config::{FocusMode, TextDirection};
+    use plinth_core::LineEnding;
+
+    let dir = sample_folder("status-popovers-direction");
+    std::fs::write(dir.join("doc.md"), "# First\n\nIntro\n\n# Second\n\nBody\n").unwrap();
+
+    let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.config.ui_layout_preset = Some(plinth_config::LayoutPreset::Workbench);
+    app.relayout();
+    app.config.status_bar_show_encoding = Some(true);
+    app.config.status_bar_show_focus = Some(true);
+    app.config.status_bar_show_typewriter = Some(true);
+    app.config.status_bar_show_text_direction = Some(true);
+    app.config.status_bar_show_created = Some(true);
+    app.open_path(&dir.join("doc.md"));
+    app.track_words();
+    paint(&mut app);
+
+    // 1. HeadingOutline popover jumps to `# Second`.
+    app.open_status_menu(StatusItem::HeadingOutline);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::StatusHeadingOutline)
+    );
+    app.run_menu_command(MenuCommand::StatusJumpHeading(1));
+    let caret_line = app
+        .editor
+        .active()
+        .map(|d| d.text().pos_to_line_col(d.selection.head).0);
+    assert_eq!(caret_line, Some(4));
+
+    // 2. SaveState popover toggles read-only.
+    paint(&mut app);
+    app.open_status_menu(StatusItem::SaveState);
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::StatusSaveState(_))
+    ));
+    app.run_menu_command(MenuCommand::StatusToggleReadOnly);
+    assert!(app.editor.active().unwrap().is_locked());
+    assert!(app.editor.active().unwrap().readonly_reason().is_some());
+
+    // 3. EncodingEol popover toggles CRLF (re-enable writable first).
+    let doc_id = app.editor.active().unwrap().id;
+    app.set_read_only(doc_id, false);
+    paint(&mut app);
+    app.open_status_menu(StatusItem::EncodingEol);
+    assert!(matches!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(MenuTarget::StatusEncodingEol(_))
+    ));
+    app.run_menu_command(MenuCommand::LineEnding(LineEnding::CrLf));
+    assert_eq!(app.editor.active().unwrap().line_ending, LineEnding::CrLf);
+
+    // 4. FocusMode & TypewriterMode click toggles directly; TextDirection opens selector.
+    app.open_status_menu(StatusItem::FocusMode);
+    assert_eq!(app.config.markdown_focus_mode(), FocusMode::Sentence);
+    app.open_status_menu(StatusItem::TypewriterMode);
+    assert_eq!(app.config.markdown_typewriter, Some(true));
+    paint(&mut app);
+    app.open_status_menu(StatusItem::TextDirection);
+    assert_eq!(
+        app.overlays.context_menu.as_ref().map(|m| &m.target),
+        Some(&MenuTarget::StatusTextDirection)
+    );
+    app.run_menu_command(MenuCommand::StatusTextDirection(2));
+    assert_eq!(app.markdown_text_direction(), TextDirection::Rtl);
+
+    // 5. Settings Appearance > Typography > TextDirection segmented control updates config.
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Appearance);
+    app.settings_scroll_setting_into_view(Setting::TextDirection);
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::Segment(Setting::TextDirection, 1));
+    assert_eq!(app.markdown_text_direction(), TextDirection::Ltr);
+    app.close_settings();
+
+    // 6. Narrow window degradation keeps status items non-overlapping inside editor.
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(340.0, 500.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.relayout();
+    paint(&mut app);
+    for pair in app.hits.status.windows(2) {
+        let a = pair[0].0;
+        let b = pair[1].0;
+        assert!(a.w >= 0.0 && b.w >= 0.0);
+    }
+    assert!(
+        app.hits
+            .status
+            .iter()
+            .all(|(r, _)| r.right() <= app.layout.editor.right() + 1.0)
     );
 
     let _ = std::fs::remove_dir_all(&dir);

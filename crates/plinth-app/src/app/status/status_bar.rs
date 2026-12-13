@@ -29,12 +29,28 @@ pub enum StatusItem {
     Update,
     /// 只读开关：菜单中可把当前文件或全部文件设为只读，或恢复为可以编辑。
     ReadOnly,
-    /// 字数统计：点击弹出字数统计单位切换菜单。
+    /// 字数统计：点击弹出完整字数统计卡片及统计单位切换菜单。
     Words,
     /// 界面缩放比例：点击弹出缩放档位选择菜单。
     Zoom,
     /// 反向链接计数：点击在侧栏中打开反向链接列表。
     Backlinks,
+    /// 标题大纲：点击弹出当前文档标题跳转菜单。
+    HeadingOutline,
+    /// 光标位置：点击打开跳转行号栏。
+    Position,
+    /// 保存状态：点击查看文件状态、版本历史、文件管理器定位与只读切换。
+    SaveState,
+    /// 拼写检查状态：点击跳至首个问题、重新检查或开关即时拼写检查。
+    SpellCheck,
+    /// 合并的编码与行尾项：点击切换 LF/CRLF 或重新打开/另存编码。
+    EncodingEol,
+    /// 专注模式图标开关。
+    FocusMode,
+    /// 打字机模式图标开关。
+    TypewriterMode,
+    /// 文字方向选择器（`Auto / LTR / RTL`）。
+    TextDirection,
 }
 
 /// 返回状态栏上显示的缩进文案，例如「空格: 4」「制表符长度: 4」。
@@ -70,30 +86,69 @@ impl App {
             self.request_redraw();
             return;
         }
+        if item == StatusItem::Position {
+            self.open_goto();
+            return;
+        }
+        if item == StatusItem::FocusMode {
+            let next = match self.config.markdown_focus_mode() {
+                plinth_config::FocusMode::Off => plinth_config::FocusMode::Sentence,
+                plinth_config::FocusMode::Sentence => plinth_config::FocusMode::Paragraph,
+                plinth_config::FocusMode::Paragraph => plinth_config::FocusMode::Off,
+            };
+            self.set_markdown_focus_mode(next);
+            return;
+        }
+        if item == StatusItem::TypewriterMode {
+            self.settings_toggle(crate::layout::Setting::MarkdownTypewriter);
+            return;
+        }
         let Some(&(rect, _)) = self.hits.status.iter().find(|&&(_, i)| i == item) else {
             return;
         };
-        if item == StatusItem::Words {
-            self.open_button_menu(
-                MenuButton::Status(item),
-                MenuTarget::WordCountUnit,
-                (rect.x - MENU_TITLE_INSET, rect.y),
-            );
-            return;
-        }
-        if item == StatusItem::Zoom {
-            self.open_button_menu(
-                MenuButton::Status(item),
-                MenuTarget::Zoom,
-                (rect.x - MENU_TITLE_INSET, rect.y),
-            );
-            return;
+        let anchor = (rect.x - MENU_TITLE_INSET, rect.y);
+        match item {
+            StatusItem::Words => {
+                self.open_button_menu(MenuButton::Status(item), MenuTarget::StatusWords, anchor);
+                return;
+            }
+            StatusItem::HeadingOutline => {
+                self.open_button_menu(
+                    MenuButton::Status(item),
+                    MenuTarget::StatusHeadingOutline,
+                    anchor,
+                );
+                return;
+            }
+            StatusItem::SpellCheck => {
+                self.open_button_menu(
+                    MenuButton::Status(item),
+                    MenuTarget::StatusSpellCheck,
+                    anchor,
+                );
+                return;
+            }
+            StatusItem::TextDirection => {
+                self.open_button_menu(
+                    MenuButton::Status(item),
+                    MenuTarget::StatusTextDirection,
+                    anchor,
+                );
+                return;
+            }
+            StatusItem::Zoom => {
+                self.open_button_menu(MenuButton::Status(item), MenuTarget::Zoom, anchor);
+                return;
+            }
+            _ => {}
         }
         let target = match (item, self.editor.active().map(|d| d.id)) {
             (_, None) => return,
             (StatusItem::Indent, Some(id)) => MenuTarget::Indent(id),
             (StatusItem::LineEnding, Some(id)) => MenuTarget::LineEnding(id),
             (StatusItem::Encoding, Some(id)) => MenuTarget::Encoding(id),
+            (StatusItem::EncodingEol, Some(id)) => MenuTarget::StatusEncodingEol(id),
+            (StatusItem::SaveState, Some(id)) => MenuTarget::StatusSaveState(id),
             (StatusItem::Language, Some(id)) => MenuTarget::Language(id),
             (StatusItem::ReadOnly, Some(id)) => MenuTarget::ReadOnly(id),
             (
@@ -101,15 +156,17 @@ impl App {
                 | StatusItem::Update
                 | StatusItem::Words
                 | StatusItem::Zoom
-                | StatusItem::Backlinks,
+                | StatusItem::Backlinks
+                | StatusItem::HeadingOutline
+                | StatusItem::Position
+                | StatusItem::SpellCheck
+                | StatusItem::FocusMode
+                | StatusItem::TypewriterMode
+                | StatusItem::TextDirection,
                 _,
             ) => return,
         };
-        self.open_button_menu(
-            MenuButton::Status(item),
-            target,
-            (rect.x - MENU_TITLE_INSET, rect.y),
-        );
+        self.open_button_menu(MenuButton::Status(item), target, anchor);
     }
 
     /// 打开当前文档的「通过编码重新打开」或「通过编码保存」菜单（文件菜单/命令面板触发）。

@@ -223,6 +223,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         paragraph_gap,
         first_line_indent: snapshot.first_line_indent,
         letter_spacing,
+        text_direction: crate::app::to_typeset_text_direction(snapshot.text_direction),
         fonts: snapshot.font_rev,
         text: p.text,
         background: p.editor_bg,

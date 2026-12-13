@@ -89,6 +89,7 @@ impl Config {
     pub(super) const SECTIONS: &[(&str, &[Field<Self>])] = &[
         ("editor", Self::EDITOR),
         ("ui", Self::UI),
+        ("statusBar", Self::STATUS_BAR),
         ("tree", Self::TREE),
         ("files", Self::FILES),
         ("markdown", Self::MARKDOWN),
@@ -549,6 +550,12 @@ impl Config {
         ),
         bool_field!("copyAsMarkdown", markdown_copy_as_markdown),
         bool_field!("pasteHtmlAsMarkdown", markdown_paste_html_as_markdown),
+        enum_field!(
+            "textDirection",
+            markdown_text_direction,
+            TextDirection,
+            |name| t!("config-text-direction-invalid", name = name)
+        ),
         bool_field!("spellCheck", markdown_spell_check),
         bool_field!("spellAutoCorrect", markdown_spell_auto_correct),
         Field {
@@ -900,6 +907,24 @@ impl Config {
             |name| t!("config-front-matter-export-invalid", name = name)
         ),
         string_field!("pandocPath", export_pandoc_path),
+    ];
+
+    /// `statusBar` 一节：状态栏显示模式、分项开关与淡出行为。
+    const STATUS_BAR: &[Field<Self>] = &[
+        enum_field!("mode", status_bar_mode, StatusBarMode, |name| t!(
+            "config-status-bar-mode-invalid",
+            name = name
+        )),
+        bool_field!("showPosition", status_bar_show_position),
+        bool_field!("showSaveState", status_bar_show_save_state),
+        bool_field!("showSpellCheck", status_bar_show_spell_check),
+        bool_field!("showEncoding", status_bar_show_encoding),
+        bool_field!("showBacklinks", status_bar_show_backlinks),
+        bool_field!("showFocus", status_bar_show_focus),
+        bool_field!("showTypewriter", status_bar_show_typewriter),
+        bool_field!("showTextDirection", status_bar_show_text_direction),
+        bool_field!("showSelection", status_bar_show_selection),
+        bool_field!("autoFade", status_bar_auto_fade),
     ];
 
     /// `sync` 一节：外部冲突处理偏好。

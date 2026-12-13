@@ -301,11 +301,6 @@ impl App {
             {
                 None
             }
-            SettingsPart::SubpageEntry(Setting::StatusBar)
-                if !self.switch_on(Setting::StatusBar) =>
-            {
-                None
-            }
             // 不支持应用内更新时不显示「检查更新」按钮。
             SettingsPart::Action(Setting::Updates) if !self.updates_supported() => None,
             SettingsPart::Action(Setting::AgentInstallCli)
@@ -448,6 +443,7 @@ impl App {
             font_catalog_indices: &font_catalog,
             font_search_non_empty: font_subpage.is_some_and(|sub| !sub.search.text().is_empty()),
             font_custom_has_error: font_subpage.is_some_and(|sub| sub.custom_error.is_some()),
+            status_bar_mode: self.status_bar_mode(),
         };
         let mut measure = |item: SettingsMeasure<'_>| match item {
             SettingsMeasure::SmallText(text) => measure(self.fonts.ui_small, text),

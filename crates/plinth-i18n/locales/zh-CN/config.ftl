@@ -73,3 +73,5 @@ config-image-path-style-invalid = { $name } 的值只能是 "relative"、"dot-sl
 config-export-image-scale-invalid = { $name } 的值只能是 "1x"、"2x"、"3x" 或数字 1～3，已忽略
 config-export-after-action-invalid = { $name } 的值只能是 "none"、"reveal" 或 "open"，已忽略
 config-update-channel-invalid = { $name } 的值只能是 "stable" 或 "beta"，已忽略
+config-status-bar-mode-invalid = { $name } 的值只能是 "hidden"、"bar" 或 "floating"，已忽略
+config-text-direction-invalid = { $name } 的值只能是 "auto"、"ltr" 或 "rtl"，已忽略

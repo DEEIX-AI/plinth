@@ -86,7 +86,12 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         laid.place(left, pad, app.live_upstream());
         laid.set_viewport((area.x + pad) - left, (area.right() - pad) - left);
     });
-    app.preview.markdown.height = laid.height + pad * 2.0;
+    let floating_clearance = if app.status_bar_mode() == plinth_config::StatusBarMode::Floating {
+        36.0
+    } else {
+        0.0
+    };
+    app.preview.markdown.height = laid.height + pad * 2.0 + floating_clearance;
     if app.markdown_live() && app.virtual_tail_active() {
         let (_, tail_y, tail_h) = App::virtual_tail_caret_point(&laid);
         app.preview.markdown.height = app.preview.markdown.height.max(tail_y + tail_h + pad);

@@ -52,6 +52,7 @@ pub use input::palette::palette;
 pub(crate) use lifecycle::alert::{AlertButton, AlertKey, AlertPart, InAppAlert};
 #[cfg(not(target_arch = "wasm32"))]
 use lifecycle::appearance::forced_theme;
+pub(crate) use lifecycle::appearance::to_typeset_text_direction;
 use lifecycle::appearance::unusable_font;
 #[cfg(test)]
 pub(crate) use lifecycle::backup::restore_tabs;

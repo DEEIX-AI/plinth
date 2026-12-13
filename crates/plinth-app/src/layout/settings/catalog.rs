@@ -258,7 +258,14 @@ pub enum Setting {
     RestoreWindow,
     RemoteImages,
     UiZoom,
-    StatusBar,
+    /// 外观 → 界面：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
+    StatusBarMode,
+    /// 外观 → 状态栏：有选中文字时显示“已选 / 总数”。
+    StatusBarShowSelection,
+    /// 外观 → 状态栏：悬浮胶囊闲置时自动淡出。
+    StatusBarAutoFade,
+    /// 外观 → 排版：正文段落方向与块级 RTL 镜像。
+    TextDirection,
     /// 整体界面布局预设（极简沉浸 / 清透文档 / 全面工作台）。
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
@@ -621,17 +628,7 @@ pub enum Setting {
     ExportSubpageMarkdownFrontMatter,
     /// 导入与导出二级页：预设 Markdown 双链转相对链接。
     ExportSubpageMarkdownWikilinks,
-    /// 外观 → 状态栏二级页：显示字数统计。
-    StatusBarShowWords,
-    /// 外观 → 状态栏二级页：显示行数。
-    StatusBarShowLines,
-    /// 外观 → 状态栏二级页：显示预计阅读时间。
-    StatusBarShowReadTime,
-    /// 外观 → 状态栏二级页：显示编辑日期。
-    StatusBarShowModified,
-    /// 外观 → 状态栏二级页：显示创建日期。
-    StatusBarShowCreated,
-    /// 外观 → 状态栏二级页：创建/编辑日期格式。
+    /// 状态栏：创建/编辑日期格式。
     StatusBarDateFormat,
     /// 同步二级页：当前工作区与托管状态摘要。
     SyncFormWorkspace,
@@ -711,7 +708,6 @@ impl Setting {
                 }
             }
             for (entry, page) in [
-                (Setting::StatusBar, SettingsPage::Appearance),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
                 (Setting::SyncProfileForm, SettingsPage::Sync),
             ] {
@@ -906,6 +902,18 @@ const SYNC_CHANNEL_LABELS: [Label; 4] = [
     || t!("settings-sync-channel-webdav"),
 ];
 
+const STATUS_BAR_MODE_LABELS: [Label; 3] = [
+    || t!("settings-status-bar-mode-hidden"),
+    || t!("settings-status-bar-mode-bar"),
+    || t!("settings-status-bar-mode-floating"),
+];
+
+const TEXT_DIRECTION_LABELS: [Label; 3] = [
+    || t!("settings-text-direction-auto"),
+    || t!("settings-text-direction-ltr"),
+    || t!("settings-text-direction-rtl"),
+];
+
 const STATUS_BAR_DATE_FORMAT_LABELS: [Label; 4] = [
     || t!("settings-status-bar-date-format-relative"),
     || t!("settings-status-bar-date-format-short"),
@@ -926,7 +934,9 @@ impl Setting {
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
+            Setting::TextDirection => Some(&TEXT_DIRECTION_LABELS),
             Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),

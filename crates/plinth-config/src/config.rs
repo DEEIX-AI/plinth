@@ -77,6 +77,28 @@ pub struct Config {
     pub status_bar_show_created: Option<bool>,
     /// 状态栏创建/编辑日期的显示格式，默认为简洁日期时间（`MM-DD HH:MM`）。
     pub status_bar_date_format: Option<StatusBarDateFormat>,
+    /// 状态栏显示方式：隐藏 / 通栏 / 悬浮胶囊。
+    pub status_bar_mode: Option<StatusBarMode>,
+    /// 状态栏是否显示位置信息（当前标题大纲 / 行列），默认为是。
+    pub status_bar_show_position: Option<bool>,
+    /// 状态栏是否显示保存状态，默认为是。
+    pub status_bar_show_save_state: Option<bool>,
+    /// 状态栏是否显示拼写检查状态，默认为是。
+    pub status_bar_show_spell_check: Option<bool>,
+    /// 状态栏是否显示字符编码与换行符，默认为否（源码与纯文本始终按需显示）。
+    pub status_bar_show_encoding: Option<bool>,
+    /// 状态栏是否显示反向链接计数，默认为否。
+    pub status_bar_show_backlinks: Option<bool>,
+    /// 状态栏是否显示专注模式快捷开关，默认为是。
+    pub status_bar_show_focus: Option<bool>,
+    /// 状态栏是否显示打字机模式快捷开关，默认为是。
+    pub status_bar_show_typewriter: Option<bool>,
+    /// 状态栏是否显示文字方向切换入口，默认为否。
+    pub status_bar_show_text_direction: Option<bool>,
+    /// 状态栏字数统计在有选区时是否显示「选区 / 全文」，默认为是。
+    pub status_bar_show_selection: Option<bool>,
+    /// 悬浮胶囊状态栏在鼠标移入前是否保持低透明淡出，默认为否。
+    pub status_bar_auto_fade: Option<bool>,
     /// 制表符的显示宽度（空格数）；文件用制表符缩进时，也是每级缩进的宽度。
     ///
     /// 空格缩进的宽度不取此值，按文件内容判断，判断不出时用语言的默认缩进。
@@ -158,6 +180,8 @@ pub struct Config {
     pub markdown_paragraph_spacing: Option<f32>,
     /// Markdown 顶层纯文本段落首行缩进（字符 / `em`，0–8，默认 0 关闭）。
     pub markdown_first_line_indent: Option<u8>,
+    /// Markdown 双向文本基础文字方向（自动 / LTR / RTL），默认为自动。
+    pub markdown_text_direction: Option<TextDirection>,
     /// Markdown 正文的附加字间距（em）。
     pub markdown_letter_spacing: Option<f32>,
     /// Markdown 可编辑预览是否在左侧显示原文行号，默认为否。
