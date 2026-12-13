@@ -19,16 +19,15 @@ use crate::app::scroll::ScrollTarget;
 
 mod attachment;
 pub(crate) mod drag;
-mod grid;
 mod motion;
 pub(crate) use attachment::{AttachmentKind, AttachmentPreview, JsonExcerpt};
-pub(crate) use grid::{Grid, LibraryTarget};
 use motion::FolderMotion;
 pub(crate) use motion::{
     FolderPose, FolderTransition, IncomingLayer, NavDirection, OutgoingLayer, OutgoingLibrary,
 };
 
 pub(in crate::app) const HOME_ROW: f32 = 34.0;
+const GRID_TOP: f32 = 78.0;
 const SCAN_BATCH_SIZE: usize = 8;
 const CACHED_FOLDERS: usize = 6;
 const CACHED_CARDS_PER_FOLDER: usize = 4096;
@@ -41,6 +40,91 @@ const PREVIEW_LINES: usize = 14;
 const LINE_CHARS: usize = 200;
 const PREVIEW_TABLE_ROWS: usize = 3;
 const PREVIEW_TABLE_COLUMNS: usize = 6;
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum LibraryTarget {
+    Root,
+    Card(usize),
+    NewInFolder(usize),
+    FolderMenu(usize),
+}
+
+/// 响应式网格的几何；绘图和滚动共用同一组尺寸。
+pub(crate) struct Grid {
+    pub(crate) body: Rect,
+    pub(crate) cols: usize,
+    width: f32,
+    paper: f32,
+    height: f32,
+    gap: f32,
+}
+
+impl Grid {
+    pub(crate) fn new(area: Rect, cards: &[Card]) -> Self {
+        Self::for_cards(area, cards.iter().any(Card::is_folder))
+    }
+
+    pub(crate) fn for_cards(area: Rect, has_folders: bool) -> Self {
+        // Quiet MD home.rs: 24px page margins, a 5:6 paper, and extra room around folders.
+        let inset = (area.w * 0.25).min(24.0);
+        let body = Rect::new(
+            area.x + inset,
+            area.y + GRID_TOP,
+            (area.w - 2.0 * inset).max(0.0),
+            (area.h - GRID_TOP).max(0.0),
+        );
+        let gap = if has_folders { 24.0 } else { 16.0 };
+        let capacity = |width: f32| ((body.w + gap) / (width + gap)).floor() as usize;
+        let cols = if capacity(200.0) >= 4 {
+            capacity(240.0).max(4)
+        } else {
+            capacity(160.0).clamp(1, 3)
+        };
+        let width = ((body.w - gap * (cols - 1) as f32) / cols as f32).floor();
+        let paper = (width * 1.2).max(1.0);
+        let height = if has_folders { paper / 0.94 } else { paper };
+        Self {
+            body,
+            cols,
+            width,
+            paper,
+            height,
+            gap,
+        }
+    }
+
+    pub(crate) fn card(&self, index: usize, scroll: f32, folder: bool) -> Rect {
+        let height = if folder { self.height } else { self.paper };
+        Rect::new(
+            self.body.x + (index % self.cols) as f32 * (self.width + self.gap),
+            self.body.y + (index / self.cols) as f32 * (self.height + self.gap) + self.height
+                - height
+                - scroll,
+            self.width,
+            height,
+        )
+    }
+
+    pub(crate) fn visible(&self, count: usize, scroll: f32) -> std::ops::Range<usize> {
+        let stride = self.height + self.gap;
+        let first = (scroll / stride).floor() as usize * self.cols;
+        let end = ((scroll + self.body.h) / stride).ceil() as usize * self.cols;
+        first.min(count)..end.min(count)
+    }
+
+    pub(crate) fn content_height(&self, count: usize) -> f32 {
+        count.div_ceil(self.cols) as f32 * (self.height + self.gap)
+    }
+
+    pub(crate) fn max_scroll(&self, count: usize) -> f32 {
+        (self.content_height(count) - self.body.h).max(0.0)
+    }
+
+    /// Covers the same vertical span as the tiles but hugs the editor edge.
+    pub(crate) fn scroll_track(&self, editor: Rect) -> Rect {
+        Rect::new(editor.x, self.body.y, editor.w, self.body.h)
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct Card {
@@ -322,7 +406,7 @@ impl App {
             _ => None,
         };
         let over_folder = self.library.drop_over_folder().map(Path::to_path_buf);
-        let grid = self.library_grid(self.layout.editor);
+        let grid = Grid::new(self.layout.editor, &self.library.cards);
         let card_size = (grid.width.max(1.0), grid.height.max(1.0));
         let animate = self.library_shown()
             && (cfg!(target_arch = "wasm32") || self.window.handle.is_some())
@@ -336,30 +420,6 @@ impl App {
 
     pub(crate) fn library_root(&self) -> Option<&Path> {
         self.editor.root()
-    }
-
-    /// 当前笔记库主页及文件夹视图是否处于紧凑列表模式。
-    pub(crate) fn library_list_view(&self) -> bool {
-        self.state.library_list_view
-    }
-
-    /// 切换笔记库主页及文件夹的展示模式（`false` = 卡片网格，`true` = 列表模式），并持久化到应用状态。
-    pub(crate) fn set_library_list_view(&mut self, list: bool) {
-        if self.state.library_list_view == list {
-            return;
-        }
-        self.update_state(|state| state.library_list_view = list);
-        self.library.scroll = 0.0;
-        self.library.transition = None;
-        self.library.card_drag = None;
-        self.library.pressed = None;
-        self.library.press_shot = None;
-        self.request_redraw();
-    }
-
-    /// 按当前视图模式（卡片 / 列表）为指定区域生成笔记库布局几何。
-    pub(crate) fn library_grid(&self, area: Rect) -> Grid {
-        Grid::for_mode(area, &self.library.cards, self.library_list_view())
     }
 
     pub(crate) fn library_shown(&self) -> bool {
@@ -468,10 +528,6 @@ impl App {
         }
         match target {
             LibraryTarget::Root => unreachable!(),
-            LibraryTarget::ViewMode(list) => {
-                self.set_library_list_view(list);
-                return;
-            }
             LibraryTarget::NewInFolder(index) => {
                 if let Some(card) = self.library.cards.get(index).filter(|c| c.is_folder()) {
                     self.create_folder_note(card.path.clone());
@@ -615,8 +671,7 @@ impl App {
                 && (old_listing.is_some() || old_error.is_some())
             {
                 if direction == NavDirection::Enter && self.layout.editor.w > 0.0 {
-                    let grid =
-                        Grid::for_mode(self.layout.editor, &old_cards, self.library_list_view());
+                    let grid = Grid::new(self.layout.editor, &old_cards);
                     let clamped = old_scroll.min(grid.max_scroll(old_cards.len()));
                     origin = old_cards
                         .iter()
