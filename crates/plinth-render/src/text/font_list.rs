@@ -609,11 +609,33 @@ fn is_rejected_font_path(path: &std::path::Path) -> bool {
     if REJECT_STEM_SUBSTRS.iter().any(|kw| lower.contains(kw)) {
         return true;
     }
+    const WEIGHT_SUFFIXES: &[&str] = &[
+        "regular",
+        "bold",
+        "italic",
+        "bolditalic",
+        "medium",
+        "light",
+        "semibold",
+        "thin",
+        "black",
+        "book",
+        "condensed",
+        "narrow",
+        "oblique",
+        "roman",
+        "variable",
+        "vf",
+    ];
     let norm = normalize(stem);
     matches!(norm.as_str(), "symbol" | "symbols" | "zapfdingbats")
-        || REJECT_SUPPLEMENTAL_SCRIPTS
-            .iter()
-            .any(|name| normalize(name) == norm)
+        || REJECT_SUPPLEMENTAL_SCRIPTS.iter().any(|name| {
+            let script = normalize(name);
+            norm == script
+                || norm
+                    .strip_prefix(&script)
+                    .is_some_and(|rest| WEIGHT_SUFFIXES.contains(&rest))
+        })
 }
 
 /// 判断字族是否适合列在字体选择目录中：要求至少覆盖基础拉丁或汉字字形，

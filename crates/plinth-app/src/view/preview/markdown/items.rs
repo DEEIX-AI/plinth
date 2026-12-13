@@ -370,7 +370,23 @@ pub(super) fn draw_blocks(
                         if r.w <= 0.0 || r.h <= 0.0 {
                             continue;
                         }
-                        if block_in_damage && frame.intersects_damage(r) {
+                        if matches!(handle, PropertyControl::Row(_, RowAction::Highlight)) {
+                            hits.markdown_property_rows.push(r);
+                            if block_in_damage && frame.intersects_damage(r) {
+                                draw_control_item(
+                                    frame,
+                                    p,
+                                    r,
+                                    handle,
+                                    ctx.property_hover,
+                                    hovered_property,
+                                    ctx.active_property,
+                                    mouse,
+                                    area,
+                                    hits,
+                                );
+                            }
+                        } else if block_in_damage && frame.intersects_damage(r) {
                             draw_control_item(
                                 frame,
                                 p,

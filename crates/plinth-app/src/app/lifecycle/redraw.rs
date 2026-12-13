@@ -158,7 +158,10 @@ impl App {
                 && prev.font_rev == cur.font_rev
                 && prev.images_paint_rev == cur.images_paint_rev
                 && prev.table_widths_rev == cur.table_widths_rev
-                && prev.widgets_hash == cur.widgets_hash
+                && prev.decorations_rev == cur.decorations_rev
+                && prev.layout_flags_hash == cur.layout_flags_hash
+                && prev.hscroll_hash == cur.hscroll_hash
+                && prev.last_table == cur.last_table
                 && prev.live_editing == cur.live_editing
                 && prev.live_caret == cur.live_caret
                 && prev.selection == cur.selection
@@ -488,6 +491,11 @@ impl App {
                     .markdown_widget_actions
                     .iter()
                     .any(|(r, _)| r.contains(px, py))
+                || self
+                    .hits
+                    .markdown_property_rows
+                    .iter()
+                    .any(|r| r.contains(px, py))
         };
         !touches(mx, my) && !touches(mx, my - dy)
     }
@@ -553,10 +561,6 @@ impl App {
             return None;
         }
 
-        let laid = md.session.layout.as_ref()?;
-        if laid.pending() {
-            return None;
-        }
         let scroll_y = crate::layout::drawn_scroll(md.scroll().min(md.max_scroll()));
         let pad = if area.w >= 600.0 {
             crate::app::preview::markdown::laid::PAD
@@ -567,10 +571,42 @@ impl App {
             rows: (scroll_y - pad - area.h, scroll_y - pad + area.h * 2.0),
             blocks: Vec::new(),
         };
-        if laid.near().is_some_and(|kept| !kept.covers(&near, area.h)) {
+        if md.session.layout.as_ref().is_none_or(|laid| {
+            laid.pending() || laid.near().is_some_and(|kept| !kept.covers(&near, area.h))
+        }) {
             return None;
         }
 
+        self.sync_markdown_decorations();
+        let layout_flags_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            self.markdown_content_width().to_bits().hash(&mut h);
+            self.markdown_base_size().to_bits().hash(&mut h);
+            self.markdown_line_height().to_bits().hash(&mut h);
+            self.markdown_paragraph_gap().to_bits().hash(&mut h);
+            self.markdown_first_line_indent().hash(&mut h);
+            self.markdown_letter_spacing().to_bits().hash(&mut h);
+            std::mem::discriminant(&self.markdown_text_direction()).hash(&mut h);
+            self.markdown_code_line_numbers_on().hash(&mut h);
+            self.markdown_line_numbers_on().hash(&mut h);
+            self.markdown_diagram_collapse_tall_on().hash(&mut h);
+            self.markdown_code_word_wrap_on().hash(&mut h);
+            self.markdown_table_horizontal_scroll_on().hash(&mut h);
+            self.markdown_task_strikethrough_on().hash(&mut h);
+            self.markdown_mermaid_enabled_on().hash(&mut h);
+            (self.markdown_math_align() == plinth_config::MathAlign::Left).hash(&mut h);
+            std::mem::discriminant(&self.markdown_front_matter_view()).hash(&mut h);
+            self.markdown_hide_empty_front_matter_on().hash(&mut h);
+            self.markdown_hide_syntax().hash(&mut h);
+            self.markdown_focus().hash(&mut h);
+            (self.markdown_focus_mode() == plinth_config::FocusMode::Sentence).hash(&mut h);
+            self.preview.base.embed_rev.hash(&mut h);
+            h.finish()
+        };
+
+        let md = &self.preview.markdown;
+        let laid = md.session.layout.as_ref()?;
         Some(MarkdownScrollSnapshot {
             doc_id,
             revision,
@@ -579,7 +615,10 @@ impl App {
             font_rev,
             images_paint_rev: md.images.paint_rev(),
             table_widths_rev: md.table_widths_rev,
-            widgets_hash: md.session.decorations.block_widget_fingerprint(),
+            decorations_rev: md.session.decorations.revision(),
+            layout_flags_hash,
+            hscroll_hash: laid.hscroll_fingerprint(),
+            last_table: md.last_table,
             live_editing,
             live_caret,
             selection,

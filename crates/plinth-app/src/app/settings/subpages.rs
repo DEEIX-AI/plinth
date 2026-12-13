@@ -129,6 +129,12 @@ impl App {
 
     /// 统一的进入设置二级页前序/收尾清理。
     pub(super) fn enter_settings_subpage(&mut self, subpage: ActiveSubpage, selected: Setting) {
+        if matches!(self.settings.subpage, Some(ActiveSubpage::Font(_)))
+            && !matches!(subpage, ActiveSubpage::Font(_))
+            && let Some(renderer) = &mut self.frame.renderer
+        {
+            renderer.clear_preview_fonts();
+        }
         self.settings.scroll = 0.0;
         self.settings.hover = None;
         self.settings.keyboard = false;

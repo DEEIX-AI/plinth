@@ -113,9 +113,18 @@ fn prefilters_reject_non_text_and_supplemental_fonts_before_loading() {
         "/System/Library/Fonts/Supplemental/AbyssinicaSIL.ttf"
     )));
     assert!(is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/Supplemental/AbyssinicaSIL-Regular.ttf"
+    )));
+    assert!(is_rejected_font_path(Path::new(
         "/System/Library/Fonts/LastResort.otf"
     )));
     assert!(!is_rejected_font_path(Path::new(
         "/System/Library/Fonts/Menlo.ttc"
+    )));
+    assert!(!is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/Menlo-Regular.ttf"
+    )));
+    assert!(!is_rejected_font_path(Path::new(
+        "/System/Library/Fonts/PingFangSC-Regular.ttf"
     )));
 }
