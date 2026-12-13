@@ -1,4 +1,4 @@
-//! 渲染层：用 swash 光栅化字形，由 CPU 合成整帧并写入窗口的呈现缓冲。
+//! 渲染层：`harfrust` 字形整形、`skrifa` + `zeno` 字形解析与光栅化，以及 CPU 合成呈现。
 //!
 //! [`Renderer`] 负责字体加载、字形缓存和整帧的呈现；绘制通过 [`Frame`] 完成，所有坐标都是
 //! 逻辑像素，呈现时按 [`Renderer::scale_factor`] 换算成物理像素。颜色是未预乘的 sRGB 分量，
@@ -7,7 +7,10 @@
 
 mod cache;
 mod draw;
+mod font_system;
+mod parallel;
 mod present;
+mod region;
 mod text;
 
 use std::cell::RefCell;
@@ -15,14 +18,16 @@ use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
-use swash::scale::image::Content;
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
-use swash::zeno::{Angle, Format, Transform, Vector};
 #[cfg(not(target_arch = "wasm32"))]
 use winit::window::Window;
 
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
 pub use draw::frame::{CellPainter, Frame};
+pub use draw::gradient::{ColorStop, GradientShape};
+pub use draw::snap::snap_stroke_width;
+pub use draw::vector::{Corners, FillRule, LineCap, LineJoin, Path, StrokeStyle};
+pub use font_system::FontSystem;
+pub use text::antialias::{DesktopAntialias, DesktopTextSettings, SubpixelOrder, TextAntialias};
 pub use text::complex::{has_complex_line_breaks, line_breaks, needs_bidi, needs_shaping};
 pub use text::face::{WebFontRole, register_web_font};
 pub use text::font::{FontKind, set_cjk_language};
@@ -31,11 +36,14 @@ pub use text::font_list::{
 };
 pub use text::outline::{OutlineFonts, OutlineGlyph, OutlineMetrics};
 
-use cache::{FastMap, Generations};
+use cache::Generations;
 use draw::canvas::{Canvas, IRect};
+use draw::frame::Pending;
 use draw::stroke_cache::StrokeCache;
+use draw::vector::VectorScratch;
 #[cfg(not(target_arch = "wasm32"))]
 use present::Presenter;
+use region::{Change, HISTORY, Move, Region};
 use text::font::Fonts;
 use text::glyphs::*;
 
@@ -183,6 +191,21 @@ pub struct Metrics {
     pub cap_height: f32,
 }
 
+impl Metrics {
+    /// 把等宽字符格宽 [`Self::cell`] 对齐到 `scale` 缩放下的整数物理像素，避免分数倍缩放时
+    /// 相邻列宽抖动或框线接缝错位。
+    #[must_use]
+    pub fn on_pixel_grid(self, scale: f32) -> Metrics {
+        if !scale.is_finite() || scale <= 0.0 || self.cell <= 0.0 {
+            return self;
+        }
+        Metrics {
+            cell: (self.cell * scale).round().max(1.0) / scale,
+            ..self
+        }
+    }
+}
+
 /// 字形缓存一代的软上限（字节，2 MiB）。
 ///
 /// 缓存分新旧两代（见 `Generations`），通常合计最多约 4 MiB；超过上限时在下一帧开始时换代，
@@ -280,11 +303,15 @@ pub struct Renderer {
     gamma: [u8; 256],
     /// `gamma` 是否为深色背景的映射表（见 [`is_dark`]）。
     dark: bool,
-    /// 逻辑像素到物理像素的倍数：系统的缩放系数乘以 [`Self::zoom`]；调用 [`Self::resize`] 和
+    /// 显示器的基础缩放系数（不含用户界面缩放）。
+    base_scale: f32,
+    /// 逻辑像素到物理像素的倍数：[`Self::base_scale`] 乘以 [`Self::zoom`]；调用 [`Self::resize`] 和
     /// [`Self::set_zoom`] 时更新。
     scale: f32,
     /// 界面缩放倍数，1 为不缩放（见 [`Self::set_zoom`]）。
     zoom: f32,
+    /// 并行线程数上限；0 表示自动选择（见 [`parallel::threads`]），1 表示禁用并行。
+    threads: usize,
     /// 当前背景色，打包成 `0xAARRGGBB`。
     background: u32,
     /// 下一帧必然被不透明内容完全覆盖的区域（逻辑像素），填充背景色时跳过，见
@@ -292,26 +319,62 @@ pub struct Renderer {
     cover: Option<Rect>,
     /// 下一帧的底色矩形（物理像素），见 [`Self::base_next_frame`]。
     base: Vec<(IRect, u32)>,
+    /// 复用的延迟字形队列。
+    pending: Pending,
+    /// 复用的矢量与渐变光栅化工作区。
+    vector: VectorScratch,
     /// `Canvas::fill_layered` 复用的行缓冲。
     row: Vec<u32>,
+    /// 下一帧需要重绘的脏区（物理像素）；`None` 表示整帧重绘。
+    damage: Option<Region>,
+    /// 下一帧需要整体搬运像素的区域与偏移，见 [`Self::scroll_next_frame`]。
+    moved: Option<Move>,
+    /// 最近几帧对画布的变更历史（`[0]` 为最新一帧）；`None` 表示整帧重绘。
+    history: [Option<Change>; HISTORY],
+    /// 下一帧必须整帧重绘（状态变化、缓存重建或上一帧被呈现器跳过时置真）。
+    stale: bool,
+    /// `parallel::move_rows` 复用的接缝行缓冲。
+    seam: Vec<u32>,
     /// 上一次成功呈现的帧是否使用了硬件光标层。
     has_hardware_carets: bool,
     /// 当前硬件光标层是否应当显示。
     caret_visible: bool,
+    /// 文字抗锯齿模式（默认为跟随系统）。
+    antialias: TextAntialias,
 }
 
-/// 可供多个渲染器共用的字体和字形缓存：同一进程中的多个窗口使用相同的字体，已光栅化的字形无需
-/// 每个窗口各存一份（键中包含物理像素字号，不同缩放的屏幕上的窗口也能共用）。
-///
-/// 只在界面线程上使用。
-#[derive(Clone)]
-pub struct SharedGlyphs(Rc<RefCell<GlyphCache>>);
+/// 脏区面积达到窗口总像素的 6/10 时直接整帧重绘。
+const PARTIAL_LIMIT: i64 = 6;
 
-/// 绘制目标：窗口，或内存中的一张图像（用于测试截图，无需创建窗口）。
+/// 启用多线程辅助绘制/搬运的最小像素面积阈值。
+const PARALLEL_PIXELS: usize = 1 << 21;
+
+/// 决定处理 `pixels` 像素所用的线程数：`threads == 0` 时仅在面积不小于阈值时启用线程池。
+fn thread_count(threads: usize, pixels: usize) -> usize {
+    match threads {
+        0 if pixels >= PARALLEL_PIXELS => parallel::threads(),
+        0 => 1,
+        n => n,
+    }
+}
+
+/// 供多窗口或离屏渲染器共用的字体与字形缓存句柄（[`FontSystem`] 的兼容别名）。
+pub type SharedGlyphs = FontSystem;
+
+/// 绘制目标：窗口，或内存中的一组离屏图像（用于测试截图与多缓冲模拟，无需创建窗口）。
 enum Target {
     #[cfg(not(target_arch = "wasm32"))]
     Window(Arc<Window>, Presenter),
-    Image(Image),
+    Image(Images),
+}
+
+/// 轮转使用的离屏帧缓冲集合。
+struct Images {
+    images: Vec<Image>,
+    last: usize,
+    /// 每块图像最后一次绘制时的帧序号；0 表示尚未绘制。
+    drawn: Vec<u64>,
+    serial: u64,
 }
 
 /// 离屏渲染的一帧，每个像素是 `0xAARRGGBB`。
@@ -379,7 +442,48 @@ impl Renderer {
         weight: u16,
     ) -> Result<Renderer, String> {
         let fonts = Fonts::load_set(set, weight)?;
-        Self::with_glyphs(window, background, SharedGlyphs(new_glyphs(fonts)))
+        Self::with_font_system(window, background, FontSystem(new_glyphs(fonts)))
+    }
+
+    /// 与 [`Renderer::new`] 相同，但直接使用已加载的 [`FontSystem`]，不再重复加载字体。
+    ///
+    /// # Errors
+    ///
+    /// 创建平台呈现缓冲失败时返回错误描述。
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn with_font_system(
+        window: Arc<Window>,
+        background: Color,
+        fonts: FontSystem,
+    ) -> Result<Renderer, String> {
+        let presenter = Presenter::new(&window)?;
+        let scale = window.scale_factor() as f32;
+
+        Ok(Renderer {
+            target: Target::Window(window, presenter),
+            glyphs: fonts.0,
+            strokes: StrokeCache::new(),
+            gamma: gamma_for(background),
+            dark: is_dark(background),
+            base_scale: scale,
+            scale,
+            zoom: 1.0,
+            threads: 0,
+            background: background.argb(),
+            cover: None,
+            base: Vec::new(),
+            pending: Pending::default(),
+            vector: VectorScratch::default(),
+            row: Vec::new(),
+            damage: None,
+            moved: None,
+            history: [None; HISTORY],
+            stale: true,
+            seam: Vec::new(),
+            has_hardware_carets: false,
+            caret_visible: true,
+            antialias: TextAntialias::System,
+        })
     }
 
     /// 与 [`Renderer::new`] 相同，但使用 `glyphs`（另一个窗口渲染器的字体和字形缓存，见
@@ -394,24 +498,7 @@ impl Renderer {
         background: Color,
         glyphs: SharedGlyphs,
     ) -> Result<Renderer, String> {
-        let presenter = Presenter::new(&window)?;
-        let scale = window.scale_factor() as f32;
-
-        Ok(Renderer {
-            target: Target::Window(window, presenter),
-            glyphs: glyphs.0,
-            strokes: StrokeCache::new(),
-            gamma: gamma_for(background),
-            dark: is_dark(background),
-            scale,
-            zoom: 1.0,
-            background: background.argb(),
-            cover: None,
-            base: Vec::new(),
-            row: Vec::new(),
-            has_hardware_carets: false,
-            caret_visible: true,
-        })
+        Self::with_font_system(window, background, glyphs)
     }
 
     /// 创建离屏渲染器：绘制到内存而非窗口，逻辑尺寸 `width`×`height`，按 `scale` 倍缩放。
@@ -436,13 +523,59 @@ impl Renderer {
             &[],
             FONT_WEIGHT_NORMAL,
         )?;
-        Ok(Self::offscreen_with_glyphs(
+        Ok(Self::offscreen_with_font_system(
             width,
             height,
             scale,
             background,
-            SharedGlyphs(new_glyphs(fonts)),
+            FontSystem(new_glyphs(fonts)),
         ))
+    }
+
+    /// 创建离屏渲染器，直接使用已加载的 [`FontSystem`]，不再重复加载字体。
+    pub fn offscreen_with_font_system(
+        width: f32,
+        height: f32,
+        scale: f32,
+        background: Color,
+        fonts: FontSystem,
+    ) -> Renderer {
+        let (w, h) = ((width * scale) as u32, (height * scale) as u32);
+
+        Renderer {
+            target: Target::Image(Images {
+                images: vec![Image {
+                    pixels: vec![0; (w * h) as usize],
+                    width: w,
+                    height: h,
+                }],
+                last: 0,
+                drawn: vec![0],
+                serial: 0,
+            }),
+            glyphs: fonts.0,
+            strokes: StrokeCache::new(),
+            gamma: gamma_for(background),
+            dark: is_dark(background),
+            base_scale: scale,
+            scale,
+            zoom: 1.0,
+            threads: 0,
+            background: background.argb(),
+            cover: None,
+            base: Vec::new(),
+            pending: Pending::default(),
+            vector: VectorScratch::default(),
+            row: Vec::new(),
+            damage: None,
+            moved: None,
+            history: [None; HISTORY],
+            stale: true,
+            seam: Vec::new(),
+            has_hardware_carets: false,
+            caret_visible: true,
+            antialias: TextAntialias::System,
+        }
     }
 
     /// 创建离屏渲染器，共用 `glyphs` 中的字体和字形缓存，不再重复加载字体。
@@ -453,37 +586,57 @@ impl Renderer {
         background: Color,
         glyphs: SharedGlyphs,
     ) -> Renderer {
-        let (w, h) = ((width * scale) as u32, (height * scale) as u32);
+        Self::offscreen_with_font_system(width, height, scale, background, glyphs)
+    }
 
-        Renderer {
-            target: Target::Image(Image {
-                pixels: vec![0; (w * h) as usize],
-                width: w,
-                height: h,
-            }),
-            glyphs: glyphs.0,
-            strokes: StrokeCache::new(),
-            gamma: gamma_for(background),
-            dark: is_dark(background),
-            scale,
-            zoom: 1.0,
-            background: background.argb(),
-            cover: None,
-            base: Vec::new(),
-            row: Vec::new(),
-            has_hardware_carets: false,
-            caret_visible: true,
+    /// 让离屏渲染器轮转使用 `buffers` 块缓冲，用于在单测中模拟窗口双/三缓冲的 `age` 追帧。
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_buffers(mut self, buffers: usize) -> Renderer {
+        match &mut self.target {
+            Target::Image(images) => {
+                let first = &images.images[0];
+                let blank = Image {
+                    pixels: vec![0; first.pixels.len()],
+                    width: first.width,
+                    height: first.height,
+                };
+                images.images.resize_with(buffers.max(1), || Image {
+                    pixels: blank.pixels.clone(),
+                    ..blank
+                });
+                images.drawn = vec![0; images.images.len()];
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Target::Window(..) => {}
         }
+        self
+    }
+
+    /// 返回本渲染器持有的 [`FontSystem`] 句柄，供其他渲染器共享字体与字形缓存。
+    pub fn font_system(&self) -> FontSystem {
+        FontSystem(Rc::clone(&self.glyphs))
+    }
+
+    /// 切换本渲染器使用的 [`FontSystem`]（例如共享同一进程的字体缓存），并标记下一帧整帧重绘。
+    pub fn set_font_system(&mut self, fonts: FontSystem) {
+        self.glyphs = fonts.0;
+        self.stale = true;
+    }
+
+    /// 返回当前字体系统的单调递增版本号（[`FontSystem::revision`]）。
+    pub fn font_revision(&self) -> u64 {
+        self.glyphs.borrow().revision()
     }
 
     /// 返回本渲染器的字体和字形缓存，供之后新建的窗口共用（[`Renderer::with_glyphs`]）。
     pub fn shared_glyphs(&self) -> SharedGlyphs {
-        SharedGlyphs(Rc::clone(&self.glyphs))
+        self.font_system()
     }
 
     /// 改用 `glyphs` 中的字体和字形缓存（用于在离屏渲染的测量中模拟同一进程的第二个窗口）。
     pub fn use_glyphs(&mut self, glyphs: SharedGlyphs) {
-        self.glyphs = glyphs.0;
+        self.set_font_system(glyphs);
     }
 
     /// 离屏渲染时返回最近绘制完成的一帧；呈现到窗口时返回 `None`。
@@ -491,15 +644,42 @@ impl Renderer {
         match &self.target {
             #[cfg(not(target_arch = "wasm32"))]
             Target::Window(..) => None,
-            Target::Image(image) => Some(image),
+            Target::Image(images) => Some(&images.images[images.last]),
         }
+    }
+
+    /// 设置文字抗锯齿方式（见 [`TextAntialias`]）；模式改变时标记下一帧整帧重绘。
+    pub fn set_text_antialias(&mut self, antialias: TextAntialias) {
+        if self.antialias != antialias {
+            self.antialias = antialias;
+            self.stale = true;
+        }
+    }
+
+    /// 返回当前生效的文字抗锯齿策略。
+    pub fn text_antialias(&self) -> TextAntialias {
+        self.antialias
+    }
+
+    /// 更新桌面环境上报的文字渲染偏好（仅在 [`TextAntialias::System`] 下生效）；
+    /// 若设置变化则返回 `true` 并触发整帧重绘。
+    pub fn set_desktop_text_settings(&mut self, settings: DesktopTextSettings) -> bool {
+        let changed = self.glyphs.borrow_mut().set_desktop_settings(settings);
+        if changed {
+            self.stale = true;
+        }
+        changed
     }
 
     /// 设置背景色并重新计算覆盖率映射表，例如切换深浅主题时。
     pub fn set_background(&mut self, background: Color) {
-        self.background = background.argb();
-        self.gamma = gamma_for(background);
-        self.dark = is_dark(background);
+        let argb = background.argb();
+        if self.background != argb {
+            self.background = argb;
+            self.gamma = gamma_for(background);
+            self.dark = is_dark(background);
+            self.stale = true;
+        }
     }
 
     /// 更换字体和字重；用户在设置界面修改后调用，失败时保留原字体。
@@ -517,6 +697,7 @@ impl Renderer {
         } else {
             self.glyphs = new_glyphs(fonts);
         }
+        self.stale = true;
         Ok(())
     }
     /// 返回逻辑像素到物理像素的倍数：系统的缩放系数乘以界面缩放倍数。
@@ -529,8 +710,97 @@ impl Renderer {
     /// 窗口的物理尺寸不变，逻辑尺寸随之变小或变大，界面、编辑区和终端同时按该倍数放大或
     /// 缩小；字形按新的物理像素字号光栅化，缩放后仍然清晰。
     pub fn set_zoom(&mut self, zoom: f32) {
-        self.scale = self.scale / self.zoom * zoom;
-        self.zoom = zoom;
+        let zoom = if zoom.is_finite() && zoom > 0.0 {
+            zoom
+        } else {
+            1.0
+        };
+        if zoom != self.zoom {
+            self.zoom = zoom;
+            self.scale = self.base_scale * self.zoom;
+            self.stale = true;
+        }
+    }
+
+    /// 强制下一帧全量重绘，忽略已声明的局部脏区。
+    pub fn invalidate(&mut self) {
+        self.stale = true;
+    }
+
+    /// 下一帧是否会忽略局部脏区并强制整帧重绘（例如首帧或尺寸/缩放/背景变更后）。
+    pub fn is_invalidated(&self) -> bool {
+        self.stale
+    }
+
+    /// 声明下一帧只有 `rect`（逻辑像素）发生内容变化；多次调用会累加合并。
+    pub fn damage_next_frame(&mut self, rect: Rect) {
+        let area = rect.to_pixels_outer(self.scale);
+        self.damage.get_or_insert(Region::EMPTY).add(area);
+    }
+
+    /// 声明下一帧把区域 `area`（逻辑像素）内的已有像素搬运 `(dx, dy)` 替代重新绘制。
+    ///
+    /// 仅当位移对应整数物理像素且区域足够容纳位移时执行像素搬运，并自动把新露出的边缘条带和
+    /// 非整数对齐外框加入脏区；否则退化为将该区域整块标脏。
+    pub fn scroll_next_frame(&mut self, area: Rect, dx: f32, dy: f32) {
+        if (dx, dy) == (0.0, 0.0) || area.w <= 0.0 || area.h <= 0.0 {
+            return;
+        }
+        let scale = self.scale;
+        let whole = |v: f32| (v * scale - (v * scale).round()).abs() < 1e-3;
+        let edge = |v: f32, inward: fn(f32) -> f32| match whole(v) {
+            true => (v * scale).round() as i32,
+            false => inward(v * scale) as i32,
+        };
+        let inner = IRect {
+            x0: edge(area.x, f32::ceil),
+            y0: edge(area.y, f32::ceil),
+            x1: edge(area.right(), f32::floor),
+            y1: edge(area.bottom(), f32::floor),
+        };
+        let by = ((dx * scale).round() as i32, (dy * scale).round() as i32);
+        let copied = self.moved.is_none()
+            && whole(dx)
+            && whole(dy)
+            && by.0.unsigned_abs() < inner.width() as u32
+            && by.1.unsigned_abs() < inner.height() as u32;
+        if !copied {
+            self.damage_next_frame(area);
+            return;
+        }
+        self.moved = Some((inner, by));
+        let outer = area.to_pixels_outer(scale);
+        let damage = self.damage.get_or_insert(Region::EMPTY);
+        let part = [
+            IRect {
+                y1: inner.y0,
+                ..outer
+            },
+            IRect {
+                y0: inner.y1,
+                ..outer
+            },
+            IRect {
+                x1: inner.x0,
+                ..outer
+            },
+            IRect {
+                x0: inner.x1,
+                ..outer
+            },
+        ];
+        region::left_behind(inner, by)
+            .into_iter()
+            .chain(part)
+            .filter(|strip| !strip.is_empty())
+            .for_each(|strip| damage.add(strip));
+    }
+
+    /// 设置绘制与字形批混合的线程数：1 禁用并行，0（默认）按 CPU 核心数自动选择。
+    #[must_use]
+    pub fn with_threads(mut self, threads: usize) -> Renderer {
+        self.threads = threads;
+        self
     }
 
     /// 窗口尺寸或系统的缩放系数变化时调用。
@@ -544,9 +814,12 @@ impl Renderer {
             let size = window.inner_size();
             let scale = window.scale_factor();
 
-            self.scale = scale as f32 * self.zoom;
+            let before = (presenter.size(), self.scale);
+            self.base_scale = scale as f32;
+            self.scale = self.base_scale * self.zoom;
             // 呈现缓冲的像素密度取决于屏幕，与界面缩放无关。
             presenter.resize(size.width, size.height, scale);
+            self.stale |= (presenter.size(), self.scale) != before;
             self.has_hardware_carets = false;
         }
     }
@@ -554,14 +827,19 @@ impl Renderer {
     /// 调整离屏画布尺寸与缩放系数（供网页 Canvas 尺寸变化时原地复用渲染器与字形缓存）。
     pub fn resize_offscreen(&mut self, width: f32, height: f32, scale: f32) {
         let base_scale = scale.max(1.0);
+        self.base_scale = base_scale;
         self.scale = base_scale * self.zoom;
         let w = (width * base_scale).round().max(1.0) as u32;
         let h = (height * base_scale).round().max(1.0) as u32;
         match &mut self.target {
-            Target::Image(image) => {
-                image.width = w;
-                image.height = h;
-                image.pixels.resize((w * h) as usize, self.background);
+            Target::Image(images) => {
+                for image in &mut images.images {
+                    image.width = w;
+                    image.height = h;
+                    image.pixels.resize((w * h) as usize, self.background);
+                }
+                images.drawn.fill(0);
+                self.stale = true;
             }
             #[cfg(not(target_arch = "wasm32"))]
             Target::Window(..) => {}
@@ -615,6 +893,7 @@ impl Renderer {
     /// 处理空闲的呈现缓冲：macOS 上把当前显示的缓冲以外的缓冲标记为可清除（不计入进程内存，系统
     /// 可以回收），其他平台上释放窗口缓冲，下一帧重建；距上次绘制未到规定时长时不做处理。
     pub fn make_idle_purgeable(&mut self) {
+        self.seam = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
         if let Target::Window(_, presenter) = &mut self.target {
             presenter.make_idle_purgeable();
@@ -650,7 +929,7 @@ impl Renderer {
     pub fn set_occluded(&mut self, occluded: bool) {
         #[cfg(not(target_arch = "wasm32"))]
         if let Target::Window(_, presenter) = &mut self.target {
-            presenter.set_occluded(occluded);
+            self.stale |= presenter.set_occluded(occluded);
         }
         #[cfg(target_arch = "wasm32")]
         let _ = occluded;
@@ -661,7 +940,7 @@ impl Renderer {
         let (w, h) = match &self.target {
             #[cfg(not(target_arch = "wasm32"))]
             Target::Window(_, presenter) => presenter.size(),
-            Target::Image(image) => (image.width, image.height),
+            Target::Image(images) => (images.images[0].width, images.images[0].height),
         };
         (w as f32 / self.scale, h as f32 / self.scale)
     }
@@ -711,16 +990,13 @@ impl Renderer {
     ///
     /// 呈现缓冲都被合成器占用、无法取得空闲缓冲时不绘制（不调用 `paint`），返回 `false`：调用方
     /// 在下一次屏幕刷新时重试。绘制完成时返回 `true`。
-    pub fn draw(&mut self, paint: impl FnOnce(&mut Frame<'_>)) -> bool {
+    pub fn draw(&mut self, paint: impl FnMut(&mut Frame<'_>)) -> bool {
         self.draw_inner(false, paint).is_some()
     }
 
     /// 与 [`Self::draw`] 相同，但同时测量并返回呈现阶段（获取、锁/解锁与提交呈现缓冲，不含
     /// `paint` 本身）的耗时；跳过本帧时返回 `None`，离屏渲染时返回零时长。
-    pub fn draw_timed(
-        &mut self,
-        paint: impl FnOnce(&mut Frame<'_>),
-    ) -> Option<std::time::Duration> {
+    pub fn draw_timed(&mut self, paint: impl FnMut(&mut Frame<'_>)) -> Option<std::time::Duration> {
         self.draw_inner(true, paint)
     }
 
@@ -728,29 +1004,109 @@ impl Renderer {
     fn draw_inner(
         &mut self,
         #[cfg_attr(target_arch = "wasm32", allow(unused_variables))] timed: bool,
-        paint: impl FnOnce(&mut Frame<'_>),
+        mut paint: impl FnMut(&mut Frame<'_>),
     ) -> Option<std::time::Duration> {
+        // 画面内容未变化且呈现系统保留了上一帧时直接跳过重绘与提交。
+        let retained = match &self.target {
+            #[cfg(not(target_arch = "wasm32"))]
+            Target::Window(_, presenter) => presenter.retains(),
+            Target::Image(_) => true,
+        };
+        let unchanged = self.damage.as_ref().is_some_and(|r| r.area() == 0);
+        if retained && unchanged && !self.stale {
+            (self.damage, self.cover, self.moved) = (None, None, None);
+            self.base.clear();
+            return Some(std::time::Duration::ZERO);
+        }
+
         let (w, h) = self.logical_size();
         let bounds = Rect::new(0.0, 0.0, w, h);
         let mut glyphs = self.glyphs.borrow_mut();
         glyphs.new_frame();
         let glyphs = &mut *glyphs;
         let (strokes, gamma, dark) = (&mut self.strokes, &self.gamma, self.dark);
-        let (scale, background) = (self.scale, self.background);
+        let (scale, background, antialias) = (self.scale, self.background, self.antialias);
         let cover = self.cover.take().map(|rect| {
             let mut area = rect.to_pixels(scale);
             (area.x0, area.y0, area.x1, area.y1) =
                 (area.x0 + 1, area.y0 + 1, area.x1 - 1, area.y1 - 1);
             Covered::new(area, 0.0)
         });
-        let (based, row) = (&self.base, &mut self.row);
-        let paint = |mut canvas: Canvas<'_>, hardware_carets: Option<&mut Vec<CaretOverlay>>| {
+        let declared = self.damage.take();
+        let moved = self.moved.take().filter(|_| !self.stale);
+        let requested = declared.filter(|_| !self.stale);
+        let history = &self.history;
+        self.pending.clear();
+        let threads = self.threads;
+        let threads_for = |pixels: usize| thread_count(threads, pixels);
+        let (based, row, pending, vector, seam) = (
+            &self.base,
+            &mut self.row,
+            &mut self.pending,
+            &mut self.vector,
+            &mut self.seam,
+        );
+        let mut paint_frame = |mut canvas: Canvas<'_>,
+                               age: Option<u32>,
+                               mut hardware_carets: Option<&mut Vec<CaretOverlay>>|
+         -> Option<Region> {
+            let all = IRect::new(0, 0, canvas.width as i32, canvas.height as i32);
+            let total = i64::from(all.x1) * i64::from(all.y1);
+            let plan = requested
+                .and_then(|damage| region::plan(damage, moved, age, all, history))
+                .filter(|(r, _)| r.area() * 10 < total * PARTIAL_LIMIT);
+            if let Some((region, moved)) = plan {
+                let mut painted = Region::EMPTY;
+                if let Some((rect, by)) = moved {
+                    canvas = canvas.with_threads(threads_for(rect.pixels()));
+                    canvas.move_rect(rect, by, seam);
+                    painted.add(rect);
+                }
+                for &rect in region.iter() {
+                    let rect = rect.intersect(all);
+                    if rect.is_empty() {
+                        continue;
+                    }
+                    painted.add(rect);
+                    let sub_threads = threads_for(rect.pixels());
+                    let mut canvas = canvas.limited(rect).with_threads(sub_threads);
+                    canvas.rect(rect, background | 0xff00_0000, rect, cover);
+                    for &(area, color) in based {
+                        canvas.rect(area, color, rect, None);
+                    }
+                    let mut frame = Frame {
+                        canvas,
+                        glyphs: &mut *glyphs,
+                        strokes: &mut *strokes,
+                        gamma,
+                        dark,
+                        scale,
+                        bounds,
+                        limit: bounds,
+                        opacity: 1.0,
+                        toward: None,
+                        background,
+                        antialias,
+                        opaque: true,
+                        based,
+                        pending: (sub_threads > 1).then_some(&mut *pending),
+                        vector: &mut *vector,
+                        hardware_carets: hardware_carets.take(),
+                    };
+                    paint(&mut frame);
+                    frame.flush();
+                }
+                return Some(painted);
+            }
+
+            let full_threads = threads_for(all.pixels());
+            canvas = canvas.with_threads(full_threads);
             if based.is_empty() {
                 canvas.fill_except(background, cover);
             } else {
                 canvas.fill_layered(background, based, row);
             }
-            paint(&mut Frame {
+            let mut frame = Frame {
                 canvas,
                 glyphs,
                 strokes,
@@ -762,9 +1118,16 @@ impl Renderer {
                 opacity: 1.0,
                 toward: None,
                 background,
+                antialias,
+                opaque: true,
                 based,
+                pending: (full_threads > 1).then_some(pending),
+                vector,
                 hardware_carets,
-            });
+            };
+            paint(&mut frame);
+            frame.flush();
+            None
         };
 
         let mut collected_carets: Vec<CaretOverlay> = Vec::new();
@@ -777,30 +1140,34 @@ impl Renderer {
                 &mut collected_carets,
                 zoom,
                 caret_visible,
-                |canvas, carets| {
-                    paint(canvas, Some(carets));
+                |canvas, age, carets| {
+                    let painted = paint_frame(canvas, age, Some(carets));
                     window.pre_present_notify();
+                    painted
                 },
             ),
             #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-            Target::Window(window, presenter) => presenter.frame(timed, |canvas| {
-                paint(canvas, None);
+            Target::Window(window, presenter) => presenter.frame(timed, |canvas, age| {
+                let painted = paint_frame(canvas, age, None);
                 window.pre_present_notify();
+                painted
             }),
-            Target::Image(image) => {
-                paint(
-                    Canvas {
-                        px: &mut image.pixels,
-                        width: image.width as usize,
-                        height: image.height as usize,
-                        stride: image.width as usize,
-                    },
-                    None,
-                );
+            Target::Image(images) => {
+                let k = (images.last + 1) % images.images.len();
+                let drawn = images.drawn[k];
+                let age = (drawn != 0).then(|| (images.serial + 1 - drawn) as u32);
+                let image = &mut images.images[k];
+                let (iw, ih) = (image.width as usize, image.height as usize);
+                let _ = paint_frame(Canvas::new(&mut image.pixels, iw, ih, iw), age, None);
+                images.serial += 1;
+                (images.drawn[k], images.last) = (images.serial, k);
                 Some(std::time::Duration::ZERO)
             }
         };
         if present.is_some() {
+            self.history.rotate_right(1);
+            self.history[0] = requested.map(|damage| Change { damage, moved });
+            self.stale = false;
             #[cfg(target_os = "macos")]
             {
                 self.has_hardware_carets = !collected_carets.is_empty();
@@ -811,6 +1178,9 @@ impl Renderer {
                 let _ = (zoom, caret_visible);
                 self.has_hardware_carets = false;
             }
+        } else {
+            // 跳帧后历史与各槽位状态失步，下一帧强制全量重绘以规避局部脏区漏画（cpui#402）。
+            self.stale = true;
         }
         self.base.clear();
         present
@@ -834,12 +1204,7 @@ impl Renderer {
         let mut glyphs = self.glyphs.borrow_mut();
         let mut pass = |background: u32| {
             let mut px = vec![0; w * h];
-            let mut canvas = Canvas {
-                px: &mut px,
-                width: w,
-                height: h,
-                stride: w,
-            };
+            let mut canvas = Canvas::new(&mut px, w, h, w);
             canvas.fill(background);
             paint(&mut Frame {
                 canvas,
@@ -853,7 +1218,11 @@ impl Renderer {
                 opacity: 1.0,
                 toward: None,
                 background,
+                antialias: self.antialias,
+                opaque: false,
                 based: &[],
+                pending: None,
+                vector: &mut self.vector,
                 hardware_carets: None,
             });
             px

@@ -13,8 +13,6 @@ mod tree;
 pub(in crate::view) use header::ContextBar;
 pub(super) use header::draw_context_bar;
 use header::draw_project_header;
-#[cfg(test)]
-pub(super) use overflow::split_notebook_file_badge;
 pub(in crate::view) use overflow::{draw_tree_overflow, draw_tree_overflow_closing, tree_overflow};
 use tree::draw_tree;
 

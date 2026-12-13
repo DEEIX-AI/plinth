@@ -1,3 +1,18 @@
+## 0.1.0-beta.3 · 2026-12-13
+
+### ✨ 新功能
+
+- 新增隐藏 Markdown 原始语法的无缝写作模式（[#260](https://github.com/DEEIX-AI/plinth/issues/260)）
+- 新增从模板新建、页面设置与打印支持，以及智能引号、智能破折号、文本替换、拼写自动纠正和源码模式当前句专注高亮（[#275](https://github.com/DEEIX-AI/plinth/issues/275)）
+- 支持测试版用户在切回稳定版通道后直接应用内退回最新正式版（[#283](https://github.com/DEEIX-AI/plinth/issues/283)）
+
+### ⚡ 优化与性能
+
+- 现代化重构渲染引擎，引入并行字形池、局部脏区与滚动像素搬移、HarfRust/Skrifa 文本塑形与 LCD 次像素抗锯齿及矢量渐变基元（[#264](https://github.com/DEEIX-AI/plinth/issues/264), [#265](https://github.com/DEEIX-AI/plinth/issues/265), [#267](https://github.com/DEEIX-AI/plinth/issues/267), [#270](https://github.com/DEEIX-AI/plinth/issues/270)）
+- 将测试版滚动更新源迁至专用 `update-channels` 分支，并统一为先全平台打包验证后再打版本标签（[#281](https://github.com/DEEIX-AI/plinth/issues/281)）
+
+[下载与安装说明](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.3)
+
 ## 0.1.0-beta.2 · 2026-12-13
 
 ### ✨ 新功能

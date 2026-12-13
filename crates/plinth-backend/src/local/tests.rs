@@ -3,12 +3,7 @@
 use super::*;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("plinth-backend-local-{}", std::process::id()))
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    crate::test_scratch("plinth-backend-local", name)
 }
 
 /// 回归：文件名超过约 228 字节时，临时文件名曾超出文件名长度上限，导致无法保存。

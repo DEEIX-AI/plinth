@@ -7,11 +7,11 @@
 use std::ops::Range;
 use std::path::PathBuf;
 
-use swash::{FontRef, StringId};
+use skrifa::raw::types::NameId;
 
 use crate::FontSpec;
 use crate::cache::{FastMap, FastSet};
-use crate::text::face::{Face, REGULAR, postscript_name};
+use crate::text::face::{Face, REGULAR, name, postscript_name};
 use crate::text::font_path::FontFile;
 
 /// 字体种类：编辑区、界面、正文、注释斜体、数学字体，以及终端的正体和斜体。
@@ -52,14 +52,8 @@ impl FontKind {
     }
 }
 
-/// 选后备字体时最多尝试的 fontconfig 结果数（经验值）：系统里没有合适的字体时不逐个打开全部字体。
-#[cfg(any(
-    all(test, not(target_arch = "wasm32")),
-    all(unix, not(target_os = "macos"), not(target_arch = "wasm32"))
-))]
-const SORTED_FONTS: usize = 64;
-
 /// macOS 系统自带的苹方所在的文件（macOS 15 起）。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PINGFANG: &str =
     "/System/Library/PrivateFrameworks/FontServices.framework/Resources/Reserved/PingFangUI.ttc";
 
@@ -398,10 +392,9 @@ impl Fonts {
         let Some(Slot::Ready(face, _)) = self.slots.get(slot as usize) else {
             return;
         };
-        let charmap = face.font().charmap();
 
         for (c, entry) in self.ascii[kind as usize].iter_mut().enumerate() {
-            let glyph = charmap.map(c as u32);
+            let glyph = face.glyph(char::from(c as u8));
             *entry = (glyph != 0).then_some((slot, glyph));
         }
     }
@@ -442,12 +435,7 @@ impl Fonts {
         }
         self.ensure_loaded(italic);
 
-        let width = |face: &Face| {
-            let font = face.font();
-            font.glyph_metrics(&face.coords)
-                .advance_width(font.charmap().map('0'))
-                / f32::from(font.metrics(&face.coords).units_per_em.max(1))
-        };
+        let width = |face: &Face| face.advance(face.glyph('0'), 1.0);
         if let (Some(regular), Some(slanted)) = (self.face(upright), self.face(italic))
             && (width(regular) - width(slanted)).abs() > 0.005
         {
@@ -595,7 +583,7 @@ impl Fonts {
             self.ensure_loaded(slot);
 
             if let Some(face) = self.face(slot) {
-                let glyph = face.font().charmap().map(c);
+                let glyph = face.glyph(c);
 
                 if glyph != 0 {
                     result = (slot, glyph);
@@ -620,9 +608,7 @@ impl Fonts {
         return self.system_fallback_with(c, |ch| super::font_path::fallback_for(ch).into_iter());
         #[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
         return self.system_fallback_with(c, |ch| {
-            fontconfig_sorted(&format!("sans-serif:charset={:x}", ch as u32))
-                .into_iter()
-                .take(8)
+            super::fontconfig::for_char("sans-serif", ch).into_iter()
         });
         #[cfg(any(windows, target_arch = "wasm32"))]
         return self.system_fallback_with(c, |_| std::iter::empty::<FontFile>());
@@ -635,7 +621,7 @@ impl Fonts {
     ) -> Option<(u8, u16)> {
         for &slot in &self.system_fallbacks {
             if let Some(face) = self.face(slot) {
-                let id = face.font().charmap().map(c);
+                let id = face.glyph(c);
                 if id != 0 {
                     return Some((slot, id));
                 }
@@ -662,7 +648,7 @@ impl Fonts {
                 }
                 continue;
             };
-            let id = face.font().charmap().map(c);
+            let id = face.glyph(c);
             if id != 0 {
                 self.slots.push(Slot::Ready(face, Some(file.clone())));
                 self.bold_of.push(BoldSlot::Pending);
@@ -699,7 +685,7 @@ impl Fonts {
             (slot, glyph, false)
         } else if let Some(bold_slot) = self.ensure_bold_slot(slot)
             && let Some(face) = self.face(bold_slot)
-            && let bold_glyph = face.font().charmap().map(c)
+            && let bold_glyph = face.glyph(c)
             && bold_glyph != 0
         {
             (bold_slot, bold_glyph, false)
@@ -871,12 +857,13 @@ fn italic_candidates(file: &FontFile, face: &Face) -> Vec<FontFile> {
         let postscript = file
             .postscript
             .clone()
-            .or_else(|| postscript_name(&face.font()));
+            .or_else(|| postscript_name(face.font()));
         if let Some(name) = postscript {
             let base = name.strip_suffix("-Regular").unwrap_or(&name);
             out.push(FontFile {
                 path: path.clone(),
                 postscript: Some(format!("{base}-Italic")),
+                index: None,
             });
         }
     } else {
@@ -900,89 +887,13 @@ fn italic_candidates(file: &FontFile, face: &Face) -> Vec<FontFile> {
     }
 
     if out.is_empty()
-        && let Some(family) = family_name(&face.font())
+        && let Some(family) = name(face.font(), NameId::FAMILY_NAME)
         && let Some(found) = crate::text::font_path::resolve_face(&family, false, true)
         && found.italic
     {
         out.push(found.file);
     }
     out
-}
-
-/// 返回字体的字族名（如 `Menlo`）；字体里没有时返回 `None`。
-fn family_name(font: &FontRef) -> Option<String> {
-    let name = font
-        .localized_strings()
-        .find_by_id(StringId::Family, None)?;
-    Some(name.to_string())
-}
-
-/// 返回 fontconfig 中与 `pattern`（如 `monospace`、`sans-serif:lang=zh-cn`）最匹配的字体。
-///
-/// 通过 `fc-match` 命令查询，不链接 fontconfig 库。没有 `fc-match`、查询失败或给出的文件不存在
-/// 时返回 `None`。
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
-fn fontconfig(pattern: &str) -> Option<FontFile> {
-    let output = std::process::Command::new("fc-match")
-        .args(["--format", "%{file}\n%{postscriptname}", pattern])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let (file, postscript) = text.split_once('\n').unwrap_or((&text, ""));
-    let path = PathBuf::from(file);
-    path.is_file().then(|| FontFile {
-        path,
-        postscript: (!postscript.is_empty()).then(|| postscript.to_owned()),
-    })
-}
-
-/// 返回 fontconfig 为 `pattern` 排序的字体，最匹配的在前，最多 [`SORTED_FONTS`] 个。
-///
-/// `fc-match -s` 的结果按用户的偏好排序，排在最前的不一定含有查询的语言的文字：用户把不含
-/// 汉字的字体强制绑定到 `sans-serif` 时，它在 `lang=zh-cn` 的查询中同样排第一。没有 `fc-match`
-/// 或查询失败时返回空列表。
-#[cfg(all(unix, not(target_os = "macos"), not(target_arch = "wasm32")))]
-fn fontconfig_sorted(pattern: &str) -> Vec<FontFile> {
-    let output = std::process::Command::new("fc-match")
-        .args([
-            "--sort",
-            "--format",
-            "%{file}\n%{postscriptname}\n",
-            pattern,
-        ])
-        .stderr(std::process::Stdio::null())
-        .output();
-    match output {
-        Ok(output) if output.status.success() => {
-            parse_sorted_fonts(&String::from_utf8_lossy(&output.stdout))
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// 解析 [`fontconfig_sorted`] 的输出：每个字体两行，依次是文件路径和 PostScript 名；只保留存在的
-/// 文件。
-#[cfg(any(
-    all(test, not(target_arch = "wasm32")),
-    all(unix, not(target_os = "macos"), not(target_arch = "wasm32"))
-))]
-fn parse_sorted_fonts(text: &str) -> Vec<FontFile> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    lines
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|[path, name]| FontFile {
-            path: PathBuf::from(path),
-            postscript: (!name.is_empty()).then(|| (*name).to_owned()),
-        })
-        .filter(|font| font.path.is_file())
-        .take(SORTED_FONTS)
-        .collect()
 }
 
 /// 各字体槽位的候选字体。
@@ -1034,7 +945,7 @@ impl Choices {
         let asked = self
             .query
             .as_deref()
-            .map_or_else(Vec::new, fontconfig_sorted);
+            .map_or_else(Vec::new, super::fontconfig::sorted);
         #[cfg(not(all(unix, not(target_os = "macos"), not(target_arch = "wasm32"))))]
         let asked: Vec<FontFile> = Vec::new();
         let mut first = None;
@@ -1045,7 +956,7 @@ impl Choices {
             let Some(probe) = self.probe else {
                 return Some((face, file));
             };
-            if face.font().charmap().map(probe) != 0 {
+            if face.glyph(probe) != 0 {
                 return Some((face, file));
             }
             first.get_or_insert((face, file));
@@ -1115,6 +1026,7 @@ impl Candidates {
                     std::iter::once(FontFile {
                         path: PINGFANG.into(),
                         postscript: Some("PingFangSC-Regular".to_owned()),
+                        index: None,
                     })
                     .chain(paths(&[
                         "/System/Library/Fonts/Hiragino Sans GB.ttc",
@@ -1150,6 +1062,7 @@ impl Candidates {
                 math: vec![FontFile {
                     path: fonts.join("cambria.ttc"),
                     postscript: Some("CambriaMath".to_owned()),
+                    index: None,
                 }],
                 fallbacks: vec![
                     system(&["msyh.ttc", "simsun.ttc"]),
@@ -1174,9 +1087,11 @@ impl Candidates {
                 let language =
                     app_language().map_or_else(String::new, |lang| format!(":lang={lang}"));
                 let (asked_mono, asked_ui) = std::thread::scope(|scope| {
-                    let ui = scope.spawn(|| fontconfig(&format!("sans-serif{language}")));
+                    let ui = scope.spawn(|| {
+                        super::fontconfig::best(&format!("sans-serif{language}")).map(|m| m.file)
+                    });
                     (
-                        fontconfig(&format!("monospace{language}")),
+                        super::fontconfig::best(&format!("monospace{language}")).map(|m| m.file),
                         ui.join().ok().flatten(),
                     )
                 });

@@ -15,7 +15,25 @@ use plinth_syntax::Language;
 use crate::Document;
 use crate::EDIT_LIMIT;
 
-/// A direct deletion records a single copy of the selection in undo history.
+/// Auto-pairing options for bracket/quote typing and empty-pair deletion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoPairOptions {
+    /// Whether ASCII brackets/quotes (`()[]{}""''`` `) automatically pair and skip on typing.
+    pub brackets: bool,
+    /// Whether smart curly quotes (`“”`, `‘’`) delete together as an empty pair on Backspace.
+    pub smart_quotes: bool,
+}
+
+impl Default for AutoPairOptions {
+    fn default() -> Self {
+        Self {
+            brackets: true,
+            smart_quotes: false,
+        }
+    }
+}
+
+/// 每超过此大小就分段读取大文件（见 [`Command::Insert`]）。
 const LARGE_DELETE_LIMIT: u64 = 32 << 20;
 
 /// 编辑命令。
@@ -427,6 +445,7 @@ impl Document {
                 sel,
                 &normalize_newlines(s, line_ending),
                 language,
+                self.auto_pair,
             )),
             Command::Paste(s) => Some(edit::paste(text, sel, &normalize_newlines(s, line_ending))),
             Command::InsertLinesAbove(s) => Some(edit::insert_lines_above(
@@ -436,7 +455,7 @@ impl Document {
             )),
             Command::Newline => Some(edit::newline(text, sel, &options)),
             &Command::Backspace { word } => {
-                if !word && inside_empty_pair(text, sel, language) {
+                if !word && inside_empty_pair(text, sel, language, self.auto_pair) {
                     edit::delete_pair(text, sel)
                 } else {
                     edit::backspace(text, sel, word, &options)
@@ -527,7 +546,13 @@ fn normalize_newlines<'a>(s: &'a str, line_ending: &str) -> Cow<'a, str> {
 }
 
 /// 输入文字：单个括号或引号自动补全另一半，有选区时包住选区；右半边已在光标之后时直接跳过。
-fn insert(text: &impl Lines, sel: Selection, s: &str, language: &Language) -> Transaction {
+fn insert(
+    text: &impl Lines,
+    sel: Selection,
+    s: &str,
+    language: &Language,
+    auto_pair: AutoPairOptions,
+) -> Transaction {
     let typing = sel.is_empty() && s.chars().count() == 1;
     let kind = if typing {
         EditKind::Typing
@@ -544,13 +569,21 @@ fn insert(text: &impl Lines, sel: Selection, s: &str, language: &Language) -> Tr
     let prev = sel.from().checked_sub(1).and_then(|pos| text.char_at(pos));
     let wrapping = !sel.is_empty();
 
-    if !wrapping && matches!(c, ')' | ']' | '}' | '"' | '\'' | '`') && next == Some(c) {
+    if !wrapping
+        && auto_pair.brackets
+        && matches!(c, ')' | ']' | '}' | '"' | '\'' | '`')
+        && next == Some(c)
+    {
         return Transaction::new(
             Vec::new(),
             sel,
             Selection::point(sel.head + 1),
             EditKind::Other,
         );
+    }
+
+    if !auto_pair.brackets {
+        return edit::replace_selection(text, sel, s, kind);
     }
 
     let close = match c {
@@ -597,8 +630,13 @@ fn before_gap(next: Option<char>) -> bool {
 /// 光标是否位于空的括号或引号对之间，此时退格同时删除左右两个字符。
 ///
 /// 引号沿用自动补全的判断规则：`"a"|"b"` 中光标两侧的引号分属两个字符串，不构成引号对。
-fn inside_empty_pair(text: &impl Lines, sel: Selection, language: &Language) -> bool {
-    if !sel.is_empty() {
+fn inside_empty_pair(
+    text: &impl Lines,
+    sel: Selection,
+    language: &Language,
+    auto_pair: AutoPairOptions,
+) -> bool {
+    if !sel.is_empty() || !auto_pair.brackets {
         return false;
     }
     let Some(open_at) = sel.head.checked_sub(1) else {
@@ -607,6 +645,9 @@ fn inside_empty_pair(text: &impl Lines, sel: Selection, language: &Language) -> 
     let (Some(open), Some(close)) = (text.char_at(open_at), text.char_at(sel.head)) else {
         return false;
     };
+    if auto_pair.smart_quotes && matches!((open, close), ('“', '”') | ('‘', '’')) {
+        return true;
+    }
     match (open, close) {
         ('(', ')') | ('[', ']') | ('{', '}') => true,
         ('"', '"') => quotes_pair(text, sel.head, open),

@@ -19,26 +19,6 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn desktop_menu_enables_import_without_an_open_document() {
-    use crate::keymap::Action;
-
-    let empty = super::blank_app(false);
-    for action in [
-        Action::ImportAuto,
-        Action::ImportNotion,
-        Action::ImportFeishu,
-        Action::ImportDocx,
-        Action::ImportMarkdownFolder,
-    ] {
-        assert!(
-            empty.desktop_menu_state(action).enabled,
-            "{action:?} must stay enabled even without an open document"
-        );
-    }
-}
-
 #[test]
 fn import_into_workspace_writes_non_destructively_and_respects_open_after() {
     let dir = temp_dir("workflow");

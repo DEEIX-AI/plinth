@@ -32,6 +32,8 @@ pub struct Raw {
     pub preserve_line_breaks: bool,
     /// 实时揭示正文时使用的完整语法开关。
     pub parse_options: plinth_markdown::ParseOptions,
+    /// 纯净写作模式下隐藏所有语法符号（标题 `#`、引用 `>`、行内标记、代码块围栏、数学块原文）。
+    pub hide_syntax: bool,
 }
 
 /// 显示原文的叶子块的种类。
@@ -73,6 +75,7 @@ impl Raw {
             blank_quote_x: None,
             preserve_line_breaks: false,
             parse_options: plinth_markdown::ParseOptions::default(),
+            hide_syntax: false,
         };
         raw.kind = if prose { RawKind::Prose } else { raw.guess() };
         raw
@@ -95,6 +98,12 @@ impl Raw {
     pub fn with_parse_options(mut self, opts: plinth_markdown::ParseOptions) -> Self {
         self.preserve_line_breaks = opts.preserve_line_breaks;
         self.parse_options = opts;
+        self
+    }
+
+    /// 设置是否在实时揭示与块级编辑态中隐藏 Markdown 语法标记。
+    pub fn with_hide_syntax(mut self, hide: bool) -> Self {
+        self.hide_syntax = hide;
         self
     }
 
@@ -314,16 +323,30 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
     };
     let at = raw.caret.checked_sub(body_start).filter(|&c| c <= content);
     let preedit = raw.preedit.as_deref().filter(|_| at.is_some());
-    let mut blocks = plinth_markdown::reveal::reveal_blocks_with_options(
-        &body_text[..content],
-        at,
-        preedit,
-        leading_quote,
-        raw.parse_options,
-    );
+    let mut blocks = if raw.hide_syntax {
+        plinth_markdown::reveal::reveal_blocks_hidden(
+            &body_text[..content],
+            at,
+            preedit,
+            leading_quote,
+            raw.parse_options,
+        )
+    } else {
+        plinth_markdown::reveal::reveal_blocks_with_options(
+            &body_text[..content],
+            at,
+            preedit,
+            leading_quote,
+            raw.parse_options,
+        )
+    };
     for block in &mut blocks {
         if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
-            inline.source = body_start;
+            inline.source = if raw.hide_syntax && inline.map.is_empty() {
+                body_start + inline.source
+            } else {
+                body_start
+            };
         }
     }
     (leading_blanks, blocks, blanks, preedit.is_some())
@@ -350,6 +373,13 @@ impl Cx<'_, '_> {
         };
         match start {
             Some(start) if raw.leaf.start <= start && start <= raw.parsed_end => {
+                if raw.hide_syntax
+                    && (matches!(block, Block::Math(..))
+                        || matches!(block, Block::Code { lang, .. } if matches!(lang.as_str(), "latex" | "math")))
+                {
+                    let _ = std::mem::replace(&mut raw.done, true);
+                    return RawState::Laid;
+                }
                 if std::mem::replace(&mut raw.done, true) {
                     // HTML 块生成的其余各块排在代码框下方，作为该块的渲染结果。
                     return match raw.kind {
@@ -816,6 +846,7 @@ impl Cx<'_, '_> {
             Vec::new()
         };
         let caret = raw.caret;
+        let hide_fence = raw.hide_syntax;
         for (i, line) in text.split('\n').enumerate() {
             let source = u32::try_from(start).unwrap_or(0);
             let source_end = u32::try_from(start + line.len()).unwrap_or(0);
@@ -827,7 +858,7 @@ impl Cx<'_, '_> {
             let item_start = out.items.len() as u32;
             let tb_start = self.text.len();
             let ch_start = self.chars;
-            if fence && !here {
+            if fence && (hide_fence || !here) {
                 if record {
                     line_spans.push(block::CodeLineSpan {
                         items: item_start..item_start,

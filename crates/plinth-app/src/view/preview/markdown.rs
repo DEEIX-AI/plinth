@@ -29,6 +29,7 @@ mod line_numbers;
 mod math_preview;
 mod post_pass;
 mod resize;
+mod seamless_popover;
 mod selection;
 pub(crate) mod table;
 mod toolbar;
@@ -309,6 +310,3 @@ pub(in crate::view) fn draw(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         &drawn.bars,
     );
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

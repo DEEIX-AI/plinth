@@ -107,7 +107,7 @@ impl Failure {
     }
 
     /// 按 `wget` 的退出码 `code` 归类。
-    #[cfg(any(test, not(target_os = "macos")))]
+    #[cfg(not(target_os = "macos"))]
     fn from_wget(code: Option<i32>, stderr: &str) -> Failure {
         match code {
             _ if stderr.contains("407") => Failure::ProxyAuth,

@@ -5,15 +5,17 @@
 
 use std::path::PathBuf;
 
-/// 解析出的字体：所在的文件和要使用的 PostScript 名。
+/// 解析出的字体：所在的文件、PostScript 名以及字体集合中的下标。
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct FontFile {
     /// 字体文件路径。
     pub path: PathBuf,
-    /// 字体的 PostScript 名；`.ttc` 集合中靠该名字确定是第几个字体。
+    /// 字体的 PostScript 名；`.ttc` / `.otc` 集合中靠该名字确定是第几个字体。
     ///
-    /// 为 `None` 时取第一个。
+    /// 为 `None` 时使用 `index`，再否则取第一个。
     pub postscript: Option<String>,
+    /// 字体集合文件中的下标；单个字体文件时为 `None`。
+    pub index: Option<u32>,
 }
 
 impl FontFile {
@@ -22,6 +24,7 @@ impl FontFile {
         FontFile {
             path: path.into(),
             postscript: None,
+            index: None,
         }
     }
 }
@@ -70,24 +73,35 @@ pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<Fac
 
 /// 按字族名和粗体、斜体查找字体文件；字族不存在时返回 `None`。
 ///
-/// macOS 以外的平台先按「字族 Bold Italic」这样的名字查找文件，没有则使用字族本身，此时
-/// `bold`、`italic` 为假。
+/// Linux 上优先通过 libfontconfig 查询；无 fontconfig 时尝试「字族 Bold Italic」等文件名。
+/// 返回的实际样式读取自打开的字体文件。
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn resolve_face(family: &str, bold: bool, italic: bool) -> Option<FaceMatch> {
+    if let Some(found) = super::fontconfig::lookup(family, bold, italic) {
+        return Some(FaceMatch::of(found.file));
+    }
+    if super::fontconfig::available() {
+        return None;
+    }
     let styled = match (bold, italic) {
         (true, true) => Some(format!("{family} Bold Italic")),
         (true, false) => Some(format!("{family} Bold")),
         (false, true) => Some(format!("{family} Italic")),
         (false, false) => None,
     };
-    if let Some(file) = styled.and_then(|name| resolve_file_name(&name)) {
-        return Some(FaceMatch { file, bold, italic });
+    styled
+        .and_then(|name| resolve_file_name(&name))
+        .or_else(|| resolve_file_name(family))
+        .map(FaceMatch::of)
+}
+
+#[cfg(not(target_os = "macos"))]
+impl FaceMatch {
+    /// 从字体文件自身读取实际的粗体、斜体属性；打不开时按常规体处理。
+    fn of(file: FontFile) -> FaceMatch {
+        let (bold, italic) = super::face::actual_style(&file).unwrap_or_default();
+        FaceMatch { file, bold, italic }
     }
-    resolve_file_name(family).map(|file| FaceMatch {
-        file,
-        bold: false,
-        italic: false,
-    })
 }
 
 /// 返回字体目录下的全部文件，每项是（规范化文件名，路径）。
@@ -108,10 +122,77 @@ pub(super) fn font_index() -> &'static [(String, PathBuf)] {
     })
 }
 
-/// 返回文件名匹配字体名 `name` 的字体文件；精确名字与常规体优先于其他前缀匹配。
+/// 返回文件名匹配字体名 `name` 的字体文件；优先打开字族内最接近常规体（400）的可绘制字面，
+/// 结果按规范化名字缓存。
 #[cfg(not(target_os = "macos"))]
 pub(super) fn resolve_file_name(name: &str) -> Option<FontFile> {
-    matching_file_name(name, font_index()).map(|path| FontFile::first(path.clone()))
+    use std::collections::HashMap;
+    use std::sync::{Mutex, PoisonError};
+
+    static FOUND: Mutex<Option<HashMap<String, Option<FontFile>>>> = Mutex::new(None);
+    let lock = || FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = normalize(name);
+    if let Some(found) = lock().as_ref().and_then(|found| found.get(&key)) {
+        return found.clone();
+    }
+    let found = by_file_name(font_index(), name);
+    lock()
+        .get_or_insert_with(HashMap::new)
+        .insert(key, found.clone());
+    found
+}
+
+/// 从 `index` 中文件名前缀匹配 `name` 的可绘制字面里，选出同族且最接近常规体（400）的字面
+/// （见 [`regular_rank`](super::font_list::regular_rank)）。
+#[cfg(not(target_os = "macos"))]
+fn by_file_name(index: &[(String, PathBuf)], name: &str) -> Option<FontFile> {
+    use super::face::{font_count, fonts, load, postscript_name, select};
+    use super::font_list::{family_name, regular_rank};
+
+    let target = normalize(name);
+    if target.is_empty() {
+        return None;
+    }
+    let mut best = None;
+    for (_, path) in index
+        .iter()
+        .filter(|(stem, path)| stem.starts_with(&target) && is_font_file(path))
+    {
+        let Some(data) = load(path) else {
+            continue;
+        };
+        let count = font_count(&data);
+        for (face, font) in fonts(&data) {
+            let file = match count {
+                1 => FontFile::first(path.clone()),
+                _ => FontFile {
+                    path: path.clone(),
+                    postscript: postscript_name(&font),
+                    index: Some(face),
+                },
+            };
+            if select(&data, file.postscript.as_deref(), file.index).is_none() {
+                continue;
+            }
+            let other_family = family_name(&font).is_none_or(|family| normalize(&family) != target);
+            let rank = (other_family, regular_rank(&font));
+            if best.as_ref().is_none_or(|(least, _)| rank < *least) {
+                best = Some((rank, file));
+            }
+        }
+    }
+    best.map(|(_, file)| file)
+        .or_else(|| matching_file_name(name, index).map(|path| FontFile::first(path.clone())))
+}
+
+/// 路径是否为 TrueType / OpenType 字体或集合文件。
+#[cfg(not(target_os = "macos"))]
+pub(super) fn is_font_file(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["ttf", "otf", "ttc", "otc"]
+            .iter()
+            .any(|known| e.eq_ignore_ascii_case(known))
+    })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -339,7 +420,11 @@ mod macos {
         let postscript = unsafe { descriptor.attribute(kCTFontNameAttribute) }
             .and_then(|name| name.downcast::<CFString>().ok())
             .map(|name| name.to_string());
-        path.is_file().then_some(FontFile { path, postscript })
+        path.is_file().then_some(FontFile {
+            path,
+            postscript,
+            index: None,
+        })
     }
 }
 

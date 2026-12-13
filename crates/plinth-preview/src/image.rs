@@ -8,12 +8,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-#[cfg(test)]
-use crate::raster::{ADAM7, decode_png, resize_rows, shrink};
 use crate::raster::{FILE_MAX, KEEP_MAX, decode, decode_fitted, probe_dimensions, sniff};
 pub use crate::raster::{Pixels, decode_bytes, resize};
-#[cfg(all(test, target_os = "macos"))]
-use crate::raster::{decode_jpeg, decode_jpeg_fitted, imageio};
+#[cfg(test)]
+use crate::raster::{decode_png, shrink};
 use crate::svg::{Drawing, Glyphs};
 
 /// 图片内容：位图像素，或 SVG 图形（按显示大小现场绘制，任意缩放都保持清晰）。

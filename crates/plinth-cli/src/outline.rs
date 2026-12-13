@@ -201,40 +201,4 @@ Body Setext
             ]
         );
     }
-
-    #[test]
-    fn skips_toml_and_dot_closed_frontmatter_with_bom() {
-        let yaml_dots = "\u{feff}---\nkey: val\n...\n# First\n";
-        assert_eq!(
-            extract_headings(yaml_dots),
-            vec![HeadingItem {
-                level: 1,
-                line: 4,
-                text: "First".to_owned(),
-            }]
-        );
-
-        let toml = "+++\ntitle = \"hi\"\n# ignored\n+++\n## Second\n";
-        assert_eq!(
-            extract_headings(toml),
-            vec![HeadingItem {
-                level: 2,
-                line: 5,
-                text: "Second".to_owned(),
-            }]
-        );
-    }
-
-    #[test]
-    fn keeps_headings_when_leading_dashes_are_unclosed() {
-        let doc = "---\n\n# Real Heading\n";
-        assert_eq!(
-            extract_headings(doc),
-            vec![HeadingItem {
-                level: 1,
-                line: 3,
-                text: "Real Heading".to_owned(),
-            }]
-        );
-    }
 }

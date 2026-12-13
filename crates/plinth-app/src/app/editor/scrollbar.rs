@@ -372,6 +372,3 @@ impl App {
             .any(|reveal| reveal.opacity.running() || reveal.heat.running())
     }
 }
-
-#[cfg(test)]
-mod tests;

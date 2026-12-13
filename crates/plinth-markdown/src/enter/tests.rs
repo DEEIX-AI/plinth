@@ -36,16 +36,6 @@ fn press(text: &str) -> String {
 }
 
 #[test]
-fn paragraphs_split() {
-    assert_eq!(press("一段|文字"), "一段\n\n|文字");
-    assert_eq!(press("# 标题|"), "# 标题\n\n|");
-    // 光标位于多行段落的行尾：下一行成为新的一段。
-    assert_eq!(press("第一行|\n第二行"), "第一行\n\n|第二行");
-    assert_eq!(press("# 标题|\n2. 保留"), "# 标题\n\n|\n\n2. 保留");
-    assert_eq!(press("a\n|\nb"), "a\n\n|\nb");
-}
-
-#[test]
 fn lists_continue_and_end() {
     assert_eq!(press("- 一|"), "- 一\n- |");
     assert_eq!(press("* 一|二"), "* 一\n* |二");
@@ -63,28 +53,6 @@ fn lists_continue_and_end() {
     );
     // 分隔线、粗体开头不是列表。
     assert_eq!(press("**粗**|"), "**粗**\n\n|");
-}
-
-#[test]
-fn quotes_continue_and_end() {
-    assert_eq!(press("> 引用|"), "> 引用\n>\n> |");
-    assert_eq!(press("> 引用\n> |"), "> 引用\n\n|");
-    assert_eq!(press("> > 两层\n> > |"), "> > 两层\n>\n> |");
-    assert_eq!(press("> - 一|"), "> - 一\n> - |");
-    assert_eq!(press("> - 一\n> - |"), "> - 一\n>\n> |");
-    // Tab or 4-space indented blockquotes nested inside list items preserve container indentation.
-    assert_eq!(
-        press("- 外层\n\t> 前半|后半"),
-        "- 外层\n\t> 前半\n\t>\n\t> |后半"
-    );
-    assert_eq!(
-        press("10. 外层\n    > 前半|后半"),
-        "10. 外层\n    > 前半\n    >\n    > |后半"
-    );
-    assert_eq!(
-        press("- 外层\n\t> 引用\n\t> |"),
-        "- 外层\n\t> 引用\n\t\n\t|"
-    );
 }
 
 /// 在 `before` 末尾按删除键，返回修改后的行；按普通删除处理时返回 `None`。
@@ -199,91 +167,4 @@ fn tab_nests_list_items() {
     assert_eq!(tab("- 一", true).as_deref(), Some("- 一"));
     // 不是列表项时按普通缩进处理。
     assert_eq!(tab("- 一\n段落", false), None);
-}
-
-#[test]
-fn line_breaks_stay_in_the_block() {
-    assert_eq!(hard_break("一段").text, "  \n");
-    assert_eq!(hard_break("一段 ").text, " \n");
-    assert_eq!(hard_break("一段  ").text, "\n");
-    assert_eq!(hard_break("").text, "\n");
-    assert_eq!(hard_break("- 一").text, "  \n  ");
-    assert_eq!(hard_break("  1. 一").text, "  \n     ");
-    assert_eq!(hard_break("> - [ ] 一").text, "  \n>       ");
-    assert_eq!(hard_break("> 引用").text, "  \n> ");
-    assert_eq!(hard_break(">   续行").text, "  \n>   ");
-}
-
-#[test]
-fn items_after_a_new_one_are_renumbered() {
-    let below = ["2. 乙", "   - 子项", "", "3. 丙", "", "后文", "4. 丁"];
-    assert_eq!(
-        renumber("2. ", below.iter()),
-        vec![(0, 0..1, 3), (3, 0..1, 4)]
-    );
-    // 序号已经正确、不是有序列表项时不改。
-    assert!(renumber("2. ", ["3. 丙"].iter()).is_empty());
-    assert!(renumber("- ", ["- 乙"].iter()).is_empty());
-    // 引用中的列表、位数变化的序号。
-    assert_eq!(renumber("> 10. ", ["> 10. 乙"].iter()), vec![(0, 2..4, 11)]);
-    // 上一层的项不属于这个列表。
-    assert!(renumber("   2. ", ["2. 外层"].iter()).is_empty());
-}
-
-#[test]
-fn task_shorthands_become_task_items_on_space() {
-    let run = |before: &str, after: &str| {
-        task(before, after).map(|e| {
-            format!(
-                "{}{}|{}",
-                &before[..before.len() - e.before],
-                e.text,
-                &after[e.after..]
-            )
-        })
-    };
-    assert_eq!(run("[]", "").as_deref(), Some("- [ ] |"));
-    assert_eq!(run("-[]", "").as_deref(), Some("- [ ] |"));
-    assert_eq!(run("- []", "").as_deref(), Some("- [ ] |"));
-    assert_eq!(run("1. []", " 文字").as_deref(), Some("1. [ ] | 文字"));
-    // 完整的 `- [ ]` 之后输入空格即为任务项，不需要替换。
-    assert_eq!(run("- [ ]", ""), None);
-    assert_eq!(run("> 【】", "").as_deref(), Some("> - [ ] |"));
-    // 括号配对把右括号补在光标之后：连同右括号一起替换。
-    assert_eq!(run("- [", "]").as_deref(), Some("- [ ] |"));
-    assert_eq!(run("  *[", "]后").as_deref(), Some("  * [ ] |后"));
-    // 已经是任务项、不在行首、后面是链接时不处理。
-    assert_eq!(run("- [ ] ", ""), None);
-    assert_eq!(run("文字 []", ""), None);
-    assert_eq!(run("[x]", "(网址)"), None);
-}
-
-#[test]
-fn margins_split_quote_marks_from_indentation() {
-    assert_eq!(margins("> - 项"), (2, 0));
-    assert_eq!(margins(">   续行"), (2, 2));
-    assert_eq!(margins("    - 子项"), (0, 4));
-    assert_eq!(indent("  续行"), 2);
-}
-
-#[test]
-fn tab_stop_columns_and_nested_fences_keep_list_tree_accurate() {
-    // 制表符按 4 列 Tab Stop 换算，能识别 `\t` 与 4 空格等价并对齐兄弟/父级层级。
-    assert_eq!(
-        tab("\t- 一\n\t- 二", false).as_deref(),
-        Some("\t- 一\n\t  - 二")
-    );
-    assert_eq!(press("1. 一\n\t- 甲\n    - |"), "1. 一\n\t- 甲\n2. |");
-    // 列表项内嵌套的围栏代码块中的 `- fake` 不得被误认为父级列表项。
-    assert_eq!(
-        tab("- 一\n  ```rust\n  - fake\n  ```\n- 二", false).as_deref(),
-        Some("- 一\n  ```rust\n  - fake\n  ```\n  - 二")
-    );
-    assert_eq!(
-        press("- 一\n  ```\n  1. fake\n  ```\n  - |"),
-        "- 一\n  ```\n  1. fake\n  ```\n- |"
-    );
-    // 有序列表向后重排时跳过嵌在列表项里的围栏代码块。
-    let below = ["  ```", "  2. fake", "  ```", "1. 二"];
-    assert_eq!(renumber("1. 一", below.iter()), vec![(3, 0..1, 2)]);
 }

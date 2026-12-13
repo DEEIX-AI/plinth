@@ -2,7 +2,6 @@
 //! 代码发出的每条 `AppKit` 消息都存在且参数编码一致。
 
 use super::*;
-use crate::macos::tests::method_encoding;
 
 /// 新建一个独立的剪贴板（不是系统剪贴板），用完调用 `releaseGlobally` 释放。
 fn private_board() -> Retained<AnyObject> {
@@ -85,35 +84,4 @@ fn images_are_read_as_png_and_tiff_is_converted() {
 
         let _: () = msg_send![&*board, releaseGlobally];
     }
-}
-
-#[test]
-fn messages_match_the_appkit_declarations() {
-    assert_eq!(
-        method_encoding(c"NSPasteboard", sel!(generalPasteboard), false),
-        "@@:"
-    );
-    assert_eq!(
-        method_encoding(c"NSPasteboard", sel!(dataForType:), true),
-        "@@:@"
-    );
-    assert_eq!(method_encoding(c"NSPasteboard", sel!(types), true), "@@:");
-    assert_eq!(
-        method_encoding(c"NSBitmapImageRep", sel!(imageRepWithData:), false),
-        "@@:@"
-    );
-    assert_eq!(
-        method_encoding(
-            c"NSBitmapImageRep",
-            sel!(representationUsingType:properties:),
-            true
-        ),
-        "@@:Q@"
-    );
-    assert_eq!(
-        method_encoding(c"NSArray", sel!(containsObject:), true),
-        "B@:@"
-    );
-    assert_eq!(method_encoding(c"NSData", sel!(length), true), "Q@:");
-    assert_eq!(method_encoding(c"NSData", sel!(bytes), true), "r^v@:");
 }

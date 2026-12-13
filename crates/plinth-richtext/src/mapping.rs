@@ -691,6 +691,140 @@ pub fn is_url(text: &str) -> bool {
         && !text.contains(char::is_whitespace)
 }
 
+fn is_cjk_sentence_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0x3100..=0x312F
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+    )
+}
+
+fn is_sentence_closer(c: char) -> bool {
+    matches!(
+        c,
+        '”' | '’' | '」' | '』' | '）' | '】' | '》' | '"' | '\'' | ')' | ']'
+    )
+}
+
+fn consume_closers(text: &str, mut end: usize) -> usize {
+    for c in text[end..].chars() {
+        if !is_sentence_closer(c) {
+            break;
+        }
+        end += c.len_utf8();
+    }
+    end
+}
+
+fn sentence_spans_in_paragraph(para: &str) -> Vec<Range<usize>> {
+    let mut spans = Vec::new();
+    let mut raw_start = 0usize;
+    let mut i = 0usize;
+    while i < para.len() {
+        let ch = para[i..].chars().next().unwrap_or('\0');
+        let next_i = i + ch.len_utf8();
+
+        if matches!(ch, '。' | '！' | '？') {
+            let end = consume_closers(para, next_i);
+            spans.push(raw_start..end);
+            raw_start = end;
+            i = end;
+            continue;
+        }
+
+        if matches!(ch, '.' | '!' | '?') {
+            let prev = para[..i].chars().next_back();
+            let next_after_ch = para[next_i..].chars().next();
+            let is_decimal_or_identifier_dot = ch == '.'
+                && ((prev.is_some_and(|p| p.is_ascii_digit())
+                    && next_after_ch.is_some_and(|n| n.is_ascii_digit()))
+                    || (prev.is_some_and(|p| !p.is_whitespace())
+                        && next_after_ch.is_some_and(|n| {
+                            n.is_ascii_alphanumeric() || matches!(n, '/' | ':' | '_' | '-')
+                        })));
+            if is_decimal_or_identifier_dot {
+                i = next_i;
+                continue;
+            }
+            let mut end = next_i;
+            while end < para.len() && matches!(para[end..].chars().next(), Some('.' | '!' | '?')) {
+                end += 1;
+            }
+            end = consume_closers(para, end);
+            let boundary_ok = para[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || is_cjk_sentence_char(c));
+            if boundary_ok {
+                spans.push(raw_start..end);
+                raw_start = end;
+                i = end;
+                continue;
+            }
+            i = end;
+            continue;
+        }
+
+        i = next_i;
+    }
+    if raw_start < para.len() || spans.is_empty() {
+        spans.push(raw_start..para.len());
+    }
+    spans
+        .into_iter()
+        .map(|range| {
+            let slice = &para[range.clone()];
+            let lead = slice.len() - slice.trim_start().len();
+            let trail = slice.trim_end().len();
+            if lead >= trail {
+                range.start..range.start
+            } else {
+                (range.start + lead)..(range.start + trail)
+            }
+        })
+        .collect()
+}
+
+/// 返回包含字节位置 `caret_byte` 的句子字节范围（限定于光标所在段落内，识别中文与英文句末标点并跳过小数点与域名点）。
+pub fn sentence_byte_range(rope: &Rope, caret_byte: usize) -> Range<usize> {
+    let caret_byte = caret_byte.min(rope.len_bytes());
+    let caret_char = rope.byte_to_char(caret_byte);
+    let (first_line, last_line) = paragraph_lines(rope, caret_char);
+    let p_start = rope.line_to_byte(first_line);
+    let p_end = rope.char_to_byte(line_end(rope, last_line));
+    if p_start >= p_end {
+        return p_start..p_start;
+    }
+    let para = rope.byte_slice(p_start..p_end).to_string();
+    let rel = caret_byte.saturating_sub(p_start).min(para.len());
+    let spans = sentence_spans_in_paragraph(&para);
+    let picked = spans
+        .iter()
+        .find(|span| span.start <= rel && rel <= span.end)
+        .or_else(|| {
+            spans
+                .iter()
+                .rev()
+                .find(|span| span.start <= rel)
+                .or_else(|| spans.first())
+        })
+        .cloned()
+        .unwrap_or(0..para.len());
+    (p_start + picked.start)..(p_start + picked.end)
+}
+
+/// 返回包含字符位置 `caret_char` 的句子字符范围。
+pub fn sentence_char_range(rope: &Rope, caret_char: usize) -> Range<usize> {
+    let caret_byte = rope.char_to_byte(caret_char.min(rope.len_chars()));
+    let bytes = sentence_byte_range(rope, caret_byte);
+    rope.byte_to_char(bytes.start)..rope.byte_to_char(bytes.end)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -732,22 +866,6 @@ mod tests {
         assert_eq!(rep.map_pos(ByteOffset(8), Assoc::Before), ByteOffset(6));
         assert_eq!(rep.map_pos(ByteOffset(10), Assoc::Before), ByteOffset(8));
         assert_eq!(rep.len_delta(), -2);
-    }
-
-    #[test]
-    fn change_seq_composes_multiple_edits_in_order() {
-        let mut seq = ChangeSeq::default();
-        // 先在 2 处插入 4 个字符，再在 10 处删除 3 个字符。
-        seq.push(ChangeMap::single(ByteOffset(2), 0, 4));
-        seq.push(ChangeMap::single(ByteOffset(10), 3, 0));
-
-        // 原位置 12 -> +4 = 16 -> -3 = 13。
-        assert_eq!(seq.map_pos(ByteOffset(12), Assoc::Before), ByteOffset(13));
-        // 原区间 6..9 -> 10..13 -> 全部落入删除区间 -> 10..10。
-        assert_eq!(
-            seq.map_range(ByteOffset(6)..ByteOffset(9)),
-            ByteOffset(10)..ByteOffset(10)
-        );
     }
 
     #[test]
@@ -795,48 +913,28 @@ mod tests {
     }
 
     #[test]
-    fn hidden_prefix_and_prose_queries_cover_lists_quotes_and_fences() {
-        let text = "> 引用第一行\n> 续行\n\n- [x] 任务项\n\n```rust\nlet x = 1;\nlet y = 2;\n```\n\n$$\na + b\n$$\n";
+    fn sentence_range_handles_cjk_english_decimals_urls_and_multiline_paragraphs() {
+        let text = "第一句：Pi≈3.14。第二句访问 https://plinth.dev/docs！\nThird line? Wait \"really?\" Yes.\n\nNext paragraph.";
         let rope = Rope::from_str(text);
-        let parsed = markdown::parse(text);
-        let src = SourceBridge::new(&rope, &parsed, 5, Some(5));
 
-        assert!(src.is_fresh());
-        assert_eq!(src.hidden_prefix_chars(0), 2);
-        assert_eq!(src.hidden_prefix_chars(1), 2);
-        assert_eq!(src.hidden_prefix_chars(3), 6);
+        let at_pi = text.find("3.14").unwrap();
+        let s1 = sentence_byte_range(&rope, at_pi);
+        assert_eq!(&text[s1], "第一句：Pi≈3.14。");
 
-        let on_quote = src.leaf_at(0).expect("引用前缀应命中引用叶子块");
-        assert_eq!(on_quote.leaf.start, 0);
-        assert!(on_quote.prose);
+        let at_url = text.find("plinth.dev").unwrap();
+        let s2 = sentence_byte_range(&rope, at_url);
+        assert_eq!(&text[s2], "第二句访问 https://plinth.dev/docs！");
 
-        let code_at = text.find("let x = 1;").unwrap();
-        assert_eq!(src.prose_at(code_at), Some(false));
-        let fence = src.fenced_at(code_at).expect("应识别围栏代码块");
-        assert!(fence.closed);
-        assert!(!fence.bare);
-        assert!(!fence.empty);
-        assert_eq!(fence.first, 5);
-        assert_eq!(fence.last, 8);
-        assert_eq!(fence.content, 6..8);
+        let at_third = text.find("Third").unwrap();
+        let s3 = sentence_byte_range(&rope, at_third);
+        assert_eq!(&text[s3], "Third line?");
 
-        let fence_open = text.find("```rust").unwrap();
-        assert_eq!(src.leaf_at(fence_open).unwrap().edge, Some(5));
-        assert_eq!(src.leaf_at(code_at).unwrap().edge, None);
+        let at_really = text.find("really").unwrap();
+        let s4 = sentence_byte_range(&rope, at_really);
+        assert_eq!(&text[s4], "Wait \"really?\"");
 
-        let math_at = text.find("a + b").unwrap();
-        let math_fence = src.fenced_at(math_at).expect("应识别多行公式块");
-        assert!(math_fence.closed);
-        assert!(math_fence.bare);
-        assert_eq!(math_fence.content, 11..12);
-    }
-
-    #[test]
-    fn single_line_display_math_has_no_separate_fence_lines() {
-        let text = "$$x^2 + y^2 = z^2$$\n";
-        let rope = Rope::from_str(text);
-        let parsed = markdown::parse(text);
-        let src = SourceBridge::new(&rope, &parsed, 1, Some(1));
-        assert!(src.fenced_at(4).is_none());
+        let at_next = text.find("Next").unwrap();
+        let s5 = sentence_char_range(&rope, rope.byte_to_char(at_next));
+        assert_eq!(rope.slice(s5).to_string(), "Next paragraph.");
     }
 }

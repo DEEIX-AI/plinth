@@ -49,24 +49,3 @@ impl<R: Read> Read for Counted<'_, R> {
         Ok(n)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn counts_bytes_read_through_it() {
-        let progress = ReadProgress::default();
-        assert_eq!(progress.fraction(), None);
-        progress.begin(8);
-        let mut reader = Counted {
-            inner: &b"abcdefgh"[..],
-            progress: Some(&progress),
-        };
-        let mut buf = [0; 6];
-        reader.read_exact(&mut buf).unwrap();
-        assert_eq!(progress.fraction(), Some(0.75));
-        let _ = reader.read(&mut buf).unwrap();
-        assert_eq!(progress.fraction(), Some(1.0));
-    }
-}

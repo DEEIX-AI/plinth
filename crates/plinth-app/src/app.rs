@@ -276,6 +276,9 @@ pub enum UserEvent {
     /// 后台文档导出完成。
     #[cfg(not(target_arch = "wasm32"))]
     ExportDone(Box<crate::app::export::ExportOutcome>),
+    /// 后台打印 PDF 生成完成。
+    #[cfg(not(target_arch = "wasm32"))]
+    PrintDone(Box<crate::app::export::ExportOutcome>),
     /// 后台删除或移入废纸篓完成。
     TrashDone(Box<crate::app::input::context_menu::TrashOutcome>),
     #[cfg(target_os = "macos")]
@@ -890,6 +893,11 @@ pub struct App {
     pub(crate) word_highlights: Vec<(usize, WordHighlight)>,
     /// AI 内容归属的窗口级开关缓存与近期粘贴上下文。
     pub(crate) attribution: editor::attribution::AttributionState,
+    /// 源码模式下的英文拼写检查问题缓存与可见文档。
+    pub(crate) source_spell: editor::spell::SourceSpellState,
+    /// 测试中记录最近一次触发「打印…」生成的临时 PDF 路径。
+    #[cfg(test)]
+    pub(crate) last_print_pdf: Option<std::path::PathBuf>,
 
     // 快速打开
     /// 与磁盘的同步：目录的监视，以及文件在后台的读取、保存和改动。
@@ -938,8 +946,21 @@ impl App {
     /// 标记画面为脏，下一帧完整重绘，并使底层静态快照失效。
     pub(crate) fn request_redraw(&mut self) {
         self.frame.dirty = true;
+        self.frame.damage = lifecycle::FrameDamage::Full;
         self.frame.backdrop.invalidate();
         self.fetch_tree();
+    }
+
+    /// 标记画面为脏并声明下一帧仅需重绘逻辑像素矩形 `rect`（如已有全量请求则保留全量）。
+    pub(crate) fn request_damage_redraw(&mut self, rect: Rect) {
+        self.frame.dirty = true;
+        match &mut self.frame.damage {
+            lifecycle::FrameDamage::Idle => {
+                self.frame.damage = lifecycle::FrameDamage::Partial(vec![rect]);
+            }
+            lifecycle::FrameDamage::Partial(rects) => rects.push(rect),
+            lifecycle::FrameDamage::Full => {}
+        }
     }
 
     /// 标记画面为脏，但声明本帧变更仅发生在顶层浮层/模态卡片内部，保留底层静态主区快照可复用。
@@ -1145,6 +1166,8 @@ impl App {
             && self.panels.tree.overflow.is_none()
             && self.panels.global.overflow.is_none()
             && self.preview.markdown.diagram.is_none()
+            && !self.has_seamless_popover()
+            && self.preview.markdown.link_hover.is_none()
             && self.panes.drop.is_none()
             && self.overlays.tooltip.link.borrow().is_none()
             && !self.animating()

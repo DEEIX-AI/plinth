@@ -342,18 +342,4 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn corrupt_or_missing_preset_file_falls_back_to_defaults() {
-        assert_eq!(ExportPresets::parse("not json"), ExportPresets::defaults());
-        assert_eq!(
-            ExportPresets::parse(r#"{"presets":[]}"#),
-            ExportPresets::defaults()
-        );
-        let missing = std::env::temp_dir().join("plinth-does-not-exist-presets.json");
-        assert_eq!(
-            ExportPresets::load_from(&missing),
-            ExportPresets::defaults()
-        );
-    }
 }

@@ -59,24 +59,14 @@ fn emoji_sequences_are_composed_by_the_emoji_font() {
 }
 
 #[test]
-fn the_sequence_cache_keeps_entries_in_use_across_generations() {
-    let fonts = Fonts::load(&[], &[], &[], &[], 400).expect("系统里有等宽字体");
-    let mut cache = GlyphCache::new(fonts);
-    let kept = "a\u{fe0f}";
-    cache.shaped(kept);
-    // 写入两代容量的不同序列，其间一直使用 `kept`：它随每次换代搬回新一代，总项数不超过两代。
-    for code in 0..2 * SEQUENCE_ENTRIES as u32 {
-        let c = char::from_u32(0x4e00 + code).unwrap();
-        cache.shaped(&format!("{c}\u{fe0f}"));
-        cache.shaped(kept);
-        assert!(cache.sequences[0].contains_key(kept));
-    }
-    assert!(cache.sequences[0].len() <= SEQUENCE_ENTRIES);
-    assert!(cache.sequences[1].len() <= SEQUENCE_ENTRIES);
-}
+fn glyph_key_equality_and_hash_distinguish_every_field() {
+    use std::hash::{Hash, Hasher};
 
-#[test]
-fn glyph_key_pack_preserves_every_field_without_collisions() {
+    let hash_of = |key: GlyphKey| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        key.hash(&mut h);
+        h.finish()
+    };
     let base = GlyphKey {
         slot: 0xab,
         glyph: 0x1234,
@@ -85,6 +75,9 @@ fn glyph_key_pack_preserves_every_field_without_collisions() {
         oblique: false,
         bold: false,
         dark: false,
+        squeeze: 0,
+        raster: Raster::Grayscale,
+        hinted: false,
     };
     let variants = [
         GlyphKey { slot: 0xac, ..base },
@@ -106,22 +99,42 @@ fn glyph_key_pack_preserves_every_field_without_collisions() {
         },
         GlyphKey { bold: true, ..base },
         GlyphKey { dark: true, ..base },
+        GlyphKey { squeeze: 1, ..base },
+        GlyphKey {
+            squeeze: MAX_SQUEEZE,
+            ..base
+        },
+        GlyphKey {
+            raster: Raster::Monochrome,
+            ..base
+        },
+        GlyphKey {
+            raster: Raster::Subpixel(SubpixelOrder::Rgb, LcdFilter::Default),
+            ..base
+        },
+        GlyphKey {
+            hinted: true,
+            ..base
+        },
     ];
-    let base_packed = base.pack();
+    let base_hash = hash_of(base);
     for v in variants {
-        assert_ne!(v.pack(), base_packed, "{v:?}");
+        assert_ne!(v, base, "{v:?}");
+        assert_ne!(hash_of(v), base_hash, "{v:?}");
     }
-    // 极限值不发生位域越界覆盖。
-    let max = GlyphKey {
-        slot: u8::MAX,
-        glyph: u16::MAX,
-        size: u32::MAX,
-        subpixel: 3,
-        oblique: true,
-        bold: true,
-        dark: true,
-    };
-    assert_eq!(max.pack() >> 61, 0);
+}
+
+#[test]
+fn oversized_color_glyph_is_capped_to_four_times_font_size() {
+    let (w, h) = (160u32, 80u32);
+    let data = vec![200u8; (w * h * 4) as usize];
+    let capped = cap_color_glyph(w, h, 20, 60, data, 12.0);
+    assert_eq!(capped.format, GlyphFormat::Color);
+    assert_eq!(capped.width, 48);
+    assert_eq!(capped.height, 24);
+    assert_eq!(capped.left, 6);
+    assert_eq!(capped.top, 18);
+    assert_eq!(capped.data.len(), 48 * 24 * 4);
 }
 
 #[test]

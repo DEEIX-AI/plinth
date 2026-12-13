@@ -507,6 +507,8 @@ pub struct Document {
     locked: bool,
     /// Whether this tab is pinned at the left of its tab strip.
     pinned: bool,
+    /// Auto-pairing behavior applied on typing and pair deletion.
+    pub auto_pair: editing::command::AutoPairOptions,
     /// 所在的窗口是否把全部文档设为只读（见 [`Editor::set_all_locked`](crate::Editor)）。
     all_locked: bool,
     /// 无法显示的文件：标签中只显示原因。
@@ -652,6 +654,7 @@ impl Document {
             readonly: false,
             locked: false,
             pinned: false,
+            auto_pair: Default::default(),
             all_locked: false,
             unsupported: None,
             picture: None,

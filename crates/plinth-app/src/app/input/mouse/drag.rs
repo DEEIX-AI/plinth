@@ -149,6 +149,7 @@ impl App {
 
         if self.pointer.drag == Drag::None {
             self.update_block_hover(x, y);
+            self.update_seamless_link_hover(x, y);
         }
         let hover = self.hover_here(x, y);
         self.set_hover(hover);

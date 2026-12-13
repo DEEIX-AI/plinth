@@ -24,6 +24,38 @@ pub(super) mod terminal_layout;
 pub(super) mod title_bar;
 pub(super) mod window;
 
+/// 下一帧待重绘的脏区范围。
+#[derive(Debug, Clone, Default)]
+pub(in crate::app) enum FrameDamage {
+    /// 无未决脏区（仍可检测纯垂直滚动等增量变化）。
+    Idle,
+    /// 仅需重绘指定的逻辑像素区域（例如非硬件光标下的单行闪烁）。
+    Partial(Vec<Rect>),
+    /// 全帧重绘。
+    #[default]
+    Full,
+}
+
+/// 上一帧纯文本编辑区的视图快照，用于判定下一帧是否符合整块像素滚动搬运条件。
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::app) struct ScrollSnapshot {
+    pub(in crate::app) doc_id: plinth_editor::DocumentId,
+    pub(in crate::app) revision: u64,
+    pub(in crate::app) selection: plinth_core::Selection,
+    pub(in crate::app) extra_selections_len: usize,
+    pub(in crate::app) scroll_y: f32,
+    pub(in crate::app) scroll_x: f32,
+    pub(in crate::app) text_area: Rect,
+    pub(in crate::app) gutter_area: Rect,
+    pub(in crate::app) editor_area: Rect,
+    pub(in crate::app) window_area: Rect,
+    pub(in crate::app) scale: f32,
+    pub(in crate::app) blink_visible: bool,
+    pub(in crate::app) editor_focused: bool,
+    pub(in crate::app) dark: bool,
+    pub(in crate::app) hover: Hover,
+}
+
 /// 帧的绘制与呈现：渲染器、下一帧的安排和测量。
 pub(crate) struct FrameState {
     /// 渲染器；尚未创建时为 `None`。
@@ -46,6 +78,10 @@ pub(crate) struct FrameState {
     presented: usize,
     /// 是否需要重新绘制。
     pub(in crate::app) dirty: bool,
+    /// 下一帧请求重绘的脏区声明。
+    pub(in crate::app) damage: FrameDamage,
+    /// 上一次成功呈现的纯文本编辑区滚动状态快照。
+    pub(in crate::app) scroll_snapshot: Option<ScrollSnapshot>,
     /// 静态底层主区的像素快照缓存：模态对话框/提示框或高频局部浮层刷新时复用，跳过主区重绘。
     pub(crate) backdrop: crate::ui::SurfaceCache<()>,
 }

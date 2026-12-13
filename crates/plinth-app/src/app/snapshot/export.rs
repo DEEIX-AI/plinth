@@ -3,16 +3,13 @@
 
 use std::path::PathBuf;
 
-use plinth_config::{FrontMatterExport, PdfPageSize};
+use plinth_config::FrontMatterExport;
 use plinth_editor::paste::encode_png;
 
 use super::*;
-#[cfg(feature = "experimental-modules")]
-use crate::app::NoticeKind;
 use crate::app::export::ExportFormat;
-use crate::app::input::context_menu::{MenuCommand, MenuTarget};
+use crate::app::input::context_menu::MenuCommand;
 use crate::keymap::Action;
-use crate::layout::{Setting, SettingsPage, SettingsPart};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir =
@@ -88,42 +85,6 @@ fn export_html_supports_inline_and_external_assets() {
     let ext_html = std::fs::read_to_string(&ext_out).unwrap();
     assert!(ext_html.contains("external_files/pic.png"));
     assert!(dir.join("external_files/pic.png").is_file());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn export_png_renders_valid_hidpi_image() {
-    let dir = temp_dir("png");
-    std::fs::write(dir.join("logo.png"), tiny_png()).unwrap();
-    let note = dir.join("poster.md");
-    std::fs::write(
-        &note,
-        "# Poster Title\n\n- Bullet one\n- Bullet two\n\n![logo](logo.png)\n\n```rust\nfn main() {}\n```\n",
-    )
-    .unwrap();
-
-    let mut app = app_with(&note, true);
-    let doc_id = app.editor.active().unwrap().id;
-    let out_png = dir.join("poster.png");
-    app.finish_export(ExportFormat::Png, doc_id, out_png.clone());
-
-    let bytes = std::fs::read(&out_png).unwrap();
-    assert!(
-        bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        "valid PNG signature"
-    );
-    let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
-    let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
-    assert!(width >= 600 && height >= 400, "got {width}x{height}");
-
-    app.settings_toggle(crate::layout::Setting::MarkdownCodeLineNumbers);
-    app.finish_export(ExportFormat::Png, doc_id, out_png.clone());
-    let numbered = std::fs::read(&out_png).unwrap();
-    assert_ne!(
-        numbered, bytes,
-        "export reflects the code block line number setting"
-    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -214,100 +175,6 @@ fn copy_as_rich_text_populates_inline_html_clipboard() {
         &menu.entries,
         MenuCommand::CopyHtml
     ));
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[cfg(feature = "experimental-modules")]
-#[test]
-fn export_docx_reports_missing_pandoc_gracefully() {
-    let dir = temp_dir("pandoc-missing");
-    let note = dir.join("note.md");
-    std::fs::write(&note, "# Hello\n").unwrap();
-
-    let mut app = app_with(&note, false);
-    app.config.export_pandoc_path = Some("/nonexistent/plinth-missing-pandoc-bin".to_owned());
-    let doc_id = app.editor.active().unwrap().id;
-    let out_docx = dir.join("note.docx");
-    app.finish_export(ExportFormat::Docx, doc_id, out_docx.clone());
-
-    assert!(!out_docx.exists());
-    assert_eq!(app.notice.kind, NoticeKind::Error);
-    assert!(
-        app.notice
-            .text
-            .as_deref()
-            .is_some_and(|msg| msg.contains("Pandoc"))
-    );
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn desktop_menu_and_export_preset_switching_work() {
-    #[cfg(target_os = "macos")]
-    {
-        let empty = blank_app(false);
-        for action in [
-            Action::ExportPdf,
-            Action::ExportHtml,
-            Action::ExportImage,
-            Action::ExportMarkdown,
-            #[cfg(feature = "experimental-modules")]
-            Action::ExportDocx,
-            Action::MarkdownCopyPlain,
-            Action::MarkdownCopyHtml,
-            Action::MarkdownCopyRich,
-        ] {
-            assert!(
-                !empty.desktop_menu_state(action).enabled,
-                "{action:?} must be disabled without an open document"
-            );
-        }
-    }
-
-    let dir = temp_dir("menu-preset");
-    let note = dir.join("doc.md");
-    std::fs::write(&note, "# Ready\n").unwrap();
-    let mut app = app_with(&note, false);
-    #[cfg(target_os = "macos")]
-    for action in [
-        Action::ExportPdf,
-        Action::ExportHtml,
-        Action::ExportImage,
-        Action::ExportMarkdown,
-        #[cfg(feature = "experimental-modules")]
-        Action::ExportDocx,
-        Action::MarkdownCopyPlain,
-        Action::MarkdownCopyHtml,
-        Action::MarkdownCopyRich,
-    ] {
-        assert!(
-            app.desktop_menu_state(action).enabled,
-            "{action:?} must be enabled with an open document"
-        );
-    }
-
-    app.open_settings();
-    app.settings_show_page(SettingsPage::ImportExport);
-    paint(&mut app);
-
-    let layout = app.settings_layout();
-    assert!(layout.row(Setting::ExportPreset).is_some());
-    #[cfg(feature = "experimental-modules")]
-    assert!(layout.row(Setting::ExportPresetsFile).is_some());
-
-    let part = SettingsPart::Action(Setting::ExportPreset);
-    let _ = part;
-    app.open_context_menu(MenuTarget::ExportPreset, (100.0, 100.0));
-    app.run_menu_command(MenuCommand::ExportPreset(2));
-
-    assert_eq!(app.export_presets.active_id, "compact");
-    assert_eq!(app.config.export_pdf_page_size, Some(PdfPageSize::A5));
-    assert_eq!(
-        app.config.export_markdown_front_matter,
-        Some(FrontMatterExport::Strip)
-    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

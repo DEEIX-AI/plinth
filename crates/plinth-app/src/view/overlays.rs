@@ -15,6 +15,9 @@ use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
 use crate::ui;
 
+mod picker_rows;
+use picker_rows::*;
+
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
 pub(super) fn draw_search(app: &mut App, frame: &mut Frame<'_>) {
     // 绘制时需要更新输入框中记录的几何信息：先将输入框从 `app` 中取出，绘制后放回。
@@ -351,6 +354,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-local-history-count",
                 count = app_mut.overlays.picker.hits.len()
             )
+        } else if app_mut.overlays.picker.templates {
+            t!(
+                "workspace-template-picker-count",
+                count = app_mut.overlays.picker.hits.len()
+            )
         } else if app_mut.overlays.picker.languages {
             let count = plinth_syntax::languages().len();
             t!("workspace-picker-languages", count = count)
@@ -435,6 +443,8 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         t!("workspace-picker-folders-placeholder")
     } else if app.overlays.picker.local_history {
         t!("workspace-local-history-placeholder")
+    } else if app.overlays.picker.templates {
+        t!("workspace-template-picker-placeholder")
     } else if app.overlays.picker.languages {
         t!("workspace-picker-languages-placeholder")
     } else if app.overlays.picker.themes {
@@ -473,6 +483,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.overlays.picker.local_history {
         draw_local_history_rows(app, frame, &parts);
+        return;
+    }
+    if app.overlays.picker.templates {
+        draw_template_rows(app, frame, &parts);
         return;
     }
     if app.overlays.picker.languages {
@@ -789,123 +803,6 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     }
 }
 
-/// 绘制语言列表：当前文档的语言前面打勾，名字中命中查询的字标出，右侧淡色写出扩展名。
-fn draw_language_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
-    use crate::app::LanguageRow;
-    let p = &app.palette;
-    let list = parts.list;
-    if app.overlays.picker.hits.is_empty() {
-        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let message = t!("workspace-picker-no-matching-languages");
-        ui_text(
-            frame,
-            app,
-            list.x + PICKER_TEXT_X,
-            row,
-            message,
-            p.text_dim,
-            list,
-        );
-        return;
-    }
-    let current = app.editor.active().map(|d| d.highlighter.language().id);
-    let scroll = drawn_scroll(app.overlays.picker.scroll);
-    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(language) = LanguageRow::of(app.overlays.picker.hits[i]) else {
-            continue;
-        };
-        let row = parts.row(i, scroll);
-        let clip = row.intersect(list);
-        draw_pick_row(app, frame, row, i, clip);
-        let checked = match language {
-            LanguageRow::Language(k) => plinth_syntax::languages().get(k).map(|l| l.id) == current,
-            _ => false,
-        };
-        if checked {
-            let cy = icon_center_y(app, row, app.fonts.ui);
-            let x = row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0;
-            icons::check(frame, (x, cy), 9.0, p.accent, clip);
-        }
-        let mut right = row.right() - 14.0;
-        let extensions = language.extensions();
-        if !extensions.is_empty() {
-            right -= frame.measure(FontKind::Ui, app.fonts.ui_small, &extensions);
-            ui_text_small(frame, app, right, row, &extensions, p.text_dim, clip);
-            right -= 16.0;
-        }
-        let title = language.title();
-        let marked = app.language_matched(i);
-        let at = (row.x + PICKER_TEXT_X, row);
-        let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
-        marked_label(frame, app, app.fonts.ui, at, title, &marked, p.text, clip);
-    }
-}
-
-/// Draws the installed themes quick-picker list with polarity and source badges.
-fn draw_theme_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
-    let p = &app.palette;
-    let list = parts.list;
-    if app.overlays.picker.hits.is_empty() {
-        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let message = t!("workspace-picker-no-matching-themes");
-        ui_text(
-            frame,
-            app,
-            list.x + PICKER_TEXT_X,
-            row,
-            message,
-            p.text_dim,
-            list,
-        );
-        return;
-    }
-    let scroll = drawn_scroll(app.overlays.picker.scroll);
-    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(&hit) = app.overlays.picker.hits.get(i) else {
-            continue;
-        };
-        let Some(theme) = app.overlays.picker.theme_rows.get(hit) else {
-            continue;
-        };
-        let row = parts.row(i, scroll);
-        let clip = row.intersect(list);
-        draw_pick_row(app, frame, row, i, clip);
-        if app.theme_picker_is_active(theme) {
-            let cy = icon_center_y(app, row, app.fonts.ui);
-            let x = row.x + PICKER_ICON_X + icons::FILE_WIDTH / 2.0;
-            icons::check(frame, (x, cy), 9.0, p.accent, clip);
-        }
-        let mode = if theme.dark {
-            t!("settings-theme-dark")
-        } else {
-            t!("settings-theme-light")
-        };
-        let source = if theme.custom_index.is_some() {
-            t!("workspace-picker-theme-custom")
-        } else {
-            t!("workspace-picker-theme-builtin")
-        };
-        let detail = format!("{mode} · {source}");
-        let mut right = row.right() - 14.0;
-        right -= frame.measure(FontKind::Ui, app.fonts.ui_small, &detail);
-        ui_text_small(frame, app, right, row, &detail, p.text_dim, clip);
-        right -= 16.0;
-        let marked = app.theme_matched(i);
-        let at = (row.x + PICKER_TEXT_X, row);
-        let clip = Rect::new(clip.x, clip.y, (right - clip.x).max(0.0), clip.h);
-        marked_label(
-            frame,
-            app,
-            app.fonts.ui,
-            at,
-            &theme.name,
-            &marked,
-            p.text,
-            clip,
-        );
-    }
-}
-
 /// 绘制当前文档的符号列表：名称，其后是淡色的上级符号（所属的类型或标题），右侧是淡色的符号种类。
 fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &app.palette;
@@ -958,78 +855,6 @@ fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         {
             let container = ellipsize(frame, container, app.fonts.ui_small, room);
             ui_text_small(frame, app, x + 8.0, row, &container, p.text_dim, clip);
-        }
-    }
-}
-
-/// 绘制单文档本地版本历史列表：快照时间，其后是淡色的首行内容预览，右端显示快照大小。
-fn draw_local_history_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
-    let p = &app.palette;
-    let list = parts.list;
-    if app.overlays.picker.hits.is_empty() {
-        let row = Rect::new(list.x, list.y, list.w, list.h.min(PICKER_ROW));
-        let message = t!("workspace-local-history-empty");
-        ui_text(
-            frame,
-            app,
-            list.x + PICKER_TEXT_X,
-            row,
-            message,
-            p.text_dim,
-            list,
-        );
-        return;
-    }
-
-    let scroll = drawn_scroll(app.overlays.picker.scroll);
-    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-        let Some(entry) = app
-            .overlays
-            .picker
-            .hits
-            .get(i)
-            .and_then(|&idx| app.overlays.picker.history_entries.get(idx))
-        else {
-            continue;
-        };
-        let row = parts.row(i, scroll);
-        let clip = row.intersect(list);
-        draw_pick_row(app, frame, row, i, clip);
-
-        let right =
-            row.right() - 14.0 - frame.measure(FontKind::Ui, app.fonts.ui_small, &entry.size_label);
-        ui_text_small(frame, app, right, row, &entry.size_label, p.text_dim, clip);
-
-        let (in_time, in_preview) = app.local_history_matched(i);
-        let at = (row.x + PICKER_TEXT_X, row);
-        let x = marked_label(
-            frame,
-            app,
-            app.fonts.ui,
-            at,
-            &entry.time_label,
-            &in_time,
-            p.text,
-            clip,
-        );
-        let room = (right - x - 10.0).max(0.0);
-        if !entry.preview.is_empty() && room > 20.0 {
-            let shown = ellipsize(frame, &entry.preview, app.fonts.ui_small, room);
-            let marked = if shown.len() == entry.preview.len() {
-                in_preview
-            } else {
-                Vec::new()
-            };
-            marked_label(
-                frame,
-                app,
-                app.fonts.ui_small,
-                (x + 10.0, row),
-                &shown,
-                &marked,
-                p.text_muted,
-                clip,
-            );
         }
     }
 }

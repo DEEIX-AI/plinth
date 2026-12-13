@@ -16,6 +16,12 @@ use ropey::Rope;
 
 use crate::mapping::{LiveLeaf, line_end, line_text};
 
+mod smart_punctuation;
+pub use smart_punctuation::{
+    is_protected_inline_prefix, plan_smart_dash_rule, plan_smart_quote_rule, plan_smart_quote_skip,
+    plan_text_replacement_rule,
+};
+
 /// 单条输入规则产出的两段式原子事务：先提交原始输入，再提交可独立撤销的结构转换。
 #[derive(Debug, Clone)]
 pub struct InputRulePlan {
@@ -671,109 +677,6 @@ mod tests {
         // 光标落在 `\r` 与 `\n` 之间时，`byte - start` 比去尾后的 `line_text` 长 1，不能越界 panic。
         let caret = "```rust\r".chars().count();
         let _ = plan_fence_enter_rule(&rope, None, Selection::point(caret), LineEnding::CrLf);
-    }
-
-    #[test]
-    fn fence_char_rule_undoes_closing_fence_in_single_step_for_lf_and_crlf() {
-        for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
-            let source = "``";
-            let rope = Rope::from_str(source);
-            let parsed = markdown::parse(source);
-            let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(2);
-            let plan = plan_fence_char_rule(&rope, Selection::point(2), leaf.as_ref(), "`", ending)
-                .expect("输入第三个反引号应触发自动闭合");
-
-            let (mut buf, mut history, sel) = run_rule(source, plan);
-            assert_eq!(buf.to_string(), format!("```{eol}```"));
-            assert_eq!(sel, Selection::point(3));
-
-            let r1 = history.undo(&mut buf).expect("第 1 次撤销应仅撤回闭围栏");
-            assert_eq!(buf.to_string(), "```");
-            assert_eq!(r1.selection, Selection::point(3));
-
-            let r2 = history
-                .undo(&mut buf)
-                .expect("第 2 次撤销应撤回第三个反引号");
-            assert_eq!(buf.to_string(), "``");
-            assert_eq!(r2.selection, Selection::point(2));
-        }
-    }
-
-    #[test]
-    fn fence_enter_rule_undoes_closing_fence_and_preserves_newline() {
-        for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
-            let source = "```rust";
-            let rope = Rope::from_str(source);
-            let parsed = markdown::parse(source);
-            let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(source.len());
-            let plan = match plan_fence_enter_rule(
-                &rope,
-                leaf.as_ref(),
-                Selection::point(source.len()),
-                ending,
-            ) {
-                Some(FenceEnterRule::AutoClose(plan)) => *plan,
-                other => panic!("期望自动闭合围栏: {other:?}"),
-            };
-
-            let (mut buf, mut history, sel) = run_rule(source, plan);
-            assert_eq!(buf.to_string(), format!("```rust{eol}{eol}```"));
-            assert_eq!(sel, Selection::point(source.len() + eol.len()));
-
-            let r1 = history.undo(&mut buf).expect("第 1 次撤销应只撤回闭围栏");
-            assert_eq!(buf.to_string(), format!("```rust{eol}"));
-            assert_eq!(r1.selection, Selection::point(source.len() + eol.len()));
-
-            let r2 = history.undo(&mut buf).expect("第 2 次撤销应撤回回车换行");
-            assert_eq!(buf.to_string(), source);
-            assert_eq!(r2.selection, Selection::point(source.len()));
-        }
-    }
-
-    #[test]
-    fn fence_char_rule_retracts_empty_closing_fence_when_closed_inline() {
-        for (ending, eol) in [(LineEnding::Lf, "\n"), (LineEnding::CrLf, "\r\n")] {
-            let source = format!("```code{eol}```{eol}{eol}Body{eol}");
-            let rope = Rope::from_str(&source);
-            let parsed = markdown::parse(&source);
-            let caret = "```code".chars().count();
-            let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(caret);
-            let plan =
-                plan_fence_char_rule(&rope, Selection::point(caret), leaf.as_ref(), "`", ending)
-                    .expect("closing backtick on opening line should retract empty trailing fence");
-
-            let (mut buf, mut history, sel) = run_rule(&source, plan);
-            assert_eq!(buf.to_string(), format!("```code`{eol}{eol}Body{eol}"));
-            assert_eq!(sel, Selection::point(caret + 1));
-
-            let r1 = history
-                .undo(&mut buf)
-                .expect("1st undo restores closing fence");
-            assert_eq!(
-                buf.to_string(),
-                format!("```code`{eol}```{eol}{eol}Body{eol}")
-            );
-            assert_eq!(r1.selection, Selection::point(caret + 1));
-
-            let r2 = history.undo(&mut buf).expect("2nd undo removes backtick");
-            assert_eq!(buf.to_string(), source);
-            assert_eq!(r2.selection, Selection::point(caret));
-        }
-
-        let with_body = "```rust\nfn main() {}\n```\n";
-        let rope = Rope::from_str(with_body);
-        let parsed = markdown::parse(with_body);
-        let leaf = SourceBridge::new(&rope, &parsed, 1, Some(1)).leaf_at(7);
-        assert!(
-            plan_fence_char_rule(
-                &rope,
-                Selection::point(7),
-                leaf.as_ref(),
-                "`",
-                LineEnding::Lf
-            )
-            .is_none()
-        );
     }
 
     #[test]

@@ -77,6 +77,9 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
         Vec::new()
     };
     let brace = matching_brace(app, index);
+    if !app.markdown_live() {
+        app.refresh_source_spell_issues(false);
+    }
 
     let mut scratch = Scratch::new();
 
@@ -116,6 +119,38 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             Indent::Spaces(n) => n,
         };
         let visible = segments.first().map_or(0, |r| r.start)..segments.last().map_or(0, |r| r.end);
+        // 专注模式：计算聚焦的行范围，以及按句专注时的精确字符范围。
+        let (focus, focus_sentence) = if app.markdown_focus() && app.focus == Focus::Editor {
+            if let Some(rope) = text.rope() {
+                match app.markdown_focus_mode() {
+                    plinth_config::FocusMode::Off => (None, None),
+                    plinth_config::FocusMode::Paragraph => (
+                        Some(crate::app::preview::markdown::paragraph_lines(
+                            rope,
+                            doc.selection.head,
+                        )),
+                        None,
+                    ),
+                    plinth_config::FocusMode::Sentence => {
+                        let sent = plinth_richtext::sentence_char_range(rope, doc.selection.head);
+                        let lines = if sent.start < sent.end {
+                            (
+                                text.pos_to_line_col(sent.start).0,
+                                text.pos_to_line_col(sent.end - 1).0,
+                            )
+                        } else {
+                            let l = text.pos_to_line_col(doc.selection.head).0;
+                            (l, l)
+                        };
+                        (Some(lines), (sent.start < sent.end).then_some(sent))
+                    }
+                }
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
         let screen = Screen {
             app,
             doc,
@@ -154,6 +189,7 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             caret_line,
             caret_col,
             extra_carets: &extra_carets,
+            focus_sentence,
         };
 
         screen.draw_current_lines(frame);
@@ -165,11 +201,6 @@ pub(super) fn draw_text_area(app: &mut App, frame: &mut Frame<'_>, index: usize)
             let h = m.rows.len() as f32 * lh - hidden;
             Rect::new(layout.editor.x, top, layout.editor.w, h.max(0.0))
         });
-        // 专注模式：光标所在段落以外的行画得淡一些。
-        let focus = (app.markdown_focus() && app.focus == Focus::Editor)
-            .then(|| text.rope())
-            .flatten()
-            .map(|rope| crate::app::preview::markdown::paragraph_lines(rope, doc.selection.head));
         // 每一段都从行首的高亮状态开始绘制：精确状态，或尚未推算到时的近似状态。
         for (range, start) in segments.iter().zip(&states) {
             let mut state = start.unwrap_or(LineState::Normal);
@@ -265,6 +296,7 @@ struct Screen<'a> {
     caret_line: usize,
     caret_col: usize,
     extra_carets: &'a [(usize, usize)],
+    focus_sentence: Option<Range<usize>>,
 }
 
 /// 行尾可点击的区域及其所在的行。

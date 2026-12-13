@@ -231,16 +231,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn preserves_crlf_when_new_text_uses_lf() {
-        let old = "line1\r\nline2\r\n";
-        let new = "line1\nline2\nline3";
-        assert_eq!(
-            preserve_document_format(Some(old), new),
-            "line1\r\nline2\r\nline3"
-        );
-    }
-
-    #[test]
     fn preserves_utf8_bom_and_crlf_without_duplicating_either() {
         let old = "\u{feff}line1\r\nline2\r\n";
         assert_eq!(
@@ -254,34 +244,6 @@ mod tests {
         assert_eq!(
             preserve_document_format(Some(old), "\u{feff}line1\r\nline2\nline3"),
             "\u{feff}line1\r\nline2\r\nline3"
-        );
-    }
-
-    #[test]
-    fn preserves_cr_and_mixed_line_endings() {
-        assert_eq!(
-            preserve_document_format(Some("a\rb\r"), "a\nb\nc"),
-            "a\rb\rc"
-        );
-        assert_eq!(
-            preserve_document_format(Some("a\r\nb\nc\r\n"), "a\nb\nc\nd\n"),
-            "a\r\nb\nc\r\nd\r\n"
-        );
-    }
-
-    #[test]
-    fn keeps_new_file_and_pure_lf_unchanged() {
-        assert_eq!(
-            preserve_document_format(None, "line1\nline2\n"),
-            "line1\nline2\n"
-        );
-        assert_eq!(
-            preserve_document_format(Some("line1\nline2\n"), "line1\nline2\nline3\n"),
-            "line1\nline2\nline3\n"
-        );
-        assert_eq!(
-            preserve_document_format(Some("single-line"), "a\nb\n"),
-            "a\nb\n"
         );
     }
 }

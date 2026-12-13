@@ -6,12 +6,7 @@ use std::path::PathBuf;
 use super::*;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("plinth-backend-open-{}", std::process::id()))
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    crate::test_scratch("plinth-backend-open", name)
 }
 
 #[test]

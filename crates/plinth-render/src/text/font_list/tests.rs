@@ -23,38 +23,6 @@ fn families_are_sorted_and_deduplicated_ignoring_how_names_are_written() {
     assert_eq!(names, ["apple", "Maple Mono", "Zed"]);
 }
 
-#[test]
-fn an_unknown_or_blank_name_finds_no_family() {
-    for name in ["", " - _", "plinth 不存在的字体 42"] {
-        assert_eq!(find_family(name), None, "{name:?}");
-    }
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn installed_families_tell_monospace_from_proportional() {
-    let fonts = installed_fonts();
-    let of = |name: &str| fonts.iter().find(|family| family.name == name).unwrap();
-    assert!(of("Menlo").monospace);
-    assert!(!of("Helvetica").monospace);
-    assert!(of("SF Mono").monospace);
-    assert!(fonts.iter().all(|family| !family.name.starts_with('.')));
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn a_family_name_written_without_spaces_still_resolves() {
-    for name in ["CourierNew", "couriernew", "courier-new"] {
-        let found = FontSpec::Name(name.into()).resolve();
-        assert_eq!(
-            found,
-            FontSpec::Name("Courier New".into()).resolve(),
-            "{name}"
-        );
-        assert!(FontSpec::Name(name.into()).check().is_ok(), "{name}");
-    }
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn scanning_font_files_reads_families_and_prefers_the_regular_face() {

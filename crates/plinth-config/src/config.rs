@@ -237,10 +237,20 @@ pub struct Config {
     pub markdown_diagram_collapse_tall: Option<bool>,
     /// 可编辑的预览中用鼠标选中文字后是否显示格式工具栏，默认为是。
     pub markdown_selection_toolbar: Option<bool>,
+    /// 富文本写作时是否隐藏 Markdown 原始语法符号（`*`、`#`、链接地址等），改为纯所见即所得与浮层编辑，默认为否。
+    pub markdown_hide_syntax: Option<bool>,
     /// 实时编辑 Markdown 时是否自动配对行内成对符号（`*`、`_`、`` ` ``、`~`、`$`），默认为是。
     pub markdown_auto_pair: Option<bool>,
     /// 在 Markdown 实时排版中是否支持按 Tab / Shift+Tab 跳出行内格式或配对符号，默认为是。
     pub markdown_tab_escape: Option<bool>,
+    /// Whether typing straight quotes (`"`, `'`) converts to typographic curly quotes, default off.
+    pub markdown_smart_quotes: Option<bool>,
+    /// Whether `--` and `–-` convert to typographic en/em dashes (`–`, `—`), default off.
+    pub markdown_smart_dashes: Option<bool>,
+    /// Whether typing short sequences (`...`, `->`, `!=`, `(c)`, etc.) replaces them with symbols, default off.
+    pub markdown_text_replacements: Option<bool>,
+    /// Whether common English spelling typos are automatically corrected on word boundaries, default off.
+    pub markdown_spell_auto_correct: Option<bool>,
     /// 粘贴、拖入 Markdown 的图片的目录，相对文档所在的目录，`${filename}` 表示文档主名；未设置
     /// 时为文档所在的目录。
     pub markdown_image_folder: Option<String>,

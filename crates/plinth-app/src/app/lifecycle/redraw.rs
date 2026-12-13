@@ -3,6 +3,14 @@
 use super::*;
 use crate::app::scroll::set_scroll_line;
 
+/// 全局兜底开关：设置非零环境变量 `PLINTH_FULL_REDRAW` 时强制每帧整窗重绘。
+fn full_redraw_forced() -> bool {
+    static FORCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FORCED.get_or_init(|| {
+        std::env::var_os("PLINTH_FULL_REDRAW").is_some_and(|v| !v.is_empty() && v != "0")
+    })
+}
+
 /// 预览滚动测量中每帧滚动的距离（逻辑像素）。
 ///
 /// 取默认字号下约三行的高度：文本的滚动测量每帧滚动三行。
@@ -81,6 +89,58 @@ impl App {
             window.pre_present_notify();
         }
         let scrolled = self.begin_scroll_frame();
+        let pending_damage = std::mem::replace(&mut self.frame.damage, FrameDamage::Idle);
+        let cur_scroll = self.clean_editor_scroll_snapshot(renderer.scale_factor());
+        if !full_redraw_forced() && !renderer.is_invalidated() {
+            if let FrameDamage::Partial(rects) = pending_damage {
+                for rect in rects {
+                    renderer.damage_next_frame(rect);
+                }
+            } else if let (Some(prev), Some(cur)) = (&self.frame.scroll_snapshot, &cur_scroll)
+                && prev.doc_id == cur.doc_id
+                && prev.revision == cur.revision
+                && prev.selection == cur.selection
+                && prev.extra_selections_len == cur.extra_selections_len
+                && prev.scroll_x == cur.scroll_x
+                && prev.text_area == cur.text_area
+                && prev.gutter_area == cur.gutter_area
+                && prev.editor_area == cur.editor_area
+                && prev.window_area == cur.window_area
+                && prev.scale == cur.scale
+                && prev.blink_visible == cur.blink_visible
+                && prev.editor_focused == cur.editor_focused
+                && prev.dark == cur.dark
+                && prev.hover == cur.hover
+                && self.window_frame_chrome().is_none()
+            {
+                let dy = prev.scroll_y - cur.scroll_y;
+                if dy.abs() > 0.0 && dy.abs() < cur.text_area.h {
+                    let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
+                    let scroll_w = (cur.text_area.right() - right_pad - cur.gutter_area.x).max(0.0);
+                    if scroll_w > 0.0 {
+                        renderer.scroll_next_frame(
+                            Rect::new(
+                                cur.gutter_area.x,
+                                cur.text_area.y,
+                                scroll_w,
+                                cur.text_area.h,
+                            ),
+                            0.0,
+                            dy,
+                        );
+                        renderer.damage_next_frame(Rect::new(
+                            cur.editor_area.right() - right_pad,
+                            cur.editor_area.y,
+                            right_pad,
+                            cur.editor_area.h,
+                        ));
+                        if self.layout.minimap.w > 0.0 {
+                            renderer.damage_next_frame(self.layout.minimap);
+                        }
+                    }
+                }
+            }
+        }
         let present = if timed {
             crate::frame_log::in_draw_phase(|| {
                 renderer.draw_timed(|frame| {
@@ -102,9 +162,12 @@ impl App {
         let Some(present) = present else {
             crate::frame_log::cancel_frame();
             self.frame.frame_log.frame_skipped();
+            self.frame.scroll_snapshot = None;
+            self.frame.damage = FrameDamage::Full;
             self.retry_frame(started);
             return;
         };
+        self.frame.scroll_snapshot = cur_scroll;
         let phases = crate::frame_log::finish_frame(elapsed, present);
         if self.frame.frame_log.enabled()
             && let Some(window) = &self.window.handle
@@ -241,6 +304,78 @@ impl App {
         if self.frame.bench.on_wheel_frame(scroll) {
             self.closing.quit_requested = true;
         }
+    }
+
+    /// 采集当前处于干净纯文本编辑态时的滚动快照；若存在浮层、分栏、折行动画、粘滞行或水平滚动条
+    /// 等不满足像素搬运条件的界面元素则返回 `None`。
+    fn clean_editor_scroll_snapshot(&mut self, scale: f32) -> Option<ScrollSnapshot> {
+        let clean_ui = !self.settings.standalone
+            && !self.settings.open
+            && self.settings.motion.is_none()
+            && self.overlays.form_dialog.is_none()
+            && self.overlays.alert.is_none()
+            && self.popup().is_none()
+            && !self.overlays.picker.open
+            && self.overlays.picker.property.is_none()
+            && self.overlays.picker.places_out.is_none()
+            && self.overlays.context_menu.is_none()
+            && !self.overlays.tooltip.shown
+            && self.overlays.tooltip.leaving.is_none()
+            && self.overlays.tooltip.link.borrow().is_none()
+            && self.bars.goto_input.is_none()
+            && self.layout.search.h == 0.0
+            && self.notice.text.is_none()
+            && self.notice.leaving.is_none()
+            && self.terminal.grow.is_none()
+            && self.terminal.motion.is_none()
+            && self.panes.card.is_none()
+            && self.panes.dividers.is_empty()
+            && self.motion.fold_motion.is_none()
+            && self.panels.sidebar.motion.is_none()
+            && self.panels.tree.motion.is_none()
+            && self.tabs.slides.is_empty()
+            && self.tabs.closing.is_empty()
+            && self.tabs.opening.is_empty()
+            && !self.status.motion.moving()
+            && self.active_conflict().is_none()
+            && self.file_hover().is_none()
+            && self.tree_dragging().is_none()
+            && self.tabs_dragged_out().is_empty()
+            && self.panels.tree.overflow.is_none()
+            && self.panels.global.overflow.is_none()
+            && self.panes.drop.is_none()
+            && self.ime.preedit.is_empty()
+            && !self.markdown_focus()
+            && self.pointer.hover != Hover::Gutter
+            && self.text_content_w == 0.0
+            && self.sticky_rows().is_empty();
+        if !clean_ui {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        if !matches!(doc.tab_surface(), plinth_editor::TabSurface::Text) {
+            return None;
+        }
+        let lh = self.fonts.line_height;
+        let scroll_y =
+            (crate::layout::drawn_scroll_line(doc.scroll_line, lh) * f64::from(lh)) as f32;
+        Some(ScrollSnapshot {
+            doc_id: doc.id,
+            revision: doc.revision,
+            selection: doc.selection,
+            extra_selections_len: doc.extra_selections().len(),
+            scroll_y,
+            scroll_x: doc.scroll_x,
+            text_area: self.layout.text,
+            gutter_area: self.layout.gutter,
+            editor_area: self.layout.editor,
+            window_area: self.layout.window,
+            scale,
+            blink_visible: self.blink.visible,
+            editor_focused: self.window.focused && self.focus == Focus::Editor,
+            dark: self.palette.dark,
+            hover: self.pointer.hover,
+        })
     }
 
     /// 滚轮测量：到达送出时刻时，在编辑区上送出一格向下的鼠标滚轮滚动；返回之后需要唤醒的时刻。

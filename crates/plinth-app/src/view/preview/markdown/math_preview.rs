@@ -16,6 +16,7 @@ pub(super) fn draw_inline_math_preview(
     (left, origin_y, base): (f32, f32, f32),
 ) {
     if !app.markdown_live()
+        || app.markdown_hide_syntax()
         || app.focus != Focus::Editor
         || app.hits.suggest_card.is_some()
         || app.overlays.context_menu.is_some()
@@ -84,9 +85,24 @@ pub(super) fn draw_inline_math_preview(
         area,
     );
     let inner = placed.inset(2.0, 2.0).intersect(area);
-    let ox = placed.x + pad_x;
-    let baseline = placed.y + pad_y + math.asc;
-    for item in &math.items {
+    draw_math_items(
+        frame,
+        &math.items,
+        placed.x + pad_x,
+        placed.y + pad_y + math.asc,
+        inner,
+    );
+}
+
+/// 在给定基准点 `(ox, baseline)` 绘制 `plinth_typeset` 产出的行内公式图元。
+pub(super) fn draw_math_items(
+    frame: &mut Frame<'_>,
+    items: &[Item],
+    ox: f32,
+    baseline: f32,
+    clip: Rect,
+) {
+    for item in items {
         match item {
             Item::Fill {
                 rect,
@@ -96,7 +112,7 @@ pub(super) fn draw_inline_math_preview(
                 Rect::new(ox + rect.x, baseline + rect.y, rect.w, rect.h),
                 *color,
                 *radius,
-                inner,
+                clip,
             ),
             Item::Text {
                 x,
@@ -116,7 +132,7 @@ pub(super) fn draw_inline_math_preview(
                     baseline + rel_base,
                     text,
                     *color,
-                    inner,
+                    clip,
                 );
             }
             Item::Path {
@@ -129,14 +145,14 @@ pub(super) fn draw_inline_math_preview(
                     .iter()
                     .map(|&s| plinth_typeset::shift(s, ox, baseline))
                     .collect();
-                frame.stroke(&moved, *width, *color, inner);
+                frame.stroke(&moved, *width, *color, clip);
             }
             Item::Polygon { points, color, .. } => {
                 let moved: Vec<(f32, f32)> = points
                     .iter()
                     .map(|&(x, y)| (ox + x, baseline + y))
                     .collect();
-                frame.polygon(&moved, *color, inner);
+                frame.polygon(&moved, *color, clip);
             }
             _ => {}
         }

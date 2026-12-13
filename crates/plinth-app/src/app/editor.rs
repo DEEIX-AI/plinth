@@ -17,6 +17,7 @@ pub(super) mod navigation;
 pub(super) mod paste;
 pub(crate) mod places;
 pub(super) mod scrollbar;
+pub(crate) mod spell;
 pub(super) mod sticky;
 pub(super) mod symbols;
 

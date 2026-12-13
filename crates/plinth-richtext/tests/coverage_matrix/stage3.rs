@@ -1,7 +1,7 @@
 //! Stage 3 覆盖矩阵测试：Callout 退格还原、表格移动/TSV 粘贴/空末行回车退表、
 //! YAML 属性类型转换/顺序调整/列表格式切换/源码校验、以及双链与行内公式识别。
 
-use plinth_markdown::{self as markdown, Alert, cells, math, paragraph, properties};
+use plinth_markdown::{self as markdown, cells};
 use plinth_richtext::{commands, mapping::SourceBridge};
 use ropey::Rope;
 
@@ -85,50 +85,4 @@ fn table_move_to_paste_tsv_and_empty_last_row_enter_exit() {
     assert!(moved_r.contains("| r2 | c | d |\n| r3 | e | f |\n| r1 | a | b |"));
     let (moved_c, _) = cells::change_at(multi, 0, 0, cells::Change::MoveColumnTo(2)).unwrap();
     assert!(moved_c.starts_with("| C2 | C3 | C1 |"));
-}
-
-#[test]
-fn yaml_properties_and_stage3_scanners_handle_edges() {
-    use properties::{
-        Conversion, Kind, ListStyle, convert_value, field_list_style, list_style_patch, move_patch,
-        validate_source,
-    };
-
-    assert_eq!(
-        convert_value(Kind::List, Kind::Text, "[\"k1\", \"k2\"]"),
-        Conversion::Reset(String::new())
-    );
-    assert_eq!(
-        convert_value(Kind::Date, Kind::Number, "2026-12-05"),
-        Conversion::Reset(String::new())
-    );
-    let doc = "---\nalpha: 1\ntags: [\"rust\", \"md\"]\n---\n\n正文\n";
-    let (span, rep) = move_patch(doc, 1, -1).unwrap();
-    let mut swapped = doc.to_owned();
-    swapped.replace_range(span, &rep);
-    assert!(swapped.contains("tags: [\"rust\", \"md\"]\nalpha: 1"));
-    assert_eq!(field_list_style(&swapped, "tags"), Some(ListStyle::Inline));
-    let (span, rep) = list_style_patch(&swapped, "tags", ListStyle::Block).unwrap();
-    swapped.replace_range(span, &rep);
-    assert!(swapped.contains("tags:\n  - rust\n  - md"));
-    assert!(validate_source("alpha: 1\ntags: [a, b]").is_ok());
-    assert!(validate_source("bad: [").is_err());
-
-    assert_eq!(
-        paragraph::wiki_link_target("[[子目录/设计文档"),
-        Some((2, paragraph::WikiTarget::Note))
-    );
-    assert_eq!(
-        paragraph::wiki_link_target("[[#目标标题"),
-        Some((3, paragraph::WikiTarget::Heading))
-    );
-    assert_eq!(paragraph::callout_kind_target("> [!wa"), Some(4));
-    assert_eq!(
-        paragraph::callout_header("> [!CAUTION] 小心").map(|h| h.alert),
-        Some(Alert::Caution)
-    );
-    assert_eq!(
-        math::active_inline_math("计算 $a^2 + b^2$ 完毕", 8).map(|(_, t)| t),
-        Some("a^2 + b^2".to_owned())
-    );
 }

@@ -25,6 +25,7 @@ pub enum Action {
     RecordKeys,
 
     NewFile,
+    NewFromTemplate,
     NewWindow,
     OpenFile,
     OpenFolder,
@@ -71,6 +72,10 @@ pub enum Action {
     ExportDocx,
     /// Synchronize the active workspace with its configured Git/BYOS remote.
     SyncWorkspace,
+    /// Open PDF/page size setup for printing and export.
+    PageSetup,
+    /// Render the active document to PDF and open it in the system print/viewer flow.
+    Print,
     /// Clean up local images unreferenced by any Markdown note in the workspace.
     CleanUnusedImages,
     CloseTab,
@@ -196,9 +201,13 @@ pub enum Action {
     ToggleAutoPairCjk,
     ToggleAutoSpaceCjk,
     ToggleCjkShortcuts,
+    ToggleSmartQuotes,
+    ToggleSmartDashes,
+    ToggleTextReplacements,
     ToggleInsertFinalNewline,
     CheckSpellingNow,
     ToggleSpellCheck,
+    ToggleAutoCorrectSpelling,
     /// Markdown 中粘贴为纯文本。
     MarkdownPastePlain,
     /// 把选区复制为 Markdown。
@@ -332,6 +341,8 @@ pub enum Action {
     TogglePreview,
     /// 在 Markdown 的排版视图与源码模式之间切换。
     MarkdownSourceMode,
+    /// 在 Markdown 富文本视图中切换是否隐藏语法标记。
+    ToggleHideMarkdownSyntax,
     /// 把当前标签设为只读或恢复为可以编辑。
     ToggleReadOnly,
     /// 把窗口里的全部标签设为只读或恢复。
@@ -433,6 +444,7 @@ impl Action {
             KeyboardShortcuts => t!("cmd-keyboard-shortcuts"),
             RecordKeys => t!("cmd-record-keys"),
             NewFile => t!("cmd-new-file"),
+            NewFromTemplate => t!("menu-new-from-template"),
             NewWindow => t!("cmd-new-window"),
             OpenFile => t!("cmd-open-file"),
             OpenFolder => t!("cmd-open-folder"),
@@ -467,6 +479,8 @@ impl Action {
             ExportMarkdown => t!("cmd-export-markdown"),
             ExportDocx => t!("cmd-export-docx"),
             SyncWorkspace => t!("cmd-sync-workspace"),
+            PageSetup => t!("menu-page-setup"),
+            Print => t!("menu-print"),
             CleanUnusedImages => t!("cmd-clean-unused-images"),
             CloseTab => t!("cmd-close-tab"),
             CloseOtherTabs => t!("cmd-close-other-tabs"),
@@ -563,9 +577,13 @@ impl Action {
             ToggleAutoPairCjk => t!("menu-auto-pair-cjk-quotes"),
             ToggleAutoSpaceCjk => t!("menu-auto-space-cjk-typing"),
             ToggleCjkShortcuts => t!("menu-cjk-markdown-shortcuts"),
+            ToggleSmartQuotes => t!("cmd-toggle-smart-quotes"),
+            ToggleSmartDashes => t!("cmd-toggle-smart-dashes"),
+            ToggleTextReplacements => t!("cmd-toggle-text-replacements"),
             ToggleInsertFinalNewline => t!("menu-ensure-final-newline"),
             CheckSpellingNow => t!("menu-check-spelling-now"),
             ToggleSpellCheck => t!("menu-check-spelling-while-typing"),
+            ToggleAutoCorrectSpelling => t!("cmd-toggle-auto-correct-spelling"),
             MarkdownPastePlain => t!("cmd-markdown-paste-plain"),
             MarkdownCopy => t!("cmd-markdown-copy"),
             MarkdownCopyPlain => t!("cmd-markdown-copy-plain"),
@@ -720,6 +738,7 @@ impl Action {
             SendToTerminal => t!("cmd-send-to-terminal"),
             TogglePreview => t!("cmd-toggle-preview"),
             MarkdownSourceMode => t!("cmd-markdown-source-mode"),
+            ToggleHideMarkdownSyntax => t!("cmd-toggle-hide-markdown-syntax"),
             ToggleReadOnly => t!("cmd-toggle-read-only"),
             ToggleReadOnlyAll => t!("cmd-toggle-read-only-all"),
         }
@@ -796,6 +815,7 @@ impl Action {
                 | MarkdownClearFormatting
                 | MarkdownFocusMode
                 | MarkdownTypewriterMode
+                | ToggleHideMarkdownSyntax
                 | MarkdownPastePlain
                 | MarkdownCopy
                 | ToggleAttribution
@@ -866,6 +886,7 @@ impl Action {
             | MarkdownImage
             | MarkdownFocusMode
             | MarkdownTypewriterMode
+            | ToggleHideMarkdownSyntax
             | MarkdownPastePlain
             | MarkdownCopy
             | MarkdownCopyPlain
@@ -1080,6 +1101,7 @@ pub const ACTIONS: &[Action] = {
         MarkdownInsertDate,
         MarkdownClearFormatting,
         MarkdownSourceMode,
+        ToggleHideMarkdownSyntax,
         MarkdownFocusMode,
         MarkdownFocusParagraph,
         MarkdownFocusSentence,
@@ -1095,9 +1117,13 @@ pub const ACTIONS: &[Action] = {
         ToggleAutoPairCjk,
         ToggleAutoSpaceCjk,
         ToggleCjkShortcuts,
+        ToggleSmartQuotes,
+        ToggleSmartDashes,
+        ToggleTextReplacements,
         ToggleInsertFinalNewline,
         CheckSpellingNow,
         ToggleSpellCheck,
+        ToggleAutoCorrectSpelling,
         // 编辑
         Undo,
         Redo,
@@ -1191,6 +1217,7 @@ pub const ACTIONS: &[Action] = {
         FilterLines,
         // 文件与工作区
         NewFile,
+        NewFromTemplate,
         NewWindow,
         OpenFile,
         OpenFolder,
@@ -1230,6 +1257,8 @@ pub const ACTIONS: &[Action] = {
         OpenExportSettings,
         OpenImageSettings,
         SyncWorkspace,
+        PageSetup,
+        Print,
         CleanUnusedImages,
         RenameFile,
         DeleteFile,

@@ -6,11 +6,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use swash::scale::ScaleContext;
-
+use super::antialias::Raster;
 use super::face::Face;
 use super::font_list::{FontSpec, find_family};
-use super::glyphs::{Glyph, GlyphKey, rasterize_with_gamma};
+use super::glyphs::{Glyph, GlyphKey, Scalers, rasterize_with_gamma};
 use crate::cache::Generations;
 
 /// 一代中最多保留的打开字面数。
@@ -36,6 +35,8 @@ struct PreviewGlyphKey {
     size: u32,
     subpixel: u8,
     dark: bool,
+    raster: Raster,
+    hinted: bool,
 }
 
 /// 按需打开系统或自定义字体并为预览文字缓存前进宽度和字形位图。
@@ -130,8 +131,7 @@ impl PreviewFontCache {
             .faces
             .get_or_insert_with(id, |_| 1, || Self::open_face(spec))
             .as_ref()?;
-        let font = face.font();
-        let glyph = font.charmap().map(c);
+        let glyph = face.glyph(c);
         if glyph == 0 {
             return None;
         }
@@ -140,15 +140,10 @@ impl PreviewFontCache {
             glyph,
             size: (size * 4.0) as u32,
         };
-        let advance = *self.advances.get_or_insert_with(
-            adv_key,
-            |_| 1,
-            || {
-                font.glyph_metrics(&face.coords)
-                    .scale(size)
-                    .advance_width(glyph)
-            },
-        );
+        let advance =
+            *self
+                .advances
+                .get_or_insert_with(adv_key, |_| 1, || face.advance(glyph, size));
         Some((id, glyph, advance))
     }
 
@@ -156,8 +151,9 @@ impl PreviewFontCache {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn rasterize(
         &mut self,
-        scaler: &mut ScaleContext,
+        scaler: &mut Scalers,
         hinting: bool,
+        raster: Raster,
         id: u32,
         spec: &str,
         glyph: u16,
@@ -176,6 +172,8 @@ impl PreviewFontCache {
             size: (size_px * 4.0) as u32,
             subpixel,
             dark,
+            raster,
+            hinted: hinting,
         };
         let cost = |g: &Glyph| g.data.len() + std::mem::size_of::<(PreviewGlyphKey, Glyph)>();
         let glyph_key = GlyphKey {
@@ -186,9 +184,12 @@ impl PreviewFontCache {
             oblique: false,
             bold: false,
             dark,
+            squeeze: 0,
+            raster,
+            hinted: hinting,
         };
         let entry = glyphs.get_or_insert_with(key, cost, || {
-            rasterize_with_gamma(face, scaler, glyph_key, size_px, hinting, gamma)
+            rasterize_with_gamma(face, scaler, glyph_key, size_px, gamma)
         });
         (entry.width > 0 && entry.height > 0).then_some(&*entry)
     }

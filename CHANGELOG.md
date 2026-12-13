@@ -1,3 +1,18 @@
+## 0.1.0-beta.3 · 2026-12-13
+
+### ✨ Feature
+
+- Add syntax-hidden seamless Markdown writing mode ([#260](https://github.com/DEEIX-AI/plinth/issues/260))
+- Add New from Template, Page Setup, and Print support, plus smart quotes, smart dashes, text replacements, spell auto-correct, and sentence focus dimming in Markdown source mode ([#275](https://github.com/DEEIX-AI/plinth/issues/275))
+- Allow Beta users who switch back to the Stable update channel to downgrade directly to the latest stable release in-app ([#283](https://github.com/DEEIX-AI/plinth/issues/283))
+
+### ⚡ Optimization
+
+- Modernize the rendering engine with a parallel glyph pool, partial damage regions with scroll blitting, HarfRust/Skrifa text shaping with LCD subpixel antialiasing, and vector/gradient primitives ([#264](https://github.com/DEEIX-AI/plinth/issues/264), [#265](https://github.com/DEEIX-AI/plinth/issues/265), [#267](https://github.com/DEEIX-AI/plinth/issues/267), [#270](https://github.com/DEEIX-AI/plinth/issues/270))
+- Move rolling Beta update feeds to the dedicated `update-channels` branch and build all platforms before tagging maintenance releases ([#281](https://github.com/DEEIX-AI/plinth/issues/281))
+
+[Release downloads and installation notes](https://github.com/DEEIX-AI/plinth/releases/tag/v0.1.0-beta.3)
+
 ## 0.1.0-beta.2 · 2026-12-13
 
 ### ✨ Feature

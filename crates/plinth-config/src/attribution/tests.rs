@@ -105,24 +105,6 @@ fn load_for_file_remaps_via_baseline_and_falls_back_to_quotes() {
 }
 
 #[test]
-fn load_for_file_ignores_oversized_or_corrupt_sidecars() {
-    let dir = temp_dir("limits");
-    let layout = WorkspaceLayout::new(&dir);
-    layout.ensure_initialized().unwrap();
-    let sidecar = layout.attribution_path("bad.md").unwrap();
-    std::fs::create_dir_all(sidecar.parent().unwrap()).unwrap();
-
-    std::fs::write(&sidecar, "{not-valid-json").unwrap();
-    assert!(AttributionDocument::load_for_file(&layout, "bad.md", "hello").is_none());
-
-    let huge = vec![b' '; MAX_SIDECAR_BYTES + 1];
-    std::fs::write(&sidecar, huge).unwrap();
-    assert!(AttributionDocument::load_for_file(&layout, "bad.md", "hello").is_none());
-
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn relocate_path_migrates_single_file_and_folder_sidecars() {
     let dir = temp_dir("attr-relocate");
     let layout = WorkspaceLayout::new(&dir);

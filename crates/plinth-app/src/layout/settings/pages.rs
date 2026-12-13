@@ -304,6 +304,7 @@ impl SettingsPage {
                 group(
                     t!("settings-section-writing-interaction"),
                     vec![
+                        Setting::MarkdownHideSyntax,
                         Setting::SelectionToolbar,
                         Setting::MarkdownLinkClick,
                         Setting::MarkdownCopyAsMarkdown,

@@ -38,6 +38,8 @@ impl App {
         self.overlays.picker.languages = false;
         self.overlays.picker.themes = false;
         self.overlays.picker.theme_rows.clear();
+        self.overlays.picker.templates = false;
+        self.overlays.picker.template_entries.clear();
         self.overlays.picker.notebook = None;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);

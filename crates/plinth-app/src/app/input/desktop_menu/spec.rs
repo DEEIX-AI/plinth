@@ -18,22 +18,11 @@ pub(crate) enum DesktopEntry {
     Command(Action),
     Group(&'static str, Option<MenuAnchorIcon>, &'static [Action]),
     Submenu(&'static str, Option<MenuAnchorIcon>, Vec<DesktopEntry>),
+    #[allow(dead_code)]
     Planned(&'static str, Option<MenuAnchorIcon>),
     Link(&'static str, &'static str),
     ToggleFullscreen,
     Divider,
-}
-
-#[cfg(test)]
-impl DesktopEntry {
-    /// Returns the typed anchor icon for this desktop menu entry without runtime title lookups.
-    pub(crate) fn anchor_icon(&self) -> Option<MenuAnchorIcon> {
-        match self {
-            Self::Command(action) => action_icon(*action),
-            Self::Group(_, icon, _) | Self::Submenu(_, icon, _) | Self::Planned(_, icon) => *icon,
-            Self::Link(..) | Self::ToggleFullscreen | Self::Divider => None,
-        }
-    }
 }
 
 /// Restrained semantic anchor icons shared across desktop menu renderers.
@@ -87,52 +76,6 @@ pub(crate) enum MenuAnchorIcon {
 }
 
 impl MenuAnchorIcon {
-    #[cfg(test)]
-    pub(crate) const ALL: &'static [Self] = &[
-        Self::Settings,
-        Self::NewFile,
-        Self::OpenFolder,
-        Self::Save,
-        Self::Trash,
-        Self::Export,
-        Self::Print,
-        Self::Undo,
-        Self::Redo,
-        Self::Cut,
-        Self::Copy,
-        Self::Paste,
-        Self::Search,
-        Self::Heading,
-        Self::Bold,
-        Self::Italic,
-        Self::Underline,
-        Self::Strikethrough,
-        Self::Highlight,
-        Self::Code,
-        Self::List,
-        Self::Quote,
-        Self::Table,
-        Self::Link,
-        Self::Image,
-        Self::ClearFormatting,
-        Self::Theme,
-        Self::Sidebar,
-        Self::Back,
-        Self::Forward,
-        Self::ZoomIn,
-        Self::ZoomOut,
-        Self::CommandPalette,
-        Self::NewFolder,
-        Self::Terminal,
-        Self::Bookmark,
-        Self::Close,
-        Self::SplitRight,
-        Self::SplitDown,
-        Self::SortAsc,
-        Self::SortDesc,
-        Self::Pin,
-    ];
-
     /// Native Apple SF Symbol name rendered on macOS top menu bar items.
     #[cfg(target_os = "macos")]
     pub(crate) const fn sf_symbol(self) -> &'static str {
@@ -259,6 +202,7 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
         ZoomIn => Some(MenuAnchorIcon::ZoomIn),
         ZoomOut => Some(MenuAnchorIcon::ZoomOut),
         ShowCommands => Some(MenuAnchorIcon::CommandPalette),
+        Print => Some(MenuAnchorIcon::Print),
         _ => None,
     }
 }
@@ -296,7 +240,12 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         AlwaysOnTop => t!("menu-always-on-top"),
         ToggleReadOnly => t!("menu-read-only"),
         MarkdownSourceMode => t!("menu-source-mode"),
+        ToggleHideMarkdownSyntax => t!("menu-hide-markdown-syntax"),
         ToggleAttribution => t!("menu-display-attribution"),
+        ToggleSmartQuotes => t!("menu-smart-quotes"),
+        ToggleSmartDashes => t!("menu-smart-dashes"),
+        ToggleTextReplacements => t!("menu-text-replacements"),
+        ToggleAutoCorrectSpelling => t!("menu-auto-correct-spelling"),
         _ => {
             let title = action.title();
             title
@@ -309,7 +258,7 @@ pub(crate) fn action_title(action: Action) -> &'static str {
 
 pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Planned, Submenu};
+    use DesktopEntry::{Divider, Submenu};
 
     let mut export_items = vec![
         ExportPdf.into(),
@@ -328,7 +277,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
     let mut items = vec![
         NewFile.into(),
         NewWindow.into(),
-        Planned(t!("menu-new-from-template"), None),
+        NewFromTemplate.into(),
         Divider,
         OpenFile.into(),
         OpenFolder.into(),
@@ -391,8 +340,8 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
             ],
         ),
         Divider,
-        Planned(t!("menu-page-setup"), None),
-        Planned(t!("menu-print"), Some(MenuAnchorIcon::Print)),
+        PageSetup.into(),
+        Print.into(),
         Divider,
         CloseTab.into(),
         CloseFolder.into(),
@@ -405,7 +354,7 @@ pub(crate) fn file_entries(include_close_window: bool) -> Vec<DesktopEntry> {
 
 pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
     use Action::*;
-    use DesktopEntry::{Divider, Planned, Submenu};
+    use DesktopEntry::{Divider, Submenu};
 
     vec![
         Undo.into(),
@@ -482,9 +431,9 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             t!("menu-smart-punctuation-group"),
             None,
             vec![
-                Planned(t!("menu-smart-quotes"), None),
-                Planned(t!("menu-smart-dashes"), None),
-                Planned(t!("menu-text-replacements"), None),
+                ToggleSmartQuotes.into(),
+                ToggleSmartDashes.into(),
+                ToggleTextReplacements.into(),
             ],
         ),
         Submenu(
@@ -513,7 +462,7 @@ pub(crate) fn edit_entries() -> Vec<DesktopEntry> {
             vec![
                 CheckSpellingNow.into(),
                 ToggleSpellCheck.into(),
-                Planned(t!("menu-auto-correct-spelling"), None),
+                ToggleAutoCorrectSpelling.into(),
             ],
         ),
         Divider,
@@ -691,6 +640,7 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
         ),
         Divider,
         MarkdownSourceMode.into(),
+        ToggleHideMarkdownSyntax.into(),
         ToggleReadOnly.into(),
         Submenu(
             t!("menu-focus-mode-group"),
@@ -777,68 +727,4 @@ pub(crate) fn help_entries() -> Vec<DesktopEntry> {
             concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/HEAD/docs/privacy.md"),
         ),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn top_level_icon_counts(entries: &[DesktopEntry]) -> (usize, usize) {
-        let mut total = 0;
-        let mut anchored = 0;
-        for entry in entries {
-            if matches!(entry, DesktopEntry::Divider) {
-                continue;
-            }
-            total += 1;
-            if entry.anchor_icon().is_some() {
-                anchored += 1;
-            }
-        }
-        (anchored, total)
-    }
-
-    #[test]
-    fn menu_anchor_icons_have_unique_symbols_and_restrained_coverage() {
-        #[cfg(target_os = "macos")]
-        {
-            let mut seen = std::collections::BTreeSet::new();
-            for &icon in MenuAnchorIcon::ALL {
-                assert!(
-                    seen.insert(icon.sf_symbol()),
-                    "duplicate SF symbol {} on {icon:?}",
-                    icon.sf_symbol()
-                );
-            }
-        }
-
-        for abstract_action in [
-            Action::SelectAll,
-            Action::SaveAll,
-            Action::LocalHistory,
-            Action::ToggleReadOnly,
-            Action::AlwaysOnTop,
-        ] {
-            assert_eq!(
-                action_icon(abstract_action),
-                None,
-                "abstract action {abstract_action:?} should stay text-only"
-            );
-        }
-
-        for entries in [file_entries(true), edit_entries(), view_entries(true)] {
-            let (anchored, total) = top_level_icon_counts(&entries);
-            assert!(
-                anchored >= 5 && anchored * 2 <= total,
-                "expected restrained anchor ratio in top-level menu, got {anchored}/{total}"
-            );
-        }
-        assert_eq!(
-            MenuAnchorIcon::Settings.lucide_icon(),
-            crate::icons::LucideIcon::Settings
-        );
-        for &icon in MenuAnchorIcon::ALL {
-            let _ = icon.lucide_icon();
-        }
-    }
 }

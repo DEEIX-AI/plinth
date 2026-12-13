@@ -33,7 +33,7 @@ pub use state::{
     RECENT_IN_MENU, Session, SessionPane, SessionPanes, State, Tab, TerminalSession, WindowFrame,
     state_path,
 };
-pub use version::compare_versions;
+pub use version::{compare_versions, compare_versions_for_channel};
 pub use workspace::{
     DEFAULT_GITIGNORE, MAX_SIDECAR_BYTES, WORKSPACE_DIR, WORKSPACE_SPEC_VERSION, WorkspaceLayout,
     WorkspaceLock,

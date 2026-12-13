@@ -208,6 +208,9 @@ impl App {
             },
             word_highlights: Vec::new(),
             attribution: Default::default(),
+            source_spell: Default::default(),
+            #[cfg(test)]
+            last_print_pdf: None,
             hits: Default::default(),
             disk: crate::app::workspace::DiskState {
                 watcher: None,
@@ -246,6 +249,8 @@ impl App {
                 frame_log: crate::frame_log::FrameLog::from_env(),
                 presented: 0,
                 dirty: true,
+                damage: crate::app::lifecycle::FrameDamage::Full,
+                scroll_snapshot: None,
                 backdrop: crate::ui::SurfaceCache::default(),
             },
             link: crate::app::lifecycle::AppLink {

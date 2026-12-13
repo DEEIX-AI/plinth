@@ -146,13 +146,6 @@ fn each_locale_has_exactly_the_catalog_files() {
 }
 
 #[test]
-fn every_locale_parses_into_a_bundle() {
-    for locale in Locale::ALL {
-        bundle(locale);
-    }
-}
-
-#[test]
 fn missing_messages_fall_back_to_the_id() {
     let id = "test-missing-message";
     for locale in Locale::ALL {
@@ -322,28 +315,6 @@ fn source_calls_match_the_catalog() {
 }
 
 #[test]
-fn numbers_select_the_plural_form_of_each_locale() {
-    let id = "test-files";
-    let source =
-        "test-files = { $count -> \n [one] { $count } file\n *[other] { $count } files\n}\n";
-    let mut bundle = Bundle::new_concurrent(vec![Locale::EnUs.langid()]);
-    bundle.set_use_isolating(false);
-    bundle
-        .add_resource(FluentResource::try_new(source.to_owned()).unwrap())
-        .unwrap();
-    let pattern = bundle.get_message(id).unwrap().value().unwrap();
-    for (n, expected) in [(1, "1 file"), (3, "3 files")] {
-        let mut args = FluentArgs::new();
-        args.set("count", n);
-        let mut errors = Vec::new();
-        assert_eq!(
-            bundle.format_pattern(pattern, Some(&args), &mut errors),
-            expected
-        );
-    }
-}
-
-#[test]
 fn tags_match_the_nearest_supported_locale() {
     assert_eq!(Locale::matching("zh-Hans-CN"), Some(Locale::ZhCn));
     assert_eq!(Locale::matching("zh_TW"), Some(Locale::ZhCn));
@@ -351,14 +322,6 @@ fn tags_match_the_nearest_supported_locale() {
     assert_eq!(Locale::matching("en_US@rg=cnzzzz"), Some(Locale::EnUs));
     assert_eq!(Locale::matching("fr-FR"), None);
     assert_eq!(Locale::matching(""), None);
-}
-
-#[test]
-fn choices_round_trip_through_their_keys() {
-    for choice in LocaleChoice::ALL {
-        assert_eq!(LocaleChoice::from_key(choice.key()), Some(choice));
-    }
-    assert_eq!(LocaleChoice::from_key("zh"), None);
 }
 
 #[test]

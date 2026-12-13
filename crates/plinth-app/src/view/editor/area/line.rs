@@ -326,6 +326,31 @@ impl Screen<'_> {
             let rect = Rect::new(x, row.y + part as f32 * lh + 1.0, self.cell, lh - 2.0);
             frame.rect_clipped(rect, p.match_brace, 3.0, text_rect);
         }
+
+        if app.source_spell.visible_doc == Some(self.doc.id) {
+            let color = p.error.alpha(0.85);
+            let baseline = row.baseline;
+            let row_y = row.y;
+            for issue in &app.source_spell.issues {
+                if issue.end_char <= line_start || issue.start_char >= line_end {
+                    continue;
+                }
+                self.spans(
+                    row,
+                    issue.start_char.max(line_start),
+                    issue.end_char.min(line_end),
+                    &mut |top, x0, x1| {
+                        let y = top + (baseline - row_y) + 2.0;
+                        let mut x = x0;
+                        while x < x1 {
+                            let seg = (x1 - x).min(3.0);
+                            frame.rect_clipped(Rect::new(x, y, seg, 1.5), color, 0.0, text_rect);
+                            x += 5.0;
+                        }
+                    },
+                );
+            }
+        }
     }
 
     /// 绘制文字，`tokens` 是本行的高亮结果；返回最后一段绘制到的单元格数。
@@ -333,7 +358,8 @@ impl Screen<'_> {
         let (app, origin_x, tab_width, text_rect) =
             (self.app, self.origin_x, self.tab_width, self.text_rect);
         let (chars, breaks) = (row.chars, &row.breaks);
-        let dimmed: Vec<(usize, usize, f32)> = if app.attribution_highlights_visible(self.doc.id)
+        let mut dimmed: Vec<(usize, usize, f32)> = if app
+            .attribution_highlights_visible(self.doc.id)
             && !self.doc.attribution.is_empty()
         {
             self.doc
@@ -354,6 +380,19 @@ impl Screen<'_> {
         } else {
             Vec::new()
         };
+        if let Some(sent) = &self.focus_sentence
+            && row.line_end > sent.start
+            && row.line_start < sent.end
+        {
+            let s0 = sent.start.saturating_sub(row.line_start).min(chars.len());
+            let s1 = sent.end.saturating_sub(row.line_start).min(chars.len());
+            if s0 > 0 {
+                dimmed.push((0, s0, crate::theme::FOCUS_DIM));
+            }
+            if s1 < chars.len() {
+                dimmed.push((s1, chars.len(), crate::theme::FOCUS_DIM));
+            }
+        }
         if breaks.rows() > 1 {
             let len = chars.len();
             let mut last = 0;

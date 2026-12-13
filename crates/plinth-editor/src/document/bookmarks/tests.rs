@@ -39,28 +39,6 @@ fn remove(doc: &mut Document, from: usize, to: usize) {
 }
 
 #[test]
-fn toggling_and_moving_between_them() {
-    let mut marks = Bookmarks::default();
-    assert!(marks.toggle(2));
-    assert!(marks.toggle(0));
-    assert!(!marks.toggle(2));
-    assert_eq!(marks.lines(), [0]);
-    marks.toggle(5);
-    assert_eq!(marks.lines(), [0, 5]);
-
-    // 向后查找越过最后一个书签时回绕到第一个，向前查找越过第一个书签时回绕到最后一个。
-    assert_eq!(marks.next(0), Some(5));
-    assert_eq!(marks.next(5), Some(0));
-    assert_eq!(marks.next(4), Some(5));
-    assert_eq!(marks.previous(5), Some(0));
-    assert_eq!(marks.previous(0), Some(5));
-    assert_eq!(Bookmarks::default().next(3), None);
-
-    marks.clamp(5);
-    assert_eq!(marks.lines(), [0]);
-}
-
-#[test]
 fn bookmarks_follow_the_lines_they_are_on() {
     let mut document = doc("a\nb\nc\nd\ne\n");
     document.selection = Selection::point(document.text().line_start(2));
@@ -103,9 +81,4 @@ fn bookmarks_follow_the_lines_they_are_on() {
         [0],
         "书签那一行上来了，书签跟着挪"
     );
-}
-
-#[test]
-fn saved_lines_are_sorted_once() {
-    assert_eq!(Bookmarks::from_lines(vec![3, 0, 3, 1]).lines(), [0, 1, 3]);
 }

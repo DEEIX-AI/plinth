@@ -77,29 +77,3 @@ fn scan_sees_only_line_prefix() {
     assert_eq!(highlighter.state_at(&text, 1, 10), Some(LineState::Normal));
     assert_eq!(highlighter.state_near(&text, 1, 10), LineState::Normal);
 }
-
-mod measure {
-    use ropey::Rope;
-
-    use super::*;
-
-    /// 测量从头推算 5 万行文件全部行首状态所需的时间。
-    ///
-    /// 运行方式为 `cargo test --release -p plinth-syntax measure_cold_scan -- --ignored`。
-    #[test]
-    #[ignore]
-    fn measure_cold_scan() {
-        let text: String = (0..50_000)
-            .map(|i| format!("    let value_{i} = compute(value_{i}, \"text {i}\"); // note {i}\n"))
-            .collect();
-        let rope = Rope::from_str(&text);
-        let language = detect("a.rs");
-
-        for _ in 0..5 {
-            let mut highlighter = Highlighter::new(language);
-            let start = std::time::Instant::now();
-            let state = highlighter.state_at(&rope, usize::MAX, usize::MAX);
-            eprintln!("5 万行：{:?}（{state:?}）", start.elapsed());
-        }
-    }
-}

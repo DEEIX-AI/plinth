@@ -503,6 +503,9 @@ impl Config {
         bool_field!("autoPairCjk", markdown_auto_pair_cjk),
         bool_field!("cornerQuotes", markdown_corner_quotes),
         bool_field!("cjkShortcuts", markdown_cjk_shortcuts),
+        bool_field!("smartQuotes", markdown_smart_quotes),
+        bool_field!("smartDashes", markdown_smart_dashes),
+        bool_field!("textReplacements", markdown_text_replacements),
         enum_field!(
             "linkClick",
             markdown_link_click,
@@ -512,6 +515,7 @@ impl Config {
         bool_field!("copyAsMarkdown", markdown_copy_as_markdown),
         bool_field!("pasteHtmlAsMarkdown", markdown_paste_html_as_markdown),
         bool_field!("spellCheck", markdown_spell_check),
+        bool_field!("spellAutoCorrect", markdown_spell_auto_correct),
         Field {
             key: "spellCheckDictionary",
             read: |config, value, name, problems| {
@@ -595,6 +599,7 @@ impl Config {
         bool_field!("mermaidEnabled", markdown_mermaid_enabled),
         bool_field!("diagramCollapseTall", markdown_diagram_collapse_tall),
         bool_field!("selectionToolbar", markdown_selection_toolbar),
+        bool_field!("hideSyntax", markdown_hide_syntax),
         bool_field!("autoPair", markdown_auto_pair),
         bool_field!("tabEscape", markdown_tab_escape),
         IMAGE_FOLDER_FIELD,

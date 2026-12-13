@@ -1436,6 +1436,7 @@ pub mod paragraph;
 pub mod resize;
 pub mod reveal;
 mod sections;
+pub mod syntax;
 #[cfg(test)]
 mod tests;
 pub mod words;

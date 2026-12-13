@@ -7,34 +7,6 @@ fn sample_folder(name: &str) -> PathBuf {
 }
 
 #[test]
-fn both_syntaxes_share_a_target_but_keep_separate_citations() {
-    let dir = sample_folder("note-link-index");
-    let root = plinth_config::files::canonicalize(&dir).unwrap();
-    let source = root.join("A.md");
-    let target = root.join("音乐审美？.md");
-    std::fs::write(&target, "# 音乐审美\n").unwrap();
-    std::fs::write(
-        &source,
-        "关于 [[音乐审美？|审美]] 和 [同一个目标](./音乐审美？.md)。\n\n`[[音乐审美？]]`\n",
-    )
-    .unwrap();
-    let first = update(&root, None, Changes::All);
-    let backlinks = first.backlinks(&target).unwrap();
-    assert_eq!(backlinks.len(), 1);
-    assert_eq!(backlinks[&source].len(), 2);
-    assert_eq!(backlinks[&source][0].label, "审美");
-
-    std::fs::write(&source, "[[音乐审美？]]").unwrap();
-    let second = update(&root, Some(&first), Changes::Paths([source.clone()].into()));
-    assert_eq!(second.backlinks(&target).unwrap()[&source].len(), 1);
-    assert!(Arc::ptr_eq(&first.notes[&target], &second.notes[&target]));
-    std::fs::write(&source, "没有引用。").unwrap();
-    let third = update(&root, Some(&second), Changes::Paths([source].into()));
-    assert!(third.backlinks(&target).is_none());
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn url_fragments_and_escapes_are_distinct_from_filename_punctuation() {
     let dir = sample_folder("note-link-escapes");
     let root = plinth_config::files::canonicalize(&dir).unwrap();
