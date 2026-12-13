@@ -27,12 +27,15 @@
 //! ```
 
 mod button;
+mod list_item;
+mod overlay;
 mod search;
 mod segmented;
 mod select;
 mod stepper;
 mod surface;
 mod switch;
+mod tabs;
 mod traits;
 
 use std::borrow::Cow;
@@ -45,6 +48,8 @@ pub use button::{
     Button, ButtonKind, ButtonSpec, IconButton, action_button, action_button_with, dialog_footer,
     dialog_header, paint_button,
 };
+pub use list_item::ListItem;
+pub use overlay::{Dialog, Popover};
 pub use search::{SearchBox, SearchChromeState, paint_search_chrome, search_box};
 pub use segmented::{Segmented, paint_segment_track, paint_segmented, segmented};
 pub use select::{Select, SelectState, paint_select, select};
@@ -54,6 +59,7 @@ pub use surface::{
     paint_inset_surface,
 };
 pub use switch::{Switch, SwitchState, paint_switch, switch, switch_row};
+pub use tabs::{TabBar, TabItem};
 pub use traits::{
     ButtonVariant, ButtonVariants, Disableable, Elevation, FluentBuilder, Selectable, Sizable,
     Size, UiCtx, Widget,
@@ -300,6 +306,15 @@ impl Theme {
             Color::hex(0xFFFFFF).alpha(0.08)
         } else {
             Color::hex(0x000000).alpha(0.075)
+        }
+    }
+
+    /// 标准浮动卡片与弹出层外框参数（柔和阴影、不透明衬底与 1px 细边）。
+    pub fn card_frame(&self) -> crate::node::CardFrame {
+        crate::node::CardFrame {
+            shadow: Color::hex(0x000000).alpha(if self.dark { 0.42 } else { 0.16 }),
+            border_base: self.surface_elevated,
+            border: self.surface_border,
         }
     }
 

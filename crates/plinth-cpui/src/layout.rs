@@ -97,22 +97,7 @@ impl<'a, A> LaidOut<'a, A> {
     ///
     /// 完全落在 `clip` 之外的叶节点会跳过文本排版与自定义绘制回调；带裁剪的不可见容器会直接剪枝整棵子树。
     pub fn paint_at(mut self, frame: &mut Frame<'_>, origin: (f32, f32), clip: Rect) -> HitMap<A> {
-        let mut hits = HitMap::new();
-        let mut groups = Vec::new();
-        self.paint_node(
-            self.root,
-            origin,
-            clip,
-            clip,
-            frame,
-            &mut hits,
-            &[],
-            &|_| false,
-            &|_| false,
-            InputModality::Mouse,
-            &mut groups,
-        );
-        hits
+        self.paint_at_with(frame, origin, clip, clip, &mut Option::take)
     }
 
     /// 以 `origin` 为左上角、结合指针/按下/焦点输入快照绘制整棵树：
@@ -127,27 +112,7 @@ impl<'a, A> LaidOut<'a, A> {
     where
         A: PartialEq,
     {
-        let mut prepaint = Vec::new();
-        self.collect_prepaint_hits(self.root, origin, clip, &mut prepaint);
-        let hovered = self.resolve_hovered_nodes(&prepaint, input);
-        let mut hits = HitMap::new();
-        let mut groups = Vec::new();
-        let is_pressed = |a: &A| input.pressed.is_some_and(|p| p == a);
-        let is_focused = |a: &A| input.focused.is_some_and(|f| f == a);
-        self.paint_node(
-            self.root,
-            origin,
-            clip,
-            clip,
-            frame,
-            &mut hits,
-            &hovered,
-            &is_pressed,
-            &is_focused,
-            input.modality,
-            &mut groups,
-        );
-        hits
+        self.paint_with_input_with(frame, origin, clip, clip, input, &mut Option::take)
     }
 
     /// 以 `origin` 为左上角仅重绘与局部脏区 `dirty` 相交的节点，并仍返回 `clip` 范围内的完整 [`HitMap`]。
@@ -160,23 +125,13 @@ impl<'a, A> LaidOut<'a, A> {
         clip: Rect,
         dirty: Rect,
     ) -> HitMap<A> {
-        let mut hits = HitMap::new();
-        let paint_clip = clip.intersect(dirty);
-        let mut groups = Vec::new();
-        self.paint_node(
-            self.root,
+        self.paint_at_with(
+            frame,
             origin,
             clip,
-            paint_clip,
-            frame,
-            &mut hits,
-            &[],
-            &|_| false,
-            &|_| false,
-            InputModality::Mouse,
-            &mut groups,
-        );
-        hits
+            clip.intersect(dirty),
+            &mut Option::take,
+        )
     }
 
     /// 以 `origin` 为左上角、结合 [`FrameInput`] 仅重绘与局部脏区 `dirty` 相交的节点，并仍返回完整 [`HitMap`]。
@@ -191,11 +146,63 @@ impl<'a, A> LaidOut<'a, A> {
     where
         A: PartialEq,
     {
+        self.paint_with_input_with(
+            frame,
+            origin,
+            clip,
+            clip.intersect(dirty),
+            input,
+            &mut Option::take,
+        )
+    }
+
+    fn paint_at_with<FH>(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        paint_clip: Rect,
+        extract_hit: &mut FH,
+    ) -> HitMap<A>
+    where
+        FH: FnMut(&mut Option<A>) -> Option<A>,
+    {
+        let mut hits = HitMap::new();
+        let mut groups = Vec::new();
+        self.paint_node(
+            self.root,
+            origin,
+            clip,
+            paint_clip,
+            frame,
+            &mut hits,
+            &[],
+            &|_| false,
+            &|_| false,
+            InputModality::Mouse,
+            &mut groups,
+            extract_hit,
+        );
+        hits
+    }
+
+    fn paint_with_input_with<FH>(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        paint_clip: Rect,
+        input: FrameInput<'_, A>,
+        extract_hit: &mut FH,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+        FH: FnMut(&mut Option<A>) -> Option<A>,
+    {
         let mut prepaint = Vec::new();
         self.collect_prepaint_hits(self.root, origin, clip, &mut prepaint);
         let hovered = self.resolve_hovered_nodes(&prepaint, input);
         let mut hits = HitMap::new();
-        let paint_clip = clip.intersect(dirty);
         let mut groups = Vec::new();
         let is_pressed = |a: &A| input.pressed.is_some_and(|p| p == a);
         let is_focused = |a: &A| input.focused.is_some_and(|f| f == a);
@@ -211,6 +218,7 @@ impl<'a, A> LaidOut<'a, A> {
             &is_focused,
             input.modality,
             &mut groups,
+            extract_hit,
         );
         hits
     }
@@ -297,7 +305,7 @@ impl<'a, A> LaidOut<'a, A> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_node<FP, FF>(
+    fn paint_node<FP, FF, FH>(
         &mut self,
         index: usize,
         parent_origin: (f32, f32),
@@ -310,9 +318,11 @@ impl<'a, A> LaidOut<'a, A> {
         is_focused: &FF,
         modality: InputModality,
         groups: &mut Vec<(&'static str, bool)>,
+        extract_hit: &mut FH,
     ) where
         FP: Fn(&A) -> bool,
         FF: Fn(&A) -> bool,
+        FH: FnMut(&mut Option<A>) -> Option<A>,
     {
         let taffy_id = self.entries[index].taffy_id;
         let Ok(&layout) = self.tree.layout(taffy_id) else {
@@ -386,15 +396,15 @@ impl<'a, A> LaidOut<'a, A> {
             hits.push_occlude(visible);
         }
         // 在子节点之前注册本节点的命中区域，因此子节点若也带 hit 会在逆序查找中优先命中。
-        if is_visible && let Some(action) = self.entries[index].hit.take() {
+        if is_visible && let Some(action) = extract_hit(&mut self.entries[index].hit) {
             hits.push(visible, action);
         }
 
         let text_override = refinement.text_color;
-        let children = std::mem::take(&mut self.entries[index].children);
+        let child_count = self.entries[index].children.len();
         let basis = self.basis;
 
-        let draw_contents = |frame: &mut Frame<'_>| {
+        let mut draw_contents = |frame: &mut Frame<'_>| {
             if should_paint {
                 // 1. 卡片外框阴影与 1px 细边（需在底色之前绘制，覆盖区域跳过内部阴影）。
                 if let Some(CardFrame {
@@ -464,7 +474,7 @@ impl<'a, A> LaidOut<'a, A> {
                 }
             }
 
-            if children.is_empty() {
+            if child_count == 0 {
                 return;
             }
             if let Some(name) = group_name {
@@ -479,7 +489,8 @@ impl<'a, A> LaidOut<'a, A> {
             let child_origin = (rect.x, rect.y - style.scroll_y);
             if style.clip && non_empty(child_paint_clip) {
                 frame.within(child_paint_clip, |frame| {
-                    for child in children {
+                    for ci in 0..child_count {
+                        let child = self.entries[index].children[ci];
                         self.paint_node(
                             child,
                             child_origin,
@@ -492,11 +503,13 @@ impl<'a, A> LaidOut<'a, A> {
                             is_focused,
                             modality,
                             groups,
+                            extract_hit,
                         );
                     }
                 });
             } else {
-                for child in children {
+                for ci in 0..child_count {
+                    let child = self.entries[index].children[ci];
                     self.paint_node(
                         child,
                         child_origin,
@@ -509,6 +522,7 @@ impl<'a, A> LaidOut<'a, A> {
                         is_focused,
                         modality,
                         groups,
+                        extract_hit,
                     );
                 }
             }
@@ -522,6 +536,67 @@ impl<'a, A> LaidOut<'a, A> {
         } else {
             draw_contents(frame);
         }
+    }
+}
+
+impl<'a, A: Clone> LaidOut<'a, A> {
+    /// 非破坏性地把已完成布局的树重新绘制到 `frame`，不消费 [`LaidOut`] 以便跨帧复用布局结果。
+    pub fn repaint_at(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+    ) -> HitMap<A> {
+        self.paint_at_with(frame, origin, clip, clip, &mut |slot| slot.clone())
+    }
+
+    /// 非破坏性地结合 [`FrameInput`] 重新绘制整棵树；仅更新指针悬停、激活与焦点状态，跳过 `Taffy` 重排。
+    pub fn repaint_with_input(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        input: FrameInput<'_, A>,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+    {
+        self.paint_with_input_with(frame, origin, clip, clip, input, &mut |slot| slot.clone())
+    }
+
+    /// 非破坏性地仅重绘与脏区 `dirty` 相交的节点，并仍返回完整 [`HitMap`]。
+    pub fn repaint_dirty(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        dirty: Rect,
+    ) -> HitMap<A> {
+        self.paint_at_with(frame, origin, clip, clip.intersect(dirty), &mut |slot| {
+            slot.clone()
+        })
+    }
+
+    /// 非破坏性地结合 [`FrameInput`] 仅重绘与脏区 `dirty` 相交的节点，并仍返回完整 [`HitMap`]。
+    pub fn repaint_dirty_with_input(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        dirty: Rect,
+        input: FrameInput<'_, A>,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+    {
+        self.paint_with_input_with(
+            frame,
+            origin,
+            clip,
+            clip.intersect(dirty),
+            input,
+            &mut |slot| slot.clone(),
+        )
     }
 }
 
