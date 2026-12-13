@@ -48,7 +48,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     let window = app.layout.window;
 
-    for l in 0..popup.levels.len() {
+    let level_count = popup.levels.len();
+    for l in 0..level_count {
         let search = (l == 0)
             .then_some((
                 popup.search_placeholder.as_deref().unwrap_or(""),
@@ -124,6 +125,7 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             app,
             frame,
             level,
+            l + 1 == level_count,
             workspace,
             popup.app_icon.as_deref(),
             search,
@@ -250,6 +252,7 @@ fn draw_level(
     app: &App,
     frame: &mut Frame<'_>,
     level: &PopupLevel,
+    topmost: bool,
     workspace: bool,
     app_icon: Option<&plinth_preview::image::Pixels>,
     search: Option<(&str, &str)>,
@@ -261,6 +264,13 @@ fn draw_level(
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let detail_col = detail_title_column(frame, &level.rows, size);
     let basis = ui::text_basis(size, app.metrics.ui);
+    let hovered_row = level.hover.and_then(|i| level.row_rects.get(i).copied());
+    let draw_pill = topmost && hovered_row.is_some();
+    if topmost && hovered_row.is_none() {
+        let mut pill = app.motion.popup_pill.get();
+        pill.reset();
+        app.motion.popup_pill.set(pill);
+    }
 
     let list = ui::VisibleWindow::from_rects(&level.row_rects, clip)
         .build(|i| {
@@ -571,7 +581,7 @@ fn draw_level(
                 .rounded(RADIUS_ROW)
                 .child(lead_slot)
                 .child(text_col);
-            if hovered {
+            if hovered && !draw_pill {
                 band = band.bg(if workspace { p.hover } else { p.accent_fill });
             }
             if !key.is_empty() {
@@ -627,13 +637,29 @@ fn draw_level(
         })
         .flex_1();
 
-    let tree: Node<'_, ()> = ui::vstack()
+    let shell: Node<'_, ()> = ui::vstack()
         .w(card.w)
         .h(card.h)
-        .py(POPUP_PAD)
         .bg(p.popup_bg)
         .rounded(RADIUS_POPUP)
-        .card_frame(p.card_frame())
-        .child(list);
+        .card_frame(p.card_frame());
+    ui::render(frame, basis, card, shell);
+
+    if let Some(target_row) = hovered_row.filter(|_| draw_pill) {
+        let target = target_row.inset(ROW_INSET, 1.0);
+        let key = (card.x.to_bits() as u64) ^ ((card.y.to_bits() as u64) << 20);
+        let mut pill = app.motion.popup_pill.get();
+        let (py, ph) = pill.step(key, target.y, target.h, app.animations_on());
+        app.motion.popup_pill.set(pill);
+        let pill_bg = if workspace { p.hover } else { p.accent_fill };
+        frame.rect_clipped(
+            Rect::new(target.x, py, target.w, ph),
+            pill_bg,
+            RADIUS_ROW,
+            clip,
+        );
+    }
+
+    let tree: Node<'_, ()> = ui::vstack().w(card.w).h(card.h).py(POPUP_PAD).child(list);
     ui::render(frame, basis, card, tree);
 }

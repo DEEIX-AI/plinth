@@ -292,15 +292,60 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
 /// 绘制面板中第 `i` 条结果所在行 `row` 的底色：选中的那一行铺选中色，鼠标悬停的那一行铺
 /// 悬停色。
 fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Rect) {
-    let p = &app.palette;
-    let color = if i == app.overlays.picker.selected {
-        p.selected_inactive
-    } else if app.pointer.hover == Hover::PickerRow(i) {
-        p.hover
-    } else {
+    if i == app.overlays.picker.selected {
         return;
+    }
+    if app.pointer.hover == Hover::PickerRow(i) {
+        frame.rect_clipped(row.inset(6.0, 1.0), app.palette.hover, RADIUS_ROW, clip);
+    }
+}
+
+fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let picker = &app.overlays.picker;
+    if picker.hits.is_empty() || picker.selected >= picker.hits.len() {
+        return;
+    }
+    let special_mode = picker.folders
+        || picker.local_history
+        || picker.templates
+        || picker.languages
+        || picker.themes
+        || app.picker_lists_commands()
+        || app.picker_lists_symbols();
+    if !special_mode && (app.editor.root().is_none() || app.picker_indexing()) {
+        return;
+    }
+
+    let mode_key: u64 = if picker.folders {
+        1
+    } else if picker.local_history {
+        2
+    } else if picker.templates {
+        3
+    } else if picker.languages {
+        4
+    } else if picker.themes {
+        5
+    } else if app.picker_lists_commands() {
+        6
+    } else if app.picker_lists_symbols() {
+        7
+    } else if app.picker_lists_headings() {
+        8
+    } else {
+        9 + picker.filter as u64
     };
-    frame.rect_clipped(row.inset(6.0, 1.0), color, RADIUS_ROW, clip);
+    let scroll = drawn_scroll(picker.scroll);
+    let target = parts.row(picker.selected, scroll).inset(6.0, 1.0);
+    let mut pill = app.motion.picker_pill.get();
+    let (y, h) = pill.step(mode_key, target.y, target.h, app.animations_on());
+    app.motion.picker_pill.set(pill);
+    frame.rect_clipped(
+        Rect::new(target.x, y, target.w, h),
+        app.palette.selected_inactive,
+        RADIUS_ROW,
+        parts.list,
+    );
 }
 
 /// 绘制快速打开卡片（⌘P）：上方是输入框，下方是结果列表，整体是一张带阴影的圆角卡片。
@@ -476,6 +521,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         0.0,
         rect,
     );
+    draw_picker_selected_pill(app, frame, &parts);
 
     if app.overlays.picker.folders {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
