@@ -431,6 +431,7 @@ fn parse_registry(json: &Json) -> Option<WorkspaceRegistry> {
     })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn to_json(registry: &WorkspaceRegistry) -> Json {
     let entries = registry
         .workspaces
