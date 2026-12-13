@@ -5,8 +5,7 @@ version and the merge commit SHA. CI and native package builds run in parallel. 
 for that exact commit and all package jobs succeed, the workflow creates the annotated version
 tag and publishes the GitHub Release.
 
-For maintenance branches, run **Release Tag** after CI succeeds for the exact `release/*`
-commit. It creates the tag and starts Release on that tag.
+For maintenance or `release/*` branches, run **Release Tag** (or dispatch **Release** directly with `expected_version` and `expected_sha`) on that branch. It behaves like `main`: CI and all four native platform builds must succeed before `Publish release` creates the annotated `v*` tag and publishes the release.
 
 ## Normal release runbook
 
@@ -118,16 +117,19 @@ repository root:
     stable release marks it as GitHub `latest` (older hotfixes do not steal `latest` from a newer
     minor/major release).
   - **Beta builds** (`X.Y.Z-beta.N`, `alpha`, `rc`) read signed appcasts from
-    `https://github.com/DEEIX-AI/plinth/releases/download/beta/appcast-*.xml`. When a beta release
-    publishes, `publish.mjs` syncs its signed appcasts to the rolling `beta` prerelease tag. When a
-    stable release succeeds and is the newest published version overall, `publish.mjs` also syncs
-    the stable appcasts to `beta` so beta users graduate smoothly onto the stable release.
+    `https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta/appcast-*.xml`. When a
+    beta release publishes, `publish.mjs` syncs its signed appcasts onto the orphan
+    `update-channels` branch (`beta/`), keeping GitHub Releases clean of metadata-only placeholder
+    releases (if a legacy `beta` GitHub Release still exists for older `v0.0.8` clients, `publish.mjs`
+    also refreshes its assets without ever creating a new one). When a stable release succeeds and is
+    the newest published version overall, `publish.mjs` also syncs the stable appcasts to
+    `update-channels` (`beta/`) so beta users graduate smoothly onto the stable release.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
-| `.github/workflows/release-tag.yml` | Manually tags the selected ref and starts the Release workflow |
+| `.github/workflows/release-tag.yml` | Validates release metadata on `main` or `release/*` and dispatches the Release build before tagging |
 | `.github/workflows/release.yml` | Entry point: prepare, the four platform builds, and the draft |
 | `.github/workflows/release-arch-repo.yml` | Stages the signed Arch repository after a stable release is published |
 | `.github/workflows/release-sync-website.yml` | Rebuilds `plinth-web` WASM and syncs `Loosand/plinth-site` after a stable release is published |
@@ -215,13 +217,13 @@ opens the downloads page, or suggests `pacman -Syu` for the Arch package or `sco
 ### Stable & Beta update channels
 
 Release builds embed both the stable (`https://github.com/DEEIX-AI/plinth/releases/latest/download`)
-and rolling beta (`https://github.com/DEEIX-AI/plinth/releases/download/beta`) feed bases in
+and rolling beta (`https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta`) feed bases in
 `PLINTH_UPDATE_CHANNELS` (written into `PlinthUpdateFeeds` and `PlinthUpdateBetaFeeds` in
 `Info.plist` on macOS, with `SUFeedURL` pointing to the build's own channel). Users can switch
 between **Stable** and **Beta** inside **Settings › General › Updates** (`update.channel`).
 When publishing a stable release, set it as the latest release to make its appcasts available to
-installed clients, and `release/common/publish.mjs` also syncs newer stable feeds to the rolling
-`beta` tag so beta users graduate smoothly. Each appcast points to the installer under
+installed clients, and `release/common/publish.mjs` also syncs newer stable feeds to the orphan
+`update-channels` branch (`beta/`) so beta users graduate smoothly. Each appcast points to the installer under
 `https://github.com/DEEIX-AI/plinth/releases/download/v<version>/<file name>`.
 
 The app bundles [English](../CHANGELOG.md) and [Simplified Chinese](../CHANGELOG.zh-CN.md)

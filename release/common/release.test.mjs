@@ -19,6 +19,7 @@ test("main publication requires the approved version, commit and dispatch contex
     version: "0.0.6", expectedVersion: "0.0.6", expectedSha: sha, existingTag: "",
   };
   assert.equal(mainReleaseTag(candidate), "v0.0.6");
+  assert.equal(mainReleaseTag({ ...candidate, ref: "refs/heads/release/0.1.0-beta" }), "v0.0.6");
   assert.equal(mainReleaseTag({ ...candidate, expectedVersion: "", expectedSha: "" }), "");
   for (const mismatch of [
     { ref: "refs/heads/dev" }, { ref: "refs/tags/v0.0.6" }, { event: "push" },
@@ -43,6 +44,8 @@ test("main release selects the latest trusted CI run for the exact source commit
   assert.equal(mainCIRun([...unrelated, pending, success], sha), pending);
   assert.equal(mainCIRun([...unrelated, failed, success], sha), failed);
   assert.equal(mainCIRun([...unrelated, success], sha), success);
+  const releaseBranchRun = { ...success, head_branch: "release/0.1.0-beta" };
+  assert.equal(mainCIRun([...unrelated, releaseBranchRun], sha, "release/0.1.0-beta"), releaseBranchRun);
 });
 
 test("parseSemver parses stable, prerelease, and build metadata", () => {
@@ -88,7 +91,7 @@ test("channelOf, channelBase, and msiVersion resolve expected values", () => {
   );
   assert.equal(
     channelBase("0.1.0-beta.3"),
-    "https://github.com/DEEIX-AI/plinth/releases/download/beta",
+    "https://raw.githubusercontent.com/DEEIX-AI/plinth/update-channels/beta",
   );
   assert.equal(msiVersion("0.1.0"), "0.1.0");
   assert.equal(msiVersion("0.1.0-beta.3"), "0.1.0.3");
@@ -182,7 +185,7 @@ test("formatReleaseChangelog and releaseNotes compose GitHub release bodies clea
 });
 
 test("all historical versions in checked-in changelogs pass categorized validation", () => {
-  for (const version of ["0.0.1", "0.0.2", "0.0.3", "0.0.4", "0.0.5", "0.0.6"]) {
+  for (const version of ["0.0.1", "0.0.2", "0.0.3", "0.0.4", "0.0.5", "0.0.6", "0.0.7", "0.0.8"]) {
     checkRelease({ directory: root, version });
   }
 });
@@ -202,6 +205,7 @@ test("shouldMarkLatest and shouldSyncBetaChannel handle beta, graduation, and ho
   const withBeta = [rel("v0.0.2"), rel("v0.1.0-beta.2"), rel("beta", true)];
   assert.equal(shouldMarkLatest("0.1.0", withBeta), true);
   assert.equal(shouldSyncBetaChannel("0.1.0", withBeta), true);
+  assert.equal(shouldSyncBetaChannel("0.1.0", [rel("v0.0.8"), rel("v0.1.0-beta.2")], { hasBetaBranch: true }), true);
 
   // 3. Stable 0.1.0 when no beta release exists yet -> makeLatest=true, syncBeta=false
   assert.equal(shouldMarkLatest("0.1.0", [rel("v0.0.2")]), true);
