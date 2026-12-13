@@ -144,6 +144,44 @@ fn hello_plinth() {\n\
     }
 }
 
+/// Sanitizes a workspace display name into a safe single-segment directory name.
+pub fn sanitize_workspace_dir_name(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|ch| match ch {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => '-',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches(|c| c == '.' || c == ' ' || c == '-');
+    if trimmed.is_empty() {
+        "workspace".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Returns minimal localized starter Markdown for a user-created named workspace.
+pub fn starter_markdown(name: &str, zh: bool) -> String {
+    if zh {
+        format!(
+            "# {name}\n\n\
+这是一个纯文本 Markdown 工作区——所有笔记都直接保存为本地 `.md` 文件。\n\n\
+- 按 `⌘N` / `Ctrl+N` 新建文档，按 `⌘P` / `Ctrl+P` 快速跳转文档、命令或设置\n\
+- 目录、双向链接与实时预览会随着你的笔记自动同步\n"
+        )
+    } else {
+        format!(
+            "# {name}\n\n\
+This is a plain-text Markdown workspace — every note is saved directly as a local `.md` file.\n\n\
+- Press `⌘N` / `Ctrl+N` to create a note, or `⌘P` / `Ctrl+P` to jump to files, commands, or settings\n\
+- Outline headings, backlinks, and live formatting update automatically as you write\n"
+        )
+    }
+}
+
 /// Creates a managed workspace folder at `dir`, seeds a localized `Welcome.md` if empty, and returns its entry.
 ///
 /// # Errors
@@ -153,6 +191,27 @@ pub fn bootstrap_managed_workspace(
     dir: &Path,
     name: &str,
     zh: bool,
+) -> std::io::Result<WorkspaceEntry> {
+    bootstrap_with_note(dir, name, welcome_markdown(zh))
+}
+
+/// Creates a named managed workspace folder at `dir`, seeds a minimal starter `Welcome.md` if empty, and returns its entry.
+///
+/// # Errors
+///
+/// Returns an I/O error if `dir` cannot be created or `Welcome.md` cannot be written.
+pub fn bootstrap_named_workspace(
+    dir: &Path,
+    name: &str,
+    zh: bool,
+) -> std::io::Result<WorkspaceEntry> {
+    bootstrap_with_note(dir, name, &starter_markdown(name, zh))
+}
+
+fn bootstrap_with_note(
+    dir: &Path,
+    name: &str,
+    starter_note: &str,
 ) -> std::io::Result<WorkspaceEntry> {
     std::fs::create_dir_all(dir)?;
     let canon = canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -168,7 +227,7 @@ pub fn bootstrap_managed_workspace(
     if !has_markdown {
         let welcome = canon.join("Welcome.md");
         if !welcome.exists() {
-            std::fs::write(&welcome, welcome_markdown(zh))?;
+            std::fs::write(&welcome, starter_note)?;
         }
     }
     let id = workspace_id_for(&canon);

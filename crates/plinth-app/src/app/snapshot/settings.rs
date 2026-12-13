@@ -170,6 +170,25 @@ fn workspaces_settings_reflect_friendly_names_active_status_and_rename() {
     );
     assert_eq!(app.sync_folder_items()[active_idx].name, "My Desk");
 
+    // 4. `create_managed_workspace` opens the naming dialog (`NewWorkspace`), and named bootstrap uses sanitized folder + starter note.
+    app.create_managed_workspace();
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().map(|d| &d.kind),
+        Some(&FormKind::NewWorkspace)
+    );
+    app.close_form_dialog();
+
+    let slug = plinth_config::sanitize_workspace_dir_name("读书笔记 / Reading:01");
+    assert_eq!(slug, "读书笔记 - Reading-01");
+    let custom_dir = root.join(&slug);
+    let custom_entry =
+        plinth_config::bootstrap_named_workspace(&custom_dir, "读书笔记 / Reading:01", true)
+            .unwrap();
+    assert_eq!(custom_entry.name, "读书笔记 / Reading:01");
+    let starter = std::fs::read_to_string(custom_dir.join("Welcome.md")).unwrap();
+    assert!(starter.starts_with("# 读书笔记 / Reading:01"));
+    assert!(!starter.contains("自动创建的默认个人工作区"));
+
     let _ = std::fs::remove_dir_all(&root);
 }
 

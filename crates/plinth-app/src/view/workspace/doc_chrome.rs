@@ -14,14 +14,19 @@ pub(in crate::view) fn draw_doc_outline_toggle(app: &App, frame: &mut Frame<'_>)
     let hovered = app.pointer.hover == Hover::DocAction(DocActionButton::Outline);
     draw_button(frame, p, rect, clip, hovered, false);
     let color = if hovered { p.text } else { p.chrome_icon() };
-    icons::lucide(
-        frame,
-        icons::LucideIcon::List,
-        center(rect),
-        15.0,
-        color,
-        clip,
-    );
+    let (cx, cy) = center(rect);
+    let outline_right = app.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
+    let left = cx - 6.5;
+    let right = cx + 6.5;
+    let bars = [(cy - 4.0, 13.0), (cy, 9.0), (cy + 4.0, 11.0)];
+    let strokes = bars.map(|(y, len)| {
+        if outline_right {
+            plinth_render::Stroke::Line(right - len, y, right, y)
+        } else {
+            plinth_render::Stroke::Line(left, y, left + len, y)
+        }
+    });
+    frame.stroke(&strokes, 1.4, color, clip);
 }
 
 /// 绘制右上角平坦式文档操作按钮（`⋮`）。

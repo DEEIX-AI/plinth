@@ -736,37 +736,56 @@ impl App {
         let Some(root) = plinth_config::managed_workspaces_root() else {
             return;
         };
-        let personal = root.join("personal");
         let name = plinth_i18n::t!("workspace-personal-name").to_owned();
-        self.create_managed_workspace_in(&personal, &name);
+        let legacy_personal = root.join("personal");
+        let dir = if plinth_backend::fs::exists(&legacy_personal) {
+            legacy_personal
+        } else {
+            root.join(plinth_config::sanitize_workspace_dir_name(&name))
+        };
+        self.create_managed_workspace_in(&dir, &name);
     }
 
-    /// 在应用托管目录下创建并切换到新的独立托管工作区（自带本地化 `Welcome.md`）。
+    /// 打开新建工作区命名弹窗；确认后以输入名称创建对应文件夹与欢迎文档。
     pub(in crate::app) fn create_managed_workspace(&mut self) {
+        let field = crate::app::TextField::default();
+        self.show_form_dialog(
+            crate::app::dialog::FormKind::NewWorkspace,
+            field,
+            crate::layout::DialogPart::Branch,
+        );
+    }
+
+    /// 使用用户提供的名称 `name` 在应用托管目录下创建并激活新工作区。
+    pub(in crate::app) fn create_named_managed_workspace(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
         let Some(root) = plinth_config::managed_workspaces_root() else {
             return;
         };
-        let mut index = 1usize;
+        let slug = plinth_config::sanitize_workspace_dir_name(trimmed);
+        let mut suffix = 1usize;
         let dir = loop {
-            let candidate = if index == 1 && !plinth_backend::fs::exists(root.join("personal")) {
-                root.join("personal")
+            let candidate = if suffix == 1 {
+                root.join(&slug)
             } else {
-                root.join(format!("workspace-{index}"))
+                root.join(format!("{slug}-{suffix}"))
             };
             if !plinth_backend::fs::exists(&candidate) {
                 break candidate;
             }
-            index += 1;
-        };
-        let name = if index == 1 && dir.file_name().is_some_and(|n| n == "personal") {
-            plinth_i18n::t!("workspace-personal-name").to_owned()
-        } else {
-            format!("{} {index}", plinth_i18n::t!("workspace-personal-name"))
+            suffix += 1;
         };
         if !self.settings.standalone {
             self.close_settings();
         }
-        self.create_managed_workspace_in(&dir, &name);
+        let zh = plinth_config::locale_is_chinese();
+        let Ok(entry) = plinth_config::bootstrap_named_workspace(&dir, trimmed, zh) else {
+            return;
+        };
+        self.activate_managed_workspace(entry);
     }
 
     /// 在指定目录 `dir` 创建并激活托管工作区（可供测试直接传入临时目录调用）。
@@ -775,6 +794,10 @@ impl App {
         let Ok(entry) = plinth_config::bootstrap_managed_workspace(dir, name, zh) else {
             return;
         };
+        self.activate_managed_workspace(entry);
+    }
+
+    fn activate_managed_workspace(&mut self, entry: plinth_config::WorkspaceEntry) {
         let path = entry.path.clone();
         self.workspaces.upsert_managed(entry);
         self.workspaces.mark_active(&path);
