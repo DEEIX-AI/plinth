@@ -333,21 +333,39 @@ impl App {
         let l = &mut self.layout;
         l.outline = Rect::default();
         l.doc_outline_toggle = Rect::default();
+        l.outline_overlay = false;
         if in_doc {
             if self.config.outline == Some(false) {
                 return;
             }
-            if self.panels.outline.open && l.editor.w >= 460.0 {
-                let w = 220.0_f32.min((l.editor.w * 0.30).max(160.0));
-                if outline_right {
-                    l.outline = Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h);
-                    l.editor.w = (l.editor.w - w).max(0.0);
-                    l.text.w = (l.text.w - w).max(0.0);
+            let raw_w = l.editor.w;
+            let target_w = 220.0_f32
+                .min((raw_w * 0.34).max(180.0))
+                .min((raw_w - 40.0).max(0.0));
+            let target = if self.panels.outline.open {
+                target_w
+            } else {
+                0.0
+            };
+            let w = self
+                .panels
+                .outline
+                .motion
+                .map_or(target, |(from, clock)| clock.between(from, target));
+            if w > 0.5 {
+                let overlay = raw_w < 680.0;
+                l.outline_overlay = overlay;
+                l.outline = if outline_right {
+                    Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h)
                 } else {
-                    l.outline = Rect::new(l.editor.x, l.editor.y, w, l.editor.h);
-                    l.editor.x += w;
-                    l.gutter.x += w;
-                    l.text.x += w;
+                    Rect::new(l.editor.x, l.editor.y, w, l.editor.h)
+                };
+                if !overlay {
+                    if !outline_right {
+                        l.editor.x += w;
+                        l.gutter.x += w;
+                        l.text.x += w;
+                    }
                     l.editor.w = (l.editor.w - w).max(0.0);
                     l.text.w = (l.text.w - w).max(0.0);
                 }
@@ -419,7 +437,7 @@ impl App {
 
     fn sidebar_outline_header_h(&self) -> f32 {
         if self.in_document_outline() {
-            32.0
+            42.0
         } else if self.panels.sidebar.view == SidebarView::Outline
             && (self.notebook_sidebar() || self.window.standalone_doc)
         {
@@ -526,7 +544,9 @@ impl App {
                 self.flash(t!("workspace-outline-off"));
                 return;
             }
+            let from = self.layout.outline.w;
             self.panels.outline.open = true;
+            self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
             self.panels.outline.source = None;
             self.panels.outline.revealed = None;
             self.set_sidebar_view(SidebarView::Files);
@@ -1155,7 +1175,9 @@ impl App {
             OutlineTarget::Header => self.toggle_outline_section(),
             OutlineTarget::FoldAll => self.fold_all_outline(),
             OutlineTarget::Close => {
+                let from = self.layout.outline.w;
                 self.panels.outline.open = false;
+                self.panels.outline.motion = self.clock(TREE_ANIMATION).map(|clock| (from, clock));
                 self.remember_sidebar_outline(false);
                 if self.focus == Focus::Outline {
                     self.focus = Focus::Editor;

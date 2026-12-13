@@ -43,32 +43,14 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
         let in_doc = app.in_document_outline();
         let header = app.outline_header();
         let mut hits = Vec::new();
-        let close_w = if in_doc {
-            let btn = Rect::new(
-                (header.right() - 8.0 - 24.0).max(header.x),
-                header.y + (header.h - 24.0) * 0.5,
-                24.0,
-                24.0,
-            );
-            let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Close);
-            draw_button(frame, p, btn, clip, hovered, false);
-            let color = if hovered { p.text } else { p.text_dim };
-            icons::lucide(frame, icons::LucideIcon::X, center(btn), 13.0, color, clip);
-            hits.push((btn.intersect(clip), OutlineTarget::Close));
-            32.0
-        } else {
-            0.0
-        };
-        if app.outline_shows_backlinks_tabs() {
-            let side_bg = if in_doc {
-                p.editor_bg
-            } else {
-                crate::view::workspace_sidebar_bg(app)
-            };
+        if in_doc {
+            draw_in_doc_outline_header(app, frame, header, clip, &mut hits);
+        } else if app.outline_shows_backlinks_tabs() {
+            let side_bg = crate::view::workspace_sidebar_bg(app);
             let track = Rect::new(
                 header.x + 8.0,
                 header.y + 3.0,
-                (header.w - 16.0 - close_w).max(0.0),
+                (header.w - 16.0).max(0.0),
                 (header.h - 6.0).max(0.0),
             );
             let gap = 2.0;
@@ -131,11 +113,7 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                 weight: Some(600),
             };
             let tw = frame.measure_faux(FontKind::Ui, semibold, app.fonts.ui_small, text);
-            let tx = if in_doc {
-                header.x + 14.0
-            } else {
-                (header.x + (header.w - tw) * 0.5).round()
-            };
+            let tx = (header.x + (header.w - tw) * 0.5).round();
             let baseline = ui_baseline(app, header, app.fonts.ui_small);
             frame.text_faux(
                 FontKind::Ui,
@@ -360,16 +338,33 @@ fn draw_note_headings(
         }
 
         if selected {
-            frame.rect_clipped(pill, over(side_bg, p.sidebar_selected()), 5.0, list);
-            if focused {
-                let ring = pill.inset(0.625, 0.625);
-                let outline_path = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
-                let border = if p.dark {
-                    Color::hex(0xFFFFFF).alpha(0.15)
-                } else {
-                    Color::hex(0x000000).alpha(0.12)
-                };
-                frame.stroke(&outline_path, 1.25, border, list);
+            if app.in_document_outline() {
+                frame.rect_clipped(
+                    pill,
+                    over(side_bg, p.accent.alpha(if p.dark { 0.14 } else { 0.08 })),
+                    5.0,
+                    list,
+                );
+                let bar_h = (pill.h - 10.0).max(0.0);
+                frame.rect_clipped(
+                    Rect::new(pill.x + 2.0, pill.y + 5.0, 2.5, bar_h),
+                    p.accent,
+                    1.25,
+                    list,
+                );
+            } else {
+                frame.rect_clipped(pill, over(side_bg, p.sidebar_selected()), 5.0, list);
+                if focused {
+                    let ring = pill.inset(0.625, 0.625);
+                    let outline_path =
+                        icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
+                    let border = if p.dark {
+                        Color::hex(0xFFFFFF).alpha(0.15)
+                    } else {
+                        Color::hex(0x000000).alpha(0.12)
+                    };
+                    frame.stroke(&outline_path, 1.25, border, list);
+                }
             }
         } else if hovered {
             frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 5.0, list);
@@ -378,7 +373,9 @@ fn draw_note_headings(
         let x = list.x + row.inset;
         let (font_size, base_faux) = heading_style(item.heading, item.depth);
         let faux = if selected { Some(semibold) } else { base_faux };
-        let color = if selected || hovered || item.heading == 1 || item.depth == 0 {
+        let color = if selected && app.in_document_outline() {
+            p.accent
+        } else if selected || hovered || item.heading == 1 || item.depth == 0 {
             p.text
         } else if item.heading == 2 || item.depth == 1 {
             p.text.alpha(0.86)
@@ -417,6 +414,135 @@ fn draw_note_headings(
         app.panels.outline.scroll,
         layout.height,
     );
+}
+
+/// 绘制 `ArcMD` 风格的页内目录顶栏：与收起态浮动按钮完全对齐的 `«` 收起键 + 无边框轻量切换标签。
+fn draw_in_doc_outline_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    header: Rect,
+    clip: Rect,
+    hits: &mut Vec<(Rect, OutlineTarget)>,
+) {
+    let p = &app.palette;
+    let outline_right = app.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
+    let btn_x = if outline_right {
+        (header.right() - 40.0).max(header.x)
+    } else {
+        header.x + 12.0
+    };
+    let btn = Rect::new(btn_x, header.y + 10.0, 28.0, 28.0);
+    let close_hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Close);
+    draw_button(frame, p, btn, clip, close_hovered, false);
+    let close_color = if close_hovered {
+        p.text
+    } else {
+        p.chrome_icon()
+    };
+    let c = center(btn);
+    let dir = if outline_right {
+        icons::Direction::Right
+    } else {
+        icons::Direction::Left
+    };
+    icons::chevron(frame, (c.0 - 2.5, c.1), 5.5, dir, close_color, clip);
+    icons::chevron(frame, (c.0 + 2.5, c.1), 5.5, dir, close_color, clip);
+    hits.push((btn.intersect(clip), OutlineTarget::Close));
+
+    if !app.outline_shows_backlinks_tabs() {
+        return;
+    }
+
+    let size = app.fonts.ui_small;
+    let semibold = plinth_render::Faux {
+        bold: true,
+        italic: false,
+        weight: Some(600),
+    };
+    let backlink_label = match app.active_backlink_count().filter(|&n| n > 0) {
+        Some(n) => format!("{} ({n})", t!("workspace-backlinks-title")),
+        None => t!("workspace-backlinks-title").to_owned(),
+    };
+    let tabs = [
+        (OutlineMode::Outline, t!("workspace-outline-title")),
+        (OutlineMode::Backlinks, backlink_label.as_str()),
+    ];
+    let avail_x = if outline_right {
+        header.x + 10.0
+    } else {
+        btn.right() + 6.0
+    };
+    let avail_right = if outline_right {
+        (btn.x - 6.0).max(avail_x)
+    } else {
+        (header.right() - 8.0).max(avail_x)
+    };
+    let avail_w = (avail_right - avail_x).max(0.0);
+    if avail_w < 20.0 {
+        return;
+    }
+    let gap = 4.0;
+    let max_pill_w = ((avail_w - gap) * 0.62).max(16.0);
+    let w0 = (frame.measure_faux(FontKind::Ui, semibold, size, tabs[0].1) + 14.0).min(max_pill_w);
+    let rem_w = (avail_w - w0 - gap).max(0.0);
+    let w1 = (frame.measure_faux(FontKind::Ui, semibold, size, tabs[1].1) + 14.0).min(rem_w);
+    let pill_y = btn.y + 2.0;
+    let pill_h = 24.0;
+    let rects = [
+        Rect::new(avail_x, pill_y, w0, pill_h),
+        Rect::new(avail_x + w0 + gap, pill_y, w1, pill_h),
+    ];
+
+    for ((mode, text), rect) in tabs.into_iter().zip(rects) {
+        if rect.w < 12.0 {
+            continue;
+        }
+        let selected = app.panels.outline.mode == mode;
+        let hovered = !selected && app.pointer.hover == Hover::Outline(OutlineTarget::Tab(mode));
+        if selected {
+            frame.rect_clipped(rect, over(p.editor_bg, p.sidebar_selected()), 5.0, clip);
+        } else if hovered {
+            frame.rect_clipped(rect, over(p.editor_bg, p.tab_strip_hover()), 5.0, clip);
+        }
+        let color = if selected {
+            p.text
+        } else if hovered {
+            p.text_muted
+        } else {
+            p.text_dim
+        };
+        let label_text = ellipsize(frame, text, size, (rect.w - 10.0).max(0.0));
+        let tw = if selected {
+            frame.measure_faux(FontKind::Ui, semibold, size, &label_text)
+        } else {
+            frame.measure(FontKind::Ui, size, &label_text)
+        };
+        let tx = rect.x + ((rect.w - tw) * 0.5).max(5.0);
+        if selected {
+            let baseline = ui_baseline(app, rect, size);
+            frame.text_faux(
+                FontKind::Ui,
+                semibold,
+                size,
+                tx,
+                baseline,
+                &label_text,
+                color,
+                rect.intersect(clip),
+            );
+        } else {
+            label(
+                frame,
+                app,
+                size,
+                (tx, rect),
+                &label_text,
+                color,
+                rect.intersect(clip),
+            );
+        }
+        hits.push((rect.intersect(clip), OutlineTarget::Tab(mode)));
+    }
 }
 
 /// 绘制侧栏反向链接标签页里的来链列表，记录每行点击区域并同步滚动条。

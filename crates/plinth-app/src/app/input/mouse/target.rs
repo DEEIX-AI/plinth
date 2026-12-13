@@ -398,7 +398,12 @@ impl App {
 
     /// 返回侧栏顶部切换按钮、页内目录与搜索面板中的悬停目标；不在这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
-        if self.in_document_outline() && self.layout.outline.contains(x, y) {
+        if self.layout.outline.contains(x, y)
+            && !(self.panels.sidebar.visible
+                && self.layout.sidebar.contains(x, y)
+                && self.layout.splitter.contains(x, y))
+            && self.scrollbar_at(x, y).is_none()
+        {
             return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
         }
 
@@ -418,14 +423,6 @@ impl App {
         // 第二行的项目和分支，三个视图都一样。
         if self.hits.project.contains(x, y) {
             return Some(Hover::ProjectName);
-        }
-
-        // 文件视图底部的大纲：按绘制时记下的位置找；分隔条由 `Target::Splitter` 处理。
-        if self.layout.outline.contains(x, y) {
-            if self.panels.sidebar.visible && self.layout.splitter.contains(x, y) {
-                return None;
-            }
-            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
         }
 
         // 面板只负责顶栏以下、分隔条以左的区域；侧栏开关和分隔条由后面的判断处理。写全名的结果行

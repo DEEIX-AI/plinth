@@ -12,16 +12,13 @@ pub(in crate::view) fn draw_doc_outline_toggle(app: &App, frame: &mut Frame<'_>)
     let p = &app.palette;
     let clip = rect.intersect(app.layout.window);
     let hovered = app.pointer.hover == Hover::DocAction(DocActionButton::Outline);
-    let bg = if hovered { p.hover } else { p.editor_bg };
-    frame.rect_clipped(rect, bg, 6.0, clip);
-    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, 6.0);
-    frame.stroke(&outline, 1.0, p.chrome_border(), clip);
+    draw_button(frame, p, rect, clip, hovered, false);
     let color = if hovered { p.text } else { p.chrome_icon() };
     icons::lucide(
         frame,
         icons::LucideIcon::List,
         center(rect),
-        14.5,
+        15.0,
         color,
         clip,
     );

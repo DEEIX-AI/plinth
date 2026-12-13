@@ -320,16 +320,42 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.in_document_outline() && app.layout.outline.w > 0.0 {
         let outline_rect = app.layout.outline;
-        frame.rect(outline_rect, app.palette.editor_bg);
-        let sep_x = if outline_rect.x <= app.layout.editor.x {
+        let left_docked = outline_rect.x <= app.layout.editor.x + 0.5;
+        let sep_x = if left_docked {
             (outline_rect.right() - 1.0).max(outline_rect.x)
         } else {
             outline_rect.x
         };
-        frame.rect(
-            Rect::new(sep_x, outline_rect.y, 1.0, outline_rect.h),
-            app.palette.chrome_border(),
-        );
+        if app.layout.outline_overlay {
+            let steps = 6;
+            let span = 10.0_f32;
+            let step_w = span / steps as f32;
+            let base_alpha = if app.palette.dark { 0.22 } else { 0.10 };
+            for i in 0..steps {
+                let t = i as f32 / steps as f32;
+                let alpha = base_alpha * (1.0 - t) * (1.0 - t);
+                let sx = if left_docked {
+                    outline_rect.right() + i as f32 * step_w
+                } else {
+                    outline_rect.x - (i as f32 + 1.0) * step_w
+                };
+                frame.rect(
+                    Rect::new(sx, outline_rect.y, step_w + 0.5, outline_rect.h),
+                    Color::hex(0x000000).alpha(alpha),
+                );
+            }
+            frame.rect(outline_rect, app.palette.editor_bg);
+            frame.rect(
+                Rect::new(sep_x, outline_rect.y, 1.0, outline_rect.h),
+                app.palette.chrome_border().alpha(0.6),
+            );
+        } else {
+            frame.rect(outline_rect, app.palette.editor_bg);
+            frame.rect(
+                Rect::new(sep_x, outline_rect.y, 1.0, outline_rect.h),
+                app.palette.chrome_border().alpha(0.55),
+            );
+        }
         workspace::outline::draw_outline(app, frame);
     } else if app.in_document_outline() && app.layout.doc_outline_toggle.w > 0.0 {
         workspace::doc_chrome::draw_doc_outline_toggle(app, frame);

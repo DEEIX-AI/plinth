@@ -83,6 +83,8 @@ fn product_sidebar_places_workspace_switcher_above_search_trigger_and_opens_unif
 
 #[test]
 fn in_document_outline_toggles_left_toc_beside_prose_and_collapses_cleanly() {
+    use crate::app::{OutlineMode, OutlineTarget};
+
     let (mut app, root) = note_app("in-doc-toc");
     let doc_path = root.join("toc-demo.md");
     std::fs::write(
@@ -100,24 +102,106 @@ fn in_document_outline_toggles_left_toc_beside_prose_and_collapses_cleanly() {
     assert!(toggle.w > 0.0 && toggle.h > 0.0);
     assert_eq!(app.layout.outline.w, 0.0);
 
+    // 1. Clicking the toggle button opens the side-by-side TOC (wide window).
     press(&mut app, toggle);
-    paint(&mut app);
+    for _ in 0..40 {
+        paint(&mut app);
+        if app.panels.outline.items.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(app.panels.outline.open);
+    assert!(!app.layout.outline_overlay);
     assert_eq!(app.panels.sidebar.view, SidebarView::Files);
     assert!(app.layout.outline.w > 0.0);
     assert!(app.layout.outline.x < app.layout.editor.x);
-    assert!(
+
+    let hit_rect = |app: &App, target: OutlineTarget| -> Rect {
         app.hits
             .outline
             .iter()
-            .any(|(_, t)| *t == crate::app::OutlineTarget::Close)
-    );
+            .find(|(_, t)| *t == target)
+            .unwrap_or_else(|| panic!("missing outline hit target {target:?}"))
+            .0
+    };
 
-    app.press_outline(crate::app::OutlineTarget::Close);
+    // 2. Real pointer click on Backlinks / Outline tabs switches outline mode cleanly.
+    let backlinks_tab = hit_rect(&app, OutlineTarget::Tab(OutlineMode::Backlinks));
+    press(&mut app, backlinks_tab);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.mode, OutlineMode::Backlinks);
+
+    let outline_tab = hit_rect(&app, OutlineTarget::Tab(OutlineMode::Outline));
+    press(&mut app, outline_tab);
+    paint(&mut app);
+    assert_eq!(app.panels.outline.mode, OutlineMode::Outline);
+
+    // 3. Real pointer click on heading row jumps the editor cursor to `## Sub Section`.
+    let row_rect = hit_rect(&app, OutlineTarget::Row(1));
+    press(&mut app, row_rect);
+    for _ in 0..3 {
+        app.wait_for_markdown();
+        paint(&mut app);
+    }
+    let doc = app.editor.active().unwrap();
+    assert!(doc.text().pos_to_line_col(doc.selection.head).0 > 0);
+
+    // 4. Real pointer click on `«` aligns pixel-for-pixel with `doc_outline_toggle` and collapses TOC.
+    let close_rect = hit_rect(&app, OutlineTarget::Close);
+    assert_eq!(close_rect, toggle);
+    press(&mut app, close_rect);
     paint(&mut app);
     assert!(!app.panels.outline.open);
     assert_eq!(app.layout.outline.w, 0.0);
-    assert!(app.layout.doc_outline_toggle.w > 0.0);
+    assert_eq!(app.layout.doc_outline_toggle, close_rect);
+
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+}
+
+#[test]
+fn in_document_outline_uses_overlay_in_narrow_window_and_closes_on_click() {
+    use crate::app::OutlineTarget;
+
+    let (mut app, root) = note_app("in-doc-toc-overlay");
+    let doc_path = root.join("narrow-toc.md");
+    std::fs::write(&doc_path, "# Heading\n\nNarrow window prose.\n").unwrap();
+    app.open_path(&doc_path);
+    app.panels.outline.open = false;
+
+    let renderer =
+        Renderer::offscreen(800.0, 700.0, SCALE, app.palette.frame_bg, None, None).unwrap();
+    app.frame.renderer = Some(renderer);
+    app.relayout();
+    paint(&mut app);
+
+    assert!(app.in_document_outline());
+    let editor_x_before = app.layout.editor.x;
+    let editor_w_before = app.layout.editor.w;
+    assert!(editor_w_before < 680.0);
+
+    let toggle = app.layout.doc_outline_toggle;
+    press(&mut app, toggle);
+    paint(&mut app);
+
+    assert!(app.panels.outline.open);
+    assert!(app.layout.outline.w > 0.0);
+    assert!(app.layout.outline_overlay);
+    assert_eq!(app.layout.editor.x, editor_x_before);
+    assert_eq!(app.layout.editor.w, editor_w_before);
+
+    let close_rect = app
+        .hits
+        .outline
+        .iter()
+        .find(|(_, t)| *t == OutlineTarget::Close)
+        .expect("close button hit")
+        .0;
+    press(&mut app, close_rect);
+    paint(&mut app);
+    assert!(!app.panels.outline.open);
+    assert_eq!(app.layout.outline.w, 0.0);
+    assert!(!app.layout.outline_overlay);
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }

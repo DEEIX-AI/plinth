@@ -44,6 +44,8 @@ pub struct Layout {
     pub tree: Rect,
     /// 文件视图底部的大纲：标题行连同展开时的符号列表；不在文件视图时为空。
     pub outline: Rect,
+    /// 页内目录当前是否以浮层模式滑入编辑区之上（窄窗时避免挤压正文）。
+    pub outline_overlay: bool,
     /// 侧栏和编辑区之间可拖动的分隔条。
     pub splitter: Rect,
     /// 非 macOS 桌面端左上角主菜单按钮（`☰`）；macOS 与独立设置窗口为空矩形。
@@ -207,6 +209,7 @@ impl Layout {
             sidebar_header,
             tree,
             outline: Rect::default(),
+            outline_overlay: false,
             splitter,
             app_menu_button: Rect::default(),
             sidebar_button,
