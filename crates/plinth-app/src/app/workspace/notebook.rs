@@ -9,18 +9,15 @@ pub(crate) const EXPLORER_BAR_H: f32 = 26.0;
 const RECENT_LIMIT: usize = 2;
 /// 写作侧栏分组标题行的高度（逻辑像素）。
 pub(crate) const SECTION_H: f32 = 26.0;
-/// 置顶、最近分组中每一行的高度（逻辑像素）。
+/// 写作侧栏置顶分组中每一行的高度（逻辑像素）。
 pub(crate) const QUICK_ROW: f32 = 28.0;
-/// 置顶分组最多列出的笔记数。
-const PINNED_LIMIT: usize = 6;
-/// 最近分组最多列出的笔记数。
-const RECENT_NOTES_LIMIT: usize = 4;
+/// 置顶分组最多列出的条目数（目录或笔记）。
+const PINNED_LIMIT: usize = 8;
 
 /// 写作侧栏中可以折叠的分组。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarSection {
     Pinned,
-    Recent,
     Docs,
 }
 
@@ -28,8 +25,7 @@ impl SidebarSection {
     pub(crate) fn index(self) -> usize {
         match self {
             Self::Pinned => 0,
-            Self::Recent => 1,
-            Self::Docs => 2,
+            Self::Docs => 1,
         }
     }
 }
@@ -52,8 +48,7 @@ pub(crate) enum SidebarTarget {
     OpenFolder,
     Recent(usize),
     MoreFolders,
-    PinnedNote(usize),
-    RecentNote(usize),
+    PinnedItem(usize),
     Section(SidebarSection),
 }
 
@@ -76,8 +71,8 @@ pub(crate) struct Navigation {
     pub(crate) recent: Vec<(Rect, usize)>,
     pub(crate) more: Rect,
     pub(crate) sections: Vec<(Rect, SidebarSection)>,
-    pub(crate) pinned_notes: Vec<(Rect, PathBuf)>,
-    pub(crate) recent_notes: Vec<(Rect, PathBuf, Option<u64>)>,
+    /// 置顶条目区域：`(行矩形, 归一化路径, 是否为目录)`。
+    pub(crate) pinned_items: Vec<(Rect, PathBuf, bool)>,
 }
 
 pub(crate) fn note_in(root: &Path, path: &Path) -> bool {
@@ -90,67 +85,20 @@ pub(crate) fn note_in(root: &Path, path: &Path) -> bool {
     })
 }
 
-/// 把可能经 `canonicalize` 解析过的笔记路径映射回工作区 `root` 下，便于匹配并保持树显示路径一致。
-fn normalize_library_note(root: &Path, canon_root: Option<&Path>, path: &Path) -> Option<PathBuf> {
-    if note_in(root, path) {
-        return Some(path.to_path_buf());
-    }
-    let cr = canon_root?;
-    if note_in(cr, path)
-        && let Ok(rel) = path.strip_prefix(cr)
-    {
-        return Some(root.join(rel));
-    }
-    None
-}
-
-/// 在工作区内按深度扫描最近修改的 Markdown 笔记（跳过软链、`.git`、`.plinth` 与点开头条目）。
-fn collect_recent_notes(root: &Path) -> Vec<(PathBuf, Option<u64>)> {
-    const MAX_DEPTH: usize = 4;
-    const MAX_ENTRIES: usize = 512;
-    const KEEP_TOP: usize = 12;
-
-    fn walk(dir: &Path, depth: usize, seen: &mut usize, out: &mut Vec<(PathBuf, Option<u64>)>) {
-        if depth > MAX_DEPTH || *seen >= MAX_ENTRIES {
-            return;
+/// 把可能经 `canonicalize` 解析过的条目路径映射回工作区 `root` 下，便于匹配并保持树显示路径一致。
+fn normalize_library_entry(root: &Path, canon_root: Option<&Path>, path: &Path) -> Option<PathBuf> {
+    let valid_rel = |base: &Path| -> Option<PathBuf> {
+        let rel = path.strip_prefix(base).ok()?;
+        if rel.as_os_str().is_empty()
+            || rel
+                .components()
+                .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+        {
+            return None;
         }
-        let Ok(entries) = plinth_editor::list_dir(dir) else {
-            return;
-        };
-        for entry in entries {
-            if *seen >= MAX_ENTRIES {
-                return;
-            }
-            *seen += 1;
-            if entry.symlink
-                || entry.name == ".git"
-                || entry.name == plinth_config::WORKSPACE_DIR
-                || entry.name.starts_with('.')
-            {
-                continue;
-            }
-            match entry.kind {
-                plinth_editor::EntryKind::Dir => walk(&entry.path, depth + 1, seen, out),
-                plinth_editor::EntryKind::File
-                    if plinth_preview::markdown::is_markdown(&entry.path) =>
-                {
-                    let modified_secs = plinth_backend::fs::metadata(&entry.path)
-                        .ok()
-                        .and_then(|meta| meta.modified)
-                        .and_then(|stamp| u64::try_from(stamp.secs).ok());
-                    out.push((entry.path, modified_secs));
-                }
-                plinth_editor::EntryKind::File => {}
-            }
-        }
-    }
-
-    let mut out = Vec::new();
-    let mut seen = 0;
-    walk(root, 0, &mut seen, &mut out);
-    out.sort_by(|(pa, ma), (pb, mb)| mb.cmp(ma).then_with(|| pa.cmp(pb)));
-    out.truncate(KEEP_TOP);
-    out
+        Some(root.join(rel))
+    };
+    valid_rel(root).or_else(|| canon_root.and_then(valid_rel))
 }
 
 impl App {
@@ -200,13 +148,10 @@ impl App {
             return;
         }
 
-        if notebook {
-            self.sync_quick_recent();
-        }
         let side = self.layout.sidebar;
         let bar = self.layout.sidebar_header;
         let header = Rect::new(bar.x + 8.0, bar.y, (bar.w - 20.0).max(0.0), 25.0);
-        let (pinned_paths, recent_paths) = self.sidebar_quick_notes();
+        let pinned_items = self.sidebar_pinned_items();
         let controls_end =
             crate::layout::traffic_lights_end().max(self.layout.app_menu_button.right());
         let toggle = self.layout.sidebar_button;
@@ -216,7 +161,7 @@ impl App {
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Outline | SidebarView::Search) => {
                 // 写作工作区侧栏：标题栏行内红绿灯之后是工作区切换器、右端是侧栏开关；其下是搜索胶囊，
-                // 然后是「置顶 / 最近 / 文档」三个可折叠分组，底栏放「新建」与设置。
+                // 然后是「置顶 / 文档」两个可折叠分组，底栏放「新建」与设置。
                 nav.files_tab = Rect::default();
                 nav.outline = Rect::default();
                 nav.new_note = Rect::default();
@@ -264,35 +209,24 @@ impl App {
                 .intersect(side);
 
                 nav.sections.clear();
-                nav.pinned_notes.clear();
-                nav.recent_notes.clear();
+                nav.pinned_items.clear();
                 if self.panels.sidebar.view == SidebarView::Files {
                     let row_x = side.x + 8.0;
                     let row_w = (side.w - 16.0).max(0.0);
-                    let pinned_entries: Vec<(PathBuf, Option<u64>)> =
-                        pinned_paths.into_iter().map(|p| (p, None)).collect();
                     let mut y = nav.search.bottom() + 10.0;
-                    for (section, items) in [
-                        (SidebarSection::Pinned, pinned_entries),
-                        (SidebarSection::Recent, recent_paths),
-                    ] {
-                        if items.is_empty() {
-                            continue;
-                        }
+                    if !pinned_items.is_empty() {
                         let head = Rect::new(row_x, y, row_w, SECTION_H).intersect(side);
-                        nav.sections.push((head, section));
+                        nav.sections.push((head, SidebarSection::Pinned));
                         y += SECTION_H;
-                        if !collapsed[section.index()] {
-                            for (path, modified_secs) in items {
+                        let pin_collapsed = collapsed[SidebarSection::Pinned.index()];
+                        if !pin_collapsed {
+                            for (path, is_dir) in pinned_items {
                                 let row = Rect::new(row_x, y, row_w, QUICK_ROW).intersect(side);
-                                match section {
-                                    SidebarSection::Pinned => nav.pinned_notes.push((row, path)),
-                                    _ => nav.recent_notes.push((row, path, modified_secs)),
-                                }
+                                nav.pinned_items.push((row, path, is_dir));
                                 y += QUICK_ROW;
                             }
                         }
-                        y += 8.0;
+                        y += if pin_collapsed { 4.0 } else { 8.0 };
                     }
 
                     let exp = Rect::new(side.x, y, side.w, EXPLORER_BAR_H).intersect(side);
@@ -379,26 +313,13 @@ impl App {
         )
     }
 
-    /// 同步当前工作区「最近」分组的磁盘最近笔记缓存。
-    fn sync_quick_recent(&mut self) {
-        let Some(root) = self.library_root().map(Path::to_path_buf) else {
-            return;
-        };
-        if self.panels.sidebar.quick_recent.root.as_deref() == Some(root.as_path()) {
-            return;
-        }
-        let entries = collect_recent_notes(&root);
-        self.panels.sidebar.quick_recent.root = Some(root);
-        self.panels.sidebar.quick_recent.entries = entries;
-    }
-
-    /// 写作侧栏「置顶」与「最近」两组要列出的笔记（都在当前工作区内，路径归一化到工作区根目录）。
-    pub(crate) fn sidebar_quick_notes(&self) -> (Vec<PathBuf>, Vec<(PathBuf, Option<u64>)>) {
+    /// 写作侧栏「置顶」分组要列出的条目（目录与文件，均在当前工作区内，路径归一化到根目录）。
+    pub(crate) fn sidebar_pinned_items(&self) -> Vec<(PathBuf, bool)> {
         let Some(root) = self.library_root() else {
-            return (Vec::new(), Vec::new());
+            return Vec::new();
         };
         let canon_root = plinth_config::files::canonicalize(root).ok();
-        let mut pinned: Vec<PathBuf> = Vec::with_capacity(PINNED_LIMIT);
+        let mut pinned: Vec<(PathBuf, bool)> = Vec::new();
         for path in self
             .editor
             .workspace
@@ -406,78 +327,30 @@ impl App {
             .map(plinth_editor::Workspace::pinned_notes)
             .unwrap_or_default()
         {
-            if pinned.len() >= PINNED_LIMIT {
-                break;
-            }
-            if let Some(norm) = normalize_library_note(root, canon_root.as_deref(), &path)
-                && plinth_backend::fs::is_file(&norm)
-                && !pinned.contains(&norm)
+            if let Some(norm) = normalize_library_entry(root, canon_root.as_deref(), &path)
+                && !pinned.iter().any(|(existing, _)| existing == &norm)
+                && let Ok(meta) = plinth_backend::fs::metadata(&norm)
             {
-                pinned.push(norm);
-            }
-        }
-        let cached = &self.panels.sidebar.quick_recent.entries;
-        let cached_mtime = |target: &Path| -> Option<u64> {
-            cached
-                .iter()
-                .find(|(p, _)| p == target)
-                .and_then(|(_, secs)| *secs)
-        };
-        let mut recent: Vec<(PathBuf, Option<u64>)> = Vec::with_capacity(RECENT_NOTES_LIMIT);
-        let active = self.editor.active().and_then(|doc| doc.path.clone());
-        for path in active
-            .iter()
-            .chain(self.history.files.iter())
-            .chain(self.state.recent_files.iter())
-        {
-            if recent.len() >= RECENT_NOTES_LIMIT {
-                break;
-            }
-            let Some(norm) = normalize_library_note(root, canon_root.as_deref(), path) else {
-                continue;
-            };
-            if recent.iter().any(|(existing, _)| existing == &norm) {
-                continue;
-            }
-            let secs = cached_mtime(&norm).or_else(|| {
-                let meta = plinth_backend::fs::metadata(&norm).ok()?;
-                if !meta.is_file() {
-                    return None;
+                if meta.is_dir() {
+                    pinned.push((norm, true));
+                } else if meta.is_file() {
+                    pinned.push((norm, false));
                 }
-                Some(
-                    meta.modified
-                        .and_then(|s| u64::try_from(s.secs).ok())
-                        .unwrap_or(0),
-                )
-            });
-            let Some(secs) = secs else {
-                continue;
-            };
-            let modified = (secs > 0).then_some(secs).or_else(|| cached_mtime(&norm));
-            recent.push((norm, modified));
-        }
-        for (path, secs) in cached {
-            if recent.len() >= RECENT_NOTES_LIMIT {
-                break;
-            }
-            if !recent.iter().any(|(existing, _)| existing == path) {
-                recent.push((path.clone(), *secs));
             }
         }
-        (pinned, recent)
+        pinned.sort_by(|(pa, da), (pb, db)| db.cmp(da).then_with(|| pa.cmp(pb)));
+        pinned.truncate(PINNED_LIMIT);
+        pinned
     }
 
-    /// 返回侧栏快捷区（「置顶」或「最近」）在 (`x`, `y`) 处的笔记路径，供右键菜单使用。
-    pub(crate) fn sidebar_quick_note_at(&self, x: f32, y: f32) -> Option<PathBuf> {
-        let nav = &self.panels.sidebar.navigation;
-        nav.pinned_notes
+    /// 返回侧栏「置顶」分组在 (`x`, `y`) 处的条目路径，供右键菜单使用。
+    pub(crate) fn sidebar_pinned_item_at(&self, x: f32, y: f32) -> Option<PathBuf> {
+        self.panels
+            .sidebar
+            .navigation
+            .pinned_items
             .iter()
-            .find_map(|(r, p)| r.contains(x, y).then(|| p.clone()))
-            .or_else(|| {
-                nav.recent_notes
-                    .iter()
-                    .find_map(|(r, p, _)| r.contains(x, y).then(|| p.clone()))
-            })
+            .find_map(|(r, p, _)| r.contains(x, y).then(|| p.clone()))
     }
 
     /// 打开侧栏快捷行（置顶 / 最近）对应的笔记；双击在独立窗口中打开。
@@ -578,8 +451,6 @@ impl App {
 
     pub(in crate::app) fn invalidate_flat_notes(&mut self) {
         self.panels.sidebar.flat_notes.invalidate();
-        self.panels.sidebar.quick_recent.root = None;
-        self.panels.sidebar.quick_recent.entries.clear();
     }
 
     pub(crate) fn flat_notes_max_scroll(&self) -> f32 {
@@ -644,16 +515,10 @@ impl App {
                 .map(|&(r, i)| (r, SidebarTarget::Recent(i))),
         )
         .chain(
-            nav.pinned_notes
+            nav.pinned_items
                 .iter()
                 .enumerate()
-                .map(|(i, (r, _))| (*r, SidebarTarget::PinnedNote(i))),
-        )
-        .chain(
-            nav.recent_notes
-                .iter()
-                .enumerate()
-                .map(|(i, (r, _, _))| (*r, SidebarTarget::RecentNote(i))),
+                .map(|(i, (r, _, _))| (*r, SidebarTarget::PinnedItem(i))),
         )
         .chain(
             nav.sections
@@ -786,29 +651,56 @@ impl App {
                 // 菜单向上弹出：底栏贴着窗口下沿，向下没有空间。
                 self.open_context_menu(MenuTarget::SidebarNew, (button.x, button.y - 6.0));
             }
-            SidebarTarget::PinnedNote(i) => {
-                if let Some(path) = self
+            SidebarTarget::PinnedItem(i) => {
+                let Some((path, is_dir)) = self
                     .panels
                     .sidebar
                     .navigation
-                    .pinned_notes
+                    .pinned_items
                     .get(i)
-                    .map(|(_, p)| p.clone())
-                {
+                    .map(|(_, p, d)| (p.clone(), *d))
+                else {
+                    return;
+                };
+                if !is_dir {
                     self.open_sidebar_note(path);
+                    return;
                 }
-            }
-            SidebarTarget::RecentNote(i) => {
-                if let Some(path) = self
-                    .panels
-                    .sidebar
-                    .navigation
-                    .recent_notes
-                    .get(i)
-                    .map(|(_, p, _)| p.clone())
+                if self.click_count(self.pointer.mouse.0, self.pointer.mouse.1) == 2 {
+                    self.open_in_new_window(&path);
+                    return;
+                }
+                self.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()] = false;
+                if self.panels.sidebar.file_mode == super::SidebarFileMode::FlatList {
+                    self.panels.sidebar.file_mode = super::SidebarFileMode::Tree;
+                }
+                let was_selected = self
+                    .editor
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.selected_entry())
+                    .is_some_and(|e| e.path == path);
+                if let Some(ws) = &mut self.editor.workspace {
+                    ws.reveal(&path);
+                }
+                if let Some(row) = self
+                    .editor
+                    .workspace
+                    .as_ref()
+                    .and_then(|ws| ws.row_of(&path))
                 {
-                    self.open_sidebar_note(path);
+                    if was_selected {
+                        self.set_dir_expanded(row, None);
+                    } else if !self.editor.workspace.as_ref().unwrap().rows()[row].expanded {
+                        self.set_dir_expanded(row, Some(true));
+                    }
+                    self.relayout();
+                    self.scroll_tree_to(row, true);
+                } else {
+                    self.relayout();
                 }
+                self.focus = Focus::Tree;
+                self.request_redraw();
             }
             SidebarTarget::Section(section) => {
                 let slot = &mut self.panels.sidebar.collapsed_sections[section.index()];

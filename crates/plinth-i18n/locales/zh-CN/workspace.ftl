@@ -561,5 +561,4 @@ workspace-sidebar-documents = 文档
 workspace-doc-outline-toggle = 文档目录
 workspace-doc-outline-close = 收起目录
 workspace-sidebar-pinned = 置顶
-workspace-sidebar-recent = 最近
 workspace-sidebar-new = 新建

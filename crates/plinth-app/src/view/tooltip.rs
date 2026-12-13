@@ -436,7 +436,8 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             let nav = &app.panels.sidebar.navigation;
             match target {
                 FilesTab => Some((nav.files_tab, t!("workspace-tip-files").to_owned())),
-                Search => Some((nav.search, t!("workspace-tip-search").to_owned())),
+                Search => (!app.notebook_sidebar())
+                    .then(|| (nav.search, t!("workspace-tip-search").to_owned())),
                 OutlineToggle => Some((nav.outline, t!("workspace-tip-outline").to_owned())),
                 NewNote => Some((nav.new_note, t!("workspace-tip-new-note").to_owned())),
                 NewFolder => Some((nav.new_folder, t!("workspace-tip-new-folder").to_owned())),

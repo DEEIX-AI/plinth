@@ -132,8 +132,12 @@ impl App {
             MenuTarget::Tree(path)
         } else if self.panels.sidebar.visible
             && self.layout.sidebar.contains(x, y)
-            && let Some(path) = self.sidebar_quick_note_at(x, y)
+            && let Some(path) = self.sidebar_pinned_item_at(x, y)
         {
+            if let Some(ws) = &mut self.editor.workspace {
+                let row = ws.row_of(&path);
+                ws.select(row);
+            }
             self.focus = Focus::Tree;
             MenuTarget::Tree(Some(path))
         } else if self.panels.sidebar.visible

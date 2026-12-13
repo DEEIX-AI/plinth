@@ -46,8 +46,12 @@ pub struct Layout {
     pub outline: Rect,
     /// 页内目录当前是否以浮层模式滑入编辑区之上（窄窗时避免挤压正文）。
     pub outline_overlay: bool,
+    /// 页内目录完全展开时的目标宽度，用于在展开/收起动画中锁定排版宽度避免文字逐帧重排。
+    pub outline_full_w: f32,
     /// 写作工作区浮起的编辑卡片（圆角、阴影、四周留出窗口底色）；为空时使用贴边布局。
     pub card: Rect,
+    /// 浮起卡片当前的四角圆角半径（单文档侧栏收起时随动画平滑归零并贴满窗口）。
+    pub card_radius: f32,
     /// 侧栏和编辑区之间可拖动的分隔条。
     pub splitter: Rect,
     /// 非 macOS 桌面端左上角主菜单按钮（`☰`）；macOS 与独立设置窗口为空矩形。
@@ -212,7 +216,9 @@ impl Layout {
             tree,
             outline: Rect::default(),
             outline_overlay: false,
+            outline_full_w: 0.0,
             card: Rect::default(),
+            card_radius: 0.0,
             splitter,
             app_menu_button: Rect::default(),
             sidebar_button,

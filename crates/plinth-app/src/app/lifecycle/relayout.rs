@@ -117,7 +117,7 @@ impl App {
             l.tabs.x = (l.top_bar.x + 8.0).max(l.sidebar_button.right() + 6.0);
             l.tabs.w = (right - l.tabs.x).max(0.0);
         }
-        self.place_writing_card();
+        self.place_writing_card(shown);
         // 差异标签：查找条放在差异的标题栏下面，不盖住标题栏右端的按钮。
         if self.layout.search.h > 0.0 && self.editor.active().is_some_and(|d| d.diff.is_some()) {
             self.layout.search.y += crate::app::diff::DIFF_HEADER;
@@ -143,6 +143,13 @@ impl App {
             self.layout.sidebar.x = 0.0;
             self.layout.sidebar_header.x = 0.0;
             self.layout.tree.x = 0.0;
+            if self.notebook_sidebar() {
+                self.layout.sidebar_button.x = self
+                    .layout
+                    .sidebar_button
+                    .x
+                    .max(self.layout.sidebar.right() - 8.0 - BUTTON);
+            }
         }
 
         self.place_notebook_search((w, h));
@@ -170,46 +177,51 @@ impl App {
     }
 
     /// 写作工作区（非分屏）把编辑区收成浮起的圆角卡片：右、下留出窗口底色，标签按「标签样式」排在卡片
-    /// 上方（连体、胶囊）或卡片内第一行（卡片内、单文档面包屑）。
-    fn place_writing_card(&mut self) {
+    /// 上方（连体、胶囊）或卡片内第一行（卡片内、单文档面包屑）；单文档侧栏收起时随侧栏平滑贴满窗口。
+    fn place_writing_card(&mut self, shown: f32) {
         self.layout.card = Rect::default();
+        self.layout.card_radius = 0.0;
         if !self.writing_workspace() || self.window.standalone_doc || self.editor.panes.is_split() {
             return;
         }
         let tabbed = self.tab_strip_shown();
         let style = self.effective_tab_style();
-        let lights = crate::layout::traffic_lights_end();
+        let outer_tabs = tabbed
+            && matches!(
+                style,
+                plinth_config::TabStyle::Joined | plinth_config::TabStyle::Pill
+            );
         let l = &mut self.layout;
-        let main_x = l.top_bar.x;
-        let x = if main_x >= 1.0 { main_x } else { CARD_MARGIN };
-        let right = l.window.right() - CARD_MARGIN;
-        let bottom = l.status.y - CARD_MARGIN;
-        if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
-            return;
-        }
-        // 侧栏足够宽时红绿灯和侧栏开关都在侧栏里，卡片顶到上方留白；否则留出一行标题栏。
-        let controls_end = lights.max(l.app_menu_button.right()) + BUTTON + 24.0;
-        let band_top = if main_x >= controls_end {
-            CARD_MARGIN
+        let (card, top_bar, editor, radius) = if outer_tabs {
+            let x = l.top_bar.x.max(CARD_MARGIN);
+            let right = l.window.right() - CARD_MARGIN;
+            let bottom = l.status.y - CARD_MARGIN;
+            if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
+                return;
+            }
+            let w = right - x;
+            let top_bar = Rect::new(x, 0.0, w, TOP_BAR_END);
+            let card = Rect::new(x, TOP_BAR_END, w, (bottom - TOP_BAR_END).max(0.0));
+            (card, top_bar, card, RADIUS_ISLAND)
         } else {
-            TOP_BAR_END
-        };
-        let w = right - x;
-        let (top_bar, card_y, outside) = match (tabbed, style) {
-            (true, plinth_config::TabStyle::Joined) => {
-                (Rect::new(x, 0.0, w, TOP_BAR_END), TOP_BAR_END, true)
+            let s = shown.clamp(0.0, 1.0);
+            let m = (CARD_MARGIN * s).round();
+            let x = l.top_bar.x;
+            let right = l.window.right() - m;
+            let bottom = l.status.y - m;
+            if right - x < 120.0 || bottom < TOP_BAR_END + 80.0 {
+                return;
             }
-            (true, plinth_config::TabStyle::Pill) => {
-                let h = TOP_BAR_END + 4.0;
-                (Rect::new(x, 0.0, w, h), h, true)
-            }
-            _ => (Rect::new(x, band_top, w, TOP_BAR), band_top, false),
+            let w = right - x;
+            let bar_h = if tabbed { 38.0 } else { TOP_BAR };
+            let top_bar = Rect::new(x, m, w, bar_h);
+            let card = Rect::new(x, m, w, (bottom - m).max(0.0));
+            let editor = Rect::new(x, top_bar.bottom(), w, (bottom - top_bar.bottom()).max(0.0));
+            (card, top_bar, editor, RADIUS_ISLAND * s)
         };
-        let card = Rect::new(x, card_y, w, (bottom - card_y).max(0.0));
-        let editor_y = if outside { card_y } else { top_bar.bottom() };
-        let editor = Rect::new(x, editor_y, w, (bottom - editor_y).max(0.0));
         let gutter_w = l.gutter.w;
         l.card = card;
+        l.card_radius = radius;
         l.top_bar = top_bar;
         l.editor = editor;
         l.gutter = Rect::new(editor.x, editor.y, gutter_w, editor.h);
@@ -226,14 +238,14 @@ impl App {
         if l.picker.h > 0.0 {
             l.picker.y = editor.y + 8.0;
         }
-        let inset = if outside && style == plinth_config::TabStyle::Joined {
+        let inset = if outer_tabs && style == plinth_config::TabStyle::Joined {
             18.0
         } else {
             8.0
         };
         let mut tabs_x = top_bar.x + inset;
         if top_bar.y < TOP_BAR_END && l.sidebar_button.x < top_bar.right() {
-            tabs_x = tabs_x.max(l.sidebar_button.right() + 6.0);
+            tabs_x = tabs_x.max(l.sidebar_button.right() + 8.0);
         }
         l.tabs = Rect::new(
             tabs_x,

@@ -157,6 +157,27 @@ fn in_document_outline_toggles_left_toc_beside_prose_and_collapses_cleanly() {
     let close_rect = hit_rect(&app, OutlineTarget::Close);
     assert_eq!(close_rect, toggle);
     press(&mut app, close_rect);
+    app.panels.outline.motion = Some((
+        220.0,
+        crate::app::animation::Clock::stopped(
+            Duration::from_millis(200),
+            Duration::from_millis(90),
+        ),
+    ));
+    paint(&mut app);
+    assert!(app.layout.outline.w > 10.0 && app.layout.outline.w < 120.0);
+    assert!(
+        app.panels
+            .outline
+            .heading_layout
+            .as_ref()
+            .expect("heading layout cached during collapse")
+            .width
+            >= 180.0
+    );
+    shoot(&mut app, "writing-outline-mid-collapse");
+
+    app.panels.outline.motion = None;
     paint(&mut app);
     assert!(!app.panels.outline.open);
     assert_eq!(app.layout.outline.w, 0.0);
@@ -234,8 +255,10 @@ fn in_document_outline_uses_overlay_in_narrow_window_and_closes_on_click() {
 fn writing_card_floats_editor_and_supports_three_tab_styles() {
     let (mut app, root) = note_app("writing-card-tabs");
     let mint = root.join("薄荷.md");
-    let tea = root.join("Recipes/茶.md");
+    let recipes = root.join("Recipes");
+    let tea = recipes.join("茶.md");
     app.open_path(&mint);
+    app.set_note_pinned(&recipes, true);
     app.set_note_pinned(&mint, true);
     app.relayout();
     paint(&mut app);
@@ -244,9 +267,26 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
     let card = app.layout.card;
     assert!(card.w > 0.0 && card.h > 0.0);
     assert_eq!(card.y, crate::theme::CARD_MARGIN);
+    assert_eq!(app.layout.card_radius, crate::theme::RADIUS_ISLAND);
     assert!(card.right() <= app.layout.window.right() - crate::theme::CARD_MARGIN + 0.5);
     assert!(app.layout.top_bar.y >= card.y && app.layout.editor.y >= app.layout.top_bar.bottom());
     shoot(&mut app, "writing-card-single");
+
+    // Closing sidebar in single-file mode expands the card cleanly to the window edges with unified header.
+    app.set_sidebar(false);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.card.y, 0.0);
+    assert_eq!(app.layout.card_radius, 0.0);
+    assert_eq!(app.layout.top_bar.y, 0.0);
+    assert!(app.layout.tabs.x > app.layout.sidebar_button.right());
+    shoot(&mut app, "writing-card-single-closed");
+
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    paint(&mut app);
 
     app.config.ui_tab_bar_mode = Some(plinth_config::TabBarMode::Always);
     app.new_tab();
@@ -277,26 +317,58 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
 }
 
 #[test]
-fn writing_sidebar_sections_collapse_pin_recent_and_open_new_menu() {
-    use crate::app::input::context_menu::MenuTarget;
+fn writing_sidebar_sections_collapse_pin_folder_and_open_new_menu() {
+    use crate::app::input::context_menu::{MenuCommand, MenuTarget};
     use crate::app::workspace::notebook::SidebarSection;
 
     let (mut app, root) = note_app("writing-sidebar-sections");
     let mint = root.join("薄荷.md");
-    let tea = root.join("Recipes/茶.md");
+    let recipes = root.join("Recipes");
+    let tea = recipes.join("茶.md");
+    app.set_note_pinned(&recipes, true);
     app.set_note_pinned(&mint, true);
     app.open_path(&tea);
     paint(&mut app);
 
     let sections = &app.panels.sidebar.navigation.sections;
-    assert!(sections.iter().any(|(_, s)| *s == SidebarSection::Pinned));
-    assert!(sections.iter().any(|(_, s)| *s == SidebarSection::Recent));
-    assert_eq!(app.panels.sidebar.navigation.pinned_notes.len(), 1);
-    assert!(!app.panels.sidebar.navigation.recent_notes.is_empty());
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].1, SidebarSection::Pinned);
+    let pinned_items = &app.panels.sidebar.navigation.pinned_items;
+    assert_eq!(pinned_items.len(), 2);
+    assert!(pinned_items[0].2 && pinned_items[0].1 == recipes);
+    assert!(!pinned_items[1].2 && pinned_items[1].1 == mint);
+    let folder_row = pinned_items[0].0;
+    assert!(
+        app.editor
+            .workspace
+            .as_ref()
+            .unwrap()
+            .rows()
+            .iter()
+            .any(|e| e.path == recipes && e.pinned)
+    );
+    assert!(app.tree_menu_entries(Some(&recipes)).iter().any(|entry| {
+        matches!(
+            entry,
+            crate::app::input::context_menu::MenuEntry::Item(MenuCommand::TreePinNote(false), true)
+        )
+    }));
 
-    // Clicking a pinned row switches active document to the pinned note.
-    let pinned_row = app.panels.sidebar.navigation.pinned_notes[0].0;
-    press(&mut app, pinned_row);
+    // Clicking a pinned folder reveals and selects it in the Documents tree.
+    press(&mut app, folder_row);
+    paint(&mut app);
+    assert_eq!(
+        app.editor
+            .workspace
+            .as_ref()
+            .and_then(|ws| ws.selected_entry())
+            .map(|e| e.path.as_path()),
+        Some(recipes.as_path())
+    );
+
+    // Clicking a pinned note switches active document to that note.
+    let note_row = app.panels.sidebar.navigation.pinned_items[1].0;
+    press(&mut app, note_row);
     paint(&mut app);
     assert_eq!(
         app.editor.active().and_then(|d| d.path.as_ref()),
@@ -304,29 +376,14 @@ fn writing_sidebar_sections_collapse_pin_recent_and_open_new_menu() {
     );
 
     // Clicking the Pinned section heading collapses and expands it.
-    let pinned_head = app
-        .panels
-        .sidebar
-        .navigation
-        .sections
-        .iter()
-        .find(|(_, s)| *s == SidebarSection::Pinned)
-        .unwrap()
-        .0;
+    let pinned_head = app.panels.sidebar.navigation.sections[0].0;
     press(&mut app, pinned_head);
     paint(&mut app);
-    assert!(app.panels.sidebar.navigation.pinned_notes.is_empty());
-    assert!(
-        app.panels
-            .sidebar
-            .navigation
-            .sections
-            .iter()
-            .any(|(_, s)| *s == SidebarSection::Pinned)
-    );
+    assert!(app.panels.sidebar.navigation.pinned_items.is_empty());
+    assert_eq!(app.panels.sidebar.navigation.sections.len(), 1);
     press(&mut app, pinned_head);
     paint(&mut app);
-    assert_eq!(app.panels.sidebar.navigation.pinned_notes.len(), 1);
+    assert_eq!(app.panels.sidebar.navigation.pinned_items.len(), 2);
 
     // Clicking the Documents heading collapses and restores the file tree height.
     let docs_head = app.panels.sidebar.navigation.explorer_bar;

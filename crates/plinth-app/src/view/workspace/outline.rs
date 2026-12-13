@@ -44,7 +44,49 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
         let header = app.outline_header();
         let mut hits = Vec::new();
         if in_doc {
-            draw_in_doc_outline_header(app, frame, header, clip, &mut hits);
+            let full_w = app.layout.outline_full_w.max(section.w);
+            let progress = if full_w > 0.5 {
+                (section.w / full_w).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let alpha = ((progress - 0.08) / 0.92).clamp(0.0, 1.0);
+            let outline_right =
+                app.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
+            let content_x = if outline_right {
+                section.x
+            } else {
+                section.right() - full_w
+            };
+            let content_header = Rect::new(content_x, header.y, full_w, header.h);
+            let raw_list = app.outline_list();
+            let content_list = Rect::new(content_x, raw_list.y, full_w, raw_list.h);
+            frame.within(clip, |frame| {
+                frame.with_opacity(alpha, |frame| {
+                    draw_in_doc_outline_header(app, frame, content_header, clip, &mut hits);
+                    if app.outline_shows_backlinks_tabs()
+                        && app.panels.outline.mode == OutlineMode::Backlinks
+                    {
+                        draw_note_backlinks(app, frame, content_list, &mut hits);
+                    } else if let Some(empty) = app.panels.outline.empty {
+                        let message = match empty {
+                            OutlineEmpty::NoFile => t!("workspace-notebook-outline-open"),
+                            OutlineEmpty::NotText => t!("workspace-outline-unsupported"),
+                            OutlineEmpty::TooLarge => t!("workspace-outline-too-large"),
+                            _ => t!("workspace-notebook-outline-empty"),
+                        };
+                        draw_empty_state(app, frame, (content_list, content_list), message, None);
+                    } else {
+                        draw_note_headings(app, frame, content_list, &mut hits);
+                    }
+                });
+            });
+            hits.retain_mut(|(r, _)| {
+                *r = r.intersect(clip);
+                r.w > 0.0 && r.h > 0.0
+            });
+            app.hits.outline = hits;
+            return;
         } else if app.outline_shows_backlinks_tabs() {
             let side_bg = crate::view::workspace_sidebar_bg(app);
             let track = Rect::new(
@@ -598,7 +640,11 @@ fn draw_note_backlinks(
     }
 
     let p = &app.palette;
-    let side_bg = crate::view::workspace_sidebar_bg(app);
+    let side_bg = if app.in_document_outline() {
+        p.editor_bg
+    } else {
+        crate::view::workspace_sidebar_bg(app)
+    };
     let total_height = app.panels.outline.backlinks.len() as f32 * BACKLINK_ROW_H;
     let scroll = app.panels.outline.scroll;
     for i in 0..app.panels.outline.backlinks.len() {

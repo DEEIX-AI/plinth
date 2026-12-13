@@ -235,7 +235,7 @@ fn draw_section_heading(
     }
 }
 
-/// 绘制写作侧栏「置顶」与「最近」可折叠快捷分组及各自列表行。
+/// 绘制写作侧栏「置顶」可折叠快捷分组及列表行（支持文件夹与笔记）。
 pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
     use crate::app::workspace::notebook::SidebarSection;
     if app.panels.sidebar.view != crate::layout::SidebarView::Files {
@@ -251,6 +251,16 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
         .active()
         .filter(|_| !app.library_shown() && !app.tree_open_pending())
         .and_then(|d| d.path.as_deref());
+    let selected_tree_dir = (app.focus == crate::app::Focus::Tree)
+        .then(|| {
+            app.editor
+                .workspace
+                .as_ref()
+                .and_then(|ws| ws.selected_entry())
+                .filter(|e| e.kind == plinth_editor::EntryKind::Dir)
+                .map(|e| e.path.as_path())
+        })
+        .flatten();
     let active_fill = over(side_bg, p.accent.alpha(if p.dark { 0.17 } else { 0.11 }));
     let active_text = if p.dark {
         over(p.text, p.accent.alpha(0.35))
@@ -264,20 +274,15 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
     };
 
     for &(head, section) in &nav.sections {
-        if head.w <= 0.0 || head.h <= 0.0 {
+        if head.w <= 0.0 || head.h <= 0.0 || section != SidebarSection::Pinned {
             continue;
         }
-        let label = match section {
-            SidebarSection::Pinned => t!("workspace-sidebar-pinned"),
-            SidebarSection::Recent => t!("workspace-sidebar-recent"),
-            SidebarSection::Docs => t!("workspace-sidebar-documents"),
-        };
         let collapsed = app.panels.sidebar.collapsed_sections[section.index()];
         draw_section_heading(
             app,
             frame,
             head,
-            label,
+            t!("workspace-sidebar-pinned"),
             head.right() - 8.0,
             collapsed,
             hot(SidebarTarget::Section(section)),
@@ -285,116 +290,69 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
         if collapsed {
             continue;
         }
-        match section {
-            SidebarSection::Pinned => {
-                for (i, (row, path)) in nav.pinned_notes.iter().enumerate() {
-                    if row.w <= 0.0 || row.h <= 0.0 {
-                        continue;
-                    }
-                    let active = active_path == Some(path.as_path());
-                    let hovered = hot(SidebarTarget::PinnedNote(i));
-                    let pill = Rect::new(row.x, row.y + 1.0, row.w, (row.h - 2.0).max(0.0));
-                    if active {
-                        frame.rect_clipped(pill, active_fill, 6.0, clip);
-                    } else if hovered {
-                        frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 6.0, clip);
-                    }
-                    let cy = center(*row).1;
-                    icons::lucide(
-                        frame,
-                        icons::LucideIcon::Pin,
-                        (row.x + 13.0, cy),
-                        13.0,
-                        p.accent.alpha(0.9),
-                        *row,
-                    );
-                    let raw = path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default();
-                    let name = app.note_display_name(raw);
-                    let text_x = row.x + 25.0;
-                    let text_w = (row.right() - 8.0 - text_x).max(0.0);
-                    let shown = ellipsize(frame, name, app.fonts.ui, text_w);
-                    if active {
-                        let base = super::super::text::ui_baseline(app, *row, app.fonts.ui);
-                        frame.text_faux(
-                            FontKind::Ui,
-                            medium,
-                            app.fonts.ui,
-                            text_x,
-                            base,
-                            &shown,
-                            active_text,
-                            *row,
-                        );
-                    } else {
-                        ui_text(frame, app, text_x, *row, &shown, p.text, *row);
-                    }
-                }
+        for (i, (row, path, is_dir)) in nav.pinned_items.iter().enumerate() {
+            if row.w <= 0.0 || row.h <= 0.0 {
+                continue;
             }
-            SidebarSection::Recent => {
-                for (i, (row, path, modified_secs)) in nav.recent_notes.iter().enumerate() {
-                    if row.w <= 0.0 || row.h <= 0.0 {
-                        continue;
-                    }
-                    let active = active_path == Some(path.as_path());
-                    let hovered = hot(SidebarTarget::RecentNote(i));
-                    let pill = Rect::new(row.x, row.y + 1.0, row.w, (row.h - 2.0).max(0.0));
-                    if active {
-                        frame.rect_clipped(pill, active_fill, 6.0, clip);
-                    } else if hovered {
-                        frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 6.0, clip);
-                    }
-                    let cy = center(*row).1;
-                    let icon_color = if active { p.accent } else { p.text_dim };
-                    icons::file(
-                        frame,
-                        (row.x + 13.0 - icons::FILE_WIDTH * 0.5, (cy - 7.5).round()),
-                        crate::icons::FileGlyph::Text,
-                        icon_color,
-                        *row,
-                    );
-                    let meta =
-                        crate::app::workspace::flat_list::format_relative_time(*modified_secs);
-                    let meta_w = if meta.is_empty() {
-                        0.0
-                    } else {
-                        frame.measure(FontKind::Ui, app.fonts.ui_small, &meta)
-                    };
-                    let text_x = row.x + 25.0;
-                    let text_right = if !meta.is_empty() && row.w > meta_w + 76.0 {
-                        let meta_x = row.right() - 8.0 - meta_w;
-                        ui_text_small(frame, app, meta_x, *row, &meta, p.text_dim, *row);
-                        meta_x - 8.0
-                    } else {
-                        row.right() - 8.0
-                    };
-                    let raw = path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default();
-                    let name = app.note_display_name(raw);
-                    let shown =
-                        ellipsize(frame, name, app.fonts.ui, (text_right - text_x).max(0.0));
-                    if active {
-                        let base = super::super::text::ui_baseline(app, *row, app.fonts.ui);
-                        frame.text_faux(
-                            FontKind::Ui,
-                            medium,
-                            app.fonts.ui,
-                            text_x,
-                            base,
-                            &shown,
-                            active_text,
-                            *row,
-                        );
-                    } else {
-                        ui_text(frame, app, text_x, *row, &shown, p.text, *row);
-                    }
-                }
+            let active = if *is_dir {
+                selected_tree_dir == Some(path.as_path())
+            } else {
+                active_path == Some(path.as_path())
+            };
+            let hovered = hot(SidebarTarget::PinnedItem(i));
+            let pill = Rect::new(row.x, row.y + 1.0, row.w, (row.h - 2.0).max(0.0));
+            if active {
+                frame.rect_clipped(pill, active_fill, 6.0, clip);
+            } else if hovered {
+                frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 6.0, clip);
             }
-            SidebarSection::Docs => {}
+            let cy = center(*row).1;
+            if *is_dir {
+                icons::lucide(
+                    frame,
+                    icons::LucideIcon::Folder,
+                    (row.x + 13.0, cy),
+                    13.5,
+                    p.accent,
+                    *row,
+                );
+            } else {
+                let icon_color = if active { p.accent } else { p.text_muted };
+                icons::file(
+                    frame,
+                    (row.x + 13.0 - icons::FILE_WIDTH * 0.5, (cy - 7.5).round()),
+                    crate::icons::FileGlyph::Text,
+                    icon_color,
+                    *row,
+                );
+            }
+            let label_cow = if *is_dir {
+                plinth_editor::display_name(path)
+            } else {
+                let raw = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or_default();
+                std::borrow::Cow::Borrowed(app.note_display_name(raw))
+            };
+            let text_x = row.x + 25.0;
+            let text_w = (row.right() - 8.0 - text_x).max(0.0);
+            let shown = ellipsize(frame, label_cow.as_ref(), app.fonts.ui, text_w);
+            if active {
+                let base = super::super::text::ui_baseline(app, *row, app.fonts.ui);
+                frame.text_faux(
+                    FontKind::Ui,
+                    medium,
+                    app.fonts.ui,
+                    text_x,
+                    base,
+                    &shown,
+                    active_text,
+                    *row,
+                );
+            } else {
+                ui_text(frame, app, text_x, *row, &shown, p.text, *row);
+            }
         }
     }
 }

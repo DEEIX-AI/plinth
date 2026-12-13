@@ -342,6 +342,7 @@ impl App {
             let target_w = 220.0_f32
                 .min((raw_w * 0.34).max(180.0))
                 .min((raw_w - 40.0).max(0.0));
+            l.outline_full_w = target_w;
             let target = if self.panels.outline.open {
                 target_w
             } else {

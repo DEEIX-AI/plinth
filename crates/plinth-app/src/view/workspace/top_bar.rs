@@ -778,7 +778,16 @@ fn draw_tab(
                 };
                 draw_connected_tab_fill(frame, tab, p.editor_bg, border, view, flare_clip);
             }
-            plinth_config::TabStyle::Pill => draw_pill_tab_fill(frame, p, tab, view),
+            plinth_config::TabStyle::Pill => {
+                let shadow_clip = Rect::new(
+                    (view.x - 8.0).max(app.layout.top_bar.x),
+                    app.layout.top_bar.y,
+                    view.w + 16.0,
+                    app.layout.top_bar.h,
+                )
+                .intersect(app.layout.top_bar);
+                draw_pill_tab_fill(frame, p, tab, view, shadow_clip);
+            }
             plinth_config::TabStyle::Inside => {
                 frame.rect_clipped(tab, p.tab_fill, RADIUS_TAB, view);
             }
@@ -826,9 +835,26 @@ fn draw_tab(
     } else {
         p.text_muted
     };
-    // 预览标签（见 `App::preview_index`）的名称倾斜，与普通标签区分。
+    // 预览标签（见 `App::preview_index`）的名称倾斜，与普通标签区分；写作当前标签加中等字重。
     let text_right = if app.preview_index() == Some(index) {
         ui_text_italic(frame, app, cx, tab, &label.name, color, view)
+    } else if app.writing_workspace() && active && !behind {
+        let medium = plinth_render::Faux {
+            bold: false,
+            italic: false,
+            weight: Some(500),
+        };
+        let base = ui_baseline(app, tab, app.fonts.ui);
+        frame.text_faux(
+            FontKind::Ui,
+            medium,
+            app.fonts.ui,
+            cx,
+            base,
+            &label.name,
+            color,
+            view,
+        )
     } else {
         ui_text(frame, app, cx, tab, &label.name, color, view)
     };
@@ -874,7 +900,7 @@ fn draw_tab(
             pin_color,
             view,
         );
-    } else {
+    } else if !app.writing_workspace() || active || hovered {
         draw_editor_tab_close(
             frame,
             p,
@@ -900,20 +926,21 @@ fn tab_style(app: &App) -> plinth_config::TabStyle {
     }
 }
 
-/// 绘制胶囊样式的当前标签：纸面色圆角底，外侧两层极淡阴影，不画边框。
-fn draw_pill_tab_fill(frame: &mut Frame<'_>, p: &Palette, tab: Rect, clip: Rect) {
-    let alphas = if p.dark { [0.30, 0.14] } else { [0.07, 0.035] };
-    for (k, alpha) in alphas.into_iter().enumerate() {
-        let d = k as f32 + 0.5;
-        let outline = icons::rounded_outline(
-            tab.x - d,
-            tab.y - d + 0.5,
-            tab.w + 2.0 * d,
-            tab.h + 2.0 * d,
-            RADIUS_TAB + d,
-        );
-        frame.stroke(&outline, 1.0, Color::hex(0).alpha(alpha), clip);
-    }
+/// 绘制胶囊样式的当前标签：纸面色圆角底，外侧用高斯柔影表现悬浮层次，不画边框。
+fn draw_pill_tab_fill(
+    frame: &mut Frame<'_>,
+    p: &Palette,
+    tab: Rect,
+    clip: Rect,
+    shadow_clip: Rect,
+) {
+    let covered = frame.covered(tab, RADIUS_TAB);
+    let contact = Color::hex(0x000000).alpha(if p.dark { 0.18 } else { 0.04 });
+    let drop = Color::hex(0x000000).alpha(if p.dark { 0.30 } else { 0.075 });
+    frame.within(shadow_clip, |frame| {
+        frame.shadow(tab, RADIUS_TAB, 2.0, 0.5, contact, Some(covered));
+        frame.shadow(tab, RADIUS_TAB, 6.0, 1.5, drop, Some(covered));
+    });
     frame.rect_clipped(tab, p.editor_bg, RADIUS_TAB, clip);
 }
 
@@ -1100,8 +1127,8 @@ fn draw_breadcrumb_bar(app: &mut App, frame: &mut Frame<'_>) {
         && area.w >= BUTTON * 3.0 + 40.0;
     let front = !app.panes.drawing_background;
     let text_x = if show_history {
-        draw_history_buttons(app, frame, area, area.x + 2.0, front);
-        area.x + 58.0
+        draw_history_buttons(app, frame, area, area.x + 4.0, front);
+        area.x + 62.0
     } else {
         if front {
             app.hits.workspace_history = [Rect::default(); 2];

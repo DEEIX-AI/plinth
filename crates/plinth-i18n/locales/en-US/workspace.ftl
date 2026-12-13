@@ -693,5 +693,4 @@ workspace-sidebar-documents = Documents
 workspace-doc-outline-toggle = Document Outline
 workspace-doc-outline-close = Collapse Outline
 workspace-sidebar-pinned = Pinned
-workspace-sidebar-recent = Recent
 workspace-sidebar-new = New

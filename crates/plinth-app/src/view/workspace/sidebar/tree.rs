@@ -376,8 +376,10 @@ fn draw_tree_entry(
         .cloud_status(&entry.path)
         .map(|_| cloud_badge_rect(tree, row));
     let action_reserve = if show_actions { 44.0 } else { 0.0 };
-    let show_pin_right =
-        entry.kind == EntryKind::File && entry.pinned && !notebook && badge.is_none();
+    let show_pin_right = entry.pinned
+        && (entry.kind == EntryKind::Dir || !notebook)
+        && !show_actions
+        && badge.is_none();
     let pin_reserve = if show_pin_right { 16.0 } else { 0.0 };
     let base_right = if let Some(badge) = badge {
         badge.x - 6.0

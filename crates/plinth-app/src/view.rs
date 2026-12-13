@@ -330,25 +330,23 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.in_document_outline() && app.layout.outline.w > 0.0 {
         let outline_rect = app.layout.outline;
-        let left_docked = outline_rect.x <= app.layout.editor.x + 0.5;
         if app.layout.outline_overlay {
-            let steps = 14;
-            let span = 28.0_f32;
-            let step_w = span / steps as f32;
-            let base_alpha = if app.palette.dark { 0.20 } else { 0.09 };
-            for i in 0..steps {
-                let t = i as f32 / steps as f32;
-                let alpha = base_alpha * (1.0 - t).powi(3);
-                let sx = if left_docked {
-                    outline_rect.right() + i as f32 * step_w
-                } else {
-                    outline_rect.x - (i as f32 + 1.0) * step_w
-                };
-                frame.rect(
-                    Rect::new(sx, outline_rect.y, step_w + 0.5, outline_rect.h),
-                    Color::hex(0x000000).alpha(alpha),
-                );
-            }
+            let full = app.layout.outline_full_w.max(outline_rect.w);
+            let progress = if full > 0.5 {
+                (outline_rect.w / full).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let covered = frame.covered(outline_rect, 0.0);
+            let shadow = app.palette.shadow.alpha(app.palette.shadow.a * progress);
+            let clip = if app.layout.card.w > 0.0 {
+                app.layout.card
+            } else {
+                app.layout.window
+            };
+            frame.within(clip, |frame| {
+                frame.shadow(outline_rect, 0.0, 16.0, 0.0, shadow, Some(covered));
+            });
         }
         frame.rect(outline_rect, app.palette.editor_bg);
         workspace::outline::draw_outline(app, frame);
@@ -378,11 +376,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_island_corners(app, frame, !covered);
     if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
         let s = app.layout.sidebar;
+        let covered = frame.covered(s, 0.0);
+        frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
         draw_sidebar(app, frame);
-        frame.rect(
-            Rect::new(s.right(), s.y, 1.0, s.h),
-            app.palette.chrome_border(),
-        );
     }
     draw_file_drop(app, frame);
     draw_tree_overflow_closing(app, frame);
@@ -526,34 +522,38 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     }
 }
 
-/// 修整写作工作区浮起卡片：四角修成圆角，并在左右两侧与底边外侧叠加柔和阴影（不画边框）。
+/// 修整写作工作区浮起卡片：四角修成圆角，并用高斯柔影叠加外侧阴影（不画边框）。
 ///
-/// 顶边不加阴影：连体标签从上方贴住卡片，光线也视为来自上方。
+/// 连体标签模式下将阴影裁剪到 `card.y` 以下，使当前标签与卡片上沿无缝连接；单文档贴满窗口时
+/// (`card_radius <= 0.25`) 不修圆角也不绘制阴影。
 fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
     let card = app.layout.card;
-    let bg = workspace_sidebar_bg(app);
-    round_rect_corners(frame, card, [RADIUS_ISLAND; 4], bg);
-    let steps = 7;
-    let base_alpha = if app.palette.dark { 0.20 } else { 0.055 };
-    let clip = Rect::new(
-        card.x - CARD_MARGIN,
-        card.y + 2.0,
-        card.w + 2.0 * CARD_MARGIN,
-        card.h - 2.0 + CARD_MARGIN,
-    );
-    for k in 1..=steps {
-        let t = (k - 1) as f32 / steps as f32;
-        let alpha = base_alpha * (1.0 - t) * (1.0 - t);
-        let d = k as f32 - 0.5;
-        let outline = icons::rounded_outline(
-            card.x - d,
-            card.y - d + 1.0,
-            card.w + 2.0 * d,
-            card.h + 2.0 * d,
-            RADIUS_ISLAND + d,
-        );
-        frame.stroke(&outline, 1.0, Color::hex(0x000000).alpha(alpha), clip);
+    let radius = app.layout.card_radius;
+    if radius <= 0.25 {
+        return;
     }
+    let bg = workspace_sidebar_bg(app);
+    round_rect_corners(frame, card, [radius; 4], bg);
+    let share = (radius / RADIUS_ISLAND).clamp(0.0, 1.0);
+    let covered = frame.covered(card, radius);
+    let contact = Color::hex(0x000000).alpha((if app.palette.dark { 0.20 } else { 0.042 }) * share);
+    let drop = Color::hex(0x000000).alpha((if app.palette.dark { 0.34 } else { 0.085 }) * share);
+    let joined_tabs =
+        tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
+    let shadow_clip = if joined_tabs {
+        Rect::new(
+            0.0,
+            card.y,
+            app.layout.window.w,
+            (app.layout.window.h - card.y).max(0.0),
+        )
+    } else {
+        app.layout.window
+    };
+    frame.within(shadow_clip, |frame| {
+        frame.shadow(card, radius, 2.5, 0.5, contact, Some(covered));
+        frame.shadow(card, radius, 12.0, 3.0, drop, Some(covered));
+    });
 }
 
 /// 修整贴边编辑区纸面的左上圆角并绘制外沿极淡 `1 px` 轮廓线（绕开当前活页标签接缝）。
