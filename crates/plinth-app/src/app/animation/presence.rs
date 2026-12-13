@@ -113,23 +113,30 @@ impl App {
             && !self.panels.sidebar.peek
     }
 
-    /// 自动隐藏模式下当前是否应显现左上角三个导航按钮。
+    /// 自动隐藏模式下当前是否应显现左上角三个导航按钮（仅响应左上角热区与按钮自身悬停）。
     pub(crate) fn closed_header_tools_present(&self) -> bool {
         if !self.closed_header_tools_auto_hide() {
             return true;
         }
         let (mx, my) = self.pointer.mouse;
-        let in_header = self.pointer.cursor_inside
+        let sb_x = self.layout.sidebar_button.x;
+        let expanded = self.motion.module_fx.closed_header_tools.shown;
+        let hot_right = if expanded {
+            sb_x + SIDEBAR_TRIGGER_W + 6.0 + 62.0 + 18.0
+        } else {
+            sb_x + SIDEBAR_TRIGGER_W + 64.0
+        };
+        let in_top_left = self.pointer.cursor_inside
             && self.layout.top_bar.h > 0.0
             && my >= 0.0
             && my <= self.layout.top_bar.bottom() + 6.0
             && mx >= 0.0
-            && mx <= self.layout.window.right();
+            && mx <= hot_right.min(self.layout.window.right());
         let hovering_tool = matches!(
             self.pointer.hover,
             Hover::SidebarButton | Hover::WorkspaceHistory(_)
         );
-        in_header || hovering_tool
+        in_top_left || hovering_tool
     }
 
     /// 返回收起侧栏模式下左上角三按钮的宽度展开比例（`0.0..=1.0`）。

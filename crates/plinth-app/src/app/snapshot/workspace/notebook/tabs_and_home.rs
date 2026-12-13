@@ -286,9 +286,16 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
     assert!(card.right() <= app.layout.window.right() - crate::theme::CARD_MARGIN + 0.5);
     assert!(app.layout.top_bar.y >= card.y && app.layout.editor.y >= app.layout.top_bar.bottom());
     shoot(&mut app, "writing-card-single");
+    app.config.status_bar_mode = Some(plinth_config::StatusBarMode::Floating);
+    app.relayout();
+    paint(&mut app);
+    shoot(&mut app, "writing-card-floating-status");
+    app.config.status_bar_mode = None;
+    app.relayout();
+    paint(&mut app);
 
     // Closing sidebar in single-file mode expands the card cleanly to the window edges and
-    // auto-hides the top-left 3 tools until hovering the top bar.
+    // auto-hides the top-left 3 tools unless hovering the top-left hot zone.
     app.set_sidebar(false);
     app.panels.sidebar.motion = None;
     app.pointer.cursor_inside = false;
@@ -302,14 +309,29 @@ fn writing_card_floats_editor_and_supports_three_tab_styles() {
     assert_eq!(app.hits.workspace_history, [Rect::default(); 2]);
     shoot(&mut app, "writing-card-single-closed");
 
+    // Hovering the center/right of the top bar must NOT reveal the top-left tools.
     app.pointer.cursor_inside = true;
-    app.on_mouse_move(120.0, 18.0);
+    app.on_mouse_move(420.0, 18.0);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar_button.w, 0.0);
+    assert_eq!(app.hits.workspace_history, [Rect::default(); 2]);
+
+    // Hovering the top-left corner reveals `[ ◧ ] [ ← ] [ → ]`.
+    app.on_mouse_move(110.0, 18.0);
     app.relayout();
     paint(&mut app);
     assert_eq!(app.layout.sidebar_button.w, crate::theme::SIDEBAR_TRIGGER_W);
     assert!(app.layout.tabs.x > app.layout.sidebar_button.right());
     assert!(app.hits.workspace_history[0].w > 0.0);
     shoot(&mut app, "writing-card-single-closed-hover");
+
+    // Moving horizontally out of the top-left zone into header middle hides them again.
+    app.on_mouse_move(420.0, 18.0);
+    app.relayout();
+    paint(&mut app);
+    assert_eq!(app.layout.sidebar_button.w, 0.0);
+    assert_eq!(app.hits.workspace_history, [Rect::default(); 2]);
     app.cursor_left();
 
     // StatusBarMode::Bar embeds seamlessly at the bottom of the floating writing card.

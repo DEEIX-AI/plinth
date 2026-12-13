@@ -527,8 +527,8 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     }
 }
 
-/// 为浮起的圆角卡片生成四周极轻柔的双层阴影：近边 `1 px` 柔和勾勒与轻微悬浮感，
-/// 避免四周出现笨重灰边。
+/// 为浮起的圆角卡片生成四周极克制的双层微影，主轮廓清晰度由外沿 `1 px` 细描边提供，
+/// 避免在浅色外壳四周产生发灰晕边。
 pub(in crate::view) fn floating_card_shadows(
     dark: bool,
     share: f32,
@@ -536,14 +536,14 @@ pub(in crate::view) fn floating_card_shadows(
     let black = Color::hex(0x000000);
     [
         plinth_render::ShadowLayer {
-            blur: 1.0,
+            blur: 1.5,
             offset_y: 0.0,
-            color: black.alpha((if dark { 0.24 } else { 0.062 }) * share),
+            color: black.alpha((if dark { 0.18 } else { 0.024 }) * share),
         },
         plinth_render::ShadowLayer {
             blur: 4.5,
             offset_y: 0.5,
-            color: black.alpha((if dark { 0.16 } else { 0.028 }) * share),
+            color: black.alpha((if dark { 0.14 } else { 0.018 }) * share),
         },
     ]
 }
@@ -577,9 +577,129 @@ fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
         None
     };
     let shadows = floating_card_shadows(app.palette.dark, share);
+    let border = app.palette.floating_card_border();
+    let border = border.alpha(border.a * share);
     frame.within(app.layout.window, |frame| {
         frame.finish_card(card, radius, bg, joined, &shadows);
+        draw_card_outline(frame, app.layout.window, card, radius, joined, border);
     });
+}
+
+fn draw_card_outline(
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    card: Rect,
+    radius: f32,
+    joined: Option<plinth_render::JoinedTab>,
+    border: Color,
+) {
+    if border.a <= 0.001 || card.w <= 2.0 || card.h <= 2.0 {
+        return;
+    }
+    let r = radius.min(card.w * 0.5).min(card.h * 0.5);
+    let outer_shapes = [
+        Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
+        Stroke::Arc(card.x + r, card.bottom() - r, r + 0.5, FRAC_PI_2, PI),
+        Stroke::Line(
+            card.x + r,
+            card.bottom() + 0.5,
+            card.right() - r,
+            card.bottom() + 0.5,
+        ),
+        Stroke::Arc(card.right() - r, card.bottom() - r, r + 0.5, 0.0, FRAC_PI_2),
+        Stroke::Line(
+            card.right() + 0.5,
+            card.y + r,
+            card.right() + 0.5,
+            card.bottom() - r,
+        ),
+        Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
+        Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
+    ];
+    frame.stroke(&outer_shapes, 1.0, border, clip);
+
+    let Some(jt) = joined else {
+        frame.stroke(
+            &[Stroke::Line(
+                card.x + r,
+                card.y - 0.5,
+                card.right() - r,
+                card.y - 0.5,
+            )],
+            1.0,
+            border,
+            clip,
+        );
+        return;
+    };
+
+    let tab = jt.rect;
+    let fr = jt.flare_radius.min(tab.h * 0.5).min(tab.w * 0.5);
+    let tr = jt.top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
+    let x0 = card.x + r;
+    let x1 = (tab.x - fr).clamp(card.x + r, card.right() - r);
+    if x1 > x0 {
+        frame.stroke(
+            &[Stroke::Line(x0, card.y - 0.5, x1, card.y - 0.5)],
+            1.0,
+            border,
+            clip,
+        );
+    }
+    let x2 = (tab.right() + fr).clamp(card.x + r, card.right() - r);
+    let x3 = card.right() - r;
+    if x3 > x2 {
+        frame.stroke(
+            &[Stroke::Line(x2, card.y - 0.5, x3, card.y - 0.5)],
+            1.0,
+            border,
+            clip,
+        );
+    }
+    if fr > 0.5 && tab.x - fr >= card.x {
+        frame.stroke(
+            &[Stroke::Arc(
+                tab.x - fr,
+                card.y - fr,
+                (fr - 0.5).max(0.5),
+                0.0,
+                FRAC_PI_2,
+            )],
+            1.0,
+            border,
+            clip,
+        );
+    }
+    if fr > 0.5 && tab.right() + fr <= card.right() {
+        frame.stroke(
+            &[Stroke::Arc(
+                tab.right() + fr,
+                card.y - fr,
+                (fr - 0.5).max(0.5),
+                FRAC_PI_2,
+                PI,
+            )],
+            1.0,
+            border,
+            clip,
+        );
+    }
+    let side_bottom = (card.y - fr).max(tab.y + tr);
+    if tab.w > 2.0 * tr && tr > 0.5 {
+        let tab_shapes = [
+            Stroke::Line(tab.x - 0.5, side_bottom, tab.x - 0.5, tab.y + tr),
+            Stroke::Arc(tab.x + tr, tab.y + tr, tr + 0.5, -PI, -FRAC_PI_2),
+            Stroke::Line(tab.x + tr, tab.y - 0.5, tab.right() - tr, tab.y - 0.5),
+            Stroke::Arc(tab.right() - tr, tab.y + tr, tr + 0.5, -FRAC_PI_2, 0.0),
+            Stroke::Line(
+                tab.right() + 0.5,
+                tab.y + tr,
+                tab.right() + 0.5,
+                side_bottom,
+            ),
+        ];
+        frame.stroke(&tab_shapes, 1.0, border, clip);
+    }
 }
 
 /// 修整贴边编辑区纸面的左上圆角并绘制外沿极淡 `1 px` 轮廓线（绕开当前活页标签接缝）。

@@ -951,11 +951,19 @@ fn draw_pill_tab_fill(
     shadow_clip: Rect,
 ) {
     let covered = frame.covered(tab, RADIUS_TAB);
-    let contact = Color::hex(0x000000).alpha(if p.dark { 0.18 } else { 0.04 });
-    let drop = Color::hex(0x000000).alpha(if p.dark { 0.30 } else { 0.075 });
+    let contact = Color::hex(0x000000).alpha(if p.dark { 0.14 } else { 0.020 });
+    let drop = Color::hex(0x000000).alpha(if p.dark { 0.22 } else { 0.032 });
+    let outline = icons::rounded_outline(
+        tab.x - 0.5,
+        tab.y - 0.5,
+        tab.w + 1.0,
+        tab.h + 1.0,
+        RADIUS_TAB + 0.5,
+    );
     frame.within(shadow_clip, |frame| {
         frame.shadow(tab, RADIUS_TAB, 2.0, 0.5, contact, Some(covered));
-        frame.shadow(tab, RADIUS_TAB, 6.0, 1.5, drop, Some(covered));
+        frame.shadow(tab, RADIUS_TAB, 5.0, 1.0, drop, Some(covered));
+        frame.stroke(&outline, 1.0, p.floating_card_border(), shadow_clip);
     });
     frame.rect_clipped(tab, p.editor_bg, RADIUS_TAB, clip);
 }

@@ -146,7 +146,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
         } else {
             over(
                 side_bg,
-                Color::hex(0x000000).alpha(if hovered { 0.065 } else { 0.042 }),
+                Color::hex(0x000000).alpha(if hovered { 0.056 } else { 0.036 }),
             )
         };
         frame.rect_clipped(search, fill, 8.0, clip);

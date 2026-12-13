@@ -184,6 +184,16 @@ impl Palette {
         ink.alpha(if self.dark { 0.09 } else { 0.07 })
     }
 
+    /// 浮起主编辑卡片与胶囊活页标签外沿的极淡 `1 px` 轮廓色。
+    pub(crate) fn floating_card_border(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.085 } else { 0.058 })
+    }
+
     /// 顶栏、侧栏工具条与文档操作区静息状态下的克制中性图标色（悬停或激活时抬升为 `self.text`）。
     pub(crate) fn chrome_icon(&self) -> Color {
         let ink = if self.dark {
@@ -365,8 +375,8 @@ pub const TERMINAL_GAP: f32 = 1.0;
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
 /// 外置标签栏模式（连体 / 胶囊）下顶栏下边缘的纵坐标：紧凑收敛至 `36 px`。
 pub const OUTER_TAB_BAR_END: f32 = 36.0;
-/// 侧栏开关按钮宽度：宽幅横向面板图标（`32 × 28 px`）。
-pub const SIDEBAR_TRIGGER_W: f32 = 32.0;
+/// 侧栏开关按钮宽度：与单行按钮同宽（`28 × 28 px`）。
+pub const SIDEBAR_TRIGGER_W: f32 = BUTTON;
 /// 状态栏高度（为写作模式右下角悬浮微胶囊保留上下呼吸留白）。
 pub const STATUS_HEIGHT: f32 = 28.0;
 /// 侧栏第二行（项目、分支和当前视图的工具）的高度。

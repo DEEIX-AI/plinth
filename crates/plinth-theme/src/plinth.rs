@@ -118,8 +118,8 @@ pub static PLINTH_SLATE: Palette = Palette::build(Tokens {
 /// 深绿字符串、靛紫数字、橄榄装饰器、梅红属性名；底色不用纯白，以降低屏幕亮度高时的眩光。
 pub static PLINTH_DAY: Palette = Palette::build(Tokens {
     dark: false,
-    frame: hex(0xF6F7F8),
-    card: hex(0xFBFBFC),
+    frame: hex(0xFAFAFA),
+    card: hex(0xFFFFFF),
     popup: hex(0xFFFFFF),
     text: hex(0x333333),
     text_muted: hex(0x737373),

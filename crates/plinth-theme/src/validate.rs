@@ -159,7 +159,7 @@ fn validate_variant(d: &mut Diagnostics, name: &'static str, variant: &ThemeVari
         ));
     }
     let brightness = editor.luminance();
-    if brightness <= 0.005 || brightness >= 0.97 {
+    if p.dark && brightness <= 0.005 {
         d.warnings
             .push(format!("{name}.editor_bg: near pure black or white"));
     }

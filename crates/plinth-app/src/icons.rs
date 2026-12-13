@@ -489,18 +489,10 @@ pub fn check(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
     frame.stroke(&lines, STROKE, color, clip);
 }
 
-/// 绘制宽幅横向侧栏开关图标（`17 × 12` 圆角面板框 + 左侧导航栏分隔线与导航条纹）。
-pub fn sidebar(frame: &mut Frame<'_>, (cx, cy): (f32, f32), open: bool, color: Color, clip: Rect) {
+/// 绘制侧栏开关图标（Lucide `panel-left`）。
+pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Color, clip: Rect) {
     let tint = if open { color } else { color.alpha(0.88) };
-    let (x, y) = ((cx - 8.5).round(), (cy - 6.0).round());
-    let (w, h) = (17.0, 12.0);
-    let div_x = x + 6.4;
-    let divider = Stroke::Line(div_x, y, div_x, y + h);
-    let tick1 = Stroke::Line(x + 2.1, y + 4.0, x + 4.3, y + 4.0);
-    let tick2 = Stroke::Line(x + 2.1, y + 7.5, x + 4.3, y + 7.5);
-    let shapes: Strokes<11> =
-        joined(&[&rounded_outline(x, y, w, h, 2.8), &[divider, tick1, tick2]]);
-    frame.stroke_snapped(shapes.as_slice(), STROKE, tint, clip);
+    lucide(frame, LucideIcon::PanelLeft, center, 16.0, tint, clip);
 }
 
 /// 绘制写作侧栏顶部的书写/新建图标（`SquarePen` 风格：右上开口圆角方框 + 斜向笔身）。
