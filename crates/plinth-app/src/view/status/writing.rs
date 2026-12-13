@@ -11,7 +11,7 @@ use crate::app::{StatusItem, StatusKey};
 use crate::icons::LucideIcon;
 
 const FLOAT_MARGIN_X: f32 = 16.0;
-const FLOAT_MARGIN_B: f32 = 10.0;
+const FLOAT_MARGIN_B: f32 = 12.0;
 const BAR_PAD_X: f32 = 12.0;
 const CHIP_PAD_X: f32 = 4.0;
 const GROUP_DIVIDER_EXTRA: f32 = 8.0;
@@ -659,8 +659,8 @@ fn draw_writing_group(
             frame.rect_clipped(sep, fade(p.chrome_border().alpha(0.75)), 0.0, container);
         }
         let (pad_y, slot_r) = if floating {
-            let slot_h = (container.h - 4.0).max(12.0);
-            (2.0, slot_h / 2.0)
+            let slot_h = (container.h - 6.0).max(12.0);
+            (3.0, slot_h / 2.0)
         } else {
             (4.0, RADIUS_ROW)
         };

@@ -612,8 +612,8 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         draw_items(frame, bar, &right_items, rx, bar_clip);
     } else {
         let pad_x = 10.0;
-        let margin_b = 8.0;
-        let pill_h = 20.0_f32.min(card.h);
+        let margin_b = 10.0;
+        let pill_h = 22.0_f32.min(card.h);
         let pill_y = card.bottom() - margin_b - pill_h;
         let editor_left = sidebar.right() + 10.0;
         let editor_right = card.right() - 10.0;

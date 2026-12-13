@@ -4,8 +4,6 @@
 //! 更轻小的排印字号，并以小图标承载可配置的创建/编辑日期及字数/行数/阅读时长。
 //! 传统多标签与单行工作台模式下保留完整底栏、路径面包屑及只读/设置按钮。
 
-use plinth_render::Color;
-
 use plinth_core::Lines;
 use plinth_i18n::t;
 
@@ -26,8 +24,8 @@ const STATUS_GAP: f32 = 15.0;
 const WRITING_STATUS_GAP: f32 = 11.0;
 
 /// 写作模式悬浮微胶囊高度与内边距（逻辑像素）。
-const PILL_H: f32 = 22.0;
-const PILL_PAD_X: f32 = 12.0;
+const PILL_H: f32 = 26.0;
+const PILL_PAD_X: f32 = 13.0;
 
 /// 创建/编辑日期前缀小图标所占宽度（逻辑像素）：10 px 图标 + 3.5 px 间距。
 pub(in crate::view) const DATE_ICON_W: f32 = 13.5;
@@ -56,20 +54,15 @@ pub(in crate::view) fn draw_status_pill_alpha(
     if draw_clip.w <= 0.0 || draw_clip.h <= 0.0 {
         return;
     }
-    frame.rect_clipped(
-        Rect::new(pill.x, pill.y + 3.0, pill.w, pill.h),
-        Color::hex(0x000000).alpha((if p.dark { 0.12 } else { 0.03 }) * alpha),
-        r,
-        clip,
-    );
-    frame.rect_clipped(
-        Rect::new(pill.x, pill.y + 1.5, pill.w, pill.h),
-        Color::hex(0x000000).alpha((if p.dark { 0.24 } else { 0.06 }) * alpha),
-        r,
-        clip,
-    );
-    let bg = p.secondary_bg();
-    let border = p.chrome_border();
+    let covered = frame.covered(pill, r);
+    let shadow = p
+        .shadow
+        .alpha(p.shadow.a * (if p.dark { 0.85 } else { 0.72 }) * alpha);
+    frame.within(clip, |frame| {
+        frame.shadow(pill, r, 9.0, 2.0, shadow, Some(covered));
+    });
+    let bg = p.popup_bg.alpha(0.94 * alpha);
+    let border = p.popup_border;
     frame.rect_clipped(pill, bg.alpha(bg.a * alpha), r, draw_clip);
     let outline = icons::rounded_outline(
         pill.x + 0.5,
