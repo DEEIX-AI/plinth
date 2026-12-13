@@ -67,6 +67,10 @@ impl App {
 
     /// 处理鼠标移动到窗口坐标 (`x`, `y`)（逻辑像素）：更新悬停、指针样式和进行中的拖动。
     pub(in crate::app) fn on_mouse_move(&mut self, x: f32, y: f32) {
+        let prev_pointer = self.pointer.cursor_inside.then_some(self.pointer.mouse);
+        let modality_flipped = self.pointer.modality != crate::ui::InputModality::Mouse;
+        self.pointer.cursor_inside = true;
+        self.pointer.modality = crate::ui::InputModality::Mouse;
         let prev_top = self.pointer.mouse.1 <= TOP_BAR_END + 12.0;
         let prev_header_tools = self.closed_header_tools_present();
         self.pointer.mouse = (x, y);
@@ -87,12 +91,14 @@ impl App {
         }
 
         // 窗口内的提示框和菜单位于最上层，打开期间只有它们响应悬停。
-        if self.alert_mouse_move(x, y) || self.popup_mouse_move(x, y) {
+        if self.alert_mouse_move(prev_pointer, (x, y), modality_flipped)
+            || self.popup_mouse_move(x, y)
+        {
             return;
         }
         // 对话框和设置浮层覆盖整个窗口：下方的按钮和文件树不响应悬停，只判断浮层内的各部分。
         if self.overlays.form_dialog.is_some() {
-            self.hover_form_dialog(x, y);
+            self.hover_form_dialog(prev_pointer, (x, y), modality_flipped);
             return;
         }
         if self.settings.open {

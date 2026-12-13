@@ -44,6 +44,8 @@ pub(crate) struct Pointer {
     pub(in crate::app) drag_scrolled_at: Option<Instant>,
     /// 鼠标是否在窗口内：移进来时置位，离开窗口时清除。
     pub(in crate::app) cursor_inside: bool,
+    /// 最近一次输入设备的交互模态。
+    pub(in crate::app) modality: crate::ui::InputModality,
 }
 
 /// 覆盖在界面之上的浮层：右键菜单、快速打开、对话框、提示框和悬停提示。
@@ -115,6 +117,150 @@ pub(super) const SLOP: f32 = 8.0;
 pub(in crate::app) const TAP_SLOP: f32 = 2.0 * SLOP;
 
 impl App {
+    /// 返回声明式 UI 本帧所需的只读指针与输入模态快照（不持有 `self` 借用）。
+    pub(crate) fn ui_input<A>(&self) -> crate::ui::FrameInput<'static, A> {
+        crate::ui::FrameInput::pointer(self.pointer.cursor_inside.then_some(self.pointer.mouse))
+            .with_modality(self.pointer.modality)
+    }
+
+    /// 返回主工作区外壳（非弹窗/非设置/非引导浮层）声明式组件使用的只读输入快照。
+    ///
+    /// 当对话框、应用内提示、右键菜单、快速打开面板、设置遮罩或新手引导打开时自动屏蔽下层悬停。
+    pub(crate) fn shell_ui_input<A>(&self) -> crate::ui::FrameInput<'static, A> {
+        if self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
+            || self.overlays.picker.open
+            || self.settings.open
+            || self.tour.active
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
+    fn peek_sheet_blocks(&self, clip: Rect, target: Option<Rect>) -> bool {
+        if !self.panels.sidebar.peek || self.sidebar_open() {
+            return false;
+        }
+        let s = self.layout.sidebar;
+        let (mx, my) = self.pointer.mouse;
+        if s.right() <= 0.0 || !s.contains(mx, my) {
+            return false;
+        }
+        if let Some(rect) = target
+            && (rect == self.layout.sidebar_button || rect == self.layout.app_menu_button)
+        {
+            return false;
+        }
+        !(clip.x >= s.x - 1.0
+            && clip.y >= s.y - 1.0
+            && clip.right() <= s.right() + 1.0
+            && clip.bottom() <= s.bottom() + 1.0)
+    }
+
+    /// 限定指针必须落在 `clip` 内且未被浮动侧栏遮挡才会生效的工作区外壳输入快照。
+    pub(crate) fn shell_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        let mut input = self.shell_ui_input();
+        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+            || self.peek_sheet_blocks(clip, None)
+        {
+            input.pointer = None;
+        }
+        input
+    }
+
+    /// 返回在鼠标交互模态下、落在工作区外壳 `clip` 内且未被浮层/设置/浮动侧栏遮挡的指针坐标。
+    pub(crate) fn shell_pointer_in(&self, clip: Rect) -> Option<(f32, f32)> {
+        let input = self.shell_ui_input_in::<()>(clip);
+        (input.modality == crate::ui::InputModality::Mouse)
+            .then_some(input.pointer)
+            .flatten()
+    }
+
+    /// 判断鼠标指针是否有效悬停于工作区外壳控件 `rect`（受 `clip`、模态与浮层/浮动侧栏遮挡约束）。
+    pub(crate) fn shell_hovered(&self, rect: Rect, clip: Rect) -> bool {
+        let mut input = self.shell_ui_input::<()>();
+        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+            || self.peek_sheet_blocks(clip, Some(rect))
+        {
+            input.pointer = None;
+        }
+        (input.modality == crate::ui::InputModality::Mouse)
+            .then_some(input.pointer)
+            .flatten()
+            .is_some_and(|(x, y)| rect.contains(x, y))
+    }
+
+    /// 限定在快速打开 / 笔记搜索浮层 `clip` 内生效的声明式组件输入快照。
+    pub(crate) fn picker_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        if self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
+            || self.settings.open
+            || self.tour.active
+            || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
+    /// 返回在鼠标交互模态下、落在浮层 `clip` 内的指针坐标。
+    pub(crate) fn picker_pointer_in(&self, clip: Rect) -> Option<(f32, f32)> {
+        let input = self.picker_ui_input_in::<()>(clip);
+        (input.modality == crate::ui::InputModality::Mouse)
+            .then_some(input.pointer)
+            .flatten()
+    }
+
+    /// 判断鼠标指针是否有效悬停于快速打开 / 笔记搜索浮层控件 `rect`。
+    pub(crate) fn picker_hovered(&self, rect: Rect, clip: Rect) -> bool {
+        self.picker_pointer_in(clip)
+            .is_some_and(|(x, y)| rect.contains(x, y))
+    }
+
+    /// 限定在设置窗口 `clip` 内生效的声明式组件输入快照（弹窗/菜单/picker/引导打开时屏蔽悬停）。
+    pub(crate) fn settings_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        if self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
+            || self.overlays.picker.open
+            || self.tour.active
+            || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
+    /// 限定在 5 步新手引导卡片 `clip` 内生效的声明式组件输入快照。
+    pub(crate) fn tour_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        if !self.tour.active
+            || self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
+            || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
+    /// 构造声明式组件构建期上下文（注入当前字号、光学度量基准与外部传入的 [`plinth_cpui::Theme`]）。
+    pub(crate) fn ui_ctx<'a>(&'a self, theme: &'a plinth_cpui::Theme) -> crate::ui::UiCtx<'a> {
+        crate::ui::UiCtx::new(
+            theme,
+            crate::ui::text_basis(self.fonts.ui, self.metrics.ui),
+            self.fonts.ui,
+            self.fonts.ui_small,
+        )
+    }
+
     /// 返回连击判断允许的位置偏差（逻辑像素）。
     ///
     /// 当前点击由触摸点按产生时取 [`TAP_SLOP`]，容纳两次落指之间的位置偏差；

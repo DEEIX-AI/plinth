@@ -12,30 +12,7 @@
 //! use plinth_cpui::{TextBasis, render};
 //! use plinth_render::{Color, FontKind, Rect, Renderer};
 //!
-//! let theme = Theme {
-//!     dark: false,
-//!     text: Color::hex(0x1e1e1e),
-//!     text_muted: Color::hex(0x666666),
-//!     text_dim: Color::hex(0x999999),
-//!     accent: Color::hex(0x2563eb),
-//!     accent_fill: Color::hex(0x2563eb),
-//!     text_on_accent: Color::hex(0xffffff),
-//!     error: Color::hex(0xdc2626),
-//!     success: Color::hex(0x16a34a),
-//!     hover: Color::hex(0xe5e7eb),
-//!     selected_inactive: Color::hex(0xd1d5db),
-//!     surface: Color::hex(0xffffff),
-//!     surface_border: Color::hex(0x000000).alpha(0.068),
-//!     divider: Color::hex(0x000000).alpha(0.055),
-//!     switch_off: Color::hex(0xd4d4d8),
-//!     switch_knob: Color::hex(0xffffff),
-//!     control_height: 28.0,
-//!     icon_button_size: 28.0,
-//!     dialog_button_width: 84.0,
-//!     row_radius: 6.0,
-//!     card_radius: 10.0,
-//!     panel_pad: 20.0,
-//! };
+//! let theme = Theme::default_light();
 //!
 //! let mut renderer = Renderer::offscreen(200.0, 60.0, 1.0, Color::hex(0xffffff), None, None)
 //!     .expect("offscreen renderer initializes");
@@ -43,19 +20,23 @@
 //! let basis = TextBasis { ui_size: 13.0, x_height: m.x_height, cap_height: m.cap_height };
 //! let mut hits = plinth_cpui::HitMap::new();
 //! renderer.draw(|frame| {
-//!     let btn = action_button(&theme, 13.0, "保存", ButtonKind::Primary, false, "save");
+//!     let btn = action_button(&theme, 13.0, "保存", ButtonKind::Primary, "save");
 //!     hits = render(frame, basis, Rect::new(0.0, 0.0, 200.0, 60.0), btn);
 //! });
 //! assert!(hits.rect_of(&"save").is_some());
 //! ```
 
 mod button;
+mod list_item;
+mod overlay;
 mod search;
 mod segmented;
 mod select;
 mod stepper;
 mod surface;
 mod switch;
+mod tabs;
+mod traits;
 
 use std::borrow::Cow;
 
@@ -64,17 +45,25 @@ use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
 use crate::node::{Node, custom, custom_measured, hstack, text};
 
 pub use button::{
-    ButtonKind, ButtonSpec, action_button, action_button_with, dialog_footer, dialog_header,
-    paint_button,
+    Button, ButtonKind, ButtonSpec, IconButton, action_button, action_button_with, dialog_footer,
+    dialog_header, paint_button,
 };
-pub use search::{SearchChromeState, paint_search_chrome, search_box};
-pub use segmented::{paint_segment_track, paint_segmented, segmented};
-pub use select::{SelectState, paint_select, select};
-pub use stepper::{StepperParts, StepperState, paint_stepper_chrome, stepper};
+pub use list_item::ListItem;
+pub use overlay::{Dialog, Popover};
+pub use search::{SearchBox, SearchChromeState, paint_search_chrome, search_box};
+pub use segmented::{Segmented, paint_segment_track, paint_segmented, segmented};
+pub use select::{Select, SelectState, paint_select, select};
+pub use stepper::{Stepper, StepperParts, StepperState, paint_stepper_chrome, stepper};
 pub use surface::{
-    BadgeTone, badge, card_surface, chip, paint_badge, paint_card_surface, paint_inset_surface,
+    Badge, BadgeTone, Card, badge, card_surface, chip, paint_badge, paint_card_surface,
+    paint_inset_surface,
 };
-pub use switch::{SwitchState, paint_switch, switch, switch_row};
+pub use switch::{Switch, SwitchState, paint_switch, switch, switch_row};
+pub use tabs::{TabBar, TabItem};
+pub use traits::{
+    ButtonVariant, ButtonVariants, Disableable, Elevation, FluentBuilder, Selectable, Sizable,
+    Size, UiCtx, Widget,
+};
 
 /// 关闭记号描边宽度（逻辑像素）。
 const ICON_STROKE: f32 = 1.25;
@@ -108,10 +97,26 @@ pub struct Theme {
     pub selected_inactive: Color,
     /// 卡片与浮动容器底色。
     pub surface: Color,
+    /// 顶层浮层卡片与弹窗底色（Elevated 海拔层级）。
+    pub surface_elevated: Color,
     /// 卡片与输入框外框的 1 像素轮廓线颜色。
     pub surface_border: Color,
     /// 卡片内部行分隔线颜色。
     pub divider: Color,
+    /// 中性交互控件静态底色（`element_background`）。
+    pub element_bg: Color,
+    /// 中性交互控件悬停底色（`element_hover`）。
+    pub element_hover: Color,
+    /// 中性交互控件激活 / 展开底色（`element_active`）。
+    pub element_active: Color,
+    /// 幽灵按钮 / 透明行悬停底色。
+    pub ghost_hover: Color,
+    /// 幽灵按钮 / 透明行激活底色。
+    pub ghost_active: Color,
+    /// 键盘焦点环与聚焦输入框描边色。
+    pub border_focused: Color,
+    /// 警告与注意态提示色。
+    pub warning: Color,
     /// 关闭态开关底槽色。
     pub switch_off: Color,
     /// 开关圆形滑块色。
@@ -131,14 +136,126 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// 将半透明前景 `fg` 混合在不透明底色 `bg` 上，得到不透明颜色。
+    /// 返回内置浅色默认语义主题（便于离屏示例、文档示例与单元测试复用）。
+    pub fn default_light() -> Self {
+        Self {
+            dark: false,
+            text: Color::hex(0x1e1e1e),
+            text_muted: Color::hex(0x666666),
+            text_dim: Color::hex(0x999999),
+            accent: Color::hex(0x2563eb),
+            accent_fill: Color::hex(0x2563eb),
+            text_on_accent: Color::hex(0xffffff),
+            error: Color::hex(0xdc2626),
+            success: Color::hex(0x16a34a),
+            hover: Color::hex(0xe5e7eb),
+            selected_inactive: Color::hex(0xd1d5db),
+            surface: Color::hex(0xffffff),
+            surface_elevated: Color::hex(0xffffff),
+            surface_border: Color::hex(0x000000).alpha(0.068),
+            divider: Color::hex(0x000000).alpha(0.055),
+            element_bg: Color::hex(0x000000).alpha(0.048),
+            element_hover: Color::hex(0x000000).alpha(0.082),
+            element_active: Color::hex(0x000000).alpha(0.105),
+            ghost_hover: Color::hex(0xe5e7eb),
+            ghost_active: Color::hex(0xd1d5db),
+            border_focused: Color::hex(0x2563eb),
+            warning: Color::hex(0xd97706),
+            switch_off: Color::hex(0xd4d4d8),
+            switch_knob: Color::hex(0xffffff),
+            control_height: 28.0,
+            icon_button_size: 28.0,
+            dialog_button_width: 84.0,
+            row_radius: 6.0,
+            card_radius: 10.0,
+            panel_pad: 20.0,
+        }
+    }
+
+    /// 返回内置深色默认语义主题。
+    pub fn default_dark() -> Self {
+        Self {
+            dark: true,
+            text: Color::hex(0xf4f4f5),
+            text_muted: Color::hex(0xa1a1aa),
+            text_dim: Color::hex(0x71717a),
+            accent: Color::hex(0x3b82f6),
+            accent_fill: Color::hex(0x2563eb),
+            text_on_accent: Color::hex(0xffffff),
+            error: Color::hex(0xef4444),
+            success: Color::hex(0x22c55e),
+            hover: Color::hex(0x27272a),
+            selected_inactive: Color::hex(0x3f3f46),
+            surface: Color::hex(0x222226),
+            surface_elevated: Color::hex(0x27272c),
+            surface_border: Color::hex(0xffffff).alpha(0.085),
+            divider: Color::hex(0xffffff).alpha(0.06),
+            element_bg: Color::hex(0xffffff).alpha(0.072),
+            element_hover: Color::hex(0xffffff).alpha(0.115),
+            element_active: Color::hex(0xffffff).alpha(0.145),
+            ghost_hover: Color::hex(0x27272a),
+            ghost_active: Color::hex(0x3f3f46),
+            border_focused: Color::hex(0x3b82f6),
+            warning: Color::hex(0xf59e0b),
+            switch_off: Color::hex(0x3f3f46),
+            switch_knob: Color::hex(0xf4f4f5),
+            control_height: 28.0,
+            icon_button_size: 28.0,
+            dialog_button_width: 84.0,
+            row_radius: 6.0,
+            card_radius: 10.0,
+            panel_pad: 20.0,
+        }
+    }
+
+    /// 返回给定 [`Elevation`] 层级对应的不透明表面底色。
+    pub fn elevation_bg(&self, level: Elevation) -> Color {
+        match level {
+            Elevation::Base => self.element_bg,
+            Elevation::Surface => self.surface,
+            Elevation::Elevated => self.surface_elevated,
+        }
+    }
+
+    /// 返回中性交互元件在给定状态下的填充色（`active` 优先于 `hovered`）。
+    pub fn element_fill(&self, hovered: bool, active: bool) -> Color {
+        if active {
+            self.element_active
+        } else if hovered {
+            self.element_hover
+        } else {
+            self.element_bg
+        }
+    }
+
+    /// 返回幽灵 / 透明控件在交互态下的填充色。
+    pub fn ghost_fill(&self, hovered: bool, active: bool) -> Color {
+        if active {
+            self.ghost_active
+        } else if hovered {
+            self.ghost_hover
+        } else {
+            Color::hex(0x000000).alpha(0.0)
+        }
+    }
+
+    /// 按 Porter-Duff source-over 规则将前景 `fg` 混合到背景 `bg` 之上（同时兼容不透明与半透明 `bg`）。
     pub fn over(bg: Color, fg: Color) -> Color {
-        let mix = |b: f32, f: f32| b + (f - b) * fg.a;
+        let out_a = fg.a + bg.a * (1.0 - fg.a);
+        if out_a <= 1e-6 {
+            return Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            };
+        }
+        let bg_weight = bg.a * (1.0 - fg.a);
         Color {
-            r: mix(bg.r, fg.r),
-            g: mix(bg.g, fg.g),
-            b: mix(bg.b, fg.b),
-            a: 1.0,
+            r: (fg.r * fg.a + bg.r * bg_weight) / out_a,
+            g: (fg.g * fg.a + bg.g * bg_weight) / out_a,
+            b: (fg.b * fg.a + bg.b * bg_weight) / out_a,
+            a: out_a.clamp(0.0, 1.0),
         }
     }
 
@@ -189,6 +306,15 @@ impl Theme {
             Color::hex(0xFFFFFF).alpha(0.08)
         } else {
             Color::hex(0x000000).alpha(0.075)
+        }
+    }
+
+    /// 标准浮动卡片与弹出层外框参数（柔和阴影、不透明衬底与 1px 细边）。
+    pub fn card_frame(&self) -> crate::node::CardFrame {
+        crate::node::CardFrame {
+            shadow: Color::hex(0x000000).alpha(if self.dark { 0.42 } else { 0.16 }),
+            border_base: self.surface_elevated,
+            border: self.surface_border,
         }
     }
 
@@ -251,6 +377,88 @@ fn draw_checkbox_mark(
     }
 }
 
+/// 声明式复选框 Builder：支持启用/禁用、选中态与零外部 `hovered` 交互。
+pub struct Checkbox<'a, A> {
+    label: Cow<'a, str>,
+    checked: bool,
+    disabled: bool,
+    action: A,
+}
+
+impl<'a, A> Checkbox<'a, A> {
+    /// 创建一个复选框控件。
+    pub fn new(label: impl Into<Cow<'a, str>>, checked: bool, action: A) -> Self {
+        Self {
+            label: label.into(),
+            checked,
+            disabled: false,
+            action,
+        }
+    }
+}
+
+impl<A> Disableable for Checkbox<'_, A> {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl<A> Selectable for Checkbox<'_, A> {
+    fn selected(mut self, selected: bool) -> Self {
+        self.checked = selected;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for Checkbox<'a, A> {
+    fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let theme = ctx.theme;
+        let checked = self.checked;
+        let disabled = self.disabled;
+        let accent = if disabled {
+            theme.accent.alpha(0.45)
+        } else {
+            theme.accent
+        };
+        let border = if disabled {
+            theme.text_dim.alpha(0.5)
+        } else {
+            theme.text_dim
+        };
+        let text_on_accent = theme.text_on_accent;
+        let text_color = if disabled { theme.text_dim } else { theme.text };
+
+        let icon = custom((20.0, theme.control_height), move |frame, rect, clip| {
+            let at = (rect.x + 6.0, rect.y + rect.h / 2.0);
+            draw_checkbox_mark(frame, at, checked, accent, border, text_on_accent, clip);
+        });
+
+        let mut node = hstack()
+            .h(theme.control_height)
+            .min_w(0.0)
+            .flex_shrink(1.0)
+            .items_center()
+            .overflow_hidden()
+            .rounded(theme.row_radius)
+            .child(icon)
+            .child(
+                text(self.label)
+                    .min_w(0.0)
+                    .text_size(ctx.font_size)
+                    .line_height(theme.control_height)
+                    .color(text_color),
+            );
+        if !disabled {
+            node = node
+                .hover(move |s| s.bg(theme.ghost_hover))
+                .focus_visible(|s| s.border(1.5, theme.border_focused))
+                .hit(self.action);
+        }
+        node
+    }
+}
+
 /// 构造带左侧复选框图标与右侧标签的勾选项节点；空间受限时文字自动收缩并裁剪，不挤压兄弟节点。
 pub fn checkbox<'a, A>(
     theme: &Theme,
@@ -259,32 +467,17 @@ pub fn checkbox<'a, A>(
     checked: bool,
     action: A,
 ) -> Node<'a, A> {
-    let (accent, text_dim, text_on_accent, text_color) = (
-        theme.accent,
-        theme.text_dim,
-        theme.text_on_accent,
-        theme.text,
+    let ctx = UiCtx::new(
+        theme,
+        crate::layout::TextBasis {
+            ui_size: size,
+            x_height: size * 0.52,
+            cap_height: size * 0.72,
+        },
+        size,
+        size,
     );
-    let icon = custom((20.0, theme.control_height), move |frame, rect, clip| {
-        let at = (rect.x + 6.0, rect.y + rect.h / 2.0);
-        draw_checkbox_mark(frame, at, checked, accent, text_dim, text_on_accent, clip);
-    });
-
-    hstack()
-        .h(theme.control_height)
-        .min_w(0.0)
-        .flex_shrink(1.0)
-        .items_center()
-        .overflow_hidden()
-        .hit(action)
-        .child(icon)
-        .child(
-            text(label)
-                .min_w(0.0)
-                .text_size(size)
-                .line_height(theme.control_height)
-                .color(text_color),
-        )
+    Checkbox::new(label, checked, action).build(ctx)
 }
 
 /// 构造居中绘制的左右折线箭头（`left` 为真时指向左，否则指向右）。

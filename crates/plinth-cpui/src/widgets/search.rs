@@ -2,8 +2,132 @@
 
 use plinth_render::{Color, Frame, Rect, Stroke, rounded_outline};
 
-use super::{Theme, draw_close_mark};
-use crate::node::{Node, custom, hstack};
+use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
+use super::{IconButton, Theme, draw_close_mark};
+use crate::node::{Node, PaintFn, custom, hstack};
+
+/// 声明式搜索框 Builder（零 `clear_hovered: bool` 参数，内建放大镜与自动悬停清除按钮）。
+pub struct SearchBox<'a, A> {
+    size: Size,
+    height: Option<f32>,
+    focused: bool,
+    disabled: bool,
+    clear_action: Option<A>,
+    paint_input: PaintFn<'a>,
+}
+
+impl<'a, A> SearchBox<'a, A> {
+    /// 创建一个声明式搜索框，内部通过 `paint_input` 绘制真实输入文本与光标。
+    pub fn new(paint_input: impl FnMut(&mut Frame<'_>, Rect, Rect) + 'a) -> Self {
+        Self {
+            size: Size::Medium,
+            height: None,
+            focused: false,
+            disabled: false,
+            clear_action: None,
+            paint_input: Box::new(paint_input),
+        }
+    }
+
+    /// 覆盖搜索框高度（逻辑像素）。
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// 设置输入聚焦框样式。
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
+    /// 配置右侧清除（×）按钮动作（有文本可清空时传入 `Some(action)`）。
+    pub fn clear_action(mut self, action: A) -> Self {
+        self.clear_action = Some(action);
+        self
+    }
+}
+
+impl<A> Disableable for SearchBox<'_, A> {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl<A> Sizable for SearchBox<'_, A> {
+    fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for SearchBox<'a, A> {
+    fn build(mut self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let theme = ctx.theme;
+        let height = self
+            .height
+            .unwrap_or_else(|| self.size.control_height(theme));
+        let icon_color = if self.disabled {
+            theme.text_dim.alpha(theme.text_dim.a * 0.5)
+        } else {
+            theme.muted_heading_color()
+        };
+        let radius = theme.control_radius();
+        let fill = if theme.dark {
+            Color::hex(0xFFFFFF).alpha(0.06)
+        } else {
+            theme.surface
+        };
+        let border_color = if self.focused {
+            theme.border_focused.alpha(0.85)
+        } else {
+            theme.hairline()
+        };
+        let border_w = if self.focused { 1.5 } else { 1.0 };
+
+        let icon_slot = custom((26.0, height), move |frame, rect, clip| {
+            draw_magnifier(
+                frame,
+                (rect.x + 14.0, rect.y + rect.h / 2.0),
+                icon_color,
+                clip,
+            );
+        })
+        .flex_shrink(0.0);
+
+        let input_slot = custom((0.0, height), move |frame, rect, clip| {
+            (self.paint_input)(frame, rect, clip);
+        })
+        .flex_1()
+        .min_w(0.0)
+        .h(height);
+
+        let mut row = hstack()
+            .w_full()
+            .h(height)
+            .pr(6.0)
+            .gap(4.0)
+            .bg(fill)
+            .rounded(radius)
+            .border(border_w, border_color)
+            .items_center()
+            .child(icon_slot)
+            .child(input_slot);
+
+        if let Some(action) = self.clear_action {
+            row = row.child(
+                IconButton::close(action)
+                    .size(Size::Small)
+                    .button_size(20.0)
+                    .icon_size(6.0)
+                    .disabled(self.disabled)
+                    .build(ctx),
+            );
+        }
+        row
+    }
+}
 
 /// 搜索框外框与装饰图标的渲染状态。
 #[derive(Debug, Clone, Copy, PartialEq)]

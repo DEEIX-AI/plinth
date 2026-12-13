@@ -93,8 +93,28 @@ impl Palette {
             hover: self.hover,
             selected_inactive: self.selected_inactive,
             surface,
+            surface_elevated: self.popup_bg,
             surface_border,
             divider,
+            element_bg: if self.dark {
+                Color::hex(0xFFFFFF).alpha(0.072)
+            } else {
+                Color::hex(0x000000).alpha(0.048)
+            },
+            element_hover: if self.dark {
+                Color::hex(0xFFFFFF).alpha(0.115)
+            } else {
+                Color::hex(0x000000).alpha(0.082)
+            },
+            element_active: if self.dark {
+                Color::hex(0xFFFFFF).alpha(0.145)
+            } else {
+                Color::hex(0x000000).alpha(0.105)
+            },
+            ghost_hover: self.hover,
+            ghost_active: self.selected_inactive,
+            border_focused: self.accent,
+            warning: self.warning,
             switch_off: self.switch_off,
             switch_knob: self.switch_knob,
             control_height: SETTINGS_CONTROL_H,

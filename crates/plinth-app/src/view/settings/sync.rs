@@ -3,7 +3,7 @@
 use plinth_render::{FontKind, Frame, Rect};
 
 use super::*;
-use crate::layout::{SettingsLayout, SettingsPage, SettingsPart};
+use crate::layout::{SettingsLayout, SettingsPage};
 use plinth_i18n::t;
 
 /// 绘制常用文件夹列表卡片；非「同步」页或处于搜索态时不绘制。
@@ -52,11 +52,18 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             return;
         }
 
-        for (i, (row, item)) in sync.rows.iter().zip(items.iter()).enumerate() {
+        for (row, item) in sync.rows.iter().zip(items.iter()) {
             if row.row.bottom() < clip.y || row.row.y > clip.bottom() {
                 continue;
             }
-            if app.settings.hover == Some(SettingsPart::SyncFolderOpen(i)) {
+            let row_hovered =
+                super::widgets::pointer_in(app, clip, None).is_some_and(|(px, py)| {
+                    row.row.contains(px, py)
+                        && !(row.rename.w > 0.0 && row.rename.contains(px, py))
+                        && !row.pin.contains(px, py)
+                        && !row.remove.contains(px, py)
+                });
+            if row_hovered {
                 frame.rect_clipped(row.row, p.hover, RADIUS_ROW, clip);
             }
 
@@ -184,7 +191,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                     t!("settings-workspace-rename-label"),
                     ButtonRole::Normal,
                     true,
-                    app.settings.hover == Some(SettingsPart::SyncFolderRename(i)),
                     clip,
                 );
             }
@@ -204,7 +210,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                     ButtonRole::Normal
                 },
                 true,
-                app.settings.hover == Some(SettingsPart::SyncFolderPin(i)),
                 clip,
             );
             super::widgets::button(
@@ -214,7 +219,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 t!("settings-sync-remove-label"),
                 ButtonRole::Normal,
                 !item.active,
-                !item.active && app.settings.hover == Some(SettingsPart::SyncFolderRemove(i)),
                 clip,
             );
         }

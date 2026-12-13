@@ -541,3 +541,297 @@ fn a_binary_file_can_be_reopened_with_an_encoding() {
     assert!(doc.readonly_reason().is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `#230`：侧栏底部工作目录弹出菜单中，其余目录行仅在悬停时显现右侧关闭按钮，
+/// 点击后从常用工作目录列表移除并保持弹出菜单开启，且不删除磁盘目录。
+#[test]
+fn notebook_workspace_popup_shows_hover_close_and_removes_unused_folder() {
+    let base = search_folder("notebook-menu-close");
+    let current = base.join("current");
+    let folder_a = base.join("folder_a");
+    let folder_b = base.join("folder_b");
+    for d in [&current, &folder_a, &folder_b] {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("note.md"), "# Note\n").unwrap();
+    }
+
+    let mut app = app_with(&current.join("note.md"), false);
+    app.state.notebook_workspaces = vec![folder_a.clone(), folder_b.clone()];
+    paint(&mut app);
+
+    let btn = app.panels.sidebar.navigation.folder_menu;
+    app.open_notebook_workspaces((btn.x + 8.0, btn.y - 4.0));
+    paint(&mut app);
+
+    let current_root = app
+        .library_root()
+        .expect("active library root")
+        .to_path_buf();
+    let (idx_current, idx_a) = {
+        let target = &app
+            .overlays
+            .context_menu
+            .as_ref()
+            .expect("notebook menu open")
+            .target;
+        let crate::app::MenuTarget::NotebookWorkspaces { roots } = target else {
+            panic!("expected NotebookWorkspaces target");
+        };
+        let cur = roots
+            .iter()
+            .position(|p| p == &current_root)
+            .expect("current workspace present");
+        let a = roots
+            .iter()
+            .position(|p| p == &folder_a)
+            .expect("folder_a workspace present");
+        (cur, a)
+    };
+
+    let find_row = |app: &App, cmd_idx: usize| {
+        let popup = app.popup().expect("notebook workspace popup open");
+        let entries = &app.overlays.context_menu.as_ref().unwrap().entries;
+        popup.levels[0]
+            .rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    crate::app::PopupRow::Item { tag, .. }
+                        if crate::app::MenuEntry::command_at(entries, *tag)
+                            == Some(MenuCommand::SwitchNotebookWorkspace(cmd_idx))
+                )
+            })
+            .expect("workspace row present")
+    };
+
+    let popup = app.popup().expect("notebook workspace popup open");
+    assert!(
+        popup.levels[0]
+            .hits
+            .rect_of(&crate::app::PopupHit::RemoveWorkspace(idx_a))
+            .is_none(),
+        "close button stays hidden before row hover"
+    );
+
+    // 悬停当前激活工作区行，不得显现关闭按钮。
+    let row_cur = find_row(&app, idx_current);
+    let cur_rect = popup.levels[0].row_rects[row_cur];
+    app.on_mouse_move(cur_rect.x + 24.0, cur_rect.y + cur_rect.h / 2.0);
+    paint(&mut app);
+    assert!(
+        app.popup().expect("popup open").levels[0]
+            .hits
+            .rect_of(&crate::app::PopupHit::RemoveWorkspace(idx_current))
+            .is_none(),
+        "active workspace row must not reveal a remove close button"
+    );
+
+    // 找到 `folder_a`（`SwitchNotebookWorkspace(idx_a)`）所在行，将指针移至该行内部后重绘。
+    let row_a = find_row(&app, idx_a);
+    let row_rect = app.popup().expect("popup").levels[0].row_rects[row_a];
+    app.on_mouse_move(row_rect.x + 24.0, row_rect.y + row_rect.h / 2.0);
+    paint(&mut app);
+
+    let close_rect = app.popup().expect("popup still open").levels[0]
+        .hits
+        .rect_of(&crate::app::PopupHit::RemoveWorkspace(idx_a))
+        .expect("close button reveals on hovered folder row");
+
+    app.on_mouse_move(
+        close_rect.x + close_rect.w / 2.0,
+        close_rect.y + close_rect.h / 2.0,
+    );
+    app.on_mouse_down(MouseButton::Left);
+    paint(&mut app);
+
+    assert!(!app.state.notebook_workspaces.contains(&folder_a));
+    assert!(app.state.notebook_workspaces.contains(&folder_b));
+    assert!(
+        folder_a.is_dir(),
+        "removing workspace entry must not delete disk directory"
+    );
+
+    let target = &app
+        .overlays
+        .context_menu
+        .as_ref()
+        .expect("popup stays open")
+        .target;
+    let crate::app::MenuTarget::NotebookWorkspaces { roots, .. } = target else {
+        panic!("expected NotebookWorkspaces target");
+    };
+    assert!(!roots.contains(&folder_a));
+    assert!(roots.contains(&folder_b));
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 验证级联子菜单开启后，`SafePolygon` 安全走廊允许从触发行斜向移向子菜单而不误收起，
+/// 而一旦垂直移往同级兄弟行则立即退出保护区并切换悬停行。
+#[test]
+fn popup_submenu_safe_polygon_protects_diagonal_move_only() {
+    let dir = search_folder("popup-submenu-safepolygon");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nhello\n").unwrap();
+    let mut app = app_with(&note, false);
+    paint(&mut app);
+
+    // 打开桌面主菜单（内含「文件」「编辑」等纵向相邻的级联子菜单触发行）。
+    app.open_context_menu(MenuTarget::AppMenu, (40.0, 40.0));
+    paint(&mut app);
+
+    let (sub_idx, sib_idx, sub_rect, sibling_rect) = {
+        let popup = app.popup().expect("app popup open");
+        let level0 = &popup.levels[0];
+        let sub_idx = level0
+            .rows
+            .iter()
+            .position(|r| matches!(r, crate::app::PopupRow::Submenu { .. }))
+            .expect("app menu has submenu row");
+        let sib_idx = ((sub_idx + 1)..level0.rows.len())
+            .find(|&i| level0.rows[i].selectable())
+            .expect("selectable sibling row below submenu");
+        (
+            sub_idx,
+            sib_idx,
+            level0.row_rects[sub_idx],
+            level0.row_rects[sib_idx],
+        )
+    };
+
+    // 悬停在子菜单触发行中左区，展开二级子菜单并绘制一次记录其 rect。
+    let origin_x = sub_rect.x + sub_rect.w * 0.45;
+    let origin_y = sub_rect.y + sub_rect.h / 2.0;
+    app.on_mouse_move(origin_x, origin_y);
+    paint(&mut app);
+
+    let child_rect = app.popup().expect("popup").levels[1].rect;
+    assert!(child_rect.w > 0.0);
+    assert_eq!(app.popup().expect("popup").levels[1].parent, Some(sub_idx));
+
+    // 从触发行起点斜向滑向子菜单，中间经过 sibling 行内部：SafePolygon 保持原二级子菜单不切换。
+    let diag_x = if child_rect.x >= sub_rect.x {
+        (origin_x + child_rect.x) / 2.0
+    } else {
+        (origin_x + child_rect.right()) / 2.0
+    }
+    .clamp(sibling_rect.x + 4.0, sibling_rect.right() - 4.0);
+    let sibling_y = sibling_rect.y + sibling_rect.h / 2.0;
+    app.on_mouse_move(diag_x, sibling_y);
+    assert_eq!(
+        app.popup()
+            .expect("popup")
+            .levels
+            .get(1)
+            .and_then(|l| l.parent),
+        Some(sub_idx),
+        "diagonal glide into child submenu must keep original submenu open"
+    );
+
+    // 先回到触发行重置锚点，再保持 X 不变垂直向下移到兄弟行：不在三角形内，立即切离原子菜单。
+    app.on_mouse_move(origin_x, origin_y);
+    app.on_mouse_move(origin_x, sibling_y);
+    assert_ne!(
+        app.popup()
+            .expect("popup")
+            .levels
+            .get(1)
+            .and_then(|l| l.parent),
+        Some(sub_idx),
+        "vertical move onto sibling row must collapse or switch away from previous submenu"
+    );
+    assert_eq!(app.popup().expect("popup").levels[0].hover, Some(sib_idx));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 验证 5 步聚光灯新手引导激活时屏蔽下层外壳与 picker 悬停，同时通过 `plinth-cpui`
+/// Button 填充 `skip_rect`/`prev_rect`/`next_rect` 并保持引导卡片按钮可点击。
+#[test]
+fn tour_scrim_suppresses_underlying_hover_and_keeps_tour_buttons_interactive() {
+    let dir = search_folder("tour-scrim-cpui");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nhello\n").unwrap();
+    let mut app = app_with(&note, false);
+    paint(&mut app);
+
+    app.start_tour();
+    paint(&mut app);
+
+    assert!(app.tour.active);
+    assert_eq!(app.tour.step, 0);
+    assert!(app.tour.skip_rect.w > 0.0);
+    assert!(app.tour.next_rect.w > 0.0);
+    assert_eq!(app.tour.prev_rect.w, 0.0);
+
+    // 即使鼠标悬停在底层的窗口按钮或全屏区域上，引导蒙版开启期间也不得触发下层悬停。
+    let sb = app.layout.sidebar_button;
+    app.on_mouse_move(sb.x + sb.w / 2.0, sb.y + sb.h / 2.0);
+    assert!(
+        !app.shell_hovered(sb, app.layout.window),
+        "tour scrim must suppress underlying shell hover"
+    );
+    assert!(
+        !app.picker_hovered(app.layout.window, app.layout.window),
+        "tour scrim must suppress underlying picker hover"
+    );
+
+    // 悬停与点击引导卡片按钮正常推进并结束。
+    let next = app.tour.next_rect;
+    app.on_mouse_move(next.x + next.w / 2.0, next.y + next.h / 2.0);
+    assert!(
+        app.tour_ui_input_in::<()>(app.layout.window)
+            .pointer
+            .is_some()
+    );
+    assert!(app.tour_click(next.x + next.w / 2.0, next.y + next.h / 2.0));
+    paint(&mut app);
+
+    assert_eq!(app.tour.step, 1);
+    assert!(app.tour.prev_rect.w > 0.0);
+
+    let skip = app.tour.skip_rect;
+    assert!(app.tour_click(skip.x + skip.w / 2.0, skip.y + skip.h / 2.0));
+    assert!(!app.tour.active);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 验证浮动自动唤出侧栏（peek sheet）开启时，位于 `layout.sidebar` 内的指针会屏蔽下层
+/// 编辑器/顶栏宽裁剪区域悬停，而保留侧栏内部按钮及 `sidebar_button` 的正常悬停。
+#[test]
+fn peek_sheet_suppresses_underlying_chrome_hover_outside_sheet_only() {
+    let dir = search_folder("peek-sheet-occlusion");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# Title\n\nhello\n").unwrap();
+    let mut app = app_with(&note, false);
+    paint(&mut app);
+
+    app.panels.sidebar.visible = false;
+    app.panels.sidebar.peek = true;
+    app.layout.sidebar = plinth_render::Rect::new(8.0, 8.0, 250.0, 500.0);
+    app.layout.sidebar_button = plinth_render::Rect::new(14.0, 14.0, 28.0, 28.0);
+
+    // 指针落在 peek sheet 内部：底层宽裁剪区的悬停必须被屏蔽，而侧栏内部与开关按钮保留悬停。
+    let inner = plinth_render::Rect::new(20.0, 90.0, 180.0, 28.0);
+    let underlying = plinth_render::Rect::new(0.0, 0.0, 600.0, 160.0);
+    app.on_mouse_move(100.0, 100.0);
+    assert!(
+        !app.shell_hovered(underlying, app.layout.window),
+        "peek sheet must block hover on underlying window-clipped chrome"
+    );
+    assert!(
+        app.shell_hovered(inner, app.layout.sidebar),
+        "peek sheet must allow hover on controls clipped inside sidebar"
+    );
+
+    let sb = app.layout.sidebar_button;
+    app.on_mouse_move(sb.x + sb.w / 2.0, sb.y + sb.h / 2.0);
+    assert!(
+        app.shell_hovered(sb, app.layout.window),
+        "peek sheet must keep sidebar_button hoverable"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

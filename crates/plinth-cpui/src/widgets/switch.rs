@@ -5,7 +5,135 @@ use std::borrow::Cow;
 use plinth_render::{Color, Frame, Rect, rounded_outline};
 
 use super::Theme;
+use super::traits::{Disableable, Selectable, UiCtx, Widget};
 use crate::node::{Node, custom, hstack, spacer, text};
+
+/// 声明式滑动开关 Builder（零 `hovered: bool` 参数，自动解析悬停与键盘焦点态）。
+pub struct Switch<A> {
+    on: bool,
+    progress: Option<f32>,
+    width: f32,
+    height: f32,
+    disabled: bool,
+    action: A,
+}
+
+impl<A> Switch<A> {
+    /// 创建一个默认尺寸（34 × 20）的滑动开关。
+    pub fn new(on: bool, action: A) -> Self {
+        Self {
+            on,
+            progress: None,
+            width: 34.0,
+            height: 20.0,
+            disabled: false,
+            action,
+        }
+    }
+
+    /// 设置开关过渡动画进度（`0.0..=1.0`）。
+    pub fn progress(mut self, progress: f32) -> Self {
+        self.progress = Some(progress);
+        self
+    }
+
+    /// 设置开关轨道宽度（逻辑像素）。
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// 设置开关轨道高度（逻辑像素）。
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+impl<A> Disableable for Switch<A> {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl<A> Selectable for Switch<A> {
+    fn selected(mut self, selected: bool) -> Self {
+        self.on = selected;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for Switch<A> {
+    fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let theme = *ctx.theme;
+        let t = self
+            .progress
+            .unwrap_or(if self.on { 1.0 } else { 0.0 })
+            .clamp(0.0, 1.0);
+        let radius = self.height / 2.0;
+        let disabled = self.disabled;
+        let track_base = if t <= 0.0 {
+            theme.switch_off
+        } else {
+            let fill = if disabled {
+                theme.accent_fill.alpha(theme.accent_fill.a * t * 0.45)
+            } else {
+                theme.accent_fill.alpha(theme.accent_fill.a * t)
+            };
+            Theme::over(theme.switch_off, fill)
+        };
+        let tint = if theme.dark {
+            Color::hex(0xFFFFFF).alpha(0.08)
+        } else {
+            Color::hex(0x000000).alpha(0.05)
+        };
+        let track_hover = Theme::over(track_base, tint);
+
+        let knob_layer = custom((self.width, self.height), move |frame, track, clip| {
+            if track.w <= 0.0 || track.h <= 0.0 {
+                return;
+            }
+            if t < 1.0 {
+                let outline = rounded_outline(
+                    track.x + 0.5,
+                    track.y + 0.5,
+                    (track.w - 1.0).max(0.0),
+                    (track.h - 1.0).max(0.0),
+                    (radius - 0.5).max(0.0),
+                );
+                frame.stroke(&outline, 1.0, theme.surface_border, clip);
+            }
+            let knob = (track.h - 4.0).max(0.0);
+            let left = track.x + 2.0;
+            let x = left + (track.right() - 2.0 - knob - left) * t;
+            let knob_rect = Rect::new(x, track.y + 2.0, knob, knob);
+            if !theme.dark && !disabled {
+                let shadow = Rect::new(knob_rect.x, knob_rect.y + 0.5, knob_rect.w, knob_rect.h);
+                frame.rect_clipped(shadow, Color::hex(0x000000).alpha(0.08), knob / 2.0, clip);
+            }
+            let knob_color = if !disabled {
+                theme.switch_knob
+            } else {
+                theme.switch_knob.alpha(0.6)
+            };
+            frame.rect_clipped(knob_rect, knob_color, knob_rect.h / 2.0, clip);
+        });
+
+        hstack()
+            .w(self.width)
+            .h(self.height)
+            .flex_shrink(0.0)
+            .bg(track_base)
+            .rounded(radius)
+            .when(!disabled, |n| {
+                n.hover(move |s| s.bg(track_hover))
+                    .focus_visible(|s| s.border(1.5, theme.border_focused))
+                    .hit(self.action)
+            })
+            .child(knob_layer)
+    }
+}
 
 /// 开关组件渲染状态（支持离散状态及平滑滑动过渡进度）。
 #[derive(Debug, Clone, Copy, PartialEq)]

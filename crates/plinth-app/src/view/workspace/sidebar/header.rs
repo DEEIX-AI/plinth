@@ -116,14 +116,7 @@ pub(in crate::view::workspace) fn draw_context_bar(
         BUTTON_SMALL,
     );
     let open = app.overlays.menu_button == Some(MenuButton::Project);
-    draw_button(
-        frame,
-        p,
-        hit,
-        clip,
-        app.pointer.hover == Hover::ProjectName,
-        open,
-    );
+    draw_button(frame, p, hit, clip, app.shell_hovered(hit, clip), open);
     if bar.opened {
         draw_badge(app, frame, badge_rect, &bar.project, clip);
     }
@@ -181,7 +174,7 @@ fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
 
     for (button, tool, shown) in tools {
         let kept = app.hits.tree_tools.iter().any(|&(_, t)| t == tool);
-        let hovered = kept && app.pointer.hover == Hover::TreeTool(tool);
+        let hovered = kept && app.shell_hovered(button, clip);
         let color = if hovered { p.text } else { p.text_muted };
         // 透明度比位置变化得快：滑到「⋯」上时已经接近透明，几个图标叠在一起也不会混成一片。
         frame.with_opacity(shown * shown, |frame| {
@@ -193,7 +186,7 @@ fn draw_tree_tools(app: &App, frame: &mut Frame<'_>) {
     if let Some(more) = more {
         // 菜单打开时按钮显示为按下状态。
         let open = app.overlays.menu_button == Some(MenuButton::TreeMore);
-        let hovered = app.hits.tree_more.is_some() && app.pointer.hover == Hover::TreeMore;
+        let hovered = app.hits.tree_more.is_some() && app.shell_hovered(more, clip);
         let color = if hovered || open {
             p.text
         } else {

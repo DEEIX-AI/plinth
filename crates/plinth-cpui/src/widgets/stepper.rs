@@ -1,10 +1,221 @@
 //! 数值步进器（Stepper `[ − | 数值 | + ]`）组件。
 
+use std::borrow::Cow;
+
 use plinth_render::{FontKind, Frame, Rect, Stroke};
 
 use super::Theme;
+use super::traits::{Disableable, Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
 use crate::node::{Node, custom, hstack};
+
+/// 声明式数值步进器 `[ − | 数值 | + ]` Builder（零 `*_hovered: bool` 参数）。
+pub struct Stepper<'a, A> {
+    value: Cow<'a, str>,
+    width: f32,
+    height: Option<f32>,
+    button_width: f32,
+    can_decrease: bool,
+    can_increase: bool,
+    editable: bool,
+    editing: bool,
+    disabled: bool,
+    size: Size,
+    actions: (A, A, A),
+}
+
+impl<'a, A> Stepper<'a, A> {
+    /// 创建一个默认宽 136px、按钮宽 28px 的步进器。
+    pub fn new(
+        value: impl Into<Cow<'a, str>>,
+        (on_decrease, on_edit, on_increase): (A, A, A),
+    ) -> Self {
+        Self {
+            value: value.into(),
+            width: 136.0,
+            height: None,
+            button_width: 28.0,
+            can_decrease: true,
+            can_increase: true,
+            editable: true,
+            editing: false,
+            disabled: false,
+            size: Size::Medium,
+            actions: (on_decrease, on_edit, on_increase),
+        }
+    }
+
+    /// 设置整体宽度（逻辑像素）。
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// 覆盖控件高度（逻辑像素）。
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// 设置两侧减/加按钮宽度（逻辑像素）。
+    pub fn button_width(mut self, width: f32) -> Self {
+        self.button_width = width;
+        self
+    }
+
+    /// 设置是否允许继续减小。
+    pub fn can_decrease(mut self, can: bool) -> Self {
+        self.can_decrease = can;
+        self
+    }
+
+    /// 设置是否允许继续增大。
+    pub fn can_increase(mut self, can: bool) -> Self {
+        self.can_increase = can;
+        self
+    }
+
+    /// 设置中间数值区域是否允许点击进入键入编辑态。
+    pub fn editable(mut self, editable: bool) -> Self {
+        self.editable = editable;
+        self
+    }
+
+    /// 设置中间区域是否处于编辑输入态。
+    pub fn editing(mut self, editing: bool) -> Self {
+        self.editing = editing;
+        self
+    }
+}
+
+impl<A> Disableable for Stepper<'_, A> {
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl<A> Sizable for Stepper<'_, A> {
+    fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for Stepper<'a, A> {
+    fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let theme = *ctx.theme;
+        let radius = theme.control_radius();
+        let h = self
+            .height
+            .unwrap_or_else(|| self.size.control_height(&theme));
+        let font_size = self.size.font_size(ctx);
+        let bw = self.button_width.min(self.width / 2.0).max(0.0);
+        let vw = (self.width - 2.0 * bw - 2.0).max(0.0);
+        let (on_decrease, on_edit, on_increase) = self.actions;
+        let disabled = self.disabled;
+        let editable = self.editable && !disabled;
+        let editing = self.editing && editable;
+        let basis = ctx.basis;
+        let value = self.value;
+        let value_color = if disabled { theme.text_dim } else { theme.text };
+
+        let step_btn = |is_left: bool, enabled: bool, action: A| {
+            let idle_color = if enabled {
+                theme.text_muted
+            } else {
+                theme.text_dim.alpha(theme.text_dim.a * 0.45)
+            };
+            let paint_glyph = move |color| {
+                custom((bw, h), move |frame, rect, clip| {
+                    let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+                    if is_left {
+                        draw_minus(frame, center, 8.0, color, clip);
+                    } else {
+                        draw_plus(frame, center, 8.0, color, clip);
+                    }
+                })
+            };
+            hstack()
+                .w(bw)
+                .h(h)
+                .flex_shrink(0.0)
+                .when(enabled, |n| {
+                    n.group("step-btn")
+                        .hover(move |s| s.bg(theme.ghost_hover))
+                        .focus_visible(move |s| s.border(1.5, theme.border_focused))
+                        .hit(action)
+                        .child(
+                            paint_glyph(idle_color).group_hover("step-btn", |s| s.visible(false)),
+                        )
+                        .child(
+                            paint_glyph(theme.text)
+                                .ml(-bw)
+                                .visible(false)
+                                .group_hover("step-btn", |s| s.visible(true)),
+                        )
+                })
+                .when(!enabled, |n| n.child(paint_glyph(idle_color)))
+        };
+
+        let center = custom((vw, h), move |frame, rect, clip| {
+            if editing {
+                frame.rect_clipped(
+                    rect,
+                    theme.border_focused.alpha(0.85),
+                    theme.row_radius,
+                    clip,
+                );
+                frame.rect_clipped(
+                    rect.inset(1.0, 1.0),
+                    theme.surface,
+                    (theme.row_radius - 1.0).max(0.0),
+                    clip,
+                );
+                return;
+            }
+            let w = frame.measure(FontKind::Ui, font_size, value.as_ref());
+            let x = (rect.x + (rect.w - w) / 2.0).round();
+            let baseline = basis.caps_baseline(rect, font_size, value.as_ref());
+            frame.text(
+                FontKind::Ui,
+                font_size,
+                x,
+                baseline,
+                value.as_ref(),
+                value_color,
+                clip,
+            );
+        })
+        .when(editable && !editing, |n| {
+            n.hover(move |s| s.bg(theme.ghost_hover))
+                .focus_visible(move |s| s.border(1.5, theme.border_focused))
+        })
+        .when(editable, |n| n.hit(on_edit));
+
+        let div_h = (h - 12.0).max(0.0);
+        let separator = || {
+            crate::node::box_()
+                .w(1.0)
+                .h(div_h)
+                .flex_shrink(0.0)
+                .bg(theme.divider)
+        };
+
+        hstack()
+            .w(self.width)
+            .h(h)
+            .bg(theme.element_bg)
+            .rounded(radius)
+            .overflow_hidden()
+            .items_center()
+            .child(step_btn(true, !disabled && self.can_decrease, on_decrease))
+            .child(separator())
+            .child(center)
+            .child(separator())
+            .child(step_btn(false, !disabled && self.can_increase, on_increase))
+    }
+}
 
 /// 步进器内部的减号、数值与加号三块逻辑像素区域。
 #[derive(Debug, Clone, Copy, PartialEq)]

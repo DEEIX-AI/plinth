@@ -22,12 +22,11 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
         let top_bar = Rect::new(clip.x, 0.0, clip.w, TOP_BAR_END);
         frame.rect_clipped(top_bar, crate::view::workspace_sidebar_bg(app), 0.0, clip);
     }
-    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
 
     if nav.outline.w > 0.0 {
         let outline = nav.outline;
         let outline_active = app.panels.sidebar.view == SidebarView::Outline;
-        let hovered = hot(SidebarTarget::OutlineToggle);
+        let hovered = app.shell_hovered(outline, clip);
         draw_button(frame, p, outline, clip, hovered, outline_active);
         let color = if outline_active || hovered {
             p.text
@@ -56,13 +55,12 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
     let side_bg = crate::view::workspace_sidebar_bg(app);
-    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
     let folders_open = app.notebook_menu_open(SidebarTarget::FolderMenu);
     let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
 
     let switcher = nav.folder_menu;
     if switcher.w > 0.0 && switcher.h > 0.0 {
-        let hovered = hot(SidebarTarget::FolderMenu);
+        let hovered = app.shell_hovered(switcher, clip);
         draw_button(frame, p, switcher, clip, hovered, folders_open);
         if switching {
             frame.rect_clipped(switcher, p.accent.alpha(0.13), RADIUS_ROW, clip);
@@ -127,7 +125,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     let new_menu = nav.new_menu;
     if new_menu.w > 0.0 && new_menu.h > 0.0 {
         let new_open = app.notebook_menu_open(SidebarTarget::NewMenu);
-        let new_hovered = hot(SidebarTarget::NewMenu);
+        let new_hovered = app.shell_hovered(new_menu, clip);
         draw_button(frame, p, new_menu, clip, new_hovered, new_open);
         let color = if new_open || new_hovered {
             p.text
@@ -139,7 +137,7 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
 
     let search = nav.search;
     if search.w > 0.0 && search.h > 0.0 {
-        let hovered = hot(SidebarTarget::Search);
+        let hovered = app.shell_hovered(search, clip);
         let fill = if p.dark {
             over(
                 side_bg,
@@ -260,7 +258,6 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
     let side_bg = crate::view::workspace_sidebar_bg(app);
-    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
     let active_path = app
         .editor
         .active()
@@ -300,12 +297,12 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
             t!("workspace-sidebar-pinned"),
             head.right() - 8.0,
             collapsed,
-            hot(SidebarTarget::Section(section)),
+            app.shell_hovered(head, clip),
         );
         if collapsed {
             continue;
         }
-        for (i, (row, path, is_dir)) in nav.pinned_items.iter().enumerate() {
+        for (row, path, is_dir) in &nav.pinned_items {
             if row.w <= 0.0 || row.h <= 0.0 {
                 continue;
             }
@@ -314,7 +311,7 @@ pub(super) fn draw_quick_sections(app: &App, frame: &mut Frame<'_>) {
             } else {
                 active_path == Some(path.as_path())
             };
-            let hovered = hot(SidebarTarget::PinnedItem(i));
+            let hovered = app.shell_hovered(*row, clip);
             let pill = Rect::new(row.x, row.y + 1.0, row.w, (row.h - 2.0).max(0.0));
             if active {
                 frame.rect_clipped(pill, active_fill, 6.0, clip);
@@ -381,21 +378,20 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
     if exp.w <= 0.0 || exp.h <= 0.0 {
         return;
     }
-    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
     let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
     let tools_open = app.notebook_menu_open(SidebarTarget::TreeMenu);
-    let (mx, my) = app.mouse();
+    let pointer = app.shell_pointer_in(clip);
+    let in_exp = pointer.is_some_and(|(mx, my)| exp.contains(mx, my));
     let show_tools = tools_open
-        || exp.contains(mx, my)
-        || matches!(
-            app.pointer.hover,
-            Hover::NotebookNav(
-                SidebarTarget::NewFolder
-                    | SidebarTarget::TreeMenu
-                    | SidebarTarget::ViewModeToggle
-                    | SidebarTarget::CollapseAll
-            )
-        );
+        || in_exp
+        || [
+            nav.new_folder,
+            nav.tree_menu,
+            nav.view_mode,
+            nav.collapse_all,
+        ]
+        .into_iter()
+        .any(|rect| rect.w > 0.0 && pointer.is_some_and(|(mx, my)| rect.contains(mx, my)));
     let collapsed = app.panels.sidebar.collapsed_sections[SidebarSection::Docs.index()];
     let max_title_right = if show_tools && nav.new_folder.w > 0.0 {
         nav.new_folder.x - 4.0
@@ -409,7 +405,7 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
         t!("workspace-sidebar-documents"),
         max_title_right,
         collapsed,
-        exp.contains(mx, my) || hot(SidebarTarget::Section(SidebarSection::Docs)),
+        in_exp || app.shell_hovered(exp, clip),
     );
     if !show_tools {
         return;
@@ -453,11 +449,11 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             13.5_f32,
         ),
     ];
-    for (rect, target, pressed, icon, size) in items {
+    for (rect, _target, pressed, icon, size) in items {
         if rect.w <= 0.0 {
             continue;
         }
-        let hovered = hot(target);
+        let hovered = app.shell_hovered(rect, clip);
         draw_button(frame, p, rect, clip, hovered, pressed);
         let color = if pressed {
             p.accent
@@ -483,7 +479,6 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let side_bg = crate::view::workspace_sidebar_bg(app);
-    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
 
     if clip.y > 0.5 {
         frame.rect_corners(
@@ -498,7 +493,7 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     frame.with_opacity(opacity, |frame| {
         let settings = nav.settings;
         if settings.w > 0.0 && settings.h > 0.0 {
-            let hovered = hot(SidebarTarget::Settings);
+            let hovered = app.shell_hovered(settings, clip);
             draw_button(frame, p, settings, clip, hovered, false);
             let color = if hovered { p.text } else { p.text_muted };
             icons::lucide(
@@ -534,7 +529,6 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
     if open.h <= 0.0 {
         return;
     }
-    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
     let (cx, _) = center(open);
     let tile = Rect::new(cx - 18.0, open.y - 46.0, 36.0, 36.0);
     frame.rect_clipped(tile, p.editor_bg, 8.0, clip);
@@ -544,7 +538,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
 
     let text = t!("workspace-notebook-open-folder");
     let button = open;
-    let open_hovered = hot(SidebarTarget::OpenFolder);
+    let open_hovered = app.shell_hovered(button, clip);
     frame.rect_clipped(
         button,
         if open_hovered { p.hover } else { p.editor_bg },
@@ -580,7 +574,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         let Some(path) = app.state.recent.get(i) else {
             continue;
         };
-        let hovered = hot(SidebarTarget::Recent(i));
+        let hovered = app.shell_hovered(row, clip);
         draw_button(frame, p, row, clip, hovered, false);
         let name = app.recent_title(path);
         let dot_color = p
@@ -593,7 +587,7 @@ pub(super) fn draw_empty_sidebar(app: &App, frame: &mut Frame<'_>) {
         ui_text(frame, app, row.x + 25.0, row, &name, color, row);
     }
     let more = nav.more;
-    let more_hovered = hot(SidebarTarget::MoreFolders);
+    let more_hovered = app.shell_hovered(more, clip);
     draw_button(frame, p, more, clip, more_hovered, false);
     icons::more(frame, (more.x + 13.0, center(more).1), p.text_muted, more);
     ui_text(

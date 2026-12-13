@@ -106,6 +106,15 @@ impl App {
             event.logical_key,
             Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
         );
+        if !modifier && self.pointer.modality != crate::ui::InputModality::Keyboard {
+            self.pointer.modality = crate::ui::InputModality::Keyboard;
+            if self.overlays.alert.is_some()
+                || self.overlays.form_dialog.is_some()
+                || self.overlays.picker.open
+            {
+                self.request_overlay_redraw();
+            }
+        }
         let stroke = self.stroke_of(&event.logical_key, base, event.physical_key, event.location);
         if !modifier && self.preview.markdown.toolbar.is_some() {
             let copying = stroke.is_some_and(|stroke| {
@@ -1147,23 +1156,21 @@ impl App {
                 _ => String::new(),
             };
             word.push_str(&typed.to_lowercase());
-            let start = if word.chars().count() == 1 {
-                selected + 1
-            } else {
-                selected
-            };
             let rows = ws.rows();
-            let hit = (start..count)
-                .chain(0..start)
-                .map(|i| i % count)
-                .find(|&i| {
-                    let matches = |name: &str| name.to_lowercase().starts_with(&word);
+            let hit = crate::ui::headless::find_typeahead_match(
+                Some(selected),
+                &word,
+                count,
+                |i, q| {
+                    let matches = |name: &str| name.to_lowercase().starts_with(q);
                     matches(&rows[i].name)
                         || rows[i]
                             .chain()
                             .iter()
                             .any(|path| matches(&segment_name(path)))
-                });
+                },
+                |_| false,
+            );
             self.panels.tree.typed = Some((word, now));
             let Some(hit) = hit else {
                 return;

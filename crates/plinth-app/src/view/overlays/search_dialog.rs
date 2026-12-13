@@ -78,7 +78,7 @@ fn draw_search_bar(
 
     let clear_rect = if !app.overlays.picker.input.text().is_empty() {
         let cr = Rect::new(bar.right() - PAD_X - 22.0, cy - 11.0, 22.0, 22.0);
-        let hovered = app.pointer.hover == Hover::PickerPart(PickerPart::ClearSearchInput);
+        let hovered = !app.overlays.picker.folder_dropdown_open && app.picker_hovered(cr, bar);
         let fill = if hovered {
             p.hover
         } else {
@@ -151,13 +151,14 @@ fn draw_filter_bar(
 
     // 1. 「Aa 仅搜索标题」开关胶囊
     let title_on = app.overlays.picker.title_only;
-    let title_hovered = app.pointer.hover == Hover::PickerPart(PickerPart::ToggleTitleOnly);
     let aa = "Aa";
     let label = t!("workspace-search-dialog-title-only");
     let aa_w = frame.measure(FontKind::Ui, app.fonts.ui_small, aa);
     let label_w = frame.measure(FontKind::Ui, app.fonts.ui_small, label);
     let pill1_w = (10.0 + aa_w + 6.0 + label_w + 10.0).min((actions.w - 28.0) * 0.45);
     let pill1 = Rect::new(actions.x + PAD_X, pill_y, pill1_w.max(0.0), pill_h);
+    let title_hovered =
+        !app.overlays.picker.folder_dropdown_open && app.picker_hovered(pill1, actions);
     draw_filter_pill_bg(frame, p, pill1, title_on, title_hovered, divider, actions);
     let fg1 = if title_on {
         p.accent
@@ -200,15 +201,17 @@ fn draw_filter_bar(
     if max_pill2_w < 54.0 {
         return pill2_x;
     }
-    let scope_active = scope.is_some() || app.overlays.picker.folder_dropdown_open;
-    let scope_hovered = app.pointer.hover == Hover::PickerPart(PickerPart::ToggleFolderDropdown);
-    let clear_hovered = app.pointer.hover == Hover::PickerPart(PickerPart::ClearFolderScope);
-
     let text_max = (max_pill2_w - 48.0).max(20.0);
     let shown = ellipsize(frame, &scope_text, app.fonts.ui_small, text_max);
     let shown_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &shown);
     let pill2_w = (28.0 + shown_w + 22.0).min(max_pill2_w);
     let pill2 = Rect::new(pill2_x, pill_y, pill2_w, pill_h);
+    let clear_r = Rect::new(pill2.right() - 20.0, pill2.y + 4.0, 16.0, 18.0);
+    let scope_active = scope.is_some() || app.overlays.picker.folder_dropdown_open;
+    let clear_hovered = scope.is_some()
+        && !app.overlays.picker.folder_dropdown_open
+        && app.picker_hovered(clear_r, pill2);
+    let scope_hovered = app.picker_hovered(pill2, actions) && !clear_hovered;
     draw_filter_pill_bg(
         frame,
         p,
@@ -236,7 +239,6 @@ fn draw_filter_bar(
     ui_text_small(frame, app, pill2.x + 26.0, pill2, &shown, fg2, pill2);
 
     if scope.is_some() {
-        let clear_r = Rect::new(pill2.right() - 20.0, pill2.y + 4.0, 16.0, 18.0);
         if clear_hovered {
             frame.rect_clipped(clear_r, p.hover, 4.0, pill2);
         }
@@ -533,7 +535,7 @@ fn draw_dialog_row_hover(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, 
     if i == app.overlays.picker.selected || app.overlays.picker.folder_dropdown_open {
         return;
     }
-    if app.pointer.hover == Hover::PickerRow(i) {
+    if app.picker_hovered(row, clip) {
         frame.rect_clipped(row.inset(8.0, 2.0), app.palette.hover, ROW_RADIUS, clip);
     }
 }
@@ -675,7 +677,7 @@ fn draw_folder_popover(
         let clip = row.intersect(list);
         let part = PickerPart::SelectFolderOption(idx);
         let selected = idx == app.overlays.picker.folder_selected;
-        let hovered = app.pointer.hover == Hover::PickerPart(part);
+        let hovered = app.picker_hovered(row, clip);
         if selected || hovered {
             let fill = if selected {
                 p.selected_inactive

@@ -755,12 +755,21 @@ impl App {
         }
         match key {
             LiveKey::ArrowDown | LiveKey::ArrowUp | LiveKey::PageDown | LiveKey::PageUp => {
-                suggest.selected = match key {
-                    LiveKey::ArrowDown => (suggest.selected + 1) % n,
-                    LiveKey::ArrowUp => (suggest.selected + n - 1) % n,
-                    LiveKey::PageDown => (suggest.selected + SUGGEST_VISIBLE).min(n - 1),
-                    _ => suggest.selected.saturating_sub(SUGGEST_VISIBLE),
+                let (delta, loop_focus) = match key {
+                    LiveKey::ArrowDown => (1isize, true),
+                    LiveKey::ArrowUp => (-1isize, true),
+                    LiveKey::PageDown => (SUGGEST_VISIBLE as isize, false),
+                    _ => (-(SUGGEST_VISIBLE as isize), false),
                 };
+                if let Some(next) = crate::ui::headless::step_index(
+                    Some(suggest.selected),
+                    delta,
+                    n,
+                    loop_focus,
+                    |_| false,
+                ) {
+                    suggest.selected = next;
+                }
                 // 选中项移出可见范围时滚动列表。
                 let (selected, shown) = (suggest.selected, SUGGEST_VISIBLE.min(n));
                 suggest.first = suggest

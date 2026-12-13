@@ -23,7 +23,7 @@ use crate::app::DialogCache;
 use crate::app::Focus;
 use crate::icons::Direction;
 use crate::layout::{
-    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, SettingsPart, settings_thumb,
+    Setting, SettingControl, SettingRow, SettingsLayout, SettingsPage, settings_thumb,
 };
 use plinth_config::ThemeChoice;
 use plinth_i18n::t;
@@ -174,7 +174,6 @@ fn draw_dialog(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
 fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> Option<Rect> {
     let focused = app.focus == Focus::SettingsSearch;
     let clear = layout.search_clear;
-    let clear_hovered = app.settings.hover == Some(SettingsPart::SearchClear);
     let placeholder = t!("settings-search-placeholder");
     let mut field = std::mem::take(&mut app.settings.search);
     let caret = widgets::search_field(
@@ -185,7 +184,6 @@ fn draw_search(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) ->
         placeholder,
         focused,
         clear,
-        clear_hovered,
         layout.search.right() - 8.0,
     );
     app.settings.search = field;
@@ -236,7 +234,7 @@ fn draw_nav_row(
     let p = &app.palette;
     // 搜索时正文是各页的结果，不标出当前页。
     let current = page == layout.page && !layout.searching;
-    let hovered = app.settings.hover == Some(SettingsPart::Page(page));
+    let hovered = widgets::hovered_rect(app, row, layout.nav, None);
     if current {
         let active_bg = if p.dark {
             Color::hex(0xFFFFFF).alpha(0.105)
@@ -320,7 +318,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         layout.subpage_back,
     ) && !layout.searching
     {
-        let back_hovered = app.settings.hover == Some(SettingsPart::SubpageBack);
+        let back_hovered = widgets::hovered_rect(app, back, header, None);
         if back_hovered {
             frame.rect_clipped(back, p.hover, RADIUS_ROW, header);
         }
@@ -352,10 +350,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             header,
         );
         if !app.settings.standalone {
-            let close = layout.close;
-            let hovered = app.settings.hover == Some(SettingsPart::Close);
-            draw_button(frame, p, close, layout.card, hovered, false);
-            icons::close(frame, center(close), 7.0, p.text_muted, close);
+            widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
         }
         if app.settings.scroll > 2.0 {
             frame.rect(
@@ -386,10 +381,7 @@ fn draw_header(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     }
 
     if !app.settings.standalone {
-        let close = layout.close;
-        let hovered = app.settings.hover == Some(SettingsPart::Close);
-        draw_button(frame, p, close, layout.card, hovered, false);
-        icons::close(frame, center(close), 7.0, p.text_muted, close);
+        widgets::close_button(app, frame, layout.close, 7.0, layout.card, None);
     }
     if app.settings.scroll > 2.0 {
         frame.rect(
@@ -435,15 +427,14 @@ fn draw_body(app: &mut App, frame: &mut Frame<'_>, layout: &SettingsLayout) -> O
         && reset.y <= body.bottom()
     {
         let is_default = app.typography_is_default();
-        let hovered = !is_default && app.settings.hover == Some(SettingsPart::TypographyReset);
-        if hovered {
-            frame.rect_clipped(reset.inset(2.0, 2.0), p.accent.alpha(0.10), 6.0, body);
-        }
-        let text = t!("settings-typography-reset");
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
-        let tx = reset.right() - 8.0 - w;
-        let color = if is_default { p.text_dim } else { p.accent };
-        ui_text_small(frame, app, tx, reset, text, color, body);
+        widgets::reset_link(
+            app,
+            frame,
+            reset,
+            t!("settings-typography-reset"),
+            !is_default,
+            body,
+        );
     }
     for &group in &layout.groups {
         widgets::card_surface(frame, p, group, body);
@@ -507,21 +498,20 @@ fn draw_row(
     let selected = app.settings.keyboard
         && app.settings.selected == row.setting
         && matches!(app.focus, Focus::Settings | Focus::Setting);
-    let hovered = app.settings.hover == Some(SettingsPart::Action(row.setting));
     if row.setting.is_theme_action() && !app.settings_searching() {
         let label = if matches_theme_directory(row.setting) {
             t!("settings-themes-open")
         } else {
             row.setting.label()
         };
-        widgets::button(
+        widgets::button_focused(
             app,
             frame,
             row.control,
             label,
             ButtonRole::Normal,
             true,
-            hovered || selected,
+            selected,
             clip,
         );
         return None;
@@ -538,7 +528,12 @@ fn draw_row(
 
     let x = row.row.x + SETTINGS_INSET;
     let dimmed = app.setting_dimmed(row.setting);
-    let label_color = if app.settings.hover == Some(SettingsPart::Result(row.setting)) {
+    let result_hovered = layout.searching
+        && widgets::pointer_in(app, clip, None).is_some_and(|(px, py)| {
+            row.row.contains(px, py)
+                && (!row.control.contains(px, py) || row.setting == Setting::KeySearch)
+        });
+    let label_color = if result_hovered {
         p.accent
     } else if dimmed {
         p.text_muted
@@ -669,9 +664,8 @@ fn draw_row(
                 (row.setting, app.theme_choice),
                 (Setting::LightTheme, ThemeChoice::Dark) | (Setting::DarkTheme, ThemeChoice::Light)
             );
-            let hovered = hovered || app.settings.hover == Some(SettingsPart::Field(row.setting));
             if row.setting.opens_font_subpage() {
-                widgets::subpage_trigger(app, frame, row.control, &text, enabled, hovered, clip);
+                widgets::subpage_trigger(app, frame, row.control, &text, enabled, clip);
             } else {
                 let open = app.settings_menu_open(row.setting);
                 if row.setting == Setting::AccentColor {
@@ -682,18 +676,16 @@ fn draw_row(
                         &text,
                         p.accent,
                         enabled,
-                        hovered,
                         open,
                         clip,
                     );
                 } else {
-                    widgets::select(app, frame, row.control, &text, enabled, hovered, open, clip);
+                    widgets::select(app, frame, row.control, &text, enabled, open, clip);
                 }
             }
             None
         }
         SettingControl::Switch => {
-            let hovered = app.settings.hover == Some(SettingsPart::Switch(row.setting));
             let on = app.switch_on(row.setting);
             widgets::switch(
                 app,
@@ -701,7 +693,6 @@ fn draw_row(
                 row.control,
                 Some(row.setting),
                 on,
-                hovered,
                 !app.setting_dimmed(row.setting)
                     && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit()),
                 clip,
@@ -726,7 +717,6 @@ fn draw_row(
                     spec.label,
                     spec.role,
                     spec.enabled,
-                    hovered,
                     clip,
                 );
             }
@@ -749,8 +739,7 @@ fn draw_link(app: &App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) {
     let text_w = frame.measure(FontKind::Ui, app.fonts.ui, &text);
     let icon_w = crate::layout::LINK_ICON_W;
     let area = crate::layout::value_area(row.control, text_w + icon_w);
-    if matches!(app.settings.hover, Some(SettingsPart::Link(setting) | SettingsPart::Copy(setting)) if setting == row.setting)
-    {
+    if widgets::hovered_rect(app, area, clip, None) {
         frame.rect_clipped(area, p.hover, RADIUS_ROW, clip);
     }
     let right = area.right() - SETTINGS_GLYPH_PAD;
@@ -784,10 +773,7 @@ fn two_lines(row: Rect) -> (Rect, Rect) {
 
 fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect) -> Option<Rect> {
     let editing = matches!(&app.settings.editing, Some((s, _)) if *s == row.setting);
-    let hovered = app.settings.hover == Some(SettingsPart::Field(row.setting));
     let font_combo = row.setting.control() == SettingControl::Font;
-    let menu_hovered =
-        font_combo && app.settings.hover == Some(SettingsPart::FontMenu(row.setting));
     let enabled = !(row.setting == Setting::WorkspaceImageFolder
         && app.workspace_config_root().is_none())
         && !(row.setting.is_sync_form_input() && !app.sync_form_can_edit());
@@ -848,8 +834,6 @@ fn draw_field(app: &mut App, frame: &mut Frame<'_>, row: &SettingRow, clip: Rect
             font_combo,
             enabled,
             editing,
-            hovered,
-            menu_hovered,
             menu_open,
             has_error,
         },

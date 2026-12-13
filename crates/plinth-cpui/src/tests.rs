@@ -20,29 +20,10 @@ fn hit_map_prefers_topmost_entry() {
 }
 
 fn sample_theme(dark: bool) -> crate::Theme {
-    crate::Theme {
-        dark,
-        text: Color::hex(if dark { 0xf4f4f5 } else { 0x1e1e1e }),
-        text_muted: Color::hex(0x666666),
-        text_dim: Color::hex(0x999999),
-        accent: Color::hex(0x2563eb),
-        accent_fill: Color::hex(0x2563eb),
-        text_on_accent: Color::hex(0xffffff),
-        error: Color::hex(0xdc2626),
-        success: Color::hex(0x16a34a),
-        hover: Color::hex(0xe5e7eb),
-        selected_inactive: Color::hex(0xd1d5db),
-        surface: Color::hex(if dark { 0x222226 } else { 0xffffff }),
-        surface_border: Color::hex(0x000000).alpha(0.08),
-        divider: Color::hex(0x000000).alpha(0.06),
-        switch_off: Color::hex(0xd4d4d8),
-        switch_knob: Color::hex(0xffffff),
-        control_height: 28.0,
-        icon_button_size: 28.0,
-        dialog_button_width: 84.0,
-        row_radius: 6.0,
-        card_radius: 10.0,
-        panel_pad: 20.0,
+    if dark {
+        crate::Theme::default_dark()
+    } else {
+        crate::Theme::default_light()
     }
 }
 
@@ -214,4 +195,83 @@ fn paint_switch_changes_output_by_progress_and_state() {
     assert_ne!(off, mid);
     assert_ne!(mid, on);
     assert_ne!(off, on);
+}
+
+#[test]
+fn hover_refinement_and_keyboard_modality_suppression() {
+    let mut renderer =
+        Renderer::offscreen(140.0, 60.0, 1.0, Color::hex(0xf8fafc), None, None).unwrap();
+    let metrics = renderer.metrics(FontKind::Ui, 13.0);
+    let basis = crate::TextBasis {
+        ui_size: 13.0,
+        x_height: metrics.x_height,
+        cap_height: metrics.cap_height,
+    };
+    let area = Rect::new(0.0, 0.0, 140.0, 60.0);
+
+    let render_with = |renderer: &mut Renderer, input: crate::FrameInput<'_, &str>| -> Vec<u8> {
+        renderer.invalidate();
+        renderer.draw(|frame| {
+            let btn = crate::box_()
+                .size(100.0, 32.0)
+                .bg(Color::hex(0xe2e8f0))
+                .rounded(6.0)
+                .hover(|s| s.bg(Color::hex(0x2563eb)))
+                .active(|s| s.bg(Color::hex(0x1d4ed8)))
+                .focus_visible(|s| s.border(2.0, Color::hex(0xdc2626)))
+                .hit("btn");
+            let root = crate::vstack().w_full().h_full().p(10.0).child(btn);
+            let _ = crate::render_with_input(frame, basis, area, root, input);
+        });
+        let mut rgba = Vec::new();
+        renderer.image().unwrap().write_rgba(&mut rgba);
+        rgba
+    };
+
+    let idle = render_with(&mut renderer, crate::FrameInput::default());
+    let hovered = render_with(
+        &mut renderer,
+        crate::FrameInput::pointer(Some((30.0, 20.0))),
+    );
+    let active = render_with(
+        &mut renderer,
+        crate::FrameInput::pointer(Some((30.0, 20.0))).with_pressed(Some(&"btn")),
+    );
+    let keyboard_over_pointer = render_with(
+        &mut renderer,
+        crate::FrameInput::pointer(Some((30.0, 20.0)))
+            .with_modality(crate::InputModality::Keyboard),
+    );
+    let keyboard_focused = render_with(
+        &mut renderer,
+        crate::FrameInput::pointer(Some((30.0, 20.0)))
+            .with_focused(Some(&"btn"))
+            .with_modality(crate::InputModality::Keyboard),
+    );
+
+    assert_ne!(idle, hovered);
+    assert_ne!(hovered, active);
+    assert_eq!(idle, keyboard_over_pointer);
+    assert_ne!(idle, keyboard_focused);
+}
+
+#[test]
+fn hit_map_hover_changed_and_dirty_rect_cover_transition() {
+    let mut hits = HitMap::new();
+    let r1 = Rect::new(10.0, 10.0, 40.0, 20.0);
+    let r2 = Rect::new(80.0, 10.0, 40.0, 20.0);
+    hits.push(r1, "first");
+    hits.push(r2, "second");
+
+    assert!(!hits.hover_changed(Some((20.0, 20.0)), Some((25.0, 20.0))));
+    assert_eq!(
+        hits.hover_dirty_rect(Some((20.0, 20.0)), Some((25.0, 20.0))),
+        None
+    );
+
+    assert!(hits.hover_changed(Some((20.0, 20.0)), Some((90.0, 20.0))));
+    assert_eq!(
+        hits.hover_dirty_rect(Some((20.0, 20.0)), Some((90.0, 20.0))),
+        Some(Rect::new(10.0, 10.0, 110.0, 20.0))
+    );
 }

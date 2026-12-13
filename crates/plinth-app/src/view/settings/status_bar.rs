@@ -1,10 +1,10 @@
 //! 设置 › 外观 › 状态栏 分组开关芯片与标题栏「恢复默认」动作绘制。
 
 use plinth_i18n::t;
-use plinth_render::{FontKind, Frame, Rect};
+use plinth_render::{Frame, Rect};
 
 use super::*;
-use crate::layout::{SettingsLayout, SettingsPage, SettingsPart};
+use crate::layout::{SettingsLayout, SettingsPage};
 
 /// 绘制「状态栏」分组标题右侧的「恢复默认」链接与 4 组 13 个圆角开关芯片。
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
@@ -19,15 +19,14 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         && reset.y <= clip.bottom()
     {
         let is_default = app.status_bar_is_default();
-        let hovered = !is_default && app.settings.hover == Some(SettingsPart::StatusBarReset);
-        if hovered {
-            frame.rect_clipped(reset.inset(2.0, 2.0), p.accent.alpha(0.10), 6.0, clip);
-        }
-        let text = t!("settings-status-bar-reset");
-        let w = frame.measure(FontKind::Ui, app.fonts.ui_small, text);
-        let tx = reset.right() - 8.0 - w;
-        let color = if is_default { p.text_dim } else { p.accent };
-        ui_text_small(frame, app, tx, reset, text, color, clip);
+        super::widgets::reset_link(
+            app,
+            frame,
+            reset,
+            t!("settings-status-bar-reset"),
+            !is_default,
+            clip,
+        );
     }
 
     let panel = &layout.status_bar_panel;
@@ -52,7 +51,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 continue;
             }
             let active = app.status_bar_chip_on(chip);
-            let hovered = app.settings.hover == Some(SettingsPart::StatusBarChip(chip));
+            let hovered = super::widgets::hovered_rect(app, rect, clip, None);
             let dimmed = app.status_bar_mode() == plinth_config::StatusBarMode::Hidden;
             let radius = (rect.h / 2.0).min(12.0);
             let bg = if active {

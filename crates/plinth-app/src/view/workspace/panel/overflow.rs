@@ -184,13 +184,11 @@ pub(in crate::view) fn draw_result_overflow(app: &App, frame: &mut Frame<'_>) {
     let first = replace.unwrap_or(dismiss);
     let text_clip = Rect::new(clip.x, clip.y, (first.x - 4.0 - clip.x).max(0.0), clip.h);
     draw_text(app, frame, (row.x + PANEL_TEXT, row), &text, text_clip);
-    let hover_on = |action| app.pointer.hover == Hover::RowAction(index, action);
     if let Some(rect) = replace {
-        draw_button(frame, p, rect, clip, hover_on(RowAction::Replace), false);
+        draw_button(frame, p, rect, clip, app.shell_hovered(rect, clip), false);
         icons::replace_one(frame, center(rect), p.text_muted, clip);
     }
-    draw_button(frame, p, dismiss, clip, hover_on(RowAction::Dismiss), false);
-    icons::close(frame, center(dismiss), 6.5, p.text_muted, clip);
+    draw_cpui_close_button(app, frame, dismiss, 6.5, clip, app.shell_ui_input_in(clip));
 }
 
 /// 绘制鼠标移开后正在收回、还伸在侧栏外面的文件行名字：不响应点击，收回到侧栏边缘时消失。

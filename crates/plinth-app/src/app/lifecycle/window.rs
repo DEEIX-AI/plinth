@@ -41,6 +41,9 @@ impl App {
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
         }
+        if self.overlays.alert.is_some() || self.overlays.form_dialog.is_some() {
+            self.request_overlay_redraw();
+        }
         self.set_hover(Hover::None);
         if self.closed_header_tools_present() != prev_header_tools {
             self.track_modules();

@@ -18,7 +18,6 @@ const BTN_GAP: f32 = 8.0;
 pub(crate) struct ExtActionButton {
     pub(crate) rect: Rect,
     pub(crate) label: &'static str,
-    pub(crate) part: SettingsPart,
 }
 
 pub(crate) struct ExtOverviewCard {
@@ -115,7 +114,6 @@ pub(crate) fn compute(
     buttons.push(ExtActionButton {
         rect: reload_rect,
         label: reload_label,
-        part: SettingsPart::Action(Setting::ExtensionsReload),
     });
     btn_right = reload_rect.x - BTN_GAP;
 
@@ -136,7 +134,6 @@ pub(crate) fn compute(
         buttons.push(ExtActionButton {
             rect: open_rect,
             label: open_label,
-            part: SettingsPart::Action(Setting::ExtensionsDirectory),
         });
     }
     #[cfg(target_arch = "wasm32")]

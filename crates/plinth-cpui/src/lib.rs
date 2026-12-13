@@ -46,6 +46,8 @@
 //! ```
 
 mod cache;
+pub mod conformance;
+pub mod headless;
 mod hit;
 mod layout;
 mod node;
@@ -57,16 +59,21 @@ pub mod widgets;
 mod wrap;
 
 pub use cache::SurfaceCache;
-pub use hit::HitMap;
-pub use layout::{LaidOut, TextBasis, layout, render, render_dirty};
+pub use hit::{FrameInput, HitMap, InputModality};
+pub use layout::{
+    LaidOut, TextBasis, layout, render, render_dirty, render_dirty_with_input, render_with_input,
+};
 pub use node::{
-    CardFrame, MeasureFn, Node, PaintFn, TextAlign, box_, custom, custom_measured, divider, hstack,
-    hstack_rev, spacer, text, vdivider, vstack,
+    CardFrame, MeasureFn, Node, PaintFn, PaintRefinement, TextAlign, box_, custom, custom_measured,
+    divider, hstack, hstack_rev, spacer, text, vdivider, vstack,
 };
 pub use popover::{
     PointPlacement, PopoverOptions, SubmenuPlacement, clamp_rect, place_at_point,
     place_below_or_above, place_submenu,
 };
 pub use scroll::{ScrollMetrics, ScrollbarSpec, VisibleWindow, virtual_list};
-pub use widgets::Theme;
+pub use widgets::{
+    ButtonVariant, ButtonVariants, Disableable, Elevation, FluentBuilder, Selectable, Sizable,
+    Size, Theme, UiCtx, Widget,
+};
 pub use wrap::{fit_text, truncate_end, truncate_middle, wrap_text};

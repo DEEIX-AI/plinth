@@ -5,8 +5,10 @@ use taffy::LayoutOutput;
 use taffy::prelude::{AvailableSpace, NodeId, Size, Style, TaffyTree};
 use taffy::style::{AlignItems, Dimension, Display, FlexDirection};
 
-use crate::hit::HitMap;
-use crate::node::{CardFrame, Node, NodeKind, PaintStyle, TextAlign, TextSpec};
+use crate::hit::{FrameInput, HitMap, InputModality};
+use crate::node::{
+    CardFrame, Node, NodeInteraction, NodeKind, PaintRefinement, PaintStyle, TextAlign, TextSpec,
+};
 use crate::wrap::wrap_text;
 
 /// 界面字体垂直视觉居中的参考度量。
@@ -55,6 +57,13 @@ struct Entry<'a, A> {
     kind: NodeKind<'a>,
     children: Vec<usize>,
     hit: Option<A>,
+    interaction: Option<Box<NodeInteraction>>,
+}
+
+struct PrepaintHit {
+    node: usize,
+    rect: Rect,
+    occlude: bool,
 }
 
 /// 已完成 Flexbox 布局的界面树。
@@ -88,9 +97,22 @@ impl<'a, A> LaidOut<'a, A> {
     ///
     /// 完全落在 `clip` 之外的叶节点会跳过文本排版与自定义绘制回调；带裁剪的不可见容器会直接剪枝整棵子树。
     pub fn paint_at(mut self, frame: &mut Frame<'_>, origin: (f32, f32), clip: Rect) -> HitMap<A> {
-        let mut hits = HitMap::new();
-        self.paint_node(self.root, origin, clip, clip, frame, &mut hits);
-        hits
+        self.paint_at_with(frame, origin, clip, clip, &mut Option::take)
+    }
+
+    /// 以 `origin` 为左上角、结合指针/按下/焦点输入快照绘制整棵树：
+    /// 在绘制前统一执行 `prepaint` 矩形收集与逆序遮挡判定，从而无须向组件手传 `hovered` 状态。
+    pub fn paint_with_input(
+        mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        input: FrameInput<'_, A>,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+    {
+        self.paint_with_input_with(frame, origin, clip, clip, input, &mut Option::take)
     }
 
     /// 以 `origin` 为左上角仅重绘与局部脏区 `dirty` 相交的节点，并仍返回 `clip` 范围内的完整 [`HitMap`]。
@@ -103,13 +125,187 @@ impl<'a, A> LaidOut<'a, A> {
         clip: Rect,
         dirty: Rect,
     ) -> HitMap<A> {
+        self.paint_at_with(
+            frame,
+            origin,
+            clip,
+            clip.intersect(dirty),
+            &mut Option::take,
+        )
+    }
+
+    /// 以 `origin` 为左上角、结合 [`FrameInput`] 仅重绘与局部脏区 `dirty` 相交的节点，并仍返回完整 [`HitMap`]。
+    pub fn paint_dirty_with_input(
+        mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        dirty: Rect,
+        input: FrameInput<'_, A>,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+    {
+        self.paint_with_input_with(
+            frame,
+            origin,
+            clip,
+            clip.intersect(dirty),
+            input,
+            &mut Option::take,
+        )
+    }
+
+    fn paint_at_with<FH>(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        paint_clip: Rect,
+        extract_hit: &mut FH,
+    ) -> HitMap<A>
+    where
+        FH: FnMut(&mut Option<A>) -> Option<A>,
+    {
         let mut hits = HitMap::new();
-        let paint_clip = clip.intersect(dirty);
-        self.paint_node(self.root, origin, clip, paint_clip, frame, &mut hits);
+        let mut groups = Vec::new();
+        self.paint_node(
+            self.root,
+            origin,
+            clip,
+            paint_clip,
+            frame,
+            &mut hits,
+            &[],
+            &|_| false,
+            &|_| false,
+            InputModality::Mouse,
+            &mut groups,
+            extract_hit,
+        );
         hits
     }
 
-    fn paint_node(
+    fn paint_with_input_with<FH>(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        paint_clip: Rect,
+        input: FrameInput<'_, A>,
+        extract_hit: &mut FH,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+        FH: FnMut(&mut Option<A>) -> Option<A>,
+    {
+        let mut prepaint = Vec::new();
+        self.collect_prepaint_hits(self.root, origin, clip, &mut prepaint);
+        let hovered = self.resolve_hovered_nodes(&prepaint, input);
+        let mut hits = HitMap::new();
+        let mut groups = Vec::new();
+        let is_pressed = |a: &A| input.pressed.is_some_and(|p| p == a);
+        let is_focused = |a: &A| input.focused.is_some_and(|f| f == a);
+        self.paint_node(
+            self.root,
+            origin,
+            clip,
+            paint_clip,
+            frame,
+            &mut hits,
+            &hovered,
+            &is_pressed,
+            &is_focused,
+            input.modality,
+            &mut groups,
+            extract_hit,
+        );
+        hits
+    }
+
+    fn collect_prepaint_hits(
+        &self,
+        index: usize,
+        parent_origin: (f32, f32),
+        clip: Rect,
+        out: &mut Vec<PrepaintHit>,
+    ) {
+        let entry = &self.entries[index];
+        let Ok(&layout) = self.tree.layout(entry.taffy_id) else {
+            return;
+        };
+        let rect = Rect::new(
+            parent_origin.0 + layout.location.x,
+            parent_origin.1 + layout.location.y,
+            layout.size.width,
+            layout.size.height,
+        );
+        let style = entry.paint;
+        let visible = rect.intersect(clip);
+        let is_visible = non_empty(visible);
+        if style.clip && !is_visible {
+            return;
+        }
+
+        let static_visible = style.visible && style.opacity > 0.0;
+        let can_hover_reveal = entry
+            .interaction
+            .as_ref()
+            .is_some_and(|i| i.group_hover.is_some_and(|(_, r)| r.visible == Some(true)));
+        if is_visible && (static_visible || can_hover_reveal) {
+            let occlude = static_visible && entry.interaction.as_ref().is_some_and(|i| i.occlude);
+            let needs_hit = occlude
+                || entry.hit.is_some()
+                || entry
+                    .interaction
+                    .as_ref()
+                    .is_some_and(|i| i.hover.is_some() || i.group.is_some());
+            if needs_hit {
+                out.push(PrepaintHit {
+                    node: index,
+                    rect: visible,
+                    occlude,
+                });
+            }
+        }
+
+        // 未开可见性且无可见精化的容器，其子节点也不会绘制。
+        if !static_visible && !can_hover_reveal {
+            return;
+        }
+
+        let child_clip = if style.clip { visible } else { clip };
+        let child_origin = (rect.x, rect.y - style.scroll_y);
+        for &child in &entry.children {
+            self.collect_prepaint_hits(child, child_origin, child_clip, out);
+        }
+    }
+
+    fn resolve_hovered_nodes(
+        &self,
+        prepaint: &[PrepaintHit],
+        input: FrameInput<'_, A>,
+    ) -> Vec<bool> {
+        let mut hovered = vec![false; self.entries.len()];
+        if input.modality != InputModality::Mouse {
+            return hovered;
+        }
+        let Some((px, py)) = input.pointer else {
+            return hovered;
+        };
+        for hit in prepaint.iter().rev() {
+            if hit.rect.contains(px, py) {
+                hovered[hit.node] = true;
+                if hit.occlude {
+                    break;
+                }
+            }
+        }
+        hovered
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_node<FP, FF, FH>(
         &mut self,
         index: usize,
         parent_origin: (f32, f32),
@@ -117,7 +313,17 @@ impl<'a, A> LaidOut<'a, A> {
         paint_clip: Rect,
         frame: &mut Frame<'_>,
         hits: &mut HitMap<A>,
-    ) {
+        hovered: &[bool],
+        is_pressed: &FP,
+        is_focused: &FF,
+        modality: InputModality,
+        groups: &mut Vec<(&'static str, bool)>,
+        extract_hit: &mut FH,
+    ) where
+        FP: Fn(&A) -> bool,
+        FF: Fn(&A) -> bool,
+        FH: FnMut(&mut Option<A>) -> Option<A>,
+    {
         let taffy_id = self.entries[index].taffy_id;
         let Ok(&layout) = self.tree.layout(taffy_id) else {
             return;
@@ -131,6 +337,48 @@ impl<'a, A> LaidOut<'a, A> {
         let style = self.entries[index].paint;
         let visible = rect.intersect(clip);
         let is_visible = non_empty(visible);
+        let node_hovered = hovered.get(index).copied().unwrap_or(false);
+
+        let interaction = self.entries[index].interaction.as_ref();
+        let mut refinement = PaintRefinement::default();
+        if let Some(inter) = interaction {
+            let hit_ref = self.entries[index].hit.as_ref();
+            if modality == InputModality::Keyboard
+                && let (Some(hit_act), Some(r)) = (hit_ref, inter.focus_visible)
+                && is_focused(hit_act)
+            {
+                refinement.merge(r);
+            }
+            if let Some((group_name, r)) = inter.group_hover
+                && groups
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| *name == group_name)
+                    .is_some_and(|(_, is_hovered)| *is_hovered)
+            {
+                refinement.merge(r);
+            }
+            if node_hovered && let Some(r) = inter.hover {
+                refinement.merge(r);
+            }
+            if let (Some(hit_act), Some(r)) = (hit_ref, inter.active)
+                && is_pressed(hit_act)
+            {
+                refinement.merge(r);
+            }
+        }
+
+        let effective_visible = refinement.visible.unwrap_or(style.visible);
+        let effective_opacity = refinement.opacity.unwrap_or(style.opacity).clamp(0.0, 1.0);
+        if !effective_visible || effective_opacity <= 0.0 {
+            return;
+        }
+
+        let effective_bg = refinement.bg.or(style.bg);
+        let effective_border = refinement.border.or(style.border);
+        let occludes = interaction.is_some_and(|i| i.occlude);
+        let group_name = interaction.and_then(|i| i.group);
+
         let paint_visible = rect.intersect(paint_clip);
         let card_touches = style.card.is_some()
             && non_empty(
@@ -144,88 +392,124 @@ impl<'a, A> LaidOut<'a, A> {
             return;
         }
 
-        if should_paint {
-            // 1. 卡片外框阴影与 1px 细边（需在底色之前绘制，覆盖区域跳过内部阴影）。
-            if let Some(CardFrame {
-                shadow,
-                border_base,
-                border,
-            }) = style.card
-            {
-                let covered = frame.covered(rect, style.radius);
-                frame.shadow(rect, style.radius, 16.0, 4.0, shadow, Some(covered));
-                let edge = rect.inset(-1.0, -1.0);
-                frame.rect_except(edge, border_base, style.radius + 1.0, covered);
-                frame.rect_except(edge, border, style.radius + 1.0, covered);
-            }
+        if occludes && is_visible {
+            hits.push_occlude(visible);
+        }
+        // 在子节点之前注册本节点的命中区域，因此子节点若也带 hit 会在逆序查找中优先命中。
+        if is_visible && let Some(action) = extract_hit(&mut self.entries[index].hit) {
+            hits.push(visible, action);
+        }
 
-            // 2. 背景底色。
-            if let Some(bg) = style.bg
-                && non_empty(paint_visible)
-            {
-                if style.radius > 0.0 {
-                    frame.rect_clipped(rect, bg, style.radius, paint_clip);
+        let text_override = refinement.text_color;
+        let child_count = self.entries[index].children.len();
+        let basis = self.basis;
+
+        let mut draw_contents = |frame: &mut Frame<'_>| {
+            if should_paint {
+                // 1. 卡片外框阴影与 1px 细边（需在底色之前绘制，覆盖区域跳过内部阴影）。
+                if let Some(CardFrame {
+                    shadow,
+                    border_base,
+                    border,
+                }) = style.card
+                {
+                    let covered = frame.covered(rect, style.radius);
+                    frame.shadow(rect, style.radius, 16.0, 4.0, shadow, Some(covered));
+                    let edge = rect.inset(-1.0, -1.0);
+                    frame.rect_except(edge, border_base, style.radius + 1.0, covered);
+                    frame.rect_except(edge, border, style.radius + 1.0, covered);
+                }
+
+                // 2. 背景底色。
+                if let Some(bg) = effective_bg
+                    && non_empty(paint_visible)
+                {
+                    if style.radius > 0.0 {
+                        frame.rect_clipped(rect, bg, style.radius, paint_clip);
+                    } else {
+                        frame.rect(paint_visible, bg);
+                    }
+                }
+
+                // 3. 普通内侧描边边框。
+                if let Some((width, color)) = effective_border
+                    && width > 0.0
+                    && non_empty(paint_visible)
+                {
+                    let inset = rect.inset(width / 2.0, width / 2.0);
+                    let border_radius = (style.radius - width * 0.5).max(0.0);
+                    let shapes = plinth_render::rounded_outline(
+                        inset.x,
+                        inset.y,
+                        inset.w,
+                        inset.h,
+                        border_radius,
+                    );
+                    frame.stroke(&shapes, width, color, paint_clip);
+                }
+
+                // 4. 叶节点自身内容绘制。
+                let leaf_clip = if style.clip {
+                    paint_visible
                 } else {
-                    frame.rect(paint_visible, bg);
+                    paint_clip
+                };
+                if non_empty(leaf_clip) {
+                    match &mut self.entries[index].kind {
+                        NodeKind::Container => {}
+                        NodeKind::Text(spec) => {
+                            if let Some(color) = text_override {
+                                let saved = spec.color;
+                                spec.color = color;
+                                paint_text(frame, basis, spec, rect, leaf_clip);
+                                spec.color = saved;
+                            } else {
+                                paint_text(frame, basis, spec, rect, leaf_clip);
+                            }
+                        }
+                        NodeKind::Custom { paint, .. } => {
+                            paint(frame, rect, leaf_clip);
+                        }
+                    }
                 }
             }
 
-            // 3. 普通内侧描边边框。
-            if let Some((width, color)) = style.border
-                && width > 0.0
-                && non_empty(paint_visible)
-            {
-                let inset = rect.inset(width / 2.0, width / 2.0);
-                let shapes = plinth_render::rounded_outline(
-                    inset.x,
-                    inset.y,
-                    inset.w,
-                    inset.h,
-                    style.radius,
-                );
-                frame.stroke(&shapes, width, color, paint_clip);
+            if child_count == 0 {
+                return;
             }
-
-            // 4. 叶节点自身内容绘制。
-            let leaf_clip = if style.clip {
+            if let Some(name) = group_name {
+                groups.push((name, node_hovered));
+            }
+            let child_clip = if style.clip { visible } else { clip };
+            let child_paint_clip = if style.clip {
                 paint_visible
             } else {
                 paint_clip
             };
-            if non_empty(leaf_clip) {
-                let basis = self.basis;
-                match &mut self.entries[index].kind {
-                    NodeKind::Container => {}
-                    NodeKind::Text(spec) => {
-                        paint_text(frame, basis, spec, rect, leaf_clip);
+            let child_origin = (rect.x, rect.y - style.scroll_y);
+            if style.clip && non_empty(child_paint_clip) {
+                frame.within(child_paint_clip, |frame| {
+                    for ci in 0..child_count {
+                        let child = self.entries[index].children[ci];
+                        self.paint_node(
+                            child,
+                            child_origin,
+                            child_clip,
+                            child_paint_clip,
+                            frame,
+                            hits,
+                            hovered,
+                            is_pressed,
+                            is_focused,
+                            modality,
+                            groups,
+                            extract_hit,
+                        );
                     }
-                    NodeKind::Custom { paint, .. } => {
-                        paint(frame, rect, leaf_clip);
-                    }
-                }
-            }
-        }
-
-        // 5. 注册本节点的命中区域（在子节点之前入表，因此子节点若也带 hit 会在逆序查找中优先命中）。
-        if is_visible && let Some(action) = self.entries[index].hit.take() {
-            hits.push(visible, action);
-        }
-
-        // 6. 递归绘制子节点。
-        let children = std::mem::take(&mut self.entries[index].children);
-        if children.is_empty() {
-            return;
-        }
-        let child_clip = if style.clip { visible } else { clip };
-        let child_paint_clip = if style.clip {
-            paint_visible
-        } else {
-            paint_clip
-        };
-        let child_origin = (rect.x, rect.y - style.scroll_y);
-        if style.clip && non_empty(child_paint_clip) {
-            frame.within(child_paint_clip, |frame| {
-                for child in children {
+                });
+            } else {
+                for ci in 0..child_count {
+                    let child = self.entries[index].children[ci];
                     self.paint_node(
                         child,
                         child_origin,
@@ -233,21 +517,86 @@ impl<'a, A> LaidOut<'a, A> {
                         child_paint_clip,
                         frame,
                         hits,
+                        hovered,
+                        is_pressed,
+                        is_focused,
+                        modality,
+                        groups,
+                        extract_hit,
                     );
                 }
-            });
-        } else {
-            for child in children {
-                self.paint_node(
-                    child,
-                    child_origin,
-                    child_clip,
-                    child_paint_clip,
-                    frame,
-                    hits,
-                );
             }
+            if group_name.is_some() {
+                groups.pop();
+            }
+        };
+
+        if effective_opacity < 1.0 {
+            frame.with_opacity(effective_opacity, |frame| draw_contents(frame));
+        } else {
+            draw_contents(frame);
         }
+    }
+}
+
+impl<'a, A: Clone> LaidOut<'a, A> {
+    /// 非破坏性地把已完成布局的树重新绘制到 `frame`，不消费 [`LaidOut`] 以便跨帧复用布局结果。
+    pub fn repaint_at(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+    ) -> HitMap<A> {
+        self.paint_at_with(frame, origin, clip, clip, &mut |slot| slot.clone())
+    }
+
+    /// 非破坏性地结合 [`FrameInput`] 重新绘制整棵树；仅更新指针悬停、激活与焦点状态，跳过 `Taffy` 重排。
+    pub fn repaint_with_input(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        input: FrameInput<'_, A>,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+    {
+        self.paint_with_input_with(frame, origin, clip, clip, input, &mut |slot| slot.clone())
+    }
+
+    /// 非破坏性地仅重绘与脏区 `dirty` 相交的节点，并仍返回完整 [`HitMap`]。
+    pub fn repaint_dirty(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        dirty: Rect,
+    ) -> HitMap<A> {
+        self.paint_at_with(frame, origin, clip, clip.intersect(dirty), &mut |slot| {
+            slot.clone()
+        })
+    }
+
+    /// 非破坏性地结合 [`FrameInput`] 仅重绘与脏区 `dirty` 相交的节点，并仍返回完整 [`HitMap`]。
+    pub fn repaint_dirty_with_input(
+        &mut self,
+        frame: &mut Frame<'_>,
+        origin: (f32, f32),
+        clip: Rect,
+        dirty: Rect,
+        input: FrameInput<'_, A>,
+    ) -> HitMap<A>
+    where
+        A: PartialEq,
+    {
+        self.paint_with_input_with(
+            frame,
+            origin,
+            clip,
+            clip.intersect(dirty),
+            input,
+            &mut |slot| slot.clone(),
+        )
     }
 }
 
@@ -353,6 +702,18 @@ pub fn render<'a, A>(
     laid.paint_at(frame, (bounds.x, bounds.y), bounds)
 }
 
+/// 在固定矩形 `bounds` 内完成布局，并结合 [`FrameInput`] 自动解析悬停、激活与键盘焦点环后绘制。
+pub fn render_with_input<'a, A: PartialEq>(
+    frame: &mut Frame<'_>,
+    basis: TextBasis,
+    bounds: Rect,
+    root: Node<'a, A>,
+    input: FrameInput<'_, A>,
+) -> HitMap<A> {
+    let laid = layout(frame, basis, (Some(bounds.w), Some(bounds.h)), root);
+    laid.paint_with_input(frame, (bounds.x, bounds.y), bounds, input)
+}
+
 /// 在固定矩形 `bounds` 内完成布局，但仅重绘与脏区 `dirty` 相交的节点，返回完整 [`HitMap`]。
 pub fn render_dirty<'a, A>(
     frame: &mut Frame<'_>,
@@ -363,6 +724,19 @@ pub fn render_dirty<'a, A>(
 ) -> HitMap<A> {
     let laid = layout(frame, basis, (Some(bounds.w), Some(bounds.h)), root);
     laid.paint_dirty(frame, (bounds.x, bounds.y), bounds, dirty)
+}
+
+/// 在固定矩形 `bounds` 内完成布局，结合 [`FrameInput`] 仅重绘与脏区 `dirty` 相交的节点并返回完整 [`HitMap`]。
+pub fn render_dirty_with_input<'a, A: PartialEq>(
+    frame: &mut Frame<'_>,
+    basis: TextBasis,
+    bounds: Rect,
+    dirty: Rect,
+    root: Node<'a, A>,
+    input: FrameInput<'_, A>,
+) -> HitMap<A> {
+    let laid = layout(frame, basis, (Some(bounds.w), Some(bounds.h)), root);
+    laid.paint_dirty_with_input(frame, (bounds.x, bounds.y), bounds, dirty, input)
 }
 
 fn build_tree<'a, A>(
@@ -395,6 +769,7 @@ fn build_tree<'a, A>(
         kind: node.kind,
         children: child_indices,
         hit: node.hit,
+        interaction: node.interaction,
     });
     entry_idx
 }

@@ -11,7 +11,7 @@ pub(in crate::view) fn draw_doc_outline_toggle(app: &App, frame: &mut Frame<'_>)
     }
     let p = &app.palette;
     let clip = rect.intersect(app.layout.window);
-    let hovered = app.pointer.hover == Hover::DocAction(DocActionButton::Outline);
+    let hovered = app.shell_hovered(rect, clip);
     draw_button(frame, p, rect, clip, hovered, false);
     let color = if hovered { p.text } else { p.chrome_icon() };
     let (cx, cy) = center(rect);
@@ -41,16 +41,14 @@ fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
     }
     let p = &app.palette;
     let rects = app.doc_action_rects();
-    let any_hovered = rects
-        .iter()
-        .any(|&(_, button)| app.pointer.hover == Hover::DocAction(button));
+    let clip = capsule.intersect(app.layout.window);
+    let any_hovered = rects.iter().any(|&(rect, _)| app.shell_hovered(rect, clip));
     let base_dim = if app.focus_chrome_dimmed() { 0.18 } else { 1.0 };
     let pane_dim = if front || any_hovered { 1.0 } else { 0.72 };
-    let clip = capsule.intersect(app.layout.window);
 
     frame.with_opacity(base_dim * pane_dim, |frame| {
         for (rect, button) in rects {
-            let hovered = app.pointer.hover == Hover::DocAction(button);
+            let hovered = app.shell_hovered(rect, clip);
             let active = front && app.overlays.menu_button == Some(MenuButton::DocMore);
             draw_button(frame, p, rect, clip, hovered, active);
             let color = if active || hovered {

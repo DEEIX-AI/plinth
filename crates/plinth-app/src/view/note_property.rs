@@ -194,17 +194,20 @@ fn render_choices_card(
     let shell_bg = p.text.alpha(if p.dark { 0.075 } else { 0.047 });
 
     // 先从 `app` 拆出 `TextField` 所有权，以便安全嵌入声明式 `field_slot` 回调。
+    let mut frame_input = app.ui_input::<()>();
+    if app.popup().is_some() {
+        frame_input.pointer = None;
+    }
     let mut input = std::mem::take(&mut app.overlays.picker.input);
     let mut ime_cursor = app.ime.cursor;
     let input_text = input.text().trim().to_owned();
 
-    let (selected, scroll, hover, rows, options, chosen) = {
+    let (selected, scroll, rows, options, chosen) = {
         let picker = &app.overlays.picker;
         let popup = picker.property.as_ref().expect("property popup is open");
         (
             picker.selected,
             picker.scroll,
-            app.pointer.hover,
             popup.rows.clone(),
             popup.options.clone(),
             popup.chosen.clone(),
@@ -214,11 +217,9 @@ fn render_choices_card(
     let list_node = build_choices_list(
         p,
         (ui_size, small),
-        parts,
-        (selected, scroll, hover),
-        &rows,
-        &options,
-        &chosen,
+        parts.list.h.max(0.0),
+        (selected, scroll),
+        (&rows, &options, &chosen),
         &input_text,
     );
 
@@ -260,24 +261,20 @@ fn render_choices_card(
         .child(caption_bar)
         .child(list_node);
 
-    let _ = ui::render(frame, basis, rect, tree);
+    let _ = ui::render_with_input(frame, basis, rect, tree, frame_input);
     app.overlays.picker.input = input;
     app.ime.cursor = ime_cursor;
 }
 
 /// 构造虚拟滚动的选项列表子树：只生成可见区间的行节点，行位置与 `PickerParts::row` 严格对齐。
-#[allow(clippy::too_many_arguments)]
 fn build_choices_list<'a>(
     p: &Palette,
     (ui_size, small): (f32, f32),
-    parts: PickerParts,
-    (selected, scroll, hover): (usize, f32, Hover),
-    rows: &[ChoiceRow],
-    options: &'a [String],
-    chosen: &[String],
+    list_h: f32,
+    (selected, scroll): (usize, f32),
+    (rows, options, chosen): (&[ChoiceRow], &'a [String], &[String]),
     input_text: &str,
 ) -> Node<'a, ()> {
-    let list_h = parts.list.h.max(0.0);
     if rows.is_empty() {
         return ui::vstack()
             .w_full()
@@ -297,7 +294,6 @@ fn build_choices_list<'a>(
     let chip_h = (CHOICE_ROW - 8.0).max(0.0);
 
     ui::virtual_list(window, |i| {
-        let active = i == selected || hover == Hover::PickerRow(i);
         let inner = match rows[i] {
             ChoiceRow::Option(index) => {
                 let label = &options[index];
@@ -312,7 +308,6 @@ fn build_choices_list<'a>(
                     .justify_between()
                     .gap(6.0)
                     .rounded(5.0)
-                    .when(active, |n| n.bg(highlight_bg))
                     .child(widgets::chip(label.as_str(), fg, bg, ui_size, chip_h))
                     .when(checked, |n| {
                         n.child(
@@ -335,7 +330,6 @@ fn build_choices_list<'a>(
                     .items_center()
                     .rounded(5.0)
                     .overflow_hidden()
-                    .when(active, |n| n.bg(highlight_bg))
                     .child(
                         ui::text(label)
                             .min_w(0.0)
@@ -350,14 +344,17 @@ fn build_choices_list<'a>(
                 .px(8.0)
                 .items_center()
                 .rounded(5.0)
-                .when(active, |n| n.bg(highlight_bg))
                 .child(
                     ui::text(t!("properties-clear"))
                         .text_size(small)
                         .line_height(CHOICE_ROW - 2.0)
                         .color(p.text_dim),
                 ),
-        };
+        }
+        .when(i == selected, |n| n.bg(highlight_bg))
+        .when(i != selected, |n| {
+            n.group_hover("choice-row", move |s| s.bg(highlight_bg))
+        });
 
         ui::hstack()
             .w_full()
@@ -365,6 +362,7 @@ fn build_choices_list<'a>(
             .px(5.0)
             .py(1.0)
             .flex_shrink(0.0)
+            .group("choice-row")
             .child(inner)
     })
     .h(list_h)
@@ -390,24 +388,17 @@ fn render_calendar(
     let week_h = CALENDAR_WEEK * scale;
     let footer_h = (CALENDAR_FOOTER * scale).max(0.0);
     let small = app.fonts.ui_small;
-    let hover = app.pointer.hover;
+    let hover_bg = hover_tint(p);
 
     let cell_btn =
         |part: CalendarPart, weight: f32, content: Node<'static, PickerPart>, selected: bool| {
             let target = PickerPart::PropertyCalendar(part);
-            let hovered = hover == Hover::PickerPart(target);
-            let bg = if selected {
-                Some(p.accent_fill)
-            } else if hovered {
-                Some(hover_tint(p))
-            } else {
-                None
-            };
             ui::hstack()
                 .flex_weight(weight)
                 .h_full()
                 .px(2.0)
                 .py(1.0)
+                .group("cal-cell")
                 .hit(target)
                 .child(
                     ui::hstack()
@@ -416,7 +407,10 @@ fn render_calendar(
                         .items_center()
                         .justify_center()
                         .rounded(5.0)
-                        .when_some(bg, |n, color| n.bg(color))
+                        .when(selected, |n| n.bg(p.accent_fill))
+                        .when(!selected, |n| {
+                            n.group_hover("cal-cell", move |s| s.bg(hover_bg))
+                        })
                         .child(content),
                 )
         };
@@ -547,5 +541,9 @@ fn render_calendar(
         .children(weeks)
         .child(footer);
 
-    ui::render(frame, basis, area, tree).into_entries()
+    let mut frame_input = app.ui_input();
+    if app.popup().is_some() {
+        frame_input.pointer = None;
+    }
+    ui::render_with_input(frame, basis, area, tree, frame_input).into_entries()
 }

@@ -49,12 +49,12 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         return;
     };
     let view = dialog.kind.view();
-    let (hover, focus, plan) = (dialog.hover, dialog.focus, app.form_plan(dialog));
+    let (focus, plan) = (dialog.focus, app.form_plan(dialog));
     let error = dialog.error.clone();
     let card = layout.card;
     frame.rounded(card, p.editor_bg, RADIUS_CARD);
 
-    render_dialog_header(app, frame, layout.header, &view.title, hover);
+    render_dialog_header(app, frame, layout.header, &view.title);
 
     let labels = (view.values.iter().map(|v| v.label)).chain(view.inputs.iter().map(|i| i.label));
     render_right_labels(app, frame, &layout.labels, labels);
@@ -79,7 +79,6 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
         error.as_deref(),
         plan.confirm,
         plan.enabled,
-        hover,
     );
     let ring = match focus {
         DialogPart::Cancel => Some(layout.cancel),
@@ -98,25 +97,14 @@ fn draw_question(app: &mut App, frame: &mut Frame<'_>, layout: &DialogLayout) {
 }
 
 /// 用声明式 [`widgets::dialog_header`] 绘制标题行与关闭按钮。
-fn render_dialog_header(
-    app: &App,
-    frame: &mut Frame<'_>,
-    header: Rect,
-    title: &str,
-    hover: Option<DialogPart>,
-) {
-    let node = widgets::dialog_header(
-        &app.palette,
-        app.fonts.ui,
-        title,
-        hover == Some(DialogPart::Close),
-        DialogPart::Close,
-    );
-    let _ = ui::render(
+fn render_dialog_header(app: &App, frame: &mut Frame<'_>, header: Rect, title: &str) {
+    let node = widgets::dialog_header(&app.palette, app.fonts.ui, title, DialogPart::Close);
+    let _ = ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
         header,
         node,
+        app.ui_input(),
     );
 }
 
@@ -149,7 +137,6 @@ fn render_dialog_footer(
     error: Option<&str>,
     confirm: &str,
     enabled: bool,
-    hover: Option<DialogPart>,
 ) {
     let footer_rect = Rect::new(
         layout.card.x + SETTINGS_PAD,
@@ -166,22 +153,21 @@ fn render_dialog_footer(
             label: Cow::Borrowed(t!("common-cancel")),
             kind: ButtonKind::Normal,
             enabled: true,
-            hovered: hover == Some(DialogPart::Cancel),
             action: DialogPart::Cancel,
         },
         ButtonSpec {
             label: Cow::Borrowed(confirm),
             kind: ButtonKind::Primary,
             enabled,
-            hovered: hover == Some(DialogPart::Confirm),
             action: DialogPart::Confirm,
         },
     );
-    let _ = ui::render(
+    let _ = ui::render_with_input(
         frame,
         ui::text_basis(app.fonts.ui, app.metrics.ui),
         footer_rect,
         node,
+        app.ui_input(),
     );
 }
 

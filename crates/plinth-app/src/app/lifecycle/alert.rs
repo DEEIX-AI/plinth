@@ -73,8 +73,6 @@ pub(crate) struct InAppAlert {
     pub suppression: Option<String>,
     /// 勾选框是否勾上。
     pub checked: bool,
-    /// 鼠标停在的部分。
-    pub hover: Option<AlertPart>,
     /// 本帧声明式绘制产出的可点击命中表。
     pub hits: crate::ui::HitMap<AlertPart>,
     done: AlertDone,
@@ -202,7 +200,6 @@ impl App {
             buttons,
             suppression: suppression.map(|(text, _)| text.to_owned()),
             checked: suppression.is_some_and(|(_, checked)| checked),
-            hover: None,
             hits: crate::ui::HitMap::default(),
             done: Box::new(done),
         });
@@ -241,14 +238,17 @@ impl App {
         }
     }
 
-    /// 鼠标移到 `(x, y)`：窗口内的提示框打开时返回 `true`，并只更新提示框的悬停状态。
-    pub(in crate::app) fn alert_mouse_move(&mut self, x: f32, y: f32) -> bool {
-        let Some(alert) = &mut self.overlays.alert else {
+    /// 鼠标移到 `next`：窗口内的提示框打开时返回 `true`，命中变化时请求重绘。
+    pub(in crate::app) fn alert_mouse_move(
+        &mut self,
+        prev: Option<(f32, f32)>,
+        next: (f32, f32),
+        modality_flipped: bool,
+    ) -> bool {
+        let Some(alert) = &self.overlays.alert else {
             return false;
         };
-        let part = alert.part_at(x, y);
-        if part != alert.hover {
-            alert.hover = part;
+        if modality_flipped || alert.hits.hover_changed(prev, Some(next)) {
             self.request_overlay_redraw();
         }
         true

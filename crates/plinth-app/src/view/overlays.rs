@@ -48,7 +48,7 @@ fn draw_search_bar(
     let bar = app.layout.search;
     let parts = SearchParts::new(bar);
     let search = &app.bars.search;
-    let hovered = |button| app.pointer.hover == Hover::Search(button);
+    let hovered = |button| app.shell_hovered(parts.rect(button), bar);
     let expanded = parts.replace_field.w > 0.0;
     let can_replace = app.can_replace();
     draw_card(frame, p, bar, RADIUS_BAR, p.popup_bg);
@@ -174,17 +174,16 @@ fn draw_search_bar(
         (true, false) => p.text_muted,
     };
     icons::filter(frame, center(parts.filter), filter_color, bar);
-    draw_button(
+    draw_cpui_close_button(
+        app,
         frame,
-        p,
         parts.close,
+        7.0,
         bar,
-        hovered(SearchButton::Close),
-        false,
+        app.shell_ui_input_in(bar),
     );
     icons::chevron(frame, center(parts.prev), 8.0, Direction::Up, step, bar);
     icons::chevron(frame, center(parts.next), 8.0, Direction::Down, step, bar);
-    icons::close(frame, center(parts.close), 7.0, p.text_muted, bar);
 
     if !expanded {
         return caret;
@@ -296,7 +295,7 @@ pub(super) fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usiz
     if i == app.overlays.picker.selected {
         return;
     }
-    if app.pointer.hover == Hover::PickerRow(i) {
+    if app.picker_hovered(row, clip) {
         frame.rect_clipped(row.inset(6.0, 1.0), app.palette.hover, RADIUS_ROW, clip);
     }
 }
@@ -953,12 +952,8 @@ fn draw_folder_rows(
         let clip = row.intersect(list);
         let forget = PickerPart::ForgetFolder(i);
         let selected = i == app.overlays.picker.selected;
-        let hovered = matches!(app.pointer.hover,
-            Hover::PickerRow(r) | Hover::PickerPart(PickerPart::ForgetFolder(r)) if r == i);
+        let hovered = app.picker_hovered(row, clip);
         draw_pick_row(app, frame, row, i, clip);
-        if !selected && app.pointer.hover == Hover::PickerPart(forget) {
-            frame.rect_clipped(row.inset(6.0, 1.0), p.hover, RADIUS_ROW, clip);
-        }
 
         // 目录图标与文件列表的文件图标、输入框的放大镜在同一条竖直轴线上。
         let cy = icon_center_y(app, row, app.fonts.ui);
@@ -987,9 +982,7 @@ fn draw_folder_rows(
             row.h - 4.0,
         );
         if selected || hovered {
-            let over = app.pointer.hover == Hover::PickerPart(forget);
-            draw_button(frame, p, close, clip, over, false);
-            icons::close(frame, center(close), 6.5, p.text_muted, clip);
+            draw_cpui_close_button(app, frame, close, 6.5, clip, app.picker_ui_input_in(clip));
             hits.push((close, forget));
         }
 
@@ -1096,26 +1089,20 @@ pub(super) fn draw_conflict(
     let top = app.overlay_top() + NOTICE_MARGIN;
     let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
     let icon_cy = text_icon_center_y(app, card, font, &message);
-    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let basis = ctx.basis;
 
     let button_nodes = ConflictAction::ALL.iter().map(|&action| {
-        let hovered = app.pointer.hover == Hover::ConflictButton(action);
-        let mut button = ui::hstack()
-            .h(BUTTON_SMALL)
+        use crate::ui::{ButtonVariants, Sizable, Widget};
+        crate::ui::widgets::Button::new(action.label(), action)
+            .ghost()
+            .small()
             .px(8.0)
-            .items_center()
-            .rounded(RADIUS_ROW)
-            .hit(action)
-            .child(
-                ui::text(action.label())
-                    .text_size(font)
-                    .color(p.accent)
-                    .flex_shrink(0.0),
-            );
-        if hovered {
-            button = button.bg(p.hover);
-        }
-        button
+            .radius(RADIUS_ROW)
+            .text_size(font)
+            .text_color(p.accent)
+            .build(ctx)
     });
 
     let tree = ui::hstack()
@@ -1126,6 +1113,7 @@ pub(super) fn draw_conflict(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
             move |frame, slot, clip| {
@@ -1146,7 +1134,7 @@ pub(super) fn draw_conflict(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render(frame, basis, card, tree);
+    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
     Some((card, hits.into_entries()))
 }
 
@@ -1184,26 +1172,20 @@ pub(super) fn draw_deleted(
     let top = app.overlay_top() + NOTICE_MARGIN;
     let card = Rect::new(area.right() - NOTICE_MARGIN - width, top, width, 36.0);
     let icon_cy = text_icon_center_y(app, card, font, &message);
-    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let basis = ctx.basis;
 
     let button_nodes = DeletedAction::ALL.iter().map(|&action| {
-        let hovered = app.pointer.hover == Hover::DeletedButton(action);
-        let mut button = ui::hstack()
-            .h(BUTTON_SMALL)
+        use crate::ui::{ButtonVariants, Sizable, Widget};
+        crate::ui::widgets::Button::new(action.label(), action)
+            .ghost()
+            .small()
             .px(8.0)
-            .items_center()
-            .rounded(RADIUS_ROW)
-            .hit(action)
-            .child(
-                ui::text(action.label())
-                    .text_size(font)
-                    .color(p.accent)
-                    .flex_shrink(0.0),
-            );
-        if hovered {
-            button = button.bg(p.hover);
-        }
-        button
+            .radius(RADIUS_ROW)
+            .text_size(font)
+            .text_color(p.accent)
+            .build(ctx)
     });
 
     let tree = ui::hstack()
@@ -1214,6 +1196,7 @@ pub(super) fn draw_deleted(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .occlude()
         .child(ui::custom(
             (NOTICE_TEXT_X, card.h),
             move |frame, slot, clip| {
@@ -1234,7 +1217,7 @@ pub(super) fn draw_deleted(
                 .flex_shrink(0.0)
                 .children(button_nodes),
         );
-    let hits = ui::render(frame, basis, card, tree);
+    let hits = ui::render_with_input(frame, basis, card, tree, app.shell_ui_input());
     Some((card, hits.into_entries()))
 }
 
@@ -1291,7 +1274,9 @@ fn draw_notice(
     // 浮层统一用白底卡片，只用图标的颜色区分提示的种类，不整块铺底色。
     let size = app.fonts.ui;
     let icon_cy = text_icon_center_y(app, rect, size, &message);
-    let basis = ui::text_basis(app.fonts.ui, app.metrics.ui);
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let basis = ctx.basis;
     let icon_slot = ui::custom((NOTICE_TEXT_X, rect.h), move |frame, slot, clip| {
         let icon = (slot.x + NOTICE_ICON_X, icon_cy);
         match mark {
@@ -1309,6 +1294,7 @@ fn draw_notice(
         .bg(p.popup_bg)
         .rounded(RADIUS_BAR)
         .card_frame(p.card_frame())
+        .occlude()
         .child(icon_slot)
         .child(
             ui::text(message.into_owned())
@@ -1317,25 +1303,18 @@ fn draw_notice(
                 .flex_shrink(0.0),
         );
     if let Some(label) = label {
-        let mut button = ui::hstack()
-            .h(BUTTON_SMALL)
+        use crate::ui::{ButtonVariants, Sizable, Widget};
+        let button = crate::ui::widgets::Button::new(label, ())
+            .ghost()
+            .small()
             .px(8.0)
-            .mr(8.0)
-            .items_center()
-            .rounded(RADIUS_ROW)
-            .flex_shrink(0.0)
-            .hit(())
-            .child(
-                ui::text(label)
-                    .text_size(size)
-                    .color(p.accent)
-                    .flex_shrink(0.0),
-            );
-        if app.pointer.hover == Hover::NoticeButton {
-            button = button.bg(p.hover);
-        }
+            .radius(RADIUS_ROW)
+            .text_size(size)
+            .text_color(p.accent)
+            .build(ctx)
+            .mr(8.0);
         tree = tree.child(ui::spacer()).child(button);
     }
-    let hits = ui::render(frame, basis, rect, tree);
+    let hits = ui::render_with_input(frame, basis, rect, tree, app.shell_ui_input());
     (rect, hits.rect_of(&()))
 }

@@ -10,7 +10,7 @@ use crate::app::settings::FontFilter;
 use crate::field::TextField;
 use crate::icons::Direction;
 use crate::layout::fonts::FONT_CATALOG_ROW_H;
-use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, SettingsPart, settings_thumb};
+use crate::layout::{FontSubpageLayout, Setting, SettingsLayout, settings_thumb};
 
 pub(super) fn draw(
     app: &mut App,
@@ -128,7 +128,6 @@ fn draw_chain_section(
             specimen_rect.intersect(clip),
         );
 
-        let reset_hovered = app.settings.hover == Some(SettingsPart::FontChainReset);
         widgets::button_sized(
             app,
             frame,
@@ -137,7 +136,6 @@ fn draw_chain_section(
             app.fonts.ui_small,
             ButtonRole::Normal,
             true,
-            reset_hovered,
             clip,
         );
     }
@@ -162,7 +160,6 @@ fn draw_chain_section(
             app,
             frame,
             row_layout.up,
-            SettingsPart::FontChainUp(i),
             i > 0,
             clip,
             |frame, center, color, clip| {
@@ -173,7 +170,6 @@ fn draw_chain_section(
             app,
             frame,
             row_layout.down,
-            SettingsPart::FontChainDown(i),
             i + 1 < len,
             clip,
             |frame, center, color, clip| {
@@ -184,7 +180,6 @@ fn draw_chain_section(
             app,
             frame,
             row_layout.remove,
-            SettingsPart::FontChainRemove(i),
             true,
             clip,
             |frame, center, color, clip| {
@@ -243,13 +238,12 @@ fn draw_chain_icon_btn(
     app: &App,
     frame: &mut Frame<'_>,
     rect: Rect,
-    part: SettingsPart,
     enabled: bool,
     clip: Rect,
     icon: impl FnOnce(&mut Frame<'_>, (f32, f32), Color, Rect),
 ) {
     let p = &app.palette;
-    let hovered = enabled && app.settings.hover == Some(part);
+    let hovered = enabled && widgets::hovered_rect(app, rect, clip, None);
     if hovered {
         frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
     }
@@ -273,7 +267,6 @@ fn draw_catalog_section(
     widgets::card_surface(frame, p, sub.catalog_card, clip);
 
     let search_focused = app.focus == Focus::FontSearch;
-    let clear_hovered = app.settings.hover == Some(SettingsPart::FontCatalogSearchClear);
     let mut search_field = app
         .settings
         .font_subpage_mut()
@@ -287,7 +280,6 @@ fn draw_catalog_section(
         t!("settings-font-search-placeholder"),
         search_focused,
         sub.search_clear,
-        clear_hovered,
         sub.search.right() - 8.0,
     );
     if let Some(s) = app.settings.font_subpage_mut() {
@@ -298,10 +290,6 @@ fn draw_catalog_section(
         .settings
         .font_subpage()
         .map_or(FontFilter::All, |s| s.filter);
-    let hovered_filter = match app.settings.hover {
-        Some(SettingsPart::FontCatalogFilter(f)) => Some(f.index()),
-        _ => None,
-    };
     let segs: Vec<Rect> = sub.filter_rects.iter().map(|(_, r)| *r).collect();
     let labels: Vec<&str> = sub.filter_rects.iter().map(|(f, _)| f.label()).collect();
     widgets::segmented_pills(
@@ -311,11 +299,10 @@ fn draw_catalog_section(
         &segs,
         &labels,
         active_filter.index(),
-        hovered_filter,
+        None,
         None,
         clip,
     );
-    let refresh_hovered = app.settings.hover == Some(SettingsPart::FontCatalogRefresh);
     widgets::button_sized(
         app,
         frame,
@@ -324,7 +311,6 @@ fn draw_catalog_section(
         app.fonts.ui_small,
         ButtonRole::Normal,
         true,
-        refresh_hovered,
         clip,
     );
 
@@ -377,7 +363,7 @@ fn draw_catalog_section(
             continue;
         };
         let rank = app.active_font_chain_position(&family.name);
-        let hovered = app.settings.hover == Some(SettingsPart::FontCatalogRow(installed_idx));
+        let hovered = widgets::hovered_rect(app, row, clip, None);
         if hovered {
             frame.rect_clipped(row, p.hover, RADIUS_ROW, clip);
         } else if rank.is_some() {

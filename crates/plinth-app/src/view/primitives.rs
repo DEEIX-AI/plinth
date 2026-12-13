@@ -154,6 +154,35 @@ pub(in crate::view) fn draw_button(
     }
 }
 
+/// 使用 `plinth-cpui` [`plinth_cpui::widgets::IconButton::close`] 绘制统一关闭按钮（零 `hovered` 参数）。
+pub(in crate::view) fn draw_cpui_close_button(
+    app: &App,
+    frame: &mut Frame<'_>,
+    rect: Rect,
+    icon_size: f32,
+    clip: Rect,
+    input: plinth_cpui::FrameInput<'_, ()>,
+) {
+    use plinth_cpui::Widget as _;
+    use plinth_cpui::widgets::IconButton;
+
+    let clipped = rect.intersect(clip);
+    if clipped.w <= 0.0 || clipped.h <= 0.0 {
+        return;
+    }
+    let theme = app.palette.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let node = IconButton::close(())
+        .button_size(rect.w.min(rect.h))
+        .icon_size(icon_size)
+        .build(ctx)
+        .w(rect.w)
+        .h(rect.h);
+    frame.within(clip, |frame| {
+        let _ = plinth_cpui::render_with_input(frame, ctx.basis, rect, node, input);
+    });
+}
+
 /// 绘制选项开关（`Aa`、`ab`、`.*`）的底色：打开时用淡强调色，悬停时再叠加一层浅色。
 pub(in crate::view) fn draw_toggle(
     frame: &mut Frame<'_>,

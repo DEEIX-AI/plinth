@@ -5,8 +5,9 @@ use std::borrow::Cow;
 use plinth_render::{Color, FontKind, Frame, Rect, rounded_outline};
 
 use super::Theme;
+use super::traits::{Elevation, Sizable, Size, UiCtx, Widget};
 use crate::layout::TextBasis;
-use crate::node::{Node, hstack, text};
+use crate::node::{Node, hstack, text, vstack};
 
 /// 徽标（Pill / Badge）色调分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +18,125 @@ pub enum BadgeTone {
     Accent,
     /// 成功色（用于已完成或健康状态）。
     Success,
+    /// 警告色（用于注意或待核实状态）。
+    Warning,
+    /// 危险 / 错误色（用于失败或破坏性标识）。
+    Danger,
+}
+
+/// 声明式胶囊状态徽标 Builder。
+pub struct Badge<'a> {
+    label: Cow<'a, str>,
+    tone: BadgeTone,
+    size: Size,
+    height: Option<f32>,
+}
+
+impl<'a> Badge<'a> {
+    /// 创建一个胶囊徽标。
+    pub fn new(label: impl Into<Cow<'a, str>>) -> Self {
+        Self {
+            label: label.into(),
+            tone: BadgeTone::Neutral,
+            size: Size::Medium,
+            height: None,
+        }
+    }
+
+    /// 设置徽标语义色调。
+    pub fn tone(mut self, tone: BadgeTone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    /// 覆盖徽标高度（逻辑像素）。
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+}
+
+impl Sizable for Badge<'_> {
+    fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for Badge<'a> {
+    fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let height = self.height.unwrap_or(match self.size {
+            Size::Small => 18.0,
+            Size::Medium => 20.0,
+            Size::Large => 24.0,
+        });
+        let font_size = match self.size {
+            Size::Small => (ctx.font_small - 1.0).max(9.0),
+            Size::Medium => ctx.font_small,
+            Size::Large => ctx.font_size,
+        };
+        badge(ctx.theme, font_size, height, self.label, self.tone)
+    }
+}
+
+/// 声明式通用卡片容器 Builder，支持视觉海拔（[`Elevation`]）、内边距与遮挡阻断。
+pub struct Card<'a, A> {
+    child: Node<'a, A>,
+    elevation: Elevation,
+    padding: Option<f32>,
+    gap: Option<f32>,
+    occlude: bool,
+}
+
+impl<'a, A> Card<'a, A> {
+    /// 创建一个包纳 `child` 的卡片容器。
+    pub fn new(child: Node<'a, A>) -> Self {
+        Self {
+            child,
+            elevation: Elevation::Surface,
+            padding: None,
+            gap: None,
+            occlude: false,
+        }
+    }
+
+    /// 设置卡片表面海拔层级。
+    pub fn elevation(mut self, elevation: Elevation) -> Self {
+        self.elevation = elevation;
+        self
+    }
+
+    /// 设置卡片统一四边内边距（逻辑像素）。
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.padding = Some(padding);
+        self
+    }
+
+    /// 设置子项垂直间距（逻辑像素）。
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.gap = Some(gap);
+        self
+    }
+
+    /// 启用或关闭悬停遮挡拦截（`.occlude()`）。
+    pub fn occlude(mut self, occlude: bool) -> Self {
+        self.occlude = occlude;
+        self
+    }
+}
+
+impl<'a, A> Widget<'a, A> for Card<'a, A> {
+    fn build(self, ctx: UiCtx<'_>) -> Node<'a, A> {
+        let theme = ctx.theme;
+        vstack()
+            .bg(theme.elevation_bg(self.elevation))
+            .rounded(theme.card_radius)
+            .border(1.0, theme.surface_border)
+            .when_some(self.padding, Node::p)
+            .when_some(self.gap, Node::gap)
+            .when(self.occlude, Node::occlude)
+            .child(self.child)
+    }
 }
 
 /// 在 `rect` 内绘制圆角分组卡片底面、1 像素发丝轮廓线与浅色底缘轻投影线。
@@ -61,13 +181,23 @@ pub fn paint_inset_surface(
 
 fn badge_colors(theme: &Theme, tone: BadgeTone) -> (Color, Option<Color>, Color) {
     match tone {
-        BadgeTone::Neutral => (theme.pill_bg(false), None, theme.text_muted),
+        BadgeTone::Neutral => (theme.element_bg, None, theme.text_muted),
         BadgeTone::Accent => (
             theme.accent.alpha(if theme.dark { 0.18 } else { 0.11 }),
             Some(theme.accent.alpha(0.32)),
             theme.accent,
         ),
         BadgeTone::Success => (theme.success.alpha(0.12), None, theme.success),
+        BadgeTone::Warning => (
+            theme.warning.alpha(if theme.dark { 0.18 } else { 0.12 }),
+            Some(theme.warning.alpha(0.32)),
+            theme.warning,
+        ),
+        BadgeTone::Danger => (
+            theme.error.alpha(if theme.dark { 0.18 } else { 0.11 }),
+            Some(theme.error.alpha(0.32)),
+            theme.error,
+        ),
     }
 }
 

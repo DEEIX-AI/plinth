@@ -5,9 +5,7 @@ use plinth_theme::{Palette, Rgba, contrast};
 
 use super::super::*;
 use super::widgets;
-use crate::app::settings::theme_studio::ThemeStudioPart;
 use crate::app::settings::theme_studio::meta::hsv_to_rgba;
-use crate::layout::SettingsPart;
 use crate::layout::theme_studio::ColorPickerLayout;
 
 const WHITE: Rgba = Rgba::hex(0xFFFFFF);
@@ -55,12 +53,7 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
     );
     frame.stroke(&p_outline, 0.9, p.border, clip);
 
-    let close_hov =
-        app.settings.hover == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerClose));
-    if close_hov {
-        frame.rect_clipped(cp.close_rect, p.hover, RADIUS_ROW, clip);
-    }
-    icons::close(frame, center(cp.close_rect), 5.8, p.text_muted, clip);
+    widgets::close_button(app, frame, cp.close_rect, 5.8, clip, None);
 
     let card_c = app
         .settings
@@ -172,11 +165,7 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
     );
 
     // 5. 语义变量快捷绑定胶囊 (`$frame`, `$card`, `$text`, ...)
-    for &(idx, rect, label) in &cp.semantic_rects {
-        let hovered = app.settings.hover
-            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSemantic(
-                idx,
-            )));
+    for &(_idx, rect, label) in &cp.semantic_rects {
         widgets::button_sized(
             app,
             frame,
@@ -185,17 +174,13 @@ pub(super) fn draw_popover(app: &App, frame: &mut Frame<'_>, cp: &ColorPickerLay
             11.0,
             ButtonRole::Normal,
             true,
-            hovered,
             clip,
         );
     }
 
     // 6. 协调快速色卡
-    for &(idx, rect, col) in &cp.swatch_rects {
-        let hovered = app.settings.hover
-            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::PickerSwatch(
-                idx,
-            )));
+    for &(_idx, rect, col) in &cp.swatch_rects {
+        let hovered = widgets::hovered_rect(app, rect, clip, None);
         frame.rect_clipped(rect, col, 4.0, clip);
         let so = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, 4.0);
         frame.stroke(

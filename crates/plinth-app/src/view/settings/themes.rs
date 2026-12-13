@@ -4,7 +4,7 @@ use plinth_i18n::t;
 use plinth_render::Frame;
 
 use super::*;
-use crate::layout::{SettingsLayout, SettingsPage, SettingsPart};
+use crate::layout::{SettingsLayout, SettingsPage};
 
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
     if layout.page != SettingsPage::Appearance || layout.searching {
@@ -23,7 +23,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
         t!("settings-theme-mix-shuffle"),
         ButtonRole::Normal,
         true,
-        app.settings.hover == Some(SettingsPart::ThemeMixShuffle),
         clip,
     );
     if let Some(save) = bar.save {
@@ -34,7 +33,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             t!("settings-theme-mix-save"),
             ButtonRole::Primary,
             true,
-            app.settings.hover == Some(SettingsPart::ThemeMixSave),
             clip,
         );
     }
@@ -46,7 +44,6 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             t!("settings-theme-mix-reset"),
             ButtonRole::Normal,
             true,
-            app.settings.hover == Some(SettingsPart::ThemeMixReset),
             clip,
         );
     }

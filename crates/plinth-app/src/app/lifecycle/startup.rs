@@ -115,6 +115,7 @@ impl App {
                 cursor_icon: CursorIcon::Default,
                 drag_scrolled_at: None,
                 cursor_inside: false,
+                modality: crate::ui::InputModality::Mouse,
             },
             touch: Default::default(),
             window: Default::default(),

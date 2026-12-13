@@ -8,10 +8,12 @@ use plinth_render::{FontKind, Frame, Rect};
 use super::super::*;
 use super::widgets;
 use crate::app::Focus;
-use crate::app::settings::theme_studio::{ThemeStudioPart, ThemeStudioTab};
+use crate::app::settings::theme_studio::ThemeStudioTab;
 use crate::icons::Direction;
 use crate::layout::theme_studio::{StudioRow, ThemeStudioLayout};
-use crate::layout::{Setting, SettingsLayout, SettingsPart, settings_thumb};
+use crate::layout::{Setting, SettingsLayout, settings_thumb};
+use plinth_cpui::widgets::Stepper;
+use plinth_cpui::{Sizable as _, Widget as _, render_with_input};
 
 pub(super) fn draw(
     app: &mut App,
@@ -19,6 +21,8 @@ pub(super) fn draw(
     layout: &SettingsLayout,
     sub: &ThemeStudioLayout,
 ) -> Option<Rect> {
+    let occluder = sub.color_picker.as_ref().map(|cp| cp.card);
+
     // 1. 顶部固定吸顶区（极性分段切换 + 操作按钮 + 6 分页 + 错误提示）
     let sticky_clip = Rect::new(
         sub.full_body.x,
@@ -27,7 +31,7 @@ pub(super) fn draw(
         (sub.scroll_body.y - sub.full_body.y).max(0.0),
     );
     frame.within(sticky_clip, |frame| {
-        draw_top_controls(app, frame, sub, sticky_clip);
+        draw_top_controls(app, frame, sub, sticky_clip, occluder);
     });
     if let Some(div) = sub.sticky_divider {
         frame.rect(div, widgets::hairline(&app.palette));
@@ -35,7 +39,7 @@ pub(super) fn draw(
 
     // 2. 下方独立可滚动内容区
     let clip = sub.scroll_body;
-    let mut caret = frame.within(clip, |frame| draw_content(app, frame, sub, clip));
+    let mut caret = frame.within(clip, |frame| draw_content(app, frame, sub, clip, occluder));
 
     let thumb = settings_thumb(clip, app.settings.scroll, sub.max_scroll());
     let look = app.scrollbar_look(
@@ -61,16 +65,16 @@ pub(super) fn draw(
     caret
 }
 
-fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, clip: Rect) {
+fn draw_top_controls(
+    app: &App,
+    frame: &mut Frame<'_>,
+    sub: &ThemeStudioLayout,
+    clip: Rect,
+    occluder: Option<Rect>,
+) {
     let p = &{ app.palette };
     if sub.polarity_track.bottom() >= clip.y && sub.polarity_track.y <= clip.bottom() {
         let dark = app.settings.theme_studio().is_some_and(|s| s.draft.dark);
-        let hovered_idx = match app.settings.hover {
-            Some(SettingsPart::ThemeStudio(ThemeStudioPart::SetPolarity(d))) => {
-                Some(usize::from(d))
-            }
-            _ => None,
-        };
         let segs = [sub.polarity_rects[0].1, sub.polarity_rects[1].1];
         let labels = [t!("settings-theme-light"), t!("settings-theme-dark")];
         widgets::segmented_pills(
@@ -80,17 +84,16 @@ fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, 
             &segs,
             &labels,
             usize::from(dark),
-            hovered_idx,
+            occluder,
             None,
             clip,
         );
     }
 
-    for (part, rect, label, primary, enabled) in &sub.action_buttons {
+    for (_part, rect, label, primary, enabled) in &sub.action_buttons {
         if rect.bottom() < clip.y || rect.y > clip.bottom() {
             continue;
         }
-        let hovered = app.settings.hover == Some(SettingsPart::ThemeStudio(*part));
         widgets::button_sized(
             app,
             frame,
@@ -103,7 +106,6 @@ fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, 
                 ButtonRole::Normal
             },
             *enabled,
-            hovered,
             clip,
         );
     }
@@ -113,10 +115,6 @@ fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, 
             .settings
             .theme_studio()
             .map_or(ThemeStudioTab::Recipes, |s| s.tab);
-        let hovered_idx = match app.settings.hover {
-            Some(SettingsPart::ThemeStudio(ThemeStudioPart::Tab(t))) => Some(t.index()),
-            _ => None,
-        };
         let segs: Vec<Rect> = sub.tab_rects.iter().map(|(_, r)| *r).collect();
         let labels: Vec<&str> = sub.tab_rects.iter().map(|(t, _)| t.label()).collect();
         widgets::segmented_pills(
@@ -126,7 +124,7 @@ fn draw_top_controls(app: &App, frame: &mut Frame<'_>, sub: &ThemeStudioLayout, 
             &segs,
             &labels,
             active_tab.index(),
-            hovered_idx,
+            occluder,
             None,
             clip,
         );
@@ -150,6 +148,7 @@ fn draw_content(
     frame: &mut Frame<'_>,
     sub: &ThemeStudioLayout,
     clip: Rect,
+    occluder: Option<Rect>,
 ) -> Option<Rect> {
     let p = &{ app.palette };
     for (rect, title) in &sub.headings {
@@ -167,7 +166,7 @@ fn draw_content(
     for row in &sub.rows {
         match row {
             StudioRow::Layer {
-                dim,
+                dim: _,
                 row,
                 lock,
                 reroll,
@@ -195,8 +194,6 @@ fn draw_content(
                         ButtonRole::Normal
                     },
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::ToggleLock(*dim))),
                     clip,
                 );
                 widgets::button_sized(
@@ -207,10 +204,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     ButtonRole::Normal,
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::RerollLayer(
-                            *dim,
-                        ))),
                     clip,
                 );
                 let text_x = row.x + SETTINGS_INSET;
@@ -234,14 +227,11 @@ fn draw_content(
                 }
             }
             StudioRow::BuiltinGrid { items } => {
-                for (idx, rect, name, card_c, accent_c, active) in items {
+                for (_idx, rect, name, card_c, accent_c, active) in items {
                     if rect.bottom() < clip.y || rect.y > clip.bottom() {
                         continue;
                     }
-                    let hovered = app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::BuiltinPreset(
-                            *idx,
-                        )));
+                    let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
                     let bg = if *active {
                         p.selected
                     } else if hovered {
@@ -266,12 +256,11 @@ fn draw_content(
                 }
             }
             StudioRow::StyleGrid { items } => {
-                for (id, rect, name, desc, active) in items {
+                for (_id, rect, name, desc, active) in items {
                     if rect.bottom() < clip.y || rect.y > clip.bottom() {
                         continue;
                     }
-                    let hovered = app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::StylePreset(*id)));
+                    let hovered = widgets::hovered_rect(app, *rect, clip, occluder);
                     let bg = if *active {
                         p.selected
                     } else if hovered {
@@ -311,7 +300,7 @@ fn draw_content(
                 }
             }
             StudioRow::SectionToggle {
-                section,
+                section: _,
                 row,
                 label,
                 count,
@@ -320,10 +309,7 @@ fn draw_content(
                 if row.bottom() < clip.y || row.y > clip.bottom() {
                     continue;
                 }
-                let hovered = app.settings.hover
-                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::ToggleSection(
-                        *section,
-                    )));
+                let hovered = widgets::hovered_rect(app, *row, clip, occluder);
                 if hovered {
                     frame.rect_clipped(*row, p.hover, RADIUS_ROW, clip);
                 }
@@ -365,10 +351,6 @@ fn draw_content(
                         .settings
                         .theme_studio()
                         .is_some_and(|s| s.selected_heading == *lvl);
-                    let hovered = app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SelectHeading(
-                            *lvl,
-                        )));
                     widgets::button_sized(
                         app,
                         frame,
@@ -381,7 +363,6 @@ fn draw_content(
                             ButtonRole::Normal
                         },
                         true,
-                        hovered,
                         clip,
                     );
                 }
@@ -414,10 +395,7 @@ fn draw_content(
                 );
 
                 // 左侧色块触发器（点击弹出悬浮拾色器；仅半透明色才展示棋盘底纹）
-                let sw_hovered = app.settings.hover
-                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SwatchToggle(
-                        *field,
-                    )));
+                let sw_hovered = widgets::hovered_rect(app, *swatch_rect, clip, occluder);
                 color_picker::draw_swatch(frame, p, *swatch_rect, *swatch, RADIUS_ROW, clip);
                 let sw_border = if *picker_open || sw_hovered {
                     p.accent
@@ -448,6 +426,7 @@ fn draw_content(
                     placeholder,
                     *is_custom,
                     clip,
+                    occluder,
                 );
                 if caret.is_none() {
                     caret = c;
@@ -455,7 +434,7 @@ fn draw_content(
 
                 // 最右侧固定位置重置按钮槽
                 if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *field, *rr, clip);
+                    draw_reset_btn(app, frame, *rr, clip, occluder);
                 }
             }
             StudioRow::TextField {
@@ -490,17 +469,18 @@ fn draw_content(
                     placeholder,
                     *is_custom,
                     clip,
+                    occluder,
                 );
                 if caret.is_none() {
                     caret = c;
                 }
                 if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *field, *rr, clip);
+                    draw_reset_btn(app, frame, *rr, clip, occluder);
                 }
             }
             StudioRow::FontLink {
-                slot,
-                field,
+                slot: _,
+                field: _,
                 row,
                 chevron_rect,
                 reset_rect,
@@ -513,8 +493,9 @@ fn draw_content(
                 if row.bottom() < clip.y || row.y > clip.bottom() {
                     continue;
                 }
-                let hovered = app.settings.hover
-                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FontOpen(*slot)));
+                let hovered = widgets::pointer_in(app, clip, occluder).is_some_and(|(px, py)| {
+                    row.contains(px, py) && reset_rect.is_none_or(|rr| !rr.contains(px, py))
+                });
                 if hovered {
                     frame.rect_clipped(*row, p.hover, RADIUS_ROW, clip);
                 }
@@ -561,15 +542,15 @@ fn draw_content(
                     clip,
                 );
                 if let Some(rr) = reset_rect {
-                    draw_reset_btn(app, frame, *field, *rr, clip);
+                    draw_reset_btn(app, frame, *rr, clip, occluder);
                 }
             }
             StudioRow::Stepper {
-                metric,
+                metric: _,
                 row,
                 track,
                 minus,
-                plus,
+                plus: _,
                 label,
                 value,
             } => {
@@ -587,45 +568,22 @@ fn draw_content(
                     widgets::title_color(p),
                     clip,
                 );
-                let radius = RADIUS_ROW + 1.0;
-                frame.rect_clipped(*track, widgets::pill_bg(p, false), radius, clip);
-                for (rect, dir, corners) in [
-                    (*minus, -1_i8, [radius, 0.0, 0.0, radius]),
-                    (*plus, 1_i8, [0.0, radius, radius, 0.0]),
-                ] {
-                    let hovered = app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::MetricStep(
-                            *metric, dir,
-                        )));
-                    if hovered {
-                        frame.rect_corners(rect, p.hover, corners, clip);
-                    }
-                    let col = if hovered { p.text } else { p.text_muted };
-                    if dir < 0 {
-                        icons::minus(frame, center(rect), 8.0, col, clip);
-                    } else {
-                        icons::plus(frame, center(rect), 8.0, col, clip);
-                    }
-                }
-                let divider = widgets::row_divider(p);
-                frame.rect_clipped(
-                    Rect::new(minus.right(), track.y + 5.0, 1.0, track.h - 10.0),
-                    divider,
-                    0.0,
-                    clip,
-                );
-                frame.rect_clipped(
-                    Rect::new(plus.x, track.y + 5.0, 1.0, track.h - 10.0),
-                    divider,
-                    0.0,
-                    clip,
-                );
-                let vw = frame.measure(FontKind::Ui, app.fonts.ui_small, value);
-                let vx = minus.right() + (((plus.x - minus.right()) - vw) * 0.5).max(0.0);
-                ui_text_small(frame, app, vx, *track, value, p.text, clip);
+                let theme = p.cpui_theme();
+                let ctx = app.ui_ctx(&theme);
+                let node = Stepper::new(value.as_str(), ((), (), ()))
+                    .small()
+                    .width(track.w)
+                    .height(track.h)
+                    .button_width(minus.w)
+                    .editable(false)
+                    .build(ctx);
+                let input = widgets::ui_input_excluding(app, clip, occluder);
+                frame.within(clip, |frame| {
+                    let _ = render_with_input(frame, ctx.basis, *track, node, input);
+                });
             }
             StudioRow::Choice {
-                choice,
+                choice: _,
                 row,
                 button,
                 label,
@@ -645,10 +603,6 @@ fn draw_content(
                     widgets::title_color(p),
                     clip,
                 );
-                let hovered = app.settings.hover
-                    == Some(SettingsPart::ThemeStudio(ThemeStudioPart::ChoiceCycle(
-                        *choice,
-                    )));
                 widgets::button_sized(
                     app,
                     frame,
@@ -657,7 +611,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     ButtonRole::Normal,
                     true,
-                    hovered,
                     clip,
                 );
             }
@@ -682,8 +635,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     apply_role,
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceApply)),
                     clip,
                 );
                 widgets::button_sized(
@@ -694,8 +645,6 @@ fn draw_content(
                     app.fonts.ui_small,
                     ButtonRole::Normal,
                     true,
-                    app.settings.hover
-                        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::SourceSync)),
                     clip,
                 );
                 if let Some(ob) = open_btn {
@@ -707,8 +656,6 @@ fn draw_content(
                         app.fonts.ui_small,
                         ButtonRole::Normal,
                         true,
-                        app.settings.hover
-                            == Some(SettingsPart::ThemeStudio(ThemeStudioPart::OpenInEditor)),
                         clip,
                     );
                 }
@@ -835,6 +782,7 @@ fn draw_inline_text_box(
     placeholder: &str,
     is_custom: bool,
     clip: Rect,
+    occluder: Option<Rect>,
 ) -> Option<Rect> {
     let p = &{ app.palette };
     let editing_this = app
@@ -842,8 +790,7 @@ fn draw_inline_text_box(
         .theme_studio()
         .and_then(|s| s.editing.as_ref().map(|(f, _)| *f))
         == Some(field);
-    let hovered =
-        app.settings.hover == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldEdit(field)));
+    let hovered = widgets::hovered_rect(app, field_rect, clip, occluder);
     let radius = RADIUS_ROW + 1.0;
     if editing_this {
         frame.rect_clipped(
@@ -912,17 +859,9 @@ fn draw_inline_text_box(
 fn draw_reset_btn(
     app: &App,
     frame: &mut Frame<'_>,
-    field: crate::app::settings::theme_studio::ThemeStudioField,
     rect: Rect,
     clip: Rect,
+    occluder: Option<Rect>,
 ) {
-    let p = &{ app.palette };
-    let hovered = app.settings.hover
-        == Some(SettingsPart::ThemeStudio(ThemeStudioPart::FieldReset(
-            field,
-        )));
-    if hovered {
-        frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
-    }
-    icons::close(frame, center(rect), 5.5, p.text_muted, clip);
+    widgets::close_button(app, frame, rect, 5.5, clip, occluder);
 }

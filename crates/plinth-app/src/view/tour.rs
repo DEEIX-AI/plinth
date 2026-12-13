@@ -5,6 +5,7 @@ use plinth_render::{Color, Frame, Rect};
 
 use super::*;
 use crate::app::tour::TOUR_STEP_COUNT;
+use crate::ui::{ButtonVariants, Widget};
 
 /// 当 `app.tour.active` 为真时绘制聚光灯蒙版与当前步骤说明卡片。
 pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
@@ -119,9 +120,17 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         y += 18.0;
     }
 
-    // 底部按钮行：左侧「跳过」，右侧「上一步」「下一步 / 完成」。
+    // 底部按钮行：左侧「跳过」，右侧「上一步」「下一步 / 完成」（经由 `plinth-cpui` Button 渲染）。
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TourButton {
+        Skip,
+        Prev,
+        Next,
+    }
+
     let btn_y = card.bottom() - 42.0;
     let btn_h = 28.0;
+    let footer_rect = Rect::new(pad_x, btn_y, content_w, btn_h);
     let skip_label = t!("tour-skip");
     let prev_label = t!("tour-prev");
     let next_label = if app.tour.step + 1 >= TOUR_STEP_COUNT {
@@ -129,51 +138,48 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     } else {
         t!("tour-next")
     };
-    let mut btn_w = |label: &str| frame.measure(FontKind::Ui, app.fonts.ui_small, label) + 20.0;
-    let skip_rect = Rect::new(pad_x, btn_y, btn_w(skip_label), btn_h);
-    let next_w = btn_w(next_label);
-    let next_rect = Rect::new(card.right() - 16.0 - next_w, btn_y, next_w, btn_h);
-    let prev_rect = if app.tour.step > 0 {
-        let pw = btn_w(prev_label);
-        Rect::new(next_rect.x - 8.0 - pw, btn_y, pw, btn_h)
-    } else {
-        Rect::default()
-    };
-
-    frame.rect_clipped(skip_rect, p.hover, RADIUS_ROW, card);
-    ui_text_small(
-        frame,
-        app,
-        skip_rect.x + 10.0,
-        skip_rect,
-        skip_label,
-        p.text_muted,
-        card,
-    );
-    if prev_rect.w > 0.0 {
-        frame.rect_clipped(prev_rect, p.hover, RADIUS_ROW, card);
-        ui_text_small(
-            frame,
-            app,
-            prev_rect.x + 10.0,
-            prev_rect,
-            prev_label,
-            p.text,
-            card,
-        );
+    let theme = p.cpui_theme();
+    let ctx = app.ui_ctx(&theme);
+    let skip_btn = crate::ui::widgets::Button::new(skip_label, TourButton::Skip)
+        .ghost()
+        .height(btn_h)
+        .px(10.0)
+        .radius(RADIUS_ROW)
+        .text_size(app.fonts.ui_small)
+        .text_color(p.text_muted)
+        .build(ctx);
+    let next_btn = crate::ui::widgets::Button::new(next_label, TourButton::Next)
+        .primary()
+        .height(btn_h)
+        .px(10.0)
+        .radius(RADIUS_ROW)
+        .text_size(app.fonts.ui_small)
+        .build(ctx);
+    let mut row = crate::ui::hstack()
+        .w(footer_rect.w)
+        .h(footer_rect.h)
+        .items_center()
+        .child(skip_btn)
+        .child(crate::ui::spacer());
+    if app.tour.step > 0 {
+        let prev_btn = crate::ui::widgets::Button::new(prev_label, TourButton::Prev)
+            .height(btn_h)
+            .px(10.0)
+            .radius(RADIUS_ROW)
+            .text_size(app.fonts.ui_small)
+            .build(ctx);
+        row = row.child(prev_btn.mr(8.0));
     }
-    frame.rect_clipped(next_rect, p.accent, RADIUS_ROW, card);
-    ui_text_small(
+    row = row.child(next_btn);
+    let hits = crate::ui::render_with_input(
         frame,
-        app,
-        next_rect.x + 10.0,
-        next_rect,
-        next_label,
-        p.text_on_accent,
-        card,
+        ctx.basis,
+        footer_rect,
+        row,
+        app.tour_ui_input_in(card),
     );
 
-    app.tour.skip_rect = skip_rect;
-    app.tour.prev_rect = prev_rect;
-    app.tour.next_rect = next_rect;
+    app.tour.skip_rect = hits.rect_of(&TourButton::Skip).unwrap_or_default();
+    app.tour.prev_rect = hits.rect_of(&TourButton::Prev).unwrap_or_default();
+    app.tour.next_rect = hits.rect_of(&TourButton::Next).unwrap_or_default();
 }
