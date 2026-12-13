@@ -22,7 +22,7 @@ use std::sync::Arc;
 use winit::window::Window;
 
 pub use draw::canvas::{Covered, Stroke, rounded_outline};
-pub use draw::frame::{CellPainter, Frame};
+pub use draw::frame::{CellPainter, Frame, JoinedTab, ShadowLayer};
 pub use draw::gradient::{ColorStop, GradientShape};
 pub use draw::snap::snap_stroke_width;
 pub use draw::vector::{Corners, FillRule, LineCap, LineJoin, Path, StrokeStyle};

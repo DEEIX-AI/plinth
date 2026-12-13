@@ -6,30 +6,34 @@ use super::*;
 use crate::app::preview::markdown::properties::popup::PropertyPopup;
 use crate::layout::PickerParts;
 
+mod dialog;
 mod headings;
 pub(crate) use headings::HeadingHit;
 
-/// 快速打开面板顶部切换结果筛选的标签。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnifiedHit {
+    /// 最近打开的工作区文件（存 `FileIndex` 下标）。
+    RecentFile(usize),
+    /// 工作区文件（存 `FileIndex` 下标）。
+    File(usize),
+    /// 命令面板命令。
+    Command(crate::keymap::Action),
+    /// 扩展新建文档模板（存 `extensions.templates` 下标）。
+    Template(usize),
+    /// 设置页与设置项（开关支持就地切换，其余直接定位到设置页）。
+    Setting {
+        page: crate::layout::SettingsPage,
+        setting: crate::layout::Setting,
+    },
+}
+
+/// 快速打开面板的结果筛选模式（用于「最近打开」及文件夹子列表模式）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PickerFilter {
     #[default]
     All,
-    Open,
     Recent,
     Folders,
-}
-
-impl PickerFilter {
-    pub const ALL: [Self; 4] = [Self::All, Self::Open, Self::Recent, Self::Folders];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => plinth_i18n::t!("workspace-picker-filter-all"),
-            Self::Open => plinth_i18n::t!("workspace-picker-filter-open"),
-            Self::Recent => plinth_i18n::t!("workspace-picker-filter-recent"),
-            Self::Folders => plinth_i18n::t!("workspace-picker-filter-folders"),
-        }
-    }
 }
 
 /// 结果列表中一行的高度（逻辑像素）。
@@ -67,8 +71,22 @@ pub enum PickerPart {
     NoteTitles,
     /// 笔记属性日历控件中的部件。
     PropertyCalendar(crate::app::preview::markdown::properties::popup::CalendarPart),
-    /// 快速打开顶部切换筛选范围的标签。
-    Filter(PickerFilter),
+    /// 产品化搜索弹框：清空搜索词按钮。
+    ClearSearchInput,
+    /// 产品化搜索弹框：切换「仅搜索标题」开关胶囊。
+    ToggleTitleOnly,
+    /// 产品化搜索弹框：展开/收起文件夹范围下拉菜单。
+    ToggleFolderDropdown,
+    /// 产品化搜索弹框：清除当前限定的子文件夹范围。
+    ClearFolderScope,
+    /// 产品化搜索弹框：子文件夹下拉气泡顶部搜索框（点击保持下拉框开启）。
+    FolderDropdownInput,
+    /// 产品化搜索弹框：子文件夹下拉气泡内部空白处（阻止冒泡关闭）。
+    FolderDropdownNoop,
+    /// 产品化搜索弹框：点击弹出框其余区域关闭子文件夹下拉气泡。
+    DismissFolderDropdown,
+    /// 产品化搜索弹框：选中子文件夹下拉气泡中的第 `i` 项（`0` 为全部工作区）。
+    SelectFolderOption(usize),
 }
 const PLACES_WIDTH: f32 = 720.0;
 /// 位置浮窗与名字所在行之间的间距（逻辑像素）。
@@ -245,9 +263,25 @@ impl App {
         self.overlays.picker.filter = PickerFilter::All;
         self.overlays.picker.heading_hits.clear();
         self.overlays.picker.folder_hits.clear();
+        self.overlays.picker.unified.clear();
+        self.overlays.picker.armed_confirm = None;
+        self.overlays.picker.title_only = false;
+        self.overlays.picker.scope_folder = None;
+        self.overlays.picker.folder_dropdown_open = false;
+        self.overlays.picker.folder_query.set_text("");
+        self.overlays.picker.folder_options.clear();
+        self.overlays.picker.folder_selected = 0;
+        self.overlays.picker.folder_scroll = 0.0;
+        self.overlays.picker.body_snippets.clear();
+        let is_plain_picker = notebook.is_none() && property.is_none();
         self.overlays.picker.notebook = notebook;
         self.overlays.picker.open = true;
         self.overlays.picker.doc = self.editor.active().map(|d| d.id);
+        if is_plain_picker && self.writing_workspace() {
+            self.overlays.picker.height = None;
+            self.overlays.picker.motion = None;
+            self.ensure_notebook_search_cache();
+        }
         if let Some(popup) = &property {
             use crate::app::preview::markdown::properties::popup::PropertyInput;
             let source = popup.input == PropertyInput::Source;
@@ -298,6 +332,16 @@ impl App {
         self.overlays.picker.filter = PickerFilter::All;
         self.overlays.picker.heading_hits.clear();
         self.overlays.picker.folder_hits.clear();
+        self.overlays.picker.unified.clear();
+        self.overlays.picker.armed_confirm = None;
+        self.overlays.picker.title_only = false;
+        self.overlays.picker.scope_folder = None;
+        self.overlays.picker.folder_dropdown_open = false;
+        self.overlays.picker.folder_query.set_text("");
+        self.overlays.picker.folder_options.clear();
+        self.overlays.picker.folder_selected = 0;
+        self.overlays.picker.folder_scroll = 0.0;
+        self.overlays.picker.body_snippets.clear();
         self.hits.picker_parts.clear();
         self.overlays.picker.places_in = None;
         if let Some(places) = self.overlays.picker.places.take()
@@ -337,8 +381,11 @@ impl App {
         }
 
         let target = self.layout.picker.h;
-        // 位置浮窗依附于触发位置，筛选时高度直接到位：卡片边沿的滑动会使列表看起来在滚动。
-        if self.overlays.picker.places.is_some() || self.overlays.picker.property.is_some() {
+        // 位置浮窗、属性弹出面板与居中搜索对话框固定尺寸直接到位，避免筛选时卡片高度跳动。
+        if self.overlays.picker.places.is_some()
+            || self.overlays.picker.property.is_some()
+            || self.product_search_dialog()
+        {
             self.overlays.picker.motion = None;
             self.overlays.picker.height = Some((target, size));
             return;
@@ -425,11 +472,52 @@ impl App {
             PickerPart::CloseNoteSearch => self.close_picker(),
             PickerPart::PropertyCalendar(part) => self.press_property_calendar(part),
             PickerPart::ForgetFolder(row) => self.forget_picker_folder(row),
-            PickerPart::Filter(filter) => {
-                self.overlays.picker.filter = filter;
-                self.overlays.picker.recent_only = filter == PickerFilter::Recent;
+            PickerPart::ClearSearchInput => {
+                self.overlays.picker.input.set_text("");
                 self.picker_refresh();
-                self.relayout();
+            }
+            PickerPart::ToggleTitleOnly => {
+                self.overlays.picker.title_only = !self.overlays.picker.title_only;
+                self.overlays.picker.folder_dropdown_open = false;
+                self.picker_refresh();
+            }
+            PickerPart::ToggleFolderDropdown => {
+                let open = !self.overlays.picker.folder_dropdown_open;
+                self.overlays.picker.folder_dropdown_open = open;
+                if open {
+                    self.overlays.picker.folder_query.set_text("");
+                    self.refresh_folder_dropdown_options();
+                    let sel = self
+                        .overlays
+                        .picker
+                        .scope_folder
+                        .as_deref()
+                        .and_then(|s| {
+                            self.overlays
+                                .picker
+                                .folder_options
+                                .iter()
+                                .position(|opt| opt == s)
+                                .map(|i| i + 1)
+                        })
+                        .unwrap_or(0);
+                    self.overlays.picker.folder_selected = sel;
+                }
+            }
+            PickerPart::ClearFolderScope => {
+                self.overlays.picker.scope_folder = None;
+                self.overlays.picker.folder_dropdown_open = false;
+                self.picker_refresh();
+            }
+            PickerPart::FolderDropdownInput | PickerPart::FolderDropdownNoop => {
+                self.overlays.picker.folder_dropdown_open = true;
+            }
+            PickerPart::DismissFolderDropdown => {
+                self.overlays.picker.folder_dropdown_open = false;
+            }
+            PickerPart::SelectFolderOption(idx) => {
+                self.accept_folder_dropdown_selection(idx);
+                return;
             }
         }
         self.request_redraw();
@@ -451,22 +539,6 @@ impl App {
             && !self.picker_lists_symbols()
             && !text.trim_start().starts_with(':')
             && text.contains('#')
-    }
-
-    /// 文件快速打开栏是否显示「全部 / 已打开 / 最近 / 文件夹」筛选芯片。
-    pub(crate) fn picker_shows_filters(&self) -> bool {
-        let p = &self.overlays.picker;
-        p.open
-            && self.editor.root().is_some()
-            && !p.folders
-            && !p.languages
-            && !p.themes
-            && p.places.is_none()
-            && p.notebook.is_none()
-            && p.property.is_none()
-            && !self.picker_lists_commands()
-            && !self.picker_lists_symbols()
-            && !self.picker_lists_headings()
     }
 
     /// 位置浮窗是否在名字上方。
@@ -495,13 +567,19 @@ impl App {
             || picker.folders
             || picker.languages
             || picker.themes
+            || picker.folder_dropdown_open
             || self.picker_lists_symbols()
-            || self.picker_lists_commands()
         {
             return None;
         }
-        let list = crate::layout::PickerParts::new(self.picker_rect()).list;
-        let content = picker.hits.len() as f32 * PICKER_ROW;
+        let parts = picker_parts(self, self.picker_rect());
+        let list = parts.list;
+        let len = if !picker.unified.is_empty() {
+            picker.unified.len()
+        } else {
+            picker.hits.len()
+        };
+        let content = len as f32 * parts.row_height;
         (content > list.h).then_some((list, content))
     }
 
@@ -521,6 +599,9 @@ impl App {
         self.overlays.picker.selected = 0;
         self.overlays.picker.scroll = 0.0;
         self.overlays.picker.recent = 0;
+        self.overlays.picker.armed_confirm = None;
+        self.overlays.picker.unified.clear();
+        self.overlays.picker.body_snippets.clear();
         if self.overlays.picker.property.is_some() {
             self.refresh_property_picker();
             return;
@@ -578,89 +659,130 @@ impl App {
         self.overlays.picker.heading_hits.clear();
         self.overlays.picker.folder_hits.clear();
 
-        // 没有打开目录（已关闭）时，文件表仍属于旧目录，不能列出。
-        if self.editor.root().is_none() {
-            self.overlays.picker.goto = None;
-            self.overlays.picker.hits.clear();
-            return;
+        if self.editor.root().is_some() {
+            self.prepare_index();
+            if self.picker_lists_headings() {
+                self.overlays.picker.goto = None;
+                let headings =
+                    headings::search_workspace_headings(self, self.overlays.picker.input.text());
+                let len = headings.len();
+                self.overlays.picker.heading_hits = headings;
+                self.overlays.picker.hits = (0..len).collect();
+                return;
+            }
         }
-        self.prepare_index();
-        if self.picker_lists_headings() {
-            self.overlays.picker.goto = None;
-            let headings =
-                headings::search_workspace_headings(self, self.overlays.picker.input.text());
-            let len = headings.len();
-            self.overlays.picker.heading_hits = headings;
-            self.overlays.picker.hits = (0..len).collect();
-            return;
-        }
-        let (query, goto) = split_goto(self.overlays.picker.input.text());
+
+        let input_text = self.overlays.picker.input.text().to_owned();
+        let (query, goto) = split_goto(&input_text);
+        let query = query.to_owned();
         self.overlays.picker.goto = goto.map(str::to_owned);
 
-        // 只写了 `:行` 时在当前文件内跳转，不列出文件。
+        // 只写了 `:行` 时在当前文件内跳转，不列出结果。
         if query.trim().is_empty() && self.overlays.picker.goto.is_some() {
             self.overlays.picker.hits.clear();
-            // 计数行不再显示上一次查询的命中数。
             self.overlays.picker.index.forget_query();
             return;
         }
 
-        let excludes = self.effective_file_filters().1.to_vec();
-        self.overlays.picker.index.set_excludes(&excludes);
-        if self.overlays.picker.filter == PickerFilter::Folders {
-            let folders = headings::collect_workspace_folders(self, query);
-            let len = folders.len();
-            self.overlays.picker.folder_hits = folders;
-            self.overlays.picker.hits = (0..len).collect();
-            return;
-        }
-        self.overlays.picker.hits = self.overlays.picker.index.search(query);
-        if self.overlays.picker.filter == PickerFilter::Open {
-            let index = &self.overlays.picker.index;
-            let hits = &self.overlays.picker.hits;
-            let open_indices: Vec<usize> = self
-                .editor
-                .documents
-                .iter()
-                .filter_map(|doc| doc.path.as_deref().and_then(|p| index.position_of(p)))
-                .filter(|i| query.trim().is_empty() || hits.contains(i))
-                .collect();
-            self.overlays.picker.hits = open_indices;
-            return;
-        }
-        if self.overlays.picker.recent_only || self.overlays.picker.filter == PickerFilter::Recent {
-            let index = &self.overlays.picker.index;
-            let hits = &self.overlays.picker.hits;
-            self.overlays.picker.hits = self
-                .history
-                .files
-                .iter()
-                .filter_map(|p| index.position_of(p))
-                .filter(|i| query.trim().is_empty() || hits.contains(i))
-                .collect();
-            self.overlays.picker.recent = self.overlays.picker.hits.len();
-            return;
+        if self.editor.root().is_some() {
+            let excludes = self.effective_file_filters().1.to_vec();
+            self.overlays.picker.index.set_excludes(&excludes);
+            if self.overlays.picker.filter == PickerFilter::Folders {
+                let folders = headings::collect_workspace_folders(self, &query);
+                let len = folders.len();
+                self.overlays.picker.folder_hits = folders;
+                self.overlays.picker.hits = (0..len).collect();
+                return;
+            }
+            if self.overlays.picker.recent_only
+                || self.overlays.picker.filter == PickerFilter::Recent
+            {
+                let mut file_hits = self.overlays.picker.index.search(&query);
+                let index = &self.overlays.picker.index;
+                file_hits = self
+                    .history
+                    .files
+                    .iter()
+                    .filter_map(|p| index.position_of(p))
+                    .filter(|i| query.trim().is_empty() || file_hits.contains(i))
+                    .collect();
+                self.overlays.picker.recent = file_hits.len();
+                self.overlays.picker.hits = file_hits;
+                return;
+            }
         }
 
-        // 没有输入时，最近打开的文件排在最前面；第一条是上一个文件，因此 `⌘P` 加回车即可切回。
-        if query.trim().is_empty() {
-            let active = self.editor.active().and_then(|d| d.path.as_deref());
-            let recent: Vec<usize> = self
-                .history
-                .files
-                .iter()
-                .filter(|p| Some(p.as_path()) != active)
-                .filter_map(|p| self.overlays.picker.index.position_of(p))
-                .collect();
+        self.refresh_unified_picker(&query);
+    }
 
-            self.overlays.picker.hits.retain(|i| !recent.contains(i));
-            self.overlays.picker.recent = recent.len();
-            self.overlays.picker.hits.splice(0..0, recent);
-            self.overlays
-                .picker
-                .hits
-                .truncate(plinth_editor::PICKER_MAX_RESULTS);
+    pub(super) fn search_unified_settings(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Vec<(crate::layout::SettingsPage, crate::layout::Setting)> {
+        let q = crate::app::input::palette::needle(query);
+        if q.is_empty() {
+            return Vec::new();
         }
+        let lower = query.to_lowercase();
+        let words: Vec<&str> = lower.split_whitespace().collect();
+        let mut scored: Vec<(
+            u32,
+            usize,
+            usize,
+            crate::layout::SettingsPage,
+            crate::layout::Setting,
+        )> = Vec::new();
+        let mut seen = Vec::new();
+        for (page_i, page) in
+            crate::layout::SettingsPage::listed(self.settings_modules()).enumerate()
+        {
+            let page_title = page.title();
+            let page_lower = page_title.to_lowercase();
+            let mut item_i = 0usize;
+            for section in page.sections() {
+                let group_lower = section.title.unwrap_or_default().to_lowercase();
+                for setting in section.items {
+                    item_i += 1;
+                    if setting.is_sync_form_input() || seen.contains(&setting) {
+                        continue;
+                    }
+                    let label_score =
+                        crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, setting.label());
+                    let desc_score = setting
+                        .description()
+                        .and_then(|d| crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, d))
+                        .map(|s| s + 250);
+                    let page_score =
+                        crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, page_title)
+                            .map(|s| s + 350);
+                    let debug_key = format!("{setting:?}");
+                    let key_score =
+                        crate::app::input::pinyin::fuzzy_score_with_pinyin(&q, &debug_key)
+                            .map(|s| s + 150);
+                    let word_score = (!words.is_empty()
+                        && words.iter().all(|w| {
+                            page_lower.contains(w) || group_lower.contains(w) || setting.matches(w)
+                        }))
+                    .then_some(400);
+                    let Some(best) = [label_score, desc_score, page_score, key_score, word_score]
+                        .into_iter()
+                        .flatten()
+                        .min()
+                    else {
+                        continue;
+                    };
+                    seen.push(setting);
+                    scored.push((best, page_i, item_i, page, setting));
+                }
+            }
+        }
+        scored.sort_unstable_by_key(|entry| (entry.0, entry.1, entry.2));
+        scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, _, page, setting)| (page, setting))
+            .collect()
     }
 
     /// 是否应显示「正在索引文件…」：首次建立文件表且还没有可列出的文件时为 `true`。
@@ -774,6 +896,7 @@ impl App {
             search.keyboard_mouse = self.pointer.mouse;
         }
         self.overlays.picker.default = None;
+        self.overlays.picker.armed_confirm = None;
         if let Some(next) = crate::ui::headless::step_index(
             Some(self.overlays.picker.selected),
             if down { 1 } else { -1 },
@@ -908,6 +1031,65 @@ impl App {
                 return;
             }
         }
+        let selected = self.overlays.picker.selected;
+        if let Some(hit) = self.overlays.picker.unified.get(selected).copied() {
+            match hit {
+                UnifiedHit::RecentFile(index) | UnifiedHit::File(index) => {
+                    let goto = self.overlays.picker.goto.take();
+                    if let Some(path) = self.overlays.picker.index.absolute(index) {
+                        self.close_picker();
+                        self.open_path_then(&path, move |app| {
+                            if let Some(goto) = goto {
+                                app.goto_line(&goto);
+                            }
+                        });
+                    }
+                }
+                UnifiedHit::Command(action) => {
+                    if crate::app::input::palette::action_requires_confirm(action)
+                        && self.overlays.picker.armed_confirm != Some(selected)
+                    {
+                        self.overlays.picker.armed_confirm = Some(selected);
+                        self.request_redraw();
+                        return;
+                    }
+                    self.overlays.picker.armed_confirm = None;
+                    self.close_picker();
+                    self.history.commands.retain(|&a| a != action);
+                    self.history.commands.insert(0, action);
+                    self.history.commands.truncate(5);
+                    self.run_action(action);
+                }
+                UnifiedHit::Template(ti) => {
+                    if let Some(tpl) = self.extensions.templates.get(ti).cloned() {
+                        self.close_picker();
+                        self.new_file_from_template(&tpl.content);
+                    }
+                }
+                UnifiedHit::Setting { page, setting } => {
+                    if setting.control() == crate::layout::SettingControl::Switch {
+                        self.settings_toggle(setting);
+                        let state = if self.switch_on(setting) {
+                            plinth_i18n::t!("workspace-picker-setting-on")
+                        } else {
+                            plinth_i18n::t!("workspace-picker-setting-off")
+                        };
+                        self.close_picker();
+                        self.flash(plinth_i18n::t!(
+                            "workspace-picker-setting-toggled",
+                            label = setting.label(),
+                            state = state
+                        ));
+                    } else {
+                        self.close_picker();
+                        self.open_settings_page(Some(page));
+                        self.settings_open_result(setting);
+                    }
+                }
+            }
+            self.request_redraw();
+            return;
+        }
         let goto = self.overlays.picker.goto.take();
         let path = self
             .overlays
@@ -1014,6 +1196,8 @@ pub(crate) fn picker_parts(app: &App, card: Rect) -> PickerParts {
         super::note_search::search_parts(card, search.preview)
     } else if app.overlays.picker.places.is_some() {
         PickerParts::places(card)
+    } else if app.product_search_dialog() {
+        PickerParts::search_dialog(card, app.product_search_shows_filters())
     } else {
         PickerParts::new(card)
     }
@@ -1049,6 +1233,26 @@ pub struct Picker {
     pub(crate) property: Option<PropertyPopup>,
     /// 当前查询命中的文件索引下标。
     pub(crate) hits: Vec<usize>,
+    /// 统一 `⌘P` 面板的结果明细（文档、命令、模板、设置）；专用子列表时为空。
+    pub(crate) unified: Vec<UnifiedHit>,
+    /// 危险操作二次回车确认已解锁的行号。
+    pub(crate) armed_confirm: Option<usize>,
+    /// 产品化搜索对话框：是否仅搜索文档标题/文件名。
+    pub(crate) title_only: bool,
+    /// 产品化搜索对话框：选定的子文件夹范围（相对路径，正斜杠分隔）。
+    pub(crate) scope_folder: Option<String>,
+    /// 产品化搜索对话框：子文件夹筛选气泡是否处于展开状态。
+    pub(crate) folder_dropdown_open: bool,
+    /// 产品化搜索对话框：子文件夹筛选气泡顶部的搜索词输入框。
+    pub(crate) folder_query: TextField,
+    /// 产品化搜索对话框：经筛选后的子文件夹选项列表（下标 0 在 UI 中固定为全部工作区）。
+    pub(crate) folder_options: Vec<String>,
+    /// 产品化搜索对话框：下拉列表中当前键盘选中的条目（0 为全部工作区）。
+    pub(crate) folder_selected: usize,
+    /// 产品化搜索对话框：下拉列表滚动偏移量（逻辑像素）。
+    pub(crate) folder_scroll: f32,
+    /// 产品化搜索对话框：正文全文检索命中的文件下标 -> 摘要片段。
+    pub(crate) body_snippets: std::collections::HashMap<usize, String>,
     /// 当前选中的结果在 `Picker::hits` 中的序号（从 0 起）。
     pub(crate) selected: usize,
     /// 分支选择器打开时自动选中的行（`Picker::selected` 的值）；移动选中项或输入查询后为 `None`。
@@ -1119,6 +1323,16 @@ impl Default for Picker {
             notebook_cache: Default::default(),
             property: None,
             hits: Vec::new(),
+            unified: Vec::new(),
+            armed_confirm: None,
+            title_only: false,
+            scope_folder: None,
+            folder_dropdown_open: false,
+            folder_query: TextField::default(),
+            folder_options: Vec::new(),
+            folder_selected: 0,
+            folder_scroll: 0.0,
+            body_snippets: std::collections::HashMap::new(),
             selected: 0,
             default: None,
             recent: 0,

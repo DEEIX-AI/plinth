@@ -122,20 +122,52 @@ impl App {
                 && self.window_frame_chrome().is_none()
             {
                 let dy = prev.scroll_y - cur.scroll_y;
-                if dy.abs() > 0.0 && dy.abs() < cur.text_area.h {
+                let corner_r = if self.layout.card.w > 0.0 && self.layout.card_radius > 0.25 {
+                    self.layout.card_radius.ceil()
+                } else {
+                    0.0
+                };
+                let mut safe_top = cur.text_area.y;
+                if corner_r > 0.0 {
+                    safe_top = safe_top.max(self.layout.card.y + corner_r);
+                }
+                if self.in_document_outline() && self.layout.doc_outline_toggle.w > 0.0 {
+                    safe_top = safe_top.max(self.layout.doc_outline_toggle.bottom() + 1.0);
+                }
+                let mut safe_bottom = cur.text_area.bottom();
+                if corner_r > 0.0 {
+                    safe_bottom = safe_bottom.min(self.layout.card.bottom() - corner_r);
+                }
+                let top_trim = (safe_top - cur.text_area.y).clamp(0.0, cur.text_area.h);
+                let bottom_trim = (cur.text_area.bottom() - safe_bottom)
+                    .clamp(0.0, (cur.text_area.h - top_trim).max(0.0));
+                let scroll_y = cur.text_area.y + top_trim;
+                let scroll_h = (cur.text_area.h - top_trim - bottom_trim).max(0.0);
+                if dy.abs() > 0.0 && dy.abs() < scroll_h {
                     let right_pad = crate::theme::SCROLLBAR_HIT + 4.0;
                     let scroll_w = (cur.text_area.right() - right_pad - cur.gutter_area.x).max(0.0);
                     if scroll_w > 0.0 {
                         renderer.scroll_next_frame(
-                            Rect::new(
-                                cur.gutter_area.x,
-                                cur.text_area.y,
-                                scroll_w,
-                                cur.text_area.h,
-                            ),
+                            Rect::new(cur.gutter_area.x, scroll_y, scroll_w, scroll_h),
                             0.0,
                             dy,
                         );
+                        if top_trim > 0.0 {
+                            renderer.damage_next_frame(Rect::new(
+                                cur.gutter_area.x,
+                                cur.text_area.y,
+                                scroll_w,
+                                top_trim,
+                            ));
+                        }
+                        if bottom_trim > 0.0 {
+                            renderer.damage_next_frame(Rect::new(
+                                cur.gutter_area.x,
+                                scroll_y + scroll_h,
+                                scroll_w,
+                                bottom_trim,
+                            ));
+                        }
                         renderer.damage_next_frame(Rect::new(
                             cur.editor_area.right() - right_pad,
                             cur.editor_area.y,
@@ -193,15 +225,37 @@ impl App {
                 } else {
                     cur.area.bottom()
                 };
-                let scroll_h = (split_y - cur.area.y).max(0.0);
-                let float_h = (cur.area.bottom() - split_y).max(0.0);
+                let corner_r = if self.layout.card.w > 0.0 && self.layout.card_radius > 0.25 {
+                    self.layout.card_radius.ceil()
+                } else {
+                    0.0
+                };
+                let mut safe_top_raw = cur.area.y;
+                if corner_r > 0.0 {
+                    safe_top_raw = safe_top_raw.max(self.layout.card.y + corner_r);
+                }
+                if self.in_document_outline() && self.layout.doc_outline_toggle.w > 0.0 {
+                    safe_top_raw = safe_top_raw.max(self.layout.doc_outline_toggle.bottom() + 1.0);
+                }
+                let safe_top = ((safe_top_raw * cur.scale).ceil() / cur.scale)
+                    .clamp(cur.area.y, cur.area.bottom());
+                let safe_bottom_raw = if corner_r > 0.0 {
+                    (self.layout.card.bottom() - corner_r).min(split_y)
+                } else {
+                    split_y
+                };
+                let safe_bottom = ((safe_bottom_raw * cur.scale).floor() / cur.scale)
+                    .clamp(safe_top, cur.area.bottom());
+                let scroll_h = (safe_bottom - safe_top).max(0.0);
+                let top_damage_h = (safe_top - cur.area.y).max(0.0);
+                let bottom_damage_h = (cur.area.bottom() - safe_bottom).max(0.0);
                 if dy.abs() > 0.0
                     && dy.abs() < scroll_h
                     && scroll_w > 0.0
                     && self.markdown_hover_clear_for_scroll(cur.area, dy)
                 {
                     renderer.scroll_next_frame(
-                        Rect::new(cur.area.x, cur.area.y, scroll_w, scroll_h),
+                        Rect::new(cur.area.x, safe_top, scroll_w, scroll_h),
                         0.0,
                         dy,
                     );
@@ -209,9 +263,21 @@ impl App {
                         renderer
                             .damage_next_frame(Rect::new(split_x, cur.area.y, bar_w, cur.area.h));
                     }
-                    if float_h > 0.0 {
-                        renderer
-                            .damage_next_frame(Rect::new(cur.area.x, split_y, scroll_w, float_h));
+                    if top_damage_h > 0.0 {
+                        renderer.damage_next_frame(Rect::new(
+                            cur.area.x,
+                            cur.area.y,
+                            scroll_w,
+                            top_damage_h,
+                        ));
+                    }
+                    if bottom_damage_h > 0.0 {
+                        renderer.damage_next_frame(Rect::new(
+                            cur.area.x,
+                            safe_bottom,
+                            scroll_w,
+                            bottom_damage_h,
+                        ));
                     }
                 }
             }
@@ -421,6 +487,8 @@ impl App {
             && self.panels.global.overflow.is_none()
             && self.panes.drop.is_none()
             && self.ime.preedit.is_empty()
+            && !(self.layout.outline_overlay && self.layout.outline.w > 0.0)
+            && self.panels.outline.motion.is_none()
     }
 
     /// 采集当前处于干净纯文本编辑态时的滚动快照；若存在浮层、分栏、折行动画、粘滞行或水平滚动条

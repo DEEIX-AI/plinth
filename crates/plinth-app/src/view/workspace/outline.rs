@@ -38,11 +38,56 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.sync_outline(web_time::Instant::now());
     let p = &{ app.palette };
-    let clip = app.layout.sidebar.intersect(section);
-    if app.panels.sidebar.view == crate::layout::SidebarView::Outline {
+    let clip = section.intersect(app.layout.window);
+    if app.panels.sidebar.view == crate::layout::SidebarView::Outline || app.in_document_outline() {
+        let in_doc = app.in_document_outline();
         let header = app.outline_header();
         let mut hits = Vec::new();
-        if app.outline_shows_backlinks_tabs() {
+        if in_doc {
+            let full_w = app.layout.outline_full_w.max(section.w);
+            let progress = if full_w > 0.5 {
+                (section.w / full_w).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let alpha = ((progress - 0.08) / 0.92).clamp(0.0, 1.0);
+            let outline_right =
+                app.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
+            let content_x = if outline_right {
+                section.x
+            } else {
+                section.right() - full_w
+            };
+            let content_header = Rect::new(content_x, header.y, full_w, header.h);
+            let raw_list = app.outline_list();
+            let content_list = Rect::new(content_x, raw_list.y, full_w, raw_list.h);
+            frame.within(clip, |frame| {
+                frame.with_opacity(alpha, |frame| {
+                    draw_in_doc_outline_header(app, frame, content_header, clip, &mut hits);
+                    if app.outline_shows_backlinks_tabs()
+                        && app.panels.outline.mode == OutlineMode::Backlinks
+                    {
+                        draw_note_backlinks(app, frame, content_list, &mut hits);
+                    } else if let Some(empty) = app.panels.outline.empty {
+                        let message = match empty {
+                            OutlineEmpty::NoFile => t!("workspace-notebook-outline-open"),
+                            OutlineEmpty::NotText => t!("workspace-outline-unsupported"),
+                            OutlineEmpty::TooLarge => t!("workspace-outline-too-large"),
+                            _ => t!("workspace-notebook-outline-empty"),
+                        };
+                        draw_empty_state(app, frame, (content_list, content_list), message, None);
+                    } else {
+                        draw_note_headings(app, frame, content_list, &mut hits);
+                    }
+                });
+            });
+            hits.retain_mut(|(r, _)| {
+                *r = r.intersect(clip);
+                r.w > 0.0 && r.h > 0.0
+            });
+            app.hits.outline = hits;
+            return;
+        } else if app.outline_shows_backlinks_tabs() {
             let side_bg = crate::view::workspace_sidebar_bg(app);
             let track = Rect::new(
                 header.x + 8.0,
@@ -243,13 +288,14 @@ fn draw_note_headings(
             (small, None)
         }
     };
+    let in_doc = app.in_document_outline();
     let outline = &mut app.panels.outline;
     if outline
         .heading_layout
         .as_ref()
         .is_none_or(|l| l.width != list.w || l.size != size)
     {
-        let mut top = 4.0;
+        let mut top = if in_doc { 8.0 } else { 4.0 };
         let rows = outline
             .items
             .iter()
@@ -300,7 +346,11 @@ fn draw_note_headings(
         Color::hex(0x000000).alpha(0.065)
     };
     let focused = app.focus == Focus::Outline;
-    let side_bg = crate::view::workspace_sidebar_bg(app);
+    let side_bg = if app.in_document_outline() {
+        p.editor_bg
+    } else {
+        crate::view::workspace_sidebar_bg(app)
+    };
     for (i, row) in layout.rows.iter().enumerate().skip(first) {
         let y = list.y + row.top - scroll;
         if y >= list.bottom() {
@@ -312,36 +362,55 @@ fn draw_note_headings(
         let selected = active == Some(i);
         let hovered = app.shell_hovered(pill, list);
 
-        // 轻量竖向缩进引导线，与左侧文件树风格一致。
-        for level in 0..item.depth.min(5) {
-            let gx = (list.x + 17.0 + level as f32 * 13.0).round();
-            if gx >= list.x && gx < list.right() {
-                let is_first = i == 0 || items[i - 1].depth <= level;
-                let is_last = i + 1 >= items.len() || items[i + 1].depth <= level;
-                let g_top = y + if is_first { 4.0 } else { 0.0 };
-                let g_bottom = y + row.height - if is_last { 4.0 } else { 0.0 };
-                if g_bottom > g_top {
-                    frame.rect_clipped(
-                        Rect::new(gx, g_top, 1.0, g_bottom - g_top),
-                        guide_color,
-                        0.0,
-                        list,
-                    );
+        // 侧栏模式下保留轻量竖向缩进引导线；页内目录更清爽，避免引导线穿过蓝色高亮条。
+        if !in_doc {
+            for level in 0..item.depth.min(5) {
+                let gx = (list.x + 17.0 + level as f32 * 13.0).round();
+                if gx >= list.x && gx < list.right() {
+                    let is_first = i == 0 || items[i - 1].depth <= level;
+                    let is_last = i + 1 >= items.len() || items[i + 1].depth <= level;
+                    let g_top = y + if is_first { 4.0 } else { 0.0 };
+                    let g_bottom = y + row.height - if is_last { 4.0 } else { 0.0 };
+                    if g_bottom > g_top {
+                        frame.rect_clipped(
+                            Rect::new(gx, g_top, 1.0, g_bottom - g_top),
+                            guide_color,
+                            0.0,
+                            list,
+                        );
+                    }
                 }
             }
         }
 
         if selected {
-            frame.rect_clipped(pill, over(side_bg, p.sidebar_selected()), 5.0, list);
-            if focused {
-                let ring = pill.inset(0.625, 0.625);
-                let outline_path = icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
-                let border = if p.dark {
-                    Color::hex(0xFFFFFF).alpha(0.15)
-                } else {
-                    Color::hex(0x000000).alpha(0.12)
-                };
-                frame.stroke(&outline_path, 1.25, border, list);
+            if app.in_document_outline() {
+                frame.rect_clipped(
+                    pill,
+                    over(side_bg, p.accent.alpha(if p.dark { 0.14 } else { 0.08 })),
+                    5.0,
+                    list,
+                );
+                let bar_h = (pill.h - 10.0).max(0.0);
+                frame.rect_clipped(
+                    Rect::new(pill.x + 2.0, pill.y + 5.0, 2.5, bar_h),
+                    p.accent,
+                    1.25,
+                    list,
+                );
+            } else {
+                frame.rect_clipped(pill, over(side_bg, p.sidebar_selected()), 5.0, list);
+                if focused {
+                    let ring = pill.inset(0.625, 0.625);
+                    let outline_path =
+                        icons::rounded_outline(ring.x, ring.y, ring.w, ring.h, 4.375);
+                    let border = if p.dark {
+                        Color::hex(0xFFFFFF).alpha(0.15)
+                    } else {
+                        Color::hex(0x000000).alpha(0.12)
+                    };
+                    frame.stroke(&outline_path, 1.25, border, list);
+                }
             }
         } else if hovered {
             frame.rect_clipped(pill, over(side_bg, p.tab_strip_hover()), 5.0, list);
@@ -350,7 +419,9 @@ fn draw_note_headings(
         let x = list.x + row.inset;
         let (font_size, base_faux) = heading_style(item.heading, item.depth);
         let faux = if selected { Some(semibold) } else { base_faux };
-        let color = if selected || hovered || item.heading == 1 || item.depth == 0 {
+        let color = if selected && app.in_document_outline() {
+            p.accent
+        } else if selected || hovered || item.heading == 1 || item.depth == 0 {
             p.text
         } else if item.heading == 2 || item.depth == 1 {
             p.text.alpha(0.86)
@@ -389,6 +460,143 @@ fn draw_note_headings(
         app.panels.outline.scroll,
         layout.height,
     );
+}
+
+/// 绘制 `ArcMD` 风格的页内目录顶栏：与收起态浮动按钮完全对齐的 `«` 收起键 + 无边框轻量切换标签。
+fn draw_in_doc_outline_header(
+    app: &App,
+    frame: &mut Frame<'_>,
+    header: Rect,
+    clip: Rect,
+    hits: &mut Vec<(Rect, OutlineTarget)>,
+) {
+    let p = &app.palette;
+    let outline_right = app.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
+    let btn_x = if outline_right {
+        (header.right() - 40.0).max(header.x)
+    } else {
+        header.x + 12.0
+    };
+    let btn = Rect::new(btn_x, header.y + 10.0, 28.0, 28.0);
+    let close_hovered = app.shell_hovered(btn, clip);
+    draw_button(frame, p, btn, clip, close_hovered, false);
+    let close_color = if close_hovered {
+        p.text
+    } else {
+        p.chrome_icon()
+    };
+    let c = center(btn);
+    let dir = if outline_right {
+        icons::Direction::Right
+    } else {
+        icons::Direction::Left
+    };
+    icons::chevron(frame, (c.0 - 2.75, c.1), 6.0, dir, close_color, clip);
+    icons::chevron(frame, (c.0 + 2.75, c.1), 6.0, dir, close_color, clip);
+    hits.push((btn.intersect(clip), OutlineTarget::Close));
+
+    if !app.outline_shows_backlinks_tabs() {
+        return;
+    }
+
+    let size = app.fonts.ui_small;
+    let semibold = plinth_render::Faux {
+        bold: true,
+        italic: false,
+        weight: Some(600),
+    };
+    let backlink_label = match app.active_backlink_count().filter(|&n| n > 0) {
+        Some(n) => format!("{} ({n})", t!("workspace-backlinks-title")),
+        None => t!("workspace-backlinks-title").to_owned(),
+    };
+    let tabs = [
+        (OutlineMode::Outline, t!("workspace-outline-title")),
+        (OutlineMode::Backlinks, backlink_label.as_str()),
+    ];
+    let avail_x = if outline_right {
+        header.x + 10.0
+    } else {
+        btn.right() + 6.0
+    };
+    let avail_right = if outline_right {
+        (btn.x - 6.0).max(avail_x)
+    } else {
+        (header.right() - 8.0).max(avail_x)
+    };
+    let avail_w = (avail_right - avail_x).max(0.0);
+    if avail_w < 20.0 {
+        return;
+    }
+    let gap = 4.0;
+    let max_pill_w = ((avail_w - gap) * 0.62).max(16.0);
+    let w0 = (frame.measure_faux(FontKind::Ui, semibold, size, tabs[0].1) + 14.0).min(max_pill_w);
+    let rem_w = (avail_w - w0 - gap).max(0.0);
+    let w1 = (frame.measure_faux(FontKind::Ui, semibold, size, tabs[1].1) + 14.0).min(rem_w);
+    let pill_y = btn.y + 2.0;
+    let pill_h = 24.0;
+    let rects = [
+        Rect::new(avail_x, pill_y, w0, pill_h),
+        Rect::new(avail_x + w0 + gap, pill_y, w1, pill_h),
+    ];
+
+    for ((mode, text), rect) in tabs.into_iter().zip(rects) {
+        if rect.w < 12.0 {
+            continue;
+        }
+        let selected = app.panels.outline.mode == mode;
+        let hovered = !selected && app.shell_hovered(rect, clip);
+        if selected {
+            frame.rect_clipped(
+                rect,
+                over(
+                    p.editor_bg,
+                    p.accent.alpha(if p.dark { 0.14 } else { 0.09 }),
+                ),
+                5.0,
+                clip,
+            );
+        } else if hovered {
+            frame.rect_clipped(rect, over(p.editor_bg, p.tab_strip_hover()), 5.0, clip);
+        }
+        let color = if selected {
+            p.accent
+        } else if hovered {
+            p.text_muted
+        } else {
+            p.text_dim
+        };
+        let label_text = ellipsize(frame, text, size, (rect.w - 10.0).max(0.0));
+        let tw = if selected {
+            frame.measure_faux(FontKind::Ui, semibold, size, &label_text)
+        } else {
+            frame.measure(FontKind::Ui, size, &label_text)
+        };
+        let tx = rect.x + ((rect.w - tw) * 0.5).max(5.0);
+        if selected {
+            let baseline = ui_baseline(app, rect, size);
+            frame.text_faux(
+                FontKind::Ui,
+                semibold,
+                size,
+                tx,
+                baseline,
+                &label_text,
+                color,
+                rect.intersect(clip),
+            );
+        } else {
+            label(
+                frame,
+                app,
+                size,
+                (tx, rect),
+                &label_text,
+                color,
+                rect.intersect(clip),
+            );
+        }
+        hits.push((rect.intersect(clip), OutlineTarget::Tab(mode)));
+    }
 }
 
 /// 绘制侧栏反向链接标签页里的来链列表，记录每行点击区域并同步滚动条。
@@ -433,7 +641,11 @@ fn draw_note_backlinks(
     }
 
     let p = &app.palette;
-    let side_bg = crate::view::workspace_sidebar_bg(app);
+    let side_bg = if app.in_document_outline() {
+        p.editor_bg
+    } else {
+        crate::view::workspace_sidebar_bg(app)
+    };
     let total_height = app.panels.outline.backlinks.len() as f32 * BACKLINK_ROW_H;
     let scroll = app.panels.outline.scroll;
     for i in 0..app.panels.outline.backlinks.len() {

@@ -47,6 +47,15 @@ impl SearchButton {
     }
 }
 
+/// 产品化居中搜索弹框（Notion 风格 `⌘P`）顶部搜索框、筛选胶囊行、结果行与底栏尺寸。
+pub const SEARCH_DIALOG_BAR_H: f32 = 50.0;
+pub const SEARCH_DIALOG_FILTERS_H: f32 = 38.0;
+pub const SEARCH_DIALOG_FOOTER_H: f32 = 32.0;
+pub const SEARCH_DIALOG_ROW_H: f32 = 36.0;
+pub const SEARCH_DIALOG_PAD: f32 = 6.0;
+pub const FOLDER_POPOVER_HEADER_H: f32 = 34.0;
+pub const FOLDER_POPOVER_ROW_H: f32 = 28.0;
+
 /// 分支、位置选择器顶部一行的高度（逻辑像素）：`BUTTON_SMALL` 高的搜索框，上面留 6、下面留 4。
 pub const MENU_PICKER_BAR: f32 = 34.0;
 /// 分支、位置选择器列表下方的留白（逻辑像素）：和搜索框下面留的一样。
@@ -96,6 +105,29 @@ impl PickerParts {
             list: Rect::new(card.x, card.y + top, card.w, list),
             row_height: PICKER_ROW,
             footer: Rect::new(card.x, card.bottom() - footer, card.w, footer),
+        }
+    }
+
+    /// 写作工作区居中搜索对话框（`⌘P`）的几何：`50 px` 搜索行、`38 px` 筛选胶囊行（命令/符号模式为 0）、
+    /// `36 px` 列表行和 `32 px` 快捷键说明底栏。
+    pub fn search_dialog(card: Rect, show_filters: bool) -> PickerParts {
+        let bar_h = SEARCH_DIALOG_BAR_H.min(card.h);
+        let filters_h = if show_filters {
+            SEARCH_DIALOG_FILTERS_H.min((card.h - bar_h).max(0.0))
+        } else {
+            0.0
+        };
+        let top = bar_h + filters_h;
+        let footer_h = SEARCH_DIALOG_FOOTER_H.min((card.h - top).max(0.0));
+        let list_y = card.y + top + SEARCH_DIALOG_PAD;
+        let footer_y = card.bottom() - footer_h;
+        let list_h = (footer_y - SEARCH_DIALOG_PAD - list_y).max(0.0);
+        PickerParts {
+            bar: Rect::new(card.x, card.y, card.w, bar_h),
+            actions: Rect::new(card.x, card.y + bar_h, card.w, filters_h),
+            list: Rect::new(card.x, list_y, card.w, list_h),
+            row_height: SEARCH_DIALOG_ROW_H,
+            footer: Rect::new(card.x, footer_y, card.w, footer_h),
         }
     }
 

@@ -24,6 +24,7 @@ pub(crate) mod status;
 pub(crate) mod sync;
 pub(crate) mod terminal;
 pub(crate) mod tickets;
+pub(crate) mod tour;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod wasm_host;
 pub(crate) mod workspace;
@@ -44,7 +45,7 @@ pub(crate) use editor::sticky::{place_sticky_rows, sticky_limit};
 pub use hits::TreeRowAction;
 pub(crate) use input::context_menu::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
-    PopupRow, folder_rows,
+    PopupRow, WorkspaceMenuIcon, folder_rows,
 };
 pub use input::context_menu::{
     ContextMenu, MenuButton, MenuCommand, MenuEntry, MenuTarget, TableMenuKind,
@@ -83,6 +84,7 @@ pub(crate) use workspace::outline::{
     BACKLINK_ROW_H, OUTLINE_GAP, OUTLINE_TOP, has_children as outline_has_children,
 };
 pub use workspace::outline::{OutlineEmpty, OutlineKind, OutlineMode, OutlineState, OutlineTarget};
+pub(crate) use workspace::picker::UnifiedHit;
 pub use workspace::picker::{
     PICKER_ICON_X, PICKER_MAX_ROWS, PICKER_PAD, PICKER_ROW, PICKER_TEXT_X, PLACES_FOOTER,
     PickerFilter, PickerPart, PlacesGhost,
@@ -588,7 +590,7 @@ impl Hover {
                         | workspace::notebook::SidebarTarget::ViewModeToggle
                         | workspace::notebook::SidebarTarget::Settings
                 )
-                | Hover::Outline(OutlineTarget::FoldAll)
+                | Hover::Outline(OutlineTarget::FoldAll | OutlineTarget::Close)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
                 | Hover::ImageAction(_)
@@ -813,6 +815,8 @@ pub struct App {
     pub(crate) export_presets: plinth_config::ExportPresets,
     /// Per-folder remote sync profile registry (`sync-profiles.json`).
     pub(crate) sync_profiles: plinth_config::sync::SyncProfiles,
+    /// Private workspace registry (`workspaces.json`: managed & in-place mounted workspaces).
+    pub(crate) workspaces: plinth_config::WorkspaceRegistry,
     /// 配置与状态文件的写回：文件的路径、配置文件当前的内容和配置的版本号。
     pub(crate) store: settings::Store,
     /// 配置中的主题选择；`Auto` 时跟随系统外观。
@@ -899,6 +903,8 @@ pub struct App {
     pub(crate) jumps: editor::Jumps,
     /// 覆盖在界面之上的浮层：右键菜单、快速打开、对话框、提示框和悬停提示。
     pub(crate) overlays: input::Overlays,
+    /// 5 步聚光灯新手引导的状态。
+    pub(crate) tour: tour::TourState,
     /// 编辑区水平滚动条的内容宽度（逻辑像素），绘制时更新；没有水平滚动条时为 0。
     pub text_content_w: f32,
     /// 预览标签的文档；是否仍是预览标签见 [`App::preview_index`]。
@@ -1192,7 +1198,7 @@ impl App {
             && self.preview.markdown.link_hover.is_none()
             && self.panes.drop.is_none()
             && self.overlays.tooltip.link.borrow().is_none()
-            && !self.animating()
+            && !self.non_caret_animating()
     }
 
     /// 专注写作模式下鼠标不在顶部栏附近时，自动淡化顶部 chrome 以减少视觉干扰。

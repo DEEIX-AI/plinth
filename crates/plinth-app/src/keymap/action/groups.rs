@@ -212,6 +212,7 @@ impl Action {
             ShowCommands
             | Settings
             | ReleaseNotes
+            | StartTour
             | MarkdownReference
             | OpenImageSettings
             | KeyboardShortcuts

@@ -21,6 +21,7 @@ pub fn about_value(setting: Setting) -> Option<String> {
     let text = match setting {
         Setting::Version => return Some(version_label()),
         Setting::ReleaseNotes => return Some(t!("settings-release-notes-view").to_owned()),
+        Setting::Tribute => return Some(t!("settings-tribute-value").to_owned()),
         Setting::AgentInstallGuide => return Some("docs/AGENT_INSTALL.md".to_owned()),
         Setting::Website => env!("CARGO_PKG_HOMEPAGE"),
         Setting::Repository => env!("CARGO_PKG_REPOSITORY"),

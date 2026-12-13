@@ -93,8 +93,12 @@ impl App {
                 }
                 _ => {}
             },
-            MenuTarget::NotebookWorkspaces { roots, typora } => match command {
+            MenuTarget::NotebookWorkspaces { roots } => match command {
                 MenuCommand::AddNotebookWorkspace => self.pick(Pick::OpenFolder),
+                MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
+                MenuCommand::ManageWorkspaces => {
+                    self.open_settings_page(Some(crate::layout::SettingsPage::Workspaces));
+                }
                 MenuCommand::SwitchNotebookWorkspace(i) => {
                     if let Some(path) = roots.get(i) {
                         if self.library_root() == Some(path.as_path()) {
@@ -109,41 +113,45 @@ impl App {
                         }
                     }
                 }
-                MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
-                    if let Some(path) = roots.get(i) {
-                        if plinth_backend::fs::is_dir(path) {
-                            self.open_in_new_window(path);
-                        } else {
-                            self.flash(t!(
-                                "workspace-folder-missing",
-                                path = path.display().to_string()
-                            ));
-                        }
-                    }
+                MenuCommand::Reveal if self.library_root().is_some() => {
+                    self.run_tree_command(command, None);
                 }
-                MenuCommand::NotebookTypora => {
-                    if let (Some(root), Some(app)) = (roots.first(), typora)
-                        && self.library_root() == Some(root.as_path())
-                        && let Err(error) = crate::system::open_in_typora(root, &app)
-                    {
+                _ => {}
+            },
+            MenuTarget::NotebookWorkspaceItem(path) => match command {
+                MenuCommand::WorkspacePinToggle => {
+                    self.update_state(|state| {
+                        state.toggle_pinned_folder(&path);
+                    });
+                }
+                MenuCommand::OpenInNewWindow => {
+                    if plinth_backend::fs::is_dir(&path) {
+                        self.open_in_new_window(&path);
+                    } else {
                         self.flash(t!(
-                            "workspace-open-in-typora-failed",
-                            error = error.to_string()
+                            "workspace-folder-missing",
+                            path = path.display().to_string()
                         ));
                     }
                 }
-                MenuCommand::NotebookCloud => {
-                    if self.library_root() == roots.first().map(PathBuf::as_path)
-                        && let Err(error) =
-                            crate::system::open_url("https://www.icloud.com/iclouddrive/")
-                    {
-                        self.flash(error.to_string());
-                    }
-                }
-                MenuCommand::Reveal | MenuCommand::CopyPath
-                    if self.library_root() == roots.first().map(PathBuf::as_path) =>
+                MenuCommand::Reveal => self.reveal_in_file_manager(&path),
+                MenuCommand::CopyPath => self.copy_path(&path, false),
+                MenuCommand::WorkspaceHideFromList
+                    if self.library_root() != Some(path.as_path()) =>
                 {
-                    self.run_tree_command(command, None);
+                    let name = self
+                        .workspaces
+                        .find_by_path(&path)
+                        .map(|w| w.name.clone())
+                        .unwrap_or_else(|| plinth_editor::display_name(&path).into_owned());
+                    if self.workspaces.remove_by_path(&path) {
+                        self.save_workspaces();
+                    }
+                    self.update_state(|state| {
+                        state.remove_sync_folder(&path);
+                        state.notebook_workspaces.retain(|p| p != &path);
+                    });
+                    self.flash(t!("workspace-hidden-toast", name = name));
                 }
                 _ => {}
             },
@@ -595,6 +603,12 @@ impl App {
                     self.new_terminal_with_shell(i);
                 }
             }
+            MenuTarget::SidebarNew => match command {
+                MenuCommand::DesktopAction(action) => self.run_desktop_menu_action(action),
+                MenuCommand::NewFolder => self.start_new_entry(true),
+                MenuCommand::NewManagedWorkspace => self.create_managed_workspace(),
+                _ => {}
+            },
             MenuTarget::TreeTools => match command {
                 MenuCommand::NotebookOutline => self.show_outline(),
                 MenuCommand::NotebookNameOrder(_)

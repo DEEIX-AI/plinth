@@ -1213,11 +1213,9 @@ fn flatten(
     } else {
         None
     };
-    let has_pinned_file = !pinned.is_empty()
-        && children
-            .iter()
-            .any(|entry| entry.kind == EntryKind::File && pinned.contains(&entry.path));
-    let sorted = if has_pinned_file {
+    let has_pinned_entry =
+        !pinned.is_empty() && children.iter().any(|entry| pinned.contains(&entry.path));
+    let sorted = if has_pinned_entry {
         let mut order = base_sorted.unwrap_or_else(|| {
             if reverse {
                 let folders = children.partition_point(|entry| entry.kind == EntryKind::Dir);
@@ -1231,14 +1229,15 @@ fn flatten(
         });
         order.sort_by_key(|&i| {
             let entry = &children[i];
-            let is_pinned = entry.kind == EntryKind::File && pinned.contains(&entry.path);
+            let is_pinned = pinned.contains(&entry.path);
             if manual_active {
                 u8::from(!is_pinned)
             } else {
-                match entry.kind {
-                    EntryKind::Dir => 0u8,
-                    EntryKind::File if is_pinned => 1u8,
-                    EntryKind::File => 2u8,
+                match (entry.kind, is_pinned) {
+                    (EntryKind::Dir, true) => 0u8,
+                    (EntryKind::Dir, false) => 1u8,
+                    (EntryKind::File, true) => 2u8,
+                    (EntryKind::File, false) => 3u8,
                 }
             }
         });
@@ -1290,7 +1289,7 @@ fn flatten(
             expanded: open,
             parent,
             end: row + 1,
-            pinned: kind == EntryKind::File && pinned.contains(&tail),
+            pinned: pinned.contains(&tail),
             chain,
         });
 

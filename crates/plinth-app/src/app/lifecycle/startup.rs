@@ -74,6 +74,10 @@ impl App {
             sync_profiles: plinth_config::sync::SyncProfiles::defaults(),
             #[cfg(not(any(test, target_arch = "wasm32")))]
             sync_profiles: plinth_config::sync::SyncProfiles::load(),
+            #[cfg(any(test, target_arch = "wasm32"))]
+            workspaces: plinth_config::WorkspaceRegistry::default(),
+            #[cfg(not(any(test, target_arch = "wasm32")))]
+            workspaces: plinth_config::WorkspaceRegistry::load(),
             theme_choice,
             state: State::default(),
             backup: backup::BackupState::default(),
@@ -156,6 +160,10 @@ impl App {
                 module_fx: Default::default(),
                 fold_motion: None,
                 diff_fold: None,
+                caret_glide: Default::default(),
+                picker_pill: Default::default(),
+                popup_pill: Default::default(),
+                sidebar_pill: Default::default(),
             },
             release_notes: Default::default(),
             key_path: Default::default(),
@@ -198,6 +206,7 @@ impl App {
                 menu_button: None,
                 tooltip: Default::default(),
             },
+            tour: Default::default(),
             text_content_w: 0.0,
             preview_tab: None,
             clipboard: Default::default(),

@@ -37,7 +37,7 @@ pub fn search_palette(query: &str) -> Vec<usize> {
         .filter_map(|(i, action)| {
             let best = [action.title(), action.english()]
                 .into_iter()
-                .filter_map(|text| rate(&needle, text))
+                .filter_map(|text| super::pinyin::fuzzy_score_with_pinyin(&needle, text))
                 .min()?;
             Some((best, i))
         })
@@ -208,7 +208,7 @@ impl App {
                     .filter_map(|(i, tpl)| {
                         let best = [tpl.title.as_str(), tpl.extension_id.as_str()]
                             .into_iter()
-                            .filter_map(|text| rate(&q, text))
+                            .filter_map(|text| super::pinyin::fuzzy_score_with_pinyin(&q, text))
                             .min()?;
                         Some((best, base + i))
                     })
@@ -220,12 +220,21 @@ impl App {
         self.overlays.picker.hits = hits;
     }
 
-    /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）。
+    /// 执行选中的命令：关闭面板，并将该命令记为最近执行（最多保留 5 条）；危险操作需二次回车确认。
     pub(in crate::app) fn palette_accept(&mut self) {
-        let Some(&hit) = self.overlays.picker.hits.get(self.overlays.picker.selected) else {
+        let selected = self.overlays.picker.selected;
+        let Some(&hit) = self.overlays.picker.hits.get(selected) else {
             return;
         };
         if let Some(&action) = palette().get(hit) {
+            if action_requires_confirm(action)
+                && self.overlays.picker.armed_confirm != Some(selected)
+            {
+                self.overlays.picker.armed_confirm = Some(selected);
+                self.request_redraw();
+                return;
+            }
+            self.overlays.picker.armed_confirm = None;
             self.close_picker();
             self.history.commands.retain(|&a| a != action);
             self.history.commands.insert(0, action);
@@ -240,4 +249,20 @@ impl App {
             self.new_file_from_template(&tpl.content);
         }
     }
+}
+
+/// 需要在 `⌘P` 中通过二次回车防误触确认的危险或破坏性操作。
+pub(crate) fn action_requires_confirm(action: Action) -> bool {
+    matches!(
+        action,
+        Action::ClearRecent
+            | Action::CleanUnusedImages
+            | Action::CloseAllTabs
+            | Action::CloseOtherTabs
+            | Action::CloseFolder
+            | Action::DeleteFile
+            | Action::DeleteFilePermanently
+            | Action::ClearBookmarks
+            | Action::Quit
+    )
 }

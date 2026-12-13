@@ -147,16 +147,18 @@ workspace-notebook-search-keys = ↑ ↓  Select      ↵  Open      Esc  Close
 workspace-notebook-search-limited = Some content was skipped in long notes or large libraries
 workspace-library-notes = My Documents
 workspace-add-notebook = Open Folder…
-workspace-open-in-typora = Open in Typora
-workspace-work-directory = Working Directory
+workspace-new-managed = New Workspace…
+workspace-manage-workspaces = Manage Workspaces…
+workspace-personal-name = Personal
 workspace-show-in-finder = Show in Finder
-workspace-open-with = Open With
-workspace-file-sync = File Sync
+workspace-pin = Pin Workspace
+workspace-unpin = Unpin Workspace
+workspace-hide-from-list = Remove from List
+workspace-hidden-toast = Removed “{ $name }” from the workspace list (local files untouched)
 workspace-icloud-online-only = In iCloud only. Downloads when opened.
 workspace-icloud-downloading = Downloading from iCloud
 workspace-icloud-uploading = Uploading to iCloud
 workspace-icloud-error = iCloud sync needs attention
-workspace-open-in-typora-failed = Could not open in Typora: { $error }
 workspace-library-folder = Folder
 workspace-library-count =
     { $count ->
@@ -312,10 +314,6 @@ workspace-picker-folder-count = { $count ->
         [one] { $count } folder
        *[other] { $count } folders
     }
-workspace-picker-filter-all = All
-workspace-picker-filter-open = Open
-workspace-picker-filter-recent = Recent
-workspace-picker-filter-folders = Folders
 workspace-picker-files-matched = { $total ->
         [one] { $matched } / { $total } file
        *[other] { $matched } / { $total } files
@@ -324,7 +322,18 @@ workspace-picker-files = { $count ->
         [one] { $count } file
        *[other] { $count } files
     }
-workspace-picker-placeholder = Search files by name…
+workspace-picker-placeholder = Search files, commands, or settings…
+workspace-picker-unified-results = { $count ->
+        [one] { $count } result
+       *[other] { $count } results
+    }
+workspace-picker-group-files = Document
+workspace-picker-group-commands = Command
+workspace-picker-group-settings = Setting
+workspace-picker-confirm-enter = Press ↩ again to confirm
+workspace-picker-setting-on = On
+workspace-picker-setting-off = Off
+workspace-picker-setting-toggled = { $label }: { $state }
 workspace-picker-no-folder = Open a folder first, or type > to search commands
 workspace-picker-indexing = Indexing files…
 workspace-picker-goto-line-column = Go to line { $line }, column { $column }
@@ -679,3 +688,21 @@ workspace-status-backlinks-tip = Show backlinks in sidebar
 workspace-tree-created-order = Sort by Created Time
 workspace-merged-note-stem = Merged Notes
 workspace-notes-merged = Merged { $count } notes into “{ $name }”
+workspace-sidebar-search-placeholder = Search…
+workspace-sidebar-documents = Documents
+workspace-doc-outline-toggle = Document Outline
+workspace-doc-outline-close = Collapse Outline
+workspace-sidebar-pinned = Pinned
+workspace-search-dialog-placeholder = Search { $workspace }…
+workspace-search-dialog-placeholder-empty = Search notes, commands, or settings…
+workspace-search-dialog-title-only = Title only
+workspace-search-dialog-scope-workspace = In { $workspace }
+workspace-search-dialog-scope-all = Entire workspace
+workspace-search-dialog-scope-search-placeholder = Search folders…
+workspace-search-dialog-scope-no-folders = No matching folders
+workspace-search-dialog-current-doc = Current
+workspace-search-dialog-copied-path = Copied path: { $path }
+workspace-search-dialog-footer-select = Select
+workspace-search-dialog-footer-open = Open
+workspace-search-dialog-footer-new-tab = New tab
+workspace-search-dialog-footer-commands = Commands

@@ -495,6 +495,32 @@ pub fn sidebar(frame: &mut Frame<'_>, center: (f32, f32), open: bool, color: Col
     lucide(frame, LucideIcon::PanelLeft, center, 16.0, tint, clip);
 }
 
+/// 绘制写作侧栏顶部的书写/新建图标（`SquarePen` 风格：右上开口圆角方框 + 斜向笔身）。
+pub fn compose_new(frame: &mut Frame<'_>, (cx, cy): (f32, f32), color: Color, clip: Rect) {
+    let x = (cx - 6.0).round() + 0.5;
+    let y = (cy - 5.5).round() + 0.5;
+    let s = 11.0;
+    let r = 2.2;
+    let frame_strokes = [
+        Stroke::Line(x + r, y, x + 5.6, y),
+        Stroke::Arc(x + r, y + r, r, -PI, -FRAC_PI_2),
+        Stroke::Line(x, y + r, x, y + s - r),
+        Stroke::Arc(x + r, y + s - r, r, FRAC_PI_2, PI),
+        Stroke::Line(x + r, y + s, x + s - r, y + s),
+        Stroke::Arc(x + s - r, y + s - r, r, 0.0, FRAC_PI_2),
+        Stroke::Line(x + s, y + 5.4, x + s, y + s - r),
+    ];
+    frame.stroke_snapped(&frame_strokes, STROKE, color, clip);
+    let pen = [
+        Stroke::Line(x + 4.4, y + 6.6, x + 5.1, y + 4.3),
+        Stroke::Line(x + 5.1, y + 4.3, x + s + 0.7, y - 1.3),
+        Stroke::Arc(x + s + 1.4, y - 0.6, 0.99, -FRAC_PI_2, 0.25 * PI),
+        Stroke::Line(x + s + 2.1, y + 0.1, x + 6.7, y + 5.7),
+        Stroke::Line(x + 6.7, y + 5.7, x + 4.4, y + 6.6),
+    ];
+    frame.stroke(&pen, STROKE, color, clip);
+}
+
 /// 绘制终端面板位置按钮的图标：与侧栏开关尺寸相同的圆角框；`right` 为 `true` 时在右侧隔出一
 /// 栏，否则在下方隔出一条。
 ///

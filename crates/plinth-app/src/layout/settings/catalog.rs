@@ -270,6 +270,8 @@ pub enum Setting {
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
     TabBarMode,
+    /// 写作工作区多标签样式（连体 / 胶囊 / 卡片内）。
+    TabStyle,
     /// 是否在侧栏隐藏 Markdown 文件的 `.md` / `.markdown` 扩展名。
     HideMarkdownExt,
     /// 侧栏文件树右键菜单风格（笔记优先 / 传统文件树）。
@@ -286,6 +288,9 @@ pub enum Setting {
     ImageFolder,
     ImageName,
     MarkdownDropFileAction,
+    /// 在 Plinth 数据目录下新建独立托管工作区并自动生成 `Welcome.md`。
+    #[cfg(not(target_arch = "wasm32"))]
+    WorkspaceNewManaged,
     /// 一键创建或打开 iCloud 云盘中的 Plinth 常用目录。
     #[cfg(not(target_arch = "wasm32"))]
     SyncAddICloudFolder,
@@ -566,6 +571,16 @@ pub enum Setting {
     MarkdownMermaidEnabled,
     /// Markdown 页：过高的 Mermaid 图表按视口比例自动折叠。
     MarkdownDiagramCollapseTall,
+    /// Markdown 页：新建空文档默认以一级标题（`# `）起笔。
+    NewDocDefaultH1,
+    /// Markdown 页：长代码段或表格默认折叠，点击展开阅读。
+    CollapseTallBlocks,
+    /// Markdown 页：支持 Typora 风格 `⌘1–⌘6` 快速切换标题层级。
+    HeadingShortcutsTypora,
+    /// 文件与工作区页：侧栏文件树行高密度（紧凑 / 舒适）。
+    SidebarDensity,
+    /// 文件与工作区页：大纲面板停靠位置（左侧栏 / 右侧停靠）。
+    OutlineSide,
     /// 文件与工作区页：删除文件或目录前先弹出二次确认。
     ConfirmDelete,
     /// 文件与工作区页：删除后的回收站去向（系统废纸篓 / 工作区 `.trash/` / 彻底删除）。
@@ -656,6 +671,10 @@ pub enum Setting {
     CopyDiagnostics,
     /// 关于页：打开本地日志与崩溃记录目录。
     OpenLogsDirectory,
+    /// 关于页：重新打开 5 步交互式产品导览。
+    ReplayTour,
+    /// 关于页：产品灵感与致谢信息。
+    Tribute,
 }
 
 impl Setting {
@@ -711,7 +730,7 @@ impl Setting {
             }
             for (entry, page) in [
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
-                (Setting::SyncProfileForm, SettingsPage::Sync),
+                (Setting::SyncProfileForm, SettingsPage::Workspaces),
             ] {
                 for section in super::pages::subpage_sections(entry) {
                     for setting in section.items {
@@ -778,6 +797,11 @@ const LAYOUT_PRESET_LABELS: [Label; 3] = [
 const TAB_BAR_MODE_LABELS: [Label; 2] = [
     || t!("settings-tab-bar-mode-multi-only-short"),
     || t!("settings-tab-bar-mode-always-short"),
+];
+
+const TAB_STYLE_LABELS: [Label; 2] = [
+    || t!("settings-tab-style-joined"),
+    || t!("settings-tab-style-pill"),
 ];
 
 const TREE_MENU_STYLE_LABELS: [Label; 2] = [
@@ -928,6 +952,16 @@ const UPDATE_CHANNEL_LABELS: [Label; 2] = [
     || t!("settings-update-channel-beta"),
 ];
 
+const SIDEBAR_DENSITY_LABELS: [Label; 2] = [
+    || t!("settings-sidebar-density-compact"),
+    || t!("settings-sidebar-density-comfortable"),
+];
+
+const OUTLINE_SIDE_LABELS: [Label; 2] = [
+    || t!("settings-outline-side-left"),
+    || t!("settings-outline-side-right"),
+];
+
 const CONTENT_WIDTH_LABELS: [Label; 4] = [
     || t!("settings-text-width-narrow"),
     || t!("settings-text-width-standard"),
@@ -943,6 +977,7 @@ impl Setting {
             Setting::ContentWidth => Some(&CONTENT_WIDTH_LABELS),
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
+            Setting::TabStyle => Some(&TAB_STYLE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
             Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
@@ -975,6 +1010,8 @@ impl Setting {
             Setting::TerminalPosition => Some(&TERMINAL_POSITION_LABELS),
             Setting::TerminalTabPosition => Some(&TERMINAL_TAB_POSITION_LABELS),
             Setting::UpdateChannel => Some(&UPDATE_CHANNEL_LABELS),
+            Setting::SidebarDensity => Some(&SIDEBAR_DENSITY_LABELS),
+            Setting::OutlineSide => Some(&OUTLINE_SIDE_LABELS),
             _ => None,
         }
     }

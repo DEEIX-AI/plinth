@@ -9,13 +9,14 @@ use plinth_i18n::t;
 use super::*;
 use crate::app::{
     ConflictAction, DeletedAction, Focus, NoticeAction, NoticeGhost, NoticeKind, PICKER_ICON_X,
-    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent,
+    PICKER_ROW, PICKER_TEXT_X, PickerFilter, PickerPart, Recent, UnifiedHit,
 };
 use crate::icons::Direction;
 use crate::layout::{PickerParts, SearchButton};
 use crate::ui;
 
 mod picker_rows;
+mod search_dialog;
 use picker_rows::*;
 
 /// 绘制查找条（⌘F、⌥⌘F）：浮在编辑区右上角，内含查找输入框，展开后含替换输入框。
@@ -290,16 +291,64 @@ pub(super) fn draw_goto(app: &mut App, frame: &mut Frame<'_>) {
 
 /// 绘制面板中第 `i` 条结果所在行 `row` 的底色：选中的那一行铺选中色，鼠标悬停的那一行铺
 /// 悬停色。
-fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Rect) {
-    let p = &app.palette;
-    let color = if i == app.overlays.picker.selected {
-        p.selected_inactive
-    } else if app.picker_hovered(row, clip) {
-        p.hover
-    } else {
+pub(super) fn draw_pick_row(app: &App, frame: &mut Frame<'_>, row: Rect, i: usize, clip: Rect) {
+    if i == app.overlays.picker.selected {
         return;
+    }
+    if app.picker_hovered(row, clip) {
+        frame.rect_clipped(row.inset(6.0, 1.0), app.palette.hover, RADIUS_ROW, clip);
+    }
+}
+
+fn draw_picker_selected_pill(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let picker = &app.overlays.picker;
+    if picker.hits.is_empty() || picker.selected >= picker.hits.len() {
+        return;
+    }
+    let special_mode = picker.folders
+        || picker.local_history
+        || picker.templates
+        || picker.languages
+        || picker.themes
+        || app.picker_lists_commands()
+        || app.picker_lists_symbols();
+    if !special_mode
+        && picker.unified.is_empty()
+        && (app.editor.root().is_none() || app.picker_indexing())
+    {
+        return;
+    }
+
+    let mode_key: u64 = if picker.folders {
+        1
+    } else if picker.local_history {
+        2
+    } else if picker.templates {
+        3
+    } else if picker.languages {
+        4
+    } else if picker.themes {
+        5
+    } else if app.picker_lists_commands() {
+        6
+    } else if app.picker_lists_symbols() {
+        7
+    } else if app.picker_lists_headings() {
+        8
+    } else {
+        9 + picker.filter as u64
     };
-    frame.rect_clipped(row.inset(6.0, 1.0), color, RADIUS_ROW, clip);
+    let scroll = drawn_scroll(picker.scroll);
+    let target = parts.row(picker.selected, scroll).inset(6.0, 1.0);
+    let mut pill = app.motion.picker_pill.get();
+    let (y, h) = pill.step(mode_key, target.y, target.h, app.animations_on());
+    app.motion.picker_pill.set(pill);
+    frame.rect_clipped(
+        Rect::new(target.x, y, target.w, h),
+        app.palette.selected_inactive,
+        RADIUS_ROW,
+        parts.list,
+    );
 }
 
 /// 绘制快速打开卡片（⌘P）：上方是输入框，下方是结果列表，整体是一张带阴影的圆角卡片。
@@ -328,6 +377,11 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         if let Some(caret) = super::editor::places::draw_live(app, frame, rect) {
             app.ime.cursor = Some(caret);
         }
+        return;
+    }
+
+    if app.product_search_dialog() {
+        search_dialog::draw(app, frame, rect);
         return;
     }
 
@@ -386,6 +440,14 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
                 "workspace-picker-folder-count",
                 count = app_mut.overlays.picker.folder_hits.len()
             )
+        } else if !app_mut.overlays.picker.unified.is_empty()
+            && (!app_mut.overlays.picker.input.text().trim().is_empty()
+                || app_mut.editor.root().is_none())
+        {
+            t!(
+                "workspace-picker-unified-results",
+                count = app_mut.overlays.picker.unified.len()
+            )
         } else {
             // 有查询时写成「命中数 / 总数」，否则只显示总数，无法看出筛选后的数量。
             let total = app_mut.overlays.picker.index.len();
@@ -398,38 +460,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         let hint_x = bar.right() - 14.0 - hint_w;
         ui_text_small(frame, app_mut, hint_x, bar, &total, p.text_dim, bar);
 
-        let mut filter_hits = Vec::new();
-        let mut right_edge = hint_x;
-        if app_mut.picker_shows_filters() && bar.w >= 380.0 {
-            let mut x_cursor = hint_x - 10.0;
-            let chip_h = 20.0;
-            let chip_y = bar.y + (bar.h - chip_h) / 2.0;
-            let active_filter = app_mut.overlays.picker.filter;
-            for filter in PickerFilter::ALL.into_iter().rev() {
-                let label = filter.label();
-                let label_w = frame.measure(FontKind::Ui, app_mut.fonts.ui_small, label);
-                let chip_w = label_w + 12.0;
-                x_cursor -= chip_w;
-                if x_cursor < bar.x + PICKER_TEXT_X + 120.0 {
-                    break;
-                }
-                let chip = Rect::new(x_cursor, chip_y, chip_w, chip_h);
-                let part = PickerPart::Filter(filter);
-                let selected = filter == active_filter;
-                let hovered = app_mut.picker_hovered(chip, bar);
-                if selected {
-                    frame.rect_clipped(chip, p.selection, 5.0, bar);
-                } else if hovered {
-                    frame.rect_clipped(chip, p.hover, 5.0, bar);
-                }
-                let color = if selected { p.text } else { p.text_dim };
-                ui_text_small(frame, app_mut, chip.x + 6.0, chip, label, color, bar);
-                filter_hits.push((chip, part));
-                x_cursor -= 4.0;
-            }
-            right_edge = x_cursor;
-        }
-        (right_edge, filter_hits)
+        (hint_x, Vec::new())
     };
     app.hits.picker_parts = filter_hits;
 
@@ -475,6 +506,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
         0.0,
         rect,
     );
+    draw_picker_selected_pill(app, frame, &parts);
 
     if app.overlays.picker.folders {
         app.hits.picker_parts = draw_folder_rows(app, frame, &parts);
@@ -502,6 +534,10 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
     if app.picker_lists_symbols() {
         draw_symbol_rows(app, frame, &parts);
+        return;
+    }
+    if !app.overlays.picker.unified.is_empty() {
+        draw_unified_rows(app, frame, &parts);
         return;
     }
     if app.editor.root().is_none() {
@@ -569,47 +605,7 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     let scroll = drawn_scroll(app.overlays.picker.scroll);
 
     if app.picker_lists_headings() {
-        for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
-            let index = app.overlays.picker.hits[i];
-            let Some(hit) = app.overlays.picker.heading_hits.get(index) else {
-                continue;
-            };
-            let row = parts.row(i, scroll);
-            let clip = row.intersect(list);
-            draw_pick_row(app, frame, row, i, clip);
-
-            let badge = format!("H{}", hit.level.clamp(1, 6));
-            ui_text_small(
-                frame,
-                app,
-                row.x + PICKER_ICON_X,
-                row,
-                &badge,
-                p.accent,
-                clip,
-            );
-
-            let right = row.right() - 12.0;
-            let room = (right - row.x - PICKER_TEXT_X - 8.0).max(0.0);
-            let title = ellipsize(frame, &hit.heading, app.fonts.ui, room * 0.65);
-            let x = ui_text(frame, app, row.x + PICKER_TEXT_X, row, &title, p.text, clip);
-            let rel_room = (right - x - 8.0).max(0.0);
-            if rel_room > 20.0 {
-                let rel = ellipsize(frame, &hit.relative, app.fonts.ui_small, rel_room);
-                ui_text_small(frame, app, x + 8.0, row, &rel, p.text_muted, clip);
-            }
-        }
-        if let Some((track, content)) = app.picker_scrollbar() {
-            super::draw_scrollbar(
-                app,
-                frame,
-                crate::app::ScrollArea::Picker,
-                0,
-                track,
-                app.overlays.picker.scroll,
-                content,
-            );
-        }
+        draw_heading_rows(app, frame, &parts);
         return;
     }
 
@@ -712,9 +708,56 @@ pub(super) fn draw_picker(app: &mut App, frame: &mut Frame<'_>) {
     }
 }
 
+pub(super) fn draw_heading_rows(app: &mut App, frame: &mut Frame<'_>, parts: &PickerParts) {
+    let p = &app.palette;
+    let list = parts.list;
+    let scroll = drawn_scroll(app.overlays.picker.scroll);
+    for i in parts.visible(scroll, app.overlays.picker.hits.len()) {
+        let index = app.overlays.picker.hits[i];
+        let Some(hit) = app.overlays.picker.heading_hits.get(index) else {
+            continue;
+        };
+        let row = parts.row(i, scroll);
+        let clip = row.intersect(list);
+        draw_pick_row(app, frame, row, i, clip);
+
+        let badge = format!("H{}", hit.level.clamp(1, 6));
+        ui_text_small(
+            frame,
+            app,
+            row.x + PICKER_ICON_X,
+            row,
+            &badge,
+            p.accent,
+            clip,
+        );
+
+        let right = row.right() - 12.0;
+        let room = (right - row.x - PICKER_TEXT_X - 8.0).max(0.0);
+        let title = ellipsize(frame, &hit.heading, app.fonts.ui, room * 0.65);
+        let x = ui_text(frame, app, row.x + PICKER_TEXT_X, row, &title, p.text, clip);
+        let rel_room = (right - x - 8.0).max(0.0);
+        if rel_room > 20.0 {
+            let rel = ellipsize(frame, &hit.relative, app.fonts.ui_small, rel_room);
+            ui_text_small(frame, app, x + 8.0, row, &rel, p.text_muted, clip);
+        }
+    }
+    if let Some((track, content)) = app.picker_scrollbar() {
+        super::draw_scrollbar(
+            app,
+            frame,
+            crate::app::ScrollArea::Picker,
+            0,
+            track,
+            app.overlays.picker.scroll,
+            content,
+        );
+    }
+}
+
 /// 绘制命令面板的结果列表：命令名，其后是淡色的英文名，右侧是快捷键；最近执行过的命令
 /// 分组的第一行标注「最近使用」。
-fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+pub(super) fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &app.palette;
     let list = parts.list;
     if app.overlays.picker.hits.is_empty() {
@@ -771,10 +814,20 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
         draw_pick_row(app, frame, row, i, clip);
 
         let mut right = row.right() - 14.0;
-        if let Some(shortcut) = keymap::shortcut(action) {
-            right -= frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut);
-            ui_text_small(frame, app, right, row, &shortcut, p.text_muted, clip);
-            right -= 16.0;
+        if app.overlays.picker.armed_confirm == Some(i) {
+            right = draw_picker_badge(
+                frame,
+                app,
+                right,
+                row,
+                t!("workspace-picker-confirm-enter"),
+                (p.error, p.error.alpha(0.14)),
+                clip,
+            );
+            right -= 8.0;
+        } else if let Some(shortcut) = keymap::shortcut(action) {
+            right = draw_picker_keycap(frame, app, right, row, &shortcut, clip);
+            right -= 12.0;
         }
         if i == 0 && app.overlays.picker.recent > 0 {
             let label = t!("workspace-picker-recently-used");
@@ -803,7 +856,7 @@ fn draw_palette_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
 }
 
 /// 绘制当前文档的符号列表：名称，其后是淡色的上级符号（所属的类型或标题），右侧是淡色的符号种类。
-fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
+pub(super) fn draw_symbol_rows(app: &App, frame: &mut Frame<'_>, parts: &PickerParts) {
     let p = &app.palette;
     let list = parts.list;
     let empty = match &app.overlays.picker.symbols {

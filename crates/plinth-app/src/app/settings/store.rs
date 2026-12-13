@@ -194,6 +194,13 @@ impl App {
         self.request_redraw();
     }
 
+    pub(in crate::app) fn set_tab_style(&mut self, choice: plinth_config::TabStyle) {
+        self.config.ui_tab_style = Some(choice);
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
     pub(in crate::app) fn set_tree_menu_style(&mut self, choice: plinth_config::TreeMenuStyle) {
         self.config.ui_tree_menu_style = Some(choice);
         self.save_config();

@@ -80,8 +80,12 @@ fn round_trips_through_json() {
         ui_persistent_tabs: Some(true),
         ui_layout_preset: Some(LayoutPreset::Workbench),
         ui_tab_bar_mode: Some(TabBarMode::Always),
+        ui_tab_style: Some(TabStyle::Pill),
         ui_hide_markdown_extension: Some(true),
         ui_tree_menu_style: Some(TreeMenuStyle::NoteFirst),
+        ui_sidebar_auto_peek: Some(false),
+        ui_sidebar_density: Some(UiDensity::Comfortable),
+        ui_outline_side: Some(OutlineSide::Right),
         ui_accent_color: Some("#285E50".to_string()),
         ui_word_count_unit: Some(WordCountUnit::Characters),
         status_bar_show_words: Some(false),
@@ -180,6 +184,9 @@ fn round_trips_through_json() {
         markdown_math_align: Some(MathAlign::Left),
         markdown_mermaid_enabled: Some(false),
         markdown_diagram_collapse_tall: Some(false),
+        markdown_new_doc_default_h1: Some(true),
+        markdown_collapse_tall_blocks: Some(true),
+        markdown_heading_shortcuts_typora: Some(true),
         markdown_selection_toolbar: Some(false),
         markdown_hide_syntax: Some(true),
         markdown_auto_pair: Some(false),
@@ -271,6 +278,14 @@ fn round_trips_through_json() {
         "{}",
         odd.to_json()
     );
+
+    let (legacy, problems) = Config::parse(r#"{"ui": {"tabStyle": "inside"}}"#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(legacy.ui_tab_style, Some(TabStyle::Joined));
+
+    let (invalid, problems) = Config::parse(r#"{"ui": {"tabStyle": "bogus"}}"#);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(invalid.ui_tab_style, None);
 }
 
 #[test]

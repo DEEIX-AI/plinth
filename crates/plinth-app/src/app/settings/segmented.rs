@@ -37,6 +37,10 @@ impl App {
                 plinth_config::TabBarMode::MultiOnly => 0,
                 plinth_config::TabBarMode::Always => 1,
             },
+            Setting::TabStyle => plinth_config::TabStyle::ALL
+                .iter()
+                .position(|&s| s == self.effective_tab_style())
+                .unwrap_or(0),
             Setting::TreeMenuStyle => match self.effective_tree_menu_style() {
                 plinth_config::TreeMenuStyle::NoteFirst => 0,
                 plinth_config::TreeMenuStyle::FileExplorer => 1,
@@ -172,6 +176,14 @@ impl App {
                 plinth_config::UpdateChannel::Stable => 0,
                 plinth_config::UpdateChannel::Beta => 1,
             },
+            Setting::SidebarDensity => match self.config.ui_sidebar_density.unwrap_or_default() {
+                plinth_config::UiDensity::Compact => 0,
+                plinth_config::UiDensity::Comfortable => 1,
+            },
+            Setting::OutlineSide => match self.config.ui_outline_side.unwrap_or_default() {
+                plinth_config::OutlineSide::Left => 0,
+                plinth_config::OutlineSide::Right => 1,
+            },
             _ => 0,
         }
     }
@@ -212,6 +224,11 @@ impl App {
             Setting::TabBarMode => {
                 if let Some(&choice) = plinth_config::TabBarMode::ALL.get(index) {
                     self.set_tab_bar_mode(choice);
+                }
+            }
+            Setting::TabStyle => {
+                if let Some(&choice) = plinth_config::TabStyle::ALL.get(index) {
+                    self.set_tab_style(choice);
                 }
             }
             Setting::TreeMenuStyle => {
@@ -352,6 +369,28 @@ impl App {
                 if let Some(&choice) = plinth_config::UpdateChannel::ALL.get(index) {
                     self.set_update_channel(choice);
                 }
+            }
+            Setting::SidebarDensity => {
+                let density = if index == 1 {
+                    plinth_config::UiDensity::Comfortable
+                } else {
+                    plinth_config::UiDensity::Compact
+                };
+                self.config.ui_sidebar_density = Some(density);
+                self.save_config();
+                self.relayout();
+                self.request_redraw();
+            }
+            Setting::OutlineSide => {
+                let side = if index == 1 {
+                    plinth_config::OutlineSide::Right
+                } else {
+                    plinth_config::OutlineSide::Left
+                };
+                self.config.ui_outline_side = Some(side);
+                self.save_config();
+                self.relayout();
+                self.request_redraw();
             }
             _ => {}
         }

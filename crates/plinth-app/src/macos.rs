@@ -38,7 +38,6 @@ pub use default_app::DefaultMarkdownStatus;
 #[cfg_attr(test, allow(unused_imports))]
 pub use default_app::{default_markdown_status, set_default_markdown_app};
 pub(crate) use desktop_menu::{install as install_desktop_menu, refresh as refresh_desktop_menu};
-pub(crate) use dialogs::application_icon_pixels;
 pub use dialogs::{
     AlertButton, MOD_COMMAND, MenuIcon, MenuItem, MenuPlace, Panel, alert, key_equivalent,
     popup_menu, show_panel,
@@ -47,7 +46,6 @@ pub use display_link::DisplayLink;
 #[cfg_attr(test, allow(unused_imports))]
 pub use drag::drag_files;
 pub use drag::dragging_out;
-pub(crate) use files::application_path;
 pub use files::{default_browser, move_to_trash};
 pub use folder_menu::{FolderItem, on_folder_menu, popup_folder_menu};
 #[cfg_attr(test, allow(unused_imports))]

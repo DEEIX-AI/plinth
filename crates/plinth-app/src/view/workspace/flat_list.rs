@@ -64,6 +64,47 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
         active_path.is_some_and(|path| path == item.path.as_path()) || hovered_index == Some(idx)
     };
 
+    let active_slot = active_path.and_then(|ap| {
+        app.panels
+            .sidebar
+            .flat_notes
+            .items
+            .iter()
+            .position(|item| item.path.as_path() == ap)
+            .map(|idx| {
+                let row_y = tree.y + idx as f32 * FLAT_ROW - scroll;
+                Rect::new(
+                    tree.x + 8.0,
+                    row_y + 3.0,
+                    (tree.w - 16.0).max(0.0),
+                    FLAT_ROW - 6.0,
+                )
+            })
+    });
+    if let Some(target_card) = active_slot {
+        let mut pill = app.motion.sidebar_pill.get();
+        let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
+        let (py, ph) = pill.step(
+            (total as u64) | sheet_bit,
+            target_card.y,
+            target_card.h,
+            app.animations_on(),
+        );
+        app.motion.sidebar_pill.set(pill);
+        let moving_card = Rect::new(target_card.x, py, target_card.w, ph);
+        frame.rect_clipped(moving_card, p.sidebar_selected(), RADIUS_TAB, tree);
+        frame.rect_clipped(
+            Rect::new(moving_card.x + 5.0, py + (ph - 14.0) * 0.5, 2.5, 14.0),
+            p.accent,
+            1.25,
+            tree,
+        );
+    } else {
+        let mut pill = app.motion.sidebar_pill.get();
+        pill.reset();
+        app.motion.sidebar_pill.set(pill);
+    }
+
     for i in first..(first + visible).min(total) {
         let item = &app.panels.sidebar.flat_notes.items[i];
         let row = Rect::new(
@@ -84,13 +125,6 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
             FLAT_ROW - 6.0,
         );
         if selected {
-            frame.rect_clipped(card, p.sidebar_selected(), RADIUS_TAB, tree);
-            frame.rect_clipped(
-                Rect::new(card.x + 5.0, row.y + 30.5, 2.5, 14.0),
-                p.accent,
-                1.25,
-                tree,
-            );
             if app.focus == crate::app::Focus::Tree {
                 let ring = card.inset(0.625, 0.625);
                 let outline = icons::rounded_outline(

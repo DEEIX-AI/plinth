@@ -8,7 +8,7 @@ use plinth_i18n::t;
 
 /// 绘制常用文件夹列表卡片；非「同步」页或处于搜索态时不绘制。
 pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
-    if layout.page != SettingsPage::Sync || layout.searching {
+    if layout.page != SettingsPage::Workspaces || layout.searching {
         return;
     }
     let sync = &layout.sync_folders;
@@ -59,6 +59,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             let row_hovered =
                 super::widgets::pointer_in(app, clip, None).is_some_and(|(px, py)| {
                     row.row.contains(px, py)
+                        && !(row.rename.w > 0.0 && row.rename.contains(px, py))
                         && !row.pin.contains(px, py)
                         && !row.remove.contains(px, py)
                 });
@@ -67,20 +68,45 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
             }
 
             let left_x = row.row.x + SETTINGS_INSET;
-            let right_limit = (row.pin.x - 12.0).max(left_x);
+            let btn_left = if row.rename.w > 0.0 {
+                row.rename.x
+            } else {
+                row.pin.x
+            };
+            let right_limit = (btn_left - 12.0).max(left_x);
             let top = Rect::new(left_x, row.row.y + 6.0, right_limit - left_x, 22.0);
             let bottom = Rect::new(left_x, top.bottom(), right_limit - left_x, 18.0);
 
             let icon_cy = top.y + top.h / 2.0;
-            let icon_color = if item.active { p.accent } else { p.text_muted };
-            icons::folder_small(frame, (left_x + 7.0, icon_cy), icon_color, clip);
+            let (kind_icon, icon_color) = if item.managed {
+                (icons::LucideIcon::Bookmark, p.accent)
+            } else if item.system_managed {
+                (icons::LucideIcon::Cloud, p.accent)
+            } else {
+                (
+                    icons::LucideIcon::Folder,
+                    if item.active { p.accent } else { p.text_muted },
+                )
+            };
+            icons::lucide(
+                frame,
+                kind_icon,
+                (left_x + 7.0, icon_cy),
+                14.0,
+                icon_color,
+                clip,
+            );
 
+            let active_badge = item.active.then(|| t!("settings-workspace-active-badge"));
+            let active_w = active_badge.map_or(0.0, |label| {
+                frame.measure(FontKind::Ui, app.fonts.ui_small, label) + 14.0 + 6.0
+            });
             let badge = item.provider_label;
             let badge_text_w = frame.measure(FontKind::Ui, app.fonts.ui_small, badge);
             let badge_icon_w = if item.system_managed { 16.0 } else { 0.0 };
             let badge_w = badge_text_w + badge_icon_w + 14.0;
             let name_x = left_x + 22.0;
-            let name_room = (right_limit - name_x - badge_w - 8.0).max(40.0);
+            let name_room = (right_limit - name_x - active_w - badge_w - 8.0).max(40.0);
             let name =
                 super::widgets::truncate_medium_end(frame, &item.name, app.fonts.ui, name_room);
             let name_end = super::widgets::ui_text_medium(
@@ -93,9 +119,24 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 clip,
             );
 
-            let badge_x = name_end + 8.0;
-            if badge_x + badge_w <= right_limit {
-                let badge_rect = Rect::new(badge_x, top.y + 2.0, badge_w, top.h - 4.0);
+            let mut tag_x = name_end + 8.0;
+            if let Some(active_label) = active_badge {
+                let pill_w = frame.measure(FontKind::Ui, app.fonts.ui_small, active_label) + 14.0;
+                if tag_x + pill_w <= right_limit {
+                    let active_rect = Rect::new(tag_x, top.y + 2.0, pill_w, top.h - 4.0);
+                    super::widgets::badge(
+                        app,
+                        frame,
+                        active_rect,
+                        active_label,
+                        super::widgets::BadgeTone::Accent,
+                        clip,
+                    );
+                    tag_x += pill_w + 6.0;
+                }
+            }
+            if tag_x + badge_w <= right_limit {
+                let badge_rect = Rect::new(tag_x, top.y + 2.0, badge_w, top.h - 4.0);
                 if item.system_managed {
                     frame.rect_clipped(badge_rect, p.hover, RADIUS_ROW, clip);
                     let tx = badge_rect.x + 7.0;
@@ -142,6 +183,17 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 clip,
             );
 
+            if row.rename.w > 0.0 {
+                super::widgets::button(
+                    app,
+                    frame,
+                    row.rename,
+                    t!("settings-workspace-rename-label"),
+                    ButtonRole::Normal,
+                    true,
+                    clip,
+                );
+            }
             let pin_label = if item.pinned {
                 t!("settings-sync-unpin-label")
             } else {
@@ -166,7 +218,7 @@ pub(super) fn draw(app: &App, frame: &mut Frame<'_>, layout: &SettingsLayout) {
                 row.remove,
                 t!("settings-sync-remove-label"),
                 ButtonRole::Normal,
-                true,
+                !item.active,
                 clip,
             );
         }

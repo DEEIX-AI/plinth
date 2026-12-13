@@ -22,6 +22,7 @@ pub struct SyncFolderItem {
     pub name: String,
     pub display_path: String,
     pub provider_label: &'static str,
+    pub managed: bool,
     pub system_managed: bool,
     pub pinned: bool,
     pub active: bool,
@@ -31,6 +32,7 @@ pub struct SyncFolderItem {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SyncFolderRow {
     pub row: Rect,
+    pub rename: Rect,
     pub pin: Rect,
     pub remove: Rect,
 }
@@ -63,6 +65,8 @@ pub(crate) fn compute(
         };
     }
 
+    let rename_w =
+        (measure(t!("settings-workspace-rename-label")) + SYNC_BTN_PAD_X).max(SYNC_BTN_MIN_W);
     let remove_w = (measure(t!("settings-sync-remove-label")) + SYNC_BTN_PAD_X).max(SYNC_BTN_MIN_W);
     let inner_w = (group_w - SETTINGS_INSET * 2.0).max(0.0);
     let mut rows = Vec::with_capacity(items.len());
@@ -93,7 +97,22 @@ pub(crate) fn compute(
             pin_w.min((remove.x - row.x - SETTINGS_INSET - SYNC_BTN_GAP).max(0.0)),
             SYNC_BTN_H,
         );
-        rows.push(SyncFolderRow { row, pin, remove });
+        let rename = if item.managed {
+            Rect::new(
+                (pin.x - SYNC_BTN_GAP - rename_w).max(row.x + SETTINGS_INSET),
+                btn_y,
+                rename_w.min((pin.x - row.x - SETTINGS_INSET - SYNC_BTN_GAP).max(0.0)),
+                SYNC_BTN_H,
+            )
+        } else {
+            Rect::default()
+        };
+        rows.push(SyncFolderRow {
+            row,
+            rename,
+            pin,
+            remove,
+        });
         cur_y += SYNC_ROW_H;
     }
 

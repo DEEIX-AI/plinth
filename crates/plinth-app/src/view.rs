@@ -33,6 +33,7 @@ mod editor;
 mod fields;
 mod note_property;
 mod overlays;
+mod tour;
 #[cfg(all(test, unix))]
 #[cfg_attr(not(feature = "experimental-modules"), allow(unused_imports))]
 pub(crate) use overlays::NOTICE_TEXT_X;
@@ -68,13 +69,15 @@ use workspace::sidebar::{
     draw_app_menu_button, draw_sidebar, draw_sidebar_button, draw_tree_overflow,
     draw_tree_overflow_closing, tree_overflow,
 };
+#[cfg(test)]
+pub(crate) use workspace::top_bar::writing_breadcrumb_labels;
 use workspace::top_bar::{draw_terminal_button, draw_top_bar, draw_window_controls};
 
 fn tab_strip_shown(app: &App) -> bool {
     app.tab_strip_shown()
 }
 
-pub(in crate::view) fn workspace_sidebar_bg(app: &App) -> Color {
+pub(crate) fn workspace_sidebar_bg(app: &App) -> Color {
     if app.writing_workspace() {
         app.palette.secondary_bg()
     } else {
@@ -102,6 +105,14 @@ fn editor_sheet(l: &crate::layout::Layout) -> Rect {
 pub(crate) fn base(app: &App) -> [(Rect, Color); 3] {
     let (l, p) = (&app.layout, &app.palette);
     let side_bg = workspace_sidebar_bg(app);
+    if l.card.w > 0.0 && l.card.h > 0.0 {
+        // 浮起卡片：整个窗口铺侧栏底色，编辑卡片铺纸面色；圆角与阴影在内容绘制完后修整。
+        return [
+            (l.window, side_bg),
+            (l.card, p.editor_bg),
+            (Rect::default(), side_bg),
+        ];
+    }
     let top_bg = p.editor_bg;
     let top_bar = match app.panes.card {
         Some(card) => Rect::new(card.x, app.panes.area.y, card.w, TOP_BAR),
@@ -270,7 +281,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             app.follow_property_picker();
             draw_picker(app, frame);
         } else {
-            if app.overlays.picker.notebook.is_some() {
+            if app.overlays.picker.notebook.is_some() || app.product_search_dialog() {
                 workspace::note_search::draw_scrim(app, frame);
             }
             let rect = app.layout.picker;
@@ -301,7 +312,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.begin_scrollbars();
 
     app.track_tree_motion();
-    if layout.sidebar.right() > 0.0 {
+    if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
         draw_sidebar(app, frame);
     }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
@@ -314,8 +325,35 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     app.draw_panes(|app, front| draw_pane(app, frame, front));
     draw_pane_dividers(app, frame);
     draw_terminal_button(app, frame);
-    if app.layout.doc_actions.w > 0.0 && app.layout.doc_actions.y < TOP_BAR_END {
+    let actions_in_view_header =
+        app.layout.view_header.h > 0.0 && app.layout.doc_actions.y >= app.layout.view_header.y;
+    if app.layout.doc_actions.w > 0.0 && !actions_in_view_header {
         workspace::doc_chrome::draw_doc_actions(app, frame);
+    }
+    if app.in_document_outline() && app.layout.outline.w > 0.0 {
+        let outline_rect = app.layout.outline;
+        if app.layout.outline_overlay {
+            let full = app.layout.outline_full_w.max(outline_rect.w);
+            let progress = if full > 0.5 {
+                (outline_rect.w / full).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let covered = frame.covered(outline_rect, 0.0);
+            let shadow = app.palette.shadow.alpha(app.palette.shadow.a * progress);
+            let clip = if app.layout.card.w > 0.0 {
+                app.layout.card
+            } else {
+                app.layout.window
+            };
+            frame.within(clip, |frame| {
+                frame.shadow(outline_rect, 0.0, 16.0, 0.0, shadow, Some(covered));
+            });
+        }
+        frame.rect(outline_rect, app.palette.editor_bg);
+        workspace::outline::draw_outline(app, frame);
+    } else if app.in_document_outline() && app.layout.doc_outline_toggle.w > 0.0 {
+        workspace::doc_chrome::draw_doc_outline_toggle(app, frame);
     }
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。
@@ -326,18 +364,59 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     terminal::draw_terminal(app, frame);
     // 主菜单按钮、侧栏开关和窗口按钮画在终端之上：面板在右边、最大化且侧栏收起时伸到它们下面。
     let menu_open = app.overlays.menu_button == Some(crate::app::MenuButton::AppMenu);
-    if !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open {
-        frame.with_opacity(0.18, |frame| {
-            draw_app_menu_button(app, frame);
-            draw_sidebar_button(app, frame);
-        });
+    let focus_dim = !app.sidebar_open() && app.focus_chrome_dimmed() && !menu_open;
+    if focus_dim {
+        frame.with_opacity(0.18, |frame| draw_app_menu_button(app, frame));
     } else {
         draw_app_menu_button(app, frame);
-        draw_sidebar_button(app, frame);
+    }
+    let sidebar_opacity = app.closed_header_tools_opacity() * if focus_dim { 0.18 } else { 1.0 };
+    if sidebar_opacity > 0.005 {
+        if sidebar_opacity < 0.999 {
+            frame.with_opacity(sidebar_opacity, |frame| draw_sidebar_button(app, frame));
+        } else {
+            draw_sidebar_button(app, frame);
+        }
     }
     draw_window_controls(app, frame);
     draw_status(app, frame);
     draw_island_corners(app, frame, !covered);
+    if app.panels.sidebar.peek && !app.sidebar_open() && app.layout.sidebar.right() > 0.0 {
+        let s = app.layout.sidebar;
+        if app.writing_workspace() {
+            let r = RADIUS_ISLAND;
+            let dark = app.palette.dark;
+            let sheet_bg = workspace_sidebar_bg(app);
+            let covered = frame.covered(s, r);
+            let contact = Color::hex(0x000000).alpha(if dark { 0.24 } else { 0.045 });
+            let ambient = Color::hex(0x000000).alpha(if dark { 0.38 } else { 0.085 });
+            frame.shadow(s, r, 4.0, 1.0, contact, Some(covered));
+            frame.shadow(s, r, 18.0, 4.0, ambient, Some(covered));
+            frame.rect_clipped(s, sheet_bg, r, app.layout.window);
+            frame.within(s, |frame| {
+                draw_sidebar(app, frame);
+            });
+            let border = if dark {
+                Color::hex(0xFFFFFF).alpha(0.09)
+            } else {
+                Color::hex(0x000000).alpha(0.085)
+            };
+            let outline =
+                icons::rounded_outline(s.x - 0.5, s.y - 0.5, s.w + 1.0, s.h + 1.0, r + 0.5);
+            frame.stroke(&outline, 1.0, border, app.layout.window);
+        } else {
+            let covered = frame.covered(s, 0.0);
+            frame.shadow(s, 0.0, 16.0, 0.0, app.palette.shadow, Some(covered));
+            frame.rect(s, app.palette.sidebar_bg);
+            draw_sidebar(app, frame);
+            frame.rect(
+                Rect::new(s.right() - 1.0, s.y, 1.0, s.h),
+                app.palette.chrome_border(),
+            );
+            draw_app_menu_button(app, frame);
+            draw_sidebar_button(app, frame);
+        }
+    }
     draw_file_drop(app, frame);
     draw_tree_overflow_closing(app, frame);
     draw_tree_overflow(app, frame);
@@ -366,7 +445,7 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         app.frame.backdrop.capture(frame, frame.bounds(), ());
     }
     if picker_open {
-        if app.overlays.picker.notebook.is_some() {
+        if app.overlays.picker.notebook.is_some() || app.product_search_dialog() {
             workspace::note_search::draw_scrim(app, frame);
         }
         let rect = app.layout.picker;
@@ -391,7 +470,17 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_tab_drag(app, frame);
     workspace::library::draw_card_drag(app, frame);
 
-    // 新建工作树对话框覆盖整个窗口，打开时同样不绘制悬停提示。
+    // 设置浮层盖住整个窗口（侧栏、编辑区、状态栏）；绘制后直接返回，不再绘制主界面的悬停提示。
+    // 若同时在设置页之上弹出表单对话框（如重命名工作区），先画设置页再将对话框叠画在最上层。
+    if app.settings.open {
+        app.overlays.tooltip.link.take();
+        settings::draw(app, frame);
+        draw_notices(app, frame);
+    } else if app.settings.motion.is_some() {
+        settings::draw(app, frame);
+    }
+
+    // 模态表单对话框覆盖整个窗口（包括设置页），打开时同样不绘制悬停提示。
     app.track_card(Card::Dialog, dialog_open);
     if modal_static
         && app.motion.dialog_card.motion.is_none()
@@ -407,18 +496,12 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    // 设置浮层盖住整个窗口（侧栏、编辑区、状态栏）；绘制后直接返回，不再绘制主界面的悬停提示。
-    // 关闭后淡出期间仍继续绘制（`SettingsState::motion`）。
     if app.settings.open {
-        app.overlays.tooltip.link.take();
-        settings::draw(app, frame);
-        draw_notices(app, frame);
         draw_modal(app, frame);
         return;
     }
-    if app.settings.motion.is_some() {
-        settings::draw(app, frame);
-    }
+
+    tour::draw(app, frame);
 
     // 窗口内的菜单、提示框绘制在所有内容之上；打开期间不显示悬停提示。提示框关闭后仍需要
     // 若干帧完成淡出，因此每帧都调用绘制。
@@ -455,7 +538,9 @@ fn draw_modal(app: &mut App, frame: &mut Frame<'_>) {
 /// 修整贴边文件夹编辑区的上沿圆角与极淡 `1 px` 轮廓线，并绘制编辑器与终端之间的 `1 px` 分隔缝。
 fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
     let l = &app.layout;
-    if editor {
+    if l.card.w > 0.0 && l.card.h > 0.0 {
+        draw_card_finish(app, frame);
+    } else if editor {
         round_editor_corners(app, frame);
     }
     if l.terminal.w > 0.0 && l.terminal.h > 0.0 && app.terminal_fill() < 1.0 {
@@ -471,6 +556,217 @@ fn draw_island_corners(app: &App, frame: &mut Frame<'_>, editor: bool) {
                 border,
             );
         }
+    }
+}
+
+/// 为浮起的圆角卡片生成四周极克制的双层微影，主轮廓清晰度由外沿 `1 px` 细描边提供，
+/// 避免在浅色外壳四周产生发灰晕边。
+pub(in crate::view) fn floating_card_shadows(
+    dark: bool,
+    share: f32,
+) -> [plinth_render::ShadowLayer; 2] {
+    let black = Color::hex(0x000000);
+    [
+        plinth_render::ShadowLayer {
+            blur: 1.5,
+            offset_y: 0.0,
+            color: black.alpha((if dark { 0.18 } else { 0.024 }) * share),
+        },
+        plinth_render::ShadowLayer {
+            blur: 4.5,
+            offset_y: 0.5,
+            color: black.alpha((if dark { 0.14 } else { 0.018 }) * share),
+        },
+    ]
+}
+
+/// 修整写作工作区浮起卡片：四角修成圆角，并用外侧柔和投影包裹卡片（连体标签模式下连续
+/// 绕过当前活页标签及反圆角接缝），单文档贴满窗口时 (`card_radius <= 0.25`) 不做处理。
+fn draw_card_finish(app: &App, frame: &mut Frame<'_>) {
+    let card = app.layout.card;
+    let radius = app.layout.card_radius;
+    if radius <= 0.25 {
+        return;
+    }
+    let bg = workspace_sidebar_bg(app);
+    let share = (radius / RADIUS_ISLAND).clamp(0.0, 1.0);
+    let joined_tabs =
+        tab_strip_shown(app) && app.effective_tab_style() == plinth_config::TabStyle::Joined;
+    let joined = if joined_tabs {
+        app.editor.active.and_then(|active_idx| {
+            let doc = app.editor.documents.get(active_idx)?;
+            (app.tab_grow(doc.id) >= 0.999).then_some(())?;
+            let hit = app.hits.tabs.iter().find(|h| h.index == active_idx)?;
+            let x0 = hit.tab.x.max(app.tabs.view.x);
+            let x1 = hit.tab.right().min(app.tabs.view.right());
+            (x1 - x0 > 4.0).then(|| plinth_render::JoinedTab {
+                rect: Rect::new(x0, hit.tab.y, x1 - x0, (card.y - hit.tab.y).max(hit.tab.h)),
+                top_radius: workspace::top_bar::TAB_TOP_RADIUS,
+                flare_radius: workspace::top_bar::TAB_FLARE_RADIUS,
+            })
+        })
+    } else {
+        None
+    };
+    let shadows = floating_card_shadows(app.palette.dark, share);
+    let border = app.palette.floating_card_border();
+    let border = border.alpha(border.a * share);
+    frame.within(app.layout.window, |frame| {
+        frame.finish_card(card, radius, bg, joined, &shadows);
+        draw_card_outline(frame, app.layout.window, card, radius, joined, border);
+    });
+}
+
+fn draw_card_outline(
+    frame: &mut Frame<'_>,
+    clip: Rect,
+    card: Rect,
+    radius: f32,
+    joined: Option<plinth_render::JoinedTab>,
+    border: Color,
+) {
+    if border.a <= 0.001 || card.w <= 2.0 || card.h <= 2.0 {
+        return;
+    }
+    let r = radius.min(card.w * 0.5).min(card.h * 0.5);
+    let bottom_shapes = [
+        Stroke::Arc(card.x + r, card.bottom() - r, r + 0.5, FRAC_PI_2, PI),
+        Stroke::Line(
+            card.x + r,
+            card.bottom() + 0.5,
+            card.right() - r,
+            card.bottom() + 0.5,
+        ),
+        Stroke::Arc(card.right() - r, card.bottom() - r, r + 0.5, 0.0, FRAC_PI_2),
+    ];
+    frame.stroke(&bottom_shapes, 1.0, border, clip);
+
+    let Some(jt) = joined else {
+        let rest = [
+            Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
+            Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
+            Stroke::Line(card.x + r, card.y - 0.5, card.right() - r, card.y - 0.5),
+            Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
+            Stroke::Line(
+                card.right() + 0.5,
+                card.y + r,
+                card.right() + 0.5,
+                card.bottom() - r,
+            ),
+        ];
+        frame.stroke(&rest, 1.0, border, clip);
+        return;
+    };
+
+    let tab = jt.rect;
+    let flush_left = (tab.x - card.x).abs() <= 1.0;
+    let flush_right = (tab.right() - card.right()).abs() <= 1.0;
+    let fr = jt.flare_radius.min(tab.h * 0.5).min(tab.w * 0.5);
+    let tr = jt.top_radius.min(tab.w * 0.5).min(tab.h * 0.5);
+    let side_bottom = (card.y - fr).max(tab.y + tr);
+
+    if flush_left {
+        frame.stroke(
+            &[Stroke::Line(
+                card.x - 0.5,
+                card.bottom() - r,
+                card.x - 0.5,
+                tab.y + tr,
+            )],
+            1.0,
+            border,
+            clip,
+        );
+    } else {
+        let mut left_shapes = vec![
+            Stroke::Line(card.x - 0.5, card.bottom() - r, card.x - 0.5, card.y + r),
+            Stroke::Arc(card.x + r, card.y + r, r + 0.5, -PI, -FRAC_PI_2),
+        ];
+        let x0 = card.x + r;
+        let x1 = (tab.x - fr).clamp(card.x + r, card.right() - r);
+        if x1 > x0 {
+            left_shapes.push(Stroke::Line(x0, card.y - 0.5, x1, card.y - 0.5));
+        }
+        if fr > 0.5 && tab.x - fr >= card.x {
+            left_shapes.push(Stroke::Arc(
+                tab.x - fr,
+                card.y - fr,
+                (fr - 0.5).max(0.5),
+                0.0,
+                FRAC_PI_2,
+            ));
+        }
+        if tab.w > 2.0 * tr && tr > 0.5 {
+            left_shapes.push(Stroke::Line(
+                tab.x - 0.5,
+                side_bottom,
+                tab.x - 0.5,
+                tab.y + tr,
+            ));
+        }
+        frame.stroke(&left_shapes, 1.0, border, clip);
+    }
+
+    if flush_right {
+        frame.stroke(
+            &[Stroke::Line(
+                card.right() + 0.5,
+                tab.y + tr,
+                card.right() + 0.5,
+                card.bottom() - r,
+            )],
+            1.0,
+            border,
+            clip,
+        );
+    } else {
+        let mut right_shapes = vec![
+            Stroke::Arc(card.right() - r, card.y + r, r + 0.5, -FRAC_PI_2, 0.0),
+            Stroke::Line(
+                card.right() + 0.5,
+                card.y + r,
+                card.right() + 0.5,
+                card.bottom() - r,
+            ),
+        ];
+        let x2 = (tab.right() + fr).clamp(card.x + r, card.right() - r);
+        let x3 = card.right() - r;
+        if x3 > x2 {
+            right_shapes.push(Stroke::Line(x2, card.y - 0.5, x3, card.y - 0.5));
+        }
+        if fr > 0.5 && tab.right() + fr <= card.right() {
+            right_shapes.push(Stroke::Arc(
+                tab.right() + fr,
+                card.y - fr,
+                (fr - 0.5).max(0.5),
+                FRAC_PI_2,
+                PI,
+            ));
+        }
+        if tab.w > 2.0 * tr && tr > 0.5 {
+            right_shapes.push(Stroke::Line(
+                tab.right() + 0.5,
+                tab.y + tr,
+                tab.right() + 0.5,
+                side_bottom,
+            ));
+        }
+        frame.stroke(&right_shapes, 1.0, border, clip);
+    }
+
+    let tab_x = if flush_left { card.x } else { tab.x };
+    let tab_right = if flush_right {
+        card.right()
+    } else {
+        tab.right()
+    };
+    if tab_right - tab_x > 2.0 * tr && tr > 0.5 {
+        let tab_top = [
+            Stroke::Arc(tab_x + tr, tab.y + tr, tr + 0.5, -PI, -FRAC_PI_2),
+            Stroke::Line(tab_x + tr, tab.y - 0.5, tab_right - tr, tab.y - 0.5),
+            Stroke::Arc(tab_right - tr, tab.y + tr, tr + 0.5, -FRAC_PI_2, 0.0),
+        ];
+        frame.stroke(&tab_top, 1.0, border, clip);
     }
 }
 

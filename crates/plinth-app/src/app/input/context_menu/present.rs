@@ -114,13 +114,22 @@ impl App {
             self.submit_name_input();
         }
 
-        let document = self
-            .tab_at(x, y)
-            .and_then(|(index, _)| self.editor.documents.get(index));
+        let sidebar_shown = self.panels.sidebar.visible
+            || (self.panels.sidebar.peek && self.layout.sidebar.right() > 0.0);
+        let in_peek_sheet = self.panels.sidebar.peek
+            && !self.panels.sidebar.visible
+            && self.layout.sidebar.right() > 0.0
+            && self.layout.sidebar.contains(x, y);
+        let document = if in_peek_sheet {
+            None
+        } else {
+            self.tab_at(x, y)
+                .and_then(|(index, _)| self.editor.documents.get(index))
+        };
         let target = if let Some(doc) = document {
             MenuTarget::Tab(doc.id)
         } else if self.sidebar_flat_list()
-            && self.panels.sidebar.visible
+            && sidebar_shown
             && self.layout.tree.contains(x, y)
             && self.editor.workspace.is_some()
         {
@@ -130,7 +139,17 @@ impl App {
                 .and_then(|i| self.panels.sidebar.flat_notes.items.get(i))
                 .map(|item| item.path.clone());
             MenuTarget::Tree(path)
-        } else if self.panels.sidebar.visible
+        } else if sidebar_shown
+            && self.layout.sidebar.contains(x, y)
+            && let Some(path) = self.sidebar_pinned_item_at(x, y)
+        {
+            if let Some(ws) = &mut self.editor.workspace {
+                let row = ws.row_of(&path);
+                ws.select(row);
+            }
+            self.focus = Focus::Tree;
+            MenuTarget::Tree(Some(path))
+        } else if sidebar_shown
             && self.layout.sidebar.contains(x, y)
             && self
                 .notebook_folder_heading()
@@ -141,7 +160,7 @@ impl App {
             }
             self.focus = Focus::Tree;
             MenuTarget::Tree(None)
-        } else if self.panels.sidebar.visible
+        } else if sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && (self.layout.tree.contains(x, y) || self.in_tree_overflow(x, y))
             && self.editor.workspace.is_some()
@@ -169,7 +188,7 @@ impl App {
         } else if let Some((id, right)) = self.diff_context_target(x, y) {
             MenuTarget::Diff(id, right)
         } else if !self.notebook_sidebar()
-            && self.panels.sidebar.visible
+            && sidebar_shown
             && self.panels.sidebar.view == SidebarView::Files
             && let Some((_, index)) = self
                 .panels
@@ -181,6 +200,8 @@ impl App {
                 .copied()
         {
             MenuTarget::RecentFolder(index)
+        } else if in_peek_sheet {
+            return;
         } else if let Some(id) = self.terminal_tab_context_target(x, y) {
             MenuTarget::TerminalTab(id)
         } else if let Some(block) = self.terminal_context_target(x, y) {
@@ -475,8 +496,20 @@ impl App {
                 self.add_folder_entries(&mut menu);
                 menu
             }
-            MenuTarget::NotebookWorkspaces { roots, typora } => {
-                notebook_workspace_entries(roots, typora.is_some())
+            MenuTarget::NotebookWorkspaces { roots } => {
+                notebook_workspace_entries(roots, self.library_root().is_some())
+            }
+            MenuTarget::NotebookWorkspaceItem(path) => {
+                let not_active = self.library_root() != Some(path.as_path());
+                vec![
+                    MenuEntry::Item(MenuCommand::WorkspacePinToggle, true),
+                    MenuEntry::Item(MenuCommand::OpenInNewWindow, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::Reveal, true),
+                    MenuEntry::Item(MenuCommand::CopyPath, true),
+                    MenuEntry::Separator,
+                    MenuEntry::Item(MenuCommand::WorkspaceHideFromList, not_active),
+                ]
             }
             MenuTarget::AppMenu => self.app_menu_entries(),
             MenuTarget::Tree(path) => self.tree_menu_entries(path.as_deref()),
@@ -821,6 +854,13 @@ impl App {
                 search_result_menu(m.is_none(), self.panels.global.replace_open)
             }
             MenuTarget::TreeTools => self.tree_tools_menu(),
+            MenuTarget::SidebarNew => vec![
+                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFile), true),
+                MenuEntry::Item(MenuCommand::NewFolder, true),
+                MenuEntry::Item(MenuCommand::DesktopAction(Action::NewFromTemplate), true),
+                MenuEntry::Separator,
+                MenuEntry::Item(MenuCommand::NewManagedWorkspace, true),
+            ],
             MenuTarget::TabList => {
                 let count = self.editor.tab_count();
                 let mut items: Vec<MenuEntry> = (0..count)
@@ -977,16 +1017,20 @@ impl App {
 
         // 没有系统菜单（macOS 以外的平台，以及没有窗口的测试中）：在窗口里画出来，由应用自己
         // 处理悬停、点击和按键，打开期间菜单按钮保持按下的样子。
-        if app_menu || workspace_menu || !cfg!(target_os = "macos") || self.window.handle.is_none()
+        // `+ 新建` 菜单需要稳定向上弹出在底栏按钮上方，也使用窗口内弹出菜单。
+        let sidebar_new = matches!(
+            self.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(MenuTarget::SidebarNew)
+        );
+        if app_menu
+            || workspace_menu
+            || sidebar_new
+            || !cfg!(target_os = "macos")
+            || self.window.handle.is_none()
         {
             let mut rows = self.popup_rows(&entries, context, popup_anchor_mode, &mut 0);
             if app_menu {
                 rows.insert(0, PopupRow::Query(String::new()));
-            } else if workspace_menu {
-                rows.insert(
-                    0,
-                    PopupRow::Heading(t!("workspace-work-directory").to_owned()),
-                );
             }
             if let Some(menu) = &mut self.overlays.context_menu {
                 let mut popup = PopupMenu::new(rows, at, (at_checked, right_aligned));
@@ -1129,14 +1173,32 @@ impl App {
     ) {
         match icon {
             MenuIcon::Folder => icons::folder(frame, (x, y), false, self.palette.folder, clip),
-            MenuIcon::NotebookFolder { .. } => {
-                icons::solid_folder(frame, (x, y), self.palette.text_muted, clip)
-            }
-            MenuIcon::ICloud => icons::cloud(frame, (x, y), self.palette.accent, clip),
-            MenuIcon::Typora => {
-                let (glyph, color) = self.palette.file_icon("note.md");
-                icons::file(frame, (x + 2.0, y + 0.5), glyph, color, clip);
-            }
+            MenuIcon::Workspace { kind, .. } => match kind {
+                WorkspaceMenuIcon::Builtin => icons::lucide(
+                    frame,
+                    crate::icons::LucideIcon::Bookmark,
+                    (x + 7.5, y + 7.0),
+                    14.0,
+                    self.palette.accent,
+                    clip,
+                ),
+                WorkspaceMenuIcon::Cloud => icons::lucide(
+                    frame,
+                    crate::icons::LucideIcon::Cloud,
+                    (x + 7.5, y + 7.0),
+                    14.0,
+                    self.palette.accent,
+                    clip,
+                ),
+                WorkspaceMenuIcon::Local => icons::lucide(
+                    frame,
+                    crate::icons::LucideIcon::Folder,
+                    (x + 7.5, y + 7.0),
+                    14.0,
+                    self.palette.text_muted,
+                    clip,
+                ),
+            },
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
             MenuIcon::File(glyph, [dark, light]) => {
                 let color = plinth_render::Color::hex(if self.palette.dark { dark } else { light });
@@ -1263,52 +1325,19 @@ fn attribution_submenu(editable: bool, can_mark: bool) -> Vec<MenuEntry> {
     ]
 }
 
-pub(super) fn notebook_workspace_entries(roots: &[PathBuf], has_typora: bool) -> Vec<MenuEntry> {
-    let mut menu = vec![MenuEntry::Item(
-        MenuCommand::SwitchNotebookWorkspace(0),
-        true,
-    )];
-    if roots
-        .first()
-        .is_some_and(|path| crate::system::is_icloud_folder(path))
-    {
-        menu.push(MenuEntry::Item(MenuCommand::NotebookCloud, true));
-    }
-    menu.extend([
-        MenuEntry::Item(MenuCommand::CopyPath, true),
-        MenuEntry::Item(MenuCommand::Reveal, true),
-    ]);
-    if has_typora {
-        menu.push(MenuEntry::Submenu(
-            t!("workspace-open-with").to_owned(),
-            None,
-            vec![MenuEntry::Item(MenuCommand::NotebookTypora, true)],
-        ));
-    }
-    menu.extend([
-        MenuEntry::Separator,
-        MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true),
-    ]);
-    for i in 1..roots.len() {
-        menu.push(MenuEntry::Item(
-            MenuCommand::SwitchNotebookWorkspace(i),
-            true,
-        ));
-        menu.push(MenuEntry::Alternate(
-            MenuCommand::OpenNotebookWorkspaceInNewWindow(i),
-            true,
-        ));
-    }
-    if roots.len() > 1 {
-        let new_window_items: Vec<MenuEntry> = (1..roots.len())
-            .map(|i| MenuEntry::Item(MenuCommand::OpenNotebookWorkspaceInNewWindow(i), true))
-            .collect();
-        menu.push(MenuEntry::Submenu(
-            t!("menu-open-in-new-window").to_owned(),
-            None,
-            new_window_items,
-        ));
-    }
+pub(super) fn notebook_workspace_entries(
+    roots: &[PathBuf],
+    has_library_root: bool,
+) -> Vec<MenuEntry> {
+    let mut menu: Vec<MenuEntry> = (0..roots.len())
+        .map(|i| MenuEntry::Item(MenuCommand::SwitchNotebookWorkspace(i), true))
+        .collect();
+    menu.push(MenuEntry::Item(MenuCommand::AddNotebookWorkspace, true));
+    menu.push(MenuEntry::Separator);
+    menu.push(MenuEntry::Item(MenuCommand::Reveal, has_library_root));
+    menu.push(MenuEntry::Separator);
+    menu.push(MenuEntry::Item(MenuCommand::NewManagedWorkspace, true));
+    menu.push(MenuEntry::Item(MenuCommand::ManageWorkspaces, true));
     menu
 }
 

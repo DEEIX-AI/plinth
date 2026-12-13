@@ -97,8 +97,12 @@ impl App {
         {
             return ScrollTarget::TerminalFind(self.field_at(x, y) == Some(Focus::TerminalFind));
         }
-        if self.overlays.picker.open && self.overlays.picker.notebook.is_some() {
-            return if picker_parts(self, l.picker).list.contains(x, y) {
+        if self.overlays.picker.open
+            && (self.overlays.picker.notebook.is_some() || self.product_search_dialog())
+        {
+            return if self.overlays.picker.folder_dropdown_open
+                || picker_parts(self, l.picker).list.contains(x, y)
+            {
                 ScrollTarget::Picker
             } else {
                 ScrollTarget::Blocked
@@ -109,7 +113,12 @@ impl App {
             ScrollTarget::Picker
         } else if l.tabs.contains(x, y) {
             ScrollTarget::Tabs
-        } else if self.outline_shown() && self.outline_list().contains(x, y) {
+        } else if self.outline_shown()
+            && self.outline_list().contains(x, y)
+            && !(self.panels.sidebar.peek
+                && !self.panels.sidebar.visible
+                && l.sidebar.contains(x, y))
+        {
             ScrollTarget::Outline
         } else if self.panel_shown() && l.sidebar.contains(x, y) {
             ScrollTarget::Results
@@ -201,6 +210,9 @@ impl App {
                 if let Some(find) = self.terminal.find.as_mut().filter(|_| on_field) {
                     find.field.wheel_scroll(-along);
                 }
+            }
+            ScrollTarget::Picker if self.overlays.picker.folder_dropdown_open => {
+                self.scroll_folder_dropdown(dy);
             }
             ScrollTarget::Picker if self.overlays.picker.places.is_some() => self.step_places(dy),
             ScrollTarget::Picker if self.overlays.picker.input.is_multiline() => {

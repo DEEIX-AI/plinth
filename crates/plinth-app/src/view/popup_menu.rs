@@ -51,7 +51,8 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
     };
     let window = app.layout.window;
 
-    for l in 0..popup.levels.len() {
+    let level_count = popup.levels.len();
+    for l in 0..level_count {
         let search = (l == 0)
             .then_some((
                 popup.search_placeholder.as_deref().unwrap_or(""),
@@ -69,9 +70,12 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
         let rect = if l == 0 {
             let below_space = (window.bottom() - MARGIN - popup.at.1).max(0.0);
             let above_space = (popup.at.1 - (window.y + MARGIN)).max(0.0);
+            let sidebar_new =
+                app.notebook_menu_open(crate::app::workspace::notebook::SidebarTarget::NewMenu);
             let anchor_y_offset = if popup.at_checked {
                 checked_offset(&popup.levels[0].rows).unwrap_or(0.0)
-            } else if (workspace && popup.at.1 > window.h * 0.5)
+            } else if (sidebar_new && popup.at.1 > window.h * 0.5)
+                || (workspace && popup.at.1 > window.h * 0.5)
                 || (content > below_space && above_space > below_space)
             {
                 content
@@ -132,9 +136,9 @@ pub(super) fn draw(app: &mut App, frame: &mut Frame<'_>) {
             app,
             frame,
             level,
+            l + 1 == level_count,
             workspace,
             entries,
-            popup.app_icon.as_deref(),
             search,
         );
         level.hits = hits;
@@ -163,21 +167,28 @@ fn measure(
         let text = match row {
             PopupRow::Separator => continue,
             PopupRow::Heading(text) => frame.measure(FontKind::Ui, small, text),
-            PopupRow::Item { label, key, .. } => {
+            PopupRow::Item {
+                label, icon, key, ..
+            } => {
                 let key = if key.is_empty() {
                     0.0
                 } else {
                     KEY_GAP + frame.measure(FontKind::Ui, small, key)
                 };
+                let pin = if matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. })) {
+                    18.0
+                } else {
+                    0.0
+                };
                 if let Some(detail) = label.detail.as_deref().filter(|_| label.subtitle.is_none()) {
-                    detail_col + DETAIL_GAP + frame.measure(FontKind::Ui, size, detail) + key
+                    detail_col + DETAIL_GAP + frame.measure(FontKind::Ui, size, detail) + key + pin
                 } else {
                     let title = frame.measure(FontKind::Ui, size, &label.title);
                     let subtitle = label
                         .subtitle
                         .as_deref()
                         .map_or(0.0, |s| frame.measure(FontKind::Ui, small, s));
-                    title.max(subtitle) + key
+                    title.max(subtitle) + key + pin
                 }
             }
             PopupRow::Submenu { label, .. } => {
@@ -260,9 +271,9 @@ fn draw_level(
     app: &App,
     frame: &mut Frame<'_>,
     level: &PopupLevel,
+    topmost: bool,
     workspace: bool,
     entries: &[MenuEntry],
-    app_icon: Option<&plinth_preview::image::Pixels>,
     search: Option<(&str, &str)>,
 ) -> HitMap<PopupHit> {
     let p = &app.palette;
@@ -274,6 +285,13 @@ fn draw_level(
     let (size, small) = (app.fonts.ui, app.fonts.ui_small);
     let detail_col = detail_title_column(frame, &level.rows, size);
     let basis = ctx.basis;
+    let hovered_row = level.hover.and_then(|i| level.row_rects.get(i).copied());
+    let draw_pill = topmost && hovered_row.is_some();
+    if topmost && hovered_row.is_none() {
+        let mut pill = app.motion.popup_pill.get();
+        pill.reset();
+        app.motion.popup_pill.set(pill);
+    }
 
     let list = ui::VisibleWindow::from_rects(&level.row_rects, clip)
         .build(|i| {
@@ -417,9 +435,9 @@ fn draw_level(
                     }
                 };
 
-            let remove_idx = if workspace {
+            let remove_idx = if workspace && !checked {
                 tag.and_then(|tag| match MenuEntry::command_at(entries, tag) {
-                    Some(MenuCommand::SwitchNotebookWorkspace(idx)) if idx > 0 => Some(idx),
+                    Some(MenuCommand::SwitchNotebookWorkspace(idx)) => Some(idx),
                     _ => None,
                 })
             } else {
@@ -427,10 +445,12 @@ fn draw_level(
             };
 
             let hovered = level.hover == Some(i);
-            let current_path = matches!(icon, Some(MenuIcon::NotebookFolder { current: true }));
+            let add_folder_action = workspace
+                && !hovered
+                && icon == Some(MenuIcon::Anchor(crate::icons::LucideIcon::FolderPlus));
             let (ink, dim) = if hovered && !workspace {
                 band_ink(p)
-            } else if current_path {
+            } else if add_folder_action {
                 (p.text_muted, p.text_dim)
             } else if enabled && destructive {
                 (p.error, p.text_dim)
@@ -440,17 +460,8 @@ fn draw_level(
                 (p.text_dim, p.text_dim)
             };
             let title_h = if workspace { WORKSPACE_ROW } else { ROW };
-            let leading_icon = icon.filter(|icon| *icon != MenuIcon::ICloud);
-            let lead_w = if workspace {
-                WORKSPACE_INSET
-                    + if leading_icon.is_some() {
-                        ICON_COLUMN
-                    } else {
-                        0.0
-                    }
-            } else {
-                CHECK_COLUMN + icons
-            };
+            let leading_icon = icon;
+            let lead_w = CHECK_COLUMN + icons;
             let right_pad = if workspace {
                 WORKSPACE_INSET
             } else {
@@ -464,16 +475,12 @@ fn draw_level(
             if submenu {
                 room -= KEY_GAP / 2.0;
             }
+            let workspace_pinned = matches!(icon, Some(MenuIcon::Workspace { pinned: true, .. }));
             if remove_idx.is_some() {
                 room -= 24.0;
+            } else if workspace_pinned {
+                room -= 18.0;
             }
-            let icloud_w = if icon == Some(MenuIcon::ICloud) {
-                let width = frame.measure(FontKind::Ui, size, "iCloud");
-                room = (card.w - right_pad - width - 18.0 - lead_w - 24.0).max(0.0);
-                Some(width)
-            } else {
-                None
-            };
             let shown_title = if workspace {
                 truncate_end(frame, title, size, room.max(0.0)).into_owned()
             } else {
@@ -494,11 +501,7 @@ fn draw_level(
                     }
                     if let Some(icon) = leading_icon {
                         let (w, h) = icon.size();
-                        let x = if workspace {
-                            WORKSPACE_INSET
-                        } else {
-                            CHECK_COLUMN + (ICON_COLUMN - 6.0 - w) / 2.0
-                        };
+                        let x = CHECK_COLUMN + (ICON_COLUMN - 6.0 - w) / 2.0;
                         let at = (row_ref.x + x, cy - h / 2.0);
                         if let MenuIcon::Anchor(lucide) = icon {
                             let color = if hovered || (enabled && destructive) {
@@ -514,16 +517,6 @@ fn draw_level(
                                 (at.0 + w / 2.0, at.1 + h / 2.0),
                                 14.0,
                                 color,
-                                clip,
-                            );
-                        } else if icon == MenuIcon::Typora
-                            && let Some(pixels) = app_icon
-                        {
-                            frame.pixels_scaled(
-                                Rect::new(at.0, at.1, w, h),
-                                pixels.width,
-                                pixels.height,
-                                &pixels.rgba,
                                 clip,
                             );
                         } else {
@@ -599,7 +592,7 @@ fn draw_level(
                 .rounded(RADIUS_ROW)
                 .child(lead_slot)
                 .child(text_col);
-            if hovered {
+            if hovered && !draw_pill {
                 band = band.bg(if workspace { p.hover } else { p.accent_fill });
             }
             if !key.is_empty() {
@@ -625,22 +618,20 @@ fn draw_level(
                     );
                 }));
             }
-            if let Some(provider_w) = icloud_w {
+            if workspace_pinned && !(hovered && remove_idx.is_some()) {
                 band = band.child(ui::custom(
-                    (provider_w + 36.0, band_title_h),
+                    (16.0, band_title_h),
                     move |frame, slot, clip| {
                         let row_ref = Rect::new(slot.x, slot.y - 1.0, slot.w, title_h);
-                        let at = slot.right() - provider_w - 18.0;
                         let cy = icon_center_y(app, row_ref, size);
-                        app.draw_menu_icon(frame, MenuIcon::ICloud, (at - 18.0, cy - 6.0), clip);
-                        ui_text(frame, app, at, row_ref, "iCloud", p.text_muted, clip);
-                        let x = slot.right() - 2.0;
-                        let strokes = [
-                            plinth_render::Stroke::Line(x - 5.0, cy + 2.5, x, cy - 2.5),
-                            plinth_render::Stroke::Line(x - 5.0, cy - 2.5, x, cy - 2.5),
-                            plinth_render::Stroke::Line(x, cy - 2.5, x, cy + 2.5),
-                        ];
-                        frame.stroke(&strokes, 1.1, p.text_dim, clip);
+                        icons::lucide(
+                            frame,
+                            crate::icons::LucideIcon::Pin,
+                            (slot.right() - 7.0, cy),
+                            12.0,
+                            dim,
+                            clip,
+                        );
                     },
                 ));
             }
@@ -677,13 +668,27 @@ fn draw_level(
         })
         .flex_1();
 
+    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
+
+    if let Some(target_row) = hovered_row.filter(|_| draw_pill) {
+        let target = target_row.inset(ROW_INSET, 1.0);
+        let key = (card.x.to_bits() as u64) ^ ((card.y.to_bits() as u64) << 20);
+        let mut pill = app.motion.popup_pill.get();
+        let (py, ph) = pill.step(key, target.y, target.h, app.animations_on());
+        app.motion.popup_pill.set(pill);
+        let pill_bg = if workspace { p.hover } else { p.accent_fill };
+        frame.rect_clipped(
+            Rect::new(target.x, py, target.w, ph),
+            pill_bg,
+            RADIUS_ROW,
+            clip,
+        );
+    }
+
     let tree: Node<'_, PopupHit> = ui::vstack()
         .w(card.w)
         .h(card.h)
         .py(POPUP_PAD)
-        .bg(p.popup_bg)
-        .rounded(RADIUS_POPUP)
-        .card_frame(p.card_frame())
         .occlude()
         .child(list);
     ui::render_with_input(frame, basis, card, tree, app.ui_input())

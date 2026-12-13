@@ -18,6 +18,7 @@ impl Setting {
             Setting::TextDirection => t!("settings-text-direction"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
+            Setting::TabStyle => t!("settings-tab-style"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
             Setting::TreeMenuStyle => t!("settings-tree-menu-style"),
             Setting::AppMenuButton => t!("settings-app-menu-button"),
@@ -31,6 +32,8 @@ impl Setting {
             Setting::ImageFolder => t!("settings-image-folder"),
             Setting::ImageName => t!("settings-image-name"),
             Setting::MarkdownDropFileAction => t!("settings-drop-file-action"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => t!("settings-workspace-new-managed"),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => t!("settings-sync-add-icloud"),
             #[cfg(not(target_arch = "wasm32"))]
@@ -184,6 +187,11 @@ impl Setting {
             Setting::MarkdownDiagramCollapseTall => {
                 t!("settings-markdown-diagram-collapse-tall")
             }
+            Setting::NewDocDefaultH1 => t!("settings-new-doc-default-h1"),
+            Setting::CollapseTallBlocks => t!("settings-collapse-tall-blocks"),
+            Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
+            Setting::SidebarDensity => t!("settings-sidebar-density"),
+            Setting::OutlineSide => t!("settings-outline-side"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
             Setting::TrashDestination => t!("settings-trash-destination"),
             Setting::DefaultFileExtension => t!("settings-default-file-extension"),
@@ -231,6 +239,8 @@ impl Setting {
             Setting::SyncFormRemove => t!("settings-sync-form-remove"),
             Setting::CopyDiagnostics => t!("settings-copy-diagnostics"),
             Setting::OpenLogsDirectory => t!("settings-open-logs-dir"),
+            Setting::ReplayTour => t!("settings-replay-tour"),
+            Setting::Tribute => t!("settings-tribute"),
         }
     }
 
@@ -259,6 +269,8 @@ impl Setting {
             Setting::ImageName => Some(t!("settings-image-name-desc")),
             Setting::MarkdownDropFileAction => Some(t!("settings-drop-file-action-desc")),
             #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => Some(t!("settings-workspace-new-managed-desc")),
+            #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => Some(t!("settings-sync-add-icloud-desc")),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddFolder => Some(t!("settings-sync-add-folder-desc")),
@@ -285,6 +297,7 @@ impl Setting {
             Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
+            Setting::TabStyle => Some(t!("settings-tab-style-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
             Setting::TreeMenuStyle => Some(t!("settings-tree-menu-style-desc")),
             Setting::LetterSpacing => Some(t!("settings-letter-spacing-desc")),
@@ -427,7 +440,14 @@ impl Setting {
             Setting::SyncFormE2ee => Some(t!("settings-sync-form-e2ee-desc")),
             Setting::CopyDiagnostics => Some(t!("settings-copy-diagnostics-desc")),
             Setting::OpenLogsDirectory => Some(t!("settings-open-logs-dir-desc")),
+            Setting::ReplayTour => Some(t!("settings-replay-tour-desc")),
+            Setting::Tribute => Some(t!("settings-tribute-desc")),
             Setting::UpdateChannel => Some(t!("settings-update-channel-desc")),
+            Setting::NewDocDefaultH1 => Some(t!("settings-new-doc-default-h1-desc")),
+            Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
+            Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
+            Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
+            Setting::OutlineSide => Some(t!("settings-outline-side-desc")),
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
             _ => None,
         }
@@ -505,6 +525,7 @@ impl Setting {
             | Setting::ContentWidth
             | Setting::LayoutPreset
             | Setting::TabBarMode
+            | Setting::TabStyle
             | Setting::TreeMenuStyle
             | Setting::DefaultLineEnding
             | Setting::MarkdownFocus
@@ -533,7 +554,9 @@ impl Setting {
             | Setting::TextDirection
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
-            | Setting::UpdateChannel => SettingControl::Segmented,
+            | Setting::UpdateChannel
+            | Setting::SidebarDensity
+            | Setting::OutlineSide => SettingControl::Segmented,
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
             Setting::RestoreWindow
             | Setting::RemoteImages
@@ -583,6 +606,9 @@ impl Setting {
             | Setting::MarkdownTableHorizontalScroll
             | Setting::MarkdownMermaidEnabled
             | Setting::MarkdownDiagramCollapseTall
+            | Setting::NewDocDefaultH1
+            | Setting::CollapseTallBlocks
+            | Setting::HeadingShortcutsTypora
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk
@@ -638,9 +664,10 @@ impl Setting {
             | Setting::ExportPreset
             | Setting::ExportSubpagePreset => SettingControl::Choice,
             Setting::KeySearch => SettingControl::Search,
-            Setting::Version | Setting::SyncStatusOverview | Setting::SyncFormWorkspace => {
-                SettingControl::CopyValue
-            }
+            Setting::Version
+            | Setting::SyncStatusOverview
+            | Setting::SyncFormWorkspace
+            | Setting::Tribute => SettingControl::CopyValue,
             Setting::ReleaseNotes
             | Setting::Website
             | Setting::Repository
@@ -649,6 +676,7 @@ impl Setting {
             #[cfg(not(target_arch = "wasm32"))]
             Setting::ThemesDirectory
             | Setting::InstallTheme
+            | Setting::WorkspaceNewManaged
             | Setting::SyncAddICloudFolder
             | Setting::SyncAddFolder
             | Setting::SyncNow
@@ -682,6 +710,7 @@ impl Setting {
             | Setting::SyncProfileForm
             | Setting::SyncFormSave
             | Setting::SyncFormRemove
+            | Setting::ReplayTour
             | Setting::ThemeStudio => SettingControl::Button,
         }
     }
@@ -803,6 +832,15 @@ pub fn tab_bar_mode_label(choice: plinth_config::TabBarMode) -> &'static str {
     match choice {
         MultiOnly => t!("settings-tab-bar-mode-multi-only"),
         Always => t!("settings-tab-bar-mode-always"),
+    }
+}
+
+/// 返回「标签样式」选项 `choice` 的显示文字。
+pub fn tab_style_label(choice: plinth_config::TabStyle) -> &'static str {
+    use plinth_config::TabStyle::{Joined, Pill};
+    match choice {
+        Joined => t!("settings-tab-style-joined"),
+        Pill => t!("settings-tab-style-pill"),
     }
 }
 

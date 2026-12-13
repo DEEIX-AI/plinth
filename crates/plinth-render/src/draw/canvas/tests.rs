@@ -624,3 +624,222 @@ fn limited_canvas_prevents_writes_outside_region() {
         }
     }
 }
+
+#[test]
+fn finish_card_matches_shadow_under_opaque_rounded_card() {
+    let outer_bg = 0xfff3_f3f4u32;
+    let card_bg = 0xffff_ffffu32;
+    let specs = [
+        (
+            240usize,
+            200usize,
+            IRect::new(20, 16, 200, 160),
+            12.0_f32,
+            IRect::new(0, 0, 240, 200),
+        ),
+        (
+            240,
+            200,
+            IRect::new(20, 16, 200, 160),
+            12.0,
+            IRect::new(10, 8, 120, 120),
+        ),
+        (
+            48,
+            48,
+            IRect::new(14, 12, 18, 18),
+            10.0,
+            IRect::new(0, 0, 48, 48),
+        ),
+    ];
+    let shadows = [
+        RawShadow {
+            blur: 4.0,
+            offset_y: 1.0,
+            color: 0x0d00_0000,
+            alpha: 13.0,
+        },
+        RawShadow {
+            blur: 14.0,
+            offset_y: 4.0,
+            color: 0x1600_0000,
+            alpha: 22.0,
+        },
+    ];
+    for (w, h, card, radius, clip) in specs {
+        let mut ref_px = vec![outer_bg; w * h];
+        {
+            let mut c = canvas(&mut ref_px, w, h);
+            for s in &shadows {
+                let shifted = IRect {
+                    x0: card.x0,
+                    y0: card.y0 + s.offset_y as i32,
+                    x1: card.x1,
+                    y1: card.y1 + s.offset_y as i32,
+                };
+                c.shadow(shifted, radius, s.blur, s.color, clip, None);
+            }
+            c.rounded_rect(card, [radius; 4], card_bg, clip, None);
+        }
+
+        let mut got_px = vec![outer_bg; w * h];
+        {
+            let mut c = canvas(&mut got_px, w, h);
+            c.rect(card, card_bg, clip, None);
+            c.finish_card(card, radius, outer_bg, None, &shadows, clip);
+        }
+
+        let r = radius.min((card.x1 - card.x0).min(card.y1 - card.y0) as f32 / 2.0);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let idx = y as usize * w + x as usize;
+                let (a, b) = (ref_px[idx], got_px[idx]);
+                if (clip.x0..clip.x1).contains(&x)
+                    && (clip.y0..clip.y1).contains(&y)
+                    && rounded_distance(card, r, x as f32 + 0.5, y as f32 + 0.5) <= -0.5
+                {
+                    assert_eq!(b, card_bg, "corner interior darkened at ({x}, {y})");
+                }
+                for shift in [16, 8, 0] {
+                    let diff = (((a >> shift) & 0xff) as i32 - ((b >> shift) & 0xff) as i32).abs();
+                    assert!(
+                        diff <= 1,
+                        "mismatch at ({x}, {y}) on ({w}x{h}): ref={a:08x} got={b:08x}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn finish_card_with_joined_tab_keeps_tab_and_flares_clean() {
+    let (w, h) = (180usize, 140usize);
+    let outer_bg = 0xfff3_f3f4u32;
+    let card_bg = 0xffff_ffffu32;
+    let card = IRect::new(24, 48, 130, 76);
+    let tab = RawJoinedTab {
+        x0: 56,
+        y0: 16,
+        x1: 104,
+        top_r: 8.0,
+        flare_r: 7.0,
+    };
+    let shadows = [RawShadow {
+        blur: 14.0,
+        offset_y: 3.0,
+        color: 0x2000_0000,
+        alpha: 32.0,
+    }];
+    let mut px = vec![outer_bg; w * h];
+    {
+        let mut c = canvas(&mut px, w, h);
+        c.rect(card, card_bg, ALL, None);
+        c.rounded_rect(
+            IRect::new(tab.x0, tab.y0, tab.x1 - tab.x0, card.y0 - tab.y0),
+            [tab.top_r, tab.top_r, 0.0, 0.0],
+            card_bg,
+            ALL,
+            None,
+        );
+        let f = tab.flare_r as i32;
+        c.round_corners(
+            IRect::new(tab.x0 - 2 * f, card.y0 - 2 * f, 2 * f, 2 * f),
+            tab.flare_r,
+            card_bg,
+            IRect::new(tab.x0 - f, card.y0 - f, f, f),
+        );
+        c.round_corners(
+            IRect::new(tab.x1, card.y0 - 2 * f, 2 * f, 2 * f),
+            tab.flare_r,
+            card_bg,
+            IRect::new(tab.x1, card.y0 - f, f, f),
+        );
+        c.finish_card(card, 12.0, outer_bg, Some(tab), &shadows, ALL);
+    }
+
+    for (x, y) in [
+        (card.x0 + 4, card.y0 + 4),
+        (card.x1 - 5, card.y0 + 4),
+        (card.x1 - 5, card.y1 - 5),
+        (card.x0 + 4, card.y1 - 5),
+        (tab.x0 + 24, tab.y0 + 16),
+        (tab.x0 + 4, tab.y0 + 4),
+        (tab.x0 + 24, card.y0),
+        (tab.x0 - 1, card.y0 - 1),
+        (tab.x1, card.y0 - 1),
+    ] {
+        assert_eq!(
+            px[y as usize * w + x as usize],
+            card_bg,
+            "interior pixel modified at ({x}, {y})"
+        );
+    }
+    let luma = |argb: u32| (argb >> 8) & 0xff;
+    let outer_luma = luma(outer_bg);
+    for (x, y) in [
+        (card.x0 - 2, card.y0 + 38),
+        (card.x1 + 1, card.y0 + 38),
+        (card.x0 + 65, card.y1 + 2),
+        (tab.x1 + 20, card.y0 - 2),
+        (tab.x0 + 24, tab.y0 - 2),
+    ] {
+        assert!(
+            luma(px[y as usize * w + x as usize]) < outer_luma,
+            "expected exterior shadow at ({x}, {y})"
+        );
+    }
+}
+
+#[test]
+fn finish_card_with_flush_left_joined_tab_keeps_straight_left_edge() {
+    let (w, h) = (180usize, 140usize);
+    let outer_bg = 0xfffa_fafau32;
+    let card_bg = 0xffff_ffffu32;
+    let card = IRect::new(24, 48, 130, 76);
+    let tab = RawJoinedTab {
+        x0: card.x0,
+        y0: 16,
+        x1: 88,
+        top_r: 8.0,
+        flare_r: 7.0,
+    };
+    let shadows = [RawShadow {
+        blur: 8.0,
+        offset_y: 1.0,
+        color: 0x2000_0000,
+        alpha: 24.0,
+    }];
+    let mut px = vec![outer_bg; w * h];
+    {
+        let mut c = canvas(&mut px, w, h);
+        c.rect(card, card_bg, ALL, None);
+        c.rounded_rect(
+            IRect::new(tab.x0, tab.y0, tab.x1 - tab.x0, card.y0 - tab.y0),
+            [tab.top_r, tab.top_r, 0.0, 0.0],
+            card_bg,
+            ALL,
+            None,
+        );
+        let f = tab.flare_r as i32;
+        c.round_corners(
+            IRect::new(tab.x1, card.y0 - 2 * f, 2 * f, 2 * f),
+            tab.flare_r,
+            card_bg,
+            IRect::new(tab.x1, card.y0 - f, f, f),
+        );
+        c.finish_card(card, 10.0, outer_bg, Some(tab), &shadows, ALL);
+    }
+
+    // Flush-left join keeps card top-left corner untouched paper white (no rounded notch).
+    assert_eq!(
+        px[(card.y0 + 1) as usize * w + (card.x0 + 1) as usize],
+        card_bg
+    );
+    // Top-left corner of the tab itself is rounded into the outer shell.
+    assert_ne!(px[tab.y0 as usize * w + tab.x0 as usize], card_bg);
+    // Card's bottom-left corner keeps its own rounding cleanly.
+    assert_ne!(px[(card.y1 - 1) as usize * w + card.x0 as usize], card_bg);
+    // Right flare join continues to round cleanly.
+    assert_eq!(px[(card.y0 - 1) as usize * w + tab.x1 as usize], card_bg);
+}

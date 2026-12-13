@@ -10,6 +10,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::process::Command;
 
 /// 返回「显示文件所在位置」按钮上的文字（按当前界面语言）。
@@ -52,25 +53,6 @@ pub fn open_with_default_app(path: &Path) -> io::Result<()> {
             spawn(Command::new("xdg-open").arg(path))
         }
     }
-}
-
-/// Locate the installed macOS Typora bundle, including the newer edition.
-///
-/// 进程内缓存一次查询结果，避免每次打开工作区菜单时在主线程同步请求 Launch Services。
-pub(crate) fn typora_app() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        static TYPORA: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-        TYPORA
-            .get_or_init(|| {
-                ["abnerworks.Typora", "io.appmakes.typora"]
-                    .into_iter()
-                    .find_map(crate::macos::application_path)
-            })
-            .clone()
-    }
-    #[cfg(not(target_os = "macos"))]
-    None
 }
 
 /// 目录当前所属的同步提供方（本地路径或系统云盘客户端托管）。
@@ -231,20 +213,6 @@ pub(crate) fn is_dataless(metadata: &std::fs::Metadata) -> bool {
     {
         let _ = metadata;
         false
-    }
-}
-
-/// Open a local workspace in the Typora bundle shown in the menu.
-pub(crate) fn open_in_typora(root: &Path, application: &Path) -> io::Result<()> {
-    if cfg!(target_os = "macos") {
-        spawn(
-            Command::new("/usr/bin/open")
-                .arg("-a")
-                .arg(application)
-                .arg(root),
-        )
-    } else {
-        Err(io::Error::from(io::ErrorKind::Unsupported))
     }
 }
 
@@ -506,11 +474,6 @@ fn spawn(command: &mut Command) -> io::Result<()> {
     let mut child = command.spawn()?;
     std::thread::spawn(move || child.wait());
     Ok(())
-}
-
-#[cfg(target_arch = "wasm32")]
-fn spawn(_command: &mut Command) -> io::Result<()> {
-    Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
 /// 返回当前本地时间：年、月、日、时、分、秒。

@@ -56,6 +56,8 @@ pub struct Sidebar {
     pub(in crate::app) width: f32,
     /// 侧栏是否应显示；动画进行中取动画的终点。
     pub(in crate::app) visible: bool,
+    /// 侧栏收起时由窗口左缘 5px 悬停触发的临时预览展开状态（不挤压编辑区宽度）。
+    pub(crate) peek: bool,
     /// 侧栏是否因窗口缩窄而自动收起，加宽到阈值以上时自动恢复。
     pub(in crate::app) auto_hidden: bool,
     /// 侧栏是否因进入专注模式而自动收起，退出专注模式时自动恢复。
@@ -76,6 +78,8 @@ pub struct Sidebar {
     pub(in crate::app) manual_sort: bool,
     pub(in crate::app) manual_orders: HashMap<PathBuf, Vec<String>>,
     pub(in crate::app) quick_open_outline: bool,
+    /// 写作侧栏「置顶 / 文档」两个分组各自是否折叠。
+    pub(crate) collapsed_sections: [bool; 2],
     /// Explicit compatibility mode for the original Plinth UI tests.
     #[cfg(test)]
     pub(in crate::app) legacy_chrome: bool,
@@ -86,6 +90,7 @@ impl Default for Sidebar {
         Self {
             width: DEFAULT_PANEL_WIDTH,
             visible: false,
+            peek: false,
             auto_hidden: false,
             focus_hidden: false,
             motion: None,
@@ -101,6 +106,7 @@ impl Default for Sidebar {
             manual_sort: false,
             manual_orders: HashMap::new(),
             quick_open_outline: false,
+            collapsed_sections: [false; 2],
             #[cfg(test)]
             legacy_chrome: false,
         }

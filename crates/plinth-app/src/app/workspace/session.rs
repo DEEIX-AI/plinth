@@ -176,10 +176,19 @@ impl App {
             self.panels.sidebar.sort_by_created = false;
         }
         let manual_sort = self.notebook_sidebar() && self.panels.sidebar.manual_sort;
-        let pinned_notes = session
+        let mut pinned_notes = session
             .as_ref()
             .map(|s| s.pinned_notes.clone())
             .unwrap_or_default();
+        for rel in self.workspaces.pinned_for(&root) {
+            let abs = root.join(rel);
+            if plinth_backend::fs::exists(&abs) {
+                let key = plinth_config::files::canonicalize(&abs).unwrap_or(abs);
+                if !pinned_notes.contains(&key) {
+                    pinned_notes.push(key);
+                }
+            }
+        }
         if let Some(ws) = &mut self.editor.workspace {
             ws.set_manual_orders(self.panels.sidebar.manual_orders.clone());
             ws.set_manual_sort(manual_sort);
@@ -230,6 +239,7 @@ impl App {
             self.note_recent_file();
         }
         self.ensure_default_home_tab();
+        self.register_opened_workspace(&root);
         self.switch_terminal(session.as_ref().and_then(|s| s.terminal.as_ref()));
         if self.panels.sidebar.view == SidebarView::Outline {
             self.sync_outline(Instant::now());
@@ -673,5 +683,130 @@ impl App {
 
         self.set_hover(Hover::None);
         self.request_redraw();
+    }
+
+    pub(in crate::app) fn save_workspaces(&self) {
+        #[cfg(not(any(test, target_arch = "wasm32")))]
+        self.workspaces.save();
+    }
+
+    pub(in crate::app) fn sync_workspace_pins(&mut self) {
+        let Some(root) = self.editor.root().map(Path::to_path_buf) else {
+            return;
+        };
+        let canon_root = plinth_config::files::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let pins = self
+            .editor
+            .workspace
+            .as_ref()
+            .map(|ws| {
+                ws.pinned_notes()
+                    .iter()
+                    .filter_map(|p| {
+                        p.strip_prefix(&root)
+                            .or_else(|_| p.strip_prefix(&canon_root))
+                            .ok()
+                            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.workspaces.set_pins(&canon_root, pins);
+        self.save_workspaces();
+    }
+
+    pub(in crate::app) fn register_opened_workspace(&mut self, root: &Path) {
+        self.workspaces.ensure_mounted(root);
+        self.workspaces.mark_active(root);
+        self.save_workspaces();
+    }
+
+    /// 首次冷启动（无命令行路径且无历史工作区记录）时，在应用配置根目录下建立默认托管工作区与示例文档。
+    pub fn maybe_bootstrap_personal_workspace(&mut self) {
+        if cfg!(test)
+            || self.frame.bench.silent()
+            || self.settings.standalone
+            || self.editor.root().is_some()
+            || !self.workspaces.workspaces.is_empty()
+            || !self.state.sessions.is_empty()
+            || !self.state.recent.is_empty()
+        {
+            return;
+        }
+        let Some(root) = plinth_config::managed_workspaces_root() else {
+            return;
+        };
+        let name = plinth_i18n::t!("workspace-personal-name").to_owned();
+        let legacy_personal = root.join("personal");
+        let dir = if plinth_backend::fs::exists(&legacy_personal) {
+            legacy_personal
+        } else {
+            root.join(plinth_config::sanitize_workspace_dir_name(&name))
+        };
+        self.create_managed_workspace_in(&dir, &name);
+    }
+
+    /// 打开新建工作区命名弹窗；确认后以输入名称创建对应文件夹与欢迎文档。
+    pub(in crate::app) fn create_managed_workspace(&mut self) {
+        let field = crate::app::TextField::default();
+        self.show_form_dialog(
+            crate::app::dialog::FormKind::NewWorkspace,
+            field,
+            crate::layout::DialogPart::Branch,
+        );
+    }
+
+    /// 使用用户提供的名称 `name` 在应用托管目录下创建并激活新工作区。
+    pub(in crate::app) fn create_named_managed_workspace(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let Some(root) = plinth_config::managed_workspaces_root() else {
+            return;
+        };
+        let slug = plinth_config::sanitize_workspace_dir_name(trimmed);
+        let mut suffix = 1usize;
+        let dir = loop {
+            let candidate = if suffix == 1 {
+                root.join(&slug)
+            } else {
+                root.join(format!("{slug}-{suffix}"))
+            };
+            if !plinth_backend::fs::exists(&candidate) {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        if !self.settings.standalone {
+            self.close_settings();
+        }
+        let zh = plinth_config::locale_is_chinese();
+        let Ok(entry) = plinth_config::bootstrap_named_workspace(&dir, trimmed, zh) else {
+            return;
+        };
+        self.activate_managed_workspace(entry);
+    }
+
+    /// 在指定目录 `dir` 创建并激活托管工作区（可供测试直接传入临时目录调用）。
+    pub(crate) fn create_managed_workspace_in(&mut self, dir: &Path, name: &str) {
+        let zh = plinth_config::locale_is_chinese();
+        let Ok(entry) = plinth_config::bootstrap_managed_workspace(dir, name, zh) else {
+            return;
+        };
+        self.activate_managed_workspace(entry);
+    }
+
+    fn activate_managed_workspace(&mut self, entry: plinth_config::WorkspaceEntry) {
+        let path = entry.path.clone();
+        self.workspaces.upsert_managed(entry);
+        self.workspaces.mark_active(&path);
+        self.save_workspaces();
+        self.open_folder_now_with(&path, false);
+        let welcome = path.join("Welcome.md");
+        if plinth_backend::fs::is_file(&welcome) && self.editor.documents.is_empty() {
+            self.open_path(&welcome);
+        }
+        self.remember_workspace();
     }
 }

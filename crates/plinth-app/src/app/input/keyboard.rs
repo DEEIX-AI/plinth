@@ -131,14 +131,17 @@ impl App {
         if self.alert_key(&event.logical_key, cmd) || self.popup_key(event) {
             return;
         }
+        if self.tour_key(&event.logical_key) {
+            return;
+        }
+        // 表单模态对话框优先级高于设置页（例如从工作区设置页弹出的重命名弹窗）。
+        if self.overlays.form_dialog.is_some() {
+            self.on_key_dialog(event, base, cmd);
+            return;
+        }
         // 设置浮层是模态的：打开期间只处理它自己的按键，其他快捷键不会传到下层。
         if self.settings.open {
             self.on_key_settings(event, base, cmd);
-            return;
-        }
-        // 新建工作树对话框也是模态窗口。
-        if self.overlays.form_dialog.is_some() {
-            self.on_key_dialog(event, base, cmd);
             return;
         }
 
@@ -152,6 +155,19 @@ impl App {
 
         // 链接地址的补全列表开着时，选择、写入和关掉列表的键先给它。
         if self.suggest_key(&event.logical_key) {
+            return;
+        }
+
+        // 启用 Typora 风格标题快捷键时，源码/实时 Markdown 下均支持 ⌘1–⌘6 快速套用对应级标题。
+        if self.config.markdown_heading_shortcuts_typora == Some(true)
+            && self.focus == Focus::Editor
+            && self.active_is_markdown()
+            && cmd
+            && !m.shift_key()
+            && !m.alt_key()
+            && let Some(action) = typora_heading_shortcut(base)
+        {
+            self.run_action(action);
             return;
         }
 
@@ -170,6 +186,31 @@ impl App {
             if self.focus != Focus::BaseFilterValue {
                 self.commit_base_filter_value();
             }
+            return;
+        }
+
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && self.panels.sidebar.peek
+            && !self.sidebar_open()
+            && !self.overlays.picker.open
+            && !matches!(
+                self.focus,
+                Focus::Prompt
+                    | Focus::Picker
+                    | Focus::Search
+                    | Focus::Replace
+                    | Focus::TerminalFind
+                    | Focus::TerminalRename
+                    | Focus::BaseCell
+                    | Focus::BaseFilterValue
+            )
+            && !self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| self.focus == Focus::Tree && ws.multi_selected())
+        {
+            self.close_sidebar_sheet();
             return;
         }
 
@@ -872,6 +913,50 @@ impl App {
             return;
         }
 
+        if self.overlays.picker.folder_dropdown_open {
+            match &event.logical_key {
+                Key::Named(NamedKey::Escape) => {
+                    self.overlays.picker.folder_dropdown_open = false;
+                    self.request_redraw();
+                    return;
+                }
+                Key::Named(NamedKey::Enter) => {
+                    let sel = self.overlays.picker.folder_selected;
+                    self.accept_folder_dropdown_selection(sel);
+                    return;
+                }
+                Key::Named(NamedKey::ArrowDown) => {
+                    self.move_folder_dropdown(true);
+                    return;
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    self.move_folder_dropdown(false);
+                    return;
+                }
+                Key::Character(c) if ctrl && c.as_str() == "n" => {
+                    self.move_folder_dropdown(true);
+                    return;
+                }
+                Key::Character(c) if ctrl && c.as_str() == "p" => {
+                    self.move_folder_dropdown(false);
+                    return;
+                }
+                _ => {}
+            }
+            self.on_key_field(event, base, cmd);
+            return;
+        }
+
+        if self.product_search_dialog() {
+            if matches!(event.logical_key, Key::Named(NamedKey::Enter)) && cmd {
+                self.picker_accept_in_new_tab();
+                return;
+            }
+            if cmd && base.eq_ignore_ascii_case("l") && self.picker_copy_selected_path() {
+                return;
+            }
+        }
+
         match &event.logical_key {
             Key::Named(NamedKey::Escape) => {
                 self.close_picker();
@@ -1280,6 +1365,18 @@ impl App {
                 LogicalSize::new(f64::from(area.w) * zoom, f64::from(area.h) * zoom),
             );
         }
+    }
+}
+
+pub(in crate::app) fn typora_heading_shortcut(base: &str) -> Option<Action> {
+    match base {
+        "1" => Some(Action::MarkdownHeading1),
+        "2" => Some(Action::MarkdownHeading2),
+        "3" => Some(Action::MarkdownHeading3),
+        "4" => Some(Action::MarkdownHeading4),
+        "5" => Some(Action::MarkdownHeading5),
+        "6" => Some(Action::MarkdownHeading6),
+        _ => None,
     }
 }
 

@@ -190,7 +190,11 @@ impl App {
     }
 
     pub(crate) fn markdown_diagram_collapse_tall_on(&self) -> bool {
-        self.config.markdown_diagram_collapse_tall != Some(false)
+        self.config.markdown_diagram_collapse_tall != Some(false) || self.collapse_tall_blocks_on()
+    }
+
+    pub(crate) fn collapse_tall_blocks_on(&self) -> bool {
+        self.config.markdown_collapse_tall_blocks == Some(true)
     }
 
     pub(crate) fn markdown_parse_options(&self) -> markdown::ParseOptions {

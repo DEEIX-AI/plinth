@@ -116,6 +116,8 @@ pub struct State {
     /// 上次运行的程序的版本号（如 `0.1.626`）；没有记录时为 `None`。启动时与当前版本比较，
     /// 得知这是否为更新之后的第一次启动。
     pub version: Option<String>,
+    /// 用户是否已完成或跳过 5 步聚光灯新手引导。
+    pub tour_seen: bool,
     /// 从磁盘映像等位置运行时不询问是否移到「应用程序」文件夹：用户曾选择不移动并勾选「不再
     /// 询问」。仅在 macOS 上使用。
     pub stay_outside_applications: bool,
@@ -676,6 +678,7 @@ impl State {
             .get("stayOutsideApplications")
             .and_then(Json::as_bool)
             .unwrap_or(false);
+        state.tour_seen = root.get("tourSeen").and_then(Json::as_bool) == Some(true);
         state.panel_width = root
             .get("panelWidth")
             .and_then(Json::as_number)
@@ -919,6 +922,9 @@ impl State {
         }
         if self.stay_outside_applications {
             fields.push(("stayOutsideApplications", Json::Bool(true)));
+        }
+        if self.tour_seen {
+            fields.push(("tourSeen", Json::Bool(true)));
         }
         if let Some(width) = self.panel_width {
             fields.push(("panelWidth", Json::Number(f64::from(width))));

@@ -135,28 +135,31 @@ impl Palette {
         }
     }
 
-    /// 返回写作者次级边栏 / 标签条轨道的底色（对齐 Obsidian `--background-secondary`）。
+    /// 返回写作者次级边栏 / 窗口外壳底色：若主题 `top_bar_bg != frame_bg` 则直接沿用，否则
+    /// 确保窗口底色相对编辑区纸面 `editor_bg` 拉开足够明度差，让浮起卡片与圆角底栏轮廓清晰可辨。
     pub(crate) fn secondary_bg(&self) -> Color {
-        self.tab_strip_bg()
+        self.writing_shell_bg()
     }
 
-    /// 返回标签栏轨道的底色：若主题显式定制了 `top_bar_bg`，优先使用；否则与窗口底色 `frame_bg`
-    /// 一致，若主题本身 `frame_bg` 与 `editor_bg` 几乎同色，则相对 `editor_bg` 略微压暗以区分当前标签。
-    pub(crate) fn tab_strip_bg(&self) -> Color {
+    pub(crate) fn writing_shell_bg(&self) -> Color {
         if self.top_bar_bg != self.frame_bg {
             return self.top_bar_bg;
         }
-        let diff = (self.frame_bg.r - self.editor_bg.r).abs()
+        let avg_diff = ((self.frame_bg.r - self.editor_bg.r).abs()
             + (self.frame_bg.g - self.editor_bg.g).abs()
-            + (self.frame_bg.b - self.editor_bg.b).abs();
-        if diff < 0.02 {
-            Color::hex(0x000000).mix(self.editor_bg, if self.dark { 0.16 } else { 0.055 })
+            + (self.frame_bg.b - self.editor_bg.b).abs())
+            / 3.0;
+        let min_diff = if self.dark { 0.022 } else { 0.018 };
+        if avg_diff < min_diff {
+            let weight =
+                ((min_diff - avg_diff) * (if self.dark { 2.4 } else { 1.15 })).clamp(0.0, 0.25);
+            Color::hex(0x000000).mix(self.frame_bg, weight)
         } else {
             self.frame_bg
         }
     }
 
-    /// 返回未选中标签悬停时的胶囊底色，叠在 `tab_strip_bg` 之上。
+    /// 返回未选中标签悬停时的胶囊底色，叠在 `secondary_bg` 之上。
     pub(crate) fn tab_strip_hover(&self) -> Color {
         let ink = if self.dark {
             Color::hex(0xFFFFFF)
@@ -199,6 +202,16 @@ impl Palette {
             Color::hex(0x000000)
         };
         ink.alpha(if self.dark { 0.09 } else { 0.07 })
+    }
+
+    /// 浮起主编辑卡片与胶囊活页标签外沿的极淡 `1 px` 轮廓色。
+    pub(crate) fn floating_card_border(&self) -> Color {
+        let ink = if self.dark {
+            Color::hex(0xFFFFFF)
+        } else {
+            Color::hex(0x000000)
+        };
+        ink.alpha(if self.dark { 0.085 } else { 0.058 })
     }
 
     /// 顶栏、侧栏工具条与文档操作区静息状态下的克制中性图标色（悬停或激活时抬升为 `self.text`）。
@@ -380,6 +393,10 @@ pub const ISLAND_MARGIN: f32 = 0.0;
 pub const TERMINAL_GAP: f32 = 1.0;
 /// 顶栏下边缘的纵坐标：卡片上方的留白加顶栏高度。
 pub const TOP_BAR_END: f32 = ISLAND_MARGIN + TOP_BAR;
+/// 外置标签栏模式（连体 / 胶囊）下顶栏下边缘的纵坐标：紧凑收敛至 `36 px`。
+pub const OUTER_TAB_BAR_END: f32 = 36.0;
+/// 侧栏开关按钮宽度：与单行按钮同宽（`28 × 28 px`）。
+pub const SIDEBAR_TRIGGER_W: f32 = BUTTON;
 /// 状态栏高度（为写作模式右下角悬浮微胶囊保留上下呼吸留白）。
 pub const STATUS_HEIGHT: f32 = 28.0;
 /// 侧栏第二行（项目、分支和当前视图的工具）的高度。
@@ -403,8 +420,8 @@ pub const DEFAULT_PANEL_WIDTH: f32 = 260.0;
 /// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
 /// 合计 227；取 230 留出余量。
 pub const MIN_PANEL_WIDTH: f32 = 230.0;
-/// 窗口宽度窄于该阈值时自动收起侧栏，避免编辑区被挤压到不足 `320` 逻辑像素。
-pub const SIDEBAR_AUTO_HIDE_WIDTH: f32 = MIN_PANEL_WIDTH + 320.0;
+/// 窗口宽度窄于该阈值时自动收起停靠侧栏，并在写作工作区中将侧栏按钮切换为浮动圆角 Sheet 模式。
+pub const SIDEBAR_AUTO_HIDE_WIDTH: f32 = 720.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。
@@ -451,6 +468,8 @@ pub const RADIUS_BAR: f32 = 10.0;
 pub const RADIUS_CARD: f32 = 12.0;
 /// 侧栏、编辑区两张卡片的圆角半径。
 pub const RADIUS_ISLAND: f32 = 10.0;
+/// 写作工作区浮起编辑卡片与窗口边缘之间的留白（逻辑像素）。
+pub const CARD_MARGIN: f32 = 8.0;
 /// 文本选区的圆角半径。
 pub const RADIUS_SELECTION: f32 = 4.0;
 
@@ -586,7 +605,7 @@ pub const KEYS_FIELD_H: f32 = 26.0;
 pub const KEYS_EDIT_H: f32 = KEYS_ROW + 38.0;
 
 /// 快速打开面板的宽度（逻辑像素）；列表中要放下「路径 + 文件名」，比查找条宽。
-pub const PICKER_WIDTH: f32 = 560.0;
+pub const PICKER_WIDTH: f32 = 620.0;
 
 /// 红绿灯第一个按钮距窗口左边缘的距离（逻辑像素）：紧凑贴近窗口左上角。
 pub const TRAFFIC_LIGHT_LEFT: f32 = ISLAND_MARGIN + 12.0;

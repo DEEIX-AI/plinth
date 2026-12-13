@@ -14,6 +14,7 @@ mod state;
 pub mod sync;
 mod version;
 pub mod workspace;
+pub mod workspaces;
 
 pub use attribution::AttributionDocument;
 pub use config::{
@@ -21,9 +22,10 @@ pub use config::{
     DropFileAction, ExportAfterAction, ExportImageScale, ExternalFileOpen, FileTreeSortOrder,
     FileTreeVisibility, FocusMode, FolderDrop, FrontMatterExport, FrontMatterView,
     ImageInsertAction, ImagePathStyle, LayoutPreset, LinkClickBehavior, LinkUpdatePolicy,
-    MathAlign, OptionAsMeta, PdfPageSize, RenderWhitespace, Saved, StartupBehavior,
-    StatusBarDateFormat, StatusBarMode, SyncConflictPolicy, TabBarMode, TextDirection, TextWidth,
-    ThemeChoice, TrashDestination, TreeMenuStyle, UpdateChannel, WordCountUnit, config_path,
+    MathAlign, OptionAsMeta, OutlineSide, PdfPageSize, RenderWhitespace, Saved, StartupBehavior,
+    StatusBarDateFormat, StatusBarMode, SyncConflictPolicy, TabBarMode, TabStyle, TextDirection,
+    TextWidth, ThemeChoice, TrashDestination, TreeMenuStyle, UiDensity, UpdateChannel,
+    WordCountUnit, config_path,
 };
 pub use export_presets::{ExportPreset, ExportPresets, export_presets_path};
 pub use font::{FontRequest, font_list, resolve_font, resolve_font_list};
@@ -37,4 +39,10 @@ pub use version::{compare_versions, compare_versions_for_channel};
 pub use workspace::{
     DEFAULT_GITIGNORE, MAX_SIDECAR_BYTES, WORKSPACE_DIR, WORKSPACE_SPEC_VERSION, WorkspaceLayout,
     WorkspaceLock,
+};
+pub use workspaces::{
+    WORKSPACES_SCHEMA_VERSION, WorkspaceEntry, WorkspaceKind, WorkspaceRegistry,
+    bootstrap_managed_workspace, bootstrap_named_workspace, locale_is_chinese,
+    managed_workspaces_root, sanitize_workspace_dir_name, starter_markdown, welcome_markdown,
+    workspaces_path,
 };

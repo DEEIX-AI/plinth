@@ -260,7 +260,7 @@ fn draw_nav_row(
         SettingsPage::Markdown => icons::markdown(frame, icon, icon_color, layout.nav),
         SettingsPage::Workspace => icons::folder_small(frame, icon, icon_color, layout.nav),
         SettingsPage::Images => icons::image(frame, icon, icon_color, layout.nav),
-        SettingsPage::Sync => icons::cloud_outline(frame, icon, icon_color, layout.nav),
+        SettingsPage::Workspaces => icons::folder_small(frame, icon, icon_color, layout.nav),
         SettingsPage::ImportExport => icons::import_export(frame, icon, icon_color, layout.nav),
         SettingsPage::Keys => icons::keyboard(frame, icon, icon_color, layout.nav),
         SettingsPage::Agent => icons::brackets(frame, icon, icon_color, layout.nav),

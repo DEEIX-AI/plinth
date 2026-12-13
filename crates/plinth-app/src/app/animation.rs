@@ -72,6 +72,14 @@ pub(crate) const LIBRARY_ENTER_ANIMATION: Duration = Duration::from_millis(360);
 pub(crate) const LIBRARY_EXIT_ANIMATION: Duration = Duration::from_millis(340);
 /// 笔记库同级切换目录或从笔记返回目录时的过渡时长。
 pub(crate) const LIBRARY_SWITCH_ANIMATION: Duration = Duration::from_millis(280);
+/// 编辑器主光标（硬件/软件）位置平滑插值的时间常数（秒）：指数衰减约 0.036s 带来跟手而不拖沓的滑动感。
+pub(crate) const CARET_GLIDE_TAU: f32 = 0.036;
+/// 主光标位移超过此阈值（逻辑像素）时直接瞬移，避免跨屏跳转时长时间滑行。
+const CARET_GLIDE_SNAP_DIST: f32 = 640.0;
+/// 主光标距离目标小于此阈值（逻辑像素）时吸附到终点并结束滑动。
+const CARET_GLIDE_SETTLE_EPS: f32 = 0.2;
+/// 菜单及快速打开面板高亮选中条滑动的过渡时长（附带首帧 25% 前导跃迁）。
+pub(super) const MENU_PILL_GLIDE: Duration = Duration::from_millis(100);
 
 /// 返回浮层卡片（设置、`⌘P` 面板、输入条）出现、消失途中的（不透明度，缩放）。
 ///
@@ -391,6 +399,34 @@ impl App {
         }
         settle(&mut self.settings.switch_slide, |s| s.1);
         settle(&mut self.settings.key_slide, |s| s.1);
+        if self.tour.clock.is_some_and(|c| c.done()) {
+            self.tour.clock = None;
+        }
+        {
+            let mut pill = self.motion.picker_pill.get();
+            pill.settle();
+            if !self.overlays.picker.open {
+                pill.reset();
+            }
+            self.motion.picker_pill.set(pill);
+        }
+        {
+            let mut pill = self.motion.popup_pill.get();
+            pill.settle();
+            if self.popup().is_none() {
+                pill.reset();
+            }
+            self.motion.popup_pill.set(pill);
+        }
+        if !self.animations_on()
+            || self.focus != Focus::Editor
+            || !self.ime.preedit.is_empty()
+            || !self.window.focused
+        {
+            let mut caret = self.motion.caret_glide.get();
+            caret.reset();
+            self.motion.caret_glide.set(caret);
+        }
         self.show_update_notice();
         self.tabs.slides.retain(|s| !s.clock.done());
         self.tabs.closing.retain(|g| !g.clock.done());
@@ -432,8 +468,10 @@ impl App {
         self.frame.next_frame = Some(started + self.frame.frame_interval);
     }
 
-    /// 是否有动画正在进行，包括滚动条的淡入、淡出和变色。
-    pub(crate) fn animating(&self) -> bool {
+    /// 是否存在除主光标滑行之外的动画正在进行。
+    ///
+    /// 拆分此方法使仅主光标在滑行时 macOS 硬件 `CALayer` 光标层仍可保持启用。
+    pub(crate) fn non_caret_animating(&self) -> bool {
         self.panels.sidebar.motion.is_some()
             || self.panels.tree.motion.is_some()
             || (self
@@ -461,12 +499,16 @@ impl App {
             || self.scroll.fling.is_some()
             || self.scroll_input_live()
             || self.overlays.picker.motion.is_some()
+            || self.motion.picker_pill.get().animating()
+            || self.motion.popup_pill.get().animating()
+            || self.motion.sidebar_pill.get().animating()
             || self.preview.pdf.zoom_motion.is_some()
             || self.preview.picture_view.zoom_motion.is_some()
             || self.preview.pdf.strip_motion.is_some()
             || self.preview.pdf.tools.motion.is_some()
             || self.overlays.picker.places_in.is_some()
             || self.overlays.picker.places_out.is_some()
+            || self.tour.clock.is_some()
             || self.notice.entering.is_some()
             || self.notice.leaving.is_some()
             || (self.notice.action.as_ref()).is_some_and(|action| action.in_progress())
@@ -495,6 +537,34 @@ impl App {
             || self.overlays.tooltip.leaving.is_some()
             || self.tooltip_fading_in()
             || (self.disk.loads.bar).is_some_and(|b| b.clock.is_some())
+    }
+
+    /// 是否有动画正在进行，包括滚动条的淡入、淡出、变色与主光标滑行。
+    pub(crate) fn animating(&self) -> bool {
+        self.non_caret_animating() || self.motion.caret_glide.get().is_gliding()
+    }
+
+    /// 步进并返回平滑插值后的主光标矩形参数 `(x, y, h)`（逻辑像素）。
+    pub(crate) fn glide_caret(
+        &self,
+        target: (f32, f32, f32),
+        scroll: (f32, f32),
+        live: bool,
+    ) -> (f32, f32, f32) {
+        let animate = self.animations_on() && self.ime.preedit.is_empty();
+        let doc = self.editor.active().map(|d| d.id);
+        let pane = self.editor.panes.focused.0 as usize;
+        let win = (self.layout.window.w, self.layout.window.h);
+        let mut glide = self.motion.caret_glide.get();
+        let out = glide.step(
+            target,
+            scroll,
+            (doc, pane, live, win),
+            animate,
+            Instant::now(),
+        );
+        self.motion.caret_glide.set(glide);
+        out
     }
 }
 
@@ -640,6 +710,211 @@ pub(crate) struct Motions {
     pub fold_motion: Option<FoldMotion>,
     /// 差异标签中未改动内容折叠、展开的过渡。
     pub(crate) diff_fold: Option<diff::DiffFoldMotion>,
+    /// 编辑器主光标（纯文本与所见即所得预览共用）的平滑滑行插值状态。
+    pub(crate) caret_glide: std::cell::Cell<CaretGlide>,
+    /// 快速打开（`⌘P`）选中高亮条的平滑滑动状态。
+    pub(crate) picker_pill: std::cell::Cell<MenuPillGlide>,
+    /// 窗口内菜单选中/悬停高亮条的平滑滑动状态。
+    pub(crate) popup_pill: std::cell::Cell<MenuPillGlide>,
+    /// 侧栏文件树/文档列表当前选中高亮条的平滑滑动状态。
+    pub(crate) sidebar_pill: std::cell::Cell<MenuPillGlide>,
+}
+
+/// 编辑器主光标位置与高度的指数平滑状态。
+///
+/// 采用 `tau = 0.036s` 的指数插值，并在文档/窗格切换、跨屏跳转（`> 640px`）、调整窗口大小、
+/// 输入法组字或关闭动画时直接吸附；滚轮滚动视口时会先按视口滚动量补偿当前坐标，避免拖影。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct CaretGlide {
+    active: bool,
+    gliding: bool,
+    doc: Option<plinth_editor::DocumentId>,
+    pane: usize,
+    live: bool,
+    window_size: (f32, f32),
+    scroll: (f32, f32),
+    cur: (f32, f32, f32),
+    target: (f32, f32, f32),
+    last_step: Option<Instant>,
+}
+
+impl CaretGlide {
+    /// 光标当前是否仍在向目标滑行。
+    pub(crate) fn is_gliding(&self) -> bool {
+        self.gliding
+    }
+
+    /// 清除平滑状态，下次绘制时直接吸附到新位置。
+    pub(crate) fn reset(&mut self) {
+        self.active = false;
+        self.gliding = false;
+        self.last_step = None;
+    }
+
+    /// 按当前目标位置 `target = (x, y, h)`、视口滚动量 `scroll` 与上下文推进一帧插值。
+    pub(crate) fn step(
+        &mut self,
+        target: (f32, f32, f32),
+        scroll: (f32, f32),
+        context: (Option<plinth_editor::DocumentId>, usize, bool, (f32, f32)),
+        animate: bool,
+        now: Instant,
+    ) -> (f32, f32, f32) {
+        let (doc, pane, live, window_size) = context;
+        let same_context = self.active
+            && self.doc == doc
+            && self.pane == pane
+            && self.live == live
+            && (self.window_size.0 - window_size.0).abs() < 0.5
+            && (self.window_size.1 - window_size.1).abs() < 0.5;
+        if !animate || !same_context {
+            self.active = true;
+            self.gliding = false;
+            self.doc = doc;
+            self.pane = pane;
+            self.live = live;
+            self.window_size = window_size;
+            self.scroll = scroll;
+            self.cur = target;
+            self.target = target;
+            self.last_step = Some(now);
+            return target;
+        }
+
+        // 先扣除本帧视口滚动位移，确保滚动页面时光标紧贴所在文本行。
+        let dsx = scroll.0 - self.scroll.0;
+        let dsy = scroll.1 - self.scroll.1;
+        self.cur.0 -= dsx;
+        self.cur.1 -= dsy;
+        self.scroll = scroll;
+
+        let dx = target.0 - self.cur.0;
+        let dy = target.1 - self.cur.1;
+        let dh = target.2 - self.cur.2;
+        if dx.hypot(dy) > CARET_GLIDE_SNAP_DIST
+            || (dx.abs() < CARET_GLIDE_SETTLE_EPS
+                && dy.abs() < CARET_GLIDE_SETTLE_EPS
+                && dh.abs() < CARET_GLIDE_SETTLE_EPS)
+        {
+            self.cur = target;
+            self.target = target;
+            self.gliding = false;
+            self.last_step = Some(now);
+            return target;
+        }
+
+        let dt = self
+            .last_step
+            .map_or(1.0 / 60.0, |prev| {
+                now.saturating_duration_since(prev).as_secs_f32()
+            })
+            .clamp(1.0 / 240.0, 0.05);
+        let alpha = 1.0 - (-dt / CARET_GLIDE_TAU).exp();
+        self.cur = (
+            self.cur.0 + dx * alpha,
+            self.cur.1 + dy * alpha,
+            self.cur.2 + dh * alpha,
+        );
+        self.target = target;
+        self.last_step = Some(now);
+
+        let rx = (target.0 - self.cur.0).abs();
+        let ry = (target.1 - self.cur.1).abs();
+        let rh = (target.2 - self.cur.2).abs();
+        if rx < CARET_GLIDE_SETTLE_EPS && ry < CARET_GLIDE_SETTLE_EPS && rh < CARET_GLIDE_SETTLE_EPS
+        {
+            self.cur = target;
+            self.gliding = false;
+        } else {
+            self.gliding = true;
+        }
+        self.cur
+    }
+}
+
+/// 菜单与快速打开列表选中高亮条的平滑纵向滑动状态（含首帧 25% 前导跃迁）。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct MenuPillGlide {
+    active: bool,
+    key: u64,
+    from_y: f32,
+    to_y: f32,
+    from_h: f32,
+    to_h: f32,
+    clock: Option<Clock>,
+}
+
+impl MenuPillGlide {
+    /// 选中高亮条是否仍在滑动。
+    pub(crate) fn animating(&self) -> bool {
+        self.clock.is_some_and(|c| !c.done())
+    }
+
+    /// 清除滑动状态，下次出现时直接对齐到首行目标。
+    pub(crate) fn reset(&mut self) {
+        self.active = false;
+        self.clock = None;
+    }
+
+    /// 结束已完成的滑动时钟。
+    pub(crate) fn settle(&mut self) {
+        if self.clock.is_some_and(|c| c.done()) {
+            self.from_y = self.to_y;
+            self.from_h = self.to_h;
+            self.clock = None;
+        }
+    }
+
+    /// 返回当前帧高亮条的 `(y, h)`（带 25% 首帧前导系数），若尚未初始化或切菜单则直接吸附。
+    pub(crate) fn step(
+        &mut self,
+        key: u64,
+        target_y: f32,
+        target_h: f32,
+        animate: bool,
+    ) -> (f32, f32) {
+        if !animate || !self.active || self.key != key {
+            self.active = true;
+            self.key = key;
+            self.from_y = target_y;
+            self.to_y = target_y;
+            self.from_h = target_h;
+            self.to_h = target_h;
+            self.clock = None;
+            return (target_y, target_h);
+        }
+
+        let (cur_y, cur_h) = self.current();
+        if (target_y - self.to_y).abs() > 0.5 || (target_h - self.to_h).abs() > 0.5 {
+            if (target_y - self.to_y).abs() > 400.0 {
+                self.from_y = target_y;
+                self.to_y = target_y;
+                self.from_h = target_h;
+                self.to_h = target_h;
+                self.clock = None;
+                return (target_y, target_h);
+            }
+            self.from_y = cur_y;
+            self.from_h = cur_h;
+            self.to_y = target_y;
+            self.to_h = target_h;
+            self.clock = Some(Clock::new(MENU_PILL_GLIDE));
+        }
+        self.current()
+    }
+
+    fn current(&self) -> (f32, f32) {
+        match self.clock {
+            Some(clock) if !clock.done() => {
+                let t = 0.25 + 0.75 * clock.progress();
+                (
+                    self.from_y + (self.to_y - self.from_y) * t,
+                    self.from_h + (self.to_h - self.from_h) * t,
+                )
+            }
+            _ => (self.to_y, self.to_h),
+        }
+    }
 }
 
 pub(crate) mod spring;

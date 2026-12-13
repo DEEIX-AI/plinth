@@ -178,7 +178,7 @@ pub(crate) fn action_icon(action: Action) -> Option<MenuAnchorIcon> {
     use Action::*;
     match action {
         Settings => Some(MenuAnchorIcon::Settings),
-        NewFile => Some(MenuAnchorIcon::NewFile),
+        NewFile | NewFromTemplate => Some(MenuAnchorIcon::NewFile),
         OpenFolder => Some(MenuAnchorIcon::OpenFolder),
         Save => Some(MenuAnchorIcon::Save),
         DeleteFile => Some(MenuAnchorIcon::Trash),

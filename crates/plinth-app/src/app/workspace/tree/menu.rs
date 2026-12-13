@@ -48,11 +48,21 @@ impl App {
             path.filter(|p| (self.editor.workspace.as_ref()).is_some_and(|ws| ws.is_folder_row(p)));
         let kind = path.filter(|_| folder.is_none()).and_then(|p| {
             let ws = self.editor.workspace.as_ref()?;
-            ws.row_of(p)
-                .map(|i| ws.rows()[i].kind)
-                .or_else(|| self.note_in_library(p).then_some(EntryKind::File))
+            ws.row_of(p).map(|i| ws.rows()[i].kind).or_else(|| {
+                (p.starts_with(&ws.root) && p != ws.root)
+                    .then(|| plinth_backend::fs::metadata(p).ok())
+                    .flatten()
+                    .map(|m| {
+                        if m.is_dir() {
+                            EntryKind::Dir
+                        } else {
+                            EntryKind::File
+                        }
+                    })
+            })
         });
         let can_paste = self.can_paste_into_tree();
+        let pinned = kind.map(|_| path.is_some_and(|p| self.is_note_pinned(p)));
         if self.notebook_sidebar()
             && self.effective_tree_menu_style() == plinth_config::TreeMenuStyle::NoteFirst
             && kind == Some(EntryKind::File)
@@ -63,11 +73,15 @@ impl App {
             let can_export = !cfg!(target_arch = "wasm32")
                 && !is_image_or_svg
                 && path.is_some_and(plinth_preview::markdown::is_markdown);
-            let pinned = path.is_some_and(|p| self.is_note_pinned(p));
-            return notebook_note_first_file_menu(can_paste, is_image_or_svg, can_export, pinned);
+            return notebook_note_first_file_menu(
+                can_paste,
+                is_image_or_svg,
+                can_export,
+                pinned.unwrap_or(false),
+            );
         }
         let mut menu = if self.notebook_sidebar() {
-            notebook_tree_menu(kind, can_paste)
+            notebook_tree_menu(kind, can_paste, pinned)
         } else {
             tree_menu(kind, can_paste)
         };
@@ -92,8 +106,13 @@ impl App {
             {
                 menu.push(MenuEntry::Item(MenuCommand::CopyImagePixels, true));
             }
-            let default_pos =
-                if kind == Some(EntryKind::File) || (self.notebook_sidebar() && kind.is_none()) {
+            let pin_offset = if self.notebook_sidebar() && pinned.is_some() {
+                2
+            } else {
+                0
+            };
+            let default_pos = pin_offset
+                + if kind == Some(EntryKind::File) || (self.notebook_sidebar() && kind.is_none()) {
                     4
                 } else {
                     3
@@ -222,6 +241,16 @@ impl App {
                 }
             }
             MenuCommand::NewFile | MenuCommand::NewFolder => {
+                if path.is_some()
+                    && self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|ws| ws.row_of(&target).is_none())
+                    && let Some(ws) = &mut self.editor.workspace
+                {
+                    ws.reveal(&target);
+                }
                 // 右键时已选中了那一行（空白处则取消选中），新建的位置由选中的行决定。
                 self.start_new_entry(command == MenuCommand::NewFolder);
             }
@@ -264,7 +293,19 @@ impl App {
                     self.finish_folder_prompt(plinth_editor::folder_prompt(&target));
                 }
             }
-            MenuCommand::Rename => self.start_rename(&target),
+            MenuCommand::Rename => {
+                if path.is_some()
+                    && self
+                        .editor
+                        .workspace
+                        .as_ref()
+                        .is_some_and(|ws| ws.row_of(&target).is_none())
+                    && let Some(ws) = &mut self.editor.workspace
+                {
+                    ws.reveal(&target);
+                }
+                self.start_rename(&target);
+            }
             MenuCommand::TreeExport(format) => self.start_export_path(format, target),
             #[cfg(not(target_arch = "wasm32"))]
             MenuCommand::TreeDuplicateNote => self.duplicate_paths(vec![target]),
@@ -312,7 +353,7 @@ impl App {
             path.to_path_buf()
         };
         let changed = if let Some(ws) = &mut self.editor.workspace {
-            let mut changed = ws.set_note_pinned(key, pin);
+            let mut changed = ws.set_note_pinned(key.clone(), pin);
             if !pin && on_disk {
                 changed |= ws.set_note_pinned(path.to_path_buf(), false);
             }
@@ -321,6 +362,7 @@ impl App {
             false
         };
         if changed {
+            self.sync_workspace_pins();
             self.invalidate_flat_notes();
             self.remember_session();
             self.relayout();
@@ -446,11 +488,18 @@ impl App {
 }
 
 /// The notebook sidebar shows only applicable clipboard commands and keeps item actions separate.
-fn notebook_tree_menu(kind: Option<EntryKind>, can_paste: bool) -> Vec<MenuEntry> {
+fn notebook_tree_menu(
+    kind: Option<EntryKind>,
+    can_paste: bool,
+    pinned: Option<bool>,
+) -> Vec<MenuEntry> {
     use MenuCommand::*;
     use MenuEntry::{Item, Separator};
 
     let mut menu = Vec::new();
+    if let Some(is_pinned) = pinned {
+        menu.extend([Item(TreePinNote(!is_pinned), true), Separator]);
+    }
     if kind == Some(EntryKind::File) {
         menu.extend([
             Item(OpenInNewTab, true),

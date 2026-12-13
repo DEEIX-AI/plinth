@@ -91,7 +91,9 @@ fn clicking_words_zoom_and_backlinks_status_pills_opens_expected_targets() {
     assert!(app.menu_checked(MenuCommand::ZoomPercent(125)));
 
     app.open_status_menu(StatusItem::Backlinks);
-    assert_eq!(app.panels.sidebar.view, SidebarView::Outline);
+    assert!(app.panels.outline.open);
+    assert!(app.in_document_outline());
+    assert_eq!(app.panels.sidebar.view, SidebarView::Files);
     assert_eq!(app.panels.outline.mode, OutlineMode::Backlinks);
     paint(&mut app);
     assert_eq!(app.panels.outline.backlinks.len(), 1);

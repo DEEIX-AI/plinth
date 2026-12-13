@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Fast, calm, local-first Markdown writing—built on a native Rust foundation.</b><br />
-  Real folders on your disk, live formatting, YAML properties, instant search, and built-in reference previews.
+  A built-in Personal workspace or real folders opened directly, live formatting, unified <code>⌘P</code> palette, gliding caret, and reference previews.
 </p>
 
 <p align="center">
@@ -42,9 +42,9 @@
 
 ## Why Plinth
 
-**Your notes stay plain `.md` files.** Open any folder on your computer as a workspace—no accounts, no proprietary vault format, and no cloud lock-in. Every note lives on disk alongside your files, ready for Git, iCloud Drive, or any sync tool you already trust.
+**Your notes stay plain `.md` files.** Start writing immediately in a built-in **Personal** workspace with a starter `Welcome.md`, or open any local folder directly without copying files, creating symlinks, or writing hidden metadata into your folders. Every note remains pure text on disk, ready for Git, iCloud Drive, or any sync tool you trust.
 
-**Native Rust rendering.** A CPU rasterizer draws the editor directly and uses `IOSurface` on macOS.
+**Native Rust rendering & gliding motion.** A CPU rasterizer draws directly (presenting to `IOSurface` on macOS) with an exponential gliding hardware caret, smooth menu highlight pills, edge auto-peek sidebar, and a 5-step interactive spotlight onboarding tour.
 
 **Write in formatted prose, store clean Markdown.** Headings, callouts, LaTeX math, Mermaid diagrams, tables, and `[[WikiLinks]]` render live in a single editable view—with dependable CJK IME composition and rich HTML/table paste fidelity.
 
@@ -54,9 +54,9 @@
 
 ## Features
 
-### Paper-Card Library & Real Folders
+### Personal Workspace & Local Folders
 
-Browse any local directory through a tactile paper-card Home view where subfolders appear as stacked paper decks and notes show live excerpts. Move effortlessly with collapsible sidebars, folder navigation history, and iCloud Drive status badges—without ever importing or duplicating your files.
+Switch between your built-in **Personal** workspace and any local folder from the top sidebar dropdown menu—no file copying and no hidden config files inside your folders. Browse stacked paper-card subfolders on Home, pin priority notes privately per workspace, collapse the sidebar with left-edge **auto-peek**, choose compact or comfortable row density, open an in-document collapsible outline beside the prose, and configure per-workspace sync in **Settings › Workspaces**.
 
 ### Live-Formatted Writing & YAML Properties
 
@@ -71,14 +71,14 @@ Edit directly in a calm, single-view formatted canvas instead of juggling split 
 - **WikiLinks & Navigation**: Link across notes with `[[WikiLinks]]` or standard Markdown links, complete with path disambiguation and backlink indexing.
 - **Built for Bilingual Writing**: Smooth CJK IME input composition, automatic CJK-Latin spacing, punctuation squeeze, and formatting-preserving paste from web pages and rich-text tables.
 
-### Instant Search & Built-in Themes
+### Unified Command Palette (`⌘P`) & Appearance
 
 <p align="center">
-  <img src="./.github/assets/readme-search-dark.webp" width="100%" alt="Plinth dark mode with the Cmd+P quick search overlay matching Harmonic across Acoustics, Tuning, and Theory notes alongside a live preview pane." />
+  <img src="./.github/assets/readme-search-dark.webp" width="100%" alt="Plinth dark mode with the Cmd+P quick search overlay matching Harmonic across Acoustics, Tuning, and Theory notes." />
 </p>
 
-- **Full-Text Quick Search (`⌘P`)**: Filter across note titles and body content instantaneously with an inline live preview pane.
-- **Six built-in themes** give you three light palettes and three dark palettes. Plinth supports English and Simplified Chinese, trackpad pinch-to-zoom, and touch gestures.
+- **Single-Column Unified Palette (`⌘P`)**: Search across files, recent notes, editor commands, and settings from one centered palette—with built-in Chinese Pinyin and initials matching, shortcut keycaps, direct inline switches for boolean settings, and double-Enter safety confirmation for destructive actions.
+- **Themes, Swatches & Live Typography Preview**: Three light and three dark built-in themes with one-click color swatches, a live typography preview strip, optional `⌘1–⌘6` Typora-style heading shortcuts, automatic `# ` H1 on blank Markdown notes, collapsible tall blocks, and an interactive **Onboarding Tour** replayable anytime from **Settings › About**.
 
 ### Built-In Reference Previews
 
@@ -103,7 +103,18 @@ For workflows that pair local `.md` libraries with external coding agents (Claud
 
 ## Performance
 
-Run `cargo xtask bench` to measure startup, memory, and editing latency. Record the build, sample, and hardware when sharing results.
+Run `cargo xtask bench` to measure startup, memory, and editing latency.
+
+Representative release run on macOS (Apple silicon):
+
+| Benchmark | Measured | Budget |
+| --- | --- | --- |
+| Cold startup median (3.2 MB file) | `159.9 ms` | `200 ms` |
+| Live Markdown typing p95 (0.3 MB note) | `1.5 ms` (`p50 1.19 ms`) | `4 ms` |
+| Live preview scroll p95 (`README.md`) | `1.6 ms` | `3 ms` |
+| Idle memory footprint (0.3 MB Markdown / 100 MB text) | `34.0 MB` / `26.0 MB` | `50 MB` |
+
+Record the build, sample, and hardware when sharing results.
 
 ---
 

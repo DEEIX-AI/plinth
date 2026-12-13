@@ -57,12 +57,20 @@ pub struct Config {
     pub ui_layout_preset: Option<LayoutPreset>,
     /// 顶栏标签页显示模式：多文档时显示（单文件显示面包屑）或始终显示。
     pub ui_tab_bar_mode: Option<TabBarMode>,
+    /// 写作工作区多标签的绘制样式：连体、胶囊或卡片内。
+    pub ui_tab_style: Option<TabStyle>,
     /// 是否在写作工作区侧栏隐藏 `.md` / `.markdown` 扩展名。
     pub ui_hide_markdown_extension: Option<bool>,
     /// 侧栏文件树右键菜单风格：笔记优先或传统文件树。
     pub ui_tree_menu_style: Option<TreeMenuStyle>,
     /// 自定义界面强调色（十六进制 `#RRGGBB`）；未设置时跟随当前主题强调色。
     pub ui_accent_color: Option<String>,
+    /// 侧栏收起时鼠标贴近窗口左缘是否自动滑出预览，默认为是。
+    pub ui_sidebar_auto_peek: Option<bool>,
+    /// 侧栏与大纲行距密度（紧凑 / 舒适），默认为舒适。
+    pub ui_sidebar_density: Option<UiDensity>,
+    /// 文档大纲面板停靠位置（左侧栏 / 编辑区右侧），默认为左侧栏。
+    pub ui_outline_side: Option<OutlineSide>,
     /// 状态栏与文档统计的字数计算口径，默认为按字/词统计。
     pub ui_word_count_unit: Option<WordCountUnit>,
     /// 状态栏是否显示字数统计，默认为是。
@@ -269,6 +277,12 @@ pub struct Config {
     pub markdown_auto_pair: Option<bool>,
     /// 在 Markdown 实时排版中是否支持按 Tab / Shift+Tab 跳出行内格式或配对符号，默认为是。
     pub markdown_tab_escape: Option<bool>,
+    /// 新建空白 `.md` 文档时是否默认插入一级标题 `# `，默认为否。
+    pub markdown_new_doc_default_h1: Option<bool>,
+    /// 过高的代码块、图片或图表是否启用视口最大高度限制并支持点击展开，默认为否。
+    pub markdown_collapse_tall_blocks: Option<bool>,
+    /// 是否启用 Typora 风格的 `⌘1`–`⌘6` 标题级别快捷键（源码视图下同样生效），默认为否。
+    pub markdown_heading_shortcuts_typora: Option<bool>,
     /// Whether typing straight quotes (`"`, `'`) converts to typographic curly quotes, default off.
     pub markdown_smart_quotes: Option<bool>,
     /// Whether `--` and `–-` convert to typographic en/em dashes (`–`, `—`), default off.

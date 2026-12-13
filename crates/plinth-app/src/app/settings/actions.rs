@@ -86,6 +86,8 @@ impl App {
             }
             Setting::FinderService => normal(t!("settings-finder-service-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => normal(t!("settings-workspace-new-managed-btn"), true),
+            #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddICloudFolder => normal(t!("settings-sync-add-icloud-btn"), true),
             #[cfg(not(target_arch = "wasm32"))]
             Setting::SyncAddFolder => normal(t!("settings-sync-add-folder-btn"), true),
@@ -145,6 +147,7 @@ impl App {
                 t!("settings-open-logs-dir-btn"),
                 plinth_config::files::logs_dir().is_some(),
             ),
+            Setting::ReplayTour => normal(t!("settings-replay-tour-btn"), true),
             _ => None,
         }
     }
@@ -262,6 +265,12 @@ impl App {
             Setting::ClearRecentFiles => {
                 self.settings.selected = setting;
                 self.clear_recent();
+                return;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Setting::WorkspaceNewManaged => {
+                self.settings.selected = setting;
+                self.create_managed_workspace();
                 return;
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -441,6 +450,11 @@ impl App {
             Setting::TerminalShell => MenuTarget::DefaultShell,
             Setting::NetworkProxy => MenuTarget::NetworkProxy,
             Setting::Updates => return self.settings_check_updates(),
+            Setting::ReplayTour => {
+                self.close_settings();
+                self.start_tour();
+                return;
+            }
             _ => return,
         };
         self.settings.selected = setting;

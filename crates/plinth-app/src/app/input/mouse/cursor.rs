@@ -50,6 +50,9 @@ impl App {
                 Hover::PickerPart(part)
             }
             Target::Picker => {
+                if self.overlays.picker.folder_dropdown_open {
+                    return Hover::None;
+                }
                 let parts = crate::app::workspace::picker::picker_parts(self, l.picker);
                 if parts.list.contains(x, y) {
                     let scroll = if self.overlays.picker.notebook.is_some() {
@@ -272,6 +275,7 @@ impl App {
                     | SettingsPart::ThemeMixReset
                     | SettingsPart::ThemeStudio(_)
                     | SettingsPart::SyncFolderOpen(_)
+                    | SettingsPart::SyncFolderRename(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
                     | SettingsPart::ExtensionToggle(_)
@@ -409,18 +413,33 @@ impl App {
             CursorIcon::Grab
         } else if matches!(
             self.pointer.hover,
+            Hover::PickerPart(
+                crate::app::PickerPart::FolderDropdownNoop
+                    | crate::app::PickerPart::DismissFolderDropdown
+            )
+        ) {
+            CursorIcon::Default
+        } else if matches!(
+            self.pointer.hover,
+            Hover::PickerPart(crate::app::PickerPart::FolderDropdownInput)
+        ) {
+            CursorIcon::Text
+        } else if matches!(
+            self.pointer.hover,
             Hover::TerminalBlock(_)
                 | Hover::Diff(crate::app::DiffTarget::Sticky(..))
                 | Hover::MarkdownLink(_)
                 | Hover::ImageAction(_)
-                | Hover::PickerPart(crate::app::PickerPart::PropertyCalendar(_))
+                | Hover::PickerPart(_)
                 | Hover::Library(_)
                 | Hover::DocAction(_)
                 | Hover::Crumb(_)
                 | Hover::Status(_)
                 | Hover::TreeRowAction(..)
                 | Hover::Outline(
-                    crate::app::OutlineTarget::Tab(_) | crate::app::OutlineTarget::Backlink(_),
+                    crate::app::OutlineTarget::Tab(_)
+                        | crate::app::OutlineTarget::Backlink(_)
+                        | crate::app::OutlineTarget::Close,
                 )
         ) || self.terminal.link.is_some()
         {

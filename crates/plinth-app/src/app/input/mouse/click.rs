@@ -30,6 +30,9 @@ impl App {
         {
             return;
         }
+        if button == MouseButton::Left && self.tour_click(x, y) {
+            return;
+        }
         if self
             .overlays
             .context_menu
@@ -39,6 +42,16 @@ impl App {
             self.overlays.context_menu = None;
             self.overlays.menu_button = None;
             self.request_redraw();
+        }
+        if self.panels.sidebar.peek && !self.sidebar_open() {
+            let in_sheet = self.layout.sidebar.contains(x, y)
+                || self.in_tree_overflow(x, y)
+                || self.in_result_overflow(x, y);
+            let on_toggle =
+                self.sidebar_button_shown() && self.layout.sidebar_button.contains(x, y);
+            if !in_sheet && !on_toggle {
+                self.close_sidebar_sheet();
+            }
         }
 
         // The card opens its own link, not whatever happens to sit behind it.
@@ -197,13 +210,13 @@ impl App {
             return;
         }
 
+        if self.overlays.form_dialog.is_some() {
+            self.click_form_dialog(x, y);
+            return;
+        }
         // 设置浮层位于最上层，打开时所有点击都先交给它。
         if self.settings.open {
             self.click_settings(x, y);
-            return;
-        }
-        if self.overlays.form_dialog.is_some() {
-            self.click_form_dialog(x, y);
             return;
         }
 
@@ -213,6 +226,17 @@ impl App {
             return;
         }
         if self.seamless_popover_mouse_down(x, y) {
+            return;
+        }
+        if !self.overlays.picker.open
+            && self.in_document_outline()
+            && self.layout.outline_overlay
+            && self.panels.outline.open
+            && self.layout.outline.w > 0.0
+            && !self.layout.outline.contains(x, y)
+            && self.layout.editor.contains(x, y)
+        {
+            self.press_outline(crate::app::OutlineTarget::Close);
             return;
         }
 

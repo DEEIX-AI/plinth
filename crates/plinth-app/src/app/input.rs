@@ -9,6 +9,7 @@ pub(crate) mod desktop_menu;
 pub(super) mod keyboard;
 pub(super) mod mouse;
 pub(super) mod palette;
+pub(in crate::app) mod pinyin;
 pub(super) mod tap;
 pub(super) mod touch;
 
@@ -122,15 +123,16 @@ impl App {
             .with_modality(self.pointer.modality)
     }
 
-    /// 返回主工作区外壳（非弹窗/非设置浮层）声明式组件使用的只读输入快照。
+    /// 返回主工作区外壳（非弹窗/非设置/非引导浮层）声明式组件使用的只读输入快照。
     ///
-    /// 当对话框、应用内提示、右键菜单、快速打开面板或设置遮罩打开时自动屏蔽下层悬停。
+    /// 当对话框、应用内提示、右键菜单、快速打开面板、设置遮罩或新手引导打开时自动屏蔽下层悬停。
     pub(crate) fn shell_ui_input<A>(&self) -> crate::ui::FrameInput<'static, A> {
         if self.overlays.form_dialog.is_some()
             || self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
             || self.settings.open
+            || self.tour.active
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
         } else {
@@ -138,16 +140,38 @@ impl App {
         }
     }
 
-    /// 限定指针必须落在 `clip` 内才会生效的工作区外壳输入快照（防止溢出/滚动裁剪区误触发悬停）。
+    fn peek_sheet_blocks(&self, clip: Rect, target: Option<Rect>) -> bool {
+        if !self.panels.sidebar.peek || self.sidebar_open() {
+            return false;
+        }
+        let s = self.layout.sidebar;
+        let (mx, my) = self.pointer.mouse;
+        if s.right() <= 0.0 || !s.contains(mx, my) {
+            return false;
+        }
+        if let Some(rect) = target
+            && (rect == self.layout.sidebar_button || rect == self.layout.app_menu_button)
+        {
+            return false;
+        }
+        !(clip.x >= s.x - 1.0
+            && clip.y >= s.y - 1.0
+            && clip.right() <= s.right() + 1.0
+            && clip.bottom() <= s.bottom() + 1.0)
+    }
+
+    /// 限定指针必须落在 `clip` 内且未被浮动侧栏遮挡才会生效的工作区外壳输入快照。
     pub(crate) fn shell_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
         let mut input = self.shell_ui_input();
-        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1) {
+        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+            || self.peek_sheet_blocks(clip, None)
+        {
             input.pointer = None;
         }
         input
     }
 
-    /// 返回在鼠标交互模态下、落在工作区外壳 `clip` 内且未被浮层/设置遮挡的指针坐标。
+    /// 返回在鼠标交互模态下、落在工作区外壳 `clip` 内且未被浮层/设置/浮动侧栏遮挡的指针坐标。
     pub(crate) fn shell_pointer_in(&self, clip: Rect) -> Option<(f32, f32)> {
         let input = self.shell_ui_input_in::<()>(clip);
         (input.modality == crate::ui::InputModality::Mouse)
@@ -155,9 +179,17 @@ impl App {
             .flatten()
     }
 
-    /// 判断鼠标指针是否有效悬停于工作区外壳控件 `rect`（受 `clip`、模态与浮层遮挡约束）。
+    /// 判断鼠标指针是否有效悬停于工作区外壳控件 `rect`（受 `clip`、模态与浮层/浮动侧栏遮挡约束）。
     pub(crate) fn shell_hovered(&self, rect: Rect, clip: Rect) -> bool {
-        self.shell_pointer_in(clip)
+        let mut input = self.shell_ui_input::<()>();
+        if !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+            || self.peek_sheet_blocks(clip, Some(rect))
+        {
+            input.pointer = None;
+        }
+        (input.modality == crate::ui::InputModality::Mouse)
+            .then_some(input.pointer)
+            .flatten()
             .is_some_and(|(x, y)| rect.contains(x, y))
     }
 
@@ -167,6 +199,7 @@ impl App {
             || self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
             || self.settings.open
+            || self.tour.active
             || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
@@ -189,12 +222,27 @@ impl App {
             .is_some_and(|(x, y)| rect.contains(x, y))
     }
 
-    /// 限定在设置窗口 `clip` 内生效的声明式组件输入快照（弹窗/菜单/picker 打开时屏蔽悬停）。
+    /// 限定在设置窗口 `clip` 内生效的声明式组件输入快照（弹窗/菜单/picker/引导打开时屏蔽悬停）。
     pub(crate) fn settings_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
         if self.overlays.form_dialog.is_some()
             || self.overlays.alert.is_some()
             || self.overlays.context_menu.is_some()
             || self.overlays.picker.open
+            || self.tour.active
+            || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
+        {
+            crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
+        } else {
+            self.ui_input()
+        }
+    }
+
+    /// 限定在 5 步新手引导卡片 `clip` 内生效的声明式组件输入快照。
+    pub(crate) fn tour_ui_input_in<A>(&self, clip: Rect) -> crate::ui::FrameInput<'static, A> {
+        if !self.tour.active
+            || self.overlays.form_dialog.is_some()
+            || self.overlays.alert.is_some()
+            || self.overlays.context_menu.is_some()
             || !clip.contains(self.pointer.mouse.0, self.pointer.mouse.1)
         {
             crate::ui::FrameInput::pointer(None).with_modality(self.pointer.modality)
@@ -342,8 +390,6 @@ impl App {
                     && !self.overlays.picker.local_history
                 {
                     self.close_picker();
-                } else if self.notebook_sidebar() {
-                    self.open_notebook_search();
                 } else {
                     self.open_picker();
                 }
@@ -358,6 +404,7 @@ impl App {
             GoForward => self.navigate(true),
             Settings => self.open_settings(),
             ReleaseNotes => self.open_release_notes(crate::release_notes::Scope::All),
+            StartTour => self.start_tour(),
             KeyboardShortcuts => self.open_settings_page(Some(SettingsPage::Keys)),
             RecordKeys if self.settings.open => self.toggle_recording(),
             RecordKeys => return false,
@@ -1040,7 +1087,9 @@ impl App {
         if self.window.standalone_doc {
             self.panels.sidebar.view = SidebarView::Outline;
         }
-        if !self.panels.sidebar.visible {
+        if self.writing_workspace() {
+            self.ensure_sidebar_open();
+        } else if !self.panels.sidebar.visible {
             self.set_sidebar(true);
         }
         self.focus = match self.panels.sidebar.view {

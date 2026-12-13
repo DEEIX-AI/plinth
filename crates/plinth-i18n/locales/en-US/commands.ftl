@@ -318,3 +318,4 @@ cmd-toggle-smart-quotes = Smart Punctuation: Smart Quotes
 cmd-toggle-smart-dashes = Smart Punctuation: Smart Dashes
 cmd-toggle-text-replacements = Smart Punctuation: Text Replacements
 cmd-toggle-auto-correct-spelling = Spell Check: Correct Spelling Automatically
+cmd-start-tour = Start Onboarding Tour

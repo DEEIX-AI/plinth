@@ -27,11 +27,11 @@ mod run;
 pub use menus::*;
 pub(crate) use popup::{
     CHECK_COLUMN, ICON_COLUMN, MenuIcon, POPUP_PAD, POPUP_TEXT_X, PopupHit, PopupLevel, PopupMenu,
-    PopupRow, folder_rows,
+    PopupRow, WorkspaceMenuIcon, folder_rows,
 };
 pub(crate) use run::TrashOutcome;
 
-const NOTEBOOK_MENU_WIDTH: f32 = 268.0;
+const NOTEBOOK_MENU_WIDTH: f32 = 236.0;
 
 /// 菜单项上显示的文字：标题、右侧对齐的附加数值、标题下方的一行小字，以及悬停提示。
 #[derive(Debug, Clone, PartialEq)]
@@ -111,7 +111,12 @@ pub enum MenuCommand {
     /// 把一个目录加为窗口的附加目录。
     AddFolder,
     AddNotebookWorkspace,
-    NotebookCloud,
+    /// 在应用托管目录下新建独立工作区。
+    NewManagedWorkspace,
+    /// 打开「设置 › 工作区管理」。
+    ManageWorkspaces,
+    WorkspacePinToggle,
+    WorkspaceHideFromList,
     NotebookOutline,
     NotebookNameOrder(bool),
     TreeModifiedOrder,
@@ -120,9 +125,6 @@ pub enum MenuCommand {
     TreeManualOrder,
     NotebookShowHidden,
     SwitchNotebookWorkspace(usize),
-    /// 工作区切换菜单：在新窗口中打开第 `.0` 个工作区。
-    OpenNotebookWorkspaceInNewWindow(usize),
-    NotebookTypora,
     /// 从窗口中移除附加的目录，不改动磁盘上的内容。
     RemoveFolder,
     /// 给窗口中的这组目录起名。
@@ -508,7 +510,10 @@ impl MenuCommand {
             MenuCommand::NewFolder => t!("menu-new-folder"),
             MenuCommand::AddFolder => t!("cmd-add-folder"),
             MenuCommand::AddNotebookWorkspace => t!("workspace-add-notebook"),
-            MenuCommand::NotebookCloud => t!("workspace-file-sync"),
+            MenuCommand::NewManagedWorkspace => t!("workspace-new-managed"),
+            MenuCommand::ManageWorkspaces => t!("workspace-manage-workspaces"),
+            MenuCommand::WorkspacePinToggle => t!("workspace-pin"),
+            MenuCommand::WorkspaceHideFromList => t!("workspace-hide-from-list"),
             MenuCommand::NotebookOutline => t!("workspace-outline-title"),
             MenuCommand::NotebookNameOrder(false) => t!("workspace-tree-name-ascending"),
             MenuCommand::NotebookNameOrder(true) => t!("workspace-tree-name-descending"),
@@ -530,9 +535,7 @@ impl MenuCommand {
             }
             MenuCommand::TreeMergeNotes => t!("menu-tree-merge-notes"),
             MenuCommand::NotebookShowHidden => t!("workspace-tree-show-hidden"),
-            MenuCommand::SwitchNotebookWorkspace(_)
-            | MenuCommand::OpenNotebookWorkspaceInNewWindow(_) => "",
-            MenuCommand::NotebookTypora => t!("workspace-open-in-typora"),
+            MenuCommand::SwitchNotebookWorkspace(_) => "",
             MenuCommand::RemoveFolder => t!("menu-remove-folder"),
             MenuCommand::RenameGroup => t!("menu-rename-group"),
             MenuCommand::OpenGroup(_) => t!("menu-open-group"),
@@ -938,11 +941,12 @@ pub enum MenuTarget {
     AppMenu,
     /// 文件树中的一项；`None` 表示空白处，即根目录。
     Tree(Option<PathBuf>),
-    /// Workspace roots captured when the folder menu opens, with the current root first.
+    /// Workspace roots captured when the folder menu opens, with pinned roots first.
     NotebookWorkspaces {
         roots: Vec<PathBuf>,
-        typora: Option<PathBuf>,
     },
+    /// Right-click context menu for an individual workspace row inside the switcher dropdown.
+    NotebookWorkspaceItem(PathBuf),
     /// 标签栏中的一个标签。
     Tab(DocumentId),
     /// 编辑区中当前标签的文字。
@@ -1050,6 +1054,8 @@ pub enum MenuTarget {
     Language(DocumentId),
     /// 文件树工具栏的「⋯」：收起的各个工具。
     TreeTools,
+    /// 写作侧栏底部「新建」按钮弹出的菜单。
+    SidebarNew,
     /// 标签栏最右端「⌄」弹出的标签列表。
     TabList,
     /// 终端面板标签栏上可选的 shell。

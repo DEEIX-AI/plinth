@@ -132,3 +132,179 @@ fn workspace_excludes_update_the_tree_picker_and_search() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn unified_picker_searches_files_commands_settings_and_confirms_dangerous_actions() {
+    let dir = search_folder("picker-unified");
+    let mut app = app_with(&dir, false);
+    let root = app.editor.workspace.as_ref().unwrap().root.clone();
+    app.open_path(&root.join("src/main.rs"));
+
+    // 1. Unified search without `>` finds commands and settings alongside files.
+    app.open_picker();
+    app.overlays.picker.input.set_text("word wrap");
+    app.picker_refresh();
+    assert!(app.overlays.picker.unified.iter().any(|h| matches!(
+        h,
+        UnifiedHit::Setting {
+            setting: crate::layout::Setting::WordWrap,
+            ..
+        }
+    )));
+
+    // 2. Boolean settings toggle inline when accepted from `⌘P`.
+    let before = app.switch_on(crate::layout::Setting::WordWrap);
+    let wrap_idx = app
+        .overlays
+        .picker
+        .unified
+        .iter()
+        .position(|h| {
+            matches!(
+                h,
+                UnifiedHit::Setting {
+                    setting: crate::layout::Setting::WordWrap,
+                    ..
+                }
+            )
+        })
+        .unwrap();
+    app.overlays.picker.selected = wrap_idx;
+    app.picker_accept();
+    assert!(!app.overlays.picker.open);
+    assert_eq!(app.switch_on(crate::layout::Setting::WordWrap), !before);
+
+    // 3. `>` prefix preserves command-only mode and double-Enter confirmation for destructive actions.
+    app.open_picker();
+    app.overlays.picker.input.set_text(">Close All");
+    app.picker_refresh();
+    assert!(app.picker_lists_commands());
+    let close_all_pos = app.overlays.picker.hits.iter().position(|&hi| {
+        crate::app::palette().get(hi) == Some(&crate::keymap::Action::CloseAllTabs)
+    });
+    if let Some(pos) = close_all_pos {
+        app.overlays.picker.selected = pos;
+        app.picker_accept();
+        assert_eq!(app.overlays.picker.armed_confirm, Some(pos));
+        assert!(app.overlays.picker.open);
+        app.picker_accept();
+        assert!(!app.overlays.picker.open);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn product_search_dialog_supports_title_only_folder_scope_and_body_matches() {
+    use crate::app::{PickerPart, UnifiedHit};
+
+    let dir = search_folder("product-search-dialog");
+    let root = dir.join("Garden");
+    let guides = root.join("guides");
+    let notes = root.join("notes");
+    std::fs::create_dir_all(&guides).unwrap();
+    std::fs::create_dir_all(&notes).unwrap();
+    let welcome = root.join("Welcome.md");
+    let setup = guides.join("setup.md");
+    let diary = notes.join("diary.md");
+    std::fs::write(&welcome, "# Welcome\nOverview page\n").unwrap();
+    std::fs::write(
+        &setup,
+        "# Setup\nContains secret nebula_magic keyword inside body text\n",
+    )
+    .unwrap();
+    std::fs::write(&diary, "# Diary\nQuiet afternoon note\n").unwrap();
+
+    let mut app = app_with(&root, false);
+    app.panels.sidebar.legacy_chrome = false;
+    app.open_path(&welcome);
+    app.relayout();
+    paint(&mut app);
+
+    app.open_picker();
+    assert!(app.product_search_dialog());
+    assert!(app.product_search_shows_filters());
+    let (send, receive) = std::sync::mpsc::channel();
+    send.send(crate::app::workspace::note_search::index_notes(&root))
+        .unwrap();
+    app.overlays.picker.notebook_cache.root = Some(root.clone());
+    app.overlays.picker.notebook_cache.response = Some(receive);
+    app.overlays.picker.notebook_cache.dirty = false;
+    app.poll_notebook_search();
+    paint(&mut app);
+    assert!(app.layout.picker.w <= 640.5);
+    assert!(app.layout.picker.h <= 468.5);
+    shoot(&mut app, "search-dialog");
+
+    // 1. Body full-text search finds setup.md and extracts a readable snippet.
+    app.overlays.picker.input.set_text("nebula_magic");
+    app.picker_refresh();
+    paint(&mut app);
+    let setup_hit = app.overlays.picker.unified.iter().position(|h| {
+        matches!(
+            h,
+            UnifiedHit::RecentFile(idx) | UnifiedHit::File(idx)
+                if app.overlays.picker.index.file(*idx).is_some_and(|f| f.path == "guides/setup.md")
+        )
+    });
+    assert!(
+        setup_hit.is_some(),
+        "body keyword match should include setup.md"
+    );
+    assert!(!app.overlays.picker.body_snippets.is_empty());
+
+    // 2. Enabling TitleOnly hides body-only matches and path-only matches, keeping filename matches.
+    app.press_picker_part(PickerPart::ToggleTitleOnly);
+    assert!(app.overlays.picker.title_only);
+    assert!(app.overlays.picker.unified.is_empty());
+
+    app.overlays.picker.input.set_text("guides");
+    app.picker_refresh();
+    assert!(app.overlays.picker.unified.is_empty());
+
+    app.press_picker_part(PickerPart::ToggleTitleOnly);
+    app.picker_refresh();
+    assert!(!app.overlays.picker.unified.is_empty());
+
+    // 3. Opening searchable folder popover, filtering/selecting `guides`, scopes results to guides/.
+    app.overlays.picker.input.set_text("");
+    app.picker_refresh();
+    app.press_picker_part(PickerPart::ToggleFolderDropdown);
+    paint(&mut app);
+    assert!(app.overlays.picker.folder_dropdown_open);
+    assert!(
+        app.overlays
+            .picker
+            .folder_options
+            .iter()
+            .any(|opt| opt == "guides")
+    );
+    shoot(&mut app, "search-dialog-folder-popover");
+
+    let guides_opt = app
+        .overlays
+        .picker
+        .folder_options
+        .iter()
+        .position(|opt| opt == "guides")
+        .unwrap()
+        + 1;
+    app.press_picker_part(PickerPart::SelectFolderOption(guides_opt));
+    assert_eq!(app.overlays.picker.scope_folder.as_deref(), Some("guides"));
+    assert!(!app.overlays.picker.unified.is_empty());
+    assert!(app.overlays.picker.unified.iter().all(|h| {
+        matches!(
+            h,
+            UnifiedHit::RecentFile(idx) | UnifiedHit::File(idx)
+                if app.overlays.picker.index.file(*idx).is_some_and(|f| f.path.starts_with("guides/"))
+        )
+    }));
+
+    // 4. `picker_copy_selected_path` flashes and copies relative path, `picker_accept_in_new_tab` promotes to multi-tab.
+    assert!(app.picker_copy_selected_path());
+    app.picker_accept_in_new_tab();
+    assert!(!app.overlays.picker.open);
+    assert_eq!(app.editor.documents.len(), 2);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

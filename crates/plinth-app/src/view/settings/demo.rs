@@ -592,23 +592,28 @@ fn draw_status_bar_slot(app: &App, frame: &mut Frame<'_>, rect: Rect, clip: Rect
         label(frame, app, size, (row.x, row), empty, p.text_dim, card_clip);
     } else if mode == plinth_config::StatusBarMode::Bar {
         let bar_h = 22.0_f32.min(card.h);
-        let bar = Rect::new(card.x, card.bottom() - bar_h, card.w, bar_h);
-        let bar_clip = bar.intersect(card_clip);
-        frame.rect_clipped(bar, p.status_bar_bg, 0.0, bar_clip);
-        frame.rect_clipped(
-            Rect::new(bar.x, bar.y, bar.w, 1.0),
-            p.chrome_border(),
-            0.0,
-            bar_clip,
+        let bar = Rect::new(
+            sidebar.right(),
+            card.bottom() - bar_h,
+            (card.right() - sidebar.right()).max(40.0),
+            bar_h,
         );
-        degrade_demo(&mut left_items, &mut right_items, (bar.w - 24.0).max(40.0));
+        let bar_clip = bar.intersect(card_clip);
+        frame.rect(bar, p.editor_bg);
+        if bar.w > 16.0 {
+            frame.rect(
+                Rect::new(bar.x + 8.0, bar.y, bar.w - 16.0, 1.0),
+                p.cpui_theme().divider,
+            );
+        }
+        degrade_demo(&mut left_items, &mut right_items, (bar.w - 20.0).max(40.0));
         let left_end = if left_items.is_empty() {
-            bar.x + 12.0
+            bar.x + 10.0
         } else {
-            draw_items(frame, bar, &left_items, bar.x + 12.0, bar_clip)
+            draw_items(frame, bar, &left_items, bar.x + 10.0, bar_clip)
         };
         let right_w = demo_width(&right_items);
-        let rx = (bar.right() - 12.0 - right_w).max(left_end + 8.0);
+        let rx = (bar.right() - 10.0 - right_w).max(left_end + 8.0);
         draw_items(frame, bar, &right_items, rx, bar_clip);
     } else {
         let pad_x = 10.0;

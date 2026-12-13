@@ -759,8 +759,25 @@ pub(super) fn draw_writing_bar(app: &mut App, frame: &mut Frame<'_>, p: &Palette
 
     if mode == StatusBarMode::Bar {
         let bar = app.layout.status;
-        frame.rect(bar, p.status_bar_bg);
-        frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
+        let in_card = app.layout.card.w > 0.0;
+        let floating_bar = app.layout.card_radius > 0.25;
+        let bar_bg = if in_card {
+            p.editor_bg
+        } else {
+            p.status_bar_bg
+        };
+        frame.rect(bar, bar_bg);
+        if in_card && floating_bar {
+            let inset = 12.0;
+            if bar.w > inset * 2.0 {
+                frame.rect(
+                    Rect::new(bar.x + inset, bar.y, bar.w - inset * 2.0, 1.0),
+                    p.cpui_theme().divider,
+                );
+            }
+        } else {
+            frame.rect(Rect::new(bar.x, bar.y, bar.w, 1.0), p.chrome_border());
+        }
 
         let max_w = (bar.w - BAR_PAD_X * 2.0).max(40.0);
         degrade_for_width(&mut left, &mut right, max_w, WRITING_STATUS_GAP);

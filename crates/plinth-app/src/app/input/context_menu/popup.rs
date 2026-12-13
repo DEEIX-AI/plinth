@@ -21,16 +21,23 @@ use super::*;
 /// 状态栏路径的目录菜单也使用该尺寸。
 pub(super) const TAB_LIST_ICON: f32 = 16.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkspaceMenuIcon {
+    Builtin,
+    Cloud,
+    Local,
+}
+
 /// 菜单项左边的图标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuIcon {
     /// 最近打开的目录：与文件树中的目录相同的图标和颜色。
     Folder,
-    NotebookFolder {
-        current: bool,
+    /// 工作区切换菜单项：区分为内置、云盘或本地文件夹，并标记是否置顶。
+    Workspace {
+        kind: WorkspaceMenuIcon,
+        pinned: bool,
     },
-    ICloud,
-    Typora,
     /// 最近打开的一组目录：两个叠放的目录。
     Folders,
     /// 标签列表的第几项：标签上的图标（文件类型图标，日志标签为 Git 图标）。
@@ -45,13 +52,9 @@ impl MenuIcon {
     /// 图标位的逻辑尺寸（宽，高）。
     pub(crate) fn size(self) -> (f32, f32) {
         match self {
-            MenuIcon::Tab(_) | MenuIcon::File(..) | MenuIcon::Typora => {
-                (TAB_LIST_ICON, TAB_LIST_ICON)
-            }
-            MenuIcon::Folder
-            | MenuIcon::Folders
-            | MenuIcon::NotebookFolder { .. }
-            | MenuIcon::ICloud => MENU_ICON,
+            MenuIcon::Tab(_) | MenuIcon::File(..) => (TAB_LIST_ICON, TAB_LIST_ICON),
+            MenuIcon::Folder | MenuIcon::Folders => MENU_ICON,
+            MenuIcon::Workspace { .. } => (15.0, 14.0),
             MenuIcon::Anchor(_) => (14.0, 14.0),
         }
     }
@@ -172,7 +175,6 @@ pub(crate) struct PopupMenu {
     pub at_checked: bool,
     /// 第一级菜单的最小宽度（逻辑像素）；没有要求时为 0。
     pub min_width: f32,
-    pub app_icon: Option<std::sync::Arc<plinth_preview::image::Pixels>>,
     /// 目录菜单：当前文件的路径，展开目录时据此给它的各级上层目录打勾；其他菜单为 `None`。
     pub current: Option<PathBuf>,
     /// 键入的筛选文字；没有筛选时为空。
@@ -204,7 +206,6 @@ impl PopupMenu {
             at_checked: flags.0,
             right_aligned: flags.1,
             min_width: 0.0,
-            app_icon: None,
             current: None,
             query: String::new(),
             all: None,
@@ -619,45 +620,6 @@ impl App {
         self.request_redraw();
     }
 
-    /// 展开包含第三方应用图标的子菜单时，才按需加载缓存好的 32×32 图标，避免打开主菜单时阻塞。
-    fn ensure_popup_app_icon(&mut self) {
-        #[cfg(target_os = "macos")]
-        {
-            if self.window.handle.is_none() {
-                return;
-            }
-            let Some(menu) = &mut self.overlays.context_menu else {
-                return;
-            };
-            let (
-                MenuTarget::NotebookWorkspaces {
-                    typora: Some(path), ..
-                },
-                Some(popup),
-            ) = (&menu.target, &mut menu.popup)
-            else {
-                return;
-            };
-            if popup.app_icon.is_some() {
-                return;
-            }
-            let needs_typora = popup.levels.iter().any(|level| {
-                level.rows.iter().any(|row| {
-                    matches!(
-                        row,
-                        PopupRow::Item {
-                            icon: Some(MenuIcon::Typora),
-                            ..
-                        }
-                    )
-                })
-            });
-            if needs_typora {
-                popup.app_icon = crate::macos::application_icon_pixels(path);
-            }
-        }
-    }
-
     /// 鼠标移到 `(x, y)`；窗口内的菜单打开时返回 `true`，此时只有菜单响应悬停。
     pub(in crate::app) fn popup_mouse_move(&mut self, x: f32, y: f32) -> bool {
         let Some(popup) = self.popup_mut() else {
@@ -708,7 +670,6 @@ impl App {
                 .ne(before_hover)
             || after_hit != before_hit;
         if changed {
-            self.ensure_popup_app_icon();
             self.request_overlay_redraw();
         }
         true
@@ -720,6 +681,50 @@ impl App {
     /// 交给下面；右键点在菜单外面时先关掉菜单，再把事件交给下面，在新的位置弹出那里的菜单。
     pub(in crate::app) fn popup_mouse_down(&mut self, button: MouseButton) -> bool {
         let (x, y) = self.pointer.mouse;
+        let is_workspace_menu = matches!(
+            self.overlays.context_menu.as_ref().map(|m| &m.target),
+            Some(MenuTarget::NotebookWorkspaces { .. })
+        );
+        let right_click = button == MouseButton::Right
+            || (cfg!(target_os = "macos")
+                && button == MouseButton::Left
+                && self.pointer.modifiers.control_key());
+        if is_workspace_menu && right_click {
+            let hit_tag = {
+                let Some(popup) = self.popup() else {
+                    return false;
+                };
+                match popup.hit(x, y) {
+                    Some((0, Some(row))) => match popup.levels[0].rows.get(row) {
+                        Some(PopupRow::Item { tag, .. }) => Some(Some(*tag)),
+                        _ => Some(None),
+                    },
+                    Some(_) => Some(None),
+                    None => None,
+                }
+            };
+            let Some(tag_opt) = hit_tag else {
+                self.dismiss_popup();
+                return false;
+            };
+            let clicked_workspace = tag_opt.and_then(|tag| {
+                let menu = self.overlays.context_menu.as_ref()?;
+                let MenuTarget::NotebookWorkspaces { roots } = &menu.target else {
+                    return None;
+                };
+                let Some(MenuCommand::SwitchNotebookWorkspace(i)) =
+                    MenuEntry::command_at(&menu.entries, tag)
+                else {
+                    return None;
+                };
+                roots.get(i).cloned()
+            });
+            if let Some(path) = clicked_workspace {
+                self.dismiss_popup();
+                self.open_context_menu(MenuTarget::NotebookWorkspaceItem(path), (x, y));
+            }
+            return true;
+        }
         let Some(popup) = self.popup_mut() else {
             return false;
         };
@@ -760,7 +765,6 @@ impl App {
     fn popup_outcome(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Redraw => {
-                self.ensure_popup_app_icon();
                 self.request_overlay_redraw();
             }
             Outcome::Choose(tag) => self.choose_popup(tag),
@@ -776,45 +780,49 @@ impl App {
     /// 从侧栏底部工作目录弹出菜单中直接移除第 `root_idx` 个未使用目录（不删除磁盘文件），
     /// 并原地刷新菜单行以便连续清理多个目录。
     fn remove_notebook_workspace_from_popup(&mut self, root_idx: usize) {
-        if root_idx == 0 {
-            return;
-        }
         let Some((path, new_target)) = self.overlays.context_menu.as_ref().and_then(|menu| {
-            let MenuTarget::NotebookWorkspaces { roots, typora } = &menu.target else {
+            let MenuTarget::NotebookWorkspaces { roots } = &menu.target else {
                 return None;
             };
             let removed = roots.get(root_idx)?.clone();
+            if self.library_root() == Some(removed.as_path()) {
+                return None;
+            }
             let mut next_roots = roots.clone();
             next_roots.remove(root_idx);
             Some((
                 removed,
-                MenuTarget::NotebookWorkspaces {
-                    roots: next_roots,
-                    typora: typora.clone(),
-                },
+                MenuTarget::NotebookWorkspaces { roots: next_roots },
             ))
         }) else {
             return;
         };
 
-        let name = plinth_editor::display_name(&path).into_owned();
-        self.update_state(|state| state.remove_sync_folder(&path));
-        self.flash(t!("settings-sync-folder-removed", name = name.as_str()));
+        let name = self
+            .workspaces
+            .find_by_path(&path)
+            .map(|w| w.name.clone())
+            .unwrap_or_else(|| plinth_editor::display_name(&path).into_owned());
+        if self.workspaces.remove_by_path(&path) {
+            self.save_workspaces();
+        }
+        self.update_state(|state| {
+            state.remove_sync_folder(&path);
+            state.notebook_workspaces.retain(|p| p != &path);
+        });
+        self.flash(t!("workspace-hidden-toast", name = name));
 
-        let MenuTarget::NotebookWorkspaces { roots, typora } = &new_target else {
+        let MenuTarget::NotebookWorkspaces { roots } = &new_target else {
             return;
         };
-        let entries = super::present::notebook_workspace_entries(roots, typora.is_some());
+        let entries =
+            super::present::notebook_workspace_entries(roots, self.library_root().is_some());
         let mode = if super::anchors::target_uses_anchor_icons(&new_target) {
             PopupAnchorMode::TopLevelOnly
         } else {
             PopupAnchorMode::None
         };
-        let mut rows = self.popup_rows(&entries, Context::Other, mode, &mut 0);
-        rows.insert(
-            0,
-            PopupRow::Heading(t!("workspace-work-directory").to_owned()),
-        );
+        let rows = self.popup_rows(&entries, Context::Other, mode, &mut 0);
 
         let Some(menu) = self.overlays.context_menu.as_mut() else {
             return;
@@ -1005,6 +1013,15 @@ impl App {
         }
         if let MenuCommand::ShowTab(i) = command {
             return self.editor.active == Some(i);
+        }
+        if let MenuCommand::SwitchNotebookWorkspace(i) = command {
+            return matches!(
+                &self.overlays.context_menu,
+                Some(ContextMenu {
+                    target: MenuTarget::NotebookWorkspaces { roots },
+                    ..
+                }) if roots.get(i).is_some_and(|p| self.library_root() == Some(p.as_path()))
+            );
         }
         if command == MenuCommand::TerminalMaximize {
             return self.terminal.maximized;
@@ -1372,6 +1389,16 @@ impl App {
         }
     }
 
+    pub(crate) fn workspace_menu_icon_kind(&self, path: &Path) -> WorkspaceMenuIcon {
+        if self.workspaces.is_managed(path) {
+            WorkspaceMenuIcon::Builtin
+        } else if crate::system::detect_sync_provider(path).is_system_managed() {
+            WorkspaceMenuIcon::Cloud
+        } else {
+            WorkspaceMenuIcon::Local
+        }
+    }
+
     /// 返回菜单项左边的图标：最近的目录用目录图标，工作树用分支图标，标签列表用标签上的图标；
     /// 其他命令没有图标。
     pub(in crate::app) fn menu_icon_kind(&self, command: MenuCommand) -> Option<MenuIcon> {
@@ -1387,12 +1414,20 @@ impl App {
             }
             MenuCommand::OpenGroup(_) => Some(MenuIcon::Folders),
             MenuCommand::GroupFolder(..) => Some(MenuIcon::Folder),
-            MenuCommand::SwitchNotebookWorkspace(i)
-            | MenuCommand::OpenNotebookWorkspaceInNewWindow(i) => {
-                Some(MenuIcon::NotebookFolder { current: i == 0 })
+            MenuCommand::SwitchNotebookWorkspace(i) => {
+                let path = match &self.overlays.context_menu {
+                    Some(ContextMenu {
+                        target: MenuTarget::NotebookWorkspaces { roots },
+                        ..
+                    }) => roots.get(i),
+                    _ => None,
+                };
+                let kind = path
+                    .map(|p| self.workspace_menu_icon_kind(p))
+                    .unwrap_or(WorkspaceMenuIcon::Local);
+                let pinned = path.is_some_and(|p| self.state.is_folder_pinned(p));
+                Some(MenuIcon::Workspace { kind, pinned })
             }
-            MenuCommand::NotebookCloud => Some(MenuIcon::ICloud),
-            MenuCommand::NotebookTypora => Some(MenuIcon::Typora),
             MenuCommand::ShowTab(i) => self.editor.documents.get(i).map(|_| MenuIcon::Tab(i)),
             _ => None,
         }

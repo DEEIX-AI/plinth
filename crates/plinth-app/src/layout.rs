@@ -44,6 +44,14 @@ pub struct Layout {
     pub tree: Rect,
     /// 文件视图底部的大纲：标题行连同展开时的符号列表；不在文件视图时为空。
     pub outline: Rect,
+    /// 页内目录当前是否以浮层模式滑入编辑区之上（窄窗时避免挤压正文）。
+    pub outline_overlay: bool,
+    /// 页内目录完全展开时的目标宽度，用于在展开/收起动画中锁定排版宽度避免文字逐帧重排。
+    pub outline_full_w: f32,
+    /// 写作工作区浮起的编辑卡片（圆角、阴影、四周留出窗口底色）；为空时使用贴边布局。
+    pub card: Rect,
+    /// 浮起卡片当前的四角圆角半径（单文档侧栏收起时随动画平滑归零并贴满窗口）。
+    pub card_radius: f32,
     /// 侧栏和编辑区之间可拖动的分隔条。
     pub splitter: Rect,
     /// 非 macOS 桌面端左上角主菜单按钮（`☰`）；macOS 与独立设置窗口为空矩形。
@@ -57,6 +65,8 @@ pub struct Layout {
     pub controls: Rect,
     /// 顶栏右端的终端面板开关按钮（终端模块启用时显示）；由 `App::relayout` 放置。
     pub terminal_button: Rect,
+    /// 文档正文右上/左上浮动操作按钮（展开页内目录）。
+    pub doc_outline_toggle: Rect,
     /// 顶栏右端的浮动文档操作胶囊（`ⓘ` · `⋯`）；在写作双行顶栏中放入 `view_header`。
     pub doc_actions: Rect,
     /// 编辑区上方的二级导航条（前进/后退 + 相对路径面包屑 + 右上角操作）；仅写作工作区启用。
@@ -190,10 +200,10 @@ impl Layout {
         };
 
         let picker = if picker_rows > 0 {
-            // 面板宽度以编辑区为基准，左右合计留出 48 像素（与查找条相同）；窄窗口下随编辑区收窄。
-            let w = PICKER_WIDTH.min(editor.w - 48.0).max(0.0);
+            // 单栏居中面板：以窗口为基准居中显示，窄窗口下左右留出 48 像素边距。
+            let w = PICKER_WIDTH.min(width - 48.0).max(0.0);
             let h = BAR_HEIGHT + picker_rows as f32 * PICKER_ROW + 2.0 * PICKER_PAD;
-            let x = (editor.x + (editor.w - w) / 2.0).round();
+            let x = ((width - w) / 2.0).round();
             Rect::new(x, editor.y + 8.0, w, h)
         } else {
             Rect::default()
@@ -205,12 +215,17 @@ impl Layout {
             sidebar_header,
             tree,
             outline: Rect::default(),
+            outline_overlay: false,
+            outline_full_w: 0.0,
+            card: Rect::default(),
+            card_radius: 0.0,
             splitter,
             app_menu_button: Rect::default(),
             sidebar_button,
             top_bar,
             controls: Rect::default(),
             terminal_button: Rect::default(),
+            doc_outline_toggle: Rect::default(),
             doc_actions: Rect::default(),
             view_header: Rect::default(),
             tabs,

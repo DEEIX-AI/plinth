@@ -40,7 +40,7 @@ impl App {
         }
 
         let tree = self.layout.tree;
-        if self.panels.sidebar.visible && tree.contains(x, y) {
+        if (self.panels.sidebar.visible || self.panels.sidebar.peek) && tree.contains(x, y) {
             if self.sidebar_flat_list() {
                 let content = self.panels.sidebar.flat_notes.content_height();
                 if x >= tree.right() - SCROLLBAR_HIT

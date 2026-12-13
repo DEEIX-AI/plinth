@@ -41,7 +41,13 @@ impl App {
             Focus::GlobalReplace => Some(&mut self.panels.global.replace),
             Focus::GlobalInclude => Some(&mut self.panels.global.include),
             Focus::GlobalExclude => Some(&mut self.panels.global.exclude),
-            Focus::Picker => Some(&mut self.overlays.picker.input),
+            Focus::Picker => {
+                if self.overlays.picker.folder_dropdown_open {
+                    Some(&mut self.overlays.picker.folder_query)
+                } else {
+                    Some(&mut self.overlays.picker.input)
+                }
+            }
             Focus::Setting => self.settings.editing.as_mut().map(|(_, field)| field),
             Focus::KeySearch => Some(&mut self.settings.keys_query),
             Focus::SettingsSearch => Some(&mut self.settings.search),
@@ -92,7 +98,13 @@ impl App {
                 Focus::GlobalQuery | Focus::GlobalInclude | Focus::GlobalExclude => {
                     self.global_changed(false);
                 }
-                Focus::Picker => self.picker_refresh(),
+                Focus::Picker => {
+                    if self.overlays.picker.folder_dropdown_open {
+                        self.refresh_folder_dropdown_options();
+                    } else {
+                        self.picker_refresh();
+                    }
+                }
                 Focus::Setting => self.settings_live_font(),
                 Focus::TerminalFind => self.terminal_find_changed(),
                 Focus::SettingsSearch => self.settings_search_changed(),

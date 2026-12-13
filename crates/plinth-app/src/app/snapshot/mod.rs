@@ -481,6 +481,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
             unreachable!("Theme Studio subpage uses ThemeStudioLayout directly")
         }
         SettingsPart::SyncFolderOpen(i) => layout.sync_folders.rows[i].row,
+        SettingsPart::SyncFolderRename(i) => layout.sync_folders.rows[i].rename,
         SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
         SettingsPart::ExtensionToggle(_) => {

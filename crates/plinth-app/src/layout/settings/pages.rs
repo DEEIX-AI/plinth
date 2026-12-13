@@ -15,8 +15,8 @@ pub enum SettingsPage {
     Workspace,
     /// 图像与附件：目录、命名规则与网络图片加载策略。
     Images,
-    /// 同步：常用云盘文件夹、同步通道与冲突处理策略。
-    Sync,
+    /// 工作区管理：托管与本地挂载工作区列表、远端同步通道与冲突处理策略。
+    Workspaces,
     /// 导入与导出：导入默认策略、导出默认规则与外部工具。
     ImportExport,
     /// 连接 Agent：Skill 安装、CLI 工具与 AI 内容归属配置。
@@ -120,7 +120,7 @@ impl SettingsPage {
         SettingsPage::Markdown,
         SettingsPage::Workspace,
         SettingsPage::Images,
-        SettingsPage::Sync,
+        SettingsPage::Workspaces,
         SettingsPage::ImportExport,
         SettingsPage::Keys,
         SettingsPage::Agent,
@@ -160,7 +160,7 @@ impl SettingsPage {
             SettingsPage::General => t!("settings-page-general"),
             SettingsPage::Workspace => t!("settings-page-workspace"),
             SettingsPage::Images => t!("settings-page-images"),
-            SettingsPage::Sync => t!("settings-page-sync"),
+            SettingsPage::Workspaces => t!("settings-page-workspaces"),
             SettingsPage::ImportExport => t!("settings-page-import-export"),
             SettingsPage::About => t!("settings-page-about"),
         }
@@ -227,6 +227,7 @@ impl SettingsPage {
                 let mut interface_items = vec![
                     Setting::LayoutPreset,
                     Setting::TabBarMode,
+                    Setting::TabStyle,
                     Setting::UiZoom,
                     Setting::UiAnimations,
                 ];
@@ -361,6 +362,8 @@ impl SettingsPage {
                         Setting::MarkdownPreserveLineBreaks,
                         Setting::MarkdownBulletMarker,
                         Setting::MarkdownTaskStrikethrough,
+                        Setting::NewDocDefaultH1,
+                        Setting::HeadingShortcutsTypora,
                     ],
                 ),
                 group(
@@ -401,6 +404,7 @@ impl SettingsPage {
                         Setting::MarkdownMathAlign,
                         Setting::MarkdownMermaidEnabled,
                         Setting::MarkdownDiagramCollapseTall,
+                        Setting::CollapseTallBlocks,
                     ],
                 ),
             ],
@@ -450,7 +454,9 @@ impl SettingsPage {
                         Setting::HideMarkdownExt,
                         Setting::TreeMenuStyle,
                         Setting::CompactFolders,
+                        Setting::SidebarDensity,
                         Setting::Outline,
+                        Setting::OutlineSide,
                     ],
                 ),
                 group(
@@ -484,15 +490,16 @@ impl SettingsPage {
                     ],
                 ),
             ],
-            SettingsPage::Sync => {
+            SettingsPage::Workspaces => {
                 #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
                 let mut folder_items = Vec::new();
                 #[cfg(not(target_arch = "wasm32"))]
                 {
+                    folder_items.push(Setting::WorkspaceNewManaged);
+                    folder_items.push(Setting::SyncAddFolder);
                     if macos || cfg!(windows) {
                         folder_items.push(Setting::SyncAddICloudFolder);
                     }
-                    folder_items.push(Setting::SyncAddFolder);
                 }
                 let mut channel_items = Vec::new();
                 #[cfg(all(not(target_arch = "wasm32"), feature = "experimental-modules"))]
@@ -633,11 +640,17 @@ impl SettingsPage {
                 ];
                 #[cfg(not(target_arch = "wasm32"))]
                 diag.push(Setting::OpenLogsDirectory);
+                diag.push(Setting::ReplayTour);
                 vec![
                     group(t!("settings-section-diagnostics"), diag),
                     group(
                         t!("settings-section-resources"),
-                        vec![Setting::Website, Setting::Repository, Setting::License],
+                        vec![
+                            Setting::Website,
+                            Setting::Repository,
+                            Setting::License,
+                            Setting::Tribute,
+                        ],
                     ),
                 ]
             }

@@ -383,7 +383,7 @@ impl App {
         let count = self.sync_folder_items().len();
         #[cfg(target_arch = "wasm32")]
         let count = 0usize;
-        if let Some(root) = self.editor.root() {
+        if let Some(root) = self.effective_active_workspace_root() {
             let provider = crate::system::detect_sync_provider(root).label();
             t!(
                 "settings-sync-status-active",
@@ -754,6 +754,11 @@ impl App {
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
     pub(in crate::app) fn settings_copy_value(&mut self, setting: Setting) {
         self.settings.selected = setting;
+        if setting == Setting::Tribute {
+            self.set_clipboard(t!("settings-tribute-value").to_owned(), false);
+            self.flash_done(t!("settings-copied"));
+            return;
+        }
         if setting == Setting::SyncFormWorkspace {
             let text = self.sync_form_workspace_label();
             self.set_clipboard(text, false);
@@ -766,8 +771,7 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             let folders = 0usize;
             let workspace = self
-                .editor
-                .root()
+                .effective_active_workspace_root()
                 .map(|r| {
                     let provider = crate::system::detect_sync_provider(r).label();
                     format!("{} ({provider})", r.display())

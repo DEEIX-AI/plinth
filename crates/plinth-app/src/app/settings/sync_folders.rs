@@ -4,28 +4,53 @@ use super::*;
 use plinth_i18n::t;
 
 impl App {
-    /// 「文件与同步」常用文件夹列表的数据。
+    /// 返回当前实际激活的工作区根目录：主窗口取打开目录，独立设置窗口回退到工作区注册表的活跃项。
+    pub(crate) fn effective_active_workspace_root(&self) -> Option<&Path> {
+        self.editor.root().or_else(|| {
+            self.workspaces
+                .active
+                .as_deref()
+                .and_then(|id| self.workspaces.workspaces.iter().find(|w| w.id == id))
+                .or_else(|| self.workspaces.workspaces.first())
+                .map(|w| w.path.as_path())
+        })
+    }
+
+    /// 「工作区」列表的数据。
     pub(crate) fn sync_folder_items(&self) -> Vec<crate::layout::SyncFolderItem> {
         let mut items = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        let active_root = self.editor.root();
+        let active_root = self.effective_active_workspace_root();
         for path in self
             .state
             .pinned_folders
             .iter()
             .map(PathBuf::as_path)
             .chain(active_root)
+            .chain(self.workspaces.workspaces.iter().map(|w| w.path.as_path()))
             .chain(self.state.notebook_workspaces.iter().map(PathBuf::as_path))
         {
             if !seen.insert(path.to_path_buf()) {
                 continue;
             }
             let provider = crate::system::detect_sync_provider(path);
+            let managed = self.workspaces.is_managed(path);
+            let name = self
+                .workspaces
+                .find_by_path(path)
+                .map(|w| w.name.clone())
+                .unwrap_or_else(|| plinth_editor::display_name(path).into_owned());
+            let provider_label = if managed && !provider.is_system_managed() {
+                t!("settings-workspace-kind-managed")
+            } else {
+                provider.label()
+            };
             items.push(crate::layout::SyncFolderItem {
                 path: path.to_path_buf(),
-                name: plinth_editor::display_name(path).into_owned(),
+                name,
                 display_path: crate::system::abbreviate_home(path),
-                provider_label: provider.label(),
+                provider_label,
+                managed,
                 system_managed: provider.is_system_managed(),
                 pinned: self.state.is_folder_pinned(path),
                 active: active_root.is_some_and(|root| root == path),
@@ -109,10 +134,43 @@ impl App {
         let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
             return;
         };
+        if item.active {
+            return;
+        }
         let path = item.path;
         let name = item.name;
-        self.update_state(|state| state.remove_sync_folder(&path));
+        self.workspaces.remove_by_path(&path);
+        self.save_workspaces();
+        self.update_state(|state| {
+            state.remove_sync_folder(&path);
+            state.notebook_workspaces.retain(|p| p != &path);
+        });
         self.flash(t!("settings-sync-folder-removed", name = name.as_str()));
+        self.request_redraw();
+    }
+
+    pub(in crate::app) fn start_rename_workspace(&mut self, index: usize) {
+        let Some(item) = self.sync_folder_items().into_iter().nth(index) else {
+            return;
+        };
+        if !item.managed {
+            return;
+        }
+        let mut field = crate::app::TextField::default();
+        field.set_text(&item.name);
+        let kind = crate::app::dialog::FormKind::RenameWorkspace { path: item.path };
+        self.show_form_dialog(kind, field, crate::layout::DialogPart::Branch);
+    }
+
+    pub(in crate::app) fn rename_workspace(&mut self, path: &Path, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if self.workspaces.rename_by_path(path, trimmed) {
+            self.save_workspaces();
+            self.flash(t!("settings-workspace-renamed", name = trimmed));
+        }
         self.request_redraw();
     }
 }

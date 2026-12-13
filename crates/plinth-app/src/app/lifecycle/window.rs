@@ -36,6 +36,7 @@ impl App {
 
     /// 处理光标离开窗口：清除悬停状态，并解除标签宽度的锁定。
     pub(crate) fn cursor_left(&mut self) {
+        let prev_header_tools = self.closed_header_tools_present();
         self.pointer.cursor_inside = false;
         if self.tabs.width_lock.take().is_some() {
             self.request_redraw();
@@ -44,6 +45,11 @@ impl App {
             self.request_overlay_redraw();
         }
         self.set_hover(Hover::None);
+        if self.closed_header_tools_present() != prev_header_tools {
+            self.track_modules();
+            self.relayout();
+            self.request_redraw();
+        }
     }
 
     /// 处理双击顶栏空白处。
@@ -300,6 +306,11 @@ impl App {
             return plinth_config::TabBarMode::Always;
         }
         plinth_config::TabBarMode::MultiOnly
+    }
+
+    /// 写作工作区多标签的绘制样式（连体 / 胶囊 / 卡片内），默认连体。
+    pub(crate) fn effective_tab_style(&self) -> plinth_config::TabStyle {
+        self.config.ui_tab_style.unwrap_or_default()
     }
 
     /// 当前是否展示完整标签条（否则在单文档模式下展示路径面包屑）。
