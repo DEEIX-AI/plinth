@@ -152,6 +152,7 @@ fn reveal_table_cell_with(
     lines.reveal_slice(
         text,
         0..text.len(),
+        0,
         inline.source,
         inline,
         Some(caret),
@@ -427,6 +428,7 @@ impl Lines {
                     vec![Block::Paragraph(self.reveal_slice(
                         text,
                         0..plain.len(),
+                        0,
                         base,
                         inline,
                         caret,
@@ -448,6 +450,7 @@ impl Lines {
                                     text,
                                     0..plain.len(),
                                     0,
+                                    0,
                                     &para,
                                     caret,
                                     insert,
@@ -462,9 +465,11 @@ impl Lines {
                         }
                     }
                     let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
+                    let skip_prefix = super::enter::atx_heading_prefix_len(plain).unwrap_or(0);
                     let mut revealed = self.reveal_slice(
                         text,
                         0..plain.len(),
+                        skip_prefix,
                         base,
                         inline,
                         caret,
@@ -474,7 +479,7 @@ impl Lines {
                         parse_options,
                         hide_syntax,
                     );
-                    if hide_syntax && revealed.map.is_empty() {
+                    if revealed.map.is_empty() {
                         revealed.source = self.to_text(plain.len());
                     }
                     vec![Block::Heading(*level, revealed)]
@@ -502,6 +507,7 @@ impl Lines {
                     blocks.push(Block::Paragraph(self.reveal_slice(
                         text,
                         slice,
+                        0,
                         base,
                         &inline,
                         block_caret,
@@ -515,9 +521,12 @@ impl Lines {
                 Block::Heading(level, inline) => {
                     let base = range.start + inline.source;
                     let slice_end = slice.end;
+                    let skip_prefix =
+                        super::enter::atx_heading_prefix_len(&plain[slice.clone()]).unwrap_or(0);
                     let mut revealed = self.reveal_slice(
                         text,
                         slice,
+                        skip_prefix,
                         base,
                         &inline,
                         block_caret,
@@ -527,7 +536,7 @@ impl Lines {
                         parse_options,
                         hide_syntax,
                     );
-                    if hide_syntax && revealed.map.is_empty() {
+                    if revealed.map.is_empty() {
                         revealed.source = self.to_text(slice_end);
                     }
                     blocks.push(Block::Heading(level, revealed));
@@ -593,6 +602,7 @@ impl Lines {
                         blocks.push(Block::Paragraph(self.reveal_slice(
                             text,
                             part,
+                            0,
                             base,
                             inline,
                             block_caret,
@@ -607,9 +617,12 @@ impl Lines {
                     [Block::Heading(level, inline)] => {
                         let base = parsed.ranges.first().map_or(0, |r| r.start) + inline.source;
                         let part_end = part.end;
+                        let skip_prefix =
+                            super::enter::atx_heading_prefix_len(&plain[part.clone()]).unwrap_or(0);
                         let mut revealed = self.reveal_slice(
                             text,
                             part,
+                            skip_prefix,
                             base,
                             inline,
                             block_caret,
@@ -619,7 +632,7 @@ impl Lines {
                             parse_options,
                             hide_syntax,
                         );
-                        if hide_syntax && revealed.map.is_empty() {
+                        if revealed.map.is_empty() {
                             revealed.source = self.to_text(part_end);
                         }
                         blocks.push(Block::Heading(*level, revealed));
@@ -643,6 +656,7 @@ impl Lines {
         &self,
         text: &str,
         slice: Range<usize>,
+        skip_prefix: usize,
         base: usize,
         inline: &Inline,
         caret: Option<usize>,
@@ -675,8 +689,8 @@ impl Lines {
             ..Out::default()
         };
         let caret = caret.map(|c| self.to_plain(c));
-        // 已写入的文字和已处理的原文（相对 `plain`）的末尾位置。
-        let (mut t, mut s) = (0, slice.start);
+        // 已写入的文字和已处理的原文（相对 `plain`）的末尾位置；标题前缀 `## ` 始终不送入 `gap`。
+        let (mut t, mut s) = (0, (slice.start + skip_prefix).min(slice.end));
         let emit = |out: &mut Out, gap: Range<usize>, made: Range<usize>| {
             let generated = &inline.text[made.clone()];
             // 由原文生成的文字（emoji、脚注编号）之前的标记单独成为一处：光标接触时显示原文，

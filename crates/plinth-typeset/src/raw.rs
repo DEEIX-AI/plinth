@@ -334,12 +334,22 @@ pub(super) fn reveal(raw: &Raw) -> (Vec<usize>, Vec<Block>, Vec<usize>, bool) {
         )
     };
     for block in &mut blocks {
-        if let Block::Paragraph(inline) | Block::Heading(_, inline) = block {
-            inline.source = if raw.hide_syntax && inline.map.is_empty() {
-                body_start + inline.source
-            } else {
-                body_start
-            };
+        match block {
+            Block::Paragraph(inline) => {
+                inline.source = if raw.hide_syntax && inline.map.is_empty() {
+                    body_start + inline.source
+                } else {
+                    body_start
+                };
+            }
+            Block::Heading(_, inline) => {
+                inline.source = if inline.map.is_empty() {
+                    body_start + inline.source
+                } else {
+                    body_start
+                };
+            }
+            _ => {}
         }
     }
     (leading_blanks, blocks, blanks, preedit.is_some())
@@ -806,8 +816,22 @@ impl Cx<'_, '_> {
         let pad = self.base;
         let size = self.base * self.style.code_scale;
         let m = self.frame.metrics(FontKind::Mono, size);
+        let count = text.split('\n').count();
+        let show_numbers = self.line_numbers && fenced && !matches!(lang, "latex" | "math");
+        let has_close = fenced && count > 1 && is_fence(text.rsplit('\n').next().unwrap_or(""));
+        let body_lines = if fenced && count > 1 {
+            count.saturating_sub(1 + usize::from(has_close)).max(1)
+        } else {
+            count.max(1)
+        };
+        let gutter = if show_numbers {
+            (body_lines.to_string().len() + 1) as f32 * m.cell
+        } else {
+            0.0
+        };
+        let code_x = x + pad + gutter;
         let row = Row {
-            room: (width - pad * 2.0).max(size),
+            room: (width - pad * 2.0 - gutter).max(size),
             size,
             line_h: (size * self.style.code_line_height).round(),
             ascent: m.ascent,
@@ -825,7 +849,6 @@ impl Cx<'_, '_> {
         });
         let (mut top, mut first_baseline) = (y + pad, None);
         let mut start = leaf.start;
-        let count = text.split('\n').count();
         let record = record_patch
             && self.style.code == plinth_theme::CodeStyle::Flat
             && self.colors.elements.code_border.is_none()
@@ -840,6 +863,8 @@ impl Cx<'_, '_> {
         };
         let caret = raw.caret;
         let hide_fence = raw.hide_syntax;
+        let mut body_line_num: u32 = 0;
+        let number_color = self.colors.muted.alpha(self.colors.muted.a * 0.6);
         for (i, line) in text.split('\n').enumerate() {
             let source = u32::try_from(start).unwrap_or(0);
             let source_end = u32::try_from(start + line.len()).unwrap_or(0);
@@ -847,6 +872,12 @@ impl Cx<'_, '_> {
             start += line.len() + 1;
             // 第一行，以及（行数不少于两行且确为围栏时）最后一行是围栏，按 Markdown 着色。
             let fence = fenced && count > 1 && (i == 0 || (i + 1 == count && is_fence(line)));
+            let body_line = if fence {
+                0
+            } else {
+                body_line_num += 1;
+                body_line_num
+            };
             let line_top = top;
             let item_start = out.items.len() as u32;
             let tb_start = self.text.len();
@@ -864,6 +895,7 @@ impl Cx<'_, '_> {
                         end_state: state,
                         fence,
                         shown: false,
+                        body_line,
                     });
                 }
                 continue;
@@ -874,9 +906,24 @@ impl Cx<'_, '_> {
             } else {
                 self.code_piece(line, source, lang, language, &mut state, row)
             };
-            first_baseline.get_or_insert(top + piece.first_baseline.unwrap_or(0.0));
+            let baseline = top + piece.first_baseline.unwrap_or(0.0);
+            first_baseline.get_or_insert(baseline);
+            if show_numbers && body_line > 0 {
+                let number = body_line.to_string();
+                let w = number.len() as f32 * m.cell;
+                out.items.push(Item::Text {
+                    x: code_x - m.cell - w,
+                    baseline,
+                    text: number.into(),
+                    font: FontKind::Mono,
+                    faux: Faux::default(),
+                    size,
+                    color: number_color,
+                    span: None,
+                });
+            }
             let at = out.items.len();
-            self.paste(&piece, x + pad, top, source, &mut out.items);
+            self.paste(&piece, code_x, top, source, &mut out.items);
             if fence {
                 // 围栏只是标记，以较淡的颜色绘制。
                 let muted = self.colors.muted;
@@ -899,9 +946,22 @@ impl Cx<'_, '_> {
                     end_state: state,
                     fence,
                     shown: true,
+                    body_line,
                 });
             }
         }
+        let divider_item = if show_numbers {
+            let divider = code_x - m.cell * 0.5;
+            let idx = out.items.len() as u32;
+            out.items.push(Item::path(
+                vec![Stroke::Line(divider, y + pad, divider, top)],
+                1.0,
+                self.colors.border,
+            ));
+            Some(idx)
+        } else {
+            None
+        };
         let height = top + pad - y;
         let rect = Rect::new(x, y, width, height);
         out.items[bg_at] = Item::Fill {
@@ -927,9 +987,14 @@ impl Cx<'_, '_> {
             out.patch = Some(Box::new(block::PatchIndex::CodeBox(block::CodeBoxPatch {
                 lang: lang.into(),
                 width,
-                pad,
+                code_x,
+                show_numbers,
+                cell: m.cell,
+                number_size: size,
+                number_color,
                 row,
                 bg_item: bg_at as u32,
+                divider_item,
                 code_item,
                 lines: line_spans,
                 raw_len: text.len(),

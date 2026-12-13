@@ -87,6 +87,7 @@ impl StandaloneHost {
             base,
             line_height: 1.55,
             paragraph_gap: 0.7,
+            first_line_indent: 0,
             letter_spacing: 0.0,
             fonts: 1,
             theme_rev: 1,

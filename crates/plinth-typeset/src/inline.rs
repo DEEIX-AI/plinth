@@ -646,8 +646,18 @@ impl Cx<'_, '_> {
         para: Para,
         out: &mut Vec<Item>,
     ) -> Flow {
+        let align = match para.align {
+            Align::None => inline.align,
+            align => align,
+        };
+        let first_indent =
+            if para.first_line_indent > 0.0 && matches!(align, Align::None | Align::Left) {
+                para.first_line_indent.min((width - para.size).max(0.0))
+            } else {
+                0.0
+            };
         let (mut atoms, runs, directions) = self.atoms(inline, para, width);
-        let lines = break_lines(&atoms, width);
+        let lines = break_lines(&atoms, width, first_indent);
         // 没有文字的段落（只有记号的列表项）仍记下原文位置，可编辑的预览中光标落在该行。
         // 光标所在的空段落按原文重新生成，没有对照，取段落的起点。
         let anchor = atoms
@@ -743,16 +753,13 @@ impl Cx<'_, '_> {
                 .skip_while(|a| a.space)
                 .map(|a| a.width)
                 .sum();
-            let align = match para.align {
-                Align::None => inline.align,
-                align => align,
-            };
+            let line_indent = if first_line { first_indent } else { 0.0 };
             let paragraph_rtl = directions.as_ref().is_some_and(|d| d.is_rtl(line.start));
             let mut pen = x + match align {
                 Align::Center => ((width - used) / 2.0).max(0.0),
                 Align::Right => (width - used).max(0.0),
-                Align::None if paragraph_rtl => (width - used).max(0.0),
-                Align::None | Align::Left => 0.0,
+                Align::None if paragraph_rtl => (width - used - line_indent).max(0.0),
+                Align::None | Align::Left => line_indent,
             };
             if let Some(directions) = &directions {
                 for mut piece in directions.line_pieces(line.start, atoms, pen) {
@@ -1292,12 +1299,12 @@ fn source_of(inline: &Inline, at: usize) -> Option<u32> {
     inline.source_of(at).and_then(|s| u32::try_from(s).ok())
 }
 
-/// 返回各行的范围：按 `width`（逻辑像素）把 `atoms` 分成行。
-fn break_lines(atoms: &[Atom], width: f32) -> Vec<std::ops::Range<usize>> {
+/// 返回各行的范围：按 `width`（逻辑像素）把 `atoms` 分成行；首行起始宽度计入 `first_indent`。
+fn break_lines(atoms: &[Atom], width: f32, first_indent: f32) -> Vec<std::ops::Range<usize>> {
     let mut lines = Vec::new();
     let mut start = 0;
     let mut i = 0;
-    let mut x = 0.0;
+    let mut x = first_indent;
     let mut last_break: Option<usize> = None;
     while i < atoms.len() {
         let atom = &atoms[i];

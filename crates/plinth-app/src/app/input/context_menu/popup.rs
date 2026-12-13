@@ -1236,6 +1236,9 @@ impl App {
                         .all(|&v| (cur - v).abs() >= 0.0005)
                 })
             }
+            MenuCommand::FirstLineIndent(i) => crate::layout::FIRST_LINE_INDENT_OPTIONS
+                .get(i)
+                .is_some_and(|&v| v == self.markdown_first_line_indent()),
             MenuCommand::FontDefault | MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => {
                 let Some(ContextMenu {
                     target: MenuTarget::Font(setting),

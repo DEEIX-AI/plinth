@@ -221,6 +221,7 @@ fn layout_offscreen(snapshot: &ExportSnapshot, width: f32) -> Result<OffscreenDo
         base,
         line_height,
         paragraph_gap,
+        first_line_indent: snapshot.first_line_indent,
         letter_spacing,
         fonts: snapshot.font_rev,
         text: p.text,

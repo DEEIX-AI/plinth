@@ -111,3 +111,112 @@ fn session_parse_lifecycle_and_line_breaks_stay_consistent() {
     );
     assert_eq!(session.parse_serial, serial_after_reset + 4);
 }
+
+#[test]
+fn heading_prefix_is_skipped_by_caret_navigation_and_stripped_by_backspace() {
+    let text = "前段\n\n## 标题\n";
+    let rope = Rope::from_str(text);
+    let parsed = markdown::parse(text);
+    let heading_text_char = rope.byte_to_char(text.find("标题").unwrap());
+    let heading_line_start = rope.line_to_char(2);
+
+    // Settling inside `## ` snaps to content start (`## |标题`).
+    let settled = settle_caret_target(
+        &rope,
+        Some(&parsed),
+        None,
+        true,
+        0,
+        Selection::point(heading_line_start),
+        0,
+    );
+    assert_eq!(settled, Some(Selection::point(heading_text_char)));
+
+    // Moving left from `## |标题` jumps straight over `## ` and the collapsed separator to end of line 0.
+    let left_target = horizontal_move_target(
+        &rope,
+        Some(&parsed),
+        None,
+        true,
+        Selection::point(heading_text_char),
+        false,
+        false,
+        0,
+    );
+    assert_eq!(left_target, Some(line_end(&rope, 0)));
+
+    // Moving right from end of line 0 skips `## ` and lands directly at `## |标题`.
+    let right_target = horizontal_move_target(
+        &rope,
+        Some(&parsed),
+        None,
+        true,
+        Selection::point(line_end(&rope, 0)),
+        true,
+        false,
+        0,
+    );
+    assert_eq!(right_target, Some(heading_text_char));
+
+    // Pressing Backspace at empty heading `## |` removes `## ` in one step.
+    let empty_heading = "## ";
+    let empty_rope = Rope::from_str(empty_heading);
+    let empty_parsed = markdown::parse(empty_heading);
+    let leaf = SourceBridge::new(&empty_rope, &empty_parsed, 1, Some(1)).leaf_at(3);
+    let action = crate::commands::plan_backspace(
+        &empty_rope,
+        Some(&empty_parsed),
+        leaf.as_ref(),
+        3,
+        1,
+        Some(1),
+    );
+    assert_eq!(
+        action,
+        Some(crate::BackspaceAction::Replace {
+            range: 0..3,
+            insert: String::new(),
+            caret: None,
+        })
+    );
+
+    // Pressing Backspace at content start of non-empty heading `## |标题` strips `## ` and leaves `标题`.
+    let bridge = SourceBridge::new(&rope, &parsed, 1, Some(1));
+    let heading_leaf = bridge.leaf_at(text.find("标题").unwrap());
+    let non_empty_action = crate::commands::plan_backspace(
+        &rope,
+        Some(&parsed),
+        heading_leaf.as_ref(),
+        heading_text_char,
+        1,
+        Some(1),
+    );
+    assert_eq!(
+        non_empty_action,
+        Some(crate::BackspaceAction::Replace {
+            range: heading_line_start..heading_text_char,
+            insert: String::new(),
+            caret: None,
+        })
+    );
+
+    // 1st-stage Cmd+A and triple-click on `## 标题` select only `标题` (after `## `).
+    let heading_end = heading_text_char + "标题".chars().count();
+    let local_sel = crate::plan_select_all(
+        &rope,
+        heading_leaf.as_ref(),
+        Selection::point(heading_text_char),
+        0,
+    );
+    assert_eq!(local_sel, Selection::new(heading_text_char, heading_end));
+
+    let triple_sel = bridge.paragraph_selection(
+        text.find("标题").unwrap(),
+        |_| rope.len_lines(),
+        |line| rope.line_to_char(line)..line_end(&rope, line),
+    );
+    assert_eq!(
+        triple_sel,
+        Some(Selection::new(heading_text_char, heading_end))
+    );
+}

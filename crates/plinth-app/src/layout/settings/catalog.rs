@@ -35,6 +35,8 @@ pub const LETTER_SPACING_OPTIONS: [f32; 6] = [-0.05, -0.025, 0.0, 0.025, 0.05, 0
 pub const CONTENT_WIDTH_OPTIONS: [u16; 5] = [640, 768, 1024, 1280, 1536];
 /// 外观页「段落间距」的可选预设值（Tailwind v3 间距比例，em）。
 pub const PARAGRAPH_SPACING_OPTIONS: [f32; 6] = [0.0, 0.5, 0.75, 1.0, 1.25, 1.5];
+/// 外观页「段落首行缩进」的可选预设值（字符 / `em`，`0` 表示关闭）。
+pub const FIRST_LINE_INDENT_OPTIONS: [u8; 4] = [0, 1, 2, 4];
 
 const FONT_SIZE_TIER_LABELS: [Label; 6] = [
     || t!("settings-font-size-xs"),
@@ -228,6 +230,15 @@ pub fn paragraph_spacing_label(value: Option<f32>) -> String {
     }
 }
 
+/// 格式化段落首行缩进选项的显示文本。
+pub fn first_line_indent_label(chars: u8) -> String {
+    if chars == 0 {
+        t!("settings-first-line-indent-off").to_owned()
+    } else {
+        t!("settings-first-line-indent-chars", count = chars).to_owned()
+    }
+}
+
 fn format_number(value: f32) -> String {
     let text = format!("{value:.3}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
@@ -333,6 +344,8 @@ pub enum Setting {
     ContentWidth,
     /// 段落间距。
     ParagraphSpacing,
+    /// 顶层纯文本段落首行缩进。
+    FirstLineIndent,
     /// 编辑区字体。
     EditorFont,
     /// 编辑区字号。

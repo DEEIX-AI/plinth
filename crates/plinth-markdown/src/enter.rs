@@ -615,6 +615,26 @@ pub fn backspace_empty_task(before: &str, after: &str) -> Option<Edit> {
     })
 }
 
+/// 若行首为有效的 ATX 标题前缀（最多 3 个前导空格 + 1–6 个 `#` + 至少 1 个空格或制表符），
+/// 返回该前缀的字节长度；裸 `#` / `##`（尚未输入空格）返回 `None`。
+pub fn atx_heading_prefix_len(line: &str) -> Option<usize> {
+    let indent = line.bytes().take_while(|&b| b == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let after_indent = &line[indent..];
+    let hashes = after_indent.bytes().take_while(|&b| b == b'#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = &after_indent[hashes..];
+    let ws = rest
+        .bytes()
+        .take_while(|&b| matches!(b, b' ' | b'\t'))
+        .count();
+    (ws >= 1).then_some(indent + hashes + ws)
+}
+
 /// 返回在光标紧跟块标记（光标前只有标记）时按删除键要做的修改；否则返回 `None`，按普通删除
 /// 处理。
 ///
@@ -633,7 +653,7 @@ pub fn backspace(before: &str) -> Option<Edit> {
     let level = body.bytes().take_while(|&b| b == b'#').count();
     if (1..=6).contains(&level)
         && p.rest.len() - body.len() <= 3
-        && body[level..].starts_with(' ')
+        && body[level..].starts_with([' ', '\t'])
         && body[level..].trim().is_empty()
     {
         return Some(replace(p.rest.len(), String::new()));

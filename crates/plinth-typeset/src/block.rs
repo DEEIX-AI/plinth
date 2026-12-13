@@ -67,6 +67,7 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Center => Align::Center,
             },
             keep_spaces,
+            first_line_indent: 0.0,
         };
         out.anchors.push((slug(&inline.text), y));
         let bar_color = self.colors.elements.heading_rules[index].unwrap_or(self.colors.link);
@@ -149,7 +150,10 @@ impl Cx<'_, '_> {
         let (bar_color, env, pad_x, pad_y) = match alert {
             Some(alert) => (
                 self.colors.alert(self.dark, alert),
-                env,
+                Env {
+                    allow_first_line_indent: false,
+                    ..env
+                },
                 base * 0.75,
                 (base * 0.55).round(),
             ),
@@ -158,6 +162,7 @@ impl Cx<'_, '_> {
                 Env {
                     color: self.colors.elements.quote_text.unwrap_or(self.colors.muted),
                     strike: false,
+                    allow_first_line_indent: false,
                     ..env
                 },
                 0.0,
@@ -373,7 +378,17 @@ impl Cx<'_, '_> {
             return flow;
         }
         let top = y + flow.height + base * 0.5;
-        let inner = self.blocks(blocks, x + indent, top, (width - indent).max(1.0), env, out);
+        let inner = self.blocks(
+            blocks,
+            x + indent,
+            top,
+            (width - indent).max(1.0),
+            Env {
+                allow_first_line_indent: false,
+                ..env
+            },
+            out,
+        );
         Flow {
             height: top + inner.height - y,
             first_baseline: flow.first_baseline,
@@ -393,6 +408,26 @@ impl Cx<'_, '_> {
             line: self.line_height,
             align: Align::None,
             keep_spaces: false,
+            first_line_indent: 0.0,
+        }
+    }
+
+    /// 构造顶层或容器内段落样式：仅当允许缩进且位于顶层左对齐非纯图片段落时应用首行缩进。
+    pub(super) fn paragraph_para(&self, inline: &Inline, env: Env, keep_spaces: bool) -> Para {
+        let indent = if env.allow_first_line_indent
+            && env.depth == 0
+            && self.first_line_indent > 0.0
+            && matches!(inline.align, Align::None | Align::Left)
+            && !is_image_only_paragraph(inline)
+        {
+            self.base * self.first_line_indent
+        } else {
+            0.0
+        };
+        Para {
+            keep_spaces,
+            first_line_indent: indent,
+            ..self.body_para(env)
         }
     }
 
@@ -453,6 +488,18 @@ impl Cx<'_, '_> {
     }
 }
 
+fn is_image_only_paragraph(inline: &Inline) -> bool {
+    !inline.images.is_empty()
+        && inline
+            .runs()
+            .filter(|(_, style)| !style.has(Style::SYNTAX))
+            .all(|(range, _)| {
+                inline.text[range]
+                    .chars()
+                    .all(|c| c == plinth_markdown::IMAGE_MARK || c.is_whitespace())
+            })
+}
+
 /// 高项与矮项的分界（逻辑像素，经验值）：高度超过该值的项算「高的」，每次绘制都检查一遍；
 /// 矮的项按上边缘二分查找。
 const TALL: f32 = 120.0;
@@ -494,15 +541,22 @@ pub(crate) struct CodeLineSpan {
     pub(crate) fence: bool,
     /// 该行当前是否绘制（围栏行仅光标位于其上时绘制）。
     pub(crate) shown: bool,
+    /// 代码正文行号（从 `1` 起），围栏行为 `0`。
+    pub(crate) body_line: u32,
 }
 
 /// 围栏代码块原位修补索引。
 pub(crate) struct CodeBoxPatch {
     pub(crate) lang: Box<str>,
     pub(crate) width: f32,
-    pub(crate) pad: f32,
+    pub(crate) code_x: f32,
+    pub(crate) show_numbers: bool,
+    pub(crate) cell: f32,
+    pub(crate) number_size: f32,
+    pub(crate) number_color: Color,
     pub(crate) row: Row,
     pub(crate) bg_item: u32,
+    pub(crate) divider_item: Option<u32>,
     pub(crate) code_item: Option<u32>,
     pub(crate) lines: Vec<CodeLineSpan>,
     pub(crate) raw_len: usize,
