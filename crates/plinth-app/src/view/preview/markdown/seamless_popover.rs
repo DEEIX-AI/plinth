@@ -501,12 +501,12 @@ fn draw_math_popover(app: &mut App, frame: &mut Frame<'_>, area: Rect) {
         let ox = preview_box.x + ((preview_box.w - preview.w) * 0.5).max(8.0);
         let baseline =
             preview_box.y + (preview_h - (preview.asc + preview.desc)) * 0.5 + preview.asc;
-        super::math_preview::draw_math_items(
+        super::decorations::draw_items(
             frame,
             &preview.items,
-            ox,
-            baseline,
+            (ox, baseline),
             preview_box.intersect(card),
+            false,
         );
         next_y += preview_h + GAP;
     }

@@ -3,14 +3,37 @@
 use super::*;
 
 /// 以 `(left, top)` 为块的左上角绘制 `items` 中的底色和文字，裁剪到 `clip`。
-pub(super) fn draw_plain(
+pub(super) fn draw_plain(frame: &mut Frame<'_>, items: &[Item], origin: (f32, f32), clip: Rect) {
+    draw_items_inner(frame, items, origin, clip, false, false);
+}
+
+/// 以 `(left, top)` 为原点绘制 `items`（含矢量路径与多边形）；`cull_y` 为真时按纵坐标裁剪。
+pub(super) fn draw_items(
+    frame: &mut Frame<'_>,
+    items: &[Item],
+    origin: (f32, f32),
+    clip: Rect,
+    cull_y: bool,
+) {
+    draw_items_inner(frame, items, origin, clip, cull_y, true);
+}
+
+fn draw_items_inner(
     frame: &mut Frame<'_>,
     items: &[Item],
     (left, top): (f32, f32),
     clip: Rect,
+    cull_y: bool,
+    draw_vectors: bool,
 ) {
     let at = |r: &Rect| Rect::new(left + r.x, top + r.y, r.w, r.h);
     for item in items {
+        if cull_y {
+            let (y0, y1) = item.span_y();
+            if top + y1 < clip.y || top + y0 > clip.bottom() {
+                continue;
+            }
+        }
         match item {
             Item::Fill {
                 rect,
@@ -69,6 +92,23 @@ pub(super) fn draw_plain(
                         clip,
                     );
                 }
+            }
+            Item::Path {
+                strokes,
+                width,
+                color,
+                ..
+            } if draw_vectors => {
+                let moved: Vec<plinth_render::Stroke> = strokes
+                    .iter()
+                    .map(|&s| plinth_typeset::shift(s, left, top))
+                    .collect();
+                frame.stroke(&moved, *width, *color, clip);
+            }
+            Item::Polygon { points, color, .. } if draw_vectors => {
+                let moved: Vec<(f32, f32)> =
+                    points.iter().map(|&(x, y)| (x + left, y + top)).collect();
+                frame.polygon(&moved, *color, clip);
             }
             _ => {}
         }

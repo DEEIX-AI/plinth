@@ -6,15 +6,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::convert::destination;
 use crate::{docx, docxml};
 
 use super::localize::{fence_marker, map_markdown_links};
 use super::source::{
-    SourceTree, decode_text, dir_of_posix, file_name_posix, is_docx_path, is_docxml_entry,
-    is_markdown_path, join_posix, resolve_source_target, stem_posix,
+    SourceTree, decode_text, dir_of_posix, file_name_posix, format_markdown_link, is_docx_path,
+    is_docxml_entry, is_markdown_path, join_posix, resolve_source_target, stem_posix,
 };
-use super::{ImportPlan, ImportWarning, relative_posix_path, sanitize_file_name, unique_rel_path};
+use super::{ImportPlan, ImportWarning, sanitize_file_name, unique_rel_path};
 
 pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
     let mut plan = ImportPlan::default();
@@ -58,13 +57,13 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
                 let (resolved_old, anchor) = resolve_source_target(doc_old_dir, target)?;
                 if let Some(asset_rel) = copied_sources.get(&resolved_old) {
                     plan.links_rewritten += 1;
-                    let rel = relative_posix_path(doc_new_dir, asset_rel);
-                    let dest = destination(&format!("{rel}{anchor}"));
-                    return Some(if is_image {
-                        format!("![{label}]({dest})")
-                    } else {
-                        format!("[{label}]({dest})")
-                    });
+                    return Some(format_markdown_link(
+                        is_image,
+                        label,
+                        doc_new_dir,
+                        asset_rel,
+                        &anchor,
+                    ));
                 }
                 if let Some(asset_bytes) = tree.files.get(&resolved_old) {
                     if !is_markdown_path(&resolved_old) {
@@ -76,13 +75,13 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
                         plan.assets.insert(asset_rel.clone(), asset_bytes.clone());
                         copied_sources.insert(resolved_old, asset_rel.clone());
                         plan.links_rewritten += 1;
-                        let rel = relative_posix_path(doc_new_dir, &asset_rel);
-                        let dest = destination(&format!("{rel}{anchor}"));
-                        return Some(if is_image {
-                            format!("![{label}]({dest})")
-                        } else {
-                            format!("[{label}]({dest})")
-                        });
+                        return Some(format_markdown_link(
+                            is_image,
+                            label,
+                            doc_new_dir,
+                            &asset_rel,
+                            &anchor,
+                        ));
                     }
                 } else if is_image {
                     plan.warnings.push(ImportWarning {
@@ -170,35 +169,35 @@ pub(crate) fn import_docxml_entry(
             if is_docxml_entry(&resolved_old, target_bytes) {
                 plan.links_rewritten += 1;
                 let target_md = clean_rel_md(&resolved_old);
-                let rel = relative_posix_path(doc_new_dir, &target_md);
-                let dest = destination(&format!("{rel}{anchor}"));
-                return Some(if is_image {
-                    format!("![{label}]({dest})")
-                } else {
-                    format!("[{label}]({dest})")
-                });
+                return Some(format_markdown_link(
+                    is_image,
+                    label,
+                    doc_new_dir,
+                    &target_md,
+                    &anchor,
+                ));
             }
             if is_markdown_path(&resolved_old) {
                 plan.links_rewritten += 1;
-                let rel = relative_posix_path(doc_new_dir, &resolved_old);
-                let dest = destination(&format!("{rel}{anchor}"));
-                return Some(if is_image {
-                    format!("![{label}]({dest})")
-                } else {
-                    format!("[{label}]({dest})")
-                });
+                return Some(format_markdown_link(
+                    is_image,
+                    label,
+                    doc_new_dir,
+                    &resolved_old,
+                    &anchor,
+                ));
             }
         }
 
         if let Some(asset_rel) = copied_sources.get(&resolved_old) {
             plan.links_rewritten += 1;
-            let rel = relative_posix_path(doc_new_dir, asset_rel);
-            let dest = destination(&format!("{rel}{anchor}"));
-            return Some(if is_image {
-                format!("![{label}]({dest})")
-            } else {
-                format!("[{label}]({dest})")
-            });
+            return Some(format_markdown_link(
+                is_image,
+                label,
+                doc_new_dir,
+                asset_rel,
+                &anchor,
+            ));
         }
 
         if let Some(asset_bytes) = tree.files.get(&resolved_old) {
@@ -210,13 +209,13 @@ pub(crate) fn import_docxml_entry(
             plan.assets.insert(asset_rel.clone(), asset_bytes.clone());
             copied_sources.insert(resolved_old, asset_rel.clone());
             plan.links_rewritten += 1;
-            let rel = relative_posix_path(doc_new_dir, &asset_rel);
-            let dest = destination(&format!("{rel}{anchor}"));
-            return Some(if is_image {
-                format!("![{label}]({dest})")
-            } else {
-                format!("[{label}]({dest})")
-            });
+            return Some(format_markdown_link(
+                is_image,
+                label,
+                doc_new_dir,
+                &asset_rel,
+                &anchor,
+            ));
         }
 
         None

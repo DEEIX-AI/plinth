@@ -475,6 +475,22 @@ pub(crate) fn join_posix(dir: &str, child: &str) -> String {
     }
 }
 
+pub(crate) fn format_markdown_link(
+    is_image: bool,
+    label: &str,
+    from_dir: &str,
+    target_rel: &str,
+    anchor: &str,
+) -> String {
+    let rel = super::relative_posix_path(from_dir, target_rel);
+    let dest = crate::convert::destination(&format!("{rel}{anchor}"));
+    if is_image {
+        format!("![{label}]({dest})")
+    } else {
+        format!("[{label}]({dest})")
+    }
+}
+
 /// 将相对 Markdown 目录 `base_dir` 的 URL（可能带 `%XX` 与 `../`）规范化为 `SourceTree` 键。
 pub(crate) fn resolve_source_target(base_dir: &str, raw_target: &str) -> Option<(String, String)> {
     let trimmed = raw_target.trim();

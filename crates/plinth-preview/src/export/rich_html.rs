@@ -4,7 +4,10 @@ use std::fmt::Write as _;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Parser, Tag, TagEnd};
 
-use super::{sanitize_css_color, sanitize_css_font_stack, sanitize_link_url, split_front_matter};
+use super::{
+    escape_html_attr as esc_attr, escape_html_text as esc_text, sanitize_css_color,
+    sanitize_css_font_stack, sanitize_link_url, split_front_matter,
+};
 
 /// 内联富文本的样式配色与字体设置。
 #[derive(Debug, Clone)]
@@ -302,31 +305,4 @@ fn push_newline(plain: &mut String) {
     if !plain.ends_with('\n') {
         plain.push('\n');
     }
-}
-
-fn esc_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn esc_attr(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }

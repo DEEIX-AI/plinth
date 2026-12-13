@@ -7,15 +7,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::convert::destination;
 use crate::markdown::properties::{self, Header};
 
 use super::localize::{fence_marker, map_markdown_links};
 use super::source::{
-    SourceTree, decode_text, dir_of_posix, file_name_posix, is_markdown_path, join_posix,
-    resolve_source_target, strip_notion_id_suffix,
+    SourceTree, decode_text, dir_of_posix, file_name_posix, format_markdown_link, is_markdown_path,
+    join_posix, resolve_source_target, strip_notion_id_suffix,
 };
-use super::{ImportPlan, relative_posix_path, sanitize_file_name, unique_rel_path};
+use super::{ImportPlan, sanitize_file_name, unique_rel_path};
 
 pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
     let mut plan = ImportPlan::default();
@@ -62,20 +61,16 @@ pub(crate) fn convert(tree: &SourceTree, assets_dir: &str) -> ImportPlan {
         let rewritten = map_markdown_links(&raw_text, |is_image, label, target| {
             let (resolved_old, anchor) = resolve_source_target(old_dir, target)?;
             if !is_image && let Some(target_new) = lookup_mapped(&old_to_new_doc, &resolved_old) {
-                let rel = relative_posix_path(new_dir, target_new);
-                let dest = destination(&format!("{rel}{anchor}"));
                 plan.links_rewritten += 1;
-                return Some(format!("[{label}]({dest})"));
+                return Some(format_markdown_link(
+                    false, label, new_dir, target_new, &anchor,
+                ));
             }
             if let Some(asset_new) = lookup_mapped(&old_to_new_asset, &resolved_old) {
-                let rel = relative_posix_path(new_dir, asset_new);
-                let dest = destination(&rel);
                 plan.links_rewritten += 1;
-                return Some(if is_image {
-                    format!("![{label}]({dest})")
-                } else {
-                    format!("[{label}]({dest})")
-                });
+                return Some(format_markdown_link(
+                    is_image, label, new_dir, asset_new, "",
+                ));
             }
             None
         });
