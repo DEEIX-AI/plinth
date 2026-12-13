@@ -279,10 +279,10 @@ pub fn check() {
     let feeds = updater.feeds.for_channel(channel).to_vec();
     report(UpdateState::Checking);
     std::thread::spawn(move || {
-        // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有更新的版本。
+        // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
         let newer = race(&feeds, &updater.key).map(|xml| {
             newest(&xml, std::env::consts::ARCH)
-                .filter(|item| newer(&item.version, plinth_version::VERSION))
+                .filter(|item| offer_update(&item.version, plinth_version::VERSION, channel))
         });
         if current_channel() != channel {
             work(|w| w.busy = false);
@@ -649,6 +649,14 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
 /// 判断 `version` 是否比 `current` 新，比较包含 `SemVer` 预发布优先级。
 pub fn newer(version: &str, current: &str) -> bool {
     plinth_config::compare_versions(version, current).is_gt()
+}
+
+/// 判断在目标 `channel` 下是否应向当前版本 `current` 推送候选版本 `candidate`。
+///
+/// 切回 [`UpdateChannel::Stable`](plinth_config::UpdateChannel::Stable) 时，测试版可退回到最新正式版；
+/// 同通道内仍严格只升不降。
+pub fn offer_update(candidate: &str, current: &str, channel: plinth_config::UpdateChannel) -> bool {
+    plinth_config::compare_versions_for_channel(current, candidate, channel).is_lt()
 }
 
 #[cfg(unix)]

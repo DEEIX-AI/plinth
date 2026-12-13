@@ -6,6 +6,7 @@
 //! 由 `found` 在状态栏上提示。
 
 use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicU8, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
@@ -78,11 +79,33 @@ thread_local! {
     static PENDING_CHANNEL: Cell<Option<UpdateChannel>> = const { Cell::new(None) };
 }
 
+const CHANNEL_STABLE: u8 = 0;
+const CHANNEL_BETA: u8 = 1;
+
+/// 当前更新通道的线程安全镜像：Sparkle 的 `compareVersion:toVersion:` 可能在后台线程调用。
+static ACTIVE_CHANNEL: AtomicU8 = AtomicU8::new(CHANNEL_STABLE);
+
+fn store_active_channel(channel: UpdateChannel) {
+    let encoded = match channel {
+        UpdateChannel::Stable => CHANNEL_STABLE,
+        UpdateChannel::Beta => CHANNEL_BETA,
+    };
+    ACTIVE_CHANNEL.store(encoded, AtomicOrdering::Relaxed);
+}
+
+fn active_channel() -> UpdateChannel {
+    match ACTIVE_CHANNEL.load(AtomicOrdering::Relaxed) {
+        CHANNEL_BETA => UpdateChannel::Beta,
+        _ => UpdateChannel::Stable,
+    }
+}
+
 /// 切换应用内更新检查使用的版本通道（稳定版 / 测试版）。
 ///
 /// 只能在主线程调用；若尚未初始化更新器，则暂存选择待 [`start`] 读取。
 pub fn set_channel(channel: UpdateChannel) {
     PENDING_CHANNEL.set(Some(channel));
+    store_active_channel(channel);
     enum Effect {
         Idle,
         Unchanged,
@@ -177,6 +200,7 @@ pub fn start(
     let channel = PENDING_CHANNEL
         .get()
         .unwrap_or_else(|| UpdateChannel::for_version(plinth_version::VERSION));
+    store_active_channel(channel);
     UPDATER.set(Some(Updater {
         controller,
         delegate,
@@ -408,7 +432,11 @@ fn delegate_class() -> Option<&'static AnyClass> {
         return Some(class);
     }
     let mut builder = ClassBuilder::new(c"PlinthUpdateDelegate", class!(NSObject))?;
-    for protocol in [c"SPUUpdaterDelegate", c"SPUStandardUserDriverDelegate"] {
+    for protocol in [
+        c"SPUUpdaterDelegate",
+        c"SPUStandardUserDriverDelegate",
+        c"SUVersionComparison",
+    ] {
         if let Some(protocol) = AnyProtocol::get(protocol) {
             builder.add_protocol(protocol);
         }
@@ -417,6 +445,8 @@ fn delegate_class() -> Option<&'static AnyClass> {
     type Flag = extern "C-unwind" fn(*mut AnyObject, Sel) -> Bool;
     type Scheduled = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, Bool) -> Bool;
     type WillShow = extern "C-unwind" fn(*mut AnyObject, Sel, Bool, *mut AnyObject, *mut AnyObject);
+    type Compare =
+        extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject) -> isize;
     type One = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject);
     type Two = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject);
     type None0 = extern "C-unwind" fn(*mut AnyObject, Sel);
@@ -425,6 +455,11 @@ fn delegate_class() -> Option<&'static AnyClass> {
     // 之前添加，Sparkle 按类型编码调用时不会读错参数。
     unsafe {
         builder.add_method(sel!(feedURLStringForUpdater:), feed_url as Feed);
+        builder.add_method(
+            sel!(versionComparatorForUpdater:),
+            version_comparator as Feed,
+        );
+        builder.add_method(sel!(compareVersion:toVersion:), compare_version as Compare);
         builder.add_method(
             sel!(supportsGentleScheduledUpdateReminders),
             gentle_reminders as Flag,
@@ -469,6 +504,40 @@ extern "C-unwind" fn feed_url(
     });
     feed.and_then(|f| ns_string(&f))
         .map_or(std::ptr::null_mut(), Retained::autorelease_return)
+}
+
+/// `- (id<SUVersionComparison>)versionComparatorForUpdater:`：按当前通道比较版本，允许从测试版切回稳定版时直接降级安装最新正式版。
+extern "C-unwind" fn version_comparator(
+    this: *mut AnyObject,
+    _cmd: Sel,
+    _: *mut AnyObject,
+) -> *mut AnyObject {
+    this
+}
+
+/// `- (NSComparisonResult)compareVersion:(NSString *)versionA toVersion:(NSString *)versionB`：
+/// 可在后台线程被 Sparkle 调用，按当前更新通道返回 `NSOrderedAscending`（-1）、`NSOrderedSame`（0）或 `NSOrderedDescending`（1）。
+extern "C-unwind" fn compare_version(
+    _this: *mut AnyObject,
+    _cmd: Sel,
+    version_a: *mut AnyObject,
+    version_b: *mut AnyObject,
+) -> isize {
+    // SAFETY: `version_a` 与 `version_b` 由 Sparkle 传入，为空或在比较回调期间指向有效的 `NSString`。
+    let (a, b) = unsafe {
+        (
+            version_a.as_ref().and_then(|v| rust_string(v)),
+            version_b.as_ref().and_then(|v| rust_string(v)),
+        )
+    };
+    let (Some(a), Some(b)) = (a, b) else {
+        return 0;
+    };
+    match plinth_config::compare_versions_for_channel(&a, &b, active_channel()) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
 }
 
 /// `supportsGentleScheduledUpdateReminders`：后台检查找到的新版本由应用自己提示。
