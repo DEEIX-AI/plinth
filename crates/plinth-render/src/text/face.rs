@@ -13,6 +13,7 @@ use web_time::SystemTime;
 use skrifa::Font;
 use skrifa::Tag;
 use skrifa::font::InstanceBuilder;
+#[cfg(not(target_arch = "wasm32"))]
 use skrifa::font::attribute::Style;
 use skrifa::raw::FileRef;
 use skrifa::raw::types::{F2Dot14, GlyphId, NameId};
@@ -479,7 +480,9 @@ fn name_prefix(path: &Path) -> Option<String> {
 
 /// `wght`、`ital`、`slnt` 轴标签。
 const WGHT: Tag = Tag::new(b"wght");
+#[cfg(not(target_arch = "wasm32"))]
 const ITAL: Tag = Tag::new(b"ital");
+#[cfg(not(target_arch = "wasm32"))]
 const SLNT: Tag = Tag::new(b"slnt");
 
 /// 常规体的字重。
@@ -654,6 +657,7 @@ pub(crate) fn postscript_name(font: &Font) -> Option<String> {
 }
 
 /// 返回 `file` 所指字面实际是否为粗体、斜体；打不开时返回 `None`。
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn actual_style(file: &FontFile) -> Option<(bool, bool)> {
     let data = load(&file.path)?;
