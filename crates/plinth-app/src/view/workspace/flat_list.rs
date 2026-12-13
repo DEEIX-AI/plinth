@@ -83,8 +83,9 @@ pub(super) fn draw_flat_list(app: &mut App, frame: &mut Frame<'_>) {
     });
     if let Some(target_card) = active_slot {
         let mut pill = app.motion.sidebar_pill.get();
+        let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
         let (py, ph) = pill.step(
-            total as u64,
+            (total as u64) | sheet_bit,
             target_card.y,
             target_card.h,
             app.animations_on(),

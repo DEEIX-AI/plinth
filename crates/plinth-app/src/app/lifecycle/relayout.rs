@@ -57,6 +57,16 @@ impl App {
         let (w, h) = renderer.logical_size();
         let prev_w = self.layout.window.w;
         self.sync_sidebar_for_width(prev_w, w);
+        if self.panels.sidebar.peek
+            && (self.panels.sidebar.visible
+                || self.settings.open
+                || self.overlays.picker.open
+                || self.tour.active
+                || self.window.standalone_doc
+                || self.is_start_home())
+        {
+            self.panels.sidebar.peek = false;
+        }
 
         // 仅在「底部通栏」模式下占固定底栏高度；「悬浮胶囊」与「隐藏」均不压缩正文底边。
         let status_height = if self.status_bar_mode() == plinth_config::StatusBarMode::Bar {

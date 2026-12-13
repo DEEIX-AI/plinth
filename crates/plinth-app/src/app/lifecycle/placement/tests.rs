@@ -33,3 +33,10 @@ fn a_window_must_stay_within_reach() {
     assert_eq!(at(-1000.0, -1.0), None);
     assert_eq!(at(-1000.0, 953.0), None);
 }
+
+#[test]
+fn clamps_small_saved_frame_to_minimum_window_size() {
+    let placed = place(&frame(None, 320.0, 240.0, 2.0), &[LEFT]);
+    assert_eq!(placed.width, MIN_WIDTH);
+    assert_eq!(placed.height, MIN_HEIGHT);
+}

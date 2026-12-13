@@ -100,6 +100,7 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let button = app.layout.sidebar_button;
     let open = app.sidebar_open();
+    let sheet_open = !open && app.panels.sidebar.peek;
     let standalone = app.window.standalone_doc;
 
     let hovered = app.pointer.hover == Hover::SidebarButton;
@@ -109,9 +110,9 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
         button,
         app.layout.window,
         hovered,
-        standalone && open,
+        (standalone && open) || sheet_open,
     );
-    let color = if hovered || (standalone && open) {
+    let color = if hovered || (standalone && open) || sheet_open {
         p.text
     } else if app.writing_workspace() {
         p.chrome_icon()
@@ -128,6 +129,6 @@ pub(in crate::view) fn draw_sidebar_button(app: &App, frame: &mut Frame<'_>) {
             button,
         );
     } else {
-        icons::sidebar(frame, center(button), open, color, button);
+        icons::sidebar(frame, center(button), open || sheet_open, color, button);
     }
 }

@@ -575,13 +575,20 @@ fn writing_card_floats_editor_and_supports_two_tab_styles() {
         app.frame.renderer = Some(renderer);
     }
 
-    // Closed-sidebar auto-peek floats as an opaque rounded sheet below the top bar.
+    // Narrow window (< 720 px) auto-collapses docked sidebar; hovering does nothing, while clicking `[ ◧ ]` opens the floating rounded sheet.
     app.config.status_bar_mode = None;
     app.config.ui_tab_style = Some(plinth_config::TabStyle::Pill);
-    app.set_sidebar(false);
-    app.panels.sidebar.motion = None;
+    app.frame.renderer =
+        Some(Renderer::offscreen(560.0, 820.0, SCALE, app.palette.frame_bg, None, None).unwrap());
     app.relayout();
-    app.update_sidebar_auto_peek(4.0, app.layout.top_bar.bottom() + 40.0);
+    app.panels.sidebar.motion = None;
+    assert!(!app.panels.sidebar.visible);
+    assert!(!app.panels.sidebar.peek);
+    app.on_mouse_move(4.0, app.layout.top_bar.bottom() + 40.0);
+    assert!(!app.panels.sidebar.peek);
+
+    let sb = app.layout.sidebar_button;
+    click(&mut app, (sb.x + sb.w * 0.5, sb.y + sb.h * 0.5));
     assert!(app.panels.sidebar.peek);
     paint(&mut app);
     shoot(&mut app, "writing-card-sidebar-peek");
@@ -627,6 +634,19 @@ fn writing_card_floats_editor_and_supports_two_tab_styles() {
             Some(crate::app::input::context_menu::MenuTarget::NotebookWorkspaces { .. })
         ));
         app.overlays.context_menu = None;
+        // Pressing Escape dismisses the sheet cleanly.
+        let esc = crate::app::input::keyboard::KeyPress {
+            state: winit::event::ElementState::Pressed,
+            logical_key: winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape),
+            physical_key: winit::keyboard::PhysicalKey::Unidentified(
+                winit::keyboard::NativeKeyCode::Unidentified,
+            ),
+            location: winit::keyboard::KeyLocation::Standard,
+            text: None,
+            repeat: false,
+        };
+        app.on_key_press(&esc, "", None);
+        assert!(!app.panels.sidebar.peek);
     }
 
     let _ = std::fs::remove_dir_all(root.parent().unwrap());

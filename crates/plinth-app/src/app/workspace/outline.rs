@@ -560,7 +560,9 @@ impl App {
             return;
         }
         self.set_sidebar_view(SidebarView::Files);
-        if !self.panels.sidebar.visible {
+        if self.writing_workspace() {
+            self.ensure_sidebar_open();
+        } else if !self.panels.sidebar.visible {
             self.set_sidebar(true);
         }
         if !self.panels.outline.open {

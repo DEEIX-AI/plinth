@@ -454,7 +454,6 @@ impl SettingsPage {
                         Setting::HideMarkdownExt,
                         Setting::TreeMenuStyle,
                         Setting::CompactFolders,
-                        Setting::SidebarAutoPeek,
                         Setting::SidebarDensity,
                         Setting::Outline,
                         Setting::OutlineSide,

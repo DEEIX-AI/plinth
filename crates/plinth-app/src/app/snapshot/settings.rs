@@ -232,22 +232,63 @@ fn tour_steps_advance_with_keys_and_settle_cleanly() {
 }
 
 #[test]
-fn sidebar_auto_peek_opens_near_left_edge_and_dismisses_on_leave() {
-    let dir = search_folder("sidebar-auto-peek");
+fn narrow_window_sidebar_toggle_opens_sheet_without_hover_trigger() {
+    let dir = search_folder("narrow-window-sidebar-sheet");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.md"), "# Note\n").unwrap();
     let mut app = app_with(&dir, false);
+    app.panels.sidebar.legacy_chrome = false;
+    paint(&mut app);
 
+    // Wide window: closing sidebar and hovering the left edge must NOT auto-open a sheet.
     app.set_sidebar(false);
+    app.panels.sidebar.motion = None;
+    app.relayout();
+    app.on_mouse_move(4.0, app.layout.top_bar.bottom() + 40.0);
     assert!(!app.panels.sidebar.visible);
     assert!(!app.panels.sidebar.peek);
 
-    app.update_sidebar_auto_peek(4.0, app.layout.top_bar.bottom() + 40.0);
-    assert!(app.panels.sidebar.peek);
-
-    let away_x = app.layout.sidebar.right() + 40.0;
-    app.update_sidebar_auto_peek(away_x, app.layout.top_bar.bottom() + 40.0);
+    // Resize below SIDEBAR_AUTO_HIDE_WIDTH (720 px): sidebar stays collapsed; hover still does not open it.
+    app.set_sidebar(true);
+    app.panels.sidebar.motion = None;
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(560.0, 720.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.relayout();
+    app.panels.sidebar.motion = None;
+    paint(&mut app);
+    assert!(!app.panels.sidebar.visible);
+    assert!(app.panels.sidebar.auto_hidden);
     assert!(!app.panels.sidebar.peek);
+
+    app.on_mouse_move(4.0, app.layout.top_bar.bottom() + 40.0);
+    assert!(!app.panels.sidebar.peek);
+
+    // Hovering top-left reveals `[ ◧ ]`, and clicking it in narrow mode opens the floating sheet.
+    app.pointer.cursor_inside = true;
+    app.on_mouse_move(105.0, 18.0);
+    paint(&mut app);
+    let sb = app.layout.sidebar_button;
+    click(&mut app, (sb.x + sb.w * 0.5, sb.y + sb.h * 0.5));
+    paint(&mut app);
+    assert!(app.panels.sidebar.peek);
+    assert!(!app.panels.sidebar.visible);
+
+    // Clicking outside the sheet on the editor dismisses the sheet.
+    click(&mut app, (440.0, 220.0));
+    assert!(!app.panels.sidebar.peek);
+
+    // Re-open sheet then widen window past threshold: seamlessly transitions to docked sidebar.
+    app.toggle_sidebar();
+    assert!(app.panels.sidebar.peek);
+    app.frame.renderer = Some(
+        plinth_render::Renderer::offscreen(1280.0, 820.0, SCALE, app.palette.frame_bg, None, None)
+            .unwrap(),
+    );
+    app.relayout();
+    assert!(!app.panels.sidebar.peek);
+    assert!(app.panels.sidebar.visible);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -567,7 +567,9 @@ impl App {
         self.set_sidebar_view(SidebarView::Files);
         self.remember_sidebar_outline(false);
 
-        if !self.panels.sidebar.visible {
+        if self.writing_workspace() {
+            self.ensure_sidebar_open();
+        } else if !self.panels.sidebar.visible {
             self.set_sidebar(true);
         }
 
@@ -591,7 +593,9 @@ impl App {
         }
         self.set_sidebar_view(SidebarView::Search);
 
-        if !self.panels.sidebar.visible {
+        if self.writing_workspace() {
+            self.ensure_sidebar_open();
+        } else if !self.panels.sidebar.visible {
             self.set_sidebar(true);
         }
 

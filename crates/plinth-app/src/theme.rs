@@ -400,8 +400,8 @@ pub const DEFAULT_PANEL_WIDTH: f32 = 260.0;
 /// 3 × `SEGMENT_W` + 2 × `SEGMENT_SPACING` + 4 = 92，离侧栏右边 8，再加 `ISLAND_GAP` / 2，
 /// 合计 227；取 230 留出余量。
 pub const MIN_PANEL_WIDTH: f32 = 230.0;
-/// 窗口宽度窄于该阈值时自动收起侧栏，避免编辑区被挤压到不足 `320` 逻辑像素。
-pub const SIDEBAR_AUTO_HIDE_WIDTH: f32 = MIN_PANEL_WIDTH + 320.0;
+/// 窗口宽度窄于该阈值时自动收起停靠侧栏，并在写作工作区中将侧栏按钮切换为浮动圆角 Sheet 模式。
+pub const SIDEBAR_AUTO_HIDE_WIDTH: f32 = 720.0;
 /// 专注模式中光标所在段落以外的内容的不透明度：文字仍能看清，又明显淡于正在写的段落。
 pub const FOCUS_DIM: f32 = 0.35;
 /// 文件树一行的高度。

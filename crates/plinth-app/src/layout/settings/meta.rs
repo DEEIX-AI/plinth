@@ -190,7 +190,6 @@ impl Setting {
             Setting::NewDocDefaultH1 => t!("settings-new-doc-default-h1"),
             Setting::CollapseTallBlocks => t!("settings-collapse-tall-blocks"),
             Setting::HeadingShortcutsTypora => t!("settings-heading-shortcuts-typora"),
-            Setting::SidebarAutoPeek => t!("settings-sidebar-auto-peek"),
             Setting::SidebarDensity => t!("settings-sidebar-density"),
             Setting::OutlineSide => t!("settings-outline-side"),
             Setting::ConfirmDelete => t!("settings-confirm-delete"),
@@ -447,7 +446,6 @@ impl Setting {
             Setting::NewDocDefaultH1 => Some(t!("settings-new-doc-default-h1-desc")),
             Setting::CollapseTallBlocks => Some(t!("settings-collapse-tall-blocks-desc")),
             Setting::HeadingShortcutsTypora => Some(t!("settings-heading-shortcuts-typora-desc")),
-            Setting::SidebarAutoPeek => Some(t!("settings-sidebar-auto-peek-desc")),
             Setting::SidebarDensity => Some(t!("settings-sidebar-density-desc")),
             Setting::OutlineSide => Some(t!("settings-outline-side-desc")),
             Setting::ThemeStudio => Some(t!("settings-theme-studio-desc")),
@@ -611,7 +609,6 @@ impl Setting {
             | Setting::NewDocDefaultH1
             | Setting::CollapseTallBlocks
             | Setting::HeadingShortcutsTypora
-            | Setting::SidebarAutoPeek
             | Setting::MarkdownTypewriter
             | Setting::MarkdownTypewriterSyncFocus
             | Setting::AutoSpaceCjk

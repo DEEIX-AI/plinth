@@ -577,8 +577,6 @@ pub enum Setting {
     CollapseTallBlocks,
     /// Markdown 页：支持 Typora 风格 `⌘1–⌘6` 快速切换标题层级。
     HeadingShortcutsTypora,
-    /// 文件与工作区页：侧栏隐藏时鼠标贴近左缘自动滑出文件树。
-    SidebarAutoPeek,
     /// 文件与工作区页：侧栏文件树行高密度（紧凑 / 舒适）。
     SidebarDensity,
     /// 文件与工作区页：大纲面板停靠位置（左侧栏 / 右侧停靠）。

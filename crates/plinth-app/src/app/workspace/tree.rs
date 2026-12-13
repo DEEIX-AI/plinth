@@ -266,51 +266,71 @@ impl App {
         self.request_redraw();
     }
 
-    /// 侧栏已收起且开启「左缘悬停唤出」时，靠近左侧边缘自动浮出文件树，离开后自动收起。
-    pub(in crate::app) fn update_sidebar_auto_peek(&mut self, x: f32, y: f32) {
-        if self.config.ui_sidebar_auto_peek == Some(false)
-            || self.panels.sidebar.visible
-            || self.settings.open
-            || self.overlays.picker.open
-            || self.tour.active
-            || self.editor.root().is_none()
-            || self.window.standalone_doc
-        {
-            if self.panels.sidebar.peek {
-                self.panels.sidebar.peek = false;
-                self.relayout();
-                self.request_redraw();
-            }
+    /// 当前窗口是否处于窄窗浮动侧栏（Sheet）区间：写作工作区窗口宽度低于 [`SIDEBAR_AUTO_HIDE_WIDTH`] 时，
+    /// 点击侧栏按钮以浮动圆角 Sheet 展示侧栏，避免并排挤压正文区域。
+    pub(crate) fn sidebar_uses_sheet(&self) -> bool {
+        self.writing_workspace()
+            && !self.window.standalone_doc
+            && !self.is_start_home()
+            && self.layout.window.w > 0.0
+            && self.layout.window.w < SIDEBAR_AUTO_HIDE_WIDTH
+    }
+
+    /// 在窄窗阈值下打开浮动侧栏 Sheet。
+    pub(in crate::app) fn open_sidebar_sheet(&mut self) {
+        if self.is_start_home() || self.window.standalone_doc {
             return;
         }
+        self.panels.sidebar.peek = true;
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 收起浮动侧栏 Sheet，并将侧栏内焦点归还编辑区。
+    pub(in crate::app) fn close_sidebar_sheet(&mut self) {
         if !self.panels.sidebar.peek {
-            if x <= 10.0 && y >= self.layout.top_bar.bottom() {
-                self.panels.sidebar.peek = true;
-                self.relayout();
-                self.request_redraw();
+            return;
+        }
+        self.panels.sidebar.peek = false;
+        if matches!(
+            self.focus,
+            Focus::Tree | Focus::Outline | Focus::GlobalQuery
+        ) {
+            self.focus = Focus::Editor;
+        }
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 确保侧栏可见：窄窗写作工作区下打开浮动 Sheet，常规宽度下展开停靠侧栏。
+    pub(in crate::app) fn ensure_sidebar_open(&mut self) {
+        if self.sidebar_uses_sheet() {
+            if !self.panels.sidebar.visible {
+                self.open_sidebar_sheet();
             }
-        } else if x > self.layout.sidebar.right() + 12.0
-            && !self.dragging()
-            && self.overlays.context_menu.is_none()
-        {
-            self.panels.sidebar.peek = false;
-            self.relayout();
-            self.request_redraw();
+        } else if !self.panels.sidebar.visible {
+            self.set_sidebar(true);
         }
     }
 
-    /// 窗口宽度跨越 [`SIDEBAR_AUTO_HIDE_WIDTH`] 时自动收起或恢复侧栏。
+    /// 窗口宽度跨越 [`SIDEBAR_AUTO_HIDE_WIDTH`] 时自动收起或恢复侧栏（窄窗开启的浮动 Sheet
+    /// 随窗口拉宽平滑转为停靠侧栏）。
     pub(in crate::app) fn sync_sidebar_for_width(&mut self, prev_w: f32, width: f32) {
-        if prev_w >= SIDEBAR_AUTO_HIDE_WIDTH
-            && width < SIDEBAR_AUTO_HIDE_WIDTH
-            && self.panels.sidebar.visible
-        {
+        let crossed_narrow = (prev_w >= SIDEBAR_AUTO_HIDE_WIDTH
+            || (prev_w == 0.0 && self.writing_workspace()))
+            && width > 0.0
+            && width < SIDEBAR_AUTO_HIDE_WIDTH;
+        if crossed_narrow && self.panels.sidebar.visible && !self.window.standalone_doc {
             let from = self.sidebar_shown();
             self.panels.sidebar.visible = false;
             self.panels.sidebar.auto_hidden = true;
-            self.panels.sidebar.motion = self
-                .clock(SIDEBAR_ANIMATION)
-                .map(|clock| SidebarMotion { from, clock });
+            self.panels.sidebar.peek = false;
+            self.panels.sidebar.motion = if prev_w >= SIDEBAR_AUTO_HIDE_WIDTH {
+                self.clock(SIDEBAR_ANIMATION)
+                    .map(|clock| SidebarMotion { from, clock })
+            } else {
+                None
+            };
             if matches!(
                 self.focus,
                 Focus::Tree | Focus::Outline | Focus::GlobalQuery
@@ -318,7 +338,10 @@ impl App {
                 self.focus = Focus::Editor;
             }
             self.request_redraw();
-        } else if self.panels.sidebar.auto_hidden && width >= SIDEBAR_AUTO_HIDE_WIDTH {
+        } else if width >= SIDEBAR_AUTO_HIDE_WIDTH
+            && (self.panels.sidebar.peek || self.panels.sidebar.auto_hidden)
+        {
+            self.panels.sidebar.peek = false;
             self.panels.sidebar.auto_hidden = false;
             if !self.panels.sidebar.visible {
                 let from = self.sidebar_shown();
@@ -551,6 +574,23 @@ impl App {
             } else {
                 self.focus = Focus::Editor;
             }
+            return;
+        }
+        if self.panels.sidebar.peek {
+            self.close_sidebar_sheet();
+            if self.focus != Focus::Terminal {
+                self.focus = Focus::Editor;
+            }
+            return;
+        }
+        if !self.panels.sidebar.visible && self.sidebar_uses_sheet() {
+            self.open_sidebar_sheet();
+            self.focus = match self.panels.sidebar.view {
+                SidebarView::Files if self.editor.workspace.is_some() => Focus::Tree,
+                SidebarView::Files => Focus::Editor,
+                SidebarView::Outline => Focus::Outline,
+                SidebarView::Search => Focus::GlobalQuery,
+            };
             return;
         }
         self.set_sidebar(!self.panels.sidebar.visible);

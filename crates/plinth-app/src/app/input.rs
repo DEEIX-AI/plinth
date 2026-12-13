@@ -941,7 +941,9 @@ impl App {
         if self.window.standalone_doc {
             self.panels.sidebar.view = SidebarView::Outline;
         }
-        if !self.panels.sidebar.visible {
+        if self.writing_workspace() {
+            self.ensure_sidebar_open();
+        } else if !self.panels.sidebar.visible {
             self.set_sidebar(true);
         }
         self.focus = match self.panels.sidebar.view {

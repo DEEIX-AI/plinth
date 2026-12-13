@@ -193,7 +193,8 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
         }
         if let Some((row, row_clip)) = active_slot {
             let mut pill = app.motion.sidebar_pill.get();
-            let key = ws.root.as_os_str().len() as u64;
+            let sheet_bit = u64::from(app.layout.sidebar.y > 0.5) << 63;
+            let key = (ws.root.as_os_str().len() as u64) | sheet_bit;
             let (py, ph) = pill.step(
                 key,
                 row.y + 1.0,

@@ -473,7 +473,6 @@ impl App {
                 self.config.attribution_show_highlights != Some(false)
             }
             Setting::CompactFolders => self.config.compact_folders != Some(false),
-            Setting::SidebarAutoPeek => self.config.ui_sidebar_auto_peek != Some(false),
             Setting::NewDocDefaultH1 => self.config.markdown_new_doc_default_h1 == Some(true),
             Setting::CollapseTallBlocks => self.config.markdown_collapse_tall_blocks == Some(true),
             Setting::HeadingShortcutsTypora => {
@@ -711,12 +710,6 @@ impl App {
             Setting::HeadingShortcutsTypora => {
                 self.config.markdown_heading_shortcuts_typora = Some(on);
             }
-            Setting::SidebarAutoPeek => {
-                self.config.ui_sidebar_auto_peek = Some(on);
-                if !on && self.panels.sidebar.peek {
-                    self.panels.sidebar.peek = false;
-                }
-            }
             Setting::MarkdownTypewriter => {
                 self.config.markdown_typewriter = Some(on);
                 if self.config.markdown_typewriter_sync_focus == Some(true) {
@@ -809,7 +802,6 @@ impl App {
                 | Setting::Outline
                 | Setting::AppMenuButton
                 | Setting::TerminalModule
-                | Setting::SidebarAutoPeek
         ) {
             self.relayout();
         }

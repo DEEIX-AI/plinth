@@ -43,6 +43,16 @@ impl App {
             self.overlays.menu_button = None;
             self.request_redraw();
         }
+        if self.panels.sidebar.peek && !self.sidebar_open() {
+            let in_sheet = self.layout.sidebar.contains(x, y)
+                || self.in_tree_overflow(x, y)
+                || self.in_result_overflow(x, y);
+            let on_toggle =
+                self.sidebar_button_shown() && self.layout.sidebar_button.contains(x, y);
+            if !in_sheet && !on_toggle {
+                self.close_sidebar_sheet();
+            }
+        }
 
         // The card opens its own link, not whatever happens to sit behind it.
         if matches!(

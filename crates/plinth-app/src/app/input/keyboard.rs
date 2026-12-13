@@ -180,6 +180,31 @@ impl App {
             return;
         }
 
+        if matches!(event.logical_key, Key::Named(NamedKey::Escape))
+            && self.panels.sidebar.peek
+            && !self.sidebar_open()
+            && !self.overlays.picker.open
+            && !matches!(
+                self.focus,
+                Focus::Prompt
+                    | Focus::Picker
+                    | Focus::Search
+                    | Focus::Replace
+                    | Focus::TerminalFind
+                    | Focus::TerminalRename
+                    | Focus::BaseCell
+                    | Focus::BaseFilterValue
+            )
+            && !self
+                .editor
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| self.focus == Focus::Tree && ws.multi_selected())
+        {
+            self.close_sidebar_sheet();
+            return;
+        }
+
         match self.focus {
             Focus::Editor => self.on_key_editor(event, cmd),
             Focus::Search | Focus::Replace => self.on_key_search(event, base, cmd),
