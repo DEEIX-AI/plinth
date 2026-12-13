@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use crate::TextDirection;
 use plinth_markdown::{Align, Block, Inline, Item as ListItem};
 use plinth_render::{Faux, FontKind, Rect, Stroke};
 
@@ -374,7 +375,8 @@ impl Cx<'_, '_> {
         env: Env,
         raw: &Raw,
     ) -> bool {
-        if p.start != start
+        if self.text_direction == TextDirection::Rtl
+            || p.start != start
             || list_items.len() != p.entries.len()
             || (p.width - width).abs() >= 0.01
             || (p.base - self.base).abs() >= 0.01
@@ -492,12 +494,20 @@ impl Cx<'_, '_> {
                 item_out.items.push(self.marker(
                     &marker,
                     content_x,
+                    false,
                     item_top,
                     baseline,
                     marker_color,
                 ));
             }
-            (None, None) => self.bullet(content_x, item_top, baseline, env, &mut item_out.items),
+            (None, None) => self.bullet(
+                content_x,
+                false,
+                item_top,
+                baseline,
+                env,
+                &mut item_out.items,
+            ),
         }
         let new_h = flow.height.max(if item.blocks.is_empty() {
             (base * self.line_height).round()
@@ -641,6 +651,7 @@ impl Cx<'_, '_> {
         if self.table_widths.is_some_and(|w| w.len() == cols) {
             return false;
         }
+        let direction = self.text_direction;
         let para = |header: bool, col: usize| Para {
             font: plinth_render::FontKind::Body,
             weight: None,
@@ -652,6 +663,7 @@ impl Cx<'_, '_> {
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
             first_line_indent: 0.0,
+            direction,
         };
         let (min, max) = self.apply_live_col_bounds(&p.col_bounds, cols, &live, p.pad_x, |r, c| {
             para(head && r == 0, c)

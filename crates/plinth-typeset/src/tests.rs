@@ -99,6 +99,7 @@ pub(super) fn draw_typeset(
             line_height: BODY_LINE,
             paragraph_gap: PARAGRAPH_GAP,
             first_line_indent: 0.0,
+            text_direction: TextDirection::Auto,
             letter_spacing,
             token: &|_| TOKEN,
             surface: Color::hex(0xffffff),
@@ -423,4 +424,107 @@ fn first_line_indent_applies_only_to_top_level_prose_paragraphs() {
             );
         }
     }
+}
+
+#[test]
+fn text_direction_rtl_and_ltr_control_alignment_indent_and_block_mirroring() {
+    let md = concat!(
+        "# Heading\n\n",
+        "Latin text inside RTL document.\n\n",
+        "> Quoted text.\n\n",
+        "- Bullet item\n\n",
+        "Separator paragraph.\n\n",
+        "- [x] Task item\n",
+    );
+    let parsed = plinth_markdown::parse(md);
+    let images = HashMap::new();
+    let width = 320.0_f32;
+    draw_typeset(
+        &images,
+        0.0,
+        &plinth_theme::TypesetStyle::BUILTIN,
+        |cx, env| {
+            cx.text_direction = TextDirection::Rtl;
+            cx.first_line_indent = 2.0;
+
+            let mut p_out = Out::default();
+            let _ = cx.block(&parsed.blocks[1], 0.0, 0.0, width, env, &mut p_out);
+            let p_x = p_out
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Text { x, text, .. } if text.contains("Latin") => Some(*x),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                p_x > 80.0 && p_x < width - 30.0,
+                "RTL paragraph should align near right minus indent: p_x={p_x}"
+            );
+
+            let mut q_out = Out::default();
+            let _ = cx.block(&parsed.blocks[2], 0.0, 0.0, width, env, &mut q_out);
+            let q_bar_x = q_out
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Fill { rect, .. } if rect.w <= 10.0 => Some(rect.x + rect.w),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                (q_bar_x - width).abs() < 0.5,
+                "RTL quote bar should sit on right edge: q_bar_x={q_bar_x}"
+            );
+
+            let mut l_out = Out::default();
+            let _ = cx.block(&parsed.blocks[3], 0.0, 0.0, width, env, &mut l_out);
+            let bullet_x = l_out
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Fill { rect, .. } => Some(rect.x),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                bullet_x > width - cx.base * 2.0,
+                "RTL list bullet should mirror into right gutter: bullet_x={bullet_x}"
+            );
+
+            let mut t_out = Out::default();
+            let _ = cx.block(&parsed.blocks[5], 0.0, 0.0, width, env, &mut t_out);
+            let check_x = t_out
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Check { rect, .. } => Some(rect.x),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                check_x > width - cx.base * 2.0,
+                "RTL task checkbox should mirror into right gutter: check_x={check_x}"
+            );
+
+            // Forced LTR overrides Arabic-leading paragraph to align on the left edge.
+            cx.text_direction = TextDirection::Ltr;
+            cx.first_line_indent = 0.0;
+            let arabic = plinth_markdown::parse("مرحبا بالعالم");
+            let mut ar_out = Out::default();
+            let _ = cx.block(&arabic.blocks[0], 0.0, 0.0, width, env, &mut ar_out);
+            let ar_x = ar_out
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    Item::Text { x, text, .. } if !text.is_empty() => Some(*x),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                ar_x < 1.0,
+                "LTR override should keep Arabic-leading text left-aligned: ar_x={ar_x}"
+            );
+        },
+    );
 }

@@ -578,6 +578,8 @@ pub struct Cx<'a, 'f> {
     pub paragraph_gap: f32,
     /// 顶层纯文本段落首行缩进倍数（em，默认为 `0.0`）。
     pub first_line_indent: f32,
+    /// Markdown 正文与块级容器的文字方向（自动 / LTR / RTL）。
+    pub text_direction: TextDirection,
     /// 正文字间距（em），默认 0。
     pub letter_spacing: f32,
     /// 返回语法标记对应的颜色，用于代码的高亮。
@@ -660,6 +662,20 @@ struct Para {
     keep_spaces: bool,
     /// 首行缩进（逻辑像素；仅顶层纯文本段落非零）。
     first_line_indent: f32,
+    /// 该段文字的基准排向（自动 / LTR / RTL）。
+    direction: TextDirection,
+}
+
+/// 排版引擎使用的双向文本基准方向。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TextDirection {
+    /// 按段落首强方向字符自动判断。
+    #[default]
+    Auto,
+    /// 强制从左到右（LTR）。
+    Ltr,
+    /// 强制从右到左（RTL），并镜像块级缩进与引用/列表标线。
+    Rtl,
 }
 
 /// 代码块里一行的排法。
@@ -972,11 +988,21 @@ impl Cx<'_, '_> {
                 let indent = base * self.style.list_indent.unwrap_or(1.5);
                 // 正文里的编号链到这里（见 `plinth_markdown` 的脚注引用）。
                 out.anchors.push((format!("fn-{label}"), y));
-                let flow = self.blocks(blocks, x + indent, y, width - indent, env, out);
+                let rtl = self.text_direction == TextDirection::Rtl;
+                let flow = self.blocks(
+                    blocks,
+                    if rtl { x } else { x + indent },
+                    y,
+                    width - indent,
+                    env,
+                    out,
+                );
                 let marker = format!("{label}.");
+                let edge = if rtl { x + width - indent } else { x + indent };
                 out.items.push(self.marker(
                     &marker,
-                    x + indent,
+                    edge,
+                    rtl,
                     y,
                     flow.marker_baseline(),
                     env.color,
@@ -1008,11 +1034,12 @@ impl Cx<'_, '_> {
         }
     }
 
-    /// 在内容左边 `content_x` 前面画列表的记号（右对齐），基线和内容第一行对齐。
+    /// 在内容边缘 `edge` 的外侧画列表记号（LTR 位于左侧右对齐，RTL 位于右侧左对齐），基线和内容第一行对齐。
     fn marker(
         &mut self,
         marker: &str,
-        content_x: f32,
+        edge: f32,
+        rtl: bool,
         y: f32,
         baseline: Option<f32>,
         color: Color,
@@ -1025,7 +1052,7 @@ impl Cx<'_, '_> {
         let gap = size * 0.35;
         let width = self.frame.measure(FontKind::Body, size, marker);
         Item::Text {
-            x: content_x - gap - width,
+            x: if rtl { edge + gap } else { edge - gap - width },
             baseline,
             text: marker.into(),
             font: FontKind::Body,
@@ -1048,10 +1075,12 @@ impl Cx<'_, '_> {
         out: &mut Out,
     ) -> Flow {
         let base = self.base;
+        let rtl = self.text_direction == TextDirection::Rtl;
         let indent = base * self.style.list_indent.unwrap_or(1.5);
         let list_gap = self.style.list_gap.unwrap_or(LIST_GAP);
         let marker_color = self.colors.elements.list_marker.unwrap_or(env.color);
-        let content_x = x + indent;
+        let content_x = if rtl { x } else { x + indent };
+        let marker_edge = if rtl { x + width - indent } else { content_x };
         let room = (width - indent).max(1.0);
         let inner = Env {
             depth: env.depth + 1,
@@ -1127,23 +1156,29 @@ impl Cx<'_, '_> {
                 (Some(checked), _) => {
                     let size = (base * 0.85).round();
                     let line_mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
+                    let check_x = if rtl {
+                        marker_edge + base * 0.55
+                    } else {
+                        marker_edge - size - base * 0.55
+                    };
                     out.items.push(Item::Check {
-                        rect: Rect::new(
-                            content_x - size - base * 0.55,
-                            line_mid - size / 2.0,
-                            size,
-                            size,
-                        ),
+                        rect: Rect::new(check_x, line_mid - size / 2.0, size, size),
                         checked,
                         source: u32::try_from(item.task_source).unwrap_or(u32::MAX),
                     });
                 }
                 (None, Some(start)) => {
                     let marker = format!("{}.", start + i as u64);
-                    out.items
-                        .push(self.marker(&marker, content_x, top, baseline, marker_color));
+                    out.items.push(self.marker(
+                        &marker,
+                        marker_edge,
+                        rtl,
+                        top,
+                        baseline,
+                        marker_color,
+                    ));
                 }
-                (None, None) => self.bullet(content_x, top, baseline, env, &mut out.items),
+                (None, None) => self.bullet(marker_edge, rtl, top, baseline, env, &mut out.items),
             }
             // 空的一项也占一行。
             let item_h = flow.height.max(if item.blocks.is_empty() {

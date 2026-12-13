@@ -18,6 +18,7 @@ fn sample_theme<'a>() -> HtmlTheme<'a> {
         line_height: 1.65,
         letter_spacing: 0.0,
         first_line_indent: 0,
+        text_direction: "auto",
         content_width: 760.0,
         page_size_css: "A4",
     }
@@ -187,6 +188,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
                 line_height: 1.5,
                 letter_spacing: 0.0,
                 first_line_indent: 0,
+                text_direction: "auto",
                 content_width: 720.0,
                 page_size_css: "A4; } </style><script>alert(5)</script>",
             },
@@ -209,6 +211,7 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
 
     let mut indented_theme = sample_theme();
     indented_theme.first_line_indent = 2;
+    indented_theme.text_direction = "rtl";
     let indented = render_html(
         "正文第一段。\n\n![img](a.png)\n",
         "indent",
@@ -249,6 +252,18 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
     );
     assert!(
         indented.html.contains("main > p { text-indent: 2em; }"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented.html.contains("<main dir=\"rtl\">"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("border-inline-start: 3px solid var(--accent);"),
         "{}",
         indented.html
     );

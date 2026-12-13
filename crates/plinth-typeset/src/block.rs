@@ -68,6 +68,7 @@ impl Cx<'_, '_> {
             },
             keep_spaces,
             first_line_indent: 0.0,
+            direction: self.text_direction,
         };
         out.anchors.push((slug(&inline.text), y));
         let bar_color = self.colors.elements.heading_rules[index].unwrap_or(self.colors.link);
@@ -76,9 +77,11 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Left => {
                     let bar_w = (size * 0.18).clamp(3.0, 5.0);
                     let gap = (size * 0.42).round();
+                    let rtl = self.text_direction == TextDirection::Rtl;
+                    let text_x = if rtl { x } else { x + bar_w + gap };
                     let flow = self.flow(
                         inline,
-                        x + bar_w + gap,
+                        text_x,
                         y,
                         (width - bar_w - gap).max(1.0),
                         para,
@@ -86,8 +89,9 @@ impl Cx<'_, '_> {
                     );
                     let bar_top = y + size * 0.14;
                     let bar_h = (flow.height - size * 0.24).max(size * 0.7);
+                    let bar_x = if rtl { x + width - bar_w } else { x };
                     out.items.push(Item::Fill {
-                        rect: Rect::new(x, bar_top, bar_w, bar_h),
+                        rect: Rect::new(bar_x, bar_top, bar_w, bar_h),
                         color: bar_color,
                         radius: 1.5,
                     });
@@ -169,11 +173,13 @@ impl Cx<'_, '_> {
                 0.0,
             ),
         };
-        let inner = self.style.quote_indent.map_or_else(
-            || x + if has_bar { bar } else { 0.0 } + base * 0.75,
-            |indent| x + indent,
-        );
-        let room = (width - (inner - x) - pad_x).max(1.0);
+        let rtl = self.text_direction == TextDirection::Rtl;
+        let inset = self
+            .style
+            .quote_indent
+            .unwrap_or((if has_bar { bar } else { 0.0 }) + base * 0.75);
+        let inner = if rtl { x + pad_x } else { x + inset };
+        let room = (width - inset - pad_x).max(1.0);
         let background = self
             .colors
             .elements
@@ -210,9 +216,10 @@ impl Cx<'_, '_> {
                 ..para
             };
             let icon_room = (base * 1.25).round();
+            let title_x = if rtl { inner } else { inner + icon_room };
             let flow = self.flow(
                 &inline,
-                inner + icon_room,
+                title_x,
                 top,
                 (room - icon_room).max(1.0),
                 para,
@@ -220,18 +227,23 @@ impl Cx<'_, '_> {
             );
             title_baseline = flow.first_baseline;
             let cy = title_baseline.map_or(top + base * 0.55, |b| b - base * 0.34);
-            let cx = inner + base * 0.42;
+            let cx = if rtl {
+                inner + room - base * 0.42
+            } else {
+                inner + base * 0.42
+            };
             out.items
                 .push(callout_icon(alert, cx, cy, base * 0.85, bar_color));
             let title_w = self.frame.measure(FontKind::Body, base, title) + icon_room + 10.0;
             let rel_hint = first_block_source(blocks).unwrap_or(0);
+            let link_w = title_w.min(room + 3.0);
+            let link_x = if rtl {
+                inner + room - link_w
+            } else {
+                inner - 3.0
+            };
             out.items.push(Item::Link {
-                rect: Rect::new(
-                    inner - 3.0,
-                    top - 2.0,
-                    title_w.min(room + 3.0),
-                    flow.height + 4.0,
-                ),
+                rect: Rect::new(link_x, top - 2.0, link_w, flow.height + 4.0),
                 url: format!("{CALLOUT}{rel_hint}").into(),
                 underline: None,
             });
@@ -254,6 +266,7 @@ impl Cx<'_, '_> {
             raw.blank_quote_x = previous;
         }
         let height = top + flow.height + pad_y - y;
+        let bar_x = if rtl { x + width - bar } else { x };
         if let Some(idx) = bg_index {
             out.items[idx] = Item::Fill {
                 rect: Rect::new(x, y, width, height),
@@ -261,15 +274,20 @@ impl Cx<'_, '_> {
                 radius: 4.0,
             };
             if has_bar {
+                let radii = if rtl {
+                    [0.0, 4.0, 4.0, 0.0]
+                } else {
+                    [4.0, 0.0, 0.0, 4.0]
+                };
                 out.items.push(Item::Corners {
-                    rect: Rect::new(x, y, bar, height),
+                    rect: Rect::new(bar_x, y, bar, height),
                     color: bar_color,
-                    radii: [4.0, 0.0, 0.0, 4.0],
+                    radii,
                 });
             }
         } else if has_bar {
             out.items.push(Item::Fill {
-                rect: Rect::new(x, y, bar, height),
+                rect: Rect::new(bar_x, y, bar, height),
                 color: bar_color,
                 radius: 0.0,
             });
@@ -363,11 +381,27 @@ impl Cx<'_, '_> {
         }
         let para = self.body_para(env);
         let open = open != self.toggled.contains(&id);
+        let rtl = self.text_direction == TextDirection::Rtl;
         let indent = (base * self.style.list_indent.unwrap_or(1.5)).round();
-        let flow = self.flow(summary, x + indent, y, width - indent, para, &mut out.items);
-        let arrow = if open { "▾" } else { "▸" };
-        out.items
-            .push(self.marker(arrow, x + indent, y, flow.marker_baseline(), para.color));
+        let content_x = if rtl { x } else { x + indent };
+        let content_w = (width - indent).max(1.0);
+        let flow = self.flow(summary, content_x, y, content_w, para, &mut out.items);
+        let arrow = if open {
+            "▾"
+        } else if rtl {
+            "◂"
+        } else {
+            "▸"
+        };
+        let marker_edge = if rtl { x + content_w } else { content_x };
+        out.items.push(self.marker(
+            arrow,
+            marker_edge,
+            rtl,
+            y,
+            flow.marker_baseline(),
+            para.color,
+        ));
         // 整行都能点；排在标题的链接后面，标题里的链接先认。
         out.items.push(Item::Link {
             rect: Rect::new(x, y, width, flow.height),
@@ -380,9 +414,9 @@ impl Cx<'_, '_> {
         let top = y + flow.height + base * 0.5;
         let inner = self.blocks(
             blocks,
-            x + indent,
+            content_x,
             top,
-            (width - indent).max(1.0),
+            content_w,
             Env {
                 allow_first_line_indent: false,
                 ..env
@@ -409,6 +443,7 @@ impl Cx<'_, '_> {
             align: Align::None,
             keep_spaces: false,
             first_line_indent: 0.0,
+            direction: self.text_direction,
         }
     }
 
@@ -434,7 +469,8 @@ impl Cx<'_, '_> {
     /// 画无序列表项的记号，支持实心圆点、短横和方块三种主题样式。
     pub(super) fn bullet(
         &mut self,
-        content_x: f32,
+        edge: f32,
+        rtl: bool,
         top: f32,
         baseline: Option<f32>,
         env: Env,
@@ -442,7 +478,11 @@ impl Cx<'_, '_> {
     ) {
         let base = self.base;
         let mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
-        let cx = content_x - base * 0.95;
+        let cx = if rtl {
+            edge + base * 0.95
+        } else {
+            edge - base * 0.95
+        };
         let color = self.colors.elements.list_marker.unwrap_or(env.color);
         let draw_dot = |out: &mut Vec<Item>, r: f32| {
             out.push(Item::Fill {

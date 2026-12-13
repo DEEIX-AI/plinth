@@ -113,6 +113,8 @@ pub struct Key {
     pub paragraph_gap: f32,
     /// 顶层纯文本段落首行缩进（字符 / `em`，`0` 为关闭）。
     pub first_line_indent: u8,
+    /// Markdown 正文与块级容器的文字方向（自动 / LTR / RTL）。
+    pub text_direction: plinth_typeset::TextDirection,
     /// 正文字间距（em）。
     pub letter_spacing: f32,
     /// 字体版本号（切换正文或代码字体时递增）。
@@ -300,6 +302,7 @@ pub(super) fn prepare_memo(memo: &mut Memo, key: Key) {
         key.theme_rev.hash(h);
         key.images.hash(h);
         key.first_line_indent.hash(h);
+        key.text_direction.hash(h);
         key.numbers.hash(h);
         key.code_word_wrap.hash(h);
         key.table_horizontal_scroll.hash(h);
@@ -324,6 +327,7 @@ pub(super) fn build_cx_mut<'a, 'b, 'f>(
         line_height: key.line_height,
         paragraph_gap: key.paragraph_gap,
         first_line_indent: f32::from(key.first_line_indent),
+        text_direction: key.text_direction,
         letter_spacing: key.letter_spacing,
         token: input.token,
         surface: input.surface,
@@ -375,6 +379,7 @@ pub(super) fn build_cx<'a, 'f>(
         line_height: key.line_height,
         paragraph_gap: key.paragraph_gap,
         first_line_indent: f32::from(key.first_line_indent),
+        text_direction: key.text_direction,
         letter_spacing: key.letter_spacing,
         token,
         surface,

@@ -88,6 +88,7 @@ impl StandaloneHost {
             line_height: 1.55,
             paragraph_gap: 0.7,
             first_line_indent: 0,
+            text_direction: plinth_richtext::layout::TextDirection::Auto,
             letter_spacing: 0.0,
             fonts: 1,
             theme_rev: 1,
