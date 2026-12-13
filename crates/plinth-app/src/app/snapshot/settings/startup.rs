@@ -138,12 +138,9 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
         assert_eq!(getter(&app.config), Some(true));
     }
 
-    // 2. WordCountUnit inside StatusBar subpage opens its Choice menu and updates config.
+    // 2. WordCountUnit inside Appearance > Status Bar opens its Choice menu and updates config.
     app.settings_show_page(SettingsPage::Appearance);
-    if !app.switch_on(Setting::StatusBar) {
-        app.settings_toggle(Setting::StatusBar);
-    }
-    app.open_status_bar_subpage();
+    app.settings_scroll_setting_into_view(Setting::WordCountUnit);
     paint(&mut app);
     assert!(app.settings_layout().row(Setting::WordCountUnit).is_some());
     app.settings_open_menu(Setting::WordCountUnit);
@@ -153,7 +150,6 @@ fn settings_reorganized_pages_toggles_subpage_and_templates_folder() {
     );
     app.run_menu_command(MenuCommand::WordCountUnit(1));
     assert_eq!(app.word_count_unit(), WordCountUnit::Characters);
-    assert!(app.close_settings_subpage());
 
     // 3. Activating TemplatesFolder creates `<root>/templates` when absent.
     #[cfg(not(target_arch = "wasm32"))]

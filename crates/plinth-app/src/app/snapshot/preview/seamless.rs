@@ -310,3 +310,37 @@ fn link_and_math_popovers_edit_and_unlink_cleanly() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn document_more_menu_exposes_source_mode_with_shortcut_and_hide_syntax() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+
+    let (mut app, dir) = live_doc("doc-more-modes", "# Title\n\nBody\n");
+    let entries = app.doc_more_menu_entries();
+    let has = |target: Action| {
+        entries.iter().any(
+            |e| matches!(e, MenuEntry::Item(MenuCommand::DesktopAction(a), true) if *a == target),
+        )
+    };
+    assert!(has(Action::MarkdownSourceMode));
+    assert!(has(Action::ToggleHideMarkdownSyntax));
+    assert!(has(Action::MarkdownFocusMode));
+    assert!(has(Action::MarkdownTypewriterMode));
+
+    // Editor context displays the Cmd+/ (or Ctrl+/) shortcut on Source Mode.
+    assert!(
+        MenuCommand::DesktopAction(Action::MarkdownSourceMode)
+            .shortcut(crate::keymap::Context::Editor)
+            .is_some()
+    );
+
+    assert!(!app.markdown_hide_syntax());
+    app.run_action(Action::ToggleHideMarkdownSyntax);
+    assert!(app.markdown_hide_syntax());
+    assert!(
+        app.desktop_menu_state(Action::ToggleHideMarkdownSyntax)
+            .checked
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

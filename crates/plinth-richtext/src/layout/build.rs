@@ -126,6 +126,7 @@ impl Laid {
             color: cx.colors.text,
             depth: 0,
             strike: false,
+            allow_first_line_indent: true,
         };
         let mut blocks: Vec<(u64, Arc<LaidBlock>)> = Vec::with_capacity(parsed.blocks.len());
         let mut tops = Vec::with_capacity(parsed.blocks.len());

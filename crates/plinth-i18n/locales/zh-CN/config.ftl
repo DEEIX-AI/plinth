@@ -48,6 +48,7 @@ config-label-contrast = 对比度
 config-label-line-height = 行高
 config-label-content-width = 内容宽度
 config-label-paragraph-spacing = 段落间距
+config-label-first-line-indent = 段落首行缩进
 
 config-label-letter-spacing = 字间距
 config-drop-file-action-invalid = { $name } 应为 "open"、"insertLink" 或 "ask"
@@ -74,3 +75,5 @@ config-export-after-action-invalid = { $name } 的值只能是 "none"、"reveal"
 config-update-channel-invalid = { $name } 的值只能是 "stable" 或 "beta"，已忽略
 config-ui-density-invalid = { $name } 的值只能是 "compact" 或 "comfortable"，已忽略
 config-outline-side-invalid = { $name } 的值只能是 "left" 或 "right"，已忽略
+config-status-bar-mode-invalid = { $name } 的值只能是 "hidden"、"bar" 或 "floating"，已忽略
+config-text-direction-invalid = { $name } 的值只能是 "auto"、"ltr" 或 "rtl"，已忽略

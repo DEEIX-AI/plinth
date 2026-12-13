@@ -230,7 +230,8 @@ impl App {
                     | SettingsPart::Page(_)
                     | SettingsPart::Result(_)
                     | SettingsPart::Switch(_)
-                    | SettingsPart::SubpageEntry(_)
+                    | SettingsPart::StatusBarReset
+                    | SettingsPart::StatusBarChip(_)
                     | SettingsPart::Action(_)
                     | SettingsPart::FontMenu(_)
                     | SettingsPart::Field(_)
@@ -276,21 +277,30 @@ impl App {
             self.set_cursor_icon(CursorIcon::Pointer);
             return;
         }
-        let in_text = self.editor.active.is_some()
-            && self.active_shows_text()
-            && !matches!(
-                self.pointer.hover,
-                Hover::TreeRow(_) | Hover::Sticky(_) | Hover::Folded(_) | Hover::LongLine(_)
-            )
-            && self.layout.text.contains(x, y)
-            && !self.layout.search.contains(x, y)
-            && !(self.overlays.picker.open && self.layout.picker.contains(x, y))
-            && !self.over_corner_card(x, y)
-            && x < self.layout.editor.right() - SCROLLBAR_HIT
-            || self.over_diff_text(x, y) && x < self.layout.editor.right() - SCROLLBAR_HIT;
+        let in_capsule = self
+            .hits
+            .status_capsules
+            .iter()
+            .any(|capsule| capsule.contains(x, y))
+            || crate::layout::hit(&self.hits.status, x, y).is_some();
+        let in_text = !in_capsule
+            && (self.editor.active.is_some()
+                && self.active_shows_text()
+                && !matches!(
+                    self.pointer.hover,
+                    Hover::TreeRow(_) | Hover::Sticky(_) | Hover::Folded(_) | Hover::LongLine(_)
+                )
+                && self.layout.text.contains(x, y)
+                && !self.layout.search.contains(x, y)
+                && !(self.overlays.picker.open && self.layout.picker.contains(x, y))
+                && !self.over_corner_card(x, y)
+                && x < self.layout.editor.right() - SCROLLBAR_HIT
+                || self.over_diff_text(x, y) && x < self.layout.editor.right() - SCROLLBAR_HIT);
         let in_field = self.field_at(x, y).is_some()
             || matches!(self.pointer.drag, Drag::MarkdownText)
-            || (self.preview.markdown.area.contains(x, y) && self.markdown_link_at(x, y).is_none());
+            || (!in_capsule
+                && self.preview.markdown.area.contains(x, y)
+                && self.markdown_link_at(x, y).is_none());
         let in_property_field = self.focus == Focus::Picker
             && self.overlays.picker.property.is_some()
             && self.overlays.picker.input.view.area.contains(x, y);

@@ -39,8 +39,10 @@ pub struct Hits {
     pub(crate) project: Rect,
     /// 差异标签中的可点击区域（标题栏按钮、折叠的行），绘制时更新。
     pub(crate) diff: Vec<(Rect, DiffTarget)>,
-    /// 状态栏右侧各可点击项的区域。
+    /// 状态栏可点击项的区域。
     pub(crate) status: Vec<(Rect, StatusItem)>,
+    /// 悬浮胶囊状态栏的外框矩形，用于悬停高亮与拦截穿透点击。
+    pub(crate) status_capsules: Vec<Rect>,
     /// 状态栏路径中各段的可点击区域，以及段序号。
     pub(crate) crumbs: Vec<(Rect, usize)>,
     pub(crate) workspace_history: [Rect; 2],
@@ -174,6 +176,7 @@ impl Hits {
             project,
             diff,
             status,
+            status_capsules,
             crumbs,
             workspace_history,
             tree_tools,
@@ -213,6 +216,7 @@ impl Hits {
         } = self;
         start.clear();
         library.clear();
+        status_capsules.clear();
         *suggest_card = None;
         *suggest_token = None;
         *selection_card = None;

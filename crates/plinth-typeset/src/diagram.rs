@@ -10,7 +10,7 @@ use plinth_render::{Color, FontKind, Rect, Stroke};
 
 use super::math::polyline;
 use super::memo::Piece;
-use super::{Cx, Env, Flow as Laid, Item, Out, Para, Scroller};
+use super::{Cx, Env, Flow as Laid, Item, Out, Para, Scroller, TextDirection};
 use plinth_render::rounded_outline;
 
 mod class;
@@ -440,6 +440,8 @@ impl Cx<'_, '_> {
             line: 1.35,
             align: Align::Center,
             keep_spaces: false,
+            first_line_indent: 0.0,
+            direction: TextDirection::Auto,
         };
         let inline = Inline {
             text: text.to_owned(),

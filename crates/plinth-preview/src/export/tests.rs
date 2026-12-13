@@ -17,6 +17,8 @@ fn sample_theme<'a>() -> HtmlTheme<'a> {
         base_size: 16.0,
         line_height: 1.65,
         letter_spacing: 0.0,
+        first_line_indent: 0,
+        text_direction: "auto",
         content_width: 760.0,
         page_size_css: "A4",
     }
@@ -185,6 +187,8 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
                 base_size: f32::NAN,
                 line_height: 1.5,
                 letter_spacing: 0.0,
+                first_line_indent: 0,
+                text_direction: "auto",
                 content_width: 720.0,
                 page_size_css: "A4; } </style><script>alert(5)</script>",
             },
@@ -203,6 +207,72 @@ fn html_and_rich_html_sanitize_css_injection_and_style_breakout() {
         rendered.html.contains("--bg: #ffffff;"),
         "{}",
         rendered.html
+    );
+
+    let mut indented_theme = sample_theme();
+    indented_theme.first_line_indent = 2;
+    indented_theme.text_direction = "rtl";
+    let indented = render_html(
+        "正文第一段。\n\n![img](a.png)\n",
+        "indent",
+        &HtmlExportOptions {
+            title: "Indent",
+            source_dir: None,
+            inline_assets: false,
+            preserve_line_breaks: false,
+            parse_options: Default::default(),
+            theme: indented_theme,
+        },
+    );
+    assert!(
+        indented.html.contains("--base-size: 16.0px;"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("margin-top: calc(var(--base-size) * 2);"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("margin-top: calc(var(--base-size) * 1.75);"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("margin-top: calc(var(--base-size) * 1.5);"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented.html.contains("main > p { text-indent: 2em; }"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented.html.contains("<main dir=\"rtl\">"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("border-inline-start: 3px solid var(--accent);"),
+        "{}",
+        indented.html
+    );
+    assert!(
+        indented
+            .html
+            .contains("main > p:has(> img:only-child) { text-indent: 0; }"),
+        "{}",
+        indented.html
     );
 
     let (_, rich) = render_rich_html(

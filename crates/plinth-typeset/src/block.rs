@@ -67,6 +67,8 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Center => Align::Center,
             },
             keep_spaces,
+            first_line_indent: 0.0,
+            direction: self.text_direction,
         };
         out.anchors.push((slug(&inline.text), y));
         let bar_color = self.colors.elements.heading_rules[index].unwrap_or(self.colors.link);
@@ -75,9 +77,11 @@ impl Cx<'_, '_> {
                 plinth_theme::HeadingAlign::Left => {
                     let bar_w = (size * 0.18).clamp(3.0, 5.0);
                     let gap = (size * 0.42).round();
+                    let rtl = self.text_direction == TextDirection::Rtl;
+                    let text_x = if rtl { x } else { x + bar_w + gap };
                     let flow = self.flow(
                         inline,
-                        x + bar_w + gap,
+                        text_x,
                         y,
                         (width - bar_w - gap).max(1.0),
                         para,
@@ -85,8 +89,9 @@ impl Cx<'_, '_> {
                     );
                     let bar_top = y + size * 0.14;
                     let bar_h = (flow.height - size * 0.24).max(size * 0.7);
+                    let bar_x = if rtl { x + width - bar_w } else { x };
                     out.items.push(Item::Fill {
-                        rect: Rect::new(x, bar_top, bar_w, bar_h),
+                        rect: Rect::new(bar_x, bar_top, bar_w, bar_h),
                         color: bar_color,
                         radius: 1.5,
                     });
@@ -149,7 +154,10 @@ impl Cx<'_, '_> {
         let (bar_color, env, pad_x, pad_y) = match alert {
             Some(alert) => (
                 self.colors.alert(self.dark, alert),
-                env,
+                Env {
+                    allow_first_line_indent: false,
+                    ..env
+                },
                 base * 0.75,
                 (base * 0.55).round(),
             ),
@@ -158,17 +166,20 @@ impl Cx<'_, '_> {
                 Env {
                     color: self.colors.elements.quote_text.unwrap_or(self.colors.muted),
                     strike: false,
+                    allow_first_line_indent: false,
                     ..env
                 },
                 0.0,
                 0.0,
             ),
         };
-        let inner = self.style.quote_indent.map_or_else(
-            || x + if has_bar { bar } else { 0.0 } + base * 0.75,
-            |indent| x + indent,
-        );
-        let room = (width - (inner - x) - pad_x).max(1.0);
+        let rtl = self.text_direction == TextDirection::Rtl;
+        let inset = self
+            .style
+            .quote_indent
+            .unwrap_or((if has_bar { bar } else { 0.0 }) + base * 0.75);
+        let inner = if rtl { x + pad_x } else { x + inset };
+        let room = (width - inset - pad_x).max(1.0);
         let background = self
             .colors
             .elements
@@ -205,9 +216,10 @@ impl Cx<'_, '_> {
                 ..para
             };
             let icon_room = (base * 1.25).round();
+            let title_x = if rtl { inner } else { inner + icon_room };
             let flow = self.flow(
                 &inline,
-                inner + icon_room,
+                title_x,
                 top,
                 (room - icon_room).max(1.0),
                 para,
@@ -215,18 +227,23 @@ impl Cx<'_, '_> {
             );
             title_baseline = flow.first_baseline;
             let cy = title_baseline.map_or(top + base * 0.55, |b| b - base * 0.34);
-            let cx = inner + base * 0.42;
+            let cx = if rtl {
+                inner + room - base * 0.42
+            } else {
+                inner + base * 0.42
+            };
             out.items
                 .push(callout_icon(alert, cx, cy, base * 0.85, bar_color));
             let title_w = self.frame.measure(FontKind::Body, base, title) + icon_room + 10.0;
             let rel_hint = first_block_source(blocks).unwrap_or(0);
+            let link_w = title_w.min(room + 3.0);
+            let link_x = if rtl {
+                inner + room - link_w
+            } else {
+                inner - 3.0
+            };
             out.items.push(Item::Link {
-                rect: Rect::new(
-                    inner - 3.0,
-                    top - 2.0,
-                    title_w.min(room + 3.0),
-                    flow.height + 4.0,
-                ),
+                rect: Rect::new(link_x, top - 2.0, link_w, flow.height + 4.0),
                 url: format!("{CALLOUT}{rel_hint}").into(),
                 underline: None,
             });
@@ -249,6 +266,7 @@ impl Cx<'_, '_> {
             raw.blank_quote_x = previous;
         }
         let height = top + flow.height + pad_y - y;
+        let bar_x = if rtl { x + width - bar } else { x };
         if let Some(idx) = bg_index {
             out.items[idx] = Item::Fill {
                 rect: Rect::new(x, y, width, height),
@@ -256,15 +274,20 @@ impl Cx<'_, '_> {
                 radius: 4.0,
             };
             if has_bar {
+                let radii = if rtl {
+                    [0.0, 4.0, 4.0, 0.0]
+                } else {
+                    [4.0, 0.0, 0.0, 4.0]
+                };
                 out.items.push(Item::Corners {
-                    rect: Rect::new(x, y, bar, height),
+                    rect: Rect::new(bar_x, y, bar, height),
                     color: bar_color,
-                    radii: [4.0, 0.0, 0.0, 4.0],
+                    radii,
                 });
             }
         } else if has_bar {
             out.items.push(Item::Fill {
-                rect: Rect::new(x, y, bar, height),
+                rect: Rect::new(bar_x, y, bar, height),
                 color: bar_color,
                 radius: 0.0,
             });
@@ -358,11 +381,27 @@ impl Cx<'_, '_> {
         }
         let para = self.body_para(env);
         let open = open != self.toggled.contains(&id);
+        let rtl = self.text_direction == TextDirection::Rtl;
         let indent = (base * self.style.list_indent.unwrap_or(1.5)).round();
-        let flow = self.flow(summary, x + indent, y, width - indent, para, &mut out.items);
-        let arrow = if open { "▾" } else { "▸" };
-        out.items
-            .push(self.marker(arrow, x + indent, y, flow.marker_baseline(), para.color));
+        let content_x = if rtl { x } else { x + indent };
+        let content_w = (width - indent).max(1.0);
+        let flow = self.flow(summary, content_x, y, content_w, para, &mut out.items);
+        let arrow = if open {
+            "▾"
+        } else if rtl {
+            "◂"
+        } else {
+            "▸"
+        };
+        let marker_edge = if rtl { x + content_w } else { content_x };
+        out.items.push(self.marker(
+            arrow,
+            marker_edge,
+            rtl,
+            y,
+            flow.marker_baseline(),
+            para.color,
+        ));
         // 整行都能点；排在标题的链接后面，标题里的链接先认。
         out.items.push(Item::Link {
             rect: Rect::new(x, y, width, flow.height),
@@ -373,7 +412,17 @@ impl Cx<'_, '_> {
             return flow;
         }
         let top = y + flow.height + base * 0.5;
-        let inner = self.blocks(blocks, x + indent, top, (width - indent).max(1.0), env, out);
+        let inner = self.blocks(
+            blocks,
+            content_x,
+            top,
+            content_w,
+            Env {
+                allow_first_line_indent: false,
+                ..env
+            },
+            out,
+        );
         Flow {
             height: top + inner.height - y,
             first_baseline: flow.first_baseline,
@@ -393,13 +442,35 @@ impl Cx<'_, '_> {
             line: self.line_height,
             align: Align::None,
             keep_spaces: false,
+            first_line_indent: 0.0,
+            direction: self.text_direction,
+        }
+    }
+
+    /// 构造顶层或容器内段落样式：仅当允许缩进且位于顶层左对齐非纯图片段落时应用首行缩进。
+    pub(super) fn paragraph_para(&self, inline: &Inline, env: Env, keep_spaces: bool) -> Para {
+        let indent = if env.allow_first_line_indent
+            && env.depth == 0
+            && self.first_line_indent > 0.0
+            && matches!(inline.align, Align::None | Align::Left)
+            && !is_image_only_paragraph(inline)
+        {
+            self.base * self.first_line_indent
+        } else {
+            0.0
+        };
+        Para {
+            keep_spaces,
+            first_line_indent: indent,
+            ..self.body_para(env)
         }
     }
 
     /// 画无序列表项的记号，支持实心圆点、短横和方块三种主题样式。
     pub(super) fn bullet(
         &mut self,
-        content_x: f32,
+        edge: f32,
+        rtl: bool,
         top: f32,
         baseline: Option<f32>,
         env: Env,
@@ -407,7 +478,11 @@ impl Cx<'_, '_> {
     ) {
         let base = self.base;
         let mid = baseline.map_or(top + base * 0.75, |b| b - base * 0.35);
-        let cx = content_x - base * 0.95;
+        let cx = if rtl {
+            edge + base * 0.95
+        } else {
+            edge - base * 0.95
+        };
         let color = self.colors.elements.list_marker.unwrap_or(env.color);
         let draw_dot = |out: &mut Vec<Item>, r: f32| {
             out.push(Item::Fill {
@@ -453,6 +528,18 @@ impl Cx<'_, '_> {
     }
 }
 
+fn is_image_only_paragraph(inline: &Inline) -> bool {
+    !inline.images.is_empty()
+        && inline
+            .runs()
+            .filter(|(_, style)| !style.has(Style::SYNTAX))
+            .all(|(range, _)| {
+                inline.text[range]
+                    .chars()
+                    .all(|c| c == plinth_markdown::IMAGE_MARK || c.is_whitespace())
+            })
+}
+
 /// 高项与矮项的分界（逻辑像素，经验值）：高度超过该值的项算「高的」，每次绘制都检查一遍；
 /// 矮的项按上边缘二分查找。
 const TALL: f32 = 120.0;
@@ -494,15 +581,22 @@ pub(crate) struct CodeLineSpan {
     pub(crate) fence: bool,
     /// 该行当前是否绘制（围栏行仅光标位于其上时绘制）。
     pub(crate) shown: bool,
+    /// 代码正文行号（从 `1` 起），围栏行为 `0`。
+    pub(crate) body_line: u32,
 }
 
 /// 围栏代码块原位修补索引。
 pub(crate) struct CodeBoxPatch {
     pub(crate) lang: Box<str>,
     pub(crate) width: f32,
-    pub(crate) pad: f32,
+    pub(crate) code_x: f32,
+    pub(crate) show_numbers: bool,
+    pub(crate) cell: f32,
+    pub(crate) number_size: f32,
+    pub(crate) number_color: Color,
     pub(crate) row: Row,
     pub(crate) bg_item: u32,
+    pub(crate) divider_item: Option<u32>,
     pub(crate) code_item: Option<u32>,
     pub(crate) lines: Vec<CodeLineSpan>,
     pub(crate) raw_len: usize,

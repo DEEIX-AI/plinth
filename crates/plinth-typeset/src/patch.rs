@@ -8,8 +8,9 @@
 
 use std::sync::Arc;
 
+use crate::TextDirection;
 use plinth_markdown::{Align, Block, Inline, Item as ListItem};
-use plinth_render::Rect;
+use plinth_render::{Faux, FontKind, Rect, Stroke};
 
 use super::block::{
     CodeBoxPatch, CodeLineSpan, ListPatch, PatchIndex, TablePatch, fenced_body, first_block_source,
@@ -91,6 +92,7 @@ impl Cx<'_, '_> {
     ) -> bool {
         if !matches!(&raw.kind, RawKind::Fenced(l) if **l == *p.lang)
             || (p.width - width).abs() >= 0.01
+            || p.show_numbers != (self.line_numbers && !matches!(&*p.lang, "latex" | "math"))
             || p.leaf_start != raw.leaf.start
             || !blanks(raw).is_empty()
             || p.lines.len() < 3
@@ -195,6 +197,7 @@ impl Cx<'_, '_> {
             let item_start = new_items.len() as u32;
             let tb_start = self.text.len();
             let ch_start = self.chars;
+            let body_line = p.lines[end_k].body_line;
             let mut line_items = Vec::new();
             let flow = self.code_line(
                 line_str,
@@ -204,8 +207,23 @@ impl Cx<'_, '_> {
                 p.row,
                 &mut line_items,
             );
+            if p.show_numbers && body_line > 0 {
+                let number = body_line.to_string();
+                let w = number.len() as f32 * p.cell;
+                let baseline = top + flow.first_baseline.unwrap_or(0.0);
+                new_items.push(Item::Text {
+                    x: p.code_x - p.cell - w,
+                    baseline,
+                    text: number.into(),
+                    font: FontKind::Mono,
+                    faux: Faux::default(),
+                    size: p.number_size,
+                    color: p.number_color,
+                    span: None,
+                });
+            }
             for item in line_items {
-                new_items.push(item.moved(p.pad, top, 0));
+                new_items.push(item.moved(p.code_x, top, 0));
             }
             let item_end = new_items.len() as u32;
             let tb_end = self.text.len();
@@ -221,6 +239,7 @@ impl Cx<'_, '_> {
                 end_state: state,
                 fence: false,
                 shown: true,
+                body_line,
             });
             top += flow.height;
             if state == p.lines[end_k].end_state {
@@ -267,11 +286,29 @@ impl Cx<'_, '_> {
             laid.items.splice(old_items_range.clone(), new_items);
         }
 
+        let tail_end = p.divider_item.map_or(code_idx, |i| i as usize);
+        let new_tail_end = (tail_end as isize + di) as usize;
         let new_code_idx = (code_idx as isize + di) as usize;
         if dy != 0.0 || dc != 0 || ds != 0 {
-            for item in &mut laid.items[new_end..new_code_idx] {
+            for item in &mut laid.items[new_end..new_tail_end] {
                 item.shift_in_place(dy, dc, ds, true);
             }
+        }
+        if let Some(old_div_idx) = p.divider_item {
+            let new_div_idx = (old_div_idx as isize + di) as usize;
+            if dy != 0.0
+                && let Some(Item::Path { rect, strokes, .. }) = laid.items.get_mut(new_div_idx)
+            {
+                rect.h = (rect.h + dy).max(0.0);
+                let mut updated: Vec<Stroke> = strokes.to_vec();
+                for s in &mut updated {
+                    if let Stroke::Line(_, _, _, y2) = s {
+                        *y2 += dy;
+                    }
+                }
+                *strokes = updated.into();
+            }
+            p.divider_item = Some(new_div_idx as u32);
         }
         if dy != 0.0
             && let Some(Item::Fill { rect, .. }) = laid.items.get_mut(p.bg_item as usize)
@@ -338,7 +375,8 @@ impl Cx<'_, '_> {
         env: Env,
         raw: &Raw,
     ) -> bool {
-        if p.start != start
+        if self.text_direction == TextDirection::Rtl
+            || p.start != start
             || list_items.len() != p.entries.len()
             || (p.width - width).abs() >= 0.01
             || (p.base - self.base).abs() >= 0.01
@@ -402,6 +440,7 @@ impl Cx<'_, '_> {
         let inner = Env {
             depth: env.depth + 1,
             strike: false,
+            allow_first_line_indent: false,
             ..env
         };
         let item = &list_items[k];
@@ -455,12 +494,20 @@ impl Cx<'_, '_> {
                 item_out.items.push(self.marker(
                     &marker,
                     content_x,
+                    false,
                     item_top,
                     baseline,
                     marker_color,
                 ));
             }
-            (None, None) => self.bullet(content_x, item_top, baseline, env, &mut item_out.items),
+            (None, None) => self.bullet(
+                content_x,
+                false,
+                item_top,
+                baseline,
+                env,
+                &mut item_out.items,
+            ),
         }
         let new_h = flow.height.max(if item.blocks.is_empty() {
             (base * self.line_height).round()
@@ -604,6 +651,7 @@ impl Cx<'_, '_> {
         if self.table_widths.is_some_and(|w| w.len() == cols) {
             return false;
         }
+        let direction = self.text_direction;
         let para = |header: bool, col: usize| Para {
             font: plinth_render::FontKind::Body,
             weight: None,
@@ -614,6 +662,8 @@ impl Cx<'_, '_> {
             line: 1.5,
             align: aligns.get(col).copied().unwrap_or(Align::None),
             keep_spaces: false,
+            first_line_indent: 0.0,
+            direction,
         };
         let (min, max) = self.apply_live_col_bounds(&p.col_bounds, cols, &live, p.pad_x, |r, c| {
             para(head && r == 0, c)

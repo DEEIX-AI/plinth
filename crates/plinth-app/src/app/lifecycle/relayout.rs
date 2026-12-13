@@ -58,8 +58,8 @@ impl App {
         let prev_w = self.layout.window.w;
         self.sync_sidebar_for_width(prev_w, w);
 
-        // 隐藏状态栏时右栏直接贴到底边，不再保留悬浮边距。
-        let status_height = if self.status_bar_shown() {
+        // 仅在「底部通栏」模式下占固定底栏高度；「悬浮胶囊」与「隐藏」均不压缩正文底边。
+        let status_height = if self.status_bar_mode() == plinth_config::StatusBarMode::Bar {
             STATUS_HEIGHT
         } else {
             0.0

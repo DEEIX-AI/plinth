@@ -12,7 +12,10 @@ impl Setting {
             Setting::RestoreWindow => t!("settings-restore-window"),
             Setting::RemoteImages => t!("settings-remote-images"),
             Setting::UiZoom => t!("settings-ui-zoom"),
-            Setting::StatusBar => t!("settings-status-bar"),
+            Setting::StatusBarMode => t!("settings-status-bar-mode"),
+            Setting::StatusBarShowSelection => t!("settings-status-bar-show-selection"),
+            Setting::StatusBarAutoFade => t!("settings-status-bar-auto-fade"),
+            Setting::TextDirection => t!("settings-text-direction"),
             Setting::LayoutPreset => t!("settings-layout-preset"),
             Setting::TabBarMode => t!("settings-tab-bar-mode"),
             Setting::HideMarkdownExt => t!("settings-hide-markdown-ext"),
@@ -71,6 +74,7 @@ impl Setting {
             Setting::LetterSpacing => t!("settings-letter-spacing"),
             Setting::ContentWidth => t!("settings-content-width"),
             Setting::ParagraphSpacing => t!("settings-paragraph-spacing"),
+            Setting::FirstLineIndent => t!("settings-first-line-indent"),
             Setting::EditorFont => t!("settings-editor-font"),
             Setting::EditorSize => t!("settings-editor-size"),
             Setting::TabWidth => t!("settings-tab-width"),
@@ -135,7 +139,7 @@ impl Setting {
             Setting::KeySearch => t!("settings-key-search"),
             Setting::ExternalFileOpen => t!("settings-external-file-open"),
             Setting::QuitOnLastWindowClose => t!("settings-quit-on-last-window"),
-            Setting::WordCountUnit => t!("settings-word-count-unit"),
+            Setting::WordCountUnit => t!("settings-status-bar-word-count-display"),
             Setting::UiAnimations => t!("settings-ui-animations"),
             Setting::AutoSpaceCjk => t!("settings-auto-space-cjk"),
             Setting::AutoPairCjk => t!("settings-auto-pair-cjk"),
@@ -221,11 +225,6 @@ impl Setting {
                 t!("settings-export-markdown-front-matter")
             }
             Setting::ExportSubpageMarkdownWikilinks => t!("settings-export-markdown-wikilinks"),
-            Setting::StatusBarShowWords => t!("settings-status-bar-show-words"),
-            Setting::StatusBarShowLines => t!("settings-status-bar-show-lines"),
-            Setting::StatusBarShowReadTime => t!("settings-status-bar-show-read-time"),
-            Setting::StatusBarShowModified => t!("settings-status-bar-show-modified"),
-            Setting::StatusBarShowCreated => t!("settings-status-bar-show-created"),
             Setting::StatusBarDateFormat => t!("settings-status-bar-date-format"),
             Setting::SyncFormWorkspace => t!("settings-sync-form-workspace"),
             Setting::SyncFormEnabled => t!("settings-sync-form-enabled"),
@@ -294,6 +293,7 @@ impl Setting {
             Setting::ExportPandocPath => Some(t!("settings-export-pandoc-path-desc")),
             Setting::TerminalModule => Some(t!("settings-terminal-module-desc")),
             Setting::ContentWidth => Some(t!("settings-content-width-desc")),
+            Setting::FirstLineIndent => Some(t!("settings-first-line-indent-desc")),
             Setting::LayoutPreset => Some(t!("settings-layout-preset-desc")),
             Setting::TabBarMode => Some(t!("settings-tab-bar-mode-desc")),
             Setting::HideMarkdownExt => Some(t!("settings-hide-markdown-ext-desc")),
@@ -427,12 +427,11 @@ impl Setting {
             Setting::ExportPresetsManager => Some(t!("settings-export-presets-manager-desc")),
             Setting::ExportSubpagePreset => Some(t!("settings-export-subpage-preset-desc")),
             Setting::ExportSubpageApply => Some(t!("settings-export-subpage-apply-desc")),
-            Setting::StatusBarShowWords => Some(t!("settings-status-bar-show-words-desc")),
-            Setting::StatusBarShowLines => Some(t!("settings-status-bar-show-lines-desc")),
-            Setting::StatusBarShowReadTime => Some(t!("settings-status-bar-show-read-time-desc")),
-            Setting::StatusBarShowModified => Some(t!("settings-status-bar-show-modified-desc")),
-            Setting::StatusBarShowCreated => Some(t!("settings-status-bar-show-created-desc")),
+            Setting::WordCountUnit => Some(t!("settings-status-bar-word-count-display-desc")),
+            Setting::StatusBarShowSelection => Some(t!("settings-status-bar-show-selection-desc")),
             Setting::StatusBarDateFormat => Some(t!("settings-status-bar-date-format-desc")),
+            Setting::StatusBarAutoFade => Some(t!("settings-status-bar-auto-fade-desc")),
+            Setting::TextDirection => Some(t!("settings-text-direction-desc")),
             Setting::SyncFormWorkspace => Some(t!("settings-sync-form-workspace-desc")),
             Setting::SyncFormEnabled => Some(t!("settings-sync-form-enabled-desc")),
             Setting::SyncFormChannel => Some(t!("settings-sync-form-channel-desc")),
@@ -527,7 +526,9 @@ impl Setting {
             | Setting::ExportSubpagePdfPageSize
             | Setting::ExportSubpageImageScale
             | Setting::ExportSubpageMarkdownFrontMatter
+            | Setting::StatusBarMode
             | Setting::StatusBarDateFormat
+            | Setting::TextDirection
             | Setting::TerminalPosition
             | Setting::TerminalTabPosition
             | Setting::UpdateChannel
@@ -536,7 +537,8 @@ impl Setting {
             Setting::LightTheme | Setting::DarkTheme => SettingControl::Choice,
             Setting::RestoreWindow
             | Setting::RemoteImages
-            | Setting::StatusBar
+            | Setting::StatusBarShowSelection
+            | Setting::StatusBarAutoFade
             | Setting::AppMenuButton
             | Setting::HideMarkdownExt
             | Setting::MarkdownHideSyntax
@@ -617,11 +619,6 @@ impl Setting {
             | Setting::ExportSubpagePdfHeaderFooter
             | Setting::ExportSubpageHtmlInlineAssets
             | Setting::ExportSubpageMarkdownWikilinks
-            | Setting::StatusBarShowWords
-            | Setting::StatusBarShowLines
-            | Setting::StatusBarShowReadTime
-            | Setting::StatusBarShowModified
-            | Setting::StatusBarShowCreated
             | Setting::SyncFormEnabled
             | Setting::SyncFormE2ee => SettingControl::Switch,
             Setting::TerminalShell
@@ -637,6 +634,7 @@ impl Setting {
             | Setting::HeadingFont
             | Setting::CodeFont
             | Setting::WordCountUnit
+            | Setting::FirstLineIndent
             | Setting::TerminalOptionAsMeta
             | Setting::StartupBehavior
             | Setting::DefaultFileLocation

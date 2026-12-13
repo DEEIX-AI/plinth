@@ -152,6 +152,7 @@ impl App {
             self.update_block_hover(x, y);
             self.update_seamless_link_hover(x, y);
         }
+        self.update_status_floating_hover(x, y);
         let hover = self.hover_here(x, y);
         self.set_hover(hover);
         if self.terminal.link.is_some() || self.layout.terminal.contains(x, y) {

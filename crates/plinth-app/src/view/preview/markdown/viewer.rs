@@ -566,7 +566,9 @@ fn lay_diagram(
         base,
         line_height: app.markdown_line_height(),
         paragraph_gap: app.markdown_paragraph_gap(),
+        first_line_indent: 0.0,
         letter_spacing: 0.0,
+        text_direction: plinth_typeset::TextDirection::Auto,
         token: &token,
         surface: p.editor_bg,
         accent: p.accent,
@@ -596,6 +598,7 @@ fn lay_diagram(
         color: cx.colors.text,
         depth: 0,
         strike: false,
+        allow_first_line_indent: false,
     };
     cx.diagram_alone(source, zoom, narrow, env)
 }

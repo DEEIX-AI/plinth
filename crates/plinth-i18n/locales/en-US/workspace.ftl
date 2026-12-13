@@ -446,6 +446,42 @@ workspace-status-saving = Saving…
 workspace-status-unsaved = Unsaved
 workspace-status-editing = Editing
 workspace-status-saved = Saved
+workspace-status-outline-tip = Jump to heading in current document
+workspace-status-outline-empty = No headings in document
+workspace-status-position-tip = Go to line
+workspace-status-save-state-tip = File status, version history, and reveal location
+workspace-status-save-saved-title = Saved to disk
+workspace-status-save-unsaved-title = Unsaved changes
+workspace-status-save-unsaved-local = Unsaved document (not yet saved to disk)
+workspace-status-open-history = Browse Version History…
+workspace-status-toggle-readonly = Read-Only
+workspace-status-encoding-tip = Encoding and line endings
+workspace-status-encoding-header = Encoding: { $encoding }
+workspace-status-eol-lf = Unix Line Ending (LF)
+workspace-status-eol-crlf = Windows Line Ending (CRLF)
+workspace-status-reopen-encoding = Reopen with Encoding
+workspace-status-save-encoding = Save with Encoding
+workspace-status-spell-issues =
+    { $count ->
+        [one] 1 issue
+       *[other] { $count } issues
+    }
+workspace-status-spell-clean = No spelling issues
+workspace-status-spell-tip = Spell check actions
+workspace-status-spell-jump-first = Jump to First Issue
+workspace-status-spell-check-now = Recheck Document
+workspace-status-spell-as-you-type = Check Spelling While Typing
+workspace-status-focus-tip = Cycle Focus Mode
+workspace-status-typewriter-tip = Toggle Typewriter Mode
+workspace-status-text-direction-tip = Choose Text Direction
+workspace-status-direction-auto = Auto
+workspace-status-direction-ltr = LTR
+workspace-status-direction-rtl = RTL
+workspace-status-stats-words = Words: { $value }
+workspace-status-stats-chars = Characters (No Spaces): { $value }
+workspace-status-stats-chars-spaces = Characters (With Spaces): { $value }
+workspace-status-stats-lines = Lines: { $value }
+workspace-status-stats-read-time = Reading Time: ~{ $minutes } min
 workspace-reopen-discard = Discard Changes and Reopen
 workspace-reopen-confirm = Discard changes and reopen with a different encoding?
 workspace-reopen-confirm-detail = All unsaved changes will be lost.

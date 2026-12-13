@@ -413,8 +413,12 @@ impl App {
             | Setting::MarkdownMathLatexDelimiters
             | Setting::MarkdownMathAlign => !self.markdown_math_enabled_on(),
             Setting::MarkdownDiagramCollapseTall => !self.markdown_mermaid_enabled_on(),
+            Setting::WordCountUnit | Setting::StatusBarShowSelection => {
+                self.status_bar_mode() == plinth_config::StatusBarMode::Hidden
+            }
             Setting::StatusBarDateFormat => {
-                !self.status_bar_show_modified() && !self.status_bar_show_created()
+                self.status_bar_mode() == plinth_config::StatusBarMode::Hidden
+                    || (!self.status_bar_show_modified() && !self.status_bar_show_created())
             }
             setting if setting.is_sync_form_input() => !self.sync_form_can_edit(),
             _ => false,
@@ -426,12 +430,8 @@ impl App {
             Setting::RestoreWindow => self.config.restore_window != Some(false),
             Setting::RemoteImages => self.config.markdown_remote_images != Some(false),
             Setting::ImageLocalizeRemote => self.image_localize_remote_on(),
-            Setting::StatusBar => self.status_bar_shown(),
-            Setting::StatusBarShowWords => self.status_bar_show_words(),
-            Setting::StatusBarShowLines => self.status_bar_show_lines(),
-            Setting::StatusBarShowReadTime => self.status_bar_show_read_time(),
-            Setting::StatusBarShowModified => self.status_bar_show_modified(),
-            Setting::StatusBarShowCreated => self.status_bar_show_created(),
+            Setting::StatusBarShowSelection => self.status_bar_show_selection(),
+            Setting::StatusBarAutoFade => self.status_bar_auto_fade(),
             Setting::HideMarkdownExt => self.config.ui_hide_markdown_extension != Some(false),
             Setting::UiAnimations => self.animations_on(),
             Setting::AppMenuButton => self.app_menu_button_shown(),
@@ -581,17 +581,8 @@ impl App {
             Setting::ImageLocalizeRemote => {
                 self.config.markdown_image_localize_remote = Some(on);
             }
-            Setting::StatusBar => {
-                self.config.status_bar = Some(on);
-                if !on && self.detail_subpage_setting() == Some(Setting::StatusBar) {
-                    self.exit_settings_subpage();
-                }
-            }
-            Setting::StatusBarShowWords => self.config.status_bar_show_words = Some(on),
-            Setting::StatusBarShowLines => self.config.status_bar_show_lines = Some(on),
-            Setting::StatusBarShowReadTime => self.config.status_bar_show_read_time = Some(on),
-            Setting::StatusBarShowModified => self.config.status_bar_show_modified = Some(on),
-            Setting::StatusBarShowCreated => self.config.status_bar_show_created = Some(on),
+            Setting::StatusBarShowSelection => self.config.status_bar_show_selection = Some(on),
+            Setting::StatusBarAutoFade => self.config.status_bar_auto_fade = Some(on),
             Setting::HideMarkdownExt => {
                 self.config.ui_hide_markdown_extension = Some(on);
             }
@@ -816,7 +807,6 @@ impl App {
             setting,
             Setting::LineNumbers
                 | Setting::Outline
-                | Setting::StatusBar
                 | Setting::AppMenuButton
                 | Setting::TerminalModule
                 | Setting::SidebarAutoPeek

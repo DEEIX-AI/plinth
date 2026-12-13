@@ -2,13 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use plinth_config::StatusBarDateFormat;
+use plinth_config::{StatusBarDateFormat, StatusBarMode};
 use plinth_i18n::t;
+
+use crate::layout::StatusBarChip;
 
 use super::*;
 
 pub(super) mod breadcrumb;
 pub(crate) mod language_picker;
+pub(super) mod menus;
 pub(super) mod motion;
 pub(super) mod status_bar;
 pub(crate) mod words;
@@ -90,7 +93,6 @@ fn now_unix_secs() -> i64 {
 }
 
 /// 状态栏的界面状态：临时消息及其期限、可点击的区域、内容切换的过渡。
-#[derive(Default)]
 pub struct StatusState {
     /// 状态栏上的临时消息。
     pub(crate) message: Option<String>,
@@ -105,19 +107,65 @@ pub struct StatusState {
     pub(crate) file_date_gen: u64,
     /// 状态栏显示用的创建/编辑时间戳缓存。
     pub(crate) file_dates: FileDateCache,
+    /// 最近一次可见的状态栏模式，供命令/快捷键重新打开时恢复。
+    pub(crate) last_visible_mode: Option<StatusBarMode>,
+    /// 指针是否悬停在任一悬浮状态栏胶囊内。
+    pub(crate) floating_hover: bool,
+    /// 悬浮状态栏自动淡出当前动画透明系数（0.0 = 闲置淡出，1.0 = 完全清晰）。
+    pub(crate) floating_clarity: f32,
+    /// 悬浮状态栏自动淡出上一次动画采样时刻。
+    pub(crate) floating_fade_at: Option<Instant>,
+}
+
+impl Default for StatusState {
+    fn default() -> Self {
+        Self {
+            message: None,
+            until: None,
+            saved_notice: None,
+            motion: StatusMotion::default(),
+            words: words::Words::default(),
+            file_date_gen: 0,
+            file_dates: FileDateCache::default(),
+            last_visible_mode: None,
+            floating_hover: false,
+            floating_clarity: 1.0,
+            floating_fade_at: None,
+        }
+    }
 }
 
 impl App {
+    pub(crate) fn status_bar_show_position(&self) -> bool {
+        self.config.status_bar_show_position.unwrap_or(false)
+    }
+
+    pub(crate) fn status_bar_show_save_state(&self) -> bool {
+        self.config.status_bar_show_save_state.unwrap_or(true)
+    }
+
+    pub(crate) fn status_bar_show_spell_check(&self) -> bool {
+        self.config.status_bar_show_spell_check.unwrap_or(false)
+    }
+
+    pub(crate) fn status_bar_show_encoding(&self) -> bool {
+        self.config.status_bar_show_encoding.unwrap_or(false)
+    }
+
     pub(crate) fn status_bar_show_words(&self) -> bool {
         self.config.status_bar_show_words.unwrap_or(true)
     }
 
     pub(crate) fn status_bar_show_lines(&self) -> bool {
-        self.config.status_bar_show_lines.unwrap_or(true)
+        self.config.status_bar_show_lines.unwrap_or(false)
     }
 
     pub(crate) fn status_bar_show_read_time(&self) -> bool {
         self.config.status_bar_show_read_time.unwrap_or(true)
+    }
+
+    pub(crate) fn status_bar_show_backlinks(&self) -> bool {
+        self.config.status_bar_show_backlinks.unwrap_or(false)
     }
 
     pub(crate) fn status_bar_show_modified(&self) -> bool {
@@ -128,8 +176,67 @@ impl App {
         self.config.status_bar_show_created.unwrap_or(false)
     }
 
+    pub(crate) fn status_bar_show_focus(&self) -> bool {
+        self.config.status_bar_show_focus.unwrap_or(false)
+    }
+
+    pub(crate) fn status_bar_show_typewriter(&self) -> bool {
+        self.config.status_bar_show_typewriter.unwrap_or(false)
+    }
+
+    pub(crate) fn status_bar_show_text_direction(&self) -> bool {
+        self.config.status_bar_show_text_direction.unwrap_or(false)
+    }
+
+    pub(crate) fn status_bar_show_selection(&self) -> bool {
+        self.config.status_bar_show_selection.unwrap_or(true)
+    }
+
+    pub(crate) fn status_bar_auto_fade(&self) -> bool {
+        self.config.status_bar_auto_fade.unwrap_or(false)
+    }
+
     pub(crate) fn status_bar_date_format(&self) -> StatusBarDateFormat {
         self.config.status_bar_date_format.unwrap_or_default()
+    }
+
+    pub(crate) fn status_bar_chip_on(&self, chip: StatusBarChip) -> bool {
+        match chip {
+            StatusBarChip::Position => self.status_bar_show_position(),
+            StatusBarChip::SaveState => self.status_bar_show_save_state(),
+            StatusBarChip::SpellCheck => self.status_bar_show_spell_check(),
+            StatusBarChip::Encoding => self.status_bar_show_encoding(),
+            StatusBarChip::Words => self.status_bar_show_words(),
+            StatusBarChip::ReadTime => self.status_bar_show_read_time(),
+            StatusBarChip::Lines => self.status_bar_show_lines(),
+            StatusBarChip::Backlinks => self.status_bar_show_backlinks(),
+            StatusBarChip::ModifiedDate => self.status_bar_show_modified(),
+            StatusBarChip::CreatedDate => self.status_bar_show_created(),
+            StatusBarChip::Focus => self.status_bar_show_focus(),
+            StatusBarChip::Typewriter => self.status_bar_show_typewriter(),
+            StatusBarChip::TextDirection => self.status_bar_show_text_direction(),
+        }
+    }
+
+    pub(in crate::app) fn toggle_status_bar_chip(&mut self, chip: StatusBarChip) {
+        let next = !self.status_bar_chip_on(chip);
+        match chip {
+            StatusBarChip::Position => self.config.status_bar_show_position = Some(next),
+            StatusBarChip::SaveState => self.config.status_bar_show_save_state = Some(next),
+            StatusBarChip::SpellCheck => self.config.status_bar_show_spell_check = Some(next),
+            StatusBarChip::Encoding => self.config.status_bar_show_encoding = Some(next),
+            StatusBarChip::Words => self.config.status_bar_show_words = Some(next),
+            StatusBarChip::ReadTime => self.config.status_bar_show_read_time = Some(next),
+            StatusBarChip::Lines => self.config.status_bar_show_lines = Some(next),
+            StatusBarChip::Backlinks => self.config.status_bar_show_backlinks = Some(next),
+            StatusBarChip::ModifiedDate => self.config.status_bar_show_modified = Some(next),
+            StatusBarChip::CreatedDate => self.config.status_bar_show_created = Some(next),
+            StatusBarChip::Focus => self.config.status_bar_show_focus = Some(next),
+            StatusBarChip::Typewriter => self.config.status_bar_show_typewriter = Some(next),
+            StatusBarChip::TextDirection => self.config.status_bar_show_text_direction = Some(next),
+        }
+        self.save_config();
+        self.request_redraw();
     }
 
     pub(in crate::app) fn mark_document_saved(&mut self, id: DocumentId) {
@@ -200,6 +307,94 @@ impl App {
             None
         } else {
             Some(due)
+        }
+    }
+
+    fn status_floating_target_clarity(&self) -> f32 {
+        let menu_open = matches!(self.overlays.menu_button, Some(MenuButton::Status(_)));
+        if !self.status_bar_auto_fade() || self.status.floating_hover || menu_open {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// 悬浮状态栏胶囊当前应采用的总体不透明度（关闭自动淡出时恒为 `1.0`）。
+    pub(crate) fn status_floating_alpha(&self) -> f32 {
+        if self.status_bar_mode() != StatusBarMode::Floating || !self.status_bar_auto_fade() {
+            return 1.0;
+        }
+        let target = self.status_floating_target_clarity();
+        let clarity = if self.animations_on() {
+            self.status.floating_clarity
+        } else {
+            target
+        };
+        0.38 + 0.62 * clarity.clamp(0.0, 1.0)
+    }
+
+    /// 更新鼠标是否位于悬浮状态栏胶囊内；配合自动淡出在悬停时清晰显示。
+    pub(in crate::app) fn update_status_floating_hover(&mut self, x: f32, y: f32) {
+        let hovered = self.status_bar_mode() == StatusBarMode::Floating
+            && self
+                .hits
+                .status_capsules
+                .iter()
+                .any(|capsule| capsule.contains(x, y));
+        if hovered == self.status.floating_hover {
+            return;
+        }
+        self.status.floating_hover = hovered;
+        if self.status_bar_auto_fade() {
+            if self.animations_on() {
+                self.status.floating_fade_at = Some(Instant::now());
+            } else {
+                self.status.floating_clarity = if hovered { 1.0 } else { 0.0 };
+                self.status.floating_fade_at = None;
+            }
+            self.request_redraw();
+        }
+    }
+
+    /// 推进悬浮状态栏自动淡出动画；尚未到达目标时返回下一帧预期时刻。
+    pub(in crate::app) fn status_fade_tick(&mut self, now: Instant) -> Option<Instant> {
+        if self.status_bar_mode() != StatusBarMode::Floating || !self.status_bar_auto_fade() {
+            self.status.floating_fade_at = None;
+            return None;
+        }
+        let target = self.status_floating_target_clarity();
+        if !self.animations_on() {
+            if (self.status.floating_clarity - target).abs() > 0.001 {
+                self.status.floating_clarity = target;
+                self.request_redraw();
+            }
+            self.status.floating_fade_at = None;
+            return None;
+        }
+        let Some(prev) = self.status.floating_fade_at else {
+            if (self.status.floating_clarity - target).abs() > 0.005 {
+                self.status.floating_fade_at = Some(now);
+                return Some(now + web_time::Duration::from_millis(16));
+            }
+            return None;
+        };
+        let dt = now.saturating_duration_since(prev).as_secs_f32().min(0.05);
+        self.status.floating_fade_at = Some(now);
+        let speed = if target > self.status.floating_clarity {
+            8.0
+        } else {
+            4.5
+        };
+        let delta = target - self.status.floating_clarity;
+        if delta.abs() <= speed * dt + 0.005 {
+            self.status.floating_clarity = target;
+            self.status.floating_fade_at = None;
+            self.request_redraw();
+            None
+        } else {
+            self.status.floating_clarity += delta.signum() * speed * dt;
+            self.request_redraw();
+            Some(now + web_time::Duration::from_millis(16))
         }
     }
 }

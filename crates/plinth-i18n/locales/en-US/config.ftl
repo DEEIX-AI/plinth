@@ -48,6 +48,7 @@ config-label-contrast = contrast
 config-label-line-height = line height
 config-label-content-width = content width
 config-label-paragraph-spacing = paragraph spacing
+config-label-first-line-indent = first-line indent
 
 config-label-letter-spacing = letter spacing
 config-drop-file-action-invalid = { $name } must be "open", "insertLink", or "ask"
@@ -74,3 +75,5 @@ config-export-after-action-invalid = { $name } must be "none", "reveal", or "ope
 config-update-channel-invalid = { $name } must be "stable" or "beta"; ignored
 config-ui-density-invalid = { $name } must be "compact" or "comfortable"; ignored
 config-outline-side-invalid = { $name } must be "left" or "right"; ignored
+config-status-bar-mode-invalid = { $name } must be "hidden", "bar", or "floating"; ignored
+config-text-direction-invalid = { $name } must be "auto", "ltr", or "rtl"; ignored

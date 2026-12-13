@@ -193,6 +193,26 @@ impl App {
             .unwrap_or(self.theme_variant().style.paragraph_gap)
     }
 
+    /// 返回顶层纯文本段落首行缩进（字符 / `em`，0–8，默认 0 关闭）。
+    pub(crate) fn markdown_first_line_indent(&self) -> u8 {
+        self.config.markdown_first_line_indent.unwrap_or(0).min(8)
+    }
+
+    /// 返回 Markdown 正文段落方向（`Auto` / `Ltr` / `Rtl`）。
+    pub(crate) fn markdown_text_direction(&self) -> plinth_config::TextDirection {
+        self.config.markdown_text_direction.unwrap_or_default()
+    }
+
+    /// 设置 Markdown 正文段落方向并写回配置。
+    pub(in crate::app) fn set_markdown_text_direction(
+        &mut self,
+        direction: plinth_config::TextDirection,
+    ) {
+        self.config.markdown_text_direction = Some(direction);
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 设置 Markdown 行高并写回配置；`None` 表示自动（跟随主题）。
     pub(in crate::app) fn set_markdown_line_height(&mut self, value: Option<f32>) {
         self.config.markdown_line_height = value;
@@ -238,6 +258,13 @@ impl App {
         self.request_redraw();
     }
 
+    /// 设置 Markdown 顶层纯文本段落首行缩进字符数并写回配置。
+    pub(in crate::app) fn set_markdown_first_line_indent(&mut self, chars: u8) {
+        self.config.markdown_first_line_indent = Some(chars.min(8));
+        self.save_config();
+        self.request_redraw();
+    }
+
     /// 切换底部状态栏显示并写回配置；纯净独立文档窗口仅切换当前窗口显示态。
     pub(in crate::app) fn toggle_status_bar(&mut self) {
         if self.window.standalone_doc {
@@ -246,7 +273,89 @@ impl App {
             self.request_redraw();
             return;
         }
-        self.settings_toggle(crate::layout::Setting::StatusBar);
+        let current = self.status_bar_mode();
+        let next = if current == plinth_config::StatusBarMode::Hidden {
+            self.status
+                .last_visible_mode
+                .filter(|&m| m != plinth_config::StatusBarMode::Hidden)
+                .unwrap_or(plinth_config::StatusBarMode::Floating)
+        } else {
+            self.status.last_visible_mode = Some(current);
+            plinth_config::StatusBarMode::Hidden
+        };
+        self.set_status_bar_mode(next);
+    }
+
+    /// 设置状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）并兼容旧 `editor.statusBar` 配置。
+    pub(in crate::app) fn set_status_bar_mode(&mut self, mode: plinth_config::StatusBarMode) {
+        if mode != plinth_config::StatusBarMode::Hidden {
+            self.status.last_visible_mode = Some(mode);
+        }
+        if mode != plinth_config::StatusBarMode::Floating {
+            self.hits.status_capsules.clear();
+        }
+        self.config.status_bar_mode = Some(mode);
+        self.config.status_bar = Some(mode != plinth_config::StatusBarMode::Hidden);
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 恢复状态栏的全部外观、展示芯片、字数统计与日期格式为默认值。
+    pub(in crate::app) fn reset_status_bar_defaults(&mut self) {
+        self.config.status_bar_mode = None;
+        self.config.status_bar = None;
+        self.config.status_bar_show_position = None;
+        self.config.status_bar_show_save_state = None;
+        self.config.status_bar_show_spell_check = None;
+        self.config.status_bar_show_encoding = None;
+        self.config.status_bar_show_words = None;
+        self.config.status_bar_show_lines = None;
+        self.config.status_bar_show_read_time = None;
+        self.config.status_bar_show_backlinks = None;
+        self.config.status_bar_show_modified = None;
+        self.config.status_bar_show_created = None;
+        self.config.status_bar_show_focus = None;
+        self.config.status_bar_show_typewriter = None;
+        self.config.status_bar_show_text_direction = None;
+        self.config.status_bar_show_selection = None;
+        self.config.status_bar_date_format = None;
+        self.config.status_bar_auto_fade = None;
+        self.config.ui_word_count_unit = None;
+        self.status.last_visible_mode = None;
+        self.save_config();
+        self.relayout();
+        self.request_redraw();
+    }
+
+    /// 返回状态栏设置（模式、展示芯片、字数单位、日期格式、自动淡出）是否全部处于默认状态。
+    pub(crate) fn status_bar_is_default(&self) -> bool {
+        let default_mode = if matches!(
+            self.effective_layout_preset(),
+            plinth_config::LayoutPreset::Workbench
+        ) {
+            plinth_config::StatusBarMode::Floating
+        } else {
+            plinth_config::StatusBarMode::Hidden
+        };
+        self.status_bar_mode() == default_mode
+            && !self.status_bar_show_position()
+            && self.status_bar_show_save_state()
+            && !self.status_bar_show_spell_check()
+            && !self.status_bar_show_encoding()
+            && self.status_bar_show_words()
+            && !self.status_bar_show_lines()
+            && self.status_bar_show_read_time()
+            && !self.status_bar_show_backlinks()
+            && self.status_bar_show_modified()
+            && !self.status_bar_show_created()
+            && !self.status_bar_show_focus()
+            && !self.status_bar_show_typewriter()
+            && !self.status_bar_show_text_direction()
+            && self.status_bar_show_selection()
+            && !self.status_bar_auto_fade()
+            && self.status_bar_date_format() == plinth_config::StatusBarDateFormat::default()
+            && self.word_count_unit() == plinth_config::WordCountUnit::Words
     }
 
     /// 应用主题选择：`Auto` 交由系统决定，`Dark`、`Light` 固定为指定外观。
@@ -420,6 +529,17 @@ impl App {
         self.preview.markdown.memo = plinth_typeset::Memo::default();
         self.apply_font_sizes();
         Ok(())
+    }
+}
+
+/// 把配置层的段落方向枚举映射为排版层的文字方向。
+pub(crate) fn to_typeset_text_direction(
+    direction: plinth_config::TextDirection,
+) -> plinth_typeset::TextDirection {
+    match direction {
+        plinth_config::TextDirection::Auto => plinth_typeset::TextDirection::Auto,
+        plinth_config::TextDirection::Ltr => plinth_typeset::TextDirection::Ltr,
+        plinth_config::TextDirection::Rtl => plinth_typeset::TextDirection::Rtl,
     }
 }
 

@@ -35,6 +35,8 @@ pub const LETTER_SPACING_OPTIONS: [f32; 6] = [-0.05, -0.025, 0.0, 0.025, 0.05, 0
 pub const CONTENT_WIDTH_OPTIONS: [u16; 5] = [640, 768, 1024, 1280, 1536];
 /// 外观页「段落间距」的可选预设值（Tailwind v3 间距比例，em）。
 pub const PARAGRAPH_SPACING_OPTIONS: [f32; 6] = [0.0, 0.5, 0.75, 1.0, 1.25, 1.5];
+/// 外观页「段落首行缩进」的可选预设值（字符 / `em`，`0` 表示关闭）。
+pub const FIRST_LINE_INDENT_OPTIONS: [u8; 4] = [0, 1, 2, 4];
 
 const FONT_SIZE_TIER_LABELS: [Label; 6] = [
     || t!("settings-font-size-xs"),
@@ -228,6 +230,15 @@ pub fn paragraph_spacing_label(value: Option<f32>) -> String {
     }
 }
 
+/// 格式化段落首行缩进选项的显示文本。
+pub fn first_line_indent_label(chars: u8) -> String {
+    if chars == 0 {
+        t!("settings-first-line-indent-off").to_owned()
+    } else {
+        t!("settings-first-line-indent-chars", count = chars).to_owned()
+    }
+}
+
 fn format_number(value: f32) -> String {
     let text = format!("{value:.3}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
@@ -247,7 +258,14 @@ pub enum Setting {
     RestoreWindow,
     RemoteImages,
     UiZoom,
-    StatusBar,
+    /// 外观 → 界面：状态栏显示模式（隐藏 / 底部通栏 / 悬浮胶囊）。
+    StatusBarMode,
+    /// 外观 → 状态栏：有选中文字时显示“已选 / 总数”。
+    StatusBarShowSelection,
+    /// 外观 → 状态栏：悬浮胶囊闲置时自动淡出。
+    StatusBarAutoFade,
+    /// 外观 → 排版：正文段落方向与块级 RTL 镜像。
+    TextDirection,
     /// 整体界面布局预设（极简沉浸 / 清透文档 / 全面工作台）。
     LayoutPreset,
     /// 顶栏标签页显示模式（多文档时显示 / 始终显示）。
@@ -336,6 +354,8 @@ pub enum Setting {
     ContentWidth,
     /// 段落间距。
     ParagraphSpacing,
+    /// 顶层纯文本段落首行缩进。
+    FirstLineIndent,
     /// 编辑区字体。
     EditorFont,
     /// 编辑区字号。
@@ -623,17 +643,7 @@ pub enum Setting {
     ExportSubpageMarkdownFrontMatter,
     /// 导入与导出二级页：预设 Markdown 双链转相对链接。
     ExportSubpageMarkdownWikilinks,
-    /// 外观 → 状态栏二级页：显示字数统计。
-    StatusBarShowWords,
-    /// 外观 → 状态栏二级页：显示行数。
-    StatusBarShowLines,
-    /// 外观 → 状态栏二级页：显示预计阅读时间。
-    StatusBarShowReadTime,
-    /// 外观 → 状态栏二级页：显示编辑日期。
-    StatusBarShowModified,
-    /// 外观 → 状态栏二级页：显示创建日期。
-    StatusBarShowCreated,
-    /// 外观 → 状态栏二级页：创建/编辑日期格式。
+    /// 状态栏：创建/编辑日期格式。
     StatusBarDateFormat,
     /// 同步二级页：当前工作区与托管状态摘要。
     SyncFormWorkspace,
@@ -717,7 +727,6 @@ impl Setting {
                 }
             }
             for (entry, page) in [
-                (Setting::StatusBar, SettingsPage::Appearance),
                 (Setting::ExportPresetsManager, SettingsPage::ImportExport),
                 (Setting::SyncProfileForm, SettingsPage::Workspaces),
             ] {
@@ -912,6 +921,18 @@ const SYNC_CHANNEL_LABELS: [Label; 4] = [
     || t!("settings-sync-channel-webdav"),
 ];
 
+const STATUS_BAR_MODE_LABELS: [Label; 3] = [
+    || t!("settings-status-bar-mode-hidden"),
+    || t!("settings-status-bar-mode-bar"),
+    || t!("settings-status-bar-mode-floating"),
+];
+
+const TEXT_DIRECTION_LABELS: [Label; 3] = [
+    || t!("settings-text-direction-auto"),
+    || t!("settings-text-direction-ltr"),
+    || t!("settings-text-direction-rtl"),
+];
+
 const STATUS_BAR_DATE_FORMAT_LABELS: [Label; 4] = [
     || t!("settings-status-bar-date-format-relative"),
     || t!("settings-status-bar-date-format-short"),
@@ -942,7 +963,9 @@ impl Setting {
             Setting::LayoutPreset => Some(&LAYOUT_PRESET_LABELS),
             Setting::TabBarMode => Some(&TAB_BAR_MODE_LABELS),
             Setting::TreeMenuStyle => Some(&TREE_MENU_STYLE_LABELS),
+            Setting::StatusBarMode => Some(&STATUS_BAR_MODE_LABELS),
             Setting::StatusBarDateFormat => Some(&STATUS_BAR_DATE_FORMAT_LABELS),
+            Setting::TextDirection => Some(&TEXT_DIRECTION_LABELS),
             Setting::AutoSave => Some(&AUTO_SAVE_LABELS),
             Setting::TrashDestination => Some(&TRASH_DESTINATION_LABELS),
             Setting::DefaultFileExtension => Some(&DEFAULT_FILE_EXT_LABELS),

@@ -174,7 +174,15 @@ pub fn key(f: impl FnOnce(&mut DefaultHasher)) -> u64 {
 impl Para {
     fn hash_into(&self, h: &mut DefaultHasher) {
         let c = self.color;
-        for v in [self.size, self.line, c.r, c.g, c.b, c.a] {
+        for v in [
+            self.size,
+            self.line,
+            self.first_line_indent,
+            c.r,
+            c.g,
+            c.b,
+            c.a,
+        ] {
             v.to_bits().hash(h);
         }
         self.bold.hash(h);
@@ -183,6 +191,7 @@ impl Para {
         self.weight.hash(h);
         self.align.hash(h);
         self.keep_spaces.hash(h);
+        self.direction.hash(h);
     }
 }
 

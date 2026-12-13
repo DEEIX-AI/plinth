@@ -589,6 +589,8 @@ impl App {
                 }
             }
             UserEvent::CloseConfirmed(ok) => self.close_confirmed(ok),
+            #[cfg(not(target_arch = "wasm32"))]
+            UserEvent::ReplaceTheme(path) => self.replace_theme_file(&path),
             UserEvent::FolderDropAsk(path, into) => self.ask_folder_drop(&path, into),
             UserEvent::FolderDropped(path, into, add, remember) => {
                 self.folder_drop_chosen(&path, into, add, remember);
@@ -745,6 +747,7 @@ impl App {
         earliest(&mut wake, self.terminal_settle_tick(now));
         earliest(&mut wake, self.auto_save_tick(now));
         earliest(&mut wake, self.saved_notice_tick(now));
+        earliest(&mut wake, self.status_fade_tick(now));
         let copying = self.copy_tick(now);
         earliest(&mut wake, copying);
 

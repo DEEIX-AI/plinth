@@ -396,6 +396,9 @@ impl App {
             MenuTarget::LetterSpacing => letter_spacing_menu(),
             MenuTarget::ContentWidth => content_width_menu(),
             MenuTarget::ParagraphSpacing => paragraph_spacing_menu(),
+            MenuTarget::FirstLineIndent => (0..crate::layout::FIRST_LINE_INDENT_OPTIONS.len())
+                .map(|i| MenuEntry::Item(MenuCommand::FirstLineIndent(i), true))
+                .collect(),
             MenuTarget::StartupBehavior => (0..plinth_config::StartupBehavior::ALL.len())
                 .map(|i| MenuEntry::Item(MenuCommand::StartupBehavior(i), true))
                 .collect(),
@@ -875,6 +878,13 @@ impl App {
             MenuTarget::Folder => return,
             MenuTarget::DocumentMore => self.doc_more_menu_entries(),
             MenuTarget::Base(menu) => self.base_menu_entries(menu),
+            other => {
+                if let Some(entries) = self.status_menu_entries(other) {
+                    entries
+                } else {
+                    return;
+                }
+            }
         };
 
         // 菜单上显示的快捷键按菜单弹出的位置取：文件树中取文件树的键位，编辑区中取编辑区的键位。
@@ -885,6 +895,7 @@ impl App {
             MenuTarget::Editor(_)
             | MenuTarget::Diff(..)
             | MenuTarget::Markdown
+            | MenuTarget::DocumentMore
             | MenuTarget::TableHandle { .. } => Context::Editor,
             MenuTarget::Terminal(_) | MenuTarget::TerminalTab(_) => Context::Terminal,
             MenuTarget::SearchResult(..) => Context::Panel,
@@ -905,6 +916,7 @@ impl App {
                 | MenuTarget::LetterSpacing
                 | MenuTarget::ContentWidth
                 | MenuTarget::ParagraphSpacing
+                | MenuTarget::FirstLineIndent
                 | MenuTarget::StartupBehavior
                 | MenuTarget::DefaultFileLocation
                 | MenuTarget::MarkdownDropFileAction
@@ -920,6 +932,9 @@ impl App {
                 | MenuTarget::OptionAsMeta
                 | MenuTarget::Font(_)
                 | MenuTarget::DocumentMore
+                | MenuTarget::StatusWords
+                | MenuTarget::StatusTextDirection
+                | MenuTarget::Zoom
         );
         // 设置中下拉选项的菜单不窄于弹出它的控件。
         let control = match target {
@@ -932,6 +947,7 @@ impl App {
             MenuTarget::LetterSpacing => Some(Setting::LetterSpacing),
             MenuTarget::ContentWidth => Some(Setting::ContentWidth),
             MenuTarget::ParagraphSpacing => Some(Setting::ParagraphSpacing),
+            MenuTarget::FirstLineIndent => Some(Setting::FirstLineIndent),
             MenuTarget::StartupBehavior => Some(Setting::StartupBehavior),
             MenuTarget::DefaultFileLocation => Some(Setting::DefaultFileLocation),
             MenuTarget::MarkdownDropFileAction => Some(Setting::MarkdownDropFileAction),

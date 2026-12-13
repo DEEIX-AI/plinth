@@ -38,6 +38,10 @@ pub struct HtmlTheme<'a> {
     pub line_height: f32,
     /// 字间距（em）。
     pub letter_spacing: f32,
+    /// 顶层纯文本段落首行缩进（字符 / `em`，`0` 为关闭）。
+    pub first_line_indent: u8,
+    /// 双向文本基准方向（`"auto"` / `"ltr"` / `"rtl"`）。
+    pub text_direction: &'a str,
     /// 正文栏宽（像素）。
     pub content_width: f32,
     /// 打印 `@page` 纸张规格（如 `"A4"`、`"Letter"`、`"A5"`）。
@@ -158,6 +162,15 @@ pub fn render_html(
     } else {
         String::new()
     };
+    let first_line_indent = theme.first_line_indent.min(8);
+    let first_line_indent_css = if first_line_indent > 0 {
+        format!(
+            "\nmain > p {{ text-indent: {}em; }}\nmain > p:has(> img:only-child) {{ text-indent: 0; }}",
+            first_line_indent
+        )
+    } else {
+        String::new()
+    };
     let css = format!(
         r#"@page {{ size: {page_size}; margin: 18mm; }}
 :root {{
@@ -170,6 +183,7 @@ pub fn render_html(
   --quote-bg: {quote_bg};
   --body-font: {body_font};
   --code-font: {code_font};
+  --base-size: {base_size:.1}px;
 }}
 * {{ box-sizing: border-box; }}
 body {{
@@ -188,12 +202,13 @@ main {{
 }}
 h1, h2, h3, h4, h5, h6 {{
   line-height: 1.3;
-  margin: 1.5em 0 0.6em;
+  margin: calc(var(--base-size) * 1.25) 0 0.6em;
   break-after: avoid;
 }}
-h1 {{ font-size: 2em; border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
-h2 {{ font-size: 1.5em; border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
-p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}
+h1 {{ font-size: 2em; margin-top: calc(var(--base-size) * 2); border-bottom: 1px solid var(--border); padding-bottom: 0.3em; }}
+h2 {{ font-size: 1.5em; margin-top: calc(var(--base-size) * 1.75); border-bottom: 1px solid var(--border); padding-bottom: 0.25em; }}
+h3 {{ margin-top: calc(var(--base-size) * 1.5); }}
+p, ul, ol, blockquote, table, pre {{ margin: 0.9em 0; }}{first_line_indent_css}
 a {{ color: var(--accent); text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 code {{
@@ -214,10 +229,11 @@ pre code {{ background: transparent; padding: 0; font-size: 0.88em; }}
 blockquote {{
   margin: 1em 0;
   padding: 0.6em 1em;
-  border-left: 3px solid var(--accent);
+  border-inline-start: 3px solid var(--accent);
   background: var(--quote-bg);
   color: var(--muted);
-  border-radius: 0 6px 6px 0;
+  border-start-end-radius: 6px;
+  border-end-end-radius: 6px;
   break-inside: avoid;
 }}
 table {{
@@ -228,7 +244,7 @@ table {{
 th, td {{
   border: 1px solid var(--border);
   padding: 8px 12px;
-  text-align: left;
+  text-align: start;
 }}
 th {{ background: var(--code-bg); font-weight: 600; }}
 hr {{ border: none; border-top: 1px solid var(--border); margin: 1.8em 0; }}
@@ -239,10 +255,15 @@ img {{ max-width: 100%; height: auto; border-radius: 6px; break-inside: avoid; }
 }}"#,
     );
 
+    let dir = match theme.text_direction {
+        "ltr" => "ltr",
+        "rtl" => "rtl",
+        _ => "auto",
+    };
     let mut html = String::with_capacity(css.len() + body_html.len() + 256);
     let _ = write!(
         html,
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main>\n{body_html}\n</main>\n</body>\n</html>\n",
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<style>\n{css}\n</style>\n</head>\n<body>\n<main dir=\"{dir}\">\n{body_html}\n</main>\n</body>\n</html>\n",
         escape_html_attr(title)
     );
 

@@ -204,13 +204,15 @@ impl App {
     )]
     /// 将当前随机主题草稿导出为 `theme.toml` 并安装到本地主题目录。
     pub(crate) fn save_theme_mix(&mut self) {
+        use crate::theme::install::InstallError;
+
         let Some(recipe) = self.settings.theme_mixer.recipe.clone() else {
             return;
         };
         let zh = plinth_i18n::locale() == plinth_i18n::Locale::ZhCn;
         let summary = recipe.summary(zh);
         let result = crate::theme::registry::ensure_directory()
-            .map_err(|e| e.to_string())
+            .map_err(|e| InstallError::Io(e.to_string()))
             .and_then(|root| {
                 let mut salt = (recipe.seed & 0xFFFF) as u32;
                 let id = loop {
@@ -244,7 +246,7 @@ impl App {
             Err(error) => {
                 self.notify(
                     NoticeKind::Error,
-                    t!("settings-theme-install-failed", error = error),
+                    t!("settings-theme-install-failed", error = error.message()),
                 );
             }
         }
@@ -256,15 +258,51 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn install_theme_file(&mut self, path: &std::path::Path) {
-        self.finish_theme_install(
-            crate::theme::registry::ensure_directory()
-                .map_err(|e| e.to_string())
-                .and_then(|root| crate::theme::install::local(path, &root)),
-        );
+        use crate::theme::install::InstallError;
+
+        let result = crate::theme::registry::ensure_directory()
+            .map_err(|e| InstallError::Io(e.to_string()))
+            .and_then(|root| crate::theme::install::local(path, &root));
+        match result {
+            Err(InstallError::AlreadyExists(id)) if self.window.handle.is_some() => {
+                self.confirm_replace_theme(path, &id);
+            }
+            other => self.finish_theme_install(other, false),
+        }
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn finish_theme_install(&mut self, result: Result<String, String>) {
+    fn confirm_replace_theme(&mut self, path: &std::path::Path, id: &str) {
+        use crate::app::AlertButton;
+
+        let message = t!("settings-theme-replace-confirm", id = id);
+        let detail = t!("settings-theme-replace-detail");
+        let buttons = vec![
+            AlertButton::destructive(t!("settings-theme-replace-button")),
+            AlertButton::cancel(t!("common-cancel")),
+        ];
+        let path = path.to_path_buf();
+        self.show_alert(&message, detail, buttons, None, move |index, _| {
+            (index == 0).then(|| UserEvent::ReplaceTheme(path.clone()))
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::app) fn replace_theme_file(&mut self, path: &std::path::Path) {
+        use crate::theme::install::InstallError;
+
+        let result = crate::theme::registry::ensure_directory()
+            .map_err(|e| InstallError::Io(e.to_string()))
+            .and_then(|root| crate::theme::install::local_replace(path, &root));
+        self.finish_theme_install(result, true);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finish_theme_install(
+        &mut self,
+        result: Result<String, crate::theme::install::InstallError>,
+        replaced: bool,
+    ) {
         match result {
             Ok(id) => {
                 self.reload_themes();
@@ -284,11 +322,17 @@ impl App {
                     self.apply_theme(self.theme_choice);
                     self.save_config();
                 }
-                self.notify(NoticeKind::Done, t!("settings-theme-installed", id = id));
+                let notice = if replaced {
+                    t!("settings-theme-replaced", id = id)
+                } else {
+                    t!("settings-theme-installed", id = id)
+                };
+                self.notify(NoticeKind::Done, notice);
+                self.request_redraw();
             }
             Err(error) => self.notify(
                 NoticeKind::Error,
-                t!("settings-theme-install-failed", error = error),
+                t!("settings-theme-install-failed", error = error.message()),
             ),
         }
     }
@@ -313,6 +357,8 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(in crate::app) fn remove_custom_theme(&mut self, custom_index: usize) {
+        use crate::theme::install::InstallError;
+
         if !self.themes.is_user_theme_index(custom_index) {
             return;
         }
@@ -324,7 +370,7 @@ impl App {
             return;
         };
         let result = plinth_config::files::themes_dir()
-            .ok_or_else(|| "Theme directory not found.".to_owned())
+            .ok_or(InstallError::ThemeDirNotFound)
             .and_then(|root| crate::theme::install::remove(&id, &root));
         match result {
             Ok(()) => {
@@ -342,7 +388,7 @@ impl App {
             Err(error) => {
                 self.notify(
                     NoticeKind::Error,
-                    t!("settings-theme-remove-failed", error = error),
+                    t!("settings-theme-remove-failed", error = error.message()),
                 );
             }
         }

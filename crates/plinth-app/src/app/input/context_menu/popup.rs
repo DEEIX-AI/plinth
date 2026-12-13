@@ -975,6 +975,7 @@ impl App {
                         && menu.prop_choices.get(i) == menu.active_filter_prop.as_ref()
                 }
                 MenuCommand::BaseFilterPickOp(op) => menu.active_filter_op == Some(op),
+                _ if self.status_menu_checked(command) => true,
                 _ => false,
             };
         }
@@ -986,6 +987,7 @@ impl App {
                     MenuTarget::Indent(id)
                     | MenuTarget::LineEnding(id)
                     | MenuTarget::Encoding(id)
+                    | MenuTarget::StatusEncodingEol(id)
                     | MenuTarget::ReopenEncoding(id)
                     | MenuTarget::SaveEncoding(id)
                     | MenuTarget::Language(id),
@@ -1006,6 +1008,7 @@ impl App {
                 MenuCommand::UseLanguage(i) => (plinth_syntax::languages().get(i))
                     .is_some_and(|l| std::ptr::eq(*l, doc.highlighter.language())),
                 MenuCommand::UsePlainText => doc.highlighter.language().id == "text",
+                _ if self.status_menu_checked(command) => true,
                 _ => false,
             };
         }
@@ -1249,6 +1252,9 @@ impl App {
                         .all(|&v| (cur - v).abs() >= 0.0005)
                 })
             }
+            MenuCommand::FirstLineIndent(i) => crate::layout::FIRST_LINE_INDENT_OPTIONS
+                .get(i)
+                .is_some_and(|&v| v == self.markdown_first_line_indent()),
             MenuCommand::FontDefault | MenuCommand::Font(_) | MenuCommand::FallbackFont(_) => {
                 let Some(ContextMenu {
                     target: MenuTarget::Font(setting),
@@ -1268,6 +1274,7 @@ impl App {
                     _ => list.is_empty(),
                 }
             }
+            _ if self.status_menu_checked(command) => true,
             _ => false,
         }
     }
