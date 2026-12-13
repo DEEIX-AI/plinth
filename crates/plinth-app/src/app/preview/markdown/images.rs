@@ -35,7 +35,7 @@ pub(crate) enum ImageSlot {
 
 /// 切换文档时最多保留的本地图片缓存数量与渲染像素总字节上限。
 const RECENT_IMAGE_SLOTS: usize = 12;
-const RECENT_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+const RECENT_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
 impl App {
     pub(in crate::app) fn copy_image_pixels(&mut self, path: PathBuf) {
@@ -339,6 +339,12 @@ impl ImagePool {
     /// 清空内嵌图片集合。
     pub(super) fn clear_embedded(&mut self) {
         self.embedded.clear();
+    }
+
+    /// 释放跨文档保留的近期已渲染图片像素缓存。
+    pub(crate) fn clear_recent(&mut self) {
+        self.recent.clear();
+        self.recent_bytes = 0;
     }
 
     /// 接收后台读取或探尺寸完成的结果；若加载期间缓存已被作废则忽略，返回是否已应用。

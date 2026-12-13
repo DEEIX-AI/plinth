@@ -241,6 +241,8 @@ pub(crate) struct MarkdownPreview {
     /// 后台正在扫描的拼写检查键与结果通道。
     pub(crate) spell_pending_key: Option<(DocumentId, u64, u64, [u32; 4])>,
     pub(crate) spell_rx: Option<mpsc::Receiver<spell::SpellScanResult>>,
+    /// 当前文档是否包含 Base 嵌入块的按 `(doc, parse_serial)` 缓存，避免每帧递归遍历整棵 AST。
+    base_embeds_cache: Option<(Option<DocumentId>, usize, bool)>,
     /// 用户主动触发「立即检查文档」后，扫描结束时在状态栏播报检查结果。
     pub(crate) spell_announce_result: bool,
 }
@@ -378,6 +380,7 @@ impl Default for MarkdownPreview {
             spell_deco_key: None,
             spell_pending_key: None,
             spell_rx: None,
+            base_embeds_cache: None,
             spell_announce_result: false,
         }
     }
@@ -540,6 +543,22 @@ impl MarkdownPreview {
         self.checked = self.session.checked_revision;
         self.pending = None;
         self.parse_serial = self.session.parse_serial;
+        self.base_embeds_cache = None;
+    }
+
+    /// 按 `(doc, parse_serial)` 缓存当前已解析文档是否包含 Base 嵌入块，避免每帧遍历整棵 AST。
+    pub(crate) fn has_base_embeds_cached(&mut self, parsed: &Markdown) -> bool {
+        let doc = self.doc;
+        let serial = self.parse_serial;
+        if let Some((cached_doc, cached_serial, has)) = self.base_embeds_cache
+            && cached_doc == doc
+            && cached_serial == serial
+        {
+            return has;
+        }
+        let has = crate::app::preview::base::markdown_has_base_embeds(parsed);
+        self.base_embeds_cache = Some((doc, serial, has));
+        has
     }
 
     /// 统一提交解析结果并同步版本、代数与耗时。
@@ -626,6 +645,7 @@ impl MarkdownPreview {
         }
         self.session.reset(doc);
         self.parse_serial = self.session.parse_serial;
+        self.base_embeds_cache = None;
         self.checked = self.session.checked_revision;
         self.pending = None;
         self.first_parse_since = None;

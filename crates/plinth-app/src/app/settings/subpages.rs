@@ -105,6 +105,11 @@ impl SettingsState {
 impl App {
     /// 清除所有二级详情页状态。
     pub(super) fn clear_settings_subpages(&mut self) {
+        if matches!(self.settings.subpage, Some(ActiveSubpage::Font(_)))
+            && let Some(renderer) = &mut self.frame.renderer
+        {
+            renderer.clear_preview_fonts();
+        }
         self.settings.subpage = None;
     }
 
@@ -143,6 +148,9 @@ impl App {
         if let ActiveSubpage::Font(ref mut font_sub) = state
             && let Some(studio) = font_sub.return_studio.take()
         {
+            if let Some(renderer) = &mut self.frame.renderer {
+                renderer.clear_preview_fonts();
+            }
             self.settings.subpage = Some(ActiveSubpage::ThemeStudio(studio));
             self.settings.scroll = font_sub.return_scroll;
             self.settings.selected = Setting::ThemeStudio;
@@ -155,6 +163,9 @@ impl App {
             return true;
         }
         let is_font = matches!(state, ActiveSubpage::Font(_));
+        if is_font && let Some(renderer) = &mut self.frame.renderer {
+            renderer.clear_preview_fonts();
+        }
         let is_studio = matches!(state, ActiveSubpage::ThemeStudio(_));
         if is_studio {
             self.clear_theme_preview();

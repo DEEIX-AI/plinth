@@ -395,3 +395,31 @@ fn status_bar_popovers_narrow_degradation_and_text_direction_setting() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn active_heading_summary_caches_by_doc_revision_and_tracks_caret() {
+    let dir = sample_folder("status-heading-cache");
+    let note = dir.join("note.md");
+    std::fs::write(&note, "# First\nbody\n## Second\nmore\n").unwrap();
+    let mut app = app_with(&note, false);
+
+    assert_eq!(app.active_heading_summary(), Some((0, "First".to_owned())));
+    let cached_key = app.status.headings.borrow().key;
+    assert!(cached_key.is_some());
+    assert_eq!(app.status.headings.borrow().headings.len(), 2);
+
+    use plinth_core::Lines as _;
+
+    let line2 = app.editor.active().unwrap().text().line_col_to_pos(2, 0);
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(line2);
+    assert_eq!(app.active_heading_summary(), Some((1, "Second".to_owned())));
+    assert_eq!(app.status.headings.borrow().key, cached_key);
+
+    let end = app.editor.active().unwrap().text().end_pos();
+    app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(end);
+    app.run(Command::Insert("\n### Third\n".into()));
+    assert_eq!(app.active_heading_summary(), Some((2, "Third".to_owned())));
+    assert_ne!(app.status.headings.borrow().key, cached_key);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

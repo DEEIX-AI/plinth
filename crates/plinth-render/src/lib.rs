@@ -614,6 +614,11 @@ impl Renderer {
         self
     }
 
+    /// 释放字体目录与预览行缓存中打开的临时字面与位图，在离开字体页或关闭设置窗口时调用。
+    pub fn clear_preview_fonts(&mut self) {
+        self.glyphs.borrow_mut().clear_preview();
+    }
+
     /// 返回本渲染器持有的 [`FontSystem`] 句柄，供其他渲染器共享字体与字形缓存。
     pub fn font_system(&self) -> FontSystem {
         FontSystem(Rc::clone(&self.glyphs))
@@ -895,6 +900,8 @@ impl Renderer {
     /// 可以回收），其他平台上释放窗口缓冲，下一帧重建；距上次绘制未到规定时长时不做处理。
     pub fn make_idle_purgeable(&mut self) {
         self.seam = Vec::new();
+        self.row = Vec::new();
+        self.vector.trim();
         #[cfg(not(target_arch = "wasm32"))]
         if let Target::Window(_, presenter) = &mut self.target {
             presenter.make_idle_purgeable();
@@ -928,6 +935,11 @@ impl Renderer {
     /// 调用方在不可见期间不绘制，重新可见后立即重绘一帧（内容可能已被系统回收）。
     /// 离屏渲染时不做处理。
     pub fn set_occluded(&mut self, occluded: bool) {
+        if occluded {
+            self.seam = Vec::new();
+            self.row = Vec::new();
+            self.vector.trim();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Target::Window(_, presenter) = &mut self.target {
             self.stale |= presenter.set_occluded(occluded);

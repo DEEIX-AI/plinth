@@ -134,7 +134,7 @@ pub(super) fn resolve_layout(
     let live_key = (live.as_ref()).map(|l| l.key(app.preedit_at(Focus::Editor)));
     let current_rev = app.editor.active().map(|d| d.revision);
     let active_doc_path = app.editor.active().and_then(|d| d.path.clone());
-    let has_base_embeds = crate::app::preview::base::markdown_has_base_embeds(parsed);
+    let has_base_embeds = app.preview.markdown.has_base_embeds_cached(parsed);
     let base_embeds_rev = if has_base_embeds {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
