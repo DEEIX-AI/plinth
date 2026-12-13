@@ -291,6 +291,22 @@ impl WorkspaceRegistry {
         }
     }
 
+    /// Renames a registered workspace by path, returning `true` when updated.
+    pub fn rename_by_path(&mut self, path: &Path, name: &str) -> bool {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let Some(idx) = self.find_index_by_path(path) else {
+            return false;
+        };
+        if self.workspaces[idx].name == trimmed {
+            return false;
+        }
+        self.workspaces[idx].name = trimmed.to_owned();
+        true
+    }
+
     /// Removes a workspace registration by path without touching any files on disk.
     pub fn remove_by_path(&mut self, path: &Path) -> bool {
         let Some(idx) = self.find_index_by_path(path) else {

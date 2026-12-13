@@ -31,7 +31,7 @@ pub(crate) use popup::{
 };
 pub(crate) use run::TrashOutcome;
 
-const NOTEBOOK_MENU_WIDTH: f32 = 268.0;
+const NOTEBOOK_MENU_WIDTH: f32 = 236.0;
 
 /// 菜单项上显示的文字：标题、右侧对齐的附加数值、标题下方的一行小字，以及悬停提示。
 #[derive(Debug, Clone, PartialEq)]

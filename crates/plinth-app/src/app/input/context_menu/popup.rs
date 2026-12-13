@@ -1272,7 +1272,7 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn workspace_menu_icon_kind(&self, path: &Path) -> WorkspaceMenuIcon {
+    pub(crate) fn workspace_menu_icon_kind(&self, path: &Path) -> WorkspaceMenuIcon {
         if self.workspaces.is_managed(path) {
             WorkspaceMenuIcon::Builtin
         } else if crate::system::detect_sync_provider(path).is_system_managed() {

@@ -203,6 +203,24 @@ fn in_document_outline_uses_overlay_in_narrow_window_and_closes_on_click() {
     assert_eq!(app.layout.outline.w, 0.0);
     assert!(!app.layout.outline_overlay);
 
+    // Re-open overlay and click outside on the editor canvas -> auto-collapses overlay.
+    let reopen_toggle = app.layout.doc_outline_toggle;
+    press(&mut app, reopen_toggle);
+    paint(&mut app);
+    assert!(app.panels.outline.open && app.layout.outline_overlay);
+    let outside_rect = Rect::new(
+        app.layout.outline.right() + 24.0,
+        app.layout.editor.y + 80.0,
+        20.0,
+        20.0,
+    );
+    assert!(app.layout.editor.contains(outside_rect.x, outside_rect.y));
+    assert!(!app.layout.outline.contains(outside_rect.x, outside_rect.y));
+    press(&mut app, outside_rect);
+    paint(&mut app);
+    assert!(!app.panels.outline.open);
+    assert_eq!(app.layout.outline.w, 0.0);
+
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 

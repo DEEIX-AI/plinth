@@ -373,7 +373,7 @@ impl App {
         let count = self.sync_folder_items().len();
         #[cfg(target_arch = "wasm32")]
         let count = 0usize;
-        if let Some(root) = self.editor.root() {
+        if let Some(root) = self.effective_active_workspace_root() {
             let provider = crate::system::detect_sync_provider(root).label();
             t!(
                 "settings-sync-status-active",
@@ -754,8 +754,7 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             let folders = 0usize;
             let workspace = self
-                .editor
-                .root()
+                .effective_active_workspace_root()
                 .map(|r| {
                     let provider = crate::system::detect_sync_provider(r).label();
                     format!("{} ({provider})", r.display())

@@ -102,6 +102,78 @@ fn managed_and_mounted_workspaces_register_without_creating_hidden_dirs_in_exter
 }
 
 #[test]
+fn workspaces_settings_reflect_friendly_names_active_status_and_rename() {
+    use crate::app::dialog::FormKind;
+
+    let root = search_folder("workspaces-identity-and-rename");
+    let external = root.join("ExternalDocs");
+    let managed_dir = root.join("workspace-9");
+    std::fs::create_dir_all(&external).unwrap();
+
+    let mut app = app_with(&external, false);
+    app.register_opened_workspace(&external);
+    app.create_managed_workspace_in(&managed_dir, "Personal Space");
+    let managed_canon = plinth_config::files::canonicalize(&managed_dir).unwrap();
+
+    // 1. Settings list uses friendly registry name (`Personal Space`), not directory basename (`workspace-9`).
+    let items = app.sync_folder_items();
+    let active_idx = items
+        .iter()
+        .position(|item| item.path == managed_canon)
+        .expect("managed workspace present");
+    assert_eq!(items[active_idx].name, "Personal Space");
+    assert!(items[active_idx].managed);
+    assert!(items[active_idx].active);
+
+    // 2. Standalone settings without an editor root falls back to active workspace registry entry.
+    let mut standalone = blank_app(false);
+    standalone.settings.standalone = true;
+    standalone.settings.open = true;
+    standalone.workspaces = app.workspaces.clone();
+    assert!(standalone.editor.root().is_none());
+    assert_eq!(
+        standalone.effective_active_workspace_root(),
+        Some(managed_canon.as_path())
+    );
+    let none_label = plinth_i18n::t!(
+        "settings-sync-status-none",
+        count = standalone.sync_folder_items().len()
+    );
+    assert_ne!(standalone.sync_status_summary_label(), none_label);
+
+    // 3. Removing the active workspace from Settings is a no-op; managed workspace supports renaming.
+    let count_before = app.sync_folder_items().len();
+    app.remove_sync_folder(active_idx);
+    assert_eq!(app.sync_folder_items().len(), count_before);
+
+    app.open_settings();
+    app.settings_show_page(SettingsPage::Workspaces);
+    paint(&mut app);
+    click_part(&mut app, SettingsPart::SyncFolderRename(active_idx));
+    assert_eq!(
+        app.overlays.form_dialog.as_ref().map(|d| &d.kind),
+        Some(&FormKind::RenameWorkspace {
+            path: managed_canon.clone(),
+        })
+    );
+    app.overlays
+        .form_dialog
+        .as_mut()
+        .unwrap()
+        .name
+        .set_text("My Desk");
+    app.submit_form_dialog();
+    assert!(app.overlays.form_dialog.is_none());
+    assert_eq!(
+        app.workspaces.find_by_path(&managed_canon).unwrap().name,
+        "My Desk"
+    );
+    assert_eq!(app.sync_folder_items()[active_idx].name, "My Desk");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn tour_steps_advance_with_keys_and_settle_cleanly() {
     let dir = search_folder("tour-steps");
     let mut app = app_with(&dir, false);

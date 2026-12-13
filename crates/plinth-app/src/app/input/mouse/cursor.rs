@@ -251,6 +251,7 @@ impl App {
                     | SettingsPart::ThemeMixReset
                     | SettingsPart::ThemeSwatch(_)
                     | SettingsPart::SyncFolderOpen(_)
+                    | SettingsPart::SyncFolderRename(_)
                     | SettingsPart::SyncFolderPin(_)
                     | SettingsPart::SyncFolderRemove(_)
                     | SettingsPart::ExtensionToggle(_)

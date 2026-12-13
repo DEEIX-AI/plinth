@@ -327,13 +327,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             outline_rect.x
         };
         if app.layout.outline_overlay {
-            let steps = 6;
-            let span = 10.0_f32;
+            let steps = 10;
+            let span = 20.0_f32;
             let step_w = span / steps as f32;
-            let base_alpha = if app.palette.dark { 0.22 } else { 0.10 };
+            let base_alpha = if app.palette.dark { 0.16 } else { 0.07 };
             for i in 0..steps {
                 let t = i as f32 / steps as f32;
-                let alpha = base_alpha * (1.0 - t) * (1.0 - t);
+                let alpha = base_alpha * (1.0 - t).powi(3);
                 let sx = if left_docked {
                     outline_rect.right() + i as f32 * step_w
                 } else {
@@ -347,13 +347,13 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
             frame.rect(outline_rect, app.palette.editor_bg);
             frame.rect(
                 Rect::new(sep_x, outline_rect.y, 1.0, outline_rect.h),
-                app.palette.chrome_border().alpha(0.6),
+                app.palette.chrome_border().alpha(0.35),
             );
         } else {
             frame.rect(outline_rect, app.palette.editor_bg);
             frame.rect(
                 Rect::new(sep_x, outline_rect.y, 1.0, outline_rect.h),
-                app.palette.chrome_border().alpha(0.55),
+                app.palette.chrome_border().alpha(0.30),
             );
         }
         workspace::outline::draw_outline(app, frame);
@@ -442,7 +442,17 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_tab_drag(app, frame);
     workspace::library::draw_card_drag(app, frame);
 
-    // 新建工作树对话框覆盖整个窗口，打开时同样不绘制悬停提示。
+    // 设置浮层盖住整个窗口（侧栏、编辑区、状态栏）；绘制后直接返回，不再绘制主界面的悬停提示。
+    // 若同时在设置页之上弹出表单对话框（如重命名工作区），先画设置页再将对话框叠画在最上层。
+    if app.settings.open {
+        app.overlays.tooltip.link.take();
+        settings::draw(app, frame);
+        draw_notices(app, frame);
+    } else if app.settings.motion.is_some() {
+        settings::draw(app, frame);
+    }
+
+    // 模态表单对话框覆盖整个窗口（包括设置页），打开时同样不绘制悬停提示。
     app.track_card(Card::Dialog, dialog_open);
     if modal_static
         && app.motion.dialog_card.motion.is_none()
@@ -458,17 +468,9 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
         return;
     }
 
-    // 设置浮层盖住整个窗口（侧栏、编辑区、状态栏）；绘制后直接返回，不再绘制主界面的悬停提示。
-    // 关闭后淡出期间仍继续绘制（`SettingsState::motion`）。
     if app.settings.open {
-        app.overlays.tooltip.link.take();
-        settings::draw(app, frame);
-        draw_notices(app, frame);
         draw_modal(app, frame);
         return;
-    }
-    if app.settings.motion.is_some() {
-        settings::draw(app, frame);
     }
 
     tour::draw(app, frame);

@@ -1137,16 +1137,26 @@ impl App {
                     frame,
                     crate::icons::LucideIcon::Bookmark,
                     (x + 7.5, y + 7.0),
-                    13.5,
+                    14.0,
                     self.palette.accent,
                     clip,
                 ),
-                WorkspaceMenuIcon::Cloud => {
-                    icons::cloud(frame, (x, y + 1.0), self.palette.accent, clip)
-                }
-                WorkspaceMenuIcon::Local => {
-                    icons::solid_folder(frame, (x, y + 1.0), self.palette.text_muted, clip)
-                }
+                WorkspaceMenuIcon::Cloud => icons::lucide(
+                    frame,
+                    crate::icons::LucideIcon::Cloud,
+                    (x + 7.5, y + 7.0),
+                    14.0,
+                    self.palette.accent,
+                    clip,
+                ),
+                WorkspaceMenuIcon::Local => icons::lucide(
+                    frame,
+                    crate::icons::LucideIcon::Folder,
+                    (x + 7.5, y + 7.0),
+                    14.0,
+                    self.palette.text_muted,
+                    clip,
+                ),
             },
             MenuIcon::Folders => icons::folders(frame, (x, y), self.palette.folder, clip),
             MenuIcon::File(glyph, [dark, light]) => {

@@ -125,14 +125,14 @@ impl App {
         if self.tour_key(&event.logical_key) {
             return;
         }
+        // 表单模态对话框优先级高于设置页（例如从工作区设置页弹出的重命名弹窗）。
+        if self.overlays.form_dialog.is_some() {
+            self.on_key_dialog(event, base, cmd);
+            return;
+        }
         // 设置浮层是模态的：打开期间只处理它自己的按键，其他快捷键不会传到下层。
         if self.settings.open {
             self.on_key_settings(event, base, cmd);
-            return;
-        }
-        // 新建工作树对话框也是模态窗口。
-        if self.overlays.form_dialog.is_some() {
-            self.on_key_dialog(event, base, cmd);
             return;
         }
 

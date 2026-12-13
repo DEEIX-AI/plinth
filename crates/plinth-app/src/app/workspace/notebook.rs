@@ -120,13 +120,13 @@ impl App {
                 let new_note_size = 28.0_f32.min(header_w);
                 nav.new_note = Rect::new(
                     (side.right() - 10.0 - new_note_size).max(header_x),
-                    top_y + 2.0,
+                    top_y + 1.0,
                     new_note_size,
                     28.0,
                 )
                 .intersect(side);
                 let folder_w = (nav.new_note.x - 6.0 - header_x).max(0.0);
-                nav.folder_menu = Rect::new(header_x, top_y + 1.0, folder_w, 30.0).intersect(side);
+                nav.folder_menu = Rect::new(header_x, top_y + 1.0, folder_w, 28.0).intersect(side);
 
                 let search_y = nav.folder_menu.bottom() + 8.0;
                 nav.search = Rect::new(header_x, search_y, header_w, 30.0).intersect(side);
@@ -173,8 +173,12 @@ impl App {
                         nav.collapse_all = slots[3];
                     }
                     let tree_top = exp.bottom() + 2.0;
-                    self.layout.tree =
-                        Rect::new(side.x, tree_top, side.w, (footer.y - tree_top).max(0.0));
+                    self.layout.tree = Rect::new(
+                        side.x,
+                        tree_top,
+                        side.w,
+                        (footer.y - 6.0 - tree_top).max(0.0),
+                    );
                 }
             }
             (false, SidebarView::Files | SidebarView::Outline) => {

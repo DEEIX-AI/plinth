@@ -47,7 +47,7 @@ impl QuestionView {
         }
     }
 
-    /// 返回给文件或文件夹改名的对话框内容：一个输入框。
+    /// 给文件或文件夹改名的对话框内容：一个输入框。
     pub(super) fn rename_entry(kind: EntryKind) -> Self {
         Self {
             title: match kind {
@@ -59,6 +59,18 @@ impl QuestionView {
             inputs: vec![QuestionInput {
                 label: t!("workspace-tree-rename-label"),
                 placeholder: t!("workspace-tree-rename-placeholder"),
+            }],
+        }
+    }
+
+    /// 重命名工作区的对话框内容：一个输入框。
+    pub(super) fn rename_workspace() -> Self {
+        Self {
+            title: t!("settings-workspace-rename-title").to_owned(),
+            values: Vec::new(),
+            inputs: vec![QuestionInput {
+                label: t!("settings-workspace-rename-field"),
+                placeholder: t!("settings-workspace-rename-placeholder"),
             }],
         }
     }
@@ -76,6 +88,11 @@ pub(crate) enum FormKind {
         /// 文件或文件夹。
         kind: EntryKind,
     },
+    /// 重命名内置工作区。
+    RenameWorkspace {
+        /// 工作区目录路径。
+        path: PathBuf,
+    },
     /// 添加或编辑本地笔记的属性。
     Property(crate::app::preview::markdown::properties::PropertyEdit),
 }
@@ -86,6 +103,7 @@ impl FormKind {
         match self {
             FormKind::RenameGroup => QuestionView::rename_group(),
             FormKind::RenameEntry { kind, .. } => QuestionView::rename_entry(*kind),
+            FormKind::RenameWorkspace { .. } => QuestionView::rename_workspace(),
             FormKind::Property(edit) => edit.view(),
         }
     }
@@ -193,6 +211,10 @@ impl App {
                 confirm: t!("workspace-tree-rename-button"),
                 enabled: !dialog.name.text().trim().is_empty(),
             },
+            FormKind::RenameWorkspace { .. } => FormPlan {
+                confirm: t!("settings-workspace-rename-label"),
+                enabled: !dialog.name.text().trim().is_empty(),
+            },
         }
     }
 
@@ -216,6 +238,11 @@ impl App {
                     dialog.error = None;
                 }
                 self.submit_rename(&path, &input);
+            }
+            FormKind::RenameWorkspace { path } => {
+                let name = dialog.name.text().to_owned();
+                self.close_form_dialog();
+                self.rename_workspace(&path, &name);
             }
             FormKind::Property(edit) => {
                 if let Some(dialog) = &mut self.overlays.form_dialog {

@@ -245,13 +245,14 @@ fn draw_note_headings(
             (small, None)
         }
     };
+    let in_doc = app.in_document_outline();
     let outline = &mut app.panels.outline;
     if outline
         .heading_layout
         .as_ref()
         .is_none_or(|l| l.width != list.w || l.size != size)
     {
-        let mut top = 4.0;
+        let mut top = if in_doc { 8.0 } else { 4.0 };
         let rows = outline
             .items
             .iter()
@@ -318,21 +319,23 @@ fn draw_note_headings(
         let selected = active == Some(i);
         let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Row(i));
 
-        // 轻量竖向缩进引导线，与左侧文件树风格一致。
-        for level in 0..item.depth.min(5) {
-            let gx = (list.x + 17.0 + level as f32 * 13.0).round();
-            if gx >= list.x && gx < list.right() {
-                let is_first = i == 0 || items[i - 1].depth <= level;
-                let is_last = i + 1 >= items.len() || items[i + 1].depth <= level;
-                let g_top = y + if is_first { 4.0 } else { 0.0 };
-                let g_bottom = y + row.height - if is_last { 4.0 } else { 0.0 };
-                if g_bottom > g_top {
-                    frame.rect_clipped(
-                        Rect::new(gx, g_top, 1.0, g_bottom - g_top),
-                        guide_color,
-                        0.0,
-                        list,
-                    );
+        // 侧栏模式下保留轻量竖向缩进引导线；页内目录更清爽，避免引导线穿过蓝色高亮条。
+        if !in_doc {
+            for level in 0..item.depth.min(5) {
+                let gx = (list.x + 17.0 + level as f32 * 13.0).round();
+                if gx >= list.x && gx < list.right() {
+                    let is_first = i == 0 || items[i - 1].depth <= level;
+                    let is_last = i + 1 >= items.len() || items[i + 1].depth <= level;
+                    let g_top = y + if is_first { 4.0 } else { 0.0 };
+                    let g_bottom = y + row.height - if is_last { 4.0 } else { 0.0 };
+                    if g_bottom > g_top {
+                        frame.rect_clipped(
+                            Rect::new(gx, g_top, 1.0, g_bottom - g_top),
+                            guide_color,
+                            0.0,
+                            list,
+                        );
+                    }
                 }
             }
         }
@@ -445,8 +448,8 @@ fn draw_in_doc_outline_header(
     } else {
         icons::Direction::Left
     };
-    icons::chevron(frame, (c.0 - 2.5, c.1), 5.5, dir, close_color, clip);
-    icons::chevron(frame, (c.0 + 2.5, c.1), 5.5, dir, close_color, clip);
+    icons::chevron(frame, (c.0 - 2.75, c.1), 6.0, dir, close_color, clip);
+    icons::chevron(frame, (c.0 + 2.75, c.1), 6.0, dir, close_color, clip);
     hits.push((btn.intersect(clip), OutlineTarget::Close));
 
     if !app.outline_shows_backlinks_tabs() {
@@ -500,12 +503,20 @@ fn draw_in_doc_outline_header(
         let selected = app.panels.outline.mode == mode;
         let hovered = !selected && app.pointer.hover == Hover::Outline(OutlineTarget::Tab(mode));
         if selected {
-            frame.rect_clipped(rect, over(p.editor_bg, p.sidebar_selected()), 5.0, clip);
+            frame.rect_clipped(
+                rect,
+                over(
+                    p.editor_bg,
+                    p.accent.alpha(if p.dark { 0.14 } else { 0.09 }),
+                ),
+                5.0,
+                clip,
+            );
         } else if hovered {
             frame.rect_clipped(rect, over(p.editor_bg, p.tab_strip_hover()), 5.0, clip);
         }
         let color = if selected {
-            p.text
+            p.accent
         } else if hovered {
             p.text_muted
         } else {

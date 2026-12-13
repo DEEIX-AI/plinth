@@ -410,8 +410,13 @@ fn draw_level(
                 };
 
             let hovered = level.hover == Some(i);
+            let add_folder_action = workspace
+                && !hovered
+                && icon == Some(MenuIcon::Anchor(crate::icons::LucideIcon::FolderPlus));
             let (ink, dim) = if hovered && !workspace {
                 band_ink(p)
+            } else if add_folder_action {
+                (p.text_muted, p.text_dim)
             } else if enabled && destructive {
                 (p.error, p.text_dim)
             } else if enabled {

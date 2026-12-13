@@ -70,29 +70,22 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
             .map(|w| w.name.clone())
             .unwrap_or_else(|| plinth_editor::display_name(root).into_owned());
         let cy = center(switcher).1;
-        let badge = p.project_badge(&raw_name, app.state.badge_color(root));
-        let badge_rect = Rect::new(switcher.x + 6.0, (cy - 9.0).round(), 18.0, 18.0);
-        frame.rect_clipped(badge_rect, badge.background, 5.0, switcher);
-        let bold = plinth_render::Faux {
-            bold: true,
-            italic: false,
-            weight: None,
+        let kind_icon = match app.workspace_menu_icon_kind(root) {
+            crate::app::WorkspaceMenuIcon::Builtin => (icons::LucideIcon::Bookmark, p.accent),
+            crate::app::WorkspaceMenuIcon::Cloud => (icons::LucideIcon::Cloud, p.accent),
+            crate::app::WorkspaceMenuIcon::Local => (icons::LucideIcon::Folder, p.text_muted),
         };
-        let initials_w = frame.measure_faux(FontKind::Ui, bold, 9.5, &badge.initials);
-        let initials_base = super::super::text::ui_baseline(app, badge_rect, 9.5);
-        frame.text_faux(
-            FontKind::Ui,
-            bold,
-            9.5,
-            badge_rect.x + (badge_rect.w - initials_w) / 2.0,
-            initials_base,
-            &badge.initials,
-            badge.text,
+        icons::lucide(
+            frame,
+            kind_icon.0,
+            (switcher.x + 15.0, cy),
+            14.5,
+            kind_icon.1,
             switcher,
         );
 
         let size = app.fonts.ui;
-        let name_x = badge_rect.right() + 7.0;
+        let name_x = switcher.x + 28.0;
         let max_w = (switcher.right() - 22.0 - name_x).max(0.0);
         let medium = plinth_render::Faux {
             bold: false,
@@ -132,8 +125,9 @@ pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
     if new_note.w > 0.0 && new_note.h > 0.0 {
         let hovered = hot(SidebarTarget::NewNote);
         let bg = if hovered { p.hover } else { p.editor_bg };
-        frame.rect_clipped(new_note, bg, 6.0, clip);
-        let outline = icons::rounded_outline(new_note.x, new_note.y, new_note.w, new_note.h, 6.0);
+        frame.rect_clipped(new_note, bg, RADIUS_ROW, clip);
+        let outline =
+            icons::rounded_outline(new_note.x, new_note.y, new_note.w, new_note.h, RADIUS_ROW);
         frame.stroke(&outline, 1.0, p.chrome_border(), clip);
         let color = if hovered { p.text } else { p.chrome_icon() };
         icons::lucide(

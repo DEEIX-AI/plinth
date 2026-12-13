@@ -480,6 +480,7 @@ fn settings_point(app: &App, part: SettingsPart) -> (f32, f32) {
         SettingsPart::ThemeMixReset => layout.theme_bar.reset.unwrap(),
         SettingsPart::ThemeSwatch(i) => layout.theme_bar.swatches[i].2,
         SettingsPart::SyncFolderOpen(i) => layout.sync_folders.rows[i].row,
+        SettingsPart::SyncFolderRename(i) => layout.sync_folders.rows[i].rename,
         SettingsPart::SyncFolderPin(i) => layout.sync_folders.rows[i].pin,
         SettingsPart::SyncFolderRemove(i) => layout.sync_folders.rows[i].remove,
         SettingsPart::ExtensionToggle(_) => {

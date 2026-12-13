@@ -200,13 +200,13 @@ impl App {
             return;
         }
 
+        if self.overlays.form_dialog.is_some() {
+            self.click_form_dialog(x, y);
+            return;
+        }
         // 设置浮层位于最上层，打开时所有点击都先交给它。
         if self.settings.open {
             self.click_settings(x, y);
-            return;
-        }
-        if self.overlays.form_dialog.is_some() {
-            self.click_form_dialog(x, y);
             return;
         }
 
@@ -216,6 +216,17 @@ impl App {
             return;
         }
         if self.seamless_popover_mouse_down(x, y) {
+            return;
+        }
+        if !self.overlays.picker.open
+            && self.in_document_outline()
+            && self.layout.outline_overlay
+            && self.panels.outline.open
+            && self.layout.outline.w > 0.0
+            && !self.layout.outline.contains(x, y)
+            && self.layout.editor.contains(x, y)
+        {
+            self.press_outline(crate::app::OutlineTarget::Close);
             return;
         }
 

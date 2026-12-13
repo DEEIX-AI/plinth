@@ -80,11 +80,13 @@ pub enum SettingsPart {
     ThemeMixReset,
     /// 外观设置页内置浅/深色主题色板缩略块。
     ThemeSwatch(usize),
-    /// 「同步」常用文件夹：点击行直接打开该目录。
+    /// 「工作区」列表：点击行直接打开该工作区。
     SyncFolderOpen(usize),
-    /// 「同步」常用文件夹：切换置顶状态。
+    /// 「工作区」列表：重命名内置工作区。
+    SyncFolderRename(usize),
+    /// 「工作区」列表：切换置顶状态。
     SyncFolderPin(usize),
-    /// 「同步」常用文件夹：从常用列表移除（不删文件）。
+    /// 「工作区」列表：从列表移除（不删文件）。
     SyncFolderRemove(usize),
     /// 「扩展 (Beta)」页：切换第 `usize` 个 L0 扩展的启停状态。
     ExtensionToggle(usize),
@@ -635,6 +637,9 @@ impl SettingsLayout {
             }
         }
         for (i, row) in self.sync_folders.rows.iter().enumerate() {
+            if row.rename.contains(x, y) {
+                return Some(SettingsPart::SyncFolderRename(i));
+            }
             if row.pin.contains(x, y) {
                 return Some(SettingsPart::SyncFolderPin(i));
             }
