@@ -646,11 +646,6 @@ fn newest_for_installer(xml: &str, arch: &str, installer: Option<&str>) -> Optio
     parsed.max_by(|a, b| plinth_config::compare_versions(&a.version, &b.version))
 }
 
-/// 判断 `version` 是否比 `current` 新，比较包含 `SemVer` 预发布优先级。
-pub fn newer(version: &str, current: &str) -> bool {
-    plinth_config::compare_versions(version, current).is_gt()
-}
-
 /// 判断在目标 `channel` 下是否应向当前版本 `current` 推送候选版本 `candidate`。
 ///
 /// 切回 [`UpdateChannel::Stable`](plinth_config::UpdateChannel::Stable) 时，测试版可退回到最新正式版；
