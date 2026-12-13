@@ -637,13 +637,7 @@ fn draw_level(
         })
         .flex_1();
 
-    let shell: Node<'_, ()> = ui::vstack()
-        .w(card.w)
-        .h(card.h)
-        .bg(p.popup_bg)
-        .rounded(RADIUS_POPUP)
-        .card_frame(p.card_frame());
-    ui::render(frame, basis, card, shell);
+    draw_card(frame, p, card, RADIUS_POPUP, p.popup_bg);
 
     if let Some(target_row) = hovered_row.filter(|_| draw_pill) {
         let target = target_row.inset(ROW_INSET, 1.0);

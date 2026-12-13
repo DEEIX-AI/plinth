@@ -580,7 +580,7 @@ impl Hover {
                         | workspace::notebook::SidebarTarget::ViewModeToggle
                         | workspace::notebook::SidebarTarget::Settings
                 )
-                | Hover::Outline(OutlineTarget::FoldAll)
+                | Hover::Outline(OutlineTarget::FoldAll | OutlineTarget::Close)
                 | Hover::MarkdownLink(_)
                 | Hover::MarkdownLinkText(_)
                 | Hover::ImageAction(_)

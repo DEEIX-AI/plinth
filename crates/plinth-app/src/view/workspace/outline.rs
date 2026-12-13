@@ -38,16 +38,37 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
     }
     app.sync_outline(web_time::Instant::now());
     let p = &{ app.palette };
-    let clip = app.layout.sidebar.intersect(section);
-    if app.panels.sidebar.view == crate::layout::SidebarView::Outline {
+    let clip = section.intersect(app.layout.window);
+    if app.panels.sidebar.view == crate::layout::SidebarView::Outline || app.in_document_outline() {
+        let in_doc = app.in_document_outline();
         let header = app.outline_header();
         let mut hits = Vec::new();
+        let close_w = if in_doc {
+            let btn = Rect::new(
+                (header.right() - 8.0 - 24.0).max(header.x),
+                header.y + (header.h - 24.0) * 0.5,
+                24.0,
+                24.0,
+            );
+            let hovered = app.pointer.hover == Hover::Outline(OutlineTarget::Close);
+            draw_button(frame, p, btn, clip, hovered, false);
+            let color = if hovered { p.text } else { p.text_dim };
+            icons::lucide(frame, icons::LucideIcon::X, center(btn), 13.0, color, clip);
+            hits.push((btn.intersect(clip), OutlineTarget::Close));
+            32.0
+        } else {
+            0.0
+        };
         if app.outline_shows_backlinks_tabs() {
-            let side_bg = crate::view::workspace_sidebar_bg(app);
+            let side_bg = if in_doc {
+                p.editor_bg
+            } else {
+                crate::view::workspace_sidebar_bg(app)
+            };
             let track = Rect::new(
                 header.x + 8.0,
                 header.y + 3.0,
-                (header.w - 16.0).max(0.0),
+                (header.w - 16.0 - close_w).max(0.0),
                 (header.h - 6.0).max(0.0),
             );
             let gap = 2.0;
@@ -110,7 +131,11 @@ pub(in crate::view) fn draw_outline(app: &mut App, frame: &mut Frame<'_>) {
                 weight: Some(600),
             };
             let tw = frame.measure_faux(FontKind::Ui, semibold, app.fonts.ui_small, text);
-            let tx = (header.x + (header.w - tw) * 0.5).round();
+            let tx = if in_doc {
+                header.x + 14.0
+            } else {
+                (header.x + (header.w - tw) * 0.5).round()
+            };
             let baseline = ui_baseline(app, header, app.fonts.ui_small);
             frame.text_faux(
                 FontKind::Ui,
@@ -299,7 +324,11 @@ fn draw_note_headings(
         Color::hex(0x000000).alpha(0.065)
     };
     let focused = app.focus == Focus::Outline;
-    let side_bg = crate::view::workspace_sidebar_bg(app);
+    let side_bg = if app.in_document_outline() {
+        p.editor_bg
+    } else {
+        crate::view::workspace_sidebar_bg(app)
+    };
     for (i, row) in layout.rows.iter().enumerate().skip(first) {
         let y = list.y + row.top - scroll;
         if y >= list.bottom() {

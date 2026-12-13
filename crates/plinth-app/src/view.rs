@@ -305,18 +305,6 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     if layout.sidebar.right() > 0.0 && !app.panels.sidebar.peek {
         draw_sidebar(app, frame);
     }
-    if app.config.ui_outline_side == Some(plinth_config::OutlineSide::Right)
-        && app.layout.outline.w > 0.0
-        && app.layout.outline.x > app.layout.sidebar.right()
-    {
-        let outline_rect = app.layout.outline;
-        frame.rect(outline_rect, app.palette.frame_bg);
-        frame.rect(
-            Rect::new(outline_rect.x, outline_rect.y, 1.0, outline_rect.h),
-            app.palette.chrome_border(),
-        );
-        workspace::outline::draw_outline(app, frame);
-    }
     // 本帧没有绘制工具栏（侧栏收起或处于搜索视图）时，收起动画直接结束，不需要额外一帧。
     if app.hits.tree_tools.is_empty() && app.hits.tree_more.is_none() {
         app.motion.tool_fold.settle();
@@ -329,6 +317,22 @@ pub fn draw(app: &mut App, frame: &mut Frame<'_>) {
     draw_terminal_button(app, frame);
     if app.layout.doc_actions.w > 0.0 && app.layout.doc_actions.y < TOP_BAR_END {
         workspace::doc_chrome::draw_doc_actions(app, frame);
+    }
+    if app.in_document_outline() && app.layout.outline.w > 0.0 {
+        let outline_rect = app.layout.outline;
+        frame.rect(outline_rect, app.palette.editor_bg);
+        let sep_x = if outline_rect.x <= app.layout.editor.x {
+            (outline_rect.right() - 1.0).max(outline_rect.x)
+        } else {
+            outline_rect.x
+        };
+        frame.rect(
+            Rect::new(sep_x, outline_rect.y, 1.0, outline_rect.h),
+            app.palette.chrome_border(),
+        );
+        workspace::outline::draw_outline(app, frame);
+    } else if app.in_document_outline() && app.layout.doc_outline_toggle.w > 0.0 {
+        workspace::doc_chrome::draw_doc_outline_toggle(app, frame);
     }
     draw_tab_drop(app, frame);
     // 最大化、还原途中面板盖在编辑区上面：编辑区的圆角先修整好，面板再画在上面。

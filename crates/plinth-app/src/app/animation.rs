@@ -497,6 +497,7 @@ impl App {
             || self.overlays.picker.motion.is_some()
             || self.motion.picker_pill.get().animating()
             || self.motion.popup_pill.get().animating()
+            || self.motion.sidebar_pill.get().animating()
             || self.preview.pdf.zoom_motion.is_some()
             || self.preview.picture_view.zoom_motion.is_some()
             || self.preview.pdf.strip_motion.is_some()
@@ -711,6 +712,8 @@ pub(crate) struct Motions {
     pub(crate) picker_pill: std::cell::Cell<MenuPillGlide>,
     /// 窗口内菜单选中/悬停高亮条的平滑滑动状态。
     pub(crate) popup_pill: std::cell::Cell<MenuPillGlide>,
+    /// 侧栏文件树/文档列表当前选中高亮条的平滑滑动状态。
+    pub(crate) sidebar_pill: std::cell::Cell<MenuPillGlide>,
 }
 
 /// 编辑器主光标位置与高度的指数平滑状态。

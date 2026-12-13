@@ -103,7 +103,7 @@ pub fn welcome_markdown(zh: bool) -> &'static str {
 - `⌘\\`：收起或展开侧边栏（收起时鼠标悬停窗口最左缘 `5px` 可自动滑出预览）\n\
 - `⌘,`：打开设置与**工作区管理**（可原地挂载本地任意文件夹，不复制、不创建隐藏目录）\n\n\
 ## 即时预览与排版示例\n\n\
-- [x] 原生 Rust GPU 渲染引擎，极速冷启动与低内存占用\n\
+- [x] 原生 Rust CPU 光栅化渲染引擎（macOS 基于 IOSurface），极速冷启动与低内存占用\n\
 - [ ] 点击这一行前的复选框，直接体验所见即所得实时编辑\n\
 - [ ] 在左侧工作区下拉菜单中选择「挂载本地文件夹…」接入你的笔记库\n\n\
 > [!TIP] 纯文本单一真相源\n\
@@ -112,7 +112,7 @@ pub fn welcome_markdown(zh: bool) -> &'static str {
 | --- | --- |\n\
 | 存储底座 | 100% 本地纯文本 Markdown，无专有格式污染 |\n\
 | 外部目录 | 原地挂载，零克隆、零软链接、零默认隐藏文件 |\n\
-| 光标渲染 | macOS 硬件 `CALayer` 平滑滑行，极低功耗 |\n\n\
+| 光标渲染 | 指数平滑滑行硬件光标，极低功耗 |\n\n\
 ```rust\n\
 fn hello_plinth() {\n\
     println!(\"Fast, calm, plain-text Markdown.\");\n\
@@ -126,7 +126,7 @@ This is your default **Personal Workspace** managed inside Plinth's data directo
 - `⌘\\` / `Ctrl+B`: Toggle the sidebar (when collapsed, hover the left `5px` window edge to auto-peek)\n\
 - `⌘,` / `Ctrl+,`: Open Settings › **Workspaces** to mount existing local folders in-place without cloning\n\n\
 ## Live Markdown Tryout\n\n\
-- [x] Native Rust GPU renderer with instant cold start and minimal memory footprint\n\
+- [x] Native Rust CPU rasterizer (`IOSurface` on macOS) with instant cold start and low memory\n\
 - [ ] Click this checkbox or edit any heading to experience seamless WYSIWYG Markdown\n\
 - [ ] Use the sidebar workspace switcher to **Mount Local Folder…** at any time\n\n\
 > [!TIP] Plain-Text Single Source of Truth\n\
@@ -135,7 +135,7 @@ This is your default **Personal Workspace** managed inside Plinth's data directo
 | --- | --- |\n\
 | Storage | 100% local plain-text Markdown, zero proprietary database |\n\
 | Local Folders | Mounted in-place: zero cloning, zero symlinks, zero unwanted hidden files |\n\
-| Caret Motion | Smooth hardware-accelerated caret glide with low idle power |\n\n\
+| Caret Motion | Smooth exponential gliding hardware caret with low idle power |\n\n\
 ```rust\n\
 fn hello_plinth() {\n\
     println!(\"Fast, calm, plain-text Markdown.\");\n\

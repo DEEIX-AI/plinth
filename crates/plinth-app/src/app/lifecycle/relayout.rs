@@ -140,7 +140,6 @@ impl App {
 
         self.place_notebook_search((w, h));
         self.place_notebook_sidebar();
-        self.place_outline();
         self.clamp_flat_scroll();
         self.sync_library();
         // 搜索有自己的列表，不能命中工作区文件树原来的区域。
@@ -156,6 +155,7 @@ impl App {
     /// 合并的两侧、缩略图。
     pub(in crate::app) fn place_editor_parts(&mut self) {
         self.place_view_header();
+        self.place_outline();
         self.place_preview_button();
         self.place_browser_button();
         self.place_split();

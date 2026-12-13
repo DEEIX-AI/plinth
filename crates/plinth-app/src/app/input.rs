@@ -244,8 +244,6 @@ impl App {
                     && !self.overlays.picker.local_history
                 {
                     self.close_picker();
-                } else if self.notebook_sidebar() {
-                    self.open_notebook_search();
                 } else {
                     self.open_picker();
                 }

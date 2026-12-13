@@ -180,6 +180,9 @@ impl App {
         if l.terminal_button.contains(x, y) && self.terminal_enabled() {
             return Target::TerminalButton;
         }
+        if l.doc_outline_toggle.contains(x, y) && self.in_document_outline() {
+            return Target::DocAction(crate::app::workspace::doc_chrome::DocActionButton::Outline);
+        }
         if l.doc_actions.contains(x, y) {
             if let Some((_, button)) = self
                 .doc_action_rects()
@@ -393,8 +396,12 @@ impl App {
             .is_some_and(|(rect, _)| (rect.y..rect.bottom()).contains(&y))
     }
 
-    /// 返回侧栏顶部切换按钮和搜索面板中的悬停目标；不在这些位置时返回 `None`。
+    /// 返回侧栏顶部切换按钮、页内目录与搜索面板中的悬停目标；不在这些位置时返回 `None`。
     pub(super) fn panel_hover_at(&self, x: f32, y: f32) -> Option<Hover> {
+        if self.in_document_outline() && self.layout.outline.contains(x, y) {
+            return Some(hit(&self.hits.outline, x, y).map_or(Hover::None, Hover::Outline));
+        }
+
         let sidebar = self.layout.sidebar;
 
         let spilled = self.in_result_overflow(x, y);

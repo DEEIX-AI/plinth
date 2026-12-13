@@ -3,6 +3,30 @@
 use super::*;
 use crate::app::workspace::doc_chrome::DocActionButton;
 
+/// 绘制文档正文左上/右上的浮动目录开关按钮（展开左侧或右侧页内目录）。
+pub(in crate::view) fn draw_doc_outline_toggle(app: &App, frame: &mut Frame<'_>) {
+    let rect = app.layout.doc_outline_toggle;
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let p = &app.palette;
+    let clip = rect.intersect(app.layout.window);
+    let hovered = app.pointer.hover == Hover::DocAction(DocActionButton::Outline);
+    let bg = if hovered { p.hover } else { p.editor_bg };
+    frame.rect_clipped(rect, bg, 6.0, clip);
+    let outline = icons::rounded_outline(rect.x, rect.y, rect.w, rect.h, 6.0);
+    frame.stroke(&outline, 1.0, p.chrome_border(), clip);
+    let color = if hovered { p.text } else { p.chrome_icon() };
+    icons::lucide(
+        frame,
+        icons::LucideIcon::List,
+        center(rect),
+        14.5,
+        color,
+        clip,
+    );
+}
+
 /// 绘制右上角平坦式文档操作按钮（`⋮`）。
 pub(in crate::view) fn draw_doc_actions(app: &App, frame: &mut Frame<'_>) {
     draw_doc_actions_for_pane(app, frame, true);
@@ -33,6 +57,7 @@ fn draw_doc_actions_for_pane(app: &App, frame: &mut Frame<'_>, front: bool) {
                 p.chrome_icon()
             };
             let icon = match button {
+                DocActionButton::Outline => icons::LucideIcon::List,
                 DocActionButton::More => icons::LucideIcon::Ellipsis,
             };
             icons::lucide(frame, icon, center(rect), 14.5, color, clip);

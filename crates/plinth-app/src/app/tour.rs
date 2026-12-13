@@ -127,13 +127,19 @@ impl App {
                 (target, t!("tour-step-2-title"), t!("tour-step-2-desc"))
             }
             2 => {
-                let w = 480.0_f32.min((win.w - 48.0).max(160.0));
-                let target = Rect::new(((win.w - w) / 2.0).round(), TOP_BAR_END + 8.0, w, 46.0);
+                let target = if self.panels.sidebar.navigation.search.w > 0.0 {
+                    self.panels.sidebar.navigation.search
+                } else {
+                    let w = 480.0_f32.min((win.w - 48.0).max(160.0));
+                    Rect::new(((win.w - w) / 2.0).round(), TOP_BAR_END + 8.0, w, 46.0)
+                };
                 (target, t!("tour-step-3-title"), t!("tour-step-3-desc"))
             }
             3 => {
                 let target = if l.outline.w > 0.0 && l.outline.h > 0.0 {
                     l.outline
+                } else if l.doc_outline_toggle.w > 0.0 && l.doc_outline_toggle.h > 0.0 {
+                    l.doc_outline_toggle
                 } else if l.sidebar.w > 0.0 && l.sidebar.right() > 0.0 {
                     l.sidebar
                 } else {

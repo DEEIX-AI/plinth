@@ -544,12 +544,12 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
             let rect = app.hits.status.iter().find(|(_, i)| *i == item)?.0;
             Some((rect, t!("workspace-status-backlinks-tip").to_owned()))
         }
-        Hover::Outline(target @ OutlineTarget::FoldAll) => {
+        Hover::Outline(target @ (OutlineTarget::FoldAll | OutlineTarget::Close)) => {
             let rect = app.hits.outline.iter().find(|(_, t)| *t == target)?.0;
-            let label = if app.outline_any_expanded() {
-                t!("workspace-tip-collapse")
-            } else {
-                t!("workspace-tip-expand")
+            let label = match target {
+                OutlineTarget::Close => t!("workspace-doc-outline-close"),
+                _ if app.outline_any_expanded() => t!("workspace-tip-collapse"),
+                _ => t!("workspace-tip-expand"),
             };
             Some((rect, label.to_owned()))
         }
@@ -576,13 +576,21 @@ pub(in crate::view) fn panel_tooltip(app: &App) -> Option<(Rect, String)> {
                 t!("workspace-notebook-new-tab").to_owned(),
             )
         }),
-        Hover::DocAction(button) => (app.layout.doc_actions.w > 0.0).then(|| {
+        Hover::DocAction(button) => {
             use crate::app::workspace::doc_chrome::DocActionButton;
-            let [(more, _)] = app.doc_action_rects();
             match button {
-                DocActionButton::More => (more, t!("workspace-tip-more").to_owned()),
+                DocActionButton::Outline => (app.layout.doc_outline_toggle.w > 0.0).then(|| {
+                    (
+                        app.layout.doc_outline_toggle,
+                        t!("workspace-doc-outline-toggle").to_owned(),
+                    )
+                }),
+                DocActionButton::More => (app.layout.doc_actions.w > 0.0).then(|| {
+                    let [(more, _)] = app.doc_action_rects();
+                    (more, t!("workspace-tip-more").to_owned())
+                }),
             }
-        }),
+        }
         Hover::ViewTab(view) => {
             let rect = app.sidebar_tabs().into_iter().find(|(_, v)| *v == view)?.0;
             Some((rect, view.label()))

@@ -22,70 +22,7 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     frame.rect_clipped(top_bar, p.secondary_bg(), 0.0, clip);
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
 
-    if nav.files_tab.w > 0.0 {
-        let tabs = [
-            (
-                nav.files_tab,
-                SidebarView::Files,
-                SidebarTarget::FilesTab,
-                icons::LucideIcon::Folder,
-            ),
-            (
-                nav.search,
-                SidebarView::Search,
-                SidebarTarget::Search,
-                icons::LucideIcon::Search,
-            ),
-            (
-                nav.outline,
-                SidebarView::Outline,
-                SidebarTarget::OutlineToggle,
-                outline_tab_icon(app),
-            ),
-        ];
-        let at = |view: SidebarView| {
-            tabs.iter()
-                .find(|(r, v, ..)| *v == view && r.w > 0.0)
-                .map(|(r, ..)| *r)
-        };
-        if let Some(to) = at(app.panels.sidebar.view) {
-            let slot = match app
-                .panels
-                .sidebar
-                .view_slide
-                .and_then(|(from, clock)| Some((at(from)?, clock)))
-            {
-                Some((from, clock)) => Rect::new(clock.between(from.x, to.x), to.y, to.w, to.h),
-                None => to,
-            };
-            frame.rect_clipped(slot, p.editor_bg, RADIUS_ROW, clip);
-            let slot_outline = icons::rounded_outline(
-                slot.x + 0.5,
-                slot.y + 0.5,
-                (slot.w - 1.0).max(0.0),
-                (slot.h - 1.0).max(0.0),
-                (RADIUS_ROW - 0.5).max(1.0),
-            );
-            frame.stroke(&slot_outline, 1.0, p.chrome_border(), clip);
-        }
-
-        for &(rect, view, target, icon) in &tabs {
-            if rect.w <= 0.0 {
-                continue;
-            }
-            let on = app.panels.sidebar.view == view;
-            let hovered = hot(target);
-            if !on && hovered {
-                frame.rect_clipped(rect, p.hover, RADIUS_ROW, clip);
-            }
-            let color = if on || hovered {
-                p.text
-            } else {
-                p.chrome_icon()
-            };
-            icons::lucide(frame, icon, center(rect), 14.5, color, clip);
-        }
-    } else if nav.outline.w > 0.0 {
+    if nav.outline.w > 0.0 {
         let outline = nav.outline;
         let outline_active = app.panels.sidebar.view == SidebarView::Outline;
         let hovered = hot(SidebarTarget::OutlineToggle);
@@ -106,6 +43,177 @@ pub(super) fn draw_top_tools(app: &App, frame: &mut Frame<'_>) {
     }
 }
 
+/// 绘制写作工作区侧栏顶部的两段产品入口：
+/// 1) 工作区下拉切换器 + 右侧新建笔记按钮；
+/// 2) 打开统一 `⌘P` 命令与搜索面板的触发搜索栏。
+pub(super) fn draw_workspace_header(app: &App, frame: &mut Frame<'_>) {
+    let Some(root) = app.library_root() else {
+        return;
+    };
+    let p = &app.palette;
+    let nav = &app.panels.sidebar.navigation;
+    let clip = app.layout.sidebar;
+    let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
+    let folders_open = app.notebook_menu_open(SidebarTarget::FolderMenu);
+    let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
+
+    let switcher = nav.folder_menu;
+    if switcher.w > 0.0 && switcher.h > 0.0 {
+        let hovered = hot(SidebarTarget::FolderMenu);
+        draw_button(frame, p, switcher, clip, hovered, folders_open);
+        if switching {
+            frame.rect_clipped(switcher, p.accent.alpha(0.13), RADIUS_ROW, clip);
+        }
+        let raw_name = app
+            .workspaces
+            .find_by_path(root)
+            .map(|w| w.name.clone())
+            .unwrap_or_else(|| plinth_editor::display_name(root).into_owned());
+        let cy = center(switcher).1;
+        let badge = p.project_badge(&raw_name, app.state.badge_color(root));
+        let badge_rect = Rect::new(switcher.x + 6.0, (cy - 9.0).round(), 18.0, 18.0);
+        frame.rect_clipped(badge_rect, badge.background, 5.0, switcher);
+        let bold = plinth_render::Faux {
+            bold: true,
+            italic: false,
+            weight: None,
+        };
+        let initials_w = frame.measure_faux(FontKind::Ui, bold, 9.5, &badge.initials);
+        let initials_base = super::super::text::ui_baseline(app, badge_rect, 9.5);
+        frame.text_faux(
+            FontKind::Ui,
+            bold,
+            9.5,
+            badge_rect.x + (badge_rect.w - initials_w) / 2.0,
+            initials_base,
+            &badge.initials,
+            badge.text,
+            switcher,
+        );
+
+        let size = app.fonts.ui;
+        let name_x = badge_rect.right() + 7.0;
+        let max_w = (switcher.right() - 22.0 - name_x).max(0.0);
+        let medium = plinth_render::Faux {
+            bold: false,
+            italic: false,
+            weight: Some(500),
+        };
+        let label = crate::layout::fit_text(&raw_name, max_w, false, |text| {
+            frame.measure_faux(FontKind::Ui, medium, size, text)
+        });
+        let name_base = super::super::text::ui_baseline(app, switcher, size);
+        let name_end = frame.text_faux(
+            FontKind::Ui,
+            medium,
+            size,
+            name_x,
+            name_base,
+            &label,
+            p.text,
+            switcher,
+        );
+        let chev_color = if hovered || folders_open {
+            p.text
+        } else {
+            p.chrome_icon()
+        };
+        icons::chevron(
+            frame,
+            (name_end + 8.0, cy + 0.5),
+            5.5,
+            crate::icons::Direction::Down,
+            chev_color,
+            switcher,
+        );
+    }
+
+    let new_note = nav.new_note;
+    if new_note.w > 0.0 && new_note.h > 0.0 {
+        let hovered = hot(SidebarTarget::NewNote);
+        let bg = if hovered { p.hover } else { p.editor_bg };
+        frame.rect_clipped(new_note, bg, 6.0, clip);
+        let outline = icons::rounded_outline(new_note.x, new_note.y, new_note.w, new_note.h, 6.0);
+        frame.stroke(&outline, 1.0, p.chrome_border(), clip);
+        let color = if hovered { p.text } else { p.chrome_icon() };
+        icons::lucide(
+            frame,
+            icons::LucideIcon::FilePlus,
+            center(new_note),
+            14.5,
+            color,
+            new_note,
+        );
+    }
+
+    let search = nav.search;
+    if search.w > 0.0 && search.h > 0.0 {
+        let hovered = hot(SidebarTarget::Search);
+        let fill = if hovered {
+            over(p.secondary_bg(), p.hover)
+        } else {
+            p.editor_bg
+        };
+        frame.rect_clipped(search, fill, 7.0, clip);
+        let outline = icons::rounded_outline(search.x, search.y, search.w, search.h, 7.0);
+        frame.stroke(
+            &outline,
+            1.0,
+            if hovered {
+                p.accent.alpha(0.45)
+            } else {
+                p.chrome_border()
+            },
+            clip,
+        );
+        let cy = center(search).1;
+        let icon_color = if hovered { p.text } else { p.text_dim };
+        icons::lucide(
+            frame,
+            icons::LucideIcon::Search,
+            (search.x + 14.0, cy),
+            13.5,
+            icon_color,
+            search,
+        );
+        let key = crate::keymap::shortcut(Action::QuickOpen).unwrap_or_else(|| "⌘P".to_owned());
+        let key_w = frame.measure(FontKind::Ui, app.fonts.ui_small, &key);
+        let badge_w = key_w + 10.0;
+        let badge = Rect::new(
+            search.right() - 6.0 - badge_w,
+            (cy - 9.0).round(),
+            badge_w,
+            18.0,
+        );
+        if badge.x > search.x + 36.0 {
+            frame.rect_clipped(badge, p.hover, 4.0, search);
+            ui_text_small(frame, app, badge.x + 5.0, badge, &key, p.text_dim, badge);
+        }
+        let text_x = search.x + 28.0;
+        let text_max = ((if badge.x > text_x {
+            badge.x - 6.0
+        } else {
+            search.right() - 8.0
+        }) - text_x)
+            .max(0.0);
+        let placeholder = ellipsize(
+            frame,
+            t!("workspace-sidebar-search-placeholder"),
+            app.fonts.ui_small,
+            text_max,
+        );
+        ui_text_small(
+            frame,
+            app,
+            text_x,
+            search,
+            &placeholder,
+            if hovered { p.text_muted } else { p.text_dim },
+            search,
+        );
+    }
+}
+
 pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
     let p = &app.palette;
     let nav = &app.panels.sidebar.navigation;
@@ -118,27 +226,28 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
     let flat = app.panels.sidebar.file_mode == crate::app::workspace::SidebarFileMode::FlatList;
     let tools_open = app.notebook_menu_open(SidebarTarget::TreeMenu);
 
+    let title = ellipsize(
+        frame,
+        t!("workspace-sidebar-documents"),
+        app.fonts.ui_small,
+        (nav.new_folder.x - (exp.x + 14.0) - 6.0).max(0.0),
+    );
+    ui_text_small(frame, app, exp.x + 14.0, exp, &title, p.text_dim, exp);
+
     let items = [
-        (
-            nav.new_note,
-            SidebarTarget::NewNote,
-            false,
-            icons::LucideIcon::FilePlus,
-            14.5_f32,
-        ),
         (
             nav.new_folder,
             SidebarTarget::NewFolder,
             false,
             icons::LucideIcon::FolderPlus,
-            14.5_f32,
+            13.5_f32,
         ),
         (
             nav.tree_menu,
             SidebarTarget::TreeMenu,
             tools_open,
             icons::LucideIcon::ArrowUpNarrowWide,
-            14.5_f32,
+            13.5_f32,
         ),
         (
             nav.view_mode,
@@ -149,7 +258,7 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             } else {
                 icons::LucideIcon::LayoutList
             },
-            14.5_f32,
+            13.5_f32,
         ),
         (
             nav.collapse_all,
@@ -160,7 +269,7 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
             } else {
                 icons::LucideIcon::ChevronsUpDown
             },
-            14.5_f32,
+            13.5_f32,
         ),
     ];
     for (rect, target, pressed, icon, size) in items {
@@ -174,7 +283,7 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
         } else if hovered {
             p.text
         } else {
-            p.chrome_icon()
+            p.text_dim
         };
         icons::lucide(frame, icon, center(rect), size, color, rect);
     }
@@ -182,12 +291,9 @@ pub(super) fn draw_explorer_bar(app: &App, frame: &mut Frame<'_>) {
 
 pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
     let opacity = app.sidebar_footer_opacity();
-    if opacity <= 0.0 {
+    if opacity <= 0.0 || app.library_root().is_none() {
         return;
     }
-    let Some(root) = app.library_root() else {
-        return;
-    };
     let p = &app.palette;
     let nav = &app.panels.sidebar.navigation;
     let clip = app.layout.sidebar;
@@ -196,8 +302,6 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
         return;
     }
     let hot = |target| app.pointer.hover == Hover::NotebookNav(target);
-    let folders_open = app.notebook_menu_open(SidebarTarget::FolderMenu);
-    let switching = matches!(app.file_hover(), Some(crate::app::DropZone::NotebookSwitch));
 
     frame.rect_clipped(footer, p.secondary_bg(), 0.0, clip);
     frame.with_opacity(opacity, |frame| {
@@ -208,84 +312,46 @@ pub(super) fn draw_footer(app: &App, frame: &mut Frame<'_>) {
             clip,
         );
 
-        let title = nav.folder_menu;
-        if title.w > 0.0 {
-            let folder_hovered = hot(SidebarTarget::FolderMenu);
-            draw_button(frame, p, title, clip, folder_hovered, folders_open);
-            if switching {
-                frame.rect_clipped(title, p.accent.alpha(0.13), RADIUS_ROW, clip);
-            }
-            let name = plinth_editor::display_name(root);
-            let cy = center(title).1;
-            let icon_color = if folder_hovered || folders_open {
-                p.text
-            } else {
-                p.chrome_icon()
-            };
-
-            let badge = p.project_badge(&name, app.state.badge_color(root));
-            let badge_rect = Rect::new(title.x + 6.0, (cy - 9.0).round(), 18.0, 18.0);
-            frame.rect_clipped(badge_rect, badge.background, 5.0, title);
-            let bold = plinth_render::Faux {
-                bold: true,
-                italic: false,
-                weight: None,
-            };
-            let initials_w = frame.measure_faux(FontKind::Ui, bold, 9.5, &badge.initials);
-            let initials_base = super::super::text::ui_baseline(app, badge_rect, 9.5);
-            frame.text_faux(
-                FontKind::Ui,
-                bold,
-                9.5,
-                badge_rect.x + (badge_rect.w - initials_w) / 2.0,
-                initials_base,
-                &badge.initials,
-                badge.text,
-                title,
-            );
-
-            let size = app.fonts.ui;
-            let name_x = badge_rect.right() + 7.0;
-            let max_w = (title.right() - 20.0 - name_x).max(0.0);
-            let medium = plinth_render::Faux {
-                bold: false,
-                italic: false,
-                weight: Some(500),
-            };
-            let name = crate::layout::fit_text(&name, max_w, false, |text| {
-                frame.measure_faux(FontKind::Ui, medium, size, text)
-            });
-            let name_base = super::super::text::ui_baseline(app, title, size);
-            let name_end = frame.text_faux(
-                FontKind::Ui,
-                medium,
-                size,
-                name_x,
-                name_base,
-                &name,
-                p.text,
-                title,
-            );
-            icons::chevron(
-                frame,
-                (name_end + 8.0, cy + 0.5),
-                5.5,
-                crate::icons::Direction::Down,
-                icon_color,
-                title,
-            );
-        }
-
         let settings = nav.settings;
         if settings.w > 0.0 {
             let hovered = hot(SidebarTarget::Settings);
             draw_button(frame, p, settings, clip, hovered, false);
-            let color = if hovered { p.text } else { p.chrome_icon() };
+            let color = if hovered { p.text } else { p.text_muted };
+            let cy = center(settings).1;
             icons::lucide(
                 frame,
                 icons::LucideIcon::Settings,
-                center(settings),
-                14.5,
+                (settings.x + 14.0, cy),
+                14.0,
+                color,
+                settings,
+            );
+            let shortcut =
+                crate::keymap::shortcut(Action::Settings).unwrap_or_else(|| "⌘,".to_owned());
+            let sw = frame.measure(FontKind::Ui, app.fonts.ui_small, &shortcut);
+            if settings.w > sw + 56.0 {
+                ui_text_small(
+                    frame,
+                    app,
+                    settings.right() - sw - 8.0,
+                    settings,
+                    &shortcut,
+                    p.text_dim,
+                    settings,
+                );
+            }
+            let label = ellipsize(
+                frame,
+                t!("workspace-tip-settings"),
+                app.fonts.ui_small,
+                (settings.w - sw - 44.0).max(0.0),
+            );
+            ui_text_small(
+                frame,
+                app,
+                settings.x + 28.0,
+                settings,
+                &label,
                 color,
                 settings,
             );

@@ -527,3 +527,7 @@ workspace-status-backlinks-tip = 在侧栏中查看反向链接
 workspace-tree-created-order = 按创建时间排序
 workspace-merged-note-stem = 合并笔记
 workspace-notes-merged = 已将 { $count } 篇笔记合并为“{ $name }”
+workspace-sidebar-search-placeholder = 搜索文档与命令…
+workspace-sidebar-documents = 文档
+workspace-doc-outline-toggle = 文档目录
+workspace-doc-outline-close = 收起目录

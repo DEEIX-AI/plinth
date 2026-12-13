@@ -165,6 +165,56 @@ pub(super) fn draw_tree(app: &mut App, frame: &mut Frame<'_>) {
 
     let first = (scroll / row_height).floor().max(0.0) as usize;
     let visible = (tree.h / row_height).ceil() as usize + 1 + (hidden / row_height).ceil() as usize;
+    let notebook = app.notebook_sidebar();
+    let active_file_path = notebook
+        .then(|| {
+            app.editor
+                .active()
+                .filter(|_| !app.tree_open_pending())
+                .and_then(|d| d.path.as_deref())
+        })
+        .flatten();
+    if notebook {
+        let mut active_slot = None;
+        for v in first..(first + visible).min(total) {
+            if editing == Some(v) {
+                continue;
+            }
+            let (entry, _) = entry_at(match inserted {
+                Some(at) if v > at => v - 1,
+                _ => v,
+            });
+            if active_file_path.is_some_and(|p| p == entry.path.as_path()) {
+                active_slot = Some(tree_row_slot_at_height(
+                    tree, scroll, v, block, hidden, row_height,
+                ));
+                break;
+            }
+        }
+        if let Some((row, row_clip)) = active_slot {
+            let mut pill = app.motion.sidebar_pill.get();
+            let key = ws.root.as_os_str().len() as u64;
+            let (py, ph) = pill.step(
+                key,
+                row.y + 1.0,
+                (row_height - 2.0).max(0.0),
+                app.animations_on(),
+            );
+            app.motion.sidebar_pill.set(pill);
+            let pill_rect = Rect::new(row.x + 8.0, py, (row.w - 16.0).max(0.0), ph);
+            let side_bg = crate::view::workspace_sidebar_bg(app);
+            frame.rect_clipped(
+                pill_rect,
+                over(side_bg, p.sidebar_selected()),
+                5.0,
+                row_clip,
+            );
+        } else {
+            let mut pill = app.motion.sidebar_pill.get();
+            pill.reset();
+            app.motion.sidebar_pill.set(pill);
+        }
+    }
     // 横向滚动使缩进、图标和名称一起左移；底色的圆角矩形不动。
     let shift = -app.panels.tree.scroll_x;
     let mut segments = Vec::new();
@@ -396,7 +446,9 @@ fn draw_tree_entry(
     let background = if retracting {
         retracting_color(p, selected, focused, view.progress)
     } else if notebook {
-        if active_file || focused_selected {
+        if active_file {
+            None
+        } else if focused_selected {
             Some(p.sidebar_selected())
         } else if hovered {
             Some(p.tab_strip_hover())

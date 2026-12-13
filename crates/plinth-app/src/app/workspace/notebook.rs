@@ -4,8 +4,8 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 const ROW: f32 = 30.0;
-pub(crate) const FOOTER: f32 = 36.0;
-pub(crate) const EXPLORER_BAR_H: f32 = 30.0;
+pub(crate) const FOOTER: f32 = 34.0;
+pub(crate) const EXPLORER_BAR_H: f32 = 26.0;
 const RECENT_LIMIT: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,18 +110,27 @@ impl App {
 
         match (notebook, self.panels.sidebar.view) {
             (true, SidebarView::Files | SidebarView::Outline | SidebarView::Search) => {
-                let slots = crate::layout::view_tabs(
-                    self.layout.sidebar_button,
-                    side,
-                    &[
-                        (SidebarView::Files, 1.0),
-                        (SidebarView::Search, 1.0),
-                        (SidebarView::Outline, 1.0),
-                    ],
-                );
-                nav.files_tab = slots[0].0.intersect(side);
-                nav.search = slots[1].0.intersect(side);
-                nav.outline = slots[2].0.intersect(side);
+                // 写作工作区侧栏重构：移除 Obsidian 风格顶部三按钮，顶区改为「工作区切换 + 新建笔记」，
+                // 紧接居中触发搜索的快捷框，再下方才是精简文档分组与文档列表。
+                nav.files_tab = Rect::default();
+                nav.outline = Rect::default();
+                let header_x = side.x + 10.0;
+                let header_w = (side.w - 20.0).max(0.0);
+                let top_y = TOP_BAR_END + 6.0;
+                let new_note_size = 28.0_f32.min(header_w);
+                nav.new_note = Rect::new(
+                    (side.right() - 10.0 - new_note_size).max(header_x),
+                    top_y + 2.0,
+                    new_note_size,
+                    28.0,
+                )
+                .intersect(side);
+                let folder_w = (nav.new_note.x - 6.0 - header_x).max(0.0);
+                nav.folder_menu = Rect::new(header_x, top_y + 1.0, folder_w, 30.0).intersect(side);
+
+                let search_y = nav.folder_menu.bottom() + 8.0;
+                nav.search = Rect::new(header_x, search_y, header_w, 30.0).intersect(side);
+
                 let footer = Rect::new(
                     side.x,
                     (side.bottom() - FOOTER).max(side.y),
@@ -132,39 +141,38 @@ impl App {
                 nav.footer = footer;
                 let body_y = (footer.y + 1.0).min(footer.bottom());
                 let body_h = (footer.bottom() - body_y).max(0.0);
-                let settings_size = 26.0_f32.min(body_h).min(footer.w);
-                let settings_btn = Rect::new(
-                    (footer.right() - 8.0 - settings_size).max(footer.x),
-                    body_y + (body_h - settings_size) / 2.0,
-                    settings_size,
-                    settings_size,
+                nav.settings = Rect::new(
+                    footer.x + 8.0,
+                    body_y + 3.0,
+                    (footer.w - 16.0).max(0.0),
+                    (body_h - 6.0).max(0.0),
                 )
                 .intersect(side);
-                nav.settings = settings_btn;
-                let folder_x = footer.x + 6.0;
-                let folder_w = (settings_btn.x - 4.0 - folder_x).max(0.0);
-                nav.folder_menu =
-                    Rect::new(folder_x, body_y + 3.0, folder_w, (body_h - 6.0).max(0.0))
-                        .intersect(side);
+
                 if self.panels.sidebar.view == SidebarView::Files {
-                    let exp =
-                        Rect::new(side.x, TOP_BAR_END, side.w, EXPLORER_BAR_H).intersect(side);
+                    let exp = Rect::new(side.x, search_y + 30.0 + 10.0, side.w, EXPLORER_BAR_H)
+                        .intersect(side);
                     nav.explorer_bar = exp;
-                    let exp_btn = 26.0_f32;
-                    let gap = ((exp.w - 20.0 - 5.0 * exp_btn) / 4.0).clamp(2.0, 8.0);
-                    let btn_step = exp_btn + gap;
-                    let exp_start = exp.x + 10.0;
-                    let exp_y = exp.y + (exp.h - exp_btn) * 0.5;
-                    let exp_slot = |idx: usize| {
-                        Rect::new(exp_start + idx as f32 * btn_step, exp_y, exp_btn, exp_btn)
-                            .intersect(exp)
-                    };
-                    nav.new_note = exp_slot(0);
-                    nav.new_folder = exp_slot(1);
-                    nav.tree_menu = exp_slot(2);
-                    nav.view_mode = exp_slot(3);
-                    nav.collapse_all = exp_slot(4);
-                    let tree_top = exp.bottom() + 4.0;
+                    let flat = self.panels.sidebar.file_mode == super::SidebarFileMode::FlatList;
+                    let btn = 22.0_f32;
+                    let gap = 3.0_f32;
+                    let btn_y = exp.y + (exp.h - btn) * 0.5;
+                    let right_edge = (exp.right() - 10.0).max(exp.x);
+                    let mut slots = Vec::with_capacity(4);
+                    let count = if flat { 3usize } else { 4usize };
+                    for idx in 0..count {
+                        let x = right_edge
+                            - (count - idx) as f32 * btn
+                            - (count - 1 - idx) as f32 * gap;
+                        slots.push(Rect::new(x, btn_y, btn, btn).intersect(exp));
+                    }
+                    nav.new_folder = slots[0];
+                    nav.tree_menu = slots[1];
+                    nav.view_mode = slots[2];
+                    if !flat {
+                        nav.collapse_all = slots[3];
+                    }
+                    let tree_top = exp.bottom() + 2.0;
                     self.layout.tree =
                         Rect::new(side.x, tree_top, side.w, (footer.y - tree_top).max(0.0));
                 }
@@ -271,7 +279,7 @@ impl App {
                 self.panels.sidebar.view,
                 SidebarView::Files | SidebarView::Outline | SidebarView::Search
             )
-            && self.panels.sidebar.visible
+            && (self.panels.sidebar.visible || self.panels.sidebar.peek)
     }
 
     pub(crate) fn sidebar_footer_opacity(&self) -> f32 {
@@ -388,7 +396,9 @@ impl App {
                 }
             }
             SidebarTarget::Search => {
-                if self.panels.sidebar.view == SidebarView::Search {
+                if self.notebook_sidebar() {
+                    self.open_picker();
+                } else if self.panels.sidebar.view == SidebarView::Search {
                     if self.state.sidebar_outline && self.outline_view_available() {
                         self.show_outline();
                     } else {
@@ -412,7 +422,7 @@ impl App {
             }
             SidebarTarget::FolderMenu => {
                 let menu = self.panels.sidebar.navigation.folder_menu;
-                self.open_notebook_workspaces((menu.x + 8.0, menu.y - 4.0));
+                self.open_notebook_workspaces((menu.x, menu.bottom() + 4.0));
             }
             SidebarTarget::ViewModeToggle => {
                 use super::SidebarFileMode::{FlatList, Tree};

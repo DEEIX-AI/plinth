@@ -389,7 +389,9 @@ impl App {
                 | Hover::Status(_)
                 | Hover::TreeRowAction(..)
                 | Hover::Outline(
-                    crate::app::OutlineTarget::Tab(_) | crate::app::OutlineTarget::Backlink(_),
+                    crate::app::OutlineTarget::Tab(_)
+                        | crate::app::OutlineTarget::Backlink(_)
+                        | crate::app::OutlineTarget::Close,
                 )
         ) || self.terminal.link.is_some()
         {

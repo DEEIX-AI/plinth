@@ -67,6 +67,8 @@ pub enum OutlineTarget {
     Header,
     /// 标题行右端的「全部展开」「全部折叠」。
     FoldAll,
+    /// 页内目录顶部右端的收起按钮。
+    Close,
     /// 大纲面板顶部「大纲 / 反向链接」切换分段按钮。
     Tab(OutlineMode),
     /// 反向链接列表中的第几条：打开对应的来源笔记。
@@ -297,15 +299,26 @@ pub(crate) fn has_children(items: &[Symbol], i: usize) -> bool {
 }
 
 impl App {
-    /// 符号列表是否正在显示：侧栏可见、在文件视图，且大纲展开着（含展开、收起的途中）。
-    pub(crate) fn outline_shown(&self) -> bool {
-        self.layout.sidebar.right() > 0.0 && self.outline_list().h > 0.0
+    /// 文档正文区内是否应使用 `ArcMD` 风格的页内可收起目录栏（左侧目录 + 右侧正文）。
+    pub(crate) fn in_document_outline(&self) -> bool {
+        self.writing_workspace()
+            && !self.window.standalone_doc
+            && !self.settings.standalone
+            && !self.library_shown()
+            && self
+                .editor
+                .active()
+                .is_some_and(|d| d.reading.is_none() && d.diff.is_none())
     }
 
-    /// 在文件树下面排出大纲，文件树让出这一段；不在文件视图时没有大纲。
-    ///
-    /// 展开时列表高度取 [`OutlineState::height`]，并为文件树至少留下 `OUTLINE_MIN`；过渡途中按
-    /// 时钟从起点的高度变到终点。
+    /// 符号列表是否正在显示：位于文档页面或侧栏可见且大纲展开。
+    pub(crate) fn outline_shown(&self) -> bool {
+        (self.in_document_outline() || self.layout.sidebar.right() > 0.0)
+            && self.layout.outline.w > 0.0
+            && self.outline_list().h > 0.0
+    }
+
+    /// 排出大纲（写作工作区下作为文档内可折叠目录栏：左侧目录 + 右侧正文；独立文档/代码模式保留原侧栏布局）。
     pub(in crate::app) fn place_outline(&mut self) {
         if self.editor.active().is_none() || self.library_shown() {
             let o = &self.panels.outline;
@@ -314,10 +327,40 @@ impl App {
             }
         }
         let outline_right = self.config.ui_outline_side == Some(plinth_config::OutlineSide::Right);
+        let in_doc = self.in_document_outline();
         let writing = self.writing_workspace();
         let notebook = self.notebook_sidebar();
         let l = &mut self.layout;
         l.outline = Rect::default();
+        l.doc_outline_toggle = Rect::default();
+        if in_doc {
+            if self.config.outline == Some(false) {
+                return;
+            }
+            if self.panels.outline.open && l.editor.w >= 460.0 {
+                let w = 220.0_f32.min((l.editor.w * 0.30).max(160.0));
+                if outline_right {
+                    l.outline = Rect::new(l.editor.right() - w, l.editor.y, w, l.editor.h);
+                    l.editor.w = (l.editor.w - w).max(0.0);
+                    l.text.w = (l.text.w - w).max(0.0);
+                } else {
+                    l.outline = Rect::new(l.editor.x, l.editor.y, w, l.editor.h);
+                    l.editor.x += w;
+                    l.gutter.x += w;
+                    l.text.x += w;
+                    l.editor.w = (l.editor.w - w).max(0.0);
+                    l.text.w = (l.text.w - w).max(0.0);
+                }
+            } else {
+                let x = if outline_right {
+                    (l.editor.right() - 40.0).max(l.editor.x)
+                } else {
+                    l.editor.x + 12.0
+                };
+                l.doc_outline_toggle = Rect::new(x, l.editor.y + 10.0, 28.0, 28.0);
+            }
+            return;
+        }
         if self.panels.sidebar.view == SidebarView::Outline {
             if outline_right && l.editor.w >= 460.0 {
                 let w = 220.0_f32.min((l.editor.w * 0.32).max(0.0));
@@ -375,7 +418,9 @@ impl App {
     }
 
     fn sidebar_outline_header_h(&self) -> f32 {
-        if self.panels.sidebar.view == SidebarView::Outline
+        if self.in_document_outline() {
+            32.0
+        } else if self.panels.sidebar.view == SidebarView::Outline
             && (self.notebook_sidebar() || self.window.standalone_doc)
         {
             super::notebook::EXPLORER_BAR_H
@@ -436,7 +481,10 @@ impl App {
     }
 
     pub(in crate::app) fn refresh_outline_backlinks(&mut self) {
-        if self.panels.sidebar.view == SidebarView::Outline && self.outline_shows_backlinks_tabs() {
+        if (self.panels.sidebar.view == SidebarView::Outline
+            || (self.in_document_outline() && self.panels.outline.open))
+            && self.outline_shows_backlinks_tabs()
+        {
             self.ensure_note_links();
             self.panels.outline.backlinks = if self.panels.outline.mode == OutlineMode::Backlinks {
                 self.active_backlinks().unwrap_or_default()
@@ -474,13 +522,15 @@ impl App {
             return;
         }
         if self.writing_workspace() {
-            if self.panels.sidebar.view != SidebarView::Outline {
-                self.panels.outline.source = None;
-                self.panels.outline.revealed = None;
+            if self.config.outline == Some(false) {
+                self.flash(t!("workspace-outline-off"));
+                return;
             }
-            self.set_sidebar_view(SidebarView::Outline);
+            self.panels.outline.open = true;
+            self.panels.outline.source = None;
+            self.panels.outline.revealed = None;
+            self.set_sidebar_view(SidebarView::Files);
             self.remember_sidebar_outline(true);
-            self.set_sidebar(true);
             self.relayout();
             self.focus = Focus::Outline;
             self.panels.outline.selected = None;
@@ -501,9 +551,16 @@ impl App {
         self.request_redraw();
     }
 
-    /// 按全局持久化偏好恢复侧栏视图（大纲或目录）。
+    /// 按全局持久化偏好恢复侧栏或页内目录状态。
     pub(crate) fn restore_sidebar_view(&mut self) {
         if !self.state.sidebar_outline || !self.outline_view_available() {
+            return;
+        }
+        if self.writing_workspace() && !self.window.standalone_doc {
+            self.panels.outline.open = true;
+            self.panels.outline.source = None;
+            self.panels.outline.revealed = None;
+            self.sync_outline(Instant::now());
             return;
         }
         if self.panels.sidebar.view != SidebarView::Outline {
@@ -515,9 +572,19 @@ impl App {
         self.sync_outline(Instant::now());
     }
 
-    /// 快速或外部打开 Markdown 文件时自动展开侧栏并切到大纲视图，不改写全局侧栏偏好。
+    /// 快速或外部打开 Markdown 文件时自动打开大纲视图，不改写全局侧栏偏好。
     pub(crate) fn open_sidebar_outline_for_markdown(&mut self) {
         if !self.active_is_markdown() || !self.outline_view_available() {
+            return;
+        }
+        if self.writing_workspace() && !self.window.standalone_doc {
+            self.panels.outline.open = true;
+            self.panels.outline.source = None;
+            self.panels.outline.revealed = None;
+            self.focus = Focus::Editor;
+            self.sync_outline(Instant::now());
+            self.relayout();
+            self.request_redraw();
             return;
         }
         if self.panels.sidebar.view != SidebarView::Outline {
@@ -928,12 +995,14 @@ impl App {
 
     /// 列表的最大滚动量（逻辑像素）：内容比列表高时多留一行空白。
     pub(crate) fn outline_max_scroll(&self) -> f32 {
-        let content = if self.panels.sidebar.view == SidebarView::Outline
+        let heading_view =
+            self.panels.sidebar.view == SidebarView::Outline || self.in_document_outline();
+        let content = if heading_view
             && self.outline_shows_backlinks_tabs()
             && self.panels.outline.mode == OutlineMode::Backlinks
         {
             self.panels.outline.backlinks.len() as f32 * BACKLINK_ROW_H
-        } else if self.panels.sidebar.view == SidebarView::Outline {
+        } else if heading_view {
             self.panels
                 .outline
                 .heading_layout
@@ -964,20 +1033,21 @@ impl App {
     fn scroll_outline_to(&mut self, row: usize) {
         let list = self.outline_list();
         let max = self.outline_max_scroll();
-        let (top, height) = if self.panels.sidebar.view == SidebarView::Outline {
-            let Some(r) = self
-                .panels
-                .outline
-                .heading_layout
-                .as_ref()
-                .and_then(|l| l.rows.get(row))
-            else {
-                return;
+        let (top, height) =
+            if self.panels.sidebar.view == SidebarView::Outline || self.in_document_outline() {
+                let Some(r) = self
+                    .panels
+                    .outline
+                    .heading_layout
+                    .as_ref()
+                    .and_then(|l| l.rows.get(row))
+                else {
+                    return;
+                };
+                (r.top, r.height)
+            } else {
+                (row as f32 * TREE_ROW, TREE_ROW)
             };
-            (r.top, r.height)
-        } else {
-            (row as f32 * TREE_ROW, TREE_ROW)
-        };
         let before = self.panels.outline.scroll;
         let o = &mut self.panels.outline;
         if top < o.scroll {
@@ -1084,6 +1154,15 @@ impl App {
             }
             OutlineTarget::Header => self.toggle_outline_section(),
             OutlineTarget::FoldAll => self.fold_all_outline(),
+            OutlineTarget::Close => {
+                self.panels.outline.open = false;
+                self.remember_sidebar_outline(false);
+                if self.focus == Focus::Outline {
+                    self.focus = Focus::Editor;
+                }
+                self.relayout();
+                self.request_redraw();
+            }
             OutlineTarget::Tab(mode) => {
                 if self.panels.outline.mode != mode {
                     self.panels.outline.mode = mode;

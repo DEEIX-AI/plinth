@@ -162,6 +162,7 @@ impl App {
                 caret_glide: Default::default(),
                 picker_pill: Default::default(),
                 popup_pill: Default::default(),
+                sidebar_pill: Default::default(),
             },
             release_notes: Default::default(),
             key_path: Default::default(),
